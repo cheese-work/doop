@@ -365,6 +365,7 @@ export async function recheckOp({
   running,
   isAncestor,
   firstParent,
+  migrationsChanged,
   quiescent,
   event,
   actor,
@@ -458,6 +459,22 @@ export async function recheckOp({
   if (now.label === candidate.sha) return no('the candidate is already the running revision', 'current')
   if (!(await isAncestor(now.label, candidate.sha)))
     return refuse(`running ${now.label.slice(0, 7)} is not an ancestor of the candidate`)
+  // A drill changes the live schema but carries no classifier, snapshot or compatibility evidence (CHE-5552, C-4/C-8),
+  // and an image rollback cannot undo a schema change. So a drill candidate may add no migration at all: any change
+  // under the migrations directory, or a failed read, is a refusal.
+  if (mode === 'drill') {
+    let changed
+    try {
+      changed = await migrationsChanged?.(now.label, candidate.sha)
+    } catch (err) {
+      return refuse(`drill: cannot read the migration changes: ${err?.message ?? err}`)
+    }
+    if (!Array.isArray(changed)) return refuse('drill: migration changes were not read')
+    if (changed.length)
+      return refuse(
+        `drill: the candidate changes migrations (${changed.slice(0, 3).join(', ')}); pick one that does not`,
+      )
+  }
   if (op === 'pre-arm') {
     for (const sha of await firstParent(now.label, candidate.sha)) {
       const merger = await mergerOf({ repo, sha, ghApi })
@@ -485,6 +502,11 @@ export const gitIsAncestor = async (a, b, cwd = '.') =>
   spawnSync('git', ['merge-base', '--is-ancestor', a, b], { cwd }).status === 0
 export const gitFirstParent = async (from, to, cwd = '.') =>
   sh('git', ['rev-list', '--first-parent', `${from}..${to}`], { cwd })
+    .split('\n')
+    .filter(Boolean)
+// Paths changed under the migrations directory between two revisions (the drill allows none).
+export const gitMigrationsChanged = async (from, to, cwd = '.') =>
+  sh('git', ['diff', '--name-only', `${from}..${to}`, '--', 'server/db/migrations'], { cwd })
     .split('\n')
     .filter(Boolean)
 // The doop container's image digest and revision label, or null when there is no container.
@@ -673,6 +695,7 @@ async function cli(argv, env) {
       running: () => dockerRunning(),
       isAncestor: gitIsAncestor,
       firstParent: gitFirstParent,
+      migrationsChanged: gitMigrationsChanged,
       quiescent: () => c00Quiescent(),
     })
     return settle(out, {

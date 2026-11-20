@@ -154,7 +154,9 @@ C00_STATE_DIR=/var/lib/doop-deploy RUN_ID=<run id> SHA=<40 hex> node scripts/dep
   on CHE-4586. `pre-arm` and `pre-apply` read it again. A drill writes `suspended:*` and never `clear:*`; only a lift
   clears it. `fault=fail-readback` sets `DOOP_DRILL_FAULT=1` on the readback step only; `c00.sh readback` then fails
   after its real checks, so the rollback by digest runs on a real deploy. `c00.sh` never honours the fault outside a drill: it
-  refuses it.
+  refuses it. A drill apply is supervised like a train apply (quiescence proof, one-shot migrate), and its candidate may
+  change no file under `server/db/migrations` since the running revision: `pre-arm` and `pre-apply` refuse otherwise, or when
+  git cannot say. A drill carries no classifier or compatibility evidence, and an image rollback cannot undo a schema change.
 - `MAIN_RED_PAUSED` set skips a train run. A skip is a clean exit; a refusal fails the job.
 
 ## Candidate and pin (`resolve`, `admit`)

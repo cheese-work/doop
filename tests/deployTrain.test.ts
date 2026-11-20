@@ -622,6 +622,7 @@ function ops(vars: Vars = {}, over: Record<string, unknown> = {}) {
     running: async () => ({ digest: D_PRED, label: RUNNING }),
     isAncestor: async (a: string, b: string) => a === RUNNING && b === CAND,
     firstParent: async () => [MID, CAND],
+    migrationsChanged: async () => [] as string[],
     quiescent: async () => ({ ok: true }),
   }
   return (op: string, expect_?: string, more: Record<string, unknown> = {}) =>
@@ -1023,6 +1024,28 @@ describe('recheckOp drill (C-4, C-11, Done when 10)', () => {
       go: false,
       skip: false,
     })
+  })
+  it.each(['pre-arm', 'pre-apply'])(
+    '%s refuses a candidate that changes migrations, or when they cannot be read',
+    async (op) => {
+      const bad = [
+        async () => ['server/db/migrations/0099_x.sql'],
+        async () => {
+          throw new Error('git failed')
+        },
+        undefined,
+      ]
+      for (const migrationsChanged of bad) {
+        expect(await run({ marker: own }, op, { migrationsChanged }), String(migrationsChanged)).toMatchObject({
+          go: false,
+          skip: false,
+        })
+      }
+    },
+  )
+  it('a train run does not read migration changes (its evidence is the classifier and the sandbox)', async () => {
+    const migrationsChanged = async () => ['server/db/migrations/0099_x.sql']
+    expect(await ops()('pre-arm', undefined, { migrationsChanged })).toMatchObject({ go: true })
   })
   it('confirm and rollback do not read the switch or the authorization', async () => {
     const dead = { sw: 'on', auth: null, marker: own }
