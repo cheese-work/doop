@@ -131,7 +131,12 @@ async function readHostMarker(store, errors) {
 
 // A fact this decision needs that could not be read is a refusal, never a skip: a skip ends the run green and
 // hid a broken read for four days (CHE-9181). `need` names the facts: 'sw', 'paused' and, on C00 only, 'marker'.
-const NAMES = { drillAuth: 'DOOP_DRILL_AUTH', sw: 'DOOP_DEPLOY_TRAIN', paused: 'MAIN_RED_PAUSED', marker: 'the deploy marker on the C00 host' }
+const NAMES = {
+  drillAuth: 'DOOP_DRILL_AUTH',
+  sw: 'DOOP_DEPLOY_TRAIN',
+  paused: 'MAIN_RED_PAUSED',
+  marker: 'the deploy marker on the C00 host',
+}
 function unreadable(state, need) {
   const bad = need.filter((k) => state[k] === undefined).map((k) => NAMES[k])
   if (!bad.length) return null
@@ -224,7 +229,19 @@ const busyWords = ({ id, status }) => `CD deploy run ${id} is still ${status.rep
 // runs for the busy check of a train run (CHE-9955). The marker is not read here: this
 // runs hosted, and the marker is a file on C00. A train run that finds it not clear skips at `pre-arm` instead.
 // Recovery is a human override and skips the busy check.
-export async function decideRun({ event, actor, trigger, attempt, inputs = {}, extra, repo, ghApi, vars, runId, at = Date.now() }) {
+export async function decideRun({
+  event,
+  actor,
+  trigger,
+  attempt,
+  inputs = {},
+  extra,
+  repo,
+  ghApi,
+  vars,
+  runId,
+  at = Date.now(),
+}) {
   const entered = entryOf({ event, actor, trigger, attempt, inputs, extra })
   if (!entered.go) return entered
   const { mode } = entered
@@ -237,7 +254,9 @@ export async function decideRun({ event, actor, trigger, attempt, inputs = {}, e
     ...(mode === 'drill' ? ['drillAuth'] : []),
   ])
   if (blind) return blind
-  const problem = switchProblem(mode, state) ?? (mode === 'drill' ? drillAuthProblem(state.drillAuth, inputs.candidate_sha, at) : null)
+  const problem =
+    switchProblem(mode, state) ??
+    (mode === 'drill' ? drillAuthProblem(state.drillAuth, inputs.candidate_sha, at) : null)
   // A drill is a human dispatch: a "no" is a refusal the dispatcher sees, never a quiet skip.
   if (problem) return mode === 'drill' ? refuse(problem.why, problem.tag) : skip(problem.why, problem.tag)
   if (mode === 'train') {
