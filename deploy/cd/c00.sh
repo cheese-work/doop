@@ -2,7 +2,7 @@
 # Runs on the C00 deploy runner (CHE-4585). Never builds: it pulls and runs an
 # image that already exists in GHCR, named by digest.
 #
-#   Migration supervision in apply applies only when DOOP_DEPLOY_TRAIN=on. Absent or off, apply behaves as before
+#   Migration supervision in apply applies only when DOOP_DEPLOY_TRAIN=on, or in a drill (DEPLOY_MODE=drill, switch off). Absent or off, apply behaves as before
 #   the train (the app migrates at boot). Confirm and rollback prove quiescence under the lock either way: with the
 #   switch off a migration can still be running (the app migrates at boot) and must not be raced.
 #   c00.sh apply      take the C00 deploy lock, run the pre-apply check, prove migration quiescence, pin the
@@ -84,6 +84,9 @@ restart_count() { docker inspect --format '{{.RestartCount}}' "$container"; }
 # The supervised migration path is the train's. Absent, off or anything but `on` keeps the
 # deploy exactly as it was before the train (the app migrates at boot); CHE-6526.
 train_on() { [ "${DOOP_DEPLOY_TRAIN:-}" = on ]; }
+# A drill runs with the switch off but changes the live schema like a train deploy (C-11, CHE-5552), so it takes the
+# same supervised path: quiescence proof, one-shot migration with a timeout, app started with DOOP_SKIP_MIGRATIONS=1.
+supervised() { train_on || [ "${DEPLOY_MODE:-}" = drill ]; }
 
 # C-8.8: an unproven migration (outcome needs_operator) leaves a guard file that outlives every sweep. Any later
 # apply, rollback, compat run or lift checks the three facts first and refuses until they hold: the migration
@@ -131,7 +134,7 @@ guard_check() {
 compose_up() { # $1 = image to run
   need_dir
   local extra=()
-  ! train_on || extra=(-f "$here/compose.supervised.yml")
+  ! supervised || extra=(-f "$here/compose.supervised.yml")
   DOOP_IMAGE=$1 docker compose --project-directory "$C00_COMPOSE_DIR" \
     -f "$C00_COMPOSE_DIR/${C00_COMPOSE_FILE:-compose.yaml}" -f "$here/compose.image.yml" ${extra[@]+"${extra[@]}"} \
     up -d --no-build --pull never --force-recreate app
@@ -355,7 +358,7 @@ case $cmd in
       die "pre-apply check refused the deploy"
     set_output lock_wait_seconds "$lock_wait_seconds"
     # Under the lock, prove quiescence and read the ledger the failure path compares against.
-    if train_on; then
+    if supervised; then
       need_run_id
       need_pg
       require_quiescent
@@ -366,7 +369,7 @@ case $cmd in
       docker tag "$prev" "$rollback_tag"
     fi
     docker pull "$ref"
-    if train_on; then
+    if supervised; then
       migrate_supervised "$ref" # a failure stops here: the running app is untouched, no rollback is meaningful
     fi
     # From here the running service may change; only then is a rollback meaningful.
