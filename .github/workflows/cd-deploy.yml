@@ -57,8 +57,11 @@ on:
         type: boolean
         default: false
       fault:
-        description: Drill fault to inject (used from slice S6)
-        type: string
+        description: Drill only. fail-readback makes the readback fail on purpose, so the rollback runs
+        type: choice
+        options:
+          - none
+          - fail-readback
         default: none
       decision_id:
         description: Lift only. Id of the approved Multica decision (action doop.deploy_lift) that names the marker to lift
@@ -209,6 +212,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.run_id }}
           DOOP_DEPLOY_TRAIN: ${{ vars.DOOP_DEPLOY_TRAIN }}
+          DOOP_DRILL_AUTH: ${{ vars.DOOP_DRILL_AUTH }}
           MAIN_RED_PAUSED: ${{ vars.MAIN_RED_PAUSED }}
           REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
@@ -217,6 +221,8 @@ jobs:
           ATTEMPT: ${{ github.run_attempt }}
           INPUT_MODE: ${{ inputs.mode }}
           INPUT_SCHEDULE_BACKUP: ${{ inputs.schedule_backup }}
+          INPUT_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          INPUT_FAULT: ${{ inputs.fault }}
           EXTRA: ${{ vars.C00_DEPLOY_AUTHORIZERS }}
         run: node scripts/deploy-gate.mjs decide
       - id: pick
@@ -314,6 +320,7 @@ jobs:
       DEPLOY_RUN_ID: ${{ format('{0}-{1}', github.run_id, github.run_attempt) }}
       # The supervised migration path runs only when the deploy train is switched on; absent or off, c00.sh deploys as before the train (CHE-6526).
       DOOP_DEPLOY_TRAIN: ${{ vars.DOOP_DEPLOY_TRAIN }}
+      DOOP_DRILL_AUTH: ${{ vars.DOOP_DRILL_AUTH }}
       MAIN_RED_PAUSED: ${{ vars.MAIN_RED_PAUSED }}
       # Empty: c00.sh finds the compose project's `db` service. Set it to name the live Postgres container.
       C00_PG_CONTAINER: ${{ vars.C00_DOOP_PG_CONTAINER }}
@@ -328,6 +335,8 @@ jobs:
       ATTEMPT: ${{ github.run_attempt }}
       INPUT_MODE: ${{ inputs.mode }}
       INPUT_SCHEDULE_BACKUP: ${{ inputs.schedule_backup }}
+      INPUT_CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+      INPUT_FAULT: ${{ inputs.fault }}
     steps:
       # The control scripts (gate, marker, c00.sh and what it sources) come from this workflow's own revision, never from the
       # candidate: a recovery to a pre-change SHA must still run today's gate and the host marker. The candidate is
@@ -397,6 +406,9 @@ jobs:
       - name: Read back (digest, SHA, health)
         id: readback
         if: ${{ steps.prearm.outputs.go == 'true' }}
+        env:
+          # Drill run A only (C-11.2): the readback fails on purpose after its real checks, so the rollback runs.
+          DOOP_DRILL_FAULT: ${{ needs.admit.outputs.mode == 'drill' && inputs.fault == 'fail-readback' && '1' || '' }}
         working-directory: candidate
         run: bash ../control/deploy/cd/c00.sh readback
       - name: Log out of GHCR
@@ -443,6 +455,7 @@ jobs:
       # project and, when set, the Postgres container (empty: c00.sh finds the project's `db` service).
       C00_COMPOSE_DIR: ${{ vars.C00_DOOP_COMPOSE_DIR || '/home/congvc/.local/share/doop' }}
       DOOP_DEPLOY_TRAIN: ${{ vars.DOOP_DEPLOY_TRAIN }}
+      DOOP_DRILL_AUTH: ${{ vars.DOOP_DRILL_AUTH }}
       MAIN_RED_PAUSED: ${{ vars.MAIN_RED_PAUSED }}
       C00_PG_CONTAINER: ${{ vars.C00_DOOP_PG_CONTAINER }}
     steps:
@@ -509,6 +522,7 @@ jobs:
       C00_COMPOSE_DIR: ${{ vars.C00_DOOP_COMPOSE_DIR || '/home/congvc/.local/share/doop' }}
       # The supervised migration path runs only when the deploy train is switched on; absent or off, c00.sh deploys as before the train (CHE-6526).
       DOOP_DEPLOY_TRAIN: ${{ vars.DOOP_DEPLOY_TRAIN }}
+      DOOP_DRILL_AUTH: ${{ vars.DOOP_DRILL_AUTH }}
       MAIN_RED_PAUSED: ${{ vars.MAIN_RED_PAUSED }}
       # Empty: c00.sh finds the compose project's `db` service. Set it to name the live Postgres container.
       C00_PG_CONTAINER: ${{ vars.C00_DOOP_PG_CONTAINER }}

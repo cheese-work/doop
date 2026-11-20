@@ -53,6 +53,9 @@ const MODES = {
   drill: { sw: 'off', pause: '' },
 }
 const OPS = ['pre-arm', 'pre-apply', 'confirm', 'rollback']
+const DRILL_FAULTS = ['none', 'fail-readback']
+const DRILL_MAX_MS = 24 * 3_600_000 + 5 * 60_000 // 24 h, plus 5 min for clock skew between the writer and the runner
+const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/
 const SHA40 = /^[0-9a-f]{40}$/
 const DIGEST = /^sha256:[0-9a-f]{64}$/
 
@@ -82,9 +85,26 @@ async function readState(ghApi, repo) {
   return { sw, paused, errors }
 }
 
+// The drill authorization (C-11.1): repo variable DOOP_DRILL_AUTH = <candidate sha>:<expiry, ISO-8601 UTC, 24 h at
+// most>, written after Cheese's approval is recorded. Scoped to one candidate, and it expires. Unreadable is no.
+const other = (why) => ({ why, tag: 'other' })
+function drillAuthProblem(auth, sha, now) {
+  if (auth === undefined) return other('DOOP_DRILL_AUTH is unreadable')
+  if (auth === null || auth === '') return other('DOOP_DRILL_AUTH is not set')
+  const m = /^([0-9a-f]{40}):(.+)$/.exec(auth)
+  if (!m || !ISO_UTC.test(m[2]) || !Number.isFinite(Date.parse(m[2]))) {
+    return other('DOOP_DRILL_AUTH is not <sha>:<ISO-8601 UTC expiry>')
+  }
+  if (m[1] !== sha) return other(`DOOP_DRILL_AUTH is for ${m[1].slice(0, 7)}, not ${String(sha).slice(0, 7)}`)
+  const left = Date.parse(m[2]) - now
+  if (left <= 0) return other(`DOOP_DRILL_AUTH expired at ${m[2]}`)
+  if (left > DRILL_MAX_MS) return other('DOOP_DRILL_AUTH lasts longer than 24 h')
+  return null
+}
+
 // The same two facts from env, where the workflow put `${{ vars.X }}`. An unset repo variable reads as an
 // empty string, which is "absent" (unset = off). A name the workflow did not pass at all is unreadable.
-function stateFromEnv(env) {
+function stateFromEnv(env, mode) {
   const errors = {}
   const one = (name) => {
     const v = env[name]
@@ -94,7 +114,8 @@ function stateFromEnv(env) {
     }
     return v === '' ? null : String(v)
   }
-  return { sw: one('DOOP_DEPLOY_TRAIN'), paused: one('MAIN_RED_PAUSED'), errors }
+  const drillAuth = mode === 'drill' ? one('DOOP_DRILL_AUTH') : undefined
+  return { sw: one('DOOP_DEPLOY_TRAIN'), paused: one('MAIN_RED_PAUSED'), drillAuth, errors }
 }
 
 // The host marker: its value, null when there is no file, undefined when it cannot be read (the cause goes to
@@ -110,7 +131,7 @@ async function readHostMarker(store, errors) {
 
 // A fact this decision needs that could not be read is a refusal, never a skip: a skip ends the run green and
 // hid a broken read for four days (CHE-9181). `need` names the facts: 'sw', 'paused' and, on C00 only, 'marker'.
-const NAMES = { sw: 'DOOP_DEPLOY_TRAIN', paused: 'MAIN_RED_PAUSED', marker: 'the deploy marker on the C00 host' }
+const NAMES = { drillAuth: 'DOOP_DRILL_AUTH', sw: 'DOOP_DEPLOY_TRAIN', paused: 'MAIN_RED_PAUSED', marker: 'the deploy marker on the C00 host' }
 function unreadable(state, need) {
   const bad = need.filter((k) => state[k] === undefined).map((k) => NAMES[k])
   if (!bad.length) return null
@@ -155,7 +176,16 @@ function entryOf({ event, actor, trigger, attempt, inputs = {}, extra }) {
     if (event !== 'workflow_dispatch') return refuse(`${mode} runs only by dispatch`)
     if (who.endsWith('[bot]') || !logins(extra).has(who))
       return refuse(`${who || 'an unknown login'} may not dispatch ${mode}`)
-    if (mode === 'drill') return refuse('drill mode lands in slice S6')
+  }
+  const fault = inputs.fault ?? ''
+  if (mode === 'drill') {
+    // Drill is for one run, one candidate, one fault; a rerun would reuse an authorization it no longer matches.
+    if (Number(attempt) !== 1) return refuse('a drill run is never rerun: attempt must be 1')
+    if (!SHA40.test(inputs.candidate_sha ?? ''))
+      return refuse(`a drill needs a full candidate_sha, got '${inputs.candidate_sha ?? ''}'`)
+    if (!DRILL_FAULTS.includes(fault)) return refuse(`unknown drill fault '${fault}'`)
+  } else if (fault !== '' && fault !== 'none') {
+    return refuse(`fault '${fault}' is only for a drill`)
   }
   return go({ mode })
 }
@@ -194,17 +224,22 @@ const busyWords = ({ id, status }) => `CD deploy run ${id} is still ${status.rep
 // runs for the busy check of a train run (CHE-9955). The marker is not read here: this
 // runs hosted, and the marker is a file on C00. A train run that finds it not clear skips at `pre-arm` instead.
 // Recovery is a human override and skips the busy check.
-export async function decideRun({ event, actor, trigger, attempt, inputs = {}, extra, repo, ghApi, vars, runId }) {
+export async function decideRun({ event, actor, trigger, attempt, inputs = {}, extra, repo, ghApi, vars, runId, at = Date.now() }) {
   const entered = entryOf({ event, actor, trigger, attempt, inputs, extra })
   if (!entered.go) return entered
   const { mode } = entered
 
-  const state = vars ? stateFromEnv(vars) : await readState(ghApi, repo)
+  const state = vars ? stateFromEnv(vars, mode) : await readState(ghApi, repo)
   const want = MODES[mode]
-  const blind = unreadable(state, [...(want.sw !== null ? ['sw'] : []), ...(want.pause !== null ? ['paused'] : [])])
+  const blind = unreadable(state, [
+    ...(want.sw !== null ? ['sw'] : []),
+    ...(want.pause !== null ? ['paused'] : []),
+    ...(mode === 'drill' ? ['drillAuth'] : []),
+  ])
   if (blind) return blind
-  const problem = switchProblem(mode, state)
-  if (problem) return skip(problem.why, problem.tag)
+  const problem = switchProblem(mode, state) ?? (mode === 'drill' ? drillAuthProblem(state.drillAuth, inputs.candidate_sha, at) : null)
+  // A drill is a human dispatch: a "no" is a refusal the dispatcher sees, never a quiet skip.
+  if (problem) return mode === 'drill' ? refuse(problem.why, problem.tag) : skip(problem.why, problem.tag)
   if (mode === 'train') {
     let older
     try {
@@ -317,11 +352,13 @@ export async function recheckOp({
   trigger,
   attempt,
   inputs = {},
+  at = Date.now(),
 }) {
   if (!(mode in MODES)) throw new Error(`unknown mode '${mode}'`)
   if (!OPS.includes(op)) throw new Error(`unknown operation '${op}'`)
   const armed = op !== 'pre-arm'
-  const no = (reason, tag) => (armed ? refuse(reason) : skip(reason, tag))
+  // After the arm write every "no" is a refusal; a drill is a human dispatch, so before it too.
+  const no = (reason, tag) => (armed || mode === 'drill' ? refuse(reason) : skip(reason, tag))
 
   // Before a change, this attempt's own entry facts must pass the entry rules again. Confirm and
   // rollback skip this: they must still run on a rerun to undo or confirm what an earlier attempt did.
@@ -329,6 +366,8 @@ export async function recheckOp({
     const entered = entryOf({ event, actor, trigger, attempt, inputs, extra })
     if (!entered.go) return entered
     if (entered.mode !== mode) return refuse(`this run entered as ${entered.mode}, not ${mode}`)
+    if (mode === 'drill' && inputs.candidate_sha !== candidate?.sha)
+      return refuse('the drill authorization was dispatched for another candidate')
   }
 
   const q = await quiescent()
@@ -337,13 +376,14 @@ export async function recheckOp({
   // The switch and the pause come from `vars` (env, as the workflow passed `${{ vars.X }}` to this job); the marker
   // is the file on this host. An unreadable marker refuses on every op, rollback included: the run cannot prove
   // it still owns the marker, and the marker it armed is the one thing that keeps the train stopped.
-  const state = { ...stateFromEnv(vars ?? {}), marker: undefined }
+  const state = { ...stateFromEnv(vars ?? {}, mode), marker: undefined }
   state.marker = await readHostMarker(markerStore, state.errors)
   const want = MODES[mode]
   const before = op === 'pre-arm' || op === 'pre-apply'
   const blind = unreadable(state, [
     ...(before && want.sw !== null ? ['sw'] : []),
     ...(before && want.pause !== null ? ['paused'] : []),
+    ...(before && mode === 'drill' ? ['drillAuth'] : []),
     ...(armed || mode === 'train' ? ['marker'] : []),
   ])
   if (blind) return blind
@@ -375,7 +415,9 @@ export async function recheckOp({
   }
 
   if (op === 'pre-arm' || op === 'pre-apply') {
-    const problem = switchProblem(mode, state)
+    // Rechecked here, not only at the top of the run: the switch can be set, or the authorization expire, since.
+    const problem =
+      switchProblem(mode, state) ?? (mode === 'drill' ? drillAuthProblem(state.drillAuth, candidate?.sha, at) : null)
     if (problem) return no(problem.why, problem.tag)
   }
 
@@ -400,9 +442,9 @@ export async function recheckOp({
   if (op === 'pre-arm') {
     for (const sha of await firstParent(now.label, candidate.sha)) {
       const merger = await mergerOf({ repo, sha, ghApi })
-      if (merger.error) return skip(merger.error)
+      if (merger.error) return no(merger.error)
       if (!MERGERS.has(lower(merger.login)) && !logins(extra).has(lower(merger.login))) {
-        return skip(`${sha.slice(0, 7)} was merged by ${merger.login}, who is not on the deploy allowlist`)
+        return no(`${sha.slice(0, 7)} was merged by ${merger.login}, who is not on the deploy allowlist`)
       }
     }
   }
@@ -498,6 +540,13 @@ const flag = (args, name) => {
   return i < 0 ? undefined : args[i + 1]
 }
 
+const inputsOf = (env) => ({
+  mode: env.INPUT_MODE,
+  schedule_backup: env.INPUT_SCHEDULE_BACKUP,
+  candidate_sha: env.INPUT_CANDIDATE_SHA,
+  fault: env.INPUT_FAULT,
+})
+
 async function cli(argv, env) {
   const [command, ...rest] = argv
   const repo = env.REPO
@@ -507,7 +556,7 @@ async function cli(argv, env) {
       actor: env.ACTOR,
       trigger: env.TRIGGER,
       attempt: env.ATTEMPT,
-      inputs: { mode: env.INPUT_MODE, schedule_backup: env.INPUT_SCHEDULE_BACKUP },
+      inputs: inputsOf(env),
       extra: env.EXTRA,
       repo,
       // `github.token` cannot read Actions variables; the workflow passes them as `${{ vars.X }}`. It can list the
@@ -599,7 +648,7 @@ async function cli(argv, env) {
       actor: env.ACTOR,
       trigger: env.TRIGGER,
       attempt: env.ATTEMPT,
-      inputs: { mode: env.INPUT_MODE, schedule_backup: env.INPUT_SCHEDULE_BACKUP },
+      inputs: inputsOf(env),
       candidate: { sha: env.DEPLOY_SHA, digest: String(env.DEPLOY_REF ?? '').split('@')[1] },
       predecessorDigest: env.PREDECESSOR_DIGEST,
       running: () => dockerRunning(),
