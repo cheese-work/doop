@@ -9,19 +9,43 @@ enabled it runs on every push to `main` and keeps a release PR open per package,
 `.release-please-manifest.json`):
 
 - `.` (the web app) -> "chore(main): release x.y.z" bumps `package.json` + `CHANGELOG.md`;
-  merging it creates the `vX.Y.Z` tag and a GitHub Release. Tag + notes only - nothing is built
-  or deployed from it.
-- `desktop/` -> "chore(desktop): release x.y.z" bumps `desktop/package.json`,
+  merging it creates the `vX.Y.Z` tag and a GitHub Release. Tag, notes and a Discord post
+  (below) only - nothing is built or deployed from it.
+- `desktop/` -> "chore(main): release desktop x.y.z" bumps `desktop/package.json`,
   `src-tauri/tauri.conf.json`, `Cargo.toml` + `desktop/CHANGELOG.md`. It cannot bump
   `Cargo.lock`, so `desktop.yml` copies the shell's version line from `Cargo.toml` into the
-  lock ahead of `cargo test --locked`; the lock catches up in the next commit that builds the shell. It does NOT
-  tag: the `desktop-v*` tag is pushed by hand after merging (next section). Since no GitHub
-  Release is cut, the workflow's last step flips the merged desktop PR's label from
-  `autorelease: pending` to `autorelease: tagged` itself; a merged PR left `pending` makes every
-  later run abort with "untagged, merged release PRs outstanding".
+  lock ahead of `cargo test --locked`; the lock catches up in the next commit that builds the shell.
+  Merging it is the whole desktop release: release-please cuts no release for it
+  (`skip-github-release`, so nothing is public before the installers are), and the workflow's
+  desktop step tags the merged commit `desktop-vX.Y.Z` and starts `desktop-release.yml` on that
+  tag (next section). The tag is made with `GITHUB_TOKEN`, whose pushes start no workflow, so the
+  build is started by `workflow_dispatch`, the one event that token may trigger; on a tag ref it
+  is the same tag build a pushed tag gets, since every job goes by the ref. A re-run keeps an
+  existing tag and does not start a second build for a tag that has one. The step then flips the
+  PR's label from `autorelease: pending` to `autorelease: tagged`, as release-please would had it
+  cut the release; a merged PR left `pending` makes every later run abort with "untagged, merged
+  release PRs outstanding". Pushing a `desktop-v*` tag by hand still builds a release, for one
+  release-please did not prepare.
 
 Both packages are 0.x, so breaking changes bump the minor, not the major. With the default
 `GITHUB_TOKEN` the release PR gets no CI run; a `RELEASE_PLEASE_TOKEN` PAT secret fixes that.
+
+### Discord announcements
+
+Every web and desktop release is posted to Discord by `scripts/discord-release.ts`: one embed,
+titled and linked to the GitHub Release, holding the version's `CHANGELOG.md` section with the PR
+and commit links dropped, cut at Discord's 4,096-character limit with a count of the entries left
+out, and no mentions allowed. The web release is posted by the `announce` job in
+`release-please.yml`, run when release-please cuts the release; the desktop release by the
+`announce` job in `desktop-release.yml`, once `release` has attached the installers. Each is its own
+job, so a failed post re-runs alone. Neither can hang off `release: published`: a release made
+with `GITHUB_TOKEN` starts no other workflow.
+
+The channel is the `DISCORD_RELEASE_WEBHOOK_URL` repo secret, a webhook made under the channel's
+settings → Integrations → Webhooks, whose name and avatar the posts wear. Without it the jobs print
+the message and post nothing. To preview a post, or to announce a release by hand, run
+`node scripts/discord-release.ts --title 'Doop v0.15.0' --url <release page> --changelog CHANGELOG.md
+--version 0.15.0`, with the variable set to post. Tests: `discordRelease.test.ts`.
 
 ## Self-hosted server (Docker)
 
@@ -64,10 +88,11 @@ It never turns the train on.
 Driven by `.github/workflows/desktop-release.yml`; every desktop job shares the toolchain setup
 in `.github/actions/setup-desktop`:
 
-- Push a tag matching `desktop-v*` -> `dmg-macos` builds a universal (Apple Silicon + Intel) DMG
-  with `bunx tauri build --target universal-apple-darwin --bundles app,dmg`, `nsis-windows` builds
+- A `desktop-v*` tag (pushed by `release-please.yml` when a desktop release PR merges, or by
+  hand) -> `dmg-macos` builds a universal (Apple Silicon + Intel) DMG
+  of the Chromium shell with `desktop/scripts/macos-universal.sh` (below), `nsis-windows` builds
   `doop_<version>_x64-setup.exe` with `bunx tauri build --bundles nsis`, `linux` builds the
-  x64 AppImage, .deb and .rpm on `ubuntu-22.04` (the oldest runner, for a low glibc floor) with
+  x64 AppImage, .deb and .rpm on Ubuntu 22.04 (`blacksmith-4vcpu-ubuntu-2204`, the oldest image, for a low glibc floor) with
   `bunx tauri build --bundles deb,rpm,appimage`, and a final `release` job (`needs` all three)
   attaches them to one GitHub Release - so a tag is never published with an installer missing.
 - The AppImage is repacked after the build by `desktop/scripts/appimage-drop-wayland.sh` (pinned
@@ -130,10 +155,23 @@ in `.github/actions/setup-desktop`:
   desktop app; ⌘, (Ctrl+,) opens Settings (`SETTINGS_SHORTCUT`, `shellShortcutTarget`); read
   by physical key, from text fields and frames too. Web-only, no desktop release needed.
   Tests: `desktopTabShortcuts.test.ts`.
+- New canvas shortcut, shell only (a browser keeps the chord for its own new window and never shows
+  the page the key): ⌘N (Ctrl+N on Windows and Linux) makes a canvas and opens it from any page,
+  fields and frames included (`NEW_CANVAS_SHORTCUT` in `src/lib/actions/registry.ts`,
+  `newCanvasFromShortcut` in `src/lib/desktop.ts`). The page on screen claims the key
+  (`claimNewCanvas`): an open canvas makes it the way File → New canvas does, in that canvas's
+  workspace, or in the account's own space when they are not a member of it (`createCanvasBeside`),
+  and not while presenting; Home makes it the way its New canvas button does, in the workspace on
+  screen, with the upgrade wall for a workspace without a plan. Any other page gets a canvas of the
+  account's own in a new tab (`openNewCanvas`, the tab strip's +), which takes a signed-in account.
+  A press while a canvas is still being made is dropped. File → New canvas shows the chord in the
+  canvas menu, the palette, the shortcuts sheet and the macOS menu bar. Web-only, no desktop
+  release needed. Tests: `desktopNewCanvasShortcut.test.ts`, `createCanvasBeside.test.ts`.
 - Desktop app version is tracked separately from the root `package.json` and bumped by
-  release-please (see above); after the release PR merges, tag as `desktop-vX.Y.Z`.
+  release-please (see above); merging its release PR tags `desktop-vX.Y.Z` and builds it.
 - The macOS app is the Chromium (CEF) build in `desktop/src-tauri-chromium`; Windows and Linux
-  stay on the WebKit build. It ships as `doop` / `design.doop.desktop` with the executable
+  stay on the system-webview build in `desktop/src-tauri` (Tauri 2: WebView2, itself Chromium, on
+  Windows; WebKitGTK on Linux), which these notes call the WebKit build after its old macOS engine. It ships as `doop` / `design.doop.desktop` with the executable
   `doop-desktop`, exactly as the WebKit app did, so the updater swaps the bundle in place and
   relaunches it by its old path. The Tauri 3 CLI bundles CEF for one architecture at a time
   (its universal target ships one architecture's framework), so `dmg-macos` runs
@@ -168,11 +206,54 @@ OAuth requests for consent open `/oauth/consent`. The approval screen resolves t
 from a code bound to the signed-in account; `/api/mcp-consent/:code` handles approval and
 denial through better-auth. This also supports other MCP clients that request consent.
 
-`tests/claudeExtension.test.ts` extracts the actual archive outside the repository and checks
+`tests/claudeExtension.server.test.ts` extracts the actual archive outside the repository and checks
 tools, resources, OAuth and reconnecting against a fresh Doop server. Before releasing,
 also install it in Claude Desktop on macOS and Windows. Installation, build and release
 notes live in [`claude-extension/README.md`](../claude-extension/README.md). No directory
 submission or publication is performed by the build.
+
+## VS Code extension
+
+`vscode-extension/` is the Doop extension for VS Code and its forks (see its README), published as `doop.doop` by
+`.github/workflows/vscode-extension.yml`. Bump `version` in `vscode-extension/package.json`, merge, then push the
+tag `vscode-v<version>`: the workflow checks the tag matches, builds the VSIX, publishes it to the Visual Studio
+Marketplace (`VSCE_PAT` secret: an Azure DevOps token with Marketplace → Manage, all accessible organizations) and
+Open VSX, which Cursor, Windsurf and VSCodium read (`OVSX_PAT` secret), and attaches it to a GitHub Release. A store
+whose secret is missing is skipped with a warning. PRs touching the extension and manual runs build it and upload
+the VSIX as an artifact. The publisher (`doop` on marketplace.visualstudio.com/manage) and the Open VSX namespace
+(`ovsx create-namespace doop`) are made by hand, once. The extension id is also `EDITOR_EXTENSION_ID` in
+`shared/editorConnect.ts`, which the server checks sign-in links against. The server routes it needs (`/editor/*`)
+ship with the web app, so deploy the server before tagging.
+
+## doop CLI (npm)
+
+The doop CLI is the npm package `@doop-design/cli` (`bin`: `doop`), published by
+`.github/workflows/publish-cli.yml`. `bun run pack:cli` (`scripts/pack-doop-cli.mjs`) writes the package to
+`cli/dist`: the bundle Doop serves at `/cli/doop.mjs` (one build, `scripts/doop-cli-bundle.mjs`), its manifest
+`cli/package.json`, `cli/README.md` and the `LICENSE` where the repository has one.
+
+The CLI has its own version, in `cli/package.json`, as the desktop app and the editor extension have theirs: it
+is released when the CLI changes, not when the app's version does. `doop --version` prints it, from the npm
+package and from the file a server serves alike.
+
+To release: bump `version` in `cli/package.json`, merge, deploy the server if the CLI needs something new from
+it, then push the tag `cli-v<version>`. The workflow checks the tag matches, packs, runs the packed CLI and
+publishes. A manual run packs and uploads the package as an artifact without publishing. npm refuses a version
+that is already published.
+
+Publishing uses npm trusted publishing: the package's settings on npmjs.com name this repository and
+`publish-cli.yml` as its trusted publisher, and no npm token is stored as a secret. npm's conditions
+(docs.npmjs.com/trusted-publishers): a GitHub-hosted runner, which is why this job does not run on the self-hosted
+ones; npm 11.5.1 or newer, which the workflow installs; and a `repository.url` in the manifest that is the
+repository of the publishing workflow (`repository.url` in `cli/package.json`: moving the workflow to another
+repository means changing it too). Published from a private repository, the package carries no provenance.
+
+Done by hand, once: the `doop-design` organisation on npmjs.com; the first publish, since a trusted publisher is
+set on a package that exists (`bun run pack:cli`, then `npm publish ./cli/dist --access public` signed in as an
+owner of the organisation); and then, under the package's Settings → Trusted publishing, GitHub Actions with the
+organisation `doop-design`, this repository and the workflow file `publish-cli.yml`, allowing `npm publish` (a
+new configuration allows only `npm stage publish`, which waits for a maintainer's approval). A new configuration
+expires unless its first publish succeeds within two days, so set it up just before the first tagged release.
 
 ## Codex desktop setup
 
@@ -193,7 +274,7 @@ metadata, logo, and license. It needs no build artifact or release download. The
 **Connect AI → Cursor → Add to Cursor** uses Cursor's MCP install link for the current Doop
 instance and is available independently of marketplace publication.
 
-After local Cursor smoke testing, sync the plugin commit to public `kgoedecke/doop` through the
+After local Cursor smoke testing, sync the plugin commit to public `doop-design/doop` through the
 existing cherry-pick workflow. Confirm the root marketplace manifest and `cursor-plugin/` are
 present at the same paths. The OSS export script was removed; do not recreate a wipe-and-export
 step. This development repository is private and cannot serve as a public listing source. A maintainer submits the public repository

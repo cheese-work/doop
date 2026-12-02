@@ -55,4 +55,8 @@ export const webhooks: Catalog['webhooks'] = {
   removeConfirmTitle: 'Remover o webhook de {host}?',
   rotateConfirmDescription: 'Entregas assinadas com o segredo antigo deixam de ser verificadas.',
   removeWebhook: 'Remover webhook',
+
+  madeByAgent: 'Adicionado por {agent} via MCP · só {canvas}',
+  scopedToCanvas: 'Só {canvas}',
+  canvasGone: 'um canvas que não existe mais',
 }

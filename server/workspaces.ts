@@ -6,17 +6,20 @@ import { db } from './db/index.ts'
 import * as t from './db/schema.ts'
 import * as authSchema from './db/auth-schema.ts'
 import { store } from './store.ts'
+import { afterCommit, recordUndo } from './journal.ts'
 import * as billing from './billing.ts'
 import { mailerConfigured, sendMail } from './mailer.ts'
 import { dropWorkspaceFonts } from './fonts.ts'
 import { dropWorkspaceAgents } from './customAgents.ts'
+import { dropWorkspaceSkills } from './skills.ts'
 import { notifyUsers } from './userEvents.ts'
 import { avatarUrl } from '../shared/avatar.ts'
 import { billedSeats, isBillingInterval, isWorkspaceActive, parseSeats } from '../shared/billing.ts'
 import type { BillingInterval, WorkspaceStatus } from '../shared/billing.ts'
-import { isLibraryPublishPolicy, isWorkspaceRole } from '../shared/types.ts'
+import { isLibraryPublishPolicy, isLinkSharingPolicy, isWorkspaceRole } from '../shared/types.ts'
 import type {
   LibraryPublishPolicy,
+  LinkSharingPolicy,
   WorkspaceDetail,
   WorkspaceInvite,
   WorkspaceMember,
@@ -55,6 +58,9 @@ export interface WorkspaceRecord {
   billingEventAt: number | null
   /** who may publish to the component library; stored null for 'everyone' */
   libraryPublish: LibraryPublishPolicy
+  /** whether its canvases may be shared by link or listed in the gallery;
+   *  stored null for 'allowed' */
+  linkSharing: LinkSharingPolicy
   createdAt: number
   updatedAt: number
 }
@@ -94,6 +100,7 @@ export async function hydrateWorkspaces(): Promise<void> {
       cancelAtPeriodEnd: r.cancelAtPeriodEnd,
       billingEventAt: r.billingEventAt,
       libraryPublish: r.libraryPublish === 'admins' ? 'admins' : 'everyone',
+      linkSharing: r.linkSharing === 'off' ? 'off' : 'allowed',
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,
     })
@@ -120,7 +127,7 @@ export function isWorkspaceMember(workspaceId: string, userId: string | undefine
   return !!userId && !!members.get(workspaceId)?.has(userId)
 }
 
-export function roleOf(workspaceId: string, userId: string | undefined): WorkspaceRole | undefined {
+function roleOf(workspaceId: string, userId: string | undefined): WorkspaceRole | undefined {
   return userId ? members.get(workspaceId)?.get(userId)?.role : undefined
 }
 
@@ -163,7 +170,7 @@ export function planFor(userId: string): 'free' | 'team' {
   return 'free'
 }
 
-export function summaryFor(ws: WorkspaceRecord, viewerId: string): WorkspaceSummary {
+function summaryFor(ws: WorkspaceRecord, viewerId: string): WorkspaceSummary {
   return {
     id: ws.id,
     name: ws.name,
@@ -180,6 +187,7 @@ export function summaryFor(ws: WorkspaceRecord, viewerId: string): WorkspaceSumm
     ...(ws.currentPeriodEnd ? { currentPeriodEnd: ws.currentPeriodEnd } : {}),
     cancelAtPeriodEnd: ws.cancelAtPeriodEnd,
     libraryPublish: ws.libraryPublish,
+    linkSharing: ws.linkSharing,
     createdAt: ws.createdAt,
     updatedAt: ws.updatedAt,
   }
@@ -194,6 +202,14 @@ export function mayPublishLibrary(workspaceId: string, userId: string | undefine
   return hasRole(workspaceId, userId, 'admin')
 }
 
+/** May canvases in this workspace be shared beyond the team (a share link for
+ *  anyone, a Community listing)? A personal canvas (no workspace) and a
+ *  workspace that is gone restrict nothing. */
+export function linkSharingAllowed(workspaceId: string | undefined): boolean {
+  if (!workspaceId) return true
+  return records.get(workspaceId)?.linkSharing !== 'off'
+}
+
 /** Every workspace on the instance, for the admin's default-workspace pick. */
 export function listAll(): { id: string; name: string; memberCount: number }[] {
   return [...records.values()]
@@ -201,7 +217,7 @@ export function listAll(): { id: string; name: string; memberCount: number }[] {
     .map((ws) => ({ id: ws.id, name: ws.name, memberCount: members.get(ws.id)?.size ?? 0 }))
 }
 
-export function listFor(userId: string): WorkspaceSummary[] {
+function listFor(userId: string): WorkspaceSummary[] {
   return workspaceIdsFor(userId)
     .map((id) => records.get(id))
     .filter((ws): ws is WorkspaceRecord => !!ws)
@@ -211,7 +227,7 @@ export function listFor(userId: string): WorkspaceSummary[] {
 
 /* ---- writes ---- */
 
-export function createWorkspace(name: string, ownerId: string): WorkspaceRecord {
+function createWorkspace(name: string, ownerId: string): WorkspaceRecord {
   const now = Date.now()
   const ws: WorkspaceRecord = {
     id: nanoid(10),
@@ -228,6 +244,7 @@ export function createWorkspace(name: string, ownerId: string): WorkspaceRecord 
     cancelAtPeriodEnd: false,
     billingEventAt: null,
     libraryPublish: 'everyone',
+    linkSharing: 'allowed',
     createdAt: now,
     updatedAt: now,
   }
@@ -235,7 +252,7 @@ export function createWorkspace(name: string, ownerId: string): WorkspaceRecord 
   membersOf(ws.id).set(ownerId, { role: 'owner', addedAt: now })
   swallow(
     db.transaction(async (tx) => {
-      await tx.insert(t.workspaces).values({ ...ws, libraryPublish: null })
+      await tx.insert(t.workspaces).values({ ...ws, libraryPublish: null, linkSharing: null })
       await tx
         .insert(t.workspaceMembers)
         .values({ workspaceId: ws.id, userId: ownerId, role: 'owner', addedBy: ownerId, addedAt: now })
@@ -244,7 +261,7 @@ export function createWorkspace(name: string, ownerId: string): WorkspaceRecord 
   return ws
 }
 
-export function renameWorkspace(id: string, name: string): WorkspaceRecord | undefined {
+function renameWorkspace(id: string, name: string): WorkspaceRecord | undefined {
   const ws = records.get(id)
   if (!ws) return undefined
   ws.name = name
@@ -253,7 +270,7 @@ export function renameWorkspace(id: string, name: string): WorkspaceRecord | und
   return ws
 }
 
-export function setLibraryPublish(id: string, policy: LibraryPublishPolicy): WorkspaceRecord | undefined {
+function setLibraryPublish(id: string, policy: LibraryPublishPolicy): WorkspaceRecord | undefined {
   const ws = records.get(id)
   if (!ws) return undefined
   ws.libraryPublish = policy
@@ -267,9 +284,46 @@ export function setLibraryPublish(id: string, policy: LibraryPublishPolicy): Wor
   return ws
 }
 
+/* Who hears that a canvas went private without a request on that canvas: the
+   server's room, which tells open tabs and each connection its new role, and
+   closes the ones left without access. Registered at boot (server/index.ts),
+   since the room lives there. */
+let sharingClosed: (canvasId: string) => void = () => {}
+
+export function onCanvasSharingClosed(listener: (canvasId: string) => void) {
+  sharingClosed = listener
+}
+
+/** Allow or stop sharing the workspace's canvases beyond the team. Stopping
+ *  makes every canvas in it private at once: its share link goes back to no
+ *  access and it leaves the Community gallery, so allowing sharing again
+ *  re-opens nothing by itself. Returns the canvases it closed. */
+function setLinkSharing(id: string, policy: LinkSharingPolicy): string[] {
+  const ws = records.get(id)
+  if (!ws) return []
+  const before = { linkSharing: ws.linkSharing, updatedAt: ws.updatedAt }
+  ws.linkSharing = policy
+  ws.updatedAt = Date.now()
+  /* one write with the canvases it closes: undone together, stored together */
+  recordUndo(() => Object.assign(ws, before))
+  const updatedAt = ws.updatedAt
+  afterCommit(() =>
+    swallow(
+      db
+        .update(t.workspaces)
+        .set({ linkSharing: policy === 'off' ? 'off' : null, updatedAt })
+        .where(eq(t.workspaces.id, id)),
+    ),
+  )
+  if (policy === 'allowed') return []
+  const closed = store.closePublicSharing(id)
+  afterCommit(() => closed.forEach((canvasId) => sharingClosed(canvasId)))
+  return closed
+}
+
 /** Tear a workspace down: its canvases return to their owners' personal
  *  spaces (nothing is deleted), its subscription is canceled on Stripe. */
-export async function deleteWorkspace(id: string): Promise<void> {
+async function deleteWorkspace(id: string): Promise<void> {
   const ws = records.get(id)
   if (!ws) return
   if (billing.billingEnabled()) await billing.cancelSubscription(ws)
@@ -285,6 +339,7 @@ export async function deleteWorkspace(id: string): Promise<void> {
   })
   await dropWorkspaceFonts(id)
   await dropWorkspaceAgents(id)
+  await dropWorkspaceSkills(id)
   /* each canvas now has its owner's personal team; open rooms hear it. Lazy:
      actions depends on this module through the font library */
   const { announceTeam } = await import('./actions.ts')
@@ -302,7 +357,7 @@ export async function deleteWorkspace(id: string): Promise<void> {
  *  completed — the older one is cancelled so nobody is billed twice. */
 const billingChains = new Map<string, Promise<unknown>>()
 
-export function applySubscription(
+function applySubscription(
   id: string,
   patch: billing.SubscriptionPatch,
 ): Promise<{ ws: WorkspaceRecord; applied: boolean } | undefined> {
@@ -353,7 +408,7 @@ function setSeatsBought(ws: WorkspaceRecord, seatsBought: number): void {
   swallow(db.update(t.workspaces).set({ seatsBought }).where(eq(t.workspaces.id, ws.id)))
 }
 
-export function setCustomer(id: string, stripeCustomerId: string): void {
+function setCustomer(id: string, stripeCustomerId: string): void {
   const ws = records.get(id)
   if (!ws || ws.stripeCustomerId === stripeCustomerId) return
   ws.stripeCustomerId = stripeCustomerId
@@ -427,7 +482,7 @@ export function joinDefaultWorkspace(userId: string, workspaceId: string | null)
   return addMember(workspaceId, userId, 'member', ws.ownerId)
 }
 
-export function setRole(workspaceId: string, userId: string, role: WorkspaceRole): boolean {
+function setRole(workspaceId: string, userId: string, role: WorkspaceRole): boolean {
   const entry = members.get(workspaceId)?.get(userId)
   if (!entry) return false
   entry.role = role
@@ -490,7 +545,7 @@ async function listInvites(workspaceId: string): Promise<WorkspaceInvite[]> {
  *  ever verify, so in production such invites are refused up front (the
  *  same line ADMIN_EMAILS draws) and local development takes the address
  *  at face value. */
-export function unknownEmailInvitesAllowed(): boolean {
+function unknownEmailInvitesAllowed(): boolean {
   return mailerConfigured || !env.isProduction
 }
 
@@ -650,14 +705,19 @@ workspacesRouter.get('/:id', async (req, res) => {
 workspacesRouter.patch('/:id', (req, res) => {
   const ws = requireWorkspace(req, res, req.params.id, 'admin')
   if (!ws) return
-  /* a name, the library's publish setting, or both */
+  /* a name, the library's publish setting, link sharing, or any of them */
   const policy: unknown = req.body?.libraryPublish
   if (policy !== undefined && !isLibraryPublishPolicy(policy))
     return res.status(400).json({ error: 'libraryPublish must be everyone or admins' })
+  const linkSharing: unknown = req.body?.linkSharing
+  if (linkSharing !== undefined && !isLinkSharingPolicy(linkSharing))
+    return res.status(400).json({ error: 'linkSharing must be allowed or off' })
   const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 80) : ''
-  if (!name && policy === undefined) return res.status(400).json({ error: 'name required' })
+  if (!name && policy === undefined && linkSharing === undefined)
+    return res.status(400).json({ error: 'name required' })
   if (name) renameWorkspace(ws.id, name)
   if (policy !== undefined) setLibraryPublish(ws.id, policy)
+  if (linkSharing !== undefined && linkSharing !== ws.linkSharing) setLinkSharing(ws.id, linkSharing)
   res.json(summaryFor(ws, req.user!.id))
 })
 

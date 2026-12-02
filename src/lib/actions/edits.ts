@@ -38,6 +38,7 @@ import {
 } from '../layers'
 import { FLEX_ITEM_STYLE, flexItemStyle, groupStyle, planGroup, type GroupPlan } from '../groupLayout'
 import { isLayerLocked, saveFrameHtml, setFramesHidden, setLayersHidden, standaloneSelector } from '../layerEdits'
+import { groupableCanvasShapes, groupCanvasShapes, selectedCanvasGroup, ungroupCanvasGroup } from '../canvasGroups'
 import {
   alignBoxes,
   distributeEdges,
@@ -70,6 +71,18 @@ export function pickedLayers(): Picked | null {
   return { frame, selectors, standalone: selectors.length === 1 && standaloneSelector(frame) === selectors[0] }
 }
 
+/** ⌘G has something to group: layers inside one frame, or two or more
+ *  shapes on the canvas. */
+export function canGroup(): boolean {
+  return hasInnerPick() || !!groupableCanvasShapes(selectedFrames())
+}
+
+/** ⇧⌘G has something to ungroup: layers inside one frame, or a group of
+ *  shapes on the canvas. */
+export function canUngroup(): boolean {
+  return hasInnerPick() || !!selectedCanvasGroup()
+}
+
 /** Layers inside a frame (not a standalone shape) are picked. */
 export function hasInnerPick(): boolean {
   const p = pickedLayers()
@@ -94,7 +107,7 @@ const notice = (text: string) => useStore.getState().pushNotice(text)
 type FramePatch = Partial<Pick<Frame, 'x' | 'y' | 'width' | 'height' | 'rotation'>>
 
 /** Patch several frames as one undo step and one save each. */
-export function patchFrames(changes: { frame: Frame; patch: FramePatch }[]) {
+function patchFrames(changes: { frame: Frame; patch: FramePatch }[]) {
   const real = changes.filter(({ frame, patch }) =>
     (Object.keys(patch) as (keyof FramePatch)[]).some((k) => frame[k] !== patch[k]),
   )
@@ -144,12 +157,12 @@ async function arrangeLayers(p: Picked, place: (boxes: Box[]) => Spot[], min = 2
   if (items.length < min) return false
   const spots = place(items.map(({ info }) => info.rect))
   await Promise.all(
-    items.map(({ selector, info }, i) => {
+    items.map(async ({ selector, info }, i) => {
       const dx = spots[i]!.x - info.rect.x
       const dy = spots[i]!.y - info.rect.y
-      if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return null
+      if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return
       /* `move` places the layer's box in frame px, the space the boxes were read in */
-      return editElementGeometry(p.frame.id, selector, { kind: 'move', x: spots[i]!.x, y: spots[i]!.y })
+      await editElementGeometry(p.frame.id, selector, { kind: 'move', x: spots[i]!.x, y: spots[i]!.y })
     }),
   )
   return true
@@ -266,6 +279,9 @@ function pickAfterRewrite(frame: Frame, selectors: string[]) {
 /** ⌘G (and ⌥⌘G, "Frame selection"): the picked layers wrapped in one box. */
 export function groupSelection(kind: 'group' | 'frame'): boolean {
   const p = pickedLayers()
+  /* shapes on the canvas group into the frontmost one; framing them is not a thing yet */
+  const shapes = kind === 'group' && (!p || p.standalone) ? groupableCanvasShapes(selectedFrames()) : null
+  if (shapes) return groupCanvasShapes(shapes, t('actions.groupName'))
   if (!p || p.standalone || p.frame.locked) return false
   if (p.selectors.some((s) => isLayerLocked(p.frame, s))) return false
   void groupKeepingLayout(p, kind === 'group' ? t('actions.groupName') : t('actions.frameName'))
@@ -554,6 +570,11 @@ async function groupKeepingLayout(p: Picked, name: string) {
 /** ⇧⌘G / ⌘⌫: each picked box gives way to what it holds. */
 export function ungroupSelection(): boolean {
   const p = pickedLayers()
+  const canvasGroup = !p || p.standalone ? selectedCanvasGroup() : null
+  if (canvasGroup) {
+    void ungroupCanvasGroup(canvasGroup)
+    return true
+  }
   if (!p || p.standalone || p.frame.locked) return false
   void ungroupKeepingPlaces(p)
   return true
@@ -621,11 +642,11 @@ export async function addAutoLayout(): Promise<boolean> {
          first child's leading and the last one's trailing margin stay */
       const last = children.length - 1
       await Promise.all(
-        children.map((child, i) => {
+        children.map(async (child, i) => {
           const patch: StylePatch = {}
           if (i > 0) patch[lead] = '0px'
           if (i < last) patch[trail] = '0px'
-          return Object.keys(patch).length ? styleElement(frame.id, child, patch) : null
+          if (Object.keys(patch).length) await styleElement(frame.id, child, patch)
         }),
       )
       return true
@@ -676,7 +697,7 @@ export function removeAutoLayout(): boolean {
 /* ---- styles on the picked layers ---- */
 
 /** The same inline styles on every picked layer, saved as one edit. */
-export function styleEach(styles: StylePatch | ((info: ElementInfo) => StylePatch | null)): boolean {
+function styleEach(styles: StylePatch | ((info: ElementInfo) => StylePatch | null)): boolean {
   const p = pickedLayers()
   if (!p || p.frame.locked) return false
   for (const selector of p.selectors) {

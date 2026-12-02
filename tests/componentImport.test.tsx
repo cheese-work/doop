@@ -136,7 +136,9 @@ it('cannot be closed while an import runs', async () => {
   act(() => button('Import 1 component')!.click())
   expect(button('Importing…')).toBeDefined()
   expect(document.querySelector('[aria-label="Close"]')).toBeNull()
-  act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  act(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  })
   expect(onBack).not.toHaveBeenCalled()
   await act(async () => finish())
 })

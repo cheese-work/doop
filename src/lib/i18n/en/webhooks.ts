@@ -54,4 +54,8 @@ export const webhooks = {
   removeConfirmTitle: 'Remove the webhook for {host}?',
   rotateConfirmDescription: 'Deliveries signed with the old secret stop verifying.',
   removeWebhook: 'Remove webhook',
+
+  madeByAgent: 'Added by {agent} via MCP · only {canvas}',
+  scopedToCanvas: 'Only {canvas}',
+  canvasGone: 'a canvas that is gone',
 } as const

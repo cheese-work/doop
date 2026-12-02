@@ -1,0 +1,151 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+/* The reads only look; the writes these tests make are stubbed out of the database. */
+vi.mock('../server/db/persist.ts', () => ({
+  refreshAssetRefs: () => {},
+  saveFrame: () => {},
+  saveFrameNow: async () => {},
+  saveCanvas: () => {},
+  saveTask: () => {},
+  saveFeedback: () => {},
+  saveComment: () => {},
+  saveActivity: () => {},
+  saveDecision: () => {},
+  saveProposal: () => {},
+}))
+
+const actions = await import('../server/actions.ts')
+const { store } = await import('../server/store.ts')
+const { execTool, newRunState } = await import('../server/resident.ts')
+const { DEFAULT_ROLE_ID, roleName } = await import('../shared/agents.ts')
+
+/* A run on Kevin's canvas reads Ana's canvases: the one she shared by link, and the one she did not. */
+const KEVIN = 'kevin'
+const ANA = 'ana'
+const brandHtml = '<!doctype html><html><body><h1 style="color:#0177d3">Ana brand</h1></body></html>'
+const workHtml = '<!doctype html><html><body>work</body></html>'
+
+const actor = () => actions.resolveActor({ name: roleName(DEFAULT_ROLE_ID), kind: 'agent' })
+const person = (name: string) => actions.resolveActor({ name, kind: 'user' })
+
+let workId: string
+let sharedId: string
+let sharedFrameId: string
+let privateId: string
+let privateFrameId: string
+
+type RunOverrides = Parameters<typeof newRunState>[0]
+
+async function call(name: string, input: Record<string, unknown>, state: RunOverrides = { requesterId: KEVIN }) {
+  const result = await execTool({ type: 'tool_use', id: 't1', name, input }, workId, actor(), newRunState(state))
+  return { error: result.is_error === true, text: String(result.content) }
+}
+
+beforeEach(async () => {
+  actions.wire(
+    () => {},
+    () => {},
+  )
+  workId = store.createCanvas('Work', KEVIN).id
+  actions.createFrame(workId, { name: 'Home', width: 390, height: 844, html: workHtml, x: 0, y: 0 }, person('Kevin'))
+  sharedId = store.createCanvas('Ana brand', ANA).id
+  sharedFrameId = actions.createFrame(
+    sharedId,
+    { name: 'Brand hero', width: 1200, height: 630, html: brandHtml, x: 0, y: 0 },
+    person('Ana'),
+  )!.id
+  store.getCanvas(sharedId)!.linkAccess = 'view'
+  privateId = store.createCanvas('Ana private', ANA).id
+  privateFrameId = actions.createFrame(
+    privateId,
+    { name: 'Secret', width: 390, height: 844, html: brandHtml, x: 0, y: 0 },
+    person('Ana'),
+  )!.id
+  /* each canvas's tokens, made by a run on it */
+  await execTool(
+    {
+      type: 'tool_use',
+      id: 'seed',
+      name: 'create_tokens',
+      input: { tokens: [{ name: '--color-brand', type: 'color', value: '#0177d3' }] },
+    },
+    sharedId,
+    actor(),
+    newRunState({ requesterId: ANA }),
+  )
+})
+
+describe('the Doop Agent reads another canvas', () => {
+  it('reads its own canvas when no canvas_id is given', async () => {
+    const own = await call('get_canvas', {})
+    expect(own.error).toBe(false)
+    expect(JSON.parse(own.text)).toMatchObject({ id: workId, name: 'Work' })
+  })
+
+  it('reads a canvas the person who asked can view by its link', async () => {
+    const overview = await call('get_canvas', { canvas_id: sharedId })
+    expect(overview.error).toBe(false)
+    expect(JSON.parse(overview.text)).toMatchObject({
+      id: sharedId,
+      name: 'Ana brand',
+      frames: [{ id: sharedFrameId, name: 'Brand hero' }],
+    })
+    const tokens = await call('get_tokens', { canvas_id: sharedId })
+    expect(tokens.text).toContain('--color-brand')
+    const html = await call('get_frame_html', { frame_id: sharedFrameId })
+    expect(html.error).toBe(false)
+    expect(html.text).toContain('Ana brand')
+  })
+
+  it('is told to match that canvas, not to design with its tokens', async () => {
+    const elsewhere = JSON.parse((await call('get_canvas', { canvas_id: sharedId })).text) as { note: string }
+    expect(elsewhere.note).toContain('You are reading this canvas as a reference')
+    expect(elsewhere.note).not.toContain('use one by writing var(--name)')
+    expect(elsewhere.note).not.toContain('create_tokens before')
+    /* its own canvas is the one it designs on */
+    const own = JSON.parse((await call('get_canvas', {})).text) as { note: string }
+    expect(own.note).not.toContain('as a reference')
+  })
+
+  it('looks at a frame on that canvas', async () => {
+    /* a text-only model skips the render: what this checks is that the frame is reached */
+    const shot = await call('screenshot_frame', { frame_id: sharedFrameId }, { requesterId: KEVIN, vision: false })
+    expect(shot.error).toBe(false)
+    expect(shot.text).toContain('Brand hero')
+  })
+
+  it('refuses a canvas the person who asked cannot view', async () => {
+    const overview = await call('get_canvas', { canvas_id: privateId })
+    expect(overview).toEqual({
+      error: true,
+      text: `no canvas with id ${privateId} that the person you work for can view`,
+    })
+    expect((await call('get_tokens', { canvas_id: privateId })).error).toBe(true)
+    expect((await call('get_reference', { canvas_id: privateId, reference_id: 'any' })).error).toBe(true)
+    /* a frame out of reach answers as a missing one does */
+    const missing = await call('get_frame_html', { frame_id: 'nope' })
+    expect(await call('get_frame_html', { frame_id: privateFrameId })).toEqual(missing)
+    expect(missing.error).toBe(true)
+  })
+
+  it('reads as the account an automation is billed to, and as nobody without one', async () => {
+    const asPayer = await call('get_canvas', { canvas_id: privateId }, { payerId: ANA })
+    expect(asPayer.error).toBe(false)
+    expect(JSON.parse(asPayer.text)).toMatchObject({ id: privateId })
+    expect((await call('get_canvas', { canvas_id: sharedId }, {})).error).toBe(true)
+  })
+
+  it('never writes to the other canvas', async () => {
+    const edit = await call('edit_frame_html', { frame_id: sharedFrameId, old_str: 'Ana brand', new_str: 'Kevin' })
+    expect(edit.error).toBe(true)
+    expect(store.getFrame(sharedFrameId)!.html).toContain('Ana brand')
+    /* a write handed a canvas_id ignores it: the token lands on the run's own canvas */
+    const created = await call('create_tokens', {
+      canvas_id: sharedId,
+      tokens: [{ name: '--color-ink', type: 'color', value: '#111111' }],
+    })
+    expect(created.error).toBe(false)
+    expect(store.getTokens(workId).map((t) => t.name)).toEqual(['--color-ink'])
+    expect(store.getTokens(sharedId).map((t) => t.name)).toEqual(['--color-brand'])
+  })
+})

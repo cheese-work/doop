@@ -18,7 +18,8 @@ const server = serverArg || 'http://localhost:4400'
 export const TEST_ACCOUNT = { email: 'stress@doop.test', password: 'stress-test-pass-2026', name: 'Stress Tester' }
 
 let cookie = ''
-async function call(path, body, method = body ? 'POST' : 'GET') {
+async function call(path, body) {
+  const method = body ? 'POST' : 'GET'
   const res = await fetch(server + path, {
     method,
     headers: { 'content-type': 'application/json', cookie, origin: server },

@@ -70,7 +70,7 @@ implementation; the spec above describes the current behavior.
     `agent_preferences` in the same migration as task 1 if the rename is cheap; otherwise keep
     the table name and only widen the row. Add `shared/agentPreferences.ts`.
 11. **Settings → Agents.** `tests/settingsAgentsBrowser.test.ts` (Chromium, the pattern of
-    `authFormBrowser.test.ts`): the card shows the three-way `Segmented`, a pick calls `PUT`, the
+    `authForm.browser.test.ts`): the card shows the three-way `Segmented`, a pick calls `PUT`, the
     status label shows the resolver's label or its reason. Build the `SettingsCard` in
     `src/pages/Settings.tsx` under the `agent` pane; strings in `src/lib/i18n/en/settings.ts` and
     `pt-BR` (`tests/i18n.test.ts` guards the catalog).

@@ -6,7 +6,7 @@ import { db } from './db/index.ts'
 import { integrations } from './db/schema.ts'
 import { createAsset, fetchRemote } from './assets.ts'
 import { store } from './store.ts'
-import * as actions from './actions.ts'
+import { landImportFrame } from './canvasWrites.ts'
 import type { Actor, Frame } from '../shared/types.ts'
 import type { PullFilter } from '../shared/automations.ts'
 
@@ -32,7 +32,7 @@ export function metaEnabled(): boolean {
   return !!(env.META_APP_ID && env.META_APP_SECRET)
 }
 
-export function redirectUri(): string {
+function redirectUri(): string {
   return `${env.BETTER_AUTH_URL}/api/integrations/meta/callback`
 }
 
@@ -106,7 +106,7 @@ async function graph<T>(path: string, params: Record<string, string>, token?: st
 }
 
 /** Code → short-lived token → long-lived token. */
-export async function exchangeCode(code: string): Promise<{ token: string; expiresAt: number | null }> {
+async function exchangeCode(code: string): Promise<{ token: string; expiresAt: number | null }> {
   const appId = env.META_APP_ID ?? ''
   const appSecret = env.META_APP_SECRET ?? ''
   const short = await graph<{ access_token: string }>('/oauth/access_token', {
@@ -127,12 +127,12 @@ export async function exchangeCode(code: string): Promise<{ token: string; expir
   }
 }
 
-export interface AdAccount {
+interface AdAccount {
   id: string
   name: string
 }
 
-export async function fetchIdentity(token: string): Promise<{ name: string; accounts: AdAccount[] }> {
+async function fetchIdentity(token: string): Promise<{ name: string; accounts: AdAccount[] }> {
   const me = await graph<{ name?: string }>('/me', { fields: 'name' }, token)
   const accounts: AdAccount[] = []
   let after: string | undefined
@@ -345,7 +345,7 @@ export function toCreative(ad: GraphAd): AdCreative {
  *  64px previews; the full-size image lives behind the creative's image
  *  hash on the account's ad-image library. Creatives without a hash (video
  *  covers, some dynamic formats) get a re-sized thumbnail instead. */
-export async function resolveImages(token: string, accountId: string, ads: AdCreative[]): Promise<void> {
+async function resolveImages(token: string, accountId: string, ads: AdCreative[]): Promise<void> {
   const hashes = [...new Set(ads.map((a) => a.imageHash).filter((h): h is string => !!h))]
   const byHash = new Map<string, { url: string; width: number | null; height: number | null }>()
   for (let i = 0; i < hashes.length; i += 50) {
@@ -389,7 +389,7 @@ export async function resolveImages(token: string, accountId: string, ads: AdCre
   }
 }
 
-export async function fetchAds(token: string, accountId: string, filter: PullFilter): Promise<AdCreative[]> {
+async function fetchAds(token: string, accountId: string, filter: PullFilter): Promise<AdCreative[]> {
   const out: AdCreative[] = []
   let after: string | undefined
   while (out.length < MAX_ADS) {
@@ -497,6 +497,8 @@ export interface PullResult {
   /** ads already on the canvas from an earlier pull */
   skipped: number
   total: number
+  /** creatives whose frame could not be written */
+  failed: number
 }
 
 /** Land the account's creatives on the canvas as frames, one row grid below
@@ -524,6 +526,7 @@ export async function pullCreatives(input: {
   const bottom = canvas.frames.reduce((my, f) => Math.max(my, f.y + f.height), 0)
   const startY = canvas.frames.length ? bottom + 80 : 120
   const created: Frame[] = []
+  let failed = 0
   let y = startY
   let rowHeight = 0
   for (const [i, ad] of fresh.entries()) {
@@ -535,9 +538,10 @@ export async function pullCreatives(input: {
     const src = await keepImage(ad.imageUrl, input.canvasId, input.ownerId)
     const height = frameHeight(ad)
     rowHeight = Math.max(rowHeight, height)
-    const frame = actions.createFrame(
-      input.canvasId,
-      {
+    /* each creative its own write: one refused is counted, and the ones before it stand */
+    const landed = await landImportFrame('Meta pull', input.canvasId, {
+      type: 'create-frame',
+      input: {
         name: ad.name.slice(0, 80),
         x: 120 + column * (FRAME_W + GAP),
         y,
@@ -545,9 +549,12 @@ export async function pullCreatives(input: {
         height,
         html: creativeHtml(ad, src),
       },
-      input.actor,
-    )
-    if (frame) created.push(frame)
+      actor: input.actor,
+    })
+    if (!landed.ok) {
+      failed++
+      console.error(`[meta] creative ${ad.adId} not written:`, landed.error)
+    } else if (landed.result) created.push(landed.result)
   }
-  return { created, skipped: ads.length - fresh.length, total: ads.length }
+  return { created, skipped: ads.length - fresh.length, total: ads.length, failed }
 }

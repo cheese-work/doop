@@ -228,7 +228,9 @@ describe('TokensSection', () => {
       (el) => el.textContent?.trim() === 'Radius',
     )
     expect(item).toBeTruthy()
-    act(() => item!.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })))
+    act(() => {
+      item!.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))
+    })
     act(() => item!.click())
     expect(document.body.textContent).toContain('New Radius token')
     /* the next free stem-N name and the type's default value are prefilled */
@@ -254,7 +256,9 @@ describe('TokensSection', () => {
         (e) => e.textContent?.trim() === label,
       )
       if (!el) throw new Error(`no menu item “${label}”`)
-      act(() => el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })))
+      act(() => {
+        el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))
+      })
       act(() => el.click())
     }
     const rightClick = (label: string) =>
@@ -264,7 +268,9 @@ describe('TokensSection', () => {
         )
       })
     /* a double click on the name opens the rename too */
-    act(() => themeRow('dark').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
+    act(() => {
+      themeRow('dark').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    })
     expect(document.querySelector('input[aria-label="Rename dark"]')).toBeTruthy()
     act(() => {
       document

@@ -1,0 +1,236 @@
+/* What the editor and a frame's runtime say to each other: every `doop:*`
+   message, in both directions, with the fields it carries. Both sides
+   compile against these maps (src/lib/frameBridge.ts sends and listens for
+   the editor, commands.ts and the other runtime modules answer), so a
+   misspelt name or a renamed field is a type error on the side that got it
+   wrong, not a reply that is quietly undefined.
+
+   - FrameRequests: the editor asks, the runtime answers `doop:<name>-result`
+     with the request's reqId (frameBridge's `askFrameWindow`).
+   - FrameCommands: the editor tells the runtime, nothing comes back.
+   - FrameEvents: the runtime tells the editor on its own.
+   - RuntimePortMessage: keys, wheels and saves, which travel over the
+     private port (channel.ts), never as window messages.
+
+   Types only: nothing here is in the runtime's bundle. */
+
+import type { Interaction } from '../../shared/prototype'
+import type {
+  ElementInfo,
+  ElementMeasure,
+  FrameFill,
+  GeometryEdit,
+  InspectedLayer,
+  LayoutDrop,
+  PanelEditPhase,
+  PickedLayerEdit,
+  PlacementOrigin,
+  ScannedHotspot,
+  StylePatch,
+} from '../lib/frameBridge'
+import type { DropTarget, FlowPlacement } from '../lib/layers'
+import type { TextFormatCommand, TextFormatState } from '../lib/richText'
+import type { DrawingHit, HitInfo, HoverHit } from './hit'
+import type { PathInfo, PathQuery } from './paths'
+import type { Rect, Size } from './types'
+
+/** a message with nothing besides its type */
+type NoFields = Record<never, never>
+
+/** the editor's layers picked in this frame, one selector or a multi-pick's
+ *  list, which tell the runtime how deep in its groups a point lands */
+type Picked = { selected?: string | string[] }
+
+/** a request's id, echoed by its reply: frameBridge numbers its own, the prototype player names some */
+export type ReqId = number | string
+
+export interface FrameRequests {
+  /** the element summary the Design panel shows */
+  'doop:inspect': { send: { selector: string }; reply: { info: ElementInfo | null } }
+  /** the frame's own fill: what its root paints */
+  'doop:root-fill': { send: NoFields; reply: { fill: FrameFill | null } }
+  /** computed values, a text run's own where asked (what ⌥⌘C copies) */
+  'doop:computed': {
+    send: { selector: string; properties: string[]; fromTextRun: boolean }
+    reply: { values: Record<string, string> | null }
+  }
+  /** every pending save sent; answered over the private port, after those saves */
+  'doop:settle': { send: NoFields; reply: NoFields }
+  'doop:style': {
+    send: { selector: string; styles: StylePatch; uniformText: boolean }
+    reply: { ok: boolean; info: ElementInfo | null }
+  }
+  'doop:replace-image': {
+    send: { selector: string; image: NonNullable<ElementInfo['image']>; url: string }
+    reply: { ok: boolean; info: ElementInfo | null }
+  }
+  'doop:nudge': { send: { selectors: string[]; dx: number; dy: number }; reply: { ok: boolean } }
+  /** a Design panel edit across every picked layer, read back per layer except on begin and preview */
+  'doop:design-selection': {
+    send: { targets: PickedLayerEdit[]; phase: PanelEditPhase }
+    reply: { layers?: InspectedLayer[] }
+  }
+  'doop:geometry': { send: { selector: string; edit: GeometryEdit }; reply: { ok: boolean; info: ElementInfo | null } }
+  /** a scrub previewed locally, then saved once or put back */
+  'doop:style-gesture': {
+    send: { selector: string; phase: 'begin' | 'commit' | 'cancel'; followers: string[] }
+    reply: { info: ElementInfo | null }
+  }
+  /** show this document; `basis` is the edit a document built from one of the runtime's own was made from */
+  'doop:html': { send: { html: string; basis?: number }; reply: { outdated?: true } }
+  /** with `selectors`, whole layers (answered with their selectors afterwards); without, the edited text's selection */
+  'doop:text-format': {
+    send: { command: TextFormatCommand; selectors?: string[] }
+    reply: { selectors: string[] | null }
+  }
+  /** a wheel over a cover laid on the frame: the document scrolls as if it had it */
+  'doop:scroll-by': { send: { dx: number; dy: number }; reply: NoFields }
+  /** the Layers panel's rename; `elementId` stamps the id the saved document gave it, null takes it off */
+  'doop:rename': {
+    send: { selector: string; name: string | null; elementId?: string | null }
+    reply: { ok: boolean }
+  }
+  'doop:visibility': { send: { selector: string; hidden: boolean }; reply: { ok: boolean } }
+  'doop:lock': { send: { selector: string; locked: boolean }; reply: { ok: boolean } }
+  /** what a click at (x, y) picks; `grouped` picks a group as a whole */
+  'doop:probe': { send: { x: number; y: number; grouped?: boolean } & Picked; reply: { hit: HitInfo | null } }
+  'doop:link-hit': { send: { x: number; y: number }; reply: { href: string | null } }
+  /** a double-click: the layer one level into a picked group */
+  'doop:enter-group': { send: { x: number; y: number } & Picked; reply: { hit: HitInfo | null } }
+  'doop:context-hit': { send: { x: number; y: number } & Picked; reply: { hit: HitInfo | null } }
+  'doop:drawing-hit': {
+    send: { x: number; y: number; standalone?: boolean } & Picked
+    reply: { hit: DrawingHit | null }
+  }
+  'doop:move-hit': { send: { x: number; y: number } & Picked; reply: { hit: HitInfo | null } }
+  'doop:placement-origin': { send: NoFields; reply: { origin: PlacementOrigin } }
+  'doop:layer-placement': { send: { selector: string; target: DropTarget }; reply: { styles: FlowPlacement | null } }
+  /** where a drop at (x, y) puts the layer; `at` is where a drag draws its copy */
+  'doop:move-target': {
+    send: { selector: string; x: number; y: number; at?: Rect }
+    reply: { result: { free: boolean; drop: LayoutDrop | null } }
+  }
+  /** the editable path at a selector, or under a point */
+  'doop:path': { send: PathQuery; reply: { hit: PathInfo | null } }
+  /** the path editor draws its own copy: the original stays laid out, unpainted (null: painted again) */
+  'doop:path-editing': { send: { selector: string | null }; reply: NoFields }
+  'doop:drawing-moving': { send: { selector: string | null }; reply: NoFields }
+  'doop:hover': { send: { x: number; y: number } & Picked; reply: { hit: HoverHit | null } }
+  'doop:measure': {
+    send: { selector: string; x: number; y: number; selected: string[] }
+    reply: { measure: ElementMeasure | null }
+  }
+  /** the element behind a selector, as a click on it would pick it */
+  'doop:select': { send: { selector: string }; reply: { hit: HitInfo | null } }
+  /** where a selector's element is now: comment pins, outlines of a pick */
+  'doop:locate': {
+    send: { selector: string }
+    reply: { selector: string; rect: Rect | null; sizable: boolean; rotation: number; box: Size | null }
+  }
+  /** the live document with what an image export needs captured in; null when it could not be read */
+  'doop:snapshot': { send: NoFields; reply: { html: string | null } }
+  /** the prototype player's switch; answered once it has taken */
+  'doop:proto': { send: { on: boolean; hints?: boolean }; reply: { on: boolean } }
+  /** a key offered to the screen's own key interactions */
+  'doop:proto-key': { send: { key: string }; reply: { handled: boolean } }
+  'doop:proto-scan': { send: NoFields; reply: { items: ScannedHotspot[] } }
+}
+
+interface FrameCommands {
+  /** carries the private port (channel.ts) in its transfer list */
+  'doop:runtime-port': NoFields
+  /** ⌘Y: draw the document as outlines */
+  'doop:outlines': { on: boolean }
+  /** the margin the iframe grew by, which the body is inset by */
+  'doop:bleed': { px: number }
+  /** the canvas tool's cursor, worn over the document */
+  'doop:cursor': { cursor: string }
+  /** text editing on or off; on at a point starts there with its text selected */
+  'doop:edit': { on: boolean; x?: number; y?: number }
+  /** a ⌘-clicked #link: scroll to the element it names */
+  'doop:anchor': { id: string }
+  /** the player's missed click: flash where the hotspots are */
+  'doop:proto-hotspots': NoFields
+  /** session replay inside the frame (replay.ts) */
+  'doop:replay': { generation: number; options: Record<string, unknown> | null; url: string; snapshot: boolean }
+}
+
+interface FrameEvents {
+  /** the runtime runs; the editor answers with the private port */
+  'doop:frame-ready': NoFields
+  /** the document's look changed outside a render: what was measured is stale */
+  'doop:frame-updated': NoFields
+  /** the selected run inside an edited element changed */
+  'doop:text-selection': NoFields
+  /** which formats the edited text's selection wears */
+  'doop:text-state': { state: TextFormatState }
+  /** the element being edited, or null */
+  'doop:active': { hit: HitInfo | null }
+  /** Escape while editing text */
+  'doop:edit-esc': NoFields
+  /** Escape the document did not take */
+  'doop:esc': NoFields
+  /** a right-click in the document, in design px */
+  'doop:context-menu': { x: number; y: number }
+  /** the margin the document wants drawn outside its box */
+  'doop:bleed-want': { px: number }
+  /** a prototype trigger fired; `press` reverts on release */
+  'doop:proto-action': { interaction: Interaction; press: boolean; rect: Rect }
+  'doop:proto-release': NoFields
+}
+
+/** Messages of a map, each `{ type, ...fields }`, with whatever else every one carries. */
+type MessagesOf<Map, Fields, Extra = NoFields> = {
+  [K in keyof Map]: { type: K } & Extra & Fields[K & keyof Fields]
+}[keyof Map]
+
+type Sends = { [K in keyof FrameRequests]: FrameRequests[K]['send'] }
+type Replies = { [K in keyof FrameRequests as `${K}-result`]: FrameRequests[K]['reply'] }
+
+export type FrameRequestType = keyof FrameRequests
+
+/** what the editor posts to a frame's window */
+export type EditorMessage =
+  MessagesOf<FrameRequests, Sends, { reqId?: ReqId }> | MessagesOf<FrameCommands, FrameCommands>
+
+/** what a frame's runtime posts to the editor's window */
+export type FrameMessage = MessagesOf<Replies, Replies, { reqId?: ReqId }> | MessagesOf<FrameEvents, FrameEvents>
+
+export type EditorMessageOf<T extends EditorMessage['type']> = Extract<EditorMessage, { type: T }>
+type FrameMessageOf<T extends FrameMessage['type']> = Extract<FrameMessage, { type: T }>
+
+/** a request's reply, as the editor receives it */
+export type FrameReply<K extends FrameRequestType> = FrameMessageOf<`${K}-result`>
+
+/** a key the runtime relays from its own document */
+interface KeyRelay {
+  event: 'keydown' | 'keyup'
+  key: string
+  code: string
+  ctrlKey: boolean
+  metaKey: boolean
+  shiftKey: boolean
+  altKey: boolean
+  repeat: boolean
+}
+
+/** a wheel the runtime relays while its text is edited, in design px */
+interface WheelRelay {
+  event: 'wheel'
+  x: number
+  y: number
+  deltaX: number
+  deltaY: number
+  ctrlKey: boolean
+  metaKey: boolean
+  shiftKey: boolean
+}
+
+/** what travels over the private port */
+export type RuntimePortMessage =
+  | KeyRelay
+  | WheelRelay
+  /** the edited document; `edit` counts the runtime's edits, `discrete` keeps it out of a typing run */
+  | { event: 'edited'; html: string; discrete?: boolean; edit?: number }
+  /** `doop:settle` answered, after the saves it waited for */
+  | { event: 'settled'; reqId: ReqId | undefined }

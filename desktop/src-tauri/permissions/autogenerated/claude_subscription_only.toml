@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-claude-subscription-only"
+description = "Enables the claude_subscription_only command without any pre-configured scope."
+commands.allow = ["claude_subscription_only"]
+
+[[permission]]
+identifier = "deny-claude-subscription-only"
+description = "Denies the claude_subscription_only command without any pre-configured scope."
+commands.deny = ["claude_subscription_only"]

@@ -1,0 +1,223 @@
+import type { z } from 'zod'
+import * as actions from './actions.ts'
+import type { TOOL_SHAPES } from './agentToolShapes.ts'
+import { imagesForFrames } from './assets.ts'
+import { catalog, deletedComponentsInUse, libraryCatalog } from './componentActions.ts'
+import { usageByComponent } from './componentUsage.ts'
+import { customAgentsForCanvas } from './customAgents.ts'
+import { env } from './env.ts'
+import { existingStyle, existingStyleBrief } from './existingStyle.ts'
+import { fontsForCanvas } from './fonts.ts'
+import { describeSyncFlow, getSyncFlow } from './ingest.ts'
+import { store } from './store.ts'
+import { activeComponents } from '../shared/components.ts'
+import { describeTokens, NO_TOKENS_BRIEF, tokensBrief } from '../shared/designTokens.ts'
+import { describeLibrary, libraryBrief } from '../shared/fonts.ts'
+import type { FrameImage } from '../shared/imageDescriptions.ts'
+import type { Surface } from './inlineData.ts'
+import { canvasPages, framePageId } from '../shared/pages.ts'
+import type { Canvas, Frame, FrameApproval } from '../shared/types.ts'
+import { webFontFamilies, webFontsBrief } from '../shared/webFonts.ts'
+
+/**
+ * What `get_canvas` tells an agent about a canvas, for MCP agents (server/mcp.ts) and the Doop Agent
+ * (server/resident.ts) alike: its pages, its frames without their HTML, and what it already has to design with
+ * (tokens, components, fonts, style guides, pinned references). The notes name each surface's own tools.
+ */
+
+type CanvasOverviewInput = z.output<z.ZodObject<(typeof TOOL_SHAPES)['get_canvas']>>
+
+type CanvasOverview =
+  | {
+      ok: true
+      data: Record<string, unknown>
+      /** the frames listed, for MCP's in-conversation preview */
+      shown: Frame[]
+    }
+  | { ok: false; error: string }
+
+/** The tool each surface looks at a frame with. */
+const SCREENSHOT_TOOL: Record<Surface, string> = { mcp: 'get_frame_screenshot', resident: 'screenshot_frame' }
+
+/** Said once when any listed frame carries an image. */
+const imagesNote = (surface: Surface) =>
+  `Frames with \`images\` reference pictures people uploaded or pasted; each carries a \`description\` of what it shows (null while it is being written). Read them, and call ${SCREENSHOT_TOOL[surface]} on the relevant ones before designing. A frame that is nothing but one image is a reference pasted for you: leave it as it is and deliver in a separate frame. A design that uses images is an ordinary frame.`
+
+/** A frame as tool results list it: where it is and what state it is in, never its HTML. */
+export function frameSummary(
+  f: {
+    pageId?: string
+    id: string
+    name: string
+    x: number
+    y: number
+    width: number
+    height: number
+    updatedAt: number
+    updatedBy: string
+    html: string
+    demo?: boolean
+    hidden?: boolean
+    locked?: boolean
+    rotation?: number
+    approval?: FrameApproval | null
+  },
+  images?: FrameImage[],
+) {
+  return {
+    id: f.id,
+    pageId: f.pageId,
+    name: f.name,
+    approvalStatus: f.approval?.status ?? 'draft',
+    approval: f.approval ?? null,
+    ...(f.demo ? { demo: true } : {}),
+    ...(f.hidden ? { hidden: true } : {}),
+    ...(f.locked ? { locked: true } : {}),
+    x: f.x,
+    y: f.y,
+    width: f.width,
+    height: f.height,
+    ...(f.rotation ? { rotation: f.rotation } : {}),
+    updatedAt: new Date(f.updatedAt).toISOString(),
+    updatedBy: f.updatedBy,
+    ...(images?.length ? { images } : {}),
+    htmlBytes: f.html.length,
+    /* public render of the CURRENT design — downloadable/hotlinkable
+       (append &download, or .jpg?quality=90 for JPEG) */
+    image_url: `${env.BETTER_AUTH_URL}/i/${f.id}.png?scale=2`,
+  }
+}
+
+/** Said instead of the notes on designing with a canvas, when it is read for reference: its tokens, components and
+ *  fonts are named on it alone, and a frame elsewhere that names them gets nothing. */
+const REFERENCE_NOTE =
+  'You are reading this canvas as a reference, not designing on it. Its tokens, components and fonts are its own and do not exist on the canvas you design on: never write its var(--name) tokens or <doop-use> components there. Match its look with that canvas’s own instead: take its values (`tokens`, `existingStyle`, screenshots of its frames) into tokens there, with create_tokens for what it lacks, and build its components there, or bring one in with import_component when it is published in a shared library.'
+
+/** The canvas as `get_canvas` answers it. The canvas must be loaded: each frame's size is read from its HTML.
+ *  `reference`: the agent reads it to follow, while designing on another canvas (a Doop Agent run reading past its
+ *  own), so it is told how to match the canvas rather than how to design on it. */
+export async function canvasOverview(
+  c: Canvas,
+  { page_id, approval_status }: CanvasOverviewInput,
+  surface: Surface,
+  { reference = false }: { reference?: boolean } = {},
+): Promise<CanvasOverview> {
+  if (page_id && !canvasPages(c).some((page) => page.id === page_id))
+    return {
+      ok: false,
+      error: `No page ${page_id} on this canvas. Its pages are listed by get_canvas without page_id.`,
+    }
+  /* demo frames (the Doop welcome show, seeded examples) are product
+     content, not user work — hidden so agents never mistake them for
+     the canvas's established style */
+  const shown = c.frames.filter(
+    (f) =>
+      !f.demo &&
+      (!page_id || framePageId(c, f) === page_id) &&
+      (!approval_status || (f.approval?.status ?? 'draft') === approval_status),
+  )
+  const docs = store.getGuidelines(c.id)
+  const refs = store.getReferences(c.id)
+  const library = fontsForCanvas(c)
+  const customAgents = customAgentsForCanvas(c)
+  const sharedLibraries = libraryCatalog(c)
+  /* one pass over the canvas's frames answers for the catalog and for what was deleted */
+  const componentUsage = usageByComponent(c)
+  const deletedInUse = deletedComponentsInUse(c, componentUsage)
+  const tokens = store.getTokens(c.id)
+  const tokenThemes = store.getTokenThemes(c.id)
+  /* a canvas that already has a look: what its frames share, so new work reuses it */
+  const established = existingStyle(c)
+  /* design-synced canvases carry a flow map: real user navigation between
+     the synced screens — context a redesign must respect */
+  const flow = describeSyncFlow(await getSyncFlow(c), c.frames)
+  const images = await imagesForFrames(shown.map((f) => f.id))
+  const notes = reference
+    ? [
+        ...(images.size ? [imagesNote(surface)] : []),
+        REFERENCE_NOTE,
+        ...(refs.length
+          ? [
+              `This canvas has pinned style references — exemplar designs humans marked as "more like this". Call get_reference with canvas_id "${c.id}" on the relevant one.`,
+            ]
+          : []),
+      ]
+    : [
+        ...(images.size ? [imagesNote(surface)] : []),
+        ...(flow.length
+          ? [
+              'This canvas is synced from a live app and `flow` shows how its screens connect — including how often real users take each path. Do not bury or weaken elements that carry heavy navigation.',
+            ]
+          : []),
+        /* a run reads its own canvas's guides in its instructions and has no get_guidelines */
+        ...(docs.length && surface === 'mcp'
+          ? [
+              'This canvas has style guides. Call get_guidelines for each relevant one BEFORE designing — every frame must follow them.',
+            ]
+          : []),
+        ...(library.length ? [libraryBrief(library)] : []),
+        webFontsBrief(),
+        ...(tokens.length ? [tokensBrief(tokens, tokenThemes)] : established ? [] : [NO_TOKENS_BRIEF]),
+        ...(established ? [existingStyleBrief(established, { tokens: tokens.length > 0 })] : []),
+        ...(refs.length
+          ? [
+              'This canvas has pinned style references — exemplar designs humans marked as "more like this". Call get_reference on the relevant one and match its look (palette, type, spacing) in what you design.',
+            ]
+          : []),
+        ...(activeComponents(c.components).length
+          ? [
+              'This canvas has components. Anything they cover goes in through <doop-use> as shown in each entry’s usage, never redrawn by hand.',
+            ]
+          : []),
+        ...(deletedInUse.length
+          ? [
+              'deletedComponents lists components that were deleted while instances of them remain: those instances keep their look, follow nothing and read back as full markup. Leave them as they are unless asked; restore_component brings one back.',
+            ]
+          : []),
+      ]
+  return {
+    ok: true,
+    shown,
+    data: {
+      id: c.id,
+      name: c.name,
+      pages: canvasPages(c),
+      frames: shown.map((f) => frameSummary(f, images.get(f.id))),
+      guidelines: docs.map((d) => ({
+        name: d.name,
+        title: actions.guidelineTitle(d),
+        summary: actions.guidelineSummary(d),
+        bytes: d.markdown.length,
+      })),
+      references: refs.map((r) => ({
+        id: r.id,
+        title: r.title,
+        size: `${Math.round(r.width)}x${Math.round(r.height)}`,
+        htmlBytes: r.html.length,
+        pinnedBy: r.pinnedBy,
+      })),
+      ...(activeComponents(c.components).length
+        ? { components: catalog(c, activeComponents(c.components), componentUsage) }
+        : {}),
+      ...(deletedInUse.length ? { deletedComponents: deletedInUse } : {}),
+      ...(sharedLibraries.length ? { workspaceLibraries: sharedLibraries } : {}),
+      ...(library.length ? { fonts: describeLibrary(library) } : {}),
+      ...(customAgents.length
+        ? {
+            customAgents: customAgents.map((a) => ({
+              name: a.name,
+              mention: `@${a.id}`,
+              blurb: a.blurb,
+              ...(a.reviewer ? { reviewer: true } : {}),
+            })),
+          }
+        : {}),
+      webFonts: webFontFamilies(),
+      ...(tokens.length ? { tokens: describeTokens(tokens) } : {}),
+      ...(tokenThemes.length ? { tokenThemes } : {}),
+      ...(established ? { existingStyle: established } : {}),
+      ...(flow.length ? { flow } : {}),
+      ...(notes.length ? { note: notes.join(' ') } : {}),
+    },
+  }
+}

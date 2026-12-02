@@ -1,0 +1,63 @@
+// Dead-code check: `bun run knip`, gated in CI's lint job. It fails on an unused file, export,
+// type or dependency. Knip finds most entry points through its plugins (Vite, Vitest, Storybook,
+// drizzle, the package.json scripts); the ones listed here are those it cannot see, each loaded
+// by a path in a string. Anything kept although unused says why next to it.
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    // workers started as `new Worker(new URL('./x.mjs', import.meta.url))`
+    "server/stallWatcher.mjs",
+    // the Gemini cloud worker's own container (workers/gemini/Dockerfile)
+    "server/geminiCloudWorkerMain.ts",
+    // bundled by esbuild into every frame's srcdoc (src/frame-runtime/vitePlugin.ts)
+    "src/frame-runtime/main.ts",
+    // bundled by scripts/build-*.mjs
+    "cli/doop.ts",
+    "cli/doop-storybook.ts",
+    "vscode-extension/src/extension.ts",
+    "chrome-extension/*.js",
+    "scripts/**/*.{ts,mts,mjs}",
+    // the browser tests' fixture pages, built by tests/browser.ts through this config
+    "tests/fixtures.vite.config.ts",
+    "tests/fixtures/*.{html,ts}",
+  ],
+  "project": [
+    "src/**/*.{ts,tsx,css,mdx}",
+    "server/**/*.{ts,mjs}",
+    "shared/**/*.ts",
+    "cli/**/*.ts",
+    "tests/**/*.{ts,tsx}",
+    "scripts/**/*.{ts,mts,mjs}",
+    "vscode-extension/src/**/*.ts",
+    "chrome-extension/*.js",
+  ],
+  // An export only its own module uses is reported too: drop the `export` keyword instead.
+  "ignoreExportsUsedInFile": false,
+  "ignoreDependencies": [
+    // the VS Code extension host provides it at run time (types from @types/vscode)
+    "vscode",
+    // doop-storybook drives whichever of these the user's own project has installed
+    "playwright",
+    "puppeteer",
+    // run by path from node_modules: the Claude extension bundles it (scripts/build-claude-extension.mjs)
+    "mcp-remote",
+  ],
+  "ignoreBinaries": [
+    // system tools the CLI calls when present
+    "diff",
+    // @puppeteer/browsers' CLI (a puppeteer-core dependency), which CI installs Chrome with
+    "browsers",
+  ],
+  // tests/claudeExtension.server.test.ts runs the script by its path from the repository root, which
+  // knip reads as relative to the test
+  "ignoreUnresolved": ["scripts/build-claude-extension.mjs"],
+  "ignoreIssues": {
+    // RUN_SHORTCUT_HINT / isRunShortcut name the Present chord again on purpose: the automation
+    // editor's Run shares it
+    "src/lib/keys.ts": ["duplicates"],
+    // the UI primitives (shadcn-generated and the design system's own, DESIGN.md) keep their whole
+    // API (variants, prop types, sub-parts) exported, whether or not a screen uses all of it yet.
+    // This also hides an export there that nothing uses at all; an unused file is still reported.
+    "src/components/ui/**": ["exports", "types"],
+  },
+}

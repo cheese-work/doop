@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Canvas, Frame } from '../shared/types'
+import { DOOP_ATTR } from '../shared/doopAttrs'
 
 const updateFrame = vi.fn((_id: string, _patch: Partial<Frame>) => Promise.resolve())
 vi.mock('../src/lib/api', () => ({
@@ -15,7 +16,7 @@ vi.mock('../src/lib/frameBridge', () => ({
 }))
 
 const { useStore } = await import('../src/lib/store')
-const { buildLayerTree, isElementLocked, setElementLocked, LOCK_ATTR } = await import('../src/lib/layers')
+const { buildLayerTree, isElementLocked, setElementLocked } = await import('../src/lib/layers')
 const { deleteLayer, replaceLayerHtml, setLayerLocked, shiftLayer, toggleLockSelection } =
   await import('../src/lib/layerEdits')
 
@@ -46,9 +47,9 @@ describe('the layer lock attribute', () => {
   it('toggles data-doop-locked on the element and nothing else', () => {
     const html = page('<section><p>A</p></section><p>B</p>')
     const locked = setElementLocked(html, SECTION, true)
-    expect(locked).toContain(`<section ${LOCK_ATTR}="true"><p>A</p></section>`)
+    expect(locked).toContain(`<section ${DOOP_ATTR.locked}="true"><p>A</p></section>`)
     expect(locked).toContain('<p>B</p>')
-    expect(setElementLocked(locked!, SECTION, false)).not.toContain(LOCK_ATTR)
+    expect(setElementLocked(locked!, SECTION, false)).not.toContain(DOOP_ATTR.locked)
     expect(setElementLocked(html, 'body > nav:nth-of-type(9)', true)).toBeNull()
   })
 
@@ -97,7 +98,7 @@ describe('edits on a locked layer', () => {
 
   it('resume once the layer is unlocked', () => {
     expect(setLayerLocked(frame(html), SECTION, false)).toBe(true)
-    expect(liveHtml()).not.toContain(LOCK_ATTR)
+    expect(liveHtml()).not.toContain(DOOP_ATTR.locked)
     expect(deleteLayer(frame(liveHtml()), SECTION)).toBe(true)
     expect(liveHtml()).not.toContain('<section')
   })

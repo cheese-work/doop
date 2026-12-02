@@ -1,29 +1,21 @@
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import path from 'node:path'
-import type { TestProject } from 'vitest/node'
-import { startBrowserRig, type BrowserRig } from './browser.ts'
-import { buildTemplate } from './harness.ts'
+import { sweepLeftovers } from './leftovers.ts'
+import { requireNodeVersion } from './nodeVersion.ts'
 
-/* Runs once per vitest invocation, before any worker: the migrated PGlite
-   template every integration server is copied from (its own temp directory,
-   so overlapping runs in one checkout never see each other's files), and the
-   shared Chromium and the built fixtures' server the browser tests drive. */
-let dir: string
-let rig: BrowserRig | null = null
+/* Runs on every vitest invocation, whichever files it selects, so it holds only what every run
+   needs. What servers and Chromium need is each project's own setup (tests/globalSetup.server.ts,
+   tests/globalSetup.browser.ts), which vitest runs only when one of that project's files is
+   selected. */
 
-export async function setup(project: TestProject): Promise<void> {
-  dir = mkdtempSync(path.join(tmpdir(), 'doop-test-template-'))
-  const [, started] = await Promise.all([buildTemplate(dir), startBrowserRig()])
-  rig = started
-  project.provide('templateDir', dir)
-  project.provide(
-    'browserRig',
-    rig && { wsEndpoint: rig.wsEndpoint, fixtureOrigin: rig.fixtureOrigin, builtDir: rig.builtDir },
-  )
+/* what killed runs left behind, swept alongside the run rather than before it (tests/leftovers.ts) */
+let sweep: Promise<void> | undefined
+
+export function setup(): void {
+  requireNodeVersion()
+  sweep = sweepLeftovers()
 }
 
 export async function teardown(): Promise<void> {
-  rmSync(dir, { recursive: true, force: true })
-  await rig?.close()
+  /* the projects' teardowns run first, so a long backlog never keeps this run's own browser
+     and folders alive */
+  await sweep
 }

@@ -8,37 +8,34 @@ import { Tooltip } from './ui/tooltip'
 import { cn } from '@/lib/utils'
 import { useT } from '../lib/i18n'
 
-const topBarVariants = cva(
-  'z-40 flex flex-none items-center max-xs:h-[100px] max-xs:flex-wrap max-xs:content-center max-xs:gap-y-2 max-xs:py-2',
-  {
-    variants: {
-      variant: {
-        /* a full-width strip with a hairline under it (the automation editor) */
-        solid: 'h-14 gap-4 border-b border-line-soft bg-surface px-4 max-md:gap-2.5 max-md:px-3',
-        /* the canvas editor: no strip at all — floating pills over the
+const topBarVariants = cva('z-40 flex flex-none items-center', {
+  variants: {
+    variant: {
+      /* a full-width strip with a hairline under it (the automation editor) */
+      solid:
+        'h-14 gap-4 border-b border-line-soft bg-surface px-4 max-md:gap-2.5 max-md:px-3 max-xs:h-[100px] max-xs:flex-wrap max-xs:content-center max-xs:gap-y-2 max-xs:py-2',
+      /* the canvas editor: no strip at all — floating pills over the
            canvas, which shows through the transparent bar. The pills sit
            14px from the top edge, the same as from the left and right ones.
            Only the pills take the pointer; the gaps between them pan and
            select as canvas. */
-        canvas:
-          'pointer-events-none absolute inset-x-0 top-0 h-[50px] items-start gap-2.5 bg-transparent px-3.5 pt-3.5 max-md:h-14 max-md:items-center max-md:gap-2 max-md:px-3 max-md:pt-0 [&>*]:pointer-events-auto',
-        /* the canvas editor with docked panels: a solid strip over the
+      canvas:
+        'pointer-events-none absolute inset-x-0 top-0 h-[50px] items-start gap-2.5 bg-transparent px-3.5 pt-3.5 max-md:h-14 max-md:items-center max-md:gap-2 max-md:px-3 max-md:pt-0 [&>*]:pointer-events-auto',
+      /* the canvas editor with docked panels: a solid strip over the
            columns, the pills flat inside it. The leading folder glyph lines
            up with the Layers panel's own icon, 14px in. */
-        docked:
-          'absolute inset-x-0 top-0 h-11 items-center gap-2.5 border-b border-line-soft bg-surface pr-3.5 pl-0.5 [&_[data-slot=bar-pill]]:shadow-none',
-      },
+      docked:
+        'absolute inset-x-0 top-0 h-11 items-center gap-2.5 border-b border-line-soft bg-surface pr-3.5 pl-0.5 [&_[data-slot=bar-pill]]:shadow-none',
     },
-    defaultVariants: { variant: 'solid' },
   },
-)
+  defaultVariants: { variant: 'solid' },
+})
 
 /**
  * The top bar of a full-screen working surface — the canvas screen and the
  * automation editor share it, so a name field, a view switch and an action
- * cluster look and behave the same on both. Three tiers: desktop is one row
- * with the full action set, tablet folds text actions into a ••• sheet,
- * phone wraps to two rows with the name on top.
+ * cluster look and behave the same on both. The canvas folds actions into a ••• sheet on
+ * smaller screens. The automation editor wraps to two rows on phones.
  */
 export function TopBar({
   className,
@@ -90,13 +87,13 @@ export function TopBarTitle({
   const shownPlaceholder = placeholder ?? t('canvas.untitled')
   const [draft, setDraft] = useState<string | null>(null)
   const pillCls =
-    'h-7 rounded-[6px] px-1.5 font-sans text-[12.5px] font-medium hover:border-transparent hover:bg-paper-deep focus:border-transparent focus:bg-surface focus:shadow-elevation-1-focus md:text-[12.5px]'
+    'h-7 rounded-row px-1.5 font-sans text-body font-medium hover:border-transparent hover:bg-paper-deep focus:border-transparent focus:bg-surface focus:shadow-elevation-1-focus md:text-body'
   if (loading)
     return (
       <span
         className={cn(
           titleCls,
-          pill ? 'px-1.5 text-[12.5px] font-medium' : 'px-2 py-[5px] font-display text-[15px] font-semibold',
+          pill ? 'px-1.5 text-body font-medium' : 'px-2 py-[5px] font-display text-lead font-semibold',
         )}
       >
         …
@@ -108,7 +105,7 @@ export function TopBarTitle({
         className={cn(
           titleCls,
           'truncate',
-          pill ? 'px-1.5 text-[12.5px] font-medium' : 'px-2 py-[5px] font-display text-[15px] font-semibold',
+          pill ? 'px-1.5 text-body font-medium' : 'px-2 py-[5px] font-display text-lead font-semibold',
         )}
       >
         {value || shownPlaceholder}
@@ -155,7 +152,7 @@ export function BarPill({ className, ...props }: React.ComponentProps<'div'>) {
     <div
       data-slot="bar-pill"
       className={cn(
-        'flex h-9 min-w-0 items-center gap-0.5 rounded-[10px] bg-surface px-1 text-[12px] text-ink-soft shadow-ring',
+        'flex h-9 min-w-0 items-center gap-0.5 rounded-pill bg-surface px-1 text-label text-ink-soft shadow-ring',
         className,
       )}
       {...props}
@@ -165,15 +162,15 @@ export function BarPill({ className, ...props }: React.ComponentProps<'div'>) {
 
 /** A quiet text-and-icon action inside a BarPill. */
 export const barPillBtn =
-  'h-[30px] gap-[7px] rounded-[8px] px-2.5 text-[12px] font-medium text-ink hover:bg-paper-deep hover:text-ink [&_svg]:text-ink-soft'
+  'h-[30px] gap-[7px] rounded-control px-2.5 text-label font-medium text-ink hover:bg-paper-deep hover:text-ink [&_svg]:text-ink-soft'
 /** An icon-only action inside a BarPill. */
 export const barPillIconBtn =
-  'size-[30px] rounded-[8px] p-0 text-ink-soft hover:bg-paper-deep hover:text-ink disabled:opacity-40'
+  'size-[30px] rounded-control p-0 text-ink-soft hover:bg-paper-deep hover:text-ink disabled:opacity-40'
 
 /* the bar's button sizes, so every screen's actions line up */
-export const barGhostBtn = 'h-9 rounded-[10px] bg-surface px-3.5 text-[12.5px] font-medium hover:bg-paper-deep'
-export const barIconBtn = 'size-9 rounded-[10px] bg-surface hover:bg-paper-deep disabled:opacity-40'
-export const barPrimaryBtn = 'h-9 rounded-[10px] px-3.5 text-[12.5px] font-medium'
+export const barGhostBtn = 'h-9 rounded-pill bg-surface px-3.5 text-body font-medium hover:bg-paper-deep'
+export const barIconBtn = 'size-9 rounded-pill bg-surface hover:bg-paper-deep disabled:opacity-40'
+export const barPrimaryBtn = 'h-9 rounded-pill px-3.5 text-body font-medium'
 /** The primary action in the docked bar, where the pills are flat: the
  *  same 30px as the actions beside it. */
-export const barPrimaryCompactBtn = 'h-[30px] gap-[7px] rounded-[8px] px-2.5 text-[12px] font-medium'
+export const barPrimaryCompactBtn = 'h-[30px] gap-[7px] rounded-control px-2.5 text-label font-medium'

@@ -225,7 +225,7 @@ function checksum(data: Uint8Array): number {
 }
 
 /** Assemble tables into one sfnt file, directory sorted by tag. */
-export function buildSfnt(tables: Table[], cff: boolean): Uint8Array {
+function buildSfnt(tables: Table[], cff: boolean): Uint8Array {
   const sorted = [...tables].sort((a, b) => (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0))
   const count = sorted.length
   const searchRange = 2 ** Math.floor(Math.log2(count)) * 16

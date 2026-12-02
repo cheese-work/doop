@@ -13,6 +13,11 @@ export interface Me {
   plan: 'free' | 'team'
   /** whether this server sells plans; without it nothing offers an upgrade */
   billing: boolean
+  /** whether this server takes feedback notes; without it no Feedback button */
+  feedback?: boolean
+  /** whether the sign-in email can be changed here (server/emailChange.ts):
+   *  false on a production server with no SMTP, where its links reach nobody */
+  emailChange?: boolean
   /** set when this session is an admin viewing as someone else. The rest of
    *  this object then describes the person being viewed, not the admin —
    *  impersonation replaces the session cookie outright — so this flag is the
@@ -41,7 +46,7 @@ export function offersUpgrade(me: Me | null | undefined): boolean {
   return !!me && me.billing && me.plan !== 'team'
 }
 
-export function loadMe(key: string): Promise<Me> {
+function loadMe(key: string): Promise<Me> {
   if (cache?.key !== key) {
     const promise = fetch('/api/me').then((r) => {
       if (!r.ok) throw new Error(`me ${r.status}`)

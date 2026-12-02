@@ -12,6 +12,7 @@ import { AgentTile } from './AgentIcon'
 import { AccountMenu } from './DashShell'
 import { offersUpgrade, useMe } from '../lib/me'
 import { openUpgrade } from '../lib/upgrade'
+import { offersFeedback, openFeedback } from '../lib/feedback'
 import { CanvasSearchModal } from './CanvasSearchModal'
 import { ConnectModal } from './ConnectModal'
 import { NativeAppCard } from './NativeAppPromo'
@@ -39,6 +40,7 @@ import {
   UsersIcon,
   WebIcon,
   WorkflowIcon,
+  MegaphoneIcon,
   RocketIcon,
 } from './ui/icons'
 
@@ -47,13 +49,13 @@ import {
  * workspaces, explore, resources and agents in 12.5px rows, a search palette
  * and a collapse control up top, and the account face at the bottom. Every
  * dashboard page mounts the same one, so the chrome cannot drift between
- * Home, Automations, Integrations, Community, Workspace and Admin. Its rows
- * are the rail density of the dash primitives (ui/dash.tsx), which Settings
- * also draws its own rail from.
+ * Home, Automations, Integrations, Community and Workspace. Its rows are the
+ * rail density of the dash primitives (ui/dash.tsx), which Settings and Admin
+ * draw their own rails from, ending on the same RailFooter.
  *
  * It owns the search palette, the connect-an-agent modal and its collapsed
- * state (remembered per browser). A page that needs its own group — the
- * admin indexes — passes it as children, and it lands after Resources.
+ * state (remembered per browser). A page that needs its own group passes it
+ * as children, and it lands after Resources.
  *
  * The workspace in view opens under its row: its canvases, people and fonts,
  * plus plan & billing and settings for its owner and admins. On the
@@ -125,9 +127,7 @@ export function AppRail({
   children?: ReactNode
 }) {
   const t = useT()
-  const { data: session } = authClient.useSession()
-  const me = useMe(session?.user.id)
-  const offerUpgrade = offersUpgrade(me)
+  const { feedback, upgrade } = useRailOffers()
   const [own, setOwn] = useState<RailLists | null>(() => lastLists)
   const needsOwn = canvases === undefined || workspaces === undefined
   useEffect(() => {
@@ -147,10 +147,6 @@ export function AppRail({
   const [open, setOpen] = useState(readRailOpen)
   const drawer = useRailDrawer((s) => s.open)
   const setDrawer = useRailDrawer((s) => s.setOpen)
-  const upgrade = () => {
-    setDrawer(false)
-    openUpgrade({ source: 'rail' })
-  }
   const setMounted = useRailDrawer((s) => s.setMounted)
   /* tells DashHeader a rail is here to open; before paint, so the phone's
      brand row does not pop in a frame after the rest of the header */
@@ -373,7 +369,12 @@ export function AppRail({
         </>
       ) : null}
       <div className="mt-auto flex flex-col items-center gap-2 pt-4">
-        {offerUpgrade && (
+        {feedback && (
+          <IconButton aria-label={t('shell.sendFeedback')} title={t('shell.sendFeedback')} onClick={feedback}>
+            <MegaphoneIcon size="rail" />
+          </IconButton>
+        )}
+        {upgrade && (
           <IconButton aria-label={t('plans.upgradeToPro')} title={t('plans.upgradeToPro')} onClick={upgrade}>
             <RocketIcon size="rail" className="text-brand" />
           </IconButton>
@@ -562,22 +563,7 @@ export function AppRail({
         </DashNavItem>
       </div>
 
-      {/* the desktop app, on a computer's browser only; the phone drawer
-          leaves it to the App Store sheet */}
-      <div className="mt-auto flex flex-col pt-4">
-        {!inDrawer && <NativeAppCard className="mb-3" />}
-        {/* the one way to Pro that is always in view: people looked for it
-            and found only "Create workspace" */}
-        {offerUpgrade && (
-          <Button size="bar" className="mb-3 w-full justify-center" onClick={upgrade}>
-            <RocketIcon size="rail" className="text-brand" /> {t('plans.upgradeToPro')}
-          </Button>
-        )}
-        <div className="flex items-center gap-2.5 px-1">
-          <AccountMenu face side="top" align="start" />
-          <AccountName />
-        </div>
-      </div>
+      <RailFooter inDrawer={inDrawer} />
     </div>
   )
 
@@ -610,13 +596,61 @@ export function AppRail({
   )
 }
 
+/* feedback and the way to Pro, each null when this account is not offered
+   it; both put the phone drawer away before their modal opens */
+function useRailOffers() {
+  const { data: session } = authClient.useSession()
+  const me = useMe(session?.user.id)
+  const setDrawer = useRailDrawer((s) => s.setOpen)
+  return {
+    feedback: offersFeedback(me)
+      ? () => {
+          setDrawer(false)
+          openFeedback()
+        }
+      : null,
+    upgrade: offersUpgrade(me)
+      ? () => {
+          setDrawer(false)
+          openUpgrade({ source: 'rail' })
+        }
+      : null,
+  }
+}
+
+/**
+ * The foot of a full-width rail: the desktop-app card, feedback, the way to
+ * Pro and the account row (face, name, chevron). The app rail ends on it, and
+ * so do Settings and Admin, which draw their own rails, so every rail closes
+ * the same way.
+ */
+export function RailFooter({ inDrawer = false }: { inDrawer?: boolean }) {
+  const t = useT()
+  const { feedback, upgrade } = useRailOffers()
+  return (
+    <div className="mt-auto flex flex-col pt-4">
+      {/* the desktop app, on a computer's browser only; the phone drawer
+          leaves it to the App Store sheet */}
+      {!inDrawer && <NativeAppCard className="mb-3" />}
+      {feedback && (
+        <DashNavItem density="rail" className="mb-3" icon={<MegaphoneIcon size="rail" />} onClick={feedback}>
+          {t('shell.feedback')}
+        </DashNavItem>
+      )}
+      {/* the one way to Pro that is always in view: people looked for it
+          and found only "Create workspace" */}
+      {upgrade && (
+        <Button size="bar" className="mb-3 w-full justify-center" onClick={upgrade}>
+          <RocketIcon size="rail" className="text-brand" /> {t('plans.upgradeToPro')}
+        </Button>
+      )}
+      <AccountMenu named side="top" align="start" />
+    </div>
+  )
+}
+
 /** the DashLayout column spec that lets the rail set its own width */
 export const railLayout = 'md:grid-cols-[auto_1fr]'
-
-function AccountName() {
-  const { data: session } = authClient.useSession()
-  return <span className="truncate text-body text-ink-soft">{session?.user.name}</span>
-}
 
 function Rule() {
   return <div className="my-2 h-px w-6 bg-line" />

@@ -487,9 +487,12 @@ describe('queue failure regressions', () => {
       expect(Date.now() - started).toBeLessThan(1500)
       expect(read).toHaveBeenCalledWith(expect.any(String), signal)
       finish(png)
-      await new Promise((resolve) => setTimeout(resolve, 20))
+      /* the late read settles a promise nothing waits on any more; a model call it started would
+         come before the one the next description makes, so the count after that shows it */
+      await new Promise((resolve) => setImmediate(resolve))
       expect(mocks.run).not.toHaveBeenCalled()
       expect(await describeAsset(asset.id)).toBe('described')
+      expect(mocks.run).toHaveBeenCalledTimes(1)
     } finally {
       read.mockRestore()
     }
