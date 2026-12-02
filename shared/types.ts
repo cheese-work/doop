@@ -91,6 +91,34 @@ export interface FrameVersion extends FrameVersionInfo {
   html: string
 }
 
+/** One frame as a page snapshot recorded it; HTML is stored once per hash. */
+export interface SnapshotFrame {
+  frameId: string
+  name: string
+  x: number
+  y: number
+  width: number
+  height: number
+  hidden?: boolean
+  locked?: boolean
+  deleted: boolean
+  hash: string
+  htmlBytes: number
+}
+
+/** A pinned snapshot of a whole page. */
+export interface PageSnapshot {
+  id: string
+  canvasId: string
+  pageId: string
+  pageName: string
+  name: string
+  author: string
+  authorKind?: ActorKind
+  createdAt: number
+  frames: SnapshotFrame[]
+}
+
 export interface CanvasMeta {
   id: string
   name: string
@@ -154,6 +182,17 @@ export interface CanvasPageInfo {
    *  background route or MCP tool; page-list saves keep it, as they keep
    *  the flow start. */
   background?: string
+  /** Multica issue linked to the page, owned by a member or derived from its Design URL. */
+  issueId?: string
+  issueSource?: 'member' | 'design'
+  /** Project ledger pages and finished pages are not default write targets. */
+  ledger?: true
+  finished?: { at: number; by: string }
+}
+
+export interface DeletedPage {
+  page: CanvasPageInfo
+  deletedAt: number
 }
 
 /** A ruler guide: an infinite line on one page of a canvas, in world px.
@@ -195,6 +234,8 @@ export interface Canvas {
    *  can open it, on top of the owner and invited members. Unset = the
    *  owner's personal space. */
   workspaceId?: string
+  /** Server-owned Multica project binding. */
+  projectId?: string
   /** set while the owner lists this canvas in the community gallery. The
    *  gallery shows previews and hands out copies — it never opens the
    *  canvas itself, so publishing does not change who can edit it. */

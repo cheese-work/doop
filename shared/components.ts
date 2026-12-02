@@ -9,7 +9,24 @@
  * Spec: .context/specs/components.md.
  */
 
-import { DOOP_ATTR_PREFIX } from './doopAttrs.ts'
+import { DOOP_ATTR, DOOP_ATTR_PREFIX } from './doopAttrs.ts'
+
+// Keep the component module's public attribute names for existing server callers.
+export const COMPONENT_ATTR = DOOP_ATTR.component
+export const INSTANCE_ATTR = DOOP_ATTR.instance
+export const REV_ATTR = DOOP_ATTR.rev
+export const PROPS_ATTR = DOOP_ATTR.props
+export const OVERRIDES_ATTR = DOOP_ATTR.overrides
+export const PART_ATTR = DOOP_ATTR.part
+export const SLOT_ATTR = DOOP_ATTR.slot
+export const SLOT_SUGGEST_ATTR = DOOP_ATTR.slotSuggest
+export const BIND_ATTR = DOOP_ATTR.prop
+export const IF_ATTR = DOOP_ATTR.if
+export const CSS_ATTR = DOOP_ATTR.componentCss
+export const HEAD_ATTR = DOOP_ATTR.componentHead
+export const SOURCE_CSS_ATTR = DOOP_ATTR.componentSource
+export const DETACHED_ATTR = DOOP_ATTR.detachedFrom
+export const DETACHED_CSS_ATTR = DOOP_ATTR.detachedCss
 
 export const USE_TAG = 'doop-use'
 export const MAX_COMPONENTS = 500
