@@ -19,6 +19,7 @@ import {
   type PartOverride,
 } from '../shared/components.ts'
 import type { Actor, Canvas, Frame } from '../shared/types.ts'
+import { NO_OPEN_PAGE } from './store.ts'
 import { decodeQuotes, familyKey, fontFaceRule, usesFamily, type CustomFont } from '../shared/fonts.ts'
 import { fontsForCanvas } from './fonts.ts'
 import * as actions from './actions.ts'
