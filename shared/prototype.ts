@@ -20,13 +20,21 @@ import { DOOP_ATTR } from './doopAttrs.ts'
  * (`position`, `offset`, `closeOutside` and `backdrop` in the JSON form).
  */
 
-const PROTO_TRIGGERS = ['click', 'hover', 'press', 'delay', 'key'] as const
+export const PROTO_TRIGGERS = ['click', 'hover', 'press', 'delay', 'key'] as const
 export type ProtoTrigger = (typeof PROTO_TRIGGERS)[number]
 
-const PROTO_ACTIONS = ['navigate', 'back', 'overlay', 'swap-overlay', 'close-overlay', 'scroll-to', 'url'] as const
+export const PROTO_ACTIONS = [
+  'navigate',
+  'back',
+  'overlay',
+  'swap-overlay',
+  'close-overlay',
+  'scroll-to',
+  'url',
+] as const
 export type ProtoAction = (typeof PROTO_ACTIONS)[number]
 
-const PROTO_TRANSITIONS = [
+export const PROTO_TRANSITIONS = [
   'instant',
   'dissolve',
   'slide-left',
@@ -90,8 +98,15 @@ export function overlaySettings(i: Pick<Interaction, 'overlay'>): OverlaySetting
 export const DEFAULT_PROTO_DURATION = 300
 export const MAX_PROTO_DURATION = 5000
 export const MAX_PROTO_DELAY = 600_000
+export const PROTO_ATTRS = {
+  on: DOOP_ATTR.on,
+  action: DOOP_ATTR.action,
+  transition: DOOP_ATTR.transition,
+  duration: DOOP_ATTR.duration,
+  interactions: DOOP_ATTR.interactions,
+} as const
 /** Matches every element that may carry an interaction. */
-export const PROTO_SELECTOR = `[${DOOP_ATTR.on}],[${DOOP_ATTR.interactions}]`
+export const PROTO_SELECTOR = `[${PROTO_ATTRS.on}],[${PROTO_ATTRS.interactions}]`
 
 export interface Interaction {
   trigger: ProtoTrigger
