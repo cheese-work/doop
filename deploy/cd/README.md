@@ -80,6 +80,23 @@ on C00, once; no job creates it.
 
 Every failure leaves the marker `armed` or `suspended`, so the train stops until a lift. Lifting is `cd-deploy.yml` mode `lift` (below).
 
+### One CD deploy run at a time (busy check, CHE-9955)
+
+The C00 jobs share group `c00-deploy-doop`, which keeps one pending job and cancels the older one. So a run never
+joins it behind another: a CD deploy run is one unit of work whatever its mode (train, recovery or lift). Of two
+runs the smaller run id goes first.
+
+- A **train** run (schedule or schedule backup) lists the CD deploy runs that are queued, in progress, waiting (the
+  readback delay) or pending, and skips with `skip_reason=busy` if one has a smaller id. A list it cannot read is a
+  refusal (`unreadable`), never "not busy". Recovery is a human override and skips the check. A rerun is refused as before.
+- A **lift** runs the hosted job `lift-admit` first, the same check, but it refuses (red) rather than skips; only then
+  does the `lift` job join the C00 group. This closes run 45664851732, where a lift cancelled a pending deploy.
+  A lift is attempt 1 only, as a train run is: `lift-admit` refuses a rerun, and the `lift` job's own `if`
+  (`github.run_attempt == 1`) skips a rerun of failed jobs that reuses an earlier green `lift-admit`. A rerun keeps its
+  run id, so the id order alone cannot tell it from a first attempt. Dispatch a new lift instead.
+- `skip_reason` (`busy`, `armed`, `suspended`, `unreadable`, `current`, `off`, `other`) is written by `decide` and by
+  `recheck --op pre-arm`, exposed as a job output of `resolve` and `deploy`, and stored in `deploy-evidence.json`.
+
 ### The audited lift (`cd-deploy.yml` mode `lift`, S3b, C-10.6 and C-10.7)
 
 The only way from `armed:*` or `suspended:*` back to `clear:*`. Dispatch only, with `mode=lift` and one lift input, `decision_id`, the id of
@@ -232,6 +249,8 @@ The decisions are pure functions in `scripts/cd-watch.mjs`, tested in `tests/cdW
   `mode=train`, `schedule_backup=true`, made with the workflow token (`github-actions[bot]`, the one actor D2 admits
   for it). Once a D2 run exists there is no second dispatch. At 90 min with a candidate still ahead the run fails with
   `::error::`, whether or not a D2 run exists (a skipped, suspended or forward-only run left C00 behind all the same).
+  With no D2 run since the slot, a late run (90 min or more) still sends the one dispatch as well as the alarm, so a
+  missed window does not wait for the next slot (CHE-10498).
   A failed D1 run on `cheese/main` is rerun once (`gh run rerun --failed` while `run_attempt` is 1).
 - `cd-live-revision.yml` (on `cheese-x99-gate`, schedule only, `7,22,37,52 * * * *`): reads
   `https://$DOOP_C00_HOST/healthz` over the tailnet and fails when the revision is behind the last successful D2 SHA.
@@ -323,3 +342,25 @@ holds a failing fixture for each rule and runs every rule except actionlint over
 - C00 jobs run on exactly `[self-hosted, cheese-c00-deploy]`
 - every absolute C00 path the scripts use is in `deploy/cd/c00-paths.list`, which holds only paths under `/var/lib/doop-deploy`, `/var/lib/docker`, `/var/lock/` or `/home/congvc/.local/share/doop`
 - the `cd-deploy.yml` cron equals `SLOT_MINUTES` in `scripts/cd-watch.mjs`; change both together
+
+## Live preflight (`cd-preflight.yml`)
+
+`cd-preflight.yml` (CHE-9957) runs the static preflight and three live checks on every PR and every 15 minutes
+(`workflow_dispatch` too). It has no `merge_group` trigger: the `cheese/main` ruleset has no merge queue.
+
+| Job      | Runs on                            | What it does                                                                                                                                                                                                        |
+| -------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scope`  | hosted                             | Lists the PR's files. A PR that touches no CD path reports success `n/a`.                                                                                                                                           |
+| `github` | hosted, read-only `github.token`   | `scripts/cd-preflight.mjs --ref <head>`; each `environment:` exists; each `required` variable without a `\|\|` fallback is set; reports the quota, warns below 20%.                                                 |
+| `c00`    | `[self-hosted, cheese-c00-deploy]` | Same-repo heads only. `c00.sh preflight`: path list under the allowed prefixes, marker readable with a valid state word, docker answers, lock file exists. Read only, no `c00-deploy-doop` group, 5 minute timeout. |
+| `report` | hosted                             | `needs: [scope, github]`, never `c00`; `if: always()`; 12 minute timeout. Reads the `c00` job's status itself: not started 10 minutes in is `C00 runner offline`.                                                   |
+
+The head's files are data: the workflow checks out the base SHA, fetches `refs/pull/N/head` and reads it with `git show`.
+It holds no secret, sets `persist-credentials: false` and never runs a head script. A fork head skips `c00`.
+
+**Prerequisite:** runner group `c00-deploy` lists the workflows that may use the C00 runner. An org admin must add
+`cheese-work/doop/.github/workflows/cd-preflight.yml@refs/heads/cheese/main` to it. Until then the `c00` job stays queued and
+`report` fails `C00 runner offline` after 10 minutes.
+
+An unreadable environment list (the token lacks the permission) or variable list is a warning, not a pass and not a
+failure: the names are then not checked. Branch protection may require `report` only.
