@@ -50,7 +50,12 @@ async function readRequirements(
   pageId: string,
   source: RequirementSource | undefined,
 ): Promise<RequirementRead> {
-  if (!source) return { kind: 'not_checked', reason: 'Multica is not configured on this server' }
+  if (!source)
+    return {
+      kind: 'not_checked',
+      reason:
+        'Multica is not configured on this server; set MULTICA_API_URL, MULTICA_API_TOKEN and MULTICA_WORKSPACE_ID (see docs/multica.md)',
+    }
   const page = canvasPages(canvas).find((p) => p.id === pageId)
   const issueId = resolvePageIssue(page)
   if (page?.issueId !== undefined && page.issueId !== null && !issueId)
