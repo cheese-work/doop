@@ -16,6 +16,7 @@ import { MAX_COMPONENT_HISTORY } from '../../shared/components.ts'
 import type { ComponentDef, ComponentSnapshot, LibraryComponent } from '../../shared/components.ts'
 import type { DesignToken, TokenType } from '../../shared/designTokens.ts'
 import { parseRunnerPick } from '../../shared/agentRunner.ts'
+import { ClientRequestConflictError } from '../../shared/comments.ts'
 import { byStack } from '../../shared/frameStack.ts'
 import { unloadHtml } from '../frameHtml.ts'
 import { definitionSerial, restingHtml } from '../frameRest.ts'
@@ -1901,15 +1902,7 @@ async function upsertComment(row: ReturnType<typeof commentRow>): Promise<void> 
     })
 }
 
-/** A retry key reused with other text in the same thread. */
-export class ClientRequestConflictError extends Error {
-  readonly clientRequestId: string
-  constructor(clientRequestId: string) {
-    super(`client_request_id ${clientRequestId} was already used in this thread with different text`)
-    this.name = 'ClientRequestConflictError'
-    this.clientRequestId = clientRequestId
-  }
-}
+export { ClientRequestConflictError }
 
 /** A NEW comment: the row and its comment_events row in ONE transaction. Unlike
  *  the write-through saves it is awaited and its failure is thrown, so the

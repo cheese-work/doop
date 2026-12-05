@@ -51,6 +51,7 @@ import { conflicts, defaultSpot, freeSpot, visibleBox } from './frameLayout.ts'
 import { normalizeRotation } from '../shared/frameRotation.ts'
 import { SnapshotError, capturePage, compareFrames, sameState, signature, stateOf } from './pageSnapshots.ts'
 import {
+  ClientRequestConflictError,
   FRAME_COMMENT_SELECTOR,
   isCanvasComment,
   trimComments,
@@ -1469,7 +1470,7 @@ export async function replyToComment(
 
 /** A reply that was already stored: the first reply for this retry key, marked `replay`. */
 export type Replayed = ElementComment & { replay: true }
-export { ClientRequestConflictError } from './db/persist.ts'
+export { ClientRequestConflictError }
 
 /** The reply already stored under this retry key in the comment's thread, marked as a
  *  replay, or undefined when the key is new. Throws ClientRequestConflictError when
@@ -1483,7 +1484,7 @@ export async function existingReply(
   if (!parent) return undefined
   const prior = await persist.findReplyByRequestId(parent.parentId ?? parent.id, clientRequestId)
   if (!prior) return undefined
-  if (prior.text !== text.trim()) throw new persist.ClientRequestConflictError(clientRequestId)
+  if (prior.text !== text.trim()) throw new ClientRequestConflictError(clientRequestId)
   return { ...prior, replay: true }
 }
 

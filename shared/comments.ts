@@ -137,3 +137,13 @@ export function parseResolveBody(
   const r = text(ref, MAX_RESOLUTION_REF, 'ref')
   return typeof r === 'string' ? { ok: true, value: { resolution: reason, resolutionRef: r } } : { ok: false, ...r }
 }
+
+/** A retry key reused with other text in the same thread. */
+export class ClientRequestConflictError extends Error {
+  readonly clientRequestId: string
+  constructor(clientRequestId: string) {
+    super(`client_request_id ${clientRequestId} was already used in this thread with different text`)
+    this.name = 'ClientRequestConflictError'
+    this.clientRequestId = clientRequestId
+  }
+}
