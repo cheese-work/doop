@@ -230,6 +230,7 @@
   plugged in every such write is refused. An agent with no task may write to unbound canvases only, and once a verifier is plugged in an MCP agent
   without a task is refused everywhere; a design-sync (ingest) key is held to the binding like an agent; no agent binds
   or deletes a canvas. A page copy re-checks the policy inside its database transaction, so one that loses a race rolls back whole; `bind_project` is refused while a copy is in flight. Past the lock rules below, users and the system pass.
+  Signed task assertions (`server/taskAssertion.ts`): when `DOOP_TASK_ASSERTION_KEYS`, `DOOP_TASK_API_URL` and `DOOP_TASK_API_TOKEN` are set, `plugTaskAssertions` registers `setTaskIdentityVerifier` at boot for `X-Doop-Task-Assertion` (`dta1.<claims>.<sig>` Ed25519 token supplying task, agent, issue, project, provider and model, with run liveness checked via `GET /api/issues/{iid}/task-runs`; bare task-id headers never verify while keys are active).
   Frame lock (G5a, CHE-6626): a `locked` frame refuses every write from every actor, the system included
   (`assertWritable`, `lock_frame`/`unlock_frame` ops); a canvas holding one cannot be deleted (account erasure,
   `erasureContext()`, is the exception) and `set_pages` cannot drop its page; copies start unlocked. `store.lockIfVersion`
