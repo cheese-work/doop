@@ -91,7 +91,7 @@ export async function recordAgentFeedback(input: AgentFeedbackInput): Promise<Re
   return { ok: true, id: row.id }
 }
 
-export const AGENT_FEEDBACK_PAGE_SIZE = 50
+const AGENT_FEEDBACK_PAGE_SIZE = 50
 
 export interface AgentFeedbackQuery {
   kind?: AgentFeedbackKind

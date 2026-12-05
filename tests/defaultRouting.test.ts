@@ -87,3 +87,34 @@ describe('a card with a pick', () => {
     expect(model?.label).toContain('gpt-5.6-terra')
   })
 })
+
+describe('an image-only custom provider', () => {
+  /* a connection that only draws: no chat model, so it never runs the agent */
+  const imageOnly = {
+    kind: 'custom:abcd1234' as const,
+    userId: 'alice',
+    apiKey: 'gw',
+    enabled: true,
+    connectedAt: 0,
+    custom: {
+      name: 'Acme Images',
+      apiType: 'openai-chat',
+      baseUrl: 'https://gw.acme.example/v1',
+      models: [],
+      imageModels: [{ catalog: 'gpt-image-1.5' }],
+    },
+  }
+
+  it('is passed over as the default, even when it was connected first or marked', async () => {
+    mocks.preference.mockResolvedValue({ enabled: false, model: 'default' })
+    mocks.accounts.mockResolvedValue([imageOnly, chatgpt])
+    mocks.stored.mockReturnValue([{ provider: imageOnly.kind }])
+    expect((await pickModel('alice'))?.provider).toBe('chatgpt')
+  })
+
+  it('never runs a card that names it', async () => {
+    mocks.preference.mockResolvedValue({ enabled: false, model: 'default' })
+    mocks.accounts.mockResolvedValue([imageOnly, chatgpt])
+    expect((await pickModel('alice', { provider: imageOnly.kind }))?.provider).toBe('chatgpt')
+  })
+})

@@ -505,6 +505,55 @@
       "when": 1795541750754,
       "tag": "0072_ledger_landings",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1795541750755,
+      "tag": "0073_skills",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1795541750756,
+      "tag": "0074_agent_key",
+      "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1795541750757,
+      "tag": "0075_component_revisions",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1795541750758,
+      "tag": "0076_component_render_rev",
+      "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1795541750759,
+      "tag": "0077_workspace_link_sharing",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1795541750760,
+      "tag": "0078_storybook_sources",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1796164926336,
+      "tag": "0079_agent_webhooks",
+      "breakpoints": true
     }
   ]
 }

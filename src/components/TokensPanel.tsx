@@ -375,14 +375,14 @@ function draftOf(
     type,
     value: token?.value ?? (initialValue || DEFAULT_VALUE[type]),
     description: token?.description ?? '',
-    themes: { ...(token?.themes ?? {}) },
+    themes: { ...token?.themes },
   }
 }
 
 /** One token in a modal: name, type, value, a value per theme, use. name =
  *  null creates one of createType, starting from initialValue (the Design
  *  panel hands over the field's current literal); onCreated gets its name. */
-export function TokenModal({
+function TokenModal({
   canvasId,
   name,
   createType,

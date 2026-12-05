@@ -1,7 +1,7 @@
 import type { AgentBrand } from './agentBrand.ts'
 import type { BillingInterval, WorkspaceStatus } from './billing.ts'
 import type { CanvasRole, LinkAccess } from './canvasRole.ts'
-import type { ComponentDef } from './components.ts'
+import type { ComponentDef, WireComponentDef } from './components.ts'
 import type { AgentRole } from './agents.ts'
 import type { DesignToken } from './designTokens.ts'
 import type { RunnerPick } from './agentRunner.ts'
@@ -30,11 +30,8 @@ export interface Frame {
    *  deleted from the stage until it is unlocked (Layers panel, Inspector,
    *  ⌘⇧L, or an agent via update_frame) */
   locked?: boolean
-  /** Unlock count; raised on every unlock, never reused (CHE-6626). */
   lockEpoch?: number
-  /** The G3 attestation this frame was locked against; dropped on unlock. */
   lockAttestationId?: string
-  /** Who locked it, when (ms) and why (S1, CHE-9308). Set by the first lock, kept by a repeat, cleared by an unlock. */
   lockedBy?: string
   lockedAt?: number
   lockReason?: string
@@ -47,18 +44,17 @@ export interface Frame {
   /** Human sign-off for implementation. Missing/null means draft. Design
    * edits retain the attribution but change the status to needs_review. */
   approval?: FrameApproval | null
-  /** set when the frame was deleted: it is kept (with its versions) in the
-   *  canvas trash and absent from `Canvas.frames` until restored */
   deletedAt?: number
-  /* Who deleted it. Not yet sent by the server (CHE-10382); `updatedBy` is the last editor, not the deleter. */
   deletedBy?: string
-  /** Where an archived frame came from, so unarchive can put it back. Set by every archive, cleared by
-   *  unarchive; a frame that is not archived has none. */
   archiveOrigin?: ArchiveOrigin
+  /** When the server last rendered this frame again without a write of it: a component it
+   *  uses changed its markup, which the frame stores only a reference to, so `html` moved
+   *  and `updatedAt` did not. Of two copies with the same `updatedAt`, the one with the
+   *  greater `rendered` is the newer rendering. In memory and on the wire only. */
+  rendered?: number
 }
 
-/** `pageId` and `hidden` are what the frame had before it was archived (null on a row saved without them). */
-export interface ArchiveOrigin {
+interface ArchiveOrigin {
   pageId: string | null
   hidden: boolean | null
   archivedAt: number
@@ -89,16 +85,13 @@ export interface FrameVersionInfo {
   savedByKind?: ActorKind
   savedAt: number
   htmlBytes: number
-  /** the `version_name` a keyed agent write gave it; automatic snapshots have none */
-  name?: string
 }
 
 export interface FrameVersion extends FrameVersionInfo {
   html: string
 }
 
-/** One frame as a page snapshot recorded it: its geometry and a hash of its
- *  HTML (the HTML itself lives once per distinct hash, `snapshot_blobs`). */
+/** One frame as a page snapshot recorded it; HTML is stored once per hash. */
 export interface SnapshotFrame {
   frameId: string
   name: string
@@ -108,15 +101,12 @@ export interface SnapshotFrame {
   height: number
   hidden?: boolean
   locked?: boolean
-  /** the frame was in the page's trash when the snapshot was taken */
   deleted: boolean
-  /** sha256 of the frame's HTML */
   hash: string
   htmlBytes: number
 }
 
-/** A named snapshot of a whole page. Every snapshot is pinned: nothing prunes
- *  it, whatever the 50-per-frame autosave history does. */
+/** A pinned snapshot of a whole page. */
 export interface PageSnapshot {
   id: string
   canvasId: string
@@ -165,15 +155,6 @@ export function isCommunityCategory(value: unknown): value is CommunityCategory 
   return typeof value === 'string' && (COMMUNITY_CATEGORIES as readonly string[]).includes(value)
 }
 
-export const COMMUNITY_CATEGORY_LABELS: Record<CommunityCategory, string> = {
-  website: 'Websites',
-  app: 'Web apps',
-  dashboard: 'Dashboards',
-  mobile: 'Mobile',
-  marketing: 'Marketing',
-  other: 'Other',
-}
-
 /** One gallery card: what the community sees of a published canvas.
  *  Frames are listed by id and size only — previews render through the
  *  public /i/ image pipeline, the HTML never leaves the owner's canvas. */
@@ -201,21 +182,14 @@ export interface CanvasPageInfo {
    *  background route or MCP tool; page-list saves keep it, as they keep
    *  the flow start. */
   background?: string
-  /** the Multica issue this page is bound to (shared/pageIssue.ts). Written
-   *  only by a member (PUT …/pages/:pageId/issue) or by the server's Design-URL
-   *  derivation — never by an agent, MCP tool, designctl or a page-list save,
-   *  and never copied with a page or a canvas. */
+  /** Multica issue linked to the page, owned by a member or derived from its Design URL. */
   issueId?: string
-  /** who wrote `issueId`: 'member' links survive the Design-URL sync, 'design'
-   *  links follow it and are cleared when the issue's Design URL stops naming the page */
   issueSource?: 'member' | 'design'
-  /** the project ledger page (CHE-9398): the one page that is not a default write target. Nothing sets it yet. */
+  /** Project ledger pages and finished pages are not default write targets. */
   ledger?: true
-  /** the page was marked Finished (CHE-9398), by whom and when: not a default write target. Nothing sets it yet. */
   finished?: { at: number; by: string }
 }
 
-/** A page that was deleted: kept so a restore brings it back. */
 export interface DeletedPage {
   page: CanvasPageInfo
   deletedAt: number
@@ -260,8 +234,7 @@ export interface Canvas {
    *  can open it, on top of the owner and invited members. Unset = the
    *  owner's personal space. */
   workspaceId?: string
-  /** the Multica project this canvas is bound to (server-owned; agents cannot
-   *  set it). A Multica-run agent may write only to its own project's canvas. */
+  /** Server-owned Multica project binding. */
   projectId?: string
   /** set while the owner lists this canvas in the community gallery. The
    *  gallery shows previews and hands out copies — it never opens the
@@ -291,7 +264,7 @@ export interface Canvas {
 
 /* ---- workspaces ---- */
 
-export const WORKSPACE_ROLES = ['owner', 'admin', 'member'] as const
+const WORKSPACE_ROLES = ['owner', 'admin', 'member'] as const
 export type WorkspaceRole = (typeof WORKSPACE_ROLES)[number]
 
 export function isWorkspaceRole(value: unknown): value is WorkspaceRole {
@@ -300,11 +273,21 @@ export function isWorkspaceRole(value: unknown): value is WorkspaceRole {
 
 /** Who may publish to a workspace's component library: everyone who can edit
  *  the library canvas, or the workspace's owner and admins only. */
-export const LIBRARY_PUBLISH_POLICIES = ['everyone', 'admins'] as const
+const LIBRARY_PUBLISH_POLICIES = ['everyone', 'admins'] as const
 export type LibraryPublishPolicy = (typeof LIBRARY_PUBLISH_POLICIES)[number]
 
 export function isLibraryPublishPolicy(value: unknown): value is LibraryPublishPolicy {
   return LIBRARY_PUBLISH_POLICIES.includes(value as LibraryPublishPolicy)
+}
+
+/** Whether a workspace's canvases may be shared beyond the team: a share link
+ *  for anyone ("Anyone with the link can…") and a Community gallery listing.
+ *  'off' keeps every canvas in it to the owner, invited people and members. */
+const LINK_SHARING_POLICIES = ['allowed', 'off'] as const
+export type LinkSharingPolicy = (typeof LINK_SHARING_POLICIES)[number]
+
+export function isLinkSharingPolicy(value: unknown): value is LinkSharingPolicy {
+  return LINK_SHARING_POLICIES.includes(value as LinkSharingPolicy)
 }
 
 /** A workspace as the dashboard lists it — for one viewer, hence `role`. */
@@ -331,6 +314,8 @@ export interface WorkspaceSummary {
   cancelAtPeriodEnd: boolean
   /** who may publish to its component library */
   libraryPublish: LibraryPublishPolicy
+  /** may its canvases be shared by link or listed in the Community gallery */
+  linkSharing: LinkSharingPolicy
   createdAt: number
   updatedAt: number
 }
@@ -454,10 +439,11 @@ export interface Actor {
   owner?: string
   /** for agents: the product it reads as (shared/agentBrand.ts) */
   brand?: AgentBrand
-  /** for agents run by Multica: the Multica task (run) id from X-Multica-Task-Id */
   multicaTaskId?: string
-  /** who is behind the write: an MCP client with a user key, or a design-sync snippet key (CHE-6624 G1) */
   origin?: 'mcp' | 'sync'
+  /** for agents: who this agent is, when its name is not enough
+   *  (shared/agentIdentity.ts). Unset, the name is the identity. */
+  agentKey?: string
 }
 
 export interface Presence {
@@ -480,6 +466,8 @@ export interface Presence {
   owner?: string
   /** for agents: the product it reads as, from its MCP client (shared/agentBrand.ts) */
   brand?: AgentBrand
+  /** for agents: who this agent is (shared/agentIdentity.ts); unset, its name */
+  agentKey?: string
 }
 
 /** A unit of work an agent announced via set_status. A new status completes the previous task.
@@ -489,10 +477,12 @@ export interface AgentTask {
   id: string
   /** empty string while a queued card waits for an agent */
   agentName: string
+  /** the agent's identity when its name is not enough (shared/agentIdentity.ts):
+   *  two outside agents may share a name. Unset, the name is the identity. */
+  agentKey?: string
+  multicaTaskId?: string
   /** whose token the agent connected with */
   owner?: string
-  /** the Multica task (run) that made this task's MCP calls, when it sent one */
-  multicaTaskId?: string
   color: string
   status: string
   startedAt: number
@@ -524,8 +514,7 @@ export interface AgentTask {
   attachments?: string[]
   /** index into pipeline of the stage that is queued or running right now */
   stage?: number
-  /** board cards: the frame (and optionally the element inside it) the human
-   *  had selected when they asked — the agent edits that in place */
+  /** The frames or elements selected when this card was queued. */
   scope?: CardScope
   /** structured board cards the resident runner dispatches on, instead of
    *  handing the title to the chat agent. Absent on prompt cards. */
@@ -534,12 +523,20 @@ export interface AgentTask {
   /** board cards: the connection and model the composer picked for this
    *  card; absent runs on the requester's Settings default */
   runner?: RunnerPick
+  /** a job with countable steps (an import): how far along it is. Live only
+   *  — not persisted; a task whose server died mid-job is closed on expiry */
+  progress?: { done: number; total: number }
 }
 
-export interface CardScope {
+export interface CardTarget {
   frameId: string
-  /** element selector inside the frame (frameRuntime cssPath); absent = whole frame */
+  /** element selector inside the frame (cssPath in src/frame-runtime/geometry.ts); absent = whole frame */
   selector?: string
+}
+
+/** The primary target stays at the top level for saved cards and older clients. */
+export interface CardScope extends CardTarget {
+  additionalTargets?: CardTarget[]
 }
 
 export type RepoCardKind = 'sketch' | 'design-system'
@@ -563,7 +560,17 @@ export interface RepoCardPayload {
   importId: string
   /** the screen to sketch — absent on a design-system card */
   screen?: RepoScreenRef
+  /** queued for the requester's own MCP agent (Claude Code, Codex…) because
+   *  they have no Doop Agent plan: the resident never claims it, an MCP agent
+   *  takes it with take_repo_cards */
+  outside?: true
 }
+
+/** Who carries out a repo import's cards: the Doop Agent on a model account,
+ *  the Claude Plan on the person's desktop, or their own MCP agent (`client`
+ *  is its OAuth application's name, for opening it with a prompt). */
+export type GithubImportRunner =
+  { kind: 'doop' } | { kind: 'plan'; online: boolean } | { kind: 'agent'; client?: string }
 
 /** Human feedback left on an agent task: an open request on the canvas that ANY
  *  agent can pick up — delivered inside the next identified agent tool result. */
@@ -573,6 +580,10 @@ export interface TaskFeedback {
   canvasId: string
   /** whose work the feedback is about (the task's agent), not who must handle it */
   agentName: string
+  /** that agent's identity (shared/agentIdentity.ts), which gets first pick
+   *  for a minute (OWNER_FIRST_MS). Not stored: after a restart nobody is
+   *  still at work to wait for. */
+  agentKey?: string
   /** the resident agent this is routed to; unset = open to any agent */
   targetAgent?: string
   from: string
@@ -678,8 +689,51 @@ export interface PeerViewport {
 
 /* ---- websocket protocol ---- */
 
+/** A frame as the room sends it: without `html` when the receiver has not
+ *  loaded the frame's page. Its metadata (page, box, name, version) is current
+ *  either way; the page's HTML comes with `page:load`. */
+export type WireFrame = Omit<Frame, 'html'> & { html?: string }
+
+/** A canvas as `init` sends it: every frame's metadata, HTML only for the
+ *  frames on the pages in `loadedPageIds`, and its components without their
+ *  earlier revisions. */
+export type WireCanvas = Omit<Canvas, 'frames' | 'components'> & {
+  frames: WireFrame[]
+  components?: WireComponentDef[]
+}
+
+/** A canvas as a REST response hands it to a browser: whole frames, components
+ *  without their earlier revisions. */
+export type ClientCanvas = Omit<Canvas, 'components'> & { components?: WireComponentDef[] }
+
 export type ClientMessage =
-  | { type: 'join'; canvasId: string; clientId: string; name: string; kind: ActorKind }
+  /** `pagesOnDemand`: the browser reads pages as it opens them (`page:load`),
+   *  so the server sends the HTML of the page the canvas opens on alone: the
+   *  page of `frameId` (a frame the URL links), else `pageId` (the page the
+   *  browser shows on a rejoin, or the URL names), else the default
+   *  (shared/pages.ts openingPageId). A join without it (the native apps, a tab
+   *  on an older bundle) is sent the whole canvas, as before. */
+  | {
+      type: 'join'
+      canvasId: string
+      clientId: string
+      name: string
+      kind: ActorKind
+      pagesOnDemand?: boolean
+      /** the browser composes each frame's document itself from the canvas's tokens
+       *  and components (shared/frameCompose.ts), so it is sent frames' source. A join
+       *  without it is sent every frame composed, and sent it again when the tokens or
+       *  a component's stylesheet change */
+      composesFrames?: boolean
+      pageId?: string
+      frameId?: string
+    }
+  /** the browser opens a page whose frames' HTML it does not hold (or holds stale) */
+  | { type: 'page:load'; pageId: string }
+  /** the pages the browser shows (the editor's page, a prototype's screens):
+   *  their HTML stays in memory while it does. A page read with `page:load`
+   *  and not shown (an export, an undo) is left to go idle */
+  | { type: 'pages:shown'; pageIds: string[] }
   | { type: 'cursor'; x: number; y: number }
   | { type: 'viewport'; viewport: PeerViewport }
   | { type: 'editing'; frameId: string | null }
@@ -688,7 +742,10 @@ export type ClientMessage =
 export type ServerMessage =
   | {
       type: 'init'
-      canvas: Canvas
+      canvas: WireCanvas
+      /** the pages whose frames carry their HTML in `canvas`: the page it opens
+       *  on. A server from before page loading leaves it out: every page, then */
+      loadedPageIds?: string[]
       presences: Presence[]
       activity: ActivityItem[]
       tasks: AgentTask[]
@@ -721,20 +778,31 @@ export type ServerMessage =
       height: number
       rotation?: number
     }
-  | { type: 'frame:created'; frame: Frame; actor: Actor }
-  | { type: 'frame:updated'; frame: Frame; actor: Actor }
+  /** a page's frames, HTML included, answering `page:load`; from now on the
+   *  room sends this page's frames to this browser with their HTML */
+  | { type: 'page:frames'; pageId: string; frames: Frame[] }
+  /** the page could not be read (its storage is away for now): ask again later */
+  | { type: 'page:failed'; pageId: string }
+  /** the server let the page's frame HTML go: this browser's copy is no longer
+   *  kept current, so it reads the page again (`page:load`) before it shows it */
+  | { type: 'page:dropped'; pageId: string }
+  | { type: 'frame:created'; frame: WireFrame; actor: Actor }
+  /** `rerender`: the frame was not written. A component it uses changed its markup and the
+   *  server rendered it again (`frame.rendered` moved, `updatedAt` did not) */
+  | { type: 'frame:updated'; frame: WireFrame; actor: Actor; rerender?: true }
   | { type: 'frame:deleted'; frameId: string; actor: Actor }
-  /** a Trash frame is being deleted forever (`purging` true) or the purge was called off (false) */
   | { type: 'trash:purge_state'; frameId: string; canvasId: string; purging: boolean }
-  /** a Trash frame was deleted forever: every row is gone, nothing can restore it */
   | { type: 'frame:purged'; frameId: string; canvasId: string }
   | { type: 'frame:streaming'; frameId: string; active: boolean; actor: Actor }
   | { type: 'canvas:renamed'; name: string; actor: Actor }
+  /** the workspace's admins switched link sharing off: the canvas is private
+   *  and out of the Community gallery (an owner's Share modal follows) */
+  | { type: 'canvas:sharing-closed' }
   | { type: 'canvas:pages'; pages: CanvasPageInfo[]; actor: Actor }
   /** a ruler guide was added or moved (guide set) or removed (null) */
   | { type: 'guide'; id: string; guide: CanvasGuide | null; actor: Actor }
   /** a component changed, or was deleted (`component` null) */
-  | { type: 'component'; id: string; component: ComponentDef | null; actor: Actor }
+  | { type: 'component'; id: string; component: WireComponentDef | null; actor: Actor }
   /** a workspace library this canvas can use published or withdrew components:
    *  what the Components panel offers, and which updates wait, should be read again */
   | { type: 'library'; actor: Actor }
@@ -755,7 +823,7 @@ export type ServerMessage =
   | { type: 'canvas:deleted' }
   | { type: 'activity'; item: ActivityItem }
 
-export const CURSOR_PALETTE = [
+const CURSOR_PALETTE = [
   '#2743EE', // cursor blue — the brand accent leads
   '#0E9F6E', // green
   '#8B5CF6', // violet

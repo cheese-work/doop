@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const source = readFileSync('ios/Doop/SelectionDOM.js', 'utf8')
+/* the app injects this file into WKWebView as plain script text, so the test runs it as text too */
+// eslint-disable-next-line typescript/no-implied-eval
 const edit = new Function(source + '; return globalThis.doopEditSelection;')() as (
   html: string,
   selector: string,

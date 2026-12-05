@@ -74,7 +74,7 @@ export type TaskIdentity = { running: boolean; agentId?: string; issueId?: strin
 export type TaskIdentityVerifier = (taskId: string) => Promise<TaskIdentity | undefined>
 
 /** How long one Multica answer is believed. Short: a task that ended stops writing soon after. */
-export const TASK_IDENTITY_TTL_MS = 5 * 60_000
+const TASK_IDENTITY_TTL_MS = 5 * 60_000
 
 let verifier: TaskIdentityVerifier | undefined
 const verified = new Map<string, { at: number; identity: TaskIdentity }>()

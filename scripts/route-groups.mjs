@@ -26,7 +26,7 @@ export function routeGroups(serverDir = 'server') {
   for (const file of walk(serverDir)) {
     for (const m of readFileSync(file, 'utf8').matchAll(CALL)) groups.add(groupOf(m[2]))
   }
-  return [...groups].sort()
+  return [...groups].sort((a, b) => a.localeCompare(b))
 }
 
 const listed = (routes) => new Set((routes?.groups ?? []).map((g) => g.group))

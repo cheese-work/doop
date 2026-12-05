@@ -501,7 +501,11 @@ describe('g3-r7 sloplint_missing', () => {
     const canvas = page()
     const report = slopCheck(canvas, [])
     expect(codes(report)).toEqual(['sloplint_missing', 'sloplint_missing', 'sloplint_missing'])
-    expect(report.missing.map((m) => m.frameId).sort()).toEqual(['hifi', 'hifidoc', 'wire'])
+    expect(report.missing.map((m) => m.frameId).sort((a, b) => (a ?? '').localeCompare(b ?? ''))).toEqual([
+      'hifi',
+      'hifidoc',
+      'wire',
+    ])
   })
 
   it('reports a frame whose result is NOT-RUN, and only that frame', () => {

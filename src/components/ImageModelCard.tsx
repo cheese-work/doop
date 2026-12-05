@@ -5,7 +5,10 @@ import { IMAGE_MODELS, type ImageModelOption, type ImageProvider } from '../../s
 import { posthog } from '../lib/posthog'
 import { useStore } from '../lib/store'
 import { useT, type PlainMessageKey } from '../lib/i18n'
-import { ConnectionSection, ModelSelect } from './ConnectionTable'
+import { AvailableRow, ConnectionSection, ModelSelect } from './ConnectionTable'
+import { CustomProviderForm } from './CustomProviderForm'
+import { Button } from './ui/button'
+import type { CustomProviderInput } from '../lib/api'
 import { Pressable } from './ui/pressable'
 import { AppIcon } from './ui/brand-mark'
 import { CheckIcon } from './ui/icons'
@@ -68,18 +71,24 @@ function imageModelRows(): ImageModelOption[][] {
  * the connections' style: pick a row, the chosen one wears a check. The
  * registry is shared with the server; the server says which entries this
  * user's credentials can actually run, and unavailable ones stay visible but
- * inert, their line saying what to connect.
+ * inert, their line saying what to connect; one a custom provider draws
+ * names it instead of the blurb.
  */
 export function ImageModelCard() {
   const t = useT()
   const [models, setModels] = useState<ImageModelStatus[] | null>(null)
+  const [customProviders, setCustomProviders] = useState(false)
+  const [adding, setAdding] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   /* availability follows the connected account — re-read when it changes */
   const version = useStore((s) => s.allowanceVersion)
   const refresh = useCallback(() => {
     api.imageModels().then(
-      ({ models: next }) => setModels(next),
+      ({ models: next, customProviders: allowed }) => {
+        setModels(next)
+        setCustomProviders(allowed !== false)
+      },
       () => {},
     )
   }, [])
@@ -90,6 +99,17 @@ export function ImageModelCard() {
   const blurbOf = (option: ImageModelOption) => {
     const key = BLURBS[option.id]
     return key ? t(key) : option.blurb
+  }
+
+  /* A provider just added for images should draw without another click:
+     unless the current pick can already run, pick the first model it serves. */
+  const settleAfterAdding = async (saved: CustomProviderInput) => {
+    const { models: next } = await api.imageModels().catch(() => ({ models: null }))
+    if (!next) return
+    setModels(next)
+    if (next.some((m) => m.selected && m.available)) return
+    const first = saved.imageModels?.find((entry) => next.some((m) => m.id === entry.catalog && m.available))
+    if (first) await pick(first.catalog)
   }
 
   const pick = async (id: string) => {
@@ -113,9 +133,13 @@ export function ImageModelCard() {
       <div role="radiogroup" aria-label={t('models.imageModelTitle')}>
         {imageModelRows().map((variants) => {
           const statusOf = (id: string) => models.find((m) => m.id === id)
-          /* the row shows its picked model, else its first; one family shares a provider */
-          const option = variants.find((v) => statusOf(v.id)?.selected) ?? variants[0]!
+          /* a gateway may serve only some of a family, so the row offers the
+             ones that can run, showing its picked one, else the first of them */
+          const runnable = variants.filter((v) => statusOf(v.id)?.available)
+          const offered = runnable.length ? runnable : variants
+          const option = offered.find((v) => statusOf(v.id)?.selected) ?? offered[0]!
           const available = !!statusOf(option.id)?.available
+          const via = statusOf(option.id)?.via
           /* the server names its fallback even when nothing can run it; a check only on one that can */
           const chosen = available && !!statusOf(option.id)?.selected
           const familyKey = option.family ? FAMILY_NAMES[option.family] : undefined
@@ -140,7 +164,11 @@ export function ImageModelCard() {
                     {name}
                   </span>
                   <span className="block truncate text-label text-ink-faint">
-                    {available ? blurbOf(option) : t(UNAVAILABLE_HINTS[option.provider])}
+                    {!available
+                      ? t(UNAVAILABLE_HINTS[option.provider])
+                      : via
+                        ? t('models.imageVia', { name: via })
+                        : blurbOf(option)}
                   </span>
                 </span>
               </Pressable>
@@ -148,7 +176,7 @@ export function ImageModelCard() {
                 <div className="w-[260px] flex-none max-md:order-last max-md:w-full">
                   <ModelSelect
                     name={name}
-                    models={variants.map((v) => ({ id: v.id, name: v.name, blurb: blurbOf(v) }))}
+                    models={offered.map((v) => ({ id: v.id, name: v.name, blurb: blurbOf(v) }))}
                     model={option.id}
                     onModel={(id) => void pick(id)}
                     disabled={busy || !available}
@@ -160,7 +188,32 @@ export function ImageModelCard() {
           )
         })}
       </div>
+      {customProviders && (
+        <AvailableRow
+          mark={<AppIcon brand="headless" />}
+          name={t('models.imageOwnTitle')}
+          sub={t('models.imageOwnShort')}
+          action={
+            <Button size="sm" onClick={() => setAdding(true)} disabled={busy}>
+              {t('models.imageOwnAction')}
+            </Button>
+          }
+        />
+      )}
       {error && <p className="border-t border-line-soft px-4 py-3 text-body text-accent-ink">{error}</p>}
+      {adding && (
+        <CustomProviderForm
+          focus="images"
+          onClose={() => setAdding(false)}
+          onSaved={(_view, saved) => {
+            setAdding(false)
+            posthog.capture('custom_provider_added', { from: 'image_model' })
+            /* the connections above re-read, and so does this list */
+            useStore.getState().allowanceChanged()
+            void settleAfterAdding(saved)
+          }}
+        />
+      )}
     </ConnectionSection>
   )
 }

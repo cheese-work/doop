@@ -101,6 +101,8 @@ export function CanvasComments({
     }
     function onPress(e: PointerEvent) {
       if (rootRef.current?.contains(e.target as Node)) return
+      /* an open thread is portalled out of this root (CommentPin) */
+      if (e.target instanceof Element && e.target.closest('[data-comment-thread-anchor]')) return
       close()
     }
     window.addEventListener('keydown', onKey)
@@ -111,10 +113,10 @@ export function CanvasComments({
     }
   }, [anyOpen, close])
 
-  function post(text: string) {
+  function post(text: string, mentions: string[]) {
     if (!canvasId || !pageId || !composeAt) return
     api
-      .addCanvasComment(canvasId, { pageId, x: composeAt.x, y: composeAt.y, text })
+      .addCanvasComment(canvasId, { pageId, x: composeAt.x, y: composeAt.y, text, mentions })
       .then(() => posthog.capture('canvas_comment_created'))
       .catch(reportLimit)
     onComposeDone()
@@ -144,9 +146,9 @@ export function CanvasComments({
           >
             <CommentThread
               thread={thread}
-              onReply={(text) =>
+              onReply={(text, mentions) =>
                 api
-                  .replyComment(c.id, text)
+                  .replyComment(c.id, text, mentions)
                   .then(() => posthog.capture('element_comment_replied'))
                   .catch((err) => {
                     /* the wall explains a hit limit; anything else surfaces
@@ -172,7 +174,7 @@ export function CanvasComments({
         <div
           data-comment-drag
           className={cn(
-            'pointer-events-none absolute z-[8] grid h-[26px] w-[26px] place-items-center rounded-[50%_50%_50%_4px] border-2 border-white text-[13px] text-white shadow-pop',
+            'pointer-events-none absolute z-[8] grid h-[26px] w-[26px] place-items-center rounded-pin border-2 border-white text-body text-white shadow-pop',
             PIN_SCALE,
           )}
           style={{ left: drag.x, top: drag.y, background: colorFor(dragRoot.from) }}
@@ -189,7 +191,7 @@ export function CanvasComments({
         >
           {/* the pin this comment will get, so the point reads before it is posted */}
           <div
-            className="absolute grid h-[26px] w-[26px] -translate-x-1/2 -translate-y-1/2 place-items-center rounded-[50%_50%_50%_4px] border-2 border-white text-[13px] text-white shadow-card animate-[chip-in_0.25s_ease]"
+            className="absolute grid h-[26px] w-[26px] -translate-x-1/2 -translate-y-1/2 place-items-center rounded-pin border-2 border-white text-body text-white shadow-card animate-[chip-in_0.25s_ease]"
             style={{ background: colorFor(getIdentity().name) }}
           >
             <CommentIcon size={14} />

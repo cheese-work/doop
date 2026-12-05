@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../server/db/persist.ts', () => ({
   saveCanvas: () => {},
+  refreshAssetRefs: () => {},
   saveFrame: () => {},
   saveActivity: () => {},
   saveFrameVersion: () => {},
@@ -14,6 +15,7 @@ vi.mock('../server/db/persist.ts', () => ({
 
 import { store } from '../server/store.ts'
 import * as actions from '../server/actions.ts'
+import { settleIdleStreams } from '../server/canvasWrites.ts'
 import * as propagation from '../server/propagation.ts'
 import { blankComponent, contextFor } from '../server/components.ts'
 import { compactDocument } from '../server/componentEngine.ts'
@@ -31,9 +33,11 @@ import {
   validProps,
   withCarriedFaces,
 } from '../server/componentActions.ts'
-import { COMPONENT_ATTR, HEAD_ATTR, INSTANCE_ATTR, MAX_COMPONENT_NAME, OVERRIDES_ATTR } from '../shared/components.ts'
+import { MAX_COMPONENT_NAME } from '../shared/components.ts'
 import type { CustomFont } from '../shared/fonts.ts'
+import { renderedHtml } from './rendered.ts'
 import type { Actor } from '../shared/types.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 const actor = { name: 'Tester', kind: 'user', color: '#000', clientId: 'x' } as unknown as Actor
 
@@ -57,7 +61,7 @@ function makeComponent(
 
 const nestedCard = (frameId: string) =>
   new RegExp(
-    `<div[^>]*class="card"[^>]*${INSTANCE_ATTR}="([^"]+)"|<div[^>]*${INSTANCE_ATTR}="([^"]+)"[^>]*class="card"`,
+    `<div[^>]*class="card"[^>]*${DOOP_ATTR.instance}="([^"]+)"|<div[^>]*${DOOP_ATTR.instance}="([^"]+)"[^>]*class="card"`,
   )
     .exec(store.getFrame(frameId)!.html)!
     .slice(1)
@@ -65,7 +69,7 @@ const nestedCard = (frameId: string) =>
 
 const ids = (html: string) => [...html.matchAll(/data-doop-id="([^"]+)"/g)].map((match) => match[1]!)
 const instanceIdOf = (html: string, componentId: string) =>
-  new RegExp(`<[^>]*${INSTANCE_ATTR}="${componentId}"[^>]*>`).exec(html)![0].match(/data-doop-id="([^"]+)"/)![1]!
+  new RegExp(`<[^>]*${DOOP_ATTR.instance}="${componentId}"[^>]*>`).exec(html)![0].match(/data-doop-id="([^"]+)"/)![1]!
 
 describe('components edge cases', () => {
   let canvasId: string
@@ -84,14 +88,14 @@ describe('components edge cases', () => {
     const button = makeComponent(
       canvasId,
       'Button',
-      (id) => `<button class="btn" ${COMPONENT_ATTR}="${id}"><span data-doop-prop="label">Buy</span></button>`,
+      (id) => `<button class="btn" ${DOOP_ATTR.component}="${id}"><span data-doop-prop="label">Buy</span></button>`,
       '.btn { color: red }',
     )
     const card = makeComponent(
       canvasId,
       'Card',
       (id) =>
-        `<div class="card" ${COMPONENT_ATTR}="${id}"><h2>Title</h2><doop-use component="${button.def.id}"></doop-use></div>`,
+        `<div class="card" ${DOOP_ATTR.component}="${id}"><h2>Title</h2><doop-use component="${button.def.id}"></doop-use></div>`,
       '.card { padding: 8px }',
     )
     const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, actor)!
@@ -103,7 +107,7 @@ describe('components edge cases', () => {
     const { def } = makeComponent(
       canvasId,
       'Pill',
-      (id) => `<div class="pill" ${COMPONENT_ATTR}="${id}">Hi</div>`,
+      (id) => `<div class="pill" ${DOOP_ATTR.component}="${id}">Hi</div>`,
       '.pill { color: red }',
     )
     const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, actor)!
@@ -111,7 +115,7 @@ describe('components edge cases', () => {
     const id = instanceIdOf(store.getFrame(page.id)!.html, def.id)
     changeInstances(canvasId, page.id, [{ instanceId: id, detach: true }], actor)
     const html = store.getFrame(page.id)!.html
-    expect(html).not.toContain(` ${INSTANCE_ATTR}=`)
+    expect(html).not.toContain(` ${DOOP_ATTR.instance}=`)
     const [, selector] = /([^\n{]*\.pill[^{]*)\{\s*color: red/.exec(html) ?? []
     expect(selector).toBeTruthy()
     const marker = /\[([\w-]+)="([^"]+)"\]/.exec(selector!)!
@@ -125,7 +129,7 @@ describe('components edge cases', () => {
     const { def } = makeComponent(
       canvasId,
       'Pill',
-      (id) => `<div class="pill" ${COMPONENT_ATTR}="${id}">Hi</div>`,
+      (id) => `<div class="pill" ${DOOP_ATTR.component}="${id}">Hi</div>`,
       '.pill { color: red }',
     )
     const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, actor)!
@@ -137,7 +141,7 @@ describe('components edge cases', () => {
     detachAllInstances(canvasId, def.id, actor)
     await propagation.whenIdle()
     const html = store.getFrame(page.id)!.html
-    expect(html).not.toContain(` ${INSTANCE_ATTR}=`)
+    expect(html).not.toContain(` ${DOOP_ATTR.instance}=`)
     const [, selector] = /([^\n{]*\.pill[^{]*)\{\s*color: red/.exec(html) ?? []
     expect(selector).toBeTruthy()
     const marker = /\[([\w-]+)="([^"]+)"\]/.exec(selector!)!
@@ -148,7 +152,7 @@ describe('components edge cases', () => {
     const { def } = makeComponent(
       canvasId,
       'Tag',
-      (id) => `<span class="tag" ${COMPONENT_ATTR}="${id}">Hi</span>`,
+      (id) => `<span class="tag" ${DOOP_ATTR.component}="${id}">Hi</span>`,
       '.tag { color: black } .tag[data-tone="ghost"] { color: gray }',
       [{ name: 'tone', type: 'enum', options: ['solid', 'ghost'], default: 'solid' }],
     )
@@ -173,8 +177,8 @@ describe('components edge cases', () => {
     expect(missing).toEqual([])
     const html = store.getFrame(page.id)!.html
     /* only that link is cut: the card around it stays an instance, and the button keeps its look */
-    expect(html).toContain(`${INSTANCE_ATTR}="${card}"`)
-    expect(html).not.toContain(` ${INSTANCE_ATTR}="${button.def.id}"`)
+    expect(html).toContain(`${DOOP_ATTR.instance}="${card}"`)
+    expect(html).not.toContain(` ${DOOP_ATTR.instance}="${button.def.id}"`)
     expect(html).toMatch(/data-doop-detached-from="[^"]+"/)
     expect(html).toContain('color: red')
   })
@@ -194,7 +198,7 @@ describe('components edge cases', () => {
     const { def } = makeComponent(
       canvasId,
       'Box',
-      (id) => `<div class="box" data-doop-slot="content" ${COMPONENT_ATTR}="${id}"></div>`,
+      (id) => `<div class="box" data-doop-slot="content" ${DOOP_ATTR.component}="${id}"></div>`,
     )
     const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, actor)!
     actions.updateFrame(page.id, { html: doc(`<doop-use component="${def.id}"><p>Custom</p></doop-use>`) }, actor)
@@ -209,16 +213,16 @@ describe('components edge cases', () => {
   })
 
   const revOf = (id: string) => store.getComponents(canvasId).find((candidate) => candidate.id === id)!.rev
-  const html = (frameId: string) => store.getFrame(frameId)!.html
+  const html = renderedHtml
 
   it('a <style> inside the main does not turn an unchanged save into an override', async () => {
     const { def, frame } = makeComponent(
       canvasId,
       'Hero',
-      (id) => `<section ${COMPONENT_ATTR}="${id}"><style>.t { color: red }</style><h1 class="t">Hi</h1></section>`,
+      (id) => `<section ${DOOP_ATTR.component}="${id}"><style>.t { color: red }</style><h1 class="t">Hi</h1></section>`,
     )
     const page = makeFrame(`<doop-use component="${def.id}"></doop-use>`)
-    expect(html(page)).not.toContain(OVERRIDES_ATTR)
+    expect(html(page)).not.toContain(DOOP_ATTR.overrides)
     const before = html(page)
     actions.updateFrame(page, { html: before }, actor)
     expect(html(page)).toBe(before)
@@ -232,17 +236,17 @@ describe('components edge cases', () => {
     const { def } = makeComponent(
       canvasId,
       'Box',
-      (id) => `<div class="box" ${COMPONENT_ATTR}="${id}"><div data-doop-slot="">Empty</div></div>`,
+      (id) => `<div class="box" ${DOOP_ATTR.component}="${id}"><div data-doop-slot="">Empty</div></div>`,
     )
     const page = makeFrame(
       `<doop-use component="${def.id}"><doop-use component="${def.id}"><p>Inner</p></doop-use></doop-use>`,
     )
-    expect(html(page).match(new RegExp(` ${INSTANCE_ATTR}="${def.id}"`, 'g'))).toHaveLength(2)
+    expect(html(page).match(new RegExp(` ${DOOP_ATTR.instance}="${def.id}"`, 'g'))).toHaveLength(2)
     expect(html(page)).toContain('<p>Inner</p>')
     expect(actions.takeComponentIssues(page)).toEqual([])
     /* and a later save keeps both */
     actions.updateFrame(page, { html: html(page) }, actor)
-    expect(html(page).match(new RegExp(` ${INSTANCE_ATTR}="${def.id}"`, 'g'))).toHaveLength(2)
+    expect(html(page).match(new RegExp(` ${DOOP_ATTR.instance}="${def.id}"`, 'g'))).toHaveLength(2)
   })
 
   it('leaves token values to the token block, and a byte-identical main save is no revision', () => {
@@ -250,7 +254,7 @@ describe('components edge cases', () => {
     const { def, frame } = makeComponent(
       canvasId,
       'Btn',
-      (id) => `<button class="btn" ${COMPONENT_ATTR}="${id}">Buy</button>`,
+      (id) => `<button class="btn" ${DOOP_ATTR.component}="${id}">Buy</button>`,
       '.btn { color: var(--brand) }',
     )
     /* the token and font blocks landed after the first pass: the second save sees them */
@@ -268,13 +272,13 @@ describe('components edge cases', () => {
     const button = makeComponent(
       canvasId,
       'Button',
-      (id) => `<button ${COMPONENT_ATTR}="${id}"><span data-doop-prop="label">Buy</span></button>`,
+      (id) => `<button ${DOOP_ATTR.component}="${id}"><span data-doop-prop="label">Buy</span></button>`,
     )
     const card = makeComponent(
       canvasId,
       'Card',
       (id) =>
-        `<div class="card" ${COMPONENT_ATTR}="${id}"><doop-use component="${button.def.id}" label="Go"></doop-use></div>`,
+        `<div class="card" ${DOOP_ATTR.component}="${id}"><doop-use component="${button.def.id}" label="Go"></doop-use></div>`,
     )
     const page = makeFrame(`<doop-use component="${card.def.id}"></doop-use>`)
     expect(html(page)).toContain('Go')
@@ -288,24 +292,24 @@ describe('components edge cases', () => {
     const { def } = makeComponent(
       canvasId,
       'Btn',
-      (id) => `<button ${COMPONENT_ATTR}="${id}"><span data-doop-prop="label">Buy</span></button>`,
+      (id) => `<button ${DOOP_ATTR.component}="${id}"><span data-doop-prop="label">Buy</span></button>`,
     )
     const page = makeFrame(`<doop-use component="${def.id}" overrides='{"icon": null}'></doop-use>`)
-    expect(html(page)).toContain(` ${INSTANCE_ATTR}="${def.id}"`)
+    expect(html(page)).toContain(` ${DOOP_ATTR.instance}="${def.id}"`)
     expect(html(page)).toContain('Buy')
-    expect(html(page)).not.toContain(OVERRIDES_ATTR)
+    expect(html(page)).not.toContain(DOOP_ATTR.overrides)
   })
 
   it('a head tag another component brought is not the main’s own', () => {
     const link = '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter">'
-    const a = makeComponent(canvasId, 'A', (id) => `<i class="a" ${COMPONENT_ATTR}="${id}">a</i>`, '', [], link)
-    const b = makeComponent(canvasId, 'B', (id) => `<b class="b" ${COMPONENT_ATTR}="${id}">b</b>`)
+    const a = makeComponent(canvasId, 'A', (id) => `<i class="a" ${DOOP_ATTR.component}="${id}">a</i>`, '', [], link)
+    const b = makeComponent(canvasId, 'B', (id) => `<b class="b" ${DOOP_ATTR.component}="${id}">b</b>`)
     actions.updateFrame(
       b.frame.id,
       { html: html(b.frame.id).replace('</body>', `<doop-use component="${a.def.id}"></doop-use></body>`) },
       actor,
     )
-    expect(html(b.frame.id)).toContain(`<link ${HEAD_ATTR} rel="stylesheet"`)
+    expect(html(b.frame.id)).toContain(`<link ${DOOP_ATTR.componentHead} rel="stylesheet"`)
     expect(html(b.frame.id).match(/<link/g)).toHaveLength(1)
     const before = html(b.frame.id)
     actions.updateFrame(b.frame.id, { html: before }, actor)
@@ -313,14 +317,14 @@ describe('components edge cases', () => {
     expect(store.getComponents(canvasId).find((candidate) => candidate.id === b.def.id)!.head).toEqual([])
     expect(html(b.frame.id)).toBe(before)
     /* agents never see the brought tag */
-    expect(compactDocument(before, contextFor(canvasId))).not.toContain(HEAD_ATTR)
+    expect(compactDocument(before, contextFor(canvasId))).not.toContain(DOOP_ATTR.componentHead)
   })
 
   it('keeps a part rendered as another tag', async () => {
     const { def, frame } = makeComponent(
       canvasId,
       'Action',
-      (id) => `<div ${COMPONENT_ATTR}="${id}"><button class="cta">Go</button></div>`,
+      (id) => `<div ${DOOP_ATTR.component}="${id}"><button class="cta">Go</button></div>`,
     )
     const page = makeFrame(`<doop-use component="${def.id}"></doop-use>`)
     const changed = html(page).replace(/<button class="cta"([^>]*)>Go<\/button>/, '<a class="cta"$1 href="/go">Go</a>')
@@ -342,7 +346,7 @@ describe('components edge cases', () => {
       const lib = makeComponent(
         source,
         'Card',
-        (id) => `<div class="card" ${COMPONENT_ATTR}="${id}"><h2>Title</h2></div>`,
+        (id) => `<div class="card" ${DOOP_ATTR.component}="${id}"><h2>Title</h2></div>`,
         '.card { padding: 8px }',
       )
       importComponent(canvasId, source, lib.def.id, actor)
@@ -351,9 +355,9 @@ describe('components edge cases', () => {
 
     it('keeps a long imported name apart from the one already here', () => {
       const long = 'N'.repeat(MAX_COMPONENT_NAME)
-      makeComponent(canvasId, long, (id) => `<i ${COMPONENT_ATTR}="${id}">here</i>`)
+      makeComponent(canvasId, long, (id) => `<i ${DOOP_ATTR.component}="${id}">here</i>`)
       const source = store.createCanvas('library').id
-      const theirs = makeComponent(source, long, (id) => `<i ${COMPONENT_ATTR}="${id}">theirs</i>`)
+      const theirs = makeComponent(source, long, (id) => `<i ${DOOP_ATTR.component}="${id}">theirs</i>`)
       importComponent(canvasId, source, theirs.def.id, actor)
       const names = store.getComponents(canvasId).map((def) => def.name)
       expect(new Set(names.map((name) => name.toLowerCase())).size).toBe(names.length)
@@ -405,7 +409,7 @@ describe('components edge cases', () => {
       const badge = makeComponent(
         source,
         'Badge',
-        (id) => `<b class="badge" ${COMPONENT_ATTR}="${id}">New</b>`,
+        (id) => `<b class="badge" ${DOOP_ATTR.component}="${id}">New</b>`,
         '.badge { color: green }',
       )
       updateComponent(
@@ -423,11 +427,11 @@ describe('components edge cases', () => {
 
     it('notices a change that only a nested library component made', () => {
       const source = store.createCanvas('library').id
-      const badge = makeComponent(source, 'Badge', (id) => `<b ${COMPONENT_ATTR}="${id}">New</b>`)
+      const badge = makeComponent(source, 'Badge', (id) => `<b ${DOOP_ATTR.component}="${id}">New</b>`)
       const card = makeComponent(
         source,
         'Card',
-        (id) => `<div ${COMPONENT_ATTR}="${id}"><doop-use component="${badge.def.id}"></doop-use></div>`,
+        (id) => `<div ${DOOP_ATTR.component}="${id}"><doop-use component="${badge.def.id}"></doop-use></div>`,
       )
       importComponent(canvasId, source, card.def.id, actor)
       updateComponent(source, badge.def.id, { html: `<b>Newer</b>` }, actor)
@@ -444,7 +448,7 @@ describe('components edge cases', () => {
       const lib = makeComponent(
         source,
         'Card',
-        (id) => `<div class="card" ${COMPONENT_ATTR}="${id}">Hi</div>`,
+        (id) => `<div class="card" ${DOOP_ATTR.component}="${id}">Hi</div>`,
         '.card { color: red }',
         [],
         oldFont,
@@ -500,7 +504,7 @@ describe('components edge cases', () => {
       canvasId,
       'Panel',
       (id) =>
-        `<div ${COMPONENT_ATTR}="${id}" data-doop-prop="aria-expanded:open"><p data-doop-if="open">Body</p></div>`,
+        `<div ${DOOP_ATTR.component}="${id}" data-doop-prop="aria-expanded:open"><p data-doop-if="open">Body</p></div>`,
       '',
       [{ name: 'open', type: 'boolean', default: 'true' }],
     )
@@ -517,7 +521,7 @@ describe('components edge cases', () => {
     const { def, frame } = makeComponent(
       canvasId,
       'Card',
-      (id) => `<div class="card" ${COMPONENT_ATTR}="${id}">One</div>`,
+      (id) => `<div class="card" ${DOOP_ATTR.component}="${id}">One</div>`,
       '.card { color: red }',
       [],
       oldFont,
@@ -541,7 +545,7 @@ describe('components edge cases', () => {
     const { def } = makeComponent(
       canvasId,
       `Util ${name}`,
-      (id) => `<div class="${name}" ${COMPONENT_ATTR}="${id}">Hi<svg></svg></div>`,
+      (id) => `<div class="${name}" ${DOOP_ATTR.component}="${id}">Hi<svg></svg></div>`,
       css,
     )
     const saved = store.getComponents(canvasId).find((candidate) => candidate.id === def.id)!
@@ -551,15 +555,15 @@ describe('components edge cases', () => {
       .split('{')[0]!
       .trim()
       .split(/[\s:]/)[0]!
-    expect(saved.css).toContain(`:where([${INSTANCE_ATTR}="${def.id}"]) ${selector}`)
+    expect(saved.css).toContain(`:where([${DOOP_ATTR.instance}="${def.id}"]) ${selector}`)
     const compound = String.raw`.w-1\/2`
-    if (name === 'w-1/2') expect(saved.css).toContain(`${compound}:where([${INSTANCE_ATTR}="${def.id}"])`)
+    if (name === 'w-1/2') expect(saved.css).toContain(`${compound}:where([${DOOP_ATTR.instance}="${def.id}"])`)
   })
 
   it('gives each component its own keyframes, and the main’s stylesheet keeps the name it wrote', () => {
     const css = '@keyframes pulse { to { opacity: 0 } } .a { animation: pulse 1s infinite }'
-    const a = makeComponent(canvasId, 'A', (id) => `<div class="a" ${COMPONENT_ATTR}="${id}">A</div>`, css)
-    const b = makeComponent(canvasId, 'B', (id) => `<div class="a" ${COMPONENT_ATTR}="${id}">B</div>`, css)
+    const a = makeComponent(canvasId, 'A', (id) => `<div class="a" ${DOOP_ATTR.component}="${id}">A</div>`, css)
+    const b = makeComponent(canvasId, 'B', (id) => `<div class="a" ${DOOP_ATTR.component}="${id}">B</div>`, css)
     const saved = (id: string) => store.getComponents(canvasId).find((candidate) => candidate.id === id)!
     const named = (text: string) => /@keyframes\s+([^\s{]+)/.exec(text)![1]!
     expect(named(saved(a.def.id).css)).not.toBe(named(saved(b.def.id).css))
@@ -571,7 +575,7 @@ describe('components edge cases', () => {
     const { def } = makeComponent(
       canvasId,
       'Code',
-      (id) => `<div ${COMPONENT_ATTR}="${id}"><code data-doop-slot="body"></code></div>`,
+      (id) => `<div ${DOOP_ATTR.component}="${id}"><code data-doop-slot="body"></code></div>`,
     )
     const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, actor)!
     const body = '  indented\n    code  '
@@ -585,13 +589,17 @@ describe('components edge cases', () => {
     expect(store.getFrame(page.id)!.html).toContain(`>${body}</code>`)
   })
 
-  it('an idle stream still catches up on a component change', () => {
-    const { def } = makeComponent(canvasId, 'Pill', (id) => `<div class="pill" ${COMPONENT_ATTR}="${id}">Old</div>`)
+  it('an idle stream still catches up on a component change', async () => {
+    const { def } = makeComponent(
+      canvasId,
+      'Pill',
+      (id) => `<div class="pill" ${DOOP_ATTR.component}="${id}">Old</div>`,
+    )
     const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, actor)!
     actions.appendFrameHtml(page.id, doc(`<doop-use component="${def.id}"></doop-use>`), actor, { start: true })
     updateComponent(canvasId, def.id, { html: `<div class="pill">Fresh</div>` }, actor)
     expect(store.getFrame(page.id)!.html).not.toContain('Fresh')
-    actions.expireIdleStreams(Date.now() + 60_000)
+    await settleIdleStreams(Date.now() + 60_000)
     expect(store.getFrame(page.id)!.html).toContain('Fresh')
   })
   it('carries the fonts and keyframes a main names in its own style attributes', () => {
@@ -599,7 +607,8 @@ describe('components edge cases', () => {
     const { def } = makeComponent(
       canvasId,
       'Badge',
-      (id) => `<span ${COMPONENT_ATTR}="${id}" style="font-family: Brand; animation: pulse 1s infinite">New</span>`,
+      (id) =>
+        `<span ${DOOP_ATTR.component}="${id}" style="font-family: Brand; animation: pulse 1s infinite">New</span>`,
       css,
     )
     const saved = store.getComponents(canvasId).find((candidate) => candidate.id === def.id)!
@@ -617,17 +626,17 @@ describe('components edge cases', () => {
     const { def } = makeComponent(
       canvasId,
       'Pill',
-      (id) => `<div class="pill" ${COMPONENT_ATTR}="${id}">Hi</div>`,
+      (id) => `<div class="pill" ${DOOP_ATTR.component}="${id}">Hi</div>`,
       '.pill { font-family: Inter }',
       [],
       link,
     )
     const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, actor)!
     actions.updateFrame(page.id, { html: doc(`<doop-use component="${def.id}"></doop-use>`) }, actor)
-    expect(html(page.id)).toContain(`<link ${HEAD_ATTR} rel="stylesheet"`)
+    expect(html(page.id)).toContain(`<link ${DOOP_ATTR.componentHead} rel="stylesheet"`)
     changeInstances(canvasId, page.id, [{ instanceId: instanceIdOf(html(page.id), def.id), detach: true }], actor)
     expect(html(page.id)).toContain(link)
-    expect(html(page.id)).not.toContain(HEAD_ATTR)
+    expect(html(page.id)).not.toContain(DOOP_ATTR.componentHead)
     /* a later write must not sweep it away */
     actions.updateFrame(page.id, { html: `${html(page.id)} ` }, actor)
     expect(html(page.id).match(/<link/g)).toHaveLength(1)
@@ -637,7 +646,7 @@ describe('components edge cases', () => {
     const { def } = makeComponent(
       canvasId,
       'Card',
-      (id) => `<div class="card" ${COMPONENT_ATTR}="${id}">Original</div>`,
+      (id) => `<div class="card" ${DOOP_ATTR.component}="${id}">Original</div>`,
       '.card { color: red }',
     )
     /* a copy of this canvas: same component id, its own main, edited there */
@@ -646,7 +655,7 @@ describe('components edge cases', () => {
     const edited = actions.createFrame(copy, { name: 'Card main', html: '' }, actor)!
     actions.updateFrame(
       edited.id,
-      { html: doc(`<div class="card" ${COMPONENT_ATTR}="${def.id}">Edited</div>`, '.card { color: blue }') },
+      { html: doc(`<div class="card" ${DOOP_ATTR.component}="${def.id}">Edited</div>`, '.card { color: blue }') },
       actor,
     )
     const before = store.getComponents(canvasId).find((candidate) => candidate.id === def.id)!
@@ -661,7 +670,11 @@ describe('components edge cases', () => {
       () => {},
     )
     try {
-      const { def, frame } = makeComponent(canvasId, 'Tag', (id) => `<i class="tag" ${COMPONENT_ATTR}="${id}">t</i>`)
+      const { def, frame } = makeComponent(
+        canvasId,
+        'Tag',
+        (id) => `<i class="tag" ${DOOP_ATTR.component}="${id}">t</i>`,
+      )
       sent.length = 0
       actions.updateFrame(frame.id, { html: doc('<p>no main here now</p>') }, actor)
       expect(sent.find((msg) => msg.type === 'component')?.component?.mainFrameId).toBeNull()

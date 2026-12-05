@@ -122,7 +122,6 @@ describe('the stall watchdog', () => {
   it('files a slow operation when it finishes, with the event-loop delay it ran under', async () => {
     const lines = vi.spyOn(console, 'log').mockImplementation(() => {})
     watchdog = startStallWatchdog({ logMs: 0, exitMs: 0, slowMs: 300, logFile })
-    await wait(50)
     await runOperation('mcp import_webpage', 'canvas-slow', async () => {
       await wait(100)
       block(250)
@@ -140,15 +139,17 @@ describe('the stall watchdog', () => {
   it('counts operations past its slots instead of losing track', async () => {
     watchdog = startStallWatchdog({ logMs: 150, exitMs: 0, slowMs: 0, logFile, exit: 'flag' })
     await wait(100)
-    const open = Array.from({ length: 70 }, (_, index) =>
-      runOperation(`GET /slow/${index}`, undefined, () => wait(700)),
-    )
+    /* held open until the checks are done: nothing can end during the block anyway */
+    let release!: () => void
+    const held = new Promise<void>((resolve) => (release = resolve))
+    const open = Array.from({ length: 70 }, (_, index) => runOperation(`GET /slow/${index}`, undefined, () => held))
     const seen = runOperation('the blocker', undefined, () => {
       block(500)
       return logged()
     })
     expect(seen).toContain('in flight, newest first')
     expect(seen).toMatch(/and \d+ more/)
+    release()
     await Promise.all(open)
   })
 })

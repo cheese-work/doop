@@ -30,8 +30,21 @@ describe('resizeFrameRect', () => {
     const collapsed = resizeFrameRect('nw', orig, { dx: 500, dy: 500 })
     expect(collapsed).toEqual({ x: 299, y: 149, width: MIN_FRAME_SIZE, height: MIN_FRAME_SIZE })
   })
-  it('keeps the aspect ratio with Shift', () => {
+  it('keeps the aspect ratio with Shift, an edge growing about the opposite edge’s centre', () => {
     expect(resizeFrameRect('e', orig, { dx: 100, dy: 0 }, { keepRatio: true })).toEqual({
+      x: 100,
+      y: 25,
+      width: 300,
+      height: 150,
+    })
+    expect(resizeFrameRect('s', orig, { dx: 0, dy: -50 }, { keepRatio: true })).toEqual({
+      x: 150,
+      y: 50,
+      width: 100,
+      height: 50,
+    })
+    /* a corner still keeps the opposite corner */
+    expect(resizeFrameRect('se', orig, { dx: 100, dy: 0 }, { keepRatio: true })).toEqual({
       x: 100,
       y: 50,
       width: 300,
@@ -73,11 +86,11 @@ describe('keepRatioAfterSnap', () => {
   const hGuide = { axis: 'h' as const, at: 0, from: 0, to: 100 }
   it('lets a snapped width lead and re-derives the height', () => {
     const raw = resizeFrameRect('w', orig, { dx: -30, dy: 0 }, { keepRatio: true })
-    expect(raw).toEqual({ x: 70, y: 50, width: 230, height: 115 })
+    expect(raw).toEqual({ x: 70, y: 43, width: 230, height: 115 })
     const snapped = { ...raw, x: 75, width: 225, guides: [vGuide, hGuide] }
     expect(keepRatioAfterSnap('w', orig, raw, snapped)).toEqual({
       x: 75,
-      y: 50,
+      y: 44,
       width: 225,
       height: 113,
       guides: [vGuide],
