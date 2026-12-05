@@ -110,6 +110,15 @@ it('blocks a dropped minimap line on the real G3 tool, and the stored attestatio
   ]
   const canvas: Canvas = await (await owner.post('/api/canvases', { name: 'Minimap' })).json()
   const pageId: string = (await (await owner.get(`/api/canvases/${canvas.id}`)).json()).pages[0].id
+  const pages = (await (await owner.get(`/api/canvases/${canvas.id}`)).json()).pages
+  expect(
+    (
+      await owner.req(`/api/canvases/${canvas.id}/pages`, {
+        method: 'PUT',
+        body: JSON.stringify({ pages: [{ ...pages[0], name: 'CHE-999 · unrelated title' }], expectedPages: pages }),
+      })
+    ).status,
+  ).toBe(200)
   expect(
     (
       await owner.req(`/api/canvases/${canvas.id}/pages/${pageId}/issue`, {
@@ -175,6 +184,9 @@ it('blocks a dropped minimap line on the real G3 tool, and the stored attestatio
   const down = await check()
   expect(down.complete).toBe(false)
   expect(codes(down)).toContain('req_source_unavailable')
+  expect(down.missing.find((m: { code: string }) => m.code === 'motion_page_missing').detail).toContain(
+    'Multica requirement source',
+  )
   expect(await current(deferred.attestation_id)).toBe(false)
   multicaDown = false
   expect(await current(deferred.attestation_id)).toBe(true)
@@ -210,11 +222,11 @@ it('blocks a dropped minimap line on the real G3 tool, and the stored attestatio
 }, 120_000)
 
 it('a server with no Multica configured cannot produce a complete attestation', async () => {
-  const bare = await startServer()
+  const bare = await startServer({ MULTICA_API_URL: '', MULTICA_API_TOKEN: '', MULTICA_WORKSPACE_ID: '' })
+  const mcp = new McpClient({ name: 'bare-test', version: '1.0.0' })
   try {
     const client = await new Client(bare).signUp('bare@test.dev', 'Bare Owner')
     const { secret } = await (await client.post('/api/agent-keys', { name: 'Designer' })).json()
-    const mcp = new McpClient({ name: 'bare-test', version: '1.0.0' })
     await mcp.connect(
       new StreamableHTTPClientTransport(new URL('/mcp', bare.base), {
         requestInit: { headers: { Authorization: `Bearer ${secret}` } },
@@ -222,25 +234,54 @@ it('a server with no Multica configured cannot produce a complete attestation', 
     )
     const canvas: Canvas = await (await client.post('/api/canvases', { name: 'Bare' })).json()
     const pageId: string = (await (await client.get(`/api/canvases/${canvas.id}`)).json()).pages[0].id
-    await client.req(`/api/canvases/${canvas.id}/pages/${pageId}/issue`, {
-      method: 'PUT',
-      body: JSON.stringify({ issueId: ISSUE }),
+    expect(
+      (
+        await client.req(`/api/canvases/${canvas.id}/pages/${pageId}/issue`, {
+          method: 'PUT',
+          body: JSON.stringify({ issueId: ISSUE }),
+        })
+      ).status,
+    ).toBe(200)
+    await client.post(`/api/canvases/${canvas.id}/frames`, { name: 'Recon', html: recon({}) })
+    const wire: Frame = await (
+      await client.post(`/api/canvases/${canvas.id}/frames`, {
+        name: 'Wire',
+        html: '<div data-doop-stage="wireframe"></div>',
+      })
+    ).json()
+    const design: Frame = await (
+      await client.post(`/api/canvases/${canvas.id}/frames`, { name: 'Hi-fi', html: hifi([]) })
+    ).json()
+    await client.patch(`/api/frames/${wire.id}`, {
+      html: `<div data-doop-stage="wireframe"><a data-doop-on="click" data-doop-action="navigate:${design.id}">next</a></div>`,
     })
-    await client.post(`/api/canvases/${canvas.id}/frames`, { name: 'Hi-fi', html: hifi([]) })
+    await addMotionAndDocs(client, canvas.id, 'CHE-88', ['Hi-fi'])
+    const start = await mcp.callTool({
+      name: 'set_prototype_start',
+      arguments: { canvas_id: canvas.id, frame_id: wire.id, agent_name: 'Designer' },
+    })
+    expect(start.isError).toBeFalsy()
     const result = await mcp.callTool({
       name: 'check_design_completeness',
-      arguments: { canvas_id: canvas.id, agent_name: 'Designer' },
+      arguments: { canvas_id: canvas.id, agent_name: 'Designer', sloplint: await sloplintFor(client, canvas.id) },
     })
+    expect(result.isError).toBeFalsy()
     const text = (result.content as { type: string; text?: string }[]).find((i) => i.type === 'text')!.text!
     const report = JSON.parse(text)
     expect(report.complete).toBe(false)
-    expect(codes(report)).toContain('req_not_checked')
-    if (report.attestation_id) {
-      const stored = await (await client.get(`/api/design-attestations/${report.attestation_id}`)).json()
-      expect(stored).toMatchObject({ complete: false, current: false })
-    }
-    await mcp.close()
+    expect(codes(report).sort()).toEqual(['motion_page_missing', 'req_not_checked'])
+    const configFinding = report.missing.find((m: { code: string }) => m.code === 'req_not_checked')
+    for (const setting of ['MULTICA_API_URL', 'MULTICA_API_TOKEN', 'MULTICA_WORKSPACE_ID'])
+      expect(configFinding.detail).toContain(setting)
+    expect(configFinding.detail).toContain('docs/multica.md')
+    expect(report.missing.find((m: { code: string }) => m.code === 'motion_page_missing').detail).toContain(
+      'Multica requirement source',
+    )
+    expect(report.attestation_id).toBeTruthy()
+    const stored = await (await client.get(`/api/design-attestations/${report.attestation_id}`)).json()
+    expect(stored).toMatchObject({ complete: false, current: false })
   } finally {
+    await mcp.close()
     bare.stop()
   }
 }, 120_000)
