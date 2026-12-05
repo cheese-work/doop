@@ -364,3 +364,5 @@ It holds no secret, sets `persist-credentials: false` and never runs a head scri
 
 An unreadable environment list (the token lacks the permission) or variable list is a warning, not a pass and not a
 failure: the names are then not checked. Branch protection may require `report` only.
+
+<!-- CHE-11295 probe: closes unmerged; proves a same-repo pull_request_target run. -->
