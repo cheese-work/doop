@@ -179,6 +179,12 @@ const schema = {
   MULTICA_WEB_URL: str({ default: undefined }),
   /* G4: the bearer token Multica sends to GET /api/service/design-attestations/:id; unset = route answers 503 */
   DOOP_ATTESTATION_READ_TOKEN: secret(32)({ default: undefined }),
+  /* Task identity verifier: Ed25519 public keys that verify signed task assertions, JSON {"<kid>": "<base64 key>"}
+     (at most 2), plus the external task API origin and bearer token used to confirm run liveness at boot */
+  DOOP_TASK_ASSERTION_KEYS: str({ default: undefined }),
+  DOOP_TASK_API_URL: str({ default: undefined }),
+  DOOP_TASK_API_TOKEN: str({ default: undefined }),
+  DOOP_TASK_WORKSPACE_ID: str({ default: undefined }),
   LINEAR_API_URL: str({ default: 'https://api.linear.app/graphql' }),
   LINEAR_TOKEN_URL: str({ default: 'https://api.linear.app/oauth/token' }),
   SLACK_CLIENT_ID: str({ default: undefined }),

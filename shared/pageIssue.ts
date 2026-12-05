@@ -3,9 +3,20 @@ import type { CanvasPageInfo } from './types.ts'
 /** Header a Multica agent's doop MCP calls carry: its Multica task (run) id. */
 export const MULTICA_TASK_HEADER = 'x-multica-task-id'
 
+/** Header carrying a bare external task (run) id when signed task assertions are off. */
+export const TASK_ID_HEADER = 'x-doop-task-id'
+
+/** Header carrying a signed task assertion (`dta1.<claims>.<signature>`); see `server/taskAssertion.ts`. */
+export const TASK_ASSERTION_HEADER = 'x-doop-task-assertion'
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export const isUuid = (value: unknown): value is string => typeof value === 'string' && UUID.test(value)
+
+/** The run id from the header value, or undefined for anything that is not exactly one uuid. */
+export function parseTaskId(value: unknown): string | undefined {
+  return typeof value === 'string' && UUID.test(value) ? value.toLowerCase() : undefined
+}
 
 /** The run id from the header value, or undefined for anything that is not exactly one uuid. */
 export function parseMulticaTaskId(value: unknown): string | undefined {
