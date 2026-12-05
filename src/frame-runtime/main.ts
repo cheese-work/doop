@@ -30,4 +30,20 @@ installKeyRelay()
 installWheelRelay()
 installFrameUpdates()
 installCommands()
-postToEditor({ type: 'doop:frame-ready' })
+/* paint timing for the load metric (CHE-6942 C1): first-paint is the signal,
+   first-contentful-paint is diagnostic. The empty bootstrap paints nothing,
+   so neither fires before doop:html. Absolute time: the parent has its own origin. */
+let paintTiming = false
+try {
+  paintTiming = PerformanceObserver.supportedEntryTypes.includes('paint')
+  if (paintTiming) {
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        postToEditor({ type: 'doop:paint', name: entry.name, time: performance.timeOrigin + entry.startTime })
+      }
+    }).observe({ type: 'paint', buffered: true })
+  }
+} catch {
+  paintTiming = false
+}
+postToEditor({ type: 'doop:frame-ready', paintTiming })

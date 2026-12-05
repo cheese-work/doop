@@ -74,7 +74,7 @@ describe('route groups', () => {
       for (const c of g.calls) {
         const want = c.expect ?? [200]
         if (want.every((s) => s === 404 || s === 405))
-          expect(staticGroups.has(g.group), `${g.group} ${c.path} expects only ${want}`).toBe(true)
+          expect(staticGroups.has(g.group), `${g.group} ${c.path} expects only ${want.join(', ')}`).toBe(true)
         if (c.kind === 'write')
           expect(
             want.every((s) => s >= 200 && s < 300),

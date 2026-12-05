@@ -131,8 +131,7 @@ describe.skipIf(!findBrowserPath())('components in the editor', { timeout: 60_00
       async () => ((await (await fetch('/api/auth/get-session')).json()) as { user: { id: string } }).user.id,
     )
     const dataDir = server.dataDir
-    void server.stop({ keepData: true })
-    await server.stopped
+    await server.stop({ keepData: true })
     server = await startServer({ DOOP_LOCK_OWNERS: ownerId, BETTER_AUTH_URL: origin }, dataDir)
     await page.goto(`${origin}/c/${canvasId}`)
     await page.waitForSelector('[data-slot="frame-section-heading"]')

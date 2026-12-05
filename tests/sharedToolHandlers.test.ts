@@ -185,8 +185,9 @@ describe('an MCP agent and the Doop Agent get the same answer from a shared tool
 
   it('resolve_comment', async () => {
     const pageId = pages()[0]!.id
-    const thread = (text: string) => actions.addCanvasComment(canvasId, { pageId, x: 0, y: 0, text }, 'Ana')!.id
-    const [first, second] = [thread('Tighter spacing?'), thread('Darker footer?')]
+    const thread = async (text: string) =>
+      (await actions.addCanvasComment(canvasId, { pageId, x: 0, y: 0, text }, 'Ana'))!.id
+    const [first, second] = await Promise.all([thread('Tighter spacing?'), thread('Darker footer?')])
     const mcp = await overMcp('resolve_comment', { comment_id: first })
     expect(mcp.body).toMatchObject({ ok: true, id: first, alreadyResolved: false })
     expect(await inRun('resolve_comment', { comment_id: second })).toEqual({

@@ -8,7 +8,7 @@ export function isCanvasComment(c: ElementComment): c is CanvasComment {
 }
 
 /** Comments kept per canvas, in memory on the server and in the client store; older ones live only in the table. */
-export const COMMENT_WINDOW = 100
+const COMMENT_WINDOW = 100
 
 /** Drop the oldest entries of a newest-first list beyond the window, never those of the thread rooted at `keepRootId`. */
 export function trimComments(list: ElementComment[], keepRootId?: string) {
@@ -97,8 +97,8 @@ export function elementCommentPosition(
 }
 
 /** The longest ref and note a resolution keeps. */
-export const MAX_RESOLUTION_REF = 200
-export const MAX_RESOLUTION_NOTE = 280
+const MAX_RESOLUTION_REF = 200
+const MAX_RESOLUTION_NOTE = 280
 
 /** What a resolve call records besides who and when. */
 export interface CommentResolutionInput {

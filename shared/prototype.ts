@@ -20,21 +20,13 @@ import { DOOP_ATTR } from './doopAttrs.ts'
  * (`position`, `offset`, `closeOutside` and `backdrop` in the JSON form).
  */
 
-export const PROTO_TRIGGERS = ['click', 'hover', 'press', 'delay', 'key'] as const
+const PROTO_TRIGGERS = ['click', 'hover', 'press', 'delay', 'key'] as const
 export type ProtoTrigger = (typeof PROTO_TRIGGERS)[number]
 
-export const PROTO_ACTIONS = [
-  'navigate',
-  'back',
-  'overlay',
-  'swap-overlay',
-  'close-overlay',
-  'scroll-to',
-  'url',
-] as const
+const PROTO_ACTIONS = ['navigate', 'back', 'overlay', 'swap-overlay', 'close-overlay', 'scroll-to', 'url'] as const
 export type ProtoAction = (typeof PROTO_ACTIONS)[number]
 
-export const PROTO_TRANSITIONS = [
+const PROTO_TRANSITIONS = [
   'instant',
   'dissolve',
   'slide-left',
@@ -315,7 +307,7 @@ export function actionString(i: Pick<Interaction, 'action' | 'target'>): string 
 /** An overlay's settings that differ from the defaults, as strings in
  *  attribute form (offset "x,y", flags "true" / "false"); empty for an
  *  interaction that opens no overlay. */
-export function overlayValues(
+function overlayValues(
   i: Pick<Interaction, 'action' | 'overlay'>,
 ): Partial<Record<'position' | 'offset' | 'closeOutside' | 'backdrop', string>> {
   if (!opensOverlay(i.action)) return {}

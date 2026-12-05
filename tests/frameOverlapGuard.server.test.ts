@@ -24,7 +24,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await agent?.close()
-  server?.stop()
+  await server?.stop()
 })
 
 async function call(name: string, args: Record<string, unknown>) {

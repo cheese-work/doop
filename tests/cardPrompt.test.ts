@@ -92,7 +92,7 @@ describe('addQueuedCard', () => {
   })
 
   it('accepts the full target limit and rejects a larger selection without queuing a partial card', () => {
-    const { id: frameId } = store.createFrame(canvasId, { name: 'Layers' }, 'kevin')!
+    const { id: frameId } = store.createFrame(systemContext(), canvasId, { name: 'Layers' }, 'kevin')!
     const others = Array.from({ length: MAX_CARD_TARGETS - 1 }, (_, i) => ({ frameId, selector: `#layer-${i}` }))
     const queue = (additionalTargets: typeof others) =>
       actions.addQueuedCard(canvasId, 'Align the layers', 'kevin', undefined, undefined, undefined, {

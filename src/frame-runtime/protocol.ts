@@ -157,7 +157,9 @@ interface FrameCommands {
 
 interface FrameEvents {
   /** the runtime runs; the editor answers with the private port */
-  'doop:frame-ready': NoFields
+  'doop:frame-ready': { paintTiming?: boolean }
+  /** paint timing from PerformanceObserver inside the frame (CHE-6942 C1) */
+  'doop:paint': { name: string; time: number }
   /** the document's look changed outside a render: what was measured is stale */
   'doop:frame-updated': NoFields
   /** the selected run inside an edited element changed */

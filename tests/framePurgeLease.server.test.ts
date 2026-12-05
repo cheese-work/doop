@@ -88,7 +88,7 @@ let mcp: McpClient
 const live = { base: `http://localhost:${rig.port}`, port: rig.port }
 
 beforeAll(async () => {
-  cpSync(inject('templateDir'), rig.dir, { recursive: true })
+  cpSync(inject('templateDir')!, rig.dir, { recursive: true })
   process.chdir(rig.dir) // PGlite lives in <cwd>/data
   await import('../server/index.ts')
   for (let i = 0; ; i++) {

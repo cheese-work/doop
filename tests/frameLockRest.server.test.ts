@@ -134,7 +134,9 @@ describe('expectedUpdatedAt over REST', () => {
     const { updatedAt } = await read(frame.id)
     const append = (html_chunk: string) =>
       owner.post(`/api/frames/${frame.id}/append`, { html_chunk, start: true, expectedUpdatedAt: updatedAt })
-    const statuses = (await Promise.all([append('<p>A</p>'), append('<p>B</p>')])).map((r) => r.status).sort()
+    const statuses = (await Promise.all([append('<p>A</p>'), append('<p>B</p>')]))
+      .map((r) => r.status)
+      .sort((a, b) => a - b)
     expect(statuses).toEqual([200, 412])
     const html = (await read(frame.id)).html
     expect(['<p>A</p>', '<p>B</p>']).toContain(html)
@@ -260,8 +262,7 @@ describe('lock metadata over REST (S1: who, when and why)', () => {
     const before = await read(frame.id, canvas.id)
 
     const dataDir = server.dataDir
-    server.stop({ keepData: true })
-    await server.stopped
+    await server.stop({ keepData: true })
     server = await startServer({}, dataDir)
     const again = new Client(server)
     expect(
@@ -283,8 +284,7 @@ describe('lock metadata over REST, with a configured lock owner', () => {
     const signedUp = new Client(server)
     await signedUp.signUp('lockrest-owner2@test.dev', 'Lock Owner Two')
     const ownerId = ((await (await signedUp.get('/api/auth/get-session')).json()) as { user: { id: string } }).user.id
-    server.stop({ keepData: true })
-    await server.stopped
+    await server.stop({ keepData: true })
     server = await startServer({ DOOP_LOCK_OWNERS: ownerId }, dir)
     const user = new Client(server)
     expect(

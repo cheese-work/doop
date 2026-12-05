@@ -162,10 +162,10 @@ async function bootedPages(name: string) {
   const canvas = store.createCanvas(name, 'owner')
   const home = canvas.pages![0]!
   const second = { id: `${canvas.id}-second`, name: 'Second' }
-  store.setPages(canvas.id, [home, second])
-  const onHome = store.createFrame(canvas.id, { name: 'Home', html: '<p>home</p>' }, 'owner')!
-  const onSecond = store.createFrame(canvas.id, { name: 'Second', pageId: second.id, html: '<p>2</p>' }, 'owner')!
-  const main = store.createFrame(canvas.id, { name: 'Main', pageId: second.id, html: '<p>main</p>' }, 'owner')!
+  store.setPages(sys, canvas.id, [home, second])
+  const onHome = store.createFrame(sys, canvas.id, { name: 'Home', html: '<p>home</p>' }, 'owner')!
+  const onSecond = store.createFrame(sys, canvas.id, { name: 'Second', pageId: second.id, html: '<p>2</p>' }, 'owner')!
+  const main = store.createFrame(sys, canvas.id, { name: 'Main', pageId: second.id, html: '<p>main</p>' }, 'owner')!
   for (const frame of [onHome, onSecond, main]) await persist.saveFrameNow(frame)
   persist.saveCanvas(store.getCanvas(canvas.id)!)
   const stored = async () => (await persist.hydrate()).canvases.filter((c) => c.id === canvas.id)

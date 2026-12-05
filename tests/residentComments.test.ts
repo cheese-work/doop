@@ -111,9 +111,9 @@ describe('the resident agent replying in a thread', () => {
   it("keeps a person's mention whose name starts like an agent's, and queues no agent work", async () => {
     const c = await ask()
     const fan = { id: 'u-fan', name: `${DEFAULT_ROLE_ID} Fan` }
-    const posted = replyInThread(CANVAS, c.id, `Done. @${fan.name}, take a look`, actor(), run(), false, [fan])
+    const posted = await replyInThread(CANVAS, c.id, `Done. @${fan.name}, take a look`, actor(), run(), false, [fan])
     expect(posted.ok).toBe(true)
-    expect(texts(c.id)[1]).toBe(`${AGENT}: Done. @${fan.name}, take a look`)
+    expect((await texts(c.id))[1]).toBe(`${AGENT}: Done. @${fan.name}, take a look`)
     expect(posted.ok && posted.reply.forAgent).toBeFalsy()
     expect(actions.takeAgentCommentsFor(CANVAS, AGENT, 'alice')).toEqual([])
   })

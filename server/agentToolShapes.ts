@@ -28,6 +28,20 @@ const messageToTheTeam = (description: string) => z.string().min(1).max(MAX_AGEN
 
 const toolInvolved = z.string().max(80).optional().describe('The Doop tool involved, if any (e.g. "edit_frame_html").')
 
+const idempotencyKey = z
+  .string()
+  .min(1)
+  .max(200)
+  .optional()
+  .describe(
+    'Makes the write safe to retry: a call repeated with the same key and the same input writes nothing and answers with the first result (replay: true); the same key with different input is an error. Use a fresh key per intended write.',
+  )
+const versionName = z
+  .string()
+  .max(200)
+  .optional()
+  .describe('Names the version this write saves (only with idempotency_key); it shows in the frame’s history')
+
 export const TOOL_SHAPES = {
   search_inspiration: {
     query: z
@@ -133,6 +147,14 @@ export const TOOL_SHAPES = {
   reply_to_comment: {
     comment_id: z.string().describe('The root comment or any reply in the thread (from get_comments)'),
     text: z.string().describe('The reply text. Trimmed; empty replies are rejected.'),
+    client_request_id: z
+      .string()
+      .min(1)
+      .max(200)
+      .optional()
+      .describe(
+        'Retry key, unique per thread. Repeating a call with the same key and text returns the first reply (replay: true) and stores nothing; the same key with different text is an error. Omit it to post a new reply every time.',
+      ),
   },
   resolve_comment: {
     comment_id: z.string().describe('The root comment or a reply (from get_comments)'),
@@ -196,6 +218,12 @@ export const TOOL_SHAPES = {
     frame_id: z.string(),
     html: z.string(),
     fit_to_content: z.enum(FIT_AXES).optional().describe(FIT_ON.set),
+    expected_updated_at: z
+      .string()
+      .optional()
+      .describe('updatedAt from your last get_frame; the write is refused if the frame changed since'),
+    idempotency_key: idempotencyKey,
+    version_name: versionName,
   },
   export_layer: {
     frame_id: z.string(),
@@ -267,6 +295,12 @@ export const TOOL_SHAPES = {
     frame_id: z.string(),
     old_str: z.string().describe('Exact text to find in the frame HTML — must occur exactly once'),
     new_str: z.string().describe('Replacement text'),
+    expected_updated_at: z
+      .string()
+      .optional()
+      .describe('updatedAt from your last get_frame or tool result; the edit is refused if the frame changed since'),
+    idempotency_key: idempotencyKey,
+    version_name: versionName,
   },
   update_frame: {
     frame_id: z.string(),
@@ -278,7 +312,12 @@ export const TOOL_SHAPES = {
     height: z.number().optional().describe('px; the design is not rescaled'),
     fit_to_content: z.enum(FIT_AXES).optional().describe(FIT_ON.update),
     locked: z.boolean().optional().describe('true keeps humans from selecting, moving or deleting it'),
+    reason: z.string().max(500).optional().describe('Why the frame is locked; read only together with locked: true.'),
     rotation: z.number().optional().describe('Degrees clockwise about its centre; 0 straightens it'),
+    expected_updated_at: z
+      .string()
+      .optional()
+      .describe('updatedAt from your last get_frame or tool result; the update is refused if the frame changed since'),
   },
   set_frame_approval: {
     frame_id: z.string(),

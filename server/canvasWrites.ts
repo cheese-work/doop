@@ -106,6 +106,7 @@ export type WriteFrameCommand = {
   patch: Parameters<typeof actions.updateFrame>[1]
   actor: Actor
   replace?: boolean
+  userId?: string
   /** written only while the frame is still at this version */
   ifUpdatedAt?: number
   /** an agent's write: refused, nothing written, if its HTML adds inline data the frame did
@@ -122,6 +123,8 @@ export type EditFrameHtmlCommand = {
   find: string
   replace: string
   actor: Actor
+  /** written only while the frame is still at this version */
+  ifUpdatedAt?: number
   inline: Surface
 }
 
@@ -207,6 +210,7 @@ export type AppendFrameHtmlCommand = {
   actor: Actor
   start?: boolean
   done?: boolean
+  expectedUpdatedAt?: number
   inline?: Surface
 }
 
@@ -633,7 +637,10 @@ const local = {
       command.inline &&
       inlineDataRefusal(command.patch.html, frame ? heldOf(frame, command.inline) : '', command.inline)
     if (inline) return { ok: false, inline }
-    return actions.updateFrame(command.frameId, command.patch, command.actor, command.replace ? { replace: true } : {})
+    return actions.updateFrame(command.frameId, command.patch, command.actor, {
+      ...(command.replace ? { replace: true } : {}),
+      ...(command.userId ? { userId: command.userId } : {}),
+    })
   },
   'append-frame-html': (_canvasId, command) => appendLocally(command),
   'settle-stream': (_canvasId, command) => actions.settleStream(command.frameId, command.lastActivity),
@@ -842,6 +849,7 @@ function appendLocally(command: AppendFrameHtmlCommand): AppendFrameHtmlResult {
   const frame = actions.appendFrameHtml(command.frameId, command.chunk, command.actor, {
     ...(command.start !== undefined ? { start: command.start } : {}),
     ...(command.done !== undefined ? { done: command.done } : {}),
+    ...(command.expectedUpdatedAt !== undefined ? { expectedUpdatedAt: command.expectedUpdatedAt } : {}),
   })
   return frame ? { ok: true, frame } : { ok: false, missing: true }
 }

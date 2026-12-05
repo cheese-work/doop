@@ -39,16 +39,15 @@ beforeAll(async () => {
   owner = await new Client(server).signUp(EMAIL, 'Reboot Owner')
 }, 60_000)
 
-afterAll(() => {
-  server?.stop()
+afterAll(async () => {
+  await server?.stop()
   rmSync(HOLD_DIR, { recursive: true, force: true })
 })
 
 /** kill the child, start a new one on the same data directory, sign the owner in again */
 async function reboot() {
   const dataDir = server.dataDir
-  server.stop({ keepData: true })
-  await server.stopped
+  await server.stop({ keepData: true })
   server = await startServer(SERVER_ENV, dataDir)
   owner = new Client(server)
   const res = await owner.post('/api/auth/sign-in/email', { email: EMAIL, password: PASSWORD })

@@ -92,8 +92,12 @@ const PARAM_DIFFERENCES: Record<string, { mcp?: string[]; resident?: string[] }>
      resident runs on the server with no files of its own, so it uploads from a public URL only */
   upload_font: { mcp: ['local_file', 'data'] },
   /* the resident answers a comment it cannot act on yet and hands the request back to the
-     person (a run state of its own); an MCP agent asks the person in its own chat */
-  reply_to_comment: { resident: ['awaiting_answer'] },
+     person (a run state of its own); an MCP agent asks the person in its own chat, and may pass client_request_id */
+  reply_to_comment: { mcp: ['client_request_id'], resident: ['awaiting_answer'] },
+  /* MCP agents pass optimistic-concurrency fences, idempotency keys, version names and lock reasons */
+  set_frame_html: { mcp: ['expected_updated_at', 'idempotency_key', 'version_name'] },
+  edit_frame_html: { mcp: ['expected_updated_at', 'idempotency_key', 'version_name'] },
+  update_frame: { mcp: ['expected_updated_at', 'reason'] },
   /* the resident keeps reference snapshots apart from its deliverables and reuses them across
      pipeline stages; an MCP import is always a source frame to compare against */
   import_webpage: { resident: ['as_reference'] },

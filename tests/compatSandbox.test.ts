@@ -251,7 +251,7 @@ describe('compat sandbox, happy path', () => {
     expect(j).toContain(`--network ${N.network}`)
     expect(j).not.toMatch(/ -v |--mount/)
     const keys = create.args.flatMap((a, i) => (create.args[i - 1] === '-e' ? [a.split('=')[0]] : []))
-    expect(keys.sort()).toEqual([...SEVEN].sort())
+    expect(keys.sort((a, b) => a.localeCompare(b))).toEqual([...SEVEN].sort((a, b) => a.localeCompare(b)))
     expect(j).toContain('CHATGPT_CONNECT_DISABLED=1')
     expect(j).toContain('DOOP_GEMINI_CLOUD_WORKERS=0')
     expect(j).toContain('BETTER_AUTH_URL=http://localhost')
@@ -1071,7 +1071,7 @@ describe('inspect and probe checks', () => {
 
 describe('predecessor env allowlist', () => {
   it('holds exactly the seven keys the plan lists', () => {
-    expect([...ALLOWED_KEYS].sort()).toEqual([...SEVEN].sort())
+    expect([...ALLOWED_KEYS].sort((a, b) => a.localeCompare(b))).toEqual([...SEVEN].sort((a, b) => a.localeCompare(b)))
   })
 
   it('builds the predecessor env from the allowlist with a random auth secret each time', () => {

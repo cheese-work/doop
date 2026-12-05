@@ -55,7 +55,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await agent?.close()
-  server?.stop()
+  await server?.stop()
   multica?.close()
 })
 
@@ -175,8 +175,7 @@ it('stores an attestation per run and ends it when a frame changes', async () =>
   /* it survives a restart */
   const dataDir = server.dataDir
   await agent.close()
-  server.stop({ keepData: true })
-  await server.stopped
+  await server.stop({ keepData: true })
   server = await startServer(serverEnv, dataDir)
   owner = new Client(server)
   expect(

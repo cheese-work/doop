@@ -72,7 +72,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await agent?.close()
-  server?.stop()
+  await server?.stop()
   multica?.close()
 })
 
@@ -241,6 +241,6 @@ it('a server with no Multica configured cannot produce a complete attestation', 
     }
     await mcp.close()
   } finally {
-    bare.stop()
+    await bare.stop()
   }
 }, 120_000)

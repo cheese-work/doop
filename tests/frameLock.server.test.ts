@@ -69,8 +69,7 @@ it('boot reads DOOP_LOCK_OWNERS: an owner unlocks a lock made before, a member d
 
   /* the server boots with the owner configured; the frame was locked before this boot */
   const dataDir = server.dataDir
-  void server.stop({ keepData: true })
-  await server.stopped
+  await server.stop({ keepData: true })
   server = await startServer({ DOOP_LOCK_OWNERS: ownerId }, dataDir)
   const login = async (email: string) => {
     const c = new Client(server)

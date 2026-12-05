@@ -335,8 +335,7 @@ describe('REST ledger route and page-list saves', () => {
     /* a Finished page has no route yet: write one into the database and boot again */
     finishedCanvasId = (await (await owner.post('/api/canvases', { name: 'Finished' })).json()).id
     const dataDir = server.dataDir
-    server.stop({ keepData: true })
-    await server.stopped
+    await server.stop({ keepData: true })
     const db = new PGlite(path.join(dataDir, 'data', 'pg'))
     await db.query('UPDATE canvases SET pages = $1::jsonb WHERE id = $2', [
       JSON.stringify([open('f-open'), finished('f-done'), archive()]),

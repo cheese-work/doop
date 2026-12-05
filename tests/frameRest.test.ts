@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Actor, Canvas, Frame, FrameVersion, ServerMessage } from '../shared/types.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { systemContext } from '../server/writePolicy.ts'
 
 /* The database, as far as this file needs one: a frame's row holds it at rest, as the real
    persist layer writes it (server/frameRest.ts), and a read gives the row back. */
@@ -673,7 +674,7 @@ describe('a main that changes its markup', () => {
     const page = frame('<doop-use component="Button" label="A"></doop-use>')
     /* without an element id the instance is not a reference at rest */
     const anonymous = html(page.id).replace(new RegExp(` ${DOOP_ATTR.id}="[^"]+"`), '')
-    store.updateFrame(page.id, { html: anonymous }, 'Kevin', { annotation: true })
+    store.updateFrame(systemContext(), page.id, { html: anonymous }, 'Kevin', { annotation: true })
     await propagation.whenIdle()
     const before = store.getFrame(page.id)!.updatedAt
     rows.saved.length = 0

@@ -20,6 +20,7 @@
     // the browser tests' fixture pages, built by tests/browser.ts through this config
     "tests/fixtures.vite.config.ts",
     "tests/fixtures/*.{html,ts}",
+    "tests/fixtures/snapshot-compose/**",
   ],
   "project": [
     "src/**/*.{ts,tsx,css,mdx}",
@@ -45,6 +46,8 @@
   "ignoreBinaries": [
     // system tools the CLI calls when present
     "diff",
+    // util-linux file lock checked by scripts/c00-deploy.sh / tests/c00Deploy.test.ts
+    "flock",
     // @puppeteer/browsers' CLI (a puppeteer-core dependency), which CI installs Chrome with
     "browsers",
   ],
@@ -59,5 +62,9 @@
     // API (variants, prop types, sub-parts) exported, whether or not a screen uses all of it yet.
     // This also hides an export there that nothing uses at all; an unused file is still reported.
     "src/components/ui/**": ["exports", "types"],
+    // stuckPins is read via destructured dynamic import in tests/support/pinHarness.ts -> pinInterleave.test.ts
+    "server/pinReconcile.ts": ["exports"],
+    // Hallmark overlap inventory pinned for fl-r2 rebuild (see shared/frameLint.ts comment)
+    "shared/frameLint.ts": ["exports"],
   },
 }

@@ -68,7 +68,7 @@ export type PageStateOutcome =
  *  names its state (`page_changed`, `page_busy`). A lost reply (no HTTP answer) is never reported as a
  *  result: the canvas is re-read first, and `landed` says whether the change is in the fresh pages. */
 export async function changePageState(
-  canvas: Canvas,
+  canvas: ClientCanvas,
   send: () => Promise<{ pages: CanvasPageInfo[] }>,
   landed: (pages: CanvasPageInfo[]) => boolean,
 ): Promise<PageStateOutcome> {

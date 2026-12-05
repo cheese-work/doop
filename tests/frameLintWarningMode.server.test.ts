@@ -31,7 +31,7 @@ describe.skipIf(!findBrowserPath())('lint_frames is warning-only for G3', { time
 
   afterAll(async () => {
     await agent?.close()
-    server?.stop()
+    await server?.stop()
   })
 
   async function callTool(name: string, args: Record<string, unknown>) {

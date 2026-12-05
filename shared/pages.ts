@@ -53,11 +53,6 @@ export function pageOrder(pages: CanvasPageInfo[]): CanvasPageInfo[] {
     .map(({ page }) => page)
 }
 
-/** `pages` with the Archive page (when present) moved to the end, and the rest in `pageOrder`. */
-export function archiveLast(pages: CanvasPageInfo[]): CanvasPageInfo[] {
-  return pageOrder(pages)
-}
-
 /** Whether a page list saved over `current` leaves out its ledger page (a refusal: the ledger is kept). */
 export function dropsLedger(current: CanvasPageInfo[], next: { id: string }[]): boolean {
   const ledger = current.find((page) => page.ledger)

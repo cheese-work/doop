@@ -469,8 +469,7 @@ describe('REST and design sync on a Finished page', () => {
 
     /* the page flag has no route yet: write it into the database and boot again */
     const dataDir = server.dataDir
-    server.stop({ keepData: true })
-    await server.stopped
+    await server.stop({ keepData: true })
     const db = new PGlite(path.join(dataDir, 'data', 'pg'))
     const pages: CanvasPageInfo[] = [
       { id: OPEN, name: 'Open' },

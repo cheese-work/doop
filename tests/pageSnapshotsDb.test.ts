@@ -129,7 +129,7 @@ describe('persisted page snapshots', () => {
   })
 
   it('deletes snapshots and blobs with the canvas', async () => {
-    await persist.deleteCanvas('dbs-c1')
+    persist.deleteCanvas('dbs-c1')
     await vi.waitFor(async () => expect(await blobs()).toHaveLength(0))
     expect(await persist.listPageSnapshots('dbs-c1')).toEqual([])
   })

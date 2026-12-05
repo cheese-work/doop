@@ -27,6 +27,7 @@ vi.mock('../server/db/persist.ts', () => ({
 vi.mock('../server/fonts.ts', () => ({ fontsForCanvas: () => [] }))
 const actions = await import('../server/actions.ts')
 const { store } = await import('../server/store.ts')
+const { systemContext } = await import('../server/writePolicy.ts')
 const {
   CanvasMismatchError,
   FRAME_CHANGED,
@@ -1272,7 +1273,7 @@ describe('the background queue through the canvas write entry', () => {
       const outcome = await routed!(...turn)
       /* the last frame's turn: the one whose answer would close the job and report it */
       turns += 1
-      if (turns === 2) transaction(() => store.deleteCanvas(doomed))
+      if (turns === 2) transaction(() => store.deleteCanvas(systemContext(), doomed))
       return outcome
     })
     let reported: Awaited<ReturnType<typeof propagation.whenCanvasIdle>> | undefined

@@ -211,7 +211,7 @@ let mcp: McpClient
 let seq = 0
 
 beforeAll(async () => {
-  if (!PG_URL) cpSync(inject('templateDir'), rig.dir, { recursive: true }) // PGlite; else the empty database at DOOP_TEST_PG_URL
+  if (!PG_URL) cpSync(inject('templateDir')!, rig.dir, { recursive: true }) // PGlite; else the empty database at DOOP_TEST_PG_URL
   process.chdir(rig.dir) // PGlite lives in <cwd>/data
   await import('../server/index.ts')
   for (let i = 0; ; i++) {
@@ -785,7 +785,7 @@ describe('T8 guards', () => {
   const read = (rel: string) => readFileSync(path.join(root, rel), 'utf8')
 
   it('the delete guard allows exactly persist.ts and purge.ts; the persist.ts delete count stays 3', () => {
-    const guard = read('tests/frameTrashPersist.test.ts')
+    const guard = read('tests/frameTrashPersist.server.test.ts')
     expect(guard).toMatch(/'server\/db\/purge\.ts':/)
     expect([...guard.matchAll(/^\s+'server\/[^']+': /gm)]).toHaveLength(2)
     expect(read('server/db/persist.ts').match(/\.delete\(\s*t\.(frames|frameVersions|pages)\b/g)).toHaveLength(3)

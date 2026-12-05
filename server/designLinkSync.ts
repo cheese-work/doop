@@ -138,7 +138,7 @@ export function syncCanvasDesignLinks(
       lastRead.set(canvasId, at)
       return applied
     } catch (error) {
-      console.warn(`[design-links] ${canvasId} not synced: ${error instanceof Error ? error.message : error}`)
+      console.warn(`[design-links] ${canvasId} not synced: ${error instanceof Error ? error.message : String(error)}`)
       return false
     }
   }).finally(() => inFlight.delete(canvasId))
@@ -161,7 +161,7 @@ export function syncAllDesignLinks(
       for (const canvas of canvases) store.applyDesignLinks(canvas.id, issues)
       return canvases.length
     } catch (error) {
-      console.warn(`[design-links] timer sync failed: ${error instanceof Error ? error.message : error}`)
+      console.warn(`[design-links] timer sync failed: ${error instanceof Error ? error.message : String(error)}`)
       return 0
     }
   })

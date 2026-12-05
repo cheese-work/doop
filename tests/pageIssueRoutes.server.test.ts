@@ -55,8 +55,8 @@ beforeAll(async () => {
   })
 }, 120_000)
 
-afterAll(() => {
-  server?.stop()
+afterAll(async () => {
+  await server?.stop()
   multica?.close()
 })
 

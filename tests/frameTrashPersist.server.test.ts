@@ -70,8 +70,7 @@ describe('frame delete and restore', () => {
     const trash = await (await client.get(`/api/canvases/${canvasId}/trash`)).json()
     expect(trash.frames).toEqual([expect.objectContaining({ id, name: 'Hero' })])
 
-    server.stop({ keepData: true })
-    await server.stopped
+    await server.stop({ keepData: true })
     server = await startServer({}, server.dataDir)
     client = new Client(server)
     await client.post('/api/auth/sign-in/email', { email: 'trash@test.dev', password: 'password12345' })

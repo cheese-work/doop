@@ -203,12 +203,12 @@ const HANDLERS: { [Name in SharedToolName]?: SharedToolHandler<Name> } = {
   },
   resolve_comment: {
     access: 'comment',
-    run({ comment_id }, { canvas, actor }) {
+    async run({ comment_id }, { canvas, actor }) {
       const missing = { ok: false, error: `no comment with id ${comment_id} on this canvas` } as const
-      const found = actions.findComment(comment_id)
+      const found = await actions.findComment(comment_id)
       if (!found || found.canvasId !== canvas.id) return missing
       const alreadyResolved = found.resolvedAt !== undefined
-      const resolved = actions.resolveComment(comment_id, actor.name)
+      const resolved = await actions.resolveComment(comment_id, actor.name)
       if (!resolved) return missing
       return {
         ok: true,

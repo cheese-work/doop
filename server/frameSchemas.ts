@@ -38,6 +38,7 @@ export const frameCreateSchema = z.object({
   html: orDefault(fields.html),
   z: orDefault(fields.z),
   rotation: orDefault(finite),
+  reason: z.unknown().optional(),
   ...coerced,
 })
 

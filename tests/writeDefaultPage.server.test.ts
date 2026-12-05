@@ -310,8 +310,7 @@ describe('REST frame create and trash restore', () => {
     }
     /* the page flags have no route yet: write the layouts into the database and boot again */
     const dataDir = server.dataDir
-    server.stop({ keepData: true })
-    await server.stopped
+    await server.stop({ keepData: true })
     const db = new PGlite(path.join(dataDir, 'data', 'pg'))
     for (const [name, pages] of Object.entries(layouts))
       await db.query('UPDATE canvases SET pages = $1::jsonb WHERE id = $2', [
