@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: blacksmith-12vcpu-macos-15
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Use the newest Xcode on the runner
