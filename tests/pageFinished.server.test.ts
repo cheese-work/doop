@@ -2,7 +2,9 @@ import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Canvas, CanvasPageInfo, Frame, PageSnapshot } from '../shared/types.ts'
+import { composedHtml } from '../server/frameCompose.ts'
 import { Client, startServer, type Server } from './harness.ts'
+import { stubEnv, unstubAllEnvs } from './envStub.ts'
 
 /**
  * CHE-9398 L5: Move to Finished and Restore. `PUT /api/canvases/:id/pages/:pageId/finished`
@@ -159,6 +161,7 @@ beforeEach(() => {
 
 afterEach(() => {
   setTaskIdentityVerifier(undefined)
+  unstubAllEnvs()
 })
 
 describe('set, repeat, clear and order', () => {
@@ -399,6 +402,7 @@ describe('Restore catches the page up', () => {
   }
 
   it('a token value changed while Finished reaches the frame at Restore', () => {
+    stubEnv('DOOP_LEAN_FRAME_STORAGE', 'false')
     const s = setup()
     const f = s.make('f', body('<p>f</p>', 'color:var(--ink)'))
     expect(finish('work', 'Work', s.canvasId)).toMatchObject({ ok: true })
@@ -408,6 +412,21 @@ describe('Restore catches the page up', () => {
     expect(done).toMatchObject({ ok: true, skipped: [] })
     expect(store.getFrame(f.id)!.html).toContain('#222')
     expect(store.getFrame(f.id)!.html).not.toContain('#111')
+  })
+
+  it('a token value changed while Finished renders through lean storage after Restore', () => {
+    stubEnv('DOOP_LEAN_FRAME_STORAGE', 'true')
+    const s = setup()
+    const f = s.make('f', body('<p>f</p>', 'color:var(--ink)'))
+    expect(finish('work', 'Work', s.canvasId)).toMatchObject({ ok: true })
+    actions.setTokens(s.canvasId, [{ name: '--ink', value: '#222' }], human)
+    expect(store.getFrame(f.id)!.html).not.toContain('#222')
+    const done = restore('work', 'Work', s.canvasId)
+    expect(done).toMatchObject({ ok: true, skipped: [] })
+    const frame = store.getFrame(f.id)!
+    expect(frame.html).not.toContain('#222')
+    expect(composedHtml(s.canvasId, frame.html)).toContain('#222')
+    expect(composedHtml(s.canvasId, frame.html)).not.toContain('#111')
   })
 
   it('a component change made while Finished reaches the frame after Restore', async () => {
@@ -430,6 +449,7 @@ describe('Restore catches the page up', () => {
   })
 
   it('a locked frame is skipped, byte-equal and listed; an unlocked stale one is rewritten; the page is open and broadcast', () => {
+    stubEnv('DOOP_LEAN_FRAME_STORAGE', 'false')
     const s = setup()
     const open = s.make('open', body('<p>o</p>', 'color:var(--ink)'))
     const locked = s.make('locked', body('<p>l</p>', 'color:var(--ink)'))
