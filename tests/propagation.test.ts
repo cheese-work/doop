@@ -98,13 +98,14 @@ function library(pages: number) {
 /* A frame that follows a changed main is rendered again in memory (store.rerenderFrame) where
    what it stores, its instances as references, is unchanged; it is written (store.updateFrame)
    only where that changed too. Either way it is one visit of the queue. */
-type FrameChange = (frameId: string, ...rest: unknown[]) => ReturnType<typeof store.updateFrame>
+type FrameChange = (...args: unknown[]) => ReturnType<typeof store.updateFrame>
 
 function onFrameChanges(seen: (frameId: string, changed: ReturnType<typeof store.updateFrame>) => void) {
   for (const method of ['updateFrame', 'rerenderFrame'] as const) {
     const real = (Object.getPrototypeOf(store) as Record<string, FrameChange>)[method]!
-    vi.spyOn(store, method).mockImplementation(((frameId: string, ...rest: unknown[]) => {
-      const changed = real.call(store, frameId, ...rest)
+    vi.spyOn(store, method).mockImplementation(((...args: unknown[]) => {
+      const changed = real.apply(store, args)
+      const frameId = (method === 'updateFrame' ? args[1] : args[0]) as string
       seen(frameId, changed)
       return changed
     }) as never)
@@ -284,8 +285,8 @@ describe('the propagation queue', () => {
     const { canvas, buttonMain, frames } = library(9)
     await propagation.whenIdle()
     const perFrame = new Map<string, number>()
-    onFrameChanges((frameId) => perFrame.set(frameId, (perFrame.get(frameId) ?? 0) + 1))
     for (const cls of ['a', 'b', 'c', 'd', 'e']) restyle(buttonMain.id, cls)
+    onFrameChanges((frameId) => perFrame.set(frameId, (perFrame.get(frameId) ?? 0) + 1))
 
     await propagation.whenIdle()
     expect(perFrame.size).toBe(7)

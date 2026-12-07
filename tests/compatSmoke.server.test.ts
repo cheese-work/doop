@@ -27,10 +27,12 @@ interface Group {
 const routes = JSON.parse(readFileSync('deploy/cd/smoke-routes.json', 'utf8')) as { groups: Group[] }
 
 describe('route groups', () => {
-  it('finds the groups the server mounts, and not the Gemini worker process', () => {
+  it('finds the groups the server mounts, and not the Gemini worker process or test/wildcard hooks', () => {
     const groups: string[] = routeGroups('server')
-    expect(groups).toEqual(expect.arrayContaining(['/api/canvases', '/api/auth', '/healthz', '/mcp', '/u']))
+    expect(groups).toEqual(expect.arrayContaining(['/api/canvases', '/api/auth', '/healthz', '/mcp', '/api/v1']))
     expect(groups).not.toContain('/runs')
+    expect(groups).not.toContain('/test')
+    expect(groups).not.toContain('/{*splat}')
   })
 
   it('reports a server group that smoke-routes.json does not list', () => {

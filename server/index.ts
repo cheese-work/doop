@@ -343,7 +343,10 @@ function shutDown(): void {
     process.exit(0)
   }, env.SHUTDOWN_LIMIT_MS)
   stopIntake()
-  const getFrame = (id: string) => store.getFrame(id)
+  const getFrame = (id: string) => {
+    const frame = store.getFrame(id) ?? store.getDeletedFrame(id)
+    return frame && htmlLoaded(frame) ? frame : undefined
+  }
   /* what the requests that finish meanwhile changed is written by a second flush after them */
   Promise.all([persist.flush(getFrame), requestsFinished()])
     .then(async ([waiting]) => {
@@ -796,7 +799,10 @@ app.get('/healthz/renderer', async (_req, res) => {
    the frame debounce and the writes behind it take (persist.settleWrites) */
 if (env.DOOP_TEST_HOOKS) {
   app.post('/test/settle-writes', async (_req, res) => {
-    await persist.settleWrites((id) => store.getFrame(id))
+    await persist.settleWrites((id) => {
+      const frame = store.getFrame(id) ?? store.getDeletedFrame(id)
+      return frame && htmlLoaded(frame) ? frame : undefined
+    })
     res.json({ ok: true })
   })
   /* the mail sent to one address, oldest first, so a test can open the links in it. Never in

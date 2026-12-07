@@ -3461,8 +3461,8 @@ function catchUpPage(canvasId: string, pageId: string, actor: Actor): CatchUpSki
     if (frame.locked) skipped.push({ frameId: frame.id, reason: 'locked' })
     else if (streams.has(frame.id)) skipped.push({ frameId: frame.id, reason: 'streaming' })
     else {
-      const html = withCanvasFaces(canvasId, frame.html)
-      if (html !== frame.html) writeRestyledFrame(canvasId, frame, html, actor)
+      const html = storedHtml(canvasId, withCanvasFaces(canvasId, frame.html))
+      if (!sameStored(canvasId, html, frame.html)) writeRestyledFrame(canvasId, frame, html, actor)
     }
     /* a skipped frame's components are still queued: propagation skips it by its own rules */
     for (const def of canvas.components ?? []) if (referencesComponent(frame.html, def.id)) used.add(def.id)
@@ -3912,7 +3912,10 @@ export function finishCommitted(
  *  loaded first: a trashed frame's html is read from the database like a live one's. */
 export async function restoreFrame(frameId: string, actor: Actor): Promise<Frame | undefined> {
   const canvasId = store.getDeletedFrame(frameId)?.canvasId
-  if (canvasId) await store.load(canvasId)
+  if (canvasId) {
+    await store.load(canvasId)
+    await store.loadDeletedFrames(canvasId, [frameId])
+  }
   return restoreLoadedFrame(frameId, actor)
 }
 
@@ -3928,6 +3931,11 @@ const restoreLoadedFrame = atomic(function restoreLoadedFrame(frameId: string, a
 /** Bring a deleted page back with its deleted frames. */
 export async function restorePage(canvasId: string, pageId: string, actor: Actor) {
   await store.load(canvasId)
+  const frameIds = store
+    .listTrash(canvasId)
+    .frames.filter((f) => f.pageId === pageId)
+    .map((f) => f.id)
+  if (frameIds.length) await store.loadDeletedFrames(canvasId, frameIds)
   return restoreLoadedPage(canvasId, pageId, actor)
 }
 
@@ -4204,11 +4212,22 @@ function renameInCanvasComponents(canvasId: string, rename: TokenRename, actor: 
   )
 }
 
+function lockedFrameStyles(canvasId: string): ReadonlyMap<string, string> {
+  const canvas = store.getCanvas(canvasId)
+  const before = new Map<string, string>()
+  if (!canvas) return before
+  for (const frame of canvas.frames) {
+    if (frame.locked && !streams.has(frame.id)) before.set(frame.id, withCanvasStyles(canvasId, frame.html))
+  }
+  return before
+}
+
 function restyleTokenFrames(
   canvasId: string,
   actor: Actor,
   rename?: TokenRename,
   marks: readonly MarkAdvance[] = [],
+  beforeLocked?: ReadonlyMap<string, string>,
 ): number {
   const canvas = store.getCanvas(canvasId)
   if (!canvas) return 0
@@ -4225,11 +4244,16 @@ function restyleTokenFrames(
     let html = frame.html
     if (rename) html = advanceInstanceMarks(applyRename(html, rename), marks)
     const renamed = html
-    html = storedHtml(canvasId, withCanvasStyles(canvasId, html))
+    const styled = withCanvasStyles(canvasId, html)
+    /* the lock check stays first (F04): even under lean storage (where the token block is
+       composed on read rather than stored in frame.html), a token or theme change that alters
+       a locked frame's rendered styles refuses the whole edit on any page */
+    if (frame.locked && styled !== (beforeLocked?.get(frame.id) ?? withCanvasStyles(canvasId, frame.html)))
+      throw new FrameLockedError(frame)
+    html = storedHtml(canvasId, styled)
     /* lean storage: a value is not in the frame, so only a rename, a theme attribute or
        a font face that comes or goes with the change is a reason to write it */
     if (sameStored(canvasId, html, frame.html)) continue
-    /* the lock check stays first (F04): a locked frame refuses the whole edit on any page */
     if (frame.locked) throw new FrameLockedError(frame)
     if (isFrameFinished(canvas, frame)) {
       /* a Finished frame takes no value change (it catches up at Restore); a rename it
@@ -4278,6 +4302,7 @@ export const createTokens = atomic(function createTokens(
 ): TokenResult[] | undefined {
   const canvas = store.getCanvas(canvasId)
   if (!canvas) return undefined
+  const beforeLocked = lockedFrameStyles(canvasId)
   const results: TokenResult[] = []
   const accepted: {
     name: string
@@ -4347,7 +4372,7 @@ export const createTokens = atomic(function createTokens(
     store.setTokens(canvasId, accepted, actor.name)
     /* frames that already name the token (a recreate, an agent that wrote
        var() first) start resolving it now */
-    const restyled = restyleTokenFrames(canvasId, actor)
+    const restyled = restyleTokenFrames(canvasId, actor, undefined, [], beforeLocked)
     broadcast(canvasId, {
       type: 'tokens',
       tokens: store.getTokens(canvasId),
@@ -4373,6 +4398,7 @@ export const setTokens = atomic(function setTokens(
   actor: Actor,
 ): TokenResult[] | undefined {
   if (!store.getCanvas(canvasId)) return undefined
+  const beforeLocked = lockedFrameStyles(canvasId)
   const results: TokenResult[] = []
   const renames: TokenRename[] = []
   let touched = 0
@@ -4481,8 +4507,14 @@ export const setTokens = atomic(function setTokens(
   if (touched) {
     let restyled = 0
     for (const rename of renames)
-      restyled += restyleTokenFrames(canvasId, actor, rename, renameInCanvasComponents(canvasId, rename, actor))
-    restyled += restyleTokenFrames(canvasId, actor)
+      restyled += restyleTokenFrames(
+        canvasId,
+        actor,
+        rename,
+        renameInCanvasComponents(canvasId, rename, actor),
+        beforeLocked,
+      )
+    restyled += restyleTokenFrames(canvasId, actor, undefined, [], beforeLocked)
     broadcast(canvasId, {
       type: 'tokens',
       tokens: store.getTokens(canvasId),
@@ -4549,15 +4581,22 @@ export const setTokenThemes = atomic(function setTokenThemes(
     throw new TokenThemesError(`a canvas has at most ${MAX_TOKEN_THEMES} token themes`)
   const same = simulated.length === names.length && simulated.every((theme, i) => theme === names[i])
   if (same && !moves.length) return names
+  const beforeLocked = lockedFrameStyles(canvasId)
 
   let restyled = 0
   for (const move of moves) {
     store.renameTokenTheme(canvasId, move.from, move.to, actor.name)
     const rename: TokenRename = { kind: 'theme', ...move }
-    restyled += restyleTokenFrames(canvasId, actor, rename, renameInCanvasComponents(canvasId, rename, actor))
+    restyled += restyleTokenFrames(
+      canvasId,
+      actor,
+      rename,
+      renameInCanvasComponents(canvasId, rename, actor),
+      beforeLocked,
+    )
   }
   if (!same) store.setTokenThemes(canvasId, names, actor.name)
-  restyled += restyleTokenFrames(canvasId, actor)
+  restyled += restyleTokenFrames(canvasId, actor, undefined, [], beforeLocked)
   broadcast(canvasId, { type: 'tokens', tokens: store.getTokens(canvasId), themes: names, actor })
   logActivity(
     canvasId,

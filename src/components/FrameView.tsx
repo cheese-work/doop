@@ -2588,7 +2588,7 @@ export const FrameView = memo(function FrameView({
             {/* The stored preview stands in while the frame is culled (far, small or over the live cap),
                 and covers a live frame until its runtime is ready, so zooming in swaps in place with no
                 jump or blank. Same box as the iframe: the surface is absolute inset-0. */}
-            {frame.html && (!keepIframe || !runtimeReady) && (
+            {frame.html && !frame.id.startsWith('dup-') && (!keepIframe || !runtimeReady) && (
               <div className={cn('pointer-events-none absolute inset-0', !isCanvasElement(frame.html) && 'bg-white')}>
                 <FramePreview frameId={frame.id} empty={null} quietFail={keepIframe} />
               </div>

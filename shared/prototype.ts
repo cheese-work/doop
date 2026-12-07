@@ -307,7 +307,7 @@ export function actionString(i: Pick<Interaction, 'action' | 'target'>): string 
 /** An overlay's settings that differ from the defaults, as strings in
  *  attribute form (offset "x,y", flags "true" / "false"); empty for an
  *  interaction that opens no overlay. */
-function overlayValues(
+export function overlayValues(
   i: Pick<Interaction, 'action' | 'overlay'>,
 ): Partial<Record<'position' | 'offset' | 'closeOutside' | 'backdrop', string>> {
   if (!opensOverlay(i.action)) return {}

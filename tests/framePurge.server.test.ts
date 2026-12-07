@@ -322,8 +322,10 @@ async function seedRows(frameId: string) {
 
 /** asset refs are written for a frame that is in the Trash too, but a delete drops the live ones: seed them after it */
 async function seedAssets(frameId: string, seeded: { assetRefIds: string[] }) {
-  /* the frame's own save rewrites its asset refs from its html: let it land first */
-  await flush()
+  /* the frame's own save rewrites its asset refs from its html: write that frame's row first
+     (without waiting on an unrelated commentGate held by T14) */
+  const frame = store.getFrame(frameId) ?? store.getDeletedFrame(frameId)
+  if (frame && htmlLoaded(frame)) await persist.saveFrameNow(frame)
   await settle(100)
   await (await db()).insert(schema.assetRefs).values(seeded.assetRefIds.map((assetId) => ({ assetId, frameId })))
 }
@@ -421,7 +423,11 @@ function holdWrite(table: string, kind: Hold['kind'], match?: Hold['match']) {
   return { entered: enteredP, release }
 }
 
-const flush = () => persist.flush((id) => store.getFrame(id) ?? store.getDeletedFrame(id))
+const flush = () =>
+  persist.settleWrites((id) => {
+    const frame = store.getFrame(id) ?? store.getDeletedFrame(id)
+    return frame && htmlLoaded(frame) ? frame : undefined
+  })
 const settle = (ms = 80) => new Promise((r) => setTimeout(r, ms))
 const deferred = () => {
   let release!: () => void

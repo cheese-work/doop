@@ -905,8 +905,10 @@ export function LayersPanel({
             {drop?.key === ROOT_KEY && (
               <div aria-hidden className="pointer-events-none mx-1.5 h-0.5 rounded-full bg-brand" />
             )}
+            <div className="-mx-2 mt-1" onKeyDown={(e) => e.stopPropagation()}>
+              <ArchiveTrashPanel />
+            </div>
           </PanelBody>
-          <ArchiveTrashPanel />
           <PanelSearch value={query} placeholder={t('panels.layersSearch')} onChange={setQuery} />
         </>
       )}

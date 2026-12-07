@@ -295,13 +295,21 @@ describe.skipIf(!findBrowserPath() || !CLIPBOARD_IS_RELIABLE)('canvas clipboard 
   it('keeps the pasted set when the frame answers for the old primary just before the paste', async () => {
     const doc = (await (await page.$('iframe[data-doop-frame]'))!.contentFrame())!
     await doc.evaluate(() => {
-      /* capturing, so the relay posts before the frame's own handler posts its answer */
+      /* capturing, so the relay posts before the frame's own handler posts its answer.
+         In v0.17.0 askFrameWindow assigns numeric reqIds: a doop:locate for #other received
+         after the doop:select for #other is the probe's own locate (pickedKey's locate runs in an
+         earlier effect before doop:select is sent). */
+      let seenSelectOther = false
       window.addEventListener(
         'message',
         (ev) => {
           const m = ev.data
-          if (m?.type === 'doop:select' || (m?.type === 'doop:locate' && m.reqId === '__probe__'))
+          if (m?.type === 'doop:select') {
+            if (m.selector === '#other') seenSelectOther = true
             window.parent.postMessage({ type: 'test:frame-received', msg: m }, '*')
+          } else if (m?.type === 'doop:locate' && m.selector === '#other' && seenSelectOther) {
+            window.parent.postMessage({ type: 'test:frame-received', msg: m }, '*')
+          }
         },
         true,
       )
@@ -319,6 +327,7 @@ describe.skipIf(!findBrowserPath() || !CLIPBOARD_IS_RELIABLE)('canvas clipboard 
           const harness = window.canvasClipboardHarness
           const iframe = document.querySelector<HTMLIFrameElement>('iframe[data-doop-frame]')!
           const events: string[] = []
+          let selectOtherReqId: number | null = null
           window.canvasClipboardEvents = events
           const copyData = new DataTransfer()
           const timer = window.setTimeout(() => reject(new Error('no select-result for #other')), 3_000)
@@ -327,12 +336,21 @@ describe.skipIf(!findBrowserPath() || !CLIPBOARD_IS_RELIABLE)('canvas clipboard 
             const data = ev.data
             if (data?.type === 'test:frame-received') {
               const m = data.msg
+              if (m.type === 'doop:select' && m.selector === '#other' && typeof m.reqId === 'number')
+                selectOtherReqId = m.reqId
               events.push(
                 m.type === 'doop:select' ? `select-request:${m.reqId}:${m.selector}` : `probe-request:${m.selector}`,
               )
-            } else if (data?.type === 'doop:located' && data.reqId === '__probe__') {
+            } else if (
+              data?.type === 'doop:locate-result' &&
+              data.selector === '#other' &&
+              selectOtherReqId !== null &&
+              typeof data.reqId === 'number' &&
+              data.reqId > selectOtherReqId
+            ) {
               events.push(`probe-located:${data.selector}`)
             } else if (data?.type === 'doop:select-result' && data.hit?.selector === '#other') {
+              if (typeof data.reqId === 'number') selectOtherReqId = data.reqId
               window.clearTimeout(timer)
               events.push(`reply:${data.reqId}`)
               const replyReqId = data.reqId

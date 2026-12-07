@@ -5,8 +5,14 @@ import { LAYERS_MIN_PX, PAGES_BASE_MIN_PX, PAGES_MOVE_PICKER_PX, pagesMinPx } fr
 import { pagePerTest } from './browser'
 import { canvasFrame, openCanvasPage, showCanvasPage } from './canvasPageFixture'
 
-/* enough pages to outgrow both the Pages list's 30vh default and the largest split an 800px window allows */
-const PAGES = Array.from({ length: 30 }, (_, i) => ({ id: `p${i + 1}`, name: `Page ${i + 1}` }))
+/* enough pages to outgrow both the Pages list's 30vh default and the largest split an 800px window allows;
+   the first page is marked as the ledger so the fork's steady-state Pages list (without the "No ledger page"
+   onboarding banner) is measured */
+const PAGES = Array.from({ length: 30 }, (_, i) => ({
+  id: `p${i + 1}`,
+  name: `Page ${i + 1}`,
+  ...(i === 0 ? { ledger: true as const } : {}),
+}))
 const FRAMES = [canvasFrame({ id: 'f1', name: 'Home', x: 0, y: 0, width: 100, height: 100 })]
 const FRAME_ROW = '[role="treeitem"][data-row-key="f1"]'
 const MOVE_PICKER = '[data-slot="pages-panel"] [data-slot="select-trigger"]'
@@ -278,6 +284,30 @@ describe.skipIf(!findBrowserPath())('the Pages and Layers split', () => {
       const sep = await liveSeparator()
       expect(sep.min).toBe(pagesMinPx(false))
       expect(sep.now).toBe(pagesMinPx(false))
+    })
+
+    it('contains the no-ledger onboarding banner inside the scrollable Pages area when shrunk to Home', async () => {
+      await showCanvasPage(page, FRAMES, '', {
+        pages: [
+          { id: 'p1', name: 'Page 1' },
+          { id: 'p2', name: 'Page 2' },
+        ],
+      })
+      await focusSplit()
+      await page.keyboard.press('Home')
+      const sep = await liveSeparator()
+      expect(sep.now).toBe(pagesMinPx(false))
+      const bounds = await page.evaluate(() => {
+        const pagesEl = document.querySelector<HTMLElement>('[data-slot="pages-panel"]')!
+        const empty = pagesEl.querySelector<HTMLElement>('[data-testid="panel-state-empty"]')!
+        const scroll = empty.closest<HTMLElement>('.overflow-y-auto')!
+        const layersHeading = document.querySelector<HTMLElement>('[data-slot="frame-section-heading"]')!.parentElement!
+        return {
+          scrollInPages: scroll.getBoundingClientRect().bottom <= pagesEl.getBoundingClientRect().bottom + 0.5,
+          noOverlap: pagesEl.getBoundingClientRect().bottom <= layersHeading.getBoundingClientRect().top + 0.5,
+        }
+      })
+      expect(bounds).toEqual({ scrollInPages: true, noOverlap: true })
     })
   })
 })

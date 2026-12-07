@@ -4,18 +4,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /* Both surfaces write the canvas; these tests only compare what each answers, so
    persistence is stubbed. */
-vi.mock('../server/db/persist.ts', () => ({
-  refreshAssetRefs: () => {},
-  saveFrame: () => {},
-  saveFrameNow: async () => {},
-  saveCanvas: () => {},
-  saveTask: () => {},
-  saveFeedback: () => {},
-  saveComment: () => {},
-  saveActivity: () => {},
-  saveDecision: () => {},
-  saveProposal: () => {},
-}))
+vi.mock('../server/db/persist.ts', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>()
+  const noop = () => {}
+  return {
+    ...Object.fromEntries(Object.keys(actual).map((key) => [key, noop])),
+    saveFrameNow: async () => {},
+    saveNewComment: async () => {},
+    saveCommentNow: async () => {},
+    findCommentRow: async () => undefined,
+    componentsBehind: async () => [],
+  }
+})
 
 const actions = await import('../server/actions.ts')
 const { store } = await import('../server/store.ts')

@@ -87,8 +87,6 @@ import { resolveElement } from './elementIds.ts'
 import * as propagation from './propagation.ts'
 import { optional, parse, parseFragment, WorkBudgetError } from './workBudget.ts'
 import { afterCommit, atomic, checkpoint, transaction } from './journal.ts'
-import { htmlLoaded } from './frameHtml.ts'
-import * as persist from './db/persist.ts'
 import { usageByComponent, usageOf, type ComponentUsage } from './componentUsage.ts'
 import { store } from './store.ts'
 import { composedHtml, sourceHtml } from './frameCompose.ts'
@@ -1193,10 +1191,7 @@ export const deleteComponent = atomic(function deleteComponent(canvasId: string,
      rendered from whatever its nested components are when next read: each frame using it
      is stored again, its instances of a deleted component written out (server/frameRest.ts) */
   afterCommit(() => {
-    for (const { id } of usage.frames) {
-      const frame = store.getFrame(id)
-      if (frame && htmlLoaded(frame)) persist.saveFrame(frame)
-    }
+    for (const { id } of usage.frames) store.persistLoadedFrame(id)
   })
   const kept = usage.instances
   actions.logComponent(

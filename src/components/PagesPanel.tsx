@@ -330,7 +330,6 @@ export function PagesPanel({ canvasId, fill = false }: { canvasId?: string; fill
         <ContextMenuTrigger asChild>
           <div
             data-page-id={page.id}
-            onContextMenu={() => useStore.getState().setActivePage(page.id)}
             className={cn(
               'group relative flex h-[27px] items-center gap-1 rounded-row pr-2.5 text-label text-ink-soft hover:bg-sub',
               page.id === activePageId && 'bg-paper-deep text-ink hover:bg-paper-deep',
@@ -554,31 +553,31 @@ export function PagesPanel({ canvasId, fill = false }: { canvasId?: string; fill
         </span>
         {!readOnly && addPage}
       </div>
-      {(stateStatus !== 'ready' || !connected) && (
-        <div className="px-3.5 pb-2">
-          <PanelState
-            status={stateStatus}
-            offline={t('panels.pagesOffline')}
-            error={failureText}
-            onRetry={failure ? (reloads ? () => void reload() : () => failure.retry()) : undefined}
-            retryLabel={reloads ? t('panels.pagesReload') : undefined}
-            empty={
-              ledgerCandidate
-                ? {
-                    title: t('panels.pagesNoLedger'),
-                    hint: t('panels.pagesNoLedgerHint'),
-                    action: {
-                      label: t('panels.pagesMarkLedger', { name: ledgerCandidate.name }),
-                      onClick: () => void changeState('ledger', ledgerCandidate),
-                    },
-                  }
-                : undefined
-            }
-          />
-        </div>
-      )}
-      <div className={cn('min-h-0 overflow-y-auto px-2 pb-1', fill ? 'flex-1' : pagesPct === null && 'max-h-[30vh]')}>
-        {list}
+      <div className={cn('min-h-0 overflow-y-auto', fill ? 'flex-1' : pagesPct === null && 'max-h-[30vh]')}>
+        {(stateStatus !== 'ready' || !connected) && (
+          <div className="px-3.5 pb-2">
+            <PanelState
+              status={stateStatus}
+              offline={t('panels.pagesOffline')}
+              error={failureText}
+              onRetry={failure ? (reloads ? () => void reload() : () => failure.retry()) : undefined}
+              retryLabel={reloads ? t('panels.pagesReload') : undefined}
+              empty={
+                ledgerCandidate
+                  ? {
+                      title: t('panels.pagesNoLedger'),
+                      hint: t('panels.pagesNoLedgerHint'),
+                      action: {
+                        label: t('panels.pagesMarkLedger', { name: ledgerCandidate.name }),
+                        onClick: () => void changeState('ledger', ledgerCandidate),
+                      },
+                    }
+                  : undefined
+              }
+            />
+          </div>
+        )}
+        <div className="px-2 pb-1">{list}</div>
       </div>
       {showMovePicker && (
         /* the canvas shortcuts listen on window: ⌫ would delete the frames

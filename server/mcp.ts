@@ -1125,15 +1125,10 @@ export function buildMcpServer(
          it falls back to the canvas owner's — wrong on a shared canvas */
       let reply: Awaited<ReturnType<typeof actions.replyToComment>>
       try {
-        reply = await actions.replyToComment(
-          comment_id,
-          body.trim(),
-          actor.name,
-          ownerId,
-          'agent',
-          client_request_id,
-          mentions,
-        )
+        reply =
+          client_request_id === undefined
+            ? await actions.replyToComment(comment_id, body, actor.name, ownerId, 'agent', mentions)
+            : await actions.replyToComment(comment_id, body, actor.name, ownerId, 'agent', client_request_id, mentions)
       } catch (e) {
         const conflict = e instanceof actions.ClientRequestConflictError
         if (!conflict) console.error('[mcp] could not store a reply:', e)

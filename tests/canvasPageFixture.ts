@@ -65,12 +65,14 @@ export async function prepareCanvasPage(page: Page): Promise<void> {
     const body =
       path === '/api/auth/get-session'
         ? { user: { id: 'u', name: 'Tester', email: 'tester@test.dev' }, session: { id: 's', userId: 'u' } }
-        : path === '/api/canvases/c/fonts'
+        : /^\/api\/canvases\/[^/]+\/fonts$/.test(path)
           ? []
-          : /* the fork's chat bridge reads `agents` off its answer */
-            path === '/api/canvases/c/bridge'
-            ? { agentRef: null, agentName: null, agents: [], watcherSeenAt: null, status: 'no_agent_selected' }
-            : {}
+          : /^\/api\/canvases\/[^/]+\/trash$/.test(path)
+            ? { frames: [], pages: [] }
+            : /* the fork's chat bridge reads `agents` off its answer */
+              /^\/api\/canvases\/[^/]+\/bridge$/.test(path)
+              ? { agentRef: null, agentName: null, agents: [], watcherSeenAt: null, status: 'no_agent_selected' }
+              : {}
     void request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
   })
 }

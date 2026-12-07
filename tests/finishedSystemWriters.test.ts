@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { stubEnv, unstubAllEnvs } from './envStub.ts'
 import type { Actor, ElementComment } from '../shared/types.ts'
 
 /**
@@ -29,6 +30,7 @@ vi.mock('../server/distill.ts', () => ({ onDecision: () => {} }))
 const actions = await import('../server/actions.ts')
 const propagation = await import('../server/propagation.ts')
 const { createComponentFromHtml } = await import('../server/componentActions.ts')
+const { composedHtml } = await import('../server/frameCompose.ts')
 const { store, FrameLockedError } = await import('../server/store.ts')
 const { PageFinishedError } = await import('../server/pageState.ts')
 const { setLockOwners, systemContext } = await import('../server/writePolicy.ts')
@@ -66,7 +68,10 @@ const snap = (id: string) => {
 }
 
 describe('token value edit', () => {
-  it('leaves a Finished frame byte-equal and still restyles the open page', () => {
+  afterEach(() => unstubAllEnvs())
+
+  it('leaves a Finished frame byte-equal and still restyles the open page when token blocks are stored', () => {
+    stubEnv('DOOP_LEAN_FRAME_STORAGE', 'false')
     const s = setup()
     actions.createTokens(s.canvasId, [{ name: '--ink', type: 'color', value: '#111' }], human)
     const open = s.make('open', body('<p>o</p>', 'color:var(--ink)'), 'open')
@@ -79,7 +84,20 @@ describe('token value edit', () => {
     expect(store.getFrame(open.id)!.html).toContain('#222')
   })
 
+  it('leaves a Finished frame byte-equal and composes the new value on the open page under lean storage', () => {
+    const s = setup()
+    actions.createTokens(s.canvasId, [{ name: '--ink', type: 'color', value: '#111' }], human)
+    const open = s.make('open', body('<p>o</p>', 'color:var(--ink)'), 'open')
+    const done = s.make('done', body('<p>d</p>', 'color:var(--ink)'), 'fin')
+    s.finish()
+    const before = snap(done.id)
+    actions.setTokens(s.canvasId, [{ name: '--ink', value: '#222' }], human)
+    expect(snap(done.id)).toEqual(before)
+    expect(composedHtml(s.canvasId, store.getFrame(open.id)!.html)).toContain('#222')
+  })
+
   it('restyles the same frame once its page is open', () => {
+    stubEnv('DOOP_LEAN_FRAME_STORAGE', 'false')
     const s = setup()
     actions.createTokens(s.canvasId, [{ name: '--ink', type: 'color', value: '#111' }], human)
     const done = s.make('done', body('<p>d</p>', 'color:var(--ink)'), 'fin')

@@ -29,7 +29,7 @@ import {
   tokenDependency,
 } from './styleVersion.ts'
 import { byStack, frontOf, stackOf } from '../shared/frameStack.ts'
-import { htmlLoaded, setHtml, setHtmlMissHandler, unloadHtml, withHtml } from './frameHtml.ts'
+import { frameMeta, htmlLoaded, setHtml, setHtmlMissHandler, unloadHtml, withHtml } from './frameHtml.ts'
 import { afterCommit, inTransaction, recordUndo, requireBoundary } from './journal.ts'
 import { needsWaking, placeheldHtml, wakingHtml, type WakeReport } from './frameRest.ts'
 import { forgetCounts } from './componentUsage.ts'
@@ -484,10 +484,27 @@ class Store {
     await Promise.all(waits)
   }
 
+  /** Load the HTML of deleted frames in `canvasId` (for `restoreFrame` and `restorePage`). */
+  async loadDeletedFrames(canvasId: string, frameIds?: readonly string[]): Promise<void> {
+    const entry = this.trash.get(canvasId)
+    if (!entry) return
+    const wanted = frameIds ? new Set(frameIds) : undefined
+    const missing = entry.frames
+      .filter((frame) => (!wanted || wanted.has(frame.id)) && !htmlLoaded(frame))
+      .map((frame) => frame.id)
+    if (missing.length) await this.readHtml(canvasId, missing)
+  }
+
+  /** Re-save a live frame whose HTML is loaded in memory (for example after deleting a component it uses). */
+  persistLoadedFrame(frameId: string): void {
+    const frame = this.getFrame(frameId)
+    if (frame && htmlLoaded(frame)) persist.saveFrame(frame)
+  }
+
   private async fetchHtml(canvasId: string, frameIds: readonly string[]) {
     const stored = await persist.loadFrameHtml(frameIds)
     for (const id of frameIds) {
-      const frame = this.getFrame(id)
+      const frame = this.getFrame(id) ?? this.getDeletedFrame(id)
       /* gone, or written while the read was in flight: that html is newer */
       if (!frame || htmlLoaded(frame)) continue
       const html = stored.get(id)
@@ -499,7 +516,7 @@ class Store {
       setHtml(frame, awake)
       /* a row stored written out and behind its components was brought up to date: stored
          again as it now is, so the next read of it has nothing to do */
-      if (report.upgraded) persist.saveFrame(frame)
+      if (report.upgraded && this.getFrame(id) === frame) persist.saveFrame(frame)
       const canvas = this.canvases.get(canvasId)
       if (canvas && awake !== html) forgetCounts(canvas, id)
       /* a page of frames to render is not one turn of the event loop */
@@ -632,6 +649,19 @@ class Store {
     let evicted = 0
     for (const canvasId of [...this.pagesUsed.keys()])
       evicted += this.evictPages(canvasId, (usedAt) => now - usedAt >= idleMs, now)
+    for (const [canvasId, entry] of this.trash) {
+      const canvas = this.canvases.get(canvasId)
+      if (!canvas || this.pinnedPages(canvas) === true) continue
+      for (const frame of entry.frames) {
+        if (!htmlLoaded(frame)) continue
+        if (now - (frame.deletedAt ?? 0) < idleMs) continue
+        if (persist.frameWritePending(frame.id)) {
+          persist.retryFrameWrite(frame)
+          continue
+        }
+        unloadHtml(frame)
+      }
+    }
     return evicted
   }
 
@@ -1800,7 +1830,10 @@ class Store {
    *  copy marked `purging: true`; the stored frame is never marked. */
   listTrash(canvasId: string): { frames: Array<Frame & { purging?: true }>; pages: DeletedPage[] } {
     const entry = this.trash.get(canvasId)
-    const frames = (entry?.frames ?? []).map((f) => (this.purging.has(f.id) ? { ...f, purging: true as const } : f))
+    const frames = (entry?.frames ?? []).map((f) => {
+      const base = htmlLoaded(f) ? f : (frameMeta(f) as Frame)
+      return this.purging.has(f.id) ? { ...base, purging: true as const } : base
+    })
     return { frames, pages: [...(entry?.pages ?? [])] }
   }
 

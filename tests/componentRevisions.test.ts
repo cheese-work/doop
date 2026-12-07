@@ -249,7 +249,7 @@ describe('component revisions', () => {
   })
 })
 
-describe('migration 0062', () => {
+describe('migration 0075', () => {
   it('turns every inline history entry into a revision row, and can run again', async () => {
     const db = new PGlite()
     try {
@@ -276,7 +276,7 @@ describe('migration 0062', () => {
         JSON.stringify([{ rev: 4, template: '<i>4</i>' }, { template: 'no rev' }]),
       ])
       const migration = readFileSync(
-        new URL('../server/db/migrations/0062_component_revisions.sql', import.meta.url),
+        new URL('../server/db/migrations/0075_component_revisions.sql', import.meta.url),
         'utf8',
       ).replaceAll('--> statement-breakpoint', '')
       await db.exec(migration)

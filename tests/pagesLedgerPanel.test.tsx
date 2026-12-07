@@ -259,7 +259,7 @@ describe('A5 drag and Move selection', () => {
     } as unknown as Canvas['frames'][number]
     act(() => {
       useStore.getState().setCanvas(canvasWith(PAGES, [frame]))
-      useStore.setState({ selectedIds: ['f1'], selectedId: 'f1' })
+      useStore.setState({ activePageId: 'flows', selectedIds: ['f1'], selectedId: 'f1' })
     })
     const trigger = container.querySelector<HTMLElement>('[role="combobox"]')!
     act(() => trigger.focus())

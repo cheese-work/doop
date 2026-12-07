@@ -4,7 +4,7 @@
    enough on screen to read, and among the nearest few get an iframe; the rest
    keep their box and show the stored preview image. */
 
-type Box = { id: string; x: number; y: number; width: number; height: number }
+type Box = { id: string; x: number; y: number; width: number; height: number; standalone?: boolean }
 
 /** How far past the stage edge a frame still mounts, in stage sizes: a pan
  *  reveals a loaded frame, not a blank one. */
@@ -42,7 +42,7 @@ export function framesToMount(
       top < stage.height + my &&
       top + f.height * viewport.zoom > -my
     if (keep.has(f.id)) mounted.add(f.id)
-    else if (near && f.width * viewport.zoom >= MIN_LIVE_WIDTH) {
+    else if (near && (f.standalone || f.width * viewport.zoom >= MIN_LIVE_WIDTH)) {
       const dx = left + (f.width * viewport.zoom) / 2 - cx
       const dy = top + (f.height * viewport.zoom) / 2 - cy
       candidates.push({ id: f.id, dist: dx * dx + dy * dy })
