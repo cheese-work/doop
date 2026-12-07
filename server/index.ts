@@ -3830,7 +3830,7 @@ app.get('/api/frames/:id/versions/:versionId', async (req, res) => {
   /* stored as a frame's row is, its instances as references: rendered from the components
      as they are now, like the styles */
   const html = store.wakeHtml(frame.canvasId, version.html, frame.id)
-  res.json({ ...version, html: composedHtml(frame.canvasId, html) })
+  res.json({ ...version, html: composedHtml(frame.canvasId, html, { pageId: frame.pageId }) })
 })
 
 app.post(

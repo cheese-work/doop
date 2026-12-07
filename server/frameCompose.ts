@@ -26,15 +26,23 @@ import { store } from './store.ts'
  * storing the composed document; reads compose either way.
  */
 
-export function resourcesOf(canvas: Pick<Canvas, 'tokens' | 'tokenThemes' | 'components'>): FrameResources {
-  return { tokens: canvas.tokens ?? [], themes: canvas.tokenThemes ?? [], components: canvas.components ?? [] }
+export function resourcesOf(
+  canvas: Pick<Canvas, 'tokens' | 'tokenThemes' | 'components' | 'pages'>,
+  pageId?: string,
+): FrameResources {
+  const finished = pageId ? canvas.pages?.find((page) => page.id === pageId)?.finished : undefined
+  return {
+    tokens: finished?.tokens ?? canvas.tokens ?? [],
+    themes: finished?.tokenThemes ?? canvas.tokenThemes ?? [],
+    components: canvas.components ?? [],
+  }
 }
 
 /** The self-contained document for HTML of this canvas: what a renderer, an
  *  export or a client that cannot compose is handed. */
 export function composedHtml(canvasId: string, html: string, options?: ComposeOptions): string {
   const canvas = store.getCanvas(canvasId)
-  return canvas ? composeFrameHtml(html, resourcesOf(canvas), options) : html
+  return canvas ? composeFrameHtml(html, resourcesOf(canvas, options?.pageId), options) : html
 }
 
 /** A copy of the frame carrying its composed document; the frame itself when
@@ -42,7 +50,7 @@ export function composedHtml(canvasId: string, html: string, options?: ComposeOp
 export function composedFrame<F extends WireFrame>(frame: F, options?: ComposeOptions): F {
   if (!carriesHtml(frame)) return frame
   const source = frame.html as string
-  const html = composedHtml(frame.canvasId, source, options)
+  const html = composedHtml(frame.canvasId, source, { pageId: frame.pageId, ...options })
   return html === source ? frame : (withHtml(frame as unknown as Frame, html) as unknown as F)
 }
 

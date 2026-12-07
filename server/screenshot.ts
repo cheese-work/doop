@@ -192,10 +192,12 @@ export async function loadFramePage(frame: Frame, options?: PageOptions): Promis
 /** The document a renderer loads for a frame: its stored HTML is the source, so the
  *  canvas's component stylesheets and token values are composed in here, the one place
  *  every server render, inspection and export passes (server/frameCompose.ts). */
-function renderDocument(frame: Pick<Frame, 'html'> & Partial<Pick<Frame, 'canvasId'>>): string {
+function renderDocument(frame: Pick<Frame, 'html'> & Partial<Pick<Frame, 'canvasId' | 'pageId'>>): string {
   if (!frame.html) return '<!doctype html><html><body></body></html>'
   if (!frame.canvasId) return frame.html
-  return isWholeDocument(frame as Frame) ? frame.html : composedHtml(frame.canvasId, frame.html)
+  return isWholeDocument(frame as Frame)
+    ? frame.html
+    : composedHtml(frame.canvasId, frame.html, { pageId: frame.pageId })
 }
 
 /** A viewport of the frame's design px, whole and at least 1 each way. */

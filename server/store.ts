@@ -1185,7 +1185,17 @@ class Store {
     const moved = pages.map((p) => {
       if (p.id !== pageId) return p
       const { finished: _finished, ...rest } = p
-      return on ? { ...rest, finished: { at: Date.now(), by } } : rest
+      return on
+        ? {
+            ...rest,
+            finished: {
+              at: Date.now(),
+              by,
+              tokens: structuredClone(canvas.tokens ?? []),
+              tokenThemes: [...(canvas.tokenThemes ?? [])],
+            },
+          }
+        : rest
     })
     const mine = moved.find((p) => p.id === pageId)!
     canvas.pages = pageOrder([...moved.filter((p) => p.id !== pageId), mine])
