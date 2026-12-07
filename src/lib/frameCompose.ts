@@ -38,7 +38,7 @@ function resourcesOf(canvas: Shared | null | undefined, pageId?: string): FrameR
 }
 
 /** The self-contained document for HTML of the open canvas. */
-export function composeFrame(html: string, options?: ComposeOptions): string {
+function composeFrame(html: string, options?: ComposeOptions): string {
   return html ? composeFrameHtml(html, resourcesOf(useStore.getState().canvas, options?.pageId), options) : html
 }
 
