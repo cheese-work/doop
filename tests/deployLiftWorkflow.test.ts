@@ -59,7 +59,7 @@ describe('cd-deploy.yml lift job', () => {
     expect(jobs.filter((j) => j === 'lift')).toEqual(['lift'])
     expect(lift).toContain("github.repository == 'cheese-work/doop'")
     // A dispatch from a branch would run that branch's lift script: only the default branch lifts.
-    expect(lift).toContain("github.ref == 'refs/heads/cheese/main'")
+    expect(lift).toContain("github.ref == format('refs/heads/{0}', github.event.repository.default_branch)")
   })
 
   it('uses the doop-lift environment, which holds the decision read secrets', () => {

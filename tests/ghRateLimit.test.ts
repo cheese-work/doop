@@ -159,7 +159,14 @@ async function runCli(script: string, args: string[], env: Record<string, string
   try {
     const result = await new Promise<{ code: number | null; out: string }>((done) => {
       const child = spawn('node', [script, ...args], {
-        env: { PATH: process.env.PATH ?? '', GITHUB_API_URL: `http://127.0.0.1:${port}`, GH_TOKEN: 't', REPO, ...env },
+        env: {
+          PATH: process.env.PATH ?? '',
+          GITHUB_API_URL: `http://127.0.0.1:${port}`,
+          GH_TOKEN: 't',
+          REPO,
+          DOOP_DEPLOY_BRANCH: 'cheese/main',
+          ...env,
+        },
       })
       let out = ''
       child.stdout.on('data', (d) => (out += d))

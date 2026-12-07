@@ -78,7 +78,7 @@ jobs:
   # needs `actions: read` and no secret. It also refuses a rerun (attempt other than 1), which keeps its run id and so
   # passes the id order. It does not replace the dispatcher admission or any check of the `lift` job.
   lift-admit:
-    if: ${{ github.repository == 'cheese-work/doop' && github.event_name == 'workflow_dispatch' && inputs.mode == 'lift' && github.ref == 'refs/heads/cheese/main' }}
+    if: ${{ github.repository == 'cheese-work/doop' && github.event_name == 'workflow_dispatch' && inputs.mode == 'lift' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -117,7 +117,8 @@ jobs:
   # The decision is read from the Multica server over the tailnet with a scoped read-only token (environment
   # doop-lift), so the C00 runner must reach that server. The marker is a file on the C00 host (CHE-9877), so the lift
   # holds no GitHub App, token or repository-variable write; environment doop-lift keeps only the decision read secrets.
-  # A dispatch from any branch but the default one is skipped: a branch must not run its own lift script.
+  # A dispatch from any branch but the default one is skipped: a branch must not run its own lift script. The default
+  # branch is read from the repository (CHE-11272), so the same file serves `cheese/main` before the flip and `main` after it.
   # The train ships OFF and this job does not touch the switch (DOOP_DEPLOY_TRAIN). The train jobs above and the
   # evidence job do not run in this mode.
   lift:
@@ -125,7 +126,7 @@ jobs:
     # Attempt 1 only (FP-04): a rerun of failed jobs reuses an earlier green lift-admit, and a rerun keeps its run id, so
     # it could join group c00-deploy-doop behind a newer deploy or readback-confirm and cancel it. This `if` is
     # evaluated before the job can join the group; a lift is dispatched anew instead.
-    if: ${{ github.repository == 'cheese-work/doop' && github.event_name == 'workflow_dispatch' && inputs.mode == 'lift' && github.ref == 'refs/heads/cheese/main' && github.run_attempt == 1 }}
+    if: ${{ github.repository == 'cheese-work/doop' && github.event_name == 'workflow_dispatch' && inputs.mode == 'lift' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.run_attempt == 1 }}
     runs-on: [self-hosted, cheese-c00-deploy]
     timeout-minutes: 20
     environment: doop-lift
@@ -194,6 +195,10 @@ jobs:
       candidate: ${{ steps.pick.outputs.candidate }}
       run_id: ${{ steps.pick.outputs.run_id }}
       manifest: ${{ steps.manifest.outputs.json }}
+    env:
+      # The deploy branch: the repository's own default branch, which no branch, fork or PR can change (CHE-11272). The gate
+      # fails closed when it is empty; it has no default of its own.
+      DOOP_DEPLOY_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -306,6 +311,9 @@ jobs:
       health: ${{ steps.readback.outputs.health }}
       t0_epoch: ${{ steps.readback.outputs.t0_epoch }}
     env:
+      # The deploy branch: the repository's own default branch, which no branch, fork or PR can change (CHE-11272). The gate
+      # fails closed when it is empty; it has no default of its own.
+      DOOP_DEPLOY_BRANCH: ${{ github.event.repository.default_branch }}
       DEPLOY_REF: ${{ format('ghcr.io/{0}@{1}', github.repository, needs.admit.outputs.digest) }}
       DEPLOY_SHA: ${{ needs.admit.outputs.candidate }}
       DEPLOY_MODE: ${{ needs.admit.outputs.mode }}
@@ -430,6 +438,9 @@ jobs:
       restart_count_confirm: ${{ steps.confirm.outputs.restart_count_confirm }}
       confirmed_epoch: ${{ steps.confirm.outputs.confirmed_epoch }}
     env:
+      # The deploy branch: the repository's own default branch, which no branch, fork or PR can change (CHE-11272). The gate
+      # fails closed when it is empty; it has no default of its own.
+      DOOP_DEPLOY_BRANCH: ${{ github.event.repository.default_branch }}
       DEPLOY_REF: ${{ format('ghcr.io/{0}@{1}', github.repository, needs.admit.outputs.digest) }}
       DEPLOY_SHA: ${{ needs.admit.outputs.candidate }}
       DEPLOY_MODE: ${{ needs.admit.outputs.mode }}
@@ -498,6 +509,9 @@ jobs:
       action: ${{ steps.rollback.outputs.action }}
       applied: ${{ steps.rollback.outcome }}
     env:
+      # The deploy branch: the repository's own default branch, which no branch, fork or PR can change (CHE-11272). The gate
+      # fails closed when it is empty; it has no default of its own.
+      DOOP_DEPLOY_BRANCH: ${{ github.event.repository.default_branch }}
       DEPLOY_REF: ${{ format('ghcr.io/{0}@{1}', github.repository, needs.admit.outputs.digest) }}
       DEPLOY_SHA: ${{ needs.admit.outputs.candidate }}
       DEPLOY_MODE: ${{ needs.admit.outputs.mode }}
