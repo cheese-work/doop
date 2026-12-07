@@ -97,7 +97,7 @@ import { sizeLabel, type ResizeHandle } from '../lib/elementResize'
 import { withFontFaces } from '../../shared/fonts'
 import { withWebFontLinks } from '../../shared/webFonts'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
-import { composeFrame, frameSource, useComposedFrame } from '@/lib/frameCompose'
+import { composeFrameFor, frameSource, useComposedFrame } from '@/lib/frameCompose'
 import { canvasFonts } from '../lib/customFonts'
 import { t as translate, useT } from '../lib/i18n'
 
@@ -439,6 +439,7 @@ export const FrameView = memo(function FrameView({
   const select = useStore((s) => s.select)
   const flash = useStore((s) => s.flashes[frame.id])
   const stream = useStore((s) => s.streams[frame.id])
+  const composedPageId = useStore((s) => (s.canvas ? framePageId(s.canvas, frame) : frame.pageId))
   /* select the stable presences map, derive in render — a selector that
      builds a fresh array re-renders every frame on EVERY store update
      (zustand compares by identity), which defeats the memo above */
@@ -1162,7 +1163,7 @@ export const FrameView = memo(function FrameView({
   const html = useThrottledValue(frame.html, 150)
   /* the store holds the frame's source: the canvas's component stylesheets and token
      values are composed in here, so they follow the store with no frame update */
-  const { html: composed, shared } = useComposedFrame(html, { partial: !!stream })
+  const { html: composed, shared } = useComposedFrame(html, { partial: !!stream, pageId: composedPageId })
   const remoteEditor = editors[0]
 
   /* The iframe loads a bootstrap once; HTML is posted in and DOM-morphed in
@@ -2069,7 +2070,7 @@ export const FrameView = memo(function FrameView({
       const library = canvasFonts()
       /* the font scan reads the composed document, so a family named through a font
          token or a component's rules is seen; only the faces stay in the source */
-      const html = frameSource(withWebFontLinks(withFontFaces(composeFrame(edited), library), library))
+      const html = frameSource(withWebFontLinks(withFontFaces(composeFrameFor(frame, edited), library), library))
       savedEdit.current = html !== edited && edit !== null ? { html, edit } : null
       const before = useStore.getState().canvas?.frames.find((f) => f.id === frame.id)?.html
       useStore.getState().patchFrameLocal(frame.id, { html })
@@ -2111,7 +2112,7 @@ export const FrameView = memo(function FrameView({
         }
       },
     )
-  }, [frame.id])
+  }, [frame])
 
   /* deselecting the frame ends the edit session. Selection lives in the
      store and the iframe has to be told, so this is a sync with an external

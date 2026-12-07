@@ -1,6 +1,6 @@
 import type { Frame } from '../../shared/types'
 import { snapshotFrame } from './frameBridge'
-import { composeFrame } from './frameCompose'
+import { composeFrameFor } from './frameCompose'
 import { useStore } from './store'
 import { loadFramePages } from './ws'
 
@@ -58,7 +58,7 @@ export async function rasterizeFrame(frame: Frame, opts: RasterOptions): Promise
 async function savedHtml(frame: Frame): Promise<string> {
   await loadFramePages([frame.id])
   /* the store's source, as a document of its own: the canvas's styles composed in */
-  return composeFrame(useStore.getState().canvas?.frames.find((f) => f.id === frame.id)?.html ?? frame.html)
+  return composeFrameFor(frame, useStore.getState().canvas?.frames.find((f) => f.id === frame.id)?.html ?? frame.html)
 }
 
 /** The frame as an SVG file: the same self-contained document the raster

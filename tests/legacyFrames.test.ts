@@ -60,6 +60,20 @@ const setToken = (name: string, value: string) => {
 }
 
 describe('restyledFrames', () => {
+  it('composes a Finished page with its captured tokens for legacy clients', () => {
+    canvas.pages = [
+      {
+        id: 'finished',
+        name: 'Finished',
+        finished: { at: 1, by: 'test', tokens: [token('--ink', '#111')], tokenThemes: [] },
+      },
+    ]
+    canvas.frames = [{ ...frame('finished-frame', '<p style="color:var(--ink)">a</p>'), pageId: 'finished' } as Frame]
+    setToken('--ink', '#222')
+
+    expect(legacyFrame(canvas, canvas.frames[0]!).frame.html).toContain('--ink:#111')
+  })
+
   it('sends the frames naming a changed token, an alias of it included, to every viewer once', () => {
     setToken('--ink', '#222')
     expect(restyled({ tokens: true })).toEqual([

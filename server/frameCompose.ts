@@ -13,6 +13,7 @@ import {
   type RenderStamp,
 } from './styleVersion.ts'
 import type { Canvas, Frame, WireFrame } from '../shared/types.ts'
+import { framePageId } from '../shared/pages.ts'
 import { env } from './env.ts'
 import { carriesHtml, withHtml } from './frameHtml.ts'
 import { store } from './store.ts'
@@ -93,7 +94,7 @@ export function isWholeDocument(frame: Frame): boolean {
 export function stampRender(stamp: RenderStamp, source: Frame): RenderStamp {
   const canvas = store.getCanvas(source.canvasId)
   if (!canvas || !source.html) return stampDependencies(source.canvasId, stamp, [])
-  const { tokens, components } = sharedDependencies(source.html, resourcesOf(canvas))
+  const { tokens, components } = sharedDependencies(source.html, resourcesOf(canvas, framePageId(canvas, source)))
   return stampDependencies(source.canvasId, stamp, [
     ...(tokens.length ? [THEMES_DEPENDENCY] : []),
     ...tokens.map(tokenDependency),
