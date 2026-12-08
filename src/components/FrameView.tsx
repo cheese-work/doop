@@ -10,8 +10,16 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { createPortal, flushSync } from 'react-dom'
-import type { ElementComment, Frame } from '../../shared/types'
+import type { ElementComment, Frame, SourceRef } from '../../shared/types'
 import { canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
+import { resolveSourceAtDisplayPoint } from '../lib/cooperBridge'
+import {
+  cooperSelectorForNode,
+  formatSourceRef,
+  parseCooperNodeId,
+  renderComposeDataUrl,
+  sourceRefDisplayRect,
+} from '../lib/cooperUi'
 import { isCanvasElement } from '../lib/drawing'
 import { isLayerLocked, standaloneSelector } from '../lib/layerEdits'
 import { documentRect } from '../lib/frameBleed'
@@ -326,6 +334,8 @@ interface ProbeHit {
   box?: { width: number; height: number }
   /** inside a locked layer: selectable, but it takes no edits */
   locked?: boolean
+  /** Compose source location when the hit came from a Compose PNG overlay */
+  sourceRef?: SourceRef
 }
 
 /* what a surface click's probe is for; see `probeIntent` */
@@ -440,6 +450,7 @@ export const FrameView = memo(function FrameView({
   const flash = useStore((s) => s.flashes[frame.id])
   const stream = useStore((s) => s.streams[frame.id])
   const composedPageId = useStore((s) => (s.canvas ? framePageId(s.canvas, frame) : frame.pageId))
+  const cooperFrame = useStore((s) => s.cooperFrames[frame.id] ?? null)
   /* select the stable presences map, derive in render — a selector that
      builds a fresh array re-renders every frame on EVERY store update
      (zustand compares by identity), which defeats the memo above */
@@ -478,7 +489,7 @@ export const FrameView = memo(function FrameView({
      text save arrives on a delay and a removed iframe's message is dropped, so there is no safe moment to
      release it. Frames nobody edited (the bulk of a canvas) are still culled. */
   const [everEdited, setEverEdited] = useState(false)
-  const keepIframe = mounted || everEdited
+  const keepIframe = !cooperFrame && (mounted || everEdited)
   /* after exiting edit mode, hold renders until the final serialized HTML
      lands in the store — otherwise a stale post would morph the edit away */
   const [suspendPost, setSuspendPost] = useState(false)
@@ -557,6 +568,7 @@ export const FrameView = memo(function FrameView({
       mode === 'move' &&
       probeOnClick &&
       !skipElement &&
+      !cooperFrame &&
       elementMove.start(
         e,
         (press, move, released) => {
@@ -1457,6 +1469,7 @@ export const FrameView = memo(function FrameView({
   const [activeHit, setActiveHit] = useState<ProbeHit | null>(null)
   const [textFormat, setTextFormat] = useState<TextFormatState>({})
   const [composing, setComposing] = useState(false)
+  const [composePrefill, setComposePrefill] = useState('')
   /* the Comment tool over the frame's name: the whole frame is outlined,
      as an element under the pointer is */
   const [nameHovered, setNameHovered] = useState(false)
@@ -1493,8 +1506,42 @@ export const FrameView = memo(function FrameView({
   /* where the pointer last was over this frame, in design px, while it is
      still over it: the document under it can change without it moving */
   const hoverAt = useRef<{ x: number; y: number } | null>(null)
+  function resolveCooperHit(at: { x: number; y: number }): ProbeHit | null {
+    if (!cooperFrame) return null
+    const ref = resolveSourceAtDisplayPoint(
+      at.x,
+      at.y,
+      frame.width,
+      frame.height,
+      cooperFrame.sourceRefs,
+      cooperFrame.imageWidthPx,
+      cooperFrame.imageHeightPx,
+    )
+    if (!ref) return null
+    return {
+      selector: cooperSelectorForNode(ref.nodeId),
+      tag: ref.composable,
+      text: '',
+      snippet: formatSourceRef(ref),
+      rect: sourceRefDisplayRect(ref, frame.width, frame.height),
+      point: at,
+      sizable: false,
+      sourceRef: ref,
+    }
+  }
+
   function sendHover(x: number, y: number, force = false) {
     hoverAt.current = { x, y }
+    if (cooperFrame) {
+      const hit = resolveCooperHit({ x, y })
+      const key = hit?.selector ?? null
+      if (key === hoverKey.current && !force) return
+      hoverKey.current = key
+      setHover(
+        hit && hit.sourceRef ? { tag: formatSourceRef(hit.sourceRef), selector: hit.selector, rect: hit.rect } : null,
+      )
+      return
+    }
     /* pointermove fires every frame — one probe per ~40ms is plenty */
     const now = Date.now()
     if (!force && now - hoverLast.current < 40) return
@@ -1563,9 +1610,23 @@ export const FrameView = memo(function FrameView({
   const [seenLayerHover, setSeenLayerHover] = useState(layerHover)
   if (seenLayerHover !== layerHover) {
     setSeenLayerHover(layerHover)
-    /* the row was left: its outline goes (the drawn layer outline already
-       reset the canvas hover's dedup key, so the next pointer hover draws) */
-    if (!layerHover) setHover(null)
+    if (cooperFrame && layerHover) {
+      const nodeId = parseCooperNodeId(layerHover)
+      const ref = nodeId ? cooperFrame.sourceRefs.find((r) => r.nodeId === nodeId) : undefined
+      setHover(
+        ref
+          ? {
+              tag: formatSourceRef(ref),
+              selector: cooperSelectorForNode(ref.nodeId),
+              rect: sourceRefDisplayRect(ref, frame.width, frame.height),
+            }
+          : null,
+      )
+    } else if (!layerHover) {
+      /* the row was left: its outline goes (the drawn layer outline already
+         reset the canvas hover's dedup key, so the next pointer hover draws) */
+      setHover(null)
+    }
   }
 
   function cancelProbe() {
@@ -1611,6 +1672,24 @@ export const FrameView = memo(function FrameView({
   }
 
   function probeAt(x: number, y: number, intent: ProbeIntent = 'pick') {
+    if (cooperFrame) {
+      if (editing) return
+      closeElementPopovers()
+      const hit = resolveCooperHit({ x, y })
+      if (intent === 'comment') {
+        setProbe(hit ?? frameCommentHit(x, y))
+        setComposePrefill('')
+        setComposing(true)
+        return
+      }
+      if (intent === 'toggle') {
+        if (hit) useStore.getState().toggleElement({ frameId: frame.id, selector: hit.selector })
+        return
+      }
+      setProbe(hit)
+      if (!hit) useStore.getState().pickElement(null)
+      return
+    }
     if (!frame.html || editing) return
     /* the current pick stays until the probe answers: clearing it here would
        close the element panel and reopen it a beat later on the next
@@ -1694,7 +1773,7 @@ export const FrameView = memo(function FrameView({
     )
   }, [runtimeReady, html, probeSel])
   useEffect(() => {
-    if (!runtimeReady || !layerHover) return
+    if (cooperFrame || !runtimeReady || !layerHover) return
     locate(iframeRef.current, layerHover, ({ rect }) => {
       /* the pointer may have left the row while the runtime looked: a late
          reply must not paint an outline nobody is hovering */
@@ -1706,7 +1785,7 @@ export const FrameView = memo(function FrameView({
       hoverKey.current = null
       setHover(rect ? { tag, selector, rect } : null)
     })
-  }, [runtimeReady, html, layerHover, frame.id])
+  }, [cooperFrame, runtimeReady, html, layerHover, frame.id])
 
   /* Resets of the probe are queued from layout effects, not made during
      render as other derived state is: the runtime's replies refresh the
@@ -1852,10 +1931,29 @@ export const FrameView = memo(function FrameView({
       selects.current += 1
     }
   }, [])
+  const [seenCooperSel, setSeenCooperSel] = useState<string | null>(null)
+  if (cooperFrame && wantedSel !== seenCooperSel) {
+    setSeenCooperSel(wantedSel)
+    if (wantedSel && wantedSel !== probeSel) {
+      const nodeId = parseCooperNodeId(wantedSel)
+      const ref = nodeId ? cooperFrame.sourceRefs.find((r) => r.nodeId === nodeId) : undefined
+      if (ref) {
+        setProbe({
+          selector: cooperSelectorForNode(ref.nodeId),
+          tag: ref.composable,
+          text: '',
+          snippet: formatSourceRef(ref),
+          rect: sourceRefDisplayRect(ref, frame.width, frame.height),
+          sizable: false,
+          sourceRef: ref,
+        })
+      }
+    }
+  }
   useEffect(() => {
     // A new drawing can be selected before throttled HTML reaches the iframe.
     // Wait for that document before asking it to locate the new layer.
-    if (!runtimeReady || !wantedSel || wantedSel === probeSel || html !== frame.html) return
+    if (cooperFrame || !runtimeReady || !wantedSel || wantedSel === probeSel || html !== frame.html) return
     /* a surface click clears the probe, and the effect above has just cleared
        the store to match — but this render still carries the old selector.
        Re-selecting it here would resurrect the previous element and (via the
@@ -1897,7 +1995,7 @@ export const FrameView = memo(function FrameView({
         s.pushNotice(translate('stage.elementGone'))
       }
     })
-  }, [runtimeReady, wantedSel, probeSel, frame.id, html, frame.html])
+  }, [cooperFrame, runtimeReady, wantedSel, probeSel, frame.id, html, frame.html])
 
   useEffect(() => {
     return onFrameMessage(
@@ -1946,7 +2044,7 @@ export const FrameView = memo(function FrameView({
 
   /* ---- inline text editing ---- */
   /* a script in the document it shows, a component's framework script included */
-  const canEdit = !!frame.html && !stream && !frame.locked && !readOnly && !/<script/i.test(composed)
+  const canEdit = !cooperFrame && !!frame.html && !stream && !frame.locked && !readOnly && !/<script/i.test(composed)
 
   async function enterGroup(at: { x: number; y: number }): Promise<boolean> {
     const selected = pickedHere()
@@ -2509,8 +2607,7 @@ export const FrameView = memo(function FrameView({
                 elementMove.moving ||
                 resizing ||
                 frame.locked ||
-                !frame.html ||
-                !runtimeReady ||
+                (!cooperFrame && (!frame.html || !runtimeReady)) ||
                 tool === 'hand' ||
                 tool === 'zoom'
               )
@@ -2522,82 +2619,76 @@ export const FrameView = memo(function FrameView({
               leaveHover()
             }}
           >
-            {imageShown && (
-              /* a resized image drawn here while its own document waits: the same
-                 picture in the same box, laid out by the surface at once */
-              <img
-                src={imageShown.src}
-                alt=""
-                draggable={false}
-                className="pointer-events-none absolute block max-w-none"
-                style={{
-                  ...imageShown.style,
-                  ...imageBoxStyle(imageShown.box),
-                  ...(imageShown.box.fit
-                    ? { objectFit: imageShown.box.fit as React.CSSProperties['objectFit'] }
-                    : null),
-                }}
-              />
-            )}
-            {/* always there, so the iframe never moves in the DOM (that reloads
-                it): it carries the iframe out by the bleed margin */}
-            <div
-              className="relative"
-              /* the margin is drawn, never pointed at: presses outside the box
-                 belong to the canvas, so neither this box nor the iframe takes them */
-              style={{ left: -bleed, top: -bleed, ...(bleed ? { pointerEvents: 'none' } : null) }}
-            >
-              {keepIframe && (
-                <iframe
-                  ref={iframeRef}
-                  className="relative block border-none bg-transparent"
-                  data-bleed={bleed || undefined}
-                  title={frame.name}
-                  {...{ [DOOP_ATTR.frame]: '' }}
-                  sandbox="allow-scripts"
-                  srcDoc={FRAME_BOOTSTRAP}
-                  /* The world is laid out at CSS zoom k (Stage), which an iframe
-                   passes into its document. Chromium takes it as pixel density:
-                   the document keeps its design-px viewport and rasterizes at
-                   k×, even out of process, where a transform on this element
-                   would only stretch a 1× raster. WebKit instead lays the
-                   document out at the zoomed width, so there the zoom is undone
-                   here (keeping viewport, vh/vw, media queries and runtime rects
-                   in design px) and the scale restores the box. */
-                  style={{
-                    width: frame.width + 2 * bleed,
-                    height: frame.height + 2 * bleed,
-                    ...(imageShown ? { opacity: 0 } : null),
-                    /* while editing, the document takes the pointer back */
-                    ...(bleed ? { pointerEvents: editing ? 'auto' : 'none' } : null),
-                    ...(FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY
-                      ? null
-                      : { zoom: counterZoom(layoutZoom), transform: `scale(${layoutZoom})` }),
-                    transformOrigin: '0 0',
-                    /* Chromium paints an opaque backdrop behind an iframe whose
-                     colour scheme differs from its document's; the page's dark
-                     scheme reaches this element by inheritance while a
-                     standalone element's document is light, so a shape on the
-                     dark canvas sat on a white square */
-                    ...(isCanvasElement(frame.html) ? { colorScheme: 'light' } : null),
-                  }}
+            {/* Cooper frames render the Compose image; regular frames keep the HTML runtime. */}
+            {cooperFrame ? (
+              <div data-testid="cooper-compose-surface" className="relative size-full">
+                <img
+                  data-testid="cooper-compose-image"
+                  src={renderComposeDataUrl(cooperFrame.renderPngBase64)}
+                  alt={frame.name}
+                  draggable={false}
+                  className="block size-full select-none object-fill"
                 />
-              )}
-            </div>
-            {/* a standalone element is see-through: the paper's grid shows */}
-            {!isCanvasElement(frame.html) && <PixelGrid layoutZoom={layoutZoom} />}
-            {/* The stored preview stands in while the frame is culled (far, small or over the live cap),
-                and covers a live frame until its runtime is ready, so zooming in swaps in place with no
-                jump or blank. Same box as the iframe: the surface is absolute inset-0. */}
-            {frame.html && !frame.id.startsWith('dup-') && (!keepIframe || !runtimeReady) && (
-              <div className={cn('pointer-events-none absolute inset-0', !isCanvasElement(frame.html) && 'bg-white')}>
-                <FramePreview frameId={frame.id} empty={null} quietFail={keepIframe} />
+                <div data-testid="cooper-hit-overlay" className="pointer-events-none absolute inset-0" />
               </div>
-            )}
-            {!frame.html && (
-              <div className="absolute inset-0 grid place-items-center bg-[repeating-linear-gradient(45deg,transparent_0_10px,rgba(28,26,21,0.025)_10px_20px)] text-body text-ink-faint">
-                empty frame — add HTML
-              </div>
+            ) : (
+              <>
+                {imageShown && (
+                  <img
+                    src={imageShown.src}
+                    alt=""
+                    draggable={false}
+                    className="pointer-events-none absolute block max-w-none"
+                    style={{
+                      ...imageShown.style,
+                      ...imageBoxStyle(imageShown.box),
+                      ...(imageShown.box.fit
+                        ? { objectFit: imageShown.box.fit as React.CSSProperties['objectFit'] }
+                        : null),
+                    }}
+                  />
+                )}
+                <div
+                  className="relative"
+                  style={{ left: -bleed, top: -bleed, ...(bleed ? { pointerEvents: 'none' } : null) }}
+                >
+                  {keepIframe && (
+                    <iframe
+                      ref={iframeRef}
+                      className="relative block border-none bg-transparent"
+                      data-bleed={bleed || undefined}
+                      title={frame.name}
+                      {...{ [DOOP_ATTR.frame]: '' }}
+                      sandbox="allow-scripts"
+                      srcDoc={FRAME_BOOTSTRAP}
+                      style={{
+                        width: frame.width + 2 * bleed,
+                        height: frame.height + 2 * bleed,
+                        ...(imageShown ? { opacity: 0 } : null),
+                        ...(bleed ? { pointerEvents: editing ? 'auto' : 'none' } : null),
+                        ...(FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY
+                          ? null
+                          : { zoom: counterZoom(layoutZoom), transform: `scale(${layoutZoom})` }),
+                        transformOrigin: '0 0',
+                        ...(isCanvasElement(frame.html) ? { colorScheme: 'light' } : null),
+                      }}
+                    />
+                  )}
+                </div>
+                {!isCanvasElement(frame.html) && <PixelGrid layoutZoom={layoutZoom} />}
+                {frame.html && !frame.id.startsWith('dup-') && (!keepIframe || !runtimeReady) && (
+                  <div
+                    className={cn('pointer-events-none absolute inset-0', !isCanvasElement(frame.html) && 'bg-white')}
+                  >
+                    <FramePreview frameId={frame.id} empty={null} quietFail={keepIframe} />
+                  </div>
+                )}
+                {!frame.html && (
+                  <div className="absolute inset-0 grid place-items-center bg-[repeating-linear-gradient(45deg,transparent_0_10px,rgba(28,26,21,0.025)_10px_20px)] text-body text-ink-faint">
+                    empty frame — add HTML
+                  </div>
+                )}
+              </>
             )}
             {/* shield keeps pointer events on the canvas, not the iframe;
             lifted while editing so clicks land in the editable document,
@@ -2800,7 +2891,16 @@ export const FrameView = memo(function FrameView({
               return (
                 <div data-comment-ui className="pointer-events-none absolute inset-0">
                   {comments.map((c) => {
-                    const pos = isFrameComment(c) ? { x: c.x, y: c.y } : elementCommentPosition(c, pinPos[c.id])
+                    const pos = isFrameComment(c)
+                      ? { x: c.x, y: c.y }
+                      : c.sourceRef && cooperFrame
+                        ? c.x !== undefined && c.y !== undefined
+                          ? { x: c.x, y: c.y }
+                          : (() => {
+                              const r = sourceRefDisplayRect(c.sourceRef, frame.width, frame.height)
+                              return { x: r.x, y: r.y }
+                            })()
+                        : elementCommentPosition(c, pinPos[c.id])
                     const open = openThread === c.id
                     if (!pos || (!pinsShown && !open && draggedPin !== c.id)) return null
                     const replies = frameComments.filter((r) => r.parentId === c.id).reverse() // store is newest-first
@@ -2877,22 +2977,27 @@ export const FrameView = memo(function FrameView({
                           </div>
                         ) : (
                           <CommentComposer
+                            initialText={composePrefill}
+                            sourceRef={anchor.sourceRef}
                             placeholder={
                               anchor.selector === FRAME_COMMENT_SELECTOR ? t('stage.commentOnFrame') : undefined
                             }
                             onSubmit={(text, mentions) => {
                               /* Keep the clicked point until the element moves. If the
-                             element cannot be found in saved HTML, use a frame pin. */
+                                 element cannot be found in saved HTML, use a frame pin. */
                               api
                                 .addComment(frame.id, {
-                                  selector: anchor.selector,
+                                  ...(anchor.sourceRef ? {} : { selector: anchor.selector }),
                                   ...(anchor.elementId ? { elementId: anchor.elementId } : {}),
+                                  ...(anchor.sourceRef ? { sourceRef: anchor.sourceRef } : {}),
                                   snippet: anchor.snippet,
                                   text,
                                   mentions,
                                   x: anchor.point?.x ?? anchor.rect.x,
                                   y: anchor.point?.y ?? anchor.rect.y,
-                                  elementOrigin: { x: anchor.rect.x, y: anchor.rect.y },
+                                  ...(anchor.sourceRef
+                                    ? {}
+                                    : { elementOrigin: { x: anchor.rect.x, y: anchor.rect.y } }),
                                 })
                                 .then(() => posthog.capture('element_comment_created'))
                                 .catch((err) => {

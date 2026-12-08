@@ -1,19 +1,20 @@
 import { z } from 'zod'
-import { SourceRefSchema } from '../../shared/comments.ts'
-import type { SourceRef } from '../../shared/types.ts'
+import { BoundsPxSchema, SourceRefSchema } from '../../shared/comments.ts'
+import type { BoundsPx, SourceRef } from '../../shared/types.ts'
 
-export { SourceRefSchema }
-export type { SourceRef }
+export { BoundsPxSchema, SourceRefSchema }
+export type { BoundsPx, SourceRef }
 
 export const COOPER_SCHEMA_VERSION = 'cooper.v0.5.0' as const
-const CooperSchemaVersionSchema = z.literal(COOPER_SCHEMA_VERSION)
+export const CooperSchemaVersionSchema = z.literal(COOPER_SCHEMA_VERSION)
 
 const NonNegFinite = z.number().finite().nonnegative()
 const NonNegInt = z.number().int().nonnegative()
 const PosInt = z.number().int().min(1)
 const Sha256Hex = z.string().regex(/^[0-9a-f]{64}$/i, 'expected 64-character hex SHA-256')
 
-const ThemeModeSchema = z.enum(['light', 'dark'])
+export const ThemeModeSchema = z.enum(['light', 'dark'])
+export type ThemeMode = z.infer<typeof ThemeModeSchema>
 
 export const TelemetryRecordSchema = z.object({
   schemaVersion: CooperSchemaVersionSchema,
@@ -55,7 +56,8 @@ export const RenderResponseSchema = z.object({
 })
 export type RenderResponse = z.infer<typeof RenderResponseSchema>
 
-const OverridePropertySchema = z.enum(['padding', 'spacing', 'alignment'])
+export const OverridePropertySchema = z.enum(['padding', 'spacing', 'alignment'])
+export type OverrideProperty = z.infer<typeof OverridePropertySchema>
 
 export const OverrideRequestSchema = z.object({
   schemaVersion: CooperSchemaVersionSchema,
@@ -77,7 +79,7 @@ export const PATCH_OUTCOMES = [
   'CONFLICT_SHA_MISMATCH',
 ] as const
 
-const PatchOutcomeSchema = z.enum(PATCH_OUTCOMES)
+export const PatchOutcomeSchema = z.enum(PATCH_OUTCOMES)
 export type PatchOutcome = z.infer<typeof PatchOutcomeSchema>
 
 export const OverrideResponseSchema = z
@@ -131,7 +133,7 @@ export const ProofExportRequestSchema = z.object({
 })
 export type ProofExportRequest = z.infer<typeof ProofExportRequestSchema>
 
-const ProofFrameSchema = z.object({
+export const ProofFrameSchema = z.object({
   previewId: z.string().trim().min(1),
   themeMode: ThemeModeSchema,
   pngSha256: Sha256Hex,
@@ -139,6 +141,8 @@ const ProofFrameSchema = z.object({
   imageHeightPx: PosInt,
   sourceRefsCount: NonNegInt,
 })
+export type ProofFrame = z.infer<typeof ProofFrameSchema>
+
 export const ProofManifestSchema = z.object({
   schemaVersion: CooperSchemaVersionSchema,
   baseSha: z.string().trim().min(1),

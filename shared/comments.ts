@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { CommentResolution, ElementComment, SourceRef } from './types.ts'
 
-const BoundsPxSchema = z
+export const BoundsPxSchema = z
   .object({
     left: z.number().int().nonnegative(),
     top: z.number().int().nonnegative(),

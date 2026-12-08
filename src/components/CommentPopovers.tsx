@@ -1,7 +1,8 @@
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import type { ElementComment } from '../../shared/types'
+import type { ElementComment, SourceRef } from '../../shared/types'
 import { colorFor } from '../../shared/types'
+import { formatSourceRef } from '../lib/cooperUi'
 import { DEFAULT_ROLE_NAME } from '../../shared/agents'
 import { useRoster } from '../hooks/use-roster'
 import { cn } from '@/lib/utils'
@@ -211,7 +212,7 @@ export function CommentPin({
         }
         onToggle()
       }}
-      title={`${root.from}: ${root.text}${thread.length > 1 ? t('stage.pinReplies', { count: thread.length - 1 }) : ''}`}
+      title={`${root.from}: ${root.text}${root.sourceRef ? ` [${formatSourceRef(root.sourceRef)}]` : ''}${thread.length > 1 ? t('stage.pinReplies', { count: thread.length - 1 }) : ''}`}
     >
       {agentItem?.failedAt ? '!' : working ? <SparkIcon size={14} /> : <CommentIcon size={14} />}
       {showThread &&
@@ -248,12 +249,14 @@ export function CommentComposer({
   onCancel,
   initialText = '',
   placeholder,
+  sourceRef,
 }: {
   /** `mentions`: the people picked from the @ list (server/canvasPeople.ts) */
   onSubmit: (text: string, mentions: string[]) => void
   onCancel: () => void
   initialText?: string
   placeholder?: string
+  sourceRef?: SourceRef
 }) {
   const t = useT()
   const [text, setText] = useState(initialText)
@@ -272,6 +275,15 @@ export function CommentComposer({
     <div className="w-[240px] rounded-pill border border-line bg-surface p-2 shadow-pop animate-[chip-in_0.18s_ease]">
       <div className="relative">
         {skillMenu.menu}
+        {sourceRef && (
+          <div
+            data-testid="comment-source-ref-badge"
+            title={`${sourceRef.file}:${sourceRef.line} (${sourceRef.composable})`}
+            className="mb-1.5 truncate rounded-tag bg-sub px-2 py-0.5 font-mono text-micro font-medium text-ink-soft"
+          >
+            {formatSourceRef(sourceRef)}
+          </div>
+        )}
         <Textarea
           ref={taRef}
           variant="bare"
@@ -440,6 +452,15 @@ export function CommentThread({
               <div className="mt-1 whitespace-pre-wrap break-words text-body text-ink">
                 <MentionText text={c.text} />
               </div>
+              {c.sourceRef && (
+                <div
+                  data-testid="comment-thread-source-ref"
+                  title={`${c.sourceRef.file}:${c.sourceRef.line} (${c.sourceRef.composable})`}
+                  className="mt-1 truncate rounded-tag bg-sub px-1.5 py-0.5 font-mono text-micro text-ink-soft"
+                >
+                  {formatSourceRef(c.sourceRef)}
+                </div>
+              )}
               {c.failedAt ? (
                 <div className="mt-1 flex items-center gap-2 text-caption text-accent-ink">
                   <span>{c.failureReason ?? t('stage.agentDidNotFinish')}</span>
