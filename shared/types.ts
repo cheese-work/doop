@@ -599,16 +599,6 @@ export interface TaskFeedback {
   reply?: string
 }
 
-/** A comment pinned to a specific element inside a frame, to a frame as a
- *  whole, or to a point on the canvas itself. Comments that mention @Doop are
- *  routed to the resident agent; others are notes for the humans in the room.
- *
- *  Three anchors (`shared/comments.ts` tells them apart): an element comment
- *  carries `frameId` + `elementId` (the element's `data-doop-id` in the frame
- *  HTML) + `snippet`; a frame comment carries `frameId` + `x` + `y` (design
- *  px) and no `elementId`; a canvas comment carries `pageId` + `x` + `y`
- *  (world coordinates) and no `frameId`. An element comment whose element
- *  could not be found again has `frameId` and `snippet` only. */
 /** Pixel bounds of a rendered composable inside a preview PNG (`[left, right)` x `[top, bottom)`). */
 export interface BoundsPx {
   left: number
@@ -628,6 +618,16 @@ export interface SourceRef {
   imageHeightPx: number
 }
 
+/** A comment pinned to a specific element inside a frame, to a frame as a
+ *  whole, or to a point on the canvas itself. Comments that mention @Doop are
+ *  routed to the resident agent; others are notes for the humans in the room.
+ *
+ *  Three anchors (`shared/comments.ts` tells them apart): an element comment
+ *  carries `frameId` + `elementId` (the element's `data-doop-id` in the frame
+ *  HTML) + `snippet`; a frame comment carries `frameId` + `x` + `y` (design
+ *  px) and no `elementId`; a canvas comment carries `pageId` + `x` + `y`
+ *  (world coordinates) and no `frameId`. An element comment whose element
+ *  could not be found again has `frameId` and `snippet` only. */
 export interface ElementComment {
   id: string
   canvasId: string
