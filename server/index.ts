@@ -58,7 +58,7 @@ import {
 import { normalizePageBackground } from '../shared/pageBackground.ts'
 import { MAX_STACK_WRITES, type StackWrite } from '../shared/frameStack.ts'
 import { normalizeRotation } from '../shared/frameRotation.ts'
-import { parseResolveBody, type CommentAnchorInput } from '../shared/comments.ts'
+import { parseOptionalSourceRef, parseResolveBody, type CommentAnchorInput } from '../shared/comments.ts'
 import type { LocaleConfig } from '../shared/locales.ts'
 import { FIRST_CANVAS_PATH, SIGNUP_PARAM, parseSignupMethod } from '../shared/firstCanvas.ts'
 import { localAgentRouter, handleLocalAgentMcp, wake as wakeUserWork } from './localAgent.ts'
@@ -3365,7 +3365,9 @@ async function storeComment<T>(
 app.post('/api/frames/:id/comments', async (req, res) => {
   const frame = requireFrame(req, res, req.params.id, 'comment')
   if (!frame) return
-  const { selector, elementId, snippet, text, x, y, elementOrigin } = req.body ?? {}
+  const { selector, elementId, snippet, text, x, y, elementOrigin, sourceRef: rawSourceRef } = req.body ?? {}
+  const parsedSourceRef = parseOptionalSourceRef(rawSourceRef)
+  if (!parsedSourceRef.ok) return res.status(400).json({ error: parsedSourceRef.error })
   if (refuseAgentMention(req, res, frame.canvasId, String(text ?? ''))) return
   /* a comment that @mentions a resident agent is a new command to the team,
      so it's metered like a card; plain comments and replies stay free */
@@ -3379,7 +3381,7 @@ app.post('/api/frames/:id/comments', async (req, res) => {
   const stored = await storeComment(res, req.user!.id, gate, () =>
     actions.addElementComment(
       req.params.id,
-      { selector, elementId, snippet, text: String(text ?? ''), x, y, elementOrigin },
+      { selector, elementId, snippet, text: String(text ?? ''), x, y, elementOrigin, sourceRef: parsedSourceRef.value },
       req.user!.name,
       req.user!.id,
     ),
@@ -3522,7 +3524,9 @@ app.patch('/api/comments/:id/anchor', async (req, res) => {
   const found = await actions.findComment(req.params.id)
   if (!found) return res.status(404).json({ error: 'comment not found' })
   if (!requireCanvas(req, res, found.canvasId, 'comment')) return
-  const { frameId, selector, elementId, snippet, pageId, x, y, elementOrigin } = req.body ?? {}
+  const { frameId, selector, elementId, snippet, pageId, x, y, elementOrigin, sourceRef: rawSourceRef } = req.body ?? {}
+  const parsedSourceRef = parseOptionalSourceRef(rawSourceRef)
+  if (!parsedSourceRef.ok) return res.status(400).json({ error: parsedSourceRef.error })
   let anchor: CommentAnchorInput
   if (typeof frameId === 'string') {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return res.status(400).json({ error: 'x and y must be numbers' })
@@ -3531,6 +3535,7 @@ app.patch('/api/comments/:id/anchor', async (req, res) => {
       ...(typeof selector === 'string' ? { selector } : {}),
       ...(typeof elementId === 'string' ? { elementId } : {}),
       elementOrigin,
+      ...(parsedSourceRef.value ? { sourceRef: parsedSourceRef.value } : {}),
       snippet: String(snippet ?? ''),
       x: Number(x),
       y: Number(y),
