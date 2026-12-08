@@ -155,6 +155,7 @@ function makeRenderResponse(themeMode: 'light' | 'dark'): RenderResponse {
 let workerServer: http.Server
 let workerBaseUrl: string
 let nextOverrideOutcome: PatchOutcome = 'OWNED'
+let failRenderPreviewId: string | null = null
 let lastRenderRequest: { themeMode?: string } | null = null
 let lastOverrideRequest: { property?: string; value?: string; nodeId?: string } | null = null
 
@@ -180,6 +181,11 @@ beforeAll(async () => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8')
     if (req.method === 'POST' && req.url === '/render') {
       lastRenderRequest = { themeMode: String(body.themeMode ?? '') }
+      if (failRenderPreviewId === '*' || (failRenderPreviewId && body.previewId === failRenderPreviewId)) {
+        res.statusCode = 500
+        res.end(JSON.stringify({ error: 'worker render failed' }))
+        return
+      }
       const mode = body.themeMode === 'dark' ? 'dark' : 'light'
       res.statusCode = 200
       res.end(JSON.stringify(makeRenderResponse(mode)))
@@ -288,6 +294,7 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
   beforeEach(() => {
     addCommentMock.mockClear()
     nextOverrideOutcome = 'OWNED'
+    failRenderPreviewId = null
     lastRenderRequest = null
     lastOverrideRequest = null
     const { canvas } = makeCanvas()
@@ -544,5 +551,52 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
     expect(lastRenderRequest?.themeMode).toBe('dark')
     expect(useStore.getState().cooperFrames['f-compose']?.renderPngBase64).toBe(PNG_DARK)
     expect(container.textContent).toContain('#121316')
+  })
+
+  it('keeps prior Android mode and leaves all Compose frames untouched when worker /render returns 500', async () => {
+    /* Seed a second active Compose frame so we also verify multi-frame atomicity on partial failure */
+    useStore
+      .getState()
+      .setCooperFrame(
+        'f-compose-2',
+        cooperFrameStateFromRender(
+          { ...makeRenderResponse('light'), previewId: 'com.example.ScreenKt.SecondaryPreview' },
+          { workerBaseUrl, fileSha256ByPath: { [CARD_REF.file]: SHA_INITIAL } },
+        ),
+      )
+
+    act(() =>
+      root.render(
+        <TooltipProvider>
+          <TokensSection />
+        </TooltipProvider>,
+      ),
+    )
+
+    /* Single-frame and partial multi-frame failure: second preview returns 500 while first returns 200 */
+    failRenderPreviewId = 'com.example.ScreenKt.SecondaryPreview'
+    const darkBtn = container.querySelector<HTMLButtonElement>('[data-testid="cooper-mode-dark"]')!
+    await act(async () => {
+      darkBtn.click()
+      await new Promise((r) => setTimeout(r, 40))
+    })
+
+    expect(useStore.getState().cooperThemeMode).toBe('light')
+    expect(container.querySelector('[data-testid="cooper-android-mode-badge"]')?.textContent).toBe('UI_MODE_NIGHT_NO')
+    expect(container.querySelector('[data-testid="cooper-mode-light"]')?.getAttribute('aria-checked')).toBe('true')
+    expect(useStore.getState().cooperFrames['f-compose']?.renderPngBase64).toBe(PNG_LIGHT)
+    expect(useStore.getState().cooperFrames['f-compose-2']?.renderPngBase64).toBe(PNG_LIGHT)
+
+    /* Total failure on single frame also keeps light mode and PNG unchanged */
+    useStore.getState().setCooperFrame('f-compose-2', null)
+    failRenderPreviewId = '*'
+    await act(async () => {
+      darkBtn.click()
+      await new Promise((r) => setTimeout(r, 40))
+    })
+
+    expect(useStore.getState().cooperThemeMode).toBe('light')
+    expect(container.querySelector('[data-testid="cooper-android-mode-badge"]')?.textContent).toBe('UI_MODE_NIGHT_NO')
+    expect(useStore.getState().cooperFrames['f-compose']?.renderPngBase64).toBe(PNG_LIGHT)
   })
 })

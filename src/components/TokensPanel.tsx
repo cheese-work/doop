@@ -1071,33 +1071,41 @@ function ComposeTokensSection({ tokens, mode }: { tokens: TokenPayload; mode: Th
   async function selectAndroidMode(nextMode: ThemeMode) {
     if (busy || nextMode === mode) return
     setModeError(null)
-    useStore.getState().setCooperThemeMode(nextMode)
-    const activeFrames = Object.entries(useStore.getState().cooperFrames)
-    if (!activeFrames.length) return
+    const activeFrames = Object.entries(useStore.getState().cooperFrames).filter(([, frame]) =>
+      Boolean(frame.workerBaseUrl),
+    )
+    if (!activeFrames.length) {
+      useStore.getState().setCooperThemeMode(nextMode)
+      return
+    }
     setBusy(true)
     try {
-      await Promise.all(
+      const renderedFrames = await Promise.all(
         activeFrames.map(async ([frameId, frameState]) => {
-          if (!frameState.workerBaseUrl) return
-          const client = createCooperBridgeClient({ baseUrl: frameState.workerBaseUrl })
+          const client = createCooperBridgeClient({ baseUrl: frameState.workerBaseUrl! })
           const rendered = await client.render({
             schemaVersion: COOPER_SCHEMA_VERSION,
             previewId: frameState.previewId,
             themeMode: nextMode,
             changedFiles: [],
           })
-          useStore.getState().patchCooperFrame(frameId, {
-            themeMode: rendered.themeMode,
-            commitSha: rendered.commitSha,
-            dirtyTree: rendered.dirtyTree,
-            imageWidthPx: rendered.imageWidthPx,
-            imageHeightPx: rendered.imageHeightPx,
-            renderPngBase64: rendered.renderPngBase64,
-            sourceRefs: rendered.sourceRefs,
-            telemetry: rendered.telemetry,
-          })
+          return { frameId, rendered }
         }),
       )
+      const store = useStore.getState()
+      for (const { frameId, rendered } of renderedFrames) {
+        store.patchCooperFrame(frameId, {
+          themeMode: rendered.themeMode,
+          commitSha: rendered.commitSha,
+          dirtyTree: rendered.dirtyTree,
+          imageWidthPx: rendered.imageWidthPx,
+          imageHeightPx: rendered.imageHeightPx,
+          renderPngBase64: rendered.renderPngBase64,
+          sourceRefs: rendered.sourceRefs,
+          telemetry: rendered.telemetry,
+        })
+      }
+      store.setCooperThemeMode(nextMode)
     } catch (e) {
       setModeError(firstMessage(e, 'Failed to refresh Compose preview for Android UI mode.'))
     } finally {

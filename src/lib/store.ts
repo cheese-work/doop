@@ -152,8 +152,6 @@ interface State {
   cooperTokens: TokenPayload | null
   /** Active Android UI night mode for Compose previews and tokens. */
   cooperThemeMode: ThemeMode
-  /** Base URL of the active Compose preview worker, if configured. */
-  cooperWorkerBaseUrl: string | null
   /** a transient toast — in the store so long actions fired from surfaces
    *  that close at once (a context menu) can still report back. A `busy`
    *  notice (an export in flight) stays up until the next notice replaces it. */
@@ -300,7 +298,6 @@ interface State {
   patchCooperFrame(frameId: string, patch: Partial<CooperFrameState>): void
   setCooperTokens(tokens: TokenPayload | null): void
   setCooperThemeMode(mode: ThemeMode): void
-  setCooperWorkerBaseUrl(url: string | null): void
 }
 
 const LAYERS_OPEN_KEY = 'doop:layers-open'
@@ -379,7 +376,6 @@ export const useStore = create<State>((set, get) => ({
   cooperFrames: {},
   cooperTokens: null,
   cooperThemeMode: 'light',
-  cooperWorkerBaseUrl: null,
 
   setCanvas: (canvas) =>
     set((s) => {
@@ -845,7 +841,6 @@ export const useStore = create<State>((set, get) => ({
     }),
   setCooperTokens: (cooperTokens) => set({ cooperTokens }),
   setCooperThemeMode: (cooperThemeMode) => set({ cooperThemeMode }),
-  setCooperWorkerBaseUrl: (cooperWorkerBaseUrl) => set({ cooperWorkerBaseUrl }),
   flash: (frameId, color) => {
     set((s) => ({ flashes: { ...s.flashes, [frameId]: { color, at: Date.now() } } }))
     setTimeout(() => {
