@@ -1350,6 +1350,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "source_ref": {
+          "name": "source_ref",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {

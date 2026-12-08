@@ -10,7 +10,6 @@ import {
   TokenPayloadSchema,
   type HealthResponse,
   type OverrideRequest,
-  type OverrideResponse,
   type PatchOutcome,
   type ProofExportRequest,
   type ProofManifest,
@@ -29,9 +28,6 @@ export interface NonEditableOverrideBadge {
   httpStatus: number
   reason: string
 }
-
-export type OverrideResult =
-  { ok: true; response: OverrideResponse } | { ok: false; badge: NonEditableOverrideBadge; response: OverrideResponse }
 
 export type CooperBridgeErrorCode = 'TIMEOUT' | 'NETWORK_ERROR' | 'HTTP_ERROR' | 'INVALID_SCHEMA'
 
