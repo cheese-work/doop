@@ -611,7 +611,7 @@ export interface TaskFeedback {
 }
 
 /** Pixel bounds of a rendered composable inside a preview PNG (`[left, right)` x `[top, bottom)`). */
-export interface BoundsPx {
+interface BoundsPx {
   left: number
   top: number
   right: number
