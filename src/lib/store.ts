@@ -25,6 +25,8 @@ import type { SnapGuide } from './snap'
 import { isDrawingTool, type Tool } from './tools'
 import { setOutlines } from './frameBridge'
 import { readViewOptions, writeViewOptions, type ViewOption, type ViewOptions } from './viewOptions'
+import type { ThemeMode, TokenPayload } from './cooperContract'
+import type { CooperFrameState } from './cooperUi'
 
 export interface Viewport {
   x: number
@@ -144,6 +146,12 @@ interface State {
   flashes: Record<string, { color: string; at: number }>
   /** frameId -> actor currently streaming a design into it */
   streams: Record<string, { name: string; color: string }>
+  /** Active Compose preview states keyed by frameId; absent for standard HTML frames. */
+  cooperFrames: Record<string, CooperFrameState>
+  /** Loaded Compose design tokens from the worker, separate from Doop app theme. */
+  cooperTokens: TokenPayload | null
+  /** Active Android UI night mode for Compose previews and tokens. */
+  cooperThemeMode: ThemeMode
   /** a transient toast — in the store so long actions fired from surfaces
    *  that close at once (a context menu) can still report back. A `busy`
    *  notice (an export in flight) stays up until the next notice replaces it. */
@@ -286,6 +294,10 @@ interface State {
   setGuideLocal(id: string, guide: CanvasGuide | null): void
   flash(frameId: string, color: string): void
   setStream(frameId: string, actor: { name: string; color: string } | null): void
+  setCooperFrame(frameId: string, state: CooperFrameState | null): void
+  patchCooperFrame(frameId: string, patch: Partial<CooperFrameState>): void
+  setCooperTokens(tokens: TokenPayload | null): void
+  setCooperThemeMode(mode: ThemeMode): void
 }
 
 const LAYERS_OPEN_KEY = 'doop:layers-open'
@@ -361,23 +373,32 @@ export const useStore = create<State>((set, get) => ({
   notice: null,
   flashes: {},
   streams: {},
+  cooperFrames: {},
+  cooperTokens: null,
+  cooperThemeMode: 'light',
 
   setCanvas: (canvas) =>
-    set((s) => ({
-      /* the stage paints frames in array order: back to front */
-      canvas: canvas && { ...canvas, frames: sortByStack(canvas.frames) },
-      /* leaving a canvas (CanvasPage unmounts or its id changes) ends ⌘.
-         hide-UI, so the next canvas never opens with its chrome gone; a
-         re-join of the same canvas keeps it */
-      uiHidden: canvas ? s.uiHidden : false,
-      activePageId: canvas
-        ? canvas.id === s.canvas?.id && canvasPages(canvas).some((p) => p.id === s.activePageId)
-          ? s.activePageId
-          : /* a canvas being opened starts on the page its URL asks for, so
-               the first paint is already that page */
-            openingPageId(canvas, typeof location === 'undefined' ? '' : location.search)
-        : null,
-    })),
+    set((s) => {
+      const sameCanvas = !!canvas && canvas.id === s.canvas?.id
+      return {
+        /* the stage paints frames in array order: back to front */
+        canvas: canvas && { ...canvas, frames: sortByStack(canvas.frames) },
+        /* leaving a canvas (CanvasPage unmounts or its id changes) ends ⌘.
+           hide-UI, so the next canvas never opens with its chrome gone; a
+           re-join of the same canvas keeps it */
+        uiHidden: canvas ? s.uiHidden : false,
+        cooperFrames: sameCanvas ? s.cooperFrames : {},
+        cooperTokens: sameCanvas ? s.cooperTokens : null,
+        cooperThemeMode: sameCanvas ? s.cooperThemeMode : 'light',
+        activePageId: canvas
+          ? sameCanvas && canvasPages(canvas).some((p) => p.id === s.activePageId)
+            ? s.activePageId
+            : /* a canvas being opened starts on the page its URL asks for, so
+                 the first paint is already that page */
+              openingPageId(canvas, typeof location === 'undefined' ? '' : location.search)
+          : null,
+      }
+    }),
   setActivePage: (id) =>
     set((s) => {
       if (!s.canvas || !canvasPages(s.canvas).some((p) => p.id === id) || s.activePageId === id) return {}
@@ -800,6 +821,26 @@ export const useStore = create<State>((set, get) => ({
       else delete streams[frameId]
       return { streams }
     }),
+  setCooperFrame: (frameId, state) =>
+    set((s) => {
+      const cooperFrames = { ...s.cooperFrames }
+      if (state) cooperFrames[frameId] = state
+      else delete cooperFrames[frameId]
+      return { cooperFrames }
+    }),
+  patchCooperFrame: (frameId, patch) =>
+    set((s) => {
+      const current = s.cooperFrames[frameId]
+      if (!current) return s
+      return {
+        cooperFrames: {
+          ...s.cooperFrames,
+          [frameId]: { ...current, ...patch },
+        },
+      }
+    }),
+  setCooperTokens: (cooperTokens) => set({ cooperTokens }),
+  setCooperThemeMode: (cooperThemeMode) => set({ cooperThemeMode }),
   flash: (frameId, color) => {
     set((s) => ({ flashes: { ...s.flashes, [frameId]: { color, at: Date.now() } } }))
     setTimeout(() => {
