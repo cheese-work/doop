@@ -1,0 +1,253 @@
+import type { z } from 'zod'
+import {
+  HealthResponseSchema,
+  OverrideRequestSchema,
+  OverrideResponseSchema,
+  ProofExportRequestSchema,
+  ProofManifestSchema,
+  RenderRequestSchema,
+  RenderResponseSchema,
+  TokenPayloadSchema,
+  type HealthResponse,
+  type OverrideRequest,
+  type OverrideResponse,
+  type PatchOutcome,
+  type ProofExportRequest,
+  type ProofManifest,
+  type RenderRequest,
+  type RenderResponse,
+  type SourceRef,
+  type TokenPayload,
+} from './cooperContract.ts'
+
+export type NonEditablePatchOutcome = Exclude<PatchOutcome, 'OWNED'>
+
+export interface NonEditableOverrideBadge {
+  editable: false
+  patchOutcome: NonEditablePatchOutcome
+  status: string
+  httpStatus: number
+  reason: string
+}
+
+export type OverrideResult =
+  { ok: true; response: OverrideResponse } | { ok: false; badge: NonEditableOverrideBadge; response: OverrideResponse }
+
+export type CooperBridgeErrorCode = 'TIMEOUT' | 'NETWORK_ERROR' | 'HTTP_ERROR' | 'INVALID_SCHEMA'
+
+export class CooperBridgeError extends Error {
+  readonly code: CooperBridgeErrorCode
+  readonly httpStatus?: number
+
+  constructor(code: CooperBridgeErrorCode, message: string, httpStatus?: number) {
+    super(message)
+    this.name = 'CooperBridgeError'
+    this.code = code
+    this.httpStatus = httpStatus
+  }
+}
+
+const DEFAULT_TIMEOUT_MS = 10_000
+
+const NON_EDITABLE_DEFAULT_REASONS: Record<NonEditablePatchOutcome, string> = {
+  SHARED_COMPONENT: 'Component is shared across multiple call sites and is read-only.',
+  REPEATED_INSTANCE: 'Repeated loop/list instance is read-only.',
+  SHARED_TOKEN: 'Value references a shared theme token and cannot be overridden inline.',
+  SHARED_MODIFIER: 'Shared modifier cannot be mutated safely.',
+  COMPUTED: 'Computed expression cannot be overridden safely.',
+  CONFLICT_SHA_MISMATCH: 'Source file changed on disk; reload before applying overrides.',
+}
+
+/**
+ * Resolve a rendered PNG hit from display coordinates using exact floor scaling
+ * (`[left, right)` x `[top, bottom)`). Deepest (last) matching `SourceRef` wins;
+ * out-of-range coordinates or non-positive dimensions return `null`.
+ */
+export function resolveSourceAtDisplayPoint(
+  displayX: number,
+  displayY: number,
+  displayWidth: number,
+  displayHeight: number,
+  sourceRefs: readonly SourceRef[],
+  imageWidthPx: number,
+  imageHeightPx: number,
+): SourceRef | null {
+  if (
+    !Number.isFinite(displayX) ||
+    !Number.isFinite(displayY) ||
+    !Number.isFinite(displayWidth) ||
+    !Number.isFinite(displayHeight) ||
+    !Number.isFinite(imageWidthPx) ||
+    !Number.isFinite(imageHeightPx)
+  ) {
+    return null
+  }
+  if (displayWidth <= 0 || displayHeight <= 0 || imageWidthPx <= 0 || imageHeightPx <= 0) {
+    return null
+  }
+  if (displayX < 0 || displayX >= displayWidth || displayY < 0 || displayY >= displayHeight) {
+    return null
+  }
+  const imageX = Math.floor((displayX * imageWidthPx) / displayWidth)
+  const imageY = Math.floor((displayY * imageHeightPx) / displayHeight)
+  for (let i = sourceRefs.length - 1; i >= 0; i--) {
+    const ref = sourceRefs[i]
+    if (!ref) continue
+    const { left, top, right, bottom } = ref.boundsPx
+    if (left <= imageX && imageX < right && top <= imageY && imageY < bottom) {
+      return ref
+    }
+  }
+  return null
+}
+
+/** Build a structured fail-closed non-editable badge payload for any non-OWNED outcome. */
+export function toNonEditableOverrideBadge(
+  patchOutcome: NonEditablePatchOutcome,
+  status: string,
+  httpStatus: number,
+  reason?: string | null,
+): NonEditableOverrideBadge {
+  const trimmed = reason?.trim()
+  return {
+    editable: false,
+    patchOutcome,
+    status,
+    httpStatus,
+    reason: trimmed && trimmed.length > 0 ? trimmed : NON_EDITABLE_DEFAULT_REASONS[patchOutcome],
+  }
+}
+
+export interface CooperBridgeClientOptions {
+  baseUrl: string
+  fetchImpl?: typeof fetch
+  timeoutMs?: number
+}
+
+export interface CooperBridgeClient {
+  health(): Promise<HealthResponse>
+  render(request: RenderRequest): Promise<RenderResponse>
+  applyOverride(request: OverrideRequest): Promise<OverrideResult>
+  getTokens(): Promise<TokenPayload>
+  exportProof(request: ProofExportRequest): Promise<ProofManifest>
+}
+
+function parseSchema<T>(
+  schema: { safeParse: (v: unknown) => { success: true; data: T } | { success: false; error: z.ZodError } },
+  payload: unknown,
+  label: string,
+): T {
+  const parsed = schema.safeParse(payload)
+  if (!parsed.success) {
+    const first = parsed.error.issues[0]
+    const detail = first ? `${first.path.join('.') || '<root>'}: ${first.message}` : 'schema validation failed'
+    throw new CooperBridgeError('INVALID_SCHEMA', `${label} failed schema validation: ${detail}`)
+  }
+  return parsed.data
+}
+
+async function readJsonResponse(res: Response, label: string): Promise<unknown> {
+  try {
+    return await res.json()
+  } catch {
+    throw new CooperBridgeError('INVALID_SCHEMA', `${label} returned non-JSON response (${res.status})`, res.status)
+  }
+}
+
+export function createCooperBridgeClient(options: CooperBridgeClientOptions): CooperBridgeClient {
+  const baseUrl = options.baseUrl.replace(/\/+$/, '')
+  const fetchFn = options.fetchImpl ?? globalThis.fetch
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+
+  async function requestRaw(path: string, init: RequestInit, label: string): Promise<Response> {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      return await fetchFn(`${baseUrl}${path}`, {
+        ...init,
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/json',
+          ...(init.body !== undefined ? { 'Content-Type': 'application/json; charset=utf-8' } : {}),
+          ...init.headers,
+        },
+      })
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw new CooperBridgeError('TIMEOUT', `${label} timed out after ${timeoutMs}ms`)
+      }
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new CooperBridgeError('TIMEOUT', `${label} timed out after ${timeoutMs}ms`)
+      }
+      throw new CooperBridgeError(
+        'NETWORK_ERROR',
+        `${label} network error: ${err instanceof Error ? err.message : String(err)}`,
+      )
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  async function requestJson<T>(path: string, init: RequestInit, schema: z.ZodType<T>, label: string): Promise<T> {
+    const res = await requestRaw(path, init, label)
+    if (!res.ok) {
+      throw new CooperBridgeError('HTTP_ERROR', `${label} failed with HTTP ${res.status}`, res.status)
+    }
+    const json = await readJsonResponse(res, label)
+    return parseSchema(schema, json, label)
+  }
+
+  return {
+    health() {
+      return requestJson('/health', { method: 'GET' }, HealthResponseSchema, 'GET /health')
+    },
+
+    render(request) {
+      const validated = parseSchema(RenderRequestSchema, request, 'RenderRequest')
+      return requestJson(
+        '/render',
+        { method: 'POST', body: JSON.stringify(validated) },
+        RenderResponseSchema,
+        'POST /render',
+      )
+    },
+
+    async applyOverride(request) {
+      const validated = parseSchema(OverrideRequestSchema, request, 'OverrideRequest')
+      const res = await requestRaw('/override', { method: 'POST', body: JSON.stringify(validated) }, 'POST /override')
+      if (!res.ok && res.status !== 409 && res.status !== 422) {
+        throw new CooperBridgeError('HTTP_ERROR', `POST /override failed with HTTP ${res.status}`, res.status)
+      }
+      const json = await readJsonResponse(res, 'POST /override')
+      const parsed = parseSchema(OverrideResponseSchema, json, 'OverrideResponse')
+      if (res.ok && parsed.status === 'APPLIED' && parsed.patchOutcome === 'OWNED') {
+        return { ok: true, response: parsed }
+      }
+      const outcome: NonEditablePatchOutcome =
+        parsed.patchOutcome === 'OWNED' ? 'CONFLICT_SHA_MISMATCH' : parsed.patchOutcome
+      return {
+        ok: false,
+        badge: toNonEditableOverrideBadge(outcome, parsed.status, res.status, parsed.reason),
+        response: parsed,
+      }
+    },
+
+    getTokens() {
+      return requestJson('/tokens', { method: 'GET' }, TokenPayloadSchema, 'GET /tokens')
+    },
+
+    async exportProof(request) {
+      const validated = parseSchema(ProofExportRequestSchema, request, 'ProofExportRequest')
+      const manifest = await requestJson(
+        '/proof/export',
+        { method: 'POST', body: JSON.stringify(validated) },
+        ProofManifestSchema,
+        'POST /proof/export',
+      )
+      if (manifest.dirtyTree) {
+        throw new CooperBridgeError('HTTP_ERROR', 'POST /proof/export refused dirty working tree', 409)
+      }
+      return manifest
+    },
+  }
+}
