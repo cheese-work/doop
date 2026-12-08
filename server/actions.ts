@@ -22,7 +22,7 @@ import type { PurgeLease } from './store.ts'
 import type { PurgeReceipt } from './db/purge.ts'
 import * as persist from './db/persist.ts'
 import * as thumbs from './thumbs.ts'
-import { colorFor } from '../shared/types.ts'
+import { colorFor, type SourceRef } from '../shared/types.ts'
 import type { AgentBrand } from '../shared/agentBrand.ts'
 import type { StackWrite } from '../shared/frameStack.ts'
 import {
@@ -42,6 +42,7 @@ import { SnapshotError, capturePage, compareFrames, sameState, signature, stateO
 import {
   FRAME_COMMENT_SELECTOR,
   isCanvasComment,
+  parseOptionalSourceRef,
   trimComments,
   type CommentAnchorInput,
   type CommentResolutionInput,
@@ -810,6 +811,7 @@ type CommentAnchor =
       snippet: string
       point?: { x: number; y: number }
       elementOrigin?: { x: number; y: number }
+      sourceRef?: SourceRef
     }
   | { pageId: string; x: number; y: number }
 
@@ -823,6 +825,7 @@ export interface FrameAnchorInput {
   x?: unknown
   y?: unknown
   elementOrigin?: unknown
+  sourceRef?: unknown
 }
 
 export const MAX_ELEMENT_SELECTOR_CHARS = 1_000
@@ -938,7 +941,13 @@ async function frameAnchor(frame: Frame, input: FrameAnchorInput, by: string): P
     Number.isFinite(origin.y)
       ? { x: Number(origin.x), y: Number(origin.y) }
       : undefined
-  const placement = { ...(point ? { point } : {}), ...(elementOrigin ? { elementOrigin } : {}) }
+  const parsedSourceRef = parseOptionalSourceRef(input.sourceRef)
+  const sourceRef = parsedSourceRef.ok ? parsedSourceRef.value : undefined
+  const placement = {
+    ...(point ? { point } : {}),
+    ...(elementOrigin ? { elementOrigin } : {}),
+    ...(sourceRef ? { sourceRef } : {}),
+  }
   const snippet = String(input.snippet ?? '').slice(0, 400)
   const selector = String(input.selector ?? '').trim()
   const onElement = selector !== '' && selector !== FRAME_COMMENT_SELECTOR
@@ -953,7 +962,7 @@ async function frameAnchor(frame: Frame, input: FrameAnchorInput, by: string): P
     const stamped = await ensureElementId(frame.id, selector, by, snippet || undefined)
     if (stamped) return { frame: stamped.frame, elementId: stamped.id, snippet, ...placement }
   }
-  return { frame, snippet: '', ...(point ? { point } : {}) }
+  return { frame, snippet: '', ...(point ? { point } : {}), ...(sourceRef ? { sourceRef } : {}) }
 }
 
 export async function addElementComment(
@@ -961,20 +970,21 @@ export async function addElementComment(
   input: FrameAnchorInput & { text: string },
   from: string,
   fromUserId?: string,
+  kind: ActorKind = 'user',
 ): Promise<ElementComment | undefined> {
   const frame = store.getFrame(frameId)
   if (!frame || !input.text.trim()) return undefined
   const anchor = await frameAnchor(frame, input, from)
   /* a frame deleted while its element was being stamped takes no comment */
   if (!store.getFrame(frameId)) return undefined
-  return postComment(frame.canvasId, anchor, input.text, from, fromUserId)
+  return postComment(frame.canvasId, anchor, input.text, from, fromUserId, kind)
 }
 
 /** The anchor as it is written onto a comment; what the anchor does not
  *  carry is absent, so a moved comment sheds its old frame, element or page. */
 function anchorFields(
   anchor: CommentAnchor,
-): Pick<ElementComment, 'frameId' | 'elementId' | 'snippet' | 'pageId' | 'x' | 'y' | 'elementOrigin'> {
+): Pick<ElementComment, 'frameId' | 'elementId' | 'snippet' | 'pageId' | 'x' | 'y' | 'elementOrigin' | 'sourceRef'> {
   if ('frame' in anchor) {
     return {
       frameId: anchor.frame.id,
@@ -982,6 +992,7 @@ function anchorFields(
       snippet: anchor.snippet,
       ...anchor.point,
       ...(anchor.elementOrigin ? { elementOrigin: anchor.elementOrigin } : {}),
+      ...(anchor.sourceRef ? { sourceRef: anchor.sourceRef } : {}),
     }
   }
   return { snippet: '', pageId: anchor.pageId, x: anchor.x, y: anchor.y }
@@ -1151,6 +1162,7 @@ async function moveThread(
       frameId: _frameId,
       elementId: _elementId,
       elementOrigin: _elementOrigin,
+      sourceRef: _sourceRef,
       pageId: _pageId,
       x: _x,
       y: _y,
@@ -1259,6 +1271,7 @@ function replyAnchor({ root, frame }: { root: ElementComment; frame?: Frame }): 
       snippet: root.snippet,
       ...point,
       ...(root.elementOrigin ? { elementOrigin: root.elementOrigin } : {}),
+      ...(root.sourceRef ? { sourceRef: root.sourceRef } : {}),
     }
   }
   return isCanvasComment(root) ? { pageId: root.pageId, x: root.x, y: root.y } : undefined

@@ -495,7 +495,7 @@ export function checkPageCompleteness(canvas: Canvas, pageId: string, opts: Chec
     missing.push({
       code: 'motion_page_missing',
       detail: !opts.issueKey
-        ? 'the page has no issue key (it is not bound to a Multica issue), so the frame "<ISSUE-KEY> · motion" on the Motion page cannot be looked for'
+        ? 'the issue key could not be resolved, so the frame "<ISSUE-KEY> · motion" on the Motion page cannot be looked for; check the page binding and Multica requirement source (docs/multica.md)'
         : `no visible frame "${specName}" on a page named Motion`,
     })
   else {

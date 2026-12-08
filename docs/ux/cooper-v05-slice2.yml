@@ -1,0 +1,42 @@
+# UI admission sheet for Cooper V0.5 Slice 2 Compose preview panels.
+# Scoped one-slice design-lock waiver approved on decision 08326bb7-3a3b-474e-9be7-409dfa6e9071
+# (answer 39d049f6-44ed-4636-b9ae-b008f3209a9e, quote comment 01a25393-74a2-70e9-b288-42f47b7af8ca).
+issue: cooper-v05-slice2
+design: waiver 01a25393-74a2-70e9-b288-42f47b7af8ca
+pages:
+  - id: canvas-compose-frame
+    url: /c/<canvas-id> (Compose preview frame on Stage)
+    keep:
+      - data-doop-frame
+      - data-frame-surface
+      - data-frame-title
+      - data-comment-ui
+    change:
+      - cooper-compose-surface: 'Compose PNG preview container rendered in place of HTML iframe when Compose preview state is active'
+      - cooper-compose-image: 'Rendered Compose PNG preview image scaled to frame bounds'
+      - cooper-hit-overlay: 'Normalized bounds hit-test overlay wired to resolveSourceAtDisplayPoint'
+      - comment-source-ref-badge: 'SourceRef file:line + composable badge inside CommentComposer'
+      - comment-thread-source-ref: 'SourceRef file:line + composable badge inside CommentThread'
+    remove: []
+  - id: canvas-compose-inspector
+    url: /c/<canvas-id> (ElementPanel for selected Compose node)
+    keep:
+      - element-panel-design-tab
+    change:
+      - cooper-element-panel: 'Compose Inspector rail for selected composable node'
+      - cooper-override-controls: 'Escape-hatch padding, spacing, and alignment override controls'
+      - cooper-non-editable-badge: 'Fail-closed read-only badge for all six non-OWNED patch outcomes'
+      - cooper-fast-path-ms: 'Fast-path override latency badge after OWNED apply'
+    remove: []
+  - id: canvas-compose-layers-and-tokens
+    url: /c/<canvas-id> (LayersPanel and TokensPanel)
+    keep:
+      - data-row-key
+    change:
+      - cooper-layers-frame-badge: 'Compose badge on Compose preview frame rows in LayersPanel'
+      - cooper-layer-row: 'SourceRef composable layer rows under Compose preview frames'
+      - cooper-tokens-section: 'Compose tokens section inside TokensPanel, separate from app ThemePicker'
+      - cooper-android-mode-toggle: 'Android UI_MODE_NIGHT_NO / UI_MODE_NIGHT_YES light/dark toggle'
+      - cooper-scheme-token: 'Active light or dark scheme color rows'
+      - cooper-token-row: 'Normalized Compose token rows supporting both property names and dotted keys'
+    remove: []
