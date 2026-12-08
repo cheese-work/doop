@@ -31,8 +31,7 @@ export interface NonEditableOverrideBadge {
 }
 
 type OverrideResult =
-  | { ok: true; response: OverrideResponse }
-  | { ok: false; badge: NonEditableOverrideBadge; response: OverrideResponse }
+  { ok: true; response: OverrideResponse } | { ok: false; badge: NonEditableOverrideBadge; response: OverrideResponse }
 
 export type CooperBridgeErrorCode = 'TIMEOUT' | 'NETWORK_ERROR' | 'HTTP_ERROR' | 'INVALID_SCHEMA'
 
