@@ -945,6 +945,7 @@ export const api = {
       x: number
       y: number
       elementOrigin?: { x: number; y: number }
+      sourceRef?: import('../../shared/types').SourceRef
     },
   ) => req<ElementComment>(`/api/frames/${frameId}/comments`, { method: 'POST', body: JSON.stringify(input) }),
   /** the stable id of the element a positional selector names, stamped into the frame if needed */
