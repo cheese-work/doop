@@ -36,6 +36,8 @@ export interface FrameResources {
 export interface ComposeOptions {
   /** the document is still streaming in: nothing is added until its top has settled */
   partial?: boolean
+  /** use the token values captured when this page was finished */
+  pageId?: string
 }
 
 /** A complete `<head>` or `<body>` tag: before one has arrived, the place a block

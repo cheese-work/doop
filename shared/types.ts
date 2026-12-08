@@ -187,7 +187,7 @@ export interface CanvasPageInfo {
   issueSource?: 'member' | 'design'
   /** Project ledger pages and finished pages are not default write targets. */
   ledger?: true
-  finished?: { at: number; by: string }
+  finished?: { at: number; by: string; tokens?: DesignToken[]; tokenThemes?: string[] }
 }
 
 export interface DeletedPage {

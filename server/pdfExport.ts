@@ -67,11 +67,13 @@ function escapeAttribute(value: string): string {
  * units at the frame's size. Relative URLs resolve against the shell's
  * `<base>`, which a srcdoc document inherits.
  */
-export function printShell(frame: Pick<Frame, 'width' | 'height' | 'html' | 'canvasId'>): string {
+export function printShell(frame: Pick<Frame, 'width' | 'height' | 'html' | 'canvasId' | 'pageId'>): string {
   const width = designPx(frame.width)
   const height = designPx(frame.height)
   /* composed here: the shell is loaded as written, and the design is inside its iframe */
-  const html = frame.html ? composedHtml(frame.canvasId, frame.html) : '<!doctype html><html><body></body></html>'
+  const html = frame.html
+    ? composedHtml(frame.canvasId, frame.html, { pageId: frame.pageId })
+    : '<!doctype html><html><body></body></html>'
   return (
     '<!doctype html><html><head><style>html,body{margin:0;overflow:hidden}' +
     `iframe{display:block;border:0;width:${width}px;height:${height}px}</style></head>` +

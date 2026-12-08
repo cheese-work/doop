@@ -13,6 +13,7 @@ import {
   type RenderStamp,
 } from './styleVersion.ts'
 import type { Canvas, Frame, WireFrame } from '../shared/types.ts'
+import { framePageId } from '../shared/pages.ts'
 import { env } from './env.ts'
 import { carriesHtml, withHtml } from './frameHtml.ts'
 import { store } from './store.ts'
@@ -26,15 +27,23 @@ import { store } from './store.ts'
  * storing the composed document; reads compose either way.
  */
 
-export function resourcesOf(canvas: Pick<Canvas, 'tokens' | 'tokenThemes' | 'components'>): FrameResources {
-  return { tokens: canvas.tokens ?? [], themes: canvas.tokenThemes ?? [], components: canvas.components ?? [] }
+export function resourcesOf(
+  canvas: Pick<Canvas, 'tokens' | 'tokenThemes' | 'components' | 'pages'>,
+  pageId?: string,
+): FrameResources {
+  const finished = pageId ? canvas.pages?.find((page) => page.id === pageId)?.finished : undefined
+  return {
+    tokens: finished?.tokens ?? canvas.tokens ?? [],
+    themes: finished?.tokenThemes ?? canvas.tokenThemes ?? [],
+    components: canvas.components ?? [],
+  }
 }
 
 /** The self-contained document for HTML of this canvas: what a renderer, an
  *  export or a client that cannot compose is handed. */
 export function composedHtml(canvasId: string, html: string, options?: ComposeOptions): string {
   const canvas = store.getCanvas(canvasId)
-  return canvas ? composeFrameHtml(html, resourcesOf(canvas), options) : html
+  return canvas ? composeFrameHtml(html, resourcesOf(canvas, options?.pageId), options) : html
 }
 
 /** A copy of the frame carrying its composed document; the frame itself when
@@ -42,7 +51,7 @@ export function composedHtml(canvasId: string, html: string, options?: ComposeOp
 export function composedFrame<F extends WireFrame>(frame: F, options?: ComposeOptions): F {
   if (!carriesHtml(frame)) return frame
   const source = frame.html as string
-  const html = composedHtml(frame.canvasId, source, options)
+  const html = composedHtml(frame.canvasId, source, { pageId: frame.pageId, ...options })
   return html === source ? frame : (withHtml(frame as unknown as Frame, html) as unknown as F)
 }
 
@@ -85,7 +94,7 @@ export function isWholeDocument(frame: Frame): boolean {
 export function stampRender(stamp: RenderStamp, source: Frame): RenderStamp {
   const canvas = store.getCanvas(source.canvasId)
   if (!canvas || !source.html) return stampDependencies(source.canvasId, stamp, [])
-  const { tokens, components } = sharedDependencies(source.html, resourcesOf(canvas))
+  const { tokens, components } = sharedDependencies(source.html, resourcesOf(canvas, framePageId(canvas, source)))
   return stampDependencies(source.canvasId, stamp, [
     ...(tokens.length ? [THEMES_DEPENDENCY] : []),
     ...tokens.map(tokenDependency),

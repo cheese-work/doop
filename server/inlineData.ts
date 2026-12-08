@@ -251,7 +251,7 @@ export function inlineDataRefusal(
  *  `inlineDataRefusal`'s `existing`. One rule for MCP set_frame_html and the canvas write
  *  entry's edits (server/canvasWrites.ts). */
 export function heldForms(frame: Frame): string {
-  return `${frame.html}\n${compactFrameHtml(frame)}\n${composedHtml(frame.canvasId, frame.html)}`
+  return `${frame.html}\n${compactFrameHtml(frame)}\n${composedHtml(frame.canvasId, frame.html, { pageId: frame.pageId })}`
 }
 
 /** A frame's stored HTML, what the resident counts as already in a frame, or nothing while

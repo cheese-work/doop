@@ -209,7 +209,10 @@ export function mountAgentApi(app: express.Express): void {
         if (!allowed(res, frame?.canvasId, 'view', 'frame') || !frame) return
         actions.heartbeatAgent(frame.canvasId, agentOf(res).actor)
         const headers = headersOf(frame)
-        const body = req.query.form === 'rendered' ? composedHtml(frame.canvasId, frame.html) : compactFrameHtml(frame)
+        const body =
+          req.query.form === 'rendered'
+            ? composedHtml(frame.canvasId, frame.html, { pageId: frame.pageId })
+            : compactFrameHtml(frame)
         return (): void => void res.set(headers).type('html').send(body)
       },
     ),

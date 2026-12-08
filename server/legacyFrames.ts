@@ -3,6 +3,7 @@ import { type ComponentDef } from '../shared/components.ts'
 import type { DesignToken } from '../shared/designTokens.ts'
 import { composeFrame, type ComposeOptions } from '../shared/frameCompose.ts'
 import type { Canvas, Frame, WireFrame } from '../shared/types.ts'
+import { framePageId } from '../shared/pages.ts'
 import { carriesHtml, htmlLoaded, withHtml } from './frameHtml.ts'
 import { resourcesOf } from './frameCompose.ts'
 import { DOOP_ATTR } from '../shared/doopAttrs.ts'
@@ -35,7 +36,8 @@ export function legacyFrame<F extends WireFrame>(
 ): LegacyFrame<F> {
   if (!canvas || !carriesHtml(frame)) return { frame, key: '' }
   const source = frame.html as string
-  const composed = composeFrame(source, resourcesOf(canvas), options)
+  const pageId = options?.pageId ?? framePageId(canvas, frame as Frame)
+  const composed = composeFrame(source, resourcesOf(canvas, pageId), { ...options, pageId })
   return {
     frame: composed.html === source ? frame : (withHtml(frame as unknown as Frame, composed.html) as unknown as F),
     key: keyOf(composed.shared),

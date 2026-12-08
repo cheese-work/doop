@@ -2,7 +2,7 @@ import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Canvas, CanvasPageInfo, Frame, PageSnapshot } from '../shared/types.ts'
-import { composedHtml } from '../server/frameCompose.ts'
+import { composedFrame, composedHtml } from '../server/frameCompose.ts'
 import { Client, startServer, type Server } from './harness.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
 
@@ -170,7 +170,7 @@ describe('set, repeat, clear and order', () => {
     const done = finish('p1', 'One')
     expect(done).toMatchObject({ ok: true, changed: true })
     expect(pageIds()).toEqual(['led', 'p2', 'old', 'p1', 'archive'])
-    expect(pageOf('p1').finished).toEqual({ at: expect.any(Number), by: 'Kevin' })
+    expect(pageOf('p1').finished).toMatchObject({ at: expect.any(Number), by: 'Kevin', tokens: [], tokenThemes: [] })
     expect(pagesMessages()).toHaveLength(1)
     expect(activityOf().slice(0, activityOf().length - logged)).toEqual([
       expect.stringContaining('“One” moved to Finished'),
@@ -427,6 +427,22 @@ describe('Restore catches the page up', () => {
     expect(frame.html).not.toContain('#222')
     expect(composedHtml(s.canvasId, frame.html)).toContain('#222')
     expect(composedHtml(s.canvasId, frame.html)).not.toContain('#111')
+  })
+
+  it('keeps a Finished page on its finish-time token values under lean storage', () => {
+    stubEnv('DOOP_LEAN_FRAME_STORAGE', 'true')
+    const s = setup()
+    const f = s.make('f', body('<p>f</p>', 'color:var(--ink)'))
+    expect(finish('work', 'Work', s.canvasId)).toMatchObject({ ok: true })
+    actions.setTokens(s.canvasId, [{ name: '--ink', value: '#222' }], human)
+    const frame = store.getFrame(f.id)!
+    expect(frame.html).not.toContain('#222')
+    expect(composedHtml(s.canvasId, frame.html, { pageId: 'work' })).toContain('#111')
+    expect(composedHtml(s.canvasId, frame.html, { pageId: 'work' })).not.toContain('#222')
+    expect(composedFrame(frame).html).toContain('#111')
+    expect(composedHtml(s.canvasId, frame.html, { pageId: 'open' })).toContain('#222')
+    expect(restore('work', 'Work', s.canvasId)).toMatchObject({ ok: true, skipped: [] })
+    expect(composedHtml(s.canvasId, frame.html, { pageId: 'work' })).toContain('#222')
   })
 
   it('a component change made while Finished reaches the frame after Restore', async () => {

@@ -1798,7 +1798,7 @@ export function buildMcpServer(
           ...frameSummary(f, images),
           /* the full form is the document as rendered: the canvas's component stylesheets
              and token values composed in (server/frameCompose.ts) */
-          html: expand_components ? composedHtml(f.canvasId, f.html) : compactFrameHtml(f),
+          html: expand_components ? composedHtml(f.canvasId, f.html, { pageId: f.pageId }) : compactFrameHtml(f),
           ...(instances.length ? { instances } : {}),
         }),
         f.canvasId,

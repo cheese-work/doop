@@ -405,7 +405,7 @@ export type FrameEdit =
  */
 export function editFrameHtml(frame: Frame, find: string, replace: string): FrameEdit {
   const compact = compactFrameHtml(frame)
-  const composed = composedHtml(frame.canvasId, frame.html)
+  const composed = composedHtml(frame.canvasId, frame.html, { pageId: frame.pageId })
   for (const form of new Set([compact, frame.html, composed])) {
     const count = form.split(find).length - 1
     if (count > 1) return { problem: 'ambiguous', count }
