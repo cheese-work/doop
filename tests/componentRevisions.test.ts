@@ -276,7 +276,7 @@ describe('migration 0075', () => {
         JSON.stringify([{ rev: 4, template: '<i>4</i>' }, { template: 'no rev' }]),
       ])
       const migration = readFileSync(
-        new URL('../server/db/migrations/0075_component_revisions.sql', import.meta.url),
+        new URL('../server/db/migrations/0076_component_revisions.sql', import.meta.url),
         'utf8',
       ).replaceAll('--> statement-breakpoint', '')
       await db.exec(migration)

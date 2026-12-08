@@ -53,7 +53,7 @@ import {
 import { normalizePageBackground } from '../shared/pageBackground.ts'
 import { MAX_STACK_WRITES, type StackWrite } from '../shared/frameStack.ts'
 import { normalizeRotation } from '../shared/frameRotation.ts'
-import { parseResolveBody, type CommentAnchorInput } from '../shared/comments.ts'
+import { parseOptionalSourceRef, parseResolveBody, type CommentAnchorInput } from '../shared/comments.ts'
 import type { LocaleConfig } from '../shared/locales.ts'
 import { FIRST_CANVAS_PATH, SIGNUP_PARAM, parseSignupMethod } from '../shared/firstCanvas.ts'
 import { localAgentRouter, handleLocalAgentMcp, wake as wakeUserWork } from './localAgent.ts'
@@ -3883,7 +3883,9 @@ app.post(
   writeRoute(async (req, res) => {
     const frame = requireFrame(req, res, req.params.id, 'comment')
     if (!frame) return
-    const { selector, elementId, snippet, x, y, elementOrigin } = req.body ?? {}
+    const { selector, elementId, snippet, x, y, elementOrigin, sourceRef: rawSourceRef } = req.body ?? {}
+    const parsedSourceRef = parseOptionalSourceRef(rawSourceRef)
+    if (!parsedSourceRef.ok) return res.status(400).json({ error: parsedSourceRef.error })
     const text = String(req.body?.text ?? '').trim()
     const canvas = store.getCanvas(frame.canvasId)
     const mentions = canvas
@@ -3908,7 +3910,7 @@ app.post(
         () =>
           actions.addElementComment(
             req.params.id,
-            { selector, elementId, snippet, text, x, y, elementOrigin, mentions },
+            { selector, elementId, snippet, text, x, y, elementOrigin, sourceRef: parsedSourceRef.value, mentions },
             req.user!.name,
             userId,
           ),
@@ -4072,7 +4074,19 @@ app.patch(
     const found = await actions.findComment(req.params.id)
     if (!found) return res.status(404).json({ error: 'comment not found' })
     if (!requireCanvas(req, res, found.canvasId, 'comment')) return
-    const { frameId, selector, elementId, snippet, pageId, x, y, elementOrigin } = req.body ?? {}
+    const {
+      frameId,
+      selector,
+      elementId,
+      snippet,
+      pageId,
+      x,
+      y,
+      elementOrigin,
+      sourceRef: rawSourceRef,
+    } = req.body ?? {}
+    const parsedSourceRef = parseOptionalSourceRef(rawSourceRef)
+    if (!parsedSourceRef.ok) return res.status(400).json({ error: parsedSourceRef.error })
     let anchor: CommentAnchorInput
     if (typeof frameId === 'string') {
       if (!Number.isFinite(x) || !Number.isFinite(y)) return res.status(400).json({ error: 'x and y must be numbers' })
@@ -4081,6 +4095,7 @@ app.patch(
         ...(typeof selector === 'string' ? { selector } : {}),
         ...(typeof elementId === 'string' ? { elementId } : {}),
         elementOrigin,
+        ...(parsedSourceRef.value ? { sourceRef: parsedSourceRef.value } : {}),
         snippet: String(snippet ?? ''),
         x: Number(x),
         y: Number(y),

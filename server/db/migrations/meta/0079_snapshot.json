@@ -1,6 +1,6 @@
 {
-  "id": "00d12e74-693c-4b7b-8001-ecf1748cef91",
-  "prevId": "bcf8813d-65f5-4ecd-8f4e-e62a72602999",
+  "id": "bcf8813d-65f5-4ecd-8f4e-e62a72602999",
+  "prevId": "249e48eb-bb80-4f41-9382-6c3cdc94eead",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -4944,18 +4944,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
-        },
-        "canvas_id": {
-          "name": "canvas_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_by_agent": {
-          "name": "created_by_agent",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {

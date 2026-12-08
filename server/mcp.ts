@@ -2,6 +2,7 @@ import { env } from './env.ts'
 import { resolveAgentBrand } from '../shared/agentBrand.ts'
 import { agentKeyOf, isAgentsTask } from '../shared/agentIdentity.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
+import { SourceRefSchema } from '../shared/comments.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
@@ -1004,7 +1005,7 @@ export function buildMcpServer(
     {
       title: 'Read comments',
       description:
-        'Read comments and replies on a canvas, newest first, including author, text, parentId thread links, and claim/failure/resolution metadata. An element comment carries its frameId, its elementId (the data-doop-id attribute of the element in the frame HTML) and an HTML snippet from when it was left; a comment on a frame as a whole has no elementId and x, y (design px from the frame top-left) where it was left; a canvas comment is pinned to a point on the canvas instead and carries pageId, x and y (world coordinates) with no frame. Includes resolved comments by default so complete conversations remain readable; set include_resolved to false for unresolved comments only. Returns the retained comment history (up to 100 entries per canvas), not an archive. Reading does not claim feedback or comments, or mark them resolved.',
+        'Read comments and replies on a canvas, newest first, including author, text, parentId thread links, optional sourceRef native source location, and claim/failure/resolution metadata. An element comment carries its frameId, its elementId (the data-doop-id attribute of the element in the frame HTML) and an HTML snippet from when it was left; a comment on a frame as a whole has no elementId and x, y (design px from the frame top-left) where it was left; a canvas comment is pinned to a point on the canvas instead and carries pageId, x and y (world coordinates) with no frame. Includes resolved comments by default so complete conversations remain readable; set include_resolved to false for unresolved comments only. Returns the retained comment history (up to 100 entries per canvas), not an archive. Reading does not claim feedback or comments, or mark them resolved.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -1068,6 +1069,74 @@ export function buildMcpServer(
     },
     async ({ ids }) =>
       text({ acked: await persist.ackCommentEvents(ids, (canvasId) => canvasFor(canvasId, 'comment') !== undefined) }),
+  )
+
+  server.registerTool(
+    'add_comment',
+    {
+      title: 'Add a comment on a frame',
+      description:
+        'Create a root comment on a frame or layer, optionally anchored with a native sourceRef ({ file, line, composable, nodeId, boundsPx, imageWidthPx, imageHeightPx }).',
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      inputSchema: {
+        canvas_id: z.string(),
+        frame_id: z.string().describe('The frame id on the canvas'),
+        text: z.string().describe('Comment text. Trimmed; empty comments are rejected.'),
+        selector: z.string().optional().describe('Optional CSS selector for HTML element anchoring'),
+        element_id: z.string().optional().describe('Optional data-doop-id for HTML element anchoring'),
+        snippet: z.string().optional().describe('Optional HTML excerpt'),
+        x: z.number().optional().describe('Optional design x coordinate'),
+        y: z.number().optional().describe('Optional design y coordinate'),
+        sourceRef: SourceRefSchema.optional().describe('Optional native preview source reference'),
+        agent_name: agentName,
+      },
+    },
+    async ({ canvas_id, frame_id, text: body, selector, element_id, snippet, x, y, sourceRef, agent_name }) => {
+      if (!canvasFor(canvas_id, 'comment')) return noCanvas(canvas_id)
+      const frame = frameFor(frame_id, 'comment')
+      if (!frame || frame.canvasId !== canvas_id) return noFrame(frame_id)
+      if (!body.trim()) return err('empty comment text')
+      const mentioned = mentionedRole(body, actions.canvasRoster(canvas_id))
+      if (mentioned && !canvasFor(canvas_id, 'edit'))
+        return err('asking an agent to change the canvas needs edit access')
+      const actor = actorFrom(agent_name)
+      arrive(canvas_id, agent_name)
+      let gate: Awaited<ReturnType<typeof allowance.consumeResidentTask>> | undefined
+      if (mentioned && ownerId) {
+        gate = await allowance.consumeResidentTask(ownerId)
+        if (!gate.ok)
+          return err(
+            `resident task limit reached (${gate.used}/${gate.limit}) — connect a model account or retry later`,
+          )
+      }
+      let created: Awaited<ReturnType<typeof actions.addElementComment>>
+      try {
+        created = await actions.addElementComment(
+          frame_id,
+          { selector, elementId: element_id, snippet, x, y, sourceRef, text: body },
+          actor.name,
+          ownerId,
+          'agent',
+        )
+      } catch (e) {
+        console.error('[mcp] could not store a comment:', e)
+        if (gate && ownerId) {
+          await allowance
+            .refundResidentTask(gate, ownerId)
+            .catch((e2) => console.error(`[mcp] could not refund a resident task for ${ownerId}:`, e2))
+        }
+        return err('comment not stored — nothing was saved, retry later')
+      }
+      if (!created) {
+        if (gate && ownerId) {
+          await allowance
+            .refundResidentTask(gate, ownerId)
+            .catch((e) => console.error(`[mcp] could not refund a resident task for ${ownerId}:`, e))
+        }
+        return noFrame(frame_id)
+      }
+      return withFeedback(text(created), canvas_id, actor)
+    },
   )
 
   server.registerTool(

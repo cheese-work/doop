@@ -1,6 +1,6 @@
 {
-  "id": "249e48eb-bb80-4f41-9382-6c3cdc94eead",
-  "prevId": "309f129f-cad7-434e-a322-dbbf5023188e",
+  "id": "309f129f-cad7-434e-a322-dbbf5023188e",
+  "prevId": "c428e941-83bb-40b2-8ed3-3b138288db34",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -5223,12 +5223,6 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
-        },
-        "link_sharing": {
-          "name": "link_sharing",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {},

@@ -1,6 +1,6 @@
 {
-  "id": "6078fdee-e2ea-436d-9331-a028b427a371",
-  "prevId": "b0f5e5e4-a13b-474f-9f40-68658157055c",
+  "id": "b0f5e5e4-a13b-474f-9f40-68658157055c",
+  "prevId": "8f79906a-7116-40e9-b9bb-de2979babbdc",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -4831,12 +4831,6 @@
         },
         "multica_task_id": {
           "name": "multica_task_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "agent_key": {
-          "name": "agent_key",
           "type": "text",
           "primaryKey": false,
           "notNull": false

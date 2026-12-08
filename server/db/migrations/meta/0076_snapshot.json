@@ -1,6 +1,6 @@
 {
-  "id": "309f129f-cad7-434e-a322-dbbf5023188e",
-  "prevId": "c428e941-83bb-40b2-8ed3-3b138288db34",
+  "id": "c428e941-83bb-40b2-8ed3-3b138288db34",
+  "prevId": "6078fdee-e2ea-436d-9331-a028b427a371",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1529,12 +1529,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "render_rev": {
-          "name": "render_rev",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {},
@@ -5938,12 +5932,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "render_rev": {
-          "name": "render_rev",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {},
