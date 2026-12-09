@@ -7,13 +7,18 @@ import {
   createScopedRendererClient,
   hasCompleteFileDigests,
   rendererFrameStateFromRender,
+  type HealthResponse,
   type PreviewCatalogEntry,
   type ScopedRendererClient,
   type ThemeMode,
 } from './api'
 import { externalRendererFrameSize } from './cooperUi'
 import { frameCenterPosition, stageViewportSize } from './framePlacement'
-import { diagnosticsEntryFromError, diagnosticsEntryFromRender } from './rendererDiagnostics'
+import {
+  diagnosticsEntryFromError,
+  diagnosticsEntryFromHealth,
+  diagnosticsEntryFromRender,
+} from './rendererDiagnostics'
 import { useStore, type ExternalRendererStatus } from './store'
 
 export const EXTERNAL_RENDERER_POLL_MS = 2500
@@ -58,6 +63,7 @@ export class ExternalRendererController {
   private pollTimer: ReturnType<typeof setTimeout> | null = null
   private abortController: AbortController | null = null
   private frameIdsByPreviewId = new Map<string, string>()
+  private lastRecordedReloadKey: string | null = null
 
   private state: ExternalRendererSnapshot = {
     status: 'idle',
@@ -169,6 +175,7 @@ export class ExternalRendererController {
     try {
       const [health, catalog] = await Promise.all([client.health(), client.previews()])
       if (this.getActiveCanvasId() !== canvasId) return
+      this.recordReloadFailure(health)
       const nextPreviewId = catalog.previews.some((p) => p.previewId === this.state.selectedPreviewId)
         ? this.state.selectedPreviewId
         : (catalog.previews[0]?.previewId ?? '')
@@ -329,6 +336,19 @@ export class ExternalRendererController {
     } finally {
       if (gen === this.opGen) this.inFlight = false
     }
+  }
+
+  /** Record a failed worker reload once; polls that see the same failure again add nothing. */
+  private recordReloadFailure(health: HealthResponse) {
+    if (health.lastReloadOk !== false) {
+      this.lastRecordedReloadKey = null
+      return
+    }
+    const key = [health.revision, health.updatedAtEpochMs, health.lastTraceId, health.lastReloadError].join('|')
+    if (key === this.lastRecordedReloadKey) return
+    this.lastRecordedReloadKey = key
+    const previewId = this.state.selectedPreviewId || this.state.syncedPreviewIds[0] || ''
+    useStore.getState().recordRendererDiagnostics(diagnosticsEntryFromHealth(health, { previewId }))
   }
 
   /** Render once and record the outcome (timings, traceId, structured errors) for the diagnostics drawer. */
@@ -561,6 +581,7 @@ export class ExternalRendererController {
     try {
       const health = await client.health()
       if (gen !== this.opGen || this.getActiveCanvasId() !== canvasId) return
+      this.recordReloadFailure(health)
       if (health.lastReloadOk === false) {
         const msg = health.lastReloadError || 'Worker reload failed'
         this.emit({ status: 'stale', message: msg })

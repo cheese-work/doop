@@ -1,4 +1,4 @@
-import type { ErrorSummary, RenderDiagnostic, RenderErrorResponse, TelemetryRecord } from './api'
+import type { ErrorSummary, HealthResponse, RenderDiagnostic, RenderErrorResponse, TelemetryRecord } from './api'
 
 export const DIAGNOSTICS_HISTORY_LIMIT = 10
 
@@ -48,6 +48,23 @@ export function diagnosticsEntryFromError(
     diagnostics: body.diagnostics,
     errorSummary: body.errorSummary,
     errorMessage: body.error,
+  }
+}
+
+/** A failed background reload reported by the worker's health endpoint (it carries no timings). */
+export function diagnosticsEntryFromHealth(
+  health: Pick<HealthResponse, 'lastReloadError' | 'lastTraceId' | 'lastDiagnostics' | 'lastErrorSummary'>,
+  meta: { previewId: string; now?: number },
+): DiagnosticsEntry {
+  return {
+    at: meta.now ?? Date.now(),
+    previewId: meta.previewId,
+    ok: false,
+    traceId: health.lastTraceId ?? null,
+    telemetry: null,
+    diagnostics: health.lastDiagnostics ?? [],
+    errorSummary: health.lastErrorSummary ?? null,
+    errorMessage: health.lastReloadError || 'Worker reload failed',
   }
 }
 
