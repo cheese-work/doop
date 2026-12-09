@@ -13,6 +13,7 @@ import {
 } from './api'
 import { externalRendererFrameSize } from './cooperUi'
 import { frameCenterPosition, stageViewportSize } from './framePlacement'
+import { diagnosticsEntryFromError, diagnosticsEntryFromRender } from './rendererDiagnostics'
 import { useStore, type ExternalRendererStatus } from './store'
 
 export const EXTERNAL_RENDERER_POLL_MS = 2500
@@ -231,7 +232,7 @@ export class ExternalRendererController {
     try {
       const [tokens, render, health] = await Promise.all([
         client.getTokens(),
-        client.render({
+        this.renderRecorded(client, {
           schemaVersion: RENDERER_SCHEMA_VERSION,
           previewId: targetPreviewId,
           themeMode: targetTheme,
@@ -330,6 +331,21 @@ export class ExternalRendererController {
     }
   }
 
+  /** Render once and record the outcome (timings, traceId, structured errors) for the diagnostics drawer. */
+  private async renderRecorded(client: ScopedRendererClient, request: Parameters<ScopedRendererClient['render']>[0]) {
+    const meta = { previewId: request.previewId }
+    try {
+      const render = await client.render(request)
+      useStore.getState().recordRendererDiagnostics(diagnosticsEntryFromRender(render, meta))
+      return render
+    } catch (err) {
+      if (err instanceof RendererBridgeError && err.renderError) {
+        useStore.getState().recordRendererDiagnostics(diagnosticsEntryFromError(err.renderError, meta))
+      }
+      throw err
+    }
+  }
+
   async syncAll(canvasId: string, themeMode?: ThemeMode): Promise<boolean> {
     if (!canvasId || this.getActiveCanvasId() !== canvasId) return false
     const targetTheme = themeMode ?? this.state.themeMode
@@ -366,7 +382,7 @@ export class ExternalRendererController {
       const renderedAll = await Promise.all(
         catalog.previews.map(async (preview) => ({
           preview,
-          render: await client.render({
+          render: await this.renderRecorded(client, {
             schemaVersion: RENDERER_SCHEMA_VERSION,
             previewId: preview.previewId,
             themeMode: targetTheme,
@@ -565,7 +581,7 @@ export class ExternalRendererController {
       const renderedTargets = await Promise.all(
         targets.map(async (target) => ({
           ...target,
-          rendered: await client.render({
+          rendered: await this.renderRecorded(client, {
             schemaVersion: RENDERER_SCHEMA_VERSION,
             previewId: target.previewId,
             themeMode: activeTheme,

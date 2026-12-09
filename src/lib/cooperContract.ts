@@ -16,8 +16,26 @@ const Sha256Hex = z.string().regex(/^[0-9a-f]{64}$/i, 'expected 64-character hex
 export const ThemeModeSchema = z.enum(['light', 'dark'])
 export type ThemeMode = z.infer<typeof ThemeModeSchema>
 
+export const RenderDiagnosticSchema = z.object({
+  file: z.string(),
+  line: NonNegInt,
+  column: NonNegInt.nullable().optional(),
+  severity: z.string().trim().min(1),
+  message: z.string(),
+})
+export type RenderDiagnostic = z.infer<typeof RenderDiagnosticSchema>
+
+export const ErrorSummarySchema = z.object({
+  category: z.string().trim().min(1),
+  message: z.string(),
+  rootCause: z.string(),
+  stackTraceExcerpt: z.string().nullable().optional(),
+})
+export type ErrorSummary = z.infer<typeof ErrorSummarySchema>
+
 export const TelemetryRecordSchema = z.object({
   schemaVersion: CooperSchemaVersionSchema,
+  traceId: z.string().nullable().optional(),
   syncMs: NonNegFinite.nullable(),
   psiScanMs: NonNegFinite.nullable(),
   compileMs: NonNegFinite.nullable(),
@@ -54,8 +72,23 @@ export const RenderResponseSchema = z.object({
   sourceRefs: z.array(SourceRefSchema),
   telemetry: TelemetryRecordSchema,
   fileSha256ByPath: z.record(z.string().min(1), Sha256Hex).optional(),
+  traceId: z.string().nullable().optional(),
+  diagnostics: z.array(RenderDiagnosticSchema).optional(),
+  errorSummary: ErrorSummarySchema.nullable().optional(),
 })
 export type RenderResponse = z.infer<typeof RenderResponseSchema>
+
+/** Body of a failed `POST /render`: structured diagnostics instead of an image. */
+export const RenderErrorResponseSchema = z.object({
+  schemaVersion: CooperSchemaVersionSchema,
+  error: z.string(),
+  errorCode: z.string(),
+  traceId: z.string(),
+  diagnostics: z.array(RenderDiagnosticSchema),
+  errorSummary: ErrorSummarySchema,
+  telemetry: TelemetryRecordSchema,
+})
+export type RenderErrorResponse = z.infer<typeof RenderErrorResponseSchema>
 
 export const OverridePropertySchema = z.enum(['padding', 'spacing', 'alignment'])
 export type OverrideProperty = z.infer<typeof OverridePropertySchema>
@@ -182,5 +215,8 @@ export const HealthResponseSchema = z.object({
   previewCount: NonNegInt.optional(),
   lastReloadOk: z.boolean().optional(),
   lastReloadError: z.string().nullable().optional(),
+  lastTraceId: z.string().nullable().optional(),
+  lastDiagnostics: z.array(RenderDiagnosticSchema).optional(),
+  lastErrorSummary: ErrorSummarySchema.nullable().optional(),
 })
 export type HealthResponse = z.infer<typeof HealthResponseSchema>

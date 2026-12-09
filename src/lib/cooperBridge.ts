@@ -7,6 +7,7 @@ import {
   PreviewsResponseSchema,
   ProofExportRequestSchema,
   ProofManifestSchema,
+  RenderErrorResponseSchema,
   RenderRequestSchema,
   RenderResponseSchema,
   TokenPayloadSchema,
@@ -17,6 +18,7 @@ import {
   type PreviewsResponse,
   type ProofExportRequest,
   type ProofManifest,
+  type RenderErrorResponse,
   type RenderRequest,
   type RenderResponse,
   type SourceRef,
@@ -41,12 +43,15 @@ export type CooperBridgeErrorCode = 'TIMEOUT' | 'NETWORK_ERROR' | 'HTTP_ERROR' |
 export class CooperBridgeError extends Error {
   readonly code: CooperBridgeErrorCode
   readonly httpStatus?: number
+  /** Structured diagnostics from a failed render body, when the worker sent them. */
+  readonly renderError?: RenderErrorResponse
 
-  constructor(code: CooperBridgeErrorCode, message: string, httpStatus?: number) {
+  constructor(code: CooperBridgeErrorCode, message: string, httpStatus?: number, renderError?: RenderErrorResponse) {
     super(message)
     this.name = 'CooperBridgeError'
     this.code = code
     this.httpStatus = httpStatus
+    if (renderError) this.renderError = renderError
   }
 }
 
@@ -62,10 +67,54 @@ const NON_EDITABLE_DEFAULT_REASONS: Record<NonEditablePatchOutcome, string> = {
 }
 
 /**
- * Resolve a rendered PNG hit from display coordinates using exact floor scaling
- * (`[left, right)` x `[top, bottom)`). Deepest (last) matching `SourceRef` wins;
- * out-of-range coordinates or non-positive dimensions return `null`.
+ * Every rendered ref under a display point (`[left, right)` x `[top, bottom)`),
+ * front-most (last in worker order) first. Out-of-range coordinates or
+ * non-positive dimensions return `[]`.
  */
+export function resolveSourcesAtDisplayPoint(
+  displayX: number,
+  displayY: number,
+  displayWidth: number,
+  displayHeight: number,
+  sourceRefs: readonly SourceRef[],
+  imageWidthPx: number,
+  imageHeightPx: number,
+): SourceRef[] {
+  if (
+    !Number.isFinite(displayX) ||
+    !Number.isFinite(displayY) ||
+    !Number.isFinite(displayWidth) ||
+    !Number.isFinite(displayHeight) ||
+    !Number.isFinite(imageWidthPx) ||
+    !Number.isFinite(imageHeightPx)
+  ) {
+    return []
+  }
+  if (displayWidth <= 0 || displayHeight <= 0 || imageWidthPx <= 0 || imageHeightPx <= 0) {
+    return []
+  }
+  if (displayX < 0 || displayX >= displayWidth || displayY < 0 || displayY >= displayHeight) {
+    return []
+  }
+  const imageBox = externalRendererImageBox(imageWidthPx, imageHeightPx, displayWidth, displayHeight)
+  const localX = displayX - imageBox.x
+  const localY = displayY - imageBox.y
+  if (localX < 0 || localX >= imageBox.width || localY < 0 || localY >= imageBox.height) {
+    return []
+  }
+  const imageX = Math.floor((localX * imageWidthPx) / imageBox.width)
+  const imageY = Math.floor((localY * imageHeightPx) / imageBox.height)
+  const hits: SourceRef[] = []
+  for (let i = sourceRefs.length - 1; i >= 0; i--) {
+    const ref = sourceRefs[i]
+    if (!ref) continue
+    const { left, top, right, bottom } = ref.boundsPx
+    if (left <= imageX && imageX < right && top <= imageY && imageY < bottom) hits.push(ref)
+  }
+  return hits
+}
+
+/** The deepest (last) ref under a display point, or `null`. */
 export function resolveSourceAtDisplayPoint(
   displayX: number,
   displayY: number,
@@ -75,39 +124,17 @@ export function resolveSourceAtDisplayPoint(
   imageWidthPx: number,
   imageHeightPx: number,
 ): SourceRef | null {
-  if (
-    !Number.isFinite(displayX) ||
-    !Number.isFinite(displayY) ||
-    !Number.isFinite(displayWidth) ||
-    !Number.isFinite(displayHeight) ||
-    !Number.isFinite(imageWidthPx) ||
-    !Number.isFinite(imageHeightPx)
-  ) {
-    return null
-  }
-  if (displayWidth <= 0 || displayHeight <= 0 || imageWidthPx <= 0 || imageHeightPx <= 0) {
-    return null
-  }
-  if (displayX < 0 || displayX >= displayWidth || displayY < 0 || displayY >= displayHeight) {
-    return null
-  }
-  const imageBox = externalRendererImageBox(imageWidthPx, imageHeightPx, displayWidth, displayHeight)
-  const localX = displayX - imageBox.x
-  const localY = displayY - imageBox.y
-  if (localX < 0 || localX >= imageBox.width || localY < 0 || localY >= imageBox.height) {
-    return null
-  }
-  const imageX = Math.floor((localX * imageWidthPx) / imageBox.width)
-  const imageY = Math.floor((localY * imageHeightPx) / imageBox.height)
-  for (let i = sourceRefs.length - 1; i >= 0; i--) {
-    const ref = sourceRefs[i]
-    if (!ref) continue
-    const { left, top, right, bottom } = ref.boundsPx
-    if (left <= imageX && imageX < right && top <= imageY && imageY < bottom) {
-      return ref
-    }
-  }
-  return null
+  return (
+    resolveSourcesAtDisplayPoint(
+      displayX,
+      displayY,
+      displayWidth,
+      displayHeight,
+      sourceRefs,
+      imageWidthPx,
+      imageHeightPx,
+    )[0] ?? null
+  )
 }
 
 /** Build a structured fail-closed non-editable badge payload for any non-OWNED outcome. */
@@ -246,7 +273,14 @@ export function createCooperBridgeClient(options: CooperBridgeClientOptions): Co
   async function requestJson<T>(path: string, init: RequestInit, schema: z.ZodType<T>, label: string): Promise<T> {
     const res = await requestRaw(path, init, label)
     if (!res.ok) {
-      throw new CooperBridgeError('HTTP_ERROR', `${label} failed with HTTP ${res.status}`, res.status)
+      const body = await res.json().catch(() => null)
+      const detail = RenderErrorResponseSchema.safeParse(body)
+      throw new CooperBridgeError(
+        'HTTP_ERROR',
+        `${label} failed with HTTP ${res.status}`,
+        res.status,
+        detail.success ? detail.data : undefined,
+      )
     }
     const json = await readJsonResponse(res, label)
     return parseSchema(schema, json, label)

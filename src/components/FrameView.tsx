@@ -2,7 +2,8 @@ import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, use
 import { createPortal } from 'react-dom'
 import type { ElementComment, Frame, SourceRef } from '../../shared/types'
 import { canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
-import { resolveSourceAtDisplayPoint } from '../lib/cooperBridge'
+import { resolveSourcesAtDisplayPoint } from '../lib/cooperBridge'
+import { nextCycledHit, type CycleState } from '../lib/layerTree'
 import {
   cooperSelectorForNode,
   formatSourceRef,
@@ -1039,9 +1040,11 @@ export const FrameView = memo(function FrameView({
   /* where the pointer last was over this frame, in design px, while it is
      still over it: the document under it can change without it moving */
   const hoverAt = useRef<{ x: number; y: number } | null>(null)
-  function resolveCooperHit(at: { x: number; y: number }): ProbeHit | null {
-    if (!cooperFrame) return null
-    const ref = resolveSourceAtDisplayPoint(
+  /* where the last Compose pick landed, so a repeat click at the same point steps to the layer behind */
+  const cycleState = useRef<CycleState | null>(null)
+  function cooperHitsAt(at: { x: number; y: number }): SourceRef[] {
+    if (!cooperFrame) return []
+    return resolveSourcesAtDisplayPoint(
       at.x,
       at.y,
       frame.width,
@@ -1050,7 +1053,8 @@ export const FrameView = memo(function FrameView({
       cooperFrame.imageWidthPx,
       cooperFrame.imageHeightPx,
     )
-    if (!ref) return null
+  }
+  function cooperProbeHit(ref: SourceRef, at: { x: number; y: number }): ProbeHit {
     return {
       selector: cooperSelectorForNode(ref.nodeId),
       tag: ref.composable,
@@ -1061,6 +1065,13 @@ export const FrameView = memo(function FrameView({
       sizable: false,
       sourceRef: ref,
     }
+  }
+  /** `pick`: 'front' = front-most layer (hover, comment); 'cycle' = repeat clicks walk back through overlaps. */
+  function resolveCooperHit(at: { x: number; y: number }, pick: 'front' | 'cycle' = 'front'): ProbeHit | null {
+    const hits = cooperHitsAt(at)
+    const ref = pick === 'cycle' ? nextCycledHit(hits, cycleState.current, at) : (hits[0] ?? null)
+    if (pick === 'cycle') cycleState.current = ref ? { at, nodeId: ref.nodeId } : null
+    return ref ? cooperProbeHit(ref, at) : null
   }
 
   function sendHover(x: number, y: number, force = false) {
@@ -1202,7 +1213,7 @@ export const FrameView = memo(function FrameView({
     if (cooperFrame) {
       if (editing) return
       closeElementPopovers()
-      const hit = resolveCooperHit({ x, y })
+      const hit = resolveCooperHit({ x, y }, intent === 'toolbar' ? 'cycle' : 'front')
       if (intent === 'comment') {
         setProbe(hit ?? frameCommentHit(x, y))
         setComposePrefill('')
