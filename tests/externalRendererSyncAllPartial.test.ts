@@ -192,6 +192,11 @@ describe('Sync All places each frame as its render lands', () => {
     // First frame exists on the canvas while B is still rendering.
     expect(useStore.getState().canvas?.frames.map((f) => f.name)).toEqual(['Preview A'])
 
+    // The first frame's rendered content is published while B is still pending.
+    const firstId = useStore.getState().canvas?.frames[0]?.id ?? ''
+    expect(useStore.getState().externalRendererFrames()[firstId]?.renderPngBase64).toBe(PNG_1)
+    expect(useStore.getState().externalRendererFrames()[firstId]?.sourceRefs).toEqual([SOURCE_REF])
+
     release?.()
     expect(await sync).toBe(true)
     expect(createFrame).toHaveBeenCalledTimes(2)
@@ -212,5 +217,33 @@ describe('Sync All places each frame as its render lands', () => {
 
     expect(createFrame).toHaveBeenCalledTimes(1)
     expect(useStore.getState().canvas?.frames.map((f) => f.name)).toEqual(['Preview A'])
+    // Content published before B failed survives the failure.
+    const firstId = useStore.getState().canvas?.frames[0]?.id ?? ''
+    expect(useStore.getState().externalRendererFrames()[firstId]?.renderPngBase64).toBe(PNG_1)
+    expect(useStore.getState().externalRendererFrames()[firstId]?.sourceRefs).toEqual([SOURCE_REF])
+  })
+
+  it('republishes content onto an existing frame when Sync All runs again', async () => {
+    const fetchImpl = makeFetch(renderOkB)
+    const controller = new ExternalRendererController({
+      fetchImpl,
+      createFrame: createFrame as never,
+      updateFrame: vi.fn(async (frameId: string) => ({ id: frameId }) as Frame) as never,
+      getActiveCanvasId: () => 'c-partial-1',
+      pollIntervalMs: 60_000_000,
+    })
+
+    expect(await controller.syncAll('c-partial-1')).toBe(true)
+    const frameIds = useStore.getState().canvas?.frames.map((f) => f.id) ?? []
+    expect(frameIds).toHaveLength(2)
+
+    // Simulate a stale frame: content cleared, then a second sync must re-publish it onto the existing frame.
+    useStore.getState().setExternalRendererFrame(frameIds[0] ?? '', null)
+    expect(useStore.getState().externalRendererFrames()[frameIds[0] ?? '']).toBeUndefined()
+
+    expect(await controller.syncAll('c-partial-1')).toBe(true)
+    expect(createFrame).toHaveBeenCalledTimes(2)
+    expect(useStore.getState().externalRendererFrames()[frameIds[0] ?? '']?.renderPngBase64).toBe(PNG_1)
+    expect(useStore.getState().externalRendererFrames()[frameIds[1] ?? '']?.renderPngBase64).toBe(PNG_1)
   })
 })

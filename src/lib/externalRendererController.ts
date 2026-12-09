@@ -400,6 +400,12 @@ export class ExternalRendererController {
           const existing = mappedId ? canvasFrames.find((f) => f.id === mappedId) : undefined
           if (existing) {
             this.syncFrameSize(existing.id, item.render.imageWidthPx, item.render.imageHeightPx)
+            useStore
+              .getState()
+              .setExternalRendererFrame(
+                existing.id,
+                rendererFrameStateFromRender(item.render, { workerBaseUrl: EXTERNAL_RENDERER_PROXY_BASE, canvasId }),
+              )
             syncedPairs.push({ previewId: item.preview.previewId, frameId: existing.id, render: item.render })
             return true
           }
@@ -458,6 +464,12 @@ export class ExternalRendererController {
           }
           // Record the frame now so it survives a later render failure.
           this.frameIdsByPreviewId.set(item.preview.previewId, created.id)
+          useStore
+            .getState()
+            .setExternalRendererFrame(
+              created.id,
+              rendererFrameStateFromRender(item.render, { workerBaseUrl: EXTERNAL_RENDERER_PROXY_BASE, canvasId }),
+            )
           syncedPairs.push({ previewId: item.preview.previewId, frameId: created.id, render: item.render })
           return true
         },
