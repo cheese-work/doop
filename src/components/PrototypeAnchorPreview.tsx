@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import type { Frame } from '../../shared/types'
 import { overlaySettings, type Interaction } from '../../shared/prototype'
 import { useStore } from '../lib/store'
@@ -85,8 +85,9 @@ function AnchorBox({
   const zoom = useStore((s) => s.viewport.zoom)
   const t = useT()
   const { offset } = overlaySettings(interaction)
-  /* the offset while a drag is under way, and where it started */
+  /* the offset while a drag is under way, and where it started (ref keeps rapid pointer events in sync before re-render) */
   const [drag, setDrag] = useState<{ startX: number; startY: number; x: number; y: number } | null>(null)
+  const dragRef = useRef<{ startX: number; startY: number; x: number; y: number } | null>(null)
   const locked = isLayerLocked(frame, selector)
   const shown = drag ?? offset
   const left = frame.x + trigger.x + shown.x
@@ -97,21 +98,32 @@ function AnchorBox({
     e.stopPropagation()
     e.preventDefault()
     e.currentTarget.setPointerCapture(e.pointerId)
-    setDrag({ startX: e.clientX, startY: e.clientY, x: offset.x, y: offset.y })
+    const start = { startX: e.clientX, startY: e.clientY, x: offset.x, y: offset.y }
+    dragRef.current = start
+    setDrag(start)
   }
   function onPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
-    if (!drag) return
+    const active = dragRef.current
+    if (!active) return
     const z = useStore.getState().viewport.zoom
-    setDrag({
-      ...drag,
-      x: Math.round(offset.x + (e.clientX - drag.startX) / z),
-      y: Math.round(offset.y + (e.clientY - drag.startY) / z),
-    })
+    const next = {
+      ...active,
+      x: Math.round(offset.x + (e.clientX - active.startX) / z),
+      y: Math.round(offset.y + (e.clientY - active.startY) / z),
+    }
+    dragRef.current = next
+    setDrag(next)
   }
   function onPointerUp(e: ReactPointerEvent<HTMLDivElement>) {
-    if (!drag) return
+    const active = dragRef.current
+    if (!active) return
     e.stopPropagation()
-    const next = { x: drag.x, y: drag.y }
+    dragRef.current = null
+    const z = useStore.getState().viewport.zoom
+    const next = {
+      x: Math.round(offset.x + (e.clientX - active.startX) / z),
+      y: Math.round(offset.y + (e.clientY - active.startY) / z),
+    }
     setDrag(null)
     if (next.x === offset.x && next.y === offset.y) return
     const live = useStore.getState().canvas?.frames.find((f) => f.id === frame.id) ?? frame
@@ -142,7 +154,10 @@ function AnchorBox({
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      onPointerCancel={() => setDrag(null)}
+      onPointerCancel={() => {
+        dragRef.current = null
+        setDrag(null)
+      }}
     >
       <span
         className="pointer-events-none absolute top-0 left-0 origin-top-left rounded-tag bg-brand px-1 text-caption whitespace-nowrap text-white"
