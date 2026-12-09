@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import { externalRendererImageBox } from './cooperUi'
 import {
   HealthResponseSchema,
   OverrideRequestSchema,
@@ -90,8 +91,14 @@ export function resolveSourceAtDisplayPoint(
   if (displayX < 0 || displayX >= displayWidth || displayY < 0 || displayY >= displayHeight) {
     return null
   }
-  const imageX = Math.floor((displayX * imageWidthPx) / displayWidth)
-  const imageY = Math.floor((displayY * imageHeightPx) / displayHeight)
+  const imageBox = externalRendererImageBox(imageWidthPx, imageHeightPx, displayWidth, displayHeight)
+  const localX = displayX - imageBox.x
+  const localY = displayY - imageBox.y
+  if (localX < 0 || localX >= imageBox.width || localY < 0 || localY >= imageBox.height) {
+    return null
+  }
+  const imageX = Math.floor((localX * imageWidthPx) / imageBox.width)
+  const imageY = Math.floor((localY * imageHeightPx) / imageBox.height)
   for (let i = sourceRefs.length - 1; i >= 0; i--) {
     const ref = sourceRefs[i]
     if (!ref) continue

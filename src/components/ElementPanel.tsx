@@ -8,7 +8,13 @@ import {
   createScopedRendererClient,
 } from '../lib/cooperBridge'
 import { COOPER_SCHEMA_VERSION, type OverrideProperty } from '../lib/cooperContract'
-import { parseCooperNodeId, sourceRefBasename, type CooperFrameState } from '../lib/cooperUi'
+import {
+  externalRendererFrameSize,
+  parseCooperNodeId,
+  readPngDimensions,
+  sourceRefBasename,
+  type CooperFrameState,
+} from '../lib/cooperUi'
 import { Input } from './ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import {
@@ -1602,7 +1608,50 @@ function HtmlTab({ frame, selector }: { frame: Frame; selector: string }) {
   )
 }
 
-const COOPER_ALIGNMENTS = ['Start', 'CenterHorizontally', 'End', 'Center'] as const
+const COOPER_ALIGNMENTS = [
+  'Alignment.Start',
+  'Alignment.CenterHorizontally',
+  'Alignment.End',
+  'Alignment.Center',
+  'Alignment.CenterVertically',
+  'Alignment.Top',
+  'Alignment.Bottom',
+  'Alignment.TopStart',
+  'Alignment.TopCenter',
+  'Alignment.TopEnd',
+  'Alignment.CenterStart',
+  'Alignment.CenterEnd',
+  'Alignment.BottomStart',
+  'Alignment.BottomCenter',
+  'Alignment.BottomEnd',
+] as const
+
+const DP_LITERAL_RE = /^\d+(\.dp)?$/
+
+function validateAndNormalizeOverrideInput(
+  property: OverrideProperty,
+  rawValue: string,
+): { ok: true; value: string } | { ok: false; error: string } {
+  const trimmed = rawValue.trim()
+  if (property === 'alignment') {
+    if (!trimmed) {
+      return { ok: false, error: 'Select a Compose alignment (for example Alignment.CenterHorizontally).' }
+    }
+    if (!(COOPER_ALIGNMENTS as readonly string[]).includes(trimmed)) {
+      return {
+        ok: false,
+        error:
+          'Alignment must use a Compose Alignment.* qualifier (for example Alignment.Start or Alignment.CenterHorizontally).',
+      }
+    }
+    return { ok: true, value: trimmed }
+  }
+  const label = property === 'padding' ? 'Padding' : 'Spacing'
+  if (!trimmed || !DP_LITERAL_RE.test(trimmed)) {
+    return { ok: false, error: `${label} must match an integer dp literal (for example 16 or 16.dp).` }
+  }
+  return { ok: true, value: trimmed.endsWith('.dp') ? trimmed : `${trimmed}.dp` }
+}
 
 function CooperElementPanel({
   frame,
@@ -1620,25 +1669,32 @@ function CooperElementPanel({
   const applied = cooperFrame.appliedOverridesByNodeId[nodeId]
   const badge = cooperFrame.overrideBadgeByNodeId[nodeId] ?? null
   const fastPathMs = cooperFrame.overrideFastPathMsByNodeId[nodeId] ?? null
-  const [padding, setPadding] = useState(applied?.padding ?? '16.dp')
-  const [spacing, setSpacing] = useState(applied?.spacing ?? '12.dp')
-  const [alignment, setAlignment] = useState(applied?.alignment ?? 'Start')
+  const [padding, setPadding] = useState(applied?.padding ?? '')
+  const [spacing, setSpacing] = useState(applied?.spacing ?? '')
+  const [alignment, setAlignment] = useState(applied?.alignment ?? '')
   const [busyProp, setBusyProp] = useState<OverrideProperty | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const [seenNodeId, setSeenNodeId] = useState(nodeId)
   if (seenNodeId !== nodeId) {
     setSeenNodeId(nodeId)
-    setPadding(applied?.padding ?? '16.dp')
-    setSpacing(applied?.spacing ?? '12.dp')
-    setAlignment(applied?.alignment ?? 'Start')
+    setPadding(applied?.padding ?? '')
+    setSpacing(applied?.spacing ?? '')
+    setAlignment(applied?.alignment ?? '')
     setError(null)
   }
 
   async function submitOverride(property: OverrideProperty, rawValue: string) {
     if (!sourceRef || busyProp) return
-    const value = rawValue.trim()
-    if (!value) return
+    const normalized = validateAndNormalizeOverrideInput(property, rawValue)
+    if (!normalized.ok) {
+      setError(normalized.error)
+      return
+    }
+    const value = normalized.value
+    if (property === 'padding') setPadding(value)
+    else if (property === 'spacing') setSpacing(value)
+    else setAlignment(value)
     const expectedSha256 = cooperFrame.fileSha256ByPath[sourceRef.file]
     if (!expectedSha256) {
       setError(`Missing file digest for ${sourceRefBasename(sourceRef.file)}; reload preview before editing.`)
@@ -1672,10 +1728,14 @@ function CooperElementPanel({
       const live = useStore.getState().cooperFrames[frame.id]
       if (!live) return
       if (result.ok) {
+        const nextPng = result.response.renderPngBase64 ?? live.renderPngBase64
+        const pngDims = result.response.renderPngBase64 ? readPngDimensions(result.response.renderPngBase64) : null
+        const realPngDims = pngDims && (pngDims.width > 1 || pngDims.height > 1) ? pngDims : null
         const nextBadges = { ...live.overrideBadgeByNodeId }
         delete nextBadges[sourceRef.nodeId]
         useStore.getState().patchCooperFrame(frame.id, {
-          renderPngBase64: result.response.renderPngBase64 ?? live.renderPngBase64,
+          renderPngBase64: nextPng,
+          ...(realPngDims ? { imageWidthPx: realPngDims.width, imageHeightPx: realPngDims.height } : {}),
           fileSha256ByPath: {
             ...live.fileSha256ByPath,
             ...(result.response.updatedSha256 ? { [sourceRef.file]: result.response.updatedSha256 } : {}),
@@ -1695,6 +1755,17 @@ function CooperElementPanel({
           },
           overrideBadgeByNodeId: nextBadges,
         })
+        if (realPngDims) {
+          const nextSize = externalRendererFrameSize(realPngDims.width, realPngDims.height)
+          const liveCanvasFrame = useStore.getState().canvas?.frames.find((f) => f.id === frame.id)
+          if (
+            liveCanvasFrame &&
+            (liveCanvasFrame.width !== nextSize.width || liveCanvasFrame.height !== nextSize.height)
+          ) {
+            useStore.getState().patchFrameLocal(frame.id, nextSize)
+            void api.updateFrame(frame.id, nextSize).catch(() => {})
+          }
+        }
       } else {
         /* Fail closed: never mutate renderPngBase64, fileSha256ByPath, or appliedOverridesByNodeId */
         useStore.getState().patchCooperFrame(frame.id, {
@@ -1746,13 +1817,13 @@ function CooperElementPanel({
         {!sourceRef ? (
           <div className="px-3 py-3 text-caption text-ink-soft">No Compose source reference found for this node.</div>
         ) : (
-          <div data-testid="cooper-override-controls">
+          <div data-testid="cooper-override-controls" className="min-w-0 overflow-x-hidden">
             {badge && (
               <div
                 data-testid="cooper-non-editable-badge"
                 data-patch-outcome={badge.patchOutcome}
                 role="status"
-                className="mx-3 mt-2.5 rounded-control border border-accent-ink/30 bg-accent-ink/10 p-2 text-caption text-accent-ink"
+                className="mx-3 mt-2.5 rounded-control border border-accent-ink/30 bg-accent-ink/10 p-2 text-caption break-words text-accent-ink"
               >
                 <div className="font-medium">Non-editable · {badge.patchOutcome}</div>
                 <div className="mt-0.5 text-ink-soft">{badge.reason}</div>
@@ -1762,28 +1833,39 @@ function CooperElementPanel({
               <div
                 data-testid="cooper-override-error"
                 role="alert"
-                className="mx-3 mt-2.5 rounded-control border border-accent-ink/30 bg-accent-ink/10 p-2 text-caption text-accent-ink"
+                className="mx-3 mt-2.5 rounded-control border border-accent-ink/30 bg-accent-ink/10 p-2 text-caption break-words text-accent-ink"
               >
                 {error}
               </div>
             )}
             <PropertySection title="Escape-hatch overrides">
+              <p
+                data-testid="cooper-override-guidance"
+                className="px-0.5 pb-1.5 text-caption break-words text-ink-soft"
+              >
+                Applies only when this composable owns a direct literal argument or modifier (such as{' '}
+                <code className="font-mono">.padding(16.dp)</code> or{' '}
+                <code className="font-mono">Alignment.CenterHorizontally</code>). Shared tokens or inherited modifiers
+                are rejected safely.
+              </p>
               <PropertyRow label="Padding">
-                <div className="flex items-center gap-1">
+                <div className="flex w-full min-w-0 items-center gap-1">
                   <Input
                     data-testid="cooper-override-padding"
                     aria-label="Compose padding"
+                    placeholder="16.dp"
                     value={padding}
                     onChange={(e) => setPadding(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') void submitOverride('padding', padding)
                     }}
-                    className="h-6 min-w-0 flex-1 font-mono text-caption"
+                    className="h-6 w-0 min-w-0 flex-1 font-mono text-caption"
                   />
                   <Button
                     data-testid="cooper-apply-padding"
                     variant="default"
                     size="sm"
+                    className="shrink-0 px-2"
                     disabled={busyProp !== null}
                     onClick={() => void submitOverride('padding', padding)}
                   >
@@ -1792,21 +1874,23 @@ function CooperElementPanel({
                 </div>
               </PropertyRow>
               <PropertyRow label="Spacing">
-                <div className="flex items-center gap-1">
+                <div className="flex w-full min-w-0 items-center gap-1">
                   <Input
                     data-testid="cooper-override-spacing"
                     aria-label="Compose spacing"
+                    placeholder="12.dp"
                     value={spacing}
                     onChange={(e) => setSpacing(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') void submitOverride('spacing', spacing)
                     }}
-                    className="h-6 min-w-0 flex-1 font-mono text-caption"
+                    className="h-6 w-0 min-w-0 flex-1 font-mono text-caption"
                   />
                   <Button
                     data-testid="cooper-apply-spacing"
                     variant="default"
                     size="sm"
+                    className="shrink-0 px-2"
                     disabled={busyProp !== null}
                     onClick={() => void submitOverride('spacing', spacing)}
                   >
@@ -1815,18 +1899,19 @@ function CooperElementPanel({
                 </div>
               </PropertyRow>
               <PropertyRow label="Alignment">
-                <div className="flex items-center gap-1">
+                <div className="flex w-full min-w-0 items-center gap-1">
                   <Select value={alignment} onValueChange={setAlignment}>
                     <SelectTrigger
+                      size="field"
                       data-testid="cooper-override-alignment"
                       aria-label="Compose alignment"
-                      className="h-6 min-w-0 flex-1 text-caption"
+                      className="h-6 w-0 min-w-0 flex-1 font-mono text-caption"
                     >
-                      <SelectValue />
+                      <SelectValue placeholder="Alignment.*" />
                     </SelectTrigger>
                     <SelectContent>
                       {COOPER_ALIGNMENTS.map((opt) => (
-                        <SelectItem key={opt} value={opt}>
+                        <SelectItem key={opt} value={opt} className="font-mono text-caption">
                           {opt}
                         </SelectItem>
                       ))}
@@ -1836,6 +1921,7 @@ function CooperElementPanel({
                     data-testid="cooper-apply-alignment"
                     variant="default"
                     size="sm"
+                    className="shrink-0 px-2"
                     disabled={busyProp !== null}
                     onClick={() => void submitOverride('alignment', alignment)}
                   >
@@ -1846,10 +1932,12 @@ function CooperElementPanel({
             </PropertySection>
             <PropertySection title="Source metadata">
               <PropertyRow label="Node">
-                <StaticField className="truncate font-mono text-caption">{sourceRef.nodeId}</StaticField>
+                <StaticField className="w-0 min-w-0 flex-1 truncate font-mono text-caption">
+                  {sourceRef.nodeId}
+                </StaticField>
               </PropertyRow>
               <PropertyRow label="Bounds">
-                <StaticField className="truncate font-mono text-caption">
+                <StaticField className="w-0 min-w-0 flex-1 truncate font-mono text-caption">
                   {`${sourceRef.boundsPx.left},${sourceRef.boundsPx.top} → ${sourceRef.boundsPx.right},${sourceRef.boundsPx.bottom}`}
                 </StaticField>
               </PropertyRow>

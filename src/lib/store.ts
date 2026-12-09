@@ -171,6 +171,7 @@ export interface State {
   externalRendererStatus: ExternalRendererStatus
   externalRendererMessage: string | null
   externalRendererFrameId: string | null
+  externalRendererFrameIds: string[]
   externalRendererGeneration: number
   /** a transient toast — in the store so long actions fired from surfaces
    *  that close at once (a context menu) can still report back. A `busy`
@@ -360,6 +361,7 @@ export interface State {
     status: ExternalRendererStatus,
     message: string | null,
     frameId: string | null,
+    frameIds?: string[],
   ): void
   bumpExternalRendererGeneration(): number
   setExternalRendererFrame(frameId: string, state: CooperFrameState | null): void
@@ -482,6 +484,7 @@ export const useStore = create<State>((set, get) => ({
   externalRendererStatus: 'idle',
   externalRendererMessage: null,
   externalRendererFrameId: null,
+  externalRendererFrameIds: [],
   externalRendererGeneration: 0,
 
   setCanvas: (wire, loadedPageIds) =>
@@ -517,6 +520,7 @@ export const useStore = create<State>((set, get) => ({
         externalRendererStatus: sameCanvas ? s.externalRendererStatus : 'idle',
         externalRendererMessage: sameCanvas ? s.externalRendererMessage : null,
         externalRendererFrameId: sameCanvas ? s.externalRendererFrameId : null,
+        externalRendererFrameIds: sameCanvas ? s.externalRendererFrameIds : [],
         externalRendererGeneration: sameCanvas ? s.externalRendererGeneration : s.externalRendererGeneration + 1,
         activePageId: canvas
           ? canvas.id === s.canvas?.id && canvasPages(canvas).some((p) => p.id === s.activePageId)
@@ -1044,8 +1048,20 @@ export const useStore = create<State>((set, get) => ({
   setCooperThemeMode: (cooperThemeMode) => set({ cooperThemeMode }),
   externalRendererFrames: () => get().cooperFrames,
   externalRendererThemeMode: () => get().cooperThemeMode,
-  setExternalRendererConnectionState: (externalRendererStatus, externalRendererMessage, externalRendererFrameId) =>
-    set({ externalRendererStatus, externalRendererMessage, externalRendererFrameId }),
+  setExternalRendererConnectionState: (
+    externalRendererStatus,
+    externalRendererMessage,
+    externalRendererFrameId,
+    frameIds,
+  ) => {
+    const externalRendererFrameIds = frameIds ?? (externalRendererFrameId ? [externalRendererFrameId] : [])
+    set({
+      externalRendererStatus,
+      externalRendererMessage,
+      externalRendererFrameId: externalRendererFrameIds[0] ?? externalRendererFrameId,
+      externalRendererFrameIds,
+    })
+  },
   bumpExternalRendererGeneration: () => {
     const next = get().externalRendererGeneration + 1
     set({ externalRendererGeneration: next })

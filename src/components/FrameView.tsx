@@ -454,7 +454,7 @@ export const FrameView = memo(function FrameView({
   const cooperFrame = useStore((s) => s.cooperFrames[frame.id] ?? null)
   const isExternalStale = useStore(
     (s) =>
-      s.externalRendererFrameId === frame.id &&
+      (s.externalRendererFrameId === frame.id || s.externalRendererFrameIds.includes(frame.id)) &&
       (s.externalRendererStatus === 'stale' || s.externalRendererStatus === 'error'),
   )
   const externalRendererMessage = useStore((s) => s.externalRendererMessage)
@@ -2454,6 +2454,26 @@ export const FrameView = memo(function FrameView({
                 </Tooltip>
               )}
               <span className="min-w-0 overflow-hidden text-ellipsis">{frame.name}</span>
+              {cooperFrame && (
+                <Tooltip label={t('canvas.externalRendererFrameBadgeTitle')} side="top" align="start">
+                  <Badge
+                    tone="outline"
+                    data-testid="external-renderer-frame-badge"
+                    className="shrink-0 gap-1 border-brand/35 bg-brand/10 font-mono text-micro font-medium text-brand"
+                  >
+                    <svg width={9} height={9} viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                      <path
+                        d="M6 1.25L10.5 3.75V8.25L6 10.75L1.5 8.25V3.75L6 1.25Z"
+                        stroke="currentColor"
+                        strokeWidth="1.25"
+                        strokeLinejoin="round"
+                      />
+                      <path d="M1.5 3.75L6 6.25L10.5 3.75M6 6.25V10.75" stroke="currentColor" strokeWidth="1.1" />
+                    </svg>
+                    <span className="@max-[180px]/title:hidden">{t('canvas.externalRendererFrameBadge')}</span>
+                  </Badge>
+                </Tooltip>
+              )}
               {isExternalStale && (
                 <Badge
                   tone="banned"
@@ -2643,7 +2663,7 @@ export const FrameView = memo(function FrameView({
                   src={renderComposeDataUrl(cooperFrame.renderPngBase64)}
                   alt={frame.name}
                   draggable={false}
-                  className="block size-full select-none object-fill"
+                  className="block size-full select-none object-contain"
                 />
                 <div data-testid="cooper-hit-overlay" className="pointer-events-none absolute inset-0" />
               </div>

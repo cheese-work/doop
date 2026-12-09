@@ -26,7 +26,7 @@ import {
   hasCompleteFileDigests,
 } from '../lib/cooperBridge'
 import { COOPER_SCHEMA_VERSION, type ThemeMode, type TokenPayload } from '../lib/cooperContract'
-import { androidUiModeLabel, normalizeComposeTokenEntry } from '../lib/cooperUi'
+import { androidUiModeLabel, externalRendererFrameSize, normalizeComposeTokenEntry } from '../lib/cooperUi'
 import { useCanvasFonts } from '../lib/customFonts'
 import { DEVICE_FONTS } from '../lib/deviceFonts'
 import { fontStack, libraryFamilies } from '../../shared/fonts'
@@ -1126,6 +1126,15 @@ function ComposeTokensSection({ tokens, mode }: { tokens: TokenPayload; mode: Th
           fileSha256ByPath: rendered.fileSha256ByPath ?? frameState.fileSha256ByPath,
           telemetry: rendered.telemetry,
         })
+        const nextSize = externalRendererFrameSize(rendered.imageWidthPx, rendered.imageHeightPx)
+        const liveCanvasFrame = store.canvas?.frames.find((f) => f.id === frameId)
+        if (
+          liveCanvasFrame &&
+          (liveCanvasFrame.width !== nextSize.width || liveCanvasFrame.height !== nextSize.height)
+        ) {
+          store.patchFrameLocal(frameId, nextSize)
+          void api.updateFrame(frameId, nextSize).catch(() => {})
+        }
       }
       store.setCooperThemeMode(nextMode)
     } catch (e) {
