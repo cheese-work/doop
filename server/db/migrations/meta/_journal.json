@@ -512,6 +512,13 @@
       "when": 1796688705221,
       "tag": "0073_comment_source_ref",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1796813325381,
+      "tag": "0074_frame_external_preview",
+      "breakpoints": true
     }
   ]
 }

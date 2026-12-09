@@ -2466,7 +2466,8 @@ app.post('/api/canvases/:id/pages/:pageId/duplicate', async (req, res) => {
 
 app.post('/api/canvases/:id/frames', (req, res) => {
   if (!requireCanvas(req, res, req.params.id, 'edit')) return
-  const { name, pageId, x, y, width, height, html, hidden, locked, reason, z, rotation } = req.body ?? {}
+  const { name, pageId, x, y, width, height, html, hidden, locked, reason, z, rotation, externalPreviewId } =
+    req.body ?? {}
   const lockReason = lockReasonOf(reason)
   if (lockReason === false) return res.status(400).json({ error: LOCK_REASON_ERROR })
   if (pageId !== undefined && !store.getCanvas(req.params.id)?.pages?.some((p) => p.id === pageId))
@@ -2489,6 +2490,10 @@ app.post('/api/canvases/:id/frames', (req, res) => {
         lockReason: locked === true ? lockReason : undefined,
         z: Number.isFinite(z) ? z : undefined,
         rotation: normalizeRotation(rotation),
+        externalPreviewId:
+          typeof externalPreviewId === 'string' && externalPreviewId.length > 0 && externalPreviewId.length <= 200
+            ? externalPreviewId
+            : undefined,
       },
       actor,
     )

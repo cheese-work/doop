@@ -55,6 +55,8 @@ export interface Frame {
   /** Where an archived frame came from, so unarchive can put it back. Set by every archive, cleared by
    *  unarchive; a frame that is not archived has none. */
   archiveOrigin?: ArchiveOrigin
+  /** The external renderer preview this frame mirrors (set on create; a reload finds the frame by it). */
+  externalPreviewId?: string
 }
 
 /** `pageId` and `hidden` are what the frame had before it was archived (null on a row saved without them). */

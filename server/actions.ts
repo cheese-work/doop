@@ -3066,6 +3066,7 @@ export const createFrame = atomic(function createFrame(
     html?: string
     demo?: boolean
     hidden?: boolean
+    externalPreviewId?: string
     locked?: boolean
     /** why it is locked (S1); kept only when `locked` is true */
     lockReason?: string

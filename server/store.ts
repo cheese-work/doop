@@ -1598,6 +1598,8 @@ class Store {
       locked?: boolean
       /** why it is locked (only read with `locked`) */
       lockReason?: string
+      /** the external renderer preview this frame mirrors */
+      externalPreviewId?: string
       /** where it stacks (undo brings a deleted frame back to its place);
        *  in front of everything on the page when unset */
       z?: number
@@ -1639,6 +1641,7 @@ class Store {
       stampLock(frame, by, now, input.lockReason)
     }
     if (input.rotation) frame.rotation = input.rotation
+    if (input.externalPreviewId) frame.externalPreviewId = input.externalPreviewId
     requireBoundary('store.createFrame')
     c.frames.push(frame)
     c.frames.sort(byStack)

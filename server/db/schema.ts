@@ -210,6 +210,8 @@ export const frames = pgTable(
     demo: boolean('demo'),
     /** hidden from the stage via the Layers panel; null = shown */
     hidden: boolean('hidden'),
+    /** external renderer preview this live frame mirrors; null = not a live external frame */
+    externalPreviewId: text('external_preview_id'),
     /** Figma-style lock; null = unlocked */
     locked: boolean('locked'),
     /** unlocks so far (CHE-6626); raised on every unlock, never reused; null = never unlocked */
