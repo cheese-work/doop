@@ -41,6 +41,22 @@ function fakeRendererFetch(): typeof fetch {
         cornerRadiusDp: {},
       })
     }
+    if (url.endsWith('/previews')) {
+      return json({
+        schemaVersion: RENDERER_SCHEMA_VERSION,
+        revision: 1,
+        updatedAtEpochMs: 1000,
+        previews: [
+          {
+            previewId: PREVIEW_ID,
+            displayName: 'Template Home',
+            file: 'app/src/main/java/com/example/TemplatePreview.kt',
+            composable: 'TemplateHome',
+            supportedThemes: ['light', 'dark'],
+          },
+        ],
+      })
+    }
     if (url.endsWith('/render')) {
       return json({
         schemaVersion: RENDERER_SCHEMA_VERSION,
@@ -144,6 +160,70 @@ describe('External Renderer rebinds a live frame by preview id after reload', ()
     })
 
     await controller.connect('c-ext-1', PREVIEW_ID, 'light')
+
+    expect(createFrame).toHaveBeenCalledTimes(1)
+    expect(createFrame.mock.calls[0]![1]).toMatchObject({ externalPreviewId: PREVIEW_ID })
+  })
+
+  it('Sync All after a reload rebinds frames by preview id instead of duplicating them', async () => {
+    const existing: Frame = {
+      id: 'f-sync-existing',
+      canvasId: 'c-ext-1',
+      name: 'Some Other Label',
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 400,
+      html: '',
+      createdAt: 1,
+      updatedAt: 1,
+      updatedBy: 'Tester',
+      externalPreviewId: PREVIEW_ID,
+    }
+    useStore.getState().setCanvas(canvasWith([existing]))
+
+    const createFrame = vi.fn(async (): Promise<Frame> => {
+      throw new Error('createFrame must not run when the preview frame already exists')
+    })
+    const controller = new ExternalRendererController({
+      fetchImpl: fakeRendererFetch(),
+      createFrame,
+      getActiveCanvasId: () => 'c-ext-1',
+      pollIntervalMs: 1_000_000,
+    })
+
+    const ok = await controller.syncAll('c-ext-1', 'light')
+
+    expect(ok).toBe(true)
+    expect(createFrame).not.toHaveBeenCalled()
+    expect(controller.snapshot().frameIds).toEqual(['f-sync-existing'])
+    expect(useStore.getState().canvas?.frames.filter((f) => f.externalPreviewId === PREVIEW_ID)).toHaveLength(1)
+  })
+
+  it('Sync All creates new frames carrying their preview id', async () => {
+    useStore.getState().setCanvas(canvasWith([]))
+    const createFrame = vi.fn(async (canvasId: string, input: Partial<Frame> & { name: string }): Promise<Frame> => ({
+      id: 'f-sync-new',
+      canvasId,
+      name: input.name,
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 400,
+      html: '',
+      createdAt: 1,
+      updatedAt: 1,
+      updatedBy: 'Tester',
+      externalPreviewId: input.externalPreviewId,
+    }))
+    const controller = new ExternalRendererController({
+      fetchImpl: fakeRendererFetch(),
+      createFrame,
+      getActiveCanvasId: () => 'c-ext-1',
+      pollIntervalMs: 1_000_000,
+    })
+
+    await controller.syncAll('c-ext-1', 'light')
 
     expect(createFrame).toHaveBeenCalledTimes(1)
     expect(createFrame.mock.calls[0]![1]).toMatchObject({ externalPreviewId: PREVIEW_ID })

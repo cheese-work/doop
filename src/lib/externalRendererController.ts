@@ -401,8 +401,11 @@ export class ExternalRendererController {
         []
 
       for (const item of renderedAll) {
+        /* A frame carrying this preview id (stored on the frame, so it survives a reload) is rebound first. */
         const mappedId = this.frameIdsByPreviewId.get(item.preview.previewId)
-        const existing = mappedId ? canvasFrames.find((f) => f.id === mappedId) : undefined
+        const linkedFrame = canvasFrames.find((f) => f.externalPreviewId === item.preview.previewId && !f.deletedAt)
+        const existing =
+          linkedFrame ?? (mappedId ? canvasFrames.find((f) => f.id === mappedId && !f.deletedAt) : undefined)
         const nextSize = externalRendererFrameSize(item.render.imageWidthPx, item.render.imageHeightPx)
         if (existing) {
           this.syncFrameSize(existing.id, item.render.imageWidthPx, item.render.imageHeightPx)
@@ -458,6 +461,7 @@ export class ExternalRendererController {
               pageId: useStore.getState().activePageId ?? undefined,
               width: item.width,
               height: item.height,
+              externalPreviewId: item.preview.previewId,
             })
             if (gen !== this.opGen || this.getActiveCanvasId() !== canvasId) return false
             const latestCanvas = useStore.getState().canvas
