@@ -2086,6 +2086,16 @@ export const FrameView = memo(function FrameView({
                 />
                 <div data-testid="cooper-hit-overlay" className="pointer-events-none absolute inset-0" />
               </div>
+            ) : frame.externalPreviewId ? (
+              /* a live renderer frame this browser is not connected to: say so,
+                 never a blank frame. Renderer state is client-only, so another
+                 viewer (or a reload) sees this until someone connects again. */
+              <div
+                data-testid="external-renderer-placeholder"
+                className="flex size-full items-center justify-center p-4 text-center text-body text-ink-soft"
+              >
+                {t('canvas.externalRendererNotConnected')}
+              </div>
             ) : (
               <>
                 {/* always there, so the iframe never moves in the DOM (that reloads
