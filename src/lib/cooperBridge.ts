@@ -3,6 +3,7 @@ import {
   HealthResponseSchema,
   OverrideRequestSchema,
   OverrideResponseSchema,
+  PreviewsResponseSchema,
   ProofExportRequestSchema,
   ProofManifestSchema,
   RenderRequestSchema,
@@ -12,6 +13,7 @@ import {
   type OverrideRequest,
   type OverrideResponse,
   type PatchOutcome,
+  type PreviewsResponse,
   type ProofExportRequest,
   type ProofManifest,
   type RenderRequest,
@@ -126,10 +128,56 @@ export interface CooperBridgeClientOptions {
 
 export interface CooperBridgeClient {
   health(): Promise<HealthResponse>
+  previews(): Promise<PreviewsResponse>
   render(request: RenderRequest): Promise<RenderResponse>
   applyOverride(request: OverrideRequest): Promise<OverrideResult>
   getTokens(): Promise<TokenPayload>
   exportProof(request: ProofExportRequest): Promise<ProofManifest>
+}
+
+export const EXTERNAL_RENDERER_PROXY_BASE = '/api/external-renderer'
+
+export function hasCompleteFileDigests(render: RenderResponse): boolean {
+  const digests = render.fileSha256ByPath
+  if (!digests) return false
+  return render.sourceRefs.every((ref) => {
+    const sha = digests[ref.file]
+    return typeof sha === 'string' && /^[0-9a-f]{64}$/i.test(sha)
+  })
+}
+
+export interface ScopedRendererClientOptions {
+  baseUrl?: string
+  canvasId: string | undefined
+  fetchImpl?: typeof fetch
+  timeoutMs?: number
+  getActiveCanvasId?: () => string | undefined
+}
+
+export function createScopedRendererClient(options: ScopedRendererClientOptions): CooperBridgeClient {
+  const canvasId = options.canvasId?.trim()
+  if (!canvasId) {
+    throw new CooperBridgeError('HTTP_ERROR', 'External renderer connection is missing canvas scope.')
+  }
+  const baseFetch = options.fetchImpl ?? globalThis.fetch
+  const scopedFetch: typeof fetch = (input, init) => {
+    if (options.getActiveCanvasId) {
+      const active = options.getActiveCanvasId()
+      if (!active || active !== canvasId) {
+        return Promise.reject(
+          new CooperBridgeError('HTTP_ERROR', 'Active canvas changed; cancelled external renderer request.'),
+        )
+      }
+    }
+    const headers = new Headers(init?.headers)
+    headers.set('X-Canvas-Id', canvasId)
+    return baseFetch(input, { ...init, headers })
+  }
+  return createCooperBridgeClient({
+    baseUrl: options.baseUrl ?? EXTERNAL_RENDERER_PROXY_BASE,
+    fetchImpl: scopedFetch,
+    timeoutMs: options.timeoutMs,
+  })
 }
 
 function parseSchema<T>(
@@ -200,6 +248,10 @@ export function createCooperBridgeClient(options: CooperBridgeClientOptions): Co
   return {
     health() {
       return requestJson('/health', { method: 'GET' }, HealthResponseSchema, 'GET /health')
+    },
+
+    previews() {
+      return requestJson('/previews', { method: 'GET' }, PreviewsResponseSchema, 'GET /previews')
     },
 
     render(request) {

@@ -402,6 +402,26 @@
       "noWrite": "attestations are read-only; the server's own check run writes them, there is no write route"
     },
     {
+      "group": "/api/external-renderer",
+      "calls": [
+        {
+          "kind": "contract",
+          "method": "GET",
+          "path": "/api/external-renderer/health",
+          "expectByStatus": {
+            "400": {
+              "error": "X-Canvas-Id header is required"
+            },
+            "404": {
+              "error": "external renderer is not configured"
+            }
+          },
+          "contract": "without X-Canvas-Id the route answers the header validation text (400) when an external renderer is configured, or the off text (404) when unset; live render and override calls require an allowlisted renderer host. An absent route answers neither body"
+        }
+      ],
+      "noWrite": "external renderer POST render and override calls require a running allowlisted renderer worker; the contract call proves the route and its on/off switch"
+    },
+    {
       "group": "/api/feedback",
       "calls": [
         {

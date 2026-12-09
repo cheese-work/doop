@@ -47,6 +47,7 @@ import { PixelGrid } from './PixelGrid'
 import { FRAME_COMMENT_SELECTOR, isElementComment, isFrameComment, elementCommentPosition } from '../../shared/comments'
 import { elementIdSelector } from '../../shared/elementId'
 import { cn } from '@/lib/utils'
+import { Badge } from './ui/badge'
 import { Button } from './ui/button'
 import { Tooltip } from './ui/tooltip'
 import { CommentIcon, EditIcon, EyeClosedIcon, GithubIcon, LockIcon, SyncIcon, SparkIcon } from './ui/icons'
@@ -308,6 +309,12 @@ export const FrameView = memo(function FrameView({
   const flash = useStore((s) => s.flashes[frame.id])
   const stream = useStore((s) => s.streams[frame.id])
   const cooperFrame = useStore((s) => s.cooperFrames[frame.id] ?? null)
+  const isExternalStale = useStore(
+    (s) =>
+      s.externalRendererFrameId === frame.id &&
+      (s.externalRendererStatus === 'stale' || s.externalRendererStatus === 'error'),
+  )
+  const externalRendererMessage = useStore((s) => s.externalRendererMessage)
   /* select the stable presences map, derive in render — a selector that
      builds a fresh array re-renders every frame on EVERY store update
      (zustand compares by identity), which defeats the memo above */
@@ -1921,6 +1928,15 @@ export const FrameView = memo(function FrameView({
                 </Tooltip>
               )}
               <span className="min-w-0 overflow-hidden text-ellipsis">{frame.name}</span>
+              {isExternalStale && (
+                <Badge
+                  tone="banned"
+                  data-testid="external-renderer-stale-badge"
+                  title={externalRendererMessage ?? t('canvas.externalRendererStaleTitle')}
+                >
+                  {t('canvas.externalRendererStale')}
+                </Badge>
+              )}
               <FrameApprovalBadge frame={frame} />
               <span className="flex shrink-0 gap-1 @max-[180px]/title:order-first">
                 {stream && (
