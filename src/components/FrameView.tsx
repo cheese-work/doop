@@ -1932,9 +1932,9 @@ export const FrameView = memo(function FrameView({
                 <Badge
                   tone="banned"
                   data-testid="external-renderer-stale-badge"
-                  title={externalRendererMessage ?? 'External renderer is stale'}
+                  title={externalRendererMessage ?? t('canvas.externalRendererStaleTitle')}
                 >
-                  Stale
+                  {t('canvas.externalRendererStale')}
                 </Badge>
               )}
               <FrameApprovalBadge frame={frame} />

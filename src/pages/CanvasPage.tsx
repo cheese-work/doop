@@ -939,7 +939,9 @@ export function CanvasPage({
                     {t('canvas.externalRenderer')}
                     {(externalRendererStatus === 'connected' || externalRendererStatus === 'stale') && (
                       <Badge tone={externalRendererStatus === 'connected' ? 'success' : 'banned'}>
-                        {externalRendererStatus === 'connected' ? 'Live' : 'Stale'}
+                        {externalRendererStatus === 'connected'
+                          ? t('canvas.externalRendererLive')
+                          : t('canvas.externalRendererStale')}
                       </Badge>
                     )}
                   </Button>
@@ -1236,7 +1238,9 @@ export function CanvasPage({
                       <SyncIcon /> {t('canvas.externalRendererMobile')}
                       {(externalRendererStatus === 'connected' || externalRendererStatus === 'stale') && (
                         <Badge tone={externalRendererStatus === 'connected' ? 'success' : 'banned'} className="ml-auto">
-                          {externalRendererStatus === 'connected' ? 'Live' : 'Stale'}
+                          {externalRendererStatus === 'connected'
+                            ? t('canvas.externalRendererLive')
+                            : t('canvas.externalRendererStale')}
                         </Badge>
                       )}
                     </Button>
