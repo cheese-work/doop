@@ -624,4 +624,122 @@ describe('External Renderer scoped adapters, live poll, digest chain, and Connec
     controller.disconnect()
     expect(Object.keys(useStore.getState().externalRendererFrames())).toHaveLength(0)
   })
+
+  it('replaces prior preview mapping when switching previews on a single frame without duplicate polling or resize patches', async () => {
+    let revision = 1
+    let updatedAtEpochMs = 1000
+    const pollRenderedPreviewIds: string[] = []
+    let trackPollRenders = false
+
+    const fetchMock: typeof fetch = async (input, init) => {
+      const url = String(input)
+      if (!url.includes('/api/external-renderer/')) return new Response(JSON.stringify([]), { status: 200 })
+      if (url.endsWith('/health')) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: RENDERER_SCHEMA_VERSION,
+            status: 'ok',
+            irPluginEnabled: true,
+            nonRootUid: 1000,
+            revision,
+            updatedAtEpochMs,
+            previewCount: 2,
+            lastReloadOk: true,
+            lastReloadError: null,
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith('/previews')) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: RENDERER_SCHEMA_VERSION,
+            revision,
+            updatedAtEpochMs,
+            previews: [
+              {
+                previewId: 'com.example.PreviewA',
+                displayName: 'Preview A',
+                file: NODE_REF.file,
+                composable: 'PreviewA',
+                supportedThemes: ['light', 'dark'],
+                isFallback: false,
+              },
+              {
+                previewId: 'com.example.PreviewB',
+                displayName: 'Preview B',
+                file: NODE_REF.file,
+                composable: 'PreviewB',
+                supportedThemes: ['light', 'dark'],
+                isFallback: false,
+              },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith('/tokens')) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: RENDERER_SCHEMA_VERSION,
+            tokens: {},
+            schemes: { light: { primary: '#2457A7' }, dark: { primary: '#AAC7FF' } },
+            spacingDp: {},
+            cornerRadiusDp: {},
+          }),
+          { status: 200 },
+        )
+      }
+      const parsed = JSON.parse(String(init?.body ?? '{}')) as { previewId: string }
+      if (trackPollRenders) {
+        pollRenderedPreviewIds.push(parsed.previewId)
+      }
+      const isA = parsed.previewId === 'com.example.PreviewA'
+      return new Response(
+        JSON.stringify({
+          ...makeRender({ png: isA ? PNG_1 : PNG_2, sha: isA ? SHA_1 : SHA_2 }),
+          previewId: parsed.previewId,
+          imageWidthPx: 1000,
+          imageHeightPx: isA ? 397 : 800,
+        }),
+        { status: 200 },
+      )
+    }
+
+    vi.stubGlobal('fetch', fetchMock)
+    const controller = new ExternalRendererController({
+      fetchImpl: fetchMock,
+      createFrame: createFrameMock,
+      updateFrame: updateFrameMock,
+      getActiveCanvasId: () => useStore.getState().canvas?.id,
+    })
+
+    await controller.loadCatalog('c-ext-1')
+    expect(await controller.connect('c-ext-1', 'com.example.PreviewA')).toBe(true)
+    expect(controller.snapshot().frameIds).toEqual(['f-live-1'])
+
+    /* Switch to PreviewB reusing the single frame -> resizes once and evicts PreviewA */
+    expect(await controller.connect('c-ext-1', 'com.example.PreviewB')).toBe(true)
+    expect(controller.snapshot().frameIds).toEqual(['f-live-1'])
+    expect(controller.snapshot().syncedPreviewIds).toEqual(['com.example.PreviewB'])
+    expect(updateFrameMock).toHaveBeenCalledTimes(1)
+
+    updateFrameMock.mockClear()
+    trackPollRenders = true
+
+    for (const nextRev of [2, 3, 4]) {
+      revision = nextRev
+      updatedAtEpochMs = nextRev * 1000
+      await act(async () => {
+        vi.advanceTimersByTime(2500)
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+    }
+
+    expect(pollRenderedPreviewIds).toEqual(['com.example.PreviewB', 'com.example.PreviewB', 'com.example.PreviewB'])
+    expect(updateFrameMock).toHaveBeenCalledTimes(0)
+    expect(controller.snapshot().frameIds).toEqual(['f-live-1'])
+    controller.disconnect()
+  })
 })

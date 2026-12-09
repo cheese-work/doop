@@ -284,6 +284,11 @@ export class ExternalRendererController {
       }
 
       if (useStore.getState().externalRendererGeneration !== storeGen) return false
+      for (const [prevId, mappedId] of this.frameIdsByPreviewId.entries()) {
+        if (mappedId === frameId && prevId !== targetPreviewId) {
+          this.frameIdsByPreviewId.delete(prevId)
+        }
+      }
       this.frameIdsByPreviewId.set(targetPreviewId, frameId)
       const allFrameIds = [...this.frameIdsByPreviewId.values()]
       const syncedPreviewIds = [...this.frameIdsByPreviewId.keys()]
