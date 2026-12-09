@@ -19,7 +19,12 @@ import {
   type TokenType,
 } from '../../shared/designTokens'
 import { canEditOpenCanvas, useStore } from '../lib/store'
-import { createCooperBridgeClient } from '../lib/cooperBridge'
+import {
+  EXTERNAL_RENDERER_PROXY_BASE,
+  createCooperBridgeClient,
+  createScopedRendererClient,
+  hasCompleteFileDigests,
+} from '../lib/cooperBridge'
 import { COOPER_SCHEMA_VERSION, type ThemeMode, type TokenPayload } from '../lib/cooperContract'
 import { androidUiModeLabel, normalizeComposeTokenEntry } from '../lib/cooperUi'
 import { useCanvasFonts } from '../lib/customFonts'
@@ -1080,20 +1085,36 @@ function ComposeTokensSection({ tokens, mode }: { tokens: TokenPayload; mode: Th
     }
     setBusy(true)
     try {
+      const storeBefore = useStore.getState()
+      const storeGen = storeBefore.bumpExternalRendererGeneration()
       const renderedFrames = await Promise.all(
         activeFrames.map(async ([frameId, frameState]) => {
-          const client = createCooperBridgeClient({ baseUrl: frameState.workerBaseUrl! })
+          const useScoped = frameState.workerBaseUrl === EXTERNAL_RENDERER_PROXY_BASE || Boolean(frameState.canvasId)
+          if (useScoped && !frameState.canvasId) {
+            throw new Error('Missing canvas scope for external renderer theme refresh.')
+          }
+          const client = useScoped
+            ? createScopedRendererClient({
+                baseUrl: frameState.workerBaseUrl,
+                canvasId: frameState.canvasId,
+                getActiveCanvasId: () => useStore.getState().canvas?.id,
+              })
+            : createCooperBridgeClient({ baseUrl: frameState.workerBaseUrl! })
           const rendered = await client.render({
             schemaVersion: COOPER_SCHEMA_VERSION,
             previewId: frameState.previewId,
             themeMode: nextMode,
             changedFiles: [],
           })
-          return { frameId, rendered }
+          if (useScoped && !hasCompleteFileDigests(rendered)) {
+            throw new Error('Render response is missing per-file SHA-256 digests required for safe overrides.')
+          }
+          return { frameId, frameState, rendered }
         }),
       )
       const store = useStore.getState()
-      for (const { frameId, rendered } of renderedFrames) {
+      if (store.externalRendererGeneration !== storeGen) return
+      for (const { frameId, frameState, rendered } of renderedFrames) {
         store.patchCooperFrame(frameId, {
           themeMode: rendered.themeMode,
           commitSha: rendered.commitSha,
@@ -1102,6 +1123,7 @@ function ComposeTokensSection({ tokens, mode }: { tokens: TokenPayload; mode: Th
           imageHeightPx: rendered.imageHeightPx,
           renderPngBase64: rendered.renderPngBase64,
           sourceRefs: rendered.sourceRefs,
+          fileSha256ByPath: rendered.fileSha256ByPath ?? frameState.fileSha256ByPath,
           telemetry: rendered.telemetry,
         })
       }

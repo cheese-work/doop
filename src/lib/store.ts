@@ -31,6 +31,9 @@ import { readViewOptions, writeViewOptions, type ViewOption, type ViewOptions } 
 import type { ThemeMode, TokenPayload } from './cooperContract'
 import type { CooperFrameState } from './cooperUi'
 
+export type ExternalRendererStatus =
+  'idle' | 'loading_catalog' | 'connecting' | 'connected' | 'stale' | 'error' | 'unavailable'
+
 export interface Viewport {
   x: number
   y: number
@@ -165,6 +168,10 @@ export interface State {
   cooperTokens: TokenPayload | null
   /** Active Android UI night mode for Compose previews and tokens. */
   cooperThemeMode: ThemeMode
+  externalRendererStatus: ExternalRendererStatus
+  externalRendererMessage: string | null
+  externalRendererFrameId: string | null
+  externalRendererGeneration: number
   /** a transient toast — in the store so long actions fired from surfaces
    *  that close at once (a context menu) can still report back. A `busy`
    *  notice (an export in flight) stays up until the next notice replaces it. */
@@ -347,6 +354,18 @@ export interface State {
   patchCooperFrame(frameId: string, patch: Partial<CooperFrameState>): void
   setCooperTokens(tokens: TokenPayload | null): void
   setCooperThemeMode(mode: ThemeMode): void
+  externalRendererFrames(): Record<string, CooperFrameState>
+  externalRendererThemeMode(): ThemeMode
+  setExternalRendererConnectionState(
+    status: ExternalRendererStatus,
+    message: string | null,
+    frameId: string | null,
+  ): void
+  bumpExternalRendererGeneration(): number
+  setExternalRendererFrame(frameId: string, state: CooperFrameState | null): void
+  patchExternalRendererFrame(frameId: string, patch: Partial<CooperFrameState>): void
+  setExternalRendererTokens(tokens: TokenPayload | null): void
+  setExternalRendererThemeMode(mode: ThemeMode): void
 }
 
 const LAYERS_OPEN_KEY = 'doop:layers-open'
@@ -460,6 +479,10 @@ export const useStore = create<State>((set, get) => ({
   cooperFrames: {},
   cooperTokens: null,
   cooperThemeMode: 'light',
+  externalRendererStatus: 'idle',
+  externalRendererMessage: null,
+  externalRendererFrameId: null,
+  externalRendererGeneration: 0,
 
   setCanvas: (wire, loadedPageIds) =>
     set((s) => {
@@ -491,6 +514,10 @@ export const useStore = create<State>((set, get) => ({
         uiHidden: canvas ? s.uiHidden : false,
         /* an agent follow outlives the agent's presence, not the canvas */
         ...(s.following && canvas?.id !== s.canvas?.id ? UNFOLLOW : {}),
+        externalRendererStatus: sameCanvas ? s.externalRendererStatus : 'idle',
+        externalRendererMessage: sameCanvas ? s.externalRendererMessage : null,
+        externalRendererFrameId: sameCanvas ? s.externalRendererFrameId : null,
+        externalRendererGeneration: sameCanvas ? s.externalRendererGeneration : s.externalRendererGeneration + 1,
         activePageId: canvas
           ? canvas.id === s.canvas?.id && canvasPages(canvas).some((p) => p.id === s.activePageId)
             ? s.activePageId
@@ -1015,6 +1042,19 @@ export const useStore = create<State>((set, get) => ({
     }),
   setCooperTokens: (cooperTokens) => set({ cooperTokens }),
   setCooperThemeMode: (cooperThemeMode) => set({ cooperThemeMode }),
+  externalRendererFrames: () => get().cooperFrames,
+  externalRendererThemeMode: () => get().cooperThemeMode,
+  setExternalRendererConnectionState: (externalRendererStatus, externalRendererMessage, externalRendererFrameId) =>
+    set({ externalRendererStatus, externalRendererMessage, externalRendererFrameId }),
+  bumpExternalRendererGeneration: () => {
+    const next = get().externalRendererGeneration + 1
+    set({ externalRendererGeneration: next })
+    return next
+  },
+  setExternalRendererFrame: (frameId, state) => get().setCooperFrame(frameId, state),
+  patchExternalRendererFrame: (frameId, patch) => get().patchCooperFrame(frameId, patch),
+  setExternalRendererTokens: (tokens) => set({ cooperTokens: tokens }),
+  setExternalRendererThemeMode: (mode) => set({ cooperThemeMode: mode }),
   flash: (frameId, color) => {
     set((s) => ({ flashes: { ...s.flashes, [frameId]: { color, at: Date.now() } } }))
     setTimeout(() => {

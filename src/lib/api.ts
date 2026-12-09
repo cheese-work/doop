@@ -1207,3 +1207,21 @@ export const adminApi = {
     req('/api/auth/admin/ban-user', { method: 'POST', body: JSON.stringify({ userId, banReason }) }),
   unban: (userId: string) => req('/api/auth/admin/unban-user', { method: 'POST', body: JSON.stringify({ userId }) }),
 }
+
+export {
+  COOPER_SCHEMA_VERSION as RENDERER_SCHEMA_VERSION,
+  RenderResponseSchema,
+  type PreviewCatalogEntry,
+  type ThemeMode,
+} from './cooperContract'
+export {
+  CooperBridgeError as RendererBridgeError,
+  EXTERNAL_RENDERER_PROXY_BASE,
+  createScopedRendererClient,
+  hasCompleteFileDigests,
+  type CooperBridgeClient as ScopedRendererClient,
+} from './cooperBridge'
+export {
+  cooperFrameStateFromRender as rendererFrameStateFromRender,
+  cooperSelectorForNode as rendererSelectorForNode,
+} from './cooperUi'

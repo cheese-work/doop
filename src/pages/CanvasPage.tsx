@@ -37,6 +37,8 @@ import { PagePanel } from '../components/PagePanel'
 import { ElementPanel } from '../components/ElementPanel'
 import { ActivityPanel } from '../components/ActivityPanel'
 import { ConnectModal } from '../components/ConnectModal'
+import { ExternalRendererDialog } from '../components/ExternalRendererDialog'
+import { ExternalRendererController } from '../lib/externalRendererController'
 import { LimitWall } from '../components/TeamAllowance'
 import { WorkingNow } from '../components/WorkingNow'
 import { MobilePanelTabs, SideRail } from '../components/SideRail'
@@ -97,6 +99,7 @@ import {
   PrototypeModeIcon,
   ShareIcon,
   ShareUpIcon,
+  SyncIcon,
   XIcon,
 } from '../components/ui/icons'
 import { Badge, badgeVariants } from '../components/ui/badge'
@@ -281,6 +284,10 @@ export function CanvasPage({
     history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`)
   }, [])
   const [showShare, setShowShare] = useState(false)
+  const [showExternalRenderer, setShowExternalRenderer] = useState(false)
+  const externalRendererController = useMemo(() => new ExternalRendererController(), [])
+  const externalRendererStatus = useStore((s) => s.externalRendererStatus)
+  useEffect(() => () => externalRendererController.disconnect(), [externalRendererController, canvasId])
   /* the frame the player was launched on, while presenting */
   const [presenting, setPresenting] = useState<string | null>(null)
   /* ⌘. acts only over the canvas view, outside PresentMode */
@@ -961,6 +968,24 @@ export function CanvasPage({
                     {t('canvas.import')}
                   </Button>
                   <BarDivider className="mx-0.5" />
+                  <Button
+                    variant="bare"
+                    className={barPillBtn}
+                    data-testid="external-renderer-trigger"
+                    onClick={() => setShowExternalRenderer(true)}
+                    title={t('canvas.externalRendererTitle')}
+                  >
+                    <SyncIcon className="size-3.5" />
+                    {t('canvas.externalRenderer')}
+                    {(externalRendererStatus === 'connected' || externalRendererStatus === 'stale') && (
+                      <Badge tone={externalRendererStatus === 'connected' ? 'success' : 'banned'}>
+                        {externalRendererStatus === 'connected'
+                          ? t('canvas.externalRendererLive')
+                          : t('canvas.externalRendererStale')}
+                      </Badge>
+                    )}
+                  </Button>
+                  <BarDivider className="mx-0.5" />
                 </>
               )}
               <Button variant="bare" className={barPillBtn} onClick={openExport} title={t('canvas.exportTitle')}>
@@ -1233,16 +1258,36 @@ export function CanvasPage({
                   <LayersIcon /> {t('canvas.layers')}
                 </Button>
                 {!readOnly && (
-                  <Button
-                    variant="ghost"
-                    className="h-11 justify-start gap-2.5 border-line bg-surface px-4"
-                    onClick={() => {
-                      setShowMobileActions(false)
-                      setShowImport(true)
-                    }}
-                  >
-                    <ImportIcon /> {t('canvas.importWebsite')}
-                  </Button>
+                  <>
+                    <Button
+                      variant="ghost"
+                      className="h-11 justify-start gap-2.5 border-line bg-surface px-4"
+                      onClick={() => {
+                        setShowMobileActions(false)
+                        setShowImport(true)
+                      }}
+                    >
+                      <ImportIcon /> {t('canvas.importWebsite')}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      className="h-11 justify-start gap-2.5 border-line bg-surface px-4"
+                      data-testid="mobile-external-renderer-trigger"
+                      onClick={() => {
+                        setShowMobileActions(false)
+                        setShowExternalRenderer(true)
+                      }}
+                    >
+                      <SyncIcon /> {t('canvas.externalRendererMobile')}
+                      {(externalRendererStatus === 'connected' || externalRendererStatus === 'stale') && (
+                        <Badge tone={externalRendererStatus === 'connected' ? 'success' : 'banned'} className="ml-auto">
+                          {externalRendererStatus === 'connected'
+                            ? t('canvas.externalRendererLive')
+                            : t('canvas.externalRendererStale')}
+                        </Badge>
+                      )}
+                    </Button>
+                  </>
                 )}
                 {!guest && (
                   <Button
@@ -1349,6 +1394,13 @@ export function CanvasPage({
       {renaming && <RenameSelfModal current={me.name} onClose={() => setRenaming(false)} />}
       {/* ?connect=1 and ?import=1 can ask for these on any link; only an editor gets them */}
       {showConnect && editorReady && <ConnectModal canvasId={canvasId} onClose={() => setShowConnect(false)} />}
+      {showExternalRenderer && editorReady && (
+        <ExternalRendererDialog
+          controller={externalRendererController}
+          canvasId={canvasId}
+          onClose={() => setShowExternalRenderer(false)}
+        />
+      )}
       {presenting && <PresentMode frameId={presenting} onClose={() => setPresenting(null)} />}
       {paletteOpen && (
         <CommandPalette

@@ -19,6 +19,7 @@ export interface NormalizedComposeToken {
 export interface CooperFrameState {
   previewId: string
   workerBaseUrl: string
+  canvasId?: string
   themeMode: ThemeMode
   commitSha: string
   dirtyTree: boolean
@@ -140,11 +141,12 @@ export function normalizeComposeTokenEntry(rawKey: string, value: string): Norma
 
 export function cooperFrameStateFromRender(
   render: RenderResponse,
-  options: { workerBaseUrl: string; fileSha256ByPath?: Record<string, string> },
+  options: { workerBaseUrl: string; canvasId?: string; fileSha256ByPath?: Record<string, string> },
 ): CooperFrameState {
   return {
     previewId: render.previewId,
     workerBaseUrl: options.workerBaseUrl,
+    ...(options.canvasId ? { canvasId: options.canvasId } : {}),
     themeMode: render.themeMode,
     commitSha: render.commitSha,
     dirtyTree: render.dirtyTree,
@@ -152,7 +154,7 @@ export function cooperFrameStateFromRender(
     imageHeightPx: render.imageHeightPx,
     renderPngBase64: render.renderPngBase64,
     sourceRefs: render.sourceRefs,
-    fileSha256ByPath: { ...options.fileSha256ByPath },
+    fileSha256ByPath: { ...render.fileSha256ByPath, ...options.fileSha256ByPath },
     overrideBadgeByNodeId: {},
     appliedOverridesByNodeId: {},
     overrideFastPathMsByNodeId: {},

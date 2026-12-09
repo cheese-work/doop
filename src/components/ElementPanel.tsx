@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { Frame, SourceRef } from '../../shared/types'
 import { pickedSelectors, useStore } from '../lib/store'
-import { CooperBridgeError, createCooperBridgeClient } from '../lib/cooperBridge'
+import {
+  CooperBridgeError,
+  EXTERNAL_RENDERER_PROXY_BASE,
+  createCooperBridgeClient,
+  createScopedRendererClient,
+} from '../lib/cooperBridge'
 import { COOPER_SCHEMA_VERSION, type OverrideProperty } from '../lib/cooperContract'
 import { parseCooperNodeId, sourceRefBasename, type CooperFrameState } from '../lib/cooperUi'
 import { Input } from './ui/input'
@@ -1642,7 +1647,20 @@ function CooperElementPanel({
     setBusyProp(property)
     setError(null)
     try {
-      const client = createCooperBridgeClient({ baseUrl: cooperFrame.workerBaseUrl })
+      const store = useStore.getState()
+      const useScoped = cooperFrame.workerBaseUrl === EXTERNAL_RENDERER_PROXY_BASE || Boolean(cooperFrame.canvasId)
+      if (useScoped && !cooperFrame.canvasId) {
+        setError('Missing canvas scope for external renderer override.')
+        return
+      }
+      store.bumpExternalRendererGeneration()
+      const client = useScoped
+        ? createScopedRendererClient({
+            baseUrl: cooperFrame.workerBaseUrl,
+            canvasId: cooperFrame.canvasId,
+            getActiveCanvasId: () => useStore.getState().canvas?.id,
+          })
+        : createCooperBridgeClient({ baseUrl: cooperFrame.workerBaseUrl })
       const result = await client.applyOverride({
         schemaVersion: COOPER_SCHEMA_VERSION,
         nodeId: sourceRef.nodeId,

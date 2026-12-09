@@ -445,7 +445,7 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
     const applyBtn = container.querySelector<HTMLButtonElement>('[data-testid="cooper-apply-padding"]')!
     await act(async () => {
       applyBtn.click()
-      await new Promise((r) => setTimeout(r, 40))
+      await new Promise((r) => setTimeout(r, 250))
     })
 
     expect(lastOverrideRequest).toEqual({

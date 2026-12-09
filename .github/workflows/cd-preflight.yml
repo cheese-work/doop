@@ -16,7 +16,7 @@ name: CD preflight
 # head objects, which scripts read with `git show` as data. Do not add a head checkout, a head `run:`, a secret, or
 # `persist-credentials: true`. Event data reaches scripts through `env:`, never inside a `run:` body. The c00 job holds
 # the read-only token, takes no deploy group and writes nothing on the host.
-# No `merge_group` trigger: the cheese/main ruleset has no merge queue. Add one with the queue.
+# No `merge_group` trigger: GitHub merge queue is retired.
 on:
   pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review]
