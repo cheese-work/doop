@@ -36,6 +36,8 @@ export const canvas: Catalog['canvas'] = {
   externalRendererLive: 'Ao vivo',
   externalRendererStale: 'Desatualizado',
   externalRendererStaleTitle: 'O renderizador externo está desatualizado',
+  externalRendererFrameBadge: 'Compose',
+  externalRendererFrameBadgeTitle: 'Frame de pré-visualização Compose externo',
   exportTitle: 'Exportar frames como PDF',
   export: 'Exportar',
   share: 'Compartilhar',

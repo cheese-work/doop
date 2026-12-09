@@ -37,6 +37,8 @@ export const canvas = {
   externalRendererLive: 'Live',
   externalRendererStale: 'Stale',
   externalRendererStaleTitle: 'External renderer is stale',
+  externalRendererFrameBadge: 'Compose',
+  externalRendererFrameBadgeTitle: 'External Compose preview frame',
   exportTitle: 'Export frames as a PDF',
   export: 'Export',
   share: 'Share',

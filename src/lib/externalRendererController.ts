@@ -11,10 +11,13 @@ import {
   type ScopedRendererClient,
   type ThemeMode,
 } from './api'
+import { externalRendererFrameSize } from './cooperUi'
 import { frameCenterPosition, stageViewportSize } from './framePlacement'
 import { useStore, type ExternalRendererStatus } from './store'
 
 export const EXTERNAL_RENDERER_POLL_MS = 2500
+const SYNC_ALL_GRID_COLS = 3
+const SYNC_ALL_GRID_GAP = 40
 
 export interface ExternalRendererSnapshot {
   status: ExternalRendererStatus
@@ -23,6 +26,8 @@ export interface ExternalRendererSnapshot {
   selectedPreviewId: string
   themeMode: ThemeMode
   frameId: string | null
+  frameIds: string[]
+  syncedPreviewIds: string[]
   canvasId: string | null
   revision: number | null
   updatedAtEpochMs: number | null
@@ -33,6 +38,7 @@ export interface ExternalRendererSnapshot {
 export interface ExternalRendererControllerOptions {
   fetchImpl?: typeof fetch
   createFrame?: (canvasId: string, input: Partial<Frame> & { name: string }) => Promise<Frame>
+  updateFrame?: (frameId: string, patch: Partial<Frame>) => Promise<Frame>
   getActiveCanvasId?: () => string | undefined
   pollIntervalMs?: number
 }
@@ -40,6 +46,7 @@ export interface ExternalRendererControllerOptions {
 export class ExternalRendererController {
   private readonly fetchImpl: typeof fetch
   private readonly createFrame: (canvasId: string, input: Partial<Frame> & { name: string }) => Promise<Frame>
+  private readonly updateFrame: (frameId: string, patch: Partial<Frame>) => Promise<Frame>
   private readonly getActiveCanvasId: () => string | undefined
   private readonly pollIntervalMs: number
   private readonly listeners = new Set<() => void>()
@@ -49,6 +56,7 @@ export class ExternalRendererController {
   private pendingPoll = false
   private pollTimer: ReturnType<typeof setTimeout> | null = null
   private abortController: AbortController | null = null
+  private frameIdsByPreviewId = new Map<string, string>()
 
   private state: ExternalRendererSnapshot = {
     status: 'idle',
@@ -57,6 +65,8 @@ export class ExternalRendererController {
     selectedPreviewId: '',
     themeMode: 'light',
     frameId: null,
+    frameIds: [],
+    syncedPreviewIds: [],
     canvasId: null,
     revision: null,
     updatedAtEpochMs: null,
@@ -67,6 +77,7 @@ export class ExternalRendererController {
   constructor(options: ExternalRendererControllerOptions = {}) {
     this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init))
     this.createFrame = options.createFrame ?? api.createFrame
+    this.updateFrame = options.updateFrame ?? api.updateFrame
     this.getActiveCanvasId = options.getActiveCanvasId ?? (() => useStore.getState().canvas?.id)
     this.pollIntervalMs = options.pollIntervalMs ?? EXTERNAL_RENDERER_POLL_MS
   }
@@ -116,6 +127,26 @@ export class ExternalRendererController {
     })
   }
 
+  private syncFrameSize(frameId: string, imageWidthPx: number, imageHeightPx: number) {
+    const nextSize = externalRendererFrameSize(imageWidthPx, imageHeightPx)
+    const liveFrame = useStore.getState().canvas?.frames.find((f) => f.id === frameId)
+    if (liveFrame && (liveFrame.width !== nextSize.width || liveFrame.height !== nextSize.height)) {
+      useStore.getState().patchFrameLocal(frameId, nextSize)
+      void this.updateFrame(frameId, nextSize).catch(() => {})
+    }
+  }
+
+  private activeSyncTargets(): Array<{ previewId: string; frameId: string }> {
+    const targets: Array<{ previewId: string; frameId: string }> = []
+    for (const [previewId, frameId] of this.frameIdsByPreviewId.entries()) {
+      targets.push({ previewId, frameId })
+    }
+    if (targets.length === 0 && this.state.frameId && this.state.selectedPreviewId) {
+      targets.push({ previewId: this.state.selectedPreviewId, frameId: this.state.frameId })
+    }
+    return targets
+  }
+
   setSelectedPreviewId(previewId: string) {
     this.emit({ selectedPreviewId: previewId })
   }
@@ -126,7 +157,8 @@ export class ExternalRendererController {
 
   async loadCatalog(canvasId: string): Promise<void> {
     if (!canvasId || this.getActiveCanvasId() !== canvasId) return
-    const hadFrame = this.state.frameId && this.state.canvasId === canvasId && this.state.status === 'connected'
+    const hadFrame =
+      this.activeSyncTargets().length > 0 && this.state.canvasId === canvasId && this.state.status === 'connected'
     this.emit({
       canvasId,
       busy: true,
@@ -209,41 +241,34 @@ export class ExternalRendererController {
       ])
       if (gen !== this.opGen || this.getActiveCanvasId() !== canvasId) return false
       if (!hasCompleteFileDigests(render)) {
-        this.emit({
-          status: 'error',
-          message: 'Render response is missing per-file SHA-256 digests required for safe overrides.',
-          busy: false,
-        })
-        store.setExternalRendererConnectionState('error', this.state.message, this.state.frameId)
+        const msg = 'Render response is missing per-file SHA-256 digests required for safe overrides.'
+        this.emit({ status: 'error', message: msg, busy: false })
+        store.setExternalRendererConnectionState('error', msg, this.state.frameId, this.state.frameIds)
         return false
       }
 
       const previewMeta = this.state.previews.find((p) => p.previewId === targetPreviewId)
       const canvas = useStore.getState().canvas
+      const mappedFrameId =
+        this.frameIdsByPreviewId.get(targetPreviewId) ??
+        (this.frameIdsByPreviewId.size <= 1 ? this.state.frameId : null)
       const existingFrame =
-        this.state.frameId && canvas?.frames.some((f) => f.id === this.state.frameId)
-          ? canvas.frames.find((f) => f.id === this.state.frameId)!
+        mappedFrameId && canvas?.frames.some((f) => f.id === mappedFrameId)
+          ? canvas.frames.find((f) => f.id === mappedFrameId)!
           : null
 
+      const nextSize = externalRendererFrameSize(render.imageWidthPx, render.imageHeightPx)
       let frameId = existingFrame?.id ?? null
       if (!frameId) {
-        const displayWidth = Math.max(280, Math.min(420, Math.round(render.imageWidthPx / 2)))
-        const displayHeight = Math.max(
-          320,
-          Math.round((displayWidth * render.imageHeightPx) / Math.max(1, render.imageWidthPx)),
-        )
-        const placement = frameCenterPosition(useStore.getState().viewport, stageViewportSize(), {
-          width: displayWidth,
-          height: displayHeight,
-        })
+        const placement = frameCenterPosition(useStore.getState().viewport, stageViewportSize(), nextSize)
         const created = await this.createFrame(canvasId, {
           name: previewMeta?.displayName ?? targetPreviewId.split('.').at(-1) ?? 'External Preview',
           html: '',
           x: placement.x,
           y: placement.y,
           pageId: useStore.getState().activePageId ?? undefined,
-          width: displayWidth,
-          height: displayHeight,
+          width: nextSize.width,
+          height: nextSize.height,
         })
         if (gen !== this.opGen || this.getActiveCanvasId() !== canvasId) return false
         frameId = created.id
@@ -254,9 +279,20 @@ export class ExternalRendererController {
             frames: [...latestCanvas.frames, created],
           })
         }
+      } else {
+        this.syncFrameSize(frameId, render.imageWidthPx, render.imageHeightPx)
       }
 
       if (useStore.getState().externalRendererGeneration !== storeGen) return false
+      for (const [prevId, mappedId] of this.frameIdsByPreviewId.entries()) {
+        if (mappedId === frameId && prevId !== targetPreviewId) {
+          this.frameIdsByPreviewId.delete(prevId)
+        }
+      }
+      this.frameIdsByPreviewId.set(targetPreviewId, frameId)
+      const allFrameIds = [...this.frameIdsByPreviewId.values()]
+      const syncedPreviewIds = [...this.frameIdsByPreviewId.keys()]
+
       const liveStore = useStore.getState()
       liveStore.setExternalRendererFrame(
         frameId,
@@ -267,12 +303,14 @@ export class ExternalRendererController {
       )
       liveStore.setExternalRendererTokens(tokens)
       liveStore.setExternalRendererThemeMode(targetTheme)
-      liveStore.setExternalRendererConnectionState('connected', null, frameId)
+      liveStore.setExternalRendererConnectionState('connected', null, frameId, allFrameIds)
 
       this.emit({
         status: 'connected',
         message: null,
         frameId,
+        frameIds: allFrameIds,
+        syncedPreviewIds,
         canvasId,
         revision: health.revision ?? this.state.revision,
         updatedAtEpochMs: health.updatedAtEpochMs ?? this.state.updatedAtEpochMs,
@@ -285,7 +323,199 @@ export class ExternalRendererController {
       if (gen !== this.opGen) return false
       const msg = err instanceof Error ? err.message : 'Failed to connect to external renderer.'
       this.emit({ status: 'error', message: msg, busy: false })
-      useStore.getState().setExternalRendererConnectionState('error', msg, this.state.frameId)
+      useStore.getState().setExternalRendererConnectionState('error', msg, this.state.frameId, this.state.frameIds)
+      return false
+    } finally {
+      if (gen === this.opGen) this.inFlight = false
+    }
+  }
+
+  async syncAll(canvasId: string, themeMode?: ThemeMode): Promise<boolean> {
+    if (!canvasId || this.getActiveCanvasId() !== canvasId) return false
+    const targetTheme = themeMode ?? this.state.themeMode
+
+    this.opGen += 1
+    const gen = this.opGen
+    this.clearPollTimer()
+    this.abortController?.abort()
+    this.abortController = new AbortController()
+    this.inFlight = true
+    this.pendingPoll = false
+    this.emit({
+      canvasId,
+      themeMode: targetTheme,
+      status: 'connecting',
+      message: null,
+      busy: true,
+    })
+
+    const client = this.makeClient(canvasId, this.abortController.signal)
+    const store = useStore.getState()
+    const storeGen = store.bumpExternalRendererGeneration()
+
+    try {
+      const [tokens, health, catalog] = await Promise.all([client.getTokens(), client.health(), client.previews()])
+      if (gen !== this.opGen || this.getActiveCanvasId() !== canvasId) return false
+      if (catalog.previews.length === 0) {
+        const msg = 'No previews available from external renderer.'
+        this.emit({ previews: [], status: 'error', message: msg, busy: false })
+        store.setExternalRendererConnectionState('error', msg, this.state.frameId, this.state.frameIds)
+        return false
+      }
+
+      const renderedAll = await Promise.all(
+        catalog.previews.map(async (preview) => ({
+          preview,
+          render: await client.render({
+            schemaVersion: RENDERER_SCHEMA_VERSION,
+            previewId: preview.previewId,
+            themeMode: targetTheme,
+            changedFiles: [],
+          }),
+        })),
+      )
+      if (gen !== this.opGen || this.getActiveCanvasId() !== canvasId) return false
+
+      for (const item of renderedAll) {
+        if (!hasCompleteFileDigests(item.render)) {
+          const msg = `Render response for ${item.preview.displayName} is missing per-file SHA-256 digests.`
+          this.emit({ previews: catalog.previews, status: 'error', message: msg, busy: false })
+          useStore.getState().setExternalRendererConnectionState('error', msg, this.state.frameId, this.state.frameIds)
+          return false
+        }
+      }
+
+      const canvas = useStore.getState().canvas
+      const canvasFrames = canvas?.frames ?? []
+      const toCreate: Array<{
+        preview: PreviewCatalogEntry
+        render: (typeof renderedAll)[number]['render']
+        width: number
+        height: number
+      }> = []
+      const syncedPairs: Array<{ previewId: string; frameId: string; render: (typeof renderedAll)[number]['render'] }> =
+        []
+
+      for (const item of renderedAll) {
+        const mappedId = this.frameIdsByPreviewId.get(item.preview.previewId)
+        const existing = mappedId ? canvasFrames.find((f) => f.id === mappedId) : undefined
+        const nextSize = externalRendererFrameSize(item.render.imageWidthPx, item.render.imageHeightPx)
+        if (existing) {
+          this.syncFrameSize(existing.id, item.render.imageWidthPx, item.render.imageHeightPx)
+          syncedPairs.push({ previewId: item.preview.previewId, frameId: existing.id, render: item.render })
+        } else {
+          toCreate.push({ ...item, ...nextSize })
+        }
+      }
+
+      if (toCreate.length > 0) {
+        const cols = Math.min(SYNC_ALL_GRID_COLS, toCreate.length)
+        const rowWidths: number[] = []
+        const rowHeights: number[] = []
+        for (let i = 0; i < toCreate.length; i++) {
+          const row = Math.floor(i / cols)
+          const item = toCreate[i]!
+          rowWidths[row] = (rowWidths[row] ?? 0) + (i % cols === 0 ? 0 : SYNC_ALL_GRID_GAP) + item.width
+          rowHeights[row] = Math.max(rowHeights[row] ?? 0, item.height)
+        }
+        const gridWidth = Math.max(...rowWidths)
+        const gridHeight = rowHeights.reduce((sum, h, idx) => sum + h + (idx > 0 ? SYNC_ALL_GRID_GAP : 0), 0)
+        const centerAnchor = frameCenterPosition(useStore.getState().viewport, stageViewportSize(), {
+          width: gridWidth,
+          height: gridHeight,
+        })
+        const activePageFrames = canvasFrames.filter(
+          (f) => !useStore.getState().activePageId || f.pageId === useStore.getState().activePageId,
+        )
+        const nonExternalRight = activePageFrames.reduce((maxRight, f) => Math.max(maxRight, f.x + f.width), -Infinity)
+        const overlapsExisting = activePageFrames.some(
+          (f) =>
+            centerAnchor.x < f.x + f.width &&
+            centerAnchor.x + gridWidth > f.x &&
+            centerAnchor.y < f.y + f.height &&
+            centerAnchor.y + gridHeight > f.y,
+        )
+        const originX =
+          overlapsExisting && Number.isFinite(nonExternalRight) ? nonExternalRight + SYNC_ALL_GRID_GAP : centerAnchor.x
+        const originY = centerAnchor.y
+
+        let cursorY = originY
+        for (let row = 0; row < rowHeights.length; row++) {
+          let cursorX = originX
+          for (let col = 0; col < cols; col++) {
+            const idx = row * cols + col
+            const item = toCreate[idx]
+            if (!item) break
+            const created = await this.createFrame(canvasId, {
+              name: item.preview.displayName || item.preview.composable || 'External Preview',
+              html: '',
+              x: Math.round(cursorX),
+              y: Math.round(cursorY),
+              pageId: useStore.getState().activePageId ?? undefined,
+              width: item.width,
+              height: item.height,
+            })
+            if (gen !== this.opGen || this.getActiveCanvasId() !== canvasId) return false
+            const latestCanvas = useStore.getState().canvas
+            if (latestCanvas && latestCanvas.id === canvasId && !latestCanvas.frames.some((f) => f.id === created.id)) {
+              useStore.getState().setCanvas({
+                ...latestCanvas,
+                frames: [...latestCanvas.frames, created],
+              })
+            }
+            syncedPairs.push({ previewId: item.preview.previewId, frameId: created.id, render: item.render })
+            cursorX += item.width + SYNC_ALL_GRID_GAP
+          }
+          cursorY += (rowHeights[row] ?? 0) + SYNC_ALL_GRID_GAP
+        }
+      }
+
+      if (useStore.getState().externalRendererGeneration !== storeGen) return false
+      for (const pair of syncedPairs) {
+        this.frameIdsByPreviewId.set(pair.previewId, pair.frameId)
+      }
+      const allFrameIds = [...this.frameIdsByPreviewId.values()]
+      const syncedPreviewIds = [...this.frameIdsByPreviewId.keys()]
+      const primaryFrameId = allFrameIds[0] ?? null
+      const selectedPreviewId = catalog.previews.some((p) => p.previewId === this.state.selectedPreviewId)
+        ? this.state.selectedPreviewId
+        : (catalog.previews[0]?.previewId ?? '')
+
+      const liveStore = useStore.getState()
+      for (const pair of syncedPairs) {
+        liveStore.setExternalRendererFrame(
+          pair.frameId,
+          rendererFrameStateFromRender(pair.render, {
+            workerBaseUrl: EXTERNAL_RENDERER_PROXY_BASE,
+            canvasId,
+          }),
+        )
+      }
+      liveStore.setExternalRendererTokens(tokens)
+      liveStore.setExternalRendererThemeMode(targetTheme)
+      liveStore.setExternalRendererConnectionState('connected', null, primaryFrameId, allFrameIds)
+
+      this.emit({
+        status: 'connected',
+        message: null,
+        previews: catalog.previews,
+        selectedPreviewId,
+        frameId: primaryFrameId,
+        frameIds: allFrameIds,
+        syncedPreviewIds,
+        canvasId,
+        revision: health.revision ?? catalog.revision,
+        updatedAtEpochMs: health.updatedAtEpochMs ?? catalog.updatedAtEpochMs,
+        lastSuccessAt: Date.now(),
+        busy: false,
+      })
+      this.schedulePoll(gen)
+      return true
+    } catch (err) {
+      if (gen !== this.opGen) return false
+      const msg = err instanceof Error ? err.message : 'Failed to sync all previews from external renderer.'
+      this.emit({ status: 'error', message: msg, busy: false })
+      useStore.getState().setExternalRendererConnectionState('error', msg, this.state.frameId, this.state.frameIds)
       return false
     } finally {
       if (gen === this.opGen) this.inFlight = false
@@ -294,9 +524,10 @@ export class ExternalRendererController {
 
   async pollOnce(): Promise<void> {
     const gen = this.opGen
-    const { canvasId, frameId, selectedPreviewId, status } = this.state
+    const { canvasId, frameId, frameIds, status } = this.state
+    const targets = this.activeSyncTargets()
     if (status !== 'connected' && status !== 'stale') return
-    if (!canvasId || !frameId || !selectedPreviewId) return
+    if (!canvasId || targets.length === 0) return
     if (this.getActiveCanvasId() !== canvasId) {
       this.disconnect()
       return
@@ -317,7 +548,7 @@ export class ExternalRendererController {
       if (health.lastReloadOk === false) {
         const msg = health.lastReloadError || 'Worker reload failed'
         this.emit({ status: 'stale', message: msg })
-        useStore.getState().setExternalRendererConnectionState('stale', msg, frameId)
+        useStore.getState().setExternalRendererConnectionState('stale', msg, frameId, frameIds)
         this.schedulePoll(gen)
         return
       }
@@ -331,12 +562,17 @@ export class ExternalRendererController {
 
       const storeGenBefore = useStore.getState().externalRendererGeneration
       const activeTheme = useStore.getState().externalRendererThemeMode()
-      const rendered = await client.render({
-        schemaVersion: RENDERER_SCHEMA_VERSION,
-        previewId: selectedPreviewId,
-        themeMode: activeTheme,
-        changedFiles: [],
-      })
+      const renderedTargets = await Promise.all(
+        targets.map(async (target) => ({
+          ...target,
+          rendered: await client.render({
+            schemaVersion: RENDERER_SCHEMA_VERSION,
+            previewId: target.previewId,
+            themeMode: activeTheme,
+            changedFiles: [],
+          }),
+        })),
+      )
       if (gen !== this.opGen || this.getActiveCanvasId() !== canvasId) {
         return
       }
@@ -344,31 +580,36 @@ export class ExternalRendererController {
         this.schedulePoll(gen)
         return
       }
-      if (!hasCompleteFileDigests(rendered)) {
-        const msg = 'Refresh response is missing per-file SHA-256 digests.'
-        this.emit({ status: 'stale', message: msg })
-        useStore.getState().setExternalRendererConnectionState('stale', msg, frameId)
-        this.schedulePoll(gen)
-        return
+      for (const item of renderedTargets) {
+        if (!hasCompleteFileDigests(item.rendered)) {
+          const msg = 'Refresh response is missing per-file SHA-256 digests.'
+          this.emit({ status: 'stale', message: msg })
+          useStore.getState().setExternalRendererConnectionState('stale', msg, frameId, frameIds)
+          this.schedulePoll(gen)
+          return
+        }
       }
 
       const store = useStore.getState()
-      store.patchExternalRendererFrame(frameId, {
-        themeMode: rendered.themeMode,
-        commitSha: rendered.commitSha,
-        dirtyTree: rendered.dirtyTree,
-        imageWidthPx: rendered.imageWidthPx,
-        imageHeightPx: rendered.imageHeightPx,
-        renderPngBase64: rendered.renderPngBase64,
-        sourceRefs: rendered.sourceRefs,
-        fileSha256ByPath: rendered.fileSha256ByPath ?? {},
-        telemetry: rendered.telemetry,
-      })
-      store.setExternalRendererConnectionState('connected', null, frameId)
+      for (const { frameId: targetFrameId, rendered } of renderedTargets) {
+        store.patchExternalRendererFrame(targetFrameId, {
+          themeMode: rendered.themeMode,
+          commitSha: rendered.commitSha,
+          dirtyTree: rendered.dirtyTree,
+          imageWidthPx: rendered.imageWidthPx,
+          imageHeightPx: rendered.imageHeightPx,
+          renderPngBase64: rendered.renderPngBase64,
+          sourceRefs: rendered.sourceRefs,
+          fileSha256ByPath: rendered.fileSha256ByPath ?? {},
+          telemetry: rendered.telemetry,
+        })
+        this.syncFrameSize(targetFrameId, rendered.imageWidthPx, rendered.imageHeightPx)
+      }
+      store.setExternalRendererConnectionState('connected', null, frameId, frameIds)
       this.emit({
         status: 'connected',
         message: null,
-        themeMode: rendered.themeMode,
+        themeMode: renderedTargets[0]?.rendered.themeMode ?? activeTheme,
         revision: nextRev,
         updatedAtEpochMs: nextEpoch,
         lastSuccessAt: Date.now(),
@@ -382,11 +623,11 @@ export class ExternalRendererController {
         (err.httpStatus === 401 || err.httpStatus === 403 || err.httpStatus === 404)
       ) {
         this.emit({ status: 'error', message: msg })
-        useStore.getState().setExternalRendererConnectionState('error', msg, frameId)
+        useStore.getState().setExternalRendererConnectionState('error', msg, frameId, frameIds)
         return
       }
       this.emit({ status: 'stale', message: msg })
-      useStore.getState().setExternalRendererConnectionState('stale', msg, frameId)
+      useStore.getState().setExternalRendererConnectionState('stale', msg, frameId, frameIds)
       this.schedulePoll(gen)
     } finally {
       if (gen === this.opGen) {
@@ -408,18 +649,24 @@ export class ExternalRendererController {
     this.abortController = null
     this.inFlight = false
     this.pendingPoll = false
-    const frameId = this.state.frameId
+    const toClear = new Set<string>(this.frameIdsByPreviewId.values())
+    for (const id of this.state.frameIds) toClear.add(id)
+    if (this.state.frameId) toClear.add(this.state.frameId)
+    this.frameIdsByPreviewId.clear()
+
     const store = useStore.getState()
-    if (frameId) {
-      store.setExternalRendererFrame(frameId, null)
+    for (const id of toClear) {
+      store.setExternalRendererFrame(id, null)
     }
     store.setExternalRendererTokens(null)
-    store.setExternalRendererConnectionState('idle', null, null)
+    store.setExternalRendererConnectionState('idle', null, null, [])
     store.bumpExternalRendererGeneration()
     this.emit({
       status: 'idle',
       message: null,
       frameId: null,
+      frameIds: [],
+      syncedPreviewIds: [],
       revision: null,
       updatedAtEpochMs: null,
       busy: false,

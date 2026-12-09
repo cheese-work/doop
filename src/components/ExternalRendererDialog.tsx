@@ -136,15 +136,26 @@ export function ExternalRendererDialog({
           Close
         </Button>
         {snap.status !== 'unavailable' && (
-          <Button
-            type="button"
-            variant="primary"
-            disabled={snap.busy || !snap.selectedPreviewId}
-            data-testid="external-renderer-connect-btn"
-            onClick={() => void controller.connect(canvasId)}
-          >
-            {snap.status === 'connecting' ? 'Connecting…' : isConnected ? 'Refresh' : 'Connect'}
-          </Button>
+          <>
+            <Button
+              type="button"
+              variant="default"
+              disabled={snap.busy || snap.previews.length === 0}
+              data-testid="external-renderer-sync-all-btn"
+              onClick={() => void controller.syncAll(canvasId)}
+            >
+              {snap.previews.length > 0 ? `Sync All (${snap.previews.length})` : 'Sync All Previews'}
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              disabled={snap.busy || !snap.selectedPreviewId}
+              data-testid="external-renderer-connect-btn"
+              onClick={() => void controller.connect(canvasId)}
+            >
+              {snap.status === 'connecting' ? 'Connecting…' : isConnected ? 'Refresh' : 'Connect'}
+            </Button>
+          </>
         )}
       </ModalActions>
     </Modal>

@@ -16,10 +16,13 @@ import {
 import {
   cooperFrameStateFromRender,
   cooperSelectorForNode,
+  externalRendererFrameSize,
   formatComposeTokenKey,
   formatSourceRef,
   normalizeComposeTokenEntry,
+  sourceRefDisplayRect,
 } from '../src/lib/cooperUi'
+import { resolveSourceAtDisplayPoint } from '../src/lib/cooperBridge'
 
 const addCommentMock = vi.fn(
   (
@@ -334,10 +337,50 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
       ),
     )
 
-    /* Compose frame renders PNG + hit overlay with zero iframe; web frame keeps its iframe */
+    /* Compose frame renders PNG (object-contain) + hit overlay + neutral title badge with zero iframe; web frame keeps its iframe without badge */
+    const composeImg = container.querySelector<HTMLImageElement>('[data-testid="cooper-compose-image"]')
+    expect(composeImg).not.toBeNull()
+    expect(composeImg?.className).toContain('object-contain')
+    expect(composeImg?.className).not.toContain('object-fill')
+    expect(container.querySelectorAll('[data-testid="external-renderer-frame-badge"]')).toHaveLength(1)
+    expect(container.querySelector('[data-testid="external-renderer-frame-badge"]')?.textContent).toBe('Compose')
     expect(container.querySelector('[data-testid="cooper-compose-surface"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="cooper-hit-overlay"]')).not.toBeNull()
     expect(container.querySelectorAll('iframe[data-doop-frame]').length).toBe(1)
+
+    /* Proportional density auto-size preserves wide preview ratios (e.g. 1000x397) and object-contain hit-testing */
+    const bannerSize = externalRendererFrameSize(1000, 397)
+    expect(bannerSize).toEqual({ width: 364, height: 145 })
+    expect(
+      resolveSourceAtDisplayPoint(
+        182,
+        72,
+        364,
+        145,
+        [
+          {
+            ...CARD_REF,
+            boundsPx: { left: 0, top: 0, right: 1000, bottom: 397 },
+            imageWidthPx: 1000,
+            imageHeightPx: 397,
+          },
+        ],
+        1000,
+        397,
+      )?.nodeId,
+    ).toBe(CARD_REF.nodeId)
+    expect(
+      sourceRefDisplayRect(
+        {
+          ...CARD_REF,
+          boundsPx: { left: 0, top: 0, right: 1000, bottom: 397 },
+          imageWidthPx: 1000,
+          imageHeightPx: 397,
+        },
+        364,
+        320,
+      ),
+    ).toMatchObject({ x: 0, width: 364 })
 
     /* Click Compose surface with Comment tool at display (100, 100) -> PNG (200, 200) -> BurstCard */
     const surfaces = container.querySelectorAll<HTMLElement>('[data-frame-surface]')
@@ -437,11 +480,26 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
 
     expect(container.querySelector('[data-testid="cooper-element-panel"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="cooper-element-source-ref"]')?.textContent).toBe('Screen.kt:18')
+    expect(container.querySelector('[data-testid="cooper-override-guidance"]')).not.toBeNull()
 
-    /* OWNED apply updates PNG, SHA-256, applied overrides, and latency badge */
+    /* Inputs start empty with placeholders instead of misleading hardcoded defaults */
     const paddingInput = container.querySelector<HTMLInputElement>('[data-testid="cooper-override-padding"]')!
-    setInputValue(paddingInput, '24.dp')
+    const spacingInput = container.querySelector<HTMLInputElement>('[data-testid="cooper-override-spacing"]')!
+    expect(paddingInput.value).toBe('')
+    expect(spacingInput.value).toBe('')
+
+    /* Invalid dp input fails client-side validation cleanly without dispatching /override */
+    setInputValue(paddingInput, '12.5.dp')
     const applyBtn = container.querySelector<HTMLButtonElement>('[data-testid="cooper-apply-padding"]')!
+    await act(async () => {
+      applyBtn.click()
+      await Promise.resolve()
+    })
+    expect(container.querySelector('[data-testid="cooper-override-error"]')?.textContent).toMatch(/integer dp literal/i)
+    expect(lastOverrideRequest).toBeNull()
+
+    /* Bare integer dp input normalizes ('24' -> '24.dp') and OWNED apply updates PNG, SHA-256, applied overrides, and latency badge */
+    setInputValue(paddingInput, '24')
     await act(async () => {
       applyBtn.click()
       await new Promise((r) => setTimeout(r, 40))
@@ -452,12 +510,47 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
       value: '24.dp',
       nodeId: CARD_REF.nodeId,
     })
+    expect(paddingInput.value).toBe('24.dp')
     const afterOwned = useStore.getState().cooperFrames['f-compose']!
     expect(afterOwned.renderPngBase64).toBe(PNG_UPDATED)
     expect(afterOwned.fileSha256ByPath[CARD_REF.file]).toBe(SHA_UPDATED)
     expect(afterOwned.appliedOverridesByNodeId[CARD_REF.nodeId]?.padding).toBe('24.dp')
     expect(container.querySelector('[data-testid="cooper-fast-path-ms"]')?.textContent).toContain('84 ms')
     expect(container.querySelector('[data-testid="cooper-non-editable-badge"]')).toBeNull()
+
+    /* Pre-applied alignment sends full Compose Alignment.* qualifier */
+    useStore.getState().patchCooperFrame('f-compose', {
+      appliedOverridesByNodeId: {
+        ...useStore.getState().cooperFrames['f-compose']!.appliedOverridesByNodeId,
+        [CARD_REF.nodeId]: {
+          ...useStore.getState().cooperFrames['f-compose']!.appliedOverridesByNodeId[CARD_REF.nodeId],
+          alignment: 'Alignment.CenterHorizontally',
+        },
+      },
+    })
+    act(() => {
+      root.render(
+        <TooltipProvider>
+          <ElementPanel frame={composeFrame} selector={cooperSelectorForNode(OUTER_REF.nodeId)} />
+        </TooltipProvider>,
+      )
+    })
+    act(() => {
+      root.render(
+        <TooltipProvider>
+          <ElementPanel frame={composeFrame} selector={selector} />
+        </TooltipProvider>,
+      )
+    })
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="cooper-apply-alignment"]')!.click()
+      await new Promise((r) => setTimeout(r, 40))
+    })
+    expect(lastOverrideRequest).toEqual({
+      property: 'alignment',
+      value: 'Alignment.CenterHorizontally',
+      nodeId: CARD_REF.nodeId,
+    })
 
     /* All 6 non-OWNED outcomes render fail-closed non-editable badge with zero state mutation */
     const nonOwnedOutcomes = PATCH_OUTCOMES.filter((outcome) => outcome !== 'OWNED')
