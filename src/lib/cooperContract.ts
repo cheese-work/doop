@@ -53,6 +53,7 @@ export const RenderResponseSchema = z.object({
   renderPngBase64: z.string().min(1),
   sourceRefs: z.array(SourceRefSchema),
   telemetry: TelemetryRecordSchema,
+  fileSha256ByPath: z.record(z.string().min(1), Sha256Hex).optional(),
 })
 export type RenderResponse = z.infer<typeof RenderResponseSchema>
 
@@ -153,10 +154,33 @@ export const ProofManifestSchema = z.object({
 })
 export type ProofManifest = z.infer<typeof ProofManifestSchema>
 
+export const PreviewCatalogEntrySchema = z.object({
+  previewId: z.string().trim().min(1),
+  displayName: z.string().trim().min(1),
+  file: z.string().trim().min(1),
+  composable: z.string().trim().min(1),
+  supportedThemes: z.array(ThemeModeSchema),
+  isFallback: z.boolean().optional(),
+})
+export type PreviewCatalogEntry = z.infer<typeof PreviewCatalogEntrySchema>
+
+export const PreviewsResponseSchema = z.object({
+  schemaVersion: CooperSchemaVersionSchema,
+  revision: NonNegInt,
+  updatedAtEpochMs: NonNegInt,
+  previews: z.array(PreviewCatalogEntrySchema),
+})
+export type PreviewsResponse = z.infer<typeof PreviewsResponseSchema>
+
 export const HealthResponseSchema = z.object({
   schemaVersion: CooperSchemaVersionSchema,
   status: z.string().trim().min(1),
   irPluginEnabled: z.boolean(),
   nonRootUid: NonNegInt,
+  revision: NonNegInt.optional(),
+  updatedAtEpochMs: NonNegInt.optional(),
+  previewCount: NonNegInt.optional(),
+  lastReloadOk: z.boolean().optional(),
+  lastReloadError: z.string().nullable().optional(),
 })
 export type HealthResponse = z.infer<typeof HealthResponseSchema>
