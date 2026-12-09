@@ -12,6 +12,7 @@ import {
   type ThemeMode,
 } from './api'
 import { externalRendererFrameSize } from './cooperUi'
+import { renderPreviewsSequentially } from './rendererSyncSequence'
 import { frameCenterPosition, stageViewportSize } from './framePlacement'
 import { useStore, type ExternalRendererStatus } from './store'
 
@@ -363,8 +364,9 @@ export class ExternalRendererController {
         return false
       }
 
-      const renderedAll = await Promise.all(
-        catalog.previews.map(async (preview) => ({
+      const renderedAll = await renderPreviewsSequentially(
+        catalog.previews,
+        async (preview) => ({
           preview,
           render: await client.render({
             schemaVersion: RENDERER_SCHEMA_VERSION,
@@ -372,7 +374,11 @@ export class ExternalRendererController {
             themeMode: targetTheme,
             changedFiles: [],
           }),
-        })),
+        }),
+        (done, total) => {
+          if (gen !== this.opGen) return
+          this.emit({ status: 'connecting', message: `Syncing ${done}/${total}...`, busy: true })
+        },
       )
       if (gen !== this.opGen || this.getActiveCanvasId() !== canvasId) return false
 
