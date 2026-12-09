@@ -29,6 +29,7 @@ pages:
       - external-renderer-theme-light: 'Light theme radio toggle matching renderer UI mode'
       - external-renderer-theme-dark: 'Dark theme radio toggle matching renderer UI mode'
       - external-renderer-connect-btn: 'Connect / Refresh action button'
+      - external-renderer-sync-all-btn: 'Sync All Previews action button laying out all catalog previews on the canvas'
       - external-renderer-disconnect-btn: 'Disconnect action button cancelling polling and halting future requests'
     remove: []
   - id: canvas-connected-frame-status
@@ -37,5 +38,6 @@ pages:
       - frame-comments-layer
       - frame-viewport-zoom
     change:
+      - external-renderer-frame-badge: 'Vendor-neutral frame-type badge on external renderer frame title bar'
       - external-renderer-stale-badge: 'Visible Stale badge on connected frame title when poll/refresh fails, keeping prior pixels and drafts intact'
     remove: []
