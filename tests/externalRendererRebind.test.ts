@@ -200,6 +200,41 @@ describe('External Renderer rebinds a live frame by preview id after reload', ()
     expect(useStore.getState().canvas?.frames.filter((f) => f.externalPreviewId === PREVIEW_ID)).toHaveLength(1)
   })
 
+  it('a second viewer of the same canvas rebinds the existing frame by preview id on Sync All', async () => {
+    const existing: Frame = {
+      id: 'f-second-viewer',
+      canvasId: 'c-ext-1',
+      name: 'Shared Label',
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 400,
+      html: '',
+      createdAt: 1,
+      updatedAt: 1,
+      updatedBy: 'Tester',
+      externalPreviewId: PREVIEW_ID,
+    }
+    useStore.getState().setCanvas(canvasWith([existing]))
+
+    const createFrame = vi.fn(async (): Promise<Frame> => {
+      throw new Error('createFrame must not run for a second viewer')
+    })
+    const secondViewer = new ExternalRendererController({
+      fetchImpl: fakeRendererFetch(),
+      createFrame,
+      getActiveCanvasId: () => 'c-ext-1',
+      pollIntervalMs: 1_000_000,
+    })
+
+    const ok = await secondViewer.syncAll('c-ext-1', 'light')
+
+    expect(ok).toBe(true)
+    expect(createFrame).not.toHaveBeenCalled()
+    expect(secondViewer.snapshot().frameIds).toEqual(['f-second-viewer'])
+    expect(useStore.getState().canvas?.frames.filter((f) => f.externalPreviewId === PREVIEW_ID)).toHaveLength(1)
+  })
+
   it('Sync All creates new frames carrying their preview id', async () => {
     useStore.getState().setCanvas(canvasWith([]))
     const createFrame = vi.fn(async (canvasId: string, input: Partial<Frame> & { name: string }): Promise<Frame> => ({
