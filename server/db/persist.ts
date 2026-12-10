@@ -1566,6 +1566,7 @@ function commentFromRow(
     ...(row.frameId != null ? { frameId: row.frameId } : {}),
     ...(row.elementId != null ? { elementId: row.elementId } : {}),
     ...(row.elementOrigin != null ? { elementOrigin: row.elementOrigin } : {}),
+    ...(row.sourceRef != null ? { sourceRef: row.sourceRef } : {}),
     snippet: row.snippet,
     ...(row.pageId != null ? { pageId: row.pageId } : {}),
     ...(row.x != null ? { x: row.x } : {}),
@@ -1599,6 +1600,7 @@ function commentRow(c: ElementComment) {
     frameId: c.frameId ?? null,
     elementId: c.elementId ?? null,
     elementOrigin: c.elementOrigin ?? null,
+    sourceRef: c.sourceRef ?? null,
     /* the pre-element-id anchor is spent once the comment is saved again */
     selector: null,
     snippet: c.snippet,
@@ -1661,6 +1663,7 @@ async function upsertComment(row: ReturnType<typeof commentRow>): Promise<void> 
         frameId: row.frameId,
         elementId: row.elementId,
         elementOrigin: row.elementOrigin,
+        sourceRef: row.sourceRef,
         selector: row.selector,
         snippet: row.snippet,
         pageId: row.pageId,

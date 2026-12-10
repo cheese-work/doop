@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ElementComment } from '../../shared/types'
+import type { ElementComment, SourceRef } from '../../shared/types'
 import { colorFor } from '../../shared/types'
 import { canvasPages } from '../../shared/pages'
 import { isCanvasComment, type CanvasComment } from '../../shared/comments'
@@ -23,6 +23,7 @@ export interface CanvasComposeAt {
    *  along x to stay on the stage (src/lib/composerPlacement.ts) */
   placement: ComposerPlacement
   at: number
+  sourceRef?: SourceRef
 }
 
 /* the composer hangs off its anchor point and counter-scales from it, so it
@@ -198,7 +199,12 @@ export function CanvasComments({
             className={cn('absolute -top-[13px]', composeAt.placement.side === 'left' ? 'right-[20px]' : 'left-[20px]')}
             style={composeAt.placement.shift ? { transform: `translateX(${composeAt.placement.shift}px)` } : undefined}
           >
-            <CommentComposer placeholder={t('stage.commentHere')} onSubmit={post} onCancel={close} />
+            <CommentComposer
+              placeholder={t('stage.commentHere')}
+              sourceRef={composeAt.sourceRef}
+              onSubmit={post}
+              onCancel={close}
+            />
           </div>
         </div>
       )}
