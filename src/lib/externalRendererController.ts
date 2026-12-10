@@ -12,6 +12,7 @@ import {
   type ThemeMode,
 } from './api'
 import { externalRendererFrameSize } from './cooperUi'
+import { renderPreviewsSequentially } from './rendererSyncSequence'
 import { frameCenterPosition, stageViewportSize } from './framePlacement'
 import { useStore, type ExternalRendererStatus } from './store'
 
@@ -363,8 +364,19 @@ export class ExternalRendererController {
         return false
       }
 
-      const renderedAll = await Promise.all(
-        catalog.previews.map(async (preview) => ({
+      type SyncRender = Awaited<ReturnType<typeof client.render>>
+      const cols = Math.min(SYNC_ALL_GRID_COLS, catalog.previews.length)
+      const rowTops: number[] = []
+      const rowNextX: number[] = []
+      const rowHeights: number[] = []
+      let originX = 0
+      let originY = 0
+      let newIndex = 0
+      const syncedPairs: Array<{ previewId: string; frameId: string; render: SyncRender }> = []
+
+      await renderPreviewsSequentially(
+        catalog.previews,
+        async (preview) => ({
           preview,
           render: await client.render({
             schemaVersion: RENDERER_SCHEMA_VERSION,
@@ -372,103 +384,97 @@ export class ExternalRendererController {
             themeMode: targetTheme,
             changedFiles: [],
           }),
-        })),
+        }),
+        (done, total) => {
+          if (gen !== this.opGen) return
+          this.emit({ status: 'connecting', message: `Syncing ${done}/${total}...`, busy: true })
+        },
+        // Each frame is placed as soon as its own render lands, so a later failure keeps earlier frames.
+        async (_preview, item) => {
+          if (gen !== this.opGen || this.getActiveCanvasId() !== canvasId) return false
+          if (!hasCompleteFileDigests(item.render)) {
+            throw new Error(`Render response for ${item.preview.displayName} is missing per-file SHA-256 digests.`)
+          }
+          const canvasFrames = useStore.getState().canvas?.frames ?? []
+          const mappedId = this.frameIdsByPreviewId.get(item.preview.previewId)
+          const existing = mappedId ? canvasFrames.find((f) => f.id === mappedId) : undefined
+          if (existing) {
+            this.syncFrameSize(existing.id, item.render.imageWidthPx, item.render.imageHeightPx)
+            useStore
+              .getState()
+              .setExternalRendererFrame(
+                existing.id,
+                rendererFrameStateFromRender(item.render, { workerBaseUrl: EXTERNAL_RENDERER_PROXY_BASE, canvasId }),
+              )
+            syncedPairs.push({ previewId: item.preview.previewId, frameId: existing.id, render: item.render })
+            return true
+          }
+
+          const size = externalRendererFrameSize(item.render.imageWidthPx, item.render.imageHeightPx)
+          const row = Math.floor(newIndex / cols)
+          const col = newIndex % cols
+          if (newIndex === 0) {
+            // The grid's anchor comes from the first frame's size; later cells cannot move it.
+            const centerAnchor = frameCenterPosition(useStore.getState().viewport, stageViewportSize(), size)
+            const activePageFrames = canvasFrames.filter(
+              (f) => !useStore.getState().activePageId || f.pageId === useStore.getState().activePageId,
+            )
+            const nonExternalRight = activePageFrames.reduce(
+              (maxRight, f) => Math.max(maxRight, f.x + f.width),
+              -Infinity,
+            )
+            const overlapsExisting = activePageFrames.some(
+              (f) =>
+                centerAnchor.x < f.x + f.width &&
+                centerAnchor.x + size.width > f.x &&
+                centerAnchor.y < f.y + f.height &&
+                centerAnchor.y + size.height > f.y,
+            )
+            originX =
+              overlapsExisting && Number.isFinite(nonExternalRight)
+                ? nonExternalRight + SYNC_ALL_GRID_GAP
+                : centerAnchor.x
+            originY = centerAnchor.y
+          }
+          if (col === 0) {
+            // Rows render in order, so the previous row's height is final when this row starts.
+            rowTops[row] =
+              row === 0 ? originY : (rowTops[row - 1] ?? 0) + (rowHeights[row - 1] ?? 0) + SYNC_ALL_GRID_GAP
+            rowNextX[row] = originX
+            rowHeights[row] = 0
+          }
+          const x = rowNextX[row] ?? originX
+          const y = rowTops[row] ?? originY
+          const created = await this.createFrame(canvasId, {
+            name: item.preview.displayName || item.preview.composable || 'External Preview',
+            html: '',
+            x: Math.round(x),
+            y: Math.round(y),
+            pageId: useStore.getState().activePageId ?? undefined,
+            width: size.width,
+            height: size.height,
+          })
+          newIndex += 1
+          rowHeights[row] = Math.max(rowHeights[row] ?? 0, size.height)
+          rowNextX[row] = x + size.width + SYNC_ALL_GRID_GAP
+          if (gen !== this.opGen || this.getActiveCanvasId() !== canvasId) return false
+          const latestCanvas = useStore.getState().canvas
+          if (latestCanvas && latestCanvas.id === canvasId && !latestCanvas.frames.some((f) => f.id === created.id)) {
+            useStore.getState().setCanvas({ ...latestCanvas, frames: [...latestCanvas.frames, created] })
+          }
+          // Record the frame now so it survives a later render failure.
+          this.frameIdsByPreviewId.set(item.preview.previewId, created.id)
+          useStore
+            .getState()
+            .setExternalRendererFrame(
+              created.id,
+              rendererFrameStateFromRender(item.render, { workerBaseUrl: EXTERNAL_RENDERER_PROXY_BASE, canvasId }),
+            )
+          syncedPairs.push({ previewId: item.preview.previewId, frameId: created.id, render: item.render })
+          return true
+        },
       )
       if (gen !== this.opGen || this.getActiveCanvasId() !== canvasId) return false
-
-      for (const item of renderedAll) {
-        if (!hasCompleteFileDigests(item.render)) {
-          const msg = `Render response for ${item.preview.displayName} is missing per-file SHA-256 digests.`
-          this.emit({ previews: catalog.previews, status: 'error', message: msg, busy: false })
-          useStore.getState().setExternalRendererConnectionState('error', msg, this.state.frameId, this.state.frameIds)
-          return false
-        }
-      }
-
-      const canvas = useStore.getState().canvas
-      const canvasFrames = canvas?.frames ?? []
-      const toCreate: Array<{
-        preview: PreviewCatalogEntry
-        render: (typeof renderedAll)[number]['render']
-        width: number
-        height: number
-      }> = []
-      const syncedPairs: Array<{ previewId: string; frameId: string; render: (typeof renderedAll)[number]['render'] }> =
-        []
-
-      for (const item of renderedAll) {
-        const mappedId = this.frameIdsByPreviewId.get(item.preview.previewId)
-        const existing = mappedId ? canvasFrames.find((f) => f.id === mappedId) : undefined
-        const nextSize = externalRendererFrameSize(item.render.imageWidthPx, item.render.imageHeightPx)
-        if (existing) {
-          this.syncFrameSize(existing.id, item.render.imageWidthPx, item.render.imageHeightPx)
-          syncedPairs.push({ previewId: item.preview.previewId, frameId: existing.id, render: item.render })
-        } else {
-          toCreate.push({ ...item, ...nextSize })
-        }
-      }
-
-      if (toCreate.length > 0) {
-        const cols = Math.min(SYNC_ALL_GRID_COLS, toCreate.length)
-        const rowWidths: number[] = []
-        const rowHeights: number[] = []
-        for (let i = 0; i < toCreate.length; i++) {
-          const row = Math.floor(i / cols)
-          const item = toCreate[i]!
-          rowWidths[row] = (rowWidths[row] ?? 0) + (i % cols === 0 ? 0 : SYNC_ALL_GRID_GAP) + item.width
-          rowHeights[row] = Math.max(rowHeights[row] ?? 0, item.height)
-        }
-        const gridWidth = Math.max(...rowWidths)
-        const gridHeight = rowHeights.reduce((sum, h, idx) => sum + h + (idx > 0 ? SYNC_ALL_GRID_GAP : 0), 0)
-        const centerAnchor = frameCenterPosition(useStore.getState().viewport, stageViewportSize(), {
-          width: gridWidth,
-          height: gridHeight,
-        })
-        const activePageFrames = canvasFrames.filter(
-          (f) => !useStore.getState().activePageId || f.pageId === useStore.getState().activePageId,
-        )
-        const nonExternalRight = activePageFrames.reduce((maxRight, f) => Math.max(maxRight, f.x + f.width), -Infinity)
-        const overlapsExisting = activePageFrames.some(
-          (f) =>
-            centerAnchor.x < f.x + f.width &&
-            centerAnchor.x + gridWidth > f.x &&
-            centerAnchor.y < f.y + f.height &&
-            centerAnchor.y + gridHeight > f.y,
-        )
-        const originX =
-          overlapsExisting && Number.isFinite(nonExternalRight) ? nonExternalRight + SYNC_ALL_GRID_GAP : centerAnchor.x
-        const originY = centerAnchor.y
-
-        let cursorY = originY
-        for (let row = 0; row < rowHeights.length; row++) {
-          let cursorX = originX
-          for (let col = 0; col < cols; col++) {
-            const idx = row * cols + col
-            const item = toCreate[idx]
-            if (!item) break
-            const created = await this.createFrame(canvasId, {
-              name: item.preview.displayName || item.preview.composable || 'External Preview',
-              html: '',
-              x: Math.round(cursorX),
-              y: Math.round(cursorY),
-              pageId: useStore.getState().activePageId ?? undefined,
-              width: item.width,
-              height: item.height,
-            })
-            if (gen !== this.opGen || this.getActiveCanvasId() !== canvasId) return false
-            const latestCanvas = useStore.getState().canvas
-            if (latestCanvas && latestCanvas.id === canvasId && !latestCanvas.frames.some((f) => f.id === created.id)) {
-              useStore.getState().setCanvas({
-                ...latestCanvas,
-                frames: [...latestCanvas.frames, created],
-              })
-            }
-            syncedPairs.push({ previewId: item.preview.previewId, frameId: created.id, render: item.render })
-            cursorX += item.width + SYNC_ALL_GRID_GAP
-          }
-          cursorY += (rowHeights[row] ?? 0) + SYNC_ALL_GRID_GAP
-        }
-      }
 
       if (useStore.getState().externalRendererGeneration !== storeGen) return false
       for (const pair of syncedPairs) {

@@ -91,8 +91,8 @@ const SHA_UPDATED = 'b'.repeat(64)
 const OUTER_REF: SourceRef = {
   file: 'app/src/main/java/com/example/ui/Screen.kt',
   line: 10,
-  composable: 'ScreenRoot',
-  nodeId: 'Screen.kt:10:ScreenRoot#0',
+  composable: 'Column',
+  nodeId: 'Screen.kt:10:Column#0',
   boundsPx: { left: 0, top: 0, right: 600, bottom: 800 },
   imageWidthPx: 600,
   imageHeightPx: 800,
@@ -484,9 +484,10 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
 
     /* Inputs start empty with placeholders instead of misleading hardcoded defaults */
     const paddingInput = container.querySelector<HTMLInputElement>('[data-testid="cooper-override-padding"]')!
-    const spacingInput = container.querySelector<HTMLInputElement>('[data-testid="cooper-override-spacing"]')!
     expect(paddingInput.value).toBe('')
-    expect(spacingInput.value).toBe('')
+    /* BurstCard is a leaf: Spacing and Alignment are not offered, Padding still is */
+    expect(container.querySelector('[data-testid="cooper-override-spacing"]')).toBeNull()
+    expect(container.textContent).toContain('Spacing and Alignment apply to layout containers only.')
 
     /* Invalid dp input fails client-side validation cleanly without dispatching /override */
     setInputValue(paddingInput, '12.5.dp')
@@ -522,8 +523,8 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
     useStore.getState().patchCooperFrame('f-compose', {
       appliedOverridesByNodeId: {
         ...useStore.getState().cooperFrames['f-compose']!.appliedOverridesByNodeId,
-        [CARD_REF.nodeId]: {
-          ...useStore.getState().cooperFrames['f-compose']!.appliedOverridesByNodeId[CARD_REF.nodeId],
+        [OUTER_REF.nodeId]: {
+          ...useStore.getState().cooperFrames['f-compose']!.appliedOverridesByNodeId[OUTER_REF.nodeId],
           alignment: 'Alignment.CenterHorizontally',
         },
       },
@@ -538,7 +539,7 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
     act(() => {
       root.render(
         <TooltipProvider>
-          <ElementPanel frame={composeFrame} selector={selector} />
+          <ElementPanel frame={composeFrame} selector={cooperSelectorForNode(OUTER_REF.nodeId)} />
         </TooltipProvider>,
       )
     })
@@ -549,19 +550,26 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
     expect(lastOverrideRequest).toEqual({
       property: 'alignment',
       value: 'Alignment.CenterHorizontally',
-      nodeId: CARD_REF.nodeId,
+      nodeId: OUTER_REF.nodeId,
     })
 
+    act(() => {
+      root.render(
+        <TooltipProvider>
+          <ElementPanel frame={composeFrame} selector={selector} />
+        </TooltipProvider>,
+      )
+    })
     /* All 6 non-OWNED outcomes render fail-closed non-editable badge with zero state mutation */
     const nonOwnedOutcomes = PATCH_OUTCOMES.filter((outcome) => outcome !== 'OWNED')
     expect(nonOwnedOutcomes).toHaveLength(6)
     for (const outcome of nonOwnedOutcomes) {
       nextOverrideOutcome = outcome
-      const spacingInput = container.querySelector<HTMLInputElement>('[data-testid="cooper-override-spacing"]')!
-      setInputValue(spacingInput, '20.dp')
-      const applySpacing = container.querySelector<HTMLButtonElement>('[data-testid="cooper-apply-spacing"]')!
+      const paddingOverride = container.querySelector<HTMLInputElement>('[data-testid="cooper-override-padding"]')!
+      setInputValue(paddingOverride, '20.dp')
+      const applyPadding = container.querySelector<HTMLButtonElement>('[data-testid="cooper-apply-padding"]')!
       await act(async () => {
-        applySpacing.click()
+        applyPadding.click()
         await new Promise((r) => setTimeout(r, 40))
       })
 
@@ -574,7 +582,7 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
       const live = useStore.getState().cooperFrames['f-compose']!
       expect(live.renderPngBase64).toBe(PNG_UPDATED)
       expect(live.fileSha256ByPath[CARD_REF.file]).toBe(SHA_UPDATED)
-      expect(live.appliedOverridesByNodeId[CARD_REF.nodeId]?.spacing).toBeUndefined()
+      expect(live.appliedOverridesByNodeId[CARD_REF.nodeId]?.padding).toBe('24.dp')
     }
   })
 
