@@ -1,0 +1,43 @@
+# UI admission sheet for External Renderer Connect surface and live frame state.
+# Design-lock waiver approved on decision 91746db7-0b05-4331-9b60-5ec6bec2ac4e
+# (answer 5fd83ae1-5031-46fa-b06f-f2f136aa3da7, quote comment 01a25667-7a16-7be7-b7e9-592491756975).
+issue: external-renderer-connect
+design: waiver 01a25667-7a16-7be7-b7e9-592491756975
+pages:
+  - id: canvas-toolbar-and-mobile-actions
+    url: /c/<canvas-id> (Desktop TopBar and Mobile actions sheet)
+    keep:
+      - desktop-topbar-import
+      - mobile-actions-sheet
+      - data-doop-frame
+      - data-frame-surface
+      - data-frame-title
+    change:
+      - external-renderer-trigger: 'Desktop top-bar pill button opening Connect External Renderer dialog (with Live/Stale badge when active)'
+      - mobile-external-renderer-trigger: 'Mobile actions sheet entry opening Connect External Renderer dialog (with Live/Stale badge when active)'
+    remove: []
+  - id: external-renderer-connect-dialog
+    url: /c/<canvas-id> (Connect External Renderer modal)
+    keep:
+      - canvas-stage
+      - element-panel-design-tab
+      - tokens-panel
+    change:
+      - external-renderer-dialog: 'Neutral dialog backed by Modal/Field/Select/Button/Badge/Note primitives'
+      - external-renderer-status-badge: 'Connection lifecycle badge (Ready, Connecting, Connected, Stale, Error, Not configured)'
+      - external-renderer-preview-select: 'Allowlisted catalog selector populated from /api/external-renderer/previews'
+      - external-renderer-theme-light: 'Light theme radio toggle matching renderer UI mode'
+      - external-renderer-theme-dark: 'Dark theme radio toggle matching renderer UI mode'
+      - external-renderer-connect-btn: 'Connect / Refresh action button'
+      - external-renderer-sync-all-btn: 'Sync All Previews action button laying out all catalog previews on the canvas'
+      - external-renderer-disconnect-btn: 'Disconnect action button cancelling polling and halting future requests'
+    remove: []
+  - id: canvas-connected-frame-status
+    url: /c/<canvas-id> (Connected frame title bar, Inspector, and Tokens)
+    keep:
+      - frame-comments-layer
+      - frame-viewport-zoom
+    change:
+      - external-renderer-frame-badge: 'Vendor-neutral frame-type badge on external renderer frame title bar'
+      - external-renderer-stale-badge: 'Visible Stale badge on connected frame title when poll/refresh fails, keeping prior pixels and drafts intact'
+    remove: []
