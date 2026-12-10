@@ -26,7 +26,6 @@ const {
   liveEvidence,
   diagnose,
   slotCandidate,
-  c00QueuedMinutes,
 } = watch as {
   c00Host: (env: Record<string, string | undefined>) => string
   confirmedSinceSlot: (f: { evidences: Array<Record<string, unknown> | null>; slotMs: number; sha: string }) => {
@@ -54,7 +53,6 @@ const {
     slotMs: number,
     deployedSha?: string | null,
   ) => { sha: string; runId: number; createdMs: number } | null
-  c00QueuedMinutes: (jobs: Record<string, unknown>[] | undefined, nowMs: number) => number | null
   diagnose: (f: Record<string, unknown>) => { step: string; reason: string; owner: string } | null
   lastSlot: (nowMs: number) => number
   deployJobsAllSkipped: (jobs: { name: string; conclusion: string | null }[] | undefined) => boolean
@@ -132,6 +130,25 @@ describe('freshness (C-7.1)', () => {
     const quiet = { delivered: true, reason: 'live healthy' }
     expect(freshness({ ...base, nowMs: SLOT + 60 * MIN, deployed: known(B) }).action).toBe('none')
     expect(freshness({ ...base, nowMs: SLOT + 100 * MIN, deployed: known(B), quiet }).action).toBe('none')
+  })
+
+  // CHE-10557: a candidate whose D1 build finished after the last slot was never due at that slot. The next slot takes it.
+  it('does not alarm for a candidate whose D1 build finished after the last slot', () => {
+    const late = { sha: B, readyMs: SLOT + 100 * MIN }
+    for (const min of [45, 90, 155, 423]) {
+      for (const d2RunsSinceSlot of [0, 2]) {
+        const out = freshness({ ...base, candidate: late, nowMs: SLOT + min * MIN, d2RunsSinceSlot })
+        expect(out).toMatchObject({ action: 'none', alarm: false })
+      }
+    }
+  })
+
+  it('still alarms for a candidate that was ready before the slot', () => {
+    const early = { sha: B, readyMs: SLOT - 10 * MIN }
+    expect(freshness({ ...base, candidate: early, nowMs: SLOT + 100 * MIN, d2RunsSinceSlot: 1 })).toMatchObject({
+      action: 'alarm',
+      alarm: true,
+    })
   })
 
   it('treats "no successful D2 yet" as behind', () => {
@@ -1199,33 +1216,6 @@ describe('FP-05: the slot candidate is the newest one that was on cheese/main at
     expect(slotCandidate([run(A, '2026-11-20T06:00:00Z', 1, 'failure')], SLOT)).toBeNull()
     expect(slotCandidate([{ ...run(A, '2026-11-20T06:00:00Z'), event: 'workflow_dispatch' }], SLOT)).toBeNull()
     expect(slotCandidate([run(B, '2026-11-20T08:40:00Z')], SLOT)).toBeNull()
-  })
-})
-
-describe('diagnosis: a C00 job queued more than 10 min (plan r5, S2)', () => {
-  const job = (status: string, createdAt: string, labels = ['self-hosted', 'cheese-c00-deploy']) => ({
-    status,
-    created_at: createdAt,
-    labels,
-  })
-  const NOW = Date.UTC(2026, 10, 20, 8, 30)
-  it('measures the longest queue wait of a queued job that asks for the C00 runner', () => {
-    expect(c00QueuedMinutes([job('queued', '2026-11-20T08:15:00Z')], NOW)).toBe(15)
-    expect(c00QueuedMinutes([job('queued', '2026-11-20T08:25:00Z'), job('queued', '2026-11-20T08:10:00Z')], NOW)).toBe(
-      20,
-    )
-  })
-  it('ignores running jobs, hosted jobs and no jobs', () => {
-    expect(c00QueuedMinutes([job('in_progress', '2026-11-20T08:00:00Z')], NOW)).toBeNull()
-    expect(c00QueuedMinutes([job('queued', '2026-11-20T08:00:00Z', ['ubuntu-latest'])], NOW)).toBeNull()
-    expect(c00QueuedMinutes([], NOW)).toBeNull()
-    expect(c00QueuedMinutes(undefined, NOW)).toBeNull()
-  })
-  it('an alarm names c00-hermes-devops when the C00 job queued over 10 min, and nobody at 10', () => {
-    const slow = freshness({ ...base, nowMs: SLOT + 100 * MIN, c00QueuedMinutes: 12 })
-    expect(slow.alarm).toBe(true)
-    expect(slow.diagnosis).toMatchObject({ step: 'C00', owner: 'c00-hermes-devops' })
-    expect(freshness({ ...base, nowMs: SLOT + 100 * MIN, c00QueuedMinutes: 10 }).diagnosis).toBeNull()
   })
 })
 

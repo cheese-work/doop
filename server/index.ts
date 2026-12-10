@@ -58,7 +58,7 @@ import {
 import { normalizePageBackground } from '../shared/pageBackground.ts'
 import { MAX_STACK_WRITES, type StackWrite } from '../shared/frameStack.ts'
 import { normalizeRotation } from '../shared/frameRotation.ts'
-import { parseResolveBody, type CommentAnchorInput } from '../shared/comments.ts'
+import { parseOptionalSourceRef, parseResolveBody, type CommentAnchorInput } from '../shared/comments.ts'
 import type { LocaleConfig } from '../shared/locales.ts'
 import { FIRST_CANVAS_PATH, SIGNUP_PARAM, parseSignupMethod } from '../shared/firstCanvas.ts'
 import { localAgentRouter, handleLocalAgentMcp, wake as wakeUserWork } from './localAgent.ts'
@@ -81,12 +81,15 @@ import {
   NoOpenPageError,
   PageLimitError,
   PurgeInProgressError,
+  PurgeRefusedError,
   store,
 } from './store.ts'
 import { parseGuide } from '../shared/guides.ts'
 import { getImage } from './previews.ts'
 import { LayerNotFoundError, layerRefFromQuery, layerSelector } from './layerExport.ts'
 import * as actions from './actions.ts'
+import { createExternalRendererRouter } from './externalRenderer.ts'
+import { runFramePurge, type PurgeReply } from './framePurge.ts'
 import { captureFeature, captureTokenResults } from './featureEvents.ts'
 import { liveActivitiesRouter, logLiveActivityRequests, startLiveActivityDelivery } from './liveActivities.ts'
 import { onCanvasEvent } from './events.ts'
@@ -133,13 +136,14 @@ import { encryptionConfigured } from './secretBox.ts'
 import * as authSchema from './db/auth-schema.ts'
 import * as persist from './db/persist.ts'
 import { readAttestation } from './designAttestations.ts'
+import { syncAllDesignLinks } from './designLinkSync.ts'
 import { handleMcpRequest } from './mcp.ts'
 import { RendererBusyError } from './renderBrowser.ts'
 import { getAsset, reconcileAssetRefs, beginTicketUpload, endTicketUpload, createAsset } from './assets.ts'
 import * as ingest from './ingest.ts'
 import { configurePins, loadPins } from './framePins.ts'
 import { startPinReconcile } from './pinReconcile.ts'
-import { PolicyRefused, setLockOwners } from './writePolicy.ts'
+import { PolicyRefused, setLockOwners, writeContextFor } from './writePolicy.ts'
 import { PageFinishedError } from './pageState.ts'
 import * as agentKeys from './agentKeys.ts'
 import * as backgrounds from './backgrounds.ts'
@@ -1170,6 +1174,7 @@ function requireFrame(
 }
 
 app.use('/api/local-agent', localAgentRouter)
+app.use('/api/external-renderer', createExternalRendererRouter())
 app.use('/api/image-descriptions', imageDescriptions.imageDescriptionsRouter)
 app.use('/api/notifications', notificationsRouter)
 app.use('/api/webhooks', webhooksRouter)
@@ -3173,6 +3178,57 @@ app.post('/api/frames/:id/restore', async (req, res) => {
   }
 })
 
+/* "Delete forever" for one Trash frame (CHE-9399 step 4). REST only: the confirmation is a person's, so no MCP tool
+   and no resident path reaches it. The body is the `deletedAt` the person saw in the Trash. Every refusal and
+   timeout leaves every row; an outcome the database has not confirmed keeps the frame held in the Trash. */
+app.post('/api/frames/:id/purge', async (req, res) => {
+  const id = req.params.id
+  const frame = store.getDeletedFrame(id)
+  const canvas = store.getCanvas((frame ?? store.getFrame(id))?.canvasId ?? '')
+  if (!canvas) return res.status(404).json({ error: 'frame not found' })
+  if (!checkRole(req, res, canvas, 'edit')) return // a live frame's existence is shown to an editor only
+  if (!frame) return res.status(409).json({ error: 'the frame is not in the Trash', code: 'not_in_trash' })
+  const deletedAt: unknown = req.body?.deletedAt
+  if (typeof deletedAt !== 'number' || !Number.isFinite(deletedAt))
+    return res.status(400).json({ error: 'deletedAt (the number the Trash shows) is required' })
+  if (frame.deletedAt !== deletedAt)
+    return res
+      .status(409)
+      .json({ error: 'the frame changed since you confirmed', code: 'stale_confirmation', deletedAt: frame.deletedAt })
+  const canvasId = frame.canvasId
+  let reply: PurgeReply
+  try {
+    await store.load(canvasId) // a trashed frame's canvas is not loaded by the frame routes
+    const actor = userActor(req)
+    const hasComments = () => actions.commentsOnFrame(canvasId, id)
+    if (hasComments()) return res.status(409).json({ error: 'the frame has comments', code: 'has_comments' })
+    const userId = req.user!.id
+    /* from here the lease is held and nothing below may throw: an unknown outcome must keep it */
+    const lease = store.beginPurge(writeContextFor(actor, userId), id, deletedAt, hasComments, (event) =>
+      broadcast(canvasId, event),
+    )
+    reply = await runFramePurge({
+      lease,
+      deletedAt,
+      actor,
+      currentDeletedAt: () => store.getDeletedFrame(id)?.deletedAt,
+      stillMayPurge: () => {
+        const now = store.getCanvas(canvasId)
+        const role = now ? canvasRole(userId, now) : null
+        if (!role || !roleAllows(role, 'edit')) return false
+        return hasComments() ? 'has_comments' : true
+      },
+    })
+  } catch (e) {
+    if (e instanceof PurgeRefusedError) {
+      const stale = e.code === 'stale_confirmation' ? { deletedAt: store.getDeletedFrame(id)?.deletedAt } : {}
+      return res.status(409).json({ error: e.message, code: e.code, ...stale })
+    }
+    return frameWriteFailed(res, e)
+  }
+  res.status(reply.status).json(reply.body)
+})
+
 /* Archive: both paths write the frame's origin in the same store call. A repeat of the same request
    changes nothing, so a client whose reply was lost can send it again. */
 app.post('/api/canvases/:id/frames/archive', (req, res) => {
@@ -3311,7 +3367,9 @@ async function storeComment<T>(
 app.post('/api/frames/:id/comments', async (req, res) => {
   const frame = requireFrame(req, res, req.params.id, 'comment')
   if (!frame) return
-  const { selector, elementId, snippet, text, x, y, elementOrigin } = req.body ?? {}
+  const { selector, elementId, snippet, text, x, y, elementOrigin, sourceRef: rawSourceRef } = req.body ?? {}
+  const parsedSourceRef = parseOptionalSourceRef(rawSourceRef)
+  if (!parsedSourceRef.ok) return res.status(400).json({ error: parsedSourceRef.error })
   if (refuseAgentMention(req, res, frame.canvasId, String(text ?? ''))) return
   /* a comment that @mentions a resident agent is a new command to the team,
      so it's metered like a card; plain comments and replies stay free */
@@ -3325,7 +3383,7 @@ app.post('/api/frames/:id/comments', async (req, res) => {
   const stored = await storeComment(res, req.user!.id, gate, () =>
     actions.addElementComment(
       req.params.id,
-      { selector, elementId, snippet, text: String(text ?? ''), x, y, elementOrigin },
+      { selector, elementId, snippet, text: String(text ?? ''), x, y, elementOrigin, sourceRef: parsedSourceRef.value },
       req.user!.name,
       req.user!.id,
     ),
@@ -3468,7 +3526,9 @@ app.patch('/api/comments/:id/anchor', async (req, res) => {
   const found = await actions.findComment(req.params.id)
   if (!found) return res.status(404).json({ error: 'comment not found' })
   if (!requireCanvas(req, res, found.canvasId, 'comment')) return
-  const { frameId, selector, elementId, snippet, pageId, x, y, elementOrigin } = req.body ?? {}
+  const { frameId, selector, elementId, snippet, pageId, x, y, elementOrigin, sourceRef: rawSourceRef } = req.body ?? {}
+  const parsedSourceRef = parseOptionalSourceRef(rawSourceRef)
+  if (!parsedSourceRef.ok) return res.status(400).json({ error: parsedSourceRef.error })
   let anchor: CommentAnchorInput
   if (typeof frameId === 'string') {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return res.status(400).json({ error: 'x and y must be numbers' })
@@ -3477,6 +3537,7 @@ app.patch('/api/comments/:id/anchor', async (req, res) => {
       ...(typeof selector === 'string' ? { selector } : {}),
       ...(typeof elementId === 'string' ? { elementId } : {}),
       elementOrigin,
+      ...(parsedSourceRef.value ? { sourceRef: parsedSourceRef.value } : {}),
       snippet: String(snippet ?? ''),
       x: Number(x),
       y: Number(y),
@@ -4013,6 +4074,10 @@ server.listen(PORT, () => {
     (canvasId) =>
       room(canvasId).length > 0 || (agentPresences.get(canvasId)?.size ?? 0) > 0 || actions.isCanvasStreaming(canvasId),
   )
+  /* page-to-issue links follow the issues' Design url (CHE-10542); G3 also syncs its own canvas before it reads the page */
+  const syncLinks = () => void syncAllDesignLinks()
+  setTimeout(syncLinks, 15_000).unref()
+  setInterval(syncLinks, 10 * 60_000).unref()
   setInterval(
     () => {
       const dropped = store.evictIdle(env.CANVAS_IDLE_MS)

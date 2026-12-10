@@ -50,6 +50,8 @@ export interface Frame {
   /** set when the frame was deleted: it is kept (with its versions) in the
    *  canvas trash and absent from `Canvas.frames` until restored */
   deletedAt?: number
+  /* Who deleted it. Not yet sent by the server (CHE-10382); `updatedBy` is the last editor, not the deleter. */
+  deletedBy?: string
   /** Where an archived frame came from, so unarchive can put it back. Set by every archive, cleared by
    *  unarchive; a frame that is not archived has none. */
   archiveOrigin?: ArchiveOrigin
@@ -597,6 +599,25 @@ export interface TaskFeedback {
   reply?: string
 }
 
+/** Pixel bounds of a rendered composable inside a preview PNG (`[left, right)` x `[top, bottom)`). */
+export interface BoundsPx {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+/** 1-based source location and pixel bounds for a rendered native composable. */
+export interface SourceRef {
+  file: string
+  line: number
+  composable: string
+  nodeId: string
+  boundsPx: BoundsPx
+  imageWidthPx: number
+  imageHeightPx: number
+}
+
 /** A comment pinned to a specific element inside a frame, to a frame as a
  *  whole, or to a point on the canvas itself. Comments that mention @Doop are
  *  routed to the resident agent; others are notes for the humans in the room.
@@ -614,6 +635,8 @@ export interface ElementComment {
   frameId?: string
   /** the anchored element's `data-doop-id`; absent on frame and canvas comments */
   elementId?: string
+  /** optional native source mapping for rendered preview comments */
+  sourceRef?: SourceRef
   /** outerHTML excerpt of the element, for agent context and dead-anchor display ('' off an element) */
   snippet: string
   /** canvas comment: the page it sits on … */

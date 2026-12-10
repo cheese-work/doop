@@ -87,10 +87,13 @@ describe('httpRequirementSource', () => {
 
 describe('multicaRequirementSource', () => {
   it('is plugged in only when the API url, token and workspace are all set', () => {
-    expect(multicaRequirementSource({})).toBeUndefined()
-    expect(multicaRequirementSource({ MULTICA_API_URL: 'https://m', MULTICA_API_TOKEN: 't' })).toBeUndefined()
-    expect(
-      multicaRequirementSource({ MULTICA_API_URL: 'https://m/', MULTICA_API_TOKEN: 't', MULTICA_WORKSPACE_ID: 'w' }),
-    ).toBeDefined()
+    const settings = { MULTICA_API_URL: 'https://m/', MULTICA_API_TOKEN: 't', MULTICA_WORKSPACE_ID: 'w' }
+    for (const key of Object.keys(settings) as (keyof typeof settings)[]) {
+      expect(multicaRequirementSource({ ...settings, [key]: '' })).toBeUndefined()
+      const missing: Partial<typeof settings> = { ...settings }
+      delete missing[key]
+      expect(multicaRequirementSource(missing)).toBeUndefined()
+    }
+    expect(multicaRequirementSource(settings)).toBeDefined() // MULTICA_WEB_URL is not needed for G3.
   })
 })

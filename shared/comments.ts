@@ -1,4 +1,60 @@
-import type { CommentResolution, ElementComment } from './types.ts'
+import { z } from 'zod'
+import type { CommentResolution, ElementComment, SourceRef } from './types.ts'
+
+export const BoundsPxSchema = z
+  .object({
+    left: z.number().int().nonnegative(),
+    top: z.number().int().nonnegative(),
+    right: z.number().int().positive(),
+    bottom: z.number().int().positive(),
+  })
+  .superRefine((b, ctx) => {
+    if (b.left >= b.right) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'boundsPx.left must be < boundsPx.right', path: ['left'] })
+    }
+    if (b.top >= b.bottom) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'boundsPx.top must be < boundsPx.bottom', path: ['top'] })
+    }
+  })
+
+export const SourceRefSchema: z.ZodType<SourceRef> = z
+  .object({
+    file: z.string().trim().min(1),
+    line: z.number().int().min(1),
+    composable: z.string().trim().min(1),
+    nodeId: z.string().trim().min(1),
+    boundsPx: BoundsPxSchema,
+    imageWidthPx: z.number().int().min(1),
+    imageHeightPx: z.number().int().min(1),
+  })
+  .superRefine((ref, ctx) => {
+    if (ref.boundsPx.right > ref.imageWidthPx) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'boundsPx.right must be <= imageWidthPx',
+        path: ['boundsPx', 'right'],
+      })
+    }
+    if (ref.boundsPx.bottom > ref.imageHeightPx) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'boundsPx.bottom must be <= imageHeightPx',
+        path: ['boundsPx', 'bottom'],
+      })
+    }
+  })
+
+/** Validate an optional source reference payload; returns undefined when omitted. */
+export function parseOptionalSourceRef(
+  value: unknown,
+): { ok: true; value: SourceRef | undefined } | { ok: false; error: string } {
+  if (value === undefined) return { ok: true, value: undefined }
+  const parsed = SourceRefSchema.safeParse(value)
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? 'invalid sourceRef' }
+  }
+  return { ok: true, value: parsed.data }
+}
 
 /** A comment pinned to a point on the canvas rather than to an element. */
 export type CanvasComment = ElementComment & { frameId?: undefined; pageId: string; x: number; y: number }
@@ -56,6 +112,7 @@ export type CommentAnchorInput =
       x: number
       y: number
       elementOrigin?: { x: number; y: number }
+      sourceRef?: SourceRef
     }
   | { pageId: string; x: number; y: number }
 

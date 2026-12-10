@@ -50,16 +50,12 @@ const LIFT_SKIPS = ['suspended', 'unreadable']
 const WAIT_SKIPS = ['busy', 'armed']
 // The alarm's owner: a quiet slot with no live run at all points at the X99 runner (c00-hermes-devops); otherwise the CD lane.
 const QUIET_OWNER = { runnerDown: 'c00-hermes-devops', otherwise: 'CD lane' }
-const QUEUE_LIMIT = 10 * MIN
 
 // Which step is at fault, and who owns it (plan r5, S2 diagnosis). The first matching fact wins. Facts that the caller
 // cannot measure are left null and never match. A confirm that read back `inconclusive` is not here: D2's evidence has no
 // such outcome yet, so there is nothing to measure (it belongs to S4, which adds the confirm read-back result).
-export function diagnose({ d1Red = false, d1Author = null, c00QueuedMinutes = null, markerSuspended = false }) {
+export function diagnose({ d1Red = false, d1Author = null, markerSuspended = false }) {
   if (d1Red) return { step: 'D1', reason: 'the D1 image build failed', owner: d1Author ?? 'PR author' }
-  if (c00QueuedMinutes !== null && c00QueuedMinutes * MIN > QUEUE_LIMIT) {
-    return { step: 'C00', reason: `the C00 job has been queued ${c00QueuedMinutes} min`, owner: 'c00-hermes-devops' }
-  }
   if (markerSuspended) return { step: 'marker', reason: 'the deploy marker is suspended', owner: 'Cheese' }
   return null
 }
@@ -153,16 +149,6 @@ export function slotCandidate(runs, slotMs, deployedSha = null) {
   return null
 }
 
-// The longest wait, in whole minutes, of a queued job that asks for the C00 runner; null when none waits. `jobs` are the
-// jobs of one D2 run (GitHub's `status`, `created_at` and `labels`).
-export function c00QueuedMinutes(jobs, nowMs) {
-  const waits = (jobs ?? [])
-    .filter((j) => j.status === 'queued' && (j.labels ?? []).includes('cheese-c00-deploy'))
-    .map((j) => Math.floor((nowMs - Date.parse(j.created_at ?? '')) / MIN))
-    .filter(Number.isFinite)
-  return waits.length ? Math.max(...waits) : null
-}
-
 // C-7.1. Facts: switch, clock, the qualified candidate (or null), the last successful D2 SHA (or null), how many D2
 // runs were created since the slot, and the newest D1 run (conclusion null while it runs).
 // Optional facts (all default to the pre-S2 behaviour):
@@ -172,7 +158,6 @@ export function c00QueuedMinutes(jobs, nowMs) {
 //   confirmed      confirmedSinceSlot: a D2 run since the slot confirmed the candidate (a real deployment, delivered);
 //   quiet          quietSlotProof for the slot, used only when the candidate is already deployed and nothing confirmed it;
 //   runnerSeen     a cd-live-revision run exists since the slot (false points the quiet alarm at the X99 runner);
-//   c00QueuedMinutes  how long a C00 job of the active D2 run has been queued (names c00-hermes-devops over 10 min).
 // `candidate.createdMs` (FP-05) is when the candidate landed on cheese/main: one that landed after the slot is not due yet.
 // Result: what to do, why, whether to rerun the failed D1 build, and a `diagnosis` on an alarm.
 export function freshness({
@@ -188,7 +173,6 @@ export function freshness({
   confirmed = null,
   quiet = null,
   runnerSeen = true,
-  c00QueuedMinutes = null,
 }) {
   if (!trainOn)
     return { action: 'none', alarm: false, rerunD1: false, reason: 'DOOP_DEPLOY_TRAIN is not on: nothing is due' }
@@ -203,7 +187,6 @@ export function freshness({
     diagnosis: diagnose({
       d1Red: rerunD1 || head?.conclusion === 'failure',
       markerSuspended: skipReason === 'suspended',
-      c00QueuedMinutes,
       ...facts,
     }),
   })
@@ -240,6 +223,10 @@ export function freshness({
       )
     }
     return idle(`candidate ${short(candidate.sha)} is already deployed; waiting for live evidence`)
+  }
+  // A candidate whose D1 build finished after the last slot was not due at it (CHE-10557): the next slot takes it.
+  if (Number.isFinite(candidate.readyMs) && candidate.readyMs > lastSlot(nowMs)) {
+    return idle(`candidate ${short(candidate.sha)} was built after the last slot; the next slot takes it`)
   }
   const behind = `candidate ${short(candidate.sha)} is ahead of the last successful D2 ${short(deployedSha)}`
   const late = age >= ALARM_AFTER
@@ -562,9 +549,14 @@ async function cli(argv, env) {
     const deployed = await deployedSha(repo)
     // FP-05: the slot's candidate is the newest one on cheese/main at the slot. With none (a first slot), the newest one
     // stands, and freshness reads it as merged after the slot.
-    const candidate =
+    const slotPick =
       slotCandidate(d1Success, slotMs, deployed.state === 'known' ? deployed.sha : null) ??
       withCreated(pickCandidate(d1Success), d1Success)
+    // CHE-10557: when the candidate's D1 build finished (`updated_at`); a build after the slot was not due at it.
+    const candidate = slotPick && {
+      ...slotPick,
+      readyMs: Date.parse(d1Success.find((r) => r.id === slotPick.runId)?.updated_at ?? ''),
+    }
     // The newest finished D2 run since the slot is the one that skipped (or deployed); its evidence says why.
     const skipped = d2.workflow_runs.find((r) => r.status === 'completed')
     const skipReason = skipped ? ((await evidenceOf(repo, skipped.id))?.skip_reason ?? null) : null
@@ -604,10 +596,6 @@ async function cli(argv, env) {
         if (proof.delivered) break
       }
     }
-    const active = d2.workflow_runs.find((r) => r.status !== 'completed')
-    const queued = active
-      ? c00QueuedMinutes(api(repo, `actions/runs/${active.id}/jobs?per_page=100`).jobs, nowMs)
-      : null
     const out = freshness({
       trainOn,
       nowMs,
@@ -621,7 +609,6 @@ async function cli(argv, env) {
       confirmed,
       quiet,
       runnerSeen,
-      c00QueuedMinutes: queued,
     })
     if (out.diagnosis) console.log(`diagnosis: ${JSON.stringify(out.diagnosis)}`)
     console.log(`cd-watch freshness: ${out.action}: ${out.reason}`)
