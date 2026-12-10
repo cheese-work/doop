@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { NeutralMountFrame } from './NeutralMountFrame'
+import { detectMountUrl } from '../lib/neutralMountBridge'
 import type { Frame } from '../../shared/types'
 import type { Interaction, ProtoTransition } from '../../shared/prototype'
 import { useStore } from '../lib/store'
@@ -721,10 +723,27 @@ function ProtoScreen({
     iframe.contentWindow?.postMessage({ type: 'doop:proto', on: interactive, reqId }, '*')
   }, [shown, interactive])
 
+  const mountUrl = detectMountUrl(frame?.html)
   if (!frame || !layout) return <div className="text-body text-code-ink/70">{t('panels.protoDeleted')}</div>
 
   const { width, height, scale } = layout
   const box: CSSProperties = { width: Math.round(width * scale), height: Math.round(height * scale) }
+  if (mountUrl) {
+    return (
+      <div className="relative overflow-hidden bg-white" style={box}>
+        <NeutralMountFrame
+          frameId={frame.id}
+          url={mountUrl}
+          title={frame.name}
+          width={width}
+          height={height}
+          register={false}
+          onLoad={() => latest.current.onReady(entry.key)}
+          style={{ transform: `scale(${scale})` }}
+        />
+      </div>
+    )
+  }
   return (
     <div className="relative overflow-hidden bg-white" style={box}>
       <iframe

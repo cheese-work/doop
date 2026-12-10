@@ -27,6 +27,7 @@ import { setOutlines } from './frameBridge'
 import { readViewOptions, writeViewOptions, type ViewOption, type ViewOptions } from './viewOptions'
 import type { ThemeMode, TokenPayload } from './cooperContract'
 import type { CooperFrameState } from './cooperUi'
+import type { MountFrameState } from './neutralMountBridge'
 
 export type ExternalRendererStatus =
   'idle' | 'loading_catalog' | 'connecting' | 'connected' | 'stale' | 'error' | 'unavailable'
@@ -151,6 +152,8 @@ interface State {
   streams: Record<string, { name: string; color: string }>
   /** Active Compose preview states keyed by frameId; absent for standard HTML frames. */
   cooperFrames: Record<string, CooperFrameState>
+  /** per-frame state of a neutral extension mount (`doop-mount/v1`), keyed by frame id */
+  mountFrames: Record<string, MountFrameState>
   /** Loaded Compose design tokens from the worker, separate from Doop app theme. */
   cooperTokens: TokenPayload | null
   /** Active Android UI night mode for Compose previews and tokens. */
@@ -302,6 +305,8 @@ interface State {
   setGuideLocal(id: string, guide: CanvasGuide | null): void
   flash(frameId: string, color: string): void
   setStream(frameId: string, actor: { name: string; color: string } | null): void
+  setMountFrame(frameId: string, state: MountFrameState | null): void
+  patchMountFrame(frameId: string, patch: Partial<MountFrameState>): void
   setCooperFrame(frameId: string, state: CooperFrameState | null): void
   patchCooperFrame(frameId: string, patch: Partial<CooperFrameState>): void
   setCooperTokens(tokens: TokenPayload | null): void
@@ -395,6 +400,7 @@ export const useStore = create<State>((set, get) => ({
   flashes: {},
   streams: {},
   cooperFrames: {},
+  mountFrames: {},
   cooperTokens: null,
   cooperThemeMode: 'light',
   externalRendererStatus: 'idle',
@@ -414,6 +420,7 @@ export const useStore = create<State>((set, get) => ({
            re-join of the same canvas keeps it */
         uiHidden: canvas ? s.uiHidden : false,
         cooperFrames: sameCanvas ? s.cooperFrames : {},
+        mountFrames: sameCanvas ? s.mountFrames : {},
         cooperTokens: sameCanvas ? s.cooperTokens : null,
         cooperThemeMode: sameCanvas ? s.cooperThemeMode : 'light',
         externalRendererStatus: sameCanvas ? s.externalRendererStatus : 'idle',
@@ -851,6 +858,19 @@ export const useStore = create<State>((set, get) => ({
       if (actor) streams[frameId] = actor
       else delete streams[frameId]
       return { streams }
+    }),
+  setMountFrame: (frameId, state) =>
+    set((s) => {
+      const mountFrames = { ...s.mountFrames }
+      if (state) mountFrames[frameId] = state
+      else delete mountFrames[frameId]
+      return { mountFrames }
+    }),
+  patchMountFrame: (frameId, patch) =>
+    set((s) => {
+      const current = s.mountFrames[frameId]
+      if (!current) return s
+      return { mountFrames: { ...s.mountFrames, [frameId]: { ...current, ...patch } } }
     }),
   setCooperFrame: (frameId, state) =>
     set((s) => {

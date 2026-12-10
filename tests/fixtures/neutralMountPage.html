@@ -1,0 +1,220 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <title>mount fixture</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: sans-serif;
+        background: #fff;
+      }
+      #root {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 400px;
+        height: 300px;
+        background: #f5f5f5;
+      }
+      #title {
+        position: absolute;
+        left: 20px;
+        top: 30px;
+        width: 200px;
+        height: 40px;
+        color: #112233;
+        font-size: 24px;
+        padding: 8px;
+        box-sizing: border-box;
+      }
+      #cta {
+        position: absolute;
+        left: 20px;
+        top: 120px;
+        width: 160px;
+        height: 48px;
+        background: #3366ff;
+        color: #fff;
+        border: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div id="title">Hello mount</div>
+      <button id="cta">Buy now</button>
+    </div>
+    <script>
+      /* a neutral page speaking doop-mount/v1: three nodes, a LOCAL title and a SHARED_COMPONENT button */
+      var P = 'doop-mount/v1'
+      var revision = 1
+      var selectedId = null
+      var nodes = {
+        root: {
+          el: document.getElementById('root'),
+          name: 'Root',
+          kind: 'box',
+          ownership: 'LOCAL',
+          used: 1,
+          parent: null,
+        },
+        title: {
+          el: document.getElementById('title'),
+          name: 'Title',
+          kind: 'text',
+          ownership: 'LOCAL',
+          used: 1,
+          parent: 'root',
+        },
+        cta: {
+          el: document.getElementById('cta'),
+          name: 'CTA',
+          kind: 'button',
+          ownership: 'SHARED_COMPONENT',
+          used: 12,
+          parent: 'root',
+        },
+      }
+      function bounds(el) {
+        var r = el.getBoundingClientRect()
+        return { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) }
+      }
+      function props(id) {
+        var n = nodes[id],
+          cs = getComputedStyle(n.el),
+          editable = n.ownership === 'LOCAL'
+        var out = {
+          width: {
+            label: 'Width',
+            group: 'size_space',
+            kind: 'number',
+            value: Math.round(n.el.getBoundingClientRect().width),
+            unit: 'px',
+            min: 0,
+            max: 600,
+            editable: editable,
+          },
+          padding: {
+            label: 'Padding',
+            group: 'size_space',
+            kind: 'number',
+            value: parseInt(cs.paddingLeft, 10) || 0,
+            unit: 'px',
+            min: 0,
+            max: 64,
+            editable: editable,
+          },
+          background: {
+            label: 'Fill',
+            group: 'visual',
+            kind: 'color',
+            value: rgbHex(cs.backgroundColor),
+            editable: editable,
+          },
+          color: { label: 'Color', group: 'typography', kind: 'color', value: rgbHex(cs.color), editable: editable },
+          align: {
+            label: 'Align',
+            group: 'text_layout',
+            kind: 'select',
+            value: cs.textAlign === 'start' ? 'left' : cs.textAlign,
+            options: ['left', 'center', 'right'],
+            editable: editable,
+          },
+        }
+        if (id === 'title')
+          out.text = { label: 'Text', group: 'text_layout', kind: 'text', value: n.el.textContent, editable: true }
+        return out
+      }
+      function rgbHex(c) {
+        var m = /rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)/.exec(c)
+        if (!m || m[4] === '0') return '#ffffff'
+        return (
+          '#' +
+          [1, 2, 3]
+            .map(function (i) {
+              return ('0' + (+m[i]).toString(16)).slice(-2)
+            })
+            .join('')
+        )
+      }
+      function describe(id) {
+        var n = nodes[id]
+        return {
+          id: id,
+          name: n.name,
+          kind: n.kind,
+          bounds: bounds(n.el),
+          ownership: n.ownership,
+          usedInCount: n.used,
+          props: props(id),
+          children: Object.keys(nodes)
+            .filter(function (k) {
+              return nodes[k].parent === id
+            })
+            .map(describe),
+        }
+      }
+      function post(m) {
+        m.protocol = P
+        window.parent.postMessage(m, '*')
+      }
+      function hit(x, y) {
+        var el = document.elementFromPoint(x, y)
+        while (el) {
+          for (var k in nodes) if (nodes[k].el === el) return k
+          el = el.parentElement
+        }
+        return null
+      }
+      function select(id) {
+        selectedId = id
+        post({ type: 'mount:selection', nodeId: id, node: id ? describe(id) : undefined })
+      }
+      window.addEventListener('message', function (ev) {
+        var m = ev.data
+        if (!m || m.protocol !== P) return
+        if (m.type === 'host:requestTree') post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
+        else if (m.type === 'host:hitTest') {
+          var id = hit(m.x, m.y)
+          if (m.mode === 'hover')
+            post({ type: 'mount:hover', nodeId: id, bounds: id ? bounds(nodes[id].el) : undefined })
+          else select(id)
+        } else if (m.type === 'host:select') select(m.nodeId)
+        else if (m.type === 'host:setProp') {
+          var n = nodes[m.nodeId]
+          if (!n || n.ownership !== 'LOCAL') {
+            return post({
+              type: 'mount:propRefused',
+              reqId: m.reqId,
+              nodeId: m.nodeId,
+              key: m.key,
+              ownership: n ? n.ownership : 'UNKNOWN',
+              usedInCount: n ? n.used : 0,
+              reason: 'shared: refused',
+            })
+          }
+          var t0 = performance.now()
+          if (m.key === 'padding') n.el.style.padding = m.value + 'px'
+          else if (m.key === 'width') n.el.style.width = m.value + 'px'
+          else if (m.key === 'background') n.el.style.background = m.value
+          else if (m.key === 'color') n.el.style.color = m.value
+          else if (m.key === 'align') n.el.style.textAlign = m.value
+          else if (m.key === 'text') n.el.textContent = m.value
+          post({
+            type: 'mount:propApplied',
+            reqId: m.reqId,
+            nodeId: m.nodeId,
+            key: m.key,
+            value: m.value,
+            elapsedMs: performance.now() - t0,
+          })
+          revision++
+          post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
+          if (selectedId === m.nodeId) post({ type: 'mount:selection', nodeId: selectedId, node: describe(selectedId) })
+        } else if (m.type === 'host:reset') location.reload()
+      })
+      post({ type: 'mount:ready', preview: 'fixture', viewport: { width: 400, height: 300 } })
+    </script>
+  </body>
+</html>

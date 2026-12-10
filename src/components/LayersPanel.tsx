@@ -99,6 +99,7 @@ import {
 import { useT } from '@/lib/i18n'
 import { libraryAttention, useLibraryStatus } from '../lib/library'
 import { Dot } from './ui/dot'
+import { isMountSelector, mountLayerNodes, parseMountNodeId, type MountFrameState } from '../lib/neutralMountBridge'
 
 /* the tree indents 16px per level; frame rows sit at depth 0 */
 const INDENT = 16
@@ -204,11 +205,13 @@ function visibleRows(
   query: string,
   expanded: Set<string>,
   cooperFrames: Record<string, CooperFrameState>,
+  mountFrames: Record<string, MountFrameState>,
 ): VisibleRow[] {
   const rows: VisibleRow[] = []
   for (const frame of [...frames].reverse()) {
     const cooper = cooperFrames[frame.id]
-    const baseTree = cooper ? cooperLayerNodes(cooper) : frameTree(frame)
+    const mount = mountFrames[frame.id]
+    const baseTree = cooper ? cooperLayerNodes(cooper) : mount ? mountLayerNodes(mount.nodes) : frameTree(frame)
     const tree = query ? filterLayers(baseTree, query) : null
     if (query && !frame.name.toLowerCase().includes(query) && tree?.length === 0) continue
     const walk = (list: LayerNode[], depth: number, parentKey: string, dim: boolean) => {
@@ -220,7 +223,7 @@ function visibleRows(
       }
     }
     /* a standalone element is its one layer, at the root */
-    const standalone = cooper ? null : standaloneSelector(frame)
+    const standalone = cooper || mount ? null : standaloneSelector(frame)
     const shape = standalone ? (tree ?? baseTree).find((n) => n.selector === standalone) : undefined
     if (standalone && shape) {
       const key = rowKey(frame.id, shape.selector)
@@ -279,6 +282,7 @@ export function LayersPanel({
   const pageCanvas = usePageCanvas()
   const frames = useMemo(() => pageCanvas?.frames ?? [], [pageCanvas])
   const cooperFrames = useStore((s) => s.cooperFrames)
+  const mountFrames = useStore((s) => s.mountFrames)
   const selectedId = useStore((s) => s.selectedId)
   const selectedElement = useStore((s) => s.selectedElement)
   /* every row of a multi-element pick is highlighted; a string key keeps
@@ -345,7 +349,10 @@ export function LayersPanel({
   }
 
   const q = query.trim().toLowerCase()
-  const rows = useMemo(() => visibleRows(frames, q, expanded, cooperFrames), [frames, q, expanded, cooperFrames])
+  const rows = useMemo(
+    () => visibleRows(frames, q, expanded, cooperFrames, mountFrames),
+    [frames, q, expanded, cooperFrames, mountFrames],
+  )
   useEffect(() => {
     rowsRef.current = rows
   }, [rows])
@@ -975,7 +982,8 @@ function NodeRow({
 }) {
   const { frame, node } = row
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
-  const isComposeNode = isCooperSelector(node.selector)
+  const isMountNode = isMountSelector(node.selector)
+  const isComposeNode = isCooperSelector(node.selector) || isMountNode
   const composeNodeId = isComposeNode ? parseCooperNodeId(node.selector) : null
   const hasChildren = node.children.length > 0
   const component = useStore((s) =>
@@ -1007,8 +1015,8 @@ function NodeRow({
       <ContextMenuTrigger asChild disabled={readOnly || isComposeNode}>
         <Row
           data-row-key={row.key}
-          data-testid={isComposeNode ? 'cooper-layer-row' : undefined}
-          data-node-id={composeNodeId ?? undefined}
+          data-testid={isMountNode ? 'mount-layer-row' : isComposeNode ? 'cooper-layer-row' : undefined}
+          data-node-id={composeNodeId ?? (isMountNode ? (parseMountNodeId(node.selector) ?? undefined) : undefined)}
           depth={row.depth}
           drop={drop}
           caret={<Caret open={row.open} present={hasChildren} />}

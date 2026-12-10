@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { parseMountNodeId } from '../lib/neutralMountBridge'
+import { MountInspector } from './MountInspector'
 import type { Frame, SourceRef } from '../../shared/types'
 import { useStore } from '../lib/store'
 import {
@@ -172,6 +174,7 @@ export function ElementPanel({
   const [tab, setTab] = useState<Tab>(readTab)
   const prototypeMode = useStore((s) => s.prototypeMode)
   const cooperFrame = useStore((s) => s.cooperFrames[frame.id] ?? null)
+  const mountNodeId = useStore((s) => (s.mountFrames[frame.id] ? parseMountNodeId(selector) : null))
   const cooperNodeId = cooperFrame ? parseCooperNodeId(selector) : null
   const cooperSourceRef = useMemo(
     () =>
@@ -215,7 +218,7 @@ export function ElementPanel({
   /* re-read after every html change — remote edits and our own saves alike —
      and when the runtime finishes rendering or loading fonts */
   useEffect(() => {
-    if (cooperFrame && cooperNodeId) return
+    if ((cooperFrame && cooperNodeId) || mountNodeId) return
     let live = true
     let timer: number | null = null
     let request = 0
@@ -248,7 +251,7 @@ export function ElementPanel({
       offSelection()
       if (timer) window.clearTimeout(timer)
     }
-  }, [cooperFrame, cooperNodeId, frame.id, frame.html, selector])
+  }, [cooperFrame, cooperNodeId, mountNodeId, frame.id, frame.html, selector])
 
   function updateRead(request: Promise<ElementInfo | null>) {
     request
@@ -290,6 +293,22 @@ export function ElementPanel({
 
   const name = node ? layerName(node) : selector.split(' > ').at(-1)
   const parentLabel = parentNode ? `${parentNode.tag}${parentNode.detail}` : 'body'
+
+  if (mountNodeId) {
+    return (
+      <Panel
+        surface={surface}
+        className={cn(
+          'w-[244px]',
+          surface === 'floating' ? 'top-2.5 max-h-[calc(100%-24px)] transition-[right] duration-150' : 'border-l',
+          className,
+        )}
+        style={style}
+      >
+        <MountInspector frameId={frame.id} nodeId={mountNodeId} onClose={close} />
+      </Panel>
+    )
+  }
 
   if (cooperFrame && cooperNodeId) {
     return (
