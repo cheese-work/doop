@@ -93,7 +93,8 @@ export function RendererDiagnosticsDrawer({ open, onClose }: { open: boolean; on
 
   return (
     <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
-      <SheetContent side="right" data-testid="renderer-diagnostics-drawer" className="overflow-y-auto">
+      {/* opened from the Connect dialog (z-60), so it sits above that dialog and its overlay */}
+      <SheetContent side="right" data-testid="renderer-diagnostics-drawer" className="z-[70] overflow-y-auto">
         <SheetHeader>
           <SheetTitle>Renderer diagnostics</SheetTitle>
           <SheetDescription>Recent renders, timings and errors from the external renderer.</SheetDescription>
