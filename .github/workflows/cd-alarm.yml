@@ -1,4 +1,4 @@
-# ci-policy: class=scheduled
+# ci-policy: class=deploy
 name: CD alarm
 
 # CHE-9959 (CHE-9850 S5). One DM to Cheese per deploy incident. It runs after a red `CD freshness watch` (slot not
