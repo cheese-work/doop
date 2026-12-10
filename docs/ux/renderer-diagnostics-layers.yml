@@ -1,8 +1,8 @@
 # UI admission sheet for the Renderer diagnostics drawer and the nested Layers tree.
-# Design lock: not recorded yet. Replace `pending` with `waiver <comment id>` or the approved design
-# reference before this slice is marked ready.
+# Design-lock waiver approved for this one slice only (decision 07887352-4ac9-48ce-b66e-b93d4fe6cec6,
+# answer quote comment 01a25d83-6c8c-73ed-b683-b6e08c498941).
 issue: renderer-diagnostics-layers
-design: pending
+design: waiver 01a25d83-6c8c-73ed-b683-b6e08c498941
 pages:
   - id: renderer-diagnostics-drawer
     url: /c/<canvas-id> (Connect External Renderer modal, Diagnostics button)
