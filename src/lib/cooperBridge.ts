@@ -51,6 +51,12 @@ export class CooperBridgeError extends Error {
 }
 
 const DEFAULT_TIMEOUT_MS = 10_000
+const RENDER_TIMEOUT_MS = 30_000
+
+/** /render and /override run the renderer worker; the rest answer quickly. */
+export function requestTimeoutForPath(path: string): number {
+  return path === '/render' || path === '/override' ? RENDER_TIMEOUT_MS : DEFAULT_TIMEOUT_MS
+}
 
 const NON_EDITABLE_DEFAULT_REASONS: Record<NonEditablePatchOutcome, string> = {
   SHARED_COMPONENT: 'Component is shared across multiple call sites and is read-only.',
@@ -212,11 +218,10 @@ async function readJsonResponse(res: Response, label: string): Promise<unknown> 
 export function createCooperBridgeClient(options: CooperBridgeClientOptions): CooperBridgeClient {
   const baseUrl = options.baseUrl.replace(/\/+$/, '')
   const fetchFn = options.fetchImpl ?? globalThis.fetch
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
-
   async function requestRaw(path: string, init: RequestInit, label: string): Promise<Response> {
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    const pathTimeoutMs = options.timeoutMs ?? requestTimeoutForPath(path)
+    const timer = setTimeout(() => controller.abort(), pathTimeoutMs)
     try {
       return await fetchFn(`${baseUrl}${path}`, {
         ...init,
@@ -229,10 +234,10 @@ export function createCooperBridgeClient(options: CooperBridgeClientOptions): Co
       })
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
-        throw new CooperBridgeError('TIMEOUT', `${label} timed out after ${timeoutMs}ms`)
+        throw new CooperBridgeError('TIMEOUT', `${label} timed out after ${pathTimeoutMs}ms`)
       }
       if (err instanceof Error && err.name === 'AbortError') {
-        throw new CooperBridgeError('TIMEOUT', `${label} timed out after ${timeoutMs}ms`)
+        throw new CooperBridgeError('TIMEOUT', `${label} timed out after ${pathTimeoutMs}ms`)
       }
       throw new CooperBridgeError(
         'NETWORK_ERROR',
