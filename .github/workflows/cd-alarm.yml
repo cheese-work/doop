@@ -1,0 +1,51 @@
+# ci-policy: class=scheduled
+name: CD alarm
+
+# CHE-9959 (CHE-9850 S5). One DM to Cheese per deploy incident. It runs after a red `CD freshness watch` (slot not
+# delivered at slot + 90 min) or a red `CD preflight`, and `scripts/cd-alarm.mjs` sends one decision card to Cheese
+# through the Multica server. The card's dedup key is (kind, SHA or PR, step): the 15-minute reruns of the same red
+# state send nothing more.
+#
+# SECURITY. A `workflow_run` job runs the default branch's code with secrets, so it checks out the default branch only,
+# never the head of the run that woke it, and reads that run as data through the API. The credential lives in
+# environment `cd-alarm`, limited to `cheese/main`, and reaches the script through `env:`, never inside a `run:` body.
+#
+# The Multica server is tailnet-only, so this job runs on the X99 gate runner. The watcher and the preflight stay on
+# GitHub-hosted runners and go red on their own: if this job fails or never starts, that red run and GitHub's email
+# are the fallback. A failed delivery turns this job red.
+on:
+  workflow_run:
+    workflows: ['CD freshness watch', 'CD preflight']
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+
+# One send per red run; a send is never cancelled half way.
+concurrency:
+  group: cd-alarm-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  alarm:
+    if: github.repository == 'cheese-work/doop' && github.event.workflow_run.conclusion == 'failure'
+    runs-on: [self-hosted, Linux, X64, cheese-x99-gate]
+    timeout-minutes: 5
+    environment: cd-alarm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Send the one DM
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          MULTICA_SERVER_URL: ${{ vars.CD_ALARM_MULTICA_SERVER_URL || 'https://congvc-c00.taila6fa8a.ts.net:19444' }}
+          MULTICA_WORKSPACE_ID: ${{ vars.CD_ALARM_MULTICA_WORKSPACE_ID || 'f2b734e0-b6de-4414-8a27-a2f69b0ef843' }}
+          MULTICA_TOKEN: ${{ secrets.CD_ALARM_MULTICA_TOKEN }}
+          CD_ALARM_MEMBER_ID: ${{ vars.CD_ALARM_MEMBER_ID || 'f0c4c4cf-b6cd-4939-bfba-a5e14290c1ff' }}
+          CD_ALARM_ISSUE: ${{ vars.CD_ALARM_ISSUE || '01a26168-b01a-7768-806c-77866d1f0592' }}
+          CD_ALARM_SOURCE_COMMENT: ${{ vars.CD_ALARM_SOURCE_COMMENT || '01a26168-ec91-7aca-9cf2-698f438cd27f' }}
+        run: node scripts/cd-alarm.mjs

@@ -17,6 +17,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { slotIncident } from './cd-alarm.mjs'
 import { gitIsAncestor, pickCandidate } from './deploy-gate.mjs'
 
 const MIN = 60_000
@@ -636,6 +637,11 @@ async function cli(argv, env) {
     }
     if (out.alarm) {
       console.log(`::error::D2 is overdue: ${out.reason}`)
+      // S5 (CHE-9959): the incident `cd-alarm.yml` turns into one DM to Cheese.
+      if (env.CD_INCIDENT_OUT) {
+        const runUrl = `https://github.com/${repo}/actions/runs/${env.GITHUB_RUN_ID}`
+        writeFileSync(env.CD_INCIDENT_OUT, JSON.stringify(slotIncident({ out, candidate, slotMs, runUrl })))
+      }
       process.exitCode = 1
     }
     return
