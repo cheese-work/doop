@@ -130,6 +130,7 @@ import {
 } from './ui/property-field'
 import { useT, type PlainMessageKey } from '../lib/i18n'
 import { LayerExportSection } from './LayerExportSection'
+import { isLayoutContainerComposable } from '../lib/inspectorControls'
 
 const TAB_KEY = 'doop:element-panel-tab'
 /* Only refreshes wait for streaming chunks to settle; a new selection is
@@ -1873,62 +1874,70 @@ function CooperElementPanel({
                   </Button>
                 </div>
               </PropertyRow>
-              <PropertyRow label="Spacing">
-                <div className="flex w-full min-w-0 items-center gap-1">
-                  <Input
-                    data-testid="cooper-override-spacing"
-                    aria-label="Compose spacing"
-                    placeholder="12.dp"
-                    value={spacing}
-                    onChange={(e) => setSpacing(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') void submitOverride('spacing', spacing)
-                    }}
-                    className="h-6 w-0 min-w-0 flex-1 font-mono text-caption"
-                  />
-                  <Button
-                    data-testid="cooper-apply-spacing"
-                    variant="default"
-                    size="sm"
-                    className="shrink-0 px-2"
-                    disabled={busyProp !== null}
-                    onClick={() => void submitOverride('spacing', spacing)}
-                  >
-                    {busyProp === 'spacing' ? '…' : 'Apply'}
-                  </Button>
-                </div>
-              </PropertyRow>
-              <PropertyRow label="Alignment">
-                <div className="flex w-full min-w-0 items-center gap-1">
-                  <Select value={alignment} onValueChange={setAlignment}>
-                    <SelectTrigger
-                      size="field"
-                      data-testid="cooper-override-alignment"
-                      aria-label="Compose alignment"
-                      className="h-6 w-0 min-w-0 flex-1 font-mono text-caption"
-                    >
-                      <SelectValue placeholder="Alignment.*" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {COOPER_ALIGNMENTS.map((opt) => (
-                        <SelectItem key={opt} value={opt} className="font-mono text-caption">
-                          {opt}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Button
-                    data-testid="cooper-apply-alignment"
-                    variant="default"
-                    size="sm"
-                    className="shrink-0 px-2"
-                    disabled={busyProp !== null}
-                    onClick={() => void submitOverride('alignment', alignment)}
-                  >
-                    {busyProp === 'alignment' ? '…' : 'Apply'}
-                  </Button>
-                </div>
-              </PropertyRow>
+              {isLayoutContainerComposable(sourceRef?.composable ?? '') ? (
+                <>
+                  <PropertyRow label="Spacing">
+                    <div className="flex w-full min-w-0 items-center gap-1">
+                      <Input
+                        data-testid="cooper-override-spacing"
+                        aria-label="Compose spacing"
+                        placeholder="12.dp"
+                        value={spacing}
+                        onChange={(e) => setSpacing(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void submitOverride('spacing', spacing)
+                        }}
+                        className="h-6 w-0 min-w-0 flex-1 font-mono text-caption"
+                      />
+                      <Button
+                        data-testid="cooper-apply-spacing"
+                        variant="default"
+                        size="sm"
+                        className="shrink-0 px-2"
+                        disabled={busyProp !== null}
+                        onClick={() => void submitOverride('spacing', spacing)}
+                      >
+                        {busyProp === 'spacing' ? '…' : 'Apply'}
+                      </Button>
+                    </div>
+                  </PropertyRow>
+                  <PropertyRow label="Alignment">
+                    <div className="flex w-full min-w-0 items-center gap-1">
+                      <Select value={alignment} onValueChange={setAlignment}>
+                        <SelectTrigger
+                          size="field"
+                          data-testid="cooper-override-alignment"
+                          aria-label="Compose alignment"
+                          className="h-6 w-0 min-w-0 flex-1 font-mono text-caption"
+                        >
+                          <SelectValue placeholder="Alignment.*" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {COOPER_ALIGNMENTS.map((opt) => (
+                            <SelectItem key={opt} value={opt} className="font-mono text-caption">
+                              {opt}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Button
+                        data-testid="cooper-apply-alignment"
+                        variant="default"
+                        size="sm"
+                        className="shrink-0 px-2"
+                        disabled={busyProp !== null}
+                        onClick={() => void submitOverride('alignment', alignment)}
+                      >
+                        {busyProp === 'alignment' ? '…' : 'Apply'}
+                      </Button>
+                    </div>
+                  </PropertyRow>
+                </>
+              ) : (
+                <p className="text-caption text-ink-faint">
+                  Not set on this node: Spacing and Alignment apply to layout containers only.
+                </p>
+              )}
             </PropertySection>
             <PropertySection title="Source metadata">
               <PropertyRow label="Node">
