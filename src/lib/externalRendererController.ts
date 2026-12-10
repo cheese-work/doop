@@ -253,10 +253,13 @@ export class ExternalRendererController {
       const mappedFrameId =
         this.frameIdsByPreviewId.get(targetPreviewId) ??
         (this.frameIdsByPreviewId.size <= 1 ? this.state.frameId : null)
+      /* A frame that carries this preview id (stored on the frame, so it survives a reload) is the one to rebind. */
+      const linkedFrame = canvas?.frames.find((f) => f.externalPreviewId === targetPreviewId && !f.deletedAt)
       const existingFrame =
-        mappedFrameId && canvas?.frames.some((f) => f.id === mappedFrameId)
+        linkedFrame ??
+        (mappedFrameId && canvas?.frames.some((f) => f.id === mappedFrameId)
           ? canvas.frames.find((f) => f.id === mappedFrameId)!
-          : null
+          : null)
 
       const nextSize = externalRendererFrameSize(render.imageWidthPx, render.imageHeightPx)
       let frameId = existingFrame?.id ?? null
@@ -270,6 +273,7 @@ export class ExternalRendererController {
           pageId: useStore.getState().activePageId ?? undefined,
           width: nextSize.width,
           height: nextSize.height,
+          externalPreviewId: targetPreviewId,
         })
         if (gen !== this.opGen || this.getActiveCanvasId() !== canvasId) return false
         frameId = created.id
