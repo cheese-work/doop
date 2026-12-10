@@ -197,4 +197,25 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     expect(await page.evaluate(() => window.mountHarness.state().mount?.selectedId)).toBeNull()
     expect(before).toBe('1')
   })
+  it('keeps an unfinished hex value after blur and after the selection moves away and back (CHE-12284 review P1)', async () => {
+    const box = await iframeBox()
+    await page.mouse.click(box.x + 60, box.y + 45) // title
+    await page.waitForSelector('[data-testid="mount-prop-color"]')
+    await page.click('[data-testid="mount-prop-color"]', { count: 3 })
+    await page.keyboard.type('#12')
+    await page.click('[data-testid="mount-inspector-name"]')
+    const hex = () => page.$eval('[data-testid="mount-prop-color"]', (el) => (el as HTMLInputElement).value)
+    expect(await hex()).toBe('#12')
+    /* select the CTA, then the title again: the unsent draft is still there */
+    await page.mouse.click(box.x + 60, box.y + 140)
+    await page.waitForFunction(() => window.mountHarness.state().mount?.selectedId === 'cta')
+    await page.mouse.click(box.x + 60, box.y + 45)
+    await page.waitForFunction(() => window.mountHarness.state().mount?.selectedId === 'title')
+    await page.waitForSelector('[data-testid="mount-prop-color"]')
+    expect(await hex()).toBe('#12')
+    /* Esc discards it explicitly */
+    await page.click('[data-testid="mount-prop-color"]')
+    await page.keyboard.press('Escape')
+    expect(await hex()).not.toBe('#12')
+  })
 })

@@ -1,5 +1,5 @@
-import { useState } from 'react'
 import { useStore } from '../lib/store'
+import { mountDraftKey, useMountDrafts } from '../lib/mountDrafts'
 import {
   findMountNode,
   groupMountProps,
@@ -50,6 +50,10 @@ function PropControl({
   onCommit: (value: string | number) => void
 }) {
   const shown = draft ?? String(prop.value)
+  /* Esc is the explicit discard: the field goes back to the mount's value */
+  const discardOnEscape = (e: { key: string }) => {
+    if (e.key === 'Escape') onDraft(undefined)
+  }
   const testid = `mount-prop-${id}`
   if (prop.kind === 'select') {
     const options = (prop.options ?? [String(prop.value)]).map((o) => ({ value: o, label: o }))
@@ -97,7 +101,7 @@ function PropControl({
             onDraft(e.target.value)
             if (HEX.test(e.target.value)) onCommit(e.target.value)
           }}
-          onBlur={() => onDraft(undefined)}
+          onKeyDown={discardOnEscape}
         />
       </>
     )
@@ -135,7 +139,7 @@ function PropControl({
           max={prop.max}
           value={shown}
           onChange={(e) => commit(e.target.value)}
-          onBlur={() => onDraft(undefined)}
+          onKeyDown={discardOnEscape}
         />
         {prop.unit && <span className="w-5 flex-none text-caption text-ink-faint">{prop.unit}</span>}
       </>
@@ -153,14 +157,14 @@ function PropControl({
         onDraft(e.target.value)
         onCommit(e.target.value)
       }}
-      onBlur={() => onDraft(undefined)}
+      onKeyDown={discardOnEscape}
     />
   )
 }
 
 function Body({ frameId, node, refusal }: { frameId: string; node: MountNode; refusal: MountRefusal | null }) {
   /* what the user typed and the mount has not confirmed stays on screen, so a refused edit is never lost */
-  const [drafts, setDrafts] = useState<Record<string, string | undefined>>({})
+  const drafts = useMountDrafts((s) => s.drafts)
   const sections = groupMountProps(node)
   const shownRefusal =
     refusal && refusal.nodeId === node.id
@@ -205,8 +209,12 @@ function Body({ frameId, node, refusal }: { frameId: string; node: MountNode; re
                   id={key}
                   prop={prop}
                   disabled={blocked}
-                  draft={drafts[key]}
-                  onDraft={(v) => setDrafts((d) => ({ ...d, [key]: v }))}
+                  draft={drafts[mountDraftKey(frameId, node.id, key)]}
+                  onDraft={(v) => {
+                    const { setDraft, clearDraft } = useMountDrafts.getState()
+                    if (v === undefined) clearDraft(frameId, node.id, key)
+                    else setDraft(frameId, node.id, key, v)
+                  }}
                   onCommit={(value) => setMountProp(frameId, node.id, key, value)}
                 />
               </label>
@@ -244,7 +252,7 @@ export function MountInspector({ frameId, nodeId, onClose }: { frameId: string; 
       </div>
       <PanelBody>
         {node ? (
-          /* keyed by node: a new selection starts with no drafts */
+          /* drafts live in the draft store by frame, node and prop, so changing selection keeps them */
           <Body key={node.id} frameId={frameId} node={node} refusal={refusal} />
         ) : (
           <div className="px-3 py-3 text-caption text-ink-soft">This node is no longer in the mounted page.</div>

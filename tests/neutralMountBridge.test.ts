@@ -17,6 +17,7 @@ import {
   type MountNode,
 } from '../src/lib/neutralMountBridge'
 import { useStore } from '../src/lib/store'
+import { mountDraftKey, useMountDrafts } from '../src/lib/mountDrafts'
 
 const node = (over: Partial<MountNode> = {}): MountNode => ({
   id: 'n1',
@@ -218,6 +219,57 @@ describe('store + bridge', () => {
     expect(useStore.getState().mountFrames.f1!.refusal).toMatchObject({
       ownership: 'REPEATED_INSTANCE',
       usedInCount: 4,
+    })
+  })
+  describe('unsent Inspector drafts', () => {
+    const draftOf = (key: string) => useMountDrafts.getState().drafts[mountDraftKey('f1', 'n1', key)]
+
+    it('keeps a draft through a refusal and a tree update; only the mount confirming that value clears it', () => {
+      applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [node()] })
+      useMountDrafts.getState().setDraft('f1', 'n1', 'padding', '2')
+      applyMountMessage('f1', {
+        type: 'mount:propRefused',
+        reqId: 'x',
+        nodeId: 'n1',
+        key: 'padding',
+        ownership: 'LOCAL',
+        usedInCount: 1,
+        reason: 'no',
+      })
+      applyMountMessage('f1', { type: 'mount:tree', revision: 2, nodes: [node()] })
+      expect(draftOf('padding')).toBe('2')
+
+      setMountProp('f1', 'n1', 'padding', 20)
+      const reqId = post.mock.calls[0]![0].reqId as string
+      /* a confirmation of another value than the draft leaves the draft alone */
+      applyMountMessage('f1', {
+        type: 'mount:propApplied',
+        reqId,
+        nodeId: 'n1',
+        key: 'padding',
+        value: 20,
+        elapsedMs: 1,
+      })
+      expect(draftOf('padding')).toBe('2')
+      useMountDrafts.getState().setDraft('f1', 'n1', 'padding', '20')
+      setMountProp('f1', 'n1', 'padding', 20)
+      const reqId2 = post.mock.calls[1]![0].reqId as string
+      applyMountMessage('f1', {
+        type: 'mount:propApplied',
+        reqId: reqId2,
+        nodeId: 'n1',
+        key: 'padding',
+        value: 20,
+        elapsedMs: 1,
+      })
+      expect(draftOf('padding')).toBeUndefined()
+    })
+
+    it('clears a draft only when it is discarded explicitly', () => {
+      useMountDrafts.getState().setDraft('f1', 'n1', 'color', '#12')
+      expect(draftOf('color')).toBe('#12')
+      useMountDrafts.getState().clearDraft('f1', 'n1', 'color')
+      expect(draftOf('color')).toBeUndefined()
     })
   })
 })

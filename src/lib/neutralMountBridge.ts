@@ -8,6 +8,7 @@
  */
 import type { LayerNode } from './layers'
 import { useStore } from './store'
+import { useMountDrafts } from './mountDrafts'
 
 export const MOUNT_PROTOCOL = 'doop-mount/v1'
 export const MOUNT_SELECTOR_PREFIX = 'mount:'
@@ -449,6 +450,8 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       const asked = pending.get(msg.reqId)
       pending.delete(msg.reqId)
       const nodes = withPropValue(st.nodes, msg.nodeId, msg.key, asked?.value ?? msg.value)
+      /* the mount confirmed this value: only now may a draft of exactly it go */
+      useMountDrafts.getState().clearDraft(frameId, msg.nodeId, msg.key, String(asked?.value ?? msg.value))
       store.patchMountFrame(frameId, {
         nodes,
         selectedNode: findMountNode(nodes, st.selectedId) ?? st.selectedNode,
@@ -505,4 +508,5 @@ export function resetMountBridgeForTests(): void {
   windows.clear()
   pending.clear()
   reqCounter = 0
+  useMountDrafts.getState().reset()
 }
