@@ -150,6 +150,34 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     expect(await page.$('[data-testid="mount-pointer-shield"]')).not.toBeNull()
   })
 
+  it('clears the hover outline when the pointer leaves the frame and when Interact is chosen (CHE-12284 review P2-1)', async () => {
+    const box = await iframeBox()
+    await page.mouse.move(box.x + 60, box.y + 45)
+    await page.waitForSelector('[data-testid="mount-hover-outline"]')
+    await page.mouse.move(box.x + box.width + 150, box.y + box.height + 150)
+    await page.waitForFunction(() => !document.querySelector('[data-testid="mount-hover-outline"]'))
+    expect(await page.evaluate(() => window.mountHarness.state().mount?.hoverId)).toBeNull()
+    /* hover again, then switch to Interact via the toggle */
+    await page.mouse.move(box.x + 60, box.y + 45)
+    await page.waitForSelector('[data-testid="mount-hover-outline"]')
+    await page.click('[data-testid="mount-mode-interact"]')
+    await page.waitForFunction(() => !document.querySelector('[data-testid="mount-hover-outline"]'))
+    expect(await page.evaluate(() => window.mountHarness.state().mount?.hoverId)).toBeNull()
+  })
+
+  it('a double-click on a mount frame never enters inline HTML edit (CHE-12284 review P2-2)', async () => {
+    const box = await iframeBox()
+    await page.mouse.click(box.x + 60, box.y + 45) // select
+    await page.waitForFunction(() => window.mountHarness.state().mount?.selectedId === 'title')
+    await page.mouse.click(box.x + 60, box.y + 45, { count: 2 })
+    await new Promise((r) => setTimeout(r, 400))
+    expect(await page.$('[data-testid="mount-pointer-shield"].cursor-text')).toBeNull()
+    expect(await page.evaluate(() => !!document.querySelector('.cursor-text'))).toBe(false)
+    /* hover hit-testing still works */
+    await page.mouse.move(box.x + 60, box.y + 140)
+    await page.waitForFunction(() => window.mountHarness.state().mount?.hoverId === 'cta')
+  })
+
   it('(d) Inspector edits update the iframe live; a shared node shows the refusal badge', async () => {
     const box = await iframeBox()
     await page.mouse.click(box.x + 60, box.y + 45) // title

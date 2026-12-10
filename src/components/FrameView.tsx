@@ -1105,6 +1105,8 @@ export const FrameView = memo(function FrameView({
     hoverReq.current += 1 // drop any in-flight result
     hoverKey.current = null
     setHover(null)
+    if (mountUrl && useStore.getState().mountFrames[frame.id]?.hoverId)
+      useStore.getState().patchMountFrame(frame.id, { hoverId: null, hoverBounds: null })
   }
 
   function leaveHover() {
@@ -1611,7 +1613,8 @@ export const FrameView = memo(function FrameView({
   }, [selected]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---- inline text editing ---- */
-  const canEdit = !cooperFrame && !!frame.html && !stream && !frame.locked && !readOnly && !/<script/i.test(frame.html)
+  const canEdit =
+    !cooperFrame && !mountUrl && !!frame.html && !stream && !frame.locked && !readOnly && !/<script/i.test(frame.html)
 
   async function enterGroup(at: { x: number; y: number }): Promise<boolean> {
     const selected = pickedHere()
@@ -1630,6 +1633,7 @@ export const FrameView = memo(function FrameView({
 
   async function enterElementEdit(where: { x: number; y: number } | { selector: string }) {
     if (
+      mountUrl ||
       !frame.html ||
       stream ||
       frame.locked ||

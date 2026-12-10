@@ -6,6 +6,7 @@ import {
   detectMountUrl,
   emptyMountState,
   frameHitPoint,
+  installMountBridge,
   groupMountProps,
   mountEditRefusal,
   mountLayerNodes,
@@ -172,6 +173,29 @@ describe('store + bridge', () => {
     expect(st.mountFrames.f1!.nodes).toHaveLength(1)
     expect(st.mountFrames.f1!.selectedNode?.id).toBe('n1')
     expect(st.selectedElement).toEqual({ frameId: 'f1', selector: 'mount:n1' })
+  })
+
+  it('selecting a node in mount frame B clears frame A and tells A host:select(null)', () => {
+    /* the unit env has no window: stub just enough for the store subscription to install */
+    if (typeof window === 'undefined') vi.stubGlobal('window', { addEventListener: () => undefined })
+    installMountBridge()
+    const postB = vi.fn()
+    registerMountWindow('f2', { postMessage: postB } as unknown as Window)
+    useStore.setState({ mountFrames: { f1: emptyMountState('https://x.test'), f2: emptyMountState('https://y.test') } })
+    applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [node()] })
+    applyMountMessage('f2', { type: 'mount:tree', revision: 1, nodes: [node({ id: 'm1' })] })
+    applyMountMessage('f1', { type: 'mount:selection', nodeId: 'n1' })
+    expect(useStore.getState().mountFrames.f1!.selectedId).toBe('n1')
+    post.mockClear()
+    applyMountMessage('f2', { type: 'mount:selection', nodeId: 'm1' })
+    const st = useStore.getState()
+    expect(st.selectedElement).toEqual({ frameId: 'f2', selector: 'mount:m1' })
+    expect(st.mountFrames.f2!.selectedId).toBe('m1')
+    expect(st.mountFrames.f1!.selectedId).toBeNull()
+    expect(st.mountFrames.f1!.selectedNode).toBeNull()
+    expect(post.mock.calls.map((c) => c[0])).toContainEqual(
+      expect.objectContaining({ type: 'host:select', nodeId: null }),
+    )
   })
 
   it('ignores a stale tree revision', () => {

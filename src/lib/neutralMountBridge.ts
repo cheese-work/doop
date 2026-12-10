@@ -492,11 +492,11 @@ export function installMountBridge(): void {
         })
         sendToMount(el.frameId, { type: 'host:select', nodeId: id })
       }
-      return
     }
-    /* the pick left the mount: clear it there */
+    /* the pick left this mount (to the host or to another mount frame): clear it there */
     const left = prev.selectedElement
-    if (left && isMountSelector(left.selector) && s.mountFrames[left.frameId]?.selectedId) {
+    const stillHere = !!el && isMountSelector(el.selector) && el.frameId === left?.frameId
+    if (!stillHere && left && isMountSelector(left.selector) && s.mountFrames[left.frameId]?.selectedId) {
       useStore.getState().patchMountFrame(left.frameId, { selectedId: null, selectedNode: null })
       sendToMount(left.frameId, { type: 'host:select', nodeId: null })
     }

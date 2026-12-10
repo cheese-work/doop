@@ -102,7 +102,10 @@ export function NeutralMountFrame({
 /** Select / Interact switch, drawn above the frame's header, never in its surface. */
 export function MountModeToggle({ frameId }: { frameId: string }) {
   const interact = useStore((s) => s.mountFrames[frameId]?.interact ?? false)
-  const set = (next: boolean) => useStore.getState().patchMountFrame(frameId, { interact: next })
+  const set = (next: boolean) =>
+    useStore
+      .getState()
+      .patchMountFrame(frameId, next ? { interact: true, hoverId: null, hoverBounds: null } : { interact: false })
   return (
     <div
       data-testid="mount-mode-toggle"
