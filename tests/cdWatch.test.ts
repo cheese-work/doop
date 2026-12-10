@@ -1179,6 +1179,14 @@ describe('FP-05: the slot candidate is the newest one that was on cheese/main at
     expect(slotCandidate([run(B, '2026-11-20T07:17:00Z')], SLOT)?.sha).toBe(B)
   })
 
+  it('FP-05 slotCandidate skips a build that finished after the slot and takes the older ready one', () => {
+    const runs = [
+      { ...run(B, '2026-11-20T07:07:00Z', 2), updated_at: '2026-11-20T07:37:00Z' },
+      { ...run(A, '2026-11-20T03:00:00Z', 1), updated_at: '2026-11-20T04:00:00Z' },
+    ]
+    expect(slotCandidate(runs, SLOT)?.sha).toBe(A)
+  })
+
   it('FP-05 a later candidate that D2 already deployed is the candidate, so the older slot one is not called undelivered', () => {
     const runs = [run(B, '2026-11-20T08:40:00Z', 3), run(A, '2026-11-20T07:00:00Z', 2)]
     const picked = slotCandidate(runs, SLOT, B)
@@ -1493,6 +1501,46 @@ globalThis.fetch = async () => ({ json: async () => JSON.parse(process.env.FAKE_
     expect(r.status, r.stdout + r.stderr).toBe(0)
     expect(r.stdout).toContain('cd-watch freshness: none:')
     expect(r.stdout).toContain('D2 run 51 confirmed')
+  })
+
+  // Review round 4: a newer build that landed before the slot but finished after it must not hide an older, ready,
+  // undelivered target. Both builds go through the real freshness CLI; the deployed SHA is neither.
+  it('FP-05 a newer build finished after the slot does not hide an older undelivered target (real CLI)', () => {
+    const dir = box()
+    const older = {
+      id: 1,
+      head_sha: A,
+      event: 'push',
+      conclusion: 'success',
+      created_at: iso(SLOT - 4 * 60 * MIN),
+      updated_at: iso(SLOT - 3 * 60 * MIN),
+    }
+    const newer = {
+      id: 2,
+      head_sha: B,
+      event: 'push',
+      conclusion: 'success',
+      created_at: iso(SLOT - 10 * MIN),
+      updated_at: iso(SLOT + 20 * MIN),
+    }
+    const record = { id: 5, sha: 'c'.repeat(40), description: `D2 run 9, confirmed ${iso(SLOT - 20 * 60 * MIN)}` }
+    const fx = {
+      log: path.join(dir, 'gh.log'),
+      routes: [
+        ['workflows/image.yml/runs', { workflow_runs: [newer, older] }],
+        ['workflows/cd-deploy.yml/runs?created', { total_count: 0, workflow_runs: [] }],
+        ['workflows/cd-deploy.yml/runs?per_page=100', { workflow_runs: [] }],
+        ['deployments/5/statuses', [{ state: 'success' }]],
+        ['deployments?environment', [record]],
+        ['workflows/cd-live-revision.yml/runs', { workflow_runs: [] }],
+      ],
+      artifacts: {},
+    }
+    writeFileSync(path.join(dir, 'fixture.json'), JSON.stringify(fx))
+    const r = run(dir, ['freshness'], { FAKE_NOW: String(SLOT + 100 * MIN), FAKE_HEALTHZ: '{}' })
+    expect(r.stdout).toContain(`candidate ${A.slice(0, 7)} is ahead of the last successful D2`)
+    expect(r.stdout).toMatch(/alarm|dispatch/)
+    expect(r.status, r.stdout + r.stderr).toBe(1)
   })
 
   it('P1a a run that skipped `current` with no live evidence still alarms at +100 min through the real CLI', () => {

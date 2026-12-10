@@ -128,7 +128,7 @@ export function quietSlotProof({ evidence, slotMs, sha, run = null, slotSkip = n
   }
 }
 
-// The newest qualified D1 candidate that was on cheese/main at `slotMs` (CHE-9956, FP-05). `runs` is D1's push runs, newest
+// The newest qualified D1 candidate that was on cheese/main, and built, at `slotMs` (CHE-9956, FP-05). `runs` is D1's push runs, newest
 // first. A D1 push run is created by the push that put its commit on cheese/main, so `created_at` is the time the commit
 // landed. A commit that landed after the slot is not due until the next one: taking the newest run instead would call
 // every merge between a slot and slot + 90 min overdue.
@@ -144,6 +144,9 @@ export function slotCandidate(runs, slotMs, deployedSha = null) {
   for (const r of runs) {
     const createdMs = Date.parse(r.created_at ?? '')
     if (r.event !== 'push' || r.conclusion !== 'success' || !Number.isFinite(createdMs) || createdMs > slotMs) continue
+    // A build that landed before the slot but finished after it was not ready at the slot (CHE-10557): the newest one
+    // ready by the slot is the target, so it cannot hide an older undelivered one.
+    if (Date.parse(r.updated_at ?? '') > slotMs) continue
     return { sha: r.head_sha, runId: r.id, createdMs }
   }
   return null
