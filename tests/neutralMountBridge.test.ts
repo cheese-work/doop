@@ -75,6 +75,34 @@ describe('detectMountUrl', () => {
 })
 
 describe('parseMountMessage', () => {
+  it('accepts nested and flat environment and playback updates, rejecting invalid nested values', () => {
+    expect(parseMountMessage(msg('mount:env', { env: { theme: 'dark', fontScale: 1.25 } }))).toEqual({
+      type: 'mount:env',
+      theme: 'dark',
+      fontScale: 1.25,
+    })
+    expect(
+      parseMountMessage(msg('mount:playback', { playback: { paused: true, rate: 0.5, frameTimeMs: 32 } })),
+    ).toEqual({
+      type: 'mount:playback',
+      paused: true,
+      rate: 0.5,
+      frameTimeMs: 32,
+    })
+    expect(parseMountMessage(msg('mount:env', { theme: 'dark', fontScale: 1 }))).toEqual({
+      type: 'mount:env',
+      theme: 'dark',
+      fontScale: 1,
+    })
+    expect(parseMountMessage(msg('mount:playback', { paused: true, rate: 1 }))).toEqual({
+      type: 'mount:playback',
+      paused: true,
+      rate: 1,
+      frameTimeMs: 0,
+    })
+    expect(parseMountMessage(msg('mount:env', { env: 'bad', theme: 'dark', fontScale: 1 }))).toBeNull()
+    expect(parseMountMessage(msg('mount:playback', { playback: 'bad', paused: true, rate: 1 }))).toBeNull()
+  })
   it('rejects a wrong or missing protocol and unknown types', () => {
     expect(parseMountMessage({ type: 'mount:ready' })).toBeNull()
     expect(parseMountMessage({ protocol: 'other/v1', type: 'mount:ready' })).toBeNull()

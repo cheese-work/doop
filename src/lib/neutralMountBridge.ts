@@ -477,11 +477,11 @@ export function parseMountMessage(data: unknown): MountToHost | null {
       }
     }
     case 'mount:env': {
-      const env = parseEnvState(data)
+      const env = parseEnvState(data.env ?? data)
       return env ? { type: 'mount:env', ...env } : null
     }
     case 'mount:playback': {
-      const playback = parsePlaybackState(data)
+      const playback = parsePlaybackState(data.playback ?? data)
       return playback ? { type: 'mount:playback', ...playback } : null
     }
     case 'mount:tree': {
