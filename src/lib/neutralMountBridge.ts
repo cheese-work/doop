@@ -25,6 +25,29 @@ export interface MountBounds {
   height: number
 }
 
+export type MountPropOrigin =
+  'INLINE_LITERAL' | 'THEME_TOKEN' | 'INHERITED' | 'COMPONENT_DEFAULT' | 'LIVE_OVERRIDE' | 'COMPUTED'
+
+/** One candidate value for a prop: the active one wins, the others are shadowed and say why. */
+export interface MountPropLayer {
+  origin: MountPropOrigin
+  label: string
+  value: string | number
+  sourceRef?: string
+  expression?: string
+  active: boolean
+  reason?: string
+}
+
+export interface MountPropProvenance {
+  origin: MountPropOrigin
+  summary: string
+  sourceRef?: string
+  expression?: string
+  overriddenFrom?: string | number
+  chain: MountPropLayer[]
+}
+
 export interface MountProp {
   label: string
   group: MountPropGroup
@@ -36,6 +59,10 @@ export interface MountProp {
   options?: string[]
   editable: boolean
   refuseReason?: string
+  /** the span of a slider track; a typed value may go past it */
+  sliderMin?: number
+  sliderMax?: number
+  provenance?: MountPropProvenance
 }
 
 export interface MountNode {
@@ -50,7 +77,11 @@ export interface MountNode {
   children: MountNode[]
 }
 
+/** `OWNERSHIP_LOCKED`: the node is shared or computed. `VALIDATION_ERROR`: the value is not acceptable for a LOCAL prop. */
+export type MountRefusalCode = 'OWNERSHIP_LOCKED' | 'VALIDATION_ERROR'
+
 export interface MountRefusal {
+  code?: MountRefusalCode
   nodeId: string
   key: string
   ownership: string
@@ -117,7 +148,7 @@ export type HostToMount =
   | { type: 'host:hitTest'; x: number; y: number; mode: 'hover' | 'select' }
   | { type: 'host:select'; nodeId: string | null }
   | { type: 'host:setProp'; reqId: string; nodeId: string; key: string; value: string | number }
-  | { type: 'host:reset'; nodeId?: string }
+  | { type: 'host:reset'; nodeId?: string; key?: string }
   | { type: 'host:requestSource'; nodeId?: string; filePath?: string }
   | { type: 'host:applySource'; reqId: string; filePath: string; content: string; baseSha256: string }
 
@@ -207,6 +238,55 @@ export function parseBounds(v: unknown): MountBounds | null {
   return { x: v.x, y: v.y, width: v.width, height: v.height }
 }
 
+const ORIGINS: readonly string[] = [
+  'INLINE_LITERAL',
+  'THEME_TOKEN',
+  'INHERITED',
+  'COMPONENT_DEFAULT',
+  'LIVE_OVERRIDE',
+  'COMPUTED',
+]
+const MAX_CHAIN = 8
+const MAX_TEXT = 240
+const clip = (v: unknown): string | undefined => (typeof v === 'string' ? v.slice(0, MAX_TEXT) : undefined)
+
+function parseLayer(v: unknown): MountPropLayer | null {
+  if (!isObj(v) || !ORIGINS.includes(v.origin as string) || typeof v.label !== 'string') return null
+  if (typeof v.value !== 'string' && !num(v.value)) return null
+  const layer: MountPropLayer = {
+    origin: v.origin as MountPropOrigin,
+    label: v.label.slice(0, MAX_TEXT),
+    value: typeof v.value === 'string' ? v.value.slice(0, MAX_TEXT) : v.value,
+    active: v.active === true,
+  }
+  const sourceRef = clip(v.sourceRef)
+  const expression = clip(v.expression)
+  const reason = clip(v.reason)
+  if (sourceRef) layer.sourceRef = sourceRef
+  if (expression) layer.expression = expression
+  if (reason) layer.reason = reason
+  return layer
+}
+
+/** Optional value-resolution trace. A malformed trace is dropped; the prop itself stays usable. */
+function parseProvenance(v: unknown): MountPropProvenance | null {
+  if (!isObj(v) || !ORIGINS.includes(v.origin as string) || typeof v.summary !== 'string') return null
+  if (!Array.isArray(v.chain)) return null
+  const chain: MountPropLayer[] = []
+  for (const raw of v.chain.slice(0, MAX_CHAIN)) {
+    const layer = parseLayer(raw)
+    if (layer) chain.push(layer)
+  }
+  const out: MountPropProvenance = { origin: v.origin as MountPropOrigin, summary: v.summary.slice(0, MAX_TEXT), chain }
+  const sourceRef = clip(v.sourceRef)
+  const expression = clip(v.expression)
+  if (sourceRef) out.sourceRef = sourceRef
+  if (expression) out.expression = expression
+  if (typeof v.overriddenFrom === 'string') out.overriddenFrom = v.overriddenFrom.slice(0, MAX_TEXT)
+  else if (num(v.overriddenFrom)) out.overriddenFrom = v.overriddenFrom
+  return out
+}
+
 function parseProp(v: unknown): MountProp | null {
   if (!isObj(v)) return null
   if (typeof v.label !== 'string' || !GROUPS.includes(v.group as string) || !KINDS.includes(v.kind as string))
@@ -224,6 +304,10 @@ function parseProp(v: unknown): MountProp | null {
   if (num(v.max)) prop.max = v.max
   if (Array.isArray(v.options)) prop.options = v.options.filter((o): o is string => typeof o === 'string')
   if (typeof v.refuseReason === 'string') prop.refuseReason = v.refuseReason
+  if (num(v.sliderMin)) prop.sliderMin = v.sliderMin
+  if (num(v.sliderMax)) prop.sliderMax = v.sliderMax
+  const provenance = parseProvenance(v.provenance)
+  if (provenance) prop.provenance = provenance
   return prop
 }
 
@@ -347,6 +431,7 @@ export function parseMountMessage(data: unknown): MountToHost | null {
         ownership: typeof data.ownership === 'string' ? data.ownership : 'UNKNOWN',
         usedInCount: num(data.usedInCount) ? data.usedInCount : 1,
         reason: typeof data.reason === 'string' ? data.reason : 'refused',
+        ...(data.code === 'OWNERSHIP_LOCKED' || data.code === 'VALIDATION_ERROR' ? { code: data.code } : {}),
       }
     }
     default:
@@ -528,6 +613,16 @@ export function setMountProp(
   pending.set(reqId, { frameId, nodeId, key, value })
   sendToMount(frameId, { type: 'host:setProp', reqId, nodeId, key, value })
   return null
+}
+
+/** Drop a live override of one prop (or of the whole node). */
+export function resetMountProp(frameId: string, nodeId: string, key?: string): boolean {
+  return sendToMount(frameId, { type: 'host:reset', nodeId, ...(key ? { key } : {}) })
+}
+
+/** The banner "Not editable here" is only true for a locked node. A LOCAL prop that refused a value gets a field hint. */
+export function isOwnershipRefusal(r: MountRefusal): boolean {
+  return r.code === 'OWNERSHIP_LOCKED' || (r.code !== 'VALIDATION_ERROR' && r.ownership !== 'LOCAL')
 }
 
 /** Send the edited source to the mount. Fails closed on a read-only source. The edit stays in the draft store until confirmed. */

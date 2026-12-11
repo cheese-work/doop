@@ -102,8 +102,10 @@
             value: parseInt(cs.paddingLeft, 10) || 0,
             unit: 'px',
             min: 0,
-            max: 64,
+            max: 48,
+            sliderMax: 48,
             editable: editable,
+            provenance: provenance(id),
           },
           background: {
             label: 'Fill',
@@ -125,6 +127,33 @@
         if (id === 'title')
           out.text = { label: 'Text', group: 'text_layout', kind: 'text', value: n.el.textContent, editable: true }
         return out
+      }
+      var overrides = {}
+      var originals = {}
+      function provenance(id) {
+        var base = {
+          origin: 'INLINE_LITERAL',
+          label: 'Inline value',
+          value: originals[id] === undefined ? 0 : originals[id],
+          sourceRef: 'src/Title.txt:2',
+          expression: 'padding = 8',
+          active: true,
+        }
+        if (!overrides[id])
+          return {
+            origin: 'INLINE_LITERAL',
+            summary: 'Set inline in the source',
+            sourceRef: 'src/Title.txt:2',
+            chain: [base],
+          }
+        base.active = false
+        base.reason = 'a live override is applied'
+        return {
+          origin: 'LIVE_OVERRIDE',
+          summary: 'Edited live in the Inspector',
+          overriddenFrom: base.value,
+          chain: [{ origin: 'LIVE_OVERRIDE', label: 'Live edit', value: overrides[id], active: true }, base],
+        }
       }
       function rgbHex(c) {
         var m = /rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)/.exec(c)
@@ -194,9 +223,24 @@
               reason: 'shared: refused',
             })
           }
+          if (m.key === 'padding' && (m.value < 0 || m.value > 48))
+            return post({
+              type: 'mount:propRefused',
+              reqId: m.reqId,
+              nodeId: m.nodeId,
+              key: m.key,
+              code: 'VALIDATION_ERROR',
+              ownership: 'LOCAL',
+              usedInCount: 1,
+              reason: 'out of range [0.0, 48.0]: ' + m.value,
+            })
           var t0 = performance.now()
-          if (m.key === 'padding') n.el.style.padding = m.value + 'px'
-          else if (m.key === 'width') n.el.style.width = m.value + 'px'
+          if (m.key === 'padding') {
+            if (originals[m.nodeId] === undefined)
+              originals[m.nodeId] = parseInt(getComputedStyle(n.el).paddingLeft, 10) || 0
+            overrides[m.nodeId] = m.value
+            n.el.style.padding = m.value + 'px'
+          } else if (m.key === 'width') n.el.style.width = m.value + 'px'
           else if (m.key === 'background') n.el.style.background = m.value
           else if (m.key === 'color') n.el.style.color = m.value
           else if (m.key === 'align') n.el.style.textAlign = m.value
@@ -233,6 +277,12 @@
             filePath: m.filePath,
             sha256: 'sha-' + sourceText.length,
           })
+        } else if (m.type === 'host:reset' && m.key === 'padding' && m.nodeId) {
+          delete overrides[m.nodeId]
+          nodes[m.nodeId].el.style.padding = originals[m.nodeId] + 'px'
+          revision++
+          post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
+          if (selectedId === m.nodeId) post({ type: 'mount:selection', nodeId: selectedId, node: describe(selectedId) })
         } else if (m.type === 'host:reset') location.reload()
       })
       var sourceText = 'line one\nTitle line\nButton line\n'

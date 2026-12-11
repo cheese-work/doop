@@ -1,20 +1,24 @@
 import { useStore } from '../lib/store'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { mountDraftKey, mountSourceKey, useMountDrafts } from '../lib/mountDrafts'
 import {
   applyMountSource,
   findMountNode,
   groupMountProps,
+  isOwnershipRefusal,
   mountEditRefusal,
+  resetMountProp,
   setMountProp,
   type MountNode,
   type MountProp,
+  type MountPropLayer,
+  type MountPropOrigin,
   type MountRefusal,
 } from '../lib/neutralMountBridge'
 import { LayerKindIcon } from './LayerKindIcon'
 import { PanelBody, PanelClose, PanelHeader } from './ui/panel'
 import { Input } from './ui/input'
-import { SelectField } from './ui/property-field'
+import { NumberField, SelectField } from './ui/property-field'
 import { Button } from './ui/button'
 import { Textarea } from './ui/textarea'
 
@@ -34,6 +38,76 @@ function RefusalBadge({ ownership, usedInCount, reason }: { ownership: string; u
         <span data-testid="mount-refusal-used-in"> · Used in {usedInCount} places</span>
       </div>
       <div className="mt-0.5 text-ink-soft">{reason}</div>
+    </div>
+  )
+}
+
+const ORIGIN_LABEL: Record<MountPropOrigin, string> = {
+  INLINE_LITERAL: 'Local',
+  THEME_TOKEN: 'Token',
+  INHERITED: 'Inherited',
+  COMPONENT_DEFAULT: 'Default',
+  LIVE_OVERRIDE: 'Edited',
+  COMPUTED: 'Computed',
+}
+
+function LayerRow({ layer }: { layer: MountPropLayer }) {
+  return (
+    <li
+      data-testid="mount-trace-layer"
+      data-active={layer.active}
+      data-origin={layer.origin}
+      className={layer.active ? 'text-ink' : 'text-ink-faint'}
+    >
+      <div className={layer.active ? 'font-medium' : 'line-through'}>
+        {layer.label} · <span className="font-mono">{String(layer.value)}</span>
+      </div>
+      {(layer.sourceRef || layer.expression) && (
+        <div className="truncate font-mono" title={[layer.sourceRef, layer.expression].filter(Boolean).join(' ')}>
+          {[layer.sourceRef, layer.expression].filter(Boolean).join(' · ')}
+        </div>
+      )}
+      {!layer.active && layer.reason && (
+        <div data-testid="mount-trace-reason" className="text-ink-soft">
+          Overridden: {layer.reason}
+        </div>
+      )}
+    </li>
+  )
+}
+
+/** Where a prop's winning value comes from and every value it shadows, with a reset while a live override is active. */
+function ProvenanceTrace({ prop, id, onReset }: { prop: MountProp; id: string; onReset: () => void }) {
+  const p = prop.provenance!
+  return (
+    <div
+      data-testid={`mount-prop-trace-${id}`}
+      className="mb-1.5 ml-[84px] rounded-control border border-line-soft bg-sub p-2 text-caption"
+    >
+      <div className="text-ink-soft">{p.summary}</div>
+      {(p.sourceRef || p.expression) && (
+        <div className="mt-0.5 break-all font-mono text-ink-faint">
+          {[p.sourceRef, p.expression].filter(Boolean).join(' · ')}
+        </div>
+      )}
+      {p.chain.length > 0 && (
+        <ul className="mt-1.5 flex flex-col gap-1.5">
+          {p.chain.map((layer, i) => (
+            <LayerRow key={i} layer={layer} />
+          ))}
+        </ul>
+      )}
+      {p.origin === 'LIVE_OVERRIDE' && (
+        <Button
+          data-testid={`mount-prop-reset-${id}`}
+          variant="bare"
+          size="inline"
+          className="mt-1.5 text-accent-ink"
+          onClick={onReset}
+        >
+          Reset
+        </Button>
+      )}
     </div>
   )
 }
@@ -112,41 +186,27 @@ function PropControl({
   }
   if (prop.kind === 'number') {
     const n = Number(shown)
-    const commit = (raw: string) => {
-      onDraft(raw)
-      if (raw.trim() !== '' && Number.isFinite(Number(raw))) onCommit(Number(raw))
-    }
+    const low = prop.min ?? -1e9
+    /* the slider spans sliderMin..sliderMax (or min..64); a typed value is only bounded by what the mount accepts */
+    const span: readonly [number, number] | undefined =
+      prop.sliderMin !== undefined || prop.sliderMax !== undefined || prop.min !== undefined
+        ? [prop.sliderMin ?? prop.min ?? 0, prop.sliderMax ?? 64]
+        : undefined
     return (
-      <>
-        {prop.min !== undefined && prop.max !== undefined && (
-          <Input
-            variant="field"
-            inputSize="auto"
-            type="range"
-            data-testid={`${testid}-slider`}
-            disabled={disabled}
-            min={prop.min}
-            max={prop.max}
-            value={Number.isFinite(n) ? n : prop.min}
-            className="min-w-0 flex-1"
-            onChange={(e) => commit(e.target.value)}
-          />
-        )}
-        <Input
-          variant="field"
-          inputSize="auto"
-          type="number"
-          data-testid={testid}
-          className={field + ' max-w-[64px] flex-none'}
-          disabled={disabled}
-          min={prop.min}
-          max={prop.max}
-          value={shown}
-          onChange={(e) => commit(e.target.value)}
-          onKeyDown={discardOnEscape}
-        />
-        {prop.unit && <span className="w-5 flex-none text-caption text-ink-faint">{prop.unit}</span>}
-      </>
+      <NumberField
+        className="min-w-0 flex-1"
+        label={prop.label}
+        testId={testid}
+        disabled={disabled}
+        value={Number.isFinite(n) ? n : null}
+        unit={prop.unit ?? ''}
+        min={low}
+        slider={span}
+        onCommit={(v) => {
+          onDraft(String(v))
+          onCommit(v)
+        }}
+      />
     )
   }
   return (
@@ -262,9 +322,10 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
 function Body({ frameId, node, refusal }: { frameId: string; node: MountNode; refusal: MountRefusal | null }) {
   /* what the user typed and the mount has not confirmed stays on screen, so a refused edit is never lost */
   const drafts = useMountDrafts((s) => s.drafts)
+  const [traceOpen, setTraceOpen] = useState<Record<string, boolean>>({})
   const sections = groupMountProps(node)
   const shownRefusal =
-    refusal && refusal.nodeId === node.id
+    refusal && refusal.nodeId === node.id && isOwnershipRefusal(refusal)
       ? refusal
       : node.ownership !== 'LOCAL'
         ? {
@@ -298,24 +359,59 @@ function Body({ frameId, node, refusal }: { frameId: string; node: MountNode; re
           {section.keys.map((key) => {
             const prop = node.props[key]!
             const blocked = !!mountEditRefusal(node, key)
+            const open = !!traceOpen[key]
+            const refused = refusal && refusal.nodeId === node.id && refusal.key === key && !isOwnershipRefusal(refusal)
             return (
-              <label key={key} className="mb-1.5 flex items-center gap-1.5">
-                <span className="w-[78px] flex-none truncate text-caption text-ink-soft" title={prop.label}>
-                  {prop.label}
-                </span>
-                <PropControl
-                  id={key}
-                  prop={prop}
-                  disabled={blocked}
-                  draft={drafts[mountDraftKey(frameId, node.id, key)]}
-                  onDraft={(v) => {
-                    const { setDraft, clearDraft } = useMountDrafts.getState()
-                    if (v === undefined) clearDraft(frameId, node.id, key)
-                    else setDraft(frameId, node.id, key, v)
-                  }}
-                  onCommit={(value) => setMountProp(frameId, node.id, key, value)}
-                />
-              </label>
+              <div key={key}>
+                <div className="mb-1.5 flex items-center gap-1.5">
+                  <label className="flex min-w-0 flex-1 items-center gap-1.5">
+                    <span className="w-[78px] flex-none truncate text-caption text-ink-soft" title={prop.label}>
+                      {prop.label}
+                    </span>
+                    <PropControl
+                      id={key}
+                      prop={prop}
+                      disabled={blocked}
+                      draft={drafts[mountDraftKey(frameId, node.id, key)]}
+                      onDraft={(v) => {
+                        const { setDraft, clearDraft } = useMountDrafts.getState()
+                        if (v === undefined) clearDraft(frameId, node.id, key)
+                        else setDraft(frameId, node.id, key, v)
+                      }}
+                      onCommit={(value) => setMountProp(frameId, node.id, key, value)}
+                    />
+                  </label>
+                  {prop.provenance && (
+                    <Button
+                      data-testid={`mount-prop-origin-${key}`}
+                      data-origin={prop.provenance.origin}
+                      aria-expanded={open}
+                      variant="bare"
+                      size="inline"
+                      title={prop.provenance.summary}
+                      className="flex-none text-caption text-ink-faint"
+                      onClick={() => setTraceOpen((o) => ({ ...o, [key]: !o[key] }))}
+                    >
+                      {prop.provenance.origin === 'LIVE_OVERRIDE' && (
+                        <span aria-hidden className="mr-1 inline-block size-1.5 rounded-full bg-brand" />
+                      )}
+                      {ORIGIN_LABEL[prop.provenance.origin]}
+                    </Button>
+                  )}
+                </div>
+                {refused && (
+                  <div
+                    data-testid={`mount-prop-hint-${key}`}
+                    role="alert"
+                    className="mb-1.5 ml-[84px] text-caption break-words text-accent-ink"
+                  >
+                    {refusal!.reason}
+                  </div>
+                )}
+                {open && prop.provenance && (
+                  <ProvenanceTrace prop={prop} id={key} onReset={() => resetMountProp(frameId, node.id, key)} />
+                )}
+              </div>
             )
           })}
         </div>

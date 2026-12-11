@@ -198,6 +198,7 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
 
     await page.click('[data-testid="mount-prop-padding"]', { count: 3 })
     await page.keyboard.type('24')
+    await page.keyboard.press('Enter')
     await page.waitForFunction(
       () =>
         (
@@ -381,5 +382,90 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.mouse.click(b2.x + 60, b2.y + 45)
     await page.waitForSelector('[data-testid="mount-prop-color"]')
     expect(await page.$eval('[data-testid="mount-prop-color"]', (el) => (el as HTMLInputElement).value)).toBe('#12')
+  })
+
+  const padding = () => mountDoc(() => parseInt(document.getElementById('title')!.style.padding, 10) || 0)
+
+  it('(CHE-12365) a numeric field steps with the wheel only while focused and a scrub-style Arrow key updates the mount', async () => {
+    const box = await iframeBox()
+    await page.mouse.click(box.x + 60, box.y + 45)
+    await page.waitForSelector('[data-testid="mount-prop-padding"]')
+    await page.click('[data-testid="mount-prop-padding"]', { count: 3 })
+    await page.keyboard.type('10')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(
+      () =>
+        (
+          document.querySelector('[data-testid="neutral-extension-mount"]') as HTMLIFrameElement
+        ).contentDocument!.getElementById('title')!.style.padding === '10px',
+    )
+    await page.focus('[data-testid="mount-prop-padding"]')
+    const r = await page.$eval('[data-testid="mount-prop-padding"]', (el) => {
+      const b = el.getBoundingClientRect()
+      return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
+    })
+    await page.mouse.move(r.x, r.y)
+    await page.mouse.wheel({ deltaY: -100 })
+    await page.waitForFunction(
+      () =>
+        (
+          document.querySelector('[data-testid="neutral-extension-mount"]') as HTMLIFrameElement
+        ).contentDocument!.getElementById('title')!.style.padding === '11px',
+    )
+    expect(await padding()).toBe(11)
+    await page.keyboard.press('ArrowDown')
+    await page.waitForFunction(
+      () =>
+        (
+          document.querySelector('[data-testid="neutral-extension-mount"]') as HTMLIFrameElement
+        ).contentDocument!.getElementById('title')!.style.padding === '10px',
+    )
+  })
+
+  it('(CHE-12365) a value the mount rejects shows a field hint, never the shared-node banner', async () => {
+    const box = await iframeBox()
+    await page.mouse.click(box.x + 60, box.y + 45)
+    await page.waitForSelector('[data-testid="mount-prop-padding"]')
+    await page.click('[data-testid="mount-prop-padding"]', { count: 3 })
+    await page.keyboard.type('220')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[data-testid="mount-prop-hint-padding"]')
+    expect(await page.$eval('[data-testid="mount-prop-hint-padding"]', (el) => el.textContent)).toContain(
+      'out of range',
+    )
+    expect(await page.$('[data-testid="mount-refusal-badge"]')).toBeNull()
+    expect(await padding()).not.toBe(220)
+    /* the typed value is not thrown away */
+    expect(await page.$eval('[data-testid="mount-prop-padding"]', (el) => (el as HTMLInputElement).value)).toBe('220')
+  })
+
+  it('(CHE-12365) the origin badge opens the resolution trace and Reset reverts a live override', async () => {
+    const box = await iframeBox()
+    await page.mouse.click(box.x + 60, box.y + 45)
+    await page.waitForSelector('[data-testid="mount-prop-origin-padding"]')
+    expect(await page.$eval('[data-testid="mount-prop-origin-padding"]', (el) => el.textContent)).toBe('Local')
+    await page.click('[data-testid="mount-prop-padding"]', { count: 3 })
+    await page.keyboard.type('30')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(
+      () =>
+        document.querySelector('[data-testid="mount-prop-origin-padding"]')?.getAttribute('data-origin') ===
+        'LIVE_OVERRIDE',
+    )
+    await page.click('[data-testid="mount-prop-origin-padding"]')
+    await page.waitForSelector('[data-testid="mount-prop-trace-padding"]')
+    const layers = await page.$$eval('[data-testid="mount-trace-layer"]', (els) =>
+      els.map((e) => ({ active: e.getAttribute('data-active'), text: e.textContent })),
+    )
+    expect(layers[0]!.active).toBe('true')
+    expect(layers[1]!.active).toBe('false')
+    expect(layers[1]!.text).toContain('a live override is applied')
+    await page.click('[data-testid="mount-prop-reset-padding"]')
+    await page.waitForFunction(
+      () =>
+        document.querySelector('[data-testid="mount-prop-origin-padding"]')?.getAttribute('data-origin') ===
+        'INLINE_LITERAL',
+    )
+    expect(await padding()).not.toBe(30)
   })
 })

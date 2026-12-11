@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  isOwnershipRefusal,
   MOUNT_PROTOCOL,
   applyMountMessage,
   applyMountSource,
@@ -13,11 +14,13 @@ import {
   mountEditRefusal,
   mountLayerNodes,
   parseMountMessage,
+  parseMountNode,
   parseMountNodeId,
   registerMountWindow,
   resetMountBridgeForTests,
   setMountProp,
   type MountNode,
+  type MountRefusal,
 } from '../src/lib/neutralMountBridge'
 import { useStore } from '../src/lib/store'
 import { mountDraftKey, mountSourceKey, useMountDrafts } from '../src/lib/mountDrafts'
@@ -407,5 +410,71 @@ describe('CHE-12365 badge, source and drafts', () => {
     expect(mountTextPropKey({ ...t, ownership: 'SHARED_COMPONENT' })).toBeNull()
     expect(mountTextPropKey(node())).toBeNull()
     expect(mountTextPropKey(null)).toBeNull()
+  })
+})
+
+describe('CHE-12365 addendum: provenance and refusal code', () => {
+  const base = { label: 'Padding', group: 'size_space', kind: 'number', value: 8, editable: true }
+  const parseProps = (props: unknown) =>
+    parseMountNode({
+      id: 'a',
+      name: 'a',
+      kind: 'box',
+      bounds: { x: 0, y: 0, width: 1, height: 1 },
+      ownership: 'LOCAL',
+      usedInCount: 1,
+      props,
+      children: [],
+    })
+
+  it('keeps a well-formed provenance chain and the slider span', () => {
+    const n = parseProps({
+      padding: {
+        ...base,
+        sliderMax: 48,
+        provenance: {
+          origin: 'LIVE_OVERRIDE',
+          summary: 's',
+          overriddenFrom: 8,
+          chain: [
+            { origin: 'LIVE_OVERRIDE', label: 'Live', value: 30, active: true },
+            { origin: 'INLINE_LITERAL', label: 'Inline', value: 8, active: false, reason: 'live edit' },
+            { origin: 'BOGUS', label: 'x', value: 1, active: false },
+          ],
+        },
+      },
+    })!
+    expect(n.props.padding!.sliderMax).toBe(48)
+    expect(n.props.padding!.provenance!.chain).toHaveLength(2)
+    expect(n.props.padding!.provenance!.chain[1]!.reason).toBe('live edit')
+  })
+
+  it('drops a malformed provenance but keeps the prop, and caps the chain', () => {
+    const bad = parseProps({ padding: { ...base, provenance: { origin: 'NOPE', summary: 's', chain: [] } } })!
+    expect(bad.props.padding!.provenance).toBeUndefined()
+    const chain = Array.from({ length: 30 }, () => ({ origin: 'INHERITED', label: 'l', value: 1, active: false }))
+    const capped = parseProps({ padding: { ...base, provenance: { origin: 'INHERITED', summary: 's', chain } } })!
+    expect(capped.props.padding!.provenance!.chain.length).toBeLessThanOrEqual(8)
+  })
+
+  it('parses the refusal code and tells ownership refusals from validation errors', () => {
+    const msg = (code?: string) =>
+      parseMountMessage({
+        protocol: 'doop-mount/v1',
+        type: 'mount:propRefused',
+        reqId: 'r',
+        nodeId: 'a',
+        key: 'k',
+        ownership: 'LOCAL',
+        usedInCount: 1,
+        reason: 'out of range',
+        code,
+      }) as never as MountRefusal
+    expect(msg('VALIDATION_ERROR').code).toBe('VALIDATION_ERROR')
+    expect(msg('weird').code).toBeUndefined()
+    expect(isOwnershipRefusal(msg('VALIDATION_ERROR'))).toBe(false)
+    expect(isOwnershipRefusal(msg())).toBe(false)
+    expect(isOwnershipRefusal({ ...msg(), code: 'OWNERSHIP_LOCKED' } as never)).toBe(true)
+    expect(isOwnershipRefusal({ ...msg(), ownership: 'SHARED_COMPONENT' } as never)).toBe(true)
   })
 })
