@@ -127,6 +127,13 @@ describe('parseMountMessage', () => {
     expect(parsed.nodes).toHaveLength(1)
     expect(parsed.nodes[0]!.children.map((c) => c.id)).toEqual(['c'])
   })
+  it('accepts only complete finite nonnegative padding', () => {
+    const padding = { top: 4, right: 8, bottom: 0, left: 2 }
+    expect(parseMountNode({ ...node(), padding })?.padding).toEqual(padding)
+    expect(parseMountNode({ ...node(), padding: { ...padding, top: -1 } })?.padding).toBeUndefined()
+    expect(parseMountNode({ ...node(), padding: { ...padding, left: Infinity } })?.padding).toBeUndefined()
+    expect(parseMountNode({ ...node(), padding: { top: 1 } })?.padding).toBeUndefined()
+  })
   it('treats an unknown ownership as not LOCAL', () => {
     const parsed = parseMountMessage(msg('mount:tree', { revision: 0, nodes: [{ ...node(), ownership: 'WHO_KNOWS' }] }))
     expect(parsed?.type === 'mount:tree' && parsed.nodes[0]!.ownership).toBe('COMPUTED')

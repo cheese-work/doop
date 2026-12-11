@@ -102,7 +102,13 @@ import { libraryAttention, useLibraryStatus } from '../lib/library'
 import { Dot } from './ui/dot'
 import { MountFrameBadge } from './NeutralMountFrame'
 import { MountComponentList } from './MountComponents'
-import { isMountSelector, mountLayerNodes, parseMountNodeId, type MountFrameState } from '../lib/neutralMountBridge'
+import {
+  findMountNode,
+  isMountSelector,
+  mountLayerNodes,
+  parseMountNodeId,
+  type MountFrameState,
+} from '../lib/neutralMountBridge'
 
 /* the tree indents 16px per level; frame rows sit at depth 0 */
 const INDENT = 16
@@ -379,6 +385,18 @@ export function LayersPanel({
     s.select(row.frame.id)
     /* a plain click narrows a multi-element pick to this row, as on the canvas */
     s.pickElement(row.kind === 'node' ? { frameId: row.frame.id, selector: row.node.selector } : null, true)
+    const selector = row.kind === 'node' ? row.node.selector : ''
+    const node = selector.startsWith('mount:')
+      ? findMountNode(s.mountFrames[row.frame.id]?.nodes ?? [], selector.slice(6))
+      : null
+    const b = node?.bounds
+    window.dispatchEvent(
+      new CustomEvent('doop:pan-to-layer', {
+        detail: b
+          ? { x: row.frame.x + b.x, y: row.frame.y + b.y, width: b.width, height: b.height }
+          : { x: row.frame.x, y: row.frame.y, width: row.frame.width, height: row.frame.height },
+      }),
+    )
   }
 
   /* the root drop just past `root`: the line above the next top-level row,

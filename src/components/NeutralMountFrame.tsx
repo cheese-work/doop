@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useStore } from '../lib/store'
 import {
   cancelMountInlineTextEdit,
@@ -15,6 +15,7 @@ import {
   type MountBadge,
   type MountBounds,
   type MountInlineEdit,
+  type MountNode,
 } from '../lib/neutralMountBridge'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom } from '../lib/layoutZoom'
 import { cn } from '@/lib/utils'
@@ -23,6 +24,23 @@ import { Input } from './ui/input'
 
 /* the canvas's selection blue, shared with the frame's own hover and selection outlines */
 const SELECT_BLUE = '#3c82f6'
+
+function MountLoading() {
+  const [timedOut, setTimedOut] = useState(false)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setTimedOut(true), 15000)
+    return () => window.clearTimeout(timer)
+  }, [])
+  return (
+    <div
+      data-testid="mount-loading"
+      role="status"
+      className="pointer-events-none absolute inset-0 flex animate-pulse items-center justify-center bg-sub text-caption text-ink-soft"
+    >
+      {timedOut ? 'Preview failed to load' : 'Loading preview…'}
+    </div>
+  )
+}
 
 /** Keep the store's mount entry in step with the frame's HTML: created when the frame declares a mount, dropped when it stops. */
 export function useMountDetection(frameId: string, html: string): string | null {
@@ -68,9 +86,13 @@ export function NeutralMountFrame({
   className?: string
   style?: CSSProperties
 }) {
+  const ready = useStore((s) => s.mountFrames[frameId]?.ready ?? false)
   const ref = useCallback(
     (el: HTMLIFrameElement | null) => {
-      if (register) registerMountWindow(frameId, el?.contentWindow ?? null)
+      if (register) {
+        registerMountWindow(frameId, el?.contentWindow ?? null)
+        if (el) useStore.getState().patchMountFrame(frameId, { ready: false })
+      }
     },
     [frameId, register],
   )
@@ -79,31 +101,34 @@ export function NeutralMountFrame({
     return () => registerMountWindow(frameId, null)
   }, [frameId, register])
   return (
-    <iframe
-      ref={ref}
-      data-testid="neutral-extension-mount"
-      data-mount-frame={frameId}
-      title={title}
-      src={url}
-      sandbox="allow-scripts allow-same-origin allow-forms"
-      className={cn('block border-none bg-white', className)}
-      onLoad={(e) => {
-        if (register) {
-          registerMountWindow(frameId, e.currentTarget.contentWindow)
-          sendToMount(frameId, { type: 'host:requestTree' })
-        }
-        onLoad?.()
-      }}
-      style={{
-        width,
-        height,
-        ...(layoutZoom && !FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY
-          ? { zoom: counterZoom(layoutZoom), transform: `scale(${layoutZoom})` }
-          : null),
-        transformOrigin: '0 0',
-        ...style,
-      }}
-    />
+    <>
+      <iframe
+        ref={ref}
+        data-testid="neutral-extension-mount"
+        data-mount-frame={frameId}
+        title={title}
+        src={url}
+        sandbox="allow-scripts allow-same-origin allow-forms"
+        className={cn('block border-none bg-white', className)}
+        onLoad={(e) => {
+          if (register) {
+            registerMountWindow(frameId, e.currentTarget.contentWindow)
+            sendToMount(frameId, { type: 'host:requestTree' })
+          }
+          onLoad?.()
+        }}
+        style={{
+          width,
+          height,
+          ...(layoutZoom && !FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY
+            ? { zoom: counterZoom(layoutZoom), transform: `scale(${layoutZoom})` }
+            : null),
+          transformOrigin: '0 0',
+          ...style,
+        }}
+      />
+      {register && !ready && <MountLoading />}
+    </>
   )
 }
 
@@ -351,6 +376,118 @@ function boxStyle(b: MountBounds): CSSProperties {
   return { left: b.x, top: b.y, width: b.width, height: b.height }
 }
 
+function findParent(nodes: readonly MountNode[], id: string): MountNode | null {
+  for (const node of nodes) {
+    if (node.children.some((child) => child.id === id)) return node
+    const parent = findParent(node.children, id)
+    if (parent) return parent
+  }
+  return null
+}
+
+function MountGuides({ node, parent }: { node: MountNode; parent: MountNode | null }) {
+  const b = node.bounds
+  const p = node.padding
+  const bands = p && [
+    { side: 'top', value: p.top, style: { left: b.x, top: b.y, width: b.width, height: p.top } },
+    {
+      side: 'right',
+      value: p.right,
+      style: { left: b.x + b.width - p.right, top: b.y, width: p.right, height: b.height },
+    },
+    {
+      side: 'bottom',
+      value: p.bottom,
+      style: { left: b.x, top: b.y + b.height - p.bottom, width: b.width, height: p.bottom },
+    },
+    { side: 'left', value: p.left, style: { left: b.x, top: b.y, width: p.left, height: b.height } },
+  ]
+  const pb = parent?.bounds
+  const lines = pb && [
+    {
+      side: 'top',
+      value: b.y - pb.y,
+      style: { left: b.x + b.width / 2, top: pb.y, height: b.y - pb.y, borderLeft: '1px solid #e82a87' },
+    },
+    {
+      side: 'right',
+      value: pb.x + pb.width - b.x - b.width,
+      style: {
+        left: b.x + b.width,
+        top: b.y + b.height / 2,
+        width: pb.x + pb.width - b.x - b.width,
+        borderTop: '1px solid #e82a87',
+      },
+    },
+    {
+      side: 'bottom',
+      value: pb.y + pb.height - b.y - b.height,
+      style: {
+        left: b.x + b.width / 2,
+        top: b.y + b.height,
+        height: pb.y + pb.height - b.y - b.height,
+        borderLeft: '1px solid #e82a87',
+      },
+    },
+    {
+      side: 'left',
+      value: b.x - pb.x,
+      style: { left: pb.x, top: b.y + b.height / 2, width: b.x - pb.x, borderTop: '1px solid #e82a87' },
+    },
+  ]
+  return (
+    <>
+      {bands
+        ?.filter((v) => v.value > 0)
+        .map((v) => (
+          <div
+            key={v.side}
+            data-testid={`mount-padding-${v.side}`}
+            className="pointer-events-none absolute z-[4] flex items-center justify-center bg-violet-500/25 text-micro text-violet-900"
+            style={{
+              ...v.style,
+              backgroundImage: 'repeating-linear-gradient(135deg, transparent 0 4px, #8b5cf666 4px 5px)',
+            }}
+          >
+            <span className="rounded-control bg-white px-1">{v.value} dp</span>
+          </div>
+        ))}
+      {lines
+        ?.filter((v) => v.value > 0)
+        .map((v) => (
+          <div
+            key={v.side}
+            data-testid={`mount-distance-${v.side}`}
+            className="pointer-events-none absolute z-[4] flex items-center justify-center text-micro text-white"
+            style={v.style}
+          >
+            <span className="whitespace-nowrap rounded-control bg-pink-600 px-1">{Math.round(v.value)} dp</span>
+          </div>
+        ))}
+    </>
+  )
+}
+
+function SelectionDistance({ a, b }: { a: MountBounds; b: MountBounds }) {
+  const top = a.y + a.height <= b.y ? a : b.y + b.height <= a.y ? b : null
+  const left = a.x + a.width <= b.x ? a : b.x + b.width <= a.x ? b : null
+  const other = (first: MountBounds) => (first === a ? b : a)
+  const value = top ? other(top).y - top.y - top.height : left ? other(left).x - left.x - left.width : 0
+  if (!value) return null
+  const style: CSSProperties = top
+    ? { left: top.x + top.width / 2, top: top.y + top.height, height: value, borderLeft: '1px solid #e82a87' }
+    : { left: left!.x + left!.width, top: left!.y + left!.height / 2, width: value, borderTop: '1px solid #e82a87' }
+  return (
+    <div
+      data-testid="mount-distance-selection"
+      className="pointer-events-none absolute z-[4] flex items-center justify-center text-micro text-white"
+      style={style}
+    >
+      <span className="whitespace-nowrap rounded-control bg-pink-600 px-1">{Math.round(value)} dp</span>
+    </div>
+  )
+}
+
 function MountInlineTextInput({
   frameId,
   edit,
@@ -426,8 +563,11 @@ export function MountOverlay({ frameId }: { frameId: string }) {
       ? st.hoverBounds
       : null
   const hoverShown = hoverBounds && (layerId ?? st.hoverId) !== st.selectedId
+  const guideNode = (hoverShown ? findMountNode(st.nodes, layerId ?? st.hoverId) : null) ?? selected
   return (
     <>
+      {guideNode && <MountGuides node={guideNode} parent={findParent(st.nodes, guideNode.id)} />}
+      {hoverShown && selected && <SelectionDistance a={hoverBounds} b={selected.bounds} />}
       {hoverShown && (
         <div
           data-testid="mount-hover-outline"

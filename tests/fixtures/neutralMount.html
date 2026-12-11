@@ -20,6 +20,7 @@
       window.mountHarness = {
         seed: (frame) =>
           useStore.getState().setCanvas({ id: 'c', name: 'Mount', frames: [frame], createdAt: 0, updatedAt: 0 }),
+        clear: () => useStore.getState().setCanvas(null),
         state: () => {
           const s = useStore.getState()
           return { mount: s.mountFrames[s.canvas?.frames[0]?.id], selected: s.selectedElement }
@@ -31,6 +32,7 @@
           useStore.getState().setViewport({ x: 0, y: 0, zoom })
           document.documentElement.style.setProperty('--zoom', String(zoom))
         },
+        setMounted: (mounted) => window.dispatchEvent(new CustomEvent('fixture-mounted', { detail: mounted })),
       }
       function Fixture() {
         const frame = useStore((s) => s.canvas?.frames?.[0])
@@ -38,6 +40,12 @@
         const panelOpen = useStore((s) => s.elementPanelOpen)
         const zoom = useStore((s) => s.viewport.zoom)
         const [labelLayer, setLabelLayer] = React.useState(null)
+        const [mounted, setMounted] = React.useState(true)
+        React.useEffect(() => {
+          const listener = (event) => setMounted(event.detail)
+          window.addEventListener('fixture-mounted', listener)
+          return () => window.removeEventListener('fixture-mounted', listener)
+        }, [])
         if (!frame) return null
         const k = layoutZoomFor(zoom, 16)
         return React.createElement(
@@ -63,7 +71,7 @@
             React.createElement(
               FrameLabelLayer.Provider,
               { value: labelLayer },
-              React.createElement(FrameView, { frame, stack: 1, layoutZoom: k, mounted: true }),
+              React.createElement(FrameView, { frame, stack: 1, layoutZoom: k, mounted }),
             ),
           ),
           React.createElement(LayersPanel, { onAddFrame: () => {} }),

@@ -105,6 +105,7 @@ export interface MountNode {
   kind: string
   sourceRef?: string
   bounds: MountBounds
+  padding?: { top: number; right: number; bottom: number; left: number }
   ownership: MountOwnership
   usedInCount: number
   props: Record<string, MountProp>
@@ -427,6 +428,20 @@ export function parseMountNode(v: unknown, budget = { left: MAX_NODES }, depth =
     children,
   }
   if (typeof v.sourceRef === 'string') node.sourceRef = v.sourceRef
+  const p = v.padding
+  if (
+    isObj(p) &&
+    num(p.top) &&
+    num(p.right) &&
+    num(p.bottom) &&
+    num(p.left) &&
+    p.top >= 0 &&
+    p.right >= 0 &&
+    p.bottom >= 0 &&
+    p.left >= 0
+  ) {
+    node.padding = { top: p.top, right: p.right, bottom: p.bottom, left: p.left }
+  }
   return node
 }
 
