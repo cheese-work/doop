@@ -36,8 +36,6 @@ it('shows the cached stamp in the canvas help menu', async () => {
         inspectorAvailable={false}
         onToggleAgents={() => {}}
         onToggleInspector={() => {}}
-        me={{ name: '', color: '' }}
-        onRenameSelf={() => {}}
       />,
     ),
   )

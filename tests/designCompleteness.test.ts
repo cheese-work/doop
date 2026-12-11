@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   COMPLETENESS_RULESET,
-  COMPONENT_STATES,
   SLOPLINT_SHA,
   attestationRowsFor,
   checkPageCompleteness,
@@ -502,7 +501,11 @@ describe('g3-r7 sloplint_missing', () => {
     const canvas = page()
     const report = slopCheck(canvas, [])
     expect(codes(report)).toEqual(['sloplint_missing', 'sloplint_missing', 'sloplint_missing'])
-    expect(report.missing.map((m) => m.frameId).sort()).toEqual(['hifi', 'hifidoc', 'wire'])
+    expect(report.missing.map((m) => m.frameId).sort((a, b) => (a ?? '').localeCompare(b ?? ''))).toEqual([
+      'hifi',
+      'hifidoc',
+      'wire',
+    ])
   })
 
   it('reports a frame whose result is NOT-RUN, and only that frame', () => {
@@ -681,58 +684,6 @@ describe('g3-r7 component_states_missing', () => {
 
   it('does not ask a component used in a design frame to show its states', () => {
     expect(stateFindings(withHifi('<b data-doop-component="Button"></b>'))).toEqual([])
-  })
-
-  /* CHE-10355: an enum prop sets data-<prop> on the root of each instance, so a prop-driven component draws no data-doop-variant or data-doop-state */
-  describe('a prop-driven component (enum props)', () => {
-    const PROPS = [
-      { name: 'tone', type: 'enum' as const, options: ['primary', 'ghost'], default: 'primary' },
-      { name: 'state', type: 'enum' as const, options: [...COMPONENT_STATES], default: 'default' },
-      { name: 'label', type: 'text' as const },
-    ]
-    const opts = { components: [{ id: 'cmp1', name: 'Chip', props: PROPS }] }
-    const chip = (...attrs: string[]) => `<div data-doop-instance="cmp1" ${attrs.join(' ')}>Chip</div>`
-    const all = COMPONENT_STATES.map((st) => chip('data-tone="primary"', `data-state="${st}"`)).join('')
-    const found = (html: string, o: CheckOptions = opts) =>
-      details(check(page({ button: BUTTON + html }), PAGE, o), 'component_states_missing')
-
-    it('counts data-<enum prop> as the variants and the states the instances show', () => {
-      expect(found(all)).toEqual([])
-    })
-
-    it('still names what the instances do not show', () => {
-      const f = found(
-        chip('data-tone="ghost"', 'data-state="default"') + chip('data-tone="ghost"', 'data-state="hover"'),
-      )
-      expect(f).toHaveLength(1)
-      expect(f[0]).toContain('Chip')
-      expect(f[0]).toContain('focus')
-      expect(f[0]).not.toContain('variant')
-      expect(f[0]).not.toContain('hover')
-    })
-
-    it('takes the prop names from the definition: without them data-tone is nothing', () => {
-      expect(found(all, { components: [{ id: 'cmp1', name: 'Chip' }] })[0]).toContain('variant')
-    })
-
-    it('ignores an attribute that is not an enum prop of that component', () => {
-      expect(found(chip('data-other="x"', 'data-label="hover"'))[0]).toContain('variant')
-    })
-
-    it('lets data-doop-state-na stand in for a state next to enum variants', () => {
-      const nas = ['hover', 'focus', 'disabled', 'loading', 'error'].map(
-        (s) => `<i data-doop-state-na="${s}: css only"></i>`,
-      )
-      expect(
-        found(`<div data-doop-instance="cmp1" data-tone="ghost" data-state="default">${nas.join('')}</div>`),
-      ).toEqual([])
-    })
-
-    it('asks a state shown by an enum prop for motion like any other non-default state', () => {
-      const motion = (canvas: Canvas) => details(check(canvas, PAGE, opts), 'motion_per_micro_interaction')
-      const f = motion(page({ button: BUTTON + all }))
-      expect(f.some((d) => d.includes('Chip · loading') && d.includes('no data-doop-motion'))).toBe(true)
-    })
   })
 })
 

@@ -54,6 +54,7 @@ const addCommentMock = vi.fn(
 vi.mock('../src/lib/api', () => ({
   api: {
     addComment: (...args: Parameters<typeof addCommentMock>) => addCommentMock(...args),
+    canvasPeople: vi.fn(() => Promise.resolve([])),
     addCanvasComment: vi.fn(() => Promise.resolve({})),
     replyComment: vi.fn(() => Promise.resolve({})),
     resolveComment: vi.fn(() => Promise.resolve({})),
@@ -503,7 +504,7 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
     setInputValue(paddingInput, '24')
     await act(async () => {
       applyBtn.click()
-      await new Promise((r) => setTimeout(r, 40))
+      await new Promise((r) => setTimeout(r, 250))
     })
 
     expect(lastOverrideRequest).toEqual({

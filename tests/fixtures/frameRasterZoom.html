@@ -59,7 +59,7 @@
       window.rect = async (selector) => {
         const reqId = `r${++req}`
         frame.contentWindow.postMessage({ type: 'doop:locate', reqId, selector }, '*')
-        const m = await waitFor((d) => d?.type === 'doop:located' && d.reqId === reqId)
+        const m = await waitFor((d) => d?.type === 'doop:locate-result' && d.reqId === reqId)
         return m.rect
       }
       /** the plain iframe's view of its viewport and pixel density */

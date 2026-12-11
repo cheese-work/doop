@@ -1,4 +1,5 @@
 import { defaultWritePageId } from '../../shared/pages'
+import { isAgentsTask } from '../../shared/agentIdentity'
 import { useStore } from '../lib/store'
 import { useT } from '../lib/i18n'
 import { AgentIcon } from './AgentIcon'
@@ -23,7 +24,7 @@ export function GhostFrames() {
       p.kind === 'agent' &&
       p.status &&
       !p.activeFrameId &&
-      tasks.some((task) => task.queuedBy && task.agentName === p.name && !task.endedAt && !task.failedAt),
+      tasks.some((task) => task.queuedBy && isAgentsTask(task, p) && !task.endedAt && !task.failedAt),
   )
   if (working.length === 0) return null
   /* mirror store.createFrame's auto-placement: right of the right-most frame */
@@ -46,17 +47,17 @@ export function GhostFrames() {
           }
         >
           {/* the label counter-scales against the viewport zoom, like .frame-label */}
-          <div className="absolute inset-x-0 -top-[26px] flex cursor-default select-none items-center gap-2 origin-bottom-left whitespace-nowrap text-[12px] font-semibold [color:color-mix(in_srgb,var(--ghost-color,var(--ink-soft))_80%,var(--ink-soft))] [transform:scale(min(calc(1/var(--zoom,1)),2.4))]">
+          <div className="absolute inset-x-0 -top-[26px] flex cursor-default select-none items-center gap-2 origin-bottom-left whitespace-nowrap text-label/4.5 font-semibold [color:color-mix(in_srgb,var(--ghost-color,var(--ink-soft))_80%,var(--ink-soft))] [transform:scale(min(calc(1/var(--zoom,1)),2.4))]">
             <AgentIcon name={p.name} brand={p.brand} size={13} color={p.color} />
             <span className="overflow-hidden text-ellipsis">{t('stage.isOnIt', { name: p.name })}</span>
           </div>
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-[18px] p-8">
             <div className="flex w-[min(60%,280px)] flex-col gap-2.5">
-              <span className="h-2.5 w-[55%] animate-[ghost-pulse_1.6s_ease-in-out_infinite] rounded-[5px] bg-[color-mix(in_srgb,var(--ghost-color,var(--ink-faint))_18%,transparent)]" />
-              <span className="h-2.5 w-full animate-[ghost-pulse_1.6s_ease-in-out_infinite] rounded-[5px] bg-[color-mix(in_srgb,var(--ghost-color,var(--ink-faint))_18%,transparent)] [animation-delay:0.2s]" />
-              <span className="h-2.5 w-[78%] animate-[ghost-pulse_1.6s_ease-in-out_infinite] rounded-[5px] bg-[color-mix(in_srgb,var(--ghost-color,var(--ink-faint))_18%,transparent)] [animation-delay:0.4s]" />
+              <span className="h-2.5 w-[55%] animate-[ghost-pulse_1.6s_ease-in-out_infinite] rounded-row bg-[color-mix(in_srgb,var(--ghost-color,var(--ink-faint))_18%,transparent)]" />
+              <span className="h-2.5 w-full animate-[ghost-pulse_1.6s_ease-in-out_infinite] rounded-row bg-[color-mix(in_srgb,var(--ghost-color,var(--ink-faint))_18%,transparent)] [animation-delay:0.2s]" />
+              <span className="h-2.5 w-[78%] animate-[ghost-pulse_1.6s_ease-in-out_infinite] rounded-row bg-[color-mix(in_srgb,var(--ghost-color,var(--ink-faint))_18%,transparent)] [animation-delay:0.4s]" />
             </div>
-            <div className="max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-[14px] text-ink-soft">
+            <div className="max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-copy text-ink-soft">
               {p.status}
             </div>
           </div>

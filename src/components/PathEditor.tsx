@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import type { Frame } from '../../shared/types'
 import { isCanvasElement, nearestPathAnchor, type PathPoint, type Point } from '../lib/drawing'
 import { requestFrame } from '../lib/frameBridge'
+import { showFrameHtml } from '../lib/frameCompose'
 import { gesture } from '../lib/gesture'
 import { isTypingTarget } from '../lib/keys'
 import {
@@ -19,6 +20,7 @@ import { multiply, nearestT, segments, splitSegment, subpathsData } from '../lib
 import { frameTurnMatrix } from '../../shared/frameRotation'
 import { useStore } from '../lib/store'
 import { useT } from '../lib/i18n'
+import { Pressable } from './ui/pressable'
 
 /** One anchor of the path, addressed by its subpath and its place in it;
  *  `flat` numbers every anchor of the path in order, for the markup. */
@@ -84,7 +86,7 @@ export function PathEditor({
       const current = ++revision.current
       const latest = useStore.getState().canvas?.frames.find((f) => f.id === requested.id)
       if (!latest) return
-      await requestFrame(latest.id, 'doop:html', { html: latest.html })
+      await showFrameHtml(latest.id, latest.html)
       const next = await loadPathEdit(latest, { selector: initial.selector })
       if (!alive.current || current !== revision.current) return
       if (!next) return onClose()
@@ -109,7 +111,7 @@ export function PathEditor({
     // Undo, remote changes and frame resizing all require fresh iframe geometry.
     cleanup.current?.()
     cleanup.current = null
-    // eslint-disable-next-line react/set-state-in-effect -- sync the iframe document, then read its new geometry
+    // oxlint-disable-next-line react/set-state-in-effect -- sync the iframe document, then read its new geometry
     void refresh(frame)
   }, [frame, refresh])
 
@@ -454,33 +456,35 @@ export function PathEditor({
       {createPortal(
         <div
           data-path-editor
-          className="absolute bottom-24 left-1/2 z-40 flex max-w-[90%] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-xs text-ink shadow-pop"
+          className="absolute bottom-24 left-1/2 z-40 flex max-w-[90%] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-control border border-line bg-surface px-3 py-2 text-label text-ink shadow-pop"
           onPointerDown={(e) => e.stopPropagation()}
         >
           <span>{saving ? t('stage.savingPath') : t('stage.pathHint')}</span>
           {current && (
             <>
-              <button
-                type="button"
+              <Pressable
+                layout="inline"
+                focus="ring"
                 disabled={saving}
                 className="font-semibold text-brand disabled:opacity-40"
                 onClick={() => toggleCurve(current.flat)}
               >
                 {current.point.handleIn || current.point.handleOut ? t('stage.makeCorner') : t('stage.makeCurve')}
-              </button>
-              <button
-                type="button"
+              </Pressable>
+              <Pressable
+                layout="inline"
+                focus="ring"
                 disabled={saving || !canRemove(current)}
                 className="disabled:opacity-40"
                 onClick={removePoint}
               >
                 {t('stage.deletePoint')}
-              </button>
+              </Pressable>
             </>
           )}
-          <button type="button" className="font-semibold text-brand" onClick={onClose}>
+          <Pressable layout="inline" focus="ring" className="font-semibold text-brand" onClick={onClose}>
             {t('stage.done')}
-          </button>
+          </Pressable>
         </div>,
         stage,
       )}

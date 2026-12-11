@@ -3,11 +3,11 @@ import type { CanvasGuide } from './types.ts'
 /** Guides one canvas may hold across all of its pages. */
 export const MAX_GUIDES = 500
 /** How far from the world origin a guide may sit, in world px. */
-export const MAX_GUIDE_POSITION = 1_000_000
+const MAX_GUIDE_POSITION = 1_000_000
 
 const GUIDE_ID = /^[\w-]{1,40}$/
 
-export function isGuideId(value: unknown): value is string {
+function isGuideId(value: unknown): value is string {
   return typeof value === 'string' && GUIDE_ID.test(value)
 }
 

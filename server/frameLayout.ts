@@ -5,7 +5,7 @@ import type { Frame } from '../shared/types.ts'
 import { rotatedBounds } from '../shared/frameRotation.ts'
 
 export const FRAME_GAP = 40 // minimum clear space between frames, in canvas px
-export const PLACE_GAP = 80 // clear space left above a frame placed in free space
+const PLACE_GAP = 80 // clear space left above a frame placed in free space
 
 export interface Box {
   x: number

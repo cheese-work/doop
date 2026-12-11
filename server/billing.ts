@@ -64,7 +64,7 @@ export interface SubscriptionPatch {
   billingEventAt: number
 }
 
-export function subscriptionPatch(sub: Stripe.Subscription, at = Math.floor(Date.now() / 1000)): SubscriptionPatch {
+function subscriptionPatch(sub: Stripe.Subscription, at = Math.floor(Date.now() / 1000)): SubscriptionPatch {
   const item = sub.items.data[0]
   const interval = item?.price.recurring?.interval
   /* current_period_end moved from the subscription to its items in the

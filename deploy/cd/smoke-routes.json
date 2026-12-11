@@ -188,6 +188,18 @@
       ]
     },
     {
+      "group": "/api/analytics-config",
+      "calls": [
+        {
+          "kind": "read",
+          "method": "GET",
+          "path": "/api/analytics-config",
+          "auth": false
+        }
+      ],
+      "noWrite": "read-only analytics configuration; there is nothing to write"
+    },
+    {
       "group": "/api/auth",
       "calls": [
         {
@@ -317,6 +329,24 @@
       ]
     },
     {
+      "group": "/api/cli",
+      "calls": [
+        {
+          "kind": "contract",
+          "method": "POST",
+          "path": "/api/cli/connect",
+          "body": {},
+          "expectByStatus": {
+            "400": {
+              "error": "this link is not from the doop CLI"
+            }
+          },
+          "contract": "an empty CLI connect body is refused with the CLI validation text (400), proving the route is mounted"
+        }
+      ],
+      "noWrite": "a real CLI connect requires a PKCE challenge from a running doop CLI process"
+    },
+    {
       "group": "/api/comments",
       "calls": [
         {
@@ -400,6 +430,24 @@
         }
       ],
       "noWrite": "attestations are read-only; the server's own check run writes them, there is no write route"
+    },
+    {
+      "group": "/api/editor",
+      "calls": [
+        {
+          "kind": "contract",
+          "method": "POST",
+          "path": "/api/editor/connect",
+          "body": {},
+          "expectByStatus": {
+            "400": {
+              "error": "this link is not from a Doop editor extension"
+            }
+          },
+          "contract": "an empty editor connect body is refused with the extension validation text (400), proving the route is mounted"
+        }
+      ],
+      "noWrite": "a real editor connect issues an OAuth callback to an installed IDE extension"
     },
     {
       "group": "/api/external-renderer",
@@ -647,6 +695,17 @@
       "noWrite": "read-only server configuration; there is nothing to write"
     },
     {
+      "group": "/api/mcp-connections",
+      "calls": [
+        {
+          "kind": "read",
+          "method": "GET",
+          "path": "/api/mcp-connections"
+        }
+      ],
+      "noWrite": "MCP connections are created only through an external OAuth client consent flow"
+    },
+    {
       "group": "/api/mcp-consent",
       "calls": [
         {
@@ -732,6 +791,60 @@
       "noWrite": "read-only server configuration; there is nothing to write"
     },
     {
+      "group": "/api/product-feedback",
+      "calls": [
+        {
+          "kind": "contract",
+          "method": "POST",
+          "path": "/api/product-feedback",
+          "body": {},
+          "expectByStatus": {
+            "400": {
+              "error": "write a short message first"
+            },
+            "404": {
+              "error": "feedback is not set up on this server"
+            }
+          },
+          "contract": "an empty feedback request answers the route's own 404 when FEEDBACK_EMAIL is unset, or 400 validation when set"
+        }
+      ],
+      "noWrite": "sending product feedback emails an external operator inbox not configured in the sandbox"
+    },
+    {
+      "group": "/api/skills",
+      "calls": [
+        {
+          "kind": "write",
+          "method": "POST",
+          "path": "/api/skills",
+          "body": {
+            "handle": "smoke-skill",
+            "description": "Checks a deploy before it ships",
+            "body": "Keep every frame tidy and aligned to the baseline grid."
+          },
+          "expectJson": {
+            "handle": "smoke-skill",
+            "description": "Checks a deploy before it ships"
+          }
+        },
+        {
+          "kind": "read",
+          "method": "GET",
+          "path": "/api/skills",
+          "expectJson": {
+            "0.handle": "smoke-skill",
+            "0.description": "Checks a deploy before it ships"
+          }
+        },
+        {
+          "kind": "write",
+          "method": "DELETE",
+          "path": "/api/skills/smoke-skill"
+        }
+      ]
+    },
+    {
       "group": "/api/tasks",
       "calls": [
         {
@@ -744,6 +857,30 @@
         }
       ],
       "noWrite": "a task exists only while an agent runs; the sandbox has no agent"
+    },
+    {
+      "group": "/api/v1",
+      "calls": [
+        {
+          "kind": "read",
+          "method": "GET",
+          "path": "/api/v1/frames/{frameId}/html",
+          "auth": false,
+          "headers": {
+            "authorization": "Bearer {agentKey}",
+            "doop-agent": "deploy-smoke"
+          }
+        },
+        {
+          "kind": "contract",
+          "method": "GET",
+          "path": "/api/v1/frames/{frameId}/html",
+          "expect": [401],
+          "contract": "an agent API request with no bearer agent key must be refused",
+          "auth": false
+        }
+      ],
+      "noWrite": "frame HTML writes over /api/v1 expect a raw text/html body; the JSON smoke runner writes frames via /api/frames"
     },
     {
       "group": "/api/webhooks",
@@ -816,6 +953,20 @@
         }
       ],
       "noWrite": "background images are read-only; there is nothing to write"
+    },
+    {
+      "group": "/c",
+      "calls": [
+        {
+          "kind": "contract",
+          "method": "GET",
+          "path": "/c/{canvasId}",
+          "expect": [200, 404],
+          "contract": "serves the SPA shell with the canvas banner in production builds, or 404 when dist is unmounted in test mode",
+          "auth": false
+        }
+      ],
+      "noWrite": "read-only HTML shell route for opening a canvas in a browser"
     },
     {
       "group": "/gemini-cloud",
@@ -1008,21 +1159,6 @@
         }
       ],
       "noWrite": "a signed provider webhook; the sandbox holds no provider secret"
-    },
-    {
-      "group": "/u",
-      "calls": [
-        {
-          "kind": "contract",
-          "method": "PUT",
-          "path": "/u/none",
-          "expect": [410],
-          "contract": "the upload-token route is retired and answers 410",
-          "body": {},
-          "auth": false
-        }
-      ],
-      "noWrite": "a retired route that accepts no write"
     },
     {
       "group": "/webhooks",

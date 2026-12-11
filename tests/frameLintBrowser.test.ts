@@ -117,7 +117,7 @@ describe.skipIf(!findBrowserPath())('control names and target spacing with axe',
     expect(
       byRule(result.findings, 'interactive-name')
         .map((f) => f.element?.doop_id)
-        .sort(),
+        .sort((a, b) => (a ?? '').localeCompare(b ?? '')),
     ).toEqual(['bare-field', 'bare-link', 'bare-submit'])
   })
 

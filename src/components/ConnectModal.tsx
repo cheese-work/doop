@@ -479,12 +479,12 @@ function AgentSteps({
               key={step.title}
               className={cn('grid grid-cols-[28px_1fr] gap-3.5', i > 0 && 'mt-3.5 border-t border-line-soft pt-3.5')}
             >
-              <span className="mt-px grid size-[26px] place-items-center rounded-full bg-ink text-xs font-bold text-paper">
+              <span className="mt-px grid size-[26px] place-items-center rounded-full bg-ink text-label font-semibold text-paper">
                 {i + 1}
               </span>
               <div>
                 <h4 className="text-copy font-semibold text-ink">{step.title}</h4>
-                <p className="mt-0.5 text-body leading-[1.5] text-ink-soft [&_code]:rounded-[4px] [&_code]:bg-paper-deep [&_code]:px-1 [&_code]:font-mono [&_code]:text-caption [&_code]:text-ink">
+                <p className="mt-0.5 text-body leading-normal text-ink-soft [&_code]:rounded-tag [&_code]:bg-paper-deep [&_code]:px-1 [&_code]:font-mono [&_code]:text-caption [&_code]:text-ink">
                   {step.body}
                 </p>
                 {step.code && <CodeBlock text={step.code} className="mt-2.5" />}
@@ -509,14 +509,10 @@ function AgentSteps({
 
       <ModalActions className={footer}>
         {canvasId && showAgentStatus ? <AgentArrival name={name} /> : <ModalSpacer />}
-        <button
-          type="button"
-          className="inline-flex items-center gap-1 rounded-sm px-2 py-2 text-xs font-medium text-ink-soft hover:text-ink"
-          onClick={onBack}
-        >
+        <Button variant="bare" size="sm" className="gap-1 px-2" onClick={onBack}>
           <ChevronLeftIcon width={14} height={14} />
           {t('common.back')}
-        </button>
+        </Button>
         <Button onClick={onClose}>{t('connect.done')}</Button>
       </ModalActions>
     </>
@@ -565,7 +561,7 @@ function MethodSwitch<T extends string>({
 /** Live connection status: flips the moment an outside (non-resident) agent
  *  joins this canvas's presence, so nobody is left wondering whether the
  *  OAuth dance actually worked. */
-export function AgentArrival({ name }: { name?: string }) {
+function AgentArrival({ name }: { name?: string }) {
   const t = useT()
   const presences = useStore((s) => s.presences)
   const roster = useRoster()

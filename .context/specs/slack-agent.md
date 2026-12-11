@@ -107,5 +107,5 @@ sent with a dead token, and deletes the installation.
 prompt bounds, queue/ack/link/result, empty brief, missing model, allowance, follow-up threads,
 slash commands and the response_url fallback, disconnect, delivery retry without re-spend,
 concurrency cap, preparation recovery, signature/url_verification/dedupe/bot-ignore/uninstall over
-HTTP. `tests/slackIntegration.test.ts` (real server): status, OAuth handoff against a stub, wrong
+HTTP. `tests/slackIntegration.server.test.ts` (real server): status, OAuth handoff against a stub, wrong
 user, replayed state, second installer, disconnect, unsigned webhook.

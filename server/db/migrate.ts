@@ -18,7 +18,7 @@ import pg from 'pg'
  */
 
 /** 'doop' as an int4, and 1: the (classid, objid) pair `c00.sh` checks. */
-export const DOOP_MIGRATE_LOCK = [1685025648, 1] as const
+const DOOP_MIGRATE_LOCK = [1685025648, 1] as const
 
 const MIGRATIONS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'migrations')
 

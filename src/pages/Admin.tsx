@@ -1,16 +1,17 @@
 import { useEffect, useState } from 'react'
 import {
   adminApi,
+  ApiError,
   type AdminAgentFeedback,
   type AdminAgentFeedbackPage,
   type AdminCanvas,
   type AdminStats,
   type AdminUser,
+  type AdminWorkspace,
 } from '../lib/api'
 import { navigate } from '../App'
 import { timeAgo } from '../lib/time'
-import { railLayout } from '../components/AppRail'
-import { AccountMenu } from '../components/DashShell'
+import { RailFooter, railLayout } from '../components/AppRail'
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -23,6 +24,9 @@ import { SignInSettings } from '../components/SignInSettings'
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs'
 import { Button } from '../components/ui/button'
 import { ConfirmDialog } from '../components/ui/alert-dialog'
+import { Modal, ModalActions, ModalLede, ModalTitle } from '../components/ui/modal'
+import { Field } from '../components/ui/field'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select'
 import { Badge } from '../components/ui/badge'
 import { ToggleChipGroup, ToggleChipItem } from '../components/ui/toggle-chip'
 import type { AgentFeedbackKind } from '../../shared/agentFeedback'
@@ -70,7 +74,8 @@ const SEARCH_LABEL: Partial<Record<Tab, PlainMessageKey>> = {
 }
 
 /**
- * The instance index: every canvas, every account. Read-only — the way to
+ * The instance index: every canvas, every account. Read-only apart from
+ * support fixes on an account (ban, add to a workspace) — the way to
  * look inside someone's canvas is "view as", which hands you a real (but
  * read-only, 15-minute) session as its owner rather than granting admins a
  * privileged read path through the canvas gate.
@@ -87,6 +92,7 @@ export function Admin() {
   /* the ban/unban awaiting "are you sure" — an in-app dialog, since
      window.confirm is a silent "cancel" in the desktop shell's webview */
   const [confirmBan, setConfirmBan] = useState<{ user: AdminUser; banned: boolean } | null>(null)
+  const [addingToWorkspace, setAddingToWorkspace] = useState<AdminUser | null>(null)
   const [q, setQ] = useState('')
   const [denied, setDenied] = useState(false)
 
@@ -127,7 +133,7 @@ export function Admin() {
       <div className="h-full overflow-y-auto [background:radial-gradient(circle,var(--dot)_1px,transparent_1px)_0_0/26px_26px,var(--paper)]">
         <div className="mx-auto max-w-[1060px] px-10 pt-[72px] pb-[120px]">
           <DashTitle className="mt-16">{t('admin.notFound')}</DashTitle>
-          <p className="mt-3.5 max-w-[44em] text-lead leading-[1.6] text-ink-soft">{t('admin.notFoundBody')}</p>
+          <p className="mt-3.5 max-w-[44em] text-lead/6 text-ink-soft">{t('admin.notFoundBody')}</p>
           <Button variant="ghost" className="mt-5" onClick={() => navigate('/')}>
             {t('admin.back')}
           </Button>
@@ -196,9 +202,7 @@ export function Admin() {
             {t('admin.signInNav')}
           </DashNavItem>
         </nav>
-        <div className="mt-auto flex items-center gap-2.5 px-1 pt-4">
-          <AccountMenu face side="top" align="start" />
-        </div>
+        <RailFooter />
       </DashSidebar>
 
       <DashMain className="[background:var(--paper)]">
@@ -263,7 +267,7 @@ export function Admin() {
           {tab === 'canvases' ? (
             <>
               {data && data.total > data.canvases.length && (
-                <div className="mt-[18px] flex flex-wrap items-center gap-2.5 text-xs text-ink-faint">
+                <div className="mt-[18px] flex flex-wrap items-center gap-2.5 text-label text-ink-faint">
                   <span>{t('admin.showingRecent', { shown: data.canvases.length, total: data.total })}</span>
                 </div>
               )}
@@ -332,20 +336,27 @@ export function Admin() {
                       <span>{t('admin.joined', { time: timeAgo(u.createdAt) })}</span>
                     </div>
                   </div>
-                  {u.role !== 'admin' && (
+                  {(!u.banned || u.role !== 'admin') && (
                     <div className="flex flex-wrap items-center gap-2">
                       {!u.banned && (
+                        <Button variant="ghost" size="sm" onClick={() => setAddingToWorkspace(u)}>
+                          {t('admin.addToWorkspace')}
+                        </Button>
+                      )}
+                      {u.role !== 'admin' && !u.banned && (
                         <Button variant="ghost" size="sm" onClick={() => viewAs(u.id)}>
                           {t('admin.viewAs')}
                         </Button>
                       )}
-                      <Button
-                        variant={u.banned ? 'ghost' : 'danger'}
-                        size="sm"
-                        onClick={() => setConfirmBan({ user: u, banned: !u.banned })}
-                      >
-                        {u.banned ? t('admin.unban') : t('admin.ban')}
-                      </Button>
+                      {u.role !== 'admin' && (
+                        <Button
+                          variant={u.banned ? 'ghost' : 'danger'}
+                          size="sm"
+                          onClick={() => setConfirmBan({ user: u, banned: !u.banned })}
+                        >
+                          {u.banned ? t('admin.unban') : t('admin.ban')}
+                        </Button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -354,6 +365,7 @@ export function Admin() {
           )}
         </DashContent>
       </DashMain>
+      {addingToWorkspace && <AddToWorkspaceModal user={addingToWorkspace} onClose={() => setAddingToWorkspace(null)} />}
       <ConfirmDialog
         open={!!confirmBan}
         onOpenChange={(open) => !open && setConfirmBan(null)}
@@ -372,6 +384,140 @@ export function Admin() {
       />
     </DashLayout>
   )
+}
+
+type AddRole = 'member' | 'admin'
+
+/** Put an account in a workspace it is not in: a support fix for an instance
+ *  admin, who is not a member and so cannot invite through the workspace's
+ *  own Members page. The server runs the same add, so it takes effect at once. */
+function AddToWorkspaceModal({ user, onClose }: { user: AdminUser; onClose: () => void }) {
+  const t = useT()
+  const [list, setList] = useState<AdminWorkspace[] | null>(null)
+  const [workspaceId, setWorkspaceId] = useState('')
+  const [role, setRole] = useState<AddRole>('member')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [added, setAdded] = useState<AdminWorkspace | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
+
+  function loadWorkspaces() {
+    setLoadFailed(false)
+    adminApi
+      .workspaces()
+      .then((next) => {
+        setList(next)
+        /* a pick that vanished from the fresh list (deleted meanwhile) is cleared */
+        setWorkspaceId((id) => (next.some((w) => w.id === id) ? id : ''))
+      })
+      .catch(() => setLoadFailed(true))
+  }
+
+  // oxlint-disable-next-line react/exhaustive-deps -- the list loads once when the dialog opens
+  useEffect(() => loadWorkspaces(), [])
+
+  async function add() {
+    const workspace = list?.find((w) => w.id === workspaceId)
+    if (!workspace) return
+    setBusy(true)
+    setError(null)
+    try {
+      await adminApi.addWorkspaceMember(workspace.id, user.id, role)
+      setAdded(workspace)
+    } catch (e) {
+      setError(addFailureMessage(e, t))
+      /* the workspace or the account is gone: show the list as it is now */
+      if (e instanceof ApiError && e.status === 404) loadWorkspaces()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (added) {
+    return (
+      <Modal onClose={onClose} size="md">
+        <ModalTitle>{t('admin.addToWorkspaceDoneTitle')}</ModalTitle>
+        <ModalLede>{t('admin.addToWorkspaceDone', { name: user.name, workspace: added.name })}</ModalLede>
+        <ModalActions>
+          <Button variant="primary" onClick={onClose}>
+            {t('admin.done')}
+          </Button>
+        </ModalActions>
+      </Modal>
+    )
+  }
+
+  return (
+    <Modal onClose={onClose} size="md">
+      <ModalTitle>{t('admin.addToWorkspaceTitle', { name: user.name })}</ModalTitle>
+      <ModalLede>{t('admin.addToWorkspaceLede', { email: user.email })}</ModalLede>
+      <form
+        className="mt-5 flex flex-col gap-4"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void add()
+        }}
+      >
+        <Field label={t('admin.workspace')}>
+          <Select value={workspaceId} disabled={busy || !list} onValueChange={setWorkspaceId}>
+            <SelectTrigger aria-label={t('admin.workspace')}>
+              <SelectValue
+                placeholder={
+                  list
+                    ? t('admin.pickWorkspace')
+                    : loadFailed
+                      ? t('admin.addToWorkspaceLoadFailed')
+                      : t('admin.loading')
+                }
+              />
+            </SelectTrigger>
+            <SelectContent>
+              {list?.map((w) => (
+                <SelectItem key={w.id} value={w.id}>
+                  {w.name} · {t('admin.memberCount', { count: w.memberCount })}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+        {loadFailed && (
+          <Button type="button" variant="link" size="inline" className="self-start" onClick={loadWorkspaces}>
+            {t('admin.tryAgain')}
+          </Button>
+        )}
+        {list?.length === 0 && <p className="text-body text-ink-soft">{t('admin.noWorkspaces')}</p>}
+        <Field label={t('admin.workspaceRole')}>
+          <Select value={role} disabled={busy} onValueChange={(next) => setRole(next as AddRole)}>
+            <SelectTrigger aria-label={t('admin.workspaceRole')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="member">{t('admin.workspaceRoleMember')}</SelectItem>
+              <SelectItem value="admin">{t('admin.workspaceRoleAdmin')}</SelectItem>
+            </SelectContent>
+          </Select>
+        </Field>
+        {error && <p className="text-body text-accent-ink">{error}</p>}
+        <ModalActions>
+          <Button type="button" variant="bare" disabled={busy} onClick={onClose}>
+            {t('common.cancel')}
+          </Button>
+          <Button type="submit" variant="primary" disabled={busy || !workspaceId}>
+            {t('admin.addToWorkspaceAction')}
+          </Button>
+        </ModalActions>
+      </form>
+    </Modal>
+  )
+}
+
+function addFailureMessage(e: unknown, t: ReturnType<typeof useT>): string {
+  if (!(e instanceof ApiError)) return t('admin.addToWorkspaceFailed')
+  if (e.status === 404) return t('admin.addToWorkspaceGone')
+  if (e.status === 409)
+    return e.body.error === 'account is banned' ? t('admin.addToWorkspaceBanned') : t('admin.addToWorkspaceAlready')
+  if (e.status === 402) return t('admin.addToWorkspaceNeedsPlan')
+  return t('admin.addToWorkspaceFailed')
 }
 
 type KindFilter = 'all' | AgentFeedbackKind
@@ -419,7 +565,7 @@ function FeedbackPages({
       .finally(() => setLoading(false))
   }
 
-  // eslint-disable-next-line react/exhaustive-deps -- the first page loads once; a new filter remounts this component
+  // oxlint-disable-next-line react/exhaustive-deps -- the first page loads once; a new filter remounts this component
   useEffect(() => load(), [])
 
   const counts = page?.counts

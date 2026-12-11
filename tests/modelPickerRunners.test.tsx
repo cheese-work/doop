@@ -46,14 +46,14 @@ let root: Root
 let container: HTMLDivElement
 const trigger = () => container.querySelector('button')!
 const open = () =>
-  act(() => {
+  act(async () => {
     /* Radix opens a menu on pointerdown, not click */
     trigger().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }))
   })
 const radio = (label: string) =>
   [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((el) => el.textContent?.startsWith(label))
 const pickItem = (label: string) =>
-  act(() => {
+  act(async () => {
     const item = radio(label)!
     item.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }))
     item.click()

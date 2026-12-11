@@ -10,7 +10,7 @@ import { posthog } from './posthog'
  */
 
 /** Where the ask came from, for the `upgrade_opened` event. */
-export type UpgradeSource = 'rail' | 'account-menu' | 'settings' | 'canvas-menu' | 'link' | 'font-limit'
+type UpgradeSource = 'rail' | 'account-menu' | 'settings' | 'canvas-menu' | 'link' | 'font-limit'
 
 export interface UpgradeRequest {
   source: UpgradeSource
@@ -19,7 +19,7 @@ export interface UpgradeRequest {
 }
 
 /** The query parameter that opens the modal on arrival: /?upgrade */
-export const UPGRADE_PARAM = 'upgrade'
+const UPGRADE_PARAM = 'upgrade'
 
 let current: UpgradeRequest | null = null
 const listeners = new Set<() => void>()

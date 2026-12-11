@@ -82,8 +82,8 @@ describeLive('live non-root Docker cooper-worker <-> cooperBridge E2E', () => {
     ownerKeySecret = key.secret
   }, 70_000)
 
-  afterAll(() => {
-    server?.stop()
+  afterAll(async () => {
+    await server?.stop()
   })
 
   it('proves health, tokens, light/dark render + MCP sourceRef, sub-second override + rejections, and proof export', async () => {

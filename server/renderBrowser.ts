@@ -53,11 +53,12 @@ export interface RendererTuning {
   /** how long one browser lives before it is recycled */
   maxBrowserAgeMs: number
   /** close a browser that has had no page open this long; unset keeps it.
-   *  A remote browser is billed while its session is open, so it gets one */
+   *  A local one frees its memory (RENDER_IDLE_CLOSE_MS); a remote one is
+   *  billed while its session is open */
   idleCloseMs?: number
 }
 
-export const DEFAULT_RENDERER_TUNING: RendererTuning = {
+const DEFAULT_RENDERER_TUNING: RendererTuning = {
   maxConcurrent: 4,
   maxBackground: 2,
   maxQueued: 48,
@@ -161,9 +162,11 @@ export class RenderGate {
   private background = 0
   private readonly waiting: Waiter[] = []
 
-  constructor(
-    private readonly tuning: Pick<RendererTuning, 'maxConcurrent' | 'maxBackground' | 'maxQueued' | 'queueTimeoutMs'>,
-  ) {}
+  private readonly tuning: Pick<RendererTuning, 'maxConcurrent' | 'maxBackground' | 'maxQueued' | 'queueTimeoutMs'>
+
+  constructor(tuning: Pick<RendererTuning, 'maxConcurrent' | 'maxBackground' | 'maxQueued' | 'queueTimeoutMs'>) {
+    this.tuning = tuning
+  }
 
   get stats() {
     return { active: this.active, background: this.background, queued: this.waiting.length }

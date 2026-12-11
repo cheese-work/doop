@@ -2,13 +2,13 @@ import { describe, expect, it } from 'vitest'
 import type { CustomFont } from '../shared/fonts.ts'
 import {
   WEB_FONTS,
-  WEB_FONT_LINK_ATTR,
   webFontByFamily,
   webFontStack,
   webFontsBrief,
   webFontsUrl,
   withWebFontLinks,
 } from '../shared/webFonts.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 const INTER = webFontByFamily('Inter')!
 const LORA = webFontByFamily('Lora')!
@@ -26,7 +26,7 @@ const uploaded: CustomFont = {
 }
 
 function linkOf(html: string): string {
-  return new RegExp(`<link[^>]*${WEB_FONT_LINK_ATTR}[^>]*>`).exec(html)?.[0] ?? ''
+  return new RegExp(`<link[^>]*${DOOP_ATTR.webfonts}[^>]*>`).exec(html)?.[0] ?? ''
 }
 
 describe('the roster', () => {
@@ -108,7 +108,7 @@ describe('withWebFontLinks', () => {
   it('grows the one link when another family comes into use, and keeps families that left', () => {
     const first = withWebFontLinks(DESIGN)
     const second = withWebFontLinks(first.replace('Hi</h1>', 'Hi</h1><p style="font-family:\'Lora\'">x</p>'))
-    expect(second.match(new RegExp(WEB_FONT_LINK_ATTR, 'g'))).toHaveLength(1)
+    expect(second.match(new RegExp(DOOP_ATTR.webfonts, 'g'))).toHaveLength(1)
     expect(linkOf(second)).toContain('family=Inter:')
     expect(linkOf(second)).toContain('family=Lora:')
     const dropped = second.replace('Inter, sans-serif', 'serif')
@@ -118,14 +118,14 @@ describe('withWebFontLinks', () => {
   it('rewrites a link that carries a broken escape rather than refusing the document', () => {
     const damaged = DESIGN.replace(
       '<title>x</title>',
-      `<title>x</title><link rel="stylesheet" ${WEB_FONT_LINK_ATTR} href="https://fonts.googleapis.com/css2?family=Roboto%&family=Inter:wght@400">`,
+      `<title>x</title><link rel="stylesheet" ${DOOP_ATTR.webfonts} href="https://fonts.googleapis.com/css2?family=Roboto%&family=Inter:wght@400">`,
     )
     /* the design names Inter alone, so the families wanted match the ones
        read: the broken value still has to go */
     const html = withWebFontLinks(damaged)
     expect(linkOf(html)).toContain('family=Inter:')
     expect(linkOf(html)).not.toContain('Roboto%')
-    expect(html.match(new RegExp(WEB_FONT_LINK_ATTR, 'g'))).toHaveLength(1)
+    expect(html.match(new RegExp(DOOP_ATTR.webfonts, 'g'))).toHaveLength(1)
   })
 
   it('places the link in a document without a head', () => {

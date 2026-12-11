@@ -11,9 +11,18 @@
  * stripped for one that does not, rather than failing the first visual
  * review) and how many tokens it may write per turn.
  *
+ * A Chat Completions provider can also draw: it lists which entries of
+ * Doop's image-model catalogue (IMAGE_MODELS) it serves, each under the id
+ * the endpoint knows it by, and generate_image calls its OpenAI Images API
+ * (`POST {base}/images/generations`) for them (server/imageGen.ts). One that
+ * lists image models may list no chat models at all: it is then an image
+ * provider only and never runs the agent (`drawsOnly`).
+ *
  * This module is the one validator both the server and the Settings form
  * use; the server re-checks everything it is sent.
  */
+
+import { IMAGE_MODELS } from './modelMenu.ts'
 
 export const CUSTOM_PROVIDER_PREFIX = 'custom:'
 
@@ -31,7 +40,7 @@ export type CustomApiType = (typeof CUSTOM_API_TYPES)[number]
 /** Which field a Chat Completions endpoint reads the output budget from:
  *  OpenAI's current one, or the older name many compatible servers still
  *  expect. */
-export const CUSTOM_TOKEN_PARAMS = ['max_tokens', 'max_completion_tokens'] as const
+const CUSTOM_TOKEN_PARAMS = ['max_tokens', 'max_completion_tokens'] as const
 export type CustomTokenParam = (typeof CUSTOM_TOKEN_PARAMS)[number]
 
 export interface CustomModel {
@@ -43,6 +52,14 @@ export interface CustomModel {
   vision: boolean
   /** the most the model may write in one turn; the agent's budget when unset */
   maxOutputTokens?: number
+}
+
+/** A catalogue image model this provider serves. */
+export interface CustomImageModel {
+  /** the IMAGE_MODELS entry it stands for */
+  catalog: string
+  /** the id the endpoint is sent; the catalogue id when unset */
+  id?: string
 }
 
 /** What a custom provider is, as stored and as Settings shows it. The key
@@ -57,11 +74,13 @@ export interface CustomProviderConfig {
   /** Chat Completions only: send earlier turns' `reasoning_content` back,
    *  which DeepSeek- and Kimi-style servers refuse to run without */
   echoReasoning?: boolean
+  /** Chat Completions only: the catalogue image models its Images API serves */
+  imageModels?: CustomImageModel[]
 }
 
 export const MAX_CUSTOM_PROVIDERS = 10
-export const MAX_CUSTOM_MODELS = 50
-export const MAX_CUSTOM_HEADERS = 10
+const MAX_CUSTOM_MODELS = 50
+const MAX_CUSTOM_HEADERS = 10
 const MAX_NAME = 60
 const MAX_URL = 500
 /* the composer's pick carries a model id of at most this (shared/agentRunner.ts) */
@@ -143,8 +162,35 @@ function parseModel(value: unknown, index: number): Parsed<CustomModel> {
   }
 }
 
-/** A provider's description as the Settings form sends it. */
-export function parseCustomProviderConfig(value: unknown): Parsed<CustomProviderConfig> {
+/** The image models a provider serves: catalogue entries, each once. An id
+ *  the catalogue no longer has is dropped rather than refused, so retiring
+ *  an image model never switches off the providers that listed it. */
+function parseImageModels(value: unknown): Parsed<CustomImageModel[]> {
+  if (value === undefined || value === null) return { ok: true, value: [] }
+  if (!Array.isArray(value)) return fail('Image models must be a list')
+  const models: CustomImageModel[] = []
+  for (const entry of value) {
+    const { catalog, id } = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>
+    const option = IMAGE_MODELS.find((candidate) => candidate.id === catalog)
+    if (!option) continue
+    if (models.some((model) => model.catalog === option.id)) return fail(`${option.name} is listed twice`)
+    const endpointId = typeof id === 'string' ? id.trim() : ''
+    if (endpointId && !MODEL_ID.test(endpointId)) {
+      return fail(`The id for ${option.name} cannot have spaces (at most 120 characters)`)
+    }
+    models.push({ catalog: option.id, ...(endpointId && endpointId !== option.id ? { id: endpointId } : {}) })
+  }
+  return { ok: true, value: models }
+}
+
+/** A provider's description as the Settings form sends it. With `stored`,
+ *  one read back from the database: it may have lost every model it listed
+ *  (its image models retired from the catalogue), and still has to show in
+ *  Settings so it can be edited or disconnected. */
+export function parseCustomProviderConfig(
+  value: unknown,
+  { stored = false }: { stored?: boolean } = {},
+): Parsed<CustomProviderConfig> {
   if (!value || typeof value !== 'object') return fail('Fill in the provider')
   const body = value as Record<string, unknown>
   const name = typeof body.name === 'string' ? body.name.trim() : ''
@@ -154,7 +200,14 @@ export function parseCustomProviderConfig(value: unknown): Parsed<CustomProvider
   if (!apiType) return fail('Pick the API type')
   const baseUrl = normalizeBaseUrl(typeof body.baseUrl === 'string' ? body.baseUrl : '')
   if (!baseUrl.ok) return baseUrl
-  if (!Array.isArray(body.models) || body.models.length === 0) return fail('Add at least one model')
+  const imageModels = parseImageModels(body.imageModels)
+  if (!imageModels.ok) return imageModels
+  const draws = apiType === 'openai-chat' && imageModels.value.length > 0
+  if (!Array.isArray(body.models) || (body.models.length === 0 && !draws && !stored)) {
+    return fail(
+      apiType === 'openai-chat' ? 'Add at least one model (a chat model or an image model)' : 'Add at least one model',
+    )
+  }
   if (body.models.length > MAX_CUSTOM_MODELS) return fail(`A provider can list at most ${MAX_CUSTOM_MODELS} models`)
   const models: CustomModel[] = []
   for (const [index, entry] of body.models.entries()) {
@@ -173,8 +226,15 @@ export function parseCustomProviderConfig(value: unknown): Parsed<CustomProvider
       models,
       ...(apiType === 'openai-chat' && tokenParam && tokenParam !== 'max_tokens' ? { tokenParam } : {}),
       ...(apiType === 'openai-chat' && body.echoReasoning === true ? { echoReasoning: true } : {}),
+      ...(apiType === 'openai-chat' && imageModels.value.length ? { imageModels: imageModels.value } : {}),
     },
   }
+}
+
+/** An image provider only: it lists no chat model, so it never runs the
+ *  agent (no default, no composer pick, no image descriptions). */
+export function drawsOnly(config: Pick<CustomProviderConfig, 'models'>): boolean {
+  return config.models.length === 0
 }
 
 /** Extra request headers, as `{ name: value }`. */

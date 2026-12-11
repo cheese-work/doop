@@ -133,7 +133,7 @@ describe('invisible characters', () => {
       expect(got.text, JSON.stringify(lead)).not.toMatch(/‍/)
       expect(got.warnings.join('|')).toMatch(/strip/i)
     }
-    const smuggled = [...'hidden'].map((ch) => String.fromCodePoint(0xe0000 + ch.codePointAt(0))).join('')
+    const smuggled = Array.from('hidden', (ch) => String.fromCodePoint(0xe0000 + ch.codePointAt(0))).join('')
     for (const text of [`Plain ${smuggled} text.`, `Flag \u{1f3f4}${smuggled}\u{e007f} text.`]) {
       const got = parseChangelogLine(`Changelog: ${text}`)
       expect(got.text).not.toMatch(/[\u{e0000}-\u{e007f}]/u)
