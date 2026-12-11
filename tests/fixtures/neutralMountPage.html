@@ -332,8 +332,17 @@
         } else if (m.type === 'host:reset') {
           sessionStorage.setItem('lastSourceReset', JSON.stringify(m))
           // Simulate an in-flight response from the old preview before its reload.
-          post({ type: 'mount:source', filePath: 'src/Title.txt', language: 'text', content: 'stale source', sha256: 'stale', readOnly: false })
-          setTimeout(function () { location.reload() }, 100)
+          post({
+            type: 'mount:source',
+            filePath: 'src/Title.txt',
+            language: 'text',
+            content: 'stale source',
+            sha256: 'stale',
+            readOnly: false,
+          })
+          setTimeout(function () {
+            location.reload()
+          }, 100)
         }
       })
       var sourceText = 'line one\nTitle line\nButton line\n'
