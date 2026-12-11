@@ -1072,6 +1072,9 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         ...(msg.components ? withComponents(st, msg.components) : {}),
       })
       sendToMount(frameId, { type: 'host:requestTree' })
+      // A response from the previous document may have arrived during reload.
+      // Refresh source from the newly ready document even if one is cached.
+      sendToMount(frameId, { type: 'host:requestSource', ...(st.selectedId ? { nodeId: st.selectedId } : {}) })
       return
     case 'mount:state':
       if (msg.components) store.patchMountFrame(frameId, withComponents(st, msg.components))
