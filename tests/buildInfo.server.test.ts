@@ -2,9 +2,10 @@ import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import packageJson from '../package.json' with { type: 'json' }
 import { buildInfo } from '../shared/buildInfo.ts'
+import { resolveBuildStamp } from '../server/buildStamp.ts'
 import { startServer, type Server } from './harness.ts'
 
-/* CHE-9772 (parent CHE-9323): the Settings footer shows `<version>-<build> · <commit>`, the format of the multica
+/* CHE-9772 (parent CHE-9323): the Settings footer shows `<version>-<build>`, the format of the multica
    fork (CHE-1307, CHE-1910). `build` is the COMMIT time in ICT (Asia/Ho_Chi_Minh, UTC+7, no DST). */
 const SHA = '24f6c700' + 'a'.repeat(32)
 
@@ -14,7 +15,7 @@ describe('buildInfo', () => {
       version: '0.15.0',
       build: '20261125-0912',
       commit: '24f6c700',
-      label: '0.15.0-20261125-0912 · 24f6c700',
+      label: '0.15.0-20261125-0912',
     })
   })
 
@@ -48,8 +49,25 @@ describe('buildInfo', () => {
   })
 
   it('labels a half-stamped image by what is known, never throws', () => {
-    expect(buildInfo({ version: '0.15.0', revision: SHA }).label).toBe('0.15.0-dev · 24f6c700')
+    expect(buildInfo({ version: '0.15.0', revision: SHA }).label).toBe('0.15.0-dev')
     expect(buildInfo({ version: '0.15.0', commitTime: '2026-11-25T02:12:00Z' }).label).toBe('0.15.0-20261125-0912')
+  })
+})
+
+describe('startup stamp', () => {
+  it('uses the checkout commit when environment values are absent', () => {
+    const stamp = resolveBuildStamp('', '')
+    expect(stamp.revision).toMatch(/^[0-9a-f]{40}$/)
+    expect(stamp.commitTime).toMatch(/^\d{4}-\d\d-\d\dT/)
+  })
+
+  it('preserves each supplied environment value', () => {
+    expect(resolveBuildStamp(SHA, '2026-11-23T17:30:00Z')).toEqual({
+      revision: SHA,
+      commitTime: '2026-11-23T17:30:00Z',
+    })
+    expect(resolveBuildStamp(SHA, '').revision).toBe(SHA)
+    expect(resolveBuildStamp('', '2026-11-23T17:30:00Z').commitTime).toBe('2026-11-23T17:30:00Z')
   })
 })
 
@@ -71,7 +89,7 @@ describe('GET /api/version', () => {
       version: packageJson.version,
       build: '20261124-0030',
       commit: '24f6c700',
-      label: `${packageJson.version}-20261124-0030 · 24f6c700`,
+      label: `${packageJson.version}-20261124-0030`,
     })
   })
 

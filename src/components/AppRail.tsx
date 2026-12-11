@@ -7,6 +7,7 @@ import { useRailDrawer } from '../lib/railDrawer'
 import { timeAgo } from '../lib/time'
 import { openCanvasTab } from '../lib/desktop'
 import { useT } from '../lib/i18n'
+import { useBuildInfo } from '../lib/buildInfo'
 import { cn } from '@/lib/utils'
 import { AgentTile } from './AgentIcon'
 import { AccountMenu } from './DashShell'
@@ -626,6 +627,7 @@ function useRailOffers() {
  */
 export function RailFooter({ inDrawer = false }: { inDrawer?: boolean }) {
   const t = useT()
+  const build = useBuildInfo()
   const { feedback, upgrade } = useRailOffers()
   return (
     <div className="mt-auto flex flex-col pt-4">
@@ -645,6 +647,11 @@ export function RailFooter({ inDrawer = false }: { inDrawer?: boolean }) {
         </Button>
       )}
       <AccountMenu named side="top" align="start" />
+      {build && (
+        <p className="mt-2 px-1 font-mono text-caption text-ink-faint" title={build.commit}>
+          {build.label}
+        </p>
+      )}
     </div>
   )
 }
