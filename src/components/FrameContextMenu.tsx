@@ -27,6 +27,20 @@ async function copyImageUrl(frame: Frame) {
   }
 }
 
+/* The menu content mounts on each open, so clipboard state is read at that point. */
+function PasteMenuItem({ frame, at }: { frame: Frame; at: MutableRefObject<{ x: number; y: number }> }) {
+  const t = useT()
+  return (
+    <ContextMenuItem
+      disabled={!hasFrameClip()}
+      onSelect={() => pasteFrameAtScreen(frame.canvasId, at.current.x, at.current.y)}
+    >
+      {t('stage.paste')}
+      <MenuHint>{MOD_KEY}V</MenuHint>
+    </ContextMenuItem>
+  )
+}
+
 /** Right-click menu for a frame. FrameView owns the trigger, and passes the
  *  point the right-click happened at — Paste lands there. */
 export function FrameContextMenu({
@@ -116,13 +130,7 @@ export function FrameContextMenu({
                 {t('panels.layersRename')}
               </ContextMenuItem>
             )}
-            <ContextMenuItem
-              disabled={!hasFrameClip()}
-              onSelect={() => pasteFrameAtScreen(frame.canvasId, at.current.x, at.current.y)}
-            >
-              {t('stage.paste')}
-              <MenuHint>{MOD_KEY}V</MenuHint>
-            </ContextMenuItem>
+            <PasteMenuItem frame={frame} at={at} />
             <ContextMenuItem onSelect={() => duplicateFrames(groupFrames())}>
               {groupSize > 1 ? t('stage.duplicateFrames', { count: groupSize }) : t('stage.duplicate')}
               <MenuHint>{MOD_KEY}D</MenuHint>

@@ -7,6 +7,7 @@ import type { Frame } from '../shared/types'
 interface Harness {
   seed: (frame: Frame) => void
   setHidden: (hidden: boolean) => void
+  setMounted: (mounted: boolean) => void
   snapshotSize: (frameId: string, scale: number) => Promise<number | null>
 }
 type HarnessWindow = Window & { mountHarness: Harness; __mountNode?: Element | null; __loads?: number }
@@ -87,6 +88,16 @@ describe.skipIf(!findBrowserPath())('hidden mount frames stay alive', { timeout:
     })
     expect(hidden).toEqual({ same: true, visibility: 'hidden', opacity: '0', pointerEvents: 'none' })
 
+    /* Culling while hidden must not release a frame in the keep-alive pool. */
+    await page.evaluate(() => (window as unknown as HarnessWindow).mountHarness.setMounted(false))
+    expect(
+      await page.evaluate(
+        () =>
+          document.querySelector('[data-testid="neutral-extension-mount"]') ===
+          (window as unknown as HarnessWindow).__mountNode,
+      ),
+    ).toBe(true)
+    await page.evaluate(() => (window as unknown as HarnessWindow).mountHarness.setMounted(true))
     await page.evaluate(() => (window as unknown as HarnessWindow).mountHarness.setHidden(false))
     await page.waitForFunction(() => {
       const el = document.querySelector<HTMLIFrameElement>('[data-testid="neutral-extension-mount"]')

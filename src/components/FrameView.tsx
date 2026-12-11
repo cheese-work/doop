@@ -357,6 +357,10 @@ export const FrameView = memo(function FrameView({
   const mountUrl = useMountDetection(frame.id, frame.html)
   const mountInteract = useStore((s) => (mountUrl ? !!s.mountFrames[frame.id]?.interact : false))
   const keepIframe = !cooperFrame && !mountUrl && (mounted || everEdited)
+  /* A hidden frame keeps only an iframe that was live when it was hidden, even if culling changes. */
+  const [lastVisibleMount, setLastVisibleMount] = useState(mounted || selected)
+  if (!hidden && lastVisibleMount !== (mounted || selected)) setLastVisibleMount(mounted || selected)
+  const keepMount = mounted || selected || (hidden && lastVisibleMount)
   /* a frame released from the keep-alive pool shows its last snapshot until its page has loaded again */
   const [mountLoaded, setMountLoaded] = useState(false)
   const [releasedSnapshot] = useState(() => getMountSnapshotUrl(frame.id))
@@ -2133,15 +2137,20 @@ export const FrameView = memo(function FrameView({
             {/* Compose PNG preview surface + normalized bounds hit-test overlay (keeps HTML iframe untouched) */}
             {mountUrl ? (
               <div data-testid="mount-surface" className="relative size-full">
-                <NeutralMountFrame
-                  frameId={frame.id}
-                  url={mountUrl}
-                  title={frame.name}
-                  width={frame.width}
-                  height={frame.height}
-                  layoutZoom={layoutZoom}
-                  onLoad={() => setMountLoaded(true)}
-                />
+                {keepMount ? (
+                  <NeutralMountFrame
+                    key={mountUrl}
+                    frameId={frame.id}
+                    url={mountUrl}
+                    title={frame.name}
+                    width={frame.width}
+                    height={frame.height}
+                    layoutZoom={layoutZoom}
+                    onLoad={() => setMountLoaded(true)}
+                  />
+                ) : (
+                  <div data-testid="mount-loading" className="size-full animate-pulse bg-sub" />
+                )}
                 {!mountLoaded && releasedSnapshot && (
                   <img
                     data-testid="mount-snapshot"

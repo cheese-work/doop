@@ -78,7 +78,11 @@
             React.createElement(
               FrameLabelLayer.Provider,
               { value: labelLayer },
-              React.createElement(FrameStack, { frames: [frame], layoutZoom: k, culled: new Set() }),
+              React.createElement(FrameStack, {
+                frames: [frame],
+                layoutZoom: k,
+                culled: mounted ? new Set() : new Set([frame.id]),
+              }),
             ),
           ),
           React.createElement(LayersPanel, { onAddFrame: () => {} }),

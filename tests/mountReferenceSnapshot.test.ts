@@ -67,4 +67,19 @@ describe('pinning a live mount as a reference', () => {
     const res = await owner.post(`/api/canvases/${canvasId}/references`, { frameId, snapshotUrl: assetPath })
     expect(res.status).toBe(400)
   })
+
+  it('keeps the mount document through comment, archive and restore', async () => {
+    const comment = await owner.post(`/api/frames/${frameId}/comments`, {
+      selector: 'body',
+      snippet: '',
+      text: 'Review this screen',
+    })
+    expect(comment.status).toBe(200)
+    const archived = await owner.post(`/api/canvases/${canvasId}/frames/archive`, { frameIds: [frameId] })
+    expect(archived.status).toBe(200)
+    const restored = await owner.post(`/api/frames/${frameId}/unarchive`, {})
+    expect(restored.status).toBe(200)
+    const canvas = await (await owner.get(`/api/canvases/${canvasId}`)).json()
+    expect(canvas.frames.find((frame: { id: string }) => frame.id === frameId).html).toBe(MOUNT_HTML)
+  })
 })
