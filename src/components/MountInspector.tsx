@@ -26,7 +26,7 @@ import { Textarea } from './ui/textarea'
 const HEX = /^#[0-9a-f]{6}$/i
 const field = 'min-w-0 flex-1'
 
-function RefusalBadge({ ownership, usedInCount, reason }: { ownership: string; usedInCount: number; reason: string }) {
+function RefusalBadge({ ownership, usedInCount, reason, unlocked, onToggle }: { ownership: string; usedInCount: number; reason: string; unlocked: boolean; onToggle: () => void }) {
   return (
     <div
       data-testid="mount-refusal-badge"
@@ -35,10 +35,11 @@ function RefusalBadge({ ownership, usedInCount, reason }: { ownership: string; u
       className="mx-3 mt-2.5 rounded-control border border-accent-ink/30 bg-accent-ink/10 p-2 text-caption break-words text-accent-ink"
     >
       <div className="font-medium">
-        Not editable here · {ownership}
+        {unlocked ? 'Editing shared' : `Not editable here · ${ownership}`}
         <span data-testid="mount-refusal-used-in"> · Used in {usedInCount} places</span>
       </div>
       <div className="mt-0.5 text-ink-soft">{reason}</div>
+      {ownership === 'SHARED_COMPONENT' && <Button variant="bare" size="inline" onClick={onToggle}>{unlocked ? 'Lock again' : `Edit shared (updates ${usedInCount} places)`}</Button>}
     </div>
   )
 }
@@ -245,6 +246,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   const anchorKey = `${source?.filePath ?? ''}:${line ?? ''}`
   const [cursor, setCursor] = useState<{ key: string; line: number } | null>(null)
   const [collapsedDiff, setCollapsedDiff] = useState<string | null>(null)
+  const [confirmReset, setConfirmReset] = useState(false)
   const cursorLine = cursor?.key === anchorKey ? cursor.line : null
   const diffOpen = diff !== null && collapsedDiff !== diff
 
@@ -282,7 +284,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   }
 
   return (
-    <div data-testid="mount-source" className="px-3 py-2.5">
+    <div data-testid="mount-source" className="flex min-h-full flex-col px-3 py-2.5">
       <div className="mb-1.5 flex items-center gap-1.5">
         <span className="text-caption font-medium uppercase tracking-wide text-ink-faint">Source</span>
         <span
@@ -294,7 +296,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
           {activeLine ? `:${activeLine}` : ''}
         </span>
       </div>
-      <div className="relative flex h-52 overflow-hidden rounded-control border border-line-soft bg-sub">
+      <div className="relative flex min-h-[380px] flex-1 overflow-hidden rounded-control border border-line-soft bg-sub">
         <div
           data-testid="mount-source-gutter"
           aria-hidden="true"
@@ -374,6 +376,15 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
         >
           Apply
         </Button>
+        <Button
+          data-testid="mount-source-reset"
+          variant="bare"
+          size="pill"
+          disabled={source.readOnly || status === 'applying' || (!dirty && !source.modified && status !== 'applied')}
+          onClick={() => setConfirmReset(true)}
+        >
+          Reset
+        </Button>
         <span
           data-testid="mount-source-status"
           data-status={status}
@@ -393,6 +404,18 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
                     : ''}
         </span>
       </div>
+      {confirmReset && (
+        <div role="alertdialog" aria-label="Reset code to original?" className="mt-2 flex flex-wrap items-center gap-2 text-caption">
+          <span>Reset code to original?</span>
+          <Button data-testid="mount-source-reset-confirm" variant="brand" size="pill" onClick={() => {
+            if (!sendToMount(frameId, { type: 'host:reset', filePath: source.filePath })) return
+            useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
+            useStore.getState().patchMountFrame(frameId, { sourceStatus: 'idle', sourceMessage: null, sourceDiff: null, source: null })
+            setConfirmReset(false)
+          }}>Confirm reset</Button>
+          <Button data-testid="mount-source-reset-cancel" variant="bare" size="pill" onClick={() => setConfirmReset(false)}>Cancel</Button>
+        </div>
+      )}
       {diff && (
         <div className="mt-2 rounded-control border border-line-soft bg-sub">
           <Button
@@ -439,6 +462,7 @@ function Body({ frameId, node, refusal }: { frameId: string; node: MountNode; re
   /* what the user typed and the mount has not confirmed stays on screen, so a refused edit is never lost */
   const drafts = useMountDrafts((s) => s.drafts)
   const [traceOpen, setTraceOpen] = useState<Record<string, boolean>>({})
+  const [unlocked, setUnlocked] = useState(false)
   const sections = groupMountProps(node)
   const shownRefusal =
     refusal && refusal.nodeId === node.id && isOwnershipRefusal(refusal)
@@ -459,6 +483,8 @@ function Body({ frameId, node, refusal }: { frameId: string; node: MountNode; re
           ownership={shownRefusal.ownership}
           usedInCount={shownRefusal.usedInCount}
           reason={shownRefusal.reason}
+          unlocked={unlocked}
+          onToggle={() => setUnlocked((v) => !v)}
         />
       )}
       {sections.length === 0 && (
@@ -473,7 +499,7 @@ function Body({ frameId, node, refusal }: { frameId: string; node: MountNode; re
           <div className="mb-1.5 text-caption font-medium uppercase tracking-wide text-ink-faint">{section.label}</div>
           {section.keys.map((key) => {
             const prop = node.props[key]!
-            const blocked = !!mountEditRefusal(node, key)
+            const blocked = !!mountEditRefusal(node, key, unlocked)
             const open = !!traceOpen[key]
             const refused = refusal && refusal.nodeId === node.id && refusal.key === key && !isOwnershipRefusal(refusal)
             return (
@@ -493,7 +519,7 @@ function Body({ frameId, node, refusal }: { frameId: string; node: MountNode; re
                         if (v === undefined) clearDraft(frameId, node.id, key)
                         else setDraft(frameId, node.id, key, v)
                       }}
-                      onCommit={(value) => setMountProp(frameId, node.id, key, value)}
+                      onCommit={(value) => setMountProp(frameId, node.id, key, value, unlocked)}
                     />
                   </label>
                   {prop.provenance && (
@@ -536,8 +562,7 @@ function Body({ frameId, node, refusal }: { frameId: string; node: MountNode; re
 }
 
 /** The Inspector for a selected node of a neutral extension mount: Design | Code tabs, preserving unsent drafts. */
-export function MountInspector({ frameId, nodeId, onClose }: { frameId: string; nodeId: string; onClose: () => void }) {
-  const [tab, setTab] = useState<'design' | 'code'>('design')
+export function MountInspector({ frameId, nodeId, onClose, tab, onTabChange }: { frameId: string; nodeId: string; onClose: () => void; tab: 'design' | 'code'; onTabChange: (tab: 'design' | 'code') => void }) {
   const node = useStore((s) => {
     const st = s.mountFrames[frameId]
     return st ? findMountNode(st.nodes, nodeId) : null
@@ -549,17 +574,16 @@ export function MountInspector({ frameId, nodeId, onClose }: { frameId: string; 
 
   return (
     <div data-testid="mount-inspector" className="flex min-h-0 flex-1 flex-col">
-      <PanelTabsRoot value={tab} onValueChange={(v) => setTab(v === 'code' ? 'code' : 'design')}>
+      <PanelTabsRoot value={tab} onValueChange={(v) => onTabChange(v === 'code' ? 'code' : 'design')}>
         <PanelHeader className="pl-2">
           <PanelTabs>
-            <PanelTab value="design" data-testid="mount-tab-design" onClick={() => setTab('design')}>
+            <PanelTab value="design" data-testid="mount-tab-design">
               Design
             </PanelTab>
             <PanelTab
               value="code"
               data-testid="mount-tab-code"
               data-dirty={sourceDirty || undefined}
-              onClick={() => setTab('code')}
             >
               Code
               {sourceDirty && (
@@ -588,7 +612,7 @@ export function MountInspector({ frameId, nodeId, onClose }: { frameId: string; 
           <PanelBody>
             {node ? (
               /* drafts live in the draft store by frame, node and prop, so changing selection keeps them */
-              <Body key={node.id} frameId={frameId} node={node} refusal={refusal} />
+              <Body key={`${frameId}:${node.id}:${node.ownership}`} frameId={frameId} node={node} refusal={refusal} />
             ) : (
               <div className="px-3 py-3 text-caption text-ink-soft">This node is no longer in the mounted page.</div>
             )}

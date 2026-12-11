@@ -388,6 +388,36 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
 
   const padding = () => mountDoc(() => parseInt(document.getElementById('title')!.style.padding, 10) || 0)
 
+  it('confirms source reset and preserves unsent edits on cancel', async () => {
+    await selectFrame()
+    await page.click('[data-testid="mount-tab-code"]')
+    await page.waitForSelector('[data-testid="mount-source-editor"]')
+    await page.click('[data-testid="mount-source-editor"]')
+    await page.keyboard.type(' unsent')
+    const edited = await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value)
+    await page.click('[data-testid="mount-source-reset"]')
+    expect(await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value)).toBe(edited)
+    await page.click('[data-testid="mount-source-reset-cancel"]')
+    expect(await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value)).toBe(edited)
+    await page.click('[data-testid="mount-source-reset"]')
+    await page.click('[data-testid="mount-source-reset-confirm"]')
+    await page.waitForFunction(() => !(document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value.includes(' unsent'))
+    expect(await mountDoc(() => JSON.parse(sessionStorage.getItem('lastSourceReset')!))).toMatchObject({ type: 'host:reset', filePath: 'src/Title.txt' })
+  })
+
+  it('widens the code inspector and gives the editor room', async () => {
+    await selectFrame()
+    await page.click('[data-testid="mount-tab-code"]')
+    await page.waitForSelector('[data-testid="mount-source-editor"]')
+    await page.waitForFunction(() => (document.querySelector('[data-testid="mount-inspector"]')?.getBoundingClientRect().width ?? 0) >= 440)
+    expect(await page.$eval('[data-testid="mount-source-editor"]', (el) => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(320)
+    await page.focus('[aria-label="Resize inspector"]')
+    await page.keyboard.press('End')
+    expect(await page.$eval('[aria-label="Resize inspector"]', (el) => el.getAttribute('aria-valuenow'))).toBe('720')
+    await page.click('[data-testid="mount-tab-design"]')
+    await page.waitForFunction(() => Math.abs((document.querySelector('[data-testid="mount-inspector"]')?.getBoundingClientRect().width ?? 0) - 260) < 1)
+  })
+
   it('(CHE-12365) a numeric field steps with the wheel only while focused and a scrub-style Arrow key updates the mount', async () => {
     const box = await iframeBox()
     await page.mouse.click(box.x + 60, box.y + 45)

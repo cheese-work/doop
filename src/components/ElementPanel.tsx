@@ -172,6 +172,8 @@ export function ElementPanel({
      view must not snap back to Design on every row */
   const t = useT()
   const [tab, setTab] = useState<Tab>(readTab)
+  const [mountTab, setMountTab] = useState<'design' | 'code'>('design')
+  const [mountCodeWidth, setMountCodeWidth] = useState(480)
   const prototypeMode = useStore((s) => s.prototypeMode)
   const cooperFrame = useStore((s) => s.cooperFrames[frame.id] ?? null)
   const mountNodeId = useStore((s) => (s.mountFrames[frame.id] ? parseMountNodeId(selector) : null))
@@ -299,13 +301,14 @@ export function ElementPanel({
       <Panel
         surface={surface}
         className={cn(
-          'w-[244px]',
-          surface === 'floating' ? 'top-2.5 max-h-[calc(100%-24px)] transition-[right] duration-150' : 'border-l',
+          surface === 'floating' ? 'top-2.5 max-h-[calc(100%-24px)] transition-[right,width] duration-150' : 'border-l',
+          mountTab === 'code' && 'h-[calc(100%-24px)]',
           className,
         )}
         style={style}
+        resize={{ label: 'Resize inspector', edge: 'left', width: mountTab === 'code' ? mountCodeWidth : 260, min: 260, max: 720, onResize: setMountCodeWidth }}
       >
-        <MountInspector frameId={frame.id} nodeId={mountNodeId} onClose={close} />
+        <MountInspector frameId={frame.id} nodeId={mountNodeId} onClose={close} tab={mountTab} onTabChange={setMountTab} />
       </Panel>
     )
   }

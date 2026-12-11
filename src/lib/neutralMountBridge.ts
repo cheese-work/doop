@@ -129,6 +129,7 @@ export interface MountSource {
   highlightLine: number | null
   sha256: string
   readOnly: boolean
+  modified?: boolean
   applyEndpoint?: string
 }
 
@@ -182,8 +183,8 @@ export type HostToMount =
   | { type: 'host:requestTree' }
   | { type: 'host:hitTest'; x: number; y: number; mode: 'hover' | 'select' }
   | { type: 'host:select'; nodeId: string | null }
-  | { type: 'host:setProp'; reqId: string; nodeId: string; key: string; value: string | number }
-  | { type: 'host:reset'; nodeId?: string; key?: string }
+  | { type: 'host:setProp'; reqId: string; nodeId: string; key: string; value: string | number; allowShared?: boolean }
+  | { type: 'host:reset'; nodeId?: string; key?: string; filePath?: string }
   | { type: 'host:requestSource'; nodeId?: string; filePath?: string }
   | { type: 'host:applySource'; reqId: string; filePath: string; content: string; baseSha256: string }
   | { type: 'host:setEnv'; theme?: MountTheme; fontScale?: number }
@@ -450,6 +451,7 @@ export function parseMountMessage(data: unknown): MountToHost | null {
         highlightLine: num(data.highlightLine) && data.highlightLine >= 1 ? Math.floor(data.highlightLine) : null,
         sha256: data.sha256,
         readOnly: data.readOnly === true,
+        ...(typeof data.modified === 'boolean' ? { modified: data.modified } : {}),
         ...(typeof data.applyEndpoint === 'string' ? { applyEndpoint: data.applyEndpoint } : {}),
       }
     }
@@ -605,9 +607,9 @@ export function clientToFramePoint(
 }
 
 /** A node is editable only when it is the one place a change lands. Anything else is refused up front. */
-export function mountEditRefusal(node: MountNode, key: string): MountRefusal | null {
+export function mountEditRefusal(node: MountNode, key: string, allowShared = false): MountRefusal | null {
   const prop = node.props[key]
-  if (node.ownership !== 'LOCAL') {
+  if (node.ownership !== 'LOCAL' && !(allowShared && node.ownership === 'SHARED_COMPONENT')) {
     return {
       nodeId: node.id,
       key,
@@ -700,18 +702,19 @@ export function setMountProp(
   nodeId: string,
   key: string,
   value: string | number,
+  allowShared = false,
 ): MountRefusal | null {
   const st = useStore.getState().mountFrames[frameId]
   const node = st ? findMountNode(st.nodes, nodeId) : null
   if (!node) return null
-  const refusal = mountEditRefusal(node, key)
+  const refusal = mountEditRefusal(node, key, allowShared)
   if (refusal) {
     useStore.getState().patchMountFrame(frameId, { refusal })
     return refusal
   }
   const reqId = `req-${++reqCounter}`
   pending.set(reqId, { frameId, nodeId, key, value })
-  sendToMount(frameId, { type: 'host:setProp', reqId, nodeId, key, value })
+  sendToMount(frameId, { type: 'host:setProp', reqId, nodeId, key, value, ...(allowShared && node.ownership === 'SHARED_COMPONENT' ? { allowShared: true } : {}) })
   return null
 }
 
@@ -871,6 +874,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
           highlightLine: msg.highlightLine,
           sha256: msg.sha256,
           readOnly: msg.readOnly,
+          ...(msg.modified !== undefined ? { modified: msg.modified } : {}),
           ...(msg.applyEndpoint ? { applyEndpoint: msg.applyEndpoint } : {}),
         },
         ...(sameFile ? {} : { sourceStatus: 'idle', sourceMessage: null, sourceDiff: null }),
