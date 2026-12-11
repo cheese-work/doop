@@ -885,6 +885,9 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         ...(msg.playback ? { playback: msg.playback } : {}),
       })
       sendToMount(frameId, { type: 'host:requestTree' })
+      // A response from the previous document may have arrived during reload.
+      // Refresh source from the newly ready document even if one is cached.
+      sendToMount(frameId, { type: 'host:requestSource', ...(st.selectedId ? { nodeId: st.selectedId } : {}) })
       return
     case 'mount:source': {
       const sameFile = st.source?.filePath === msg.filePath
