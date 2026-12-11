@@ -25,16 +25,16 @@ import { Input } from './ui/input'
 /* the canvas's selection blue, shared with the frame's own hover and selection outlines */
 const SELECT_BLUE = '#3c82f6'
 
-function MountLoading({ ready }: { ready: boolean }) {
+function MountLoadingMessage() {
   const [timedOut, setTimedOut] = useState(false)
   useEffect(() => {
-    if (ready) {
-      setTimedOut(false)
-      return
-    }
     const timer = window.setTimeout(() => setTimedOut(true), 15000)
     return () => window.clearTimeout(timer)
-  }, [ready])
+  }, [])
+  return timedOut ? 'Preview failed to load' : 'Loading preview…'
+}
+
+function MountLoading({ ready }: { ready: boolean }) {
   return (
     <div
       data-testid="mount-loading"
@@ -45,7 +45,7 @@ function MountLoading({ ready }: { ready: boolean }) {
         ready ? 'invisible opacity-0' : 'animate-pulse opacity-100',
       )}
     >
-      {timedOut ? 'Preview failed to load' : 'Loading preview…'}
+      {!ready && <MountLoadingMessage />}
     </div>
   )
 }
