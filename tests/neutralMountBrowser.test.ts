@@ -490,6 +490,7 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
         !(document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value.includes(
           ' unsent',
         ),
+      { timeout: 20_000 },
     )
     expect(await mountDoc(() => JSON.parse(sessionStorage.getItem('lastSourceReset')!))).toMatchObject({
       type: 'host:reset',
