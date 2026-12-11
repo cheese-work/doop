@@ -200,10 +200,23 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
       await page.$eval('[data-testid="neutral-extension-mount"]', (el) => (el as HTMLIFrameElement).src),
     ).toContain('neverReady')
     await page.waitForFunction(() => window.mountHarness.state().mount?.url.includes('neverReady'))
+    expect(await page.evaluate(() => window.mountHarness.state().mount?.ready)).toBe(false)
     await page.waitForFunction(
       () => document.querySelector('[data-testid="mount-loading"]')?.textContent?.includes('failed'),
       { timeout: 25_000 },
     )
+    await mountDoc(() => {
+      window.parent.postMessage(
+        { protocol: 'doop-mount/v1', type: 'mount:ready', preview: 'test', viewport: { width: 400, height: 300 } },
+        '*',
+      )
+    })
+    await page.waitForFunction(() => window.mountHarness.state().mount?.ready === true)
+    await page.evaluate(() => window.mountHarness.setMounted(false))
+    await page.waitForFunction(() => !document.querySelector('[data-testid="neutral-extension-mount"]'))
+    await page.evaluate(() => window.mountHarness.setMounted(true))
+    await page.waitForSelector('[data-testid="neutral-extension-mount"]')
+    expect(await page.$eval('[data-testid="mount-loading"]', (el) => el.textContent)).toContain('Loading preview')
   })
 
   it('Interact mode lifts the shield so the live page takes the pointer', async () => {

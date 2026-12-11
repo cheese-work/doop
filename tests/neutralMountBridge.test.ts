@@ -226,6 +226,13 @@ describe('store + bridge', () => {
     expect(st.selectedElement).toEqual({ frameId: 'f1', selector: 'mount:n1' })
   })
 
+  it('waits for mount:ready even if a tree arrives first', () => {
+    applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [node()] })
+    expect(useStore.getState().mountFrames.f1!.ready).toBe(false)
+    applyMountMessage('f1', { type: 'mount:ready', preview: 'test', viewport: { width: 400, height: 300 } })
+    expect(useStore.getState().mountFrames.f1!.ready).toBe(true)
+  })
+
   it('selecting a node in mount frame B clears frame A and tells A host:select(null)', () => {
     /* the unit env has no window: stub just enough for the store subscription to install */
     if (typeof window === 'undefined') vi.stubGlobal('window', { addEventListener: () => undefined })

@@ -1123,7 +1123,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
     case 'mount:tree': {
       if (msg.revision < st.revision) return
       const selectedNode = findMountNode(msg.nodes, st.selectedId) ?? st.selectedNode
-      store.patchMountFrame(frameId, { ready: true, revision: msg.revision, nodes: msg.nodes, selectedNode })
+      store.patchMountFrame(frameId, { revision: msg.revision, nodes: msg.nodes, selectedNode })
       return
     }
     case 'mount:selection': {
