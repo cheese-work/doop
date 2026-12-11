@@ -318,7 +318,10 @@
           revision++
           post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
           if (selectedId === m.nodeId) post({ type: 'mount:selection', nodeId: selectedId, node: describe(selectedId) })
-        } else if (m.type === 'host:reset') location.reload()
+        } else if (m.type === 'host:reset') {
+          sessionStorage.setItem('lastSourceReset', JSON.stringify(m))
+          location.reload()
+        }
       })
       var sourceText = 'line one\nTitle line\nButton line\n'
       var envState = { theme: 'light', fontScale: 1 }

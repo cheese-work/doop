@@ -143,6 +143,7 @@ export interface MountSource {
   highlightLine: number | null
   sha256: string
   readOnly: boolean
+  modified?: boolean
   applyEndpoint?: string
 }
 
@@ -210,12 +211,14 @@ export type HostToMount =
       nodeId: string
       key: string
       value: string | number
+      /** set when the user explicitly unlocks a shared component edit */
+      allowShared?: boolean
       /** set when the edit lands in a component's shared definition and updates every instance */
       componentId?: string
       shared?: true
     }
   | { type: 'host:selectComponent'; componentId: string | null }
-  | { type: 'host:reset'; nodeId?: string; key?: string }
+  | { type: 'host:reset'; nodeId?: string; key?: string; filePath?: string }
   | { type: 'host:requestSource'; nodeId?: string; filePath?: string }
   | { type: 'host:applySource'; reqId: string; filePath: string; content: string; baseSha256: string }
   | { type: 'host:setEnv'; theme?: MountTheme; fontScale?: number }
@@ -527,6 +530,7 @@ export function parseMountMessage(data: unknown): MountToHost | null {
         highlightLine: num(data.highlightLine) && data.highlightLine >= 1 ? Math.floor(data.highlightLine) : null,
         sha256: data.sha256,
         readOnly: data.readOnly === true,
+        ...(typeof data.modified === 'boolean' ? { modified: data.modified } : {}),
         ...(typeof data.applyEndpoint === 'string' ? { applyEndpoint: data.applyEndpoint } : {}),
       }
     }
@@ -702,9 +706,15 @@ export function sharedEditComponent(
   return node.ownership === 'SHARED_COMPONENT' || node.ownership === 'REPEATED_INSTANCE' ? component : null
 }
 
-/** A node is editable only when it is the one place a change lands. Anything else is refused up front. A `shared` component lifts the shared-ownership refusal: the edit is meant to reach every instance. */
-export function mountEditRefusal(node: MountNode, key: string, shared?: MountComponent | null): MountRefusal | null {
+/** A node is editable only when it is the one place a change lands, or an explicit shared edit is active. */
+export function mountEditRefusal(
+  node: MountNode,
+  key: string,
+  sharedOrUnlocked: MountComponent | boolean | null = false,
+): MountRefusal | null {
   const prop = node.props[key]
+  const shared = typeof sharedOrUnlocked === 'object' ? sharedOrUnlocked : null
+  const unlocked = sharedOrUnlocked === true
   if (shared && (node.ownership === 'SHARED_COMPONENT' || node.ownership === 'REPEATED_INSTANCE')) {
     if (shared.editableProps.length > 0 && !shared.editableProps.includes(key)) {
       return {
@@ -726,7 +736,7 @@ export function mountEditRefusal(node: MountNode, key: string, shared?: MountCom
     }
     return null
   }
-  if (node.ownership !== 'LOCAL') {
+  if (node.ownership !== 'LOCAL' && !(unlocked && node.ownership === 'SHARED_COMPONENT')) {
     return {
       nodeId: node.id,
       key,
@@ -819,12 +829,13 @@ export function setMountProp(
   nodeId: string,
   key: string,
   value: string | number,
+  allowShared = false,
 ): MountRefusal | null {
   const st = useStore.getState().mountFrames[frameId]
   const node = st ? findMountNode(st.nodes, nodeId) : null
   if (!node) return null
   const shared = sharedEditComponent(st, node)
-  const refusal = mountEditRefusal(node, key, shared)
+  const refusal = mountEditRefusal(node, key, shared ?? allowShared)
   if (refusal) {
     useStore.getState().patchMountFrame(frameId, { refusal })
     return refusal
@@ -837,6 +848,7 @@ export function setMountProp(
     nodeId,
     key,
     value,
+    ...(allowShared && node.ownership === 'SHARED_COMPONENT' ? { allowShared: true } : {}),
     ...(shared ? { componentId: shared.id, shared: true as const } : {}),
   })
   return null
@@ -1059,6 +1071,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
           highlightLine: msg.highlightLine,
           sha256: msg.sha256,
           readOnly: msg.readOnly,
+          ...(msg.modified !== undefined ? { modified: msg.modified } : {}),
           ...(msg.applyEndpoint ? { applyEndpoint: msg.applyEndpoint } : {}),
         },
         ...(sameFile ? {} : { sourceStatus: 'idle', sourceMessage: null, sourceDiff: null }),
