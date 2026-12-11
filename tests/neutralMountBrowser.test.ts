@@ -472,6 +472,7 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await selectFrame()
     await page.click('[data-testid="mount-tab-code"]')
     await page.waitForSelector('[data-testid="mount-source-editor"]')
+    const baseline = await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value)
     await page.click('[data-testid="mount-source-editor"]')
     await page.keyboard.type(' unsent')
     const edited = await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value)
@@ -486,10 +487,11 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.click('[data-testid="mount-source-reset"]')
     await page.click('[data-testid="mount-source-reset-confirm"]')
     await page.waitForFunction(
-      () =>
-        !(document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value.includes(
-          ' unsent',
-        ),
+      (expected: string) =>
+        (document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value ===
+        expected,
+      {},
+      baseline,
     )
     expect(await mountDoc(() => JSON.parse(sessionStorage.getItem('lastSourceReset')!))).toMatchObject({
       type: 'host:reset',

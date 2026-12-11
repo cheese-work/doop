@@ -367,6 +367,7 @@ const CODE_PAD = 6
 /** The mounted file, with synced line numbers, active line highlight, and collapsible applied diff preview. */
 export function MountSourceEditor({ frameId }: { frameId: string }) {
   const source = useStore((s) => s.mountFrames[frameId]?.source ?? null)
+  const ready = useStore((s) => s.mountFrames[frameId]?.ready ?? false)
   const selectedId = useStore((s) => s.mountFrames[frameId]?.selectedId ?? null)
   const status = useStore((s) => s.mountFrames[frameId]?.sourceStatus ?? 'idle')
   const message = useStore((s) => s.mountFrames[frameId]?.sourceMessage ?? null)
@@ -384,8 +385,9 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   const diffOpen = diff !== null && collapsedDiff !== diff
 
   useEffect(() => {
-    if (!source) sendToMount(frameId, { type: 'host:requestSource', ...(selectedId ? { nodeId: selectedId } : {}) })
-  }, [frameId, selectedId, source])
+    if (ready && !source)
+      sendToMount(frameId, { type: 'host:requestSource', ...(selectedId ? { nodeId: selectedId } : {}) })
+  }, [frameId, ready, selectedId, source])
 
   useEffect(() => {
     if (line && area.current) {
