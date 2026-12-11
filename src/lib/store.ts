@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { readPanelPrefs, writePanelPref } from './panelPrefs'
 import { trimComments } from '../../shared/comments'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { openingPageId } from './pageLink'
@@ -114,6 +115,7 @@ interface State {
   elementPanelOpen: boolean
   /** the Layers rail is showing (desktop); the choice sticks across visits */
   layersOpen: boolean
+  inspectorHidden: boolean
   /** which face the Layers panel shows: the layer tree, or the design tokens */
   layersTab: 'layers' | 'components' | 'tokens'
   /** ⌘. — every panel and toolbar is off screen, leaving only the canvas.
@@ -291,6 +293,7 @@ interface State {
   pickElements(frameId: string, selectors: string[]): void
   setElementPanelOpen(v: boolean): void
   setLayersOpen(v: boolean): void
+  setInspectorHidden(v: boolean): void
   setLayersTab(tab: 'layers' | 'components' | 'tokens'): void
   toggleUiHidden(): void
   setPrototypeMode(on: boolean): void
@@ -332,6 +335,8 @@ const RULERS_KEY = 'doop:rulers'
 const BUSY_NOTICE_MAX_MS = 5 * 60_000
 
 function readLayersOpen(): boolean {
+  const pref = readPanelPrefs().layers
+  if (pref !== undefined) return pref
   try {
     return localStorage.getItem(LAYERS_OPEN_KEY) !== '0'
   } catch {
@@ -382,6 +387,8 @@ export const useStore = create<State>((set, get) => ({
   commentDrag: null,
   elementPanelOpen: false,
   layersOpen: readLayersOpen(),
+  /** the person hid the Inspector: selecting something does not bring it back (kept across reloads) */
+  inspectorHidden: readPanelPrefs().inspector === false,
   layersTab: 'layers',
   uiHidden: false,
   prototypeMode: false,
@@ -804,7 +811,12 @@ export const useStore = create<State>((set, get) => ({
     } catch {
       /* private mode: the choice just doesn't stick */
     }
+    writePanelPref('layers', layersOpen)
     set({ layersOpen })
+  },
+  setInspectorHidden: (inspectorHidden) => {
+    writePanelPref('inspector', !inspectorHidden)
+    set({ inspectorHidden })
   },
   setLayersTab: (layersTab) => set({ layersTab }),
   /* hidden guides cannot stay selected: Delete would remove one unseen */

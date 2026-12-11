@@ -58,6 +58,31 @@ export interface MountRefusal {
   reason: string
 }
 
+export interface MountBadgePath {
+  d: string
+  fill?: string
+  stroke?: string
+}
+
+/** A small icon the mount draws next to its frame's name: sanitized path data only, never markup. */
+export interface MountBadge {
+  label: string
+  viewBox: string
+  paths: MountBadgePath[]
+}
+
+export interface MountSource {
+  filePath: string
+  language: string
+  content: string
+  highlightLine: number | null
+  sha256: string
+  readOnly: boolean
+  applyEndpoint?: string
+}
+
+export type MountSourceStatus = 'idle' | 'applying' | 'applied' | 'error'
+
 export interface MountFrameState {
   url: string
   ready: boolean
@@ -70,10 +95,17 @@ export interface MountFrameState {
   refusal: MountRefusal | null
   /** `Interact` lifts the pointer shield so the live page takes the pointer; `Select` keeps it for hit testing. */
   interact: boolean
+  badge: MountBadge | null
+  source: MountSource | null
+  sourceStatus: MountSourceStatus
+  sourceMessage: string | null
 }
 
 export type MountToHost =
-  | { type: 'mount:ready'; preview: string; viewport: { width: number; height: number } }
+  | { type: 'mount:ready'; preview: string; viewport: { width: number; height: number }; badge?: MountBadge }
+  | ({ type: 'mount:source' } & MountSource)
+  | { type: 'mount:sourceApplied'; reqId: string; filePath: string; sha256: string }
+  | { type: 'mount:sourceError'; reqId: string; filePath: string; message: string }
   | { type: 'mount:tree'; revision: number; nodes: MountNode[] }
   | { type: 'mount:selection'; nodeId: string | null; node?: MountNode }
   | { type: 'mount:hover'; nodeId: string | null; bounds?: MountBounds }
@@ -86,12 +118,15 @@ export type HostToMount =
   | { type: 'host:select'; nodeId: string | null }
   | { type: 'host:setProp'; reqId: string; nodeId: string; key: string; value: string | number }
   | { type: 'host:reset'; nodeId?: string }
+  | { type: 'host:requestSource'; nodeId?: string; filePath?: string }
+  | { type: 'host:applySource'; reqId: string; filePath: string; content: string; baseSha256: string }
 
 const OWNERSHIPS: readonly string[] = ['LOCAL', 'SHARED_COMPONENT', 'REPEATED_INSTANCE', 'SHARED_TOKEN', 'COMPUTED']
 const GROUPS: readonly string[] = ['size_space', 'visual', 'typography', 'text_layout']
 const KINDS: readonly string[] = ['text', 'number', 'color', 'select']
 const MAX_NODES = 5000
 const MAX_DEPTH = 64
+const MAX_SOURCE_CHARS = 1_000_000
 
 export const MOUNT_GROUPS: readonly { id: MountPropGroup; label: string }[] = [
   { id: 'size_space', label: 'Size & Space' },
@@ -99,6 +134,35 @@ export const MOUNT_GROUPS: readonly { id: MountPropGroup; label: string }[] = [
   { id: 'typography', label: 'Typography' },
   { id: 'text_layout', label: 'Text & Layout' },
 ]
+
+/* ---- badge sanitizing ---- */
+
+const PATH_DATA = /^[MmLlHhVvCcSsQqTtAaZz0-9.,\s+-]+$/
+const SAFE_COLOR = /^(?:currentColor|none|#[0-9a-fA-F]{3,4}|#[0-9a-fA-F]{6}|#[0-9a-fA-F]{8})$/
+const VIEW_BOX = /^-?\d+(?:\.\d+)?(?:\s+-?\d+(?:\.\d+)?){3}$/
+const MAX_BADGE_PATHS = 16
+const MAX_PATH_LENGTH = 4096
+
+/** A badge when every part is safe, else null: one bad path drops the whole icon rather than half-drawing it. */
+export function sanitizeBadge(v: unknown): MountBadge | null {
+  if (!isObj(v) || typeof v.label !== 'string' || typeof v.viewBox !== 'string' || !Array.isArray(v.paths)) return null
+  if (!VIEW_BOX.test(v.viewBox.trim()) || v.label.length > 80) return null
+  if (v.paths.length === 0 || v.paths.length > MAX_BADGE_PATHS) return null
+  const paths: MountBadgePath[] = []
+  for (const raw of v.paths) {
+    if (!isObj(raw) || typeof raw.d !== 'string') return null
+    if (raw.d.length === 0 || raw.d.length > MAX_PATH_LENGTH || !PATH_DATA.test(raw.d)) return null
+    const path: MountBadgePath = { d: raw.d }
+    for (const key of ['fill', 'stroke'] as const) {
+      const color = raw[key]
+      if (color === undefined) continue
+      if (typeof color !== 'string' || !SAFE_COLOR.test(color)) return null
+      path[key] = color
+    }
+    paths.push(path)
+  }
+  return { label: v.label, viewBox: v.viewBox.trim(), paths }
+}
 
 /* ---- detection ---- */
 
@@ -205,10 +269,40 @@ export function parseMountMessage(data: unknown): MountToHost | null {
   switch (data.type) {
     case 'mount:ready': {
       const vp = isObj(data.viewport) ? data.viewport : null
+      const badge = data.badge === undefined ? null : sanitizeBadge(data.badge)
       return {
         type: 'mount:ready',
         preview: typeof data.preview === 'string' ? data.preview : '',
         viewport: { width: num(vp?.width) ? vp.width : 0, height: num(vp?.height) ? vp.height : 0 },
+        ...(badge ? { badge } : {}),
+      }
+    }
+    case 'mount:source': {
+      if (typeof data.filePath !== 'string' || !data.filePath || typeof data.content !== 'string') return null
+      if (data.content.length > MAX_SOURCE_CHARS || typeof data.sha256 !== 'string') return null
+      return {
+        type: 'mount:source',
+        filePath: data.filePath,
+        language: typeof data.language === 'string' ? data.language : 'text',
+        content: data.content,
+        highlightLine: num(data.highlightLine) && data.highlightLine >= 1 ? Math.floor(data.highlightLine) : null,
+        sha256: data.sha256,
+        readOnly: data.readOnly === true,
+        ...(typeof data.applyEndpoint === 'string' ? { applyEndpoint: data.applyEndpoint } : {}),
+      }
+    }
+    case 'mount:sourceApplied': {
+      if (typeof data.reqId !== 'string' || typeof data.filePath !== 'string' || typeof data.sha256 !== 'string')
+        return null
+      return { type: 'mount:sourceApplied', reqId: data.reqId, filePath: data.filePath, sha256: data.sha256 }
+    }
+    case 'mount:sourceError': {
+      if (typeof data.reqId !== 'string') return null
+      return {
+        type: 'mount:sourceError',
+        reqId: data.reqId,
+        filePath: typeof data.filePath === 'string' ? data.filePath : '',
+        message: typeof data.message === 'string' ? data.message : 'the source could not be applied',
       }
     }
     case 'mount:tree': {
@@ -274,6 +368,10 @@ export function emptyMountState(url: string): MountFrameState {
     hoverBounds: null,
     refusal: null,
     interact: false,
+    badge: null,
+    source: null,
+    sourceStatus: 'idle',
+    sourceMessage: null,
   }
 }
 
@@ -365,6 +463,30 @@ export function mountLayerNodes(nodes: readonly MountNode[]): LayerNode[] {
   }))
 }
 
+/** The editable text prop of a node, if it has one: what a double-click on a text node goes to. */
+export function mountTextPropKey(node: MountNode | null): string | null {
+  if (!node || node.ownership !== 'LOCAL') return null
+  for (const [key, prop] of Object.entries(node.props)) if (prop.kind === 'text' && prop.editable) return key
+  return null
+}
+
+/** Double-click on a selected text node: open its Inspector and focus the text field. */
+export function focusMountText(frameId: string): boolean {
+  const store = useStore.getState()
+  const key = mountTextPropKey(store.mountFrames[frameId]?.selectedNode ?? null)
+  if (!key) return false
+  store.setElementPanelOpen(true)
+  const focus = (tries: number) => {
+    const el = document.querySelector<HTMLInputElement>(`[data-testid="mount-prop-${key}"]`)
+    if (el) {
+      el.focus()
+      el.select?.()
+    } else if (tries > 0) setTimeout(() => focus(tries - 1), 50)
+  }
+  focus(10)
+  return true
+}
+
 /* ---- host runtime: registry, sending, receiving ---- */
 
 const windows = new Map<string, Window>()
@@ -372,6 +494,8 @@ let installed = false
 let reqCounter = 0
 /** reqId → what was asked, so an answer can be matched to its node */
 const pending = new Map<string, { frameId: string; nodeId: string; key: string; value: string | number }>()
+/** reqId → the source text that was sent, so `mount:sourceApplied` can confirm exactly it */
+const pendingSource = new Map<string, { frameId: string; filePath: string; content: string }>()
 
 export function registerMountWindow(frameId: string, win: Window | null): void {
   if (win) windows.set(frameId, win)
@@ -406,6 +530,28 @@ export function setMountProp(
   return null
 }
 
+/** Send the edited source to the mount. Fails closed on a read-only source. The edit stays in the draft store until confirmed. */
+export function applyMountSource(frameId: string, content: string): boolean {
+  const store = useStore.getState()
+  const source = store.mountFrames[frameId]?.source
+  if (!source || source.readOnly) return false
+  const reqId = `req-${++reqCounter}`
+  pendingSource.set(reqId, { frameId, filePath: source.filePath, content })
+  store.patchMountFrame(frameId, { sourceStatus: 'applying', sourceMessage: null })
+  const sent = sendToMount(frameId, {
+    type: 'host:applySource',
+    reqId,
+    filePath: source.filePath,
+    content,
+    baseSha256: source.sha256,
+  })
+  if (!sent) {
+    pendingSource.delete(reqId)
+    store.patchMountFrame(frameId, { sourceStatus: 'error', sourceMessage: 'the mount is not connected' })
+  }
+  return sent
+}
+
 function frameOfSource(source: MessageEventSource | null): string | null {
   if (!source) return null
   for (const [frameId, win] of windows) if (win === source) return frameId
@@ -419,8 +565,39 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
   if (!st) return
   switch (msg.type) {
     case 'mount:ready':
-      store.patchMountFrame(frameId, { ready: true })
+      store.patchMountFrame(frameId, { ready: true, badge: msg.badge ?? null })
       sendToMount(frameId, { type: 'host:requestTree' })
+      return
+    case 'mount:source':
+      store.patchMountFrame(frameId, {
+        source: {
+          filePath: msg.filePath,
+          language: msg.language,
+          content: msg.content,
+          highlightLine: msg.highlightLine,
+          sha256: msg.sha256,
+          readOnly: msg.readOnly,
+          ...(msg.applyEndpoint ? { applyEndpoint: msg.applyEndpoint } : {}),
+        },
+      })
+      return
+    case 'mount:sourceApplied': {
+      const asked = pendingSource.get(msg.reqId)
+      pendingSource.delete(msg.reqId)
+      if (!asked) return
+      /* the mount confirmed this text: it is now the source, and only a draft of exactly it goes */
+      const cur = st.source
+      store.patchMountFrame(frameId, {
+        source: cur ? { ...cur, content: asked.content, sha256: msg.sha256 } : cur,
+        sourceStatus: 'applied',
+        sourceMessage: null,
+      })
+      useMountDrafts.getState().clearSourceDraft(frameId, asked.filePath, asked.content)
+      return
+    }
+    case 'mount:sourceError':
+      pendingSource.delete(msg.reqId)
+      store.patchMountFrame(frameId, { sourceStatus: 'error', sourceMessage: msg.message })
       return
     case 'mount:tree': {
       if (msg.revision < st.revision) return
@@ -431,6 +608,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
     case 'mount:selection': {
       const node = msg.node ?? findMountNode(st.nodes, msg.nodeId)
       store.patchMountFrame(frameId, { selectedId: msg.nodeId, selectedNode: node, refusal: null })
+      if (msg.nodeId) sendToMount(frameId, { type: 'host:requestSource', nodeId: msg.nodeId })
       /* the host's pick follows, so Layers and the Inspector open on it */
       const picked = store.selectedElement
       const want = msg.nodeId ? mountSelector(msg.nodeId) : null
@@ -507,6 +685,7 @@ export function installMountBridge(): void {
 export function resetMountBridgeForTests(): void {
   windows.clear()
   pending.clear()
+  pendingSource.clear()
   reqCounter = 0
   useMountDrafts.getState().reset()
 }

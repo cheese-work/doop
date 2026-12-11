@@ -24,6 +24,9 @@
           const s = useStore.getState()
           return { mount: s.mountFrames[s.canvas?.frames[0]?.id], selected: s.selectedElement }
         },
+        deselect: () => useStore.getState().select(null),
+        layersOpen: () => useStore.getState().layersOpen,
+        hideLayers: () => useStore.getState().setLayersOpen(false),
         setZoom: (zoom) => {
           useStore.getState().setViewport({ x: 0, y: 0, zoom })
           document.documentElement.style.setProperty('--zoom', String(zoom))

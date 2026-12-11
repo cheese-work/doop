@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { NeutralMountFrame } from './NeutralMountFrame'
+import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY } from '../lib/layoutZoom'
 import { detectMountUrl } from '../lib/neutralMountBridge'
 import type { Frame } from '../../shared/types'
 import type { Interaction, ProtoTransition } from '../../shared/prototype'
@@ -549,6 +550,13 @@ export function PrototypePlayer({
 
 const playerBtn = 'text-code-ink/80 hover:bg-white/10 hover:text-code-ink'
 
+/** Where Chromium takes zoom as pixel density the mount is drawn at `zoom`, so the page rasterizes at the
+ *  scaled density and stays crisp; a `transform: scale` would stretch a 1× bitmap. Other engines keep the transform. */
+export function mountScaleStyle(scale: number, density = FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY): CSSProperties {
+  if (scale === 1) return {}
+  return density ? { zoom: scale } : { transform: `scale(${scale})` }
+}
+
 /** How the player scales its screens: the two recommended choices, then
  *  the scaled ones. */
 function ScalingMenu({ scaling, onChange }: { scaling: ProtoScaling; onChange: (next: ProtoScaling) => void }) {
@@ -739,7 +747,7 @@ function ProtoScreen({
           height={height}
           register={false}
           onLoad={() => latest.current.onReady(entry.key)}
-          style={{ transform: `scale(${scale})` }}
+          style={mountScaleStyle(scale)}
         />
       </div>
     )

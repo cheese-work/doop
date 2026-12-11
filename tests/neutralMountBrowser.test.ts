@@ -60,6 +60,12 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     const frame = (await el.contentFrame())!
     return frame.evaluate(fn)
   }
+  /* the frame is selected by a click on its surface: that is what shows its header toggle */
+  async function selectFrame() {
+    const box = await iframeBox()
+    await page.mouse.click(box.x + 60, box.y + 45)
+    await page.waitForSelector('[data-testid="mount-mode-toggle"]')
+  }
   async function openFrameRow() {
     await page.waitForSelector('[data-row-key="f"]')
     const open = await page.$('[data-testid="mount-layer-row"]')
@@ -102,7 +108,7 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
 
     /* a Layers click selects another node and tells the mount (host:select) */
     await openFrameRow()
-    await page.click('[data-testid="mount-layer-row"][data-node-id="root"] > span:first-child').catch(() => undefined)
+    /* the pick already unfolded the path, so the siblings are listed without opening anything */
     await page.waitForSelector('[data-testid="mount-layer-row"][data-node-id="cta"]')
     await page.click('[data-testid="mount-layer-row"][data-node-id="cta"]')
     await page.waitForFunction(() => window.mountHarness.state().mount?.selectedId === 'cta')
@@ -134,6 +140,7 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
   })
 
   it('Interact mode lifts the shield so the live page takes the pointer', async () => {
+    await selectFrame()
     await page.click('[data-testid="mount-mode-interact"]')
     expect(await page.$('[data-testid="mount-pointer-shield"]')).toBeNull()
     await mountDoc(() => {
@@ -159,6 +166,9 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     expect(await page.evaluate(() => window.mountHarness.state().mount?.hoverId)).toBeNull()
     /* hover again, then switch to Interact via the toggle */
     await page.mouse.move(box.x + 60, box.y + 45)
+    await page.waitForSelector('[data-testid="mount-hover-outline"]')
+    await selectFrame()
+    await page.mouse.move(box.x + 60, box.y + 140) // the title is now the pick, so hover the button
     await page.waitForSelector('[data-testid="mount-hover-outline"]')
     await page.click('[data-testid="mount-mode-interact"]')
     await page.waitForFunction(() => !document.querySelector('[data-testid="mount-hover-outline"]'))
@@ -245,5 +255,131 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.click('[data-testid="mount-prop-color"]')
     await page.keyboard.press('Escape')
     expect(await hex()).not.toBe('#12')
+  })
+
+  it('(CHE-12365) shows the header toggle only on the selected frame, inline in the header', async () => {
+    expect(await page.$('[data-testid="mount-mode-toggle"]')).toBeNull()
+    await selectFrame()
+    const box = await iframeBox()
+    const toggle = (await (await page.$('[data-testid="mount-mode-toggle"]'))!.boundingBox())!
+    const title = (await (await page.$('[data-frame-title]'))!.boundingBox())!
+    expect(toggle.y + toggle.height).toBeLessThanOrEqual(box.y)
+    expect(toggle.y).toBeGreaterThanOrEqual(title.y - 1)
+    expect(toggle.y + toggle.height).toBeLessThanOrEqual(title.y + title.height + 1)
+    expect(toggle.height).toBeLessThan(24)
+    /* deselecting the frame removes it */
+    await page.evaluate(() => (window as never as { mountHarness: { deselect: () => void } }).mountHarness.deselect())
+    await page.waitForFunction(() => !document.querySelector('[data-testid="mount-mode-toggle"]'))
+  })
+
+  it('(CHE-12365) draws the mount badge on the frame title and the Layers frame row, tooltip = label', async () => {
+    await page.waitForSelector('[data-frame-title] [data-testid="mount-badge"]')
+    await page.waitForSelector('[data-row-key="f"] [data-testid="mount-badge"]')
+    for (const where of ['[data-frame-title]', '[data-row-key="f"]']) {
+      const t = await page.$eval(`${where} [data-testid="mount-badge"]`, (el) => ({
+        title: el.getAttribute('title'),
+        path: el.querySelector('path')?.getAttribute('d'),
+        script: el.querySelectorAll('script, foreignObject').length,
+      }))
+      expect(t).toEqual({ title: 'Fixture runtime', path: 'M6 1L11 6L6 11L1 6Z', script: 0 })
+    }
+  })
+
+  it('(CHE-12365) selecting an element unfolds and highlights its Layers row', async () => {
+    const box = await iframeBox()
+    await page.mouse.click(box.x + 60, box.y + 45) // title, nested under root
+    await page.waitForSelector('[data-testid="mount-layer-row"][data-node-id="title"][aria-selected="true"]')
+    expect(
+      await page.$$eval('[data-testid="mount-layer-row"]', (rows) => rows.map((r) => r.getAttribute('data-node-id'))),
+    ).toEqual(['root', 'title', 'cta'])
+    const visible = await page.$eval('[data-testid="mount-layer-row"][data-node-id="title"]', (el) => {
+      const r = el.getBoundingClientRect()
+      return r.top >= 0 && r.bottom <= window.innerHeight
+    })
+    expect(visible).toBe(true)
+  })
+
+  it('(CHE-12365) a double-click on a text node focuses its Inspector text field', async () => {
+    const box = await iframeBox()
+    await page.mouse.click(box.x + 60, box.y + 45)
+    await page.waitForFunction(() => window.mountHarness.state().mount?.selectedId === 'title')
+    await page.mouse.click(box.x + 60, box.y + 45, { count: 2 })
+    await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'mount-prop-text')
+  })
+
+  it('(CHE-12365) the Code editor shows the source line and sends host:applySource, keeping unsent edits', async () => {
+    const box = await iframeBox()
+    await page.mouse.click(box.x + 60, box.y + 45)
+    await page.waitForSelector('[data-testid="mount-source-editor"]')
+    expect(await page.$eval('[data-testid="mount-source-highlight"]', (el) => el.getAttribute('data-line'))).toBe('2')
+    expect(await page.$eval('[data-testid="mount-source-path"]', (el) => el.textContent)).toBe('src/Title.txt:2')
+    await page.click('[data-testid="mount-source-editor"]')
+    await page.keyboard.press('End')
+    await page.keyboard.type(' edited')
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="mount-source-status"]')?.textContent === 'Unsent edits',
+    )
+    /* switching selection and back keeps the unsent edit */
+    await page.mouse.click(box.x + 60, box.y + 140)
+    await page.waitForFunction(() => window.mountHarness.state().mount?.selectedId === 'cta')
+    await page.mouse.click(box.x + 60, box.y + 45)
+    await page.waitForFunction(() => window.mountHarness.state().mount?.selectedId === 'title')
+    await page.waitForSelector('[data-testid="mount-source-editor"]')
+    expect(
+      await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value),
+    ).toContain(' edited')
+    await page.click('[data-testid="mount-source-apply"]')
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="mount-source-status"]')?.getAttribute('data-status') === 'applied',
+    )
+    const sent = await mountDoc(
+      () =>
+        (window as unknown as { lastApply: { type: string; filePath: string; content: string; baseSha256: string } })
+          .lastApply,
+    )
+    expect(sent.type).toBe('host:applySource')
+    expect(sent.filePath).toBe('src/Title.txt')
+    expect(sent.content).toContain(' edited')
+    expect(sent.baseSha256).toMatch(/^sha-/)
+    /* a failing apply shows the error and keeps the edit */
+    await page.click('[data-testid="mount-source-editor"]')
+    await page.keyboard.type('FAIL')
+    await page.click('[data-testid="mount-source-apply"]')
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="mount-source-status"]')?.getAttribute('data-status') === 'error',
+    )
+    expect(
+      await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value),
+    ).toContain('FAIL')
+  })
+
+  it('(CHE-12365) an unsent Inspector draft and hidden panels survive a reload', async () => {
+    const box = await iframeBox()
+    await page.mouse.click(box.x + 60, box.y + 45)
+    await page.waitForSelector('[data-testid="mount-prop-color"]')
+    await page.click('[data-testid="mount-prop-color"]', { count: 3 })
+    await page.keyboard.type('#12')
+    await page.click('[data-testid="mount-inspector-name"]')
+    await page.evaluate(() => {
+      ;(window as never as { mountHarness: { hideLayers: () => void } }).mountHarness.hideLayers()
+    })
+    await page.reload()
+    await page.waitForFunction(() => typeof window.mountHarness === 'object')
+    await page.evaluate(
+      (frame) => window.mountHarness.seed(frame),
+      frameFor(fixtureUrl('neutralMountPage.html')) as never,
+    )
+    await page.waitForFunction(() => (window.mountHarness.state().mount?.nodes?.length ?? 0) > 0)
+    /* the store is hydrated from localStorage at creation: Layers is still hidden after F5 */
+    expect(
+      await page.evaluate(() =>
+        (window as never as { mountHarness: { layersOpen: () => boolean } }).mountHarness.layersOpen(),
+      ),
+    ).toBe(false)
+    expect(await page.evaluate(() => localStorage.getItem('doop-panel-prefs-v1'))).toBe('{"layers":false}')
+    const b2 = await iframeBox()
+    await page.mouse.click(b2.x + 60, b2.y + 45)
+    await page.waitForSelector('[data-testid="mount-prop-color"]')
+    expect(await page.$eval('[data-testid="mount-prop-color"]', (el) => (el as HTMLInputElement).value)).toBe('#12')
   })
 })

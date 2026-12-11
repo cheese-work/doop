@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   MOUNT_PROTOCOL,
   applyMountMessage,
+  applyMountSource,
+  mountTextPropKey,
   clientToFramePoint,
   detectMountUrl,
   emptyMountState,
@@ -18,7 +20,7 @@ import {
   type MountNode,
 } from '../src/lib/neutralMountBridge'
 import { useStore } from '../src/lib/store'
-import { mountDraftKey, useMountDrafts } from '../src/lib/mountDrafts'
+import { mountDraftKey, mountSourceKey, useMountDrafts } from '../src/lib/mountDrafts'
 
 const node = (over: Partial<MountNode> = {}): MountNode => ({
   id: 'n1',
@@ -295,5 +297,115 @@ describe('store + bridge', () => {
       useMountDrafts.getState().clearDraft('f1', 'n1', 'color')
       expect(draftOf('color')).toBeUndefined()
     })
+  })
+})
+
+describe('CHE-12365 badge, source and drafts', () => {
+  const ok = {
+    label: 'Runtime',
+    viewBox: '0 0 12 12',
+    paths: [{ d: 'M6 1L11 6 L6 11z', fill: '#3c82f6', stroke: 'currentColor' }],
+  }
+
+  it('accepts a clean badge on mount:ready', () => {
+    const m = parseMountMessage(msg('mount:ready', { badge: ok }))
+    expect(m).toMatchObject({ type: 'mount:ready', badge: { label: 'Runtime', viewBox: '0 0 12 12' } })
+  })
+  it('drops the whole badge when any path, colour or viewBox is unsafe', () => {
+    const bad: unknown[] = [
+      { ...ok, paths: [{ d: 'M0 0 <script>alert(1)</script>' }] },
+      { ...ok, paths: [{ d: 'M0 0L1 1', fill: 'url(#x)' }] },
+      { ...ok, paths: [{ d: 'M0 0L1 1', stroke: 'red; x' }] },
+      { ...ok, paths: [{ d: 'javascript:alert(1)' }] },
+      { ...ok, paths: [{ d: 'M0 0"onload="x' }] },
+      { ...ok, viewBox: '0 0 12 12" onload="x' },
+      { ...ok, paths: [] },
+      { ...ok, paths: [{ d: 'M0 0'.padEnd(5000, '1') }] },
+      { ...ok, label: 'x'.repeat(200) },
+      { ...ok, paths: 'M0 0' },
+    ]
+    for (const badge of bad) {
+      const m = parseMountMessage(msg('mount:ready', { badge }))
+      expect(m).toMatchObject({ type: 'mount:ready' })
+      expect(m).not.toHaveProperty('badge')
+    }
+  })
+  it('parses mount:source and the apply answers', () => {
+    const src = { filePath: 'a/B.txt', language: 'text', content: 'x', highlightLine: 3, sha256: 's1', readOnly: false }
+    expect(parseMountMessage(msg('mount:source', src))).toMatchObject({ type: 'mount:source', highlightLine: 3 })
+    expect(parseMountMessage(msg('mount:source', { ...src, highlightLine: 0 }))).toMatchObject({ highlightLine: null })
+    expect(parseMountMessage(msg('mount:source', { ...src, content: 5 }))).toBeNull()
+    expect(parseMountMessage(msg('mount:sourceApplied', { reqId: 'r', filePath: 'a', sha256: 's2' }))).toMatchObject({
+      type: 'mount:sourceApplied',
+    })
+    expect(parseMountMessage(msg('mount:sourceError', { reqId: 'r', message: 'nope' }))).toMatchObject({
+      type: 'mount:sourceError',
+      message: 'nope',
+    })
+    expect(parseMountMessage(msg('mount:sourceApplied', { reqId: 'r' }))).toBeNull()
+  })
+
+  it('applySource sends host:applySource with the base sha, tracks status, and keeps the draft until confirmed', () => {
+    resetMountBridgeForTests()
+    useStore.setState({ mountFrames: { f: emptyMountState('https://x.test') } })
+    const post = vi.fn()
+    registerMountWindow('f', { postMessage: post } as unknown as Window)
+    applyMountMessage(
+      'f',
+      parseMountMessage(
+        msg('mount:source', {
+          filePath: 'a.txt',
+          language: 'text',
+          content: 'old',
+          highlightLine: 1,
+          sha256: 'h0',
+          readOnly: false,
+        }),
+      )!,
+    )
+    useMountDrafts.getState().setSourceDraft('f', 'a.txt', 'new')
+    expect(applyMountSource('f', 'new')).toBe(true)
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({
+      type: 'host:applySource',
+      filePath: 'a.txt',
+      content: 'new',
+      baseSha256: 'h0',
+    })
+    expect(useStore.getState().mountFrames.f!.sourceStatus).toBe('applying')
+    const reqId = post.mock.calls.at(-1)![0].reqId
+    applyMountMessage('f', { type: 'mount:sourceError', reqId, filePath: 'a.txt', message: 'bad' })
+    expect(useStore.getState().mountFrames.f).toMatchObject({ sourceStatus: 'error', sourceMessage: 'bad' })
+    expect(useMountDrafts.getState().sources[mountSourceKey('f', 'a.txt')]).toBe('new')
+    applyMountSource('f', 'new')
+    const req2 = post.mock.calls.at(-1)![0].reqId
+    applyMountMessage('f', { type: 'mount:sourceApplied', reqId: req2, filePath: 'a.txt', sha256: 'h1' })
+    expect(useStore.getState().mountFrames.f!.source).toMatchObject({ content: 'new', sha256: 'h1' })
+    expect(useStore.getState().mountFrames.f!.sourceStatus).toBe('applied')
+    expect(useMountDrafts.getState().sources[mountSourceKey('f', 'a.txt')]).toBeUndefined()
+  })
+  it('a read-only source never reaches the mount', () => {
+    resetMountBridgeForTests()
+    useStore.setState({
+      mountFrames: {
+        f: {
+          ...emptyMountState('https://x.test'),
+          source: { filePath: 'a', language: 't', content: 'c', highlightLine: null, sha256: 'h', readOnly: true },
+        },
+      },
+    })
+    const post = vi.fn()
+    registerMountWindow('f', { postMessage: post } as unknown as Window)
+    expect(applyMountSource('f', 'x')).toBe(false)
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('mountTextPropKey finds the editable text prop of a LOCAL node only', () => {
+    const t = node({
+      props: { text: { label: 'Text', group: 'text_layout', kind: 'text', value: 'a', editable: true } },
+    })
+    expect(mountTextPropKey(t)).toBe('text')
+    expect(mountTextPropKey({ ...t, ownership: 'SHARED_COMPONENT' })).toBeNull()
+    expect(mountTextPropKey(node())).toBeNull()
+    expect(mountTextPropKey(null)).toBeNull()
   })
 })

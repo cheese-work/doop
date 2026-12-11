@@ -99,6 +99,7 @@ import {
 import { useT } from '@/lib/i18n'
 import { libraryAttention, useLibraryStatus } from '../lib/library'
 import { Dot } from './ui/dot'
+import { MountFrameBadge } from './NeutralMountFrame'
 import { isMountSelector, mountLayerNodes, parseMountNodeId, type MountFrameState } from '../lib/neutralMountBridge'
 
 /* the tree indents 16px per level; frame rows sit at depth 0 */
@@ -315,13 +316,19 @@ export function LayersPanel({
     setSeenFrame(selectedId)
     if (selectedId) setExpanded((prev) => new Set(prev).add(selectedId))
   }
+  /* a mount's tree may arrive after its selection: its revision re-opens the path */
+  const mountRevision = selectedElement ? mountFrames[selectedElement.frameId]?.revision : undefined
   const [seenElement, setSeenElement] = useState(selectedElement)
-  if (seenElement !== selectedElement) {
+  const [seenRevision, setSeenRevision] = useState(mountRevision)
+  if (seenElement !== selectedElement || seenRevision !== mountRevision) {
     setSeenElement(selectedElement)
+    setSeenRevision(mountRevision)
     if (selectedElement) {
       const { frameId, selector } = selectedElement
       const frame = frames.find((f) => f.id === frameId)
-      const above = frame ? (ancestorsOf(frameTree(frame), selector) ?? []) : []
+      const mount = mountFrames[frameId]
+      const tree = mount ? mountLayerNodes(mount.nodes) : frame ? frameTree(frame) : []
+      const above = ancestorsOf(tree, selector) ?? []
       setExpanded((prev) => {
         const next = new Set(prev).add(frameId)
         for (const node of above) next.add(rowKey(frameId, node.selector))
@@ -912,6 +919,7 @@ function FrameRow({
             onPointerDown={onPointerDown}
             trailing={
               <>
+                <MountFrameBadge frameId={frame.id} />
                 {isComposeFrame && (
                   <span
                     data-testid="cooper-layers-frame-badge"

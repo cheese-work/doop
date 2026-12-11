@@ -7,6 +7,7 @@ import {
   installMountBridge,
   registerMountWindow,
   sendToMount,
+  type MountBadge,
   type MountBounds,
 } from '../lib/neutralMountBridge'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom } from '../lib/layoutZoom'
@@ -99,41 +100,82 @@ export function NeutralMountFrame({
   )
 }
 
-/** Select / Interact switch, drawn above the frame's header, never in its surface. */
+/** The mount's badge icon: sanitized path data drawn as inline SVG, with its label as the tooltip. */
+export function MountBadgeIcon({ badge, size = 12 }: { badge: MountBadge; size?: number }) {
+  return (
+    <span
+      data-testid="mount-badge"
+      title={badge.label}
+      aria-label={badge.label}
+      role="img"
+      className="inline-flex shrink-0 items-center text-ink-faint"
+    >
+      <svg width={size} height={size} viewBox={badge.viewBox} aria-hidden="true">
+        {badge.paths.map((p, i) => (
+          <path key={i} d={p.d} fill={p.fill ?? 'currentColor'} stroke={p.stroke ?? 'none'} />
+        ))}
+      </svg>
+    </span>
+  )
+}
+
+/** The badge of a mounted frame, or nothing. */
+export function MountFrameBadge({ frameId, size }: { frameId: string; size?: number }) {
+  const badge = useStore((s) => s.mountFrames[frameId]?.badge ?? null)
+  return badge ? <MountBadgeIcon badge={badge} size={size} /> : null
+}
+
+/**
+ * Select / Interact, a compact segmented control that sits inline in the selected frame's header,
+ * on the title's baseline. An unselected frame shows nothing.
+ */
 export function MountModeToggle({ frameId }: { frameId: string }) {
   const interact = useStore((s) => s.mountFrames[frameId]?.interact ?? false)
   const set = (next: boolean) =>
     useStore
       .getState()
       .patchMountFrame(frameId, next ? { interact: true, hoverId: null, hoverBounds: null } : { interact: false })
+  const seg = (active: boolean) =>
+    cn(
+      'h-4 gap-1 rounded-tag px-1.5 py-0 text-micro leading-none',
+      active ? 'bg-sub text-ink' : 'text-ink-faint hover:text-ink-soft',
+    )
   return (
     <div
       data-testid="mount-mode-toggle"
-      className="pointer-events-auto absolute left-0 flex items-center gap-0.5 rounded-full bg-paper p-0.5 shadow-ring"
-      style={{
-        bottom: 'calc(100% + 26px / var(--zoom, 1))',
-        transform: 'scale(calc(1 / var(--zoom, 1)))',
-        transformOrigin: '0 100%',
-      }}
+      role="group"
+      aria-label="Canvas mode"
+      className="pointer-events-auto flex h-5 shrink-0 items-center rounded-tag border border-line-soft p-px"
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
       <Button
+        variant="bare"
+        size="inline"
         data-testid="mount-mode-select"
         aria-pressed={!interact}
-        variant={interact ? 'bare' : 'brand'}
-        size="pill"
+        className={seg(!interact)}
         onClick={() => set(false)}
       >
+        <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
+          <path d="M1 1l5.5 2.2-2.2.9-.9 2.2z" fill="currentColor" />
+        </svg>
         Select
       </Button>
       <Button
+        variant="bare"
+        size="inline"
         data-testid="mount-mode-interact"
         aria-pressed={interact}
-        variant={interact ? 'brand' : 'bare'}
-        size="pill"
+        className={seg(interact)}
         onClick={() => set(true)}
       >
+        <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
+          <path
+            d="M2 4.5V1.5a.8.8 0 011.6 0V4l.4-.1a.7.7 0 011 .5l.1-.1a.7.7 0 011 .6V6a1.5 1.5 0 01-1.5 1.5H4A1.5 1.5 0 012.9 7L1.4 5.3a.6.6 0 01.9-.8z"
+            fill="currentColor"
+          />
+        </svg>
         Interact
       </Button>
     </div>

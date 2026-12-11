@@ -1,6 +1,8 @@
 import { useStore } from '../lib/store'
-import { mountDraftKey, useMountDrafts } from '../lib/mountDrafts'
+import { useEffect, useRef } from 'react'
+import { mountDraftKey, mountSourceKey, useMountDrafts } from '../lib/mountDrafts'
 import {
+  applyMountSource,
   findMountNode,
   groupMountProps,
   mountEditRefusal,
@@ -13,6 +15,8 @@ import { LayerKindIcon } from './LayerKindIcon'
 import { PanelBody, PanelClose, PanelHeader } from './ui/panel'
 import { Input } from './ui/input'
 import { SelectField } from './ui/property-field'
+import { Button } from './ui/button'
+import { Textarea } from './ui/textarea'
 
 const HEX = /^#[0-9a-f]{6}$/i
 const field = 'min-w-0 flex-1'
@@ -162,6 +166,99 @@ function PropControl({
   )
 }
 
+const CODE_LINE_HEIGHT = 16
+const CODE_PAD = 6
+
+/** The mounted file, with the selected node's line marked. Edits stay as a draft until the mount confirms them. */
+export function MountSourceEditor({ frameId }: { frameId: string }) {
+  const source = useStore((s) => s.mountFrames[frameId]?.source ?? null)
+  const status = useStore((s) => s.mountFrames[frameId]?.sourceStatus ?? 'idle')
+  const message = useStore((s) => s.mountFrames[frameId]?.sourceMessage ?? null)
+  const draft = useMountDrafts((s) => (source ? s.sources[mountSourceKey(frameId, source.filePath)] : undefined))
+  const area = useRef<HTMLTextAreaElement>(null)
+  const line = source?.highlightLine ?? null
+  useEffect(() => {
+    if (line && area.current) area.current.scrollTop = Math.max(0, (line - 3) * CODE_LINE_HEIGHT)
+  }, [line, source?.filePath])
+  if (!source) return null
+  const shown = draft ?? source.content
+  const dirty = draft !== undefined && draft !== source.content
+  return (
+    <div data-testid="mount-source" className="border-b border-line-soft px-3 py-2.5">
+      <div className="mb-1.5 flex items-center gap-1.5">
+        <span className="text-caption font-medium uppercase tracking-wide text-ink-faint">Code</span>
+        <span
+          data-testid="mount-source-path"
+          className="min-w-0 flex-1 truncate text-right font-mono text-caption text-ink-faint"
+          title={source.filePath}
+        >
+          {source.filePath}
+          {line ? `:${line}` : ''}
+        </span>
+      </div>
+      <div className="relative overflow-hidden rounded-control border border-line-soft bg-sub">
+        {line && (
+          <div
+            data-testid="mount-source-highlight"
+            data-line={line}
+            className="pointer-events-none absolute inset-x-0 bg-brand/15"
+            style={{ top: CODE_PAD + (line - 1) * CODE_LINE_HEIGHT, height: CODE_LINE_HEIGHT }}
+          />
+        )}
+        <Textarea
+          variant="bare"
+          ref={area}
+          data-testid="mount-source-editor"
+          data-language={source.language}
+          spellCheck={false}
+          wrap="off"
+          readOnly={source.readOnly}
+          value={shown}
+          onChange={(e) => useMountDrafts.getState().setSourceDraft(frameId, source.filePath, e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
+          }}
+          onScroll={(e) => {
+            const bar = e.currentTarget.previousElementSibling as HTMLElement | null
+            if (bar && line) bar.style.top = `${CODE_PAD + (line - 1) * CODE_LINE_HEIGHT - e.currentTarget.scrollTop}px`
+          }}
+          className="relative block h-40 resize-y font-mono text-caption"
+          style={{ lineHeight: `${CODE_LINE_HEIGHT}px`, padding: `${CODE_PAD}px 8px`, whiteSpace: 'pre', tabSize: 2 }}
+        />
+      </div>
+      <div className="mt-1.5 flex items-center gap-1.5">
+        <Button
+          data-testid="mount-source-apply"
+          variant="brand"
+          size="pill"
+          disabled={source.readOnly || !dirty || status === 'applying'}
+          onClick={() => applyMountSource(frameId, shown)}
+        >
+          Apply
+        </Button>
+        <span
+          data-testid="mount-source-status"
+          data-status={status}
+          role="status"
+          className={status === 'error' ? 'text-caption text-accent-ink' : 'text-caption text-ink-faint'}
+        >
+          {source.readOnly
+            ? 'Read-only'
+            : status === 'applying'
+              ? 'Applying…'
+              : status === 'error'
+                ? (message ?? 'Could not apply')
+                : status === 'applied' && !dirty
+                  ? 'Applied'
+                  : dirty
+                    ? 'Unsent edits'
+                    : ''}
+        </span>
+      </div>
+    </div>
+  )
+}
+
 function Body({ frameId, node, refusal }: { frameId: string; node: MountNode; refusal: MountRefusal | null }) {
   /* what the user typed and the mount has not confirmed stays on screen, so a refused edit is never lost */
   const drafts = useMountDrafts((s) => s.drafts)
@@ -180,6 +277,7 @@ function Body({ frameId, node, refusal }: { frameId: string; node: MountNode; re
         : null
   return (
     <>
+      <MountSourceEditor frameId={frameId} />
       {shownRefusal && (
         <RefusalBadge
           ownership={shownRefusal.ownership}

@@ -212,9 +212,40 @@
           revision++
           post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
           if (selectedId === m.nodeId) post({ type: 'mount:selection', nodeId: selectedId, node: describe(selectedId) })
+        } else if (m.type === 'host:requestSource') {
+          post({
+            type: 'mount:source',
+            filePath: 'src/Title.txt',
+            language: 'text',
+            content: sourceText,
+            highlightLine: m.nodeId === 'cta' ? 3 : 2,
+            sha256: 'sha-' + sourceText.length,
+            readOnly: false,
+          })
+        } else if (m.type === 'host:applySource') {
+          window.lastApply = m
+          if (m.content.indexOf('FAIL') >= 0)
+            return post({ type: 'mount:sourceError', reqId: m.reqId, filePath: m.filePath, message: 'syntax error' })
+          sourceText = m.content
+          post({
+            type: 'mount:sourceApplied',
+            reqId: m.reqId,
+            filePath: m.filePath,
+            sha256: 'sha-' + sourceText.length,
+          })
         } else if (m.type === 'host:reset') location.reload()
       })
-      post({ type: 'mount:ready', preview: 'fixture', viewport: { width: 400, height: 300 } })
+      var sourceText = 'line one\nTitle line\nButton line\n'
+      post({
+        type: 'mount:ready',
+        preview: 'fixture',
+        viewport: { width: 400, height: 300 },
+        badge: {
+          label: 'Fixture runtime',
+          viewBox: '0 0 12 12',
+          paths: [{ d: 'M6 1L11 6L6 11L1 6Z', fill: 'currentColor' }],
+        },
+      })
     </script>
   </body>
 </html>

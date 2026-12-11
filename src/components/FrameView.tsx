@@ -44,8 +44,14 @@ import { posthog } from '../lib/posthog'
 import { isResidentLimit } from './TeamAllowance'
 import { CommentComposer, CommentPin, CommentThread } from './CommentPopovers'
 import { PixelGrid } from './PixelGrid'
-import { MountModeToggle, MountOverlay, NeutralMountFrame, useMountDetection } from './NeutralMountFrame'
-import { frameHitPoint, sendToMount } from '../lib/neutralMountBridge'
+import {
+  MountFrameBadge,
+  MountModeToggle,
+  MountOverlay,
+  NeutralMountFrame,
+  useMountDetection,
+} from './NeutralMountFrame'
+import { focusMountText, frameHitPoint, sendToMount } from '../lib/neutralMountBridge'
 import { FRAME_COMMENT_SELECTOR, isElementComment, isFrameComment, elementCommentPosition } from '../../shared/comments'
 import { elementIdSelector } from '../../shared/elementId'
 import { cn } from '@/lib/utils'
@@ -1952,6 +1958,8 @@ export const FrameView = memo(function FrameView({
                 </Tooltip>
               )}
               <span className="min-w-0 overflow-hidden text-ellipsis">{frame.name}</span>
+              {mountUrl && <MountFrameBadge frameId={frame.id} />}
+              {mountUrl && selected && <MountModeToggle frameId={frame.id} />}
               {cooperFrame && (
                 <Tooltip label={t('canvas.externalRendererFrameBadgeTitle')} side="top" align="start">
                   <Badge
@@ -2072,6 +2080,11 @@ export const FrameView = memo(function FrameView({
             }}
             onPointerDown={(e) => startDrag(e, 'move', true)}
             onDoubleClick={(e) => {
+              if (mountUrl) {
+                /* as in Figma: a double-click on a text node goes to its text field */
+                focusMountText(frame.id)
+                return
+              }
               void enterElementEdit(designPoint(e, e.currentTarget, frame.rotation))
             }}
             onPointerMove={(e) => {
@@ -2222,7 +2235,6 @@ export const FrameView = memo(function FrameView({
               is outlined in full while its content stays clipped. The layer
               covers the surface, where the document starts, so a rect in
               design px lands on the element it measures */}
-            {mountUrl && <MountModeToggle frameId={frame.id} />}
             <div data-element-furniture="" className="pointer-events-none absolute inset-0">
               {mountUrl && <MountOverlay frameId={frame.id} />}
               {frameCommentHover && (
