@@ -9,8 +9,10 @@ declare global {
   interface Window {
     mountHarness: {
       seed: (frame: Frame) => void
+      clear: () => void
       state: () => { mount?: MountFrameState; selected: { frameId: string; selector: string } | null }
       setZoom: (zoom: number) => void
+      setMounted: (mounted: boolean) => void
     }
   }
 }
@@ -137,6 +139,71 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     /* the toggle sits above the frame, outside its surface */
     const toggle = (await (await page.$('[data-testid="mount-mode-toggle"]'))!.boundingBox())!
     expect(toggle.y + toggle.height).toBeLessThanOrEqual(box.y)
+  })
+
+  it('shows padding and parent distances when a layer is hovered', async () => {
+    const box = await iframeBox()
+    await page.mouse.move(box.x + 60, box.y + 45)
+    await page.waitForSelector('[data-testid="mount-padding-top"]')
+    expect(await page.$eval('[data-testid="mount-padding-top"]', (el) => el.textContent)).toContain('4 dp')
+    expect(await page.$eval('[data-testid="mount-distance-top"]', (el) => el.textContent)).toContain('30 dp')
+    await page.mouse.click(box.x + 60, box.y + 45)
+    await page.mouse.move(box.x + 70, box.y + 130)
+    await page.waitForSelector('[data-testid="mount-distance-selection"]')
+  })
+
+  it('dismisses the color picker without selecting the canvas underneath', async () => {
+    const box = await iframeBox()
+    await page.mouse.click(box.x + 60, box.y + 45)
+    await page.waitForSelector('[data-testid="mount-prop-color-picker"]')
+    await page.click('[data-testid="mount-prop-color-picker"]')
+    await page.waitForSelector('[data-testid="mount-color-popover"]')
+    await page.mouse.click(box.x + 70, box.y + 130)
+    await page.waitForFunction(() => !document.querySelector('[data-testid="mount-color-popover"]'))
+    expect(await page.evaluate(() => window.mountHarness.state().mount?.selectedId)).toBe('title')
+  })
+
+  it('sends a neutral sizing mode and enables the fixed value', async () => {
+    const box = await iframeBox()
+    await page.mouse.click(box.x + 60, box.y + 45)
+    await page.waitForSelector('[data-testid="mount-prop-heightMode"]')
+    expect(await page.$eval('[data-testid="mount-prop-heightDp"]', (el) => (el as HTMLInputElement).disabled)).toBe(
+      true,
+    )
+    await page.select('[data-testid="mount-prop-heightMode"] select', 'fixed')
+    await page.waitForFunction(
+      () => window.mountHarness.state().mount?.nodes[0]?.children[0]?.props.heightMode?.value === 'fixed',
+    )
+    expect(await page.$eval('[data-testid="mount-prop-heightDp"]', (el) => (el as HTMLInputElement).disabled)).toBe(
+      false,
+    )
+  })
+
+  it('releases a culled preview and hydrates it again', async () => {
+    await page.evaluate(() => window.mountHarness.setMounted(false))
+    await page.waitForFunction(() => !document.querySelector('[data-testid="neutral-extension-mount"]'))
+    expect(await page.$('[data-testid="mount-loading"]')).not.toBeNull()
+    await page.evaluate(() => window.mountHarness.setMounted(true))
+    await page.waitForSelector('[data-testid="neutral-extension-mount"]')
+    await page.waitForFunction(() => window.mountHarness.state().mount?.ready === true)
+  })
+
+  it('shows a timeout when the preview never becomes ready', async () => {
+    await page.evaluate(() => window.mountHarness.clear())
+    await page.waitForFunction(() => !document.querySelector('[data-testid="neutral-extension-mount"]'))
+    await page.evaluate(
+      (frame) => window.mountHarness.seed(frame),
+      frameFor(fixtureUrl('neutralMountPage.html?neverReady')) as never,
+    )
+    await page.waitForSelector('[data-testid="neutral-extension-mount"]')
+    expect(
+      await page.$eval('[data-testid="neutral-extension-mount"]', (el) => (el as HTMLIFrameElement).src),
+    ).toContain('neverReady')
+    expect(await page.evaluate(() => window.mountHarness.state().mount?.ready)).toBe(false)
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="mount-loading"]')?.textContent?.includes('failed'),
+      { timeout: 25_000 },
+    )
   })
 
   it('Interact mode lifts the shield so the live page takes the pointer', async () => {
