@@ -300,17 +300,19 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     expect(visible).toBe(true)
   })
 
-  it('(CHE-12365) a double-click on a text node focuses its Inspector text field', async () => {
+  it('(CHE-12383) a double-click on a LOCAL text node opens the inline canvas text input at node bounds', async () => {
     const box = await iframeBox()
     await page.mouse.click(box.x + 60, box.y + 45)
     await page.waitForFunction(() => window.mountHarness.state().mount?.selectedId === 'title')
     await page.mouse.click(box.x + 60, box.y + 45, { count: 2 })
-    await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'mount-prop-text')
+    await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'mount-inline-text-editor')
   })
 
-  it('(CHE-12365) the Code editor shows the source line and sends host:applySource, keeping unsent edits', async () => {
+  it('(CHE-12365/CHE-12383) the Code tab editor shows the source line and sends host:applySource, keeping unsent edits', async () => {
     const box = await iframeBox()
     await page.mouse.click(box.x + 60, box.y + 45)
+    await page.waitForSelector('[data-testid="mount-tab-code"]')
+    await page.click('[data-testid="mount-tab-code"]')
     await page.waitForSelector('[data-testid="mount-source-editor"]')
     expect(await page.$eval('[data-testid="mount-source-highlight"]', (el) => el.getAttribute('data-line'))).toBe('2')
     expect(await page.$eval('[data-testid="mount-source-path"]', (el) => el.textContent)).toBe('src/Title.txt:2')
