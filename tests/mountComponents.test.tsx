@@ -271,7 +271,7 @@ describe('CHE-12418 Components used panel, drill-in & pop-out', () => {
       root.render(
         <TooltipProvider>
           <MountComponentList frameId="f1" />
-          <MountInspector frameId="f1" nodeId="card-title" onClose={() => {}} />
+          <MountInspector frameId="f1" nodeId="card-title" onClose={() => {}} tab="design" onTabChange={() => {}} />
         </TooltipProvider>,
       )
     })
@@ -335,7 +335,7 @@ describe('CHE-12418 Components used panel, drill-in & pop-out', () => {
     await act(async () => {
       root.render(
         <TooltipProvider>
-          <MountInspector frameId="f1" nodeId="card-title" onClose={() => {}} />
+          <MountInspector frameId="f1" nodeId="card-title" onClose={() => {}} tab="design" onTabChange={() => {}} />
         </TooltipProvider>,
       )
     })
