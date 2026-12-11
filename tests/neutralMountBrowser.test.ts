@@ -200,6 +200,7 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
       await page.$eval('[data-testid="neutral-extension-mount"]', (el) => (el as HTMLIFrameElement).src),
     ).toContain('neverReady')
     await page.waitForFunction(() => window.mountHarness.state().mount?.url.includes('neverReady'))
+    expect(await page.evaluate(() => window.mountHarness.state().mount?.ready)).toBe(false)
     await page.waitForFunction(
       () => document.querySelector('[data-testid="mount-loading"]')?.textContent?.includes('failed'),
       { timeout: 25_000 },

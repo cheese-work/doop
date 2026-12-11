@@ -58,7 +58,10 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
     const url = `${fixtureUrl('neutralMountPage.html')}${query}`
     await page.evaluate((frame) => window.mountHarness.seed(frame), frameFor(url))
     await page.locator('[data-testid="neutral-extension-mount"]').waitFor()
-    await page.waitForFunction(() => (window.mountHarness.state().mount?.nodes?.length ?? 0) > 0)
+    await page.waitForFunction((expectedUrl) => {
+      const mount = window.mountHarness.state().mount
+      return mount?.url === expectedUrl && mount.ready && mount.nodes.length > 0
+    }, url)
   }
 
   it('1 & 2: Design | Code tabs preserve unsent drafts with dirty dot, synced line gutter, active line & collapsible Diff', async () => {
@@ -150,6 +153,9 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
     await page.locator('[data-testid="mount-env-theme"]').click()
     await page.locator('[data-testid="mount-env-scale-1.5"]').click()
     const frameLoc = page.frameLocator('[data-testid="neutral-extension-mount"]')
+    await expect
+      .poll(async () => frameLoc.locator('#title').evaluate(() => (window as unknown as { lastEnv?: unknown }).lastEnv))
+      .toMatchObject({ type: 'host:setEnv', fontScale: 1.5 })
     await expect
       .poll(async () => frameLoc.locator('#title').evaluate((el) => getComputedStyle(el).fontSize))
       .toBe('36px')

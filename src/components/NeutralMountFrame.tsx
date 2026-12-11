@@ -25,17 +25,25 @@ import { Input } from './ui/input'
 /* the canvas's selection blue, shared with the frame's own hover and selection outlines */
 const SELECT_BLUE = '#3c82f6'
 
-function MountLoading() {
+function MountLoading({ ready }: { ready: boolean }) {
   const [timedOut, setTimedOut] = useState(false)
   useEffect(() => {
+    if (ready) {
+      setTimedOut(false)
+      return
+    }
     const timer = window.setTimeout(() => setTimedOut(true), 15000)
     return () => window.clearTimeout(timer)
-  }, [])
+  }, [ready])
   return (
     <div
       data-testid="mount-loading"
       role="status"
-      className="pointer-events-none absolute inset-0 flex animate-pulse items-center justify-center bg-sub text-caption text-ink-soft"
+      aria-hidden={ready}
+      className={cn(
+        'pointer-events-none absolute inset-0 flex items-center justify-center bg-sub text-caption text-ink-soft transition-[opacity,visibility] duration-150 motion-reduce:transition-none',
+        ready ? 'invisible opacity-0' : 'animate-pulse opacity-100',
+      )}
     >
       {timedOut ? 'Preview failed to load' : 'Loading preview…'}
     </div>
@@ -96,10 +104,6 @@ export function NeutralMountFrame({
     },
     [frameId, register],
   )
-  useEffect(() => {
-    if (!register) return
-    return () => registerMountWindow(frameId, null)
-  }, [frameId, register])
   return (
     <>
       <iframe
@@ -127,7 +131,7 @@ export function NeutralMountFrame({
           ...style,
         }}
       />
-      {register && !ready && <MountLoading />}
+      {register && <MountLoading ready={ready} />}
     </>
   )
 }
