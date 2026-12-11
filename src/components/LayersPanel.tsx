@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useMemo,
   useRef,
@@ -100,6 +101,7 @@ import { useT } from '@/lib/i18n'
 import { libraryAttention, useLibraryStatus } from '../lib/library'
 import { Dot } from './ui/dot'
 import { MountFrameBadge } from './NeutralMountFrame'
+import { MountComponentList } from './MountComponents'
 import { isMountSelector, mountLayerNodes, parseMountNodeId, type MountFrameState } from '../lib/neutralMountBridge'
 
 /* the tree indents 16px per level; frame rows sit at depth 0 */
@@ -699,17 +701,21 @@ export function LayersPanel({
             )}
             {rows.map((row) =>
               row.kind === 'frame' ? (
-                <FrameRow
-                  key={row.key}
-                  row={row}
-                  selected={row.frame.id === selectedId && !selectedElement}
-                  current={row.frame.id === selectedId}
-                  dragging={drag?.key === row.key}
-                  drop={drop?.key === row.key ? drop.place : undefined}
-                  onToggle={() => setOpen(row.key, !row.open)}
-                  onActivate={() => activate(row)}
-                  onPointerDown={(e) => onRowPointerDown(e, row)}
-                />
+                <Fragment key={row.key}>
+                  <FrameRow
+                    row={row}
+                    selected={row.frame.id === selectedId && !selectedElement}
+                    current={row.frame.id === selectedId}
+                    dragging={drag?.key === row.key}
+                    drop={drop?.key === row.key ? drop.place : undefined}
+                    onToggle={() => setOpen(row.key, !row.open)}
+                    onActivate={() => activate(row)}
+                    onPointerDown={(e) => onRowPointerDown(e, row)}
+                  />
+                  {row.frame.id === selectedId && mountFrames[row.frame.id] && (
+                    <MountComponentList frameId={row.frame.id} />
+                  )}
+                </Fragment>
               ) : (
                 <NodeRow
                   key={row.key}
