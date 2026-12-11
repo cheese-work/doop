@@ -251,11 +251,19 @@ const MAX_TEXT = 240
 const clip = (v: unknown): string | undefined => (typeof v === 'string' ? v.slice(0, MAX_TEXT) : undefined)
 
 function parseLayer(v: unknown): MountPropLayer | null {
-  if (!isObj(v) || !ORIGINS.includes(v.origin as string) || typeof v.label !== 'string') return null
+  /* the layer's name is `label` or `summary` */
+  const name = isObj(v)
+    ? typeof v.label === 'string'
+      ? v.label
+      : typeof v.summary === 'string'
+        ? v.summary
+        : null
+    : null
+  if (!isObj(v) || !ORIGINS.includes(v.origin as string) || name === null) return null
   if (typeof v.value !== 'string' && !num(v.value)) return null
   const layer: MountPropLayer = {
     origin: v.origin as MountPropOrigin,
-    label: v.label.slice(0, MAX_TEXT),
+    label: name.slice(0, MAX_TEXT),
     value: typeof v.value === 'string' ? v.value.slice(0, MAX_TEXT) : v.value,
     active: v.active === true,
   }

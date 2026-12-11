@@ -455,6 +455,25 @@ describe('CHE-12365 addendum: provenance and refusal code', () => {
     expect(n.props.padding!.provenance!.chain[1]!.reason).toBe('live edit')
   })
 
+  it('accepts a layer named by summary instead of label', () => {
+    const n = parseProps({
+      padding: {
+        ...base,
+        provenance: {
+          origin: 'LIVE_OVERRIDE',
+          summary: 's',
+          chain: [
+            { origin: 'LIVE_OVERRIDE', summary: 'Live edit', value: 30, active: true },
+            { origin: 'INLINE_LITERAL', value: 8, active: false },
+          ],
+        },
+      },
+    })!
+    const chain = n.props.padding!.provenance!.chain
+    expect(chain).toHaveLength(1)
+    expect(chain[0]!.label).toBe('Live edit')
+  })
+
   it('drops a malformed provenance but keeps the prop, and caps the chain', () => {
     const bad = parseProps({ padding: { ...base, provenance: { origin: 'NOPE', summary: 's', chain: [] } } })!
     expect(bad.props.padding!.provenance).toBeUndefined()
