@@ -1,3 +1,4 @@
+# ci-policy: class=deploy
 # Publishes the doop CLI to npm as @doop-design/cli (scripts/pack-doop-cli.mjs).
 #
 # Push the tag `cli-v<version>`, where <version> is the one in cli/package.json (the CLI's own,

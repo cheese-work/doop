@@ -1,3 +1,4 @@
+# ci-policy: class=deploy
 # Builds the Doop extension for VS Code and its forks (vscode-extension/) and
 # publishes it to both stores:
 # - Visual Studio Marketplace (VS Code itself), with the VSCE_PAT secret: an
