@@ -346,6 +346,12 @@ describe('CHE-12365 badge, source and drafts', () => {
       message: 'nope',
     })
     expect(parseMountMessage(msg('mount:sourceApplied', { reqId: 'r' }))).toBeNull()
+    expect(parseMountMessage(msg('mount:sourceApplied', { reqId: 'r', filePath: 'a', newSha256: 's3' }))).toMatchObject(
+      {
+        type: 'mount:sourceApplied',
+        sha256: 's3',
+      },
+    )
   })
 
   it('applySource sends host:applySource with the base sha, tracks status, and keeps the draft until confirmed', () => {

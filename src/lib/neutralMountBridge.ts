@@ -376,9 +376,11 @@ export function parseMountMessage(data: unknown): MountToHost | null {
       }
     }
     case 'mount:sourceApplied': {
-      if (typeof data.reqId !== 'string' || typeof data.filePath !== 'string' || typeof data.sha256 !== 'string')
-        return null
-      return { type: 'mount:sourceApplied', reqId: data.reqId, filePath: data.filePath, sha256: data.sha256 }
+      /* the mount names the new digest `sha256` or `newSha256` */
+      const sha =
+        typeof data.sha256 === 'string' ? data.sha256 : typeof data.newSha256 === 'string' ? data.newSha256 : null
+      if (typeof data.reqId !== 'string' || typeof data.filePath !== 'string' || !sha) return null
+      return { type: 'mount:sourceApplied', reqId: data.reqId, filePath: data.filePath, sha256: sha }
     }
     case 'mount:sourceError': {
       if (typeof data.reqId !== 'string') return null
