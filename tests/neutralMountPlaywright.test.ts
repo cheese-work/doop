@@ -220,7 +220,9 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
     const stack = () => page.evaluate(() => window.mountHarness.state().mount?.selectedNode?.stack ?? [])
     await expect.poll(async () => (await stack()).map((item) => item.id)).toEqual(['stack-spacing', 'stack-shadow'])
 
-    await page.locator('[data-testid="mount-stack-item-stack-shadow"]').dragTo(page.locator('[data-testid="mount-stack-item-stack-spacing"]'))
+    await page
+      .locator('[data-testid="mount-stack-item-stack-shadow"]')
+      .dragTo(page.locator('[data-testid="mount-stack-item-stack-spacing"]'))
     await expect.poll(async () => (await stack()).map((item) => item.id)).toEqual(['stack-shadow', 'stack-spacing'])
     expect(await page.evaluate(() => window.mountHarness.state().mount?.selectedId)).toBe('title')
 
@@ -229,6 +231,7 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
 
     await page.locator('[data-testid="mount-stack-add"]').click()
     await page.locator('[data-testid="mount-stack-search"]').fill('Project')
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, 'p1e-stack-picker.png') })
     await page.locator('[data-testid="mount-stack-picker-item-custom-shadow"]').click()
     await expect.poll(async () => (await stack()).some((item) => item.catalogId === 'custom-shadow')).toBe(true)
     expect(await page.evaluate(() => window.mountHarness.state().mount?.selectedId)).toBe('title')
@@ -236,5 +239,6 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
     const added = (await stack()).find((item) => item.catalogId === 'custom-shadow' && item.id !== 'stack-shadow')!
     await page.locator(`[data-testid="mount-stack-remove-${added.id}"]`).click()
     await expect.poll(async () => (await stack()).some((item) => item.id === added.id)).toBe(false)
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, 'p1e-stack-final.png') })
   })
 })

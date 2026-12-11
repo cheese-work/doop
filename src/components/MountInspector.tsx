@@ -7,14 +7,19 @@ import {
   groupMountProps,
   isOwnershipRefusal,
   mountEditRefusal,
+  addMountStackItem,
+  removeMountStackItem,
+  reorderMountStack,
   resetMountProp,
   sendToMount,
   setMountProp,
+  toggleMountStackItem,
   type MountNode,
   type MountProp,
   type MountPropLayer,
   type MountPropOrigin,
   type MountRefusal,
+  type MountStackCatalog,
 } from '../lib/neutralMountBridge'
 import { LayerKindIcon } from './LayerKindIcon'
 import { PanelBody, PanelClose, PanelHeader, PanelTab, PanelTabPanel, PanelTabs, PanelTabsRoot } from './ui/panel'
@@ -22,6 +27,7 @@ import { Input } from './ui/input'
 import { NumberField, SelectField } from './ui/property-field'
 import { Button } from './ui/button'
 import { Textarea } from './ui/textarea'
+import { ArrowDownIcon, ArrowUpIcon, EyeClosedIcon, EyeIcon, PlusIcon, XIcon } from './ui/icons'
 
 const HEX = /^#[0-9a-f]{6}$/i
 const field = 'min-w-0 flex-1'
@@ -435,7 +441,236 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   )
 }
 
-function Body({ frameId, node, refusal }: { frameId: string; node: MountNode; refusal: MountRefusal | null }) {
+function StackSection({
+  frameId,
+  node,
+  catalog,
+}: {
+  frameId: string
+  node: MountNode
+  catalog: MountStackCatalog | null
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [draggedId, setDraggedId] = useState<string | null>(null)
+  const picker = useRef<HTMLDivElement>(null)
+  const items = node.stack ?? []
+  const catalogItems = catalog?.items ?? []
+  const filtered = catalogItems.filter((item) =>
+    `${item.name} ${item.summary ?? ''} ${item.sourceRef ?? ''}`.toLowerCase().includes(query.trim().toLowerCase()),
+  )
+  const ordered = (from: number, to: number) => {
+    const next = [...items]
+    const [item] = next.splice(from, 1)
+    if (!item) return
+    next.splice(to, 0, item)
+    reorderMountStack(
+      frameId,
+      node.id,
+      next.map((entry) => entry.id),
+    )
+  }
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (!picker.current?.contains(event.target as Node)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [open])
+
+  return (
+    <section
+      data-testid="mount-stack-section"
+      className="relative border-b border-line-soft px-3 py-2.5"
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <div className="mb-1.5 flex items-center">
+        <div className="flex-1 text-caption font-medium uppercase tracking-wide text-ink-faint">
+          {catalog?.label || 'Stack'}
+        </div>
+        {catalogItems.length > 0 && (
+          <Button
+            data-testid="mount-stack-add"
+            variant="bare"
+            size="inline"
+            aria-expanded={open}
+            aria-label={`Add ${catalog?.label || 'stack item'}`}
+            onClick={() => {
+              setQuery('')
+              setOpen((value) => !value)
+            }}
+            className="gap-1 text-caption"
+          >
+            <PlusIcon size={12} /> Add
+          </Button>
+        )}
+      </div>
+      <div className="flex flex-col gap-1">
+        {items.map((item, index) => (
+          <div
+            key={item.id}
+            data-testid={`mount-stack-item-${item.id}`}
+            draggable={items.length > 1}
+            onDragStart={(event) => {
+              setDraggedId(item.id)
+              event.dataTransfer.effectAllowed = 'move'
+              event.dataTransfer.setData('text/plain', item.id)
+            }}
+            onDragEnd={() => setDraggedId(null)}
+            onDragOver={(event) => {
+              if (draggedId && draggedId !== item.id) event.preventDefault()
+            }}
+            onDrop={(event) => {
+              event.preventDefault()
+              const sourceId = draggedId || event.dataTransfer.getData('text/plain')
+              const from = items.findIndex((candidate) => candidate.id === sourceId)
+              if (from >= 0 && from !== index) ordered(from, index)
+              setDraggedId(null)
+            }}
+            className={`flex min-w-0 items-center gap-1 rounded-control border border-line-soft bg-sub px-1.5 py-1 ${draggedId === item.id ? 'opacity-50' : ''}`}
+          >
+            <span aria-hidden="true" className="cursor-grab select-none px-1 text-ink-faint">
+              ⠿
+            </span>
+            <span
+              data-testid={`mount-stack-chip-${item.id}`}
+              className={`min-w-0 flex-1 truncate text-caption ${item.enabled ? 'text-ink' : 'text-ink-faint line-through'}`}
+              title={item.sourceRef ?? undefined}
+            >
+              {item.name}
+              {Object.values(item.args).length ? `(${Object.values(item.args).join(', ')})` : ''}
+            </span>
+            {item.category === 'custom' && (
+              <span
+                data-testid={`mount-stack-custom-${item.id}`}
+                title={item.sourceRef ? `Source: ${item.sourceRef}` : 'Project item'}
+                className="flex-none rounded-tag bg-brand/10 px-1 py-0.5 text-micro leading-none text-brand"
+              >
+                Custom
+              </span>
+            )}
+            <Button
+              data-testid={`mount-stack-move-up-${item.id}`}
+              variant="bare"
+              size="icon-sm"
+              aria-label={`Move ${item.name} up`}
+              title="Move up"
+              disabled={index === 0}
+              onClick={() => ordered(index, index - 1)}
+            >
+              <ArrowUpIcon size={12} />
+            </Button>
+            <Button
+              data-testid={`mount-stack-move-down-${item.id}`}
+              variant="bare"
+              size="icon-sm"
+              aria-label={`Move ${item.name} down`}
+              title="Move down"
+              disabled={index === items.length - 1}
+              onClick={() => ordered(index, index + 1)}
+            >
+              <ArrowDownIcon size={12} />
+            </Button>
+            <Button
+              data-testid={`mount-stack-toggle-${item.id}`}
+              variant="bare"
+              size="icon-sm"
+              aria-label={`${item.enabled ? 'Disable' : 'Enable'} ${item.name}`}
+              aria-pressed={item.enabled}
+              title={item.enabled ? 'Disable' : 'Enable'}
+              disabled={!item.editable}
+              onClick={() => toggleMountStackItem(frameId, node.id, item.id, !item.enabled)}
+            >
+              {item.enabled ? <EyeIcon size={12} /> : <EyeClosedIcon size={12} />}
+            </Button>
+            <Button
+              data-testid={`mount-stack-remove-${item.id}`}
+              variant="bare"
+              size="icon-sm"
+              aria-label={`Remove ${item.name}`}
+              title="Remove"
+              disabled={!item.editable}
+              onClick={() => removeMountStackItem(frameId, node.id, item.id)}
+            >
+              <XIcon size={12} />
+            </Button>
+          </div>
+        ))}
+        {items.length === 0 && <div className="py-1 text-caption text-ink-faint">No items</div>}
+      </div>
+      {open && (
+        <div
+          ref={picker}
+          data-testid="mount-stack-picker"
+          className="absolute left-3 right-3 top-full z-20 mt-1 rounded-control border border-line bg-surface p-2 shadow-elevation-2"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => event.stopPropagation()}
+        >
+          <Input
+            data-testid="mount-stack-search"
+            aria-label={`Search ${catalog?.label || 'stack catalog'}`}
+            placeholder="Search catalog"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            className="h-8 rounded-control border border-line-soft bg-sub px-2 text-caption"
+            autoFocus
+          />
+          <div className="mt-2 max-h-52 overflow-auto">
+            {(['custom', 'standard'] as const).map((category) => {
+              const group = filtered.filter((item) => item.category === category)
+              if (!group.length) return null
+              return (
+                <div key={category}>
+                  <div className="px-1 py-1 text-micro font-medium uppercase tracking-wide text-ink-faint">
+                    {category === 'custom' ? 'Custom (Project)' : 'Standard'}
+                  </div>
+                  {group.map((item) => (
+                    <Button
+                      key={item.id}
+                      variant="bare"
+                      size="inline"
+                      block
+                      data-testid={`mount-stack-picker-item-${item.id}`}
+                      title={item.summary ?? item.sourceRef}
+                      className="justify-start rounded-row px-2 py-1.5 text-left text-caption text-ink"
+                      onClick={() => {
+                        addMountStackItem(frameId, node.id, item.id)
+                        setOpen(false)
+                      }}
+                    >
+                      <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                      {item.sourceRef && (
+                        <span className="ml-2 max-w-28 truncate font-mono text-micro text-ink-faint">
+                          {item.sourceRef}
+                        </span>
+                      )}
+                    </Button>
+                  ))}
+                </div>
+              )
+            })}
+            {filtered.length === 0 && <div className="px-2 py-2 text-caption text-ink-faint">No matches</div>}
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}
+
+function Body({
+  frameId,
+  node,
+  refusal,
+  stackCatalog,
+}: {
+  frameId: string
+  node: MountNode
+  refusal: MountRefusal | null
+  stackCatalog: MountStackCatalog | null
+}) {
   /* what the user typed and the mount has not confirmed stays on screen, so a refused edit is never lost */
   const drafts = useMountDrafts((s) => s.drafts)
   const [traceOpen, setTraceOpen] = useState<Record<string, boolean>>({})
@@ -454,6 +689,9 @@ function Body({ frameId, node, refusal }: { frameId: string; node: MountNode; re
         : null
   return (
     <>
+      {(node.stack !== undefined || stackCatalog !== null) && (
+        <StackSection frameId={frameId} node={node} catalog={stackCatalog} />
+      )}
       {shownRefusal && (
         <RefusalBadge
           ownership={shownRefusal.ownership}
@@ -543,6 +781,7 @@ export function MountInspector({ frameId, nodeId, onClose }: { frameId: string; 
     return st ? findMountNode(st.nodes, nodeId) : null
   })
   const refusal = useStore((s) => s.mountFrames[frameId]?.refusal ?? null)
+  const stackCatalog = useStore((s) => s.mountFrames[frameId]?.stackCatalog ?? null)
   const source = useStore((s) => s.mountFrames[frameId]?.source ?? null)
   const sourceDraft = useMountDrafts((s) => (source ? s.sources[mountSourceKey(frameId, source.filePath)] : undefined))
   const sourceDirty = !!source && sourceDraft !== undefined && sourceDraft !== source.content
@@ -588,7 +827,7 @@ export function MountInspector({ frameId, nodeId, onClose }: { frameId: string; 
           <PanelBody>
             {node ? (
               /* drafts live in the draft store by frame, node and prop, so changing selection keeps them */
-              <Body key={node.id} frameId={frameId} node={node} refusal={refusal} />
+              <Body key={node.id} frameId={frameId} node={node} refusal={refusal} stackCatalog={stackCatalog} />
             ) : (
               <div className="px-3 py-3 text-caption text-ink-soft">This node is no longer in the mounted page.</div>
             )}

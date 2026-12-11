@@ -19,6 +19,34 @@ export type MountPropGroup = 'size_space' | 'visual' | 'typography' | 'text_layo
 export type MountPropKind = 'text' | 'number' | 'color' | 'select'
 export type MountCapability = 'env' | 'playback'
 export type MountTheme = 'light' | 'dark'
+export type MountStackCategory = 'standard' | 'custom'
+export type MountStackArg = string | number | boolean | null
+export type MountStackArgs = Record<string, MountStackArg>
+
+export interface MountStackCatalogItem {
+  id: string
+  name: string
+  category: MountStackCategory
+  summary?: string
+  sourceRef?: string
+  defaultArgs?: MountStackArgs
+}
+
+export interface MountStackCatalog {
+  label: string
+  items: MountStackCatalogItem[]
+}
+
+export interface MountStackItem {
+  id: string
+  catalogId: string
+  name: string
+  category: MountStackCategory
+  args: MountStackArgs
+  enabled: boolean
+  sourceRef?: string
+  editable: boolean
+}
 
 export interface MountEnvState {
   theme: MountTheme
@@ -95,6 +123,7 @@ export interface MountNode {
   usedInCount: number
   props: Record<string, MountProp>
   children: MountNode[]
+  stack?: MountStackItem[]
 }
 
 /** `OWNERSHIP_LOCKED`: the node is shared or computed. `VALIDATION_ERROR`: the value is not acceptable for a LOCAL prop. */
@@ -154,6 +183,7 @@ export interface MountFrameState {
   capabilities: MountCapability[]
   env: MountEnvState
   playback: MountPlaybackState
+  stackCatalog: MountStackCatalog | null
   inlineEdit: MountInlineEdit | null
 }
 
@@ -166,6 +196,7 @@ export type MountToHost =
       capabilities?: MountCapability[]
       env?: MountEnvState
       playback?: MountPlaybackState
+      stackCatalog?: MountStackCatalog
     }
   | ({ type: 'mount:source' } & MountSource)
   | { type: 'mount:sourceApplied'; reqId: string; filePath: string; sha256: string; diff?: string }
@@ -188,6 +219,10 @@ export type HostToMount =
   | { type: 'host:applySource'; reqId: string; filePath: string; content: string; baseSha256: string }
   | { type: 'host:setEnv'; theme?: MountTheme; fontScale?: number }
   | { type: 'host:setPlayback'; paused?: boolean; rate?: number; stepMs?: number; reset?: boolean }
+  | { type: 'host:reorderStack'; nodeId: string; itemIds: string[] }
+  | { type: 'host:toggleStackItem'; nodeId: string; itemId: string; enabled: boolean }
+  | { type: 'host:addStackItem'; nodeId: string; catalogId: string }
+  | { type: 'host:removeStackItem'; nodeId: string; itemId: string }
 
 const OWNERSHIPS: readonly string[] = ['LOCAL', 'SHARED_COMPONENT', 'REPEATED_INSTANCE', 'SHARED_TOKEN', 'COMPUTED']
 const GROUPS: readonly string[] = ['size_space', 'visual', 'typography', 'text_layout']
@@ -196,6 +231,9 @@ const CAPABILITIES: readonly MountCapability[] = ['env', 'playback']
 const MAX_NODES = 5000
 const MAX_DEPTH = 64
 const MAX_SOURCE_CHARS = 1_000_000
+const MAX_STACK_ITEMS = 100
+const MAX_STACK_CATALOG_ITEMS = 200
+const MAX_STACK_ARGS = 16
 
 export const MOUNT_GROUPS: readonly { id: MountPropGroup; label: string }[] = [
   { id: 'size_space', label: 'Size & Space' },
@@ -390,6 +428,8 @@ export function parseMountNode(v: unknown, budget = { left: MAX_NODES }, depth =
     children,
   }
   if (typeof v.sourceRef === 'string') node.sourceRef = v.sourceRef
+  const stack = parseStack(v.stack)
+  if (stack) node.stack = stack
   return node
 }
 
@@ -403,6 +443,90 @@ function parseCapabilities(v: unknown): MountCapability[] {
     }
   }
   return out
+}
+
+function parseStackArgs(v: unknown): MountStackArgs | undefined {
+  if (!isObj(v)) return undefined
+  const out: MountStackArgs = {}
+  for (const [key, value] of Object.entries(v).slice(0, MAX_STACK_ARGS)) {
+    if (!key || key.length > MAX_TEXT) continue
+    if (value === null || typeof value === 'string' || typeof value === 'boolean' || num(value)) {
+      out[key] = typeof value === 'string' ? value.slice(0, MAX_TEXT) : value
+    }
+  }
+  return out
+}
+
+function parseStackCategory(v: unknown): MountStackCategory | null {
+  return v === 'standard' || v === 'custom' ? v : null
+}
+
+function parseStackCatalogItem(v: unknown): MountStackCatalogItem | null {
+  if (!isObj(v) || typeof v.id !== 'string' || !v.id || typeof v.name !== 'string' || !v.name) return null
+  const category = parseStackCategory(v.category)
+  if (!category) return null
+  const item: MountStackCatalogItem = {
+    id: v.id.slice(0, MAX_TEXT),
+    name: v.name.slice(0, MAX_TEXT),
+    category,
+  }
+  const summary = clip(v.summary)
+  if (summary) item.summary = summary
+  const sourceRef = clip(v.sourceRef)
+  if (sourceRef) item.sourceRef = sourceRef
+  const defaultArgs = parseStackArgs(v.defaultArgs)
+  if (defaultArgs) item.defaultArgs = defaultArgs
+  return item
+}
+
+function parseStackCatalog(v: unknown): MountStackCatalog | null {
+  if (!isObj(v) || typeof v.label !== 'string' || !v.label || !Array.isArray(v.items)) return null
+  const items: MountStackCatalogItem[] = []
+  for (const raw of v.items.slice(0, MAX_STACK_CATALOG_ITEMS)) {
+    const item = parseStackCatalogItem(raw)
+    if (item) items.push(item)
+  }
+  return { label: v.label.slice(0, MAX_TEXT), items }
+}
+
+function parseStackItem(v: unknown): MountStackItem | null {
+  if (
+    !isObj(v) ||
+    typeof v.id !== 'string' ||
+    !v.id ||
+    typeof v.catalogId !== 'string' ||
+    !v.catalogId ||
+    typeof v.name !== 'string' ||
+    !v.name ||
+    typeof v.enabled !== 'boolean' ||
+    typeof v.editable !== 'boolean'
+  )
+    return null
+  const category = parseStackCategory(v.category)
+  const args = parseStackArgs(v.args)
+  if (!category || !args) return null
+  const item: MountStackItem = {
+    id: v.id.slice(0, MAX_TEXT),
+    catalogId: v.catalogId.slice(0, MAX_TEXT),
+    name: v.name.slice(0, MAX_TEXT),
+    category,
+    args,
+    enabled: v.enabled,
+    editable: v.editable,
+  }
+  const sourceRef = clip(v.sourceRef)
+  if (sourceRef) item.sourceRef = sourceRef
+  return item
+}
+
+function parseStack(v: unknown): MountStackItem[] | undefined {
+  if (!Array.isArray(v)) return undefined
+  const stack: MountStackItem[] = []
+  for (const raw of v.slice(0, MAX_STACK_ITEMS)) {
+    const item = parseStackItem(raw)
+    if (item) stack.push(item)
+  }
+  return stack
 }
 
 function parseEnvState(v: unknown): MountEnvState | null {
@@ -429,6 +553,7 @@ export function parseMountMessage(data: unknown): MountToHost | null {
       const capabilities = parseCapabilities(data.capabilities)
       const env = data.env === undefined ? null : parseEnvState(data.env)
       const playback = data.playback === undefined ? null : parsePlaybackState(data.playback)
+      const stackCatalog = data.stackCatalog === undefined ? null : parseStackCatalog(data.stackCatalog)
       return {
         type: 'mount:ready',
         preview: typeof data.preview === 'string' ? data.preview : '',
@@ -437,6 +562,7 @@ export function parseMountMessage(data: unknown): MountToHost | null {
         ...(capabilities.length > 0 ? { capabilities } : {}),
         ...(env ? { env } : {}),
         ...(playback ? { playback } : {}),
+        ...(stackCatalog ? { stackCatalog } : {}),
       }
     }
     case 'mount:source': {
@@ -556,6 +682,7 @@ export function emptyMountState(url: string): MountFrameState {
     capabilities: [],
     env: { theme: 'light', fontScale: 1 },
     playback: { paused: false, rate: 1, frameTimeMs: 0 },
+    stackCatalog: null,
     inlineEdit: null,
   }
 }
@@ -760,6 +887,36 @@ export function setMountPlayback(
   })
 }
 
+/** Send a complete order only when it names every current stack item once. */
+export function reorderMountStack(frameId: string, nodeId: string, itemIds: string[]): boolean {
+  const node = findMountNode(useStore.getState().mountFrames[frameId]?.nodes ?? [], nodeId)
+  const current = node?.stack ?? []
+  if (!node || itemIds.length !== current.length || new Set(itemIds).size !== current.length) return false
+  if (current.some((item) => !itemIds.includes(item.id))) return false
+  return sendToMount(frameId, { type: 'host:reorderStack', nodeId, itemIds })
+}
+
+export function toggleMountStackItem(frameId: string, nodeId: string, itemId: string, enabled: boolean): boolean {
+  const node = findMountNode(useStore.getState().mountFrames[frameId]?.nodes ?? [], nodeId)
+  const item = node?.stack?.find((candidate) => candidate.id === itemId)
+  if (!item || !item.editable) return false
+  return sendToMount(frameId, { type: 'host:toggleStackItem', nodeId, itemId, enabled })
+}
+
+export function addMountStackItem(frameId: string, nodeId: string, catalogId: string): boolean {
+  const state = useStore.getState().mountFrames[frameId]
+  if (!state || !findMountNode(state.nodes, nodeId) || !state.stackCatalog?.items.some((item) => item.id === catalogId))
+    return false
+  return sendToMount(frameId, { type: 'host:addStackItem', nodeId, catalogId })
+}
+
+export function removeMountStackItem(frameId: string, nodeId: string, itemId: string): boolean {
+  const node = findMountNode(useStore.getState().mountFrames[frameId]?.nodes ?? [], nodeId)
+  const item = node?.stack?.find((candidate) => candidate.id === itemId)
+  if (!item || !item.editable) return false
+  return sendToMount(frameId, { type: 'host:removeStackItem', nodeId, itemId })
+}
+
 /** Begin direct canvas inline text editing on the selected LOCAL text node. */
 export function startMountInlineTextEdit(frameId: string): boolean {
   const store = useStore.getState()
@@ -856,6 +1013,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         ready: true,
         badge: msg.badge ?? null,
         capabilities: msg.capabilities ?? [],
+        stackCatalog: msg.stackCatalog ?? null,
         ...(msg.env ? { env: msg.env } : {}),
         ...(msg.playback ? { playback: msg.playback } : {}),
       })

@@ -225,6 +225,16 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
                   enabled: true,
                   editable: true,
                 },
+                {
+                  id: 'stack-2',
+                  catalogId: 'custom-shadow',
+                  name: 'Project Shadow',
+                  category: 'custom',
+                  args: {},
+                  enabled: true,
+                  sourceRef: 'src/Theme.txt:12',
+                  editable: true,
+                },
               ],
             }),
           ],
@@ -247,7 +257,10 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     expect(container.querySelector('[data-testid="mount-stack-custom-stack-1"]')).toBeNull()
 
     click(container.querySelector('[data-testid="mount-stack-move-down-stack-1"]'))
-    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:reorderStack', itemIds: ['stack-1'] })
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({
+      type: 'host:reorderStack',
+      itemIds: ['stack-2', 'stack-1'],
+    })
     click(container.querySelector('[data-testid="mount-stack-toggle-stack-1"]'))
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:toggleStackItem', enabled: false })
 

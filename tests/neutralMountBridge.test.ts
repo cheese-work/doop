@@ -207,6 +207,45 @@ describe('parseMountMessage', () => {
       ],
     })
   })
+
+  it('caps stack arrays, argument counts, and text fields at the bridge boundary', () => {
+    const tooManyArgs = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`arg${i}`, i]))
+    const parsed = parseMountMessage(
+      msg('mount:ready', {
+        preview: 'p',
+        viewport: { width: 400, height: 300 },
+        stackCatalog: {
+          label: 'x'.repeat(300),
+          items: Array.from({ length: 205 }, (_, i) => ({
+            id: `item-${i}`,
+            name: 'n'.repeat(300),
+            category: 'standard',
+            defaultArgs: tooManyArgs,
+          })),
+        },
+      }),
+    )
+    expect(parsed?.type).toBe('mount:ready')
+    if (parsed?.type !== 'mount:ready') return
+    expect(parsed.stackCatalog?.label).toHaveLength(240)
+    expect(parsed.stackCatalog?.items).toHaveLength(200)
+    expect(parsed.stackCatalog?.items[0]?.name).toHaveLength(240)
+    expect(Object.keys(parsed.stackCatalog?.items[0]?.defaultArgs ?? {})).toHaveLength(16)
+
+    const stack = parseMountNode({
+      ...node(),
+      stack: Array.from({ length: 105 }, (_, i) => ({
+        id: `stack-${i}`,
+        catalogId: 'item',
+        name: 'Item',
+        category: 'standard',
+        args: {},
+        enabled: true,
+        editable: true,
+      })),
+    })
+    expect(stack?.stack).toHaveLength(100)
+  })
 })
 
 describe('coordinates', () => {
@@ -287,6 +326,12 @@ describe('store + bridge', () => {
         },
       ],
     })
+    applyMountMessage('f1', {
+      type: 'mount:ready',
+      preview: 'p',
+      viewport: { width: 400, height: 300 },
+      stackCatalog: { label: 'Modifiers', items: [{ id: 'spacing', name: 'Spacing', category: 'standard' }] },
+    })
     applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [stackNode] })
     expect(reorderMountStack('f1', 'n1', ['stack-1'])).toBe(true)
     expect(post.mock.calls.at(-1)![0]).toMatchObject({
@@ -297,7 +342,11 @@ describe('store + bridge', () => {
       itemIds: ['stack-1'],
     })
     expect(toggleMountStackItem('f1', 'n1', 'stack-1', false)).toBe(true)
-    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:toggleStackItem', itemId: 'stack-1', enabled: false })
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({
+      type: 'host:toggleStackItem',
+      itemId: 'stack-1',
+      enabled: false,
+    })
     expect(addMountStackItem('f1', 'n1', 'spacing')).toBe(true)
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:addStackItem', catalogId: 'spacing' })
     expect(removeMountStackItem('f1', 'n1', 'stack-1')).toBe(true)

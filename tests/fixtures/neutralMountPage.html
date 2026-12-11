@@ -50,6 +50,43 @@
       var P = 'doop-mount/v1'
       var revision = 1
       var selectedId = null
+      var stackItems = [
+        {
+          id: 'stack-spacing',
+          catalogId: 'spacing',
+          name: 'Spacing',
+          category: 'standard',
+          args: { value: 8 },
+          enabled: true,
+          editable: true,
+        },
+        {
+          id: 'stack-shadow',
+          catalogId: 'custom-shadow',
+          name: 'Project Shadow',
+          category: 'custom',
+          args: { blur: 12 },
+          enabled: true,
+          sourceRef: 'src/Theme.txt:12',
+          editable: true,
+        },
+      ]
+      var addedStackCounter = 0
+      var stackCatalog = {
+        label: 'Modifiers',
+        items: [
+          { id: 'spacing', name: 'Spacing', category: 'standard', summary: 'Adds space', defaultArgs: { value: 8 } },
+          {
+            id: 'custom-shadow',
+            name: 'Project Shadow',
+            category: 'custom',
+            summary: 'Project shadow style',
+            sourceRef: 'src/Theme.txt:12',
+            defaultArgs: { blur: 12 },
+          },
+          { id: 'opacity', name: 'Opacity', category: 'standard', defaultArgs: { value: 80 } },
+        ],
+      }
       var nodes = {
         root: {
           el: document.getElementById('root'),
@@ -177,6 +214,12 @@
           ownership: n.ownership,
           usedInCount: n.used,
           props: props(id),
+          stack:
+            id === 'title'
+              ? stackItems.map(function (item) {
+                  return Object.assign({}, item, { args: Object.assign({}, item.args) })
+                })
+              : undefined,
           children: Object.keys(nodes)
             .filter(function (k) {
               return nodes[k].parent === id
@@ -204,7 +247,57 @@
         var m = ev.data
         if (!m || m.protocol !== P) return
         if (m.type === 'host:requestTree') post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
-        else if (m.type === 'host:hitTest') {
+        else if (m.type === 'host:reorderStack' && m.nodeId === 'title') {
+          window.lastStackMessage = m
+          var byId = {}
+          stackItems.forEach(function (item) {
+            byId[item.id] = item
+          })
+          stackItems = m.itemIds
+            .map(function (id) {
+              return byId[id]
+            })
+            .filter(Boolean)
+          revision++
+          post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
+          if (selectedId === 'title') post({ type: 'mount:selection', nodeId: selectedId, node: describe(selectedId) })
+        } else if (m.type === 'host:toggleStackItem' && m.nodeId === 'title') {
+          window.lastStackMessage = m
+          var toggleItem = stackItems.find(function (item) {
+            return item.id === m.itemId
+          })
+          if (toggleItem && toggleItem.editable) toggleItem.enabled = m.enabled
+          revision++
+          post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
+          if (selectedId === 'title') post({ type: 'mount:selection', nodeId: selectedId, node: describe(selectedId) })
+        } else if (m.type === 'host:addStackItem' && m.nodeId === 'title') {
+          window.lastStackMessage = m
+          var catalogItem = stackCatalog.items.find(function (item) {
+            return item.id === m.catalogId
+          })
+          if (catalogItem)
+            stackItems.push({
+              id: 'stack-added-' + ++addedStackCounter,
+              catalogId: catalogItem.id,
+              name: catalogItem.name,
+              category: catalogItem.category,
+              args: Object.assign({}, catalogItem.defaultArgs || {}),
+              enabled: true,
+              sourceRef: catalogItem.sourceRef,
+              editable: true,
+            })
+          revision++
+          post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
+          if (selectedId === 'title') post({ type: 'mount:selection', nodeId: selectedId, node: describe(selectedId) })
+        } else if (m.type === 'host:removeStackItem' && m.nodeId === 'title') {
+          window.lastStackMessage = m
+          stackItems = stackItems.filter(function (item) {
+            return item.id !== m.itemId || !item.editable
+          })
+          revision++
+          post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
+          if (selectedId === 'title') post({ type: 'mount:selection', nodeId: selectedId, node: describe(selectedId) })
+        } else if (m.type === 'host:hitTest') {
           var id = hit(m.x, m.y)
           if (m.mode === 'hover')
             post({ type: 'mount:hover', nodeId: id, bounds: id ? bounds(nodes[id].el) : undefined })
@@ -335,6 +428,7 @@
           paths: [{ d: 'M6 1L11 6L6 11L1 6Z', fill: 'currentColor' }],
         },
         capabilities: capabilities,
+        stackCatalog: stackCatalog,
         env: capabilities && capabilities.indexOf('env') >= 0 ? envState : undefined,
         playback: capabilities && capabilities.indexOf('playback') >= 0 ? playbackState : undefined,
       })
