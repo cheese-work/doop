@@ -18,10 +18,14 @@ import {
   parseMountNodeId,
   registerMountWindow,
   resetMountBridgeForTests,
+  addMountStackItem,
+  removeMountStackItem,
+  reorderMountStack,
   setMountEnv,
   setMountPlayback,
   setMountProp,
   startMountInlineTextEdit,
+  toggleMountStackItem,
   updateMountInlineTextEdit,
   commitMountInlineTextEdit,
   cancelMountInlineTextEdit,
@@ -120,6 +124,89 @@ describe('parseMountMessage', () => {
     expect(parseMountMessage(msg('mount:hover', { nodeId: null }))).toEqual({ type: 'mount:hover', nodeId: null })
     expect(parseMountMessage(msg('mount:hover', { nodeId: 3 }))).toBeNull()
   })
+
+  it('parses bounded stack catalogs and ordered node stacks', () => {
+    const parsed = parseMountMessage(
+      msg('mount:ready', {
+        preview: 'p',
+        viewport: { width: 400, height: 300 },
+        stackCatalog: {
+          label: 'Modifiers',
+          items: [
+            {
+              id: 'spacing',
+              name: 'Spacing',
+              category: 'standard',
+              summary: 'Adds space',
+              defaultArgs: { value: 8, axis: 'all' },
+            },
+            {
+              id: 'custom-shadow',
+              name: 'Project Shadow',
+              category: 'custom',
+              sourceRef: 'src/Theme.txt:12',
+              defaultArgs: { color: '#111111' },
+            },
+            { id: 'bad', name: 'Bad', category: 'unknown' },
+          ],
+        },
+      }),
+    )
+    expect(parsed).toMatchObject({
+      type: 'mount:ready',
+      stackCatalog: {
+        label: 'Modifiers',
+        items: [
+          { id: 'spacing', category: 'standard', defaultArgs: { value: 8, axis: 'all' } },
+          { id: 'custom-shadow', category: 'custom', sourceRef: 'src/Theme.txt:12' },
+        ],
+      },
+    })
+
+    const tree = parseMountMessage(
+      msg('mount:tree', {
+        revision: 3,
+        nodes: [
+          {
+            ...node(),
+            stack: [
+              {
+                id: 'stack-1',
+                catalogId: 'spacing',
+                name: 'Spacing',
+                category: 'standard',
+                args: { value: 8 },
+                enabled: true,
+                editable: true,
+              },
+              {
+                id: 'stack-2',
+                catalogId: 'custom-shadow',
+                name: 'Project Shadow',
+                category: 'custom',
+                args: { color: '#111111' },
+                enabled: false,
+                sourceRef: 'src/Theme.txt:12',
+                editable: false,
+              },
+              { id: 'bad', catalogId: 'spacing', name: 'Bad', category: 'bad' },
+            ],
+          },
+        ],
+      }),
+    )
+    expect(tree).toMatchObject({
+      type: 'mount:tree',
+      nodes: [
+        {
+          stack: [
+            { id: 'stack-1', args: { value: 8 }, enabled: true, editable: true },
+            { id: 'stack-2', enabled: false, editable: false, sourceRef: 'src/Theme.txt:12' },
+          ],
+        },
+      ],
+    })
+  })
 })
 
 describe('coordinates', () => {
@@ -184,6 +271,37 @@ describe('store + bridge', () => {
     expect(st.mountFrames.f1!.nodes).toHaveLength(1)
     expect(st.mountFrames.f1!.selectedNode?.id).toBe('n1')
     expect(st.selectedElement).toEqual({ frameId: 'f1', selector: 'mount:n1' })
+  })
+
+  it('sends ordered stack operations with the selected node and item ids', () => {
+    const stackNode = node({
+      stack: [
+        {
+          id: 'stack-1',
+          catalogId: 'spacing',
+          name: 'Spacing',
+          category: 'standard',
+          args: {},
+          enabled: true,
+          editable: true,
+        },
+      ],
+    })
+    applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [stackNode] })
+    expect(reorderMountStack('f1', 'n1', ['stack-1'])).toBe(true)
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({
+      protocol: MOUNT_PROTOCOL,
+      frameId: 'f1',
+      type: 'host:reorderStack',
+      nodeId: 'n1',
+      itemIds: ['stack-1'],
+    })
+    expect(toggleMountStackItem('f1', 'n1', 'stack-1', false)).toBe(true)
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:toggleStackItem', itemId: 'stack-1', enabled: false })
+    expect(addMountStackItem('f1', 'n1', 'spacing')).toBe(true)
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:addStackItem', catalogId: 'spacing' })
+    expect(removeMountStackItem('f1', 'n1', 'stack-1')).toBe(true)
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:removeStackItem', itemId: 'stack-1' })
   })
 
   it('selecting a node in mount frame B clears frame A and tells A host:select(null)', () => {

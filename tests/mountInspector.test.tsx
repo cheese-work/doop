@@ -14,6 +14,7 @@ import {
   registerMountWindow,
   resetMountBridgeForTests,
   startMountInlineTextEdit,
+  type MountStackCatalog,
   type MountNode,
 } from '../src/lib/neutralMountBridge'
 import { useStore } from '../src/lib/store'
@@ -197,5 +198,72 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     expect(input!.style.width).toBe('200px')
     expect(input!.style.height).toBe('40px')
     expect(input!.value).toBe('Hello world')
+  })
+
+  it('renders the ordered stack, preserves selection while picking, and sends every control action', async () => {
+    const stackCatalog: MountStackCatalog = {
+      label: 'Modifiers',
+      items: [
+        { id: 'spacing', name: 'Spacing', category: 'standard', defaultArgs: { value: 8 } },
+        { id: 'custom-shadow', name: 'Project Shadow', category: 'custom', sourceRef: 'src/Theme.txt:12' },
+      ],
+    }
+    useStore.setState({
+      mountFrames: {
+        f1: {
+          ...emptyMountState('https://x.test'),
+          ready: true,
+          nodes: [
+            makeNode({
+              stack: [
+                {
+                  id: 'stack-1',
+                  catalogId: 'spacing',
+                  name: 'Spacing',
+                  category: 'standard',
+                  args: { value: 8 },
+                  enabled: true,
+                  editable: true,
+                },
+              ],
+            }),
+          ],
+          selectedId: 'title',
+          selectedNode: makeNode(),
+          stackCatalog,
+        },
+      },
+    })
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <MountInspector frameId="f1" nodeId="title" onClose={() => {}} />
+        </TooltipProvider>,
+      )
+    })
+
+    expect(container.querySelector('[data-testid="mount-stack-section"]')?.textContent).toContain('Modifiers')
+    expect(container.querySelector('[data-testid="mount-stack-chip-stack-1"]')?.textContent).toContain('Spacing(8)')
+    expect(container.querySelector('[data-testid="mount-stack-custom-stack-1"]')).toBeNull()
+
+    click(container.querySelector('[data-testid="mount-stack-move-down-stack-1"]'))
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:reorderStack', itemIds: ['stack-1'] })
+    click(container.querySelector('[data-testid="mount-stack-toggle-stack-1"]'))
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:toggleStackItem', enabled: false })
+
+    click(container.querySelector('[data-testid="mount-stack-add"]'))
+    const search = container.querySelector<HTMLInputElement>('[data-testid="mount-stack-search"]')
+    expect(search).not.toBeNull()
+    await act(async () => {
+      search!.value = 'Project'
+      search!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(container.querySelector('[data-testid="mount-stack-picker-item-custom-shadow"]')).not.toBeNull()
+    click(container.querySelector('[data-testid="mount-stack-picker-item-custom-shadow"]'))
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:addStackItem', catalogId: 'custom-shadow' })
+    expect(useStore.getState().selectedElement).toBeNull()
+
+    click(container.querySelector('[data-testid="mount-stack-remove-stack-1"]'))
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:removeStackItem', itemId: 'stack-1' })
   })
 })
