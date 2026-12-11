@@ -21,7 +21,9 @@ beforeEach(() => {
   document.body.append(container)
   root = createRoot(container)
   assign = vi.fn()
-  vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, assign } as unknown as Location)
+  vi.spyOn(window, 'location', 'get').mockReturnValue(
+    Object.assign(new URL(window.location.href), { assign }) as unknown as Location,
+  )
 })
 afterEach(() => {
   act(() => root.unmount())

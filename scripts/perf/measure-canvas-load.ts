@@ -150,7 +150,7 @@ async function measureOnce(opts: MeasureOptions, expectedAll: number): Promise<R
         'page',
       ).then(
         (n) => say(`  [${t()}] iframes ready ${n}`),
-        (e: unknown) => say(`  [${t()}] ${e instanceof Error ? e.message : e}`),
+        (e: unknown) => say(`  [${t()}] ${e instanceof Error ? e.message : String(e)}`),
       )
     }, opts.heartbeatMs ?? 10_000)
     say(`  [${t()}] opening /c/${canvasId} ...`)
@@ -184,7 +184,7 @@ async function measureOnce(opts: MeasureOptions, expectedAll: number): Promise<R
     await page.keyboard.press('Shift+Digit1')
     const allFramesMs = await settled(expectedAll).catch(async (e: unknown) => {
       throw new Error(
-        `fit-all mounted ${await mountedNow()} of ${expectedAll} frames before the timeout (zoom may be clamped, or a frame never posts doop:frame-ready): ${e instanceof Error ? e.message : e}`,
+        `fit-all mounted ${await mountedNow()} of ${expectedAll} frames before the timeout (zoom may be clamped, or a frame never posts doop:frame-ready): ${e instanceof Error ? e.message : String(e)}`,
       )
     })
     const iframesMountedAll = await mountedNow()
@@ -194,7 +194,7 @@ async function measureOnce(opts: MeasureOptions, expectedAll: number): Promise<R
     clearInterval(beat)
     // a frozen renderer can make a plain close() wait forever
     await within(browser.close(), 15_000, 'browser.close').catch((e: unknown) =>
-      say(`  ${e instanceof Error ? e.message : e}`),
+      say(`  ${e instanceof Error ? e.message : String(e)}`),
     )
   }
 }

@@ -33,7 +33,7 @@ export interface NonEditableOverrideBadge {
   reason: string
 }
 
-export type OverrideResult =
+type OverrideResult =
   { ok: true; response: OverrideResponse } | { ok: false; badge: NonEditableOverrideBadge; response: OverrideResponse }
 
 export type CooperBridgeErrorCode = 'TIMEOUT' | 'NETWORK_ERROR' | 'HTTP_ERROR' | 'INVALID_SCHEMA'
@@ -54,7 +54,7 @@ const DEFAULT_TIMEOUT_MS = 10_000
 const RENDER_TIMEOUT_MS = 30_000
 
 /** /render and /override run the renderer worker; the rest answer quickly. */
-export function requestTimeoutForPath(path: string): number {
+function requestTimeoutForPath(path: string): number {
   return path === '/render' || path === '/override' ? RENDER_TIMEOUT_MS : DEFAULT_TIMEOUT_MS
 }
 
@@ -222,15 +222,14 @@ export function createCooperBridgeClient(options: CooperBridgeClientOptions): Co
     const controller = new AbortController()
     const pathTimeoutMs = options.timeoutMs ?? requestTimeoutForPath(path)
     const timer = setTimeout(() => controller.abort(), pathTimeoutMs)
+    const headers = new Headers(init.headers)
+    headers.set('Accept', 'application/json')
+    if (init.body !== undefined) headers.set('Content-Type', 'application/json; charset=utf-8')
     try {
       return await fetchFn(`${baseUrl}${path}`, {
         ...init,
         signal: controller.signal,
-        headers: {
-          Accept: 'application/json',
-          ...(init.body !== undefined ? { 'Content-Type': 'application/json; charset=utf-8' } : {}),
-          ...init.headers,
-        },
+        headers,
       })
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {

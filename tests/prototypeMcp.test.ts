@@ -8,6 +8,7 @@ import type { Canvas, Frame } from '../shared/types.ts'
 /* persistence is mocked: the tools' effect on the in-memory canvas is the contract */
 vi.mock('../server/db/persist.ts', () => ({
   saveCanvas: () => {},
+  refreshAssetRefs: () => {},
   saveFrame: () => {},
   saveActivity: () => {},
 }))
@@ -83,6 +84,30 @@ it('lists interactions and flags targets that are not on the canvas', async () =
   ])
   expect(data.interactions[0]!.problem).toBeUndefined()
   expect(data.interactions[1]!.problem).toContain('ghost')
+})
+
+it('checks swap-overlay targets and reports overlay settings', async () => {
+  const other = canvas.frames.find((f) => f.id === 'other')!
+  other.html =
+    '<button data-doop-on="click" data-doop-action="swap-overlay:home" data-doop-overlay-position="anchor" data-doop-overlay-offset="0,40">Menu</button>' +
+    '<button data-doop-on="click" data-doop-action="swap-overlay:phantom">Gone</button>'
+  const result = await client.callTool({ name: 'get_prototype', arguments: { canvas_id: canvas.id, agent_name: 'A' } })
+  const data = payload(result) as {
+    interactions: { frameId: string; action: string; targetName?: string | null; problem?: string; overlay?: unknown }[]
+  }
+  const swaps = data.interactions.filter((i) => i.frameId === 'other')
+  expect(swaps).toEqual([
+    expect.objectContaining({
+      action: 'swap-overlay:home',
+      targetName: 'HOME',
+      overlay: { position: 'anchor', offset: '0,40' },
+    }),
+    expect.objectContaining({ action: 'swap-overlay:phantom', targetName: null }),
+  ])
+  expect(swaps[0]!.problem).toBeUndefined()
+  expect(swaps[1]!.problem).toContain('phantom')
+  /* a centred overlay at its defaults says nothing more */
+  expect(data.interactions.find((i) => i.action === 'overlay:ghost')).not.toHaveProperty('overlay')
 })
 
 it('sets the flow start, validating the frame and its page', async () => {

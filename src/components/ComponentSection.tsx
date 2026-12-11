@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { BIND_ATTR, SLOT_ATTR, isDeleted, type ComponentProp } from '../../shared/components'
+import { isDeleted, type ComponentProp } from '../../shared/components'
 import type { Frame } from '../../shared/types'
 import { api } from '../lib/api'
 import {
@@ -14,11 +14,12 @@ import { useT } from '../lib/i18n'
 import { isLayerLocked } from '../lib/layerEdits'
 import { canEditOpenCanvas, useStore } from '../lib/store'
 import { Button } from './ui/button'
-import { ComponentIcon } from './ui/icons'
+import { ComponentIcon, InstanceIcon } from './ui/icons'
 import { ImagePicker } from './ImageFill'
 import { PropertyRow, SelectField, TextField } from './ui/property-field'
 import { Switch } from './ui/switch'
 import { Textarea } from './ui/textarea'
+import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 /** The Design panel's head when the selection belongs to a component. */
 export function ComponentSection({ frame, selector }: { frame: Frame; selector: string }) {
@@ -29,7 +30,11 @@ export function ComponentSection({ frame, selector }: { frame: Frame; selector: 
   return (
     <section data-slot="component-section" className="flex flex-col border-b border-line-soft px-3 pt-3 pb-2.5">
       <header className="mb-[5px] flex min-h-5 min-w-0 items-center gap-1.5 text-body font-medium text-ink">
-        <ComponentIcon size="rail" className="flex-none text-brand" />
+        {context.kind === 'main' ? (
+          <ComponentIcon size="rail" className="flex-none text-brand" data-component-icon="main" />
+        ) : (
+          <InstanceIcon size="rail" className="flex-none text-brand" data-component-icon="instance" />
+        )}
         <span className="truncate">{context.def.name}</span>
         <span className="ml-auto flex-none text-caption font-normal text-ink-faint">
           {context.kind === 'main' ? t('components.main') : t('components.instance')}
@@ -213,8 +218,10 @@ function MainControls({ frame, context }: { frame: Frame; context: Extract<Compo
   }
   const instances = useStore(
     (s) =>
-      s.canvas?.frames.reduce((total, f) => total + (f.html.split(` data-doop-instance="${def.id}"`).length - 1), 0) ??
-      0,
+      s.canvas?.frames.reduce(
+        (total, f) => total + (f.html.split(` ${DOOP_ATTR.instance}="${def.id}"`).length - 1),
+        0,
+      ) ?? 0,
   )
   const save = () => {
     if (description === def.description) return
@@ -243,10 +250,10 @@ function MainControls({ frame, context }: { frame: Frame; context: Extract<Compo
       )}
       {!isRoot && (
         <div className="flex flex-wrap gap-1.5">
-          <Button size="sm" disabled={locked} onClick={() => exposeOnMain(frame, selector, BIND_ATTR)}>
+          <Button size="sm" disabled={locked} onClick={() => exposeOnMain(frame, selector, DOOP_ATTR.prop)}>
             {t('components.makeProp')}
           </Button>
-          <Button size="sm" disabled={locked} onClick={() => exposeOnMain(frame, selector, SLOT_ATTR)}>
+          <Button size="sm" disabled={locked} onClick={() => exposeOnMain(frame, selector, DOOP_ATTR.slot)}>
             {t('components.makeSlot')}
           </Button>
         </div>

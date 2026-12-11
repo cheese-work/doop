@@ -10,7 +10,14 @@ import { withFreshToken, accountModelFor, accountVisionFor, accountWithPick, cus
 import type { AccountKind, BuiltinAccountKind, ModelAccount } from './modelAccounts.ts'
 import { customProviderFetch } from './customProviderFetch.ts'
 import { isCustomProviderKind, type CustomModel, type CustomProviderConfig } from '../shared/customProvider.ts'
-import { ModelAuthError, ModelUnavailableError, effortFor, runAzureTurn, runOpenAiTurn } from './openaiAgent.ts'
+import {
+  ModelAuthError,
+  ModelConfigurationError,
+  ModelUnavailableError,
+  effortFor,
+  runAzureTurn,
+  runOpenAiTurn,
+} from './openaiAgent.ts'
 import type { StopReason, TurnBlock } from './openaiAgent.ts'
 import {
   IMAGE_OMITTED_NOTE,
@@ -42,7 +49,7 @@ import {
  */
 
 export type ServerProvider = 'anthropic' | 'azure'
-export type Provider = ServerProvider | AccountKind | 'claude-local' | 'gemini-cloud'
+type Provider = ServerProvider | AccountKind | 'claude-local' | 'gemini-cloud'
 
 export interface AgentTurnRequest {
   /** ordered system blocks; `cache` marks an Anthropic cache breakpoint */
@@ -72,8 +79,7 @@ export interface AgentModel {
   run(req: AgentTurnRequest): Promise<AgentTurnResult>
 }
 
-export { ModelAuthError, ModelUnavailableError }
-export class ModelConfigurationError extends ModelAuthError {}
+export { ModelAuthError, ModelConfigurationError, ModelUnavailableError }
 
 /* ---------------------------------------------------------------- */
 /* the server tier: pays for everyone's free tasks                  */

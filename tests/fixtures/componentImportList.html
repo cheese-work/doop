@@ -1,0 +1,39 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <style>
+      html,
+      body {
+        margin: 0;
+      }
+      /* the Components panel's column: a fixed height its content has to scroll in */
+      #root {
+        display: flex;
+        flex-direction: column;
+        width: 340px;
+        height: 600px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { ImportCanvasList } from '/src/components/ComponentImport.tsx'
+      import '/src/styles.css'
+
+      /* more canvases than the panel holds, so the list has to scroll */
+      const sources = Array.from({ length: 30 }, (_, index) => ({
+        id: `canvas-${index}`,
+        name: `Canvas ${index}`,
+        updatedAt: Date.now(),
+        components: index % 3 ? [{ id: `c${index}`, name: 'Button', signature: `c${index}:1`, instances: 0 }] : [],
+      }))
+      createRoot(document.getElementById('root')).render(
+        React.createElement(ImportCanvasList, { sources, onBack: () => {}, onPick: () => {} }),
+      )
+    </script>
+  </body>
+</html>

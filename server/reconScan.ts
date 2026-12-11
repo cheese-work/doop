@@ -12,7 +12,7 @@ import { posix } from 'node:path'
  * comes from `hidden`/`md:` classes on the same line only. Read-only: it never writes anything.
  */
 
-export const DEVICES = [1440, 390] as const
+const DEVICES = [1440, 390] as const
 
 export type ScanCandidate = {
   /** `<file>:<line>:<kind>`, stable for one source revision */

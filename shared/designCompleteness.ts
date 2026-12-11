@@ -15,21 +15,21 @@ import type { Canvas, Frame } from './types.ts'
 /** Bump when a rule changes: older attestations then stop counting. */
 export const COMPLETENESS_RULESET = 'g3-r7'
 
-export const MOTION_PAGE_NAME = 'Motion'
-export const COMPONENTS_PAGE_NAME = 'Components'
+const MOTION_PAGE_NAME = 'Motion'
+const COMPONENTS_PAGE_NAME = 'Components'
 /** The Hallmark `sloplint` revision g3-r7 accepts (CHE-6854), static tier, `--json`, no browser flags. */
 export const SLOPLINT_SHA = '407fa689f4a276f2fd389208d271d0fef08f5058'
-export const COMPONENT_STATES = ['default', 'hover', 'focus', 'disabled', 'loading', 'error'] as const
+const COMPONENT_STATES = ['default', 'hover', 'focus', 'disabled', 'loading', 'error'] as const
 /** Token groups the Components page defines as CSS variables, with the name prefixes that count for each. */
-export const TOKEN_GROUPS = {
+const TOKEN_GROUPS = {
   color: ['color-'],
   type: ['type-', 'font-'],
   spacing: ['space-', 'spacing-'],
   radius: ['radius-'],
 } as const
-export const REQUIRED_STATES = ['loading', 'empty', 'error', 'disconnected'] as const
-export const MOTION_FIELDS = ['trigger', 'property', 'duration', 'easing', 'reducedMotion'] as const
-export const DOC_HEADINGS = [
+const REQUIRED_STATES = ['loading', 'empty', 'error', 'disconnected'] as const
+const MOTION_FIELDS = ['trigger', 'property', 'duration', 'easing', 'reducedMotion'] as const
+const DOC_HEADINGS = [
   'Purpose',
   'UX reasoning',
   'UI reasoning',
@@ -63,7 +63,7 @@ export interface CompletenessReport {
   reviewerNotes: string[]
 }
 
-export interface MotionInput {
+interface MotionInput {
   pageId: string
   name: string
   frames: { id: string; name: string; updatedAt: number; hidden: boolean }[]
@@ -86,7 +86,7 @@ export interface ComponentRef {
 }
 
 /** The definitions in a stable order, so two reads of the same set compare equal. */
-export const componentRefs = (components: readonly ComponentRef[] = []): ComponentRef[] =>
+const componentRefs = (components: readonly ComponentRef[] = []): ComponentRef[] =>
   components.map(({ id, name }) => ({ id, name })).sort((a, b) => a.id.localeCompare(b.id))
 
 const sameComponentNames = (a: readonly ComponentRef[] = [], b: readonly ComponentRef[] = []) => {
@@ -95,7 +95,7 @@ const sameComponentNames = (a: readonly ComponentRef[] = [], b: readonly Compone
   return x.length === y.length && x.every((c, i) => c.id === y[i]?.id && c.name === y[i]?.name)
 }
 
-export interface AttestedInputs {
+interface AttestedInputs {
   recon: { id: string; updatedAt: number }[]
   start: string | null
   /** the Motion page (g3-r6) and each of its frames at the version, name and visibility the run saw; a change to any ends the attestation */
@@ -141,7 +141,7 @@ export interface CheckOptions {
   /** sloplint results the caller vouches for (the server checks their digests); none means every frame is missing one */
   sloplint?: SloplintEntry[]
   /** the canvas's component definitions: a main or instance carries its component's id, so this is how the name is read */
-  components?: { id: string; name: string; props?: readonly { name: string; type: string }[] }[]
+  components?: { id: string; name: string }[]
   extraChecks?: ((ctx: CheckContext) => Missing[])[]
 }
 
@@ -668,21 +668,6 @@ interface Component {
 
 type ComponentNames = ReadonlyMap<string, string>
 
-/** An enum prop sets `data-<name>` on each instance root, so a prop-driven component draws its variants and states with those, not with data-doop-variant or data-doop-state (CHE-10355). */
-type EnumAttrs = ReadonlyMap<string, readonly string[]>
-
-/** What an element shows of its component: the variant it wears and the state it draws, from the doop attributes or from an enum prop of that component. */
-function shownBy(el: El, enumAttrs: readonly string[] = []): { variant: boolean; state: string } {
-  const enumValues = enumAttrs.map((a) => str(el.attrs.get(a)).toLowerCase()).filter(Boolean)
-  return {
-    variant: !!str(el.attrs.get('data-doop-variant')) || enumValues.length > 0,
-    state:
-      str(el.attrs.get('data-doop-state')).toLowerCase() ||
-      enumValues.find((v) => (COMPONENT_STATES as readonly string[]).includes(v)) ||
-      '',
-  }
-}
-
 /** A main (`data-doop-component`) or an instance (`data-doop-instance`): both name their component by id, or by name in a hand-written frame. */
 function componentsIn({ frame, els }: ScannedFrame, names: ComponentNames): Component[] {
   return els
@@ -728,9 +713,6 @@ function componentFindings(
 ): Missing[] {
   const out: Missing[] = []
   const compNames: ComponentNames = new Map(components.map((c) => [c.id, c.name]))
-  const enumAttrs: EnumAttrs = new Map(
-    components.map((c) => [c.name, (c.props ?? []).filter((p) => p.type === 'enum').map((p) => `data-${p.name}`)]),
-  )
   const page = canvasPages(canvas).find((p) => p.name === COMPONENTS_PAGE_NAME)
   const pageFramesVisible = page ? pageFrames(canvas, page.id).filter((f) => !f.hidden) : []
   const scanned = pageFramesVisible.map((frame) => ({ frame, els: scanElements(frame.html), isRecon: false }))
@@ -776,9 +758,8 @@ function componentFindings(
   for (const c of library) {
     const entry = shown.get(c.name) ?? { variants: false, states: new Set<string>() }
     for (const el of c.els) {
-      const shownNow = shownBy(el, enumAttrs.get(c.name))
-      if (shownNow.variant) entry.variants = true
-      if (el.attrs.has('data-doop-state') || shownNow.state) entry.states.add(shownNow.state)
+      if (str(el.attrs.get('data-doop-variant'))) entry.variants = true
+      if (el.attrs.has('data-doop-state')) entry.states.add(str(el.attrs.get('data-doop-state')).toLowerCase())
       const [state = '', ...reason] = (el.attrs.get('data-doop-state-na') ?? '').split(':')
       if (reason.join(':').trim()) entry.states.add(state.trim().toLowerCase())
     }
@@ -802,8 +783,8 @@ function componentFindings(
     const owner = new Map<El, Component>()
     for (const c of componentsIn(s, compNames)) for (const el of c.els) owner.set(el, c)
     for (const el of s.els) {
+      const state = str(el.attrs.get('data-doop-state')).toLowerCase()
       const c = owner.get(el)
-      const { state } = shownBy(el, c && enumAttrs.get(c.name))
       if (state && state !== 'default' && c?.name) micro.push({ name: `${c.name} · ${state}`, el, frameId: s.frame.id })
     }
   }

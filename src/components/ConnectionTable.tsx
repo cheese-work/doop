@@ -83,8 +83,10 @@ export function ConnectionRow({
   isDefault,
   busy,
   model,
+  tag,
   onToggle,
   onMakeDefault,
+  canBeDefault = true,
   onDisconnect,
   menuItems = [],
   panel,
@@ -99,8 +101,13 @@ export function ConnectionRow({
   busy: boolean
   /** the model dropdown */
   model: ReactNode
+  /** a badge beside the name saying what the connection is for */
+  tag?: ReactNode
   onToggle: (on: boolean) => void
   onMakeDefault?: () => void
+  /** false for a connection that never runs the agent (an image provider):
+   *  its menu has no Make default at all */
+  canBeDefault?: boolean
   onDisconnect: () => void
   /** the provider's own actions, between Make default and Disconnect */
   menuItems?: { label: string; onSelect: () => void }[]
@@ -122,6 +129,7 @@ export function ConnectionRow({
           sub={sub}
           badges={
             <>
+              {tag}
               {isDefault && <Badge tone="brand">{t('models.isDefault')}</Badge>}
               {off && <Badge>{t('models.off')}</Badge>}
             </>
@@ -143,12 +151,14 @@ export function ConnectionRow({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" width="lg">
             {/* on the default it is done: greyed, with a check where a choice shows its pick */}
-            <DropdownMenuItem disabled={isDefault || off || !onMakeDefault} onSelect={() => onMakeDefault?.()}>
-              <span className="flex w-full items-center justify-between gap-3">
-                {t('models.makeDefault')}
-                {isDefault && <CheckIcon size={14} className="text-ink" aria-label={t('models.isDefault')} />}
-              </span>
-            </DropdownMenuItem>
+            {canBeDefault && (
+              <DropdownMenuItem disabled={isDefault || off || !onMakeDefault} onSelect={() => onMakeDefault?.()}>
+                <span className="flex w-full items-center justify-between gap-3">
+                  {t('models.makeDefault')}
+                  {isDefault && <CheckIcon size={14} className="text-ink" aria-label={t('models.isDefault')} />}
+                </span>
+              </DropdownMenuItem>
+            )}
             {menuItems.map((item) => (
               <DropdownMenuItem key={item.label} onSelect={item.onSelect}>
                 {item.label}
@@ -318,7 +328,7 @@ export function EffortSlider({
   )
 }
 
-export function NoVisionBadge() {
+function NoVisionBadge() {
   const t = useT()
   return <Badge className="flex-none">{t('models.noVisualReview')}</Badge>
 }

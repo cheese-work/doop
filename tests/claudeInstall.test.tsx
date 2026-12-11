@@ -17,6 +17,8 @@ vi.mock('../src/lib/localAgent', () => ({
   hasLocalClaude: () => true,
   canInstallClaude: () => mocks.canInstall,
   canChooseClaude: () => mocks.canChoose,
+  canChooseLogin: () => false,
+  setSubscriptionOnly: vi.fn(),
   invokeClaude: mocks.invoke,
   refreshLocalAgent: mocks.refresh,
   disconnectLocalAgent: vi.fn(),

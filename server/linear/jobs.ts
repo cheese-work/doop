@@ -96,7 +96,7 @@ export async function receiveSession(event: z.infer<typeof sessionEvent>) {
   if (stop) await cancelSessions(event.organizationId, 'Stopped from Linear.', event.agentSession.id)
 }
 
-export function buildPrompt(event: z.infer<typeof sessionEvent>): string {
+function buildPrompt(event: z.infer<typeof sessionEvent>): string {
   const issue = event.agentSession.issue
   const brief = event.promptContext || [issue?.title, issue?.description].filter(Boolean).join('\n\n')
   return [

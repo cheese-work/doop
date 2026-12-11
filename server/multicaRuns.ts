@@ -66,7 +66,7 @@ interface TaskRunRow {
 const str = (v: unknown): string | null => (typeof v === 'string' ? v : null)
 
 /** Issue runs from Multica's `GET /api/issues/:id/task-runs`; chat runs wait for the DM resolver. */
-export function httpRunsSource(config: MulticaConfig, fetchImpl: typeof fetch = fetch): RunsSource {
+function httpRunsSource(config: MulticaConfig, fetchImpl: typeof fetch = fetch): RunsSource {
   return {
     async issueRuns(issueId) {
       const res = await fetchImpl(`${config.apiUrl}/api/issues/${encodeURIComponent(issueId)}/task-runs`, {

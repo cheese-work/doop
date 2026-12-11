@@ -41,8 +41,8 @@ export interface LedgerReport {
   notes: string[]
 }
 
-export const LEDGER_ID = 'doop-reqledger'
-export const DISPOSITIONS = ['map', 'ctx', 'defer'] as const
+const LEDGER_ID = 'doop-reqledger'
+const DISPOSITIONS = ['map', 'ctx', 'defer'] as const
 type Disposition = (typeof DISPOSITIONS)[number]
 
 const sha1 = (text: string) => createHash('sha1').update(text).digest('hex').slice(0, 8)

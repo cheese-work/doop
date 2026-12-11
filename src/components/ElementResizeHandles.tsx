@@ -24,7 +24,7 @@ import { derotateDelta, selectionBox, type Box } from '../lib/elementRotate'
 import { ROTATE_CORNERS, ROTATE_ZONE_INSET_PX, ROTATE_ZONE_PX, rotateCursor, rotateZoneSide } from '../lib/frameRotate'
 import { useT, type PlainMessageKey } from '../lib/i18n'
 
-export interface ElementRect {
+interface ElementRect {
   x: number
   y: number
   width: number
@@ -67,7 +67,7 @@ export function handleLabelKey(handle: ResizeHandle): PlainMessageKey {
 }
 
 /** The furniture an element's runtime info describes. */
-export function geometryOf(info: ElementInfo): ElementGeometry {
+function geometryOf(info: ElementInfo): ElementGeometry {
   return { rect: info.rect, rotation: info.geometry.rotation ?? 0, box: info.box ?? info.rect }
 }
 

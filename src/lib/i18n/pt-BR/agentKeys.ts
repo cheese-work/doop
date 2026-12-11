@@ -28,4 +28,19 @@ export const agentKeys: Catalog['agentKeys'] = {
   revokeConfirmTitle: 'Revogar “{name}”?',
   revokeConfirmDescription: 'Os agentes que a usam perdem o acesso na hora.',
   revokeConfirm: 'Revogar chave',
+
+  connectedTitle: 'Agentes conectados',
+  connectedDescription:
+    'Agentes que você conectou pelo navegador, como Claude Code, Codex ou Cursor. Cada um age como você até ser desconectado. Desconectar encerra o acesso na hora; ele pode se conectar de novo pedindo a sua aprovação.',
+  connectedLoadFailed: 'Não foi possível carregar seus agentes conectados',
+  connectedDisconnectFailed: 'Não foi possível desconectar esse agente',
+  connectedUsed: 'conectado {connected} · último uso {used}',
+  disconnect: 'Desconectar',
+  disconnectAria: 'Desconectar {name}',
+  noConnectedRow: 'Nenhum conectado',
+  noConnectedNote: 'Um agente aparece aqui depois que você o aprova no navegador.',
+  disconnectConfirmTitle: 'Desconectar “{name}”?',
+  disconnectConfirmDescription:
+    'Os tokens de acesso e de atualização dele deixam de funcionar na hora. Para usá-lo de novo, conecte-o e aprove outra vez.',
+  disconnectConfirm: 'Desconectar',
 }

@@ -78,9 +78,9 @@ describe('GET /api/version', () => {
     stamped = await startServer({ DOOP_REVISION: SHA, DOOP_COMMIT_TIME: '2026-11-23T17:30:00Z' })
     bare = await startServer({ DOOP_REVISION: '', DOOP_COMMIT_TIME: '' })
   }, 120_000)
-  afterAll(() => {
-    stamped?.stop()
-    bare?.stop()
+  afterAll(async () => {
+    await stamped?.stop()
+    await bare?.stop()
   })
 
   it('is public and returns { version, build, commit, label }', async () => {

@@ -9,7 +9,7 @@
 import { eq } from 'drizzle-orm'
 import { db } from './db/index.ts'
 import { agentDefaults } from './db/schema.ts'
-import { getAccounts, type ModelAccount } from './modelAccounts.ts'
+import { getAccounts, runsAgent, type ModelAccount } from './modelAccounts.ts'
 import { getLocalAgentPreference } from './localAgentPreferences.ts'
 import { isRunnerProvider, type RunnerProvider } from '../shared/agentRunner.ts'
 import type { LocalAgentPreference } from '../shared/localAgent.ts'
@@ -33,7 +33,8 @@ export function resolveDefault(
   planOn: boolean,
   accounts: readonly ModelAccount[],
 ): RunnerProvider | undefined {
-  const on = accounts.filter((account) => account.enabled)
+  /* an image-only provider is a connection, but never the agent's */
+  const on = accounts.filter((account) => account.enabled && runsAgent(account))
   if (stored === 'claude-local' && planOn) return stored
   if (stored && on.some((account) => account.kind === stored)) return stored
   if (planOn) return 'claude-local'
@@ -63,5 +64,7 @@ export async function readConnections(userId: string): Promise<Connections> {
 /** The account a provider names, when it is connected and on. */
 export function usableAccount(connections: Connections, provider: RunnerProvider | undefined): ModelAccount | null {
   if (!provider || provider === 'claude-local') return null
-  return connections.accounts.find((account) => account.kind === provider && account.enabled) ?? null
+  return (
+    connections.accounts.find((account) => account.kind === provider && account.enabled && runsAgent(account)) ?? null
+  )
 }

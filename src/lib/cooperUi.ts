@@ -2,11 +2,11 @@ import type { SourceRef } from '../../shared/types'
 import type { NonEditableOverrideBadge } from './cooperBridge'
 import type { OverrideProperty, RenderResponse, TelemetryRecord, ThemeMode } from './cooperContract'
 
-export const COOPER_SELECTOR_PREFIX = 'cooper:'
+const COOPER_SELECTOR_PREFIX = 'cooper:'
 
 export type AndroidUiMode = 'UI_MODE_NIGHT_NO' | 'UI_MODE_NIGHT_YES'
 
-export type ComposeTokenGroup = 'color' | 'spacing' | 'radius' | 'other'
+type ComposeTokenGroup = 'color' | 'spacing' | 'radius' | 'other'
 
 export interface NormalizedComposeToken {
   rawKey: string
@@ -61,7 +61,7 @@ export function formatSourceRef(ref: SourceRef): string {
   return `${sourceRefBasename(ref.file)}:${ref.line} · ${ref.composable}`
 }
 
-export const EXTERNAL_RENDERER_DISPLAY_DENSITY = 2.75
+const EXTERNAL_RENDERER_DISPLAY_DENSITY = 2.75
 
 /**
  * Compute proportional canvas display dimensions from rendered image pixels and device density,
@@ -165,7 +165,7 @@ export function androidUiModeLabel(mode: ThemeMode): AndroidUiMode {
 
 const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i
 
-export function isHexColorValue(value: string): boolean {
+function isHexColorValue(value: string): boolean {
   return HEX_COLOR_RE.test(value.trim())
 }
 

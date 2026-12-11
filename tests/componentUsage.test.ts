@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../server/db/persist.ts', () => ({
   saveCanvas: () => {},
+  refreshAssetRefs: () => {},
   saveFrame: () => {},
   saveActivity: () => {},
   saveFrameVersion: () => {},
@@ -32,10 +33,10 @@ import { store } from '../server/store.ts'
 import * as actions from '../server/actions.ts'
 import * as propagation from '../server/propagation.ts'
 import { blankComponent } from '../server/components.ts'
-import { catalog, componentDetail, updateComponent, usageOf } from '../server/componentActions.ts'
+import { catalog, componentDetail, usageOf } from '../server/componentActions.ts'
 import { usageScans } from '../server/componentUsage.ts'
-import { COMPONENT_ATTR, INSTANCE_ATTR } from '../shared/components.ts'
 import type { Actor, Canvas } from '../shared/types.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 const OWNER = 'owner-usage'
 const actor = { name: 'Tester', kind: 'user', color: '#000', clientId: 'x' } as unknown as Actor
@@ -45,7 +46,7 @@ const framed = (id: string) => store.getFrame(id)!.html
 
 /** Usage as it was computed before the index: one split of every frame per component. */
 function oldUsageOf(canvas: Canvas, id: string) {
-  const marker = ` ${INSTANCE_ATTR}="${id}"`
+  const marker = ` ${DOOP_ATTR.instance}="${id}"`
   const frames = canvas.frames.flatMap((frame) => {
     const instances = frame.html.split(marker).length - 1
     return instances
@@ -65,14 +66,14 @@ function fixture() {
     actions.updateFrame(frame.id, { html: doc(markup(def.id)) }, actor)
     return { def, frame }
   }
-  const button = make('Button', (id) => `<button class="btn" ${COMPONENT_ATTR}="${id}"><span>Buy</span></button>`)
-  const tag = make('Tag', (id) => `<span class="tag" ${COMPONENT_ATTR}="${id}">New</span>`)
+  const button = make('Button', (id) => `<button class="btn" ${DOOP_ATTR.component}="${id}"><span>Buy</span></button>`)
+  const tag = make('Tag', (id) => `<span class="tag" ${DOOP_ATTR.component}="${id}">New</span>`)
   const card = make(
     'Card',
-    (id) => `<div class="card" ${COMPONENT_ATTR}="${id}"><h2>T</h2><doop-use component="Button"></doop-use></div>`,
+    (id) => `<div class="card" ${DOOP_ATTR.component}="${id}"><h2>T</h2><doop-use component="Button"></doop-use></div>`,
   )
-  const row = make('Row', (id) => `<li class="row" ${COMPONENT_ATTR}="${id}"><span>Row</span></li>`)
-  const unused = make('Unused', (id) => `<i ${COMPONENT_ATTR}="${id}">x</i>`)
+  const row = make('Row', (id) => `<li class="row" ${DOOP_ATTR.component}="${id}"><span>Row</span></li>`)
+  const unused = make('Unused', (id) => `<i ${DOOP_ATTR.component}="${id}">x</i>`)
   const bodies = [
     `<doop-use component="Button"></doop-use><doop-use component="Button"></doop-use>`,
     `<doop-use component="Card"></doop-use><doop-use component="Tag"></doop-use>`,
@@ -152,36 +153,25 @@ describe('component usage', () => {
     expect(usageScans().framesScanned - before.framesScanned).toBe(0)
     await client.close()
   })
-})
 
-describe('a dry run of update_component', () => {
-  it('parses no frame when no instance could lose an override', () => {
-    const { canvas, button } = fixture()
+  it('parses no frame that only uses a component when update_component changes it', async () => {
+    const { canvas, button, frames } = fixture()
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+    await buildMcpServer('Owner', OWNER).connect(serverSide)
+    const client = new Client({ name: 'usage-test', version: '0' })
+    await client.connect(clientSide)
+    const using = frames.filter((frame) => framed(frame.id).includes(`data-doop-instance="${button.def.id}"`))
+    expect(using.length).toBeGreaterThan(0)
+    /* each frame as it was when the call began: what parsing it would have handed the engine */
+    const before = using.map((frame) => framed(frame.id))
     parsed.documents.length = 0
-    const dry = updateComponent(
-      canvas.id,
-      'Button',
-      { find: 'class="btn"', replace: 'class="btn big"', dryRun: true },
-      actor,
-    )
-    expect(dry.impact.instances).toBe(oldUsageOf(canvas, button.def.id).instances)
-    expect(dry.impact.overrides_orphaned).toEqual([])
-    expect(parsed.documents).toEqual([])
-  })
-
-  it('parses only the frames whose instances carry overrides, and finds the ones a rewrite orphans', () => {
-    const { canvas, frames } = fixture()
-    const overridden = frames[0]!
-    actions.updateFrame(
-      overridden.id,
-      { html: framed(overridden.id).replace('<span', '<span style="color: red"') },
-      actor,
-    )
-    expect(framed(overridden.id)).toContain('data-doop-overrides')
-    parsed.documents.length = 0
-    const dry = updateComponent(canvas.id, 'Button', { html: '<button class="btn">Buy</button>', dryRun: true }, actor)
-    expect(dry.impact.overrides_orphaned).toHaveLength(1)
-    expect(dry.impact.overrides_orphaned[0]!.frame_id).toBe(overridden.id)
-    expect(parsed.documents).toEqual([framed(overridden.id)])
+    const response = (await client.callTool({
+      name: 'update_component',
+      arguments: { canvas_id: canvas.id, agent_name: 'Tester', component: 'Button', css: '.btn { color: red }' },
+    })) as { isError?: boolean }
+    expect(response.isError).toBeFalsy()
+    /* the instances follow later, in the propagation queue: the call itself reads none of their frames */
+    for (const html of before) expect(parsed.documents).not.toContain(html)
+    await client.close()
   })
 })

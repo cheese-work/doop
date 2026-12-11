@@ -69,7 +69,7 @@ it('adds a provider with what the form says, the key blank meaning none', async 
     models: [{ id: 'qwen3-coder', vision: false, maxOutputTokens: 8000 }],
     apiKey: '',
   })
-  expect(onSaved).toHaveBeenCalledWith(view)
+  expect(onSaved).toHaveBeenCalledWith(view, expect.objectContaining({ name: 'Local vLLM' }))
 })
 
 it('shows what is wrong instead of sending a provider with no model', async () => {
@@ -125,4 +125,67 @@ it('edits without resending the stored key or headers, and lists the endpoint’
   expect(mocks.discover).toHaveBeenLastCalledWith(expect.objectContaining({ apiKey: '', headers: {} }))
   await click('Save')
   expect(mocks.update).toHaveBeenLastCalledWith(provider.kind, expect.objectContaining({ apiKey: '', headers: {} }))
+})
+
+it('sends the catalogue image models ticked, each under the id typed for it', async () => {
+  const provider: ModelAccountStatus = {
+    kind: 'custom:0123456789abcdef02',
+    enabled: true,
+    model: 'glm-5',
+    connectedAt: 1,
+    custom: {
+      name: 'Gateway',
+      apiType: 'openai-chat',
+      baseUrl: 'https://gw.example.com/v1',
+      models: [{ id: 'glm-5', vision: true }],
+      imageModels: [{ catalog: 'gpt-image-1.5' }],
+      headerNames: [],
+      hasKey: true,
+    },
+  }
+  act(() => root.render(<CustomProviderForm provider={provider} onSaved={() => {}} onClose={() => {}} />))
+  const box = (name: string) =>
+    Array.from(document.querySelectorAll('label'))
+      .find((l) => l.textContent === name)!
+      .querySelector('input')!
+  expect(box('GPT Image 1.5').checked).toBe(true)
+  act(() => box('Nano Banana 2').click())
+  act(() => type(field('input[placeholder="gemini-3.1-flash-image"]'), 'google/nano-banana-2'))
+
+  await click('Save')
+  expect(mocks.update).toHaveBeenCalledWith(
+    provider.kind,
+    expect.objectContaining({
+      imageModels: [{ catalog: 'gpt-image-1.5' }, { catalog: 'gemini-3.1-flash-image', id: 'google/nano-banana-2' }],
+    }),
+  )
+})
+
+it('adds an image provider from Image model with no chat model at all', async () => {
+  const onSaved = vi.fn()
+  act(() => root.render(<CustomProviderForm focus="images" onSaved={onSaved} onClose={() => {}} />))
+  expect(document.body.textContent).toContain('Image provider')
+  /* image-first: no API type to pick, no chat model row, no agent test */
+  expect(document.querySelector('[aria-label="API type"]')).toBeNull()
+  expect(document.querySelector('input[placeholder="my-model-id"]')).toBeNull()
+  expect(button('Test')).toBeUndefined()
+  act(() => {
+    type(field('input[placeholder="My provider"]'), 'Acme Images')
+    type(field('input[placeholder="https://api.example.com/v1"]'), 'https://gw.example.com/v1')
+  })
+  const box = Array.from(document.querySelectorAll('label'))
+    .find((l) => l.textContent === 'Seedream 5 Pro')!
+    .querySelector('input')!
+  act(() => box.click())
+  await click('Add provider')
+  const sent = {
+    name: 'Acme Images',
+    apiType: 'openai-chat',
+    baseUrl: 'https://gw.example.com/v1',
+    models: [],
+    imageModels: [{ catalog: 'seedream-5-0-pro' }],
+    apiKey: '',
+  }
+  expect(mocks.add).toHaveBeenCalledWith(sent)
+  expect(onSaved).toHaveBeenCalledWith(view, sent)
 })

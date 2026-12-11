@@ -97,6 +97,7 @@ const int = (minimum: number) =>
 /** A per-minute cap: 0 would refuse every call, so the floor is 1. */
 const perMinute = int(1)
 const nonNegativeInt = int(0)
+const positiveInt = int(1)
 
 /* ------------------------------------------------------------------ */
 /* schema                                                              */
@@ -105,6 +106,7 @@ const nonNegativeInt = int(0)
 const schema = {
   NODE_ENV: str({ choices: ['development', 'test', 'production'], default: 'development' }),
   PORT: port({ default: 4400 }),
+  HOST: str({ default: undefined }),
   /* the interface language for anyone who has not picked one in Settings */
   DEFAULT_LOCALE: str({ choices: LOCALES, default: FALLBACK_LOCALE }),
   /* unset = embedded Postgres (PGlite) under ./data/pg */
@@ -124,6 +126,8 @@ const schema = {
   /* unset in production = user credentials stored unencrypted (boot warns) */
   SECRETS_ENCRYPTION_KEYS: secretKeys({ default: [], devDefault: DEV_SECRET_KEYS }),
   TRUSTED_ORIGINS: list({ default: [] }),
+  AUTH_IP_HEADERS: list({ default: [] }),
+  AUTH_TRUSTED_PROXIES: list({ default: [] }),
   SIGNUP_EMAIL_DOMAINS: list({ default: [] }),
   ADMIN_EMAILS: list({ default: [] }),
   /* account ids that may unlock a locked frame (CHE-6626); empty = nobody can */
@@ -141,6 +145,8 @@ const schema = {
   MICROSOFT_CLIENT_ID: str({ default: undefined }),
   MICROSOFT_CLIENT_SECRET: str({ default: undefined }),
   MICROSOFT_TENANT_ID: str({ default: 'common' }),
+  GITHUB_CLIENT_ID: str({ default: undefined }),
+  GITHUB_CLIENT_SECRET: str({ default: undefined }),
   APPLE_CLIENT_ID: str({ default: undefined }),
   APPLE_CLIENT_SECRET: str({ default: undefined }),
   APPLE_APP_BUNDLE_IDENTIFIER: str({ default: undefined }),
@@ -153,6 +159,8 @@ const schema = {
   SMTP_PASS: str({ default: undefined }),
   SMTP_SECURE: bool({ default: false }),
   EMAIL_FROM: str({ default: 'doop <no-reply@localhost>' }),
+  /** where the app's Feedback button sends a person's note; unset = no button */
+  FEEDBACK_EMAIL: str({ default: undefined }),
 
   /* ------------------------------------------------------ webhooks */
   WEBHOOK_ALLOW_PRIVATE_URLS: bool({ default: false }),
@@ -169,6 +177,22 @@ const schema = {
   /* incident kill switch: a frame write stops pushing a changed main into every
      other frame synchronously (each catches up on its own next write) */
   DOOP_DEFER_COMPONENT_PROPAGATION: bool({ default: false }),
+  /* temporary kill switch: false stores every frame with its component stylesheets and
+     token block written in, as before lean storage, and token changes rewrite frames again.
+     Reads compose either way (server/frameCompose.ts). To be removed once lean storage
+     has run in production */
+  DOOP_LEAN_FRAME_STORAGE: bool({ default: true }),
+  /* temporary kill switch: false stores every frame with its component instances written
+     out in full again, as before compact storage, so a change to a component's markup
+     rewrites the loaded frames using it. Reads expand either way, whatever mix of the two
+     forms the database holds (server/frameRest.ts). To be removed once compact storage
+     has run in production */
+  DOOP_COMPACT_FRAME_STORAGE: bool({ default: true }),
+  /* for tests: serve POST /test/settle-writes, so a test awaits the database writes the
+     server has waiting instead of sleeping past their debounce, shut down on a `shutdown`
+     message over an IPC channel the way SIGTERM shuts it down, and, outside production,
+     serve GET /test/mail, the mail sent to an address, links and all (server/index.ts) */
+  DOOP_TEST_HOOKS: bool({ default: false }),
   /* what one operation (a request, a tool call, one frame of the propagation queue) may
      hand the component engine's HTML parser, and how long it may spend in it
      (server/workBudget.ts); 0 lifts a limit */
@@ -190,9 +214,12 @@ const schema = {
   STALL_LOG_MS: nonNegativeInt({ default: 5000 }),
   STALL_EXIT_MS: nonNegativeInt({ default: 60_000, devDefault: 0 }),
   SLOW_OP_LOG_MS: nonNegativeInt({ default: 2000 }),
-  DOOP_AGENT_MODEL: str({ default: 'claude-opus-5' }),
-  DOOP_DISTILL_MODEL: str({ default: 'claude-haiku-4-5-20251001' }),
-  DOOP_AGENT_OPENAI_MODEL: str({ default: 'gpt-5.6-terra' }),
+  /* how long a shutdown (SIGTERM) may spend writing what the server has waiting before it
+     exits anyway (server/index.ts); the platform's stop grace must be above this. */
+  SHUTDOWN_LIMIT_MS: positiveInt({ default: 15_000 }),
+  DOOP_AGENT_MODEL: str({ default: 'claude-opus-5-5' }),
+  DOOP_DISTILL_MODEL: str({ default: 'claude-haiku-5-5' }),
+  DOOP_AGENT_OPENAI_MODEL: str({ default: 'gpt-6.2-sol' }),
   DOOP_AGENT_OPENAI_EFFORT: str({ default: 'medium' }),
   DOOP_AGENT_OPENROUTER_MODEL: str({ default: DEFAULT_OPENROUTER_MODEL }),
   DOOP_AGENT_GEMINI_MODEL: str({ default: DEFAULT_GEMINI_MODEL }),
@@ -213,7 +240,7 @@ const schema = {
   /* the Codex backend's model catalog; it answers for a Codex CLI version it
      knows, so the pin moves with the CLI releases */
   CHATGPT_MODELS_URL: str({ default: 'https://chatgpt.com/backend-api/codex/models' }),
-  CHATGPT_CODEX_CLIENT_VERSION: str({ default: '0.163.0' }),
+  CHATGPT_CODEX_CLIENT_VERSION: str({ default: '0.171.0' }),
   CHATGPT_ORIGINATOR: str({ default: 'codex_cli_rs' }),
   OPENAI_RESPONSES_URL: str({ default: 'https://api.openai.com/v1/responses' }),
   OPENAI_IMAGES_URL: str({ default: 'https://api.openai.com/v1/images/generations' }),
@@ -293,6 +320,9 @@ const schema = {
   CHROME_NO_SANDBOX: bool({ default: false }),
   /* pages the shared Chromium renders at once (renderBrowser.ts) */
   RENDER_CONCURRENCY: nonNegativeInt({ default: 4 }),
+  /* close the local Chromium once it has had no page open this long, so an
+     idle server does not hold its memory; 0 keeps it running */
+  RENDER_IDLE_CLOSE_MS: nonNegativeInt({ default: 2 * 60_000 }),
   /* a remote Chrome over the DevTools protocol instead of the local one
      (Cloudflare Browser Run, browserless, a renderer service) */
   REMOTE_BROWSER_URL: str({ default: undefined }),
@@ -335,6 +365,9 @@ const schema = {
   DESCRIBE_RETRY_MS: nonNegativeInt({ default: 30_000 }),
   /* how long a canvas nobody uses keeps its frame HTML in memory (store.ts) */
   CANVAS_IDLE_MS: nonNegativeInt({ default: 10 * 60_000 }),
+  /* how often the server logs its memory and what it has loaded (server/memoryLog.ts); 0 never,
+     the default outside production */
+  MEMORY_LOG_MS: nonNegativeInt({ default: 5 * 60_000, devDefault: 0 }),
   SYNC_PAGE_INTERVAL_MS: nonNegativeInt({ default: 30_000 }),
   SYNC_FREEZE_MS: nonNegativeInt({ default: 15 * 60_000 }),
 

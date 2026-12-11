@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('../server/db/persist.ts', () => ({
   saveCanvas: () => {},
+  refreshAssetRefs: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},
   saveActivity: () => {},
@@ -16,8 +17,8 @@ import * as propagation from '../server/propagation.ts'
 import { compactFrameHtml, createComponentFromHtml, updateComponent } from '../server/componentActions.ts'
 import { blankComponent } from '../server/components.ts'
 import { store } from '../server/store.ts'
-import { INSTANCE_ATTR } from '../shared/components.ts'
 import type { Actor } from '../shared/types.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 /*
  * A component whose root is a table part (a cell, a row) made from markup. Agent report
@@ -56,7 +57,7 @@ describe('a component made from a table part', () => {
       actor,
     )!
     const html = store.getFrame(page.id)!.html
-    expect(html).toMatch(new RegExp(`<tr><td[^>]*${INSTANCE_ATTR}="${component.id}"[^>]*>`))
+    expect(html).toMatch(new RegExp(`<tr><td[^>]*${DOOP_ATTR.instance}="${component.id}"[^>]*>`))
     expect(html).toContain('>A<')
     expect(compactFrameHtml(store.getFrame(page.id)!)).toContain('<doop-use component="Cell"')
 
