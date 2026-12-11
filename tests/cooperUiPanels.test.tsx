@@ -525,7 +525,7 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
     setInputValue(paddingInput, '24')
     await act(async () => {
       applyBtn.click()
-      await new Promise((r) => setTimeout(r, 40))
+      await vi.waitFor(() => expect(useStore.getState().cooperFrames['f-compose']?.renderPngBase64).toBe(PNG_RENDERED))
     })
 
     expect(lastOverrideRequest).toEqual({
@@ -568,7 +568,9 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
     })
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="cooper-apply-alignment"]')!.click()
-      await new Promise((r) => setTimeout(r, 40))
+      /* OWNED: wait for the follow-up /render too, so it cannot land inside the next step */
+      await vi.waitFor(() => expect(renderRequests).toHaveLength(2))
+      await new Promise((r) => setTimeout(r, 100))
     })
     expect(lastOverrideRequest).toEqual({
       property: 'alignment',
@@ -612,7 +614,7 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
   describe('Apply re-renders the edited preview (CHE-12144)', () => {
     const TARGET_PREVIEW_ID = 'com.example.ui.ScreenKt.BurstPreview'
 
-    async function applyPadding(value: string, settleMs = 80) {
+    async function applyPadding(value: string, settle: () => void | Promise<void>) {
       const { composeFrame } = makeCanvas()
       act(() =>
         root.render(
@@ -624,14 +626,29 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
       setInputValue(container.querySelector<HTMLInputElement>('[data-testid="cooper-override-padding"]')!, value)
       await act(async () => {
         container.querySelector<HTMLButtonElement>('[data-testid="cooper-apply-padding"]')!.click()
-        await new Promise((r) => setTimeout(r, settleMs))
+        await Promise.resolve()
       })
+      /* Poll in short act() slices: React state set inside one long async act() is not flushed to the DOM until it ends */
+      const deadline = Date.now() + 10_000
+      for (;;) {
+        try {
+          await settle()
+          return
+        } catch (err) {
+          if (Date.now() > deadline) throw err
+          await act(async () => {
+            await new Promise((r) => setTimeout(r, 25))
+          })
+        }
+      }
     }
 
     const errorText = () => container.querySelector('[data-testid="cooper-override-error"]')?.textContent ?? null
 
     it('T1: paints the /render PNG of the edited preview, never the PNG /override returns for another preview', async () => {
-      await applyPadding('24.dp')
+      await applyPadding('24.dp', () =>
+        expect(useStore.getState().cooperFrames['f-compose']?.renderPngBase64).not.toBe(PNG_LIGHT),
+      )
 
       expect(renderRequests).toHaveLength(1)
       expect(renderRequests[0]).toMatchObject({
@@ -652,7 +669,7 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
 
     it('T2: keeps the old PNG, the new SHA and the applied override when /render fails after a successful override', async () => {
       renderReply = { status: 500, body: { error: 'worker render failed' } }
-      await applyPadding('24.dp')
+      await applyPadding('24.dp', () => expect(errorText()).toMatch(/preview refresh failed/))
 
       const live = useStore.getState().cooperFrames['f-compose']!
       expect(live.renderPngBase64).toBe(PNG_LIGHT)
@@ -665,13 +682,22 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
 
     it('T3: skips the paint without an error when a newer generation owns the frame while /render is in flight', async () => {
       let release!: () => void
+      let released = false
       renderGate = new Promise<void>((resolve) => {
         release = resolve
       })
-      const pending = applyPadding('24.dp', 120)
-      await vi.waitFor(() => expect(renderRequests).toHaveLength(1))
-      useStore.getState().bumpExternalRendererGeneration()
-      release()
+      const pending = applyPadding('24.dp', async () => {
+        if (renderRequests.length === 0) throw new Error('waiting for /render')
+        if (!released) {
+          released = true
+          useStore.getState().bumpExternalRendererGeneration()
+          release()
+          /* no positive signal exists for a skipped paint: give the released response time to land */
+          await act(async () => {
+            await new Promise((r) => setTimeout(r, 300))
+          })
+        }
+      })
       await pending
 
       const live = useStore.getState().cooperFrames['f-compose']!
@@ -685,7 +711,7 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
         status: 200,
         body: { ...makeRenderResponse('light', { edited: true }), previewId: 'com.example.ui.ScreenKt.OtherPreview' },
       }
-      await applyPadding('24.dp')
+      await applyPadding('24.dp', () => expect(errorText()).toMatch(/preview refresh failed/))
 
       const live = useStore.getState().cooperFrames['f-compose']!
       expect(live.renderPngBase64).toBe(PNG_LIGHT)
