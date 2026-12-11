@@ -52,6 +52,7 @@ import {
   NeutralMountFrame,
   useMountDetection,
 } from './NeutralMountFrame'
+import { getMountSnapshotUrl, resumeMountFrame, suspendMountFrame } from '../lib/mountKeepAlive'
 import { frameHitPoint, sendToMount, startMountInlineTextEdit } from '../lib/neutralMountBridge'
 import { FRAME_COMMENT_SELECTOR, isElementComment, isFrameComment, elementCommentPosition } from '../../shared/comments'
 import { elementIdSelector } from '../../shared/elementId'
@@ -278,6 +279,7 @@ export const FrameView = memo(function FrameView({
   stack,
   layoutZoom,
   mounted = true,
+  hidden = false,
 }: {
   frame: Frame
   /** its place in the page's paint order (the Stage's z-index), front highest */
@@ -285,6 +287,8 @@ export const FrameView = memo(function FrameView({
   layoutZoom: number
   /** False while the frame is culled (far, small or over the live cap): it keeps its box but holds no iframe (frameCulling). */
   mounted?: boolean
+  /** A hidden mount frame kept alive (see mountKeepAlive): invisible, untouchable and paused, but still the same iframe. */
+  hidden?: boolean
 }) {
   const t = useT()
   const [menuTarget, setMenuTarget] = useState<
@@ -353,6 +357,18 @@ export const FrameView = memo(function FrameView({
   const mountUrl = useMountDetection(frame.id, frame.html)
   const mountInteract = useStore((s) => (mountUrl ? !!s.mountFrames[frame.id]?.interact : false))
   const keepIframe = !cooperFrame && !mountUrl && (mounted || everEdited)
+  /* a frame released from the keep-alive pool shows its last snapshot until its page has loaded again */
+  const [mountLoaded, setMountLoaded] = useState(false)
+  const [releasedSnapshot] = useState(() => getMountSnapshotUrl(frame.id))
+  /* hide pauses the live page, show resumes it; the iframe itself is never touched */
+  const wasHidden = useRef(hidden)
+  useEffect(() => {
+    if (wasHidden.current === hidden) return
+    wasHidden.current = hidden
+    if (!mountUrl) return
+    if (hidden) suspendMountFrame(frame.id)
+    else resumeMountFrame(frame.id)
+  }, [hidden, mountUrl, frame.id])
   /* after exiting edit mode, hold renders until the final serialized HTML
      lands in the store — otherwise a stale post would morph the edit away */
   const [suspendPost, setSuspendPost] = useState(false)
@@ -1823,8 +1839,10 @@ export const FrameView = memo(function FrameView({
         <div
           /* the Stage reads this: a press on a locked frame is a press on the canvas */
           data-frame-locked={frame.locked ? '' : undefined}
+          aria-hidden={hidden || undefined}
           className={cn(
             'group absolute',
+            hidden && 'pointer-events-none invisible opacity-0',
             stream &&
               "before:pointer-events-none before:absolute before:-inset-[3px] before:border-2 before:border-dashed before:border-[var(--editing-color,var(--brand))] before:content-[''] before:animate-[stream-pulse_1.1s_ease-in-out_infinite]",
           )}
@@ -1876,6 +1894,7 @@ export const FrameView = memo(function FrameView({
           }}
         >
           {labelLayer &&
+            !hidden &&
             selected &&
             !shapeMoving &&
             !editing &&
@@ -2114,19 +2133,23 @@ export const FrameView = memo(function FrameView({
             {/* Compose PNG preview surface + normalized bounds hit-test overlay (keeps HTML iframe untouched) */}
             {mountUrl ? (
               <div data-testid="mount-surface" className="relative size-full">
-                {(mounted || selected) && (
-                  <NeutralMountFrame
-                    key={mountUrl}
-                    frameId={frame.id}
-                    url={mountUrl}
-                    title={frame.name}
-                    width={frame.width}
-                    height={frame.height}
-                    layoutZoom={layoutZoom}
+                <NeutralMountFrame
+                  frameId={frame.id}
+                  url={mountUrl}
+                  title={frame.name}
+                  width={frame.width}
+                  height={frame.height}
+                  layoutZoom={layoutZoom}
+                  onLoad={() => setMountLoaded(true)}
+                />
+                {!mountLoaded && releasedSnapshot && (
+                  <img
+                    data-testid="mount-snapshot"
+                    src={releasedSnapshot}
+                    alt=""
+                    draggable={false}
+                    className="pointer-events-none absolute inset-0 size-full select-none object-fill"
                   />
-                )}
-                {!mounted && !selected && (
-                  <div data-testid="mount-loading" className="size-full animate-pulse bg-sub" />
                 )}
               </div>
             ) : cooperFrame ? (

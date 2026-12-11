@@ -1,0 +1,175 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  EMPTY_KEEP_ALIVE,
+  MOUNT_KEEP_ALIVE_MAX,
+  getMountSnapshotUrl,
+  reduceKeepAlive,
+  resetMountKeepAliveForTests,
+  resumeMountFrame,
+  suspendMountFrame,
+  type KeepAliveFrame,
+} from '../src/lib/mountKeepAlive'
+import {
+  MOUNT_PROTOCOL,
+  applyMountMessage,
+  emptyMountState,
+  parseMountMessage,
+  registerMountWindow,
+  requestMountSnapshot,
+  resetMountBridgeForTests,
+} from '../src/lib/neutralMountBridge'
+import { useStore } from '../src/lib/store'
+
+const f = (id: string, hidden: boolean, mount = true): KeepAliveFrame => ({ id, hidden, mount })
+
+describe('reduceKeepAlive', () => {
+  it('keeps a hidden mount frame that has been shown, and releases it when shown again', () => {
+    let pool = reduceKeepAlive(EMPTY_KEEP_ALIVE, [f('a', false)])
+    expect(pool.seen).toEqual(['a'])
+    pool = reduceKeepAlive(pool, [f('a', true)])
+    expect(pool.alive).toEqual(['a'])
+    pool = reduceKeepAlive(pool, [f('a', false)])
+    expect(pool.alive).toEqual([])
+    expect(pool.seen).toEqual(['a'])
+  })
+
+  it('does not load a frame that was hidden from the start', () => {
+    const pool = reduceKeepAlive(EMPTY_KEEP_ALIVE, [f('a', true)])
+    expect(pool.alive).toEqual([])
+  })
+
+  it('returns the same pool when nothing changed, so a render cannot loop', () => {
+    const pool = reduceKeepAlive(EMPTY_KEEP_ALIVE, [f('a', false)])
+    expect(reduceKeepAlive(pool, [f('a', false)])).toBe(pool)
+  })
+
+  it('ignores frames that are not mounts and drops a frame that stops being one', () => {
+    let pool = reduceKeepAlive(EMPTY_KEEP_ALIVE, [f('a', false), f('plain', false, false)])
+    expect(pool.seen).toEqual(['a'])
+    pool = reduceKeepAlive(pool, [f('a', true, false)])
+    expect(pool).toEqual({ seen: [], alive: [] })
+  })
+
+  it('releases the least recently hidden past the cap', () => {
+    const ids = Array.from({ length: MOUNT_KEEP_ALIVE_MAX + 2 }, (_, i) => `m${i}`)
+    let pool = reduceKeepAlive(
+      EMPTY_KEEP_ALIVE,
+      ids.map((id) => f(id, false)),
+    )
+    for (const id of ids)
+      pool = reduceKeepAlive(
+        pool,
+        ids.map((i) => f(i, ids.indexOf(i) <= ids.indexOf(id))),
+      )
+    expect(pool.alive).toHaveLength(MOUNT_KEEP_ALIVE_MAX)
+    /* the last hidden is the most recent; the first two went */
+    expect(pool.alive[0]).toBe(ids.at(-1))
+    expect(pool.alive).not.toContain('m0')
+    expect(pool.alive).not.toContain('m1')
+    /* a released frame is loaded fresh when shown: it is no longer "seen" while hidden */
+    expect(pool.seen).not.toContain('m0')
+  })
+
+  it('forgets a deleted frame', () => {
+    let pool = reduceKeepAlive(EMPTY_KEEP_ALIVE, [f('a', false)])
+    pool = reduceKeepAlive(pool, [f('a', true)])
+    pool = reduceKeepAlive(pool, [])
+    expect(pool).toEqual({ seen: [], alive: [] })
+  })
+})
+
+describe('snapshots and pause on hide', () => {
+  let posted: Record<string, unknown>[]
+  const win = {
+    postMessage: (m: Record<string, unknown>) => {
+      posted.push(m)
+    },
+  } as unknown as Window
+
+  beforeEach(() => {
+    posted = []
+    resetMountBridgeForTests()
+    resetMountKeepAliveForTests()
+    URL.createObjectURL = vi.fn(() => 'blob:snap')
+    URL.revokeObjectURL = vi.fn()
+    useStore.getState().setMountFrame('m', emptyMountState('https://x.test/'))
+    registerMountWindow('m', win)
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('parses a snapshot answer, accepting a data URL as well as base64', () => {
+    const m = parseMountMessage({
+      protocol: MOUNT_PROTOCOL,
+      type: 'mount:snapshot',
+      reqId: 'r',
+      png: 'data:image/png;base64,QUJD',
+      width: 2,
+      height: 3,
+    })
+    expect(m).toEqual({ type: 'mount:snapshot', reqId: 'r', png: 'QUJD', width: 2, height: 3 })
+    expect(parseMountMessage({ protocol: MOUNT_PROTOCOL, type: 'mount:snapshot', reqId: 'r' })).toBeNull()
+  })
+
+  it('requestMountSnapshot asks the mount and resolves its PNG bytes', async () => {
+    const p = requestMountSnapshot('m', 2)
+    const ask = posted.find((x) => x.type === 'host:captureSnapshot')!
+    expect(ask).toMatchObject({ protocol: MOUNT_PROTOCOL, frameId: 'm', scale: 2 })
+    applyMountMessage('m', {
+      type: 'mount:snapshot',
+      reqId: ask.reqId as string,
+      png: btoa('PNGDATA'),
+      width: 1,
+      height: 1,
+    })
+    const blob = await p
+    expect(blob?.type).toBe('image/png')
+    expect(blob?.size).toBe('PNGDATA'.length)
+  })
+
+  it('ignores an answer from another frame', async () => {
+    vi.useFakeTimers()
+    const p = requestMountSnapshot('m', 1, 50)
+    const ask = posted.find((x) => x.type === 'host:captureSnapshot')!
+    useStore.getState().setMountFrame('other', emptyMountState('https://y.test/'))
+    applyMountMessage('other', {
+      type: 'mount:snapshot',
+      reqId: ask.reqId as string,
+      png: btoa('x'),
+      width: 1,
+      height: 1,
+    })
+    await vi.advanceTimersByTimeAsync(60)
+    expect(await p).toBeNull()
+  })
+
+  it('falls back to null when the mount does not answer, errors, or has no window', async () => {
+    vi.useFakeTimers()
+    const slow = requestMountSnapshot('m', 1, 50)
+    await vi.advanceTimersByTimeAsync(60)
+    expect(await slow).toBeNull()
+    const refused = requestMountSnapshot('m', 1)
+    const ask = posted.filter((x) => x.type === 'host:captureSnapshot').at(-1)!
+    applyMountMessage('m', { type: 'mount:snapshotError', reqId: ask.reqId as string, message: 'no' })
+    expect(await refused).toBeNull()
+    expect(await requestMountSnapshot('nobody', 1)).toBeNull()
+  })
+
+  it('suspend pauses the page and caches a snapshot; resume plays only what was playing', async () => {
+    suspendMountFrame('m')
+    expect(posted.find((x) => x.type === 'host:setPlayback')).toMatchObject({ paused: true })
+    const ask = posted.find((x) => x.type === 'host:captureSnapshot')!
+    applyMountMessage('m', { type: 'mount:snapshot', reqId: ask.reqId as string, png: btoa('P'), width: 1, height: 1 })
+    await vi.waitFor(() => expect(getMountSnapshotUrl('m')).toBe('blob:snap'))
+
+    resumeMountFrame('m')
+    expect(posted.filter((x) => x.type === 'host:setPlayback').at(-1)).toMatchObject({ paused: false })
+
+    /* a page the user had paused stays paused */
+    posted.length = 0
+    useStore.getState().patchMountFrame('m', { playback: { paused: true, rate: 1, frameTimeMs: 0 } })
+    suspendMountFrame('m')
+    resumeMountFrame('m')
+    expect(posted.filter((x) => x.type === 'host:setPlayback').map((x) => x.paused)).toEqual([true])
+  })
+})

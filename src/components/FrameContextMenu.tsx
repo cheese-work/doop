@@ -3,7 +3,7 @@ import type { Frame } from '../../shared/types'
 import { errorMessage } from '../lib/api'
 import { copyFrames, duplicateFrames, hasFrameClip, pasteFrameAtScreen } from '../lib/frameClipboard'
 import { writeCanvasClipboard } from '../lib/canvasClipboard'
-import { copyFramePng } from '../lib/frameExport'
+import { copyFrameImageUrl, copyFramePng } from '../lib/frameExport'
 import { deleteFramesTracked } from '../lib/history'
 import { isStackLocked, setFramesHidden, setFramesLocked } from '../lib/layerEdits'
 import { canEditOpenCanvas, useStore } from '../lib/store'
@@ -20,7 +20,7 @@ import { trackPngCopy } from '../lib/exportEvents'
 async function copyImageUrl(frame: Frame) {
   const notify = useStore.getState().pushNotice
   try {
-    await navigator.clipboard.writeText(`${location.origin}/i/${frame.id}.png?scale=2`)
+    await copyFrameImageUrl(frame, 2)
     notify(translate('stage.imageUrlCopied'))
   } catch (err) {
     notify(errorMessage(err, translate('stage.copyImageUrlFailed')))

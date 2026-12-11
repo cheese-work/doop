@@ -201,6 +201,9 @@ export type MountToHost =
   | { type: 'mount:hover'; nodeId: string | null; bounds?: MountBounds }
   | { type: 'mount:propApplied'; reqId: string; nodeId: string; key: string; value: string | number; elapsedMs: number }
   | ({ type: 'mount:propRefused'; reqId: string } & MountRefusal)
+  /** the answer to `host:captureSnapshot`: the mount's rendered surface as PNG bytes (base64, no data-URL prefix) */
+  | { type: 'mount:snapshot'; reqId: string; png: string; width: number; height: number }
+  | { type: 'mount:snapshotError'; reqId: string; message: string }
 
 export type HostToMount =
   | { type: 'host:requestTree' }
@@ -224,6 +227,8 @@ export type HostToMount =
   | { type: 'host:applySource'; reqId: string; filePath: string; content: string; baseSha256: string }
   | { type: 'host:setEnv'; theme?: MountTheme; fontScale?: number }
   | { type: 'host:setPlayback'; paused?: boolean; rate?: number; stepMs?: number; reset?: boolean }
+  /** ask for the mount's rendered surface as a PNG at `scale` (answered by `mount:snapshot`) */
+  | { type: 'host:captureSnapshot'; reqId: string; scale: number }
 
 const OWNERSHIPS: readonly string[] = ['LOCAL', 'SHARED_COMPONENT', 'REPEATED_INSTANCE', 'SHARED_TOKEN', 'COMPUTED']
 const GROUPS: readonly string[] = ['size_space', 'visual', 'typography', 'text_layout']
@@ -234,6 +239,8 @@ const MAX_DEPTH = 64
 const MAX_SOURCE_CHARS = 1_000_000
 const MAX_COMPONENTS = 500
 const MAX_COMPONENT_IDS = 5000
+/* a PNG of a large frame at 3x, as base64 */
+const MAX_SNAPSHOT_CHARS = 64_000_000
 
 export const MOUNT_GROUPS: readonly { id: MountPropGroup; label: string }[] = [
   { id: 'size_space', label: 'Size & Space' },
@@ -528,6 +535,27 @@ export function parseMountMessage(data: unknown): MountToHost | null {
         ...(env ? { env } : {}),
         ...(playback ? { playback } : {}),
         ...(components ? { components } : {}),
+      }
+    }
+    case 'mount:snapshot': {
+      if (typeof data.reqId !== 'string' || typeof data.png !== 'string') return null
+      /* a data URL is accepted as well as bare base64 */
+      const png = data.png.replace(/^data:image\/png;base64,/i, '')
+      if (!png || png.length > MAX_SNAPSHOT_CHARS) return null
+      return {
+        type: 'mount:snapshot',
+        reqId: data.reqId,
+        png,
+        width: num(data.width) && data.width > 0 ? data.width : 0,
+        height: num(data.height) && data.height > 0 ? data.height : 0,
+      }
+    }
+    case 'mount:snapshotError': {
+      if (typeof data.reqId !== 'string') return null
+      return {
+        type: 'mount:snapshotError',
+        reqId: data.reqId,
+        message: typeof data.message === 'string' ? data.message : 'the snapshot could not be captured',
       }
     }
     case 'mount:state': {
@@ -825,6 +853,45 @@ let reqCounter = 0
 const pending = new Map<string, { frameId: string; nodeId: string; key: string; value: string | number }>()
 /** reqId → the source text that was sent, so `mount:sourceApplied` can confirm exactly it */
 const pendingSource = new Map<string, { frameId: string; filePath: string; content: string }>()
+/** reqId → who is waiting for a snapshot of which frame */
+const pendingSnapshots = new Map<string, { frameId: string; settle: (png: Blob | null) => void }>()
+
+/** How long a mount gets to answer `host:captureSnapshot` before the caller falls back. */
+export const MOUNT_SNAPSHOT_TIMEOUT_MS = 8_000
+
+function base64ToBlob(base64: string, type: string): Blob | null {
+  try {
+    const bin = atob(base64)
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+    return new Blob([bytes], { type })
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Ask the live mount for a PNG of what it is showing, at `scale`. Resolves null when the frame has no
+ * registered window, the mount reports an error, or it does not answer within `timeoutMs` — the caller
+ * decides what to fall back to.
+ */
+export function requestMountSnapshot(
+  frameId: string,
+  scale = 1,
+  timeoutMs = MOUNT_SNAPSHOT_TIMEOUT_MS,
+): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    const reqId = `snap-${++reqCounter}`
+    const timer = setTimeout(() => settle(null), timeoutMs)
+    function settle(png: Blob | null) {
+      clearTimeout(timer)
+      pendingSnapshots.delete(reqId)
+      resolve(png)
+    }
+    pendingSnapshots.set(reqId, { frameId, settle })
+    if (!sendToMount(frameId, { type: 'host:captureSnapshot', reqId, scale })) settle(null)
+  })
+}
 
 export function registerMountWindow(frameId: string, win: Window | null): void {
   if (win) windows.set(frameId, win)
@@ -1058,6 +1125,13 @@ function withComponents(st: MountFrameState, components: MountComponent[]): Part
 
 /** Apply one validated mount message to the store. */
 export function applyMountMessage(frameId: string, msg: MountToHost): void {
+  if (msg.type === 'mount:snapshot' || msg.type === 'mount:snapshotError') {
+    const asked = pendingSnapshots.get(msg.reqId)
+    /* only the window that was asked may answer */
+    if (asked && asked.frameId === frameId)
+      asked.settle(msg.type === 'mount:snapshot' ? base64ToBlob(msg.png, 'image/png') : null)
+    return
+  }
   const store = useStore.getState()
   const st = store.mountFrames[frameId]
   if (!st) return
@@ -1218,6 +1292,8 @@ export function resetMountBridgeForTests(): void {
   windows.clear()
   pending.clear()
   pendingSource.clear()
+  for (const { settle } of [...pendingSnapshots.values()]) settle(null)
+  pendingSnapshots.clear()
   reqCounter = 0
   useMountDrafts.getState().reset()
 }
