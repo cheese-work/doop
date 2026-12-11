@@ -89,8 +89,15 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
   it('requires explicit shared edit opt-in and can lock again', async () => {
     const shared = makeNode({ ownership: 'SHARED_COMPONENT', usedInCount: 4 })
     useStore.getState().patchMountFrame('f1', { nodes: [shared], selectedNode: shared })
-    await act(async () => root.render(<TooltipProvider><TestInspector /></TooltipProvider>))
-    const button = () => Array.from(container.querySelectorAll('button')).find((el) => el.textContent?.includes('Edit shared')) ?? null
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <TestInspector />
+        </TooltipProvider>,
+      ),
+    )
+    const button = () =>
+      Array.from(container.querySelectorAll('button')).find((el) => el.textContent?.includes('Edit shared')) ?? null
     expect(container.querySelector<HTMLInputElement>('[data-testid="mount-prop-padding"]')?.disabled).toBe(true)
     click(button())
     expect(container.textContent).toContain('Editing shared')

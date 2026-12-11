@@ -26,7 +26,19 @@ import { Textarea } from './ui/textarea'
 const HEX = /^#[0-9a-f]{6}$/i
 const field = 'min-w-0 flex-1'
 
-function RefusalBadge({ ownership, usedInCount, reason, unlocked, onToggle }: { ownership: string; usedInCount: number; reason: string; unlocked: boolean; onToggle: () => void }) {
+function RefusalBadge({
+  ownership,
+  usedInCount,
+  reason,
+  unlocked,
+  onToggle,
+}: {
+  ownership: string
+  usedInCount: number
+  reason: string
+  unlocked: boolean
+  onToggle: () => void
+}) {
   return (
     <div
       data-testid="mount-refusal-badge"
@@ -39,7 +51,11 @@ function RefusalBadge({ ownership, usedInCount, reason, unlocked, onToggle }: { 
         <span data-testid="mount-refusal-used-in"> · Used in {usedInCount} places</span>
       </div>
       <div className="mt-0.5 text-ink-soft">{reason}</div>
-      {ownership === 'SHARED_COMPONENT' && <Button variant="bare" size="inline" onClick={onToggle}>{unlocked ? 'Lock again' : `Edit shared (updates ${usedInCount} places)`}</Button>}
+      {ownership === 'SHARED_COMPONENT' && (
+        <Button variant="bare" size="inline" onClick={onToggle}>
+          {unlocked ? 'Lock again' : `Edit shared (updates ${usedInCount} places)`}
+        </Button>
+      )}
     </div>
   )
 }
@@ -284,7 +300,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   }
 
   return (
-    <div data-testid="mount-source" className="flex min-h-full flex-col px-3 py-2.5">
+    <div data-testid="mount-source" className="flex h-full min-h-0 flex-col px-3 py-2.5">
       <div className="mb-1.5 flex items-center gap-1.5">
         <span className="text-caption font-medium uppercase tracking-wide text-ink-faint">Source</span>
         <span
@@ -361,7 +377,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
               if (gutterInner.current) gutterInner.current.style.transform = shift
               if (highlightTrack.current) highlightTrack.current.style.transform = shift
             }}
-            className="relative block h-full w-full resize-none font-mono text-caption"
+            className="absolute inset-0 block h-full w-full resize-none font-mono text-caption"
             style={{ lineHeight: `${CODE_LINE_HEIGHT}px`, padding: `${CODE_PAD}px 8px`, whiteSpace: 'pre', tabSize: 2 }}
           />
         </div>
@@ -405,15 +421,35 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
         </span>
       </div>
       {confirmReset && (
-        <div role="alertdialog" aria-label="Reset code to original?" className="mt-2 flex flex-wrap items-center gap-2 text-caption">
+        <div
+          role="alertdialog"
+          aria-label="Reset code to original?"
+          className="mt-2 flex flex-wrap items-center gap-2 text-caption"
+        >
           <span>Reset code to original?</span>
-          <Button data-testid="mount-source-reset-confirm" variant="brand" size="pill" onClick={() => {
-            if (!sendToMount(frameId, { type: 'host:reset', filePath: source.filePath })) return
-            useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
-            useStore.getState().patchMountFrame(frameId, { sourceStatus: 'idle', sourceMessage: null, sourceDiff: null, source: null })
-            setConfirmReset(false)
-          }}>Confirm reset</Button>
-          <Button data-testid="mount-source-reset-cancel" variant="bare" size="pill" onClick={() => setConfirmReset(false)}>Cancel</Button>
+          <Button
+            data-testid="mount-source-reset-confirm"
+            variant="brand"
+            size="pill"
+            onClick={() => {
+              if (!sendToMount(frameId, { type: 'host:reset', filePath: source.filePath })) return
+              useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
+              useStore
+                .getState()
+                .patchMountFrame(frameId, { sourceStatus: 'idle', sourceMessage: null, sourceDiff: null, source: null })
+              setConfirmReset(false)
+            }}
+          >
+            Confirm reset
+          </Button>
+          <Button
+            data-testid="mount-source-reset-cancel"
+            variant="bare"
+            size="pill"
+            onClick={() => setConfirmReset(false)}
+          >
+            Cancel
+          </Button>
         </div>
       )}
       {diff && (
@@ -562,7 +598,19 @@ function Body({ frameId, node, refusal }: { frameId: string; node: MountNode; re
 }
 
 /** The Inspector for a selected node of a neutral extension mount: Design | Code tabs, preserving unsent drafts. */
-export function MountInspector({ frameId, nodeId, onClose, tab, onTabChange }: { frameId: string; nodeId: string; onClose: () => void; tab: 'design' | 'code'; onTabChange: (tab: 'design' | 'code') => void }) {
+export function MountInspector({
+  frameId,
+  nodeId,
+  onClose,
+  tab,
+  onTabChange,
+}: {
+  frameId: string
+  nodeId: string
+  onClose: () => void
+  tab: 'design' | 'code'
+  onTabChange: (tab: 'design' | 'code') => void
+}) {
   const node = useStore((s) => {
     const st = s.mountFrames[frameId]
     return st ? findMountNode(st.nodes, nodeId) : null
@@ -580,11 +628,7 @@ export function MountInspector({ frameId, nodeId, onClose, tab, onTabChange }: {
             <PanelTab value="design" data-testid="mount-tab-design">
               Design
             </PanelTab>
-            <PanelTab
-              value="code"
-              data-testid="mount-tab-code"
-              data-dirty={sourceDirty || undefined}
-            >
+            <PanelTab value="code" data-testid="mount-tab-code" data-dirty={sourceDirty || undefined}>
               Code
               {sourceDirty && (
                 <span

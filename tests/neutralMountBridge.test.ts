@@ -76,7 +76,9 @@ describe('detectMountUrl', () => {
 
 describe('parseMountMessage', () => {
   it('preserves the optional modified source flag', () => {
-    expect(parseMountMessage(msg('mount:source', { filePath: 'a', content: 'b', sha256: 'c', modified: true }))).toMatchObject({ modified: true })
+    expect(
+      parseMountMessage(msg('mount:source', { filePath: 'a', content: 'b', sha256: 'c', modified: true })),
+    ).toMatchObject({ modified: true })
   })
   it('accepts nested and flat environment and playback updates, rejecting invalid nested values', () => {
     expect(parseMountMessage(msg('mount:env', { env: { theme: 'dark', fontScale: 1.25 } }))).toEqual({
@@ -268,10 +270,25 @@ describe('store + bridge', () => {
   })
 
   it('allows only an explicitly unlocked shared component, while keeping read-only props locked', () => {
-    applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [node({ id: 'component', ownership: 'SHARED_COMPONENT' }), node({ id: 'token', ownership: 'SHARED_TOKEN' }), node({ id: 'readonly', ownership: 'SHARED_COMPONENT', props: { padding: { ...node().props.padding!, editable: false } } })] })
+    applyMountMessage('f1', {
+      type: 'mount:tree',
+      revision: 1,
+      nodes: [
+        node({ id: 'component', ownership: 'SHARED_COMPONENT' }),
+        node({ id: 'token', ownership: 'SHARED_TOKEN' }),
+        node({
+          id: 'readonly',
+          ownership: 'SHARED_COMPONENT',
+          props: { padding: { ...node().props.padding!, editable: false } },
+        }),
+      ],
+    })
     expect(setMountProp('f1', 'component', 'padding', 12)).not.toBeNull()
     expect(setMountProp('f1', 'component', 'padding', 12, true)).toBeNull()
-    expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'host:setProp', nodeId: 'component', allowShared: true }), '*')
+    expect(post).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'host:setProp', nodeId: 'component', allowShared: true }),
+      '*',
+    )
     expect(setMountProp('f1', 'token', 'padding', 12, true)).not.toBeNull()
     expect(setMountProp('f1', 'readonly', 'padding', 12, true)).not.toBeNull()
   })

@@ -714,7 +714,14 @@ export function setMountProp(
   }
   const reqId = `req-${++reqCounter}`
   pending.set(reqId, { frameId, nodeId, key, value })
-  sendToMount(frameId, { type: 'host:setProp', reqId, nodeId, key, value, ...(allowShared && node.ownership === 'SHARED_COMPONENT' ? { allowShared: true } : {}) })
+  sendToMount(frameId, {
+    type: 'host:setProp',
+    reqId,
+    nodeId,
+    key,
+    value,
+    ...(allowShared && node.ownership === 'SHARED_COMPONENT' ? { allowShared: true } : {}),
+  })
   return null
 }
 

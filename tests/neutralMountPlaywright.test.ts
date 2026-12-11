@@ -81,10 +81,10 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
     expect(initialLines).toBeGreaterThanOrEqual(3)
 
     /* Type multi-line source so editor can scroll and verify gutter scroll sync + active line update */
-    const manyLines = Array.from({ length: 20 }, (_, i) => `row ${i + 1}${i === 1 ? ' updated' : ''}`).join('\n')
+    const manyLines = Array.from({ length: 100 }, (_, i) => `row ${i + 1}${i === 1 ? ' updated' : ''}`).join('\n')
     await editor.fill(manyLines)
     expect(await page.locator('[data-testid="mount-tab-code-dirty"]').count()).toBe(1)
-    expect(await page.locator('[data-testid="mount-source-line-number"]').count()).toBe(20)
+    expect(await page.locator('[data-testid="mount-source-line-number"]').count()).toBe(100)
 
     /* Move caret to line 1 with real keyboard input -> active line highlight updates to 1 */
     await editor.focus()

@@ -306,9 +306,22 @@ export function ElementPanel({
           className,
         )}
         style={style}
-        resize={{ label: 'Resize inspector', edge: 'left', width: mountTab === 'code' ? mountCodeWidth : 260, min: 260, max: 720, onResize: setMountCodeWidth }}
+        resize={{
+          label: 'Resize inspector',
+          edge: 'left',
+          width: mountTab === 'code' ? mountCodeWidth : 260,
+          min: 260,
+          max: 720,
+          onResize: setMountCodeWidth,
+        }}
       >
-        <MountInspector frameId={frame.id} nodeId={mountNodeId} onClose={close} tab={mountTab} onTabChange={setMountTab} />
+        <MountInspector
+          frameId={frame.id}
+          nodeId={mountNodeId}
+          onClose={close}
+          tab={mountTab}
+          onTabChange={setMountTab}
+        />
       </Panel>
     )
   }
