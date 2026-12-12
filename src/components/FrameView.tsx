@@ -52,7 +52,8 @@ import {
   NeutralMountFrame,
   useMountDetection,
 } from './NeutralMountFrame'
-import { getMountSnapshotUrl, resumeMountFrame, suspendMountFrame } from '../lib/mountKeepAlive'
+import { captureMountSnapshot, getMountSnapshotUrl, resumeMountFrame, suspendMountFrame } from '../lib/mountKeepAlive'
+import { useMountBootSlot } from '../lib/useMountBootSlot'
 import { frameHitPoint, sendToMount, startMountInlineTextEdit } from '../lib/neutralMountBridge'
 import { FRAME_COMMENT_SELECTOR, isElementComment, isFrameComment, elementCommentPosition } from '../../shared/comments'
 import { elementIdSelector } from '../../shared/elementId'
@@ -361,9 +362,19 @@ export const FrameView = memo(function FrameView({
   const [lastVisibleMount, setLastVisibleMount] = useState(mounted || selected)
   if (!hidden && lastVisibleMount !== (mounted || selected)) setLastVisibleMount(mounted || selected)
   const keepMount = mounted || selected || (hidden && lastVisibleMount)
+  /* eight Wasm mounts must not all boot at once: a frame renders its iframe when it has a boot slot */
+  const mountSlot = useMountBootSlot(frame, !!mountUrl && keepMount, selected)
   /* a frame released from the keep-alive pool shows its last snapshot until its page has loaded again */
   const [mountLoaded, setMountLoaded] = useState(false)
   const [releasedSnapshot] = useState(() => getMountSnapshotUrl(frame.id))
+  const snapshotUrl = getMountSnapshotUrl(frame.id)
+  /* a picture of the page once it is up, for the day it is culled or released */
+  const mountReady = useStore((s) => s.mountFrames[frame.id]?.ready ?? false)
+  useEffect(() => {
+    if (!mountReady) return
+    const t = setTimeout(() => captureMountSnapshot(frame.id), 600)
+    return () => clearTimeout(t)
+  }, [mountReady, frame.id])
   /* hide pauses the live page, show resumes it; the iframe itself is never touched */
   const wasHidden = useRef(hidden)
   useEffect(() => {
@@ -2137,7 +2148,7 @@ export const FrameView = memo(function FrameView({
             {/* Compose PNG preview surface + normalized bounds hit-test overlay (keeps HTML iframe untouched) */}
             {mountUrl ? (
               <div data-testid="mount-surface" className="relative size-full">
-                {keepMount ? (
+                {keepMount && mountSlot ? (
                   <NeutralMountFrame
                     key={mountUrl}
                     frameId={frame.id}
@@ -2147,6 +2158,15 @@ export const FrameView = memo(function FrameView({
                     height={frame.height}
                     layoutZoom={layoutZoom}
                     onLoad={() => setMountLoaded(true)}
+                  />
+                ) : snapshotUrl ? (
+                  /* not booted (culled, or waiting for a boot slot): the last picture of the page, never a shimmer */
+                  <img
+                    data-testid="mount-snapshot"
+                    src={snapshotUrl}
+                    alt=""
+                    draggable={false}
+                    className="pointer-events-none size-full select-none object-fill"
                   />
                 ) : (
                   <div data-testid="mount-loading" className="size-full animate-pulse bg-sub" />
