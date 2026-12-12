@@ -105,41 +105,6 @@ export function externalRendererImageBox(
   }
 }
 
-/**
- * Extract PNG pixel dimensions from the IHDR header of a base64 or data-URL PNG string.
- */
-export function readPngDimensions(base64OrDataUrl: string): { width: number; height: number } | null {
-  try {
-    const raw = base64OrDataUrl.includes(',') ? base64OrDataUrl.split(',', 2)[1]! : base64OrDataUrl
-    const header = atob(raw.slice(0, 36))
-    if (header.length < 24) return null
-    if (
-      header.charCodeAt(0) !== 0x89 ||
-      header.charCodeAt(1) !== 0x50 ||
-      header.charCodeAt(2) !== 0x4e ||
-      header.charCodeAt(3) !== 0x47
-    ) {
-      return null
-    }
-    const width =
-      ((header.charCodeAt(16) << 24) |
-        (header.charCodeAt(17) << 16) |
-        (header.charCodeAt(18) << 8) |
-        header.charCodeAt(19)) >>>
-      0
-    const height =
-      ((header.charCodeAt(20) << 24) |
-        (header.charCodeAt(21) << 16) |
-        (header.charCodeAt(22) << 8) |
-        header.charCodeAt(23)) >>>
-      0
-    if (width <= 0 || height <= 0) return null
-    return { width, height }
-  } catch {
-    return null
-  }
-}
-
 export function sourceRefDisplayRect(
   ref: SourceRef,
   displayWidth: number,

@@ -6,12 +6,12 @@ import {
   EXTERNAL_RENDERER_PROXY_BASE,
   createExternalRendererBridgeClient,
   createScopedRendererClient,
+  hasCompleteFileDigests,
 } from '../lib/externalRendererBridge'
 import type { OverrideProperty } from '../lib/externalRendererContract'
 import {
   externalRendererFrameSize,
   parseExternalRendererNodeId,
-  readPngDimensions,
   sourceRefBasename,
   type ExternalRendererFrameState,
 } from '../lib/externalRendererUi'
@@ -1712,7 +1712,7 @@ function ExternalRendererElementPanel({
         setError('Missing canvas scope for external renderer override.')
         return
       }
-      store.bumpExternalRendererGeneration()
+      const generation = store.bumpExternalRendererGeneration()
       const client = useScoped
         ? createScopedRendererClient({
             baseUrl: externalFrame.workerBaseUrl,
@@ -1731,14 +1731,11 @@ function ExternalRendererElementPanel({
       const live = useStore.getState().externalRendererFramesById[frame.id]
       if (!live) return
       if (result.ok) {
-        const nextPng = result.response.renderPngBase64 ?? live.renderPngBase64
-        const pngDims = result.response.renderPngBase64 ? readPngDimensions(result.response.renderPngBase64) : null
-        const realPngDims = pngDims && (pngDims.width > 1 || pngDims.height > 1) ? pngDims : null
+        /* The worker's /override PNG is rendered for its own last preview, not necessarily this frame's, so it is
+           never painted. Patch the non-image state now, then re-render this frame's own preview below. */
         const nextBadges = { ...live.overrideBadgeByNodeId }
         delete nextBadges[sourceRef.nodeId]
         useStore.getState().patchExternalRendererFrame(frame.id, {
-          renderPngBase64: nextPng,
-          ...(realPngDims ? { imageWidthPx: realPngDims.width, imageHeightPx: realPngDims.height } : {}),
           fileSha256ByPath: {
             ...live.fileSha256ByPath,
             ...(result.response.updatedSha256 ? { [sourceRef.file]: result.response.updatedSha256 } : {}),
@@ -1758,8 +1755,45 @@ function ExternalRendererElementPanel({
           },
           overrideBadgeByNodeId: nextBadges,
         })
-        if (realPngDims) {
-          const nextSize = externalRendererFrameSize(realPngDims.width, realPngDims.height)
+        try {
+          const rendered = await client.render({
+            schemaVersion: externalFrame.telemetry.schemaVersion,
+            previewId: live.previewId,
+            themeMode: live.themeMode,
+            changedFiles: [sourceRef.file],
+          })
+          const after = useStore.getState()
+          const current = after.externalRendererFramesById[frame.id]
+          const canvasChanged = Boolean(current?.canvasId) && after.canvas?.id !== current?.canvasId
+          if (
+            !current ||
+            current.previewId !== live.previewId ||
+            current.themeMode !== live.themeMode ||
+            after.externalRendererGeneration !== generation ||
+            canvasChanged
+          ) {
+            /* A newer Sync, theme switch, connect or canvas switch owns the frame; the poll repaints it. */
+            return
+          }
+          if (rendered.previewId !== live.previewId || !hasCompleteFileDigests(rendered)) {
+            throw new ExternalRendererBridgeError(
+              'INVALID_SCHEMA',
+              rendered.previewId !== live.previewId
+                ? 'Renderer returned a different preview.'
+                : 'Renderer response is missing per-file SHA-256 digests.',
+            )
+          }
+          after.patchExternalRendererFrame(frame.id, {
+            renderPngBase64: rendered.renderPngBase64,
+            sourceRefs: rendered.sourceRefs,
+            imageWidthPx: rendered.imageWidthPx,
+            imageHeightPx: rendered.imageHeightPx,
+            fileSha256ByPath: rendered.fileSha256ByPath ?? {},
+            commitSha: rendered.commitSha,
+            dirtyTree: rendered.dirtyTree,
+            telemetry: rendered.telemetry,
+          })
+          const nextSize = externalRendererFrameSize(rendered.imageWidthPx, rendered.imageHeightPx)
           const liveCanvasFrame = useStore.getState().canvas?.frames.find((f) => f.id === frame.id)
           if (
             liveCanvasFrame &&
@@ -1768,6 +1802,9 @@ function ExternalRendererElementPanel({
             useStore.getState().patchFrameLocal(frame.id, nextSize)
             void api.updateFrame(frame.id, nextSize).catch(() => {})
           }
+        } catch (renderErr) {
+          const reason = renderErr instanceof Error ? renderErr.message : 'unknown error'
+          setError(`Override applied; preview refresh failed: ${reason}. The next poll will retry.`)
         }
       } else {
         /* Fail closed: never mutate renderPngBase64, fileSha256ByPath, or appliedOverridesByNodeId */
