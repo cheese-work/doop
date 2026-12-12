@@ -56,3 +56,18 @@ it('routes a click through onAction with the validated URI only', () => {
   act(() => container.querySelector('a')?.click())
   expect(onAction).toHaveBeenCalledWith('https://promo.example.com/a')
 })
+
+it('renders Row and Text nodes: layout container plus escaped text', () => {
+  const tree = {
+    version: CARD_VERSION,
+    catalogDigest: CARD_CATALOG_DIGEST,
+    root: { type: 'Row', children: [{ type: 'Text', props: { text: '<i>hi</i> & bye' } }] },
+  }
+  act(() => root.render(<CardHost payload={tree} options={opts} />))
+  const row = container.querySelector('[data-card="Row"]')
+  expect(row).not.toBeNull()
+  expect(row?.className).toContain('flex-row')
+  const text = row?.querySelector('p[data-card="Text"]')
+  expect(text?.textContent).toBe('<i>hi</i> & bye')
+  expect(row?.querySelector('i')).toBeNull()
+})
