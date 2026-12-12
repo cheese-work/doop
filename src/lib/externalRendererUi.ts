@@ -1,8 +1,8 @@
 import type { SourceRef } from '../../shared/types'
-import type { NonEditableOverrideBadge } from './cooperBridge'
-import type { OverrideProperty, RenderResponse, TelemetryRecord, ThemeMode } from './cooperContract'
+import type { NonEditableOverrideBadge } from './externalRendererBridge'
+import type { OverrideProperty, RenderResponse, TelemetryRecord, ThemeMode } from './externalRendererContract'
 
-const COOPER_SELECTOR_PREFIX = 'cooper:'
+const EXTERNAL_RENDERER_SELECTOR_PREFIX = 'external-renderer:'
 
 export type AndroidUiMode = 'UI_MODE_NIGHT_NO' | 'UI_MODE_NIGHT_YES'
 
@@ -16,7 +16,7 @@ export interface NormalizedComposeToken {
   isColor: boolean
 }
 
-export interface CooperFrameState {
+export interface ExternalRendererFrameState {
   previewId: string
   workerBaseUrl: string
   canvasId?: string
@@ -38,17 +38,17 @@ export interface CooperFrameState {
   telemetry: TelemetryRecord
 }
 
-export function cooperSelectorForNode(nodeId: string): string {
-  return `${COOPER_SELECTOR_PREFIX}${nodeId}`
+export function externalRendererSelectorForNode(nodeId: string): string {
+  return `${EXTERNAL_RENDERER_SELECTOR_PREFIX}${nodeId}`
 }
 
-export function isCooperSelector(selector: string | null | undefined): boolean {
-  return typeof selector === 'string' && selector.startsWith(COOPER_SELECTOR_PREFIX)
+export function isExternalRendererSelector(selector: string | null | undefined): boolean {
+  return typeof selector === 'string' && selector.startsWith(EXTERNAL_RENDERER_SELECTOR_PREFIX)
 }
 
-export function parseCooperNodeId(selector: string | null | undefined): string | null {
-  if (!isCooperSelector(selector)) return null
-  const nodeId = selector!.slice(COOPER_SELECTOR_PREFIX.length)
+export function parseExternalRendererNodeId(selector: string | null | undefined): string | null {
+  if (!isExternalRendererSelector(selector)) return null
+  const nodeId = selector!.slice(EXTERNAL_RENDERER_SELECTOR_PREFIX.length)
   return nodeId.length > 0 ? nodeId : null
 }
 
@@ -219,10 +219,10 @@ export function normalizeComposeTokenEntry(rawKey: string, value: string): Norma
   }
 }
 
-export function cooperFrameStateFromRender(
+export function externalRendererFrameStateFromRender(
   render: RenderResponse,
   options: { workerBaseUrl: string; canvasId?: string; fileSha256ByPath?: Record<string, string> },
-): CooperFrameState {
+): ExternalRendererFrameState {
   return {
     previewId: render.previewId,
     workerBaseUrl: options.workerBaseUrl,

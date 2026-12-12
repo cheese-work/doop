@@ -1209,19 +1209,19 @@ export const adminApi = {
 }
 
 export {
-  COOPER_SCHEMA_VERSION as RENDERER_SCHEMA_VERSION,
+  EXTERNAL_RENDERER_SCHEMA_VERSION as RENDERER_SCHEMA_VERSION,
   RenderResponseSchema,
   type PreviewCatalogEntry,
   type ThemeMode,
-} from './cooperContract'
+} from './externalRendererContract'
 export {
-  CooperBridgeError as RendererBridgeError,
+  ExternalRendererBridgeError as RendererBridgeError,
   EXTERNAL_RENDERER_PROXY_BASE,
   createScopedRendererClient,
   hasCompleteFileDigests,
-  type CooperBridgeClient as ScopedRendererClient,
-} from './cooperBridge'
+  type ExternalRendererBridgeClient as ScopedRendererClient,
+} from './externalRendererBridge'
 export {
-  cooperFrameStateFromRender as rendererFrameStateFromRender,
-  cooperSelectorForNode as rendererSelectorForNode,
-} from './cooperUi'
+  externalRendererFrameStateFromRender as rendererFrameStateFromRender,
+  externalRendererSelectorForNode as rendererSelectorForNode,
+} from './externalRendererUi'

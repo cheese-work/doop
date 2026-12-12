@@ -28,8 +28,8 @@ import type { SnapGuide } from './snap'
 import { isDrawingTool, type Tool } from './tools'
 import { setOutlines } from './frameBridge'
 import { readViewOptions, writeViewOptions, type ViewOption, type ViewOptions } from './viewOptions'
-import type { ThemeMode, TokenPayload } from './cooperContract'
-import type { CooperFrameState } from './cooperUi'
+import type { ThemeMode, TokenPayload } from './externalRendererContract'
+import type { ExternalRendererFrameState } from './externalRendererUi'
 
 export type ExternalRendererStatus =
   'idle' | 'loading_catalog' | 'connecting' | 'connected' | 'stale' | 'error' | 'unavailable'
@@ -162,12 +162,12 @@ export interface State {
   /** frameId -> actor currently streaming a design into it */
   /** frame id -> the agent streaming into it (agentKey: shared/agentIdentity.ts) */
   streams: Record<string, StreamActor>
-  /** Active Compose preview states keyed by frameId; absent for standard HTML frames. */
-  cooperFrames: Record<string, CooperFrameState>
-  /** Loaded Compose design tokens from the worker, separate from Doop app theme. */
-  cooperTokens: TokenPayload | null
-  /** Active Android UI night mode for Compose previews and tokens. */
-  cooperThemeMode: ThemeMode
+  /** Active external renderer preview states keyed by frameId; absent for standard HTML frames. */
+  externalRendererFramesById: Record<string, ExternalRendererFrameState>
+  /** Loaded external renderer design tokens from the worker, separate from Doop app theme. */
+  externalRendererTokens: TokenPayload | null
+  /** Active Android UI night mode for external renderer previews and tokens. */
+  externalRendererThemeModeValue: ThemeMode
   externalRendererStatus: ExternalRendererStatus
   externalRendererMessage: string | null
   externalRendererFrameId: string | null
@@ -351,11 +351,7 @@ export interface State {
   setGuideLocal(id: string, guide: CanvasGuide | null): void
   flash(frameId: string, color: string): void
   setStream(frameId: string, actor: StreamActor | null): void
-  setCooperFrame(frameId: string, state: CooperFrameState | null): void
-  patchCooperFrame(frameId: string, patch: Partial<CooperFrameState>): void
-  setCooperTokens(tokens: TokenPayload | null): void
-  setCooperThemeMode(mode: ThemeMode): void
-  externalRendererFrames(): Record<string, CooperFrameState>
+  externalRendererFrames(): Record<string, ExternalRendererFrameState>
   externalRendererThemeMode(): ThemeMode
   setExternalRendererConnectionState(
     status: ExternalRendererStatus,
@@ -364,8 +360,8 @@ export interface State {
     frameIds?: string[],
   ): void
   bumpExternalRendererGeneration(): number
-  setExternalRendererFrame(frameId: string, state: CooperFrameState | null): void
-  patchExternalRendererFrame(frameId: string, patch: Partial<CooperFrameState>): void
+  setExternalRendererFrame(frameId: string, state: ExternalRendererFrameState | null): void
+  patchExternalRendererFrame(frameId: string, patch: Partial<ExternalRendererFrameState>): void
   setExternalRendererTokens(tokens: TokenPayload | null): void
   setExternalRendererThemeMode(mode: ThemeMode): void
 }
@@ -478,9 +474,9 @@ export const useStore = create<State>((set, get) => ({
   notice: null,
   flashes: {},
   streams: {},
-  cooperFrames: {},
-  cooperTokens: null,
-  cooperThemeMode: 'light',
+  externalRendererFramesById: {},
+  externalRendererTokens: null,
+  externalRendererThemeModeValue: 'light',
   externalRendererStatus: 'idle',
   externalRendererMessage: null,
   externalRendererFrameId: null,
@@ -497,9 +493,9 @@ export const useStore = create<State>((set, get) => ({
       return {
         /* the stage paints frames in array order: back to front */
         canvas: canvas && { ...canvas, frames: sortByStack(canvas.frames) },
-        cooperFrames: sameCanvas ? s.cooperFrames : {},
-        cooperTokens: sameCanvas ? s.cooperTokens : null,
-        cooperThemeMode: sameCanvas ? s.cooperThemeMode : 'light',
+        externalRendererFramesById: sameCanvas ? s.externalRendererFramesById : {},
+        externalRendererTokens: sameCanvas ? s.externalRendererTokens : null,
+        externalRendererThemeModeValue: sameCanvas ? s.externalRendererThemeModeValue : 'light',
         stalePages: !canvas
           ? {}
           : loadedPageIds
@@ -1026,28 +1022,8 @@ export const useStore = create<State>((set, get) => ({
       else delete streams[frameId]
       return { streams }
     }),
-  setCooperFrame: (frameId, state) =>
-    set((s) => {
-      const cooperFrames = { ...s.cooperFrames }
-      if (state) cooperFrames[frameId] = state
-      else delete cooperFrames[frameId]
-      return { cooperFrames }
-    }),
-  patchCooperFrame: (frameId, patch) =>
-    set((s) => {
-      const current = s.cooperFrames[frameId]
-      if (!current) return s
-      return {
-        cooperFrames: {
-          ...s.cooperFrames,
-          [frameId]: { ...current, ...patch },
-        },
-      }
-    }),
-  setCooperTokens: (cooperTokens) => set({ cooperTokens }),
-  setCooperThemeMode: (cooperThemeMode) => set({ cooperThemeMode }),
-  externalRendererFrames: () => get().cooperFrames,
-  externalRendererThemeMode: () => get().cooperThemeMode,
+  externalRendererFrames: () => get().externalRendererFramesById,
+  externalRendererThemeMode: () => get().externalRendererThemeModeValue,
   setExternalRendererConnectionState: (
     externalRendererStatus,
     externalRendererMessage,
@@ -1067,10 +1043,26 @@ export const useStore = create<State>((set, get) => ({
     set({ externalRendererGeneration: next })
     return next
   },
-  setExternalRendererFrame: (frameId, state) => get().setCooperFrame(frameId, state),
-  patchExternalRendererFrame: (frameId, patch) => get().patchCooperFrame(frameId, patch),
-  setExternalRendererTokens: (tokens) => set({ cooperTokens: tokens }),
-  setExternalRendererThemeMode: (mode) => set({ cooperThemeMode: mode }),
+  setExternalRendererFrame: (frameId, state) =>
+    set((s) => {
+      const externalRendererFramesById = { ...s.externalRendererFramesById }
+      if (state) externalRendererFramesById[frameId] = state
+      else delete externalRendererFramesById[frameId]
+      return { externalRendererFramesById }
+    }),
+  patchExternalRendererFrame: (frameId, patch) =>
+    set((s) => {
+      const current = s.externalRendererFramesById[frameId]
+      if (!current) return s
+      return {
+        externalRendererFramesById: {
+          ...s.externalRendererFramesById,
+          [frameId]: { ...current, ...patch },
+        },
+      }
+    }),
+  setExternalRendererTokens: (externalRendererTokens) => set({ externalRendererTokens }),
+  setExternalRendererThemeMode: (externalRendererThemeModeValue) => set({ externalRendererThemeModeValue }),
   flash: (frameId, color) => {
     set((s) => ({ flashes: { ...s.flashes, [frameId]: { color, at: Date.now() } } }))
     setTimeout(() => {

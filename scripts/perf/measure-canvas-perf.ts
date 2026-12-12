@@ -212,7 +212,7 @@ const RECORDER = `{
   requestAnimationFrame(tick)
 }`
 
-/** JS heap of the page's main frame after a forced collection, in MB (CDP, so it needs no page cooperation). */
+/** JS heap of the page's main frame after a forced collection, in MB (CDP, so it needs no page involvement). */
 async function jsHeapMb(page: Page): Promise<number> {
   const cdp = await page.context().newCDPSession(page)
   try {

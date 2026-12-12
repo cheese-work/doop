@@ -1,11 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Client, startServer, type Server } from './harness.ts'
-import { CooperBridgeError, createCooperBridgeClient, resolveSourceAtDisplayPoint } from '../src/lib/cooperBridge.ts'
-import { COOPER_SCHEMA_VERSION, type SourceRef } from '../src/lib/cooperContract.ts'
+import {
+  ExternalRendererBridgeError,
+  createExternalRendererBridgeClient,
+  resolveSourceAtDisplayPoint,
+} from '../src/lib/externalRendererBridge.ts'
+import { EXTERNAL_RENDERER_SCHEMA_VERSION, type SourceRef } from '../src/lib/externalRendererContract.ts'
 
-const WORKER_URL = process.env.COOPER_WORKER_URL?.trim() ?? ''
-const TARGET_FILE_SHA256 = process.env.COOPER_TARGET_FILE_SHA256?.trim() ?? ''
-const PREVIEW_ID = 'com.tevo.cooper.burst.ScreenKt.BurstScreen'
+const WORKER_URL = process.env.EXTERNAL_RENDERER_WORKER_URL?.trim() ?? ''
+const TARGET_FILE_SHA256 = process.env.EXTERNAL_RENDERER_TARGET_FILE_SHA256?.trim() ?? ''
+const PREVIEW_ID = 'com.example.ui.ScreenKt.BurstScreen'
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
 interface McpToolCallResult {
@@ -49,7 +53,7 @@ function parseMcpToolJson<T>(res: McpToolCallResult): T {
 
 const describeLive = WORKER_URL ? describe : describe.skip
 
-describeLive('live non-root Docker cooper-worker <-> cooperBridge E2E', () => {
+describeLive('live non-root Docker external-renderer-worker <-> externalRendererBridge E2E', () => {
   let server: Server
   let owner: Client
   let ownerKeySecret = ''
@@ -59,7 +63,7 @@ describeLive('live non-root Docker cooper-worker <-> cooperBridge E2E', () => {
   beforeAll(async () => {
     server = await startServer()
     owner = new Client(server)
-    await owner.signUp('cooper-live-e2e@test.dev', 'Live E2E Owner')
+    await owner.signUp('external-renderer-live-e2e@test.dev', 'Live E2E Owner')
 
     const createdCanvas = (await (await owner.post('/api/canvases', { name: 'Live Compose E2E' })).json()) as {
       id: string
@@ -78,7 +82,9 @@ describeLive('live non-root Docker cooper-worker <-> cooperBridge E2E', () => {
     ).json()) as { id: string }
     frameId = createdFrame.id
 
-    const key = (await (await owner.post('/api/agent-keys', { name: 'cooper-e2e-mcp' })).json()) as { secret: string }
+    const key = (await (await owner.post('/api/agent-keys', { name: 'external-renderer-e2e-mcp' })).json()) as {
+      secret: string
+    }
     ownerKeySecret = key.secret
   }, 70_000)
 
@@ -88,17 +94,17 @@ describeLive('live non-root Docker cooper-worker <-> cooperBridge E2E', () => {
 
   it('proves health, tokens, light/dark render + MCP sourceRef, sub-second override + rejections, and proof export', async () => {
     expect(TARGET_FILE_SHA256).toMatch(/^[0-9a-f]{64}$/)
-    const client = createCooperBridgeClient({ baseUrl: WORKER_URL, timeoutMs: 30_000 })
+    const client = createExternalRendererBridgeClient({ baseUrl: WORKER_URL, timeoutMs: 30_000 })
 
     // 1. GET /health and GET /tokens
     const health = await client.health()
-    expect(health.schemaVersion).toBe(COOPER_SCHEMA_VERSION)
+    expect(health.schemaVersion).toBe(EXTERNAL_RENDERER_SCHEMA_VERSION)
     expect(health.status).toBe('ok')
     expect(health.irPluginEnabled).toBe(true)
     expect(health.nonRootUid).toBe(1000)
 
     const tokens = await client.getTokens()
-    expect(tokens.schemaVersion).toBe(COOPER_SCHEMA_VERSION)
+    expect(tokens.schemaVersion).toBe(EXTERNAL_RENDERER_SCHEMA_VERSION)
     expect(tokens.schemes.light.primary).toBe('#2457A7')
     expect(tokens.schemes.dark.primary).toBe('#AAC7FF')
     expect(tokens.spacingDp.BannerSpacing).toBe(8)
@@ -106,7 +112,7 @@ describeLive('live non-root Docker cooper-worker <-> cooperBridge E2E', () => {
 
     // 2. POST /render Light + Dark -> scaled hit-test -> REST comment -> MCP readback
     const renderLight = await client.render({
-      schemaVersion: COOPER_SCHEMA_VERSION,
+      schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
       previewId: PREVIEW_ID,
       themeMode: 'light',
       changedFiles: ['Screen.kt'],
@@ -120,7 +126,7 @@ describeLive('live non-root Docker cooper-worker <-> cooperBridge E2E', () => {
     expect(renderLight.telemetry.totalReloadMs).toBeGreaterThanOrEqual(renderLight.telemetry.syncMs!)
 
     const renderDark = await client.render({
-      schemaVersion: COOPER_SCHEMA_VERSION,
+      schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
       previewId: PREVIEW_ID,
       themeMode: 'dark',
       changedFiles: [],
@@ -172,14 +178,14 @@ describeLive('live non-root Docker cooper-worker <-> cooperBridge E2E', () => {
 
     // 3. POST /proof/export on clean committed HEAD + mismatched-SHA negative control (409)
     const cleanProofA = await client.exportProof({
-      schemaVersion: COOPER_SCHEMA_VERSION,
+      schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
       baseSha: renderLight.commitSha,
       prHeadSha: renderLight.commitSha,
       previewIds: [PREVIEW_ID],
       themeModes: ['light', 'dark'],
     })
     const cleanProofB = await client.exportProof({
-      schemaVersion: COOPER_SCHEMA_VERSION,
+      schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
       baseSha: renderLight.commitSha,
       prHeadSha: renderLight.commitSha,
       previewIds: [PREVIEW_ID],
@@ -191,17 +197,17 @@ describeLive('live non-root Docker cooper-worker <-> cooperBridge E2E', () => {
 
     await expect(
       client.exportProof({
-        schemaVersion: COOPER_SCHEMA_VERSION,
+        schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
         baseSha: renderLight.commitSha,
         prHeadSha: '0'.repeat(40),
         previewIds: [PREVIEW_ID],
         themeModes: ['light'],
       }),
-    ).rejects.toSatisfy((err: unknown) => err instanceof CooperBridgeError && err.httpStatus === 409)
+    ).rejects.toSatisfy((err: unknown) => err instanceof ExternalRendererBridgeError && err.httpStatus === 409)
 
     // 4. POST /override on OWNED target (< 1000ms) + fresh /render parity + fail-closed 409 / 422
     const applied = await client.applyOverride({
-      schemaVersion: COOPER_SCHEMA_VERSION,
+      schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
       nodeId: 'Screen.kt:16:Column#1',
       file: 'Screen.kt',
       property: 'padding',
@@ -219,7 +225,7 @@ describeLive('live non-root Docker cooper-worker <-> cooperBridge E2E', () => {
     expect(overriddenPng.equals(darkBaselinePng)).toBe(false)
 
     const freshAfterOverride = await client.render({
-      schemaVersion: COOPER_SCHEMA_VERSION,
+      schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
       previewId: PREVIEW_ID,
       themeMode: 'dark',
       changedFiles: [],
@@ -228,7 +234,7 @@ describeLive('live non-root Docker cooper-worker <-> cooperBridge E2E', () => {
     expect(assertValidPngBase64(freshAfterOverride.renderPngBase64).equals(overriddenPng)).toBe(true)
 
     const staleRejected = await client.applyOverride({
-      schemaVersion: COOPER_SCHEMA_VERSION,
+      schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
       nodeId: 'Screen.kt:16:Column#1',
       file: 'Screen.kt',
       property: 'padding',
@@ -241,7 +247,7 @@ describeLive('live non-root Docker cooper-worker <-> cooperBridge E2E', () => {
     expect(staleRejected.badge.patchOutcome).toBe('CONFLICT_SHA_MISMATCH')
 
     const computedRejected = await client.applyOverride({
-      schemaVersion: COOPER_SCHEMA_VERSION,
+      schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
       nodeId: 'Screen.kt:16:Column#1',
       file: 'Screen.kt',
       property: 'padding',
@@ -254,7 +260,7 @@ describeLive('live non-root Docker cooper-worker <-> cooperBridge E2E', () => {
     expect(computedRejected.badge.patchOutcome).toBe('COMPUTED')
 
     const freshAfterRejections = await client.render({
-      schemaVersion: COOPER_SCHEMA_VERSION,
+      schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
       previewId: PREVIEW_ID,
       themeMode: 'dark',
       changedFiles: [],
@@ -264,12 +270,12 @@ describeLive('live non-root Docker cooper-worker <-> cooperBridge E2E', () => {
     // 5. Dirty working tree after override -> POST /proof/export fails closed with 409
     await expect(
       client.exportProof({
-        schemaVersion: COOPER_SCHEMA_VERSION,
+        schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
         baseSha: renderLight.commitSha,
         prHeadSha: renderLight.commitSha,
         previewIds: [PREVIEW_ID],
         themeModes: ['light'],
       }),
-    ).rejects.toSatisfy((err: unknown) => err instanceof CooperBridgeError && err.httpStatus === 409)
+    ).rejects.toSatisfy((err: unknown) => err instanceof ExternalRendererBridgeError && err.httpStatus === 409)
   }, 120_000)
 })

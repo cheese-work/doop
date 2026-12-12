@@ -2,7 +2,7 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNod
 import { createPortal } from 'react-dom'
 import type { ElementComment, SourceRef } from '../../shared/types'
 import { colorFor } from '../../shared/types'
-import { formatSourceRef } from '../lib/cooperUi'
+import { formatSourceRef } from '../lib/externalRendererUi'
 import { DEFAULT_ROLE_NAME } from '../../shared/agents'
 import { useRoster } from '../hooks/use-roster'
 import { cn } from '@/lib/utils'
