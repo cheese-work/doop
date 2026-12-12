@@ -8,7 +8,7 @@
  */
 import type { LayerNode } from './layers'
 import { useStore } from './store'
-import { useMountDrafts } from './mountDrafts'
+import { mountDraftKey, useMountDrafts } from './mountDrafts'
 
 export const MOUNT_PROTOCOL = 'doop-mount/v1'
 export const MOUNT_SELECTOR_PREFIX = 'mount:'
@@ -17,6 +17,26 @@ export const MOUNT_META_NAME = 'doop-extension-mount'
 export type MountOwnership = 'LOCAL' | 'SHARED_COMPONENT' | 'REPEATED_INSTANCE' | 'SHARED_TOKEN' | 'COMPUTED'
 export type MountPropGroup = 'size_space' | 'visual' | 'typography' | 'text_layout'
 export type MountPropKind = 'text' | 'number' | 'color' | 'select'
+export type MountCapability = 'env' | 'playback'
+export type MountTheme = 'light' | 'dark'
+
+export interface MountEnvState {
+  theme: MountTheme
+  fontScale: number
+}
+
+export interface MountPlaybackState {
+  paused: boolean
+  rate: number
+  frameTimeMs: number
+}
+
+export interface MountInlineEdit {
+  nodeId: string
+  propKey: string
+  initialValue: string
+  value: string
+}
 
 export interface MountBounds {
   x: number
@@ -130,13 +150,28 @@ export interface MountFrameState {
   source: MountSource | null
   sourceStatus: MountSourceStatus
   sourceMessage: string | null
+  sourceDiff: string | null
+  capabilities: MountCapability[]
+  env: MountEnvState
+  playback: MountPlaybackState
+  inlineEdit: MountInlineEdit | null
 }
 
 export type MountToHost =
-  | { type: 'mount:ready'; preview: string; viewport: { width: number; height: number }; badge?: MountBadge }
+  | {
+      type: 'mount:ready'
+      preview: string
+      viewport: { width: number; height: number }
+      badge?: MountBadge
+      capabilities?: MountCapability[]
+      env?: MountEnvState
+      playback?: MountPlaybackState
+    }
   | ({ type: 'mount:source' } & MountSource)
-  | { type: 'mount:sourceApplied'; reqId: string; filePath: string; sha256: string }
+  | { type: 'mount:sourceApplied'; reqId: string; filePath: string; sha256: string; diff?: string }
   | { type: 'mount:sourceError'; reqId: string; filePath: string; message: string }
+  | ({ type: 'mount:env' } & MountEnvState)
+  | ({ type: 'mount:playback' } & MountPlaybackState)
   | { type: 'mount:tree'; revision: number; nodes: MountNode[] }
   | { type: 'mount:selection'; nodeId: string | null; node?: MountNode }
   | { type: 'mount:hover'; nodeId: string | null; bounds?: MountBounds }
@@ -151,10 +186,13 @@ export type HostToMount =
   | { type: 'host:reset'; nodeId?: string; key?: string }
   | { type: 'host:requestSource'; nodeId?: string; filePath?: string }
   | { type: 'host:applySource'; reqId: string; filePath: string; content: string; baseSha256: string }
+  | { type: 'host:setEnv'; theme?: MountTheme; fontScale?: number }
+  | { type: 'host:setPlayback'; paused?: boolean; rate?: number; stepMs?: number; reset?: boolean }
 
 const OWNERSHIPS: readonly string[] = ['LOCAL', 'SHARED_COMPONENT', 'REPEATED_INSTANCE', 'SHARED_TOKEN', 'COMPUTED']
 const GROUPS: readonly string[] = ['size_space', 'visual', 'typography', 'text_layout']
 const KINDS: readonly string[] = ['text', 'number', 'color', 'select']
+const CAPABILITIES: readonly MountCapability[] = ['env', 'playback']
 const MAX_NODES = 5000
 const MAX_DEPTH = 64
 const MAX_SOURCE_CHARS = 1_000_000
@@ -355,6 +393,32 @@ export function parseMountNode(v: unknown, budget = { left: MAX_NODES }, depth =
   return node
 }
 
+function parseCapabilities(v: unknown): MountCapability[] {
+  if (!Array.isArray(v)) return []
+  const out: MountCapability[] = []
+  for (const item of v) {
+    if (typeof item === 'string' && (CAPABILITIES as readonly string[]).includes(item)) {
+      const cap = item as MountCapability
+      if (!out.includes(cap)) out.push(cap)
+    }
+  }
+  return out
+}
+
+function parseEnvState(v: unknown): MountEnvState | null {
+  if (!isObj(v)) return null
+  if (v.theme !== 'light' && v.theme !== 'dark') return null
+  if (!num(v.fontScale) || v.fontScale <= 0 || v.fontScale > 8) return null
+  return { theme: v.theme, fontScale: v.fontScale }
+}
+
+function parsePlaybackState(v: unknown): MountPlaybackState | null {
+  if (!isObj(v) || typeof v.paused !== 'boolean') return null
+  if (!num(v.rate) || v.rate <= 0 || v.rate > 16) return null
+  const frameTimeMs = num(v.frameTimeMs) && v.frameTimeMs >= 0 ? v.frameTimeMs : 0
+  return { paused: v.paused, rate: v.rate, frameTimeMs }
+}
+
 /** A mount → host envelope, or null when it is not a well-formed `doop-mount/v1` message. */
 export function parseMountMessage(data: unknown): MountToHost | null {
   if (!isObj(data) || data.protocol !== MOUNT_PROTOCOL || typeof data.type !== 'string') return null
@@ -362,11 +426,17 @@ export function parseMountMessage(data: unknown): MountToHost | null {
     case 'mount:ready': {
       const vp = isObj(data.viewport) ? data.viewport : null
       const badge = data.badge === undefined ? null : sanitizeBadge(data.badge)
+      const capabilities = parseCapabilities(data.capabilities)
+      const env = data.env === undefined ? null : parseEnvState(data.env)
+      const playback = data.playback === undefined ? null : parsePlaybackState(data.playback)
       return {
         type: 'mount:ready',
         preview: typeof data.preview === 'string' ? data.preview : '',
         viewport: { width: num(vp?.width) ? vp.width : 0, height: num(vp?.height) ? vp.height : 0 },
         ...(badge ? { badge } : {}),
+        ...(capabilities.length > 0 ? { capabilities } : {}),
+        ...(env ? { env } : {}),
+        ...(playback ? { playback } : {}),
       }
     }
     case 'mount:source': {
@@ -388,7 +458,14 @@ export function parseMountMessage(data: unknown): MountToHost | null {
       const sha =
         typeof data.sha256 === 'string' ? data.sha256 : typeof data.newSha256 === 'string' ? data.newSha256 : null
       if (typeof data.reqId !== 'string' || typeof data.filePath !== 'string' || !sha) return null
-      return { type: 'mount:sourceApplied', reqId: data.reqId, filePath: data.filePath, sha256: sha }
+      const diff = typeof data.diff === 'string' && data.diff.length <= MAX_SOURCE_CHARS ? data.diff : undefined
+      return {
+        type: 'mount:sourceApplied',
+        reqId: data.reqId,
+        filePath: data.filePath,
+        sha256: sha,
+        ...(diff !== undefined ? { diff } : {}),
+      }
     }
     case 'mount:sourceError': {
       if (typeof data.reqId !== 'string') return null
@@ -398,6 +475,14 @@ export function parseMountMessage(data: unknown): MountToHost | null {
         filePath: typeof data.filePath === 'string' ? data.filePath : '',
         message: typeof data.message === 'string' ? data.message : 'the source could not be applied',
       }
+    }
+    case 'mount:env': {
+      const env = parseEnvState(data)
+      return env ? { type: 'mount:env', ...env } : null
+    }
+    case 'mount:playback': {
+      const playback = parsePlaybackState(data)
+      return playback ? { type: 'mount:playback', ...playback } : null
     }
     case 'mount:tree': {
       if (!num(data.revision) || !Array.isArray(data.nodes)) return null
@@ -467,6 +552,11 @@ export function emptyMountState(url: string): MountFrameState {
     source: null,
     sourceStatus: 'idle',
     sourceMessage: null,
+    sourceDiff: null,
+    capabilities: [],
+    env: { theme: 'light', fontScale: 1 },
+    playback: { paused: false, rate: 1, frameTimeMs: 0 },
+    inlineEdit: null,
   }
 }
 
@@ -630,6 +720,98 @@ export function resetMountProp(frameId: string, nodeId: string, key?: string): b
   return sendToMount(frameId, { type: 'host:reset', nodeId, ...(key ? { key } : {}) })
 }
 
+/** Update live preview environment (theme / fontScale) when the mount advertises `"env"`. */
+export function setMountEnv(frameId: string, patch: { theme?: MountTheme; fontScale?: number }): boolean {
+  const store = useStore.getState()
+  const st = store.mountFrames[frameId]
+  if (!st || !st.capabilities.includes('env')) return false
+  const next: MountEnvState = {
+    theme: patch.theme === 'light' || patch.theme === 'dark' ? patch.theme : st.env.theme,
+    fontScale: num(patch.fontScale) && patch.fontScale > 0 ? patch.fontScale : st.env.fontScale,
+  }
+  store.patchMountFrame(frameId, { env: next })
+  return sendToMount(frameId, {
+    type: 'host:setEnv',
+    ...(patch.theme !== undefined ? { theme: next.theme } : {}),
+    ...(patch.fontScale !== undefined ? { fontScale: next.fontScale } : {}),
+  })
+}
+
+/** Control live animation playback when the mount advertises `"playback"`. */
+export function setMountPlayback(
+  frameId: string,
+  patch: { paused?: boolean; rate?: number; stepMs?: number; reset?: boolean },
+): boolean {
+  const store = useStore.getState()
+  const st = store.mountFrames[frameId]
+  if (!st || !st.capabilities.includes('playback')) return false
+  const next: MountPlaybackState = {
+    paused: typeof patch.paused === 'boolean' ? patch.paused : st.playback.paused,
+    rate: num(patch.rate) && patch.rate > 0 ? patch.rate : st.playback.rate,
+    frameTimeMs: patch.reset ? 0 : st.playback.frameTimeMs + (num(patch.stepMs) && patch.stepMs > 0 ? patch.stepMs : 0),
+  }
+  store.patchMountFrame(frameId, { playback: next })
+  return sendToMount(frameId, {
+    type: 'host:setPlayback',
+    ...(typeof patch.paused === 'boolean' ? { paused: patch.paused } : {}),
+    ...(num(patch.rate) && patch.rate > 0 ? { rate: patch.rate } : {}),
+    ...(num(patch.stepMs) && patch.stepMs > 0 ? { stepMs: patch.stepMs } : {}),
+    ...(patch.reset ? { reset: true } : {}),
+  })
+}
+
+/** Begin direct canvas inline text editing on the selected LOCAL text node. */
+export function startMountInlineTextEdit(frameId: string): boolean {
+  const store = useStore.getState()
+  const st = store.mountFrames[frameId]
+  if (!st || st.interact) return false
+  const node =
+    st.selectedNode && st.selectedNode.id === st.selectedId ? st.selectedNode : findMountNode(st.nodes, st.selectedId)
+  const propKey = mountTextPropKey(node)
+  if (!node || !propKey) return false
+  const initialValue = String(node.props[propKey]?.value ?? '')
+  const draft = useMountDrafts.getState().drafts[mountDraftKey(frameId, node.id, propKey)]
+  store.patchMountFrame(frameId, {
+    inlineEdit: {
+      nodeId: node.id,
+      propKey,
+      initialValue,
+      value: draft ?? initialValue,
+    },
+  })
+  return true
+}
+
+/** Live-update the active canvas inline text edit and stream `host:setProp`. */
+export function updateMountInlineTextEdit(frameId: string, value: string): void {
+  const store = useStore.getState()
+  const edit = store.mountFrames[frameId]?.inlineEdit
+  if (!edit) return
+  store.patchMountFrame(frameId, { inlineEdit: { ...edit, value } })
+  useMountDrafts.getState().setDraft(frameId, edit.nodeId, edit.propKey, value)
+  setMountProp(frameId, edit.nodeId, edit.propKey, value)
+}
+
+/** Commit the active canvas inline text edit (`Enter` or blur) and close the floating input. */
+export function commitMountInlineTextEdit(frameId: string): void {
+  const store = useStore.getState()
+  const edit = store.mountFrames[frameId]?.inlineEdit
+  if (!edit) return
+  useMountDrafts.getState().setDraft(frameId, edit.nodeId, edit.propKey, edit.value)
+  setMountProp(frameId, edit.nodeId, edit.propKey, edit.value)
+  store.patchMountFrame(frameId, { inlineEdit: null })
+}
+
+/** Cancel the active canvas inline text edit (`Escape`), restoring the pre-edit value via `host:setProp`. */
+export function cancelMountInlineTextEdit(frameId: string): void {
+  const store = useStore.getState()
+  const edit = store.mountFrames[frameId]?.inlineEdit
+  if (!edit) return
+  useMountDrafts.getState().clearDraft(frameId, edit.nodeId, edit.propKey)
+  setMountProp(frameId, edit.nodeId, edit.propKey, edit.initialValue)
+  store.patchMountFrame(frameId, { inlineEdit: null })
+}
+
 /** The banner "Not editable here" is only true for a locked node. A LOCAL prop that refused a value gets a field hint. */
 export function isOwnershipRefusal(r: MountRefusal): boolean {
   return r.code === 'OWNERSHIP_LOCKED' || (r.code !== 'VALIDATION_ERROR' && r.ownership !== 'LOCAL')
@@ -642,7 +824,7 @@ export function applyMountSource(frameId: string, content: string): boolean {
   if (!source || source.readOnly) return false
   const reqId = `req-${++reqCounter}`
   pendingSource.set(reqId, { frameId, filePath: source.filePath, content })
-  store.patchMountFrame(frameId, { sourceStatus: 'applying', sourceMessage: null })
+  store.patchMountFrame(frameId, { sourceStatus: 'applying', sourceMessage: null, sourceDiff: null })
   const sent = sendToMount(frameId, {
     type: 'host:applySource',
     reqId,
@@ -670,10 +852,17 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
   if (!st) return
   switch (msg.type) {
     case 'mount:ready':
-      store.patchMountFrame(frameId, { ready: true, badge: msg.badge ?? null })
+      store.patchMountFrame(frameId, {
+        ready: true,
+        badge: msg.badge ?? null,
+        capabilities: msg.capabilities ?? [],
+        ...(msg.env ? { env: msg.env } : {}),
+        ...(msg.playback ? { playback: msg.playback } : {}),
+      })
       sendToMount(frameId, { type: 'host:requestTree' })
       return
-    case 'mount:source':
+    case 'mount:source': {
+      const sameFile = st.source?.filePath === msg.filePath
       store.patchMountFrame(frameId, {
         source: {
           filePath: msg.filePath,
@@ -684,8 +873,10 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
           readOnly: msg.readOnly,
           ...(msg.applyEndpoint ? { applyEndpoint: msg.applyEndpoint } : {}),
         },
+        ...(sameFile ? {} : { sourceStatus: 'idle', sourceMessage: null, sourceDiff: null }),
       })
       return
+    }
     case 'mount:sourceApplied': {
       const asked = pendingSource.get(msg.reqId)
       pendingSource.delete(msg.reqId)
@@ -696,6 +887,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         source: cur ? { ...cur, content: asked.content, sha256: msg.sha256 } : cur,
         sourceStatus: 'applied',
         sourceMessage: null,
+        sourceDiff: msg.diff && msg.diff.trim().length > 0 ? msg.diff : null,
       })
       useMountDrafts.getState().clearSourceDraft(frameId, asked.filePath, asked.content)
       return
@@ -703,6 +895,14 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
     case 'mount:sourceError':
       pendingSource.delete(msg.reqId)
       store.patchMountFrame(frameId, { sourceStatus: 'error', sourceMessage: msg.message })
+      return
+    case 'mount:env':
+      store.patchMountFrame(frameId, { env: { theme: msg.theme, fontScale: msg.fontScale } })
+      return
+    case 'mount:playback':
+      store.patchMountFrame(frameId, {
+        playback: { paused: msg.paused, rate: msg.rate, frameTimeMs: msg.frameTimeMs },
+      })
       return
     case 'mount:tree': {
       if (msg.revision < st.revision) return
@@ -712,7 +912,12 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
     }
     case 'mount:selection': {
       const node = msg.node ?? findMountNode(st.nodes, msg.nodeId)
-      store.patchMountFrame(frameId, { selectedId: msg.nodeId, selectedNode: node, refusal: null })
+      store.patchMountFrame(frameId, {
+        selectedId: msg.nodeId,
+        selectedNode: node,
+        refusal: null,
+        ...(st.inlineEdit && st.inlineEdit.nodeId !== msg.nodeId ? { inlineEdit: null } : {}),
+      })
       if (msg.nodeId) sendToMount(frameId, { type: 'host:requestSource', nodeId: msg.nodeId })
       /* the host's pick follows, so Layers and the Inspector open on it */
       const picked = store.selectedElement
@@ -780,7 +985,7 @@ export function installMountBridge(): void {
     const left = prev.selectedElement
     const stillHere = !!el && isMountSelector(el.selector) && el.frameId === left?.frameId
     if (!stillHere && left && isMountSelector(left.selector) && s.mountFrames[left.frameId]?.selectedId) {
-      useStore.getState().patchMountFrame(left.frameId, { selectedId: null, selectedNode: null })
+      useStore.getState().patchMountFrame(left.frameId, { selectedId: null, selectedNode: null, inlineEdit: null })
       sendToMount(left.frameId, { type: 'host:select', nodeId: null })
     }
   })
