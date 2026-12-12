@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   ExternalRendererBridgeError,
   createExternalRendererBridgeClient,
+  createScopedRendererClient,
   resolveSourceAtDisplayPoint,
   toNonEditableOverrideBadge,
 } from '../src/lib/externalRendererBridge.ts'
@@ -20,6 +22,7 @@ import {
   TokenPayloadSchema,
   type HealthResponse,
   type OverrideResponse,
+  type ProofFrame,
   type ProofManifest,
   type RenderResponse,
   type SourceRef,
@@ -107,7 +110,23 @@ const SAMPLE_TOKENS: TokenPayload = {
   cornerRadiusDp: { card: 12 },
 }
 
-const SAMPLE_MANIFEST: ProofManifest = {
+/** Independent re-statement of the worker's canonical payload: fixed key order, no `manifestSha256`. */
+function sealManifest(manifest: Omit<ProofManifest, 'manifestSha256'>): ProofManifest {
+  const esc = (v: string) => v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+  const frames = manifest.frames
+    .map(
+      (f) =>
+        `{"previewId":"${esc(f.previewId)}","themeMode":"${esc(f.themeMode)}","pngSha256":"${f.pngSha256}",` +
+        `"imageWidthPx":${f.imageWidthPx},"imageHeightPx":${f.imageHeightPx},"sourceRefsCount":${f.sourceRefsCount}}`,
+    )
+    .join(',')
+  const payload =
+    `{"schemaVersion":"${esc(manifest.schemaVersion)}","baseSha":"${manifest.baseSha}",` +
+    `"prHeadSha":"${manifest.prHeadSha}","dirtyTree":${manifest.dirtyTree},"frames":[${frames}]}`
+  return { ...manifest, manifestSha256: createHash('sha256').update(payload, 'utf8').digest('hex') }
+}
+
+const SAMPLE_MANIFEST: ProofManifest = sealManifest({
   schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
   baseSha: 'cffcd927651d4d967a5b63d91cabed8ac8676c3c',
   prHeadSha: '6a596705d2afe7445585f8c0bd058f15b5b1d9bd',
@@ -122,8 +141,7 @@ const SAMPLE_MANIFEST: ProofManifest = {
       sourceRefsCount: 3,
     },
   ],
-  manifestSha256: SHA_B,
-}
+})
 
 const SAMPLE_HEALTH: HealthResponse = {
   schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
@@ -256,7 +274,7 @@ describe('externalRendererBridge HTTP client against mock worker', () => {
             return sendJson(res, 409, { error: 'dirty working tree' })
           }
           if (body.prHeadSha === 'dirty-flag-200') {
-            return sendJson(res, 200, { ...SAMPLE_MANIFEST, dirtyTree: true })
+            return sendJson(res, 200, sealManifest({ ...SAMPLE_MANIFEST, dirtyTree: true }))
           }
           return sendJson(res, 200, SAMPLE_MANIFEST)
         }
@@ -351,7 +369,7 @@ describe('externalRendererBridge HTTP client against mock worker', () => {
       themeModes: ['light'],
     })
     expect(manifest.dirtyTree).toBe(false)
-    expect(manifest.manifestSha256).toBe(SHA_B)
+    expect(manifest.manifestSha256).toBe(SAMPLE_MANIFEST.manifestSha256)
   })
 
   it('applies OWNED override fast-path and fails closed on every non-OWNED outcome', async () => {
@@ -423,7 +441,10 @@ describe('externalRendererBridge HTTP client against mock worker', () => {
       reason: null,
       updatedSha256: SHA_C,
     }
-    const legacyManifest = { ...SAMPLE_MANIFEST, schemaVersion: unchangedVersion }
+    const legacyManifest = sealManifest({
+      ...SAMPLE_MANIFEST,
+      schemaVersion: unchangedVersion as ProofManifest['schemaVersion'],
+    })
 
     expect(HealthResponseSchema.parse(legacyHealth).schemaVersion).toBe(unchangedVersion)
     expect(PreviewsResponseSchema.parse(legacyPreviews).schemaVersion).toBe(unchangedVersion)
@@ -525,5 +546,158 @@ describe('externalRendererBridge HTTP client against mock worker', () => {
     const slowClient = createExternalRendererBridgeClient({ baseUrl: serverUrl, fetchImpl: slowFetch, timeoutMs: 10 })
     await expect(slowClient.health()).rejects.toBeInstanceOf(ExternalRendererBridgeError)
     await expect(slowClient.health()).rejects.toMatchObject({ code: 'TIMEOUT' })
+  })
+})
+
+describe('exportProof manifest validation (H2)', () => {
+  const PREVIEW_A = 'com.example.ui.ScreenKt.AlphaPreview'
+  const PREVIEW_B = 'com.example.ui.ScreenKt.BetaPreview'
+  const BASE = 'cffcd927651d4d967a5b63d91cabed8ac8676c3c'
+  const HEAD = '6a596705d2afe7445585f8c0bd058f15b5b1d9bd'
+  const REQUEST = {
+    schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
+    baseSha: BASE,
+    prHeadSha: HEAD,
+    previewIds: [PREVIEW_A, PREVIEW_B],
+    themeModes: ['light', 'dark'] as ('light' | 'dark')[],
+  }
+
+  function frame(previewId: string, themeMode: 'light' | 'dark'): ProofFrame {
+    return { previewId, themeMode, pngSha256: SHA_A, imageWidthPx: 600, imageHeightPx: 800, sourceRefsCount: 3 }
+  }
+
+  const FULL_FRAMES: ProofFrame[] = [
+    frame(PREVIEW_A, 'light'),
+    frame(PREVIEW_A, 'dark'),
+    frame(PREVIEW_B, 'light'),
+    frame(PREVIEW_B, 'dark'),
+  ]
+
+  function manifest(overrides: Partial<Omit<ProofManifest, 'manifestSha256'>> = {}): ProofManifest {
+    return sealManifest({
+      schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
+      baseSha: BASE,
+      prHeadSha: HEAD,
+      dirtyTree: false,
+      frames: FULL_FRAMES,
+      ...overrides,
+    })
+  }
+
+  function clientReturning(body: unknown) {
+    const fetchImpl: typeof fetch = () =>
+      Promise.resolve(
+        new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      )
+    return createExternalRendererBridgeClient({ baseUrl: 'http://worker.invalid', fetchImpl })
+  }
+
+  async function expectRejected(body: unknown) {
+    const client = clientReturning(body)
+    let result: unknown
+    let caught: unknown
+    try {
+      result = await client.exportProof(REQUEST)
+    } catch (err) {
+      caught = err
+    }
+    expect(result).toBeUndefined()
+    expect(caught).toBeInstanceOf(ExternalRendererBridgeError)
+    return caught as ExternalRendererBridgeError
+  }
+
+  it('accepts a complete manifest that matches the request (positive control)', async () => {
+    const valid = manifest()
+    await expect(clientReturning(valid).exportProof(REQUEST)).resolves.toEqual(valid)
+  })
+
+  it('accepts frames in a different order than the request (coverage is a set)', async () => {
+    const valid = manifest({ frames: [...FULL_FRAMES].reverse() })
+    await expect(clientReturning(valid).exportProof(REQUEST)).resolves.toEqual(valid)
+  })
+
+  it('rejects a wrong baseSha', async () => {
+    const err = await expectRejected(manifest({ baseSha: 'f'.repeat(40) }))
+    expect(err.message).toMatch(/baseSha/)
+  })
+
+  it('rejects a wrong prHeadSha', async () => {
+    const err = await expectRejected(manifest({ prHeadSha: 'f'.repeat(40) }))
+    expect(err.message).toMatch(/prHeadSha/)
+  })
+
+  it('rejects empty frames', async () => {
+    const err = await expectRejected(manifest({ frames: [] }))
+    expect(err.message).toMatch(/frames/)
+  })
+
+  it('rejects a missing frame', async () => {
+    const err = await expectRejected(manifest({ frames: FULL_FRAMES.slice(0, 3) }))
+    expect(err.message).toMatch(/missing/)
+  })
+
+  it('rejects a duplicated frame', async () => {
+    const err = await expectRejected(manifest({ frames: [...FULL_FRAMES.slice(0, 3), frame(PREVIEW_B, 'light')] }))
+    expect(err.message).toMatch(/duplicate/)
+  })
+
+  it('rejects an extra (unrequested) frame', async () => {
+    const err = await expectRejected(
+      manifest({ frames: [...FULL_FRAMES, frame('com.example.ui.ScreenKt.Other', 'light')] }),
+    )
+    expect(err.message).toMatch(/unrequested/)
+  })
+
+  it('rejects a bad manifestSha256', async () => {
+    const err = await expectRejected({ ...manifest(), manifestSha256: SHA_C })
+    expect(err.message).toMatch(/manifestSha256/)
+  })
+
+  it('rejects a manifest whose body was altered after hashing', async () => {
+    const sealed = manifest()
+    const tampered = { ...sealed, frames: sealed.frames.map((f, i) => (i === 0 ? { ...f, pngSha256: SHA_B } : f)) }
+    const err = await expectRejected(tampered)
+    expect(err.message).toMatch(/manifestSha256/)
+  })
+
+  it('rejects the response when the active canvas changed while the request was in flight', async () => {
+    let active: string | undefined = 'canvas-1'
+    const fetchImpl: typeof fetch = () => {
+      active = 'canvas-2' // the user switches canvases while the worker is exporting
+      return Promise.resolve(
+        new Response(JSON.stringify(manifest()), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      )
+    }
+    const client = createScopedRendererClient({
+      baseUrl: 'http://worker.invalid',
+      canvasId: 'canvas-1',
+      fetchImpl,
+      getActiveCanvasId: () => active,
+    })
+    let result: unknown
+    let caught: unknown
+    try {
+      result = await client.exportProof(REQUEST)
+    } catch (err) {
+      caught = err
+    }
+    expect(result).toBeUndefined()
+    expect(caught).toBeInstanceOf(ExternalRendererBridgeError)
+    expect((caught as ExternalRendererBridgeError).message).toMatch(/canvas/i)
+  })
+
+  it('returns the manifest when the canvas stays active for the whole request', async () => {
+    const valid = manifest()
+    const fetchImpl: typeof fetch = () =>
+      Promise.resolve(
+        new Response(JSON.stringify(valid), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+      )
+    const client = createScopedRendererClient({
+      baseUrl: 'http://worker.invalid',
+      canvasId: 'canvas-1',
+      fetchImpl,
+      getActiveCanvasId: () => 'canvas-1',
+    })
+    await expect(client.exportProof(REQUEST)).resolves.toEqual(valid)
   })
 })
