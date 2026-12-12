@@ -84,7 +84,10 @@ const { TooltipProvider } = await import('../src/components/ui/tooltip')
 
 const PNG_LIGHT = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
 const PNG_DARK = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
-const PNG_UPDATED = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPj/HwADBwIAMCbHYQAAAABJRU5ErkJggg=='
+/* PNG the worker's /override returns: it renders its own last preview, not the edited one (CHE-12144). Never painted. */
+const PNG_OTHER = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPj/HwADBwIAMCbHYQAAAABJRU5ErkJggg=='
+/* PNG the worker's /render returns for the edited preview after an OWNED override */
+const PNG_RENDERED = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/58BAAUAAf9X4JkAAAAASUVORK5CYII='
 const SHA_INITIAL = 'a'.repeat(64)
 const SHA_UPDATED = 'b'.repeat(64)
 
@@ -125,7 +128,8 @@ const SAMPLE_TOKENS: TokenPayload = TokenPayloadSchema.parse({
   cornerRadiusDp: { card: 12 },
 })
 
-function makeRenderResponse(themeMode: 'light' | 'dark'): RenderResponse {
+function makeRenderResponse(themeMode: 'light' | 'dark', options: { edited?: boolean } = {}): RenderResponse {
+  const edited = options.edited ?? false
   return {
     schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
     commitSha: '1111111111111111111111111111111111111111',
@@ -133,9 +137,10 @@ function makeRenderResponse(themeMode: 'light' | 'dark'): RenderResponse {
     previewId: 'com.example.ui.ScreenKt.BurstPreview',
     themeMode,
     imageWidthPx: 600,
-    imageHeightPx: 800,
-    renderPngBase64: themeMode === 'dark' ? PNG_DARK : PNG_LIGHT,
+    imageHeightPx: edited ? 820 : 800,
+    renderPngBase64: edited ? PNG_RENDERED : themeMode === 'dark' ? PNG_DARK : PNG_LIGHT,
     sourceRefs: [OUTER_REF, CARD_REF],
+    fileSha256ByPath: { [CARD_REF.file]: edited ? SHA_UPDATED : SHA_INITIAL },
     telemetry: {
       schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
       syncMs: 12,
@@ -160,6 +165,11 @@ let workerBaseUrl: string
 let nextOverrideOutcome: PatchOutcome = 'OWNED'
 let failRenderPreviewId: string | null = null
 let lastRenderRequest: { themeMode?: string } | null = null
+let renderRequests: Array<Record<string, unknown>> = []
+let overrideApplied = false
+/* Test hooks for the fake /render: hold the response, or answer with a custom status/body */
+let renderGate: Promise<void> | null = null
+let renderReply: { status: number; body: unknown } | null = null
 let lastOverrideRequest: { property?: string; value?: string; nodeId?: string } | null = null
 
 async function readBody(req: http.IncomingMessage): Promise<string> {
@@ -184,6 +194,13 @@ beforeAll(async () => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8')
     if (req.method === 'POST' && req.url === '/render') {
       lastRenderRequest = { themeMode: String(body.themeMode ?? '') }
+      renderRequests.push(body)
+      if (renderGate) await renderGate
+      if (renderReply) {
+        res.statusCode = renderReply.status
+        res.end(JSON.stringify(renderReply.body))
+        return
+      }
       if (failRenderPreviewId === '*' || (failRenderPreviewId && body.previewId === failRenderPreviewId)) {
         res.statusCode = 500
         res.end(JSON.stringify({ error: 'worker render failed' }))
@@ -191,7 +208,7 @@ beforeAll(async () => {
       }
       const mode = body.themeMode === 'dark' ? 'dark' : 'light'
       res.statusCode = 200
-      res.end(JSON.stringify(makeRenderResponse(mode)))
+      res.end(JSON.stringify(makeRenderResponse(mode, { edited: overrideApplied })))
       return
     }
     if (req.method === 'POST' && req.url === '/override') {
@@ -201,12 +218,13 @@ beforeAll(async () => {
         nodeId: String(body.nodeId ?? ''),
       }
       if (nextOverrideOutcome === 'OWNED') {
+        overrideApplied = true
         res.statusCode = 200
         res.end(
           JSON.stringify({
             schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
             status: 'APPLIED',
-            renderPngBase64: PNG_UPDATED,
+            renderPngBase64: PNG_OTHER,
             overrideFastPathMs: 84.2,
             patchOutcome: 'OWNED',
             reason: null,
@@ -299,6 +317,10 @@ describe('External Renderer V0.5 Slice 2 UI panels', () => {
     nextOverrideOutcome = 'OWNED'
     failRenderPreviewId = null
     lastRenderRequest = null
+    renderRequests = []
+    overrideApplied = false
+    renderGate = null
+    renderReply = null
     lastOverrideRequest = null
     const { canvas } = makeCanvas()
     useStore.getState().setCanvas(canvas)
@@ -509,7 +531,9 @@ describe('External Renderer V0.5 Slice 2 UI panels', () => {
     setInputValue(paddingInput, '24')
     await act(async () => {
       applyBtn.click()
-      await new Promise((r) => setTimeout(r, 40))
+      await vi.waitFor(() =>
+        expect(useStore.getState().externalRendererFramesById['f-compose']?.renderPngBase64).toBe(PNG_RENDERED),
+      )
     })
 
     expect(lastOverrideRequest).toEqual({
@@ -519,7 +543,8 @@ describe('External Renderer V0.5 Slice 2 UI panels', () => {
     })
     expect(paddingInput.value).toBe('24.dp')
     const afterOwned = useStore.getState().externalRendererFramesById['f-compose']!
-    expect(afterOwned.renderPngBase64).toBe(PNG_UPDATED)
+    /* The painted PNG comes from the follow-up /render of the edited preview, not from /override (CHE-12144) */
+    expect(afterOwned.renderPngBase64).toBe(PNG_RENDERED)
     expect(afterOwned.fileSha256ByPath[CARD_REF.file]).toBe(SHA_UPDATED)
     expect(afterOwned.appliedOverridesByNodeId[CARD_REF.nodeId]?.padding).toBe('24.dp')
     expect(container.querySelector('[data-testid="external-renderer-fast-path-ms"]')?.textContent).toContain('84 ms')
@@ -551,7 +576,9 @@ describe('External Renderer V0.5 Slice 2 UI panels', () => {
     })
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="external-renderer-apply-alignment"]')!.click()
-      await new Promise((r) => setTimeout(r, 40))
+      /* OWNED: wait for the follow-up /render too, so it cannot land inside the next step */
+      await vi.waitFor(() => expect(renderRequests).toHaveLength(2))
+      await new Promise((r) => setTimeout(r, 100))
     })
     expect(lastOverrideRequest).toEqual({
       property: 'alignment',
@@ -590,10 +617,126 @@ describe('External Renderer V0.5 Slice 2 UI panels', () => {
 
       /* Local PNG, SHA, and appliedOverrides stay untouched */
       const live = useStore.getState().externalRendererFramesById['f-compose']!
-      expect(live.renderPngBase64).toBe(PNG_UPDATED)
+      expect(live.renderPngBase64).toBe(PNG_RENDERED)
       expect(live.fileSha256ByPath[CARD_REF.file]).toBe(SHA_UPDATED)
       expect(live.appliedOverridesByNodeId[CARD_REF.nodeId]?.padding).toBe('24.dp')
     }
+  })
+
+  describe('Apply re-renders the edited preview (CHE-12144)', () => {
+    const TARGET_PREVIEW_ID = 'com.example.ui.ScreenKt.BurstPreview'
+
+    async function applyPadding(value: string, settle: () => void | Promise<void>) {
+      const { composeFrame } = makeCanvas()
+      act(() =>
+        root.render(
+          <TooltipProvider>
+            <ElementPanel frame={composeFrame} selector={externalRendererSelectorForNode(CARD_REF.nodeId)} />
+          </TooltipProvider>,
+        ),
+      )
+      setInputValue(
+        container.querySelector<HTMLInputElement>('[data-testid="external-renderer-override-padding"]')!,
+        value,
+      )
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('[data-testid="external-renderer-apply-padding"]')!.click()
+        await Promise.resolve()
+      })
+      /* Poll in short act() slices: React state set inside one long async act() is not flushed to the DOM until it ends */
+      const deadline = Date.now() + 10_000
+      for (;;) {
+        try {
+          await settle()
+          return
+        } catch (err) {
+          if (Date.now() > deadline) throw err
+          await act(async () => {
+            await new Promise((r) => setTimeout(r, 25))
+          })
+        }
+      }
+    }
+
+    const errorText = () =>
+      container.querySelector('[data-testid="external-renderer-override-error"]')?.textContent ?? null
+
+    it('T1: paints the /render PNG of the edited preview, never the PNG /override returns for another preview', async () => {
+      await applyPadding('24.dp', () =>
+        expect(useStore.getState().externalRendererFramesById['f-compose']?.renderPngBase64).not.toBe(PNG_LIGHT),
+      )
+
+      expect(renderRequests).toHaveLength(1)
+      expect(renderRequests[0]).toMatchObject({
+        previewId: TARGET_PREVIEW_ID,
+        themeMode: 'light',
+        changedFiles: [CARD_REF.file],
+      })
+      const live = useStore.getState().externalRendererFramesById['f-compose']!
+      expect(live.renderPngBase64).not.toBe(PNG_OTHER)
+      expect(live.renderPngBase64).toBe(PNG_RENDERED)
+      expect(live.previewId).toBe(TARGET_PREVIEW_ID)
+      expect(live.imageHeightPx).toBe(820)
+      expect(live.sourceRefs).toEqual([OUTER_REF, CARD_REF])
+      expect(live.fileSha256ByPath[CARD_REF.file]).toBe(SHA_UPDATED)
+      expect(live.appliedOverridesByNodeId[CARD_REF.nodeId]?.padding).toBe('24.dp')
+      expect(errorText()).toBeNull()
+    })
+
+    it('T2: keeps the old PNG, the new SHA and the applied override when /render fails after a successful override', async () => {
+      renderReply = { status: 500, body: { error: 'worker render failed' } }
+      await applyPadding('24.dp', () => expect(errorText()).toMatch(/preview refresh failed/))
+
+      const live = useStore.getState().externalRendererFramesById['f-compose']!
+      expect(live.renderPngBase64).toBe(PNG_LIGHT)
+      expect(live.fileSha256ByPath[CARD_REF.file]).toBe(SHA_UPDATED)
+      expect(live.appliedOverridesByNodeId[CARD_REF.nodeId]?.padding).toBe('24.dp')
+      expect(errorText()).toMatch(/Override applied; preview refresh failed: .+ The next poll will retry\./)
+      expect(container.textContent).not.toContain('Override failed')
+      expect(
+        container.querySelector<HTMLButtonElement>('[data-testid="external-renderer-apply-padding"]')!.disabled,
+      ).toBe(false)
+    })
+
+    it('T3: skips the paint without an error when a newer generation owns the frame while /render is in flight', async () => {
+      let release!: () => void
+      let released = false
+      renderGate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const pending = applyPadding('24.dp', async () => {
+        if (renderRequests.length === 0) throw new Error('waiting for /render')
+        if (!released) {
+          released = true
+          useStore.getState().bumpExternalRendererGeneration()
+          release()
+          /* no positive signal exists for a skipped paint: give the released response time to land */
+          await act(async () => {
+            await new Promise((r) => setTimeout(r, 300))
+          })
+        }
+      })
+      await pending
+
+      const live = useStore.getState().externalRendererFramesById['f-compose']!
+      expect(live.renderPngBase64).toBe(PNG_LIGHT)
+      expect(live.fileSha256ByPath[CARD_REF.file]).toBe(SHA_UPDATED)
+      expect(errorText()).toBeNull()
+    })
+
+    it('T4: treats a /render response for another previewId as a refresh failure and does not paint it', async () => {
+      renderReply = {
+        status: 200,
+        body: { ...makeRenderResponse('light', { edited: true }), previewId: 'com.example.ui.ScreenKt.OtherPreview' },
+      }
+      await applyPadding('24.dp', () => expect(errorText()).toMatch(/preview refresh failed/))
+
+      const live = useStore.getState().externalRendererFramesById['f-compose']!
+      expect(live.renderPngBase64).toBe(PNG_LIGHT)
+      expect(live.previewId).toBe(TARGET_PREVIEW_ID)
+      expect(errorText()).toMatch(/preview refresh failed/)
+      expect(container.textContent).not.toContain('Override failed')
+    })
   })
 
   it('displays Compose sourceRef layer tree in LayersPanel while preserving HTML frame layers', async () => {

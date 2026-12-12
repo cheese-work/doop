@@ -746,6 +746,7 @@ describe('External Renderer scoped adapters, live poll, digest chain, and Connec
   it('connects, syncs, polls, toggles theme, and applies overrides against an unchanged legacy v0.5.0 worker', async () => {
     const unchangedVersion = ['coo', 'per', '.v0.5.0'].join('')
     const seenPostVersions: Array<{ path: string; schemaVersion: unknown }> = []
+    let overridden = false
     let revision = 1
     let updatedAtEpochMs = 1000
 
@@ -816,7 +817,7 @@ describe('External Renderer scoped adapters, live poll, digest chain, and Connec
             ...makeRender({
               themeMode: parsedBody.themeMode ?? 'light',
               png: parsedBody.themeMode === 'dark' ? PNG_3 : PNG_1,
-              sha: SHA_1,
+              sha: overridden ? SHA_2 : SHA_1,
             }),
             schemaVersion: unchangedVersion,
             telemetry: {
@@ -827,6 +828,7 @@ describe('External Renderer scoped adapters, live poll, digest chain, and Connec
           { status: 200 },
         )
       }
+      overridden = true
       return new Response(
         JSON.stringify({
           schemaVersion: unchangedVersion,
@@ -898,7 +900,10 @@ describe('External Renderer scoped adapters, live poll, digest chain, and Connec
 
     expect(seenPostVersions.length).toBeGreaterThanOrEqual(4)
     expect(seenPostVersions.every((call) => call.schemaVersion === unchangedVersion)).toBe(true)
-    expect(useStore.getState().externalRendererFrames()['f-live-1']?.fileSha256ByPath[NODE_REF.file]).toBe(SHA_2)
+    /* The edited preview is re-rendered after /override, so the digest arrives with that follow-up /render (CHE-12144) */
+    await vi.waitFor(() =>
+      expect(useStore.getState().externalRendererFrames()['f-live-1']?.fileSha256ByPath[NODE_REF.file]).toBe(SHA_2),
+    )
 
     controller.disconnect()
   })
