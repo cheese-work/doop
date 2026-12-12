@@ -68,9 +68,9 @@ import { ZOOM_DRAG_MIN, ZOOM_TOOL_STEP, zoomAtPoint, zoomToBox } from '../lib/zo
 
 const MIN_ZOOM = 0.08
 const MAX_ZOOM = 16
-/* Settled world layout zoom cap: 3x keeps text and vector edges sharp at 300%+
-   without rasterizing massive (16^2 = 256x area) iframe surfaces on zoom. */
-const MAX_LAYOUT_ZOOM = 3
+/* Settled world layout zoom cap: 2x keeps text and vector edges crisp on HiDPI
+   without rasterizing massive (3^2..16^2x area) iframe surfaces on zoom. */
+const MAX_LAYOUT_ZOOM = 2
 
 /* The Comment tool's cursor wins over everything under the stage — frames
    included, like the Hand tool's grab — except inside the comment UI itself
@@ -480,6 +480,11 @@ export const Stage = memo(function Stage({
       if (s.viewport === prev.viewport) return
       apply(s.viewport, false)
       if (ref.current) sendViewport(s.viewport, stageSizeRef.current)
+      /* zooming back out to <= 1x: drop world.style.zoom to 1 so Chromium doesn't
+         keep compositing a zoomed-in layer all the way down to fit-all */
+      if (s.viewport.zoom < prev.viewport.zoom && layoutZoomRef.current > 1 && s.viewport.zoom <= 1) {
+        setLayoutZoom(1)
+      }
       const defer = (currentPageCanvas()?.frames.length ?? 0) > 8
       window.clearTimeout(zoomSettle)
       zoomSettle = window.setTimeout(
