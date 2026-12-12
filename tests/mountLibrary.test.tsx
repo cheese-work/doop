@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { MountLibrary, MountUnwiredBanner } from '../src/components/MountLibrary'
-import { MOUNT_MODIFIERS, buildWiringPayload, wireWithAgent } from '../src/lib/mountLibrary'
+import { MOUNT_MODIFIERS, acknowledgeWired, buildWiringPayload, wireWithAgent } from '../src/lib/mountLibrary'
 import {
   MOUNT_PROTOCOL,
   emptyMountState,
@@ -141,7 +141,7 @@ describe('CHE-12505 library', () => {
     expect(container.textContent).toContain('Component inserted in preview only')
   })
 
-  it('(c) Wire with Agent emits the structured payload and marks the node wired', () => {
+  it('(c) Wire with Agent emits the structured payload and stays Unwired until acknowledged', () => {
     useStore.setState({
       mountFrames: {
         f1: {
@@ -165,6 +165,8 @@ describe('CHE-12505 library', () => {
     const payload = wireWithAgent('f1', 'n1')
     expect(payload?.componentFqn).toBe('ui.Card')
     expect((handler.mock.calls[0]![0] as CustomEvent).detail).toEqual(payload)
+    expect(useStore.getState().mountFrames.f1!.wired).not.toContain('n1')
+    acknowledgeWired('f1', 'n1')
     expect(useStore.getState().mountFrames.f1!.wired).toContain('n1')
     window.removeEventListener('doop:wire-with-agent', handler)
   })
