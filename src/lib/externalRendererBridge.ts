@@ -137,6 +137,8 @@ export interface ExternalRendererBridgeClientOptions {
   baseUrl: string
   fetchImpl?: typeof fetch
   timeoutMs?: number
+  /** Called after a proof response arrives; throws when the response no longer belongs to the active scope. */
+  assertScopeActive?: () => void
 }
 
 export interface ExternalRendererBridgeClient {
@@ -173,14 +175,15 @@ export function createScopedRendererClient(options: ScopedRendererClientOptions)
     throw new ExternalRendererBridgeError('HTTP_ERROR', 'External renderer connection is missing canvas scope.')
   }
   const baseFetch = options.fetchImpl ?? globalThis.fetch
+  const canvasChangedError = (message: string) => new ExternalRendererBridgeError('HTTP_ERROR', message)
+  const isCanvasActive = () => {
+    if (!options.getActiveCanvasId) return true
+    const active = options.getActiveCanvasId()
+    return Boolean(active) && active === canvasId
+  }
   const scopedFetch: typeof fetch = (input, init) => {
-    if (options.getActiveCanvasId) {
-      const active = options.getActiveCanvasId()
-      if (!active || active !== canvasId) {
-        return Promise.reject(
-          new ExternalRendererBridgeError('HTTP_ERROR', 'Active canvas changed; cancelled external renderer request.'),
-        )
-      }
+    if (!isCanvasActive()) {
+      return Promise.reject(canvasChangedError('Active canvas changed; cancelled external renderer request.'))
     }
     const headers = new Headers(init?.headers)
     headers.set('X-Canvas-Id', canvasId)
@@ -190,7 +193,73 @@ export function createScopedRendererClient(options: ScopedRendererClientOptions)
     baseUrl: options.baseUrl ?? EXTERNAL_RENDERER_PROXY_BASE,
     fetchImpl: scopedFetch,
     timeoutMs: options.timeoutMs,
+    assertScopeActive: () => {
+      if (!isCanvasActive()) {
+        throw canvasChangedError('Active canvas changed during the request; discarded external renderer response.')
+      }
+    },
   })
+}
+
+/** Same escaping as the worker's canonical payload: only backslash and double quote. */
+function escapeCanonicalJson(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+}
+
+/** Canonical manifest payload (fixed key order, `manifestSha256` excluded) that the worker hashes. */
+function canonicalManifestPayload(manifest: ProofManifest): string {
+  const frames = manifest.frames
+    .map(
+      (f) =>
+        `{"previewId":"${escapeCanonicalJson(f.previewId)}","themeMode":"${escapeCanonicalJson(f.themeMode)}",` +
+        `"pngSha256":"${f.pngSha256}","imageWidthPx":${f.imageWidthPx},"imageHeightPx":${f.imageHeightPx},` +
+        `"sourceRefsCount":${f.sourceRefsCount}}`,
+    )
+    .join(',')
+  return (
+    `{"schemaVersion":"${escapeCanonicalJson(manifest.schemaVersion)}","baseSha":"${manifest.baseSha}",` +
+    `"prHeadSha":"${manifest.prHeadSha}","dirtyTree":${manifest.dirtyTree},"frames":[${frames}]}`
+  )
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+function rejectManifest(reason: string): never {
+  throw new ExternalRendererBridgeError('INVALID_SCHEMA', `POST /proof/export manifest rejected: ${reason}`)
+}
+
+/** Fail closed unless the manifest matches the request, covers exactly previewIds x themeModes, and hashes right. */
+async function assertManifestMatchesRequest(request: ProofExportRequest, manifest: ProofManifest): Promise<void> {
+  if (manifest.baseSha !== request.baseSha) rejectManifest('baseSha differs from the request')
+  if (manifest.prHeadSha !== request.prHeadSha) rejectManifest('prHeadSha differs from the request')
+  if (manifest.frames.length === 0) rejectManifest('frames are empty')
+
+  const keyOf = (previewId: string, themeMode: string) => JSON.stringify([previewId, themeMode])
+  const expected = new Set<string>()
+  for (const previewId of request.previewIds) {
+    for (const themeMode of request.themeModes) expected.add(keyOf(previewId, themeMode))
+  }
+  const seen = new Set<string>()
+  for (const frame of manifest.frames) {
+    const key = keyOf(frame.previewId, frame.themeMode)
+    if (seen.has(key)) rejectManifest(`duplicate frame ${frame.previewId} (${frame.themeMode})`)
+    seen.add(key)
+    if (!expected.has(key)) rejectManifest(`unrequested frame ${frame.previewId} (${frame.themeMode})`)
+  }
+  for (const key of expected) {
+    if (!seen.has(key)) {
+      const [previewId, themeMode] = JSON.parse(key) as [string, string]
+      rejectManifest(`missing frame ${previewId} (${themeMode})`)
+    }
+  }
+
+  const recomputed = await sha256Hex(canonicalManifestPayload(manifest))
+  if (recomputed !== manifest.manifestSha256.toLowerCase()) {
+    rejectManifest('manifestSha256 does not match the recomputed canonical hash')
+  }
 }
 
 function parseSchema<T>(
@@ -317,6 +386,8 @@ export function createExternalRendererBridgeClient(
       if (manifest.dirtyTree) {
         throw new ExternalRendererBridgeError('HTTP_ERROR', 'POST /proof/export refused dirty working tree', 409)
       }
+      await assertManifestMatchesRequest(validated, manifest)
+      options.assertScopeActive?.()
       return manifest
     },
   }
