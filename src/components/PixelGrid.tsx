@@ -8,7 +8,8 @@ const PIXEL_GRID_FROM = 3
 const PIXEL_GRID_FULL = 5
 
 export function pixelGridOpacity(zoom: number): number {
-  return Math.min(1, Math.max(0, (zoom - PIXEL_GRID_FROM) / (PIXEL_GRID_FULL - PIXEL_GRID_FROM)))
+  const raw = Math.min(1, Math.max(0, (zoom - PIXEL_GRID_FROM) / (PIXEL_GRID_FULL - PIXEL_GRID_FROM)))
+  return Math.round(raw * 4) / 4
 }
 
 const activeFramePixelGrids = new Set<HTMLElement>()
@@ -53,7 +54,7 @@ export function PixelGrid({ layoutZoom }: { layoutZoom: number }) {
       ref={ref}
       hidden
       data-pixel-grid="frame"
-      className="pointer-events-none absolute inset-0"
+      className="pointer-events-none absolute inset-0 will-change-[opacity]"
       style={{ ...pixelGridLines(1 / layoutZoom), backgroundSize: '1px 1px', opacity: 0 }}
     />
   )
