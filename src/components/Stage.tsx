@@ -526,6 +526,7 @@ export const Stage = memo(function Stage({
   /* a new layout zoom lands in the same commit as the frames' counter-zoom
      (FrameView), so no paint sees one without the other */
   useLayoutEffect(() => {
+    const rezooming = layoutZoomRef.current !== layoutZoom
     layoutZoomRef.current = layoutZoom
     const world = worldRef.current
     if (!world) return
@@ -533,11 +534,13 @@ export const Stage = memo(function Stage({
        transition (a peer's cursor glides between positions) would animate
        from its old-zoom value while the world itself snaps, so it jumped
        off its spot and slid back. Transitions are off for this one change. */
-    world.dataset.rezoom = ''
+    if (rezooming) world.dataset.rezoom = ''
     world.style.zoom = String(layoutZoom)
     world.style.transform = worldTransform(useStore.getState().viewport, layoutZoom)
-    void world.offsetWidth
-    delete world.dataset.rezoom
+    if (rezooming) {
+      void world.offsetWidth
+      delete world.dataset.rezoom
+    }
   }, [layoutZoom])
 
   /* following a peer: whenever their camera (or, lacking one, their cursor)

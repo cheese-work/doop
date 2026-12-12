@@ -901,6 +901,7 @@ export const FrameView = memo(function FrameView({
         }),
       )
     }
+    if (!keepIframe) return
     function onMsg(ev: MessageEvent) {
       const win = iframeRef.current?.contentWindow
       if (ev.data?.type === 'doop:frame-ready' && win && ev.source === win) {
@@ -932,7 +933,7 @@ export const FrameView = memo(function FrameView({
       keyPort.current?.close()
       keyPort.current = null
     }
-  }, [frame.id])
+  }, [frame.id, keepIframe])
   /* the runtime insets its body by the margin once the iframe has grown by it */
   useLayoutEffect(() => {
     if (runtimeReady) iframeRef.current?.contentWindow?.postMessage({ type: 'doop:bleed', px: bleed }, '*')
@@ -1450,6 +1451,7 @@ export const FrameView = memo(function FrameView({
   }, [externalFrame, runtimeReady, wantedSel, probeSel, frame.id, html, frame.html])
 
   useEffect(() => {
+    if (!keepIframe) return
     function onMsg(ev: MessageEvent) {
       if (ev.source !== iframeRef.current?.contentWindow) return
       if (ev.data?.type === 'doop:probe-result' && ev.data.reqId === probeReq.current) {
@@ -1571,7 +1573,7 @@ export const FrameView = memo(function FrameView({
     }
     window.addEventListener('message', onMsg)
     return () => window.removeEventListener('message', onMsg)
-  }, [frame.id])
+  }, [frame.id, keepIframe])
 
   /* Esc dismisses popovers (edit mode has its own Esc path inside the iframe) */
   useEffect(() => {
@@ -1696,6 +1698,7 @@ export const FrameView = memo(function FrameView({
 
   /* serialized edits stream out of the iframe; save through the human path */
   useEffect(() => {
+    if (!keepIframe) return
     function saveEdited(edited: string, discrete: boolean) {
       // The runtime already has this document. Echoing it through the HTML
       // throttle can overwrite a newer style edit still waiting to save.
@@ -1754,7 +1757,7 @@ export const FrameView = memo(function FrameView({
     }
     window.addEventListener('message', onMsg)
     return () => window.removeEventListener('message', onMsg)
-  }, [frame.id])
+  }, [frame.id, keepIframe])
 
   /* deselecting the frame ends the edit session. Selection lives in the
      store and the iframe has to be told, so this is a sync with an external

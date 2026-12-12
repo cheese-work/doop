@@ -249,6 +249,11 @@ function visibleRows(
   return rows
 }
 
+/* Window flat unexpanded frame lists above this count so dense canvases mount only visible layer rows. */
+const LAYER_ROW_H = 28
+const LAYER_WINDOW_THRESHOLD = 48
+const LAYER_OVERSCAN = 8
+
 /** The Layers rail: every frame on the canvas, opening into the element tree
  *  of its HTML. Selection runs both ways — a row selects the element in the
  *  frame, a click in the frame highlights its row. */
@@ -303,6 +308,9 @@ export function LayersPanel({
   const [drag, setDrag] = useState<VisibleRow | null>(null)
   const [drop, setDrop] = useState<Drop | null>(null)
   const rowsRef = useRef<VisibleRow[]>([])
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const [scrollTop, setScrollTop] = useState(0)
+  const [viewportH, setViewportH] = useState(960)
   const didDrag = useRef(false)
 
   /* the selected frame opens on its own, and a selection made inside a frame
@@ -362,6 +370,40 @@ export function LayersPanel({
   useEffect(() => {
     rowsRef.current = rows
   }, [rows])
+  const windowing =
+    rows.length > LAYER_WINDOW_THRESHOLD &&
+    !q &&
+    expanded.size === 0 &&
+    !drag &&
+    rows.every((r) => r.kind === 'frame' && !r.empty)
+  useEffect(() => {
+    if (!windowing) return
+    const el = bodyRef.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setViewportH(el.clientHeight || 960))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [windowing])
+  useEffect(() => {
+    if (!windowing || !selectedId) return
+    const el = bodyRef.current
+    if (!el) return
+    const idx = rows.findIndex((r) => r.kind === 'frame' && r.frame.id === selectedId)
+    if (idx < 0) return
+    const rowTop = idx * LAYER_ROW_H
+    const rowBottom = rowTop + LAYER_ROW_H
+    let nextTop = el.scrollTop
+    if (rowTop < nextTop) nextTop = rowTop
+    else if (rowBottom > nextTop + (el.clientHeight || 960)) nextTop = rowBottom - (el.clientHeight || 960)
+    if (nextTop !== el.scrollTop) el.scrollTop = nextTop
+    const raf = requestAnimationFrame(() => setScrollTop(el.scrollTop))
+    return () => cancelAnimationFrame(raf)
+  }, [windowing, selectedId, rows])
+  const startIdx = windowing ? Math.max(0, Math.floor(scrollTop / LAYER_ROW_H) - LAYER_OVERSCAN) : 0
+  const endIdx = windowing
+    ? Math.min(rows.length, Math.ceil((scrollTop + viewportH) / LAYER_ROW_H) + LAYER_OVERSCAN)
+    : rows.length
+  const visibleSlice = windowing ? rows.slice(startIdx, endIdx) : rows
   const currentKey = selectedElement ? rowKey(selectedElement.frameId, selectedElement.selector) : selectedId
 
   /* a layer row opens the element properties panel; a frame row closes it
@@ -686,9 +728,11 @@ export function LayersPanel({
             </span>
           </div>
           <PanelBody
+            ref={bodyRef}
             className={cn('px-2 pb-2 outline-none', drag && 'cursor-grabbing')}
             role="tree"
             tabIndex={0}
+            onScroll={windowing ? (e) => setScrollTop(e.currentTarget.scrollTop) : undefined}
             onKeyDown={onKeyDown}
             onClickCapture={(e) => {
               if (!didDrag.current) return
@@ -704,7 +748,8 @@ export function LayersPanel({
                 {t('panels.layersNoMatch', { query: query.trim() })}
               </div>
             )}
-            {rows.map((row) =>
+            {windowing && startIdx > 0 && <div aria-hidden style={{ height: startIdx * LAYER_ROW_H }} />}
+            {visibleSlice.map((row) =>
               row.kind === 'frame' ? (
                 <FrameRow
                   key={row.key}
@@ -729,6 +774,9 @@ export function LayersPanel({
                   onPointerDown={(e) => onRowPointerDown(e, row)}
                 />
               ),
+            )}
+            {windowing && endIdx < rows.length && (
+              <div aria-hidden style={{ height: (rows.length - endIdx) * LAYER_ROW_H }} />
             )}
             {drop?.key === ROOT_KEY && (
               <div aria-hidden className="pointer-events-none mx-1.5 h-0.5 rounded-full bg-brand" />
