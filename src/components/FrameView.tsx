@@ -2114,14 +2114,20 @@ export const FrameView = memo(function FrameView({
             {/* Compose PNG preview surface + normalized bounds hit-test overlay (keeps HTML iframe untouched) */}
             {mountUrl ? (
               <div data-testid="mount-surface" className="relative size-full">
-                <NeutralMountFrame
-                  frameId={frame.id}
-                  url={mountUrl}
-                  title={frame.name}
-                  width={frame.width}
-                  height={frame.height}
-                  layoutZoom={layoutZoom}
-                />
+                {(mounted || selected) && (
+                  <NeutralMountFrame
+                    key={mountUrl}
+                    frameId={frame.id}
+                    url={mountUrl}
+                    title={frame.name}
+                    width={frame.width}
+                    height={frame.height}
+                    layoutZoom={layoutZoom}
+                  />
+                )}
+                {!mounted && !selected && (
+                  <div data-testid="mount-loading" className="size-full animate-pulse bg-sub" />
+                )}
               </div>
             ) : cooperFrame ? (
               <div data-testid="cooper-compose-surface" className="relative size-full">
