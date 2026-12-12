@@ -45,6 +45,9 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     page.on('pageerror', (e) => errors.push(String(e)))
     await page.setViewport({ width: 1400, height: 900 })
     await page.goto(fixtureUrl('neutralMount.html'))
+    // Pages in this file share a browser context; start each test without another test's drafts.
+    await page.evaluate(() => localStorage.clear())
+    await page.reload()
     await page.waitForFunction(() => typeof window.mountHarness === 'object')
     const mountUrl = fixtureUrl('neutralMountPage.html')
     await page.evaluate((frame) => window.mountHarness.seed(frame), frameFor(mountUrl) as never)
@@ -478,6 +481,8 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await selectFrame()
     await page.click('[data-testid="mount-tab-code"]')
     await page.waitForSelector('[data-testid="mount-source-editor"]')
+    const baseline = await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value)
+    expect(baseline).toBe('line one\nTitle line\nButton line\n')
     await page.click('[data-testid="mount-source-editor"]')
     await page.keyboard.type(' unsent')
     const edited = await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value)
@@ -492,10 +497,11 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.click('[data-testid="mount-source-reset"]')
     await page.click('[data-testid="mount-source-reset-confirm"]')
     await page.waitForFunction(
-      () =>
-        !(document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value.includes(
-          ' unsent',
-        ),
+      (expected: string) =>
+        (document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value ===
+        expected,
+      { timeout: 20_000 },
+      baseline,
     )
     expect(await mountDoc(() => JSON.parse(sessionStorage.getItem('lastSourceReset')!))).toMatchObject({
       type: 'host:reset',

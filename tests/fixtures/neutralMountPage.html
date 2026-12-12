@@ -342,7 +342,18 @@
           if (selectedId === m.nodeId) post({ type: 'mount:selection', nodeId: selectedId, node: describe(selectedId) })
         } else if (m.type === 'host:reset') {
           sessionStorage.setItem('lastSourceReset', JSON.stringify(m))
-          location.reload()
+          // Simulate an in-flight response from the old preview before its reload.
+          post({
+            type: 'mount:source',
+            filePath: 'src/Title.txt',
+            language: 'text',
+            content: 'stale source',
+            sha256: 'stale',
+            readOnly: false,
+          })
+          setTimeout(function () {
+            location.reload()
+          }, 100)
         }
       })
       window.pageLoadId = Math.random()

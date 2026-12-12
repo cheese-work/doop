@@ -453,7 +453,7 @@ export function parseMountNode(v: unknown, budget = { left: MAX_NODES }, depth =
 }
 
 const strings = (v: unknown, cap: number): string[] =>
-  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length > 0).slice(0, cap) : []
+  Array.isArray(v) ? v.slice(0, cap).filter((x): x is string => typeof x === 'string' && x.length > 0) : []
 
 /** One component, or null when it has no id or name. The rest falls back to a sensible default. */
 export function parseMountComponent(v: unknown): MountComponent | null {
@@ -1155,6 +1155,9 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         ...(msg.components ? withComponents(st, msg.components) : {}),
       })
       sendToMount(frameId, { type: 'host:requestTree' })
+      // A response from the previous document may have arrived during reload.
+      // Refresh source from the newly ready document even if one is cached.
+      sendToMount(frameId, { type: 'host:requestSource', ...(st.selectedId ? { nodeId: st.selectedId } : {}) })
       return
     case 'mount:state':
       if (msg.components) store.patchMountFrame(frameId, withComponents(st, msg.components))
