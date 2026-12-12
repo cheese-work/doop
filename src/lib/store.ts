@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { readPanelPrefs, writePanelPref } from './panelPrefs'
 import { trimComments } from '../../shared/comments'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { openingPageId } from './pageLink'
@@ -27,6 +28,7 @@ import { setOutlines } from './frameBridge'
 import { readViewOptions, writeViewOptions, type ViewOption, type ViewOptions } from './viewOptions'
 import type { ThemeMode, TokenPayload } from './cooperContract'
 import type { CooperFrameState } from './cooperUi'
+import type { MountFrameState } from './neutralMountBridge'
 
 export type ExternalRendererStatus =
   'idle' | 'loading_catalog' | 'connecting' | 'connected' | 'stale' | 'error' | 'unavailable'
@@ -113,6 +115,7 @@ interface State {
   elementPanelOpen: boolean
   /** the Layers rail is showing (desktop); the choice sticks across visits */
   layersOpen: boolean
+  inspectorHidden: boolean
   /** which face the Layers panel shows: the layer tree, or the design tokens */
   layersTab: 'layers' | 'components' | 'tokens'
   /** ⌘. — every panel and toolbar is off screen, leaving only the canvas.
@@ -151,6 +154,8 @@ interface State {
   streams: Record<string, { name: string; color: string }>
   /** Active Compose preview states keyed by frameId; absent for standard HTML frames. */
   cooperFrames: Record<string, CooperFrameState>
+  /** per-frame state of a neutral extension mount (`doop-mount/v1`), keyed by frame id */
+  mountFrames: Record<string, MountFrameState>
   /** Loaded Compose design tokens from the worker, separate from Doop app theme. */
   cooperTokens: TokenPayload | null
   /** Active Android UI night mode for Compose previews and tokens. */
@@ -288,6 +293,7 @@ interface State {
   pickElements(frameId: string, selectors: string[]): void
   setElementPanelOpen(v: boolean): void
   setLayersOpen(v: boolean): void
+  setInspectorHidden(v: boolean): void
   setLayersTab(tab: 'layers' | 'components' | 'tokens'): void
   toggleUiHidden(): void
   setPrototypeMode(on: boolean): void
@@ -302,6 +308,8 @@ interface State {
   setGuideLocal(id: string, guide: CanvasGuide | null): void
   flash(frameId: string, color: string): void
   setStream(frameId: string, actor: { name: string; color: string } | null): void
+  setMountFrame(frameId: string, state: MountFrameState | null): void
+  patchMountFrame(frameId: string, patch: Partial<MountFrameState>): void
   setCooperFrame(frameId: string, state: CooperFrameState | null): void
   patchCooperFrame(frameId: string, patch: Partial<CooperFrameState>): void
   setCooperTokens(tokens: TokenPayload | null): void
@@ -327,6 +335,8 @@ const RULERS_KEY = 'doop:rulers'
 const BUSY_NOTICE_MAX_MS = 5 * 60_000
 
 function readLayersOpen(): boolean {
+  const pref = readPanelPrefs().layers
+  if (pref !== undefined) return pref
   try {
     return localStorage.getItem(LAYERS_OPEN_KEY) !== '0'
   } catch {
@@ -377,6 +387,8 @@ export const useStore = create<State>((set, get) => ({
   commentDrag: null,
   elementPanelOpen: false,
   layersOpen: readLayersOpen(),
+  /** the person hid the Inspector: selecting something does not bring it back (kept across reloads) */
+  inspectorHidden: readPanelPrefs().inspector === false,
   layersTab: 'layers',
   uiHidden: false,
   prototypeMode: false,
@@ -395,6 +407,7 @@ export const useStore = create<State>((set, get) => ({
   flashes: {},
   streams: {},
   cooperFrames: {},
+  mountFrames: {},
   cooperTokens: null,
   cooperThemeMode: 'light',
   externalRendererStatus: 'idle',
@@ -414,6 +427,7 @@ export const useStore = create<State>((set, get) => ({
            re-join of the same canvas keeps it */
         uiHidden: canvas ? s.uiHidden : false,
         cooperFrames: sameCanvas ? s.cooperFrames : {},
+        mountFrames: sameCanvas ? s.mountFrames : {},
         cooperTokens: sameCanvas ? s.cooperTokens : null,
         cooperThemeMode: sameCanvas ? s.cooperThemeMode : 'light',
         externalRendererStatus: sameCanvas ? s.externalRendererStatus : 'idle',
@@ -797,7 +811,12 @@ export const useStore = create<State>((set, get) => ({
     } catch {
       /* private mode: the choice just doesn't stick */
     }
+    writePanelPref('layers', layersOpen)
     set({ layersOpen })
+  },
+  setInspectorHidden: (inspectorHidden) => {
+    writePanelPref('inspector', !inspectorHidden)
+    set({ inspectorHidden })
   },
   setLayersTab: (layersTab) => set({ layersTab }),
   /* hidden guides cannot stay selected: Delete would remove one unseen */
@@ -851,6 +870,19 @@ export const useStore = create<State>((set, get) => ({
       if (actor) streams[frameId] = actor
       else delete streams[frameId]
       return { streams }
+    }),
+  setMountFrame: (frameId, state) =>
+    set((s) => {
+      const mountFrames = { ...s.mountFrames }
+      if (state) mountFrames[frameId] = state
+      else delete mountFrames[frameId]
+      return { mountFrames }
+    }),
+  patchMountFrame: (frameId, patch) =>
+    set((s) => {
+      const current = s.mountFrames[frameId]
+      if (!current) return s
+      return { mountFrames: { ...s.mountFrames, [frameId]: { ...current, ...patch } } }
     }),
   setCooperFrame: (frameId, state) =>
     set((s) => {

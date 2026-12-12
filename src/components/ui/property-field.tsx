@@ -1,4 +1,4 @@
-import { createContext, useContext, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 
 import { cn } from '@/lib/utils'
 import { useT } from '@/lib/i18n'
@@ -113,10 +113,12 @@ export function NumberField({
   min = 0,
   max = Infinity,
   slider,
+  testId,
 }: {
   label?: string
   value: number | null
   unit: string
+  testId?: string
   prefix?: ReactNode
   /** a control after the unit: the token menu */
   trailing?: ReactNode
@@ -179,6 +181,30 @@ export function NumberField({
       onCommit(next)
     } else setDraft(shown)
   }
+  /* trackpad / wheel stepping: only while the field has focus, so scrolling the panel past it is never hijacked.
+     React's wheel handler is passive, so this listens natively to be able to cancel the scroll. */
+  const stepRef = useRef<(dir: number, big: boolean) => void>(() => {})
+  useEffect(() => {
+    stepRef.current = (dir, big) => {
+      const n = Number(draft) || 0
+      const next = Math.min(max, Math.max(min, n + dir * (big ? 10 : 1)))
+      setDraft(String(next))
+      onCommit(next)
+    }
+  })
+  useEffect(() => {
+    const el = input.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      if (document.activeElement !== el || disabled) return
+      const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX
+      if (delta === 0) return
+      e.preventDefault()
+      stepRef.current(delta < 0 ? 1 : -1, e.shiftKey)
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [disabled, token])
   const fill = slider ? slidePosition(Number(draft), slider) : 0
   /* the drag-to-adjust handle: the icon when the field has one, else the unit */
   const handle = scrub.canScrub
@@ -240,6 +266,7 @@ export function NumberField({
           <input
             ref={input}
             aria-label={label}
+            data-testid={testId}
             disabled={disabled}
             placeholder={placeholder}
             className={cn(

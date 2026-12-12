@@ -44,6 +44,14 @@ import { posthog } from '../lib/posthog'
 import { isResidentLimit } from './TeamAllowance'
 import { CommentComposer, CommentPin, CommentThread } from './CommentPopovers'
 import { PixelGrid } from './PixelGrid'
+import {
+  MountFrameBadge,
+  MountModeToggle,
+  MountOverlay,
+  NeutralMountFrame,
+  useMountDetection,
+} from './NeutralMountFrame'
+import { focusMountText, frameHitPoint, sendToMount } from '../lib/neutralMountBridge'
 import { FRAME_COMMENT_SELECTOR, isElementComment, isFrameComment, elementCommentPosition } from '../../shared/comments'
 import { elementIdSelector } from '../../shared/elementId'
 import { cn } from '@/lib/utils'
@@ -340,7 +348,10 @@ export const FrameView = memo(function FrameView({
      text save arrives on a delay and a removed iframe's message is dropped, so there is no safe moment to
      release it. Frames nobody edited (the bulk of a canvas) are still culled. */
   const [everEdited, setEverEdited] = useState(false)
-  const keepIframe = !cooperFrame && (mounted || everEdited)
+  /* a frame that declares a neutral extension mount is that live page, not a doop document */
+  const mountUrl = useMountDetection(frame.id, frame.html)
+  const mountInteract = useStore((s) => (mountUrl ? !!s.mountFrames[frame.id]?.interact : false))
+  const keepIframe = !cooperFrame && !mountUrl && (mounted || everEdited)
   /* after exiting edit mode, hold renders until the final serialized HTML
      lands in the store — otherwise a stale post would morph the edit away */
   const [suspendPost, setSuspendPost] = useState(false)
@@ -420,6 +431,7 @@ export const FrameView = memo(function FrameView({
       probeOnClick &&
       !skipElement &&
       !cooperFrame &&
+      !mountUrl &&
       elementMove.start(
         e,
         (press, move, released) => {
@@ -1065,6 +1077,15 @@ export const FrameView = memo(function FrameView({
 
   function sendHover(x: number, y: number, force = false) {
     hoverAt.current = { x, y }
+    if (mountUrl) {
+      /* the mount answers with `mount:hover`; the Interact mode hands the pointer to the page */
+      const at = mountInteract ? null : frameHitPoint(x, y, frame.width, frame.height)
+      const now = Date.now()
+      if (!at || (!force && now - hoverLast.current < 30)) return
+      hoverLast.current = now
+      sendToMount(frame.id, { type: 'host:hitTest', x: at.x, y: at.y, mode: 'hover' })
+      return
+    }
     if (cooperFrame) {
       const hit = resolveCooperHit({ x, y })
       const key = hit?.selector ?? null
@@ -1090,6 +1111,8 @@ export const FrameView = memo(function FrameView({
     hoverReq.current += 1 // drop any in-flight result
     hoverKey.current = null
     setHover(null)
+    if (mountUrl && useStore.getState().mountFrames[frame.id]?.hoverId)
+      useStore.getState().patchMountFrame(frame.id, { hoverId: null, hoverBounds: null })
   }
 
   function leaveHover() {
@@ -1199,6 +1222,11 @@ export const FrameView = memo(function FrameView({
   }
 
   function probeAt(x: number, y: number, intent: ProbeIntent = 'toolbar') {
+    if (mountUrl) {
+      const at = mountInteract || intent === 'comment' ? null : frameHitPoint(x, y, frame.width, frame.height)
+      if (at) sendToMount(frame.id, { type: 'host:hitTest', x: at.x, y: at.y, mode: 'select' })
+      return
+    }
     if (cooperFrame) {
       if (editing) return
       closeElementPopovers()
@@ -1591,7 +1619,8 @@ export const FrameView = memo(function FrameView({
   }, [selected]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---- inline text editing ---- */
-  const canEdit = !cooperFrame && !!frame.html && !stream && !frame.locked && !readOnly && !/<script/i.test(frame.html)
+  const canEdit =
+    !cooperFrame && !mountUrl && !!frame.html && !stream && !frame.locked && !readOnly && !/<script/i.test(frame.html)
 
   async function enterGroup(at: { x: number; y: number }): Promise<boolean> {
     const selected = pickedHere()
@@ -1610,6 +1639,7 @@ export const FrameView = memo(function FrameView({
 
   async function enterElementEdit(where: { x: number; y: number } | { selector: string }) {
     if (
+      mountUrl ||
       !frame.html ||
       stream ||
       frame.locked ||
@@ -1928,6 +1958,8 @@ export const FrameView = memo(function FrameView({
                 </Tooltip>
               )}
               <span className="min-w-0 overflow-hidden text-ellipsis">{frame.name}</span>
+              {mountUrl && <MountFrameBadge frameId={frame.id} />}
+              {mountUrl && selected && <MountModeToggle frameId={frame.id} />}
               {cooperFrame && (
                 <Tooltip label={t('canvas.externalRendererFrameBadgeTitle')} side="top" align="start">
                   <Badge
@@ -2048,6 +2080,11 @@ export const FrameView = memo(function FrameView({
             }}
             onPointerDown={(e) => startDrag(e, 'move', true)}
             onDoubleClick={(e) => {
+              if (mountUrl) {
+                /* as in Figma: a double-click on a text node goes to its text field */
+                focusMountText(frame.id)
+                return
+              }
               void enterElementEdit(designPoint(e, e.currentTarget, frame.rotation))
             }}
             onPointerMove={(e) => {
@@ -2065,7 +2102,7 @@ export const FrameView = memo(function FrameView({
                 elementMove.moving ||
                 resizing ||
                 frame.locked ||
-                (!cooperFrame && (!frame.html || !runtimeReady)) ||
+                (!cooperFrame && !mountUrl && (!frame.html || !runtimeReady)) ||
                 tool === 'hand' ||
                 tool === 'zoom'
               )
@@ -2075,7 +2112,18 @@ export const FrameView = memo(function FrameView({
             onPointerLeave={leaveHover}
           >
             {/* Compose PNG preview surface + normalized bounds hit-test overlay (keeps HTML iframe untouched) */}
-            {cooperFrame ? (
+            {mountUrl ? (
+              <div data-testid="mount-surface" className="relative size-full">
+                <NeutralMountFrame
+                  frameId={frame.id}
+                  url={mountUrl}
+                  title={frame.name}
+                  width={frame.width}
+                  height={frame.height}
+                  layoutZoom={layoutZoom}
+                />
+              </div>
+            ) : cooperFrame ? (
               <div data-testid="cooper-compose-surface" className="relative size-full">
                 <img
                   data-testid="cooper-compose-image"
@@ -2154,7 +2202,11 @@ export const FrameView = memo(function FrameView({
             {/* shield keeps pointer events on the canvas, not the iframe;
             lifted while editing so clicks land in the editable document,
             but not under a file drag, whose drop belongs to the canvas */}
-            {(!editing || panMode || fileDragging || tool !== 'select') && <div className="absolute inset-0" />}
+            {(mountUrl
+              ? !mountInteract || panMode || fileDragging || tool !== 'select'
+              : !editing || panMode || fileDragging || tool !== 'select') && (
+              <div data-testid={mountUrl ? 'mount-pointer-shield' : undefined} className="absolute inset-0" />
+            )}
           </div>
           {/* everything drawn over the frame rather than in it: selection ring,
               element outlines, grips, comments and the element toolbar. While
@@ -2184,6 +2236,7 @@ export const FrameView = memo(function FrameView({
               covers the surface, where the document starts, so a rect in
               design px lands on the element it measures */}
             <div data-element-furniture="" className="pointer-events-none absolute inset-0">
+              {mountUrl && <MountOverlay frameId={frame.id} />}
               {frameCommentHover && (
                 <div
                   data-frame-comment-hover=""
