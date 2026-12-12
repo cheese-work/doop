@@ -271,7 +271,7 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
       })
     })
     expect(container.querySelector('[data-testid="mount-source-path"]')?.textContent).toContain('Screen.kt:2')
-    expect(container.querySelector('[data-testid="mount-source-breadcrumb-0"]')).toBeNull()
+    expect(container.querySelector('[data-testid="mount-source-breadcrumb-0"]')?.textContent).toBe('Screen.kt:3')
   })
 
   it('renders MountControlBar only when capabilities advertise env / playback and dispatches messages', async () => {
