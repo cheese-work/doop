@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { roleOf, toolAllowed, useStore, type Viewport } from '../lib/store'
 import { usePaper, type Paper } from '../lib/paper'
 import { roleAllows } from '../../shared/canvasRole'
@@ -8,6 +8,8 @@ import { usePageCanvas, currentPageCanvas } from '../lib/pages'
 import { sendWs } from '../lib/ws'
 import { throttle } from '../lib/throttle'
 import { FrameView, HiddenFrameView } from './FrameView'
+import { detectMountUrl } from '../lib/neutralMountBridge'
+import { EMPTY_KEEP_ALIVE, reduceKeepAlive } from '../lib/mountKeepAlive'
 import { CanvasComments, type CanvasComposeAt } from './CanvasComments'
 import { placeComposer } from '../lib/composerPlacement'
 import { isCanvasComment, type CanvasComment } from '../../shared/comments'
@@ -1412,7 +1414,7 @@ function byCreation(a: Frame, b: Frame) {
  *  an iframe in the DOM reloads it, so a restack must not move any. The
  *  layer isolates the stack, so the overlays after it (cursors, guides, the
  *  marquee) stay above every frame. */
-function FrameStack({
+export function FrameStack({
   frames,
   layoutZoom,
   culled,
@@ -1424,10 +1426,35 @@ function FrameStack({
 }) {
   const mounted = useMemo(() => [...frames].sort(byCreation), [frames])
   const rank = useMemo(() => new Map(frames.map((f, i) => [f.id, i + 1])), [frames])
+  /* a hidden mount frame keeps its live page (and so its state) up to the keep-alive cap: hiding
+     must not make the next Show reload it */
+  const [pool, setPool] = useState(EMPTY_KEEP_ALIVE)
+  const nextPool = reduceKeepAlive(
+    pool,
+    frames.map((f) => ({ id: f.id, hidden: !!f.hidden, mount: detectMountUrl(f.html) !== null })),
+  )
+  if (nextPool !== pool) setPool(nextPool)
+  const kept = new Set(nextPool.alive)
+  const seen = new Set(nextPool.seen)
   return (
     <div className="absolute top-0 left-0 isolate">
       {mounted.map((f) =>
-        f.hidden ? (
+        seen.has(f.id) ? (
+          /* a mount frame that has been shown: one stable FrameView, hidden in place, so its iframe is never
+             moved or recreated by a visibility toggle */
+          <Fragment key={f.id}>
+            {(!f.hidden || kept.has(f.id)) && (
+              <FrameView
+                frame={f}
+                stack={rank.get(f.id)}
+                layoutZoom={layoutZoom}
+                mounted={!culled.has(f.id)}
+                hidden={!!f.hidden}
+              />
+            )}
+            {f.hidden && <HiddenFrameView frame={f} stack={rank.get(f.id)} />}
+          </Fragment>
+        ) : f.hidden ? (
           <HiddenFrameView key={f.id} frame={f} stack={rank.get(f.id)} />
         ) : (
           <FrameView key={f.id} frame={f} stack={rank.get(f.id)} layoutZoom={layoutZoom} mounted={!culled.has(f.id)} />

@@ -311,8 +311,19 @@
           post({ type: 'mount:env', theme: envState.theme, fontScale: envState.fontScale })
           revision++
           post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
+        } else if (m.type === 'host:captureSnapshot') {
+          window.captures = (window.captures || 0) + 1
+          /* a 1x1 PNG */
+          post({
+            type: 'mount:snapshot',
+            reqId: m.reqId,
+            png: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+            width: 1,
+            height: 1,
+          })
         } else if (m.type === 'host:setPlayback') {
           window.lastPlayback = m
+          window.playbackLog = (window.playbackLog || []).concat([m])
           if (typeof m.paused === 'boolean') playbackState.paused = m.paused
           if (typeof m.rate === 'number' && m.rate > 0) playbackState.rate = m.rate
           if (typeof m.stepMs === 'number' && m.stepMs > 0) playbackState.frameTimeMs += m.stepMs
@@ -345,6 +356,7 @@
           }, 100)
         }
       })
+      window.pageLoadId = Math.random()
       var sourceText = 'line one\nTitle line\nButton line\n'
       var envState = { theme: 'light', fontScale: 1 }
       var playbackState = { paused: false, rate: 1, frameTimeMs: 0 }

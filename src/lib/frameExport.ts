@@ -3,8 +3,10 @@ import { DEFAULT_EXPORT_SCALE, exportScaleSuffix, fitExportScale, formatExportSc
 import type { Frame } from '../../shared/types'
 import { isDesktopShell } from './shell'
 import { inspectElement } from './frameBridge'
+import { detectMountUrl, requestMountSnapshot } from './neutralMountBridge'
 import { clipToFrame, cropRaster, frameSvg, rasterizeFrame, type ClipRect } from './frameRaster'
 import { useStore } from './store'
+import { api } from './api'
 import { t } from './i18n'
 
 export type FrameExportFormat = 'png' | 'jpg' | 'svg'
@@ -136,6 +138,49 @@ async function measureElement(frame: Frame, selector: string): Promise<ClipRect 
   return info ? clipToFrame(info.rect, frame) : null
 }
 
+/** A frame that is a live external mount: the server only has its static stub, so every image of it comes from the mount itself. */
+export function isMountFrame(frame: Pick<Frame, 'html'>): boolean {
+  return detectMountUrl(frame.html) !== null
+}
+
+/** The PNG of what the mount shows right now, or null when it did not answer in time. */
+async function mountPng(frame: Frame, scale: number): Promise<Blob | null> {
+  return requestMountSnapshot(frame.id, scale)
+}
+
+/** A PNG re-encoded as JPEG, on white (JPEG has no alpha). */
+async function pngToJpeg(png: Blob): Promise<Blob> {
+  const bitmap = await createImageBitmap(png)
+  const canvas = document.createElement('canvas')
+  canvas.width = bitmap.width
+  canvas.height = bitmap.height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('no 2d canvas')
+  ctx.fillStyle = '#fff'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.drawImage(bitmap, 0, 0)
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('encode failed'))), 'image/jpeg', JPG_QUALITY),
+  )
+}
+
+/** Export of a live mount frame: its own snapshot, at the requested scale. No server fallback, since the server cannot run the mount. */
+async function mountExport(frame: Frame, format: FrameExportFormat, wanted: number): Promise<Fetched> {
+  if (format === 'svg') return { ok: false, message: t('panels.exportSvgFailed') }
+  const label = FORMAT_LABEL[format]
+  const scale = fitExportScale(frame, wanted)
+  const fileName = `${exportName(frame)}${exportScaleSuffix(scale)}.${format}`
+  const png = await mountPng(frame, scale)
+  if (!png) return { ok: false, message: t('panels.exportFailed', { label }) }
+  try {
+    const blob = format === 'jpg' ? await pngToJpeg(png) : png
+    const note = scale === wanted ? undefined : t('panels.exportScaledDown', { scale: formatExportScale(scale) })
+    return { ok: true, blob, fileName, ...(note ? { note } : {}) }
+  } catch {
+    return { ok: false, message: t('panels.exportFailed', { label }) }
+  }
+}
+
 /** The server's render of the whole frame, cut down to `clip` here. */
 async function fetchClipped(frame: Frame, format: RasterFormat, scale: number, clip: ClipRect, fileName: string) {
   const label = FORMAT_LABEL[format]
@@ -163,6 +208,7 @@ async function fetchExport(
 ): Promise<Fetched> {
   const clip = element ? await measureElement(frame, element.selector) : undefined
   if (clip === null) return { ok: false, message: t('panels.exportElementMissing') }
+  if (!element && isMountFrame(frame)) return mountExport(frame, format, wanted)
   if (format === 'svg') return svgExport(frame, element, clip)
   const scale = fitExportScale(frame, wanted)
   const fileName = `${exportName(frame, element)}${exportScaleSuffix(scale)}.${format}`
@@ -343,6 +389,11 @@ async function copyPng(frame: Frame, wanted: number, element?: ElementTarget): P
       throw new Error(failure)
     }
     const scale = fitExportScale(frame, wanted)
+    if (!element && isMountFrame(frame)) {
+      const live = await mountPng(frame, scale)
+      if (live) return live
+      throw new Error(failure)
+    }
     const local = await rasterExport(frame, 'png', scale, clip)
     if (local) return local
     try {
@@ -368,4 +419,50 @@ async function copyPng(frame: Frame, wanted: number, element?: ElementTarget): P
   }
   inFlight -= 1
   report(outcome)
+}
+
+/** The permanent address of a live mount's picture: its snapshot, uploaded like any pasted image, so a link or an
+ *  agent sees what the mount really rendered. Null when the mount did not answer or the upload failed. */
+export async function uploadMountSnapshot(frame: Frame, scale = DEFAULT_EXPORT_SCALE): Promise<string | null> {
+  const png = await mountPng(frame, fitExportScale(frame, scale))
+  if (!png) return null
+  try {
+    return (await api.uploadAsset(frame.canvasId, png)).url
+  } catch {
+    return null
+  }
+}
+
+/** Put the frame's image address on the clipboard. A mount's is its uploaded snapshot (made while the click's
+ *  activation is live: the clipboard takes the pending text); any other frame's is the server's render. */
+export async function copyFrameImageUrl(frame: Frame, scale = DEFAULT_EXPORT_SCALE): Promise<boolean> {
+  if (!isMountFrame(frame)) {
+    await navigator.clipboard.writeText(`${location.origin}/i/${frame.id}.png?scale=${scale}`)
+    return true
+  }
+  const url = uploadMountSnapshot(frame, scale).then((u) => {
+    if (!u) throw new Error(t('stage.copyImageUrlFailed'))
+    return u
+  })
+  url.catch(() => {})
+  if (typeof ClipboardItem !== 'undefined' && navigator.clipboard.write) {
+    await navigator.clipboard.write([
+      new ClipboardItem({ 'text/plain': url.then((u) => new Blob([u], { type: 'text/plain' })) }),
+    ])
+  } else {
+    await navigator.clipboard.writeText(await url)
+  }
+  return true
+}
+
+/** Pin the frame to design memory as a style reference. A mount is pinned as its snapshot, since its own
+ *  document is only a pointer to a page the reference could not show. */
+export async function pinFrameReference(frame: Frame): Promise<void> {
+  if (!isMountFrame(frame)) {
+    await api.pinReference(frame.canvasId, frame.id)
+    return
+  }
+  const url = await uploadMountSnapshot(frame)
+  if (!url) throw new Error(t('panels.exportFailed', { label: FORMAT_LABEL.png }))
+  await api.pinReference(frame.canvasId, frame.id, url)
 }
