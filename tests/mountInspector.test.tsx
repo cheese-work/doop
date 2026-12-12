@@ -304,4 +304,49 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     click(container.querySelector('[data-testid="mount-stack-remove-stack-1"]'))
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:removeStackItem', itemId: 'stack-1' })
   })
+
+  it('closes the stack picker on an outside pointer without clearing the canvas selection', async () => {
+    const selection = { frameId: 'f1', selector: '#hero' }
+    useStore.setState((state) => ({
+      selectedElement: selection,
+      selectedElements: [selection.selector],
+      mountFrames: {
+        ...state.mountFrames,
+        f1: {
+          ...state.mountFrames.f1!,
+          nodes: [makeNode()],
+          selectedId: 'title',
+          selectedNode: makeNode(),
+          stackCatalog: {
+            label: 'Modifiers',
+            items: [{ id: 'spacing', name: 'Spacing', category: 'standard' }],
+          },
+        },
+      },
+    }))
+
+    await act(async () => {
+      root.render(
+        <>
+          <div data-testid="canvas-outside-picker" onPointerDown={() => useStore.getState().pickElement(null)} />
+          <TooltipProvider>
+            <MountInspector frameId="f1" nodeId="title" tab="design" onTabChange={() => {}} onClose={() => {}} />
+          </TooltipProvider>
+        </>,
+      )
+    })
+
+    click(container.querySelector('[data-testid="mount-stack-add"]'))
+    expect(document.querySelector('[data-testid="mount-stack-picker"]')).not.toBeNull()
+    expect(useStore.getState().selectedElement).toEqual(selection)
+
+    await act(async () => {
+      container
+        .querySelector('[data-testid="canvas-outside-picker"]')!
+        .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }))
+    })
+
+    expect(document.querySelector('[data-testid="mount-stack-picker"]')).toBeNull()
+    expect(useStore.getState().selectedElement).toEqual(selection)
+  })
 })

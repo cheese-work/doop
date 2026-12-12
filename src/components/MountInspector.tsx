@@ -653,10 +653,13 @@ function StackSection({
   useEffect(() => {
     if (!open) return
     const onPointerDown = (event: PointerEvent) => {
-      if (!picker.current?.contains(event.target as Node)) setOpen(false)
+      if (!picker.current?.contains(event.target as Node)) {
+        setOpen(false)
+        event.stopPropagation()
+      }
     }
-    document.addEventListener('pointerdown', onPointerDown)
-    return () => document.removeEventListener('pointerdown', onPointerDown)
+    document.addEventListener('pointerdown', onPointerDown, true)
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
   }, [open])
 
   return (
