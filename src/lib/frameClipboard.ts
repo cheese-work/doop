@@ -1,12 +1,15 @@
 import type { Frame } from '../../shared/types'
 import { api } from './api'
 import { useStore } from './store'
+import { frameHtmlReady } from './pages'
+import { t } from './i18n'
 import { posthog } from './posthog'
 import { historyEpoch, recordCreates, replaceFramesTracked } from './history'
 import { ELEMENT_CLIP_KEY, FRAME_CLIP_KEY as CLIP_KEY } from './clipboardKeys'
 import { stageViewportSize } from './framePlacement'
 import { importSvgInBrowser, looksLikeSvg } from './svgImport'
 import { importPdf, isPdfFile } from './pdfImport'
+import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 /** One copied frame, positioned relative to the top-left of the copied group
  *  so a multi-frame paste keeps the frames' layout. */
@@ -25,8 +28,14 @@ interface FrameClip {
   frames: ClipFrame[]
 }
 
-export function copyFrames(frames: Frame[]) {
-  if (!frames.length) return
+/** Put these frames on the canvas clipboard; false (nothing copied) for none,
+ *  or while one's page is on its way, its HTML here a blank or stale copy. */
+export function copyFrames(frames: Frame[]): boolean {
+  if (!frames.length) return false
+  if (!frames.every((frame) => frameHtmlReady(useStore.getState(), frame.id))) {
+    useStore.getState().pushNotice(t('stage.pageLoading'))
+    return false
+  }
   const left = Math.min(...frames.map((f) => f.x))
   const top = Math.min(...frames.map((f) => f.y))
   const clip: FrameClip = {
@@ -42,6 +51,7 @@ export function copyFrames(frames: Frame[]) {
   }
   localStorage.setItem(CLIP_KEY, JSON.stringify(clip))
   localStorage.removeItem(ELEMENT_CLIP_KEY)
+  return true
 }
 
 function readClip(): ClipFrame[] {
@@ -114,8 +124,8 @@ export function pasteFrameAtScreen(canvasId: string, clientX: number, clientY: n
   const vp = useStore.getState().viewport
   createFromClip(
     canvasId,
-    (clientX - (stage?.left ?? 0) - vp.x) / vp.zoom,
-    (clientY - (stage?.top ?? 0) - vp.y) / vp.zoom,
+    Math.round((clientX - (stage?.left ?? 0) - vp.x) / vp.zoom),
+    Math.round((clientY - (stage?.top ?? 0) - vp.y) / vp.zoom),
   )
 }
 
@@ -129,8 +139,8 @@ export function pasteFrameCentered(canvasId: string) {
   const stage = stageViewportSize()
   createFromClip(
     canvasId,
-    (stage.width / 2 - vp.x) / vp.zoom - width / 2,
-    (stage.height / 2 - vp.y) / vp.zoom - height / 2,
+    Math.round((stage.width / 2 - vp.x) / vp.zoom - width / 2),
+    Math.round((stage.height / 2 - vp.y) / vp.zoom - height / 2),
   )
 }
 
@@ -148,9 +158,9 @@ function imageElementHtml(url: string, name: string): string {
   const doc = new DOMParser().parseFromString('<!doctype html><html><head></head><body></body></html>', 'text/html')
   doc.documentElement.style.cssText = 'width:100%;height:100%;margin:0;'
   doc.body.style.cssText = 'width:100%;height:100%;margin:0;'
-  doc.body.setAttribute('data-doop-canvas-element', 'true')
+  doc.body.setAttribute(DOOP_ATTR.canvasElement, 'true')
   const img = doc.createElement('img')
-  img.setAttribute('data-doop-drawing', 'image')
+  img.setAttribute(DOOP_ATTR.drawing, 'image')
   img.setAttribute('data-name', name)
   img.src = url
   img.alt = name
@@ -251,7 +261,7 @@ function fileStem(name: string): string {
 /* ---- files from the clipboard or a drop: bitmaps become pictures, SVGs editable shapes ---- */
 
 /** An SVG on the clipboard or in a drop, by type or by name. */
-export function isSvgFile(file: File): boolean {
+function isSvgFile(file: File): boolean {
   return file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)
 }
 

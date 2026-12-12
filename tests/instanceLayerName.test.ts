@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../server/db/persist.ts', () => ({
   saveCanvas: () => {},
+  refreshAssetRefs: () => {},
   saveFrame: () => {},
   saveActivity: () => {},
   saveFrameVersion: () => {},
@@ -15,10 +16,10 @@ vi.mock('../server/db/persist.ts', () => ({
 import { store } from '../server/store.ts'
 import * as actions from '../server/actions.ts'
 import { blankComponent } from '../server/components.ts'
-import { COMPONENT_ATTR, INSTANCE_ATTR } from '../shared/components.ts'
 import type { Actor } from '../shared/types.ts'
 import { rootPartKey } from '../src/lib/components.ts'
 import { buildLayerTree, type LayerNode } from '../src/lib/layers.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 /* The Layers row shows an instance's own name only when its saved overrides
    give its root one: a name its main carries is rendered onto every instance.
@@ -54,16 +55,17 @@ describe('an instance’s own layer name', () => {
   it('is told from an inherited one on a nested instance', () => {
     const button = component(
       'Button',
-      (id) => `<button class="btn" ${COMPONENT_ATTR}="${id}" data-doop-name="Main name">Buy</button>`,
+      (id) => `<button class="btn" ${DOOP_ATTR.component}="${id}" data-doop-name="Main name">Buy</button>`,
     )
     const card = component(
       'Card',
-      (id) => `<div class="card" ${COMPONENT_ATTR}="${id}"><doop-use component="${button.id}"></doop-use></div>`,
+      (id) => `<div class="card" ${DOOP_ATTR.component}="${id}"><doop-use component="${button.id}"></doop-use></div>`,
     )
     const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, actor)!
     actions.updateFrame(page.id, { html: doc(`<doop-use component="${card.id}"></doop-use>`) }, actor)
 
-    const nestedTag = (html: string) => new RegExp(`<button[^>]*${INSTANCE_ATTR}="${button.id}"[^>]*>`).exec(html)![0]
+    const nestedTag = (html: string) =>
+      new RegExp(`<button[^>]*${DOOP_ATTR.instance}="${button.id}"[^>]*>`).exec(html)![0]
     const before = store.getFrame(page.id)!.html
     /* unnamed, the nested instance only inherits the main's name */
     const defs = store.getComponents(canvasId)

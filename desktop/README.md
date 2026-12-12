@@ -23,7 +23,8 @@ You can also build a shell that opens your instance by default, without
 patching anything:
 
 ```sh
-DOOP_APP_URL=https://doop.example.com bun run build
+DOOP_APP_URL=https://doop.example.com bun run build            # Windows, Linux
+DOOP_APP_URL=https://doop.example.com bun run build:chromium   # macOS
 ```
 
 The URL is baked in at compile time (`src-tauri/src/main.rs`); the in-shell
@@ -36,7 +37,7 @@ finished sign-in returns through a `doop://auth?token=…` link (deep-link
 plugin, scheme in `tauri.conf.json`) that the page redeems for a session — see
 `src/lib/desktopAuth.ts`. macOS only routes `doop://` to an installed bundle, so
 `tauri dev` cannot receive it. To test locally, build a `.app` with
-`bunx tauri build --debug --bundles app` (a debug build still targets
+`bun run build:chromium --debug --bundles app` (a debug build still targets
 localhost:4300) and launch it. A built bundle treats localhost as a remote
 origin, so temporarily add `http://localhost:4300` to `remote.urls` in
 `capabilities/default.json` for that test or the page gets no IPC (no events,
@@ -93,6 +94,11 @@ bun run dev    # opens the shell against the local vite server (localhost:4300)
 ```
 
 `bun run dev` expects the dev server in the repo root to be running.
+
+On macOS, use `bun run dev:chromium` and `bun run build:chromium` instead
+(see [Chromium shell](#chromium-shell-the-macos-app)). `dev` and `build` run the
+Tauri 2 shell in `src-tauri/`, which ships only on Windows and Linux and quits
+at launch on macOS.
 
 On Linux, also install the WebKitGTK build dependencies from
 [Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/#linux), e.g. on
@@ -230,7 +236,7 @@ policy; an existing CLI login is not a promise of unlimited usage.
 ## Build
 
 ```sh
-bun run build  # macOS: .app + .dmg; Windows: NSIS .exe; Linux: AppImage, .deb, .rpm (in src-tauri/target/release/bundle/)
+bun run build  # Windows: NSIS .exe; Linux: AppImage, .deb, .rpm (in src-tauri/target/release/bundle/); macOS: use build:chromium
 ```
 
 On Linux, finish the AppImage with
@@ -245,6 +251,15 @@ launch it writes `~/.local/share/applications/doop-desktop-appimage.desktop`
 (pointing at the AppImage, rewritten when it moves) and the icon into the app's
 data dir (`src-tauri/src/appimage.rs`); the .deb and .rpm install their own
 `doop-desktop.desktop` and remove the AppImage's entry when they launch.
+
+The AppImage's launcher puts the bundle first on `PATH` and `LD_LIBRARY_PATH` and
+points GTK and GIO at its own modules. A host program that inherits that loads the
+build machine's older glib and libsystemd and fails on a current distro, so the
+browser never opened for Google sign-in and links did nothing. Every program the
+shell starts on the host (`xdg-open` for links, `xdg-mime` for doop:// links, Claude
+Code and the login shell it is found through) goes through `src-tauri/src/host_env.rs`,
+which takes the bundle back out of that environment. To see the failure, extract the
+AppImage (`--appimage-extract`) and run `LD_LIBRARY_PATH=squashfs-root/usr/lib gio --version`.
 
 ## Chromium shell (the macOS app)
 
@@ -331,20 +346,22 @@ shared by every desktop job lives in `.github/actions/setup-desktop`.
 Intel) DMG for macOS, an NSIS installer for Windows and an AppImage, .deb and
 .rpm for x64 Linux:
 
-- push a tag `desktop-v*` → every installer attached to a GitHub Release. The
+- a tag `desktop-v*` → every installer attached to a GitHub Release. The
   release is created only after all three builds succeed, so a tag never ships
   with an installer missing.
-- manual dispatch → the installers as workflow artifacts
+- manual dispatch on a branch → the installers as workflow artifacts
 
 Versions are bumped by release-please: commits touching `desktop/` open a
-"chore(desktop): release x.y.z" PR that updates `package.json`,
+"chore(main): release desktop x.y.z" PR that updates `package.json`,
 `src-tauri/tauri.conf.json` and `Cargo.toml` together, plus `desktop/CHANGELOG.md`
 (`Cargo.lock` lags one version until the next local build; CI copies the shell's version line
 from `Cargo.toml` into the lock before `cargo test --locked`). Merging it
-does not tag — push the tag by hand:
+releases: `release-please.yml` tags the merged commit `desktop-vX.Y.Z` and
+starts `desktop-release.yml` on the tag, and the release is announced in
+Discord once its installers are attached. Pushing a tag by hand still works,
+for a release that PR did not prepare:
 
 ```sh
-# after the release PR is merged; X.Y.Z is the version that PR set in desktop/package.json
 git tag desktop-vX.Y.Z && git push origin desktop-vX.Y.Z
 ```
 

@@ -85,14 +85,15 @@ export async function renderReference(
       const settle = (async () => {
         await document.fonts.ready
         await Promise.all(
-          [...document.images].map((img) =>
-            img.complete
-              ? 0
-              : new Promise((r) => {
+          [...document.images]
+            .filter((img) => !img.complete)
+            .map(
+              (img) =>
+                new Promise((r) => {
                   img.addEventListener('load', r)
                   img.addEventListener('error', r)
                 }),
-          ),
+            ),
         )
         await Promise.all(
           document

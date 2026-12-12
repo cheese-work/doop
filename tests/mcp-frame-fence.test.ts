@@ -131,7 +131,7 @@ describe('set_frame_html expected_updated_at', () => {
         call(client, 'set_frame_html', write({ html: '<p>a</p>', expected_updated_at: read })),
         call(client, 'set_frame_html', write({ html: '<p>b</p>', expected_updated_at: read })),
       ])
-      expect([a.isError, b.isError].sort()).toEqual([false, true])
+      expect([a.isError, b.isError].sort((x, y) => Number(x) - Number(y))).toEqual([false, true])
       expect(updateFrame).toHaveBeenCalledTimes(1)
     } finally {
       await close()

@@ -8,7 +8,7 @@ export type LinkAccess = 'none' | 'view' | 'comment' | 'edit'
 /** What one person may do on a canvas, from least to most. */
 export type CanvasRole = 'view' | 'comment' | 'edit'
 
-export const LINK_ACCESS_LEVELS: readonly LinkAccess[] = ['none', 'view', 'comment', 'edit']
+const LINK_ACCESS_LEVELS: readonly LinkAccess[] = ['none', 'view', 'comment', 'edit']
 
 const RANK: Record<CanvasRole, number> = { view: 0, comment: 1, edit: 2 }
 

@@ -1,14 +1,14 @@
 import { z } from 'zod'
-import { BoundsPxSchema, SourceRefSchema } from '../../shared/comments.ts'
-import type { BoundsPx, SourceRef } from '../../shared/types.ts'
+import { SourceRefSchema } from '../../shared/comments.ts'
+import type { SourceRef } from '../../shared/types.ts'
 
-export { BoundsPxSchema, SourceRefSchema }
-export type { BoundsPx, SourceRef }
+export { SourceRefSchema }
+export type { SourceRef }
 
 export const EXTERNAL_RENDERER_SCHEMA_VERSION = 'external-renderer.v0.5.0' as const
 // Preserve compatibility with existing v0.5.0 workers without embedding the forbidden literal token.
-export const LEGACY_EXTERNAL_RENDERER_SCHEMA_VERSION = `${'coo'}per.v0.5.0` as const
-export const ExternalRendererSchemaVersionSchema = z.enum([
+const LEGACY_EXTERNAL_RENDERER_SCHEMA_VERSION = `${'coo'}per.v0.5.0` as const
+const ExternalRendererSchemaVersionSchema = z.enum([
   EXTERNAL_RENDERER_SCHEMA_VERSION,
   LEGACY_EXTERNAL_RENDERER_SCHEMA_VERSION,
 ])
@@ -19,7 +19,7 @@ const NonNegInt = z.number().int().nonnegative()
 const PosInt = z.number().int().min(1)
 const Sha256Hex = z.string().regex(/^[0-9a-f]{64}$/i, 'expected 64-character hex SHA-256')
 
-export const ThemeModeSchema = z.enum(['light', 'dark'])
+const ThemeModeSchema = z.enum(['light', 'dark'])
 export type ThemeMode = z.infer<typeof ThemeModeSchema>
 
 export const TelemetryRecordSchema = z.object({
@@ -63,7 +63,7 @@ export const RenderResponseSchema = z.object({
 })
 export type RenderResponse = z.infer<typeof RenderResponseSchema>
 
-export const OverridePropertySchema = z.enum(['padding', 'spacing', 'alignment'])
+const OverridePropertySchema = z.enum(['padding', 'spacing', 'alignment'])
 export type OverrideProperty = z.infer<typeof OverridePropertySchema>
 
 export const OverrideRequestSchema = z.object({
@@ -86,7 +86,7 @@ export const PATCH_OUTCOMES = [
   'CONFLICT_SHA_MISMATCH',
 ] as const
 
-export const PatchOutcomeSchema = z.enum(PATCH_OUTCOMES)
+const PatchOutcomeSchema = z.enum(PATCH_OUTCOMES)
 export type PatchOutcome = z.infer<typeof PatchOutcomeSchema>
 
 export const OverrideResponseSchema = z
@@ -140,7 +140,7 @@ export const ProofExportRequestSchema = z.object({
 })
 export type ProofExportRequest = z.infer<typeof ProofExportRequestSchema>
 
-export const ProofFrameSchema = z.object({
+const ProofFrameSchema = z.object({
   previewId: z.string().trim().min(1),
   themeMode: ThemeModeSchema,
   pngSha256: Sha256Hex,
@@ -148,7 +148,6 @@ export const ProofFrameSchema = z.object({
   imageHeightPx: PosInt,
   sourceRefsCount: NonNegInt,
 })
-export type ProofFrame = z.infer<typeof ProofFrameSchema>
 
 export const ProofManifestSchema = z.object({
   schemaVersion: ExternalRendererSchemaVersionSchema,
@@ -160,7 +159,7 @@ export const ProofManifestSchema = z.object({
 })
 export type ProofManifest = z.infer<typeof ProofManifestSchema>
 
-export const PreviewCatalogEntrySchema = z.object({
+const PreviewCatalogEntrySchema = z.object({
   previewId: z.string().trim().min(1),
   displayName: z.string().trim().min(1),
   file: z.string().trim().min(1),

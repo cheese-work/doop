@@ -21,6 +21,7 @@ import {
   type Step,
 } from '../../shared/automations'
 import { api, ApiError, type IntegrationsStatus } from '../lib/api'
+import { RUN_SHORTCUT_HINT, SAVE_SHORTCUT_HINT, isRunShortcut } from '../lib/keys'
 import { navigate } from '../App'
 import { posthog } from '../lib/posthog'
 import { FrameThumb } from '../components/FramePreview'
@@ -40,8 +41,10 @@ import {
   weekdayShort,
 } from '../components/AutomateShell'
 import { RoleMark } from '../components/RoleMark'
+import { useSkillMenu } from '../components/SkillMenu'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
+import { Pressable } from '../components/ui/pressable'
 import { Textarea } from '../components/ui/textarea'
 import {
   Panel,
@@ -277,18 +280,6 @@ export function AutomationEditor({ automationId }: { automationId: string }) {
     }
   }
 
-  /* ⌘S saves — the editor is a form people will expect it from */
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (e.key === 's' && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault()
-        void save()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  })
-
   /* the name saves on its own, like a canvas rename — it is not part of the
      draft people expect to confirm with Save */
   async function rename(name: string) {
@@ -383,6 +374,35 @@ export function AutomationEditor({ automationId }: { automationId: string }) {
   const stepCanvases = approvalCanvasId === undefined ? canvases : canvases.filter((c) => c.id === approvalCanvasId)
   const incompleteRaw = draft ? incompleteReason(draft.steps, draft.trigger) : undefined
   const incomplete = incompleteRaw && incompleteText(t, incompleteRaw)
+  const canRun = Boolean(automation && automation.enabled && !incomplete && !runningNow && !saving)
+  const canRunRef = useRef(canRun)
+  const runNowRef = useRef(runNow)
+  const saveRef = useRef(save)
+
+  useEffect(() => {
+    canRunRef.current = canRun
+    runNowRef.current = runNow
+    saveRef.current = save
+  })
+
+  /* ⌘S saves, ⌘⌥↩ runs — the editor is a form people will expect them from.
+     Run works from the step fields too: the chord types nothing, and a dirty
+     draft is saved before the run starts. */
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 's' && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault()
+        void saveRef.current()
+        return
+      }
+      if (isRunShortcut(e)) {
+        e.preventDefault()
+        if (!e.repeat && canRunRef.current) void runNowRef.current()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   return (
     <div className="fixed inset-x-0 bottom-0 top-[var(--app-inset,0px)] flex flex-col">
@@ -414,12 +434,18 @@ export function AutomationEditor({ automationId }: { automationId: string }) {
               className={barGhostBtn}
               disabled={runningNow || !!incomplete || !automation.enabled}
               onClick={runNow}
-              title={incomplete ? t('automations.reasonFirst', { reason: incomplete }) : t('automations.runNowTitle')}
+              title={`${incomplete ? t('automations.reasonFirst', { reason: incomplete }) : t('automations.runNowTitle')} · ${RUN_SHORTCUT_HINT}`}
             >
               <PlayIcon className="size-3.5" />
               {runningNow ? t('automations.runningEllipsis') : t('automations.runNow')}
             </Button>
-            <Button variant="primary" className={barPrimaryBtn} disabled={!dirty || saving} onClick={() => void save()}>
+            <Button
+              variant="primary"
+              className={barPrimaryBtn}
+              disabled={!dirty || saving}
+              onClick={() => void save()}
+              title={`${t('common.save')} · ${SAVE_SHORTCUT_HINT}`}
+            >
               {saving ? t('automations.saving') : t('common.save')}
             </Button>
           </div>
@@ -519,10 +545,10 @@ export function AutomationEditor({ automationId }: { automationId: string }) {
                 <aside data-pan-node className="absolute left-[calc(50%+240px)] top-14 hidden w-[260px] lg:block">
                   <div className="mb-2 text-caption text-ink-faint">{t('automations.orStartFromExample')}</div>
                   {AUTOMATION_EXAMPLES.map((e) => (
-                    <button
+                    <Pressable
                       key={e.id}
-                      type="button"
-                      className="mb-1.5 flex w-full items-center gap-2 rounded-[9px] border border-line bg-surface px-2.5 py-2 text-left text-body font-semibold tracking-[-0.01em] transition-colors hover:border-ink-faint"
+                      focus="ring"
+                      className="mb-1.5 flex items-center gap-2 rounded-control border border-line bg-surface px-2.5 py-2 text-body font-semibold transition-colors hover:border-ink-faint"
                       onClick={() => applyExample(e)}
                     >
                       <StepChain steps={e.steps} size={18} joined={false} approval={e.trigger === 'approval'} />
@@ -536,7 +562,7 @@ export function AutomationEditor({ automationId }: { automationId: string }) {
                               ? t('automations.weekdays')
                               : weekdayShort(e.schedule.weekday)}
                       </small>
-                    </button>
+                    </Pressable>
                   ))}
                 </aside>
               )}
@@ -602,7 +628,7 @@ function Port({ side, dashed }: { side: 'in' | 'out'; dashed?: boolean }) {
 
 /** The connector between nodes. */
 function Edge() {
-  return <div className="mx-auto h-11 w-px bg-[#b9b5ac]" aria-hidden />
+  return <div className="mx-auto h-11 w-px bg-ink-ghost" aria-hidden />
 }
 
 function pad(n: number) {
@@ -745,17 +771,17 @@ function CanvasPicker({
       <span>{word}</span>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button
-            type="button"
+          <Pressable
+            focus="none"
             className={cn(
-              'flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg border border-line bg-surface px-2.5 text-left text-copy font-semibold tracking-[-0.01em] text-ink transition-colors hover:border-ink-faint focus-visible:outline-2 focus-visible:outline-brand',
+              'flex h-8 min-w-0 flex-1 items-center gap-2 rounded-control border border-line bg-surface px-2.5 text-copy font-semibold text-ink transition-colors hover:border-ink-faint focus-visible:ring-2 focus-visible:ring-brand',
               !current && 'font-medium text-ink-faint',
             )}
           >
             {current && <FrameThumb size="xs" frameId={current.previewFrameId} />}
             <span className="min-w-0 flex-1 truncate">{current?.name ?? t('automations.chooseCanvas')}</span>
             <ChevronDownIcon width={12} height={12} className="flex-none text-ink-faint" />
-          </button>
+          </Pressable>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" width="lg" className="max-h-[320px] overflow-y-auto">
           {canvases.length === 0 && (
@@ -938,7 +964,7 @@ function PullNode({
         <MetaTile size={24} />
         <div className="min-w-0">
           <div className={kCls}>{t('automations.pullMeta')}</div>
-          <div className="text-copy font-semibold tracking-[-0.012em]">{t('automations.adCreatives')}</div>
+          <div className="text-copy font-semibold">{t('automations.adCreatives')}</div>
         </div>
         {meta && (
           <StatusLabel tone={meta.connected ? 'done' : 'muted'} className="ml-auto">
@@ -1008,6 +1034,14 @@ function AgentNode({
      step's canvas decides which custom agents there are */
   const roles = step.roles
   const roster = useCanvasRoster(step.canvasId || undefined)
+  /* the step's request names skills like the composer's: the step's canvas has them */
+  const promptRef = useRef<HTMLTextAreaElement>(null)
+  const skillMenu = useSkillMenu({
+    from: step.canvasId ? { canvasId: step.canvasId } : undefined,
+    text: step.prompt,
+    setText: (prompt) => onChange({ prompt }),
+    inputRef: promptRef,
+  })
   return (
     <div data-pan-node className={nodeCls}>
       <Port side="in" />
@@ -1023,19 +1057,24 @@ function AgentNode({
             variant="bare"
             inputSize="auto"
             placeholder={t('automations.untitledTask')}
-            className="w-full text-copy font-semibold tracking-[-0.012em] md:text-copy"
+            className="w-full text-copy font-semibold md:text-copy"
             onChange={(e) => onChange({ title: e.target.value })}
           />
         </div>
         <RemoveStep onRemove={onRemove} />
       </div>
-      <Textarea
-        className="mt-2.5 min-h-[74px] w-full rounded-lg px-[11px] py-2.5 text-copy leading-[1.5] md:text-copy"
-        value={step.prompt}
-        maxLength={MAX_PROMPT}
-        placeholder={t('automations.agentPromptPlaceholder')}
-        onChange={(e) => onChange({ prompt: e.target.value })}
-      />
+      <div className="relative mt-2.5">
+        {skillMenu.menu}
+        <Textarea
+          ref={promptRef}
+          className="min-h-[74px] w-full rounded-control px-[11px] py-2.5 text-copy md:text-copy"
+          value={step.prompt}
+          maxLength={MAX_PROMPT}
+          placeholder={t('automations.agentPromptPlaceholder')}
+          {...skillMenu.inputProps}
+          onKeyDown={skillMenu.onKeyDown}
+        />
+      </div>
       <div className="mt-2.5 flex flex-wrap gap-1">
         {roster.map((role) => {
           const on = roles[0] === role.id
@@ -1077,7 +1116,7 @@ function AgentNode({
 function StepPicker({ onPick, onCancel }: { onPick: (kind: string) => void; onCancel?: () => void }) {
   const t = useT()
   const tile =
-    'flex flex-col items-start gap-2 rounded-[9px] border border-line bg-surface px-3 pb-[11px] pt-3 text-left shadow-card transition-colors hover:border-ink-faint focus-visible:outline-2 focus-visible:outline-brand'
+    'flex flex-col items-start gap-2 rounded-control border border-line bg-surface px-3 pb-[11px] pt-3 shadow-card transition-colors hover:border-ink-faint focus-visible:ring-2 focus-visible:ring-brand'
   return (
     <div
       data-pan-node
@@ -1086,9 +1125,7 @@ function StepPicker({ onPick, onCancel }: { onPick: (kind: string) => void; onCa
     >
       <Port side="in" dashed />
       <div className="flex items-center">
-        <span className="flex-1 text-center text-copy font-semibold tracking-[-0.012em]">
-          {t('automations.whatShouldRun')}
-        </span>
+        <span className="flex-1 text-center text-copy font-semibold">{t('automations.whatShouldRun')}</span>
         {onCancel && (
           <Button
             variant="bare"
@@ -1103,35 +1140,35 @@ function StepPicker({ onPick, onCancel }: { onPick: (kind: string) => void; onCa
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2">
         {AUTOMATION_EXAMPLES.filter((e) => e.trigger === 'approval').map((e) => (
-          <button type="button" key={e.id} className={tile} onClick={() => onPick(e.id)}>
+          <Pressable focus="none" key={e.id} className={tile} onClick={() => onPick(e.id)}>
             <RoleMark role={roleById('doop', AGENT_ROLES)} size={22} />
             <b className="text-body font-medium">{exampleName(t, e)}</b>
             <span className="text-caption text-ink-soft">{exampleBlurb(t, e)}</span>
-          </button>
+          </Pressable>
         ))}
         {(['linear', 'slack'] as const).map((provider) => (
-          <button type="button" key={provider} className={tile} onClick={() => onPick(provider)}>
+          <Pressable focus="none" key={provider} className={tile} onClick={() => onPick(provider)}>
             <PullMark provider={provider} size={22} />
             <b className="text-body font-medium">
               {provider === 'linear' ? t('automations.createLinearTicket') : t('automations.postToSlack')}
             </b>
             <span className="text-caption text-ink-soft">{t('automations.shareResults')}</span>
-          </button>
+          </Pressable>
         ))}
-        <button type="button" className={tile} autoFocus={!!onCancel} onClick={() => onPick('pull')}>
+        <Pressable focus="none" className={tile} autoFocus={!!onCancel} onClick={() => onPick('pull')}>
           <MetaTile size={22} />
-          <b className="text-body font-semibold tracking-[-0.012em]">Meta Ads</b>
-          <span className="text-caption leading-[1.45] text-ink-soft">{t('automations.metaPullBlurb')}</span>
-        </button>
-        <button type="button" className={tile} onClick={() => onPick('agent')}>
+          <b className="text-body font-semibold">Meta Ads</b>
+          <span className="text-caption text-ink-soft">{t('automations.metaPullBlurb')}</span>
+        </Pressable>
+        <Pressable focus="none" className={tile} onClick={() => onPick('agent')}>
           <span className="flex">
             {AGENT_ROLES.slice(0, 4).map((r, i) => (
               <RoleMark key={r.id} role={r} size={22} className={cn(i > 0 && '-ml-1.5 ring-[1.5px] ring-surface')} />
             ))}
           </span>
-          <b className="text-body font-semibold tracking-[-0.012em]">{t('automations.agentTask')}</b>
-          <span className="text-caption leading-[1.45] text-ink-soft">{t('automations.agentTaskBlurb')}</span>
-        </button>
+          <b className="text-body font-semibold">{t('automations.agentTask')}</b>
+          <span className="text-caption text-ink-soft">{t('automations.agentTaskBlurb')}</span>
+        </Pressable>
       </div>
     </div>
   )
@@ -1252,7 +1289,7 @@ function RunsPanel({
                 <Skeleton shape="row" />
               </div>
             ) : runs.length === 0 ? (
-              <div className="px-4 py-3 text-xs leading-[1.5] text-ink-faint">
+              <div className="px-4 py-3 text-label leading-normal text-ink-faint">
                 {t('automations.noRunsYet')}{' '}
                 {automation.trigger.type === 'approval'
                   ? t('automations.noRunsApproval')
@@ -1260,7 +1297,13 @@ function RunsPanel({
                     ? t('automations.noRunsScheduled')
                     : t('automations.noRunsFinish')}
                 {!savedIncompleteRaw && (
-                  <Button variant="ghost" size="sm" className="mt-2.5 block" onClick={onRunNow}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="mt-2.5 block"
+                    onClick={onRunNow}
+                    title={`${t('automations.runNowTitle')} · ${RUN_SHORTCUT_HINT}`}
+                  >
                     {t('automations.runNow')}
                   </Button>
                 )}
@@ -1285,34 +1328,35 @@ function RunsPanel({
                         : (r.summary ?? t('automations.nothingNew'))}
                   </ListSummary>
                   {r.failure === 'reconnect' ? (
-                    <button
-                      type="button"
-                      className="self-start text-xs font-semibold text-accent-ink hover:underline"
+                    <Pressable
+                      layout="inline"
+                      focus="ring"
+                      className="self-start text-label font-semibold text-accent-ink hover:underline"
                       onClick={() => navigate('/integrations')}
                     >
                       {t('automations.reconnectMeta')}
-                    </button>
+                    </Pressable>
                   ) : r.canvasId && r.status === 'ok' ? (
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 self-start text-xs font-semibold text-accent-ink hover:underline"
+                    <Pressable
+                      layout="inline"
+                      focus="ring"
+                      className="gap-1 self-start text-label font-semibold text-accent-ink hover:underline"
                       onClick={() => navigate(`/c/${r.canvasId}`)}
                     >
                       {t('automations.openCanvas', { name: canvasName(r.canvasId) ?? t('automations.canvasLower') })}
                       <ArrowRightIcon size={12} />
-                    </button>
+                    </Pressable>
                   ) : null}
                 </ListItem>
               ))
             )}
             {more && (
-              <button
-                type="button"
-                className="w-full px-4 py-2.5 text-left text-xs text-ink-soft transition-colors hover:bg-paper hover:text-ink"
+              <Pressable
+                className="px-4 py-2.5 text-label text-ink-soft transition-colors hover:bg-paper hover:text-ink"
                 onClick={older}
               >
                 {t('automations.showOlder')}
-              </button>
+              </Pressable>
             )}
           </PanelBody>
         </PanelTabPanel>

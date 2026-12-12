@@ -16,7 +16,7 @@ import type { WriteContext } from './writePolicy.ts'
  * compares `scanHash`), and "locked" is the frame's `locked` flag until G5 makes locks hold.
  */
 
-export type ReconComment = { agentId: string; at: number; body: string }
+type ReconComment = { agentId: string; at: number; body: string }
 export type AssetFacts = { bytes: number; width: number; hash: string }
 export type ReconSources = {
   assets?: (id: string) => Promise<AssetFacts | undefined>

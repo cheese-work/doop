@@ -76,8 +76,10 @@ export function ImportCanvasList({
               key={source.id}
               disabled={count === 0}
               aria-label={t('components.importCanvasAria', { name: source.name, count })}
+              /* flex-none: a clipped flex item may shrink to nothing, and with a long list every
+                 card would, leaving only its ring; the list scrolls instead */
               className={cn(
-                'overflow-hidden rounded-card bg-sub shadow-ring transition-shadow hover:shadow-ring-hover',
+                'flex-none overflow-hidden rounded-card bg-sub shadow-ring transition-shadow hover:shadow-ring-hover',
                 count === 0 && 'cursor-default opacity-45 hover:shadow-ring',
               )}
               data-import-canvas={source.name}

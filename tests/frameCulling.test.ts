@@ -43,6 +43,16 @@ describe('framesToMount', () => {
     expect(framesToMount(frames, { x: 0, y: 0, zoom: 0.5 }, stage, new Set()).size).toBeGreaterThan(0)
   })
 
+  it('keeps standalone canvas elements mounted near the stage even below 160 px wide', () => {
+    const frames = [
+      { ...frame('shape-near', 20, 20, 200, 64), standalone: true },
+      { ...frame('shape-far', 100_000, 20, 200, 64), standalone: true },
+      frame('artboard-small', 20, 120, 200, 200),
+    ]
+    const ids = framesToMount(frames, { x: 0, y: 0, zoom: 0.75 }, stage, new Set())
+    expect([...ids]).toEqual(['shape-near'])
+  })
+
   it('mounts at most 24 frames, the ones nearest the stage centre first', () => {
     const frames = Array.from({ length: 100 }, (_, i) => frame(`f${i}`, i * 10, 0, 400, 400))
     const ids = framesToMount(frames, { x: 0, y: 0, zoom: 1 }, { width: 1000, height: 800 }, new Set())

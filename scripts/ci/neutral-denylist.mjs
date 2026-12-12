@@ -9,7 +9,7 @@ const DEFAULT_ROOT = resolve(__dirname, '../..')
 
 // Split literal so this script itself never triggers the denylist or git grep.
 const FORBIDDEN_RE = new RegExp('coo' + 'per', 'i')
-const ALLOWED_PATHS = new Set(['LICENSE', 'cursor-plugin/LICENSE'])
+const ALLOWED_PATHS = new Set(['LICENSE', 'cursor-plugin/LICENSE', 'vscode-extension/LICENSE'])
 
 export function isAllowedDenylistPath(relPath) {
   return ALLOWED_PATHS.has(relPath.replace(/\\/g, '/'))

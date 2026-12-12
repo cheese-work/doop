@@ -27,7 +27,15 @@ vi.mock('../src/lib/localAgent', () => ({
   useLocalAgent: () => ({ enabled: true, model: 'claude-opus-5' }),
   selectLocalAgent: mocks.selectLocal,
 }))
-vi.mock('../src/lib/store', () => ({ useStore: { getState: () => ({ allowanceChanged: vi.fn() }) } }))
+vi.mock('../src/lib/store', () => ({
+  /* the pane reads allowanceVersion to re-read its accounts; a constant keeps it from re-fetching */
+  useStore: Object.assign(
+    (select: (state: { allowanceVersion: number }) => unknown) => select({ allowanceVersion: 0 }),
+    {
+      getState: () => ({ allowanceChanged: vi.fn() }),
+    },
+  ),
+}))
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
 vi.mock('../src/components/LocalClaude', () => ({ LocalClaudeRow: () => null }))
 import { ModelAccountPanel } from '../src/components/ModelAccount'
@@ -35,7 +43,7 @@ import { ModelAccountPanel } from '../src/components/ModelAccount'
 
 /* An OpenAI key is already connected and the Claude Plan is the default: a
    ChatGPT sign-in adds a connection beside them and switches nothing off. */
-const view = (accounts: { kind: string; enabled: boolean; plan?: string }[]) => ({
+const view = (accounts: { kind: string; enabled: boolean; plan?: string; signedOut?: true }[]) => ({
   accounts: accounts.map((a) => ({ connectedAt: 1, ...a })),
   default: 'claude-local',
   chatgptEnabled: true,
@@ -160,4 +168,28 @@ it('shows a failed pasted redirect and connects after a successful retry', async
   expect(container.textContent).toContain('Your ChatGPT subscription · Pro')
   expect(button('Finish connecting')).toBeUndefined()
   expect(mocks.selectLocal).not.toHaveBeenCalled()
+})
+
+/* OpenAI ended the sign-in: the row says so and signs in again in place.
+   The row itself is there all along, so only a sign-in that comes back
+   counts as finished. */
+it('reconnects a signed-out ChatGPT in place', async () => {
+  mocks.accounts.mockResolvedValue(
+    view([
+      { kind: 'openai-key', enabled: true },
+      { kind: 'chatgpt', enabled: true, plan: 'pro', signedOut: true },
+    ]),
+  )
+  act(() => root.unmount())
+  root = createRoot(container)
+  await act(async () => root.render(<ModelAccountPanel />))
+  expect(container.textContent).toContain('Signed out — OpenAI ended this sign-in')
+  await act(async () => button('Reconnect')!.click())
+  expect(mocks.device).toHaveBeenCalledOnce()
+  await tick()
+  expect(button('Cancel')).toBeDefined()
+  mocks.accounts.mockResolvedValue(withChatgpt)
+  await tick()
+  expect(container.textContent).toContain('Your ChatGPT subscription · Pro')
+  expect(button('Reconnect')).toBeUndefined()
 })

@@ -156,7 +156,7 @@ export function normalizeType(type) {
   if (serial) return serial + array
   const alias = { varchar: 'character varying', char: 'character', int: 'integer', int4: 'integer', int8: 'bigint' }
   t = t.replace(/^(varchar|char|int8|int4|int)(?=\(|$)/, (m) => alias[m])
-  const withZone = / with time zone$/.test(t)
+  const withZone = t.endsWith(' with time zone')
   const base = t.replace(/ (with|without) time zone$/, '')
   if (/^(timestamp|time)(\(\d+\))?$/.test(base) || base === 'timestamptz') {
     const kind = base === 'timestamptz' ? 'timestamp' : base

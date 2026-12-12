@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { authClient } from '../lib/auth'
+import { accountHasPassword } from '../lib/accountPassword'
 import { posthog } from '../lib/posthog'
 import { isDesktopShell } from '../lib/shell'
 import { useT } from '../lib/i18n'
@@ -9,16 +10,6 @@ import { Field } from './ui/field'
 import { Note } from './ui/note'
 import { Modal, ModalActions, ModalLede, ModalTitle } from './ui/modal'
 import { CardDescription, CardHeader, CardRow, CardTitle, SettingsCard } from './ui/card'
-
-/** Whether this account can prove itself with a password: one that only ever
- *  signed in through Google / Microsoft / Apple / SSO has none, and better-auth
- *  then accepts a fresh session instead. Throws rather than guessing, as the
- *  iOS app does: a lookup that failed must not drop the password. */
-async function accountHasPassword(): Promise<boolean> {
-  const { data, error } = await authClient.listAccounts()
-  if (error) throw new Error(error.message)
-  return data.some((account) => account.providerId === 'credential')
-}
 
 /** After the account is gone the session is too: leave for the signed-out
  *  page the way logging out does (the desktop shell opens on /auth). */

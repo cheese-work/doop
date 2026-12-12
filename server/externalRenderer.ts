@@ -10,13 +10,11 @@ import { rendererTimeoutMs } from '../shared/rendererTimeouts.ts'
 
 export const EXTERNAL_RENDERER_MAX_REQUEST_BYTES = 1024 * 1024
 export const EXTERNAL_RENDERER_MAX_RESPONSE_BYTES = 32 * 1024 * 1024
-export const EXTERNAL_RENDERER_TIMEOUT_MS = 10_000
-export const EXTERNAL_RENDERER_RENDER_TIMEOUT_MS = 30_000
 
 const ALLOWED_GET_PATHS = new Set(['/health', '/previews', '/tokens'])
 const ALLOWED_POST_PATHS = new Set(['/render', '/override'])
 
-export interface RendererAddress {
+interface RendererAddress {
   address: string
   family: 4 | 6
 }

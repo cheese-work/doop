@@ -29,7 +29,7 @@ if (problems.length) {
   for (const [k, v, max] of problems) console.error(`✗ ${k}: ${typeof v === 'string' ? v.length : v} (limit ${max})`)
   process.exit(1)
 }
-if (!/^https:\/\//.test(review.demo_recording_url)) {
+if (!review.demo_recording_url?.startsWith('https://')) {
   console.warn('⚠ review.demo_recording_url is still a placeholder — replace it before submitting for review')
 }
 

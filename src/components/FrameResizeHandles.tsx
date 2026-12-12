@@ -20,6 +20,13 @@ const ROTATE_ZONE_SIZE = `calc(${ROTATE_ZONE_PX}px / var(--zoom, 1))`
 const ROTATE_ZONE_INSET = `calc(${ROTATE_ZONE_INSET_PX}px / var(--zoom, 1))`
 const GRIP_CLASS = 'pointer-events-none bg-white shadow-[0_0_0_calc(1px/var(--zoom,1))_rgb(60,130,246)]'
 
+/* ⌃-pressing a grip squishes an image on a Mac, where ⌃-click is also a
+   right-click: the grip keeps the press rather than opening the frame's menu */
+const keepGrip = (e: React.MouseEvent) => {
+  e.preventDefault()
+  e.stopPropagation()
+}
+
 /** The grips a selected frame wears: a square in each corner, grabbable
  *  (unmarked) edges along each side, and just outside each corner a zone
  *  that shows the rotate cursor, as Figma does. A press hands the handle to
@@ -78,6 +85,7 @@ export function FrameResizeHandles({
               cursor: handleCursor(handle),
             }}
             onPointerDown={(e) => onStart(e, handle)}
+            onContextMenu={keepGrip}
           />
         )
       })}
@@ -98,6 +106,7 @@ export function FrameResizeHandles({
               cursor: handleCursor(handle),
             }}
             onPointerDown={(e) => onStart(e, handle)}
+            onContextMenu={keepGrip}
           >
             <div className={GRIP_CLASS} style={{ width: GRIP_SIZE, height: GRIP_SIZE }} />
           </div>

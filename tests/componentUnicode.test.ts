@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('../server/db/persist.ts', () => ({
   saveCanvas: () => {},
+  refreshAssetRefs: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},
   saveActivity: () => {},
@@ -16,8 +17,9 @@ import { healPartialHtml } from '../server/actions.ts'
 import { blankComponent } from '../server/components.ts'
 import { store } from '../server/store.ts'
 import { indexOfAscii, lastIndexOfAscii } from '../shared/asciiSearch.ts'
-import { COMPONENT_ATTR, INSTANCE_ATTR, USE_TAG } from '../shared/components.ts'
+import { USE_TAG } from '../shared/components.ts'
 import type { Actor } from '../shared/types.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 /* "İ" (U+0130) lowercases to two code units: offsets found in a lowercased copy of a frame
    pointed one character past every match after it (agent reports, 2026-11-11, Turkish UI) */
@@ -31,7 +33,7 @@ function canvasWithButton() {
   const main = actions.createFrame(canvas.id, { name: 'Buton main', html: '' }, actor)!
   actions.updateFrame(
     main.id,
-    { html: doc(`<button ${COMPONENT_ATTR}="${def.id}"><span data-doop-prop="label">Aç</span></button>`) },
+    { html: doc(`<button ${DOOP_ATTR.component}="${def.id}"><span data-doop-prop="label">Aç</span></button>`) },
     actor,
   )
   return { canvas, def }
@@ -53,7 +55,7 @@ describe('a frame with a Turkish capital dotted I', () => {
     )
     const html = store.getFrame(page.id)!.html
     expect(html).not.toContain(`<${USE_TAG}`)
-    expect(html.split(`${INSTANCE_ATTR}="${def.id}"`)).toHaveLength(4)
+    expect(html.split(`${DOOP_ATTR.instance}="${def.id}"`)).toHaveLength(4)
     expect(html).toContain('İş emrini aç')
     expect(html).toContain('İptal')
     expect(html).not.toContain('&lt;')

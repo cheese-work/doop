@@ -234,7 +234,7 @@ export function checkRunnerLabels(files) {
             : `self-hosted with one of ${KNOWN_SELF_HOSTED.join(', ')}`
           out.push(finding('runner-labels', p, `runs-on [${labels.join(', ')}] must be ${want}`, line))
         }
-      } else if (c00Only && !labels.every((l) => /^ubuntu-/.test(l))) {
+      } else if (c00Only && !labels.every((l) => l.startsWith('ubuntu-'))) {
         out.push(
           finding(
             'runner-labels',

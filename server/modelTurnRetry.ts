@@ -11,7 +11,7 @@ const TRANSIENT_CODES = new Set([
 
 const MAX_RETRIES = 2
 
-export function isInterruptedModelTurn(error: unknown): boolean {
+function isInterruptedModelTurn(error: unknown): boolean {
   const seen = new Set<unknown>()
   while (error && typeof error === 'object' && !seen.has(error)) {
     seen.add(error)

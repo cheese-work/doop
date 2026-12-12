@@ -5,7 +5,7 @@ import type { Client } from './harness.ts'
 /* G3 ruleset g3-r6 (CHE-6853) asks for more than the frames of a proposal page: a `Motion` page with the
    issue's spec frame and an animated frame, and a doc frame for each hi-fi screen. These are the smallest ones. */
 
-export const SECTIONS = ['Purpose', 'UX reasoning', 'UI reasoning', 'Ergonomics', 'States', 'Motion', 'Accessibility']
+const SECTIONS = ['Purpose', 'UX reasoning', 'UI reasoning', 'Ergonomics', 'States', 'Motion', 'Accessibility']
 export const DOC_HTML = SECTIONS.map((h) => `<h3>${h}</h3><p>${h} is written here.</p>`).join('')
 export const SPEC_HTML = `<table><tr><th>Name</th><th>Animated frame</th></tr><tr><td>fade</td><td>Fade</td></tr><tr><td>Button · hover</td><td>Fade</td></tr></table>`
 export const ANIM_HTML = `<style>@keyframes f{from{opacity:0}to{opacity:1}} .b{animation:f 200ms}</style><div class="b"></div>`

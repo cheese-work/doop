@@ -1,13 +1,3 @@
-/**
- * The resident design team. Every board card names one or more of these
- * roles; the card walks them in order, one stage at a time.
- *
- * A role IS an agent identity: `name` is what shows up in presence, in the
- * activity feed and in @mentions, and colorFor(name) gives it its colour, so
- * two roles never look like the same worker on the canvas. `color` is the
- * role's crew colour, used only to tint its Doop mark.
- */
-
 export interface AgentRole {
   id: string
   /** the identity this agent works under — presence, tasks, @mentions */
@@ -99,14 +89,6 @@ export const AGENT_ROLES: AgentRole[] = [
 
 export const DEFAULT_ROLE_ID = 'doop'
 export const DEFAULT_ROLE_NAME = 'Doop'
-
-/** Ready-made pipelines for the board's compose box. */
-export const PIPELINE_PRESETS: { id: string; label: string; roles: string[] }[] = [
-  { id: 'solo', label: 'Just Doop', roles: ['doop'] },
-  { id: 'ship', label: 'Design → polish', roles: ['doop', 'polish'] },
-  { id: 'full', label: 'Full pipeline', roles: ['doop', 'copy', 'brand', 'a11y', 'polish'] },
-  { id: 'audit', label: 'Review only', roles: ['ux', 'brand', 'a11y'] },
-]
 
 /** The built-in team plus a canvas's custom agents. */
 export function rosterWith(custom: readonly AgentRole[] | undefined): Roster {

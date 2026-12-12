@@ -127,7 +127,8 @@ it('writes one guide in order and keeps a newer move when an older save fails', 
   const b = commitGuide('c', { ...onFirst, at: 20 }, { ...onFirst, at: 30 })
   /* the second write waits for the first */
   await vi.waitFor(() => expect(api.putGuide).toHaveBeenCalledTimes(1))
-  await new Promise((resolve) => setTimeout(resolve, 10))
+  /* the api is mocked: one turn runs everything the first write's start set going */
+  await new Promise((resolve) => setImmediate(resolve))
   expect(api.putGuide).toHaveBeenCalledTimes(1)
   first.reject(new Error('offline'))
   await Promise.all([a, b])

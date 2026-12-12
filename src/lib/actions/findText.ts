@@ -3,7 +3,8 @@
    find does it across a styled run, it is two matches here, which is what a
    replace can change safely). Pure: HTML in, matches or HTML out. */
 
-import { elementPath, LOCK_ATTR } from '../layers'
+import { elementPath } from '../layers'
+import { DOOP_ATTR } from '../../../shared/doopAttrs'
 
 const SKIPPED = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'TITLE', 'TEXTAREA'])
 
@@ -41,7 +42,7 @@ function textNodes(doc: Document): Text[] {
 }
 
 /* a locked layer, and everything inside it, takes no edits */
-const isLocked = (node: Text) => !!node.parentElement?.closest(`[${LOCK_ATTR}]`)
+const isLocked = (node: Text) => !!node.parentElement?.closest(`[${DOOP_ATTR.locked}]`)
 
 /** Every match of `query` in `text`, left to right, never overlapping, as
  *  offsets and lengths in `text` itself. Matched by a case-insensitive

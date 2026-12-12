@@ -13,7 +13,7 @@ import { getWorkspace, isActive, planFor } from './workspaces.ts'
  */
 
 /** Whether a person is on Pro: a member of a live paid workspace. */
-export function isProUser(userId: string | undefined): boolean {
+function isProUser(userId: string | undefined): boolean {
   if (!billingEnabled()) return true
   return !!userId && planFor(userId) === 'team'
 }
@@ -25,7 +25,7 @@ function isProWorkspace(workspaceId: string | null | undefined): boolean {
 }
 
 /** The largest image a person may upload to a canvas. */
-export function uploadLimit(input: { canvasId?: string; userId?: string }): number {
+function uploadLimit(input: { canvasId?: string; userId?: string }): number {
   if (isProUser(input.userId)) return PRO_UPLOAD_BYTES
   const canvas = input.canvasId ? store.getCanvas(input.canvasId) : undefined
   return isProWorkspace(canvas?.workspaceId) ? PRO_UPLOAD_BYTES : FREE_UPLOAD_BYTES

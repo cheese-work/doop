@@ -46,7 +46,7 @@ import { cn } from '@/lib/utils'
 import { useT, type Translate } from '@/lib/i18n'
 
 /** The browser's zone — what "Monday 09:00" means to the person setting it up. */
-export function localTimeZone(): string {
+function localTimeZone(): string {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
   } catch {
@@ -334,7 +334,7 @@ export function Automations() {
 
 /** The example cards: a chain of marks, a name, one line, the schedule and
  *  "Use". The editor's empty slot shows the same set as compact rows. */
-export function Examples({ onUse, busy }: { onUse: (example: AutomationExample) => void; busy?: boolean }) {
+function Examples({ onUse, busy }: { onUse: (example: AutomationExample) => void; busy?: boolean }) {
   const t = useT()
   return (
     <section className="mt-[30px]">

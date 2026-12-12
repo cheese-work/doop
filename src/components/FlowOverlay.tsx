@@ -45,7 +45,7 @@ export function FlowOverlay() {
     }
     /* canvas.frames churn constantly (streams, cursors); refetch only on
        canvas/selection change */
-  }, [canvas?.id, selectedId, selectedIsSynced]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [canvas?.id, selectedId, selectedIsSynced]) // oxlint-disable-line react-hooks/exhaustive-deps
 
   const connectors = useMemo<Connector[]>(() => {
     if (!canvas || !selected || !selectedIsSynced || !flow) return []
@@ -127,7 +127,7 @@ export function FlowOverlay() {
             <text
               x={c.mx}
               y={c.my}
-              className="fill-current text-[13px] font-semibold [paint-order:stroke] [stroke-width:4] stroke-surface"
+              className="fill-current text-body font-semibold [paint-order:stroke] [stroke-width:4] stroke-surface"
               textAnchor="middle"
             >
               {c.count}×

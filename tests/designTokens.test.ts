@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  TOKEN_BLOCK_ATTR,
   aliasOf,
   frameTheme,
   nextTokenName,
@@ -19,6 +18,7 @@ import {
   withTokenBlock,
   type DesignToken,
 } from '../shared/designTokens.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 /**
  * The pure half of design tokens: how a frame's managed `<style
@@ -47,7 +47,7 @@ describe('withTokenBlock', () => {
   it('writes the values of the tokens a design names, and only those', () => {
     const html = '<!doctype html><html><head></head><body style="padding:var(--spacing-4)"></body></html>'
     const out = withTokenBlock(html, TOKENS)
-    expect(out).toContain(`<style ${TOKEN_BLOCK_ATTR}>:root{--spacing-4:16px}</style>`)
+    expect(out).toContain(`<style ${DOOP_ATTR.tokens}>:root{--spacing-4:16px}</style>`)
     expect(out).not.toContain('--color-ink')
     expect(out.indexOf('<head>') + '<head>'.length).toBe(out.indexOf('<style'))
   })
@@ -68,17 +68,17 @@ describe('withTokenBlock', () => {
     expect(changed).toContain(':root{--spacing-4:20px}')
     expect(changed.match(/data-doop-tokens/g)).toHaveLength(1)
     const dropped = withTokenBlock(html, [])
-    expect(dropped).not.toContain(TOKEN_BLOCK_ATTR)
+    expect(dropped).not.toContain(DOOP_ATTR.tokens)
   })
 
   it('ignores names that only appear inside its own block', () => {
     const html = '<html><head><style data-doop-tokens>:root{--color-ink:#111}</style></head><body></body></html>'
-    expect(withTokenBlock(html, TOKENS)).not.toContain(TOKEN_BLOCK_ATTR)
+    expect(withTokenBlock(html, TOKENS)).not.toContain(DOOP_ATTR.tokens)
   })
 
   it('places the block before a document without a head', () => {
     const out = withTokenBlock('<div style="color:var(--color-ink)">x</div>', TOKENS)
-    expect(out.startsWith(`<style ${TOKEN_BLOCK_ATTR}>`)).toBe(true)
+    expect(out.startsWith(`<style ${DOOP_ATTR.tokens}>`)).toBe(true)
   })
 
   it('reads a fallback form and keeps prefixes apart', () => {
