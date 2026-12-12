@@ -136,6 +136,17 @@ describe('CHE-12418 neutral components[] parsing', () => {
     ])
   })
 
+  it('does not scan component node ids beyond the input cap', () => {
+    const internalNodeIds = [...Array.from({ length: 5000 }, () => null), 'late-node']
+    const parsed = parseMountMessage({
+      protocol: MOUNT_PROTOCOL,
+      type: 'mount:state',
+      components: [{ id: 'bounded', name: 'Bounded', internalNodeIds }],
+    }) as { components: MountComponent[] }
+
+    expect(parsed.components[0]?.internalNodeIds).toEqual([])
+  })
+
   it('keeps the previous list when a message omits components, and replaces it when present', () => {
     resetMountBridgeForTests()
     useStore.setState({ mountFrames: { f1: emptyMountState('https://x.test') } })
