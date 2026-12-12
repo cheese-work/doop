@@ -141,6 +141,23 @@ describe('CHE-12505 library', () => {
     expect(container.textContent).toContain('Component inserted in preview only')
   })
 
+  it('shows Wired when a mount:tree update reports wiredStatus wired, without local acknowledgement', () => {
+    useStore.setState({
+      mountFrames: {
+        f1: { ...useStore.getState().mountFrames.f1!, nodes: [{ ...node('n1'), wiredStatus: 'unwired' }] },
+      },
+    } as never)
+    act(() => root.render(<MountUnwiredBanner frameId="f1" nodeId="n1" />))
+    expect(container.querySelector('[data-testid="mount-unwired-banner"]')).not.toBeNull()
+    useStore.setState({
+      mountFrames: { f1: { ...useStore.getState().mountFrames.f1!, nodes: [{ ...node('n1'), wiredStatus: 'wired' }] } },
+    } as never)
+    expect(useStore.getState().mountFrames.f1!.wired).not.toContain('n1')
+    act(() => root.render(<MountUnwiredBanner frameId="f1" nodeId="n1" />))
+    expect(container.querySelector('[data-testid="mount-wired-badge"]')).not.toBeNull()
+    expect(container.textContent).not.toContain('Unwired')
+  })
+
   it('(c) Wire with Agent emits the structured payload and stays Unwired until acknowledged', () => {
     useStore.setState({
       mountFrames: {

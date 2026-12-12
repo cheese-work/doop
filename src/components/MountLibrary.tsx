@@ -75,8 +75,8 @@ export function MountUnwiredBanner({ frameId, nodeId }: { frameId: string; nodeI
     return m ? findMountNode(m.nodes, nodeId) : null
   })
   const wired = useStore((s) => s.mountFrames[frameId]?.wired.includes(nodeId) ?? false)
-  if (!node || (node.wiredStatus !== 'unwired' && !wired)) return null
-  if (wired || node.wiredStatus !== 'unwired')
+  if (!node || (node.wiredStatus === undefined && !wired)) return null
+  if (wired || node.wiredStatus === 'wired')
     return (
       <div data-testid="mount-wired-badge" role="status" className="px-3 py-2 text-caption text-success-ink">
         ✓ Wired
