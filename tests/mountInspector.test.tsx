@@ -171,6 +171,86 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     expect(container.querySelector('[data-testid="mount-source-diff"]')).not.toBeNull()
   })
 
+  it('jumps to a served component definition and returns with the breadcrumb Back button', async () => {
+    const screenSource = '@Composable\nfun Screen() {\n  Header()\n}'
+    useStore.setState((state) => ({
+      mountFrames: {
+        ...state.mountFrames,
+        f1: {
+          ...state.mountFrames.f1!,
+          source: {
+            filePath: 'Screen.kt',
+            language: 'kotlin',
+            content: screenSource,
+            highlightLine: 3,
+            sha256: 'screen-sha',
+            readOnly: true,
+          },
+          components: [
+            {
+              id: 'header',
+              name: 'Header',
+              sourceFile: 'Components.kt',
+              line: 18,
+              shared: true,
+              instanceCount: 1,
+              instanceNodeIds: ['header-node'],
+              internalNodeIds: [],
+              editableProps: [],
+            },
+          ],
+        },
+      },
+    }))
+
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <TestInspector />
+        </TooltipProvider>,
+      ),
+    )
+    click(container.querySelector('[data-testid="mount-tab-code"]'))
+    const editor = container.querySelector<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')!
+    const headerOffset = screenSource.indexOf('Header') + 2
+    editor.focus()
+    editor.setSelectionRange(headerOffset, headerOffset)
+    await act(async () => {
+      editor.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))
+    })
+
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:requestSource', filePath: 'Components.kt' })
+    await act(async () => {
+      applyMountMessage('f1', {
+        type: 'mount:source',
+        filePath: 'Components.kt',
+        language: 'kotlin',
+        content: `${'\n'.repeat(17)}@Composable\nfun Header() {}`,
+        highlightLine: 18,
+        sha256: 'components-sha',
+        readOnly: true,
+      })
+    })
+    expect(container.querySelector('[data-testid="mount-source-path"]')?.textContent).toContain('Components.kt:18')
+    expect(container.querySelector('[data-testid="mount-source-breadcrumb-0"]')?.textContent).toBe('Screen.kt:3')
+
+    click(container.querySelector('[data-testid="mount-source-back"]'))
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:requestSource', filePath: 'Screen.kt' })
+    await act(async () => {
+      applyMountMessage('f1', {
+        type: 'mount:source',
+        filePath: 'Screen.kt',
+        language: 'kotlin',
+        content: screenSource,
+        highlightLine: 3,
+        sha256: 'screen-sha',
+        readOnly: true,
+      })
+    })
+    expect(container.querySelector('[data-testid="mount-source-path"]')?.textContent).toContain('Screen.kt:3')
+    expect(container.querySelector('[data-testid="mount-source-breadcrumb-0"]')).toBeNull()
+  })
+
   it('renders MountControlBar only when capabilities advertise env / playback and dispatches messages', async () => {
     await act(async () => {
       root.render(<MountControlBar frameId="f1" />)
