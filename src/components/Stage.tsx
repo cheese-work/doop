@@ -68,9 +68,9 @@ import { ZOOM_DRAG_MIN, ZOOM_TOOL_STEP, zoomAtPoint, zoomToBox } from '../lib/zo
 
 const MIN_ZOOM = 0.08
 const MAX_ZOOM = 16
-/* Settled world layout zoom cap: 2x keeps text and vector edges crisp on HiDPI
-   without rasterizing massive (3^2..16^2x area) iframe surfaces on zoom. */
-const MAX_LAYOUT_ZOOM = 2
+/* Settled world layout zoom cap: 3x keeps text and vector edges sharp at 300%+
+   without rasterizing massive (16^2 = 256x area) iframe surfaces on zoom. */
+const MAX_LAYOUT_ZOOM = 3
 
 /* The Comment tool's cursor wins over everything under the stage — frames
    included, like the Hand tool's grab — except inside the comment UI itself
@@ -1566,19 +1566,20 @@ const FrameStack = memo(function FrameStack({
   const rank = useMemo(() => new Map(frames.map((f, i) => [f.id, i + 1])), [frames])
   return (
     <div className="absolute top-0 left-0 isolate">
-      {mounted.map((f) =>
-        f.hidden ? (
+      {mounted.map((f) => {
+        const isMounted = culled !== null && !culled.has(f.id)
+        return f.hidden ? (
           <HiddenFrameView key={f.id} frame={f} stack={rank.get(f.id)} />
         ) : (
           <FrameView
             key={f.id}
             frame={f}
             stack={rank.get(f.id)}
-            layoutZoom={layoutZoom}
-            mounted={culled !== null && !culled.has(f.id)}
+            layoutZoom={isMounted || frames.length <= 8 || !f.html ? layoutZoom : 1}
+            mounted={isMounted}
           />
-        ),
-      )}
+        )
+      })}
     </div>
   )
 })
