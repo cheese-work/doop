@@ -1,5 +1,5 @@
 import { useStore } from '../lib/store'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { mountDraftKey, mountSourceKey, useMountDrafts } from '../lib/mountDrafts'
 import {
   applyMountSource,
@@ -32,6 +32,7 @@ import { Textarea } from './ui/textarea'
 import { ArrowDownIcon, ArrowUpIcon, EyeClosedIcon, EyeIcon, PlusIcon, XIcon } from './ui/icons'
 import * as Popover from '@radix-ui/react-popover'
 import Color from 'colorjs.io'
+import { buildKotlinSymbolMap, findKotlinSymbolAtOffset, tokenizeKotlin, type KotlinToken } from '../lib/kotlinSource'
 
 const HEX = /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i
 const field = 'min-w-0 flex-1'
@@ -372,6 +373,19 @@ function PropControl({
 const CODE_LINE_HEIGHT = 16
 const CODE_PAD = 6
 
+const TOKEN_STYLE: Record<KotlinToken['kind'], React.CSSProperties> = {
+  plain: {},
+  keyword: { color: 'var(--color-brand)' },
+  annotation: { color: 'var(--color-accent-ink)' },
+  type: { color: 'var(--color-ink)' },
+  modifier: { color: 'var(--color-brand)', textDecoration: 'underline', textDecorationStyle: 'dotted' },
+  string: { color: 'var(--color-accent-ink)' },
+  number: { color: 'var(--color-brand)' },
+  comment: { color: 'var(--color-ink-faint)', fontStyle: 'italic' },
+}
+
+type SourceLocation = { filePath: string; line: number }
+
 /** The mounted file, with synced line numbers, active line highlight, and collapsible applied diff preview. */
 export function MountSourceEditor({ frameId }: { frameId: string }) {
   const source = useStore((s) => s.mountFrames[frameId]?.source ?? null)
@@ -383,6 +397,10 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   const area = useRef<HTMLTextAreaElement>(null)
   const gutterInner = useRef<HTMLDivElement>(null)
   const highlightTrack = useRef<HTMLDivElement>(null)
+  const syntaxTrack = useRef<HTMLPreElement>(null)
+  const [sourceCache, setSourceCache] = useState<Record<string, string>>({})
+  const [history, setHistory] = useState<SourceLocation[]>([])
+  const [jump, setJump] = useState<SourceLocation | null>(null)
   const line = source?.highlightLine ?? null
   const anchorKey = `${source?.filePath ?? ''}:${line ?? ''}`
   const [cursor, setCursor] = useState<{ key: string; line: number } | null>(null)
@@ -390,20 +408,37 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   const [confirmReset, setConfirmReset] = useState(false)
   const cursorLine = cursor?.key === anchorKey ? cursor.line : null
   const diffOpen = diff !== null && collapsedDiff !== diff
+  const shown = draft ?? source?.content ?? ''
+  const sourceFiles = useMemo(
+    () =>
+      source
+        ? Object.entries({ ...sourceCache, [source.filePath]: shown }).map(([filePath, content]) => ({
+            filePath,
+            content,
+          }))
+        : [],
+    [shown, source, sourceCache],
+  )
+  const components = useStore((s) => s.mountFrames[frameId]?.components ?? [])
+  const symbols = useMemo(() => buildKotlinSymbolMap(sourceFiles, components), [components, sourceFiles])
+  const tokens = useMemo(() => tokenizeKotlin(shown), [shown])
 
   useEffect(() => {
     if (!source) sendToMount(frameId, { type: 'host:requestSource', ...(selectedId ? { nodeId: selectedId } : {}) })
   }, [frameId, selectedId, source])
 
   useEffect(() => {
-    if (line && area.current) {
-      const nextTop = Math.max(0, (line - 3) * CODE_LINE_HEIGHT)
+    const targetLine = jump && jump.filePath === source?.filePath ? jump.line : line
+    if (targetLine && area.current) {
+      const nextTop = Math.max(0, (targetLine - 3) * CODE_LINE_HEIGHT)
       area.current.scrollTop = nextTop
       const shift = `translateY(${-nextTop}px)`
       if (gutterInner.current) gutterInner.current.style.transform = shift
       if (highlightTrack.current) highlightTrack.current.style.transform = shift
+      if (syntaxTrack.current)
+        syntaxTrack.current.style.transform = `translate(${-area.current.scrollLeft}px, ${-nextTop}px)`
     }
-  }, [line, source?.filePath])
+  }, [jump, line, source?.filePath])
 
   if (!source) {
     return (
@@ -413,11 +448,43 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
     )
   }
 
-  const shown = draft ?? source.content
   const dirty = draft !== undefined && draft !== source.content
   const lineCount = Math.max(1, shown.split('\n').length)
-  const rawActive = cursorLine ?? line
+  const rawActive = cursorLine ?? (jump?.filePath === source.filePath ? jump.line : line)
   const activeLine = rawActive !== null ? Math.min(Math.max(1, rawActive), lineCount) : null
+  const currentLocation: SourceLocation = { filePath: source.filePath, line: activeLine ?? 1 }
+
+  const jumpTo = (location: SourceLocation, pushCurrent: boolean) => {
+    if (pushCurrent) {
+      setHistory((previous) => [...previous, currentLocation])
+      setSourceCache((current) => ({ ...current, [source.filePath]: shown }))
+    }
+    setCursor(null)
+    setJump(location)
+    if (location.filePath !== source.filePath)
+      sendToMount(frameId, { type: 'host:requestSource', filePath: location.filePath })
+  }
+
+  const goBack = () => {
+    const previous = history.at(-1)
+    if (!previous) return
+    setHistory((items) => items.slice(0, -1))
+    jumpTo(previous, false)
+  }
+
+  const clickSource = (event: React.MouseEvent<HTMLTextAreaElement>) => {
+    syncCursor(event.currentTarget)
+    if (!event.metaKey && !event.ctrlKey && !source.readOnly) return
+    const target = findKotlinSymbolAtOffset(shown, event.currentTarget.selectionStart, symbols)
+    if (target) jumpTo({ filePath: target.filePath, line: target.line }, true)
+  }
+
+  const scrollTracks = (scrollLeft: number, scrollTop: number) => {
+    const shift = `translateY(${-scrollTop}px)`
+    if (gutterInner.current) gutterInner.current.style.transform = shift
+    if (highlightTrack.current) highlightTrack.current.style.transform = shift
+    if (syntaxTrack.current) syntaxTrack.current.style.transform = `translate(${-scrollLeft}px, ${-scrollTop}px)`
+  }
 
   const syncCursor = (el: HTMLTextAreaElement) => {
     const pos = typeof el.selectionStart === 'number' ? el.selectionStart : 0
@@ -437,6 +504,43 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
           {activeLine ? `:${activeLine}` : ''}
         </span>
       </div>
+      {(history.length > 0 || activeLine) && (
+        <div className="mb-1.5 flex min-w-0 items-center gap-1 text-micro text-ink-faint">
+          <Button
+            data-testid="mount-source-back"
+            variant="bare"
+            size="inline"
+            disabled={history.length === 0}
+            onClick={goBack}
+            className="flex-none"
+          >
+            ← Back
+          </Button>
+          <div className="min-w-0 truncate" aria-label="Source navigation breadcrumb">
+            {history.map((location, index) => (
+              <span key={`${location.filePath}:${location.line}:${index}`}>
+                {index > 0 && ' → '}
+                <Button
+                  data-testid={`mount-source-breadcrumb-${index}`}
+                  variant="bare"
+                  size="inline"
+                  className="font-mono text-micro text-ink-soft underline decoration-dotted"
+                  onClick={() => {
+                    setHistory((items) => items.slice(0, index))
+                    jumpTo(location, false)
+                  }}
+                >
+                  {location.filePath}:{location.line}
+                </Button>
+              </span>
+            ))}
+            {history.length > 0 && ' → '}
+            <span className="font-mono text-ink">
+              {source.filePath}:{activeLine ?? 1}
+            </span>
+          </div>
+        </div>
+      )}
       <div className="relative flex min-h-[380px] flex-1 overflow-hidden rounded-control border border-line-soft bg-sub">
         <div
           data-testid="mount-source-gutter"
@@ -478,6 +582,27 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
               />
             )}
           </div>
+          <pre
+            ref={syntaxTrack}
+            aria-hidden="true"
+            data-testid="mount-source-highlighted-code"
+            className="pointer-events-none absolute left-0 top-0 min-w-full m-0 font-mono text-caption"
+            style={{ lineHeight: `${CODE_LINE_HEIGHT}px`, padding: `${CODE_PAD}px 8px`, whiteSpace: 'pre', tabSize: 2 }}
+          >
+            {tokens.map((item) => {
+              const symbol = item.kind === 'plain' || item.kind === 'type' ? symbols.get(item.text) : undefined
+              return (
+                <span
+                  key={`${item.start}:${item.end}`}
+                  data-token-kind={item.kind}
+                  data-symbol={symbol?.name}
+                  style={symbol ? { ...TOKEN_STYLE[item.kind], textDecoration: 'underline' } : TOKEN_STYLE[item.kind]}
+                >
+                  {item.text}
+                </span>
+              )
+            })}
+          </pre>
           <Textarea
             variant="bare"
             ref={area}
@@ -491,19 +616,24 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
               useMountDrafts.getState().setSourceDraft(frameId, source.filePath, e.target.value)
               syncCursor(e.currentTarget)
             }}
-            onClick={(e) => syncCursor(e.currentTarget)}
+            onClick={clickSource}
             onKeyUp={(e) => syncCursor(e.currentTarget)}
             onSelect={(e) => syncCursor(e.currentTarget)}
             onKeyDown={(e) => {
               if (e.key === 'Escape') useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
             }}
             onScroll={(e) => {
-              const shift = `translateY(${-e.currentTarget.scrollTop}px)`
-              if (gutterInner.current) gutterInner.current.style.transform = shift
-              if (highlightTrack.current) highlightTrack.current.style.transform = shift
+              scrollTracks(e.currentTarget.scrollLeft, e.currentTarget.scrollTop)
             }}
             className="absolute inset-0 block h-full w-full resize-none font-mono text-caption"
-            style={{ lineHeight: `${CODE_LINE_HEIGHT}px`, padding: `${CODE_PAD}px 8px`, whiteSpace: 'pre', tabSize: 2 }}
+            style={{
+              lineHeight: `${CODE_LINE_HEIGHT}px`,
+              padding: `${CODE_PAD}px 8px`,
+              whiteSpace: 'pre',
+              tabSize: 2,
+              color: 'transparent',
+              caretColor: 'var(--color-ink)',
+            }}
           />
         </div>
       </div>
