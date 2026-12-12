@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useMemo,
   useRef,
@@ -100,7 +101,14 @@ import { useT } from '@/lib/i18n'
 import { libraryAttention, useLibraryStatus } from '../lib/library'
 import { Dot } from './ui/dot'
 import { MountFrameBadge } from './NeutralMountFrame'
-import { isMountSelector, mountLayerNodes, parseMountNodeId, type MountFrameState } from '../lib/neutralMountBridge'
+import { MountComponentList } from './MountComponents'
+import {
+  findMountNode,
+  isMountSelector,
+  mountLayerNodes,
+  parseMountNodeId,
+  type MountFrameState,
+} from '../lib/neutralMountBridge'
 
 /* the tree indents 16px per level; frame rows sit at depth 0 */
 const INDENT = 16
@@ -377,6 +385,18 @@ export function LayersPanel({
     s.select(row.frame.id)
     /* a plain click narrows a multi-element pick to this row, as on the canvas */
     s.pickElement(row.kind === 'node' ? { frameId: row.frame.id, selector: row.node.selector } : null, true)
+    const selector = row.kind === 'node' ? row.node.selector : ''
+    const node = selector.startsWith('mount:')
+      ? findMountNode(s.mountFrames[row.frame.id]?.nodes ?? [], selector.slice(6))
+      : null
+    const b = node?.bounds
+    window.dispatchEvent(
+      new CustomEvent('doop:pan-to-layer', {
+        detail: b
+          ? { x: row.frame.x + b.x, y: row.frame.y + b.y, width: b.width, height: b.height }
+          : { x: row.frame.x, y: row.frame.y, width: row.frame.width, height: row.frame.height },
+      }),
+    )
   }
 
   /* the root drop just past `root`: the line above the next top-level row,
@@ -699,17 +719,21 @@ export function LayersPanel({
             )}
             {rows.map((row) =>
               row.kind === 'frame' ? (
-                <FrameRow
-                  key={row.key}
-                  row={row}
-                  selected={row.frame.id === selectedId && !selectedElement}
-                  current={row.frame.id === selectedId}
-                  dragging={drag?.key === row.key}
-                  drop={drop?.key === row.key ? drop.place : undefined}
-                  onToggle={() => setOpen(row.key, !row.open)}
-                  onActivate={() => activate(row)}
-                  onPointerDown={(e) => onRowPointerDown(e, row)}
-                />
+                <Fragment key={row.key}>
+                  <FrameRow
+                    row={row}
+                    selected={row.frame.id === selectedId && !selectedElement}
+                    current={row.frame.id === selectedId}
+                    dragging={drag?.key === row.key}
+                    drop={drop?.key === row.key ? drop.place : undefined}
+                    onToggle={() => setOpen(row.key, !row.open)}
+                    onActivate={() => activate(row)}
+                    onPointerDown={(e) => onRowPointerDown(e, row)}
+                  />
+                  {row.frame.id === selectedId && mountFrames[row.frame.id] && (
+                    <MountComponentList frameId={row.frame.id} />
+                  )}
+                </Fragment>
               ) : (
                 <NodeRow
                   key={row.key}

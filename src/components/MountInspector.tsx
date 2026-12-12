@@ -11,6 +11,7 @@ import {
   removeMountStackItem,
   reorderMountStack,
   resetMountProp,
+  sharedEditComponent,
   sendToMount,
   setMountProp,
   toggleMountStackItem,
@@ -22,17 +23,148 @@ import {
   type MountStackCatalog,
 } from '../lib/neutralMountBridge'
 import { LayerKindIcon } from './LayerKindIcon'
+import { MountComponentDrillIn } from './MountComponents'
 import { PanelBody, PanelClose, PanelHeader, PanelTab, PanelTabPanel, PanelTabs, PanelTabsRoot } from './ui/panel'
 import { Input } from './ui/input'
 import { NumberField, SelectField } from './ui/property-field'
 import { Button } from './ui/button'
 import { Textarea } from './ui/textarea'
 import { ArrowDownIcon, ArrowUpIcon, EyeClosedIcon, EyeIcon, PlusIcon, XIcon } from './ui/icons'
+import * as Popover from '@radix-ui/react-popover'
+import Color from 'colorjs.io'
 
-const HEX = /^#[0-9a-f]{6}$/i
+const HEX = /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i
 const field = 'min-w-0 flex-1'
 
-function RefusalBadge({ ownership, usedInCount, reason }: { ownership: string; usedInCount: number; reason: string }) {
+function ColorPicker({
+  value,
+  disabled,
+  testid,
+  onChange,
+}: {
+  value: string
+  disabled: boolean
+  testid: string
+  onChange: (value: string) => void
+}) {
+  const color = new Color(HEX.test(value) ? value : '#000000')
+  const [h, s, v] = color.to('hsv').coords.map((n) => (Number.isFinite(n) ? n : 0)) as [number, number, number]
+  const alpha = color.alpha
+  const update = (hue: number, saturation: number, brightness: number, opacity: number) => {
+    const rgb = new Color('hsv', [hue, saturation, brightness], opacity).to('srgb').coords
+    const hex = rgb
+      .map((n) =>
+        Math.round(Math.max(0, Math.min(1, n ?? 0)) * 255)
+          .toString(16)
+          .padStart(2, '0'),
+      )
+      .join('')
+    const a = Math.round(opacity * 255)
+    onChange(`#${hex}${a < 255 ? a.toString(16).padStart(2, '0') : ''}`)
+  }
+  const pick = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    update(
+      h,
+      Math.max(0, Math.min(100, ((e.clientX - r.left) / r.width) * 100)),
+      Math.max(0, Math.min(100, (1 - (e.clientY - r.top) / r.height) * 100)),
+      alpha,
+    )
+  }
+  return (
+    <Popover.Root modal>
+      <Popover.Trigger asChild>
+        <Button
+          variant="bare"
+          size="inline"
+          type="button"
+          data-testid={`${testid}-picker`}
+          aria-label="Choose color"
+          disabled={disabled}
+          className="size-6 flex-none rounded-control border border-line-soft"
+          style={{ backgroundColor: value }}
+        />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          data-testid="mount-color-popover"
+          side="left"
+          sideOffset={8}
+          className="z-[100] w-56 rounded-control border border-line-soft bg-surface p-3 shadow-float"
+        >
+          <div
+            aria-hidden="true"
+            className="h-28 touch-none rounded-control"
+            style={{
+              background: `linear-gradient(to top, black, transparent), linear-gradient(to right, white, hsl(${h} 100% 50%))`,
+            }}
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId)
+              pick(e)
+            }}
+            onPointerMove={(e) => {
+              if (e.buttons) pick(e)
+            }}
+          />
+          {(
+            [
+              ['Hue', h, 360],
+              ['Saturation', s, 100],
+              ['Brightness', v, 100],
+              ['Alpha', alpha * 100, 100],
+            ] as const
+          ).map(([label, n, max], i) => (
+            <label key={label} className="mt-1 flex items-center gap-2 text-caption">
+              {label}
+              <Input
+                variant="bare"
+                inputSize="auto"
+                aria-label={label}
+                type="range"
+                min="0"
+                max={max}
+                value={n}
+                className="min-w-0 flex-1"
+                onChange={(e) => {
+                  const x = Number(e.target.value)
+                  update(i === 0 ? x : h, i === 1 ? x : s, i === 2 ? x : v, i === 3 ? x / 100 : alpha)
+                }}
+              />
+            </label>
+          ))}
+          <div className="mt-2 flex gap-1">
+            {['#000000', '#ffffff', '#ff0000', '#00ff00', '#0000ff'].map((c) => (
+              <Button
+                variant="bare"
+                size="inline"
+                key={c}
+                type="button"
+                aria-label={c}
+                className="size-6 rounded-control border border-line-soft"
+                style={{ backgroundColor: c }}
+                onClick={() => onChange(c)}
+              />
+            ))}
+          </div>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  )
+}
+
+function RefusalBadge({
+  ownership,
+  usedInCount,
+  reason,
+  unlocked,
+  onToggle,
+}: {
+  ownership: string
+  usedInCount: number
+  reason: string
+  unlocked: boolean
+  onToggle: () => void
+}) {
   return (
     <div
       data-testid="mount-refusal-badge"
@@ -41,10 +173,15 @@ function RefusalBadge({ ownership, usedInCount, reason }: { ownership: string; u
       className="mx-3 mt-2.5 rounded-control border border-accent-ink/30 bg-accent-ink/10 p-2 text-caption break-words text-accent-ink"
     >
       <div className="font-medium">
-        Not editable here · {ownership}
+        {unlocked ? 'Editing shared' : `Not editable here · ${ownership}`}
         <span data-testid="mount-refusal-used-in"> · Used in {usedInCount} places</span>
       </div>
       <div className="mt-0.5 text-ink-soft">{reason}</div>
+      {ownership === 'SHARED_COMPONENT' && (
+        <Button variant="bare" size="inline" onClick={onToggle}>
+          {unlocked ? 'Lock again' : `Edit shared (updates ${usedInCount} places)`}
+        </Button>
+      )}
     </div>
   )
 }
@@ -141,7 +278,11 @@ function PropControl({
   }
   const testid = `mount-prop-${id}`
   if (prop.kind === 'select') {
-    const options = (prop.options ?? [String(prop.value)]).map((o) => ({ value: o, label: o }))
+    const modes: Record<string, string> = { wrapContent: 'Hug', matchParent: 'Fill', fixed: 'Fixed' }
+    const options = (prop.options ?? [String(prop.value)]).map((o) => ({
+      value: o,
+      label: (id === 'widthMode' || id === 'heightMode' ? modes[o] : undefined) ?? o,
+    }))
     return (
       <span data-testid={testid} className="min-w-0 flex-1">
         <SelectField
@@ -158,27 +299,22 @@ function PropControl({
     )
   }
   if (prop.kind === 'color') {
-    const asHex = HEX.test(shown) ? shown : '#000000'
     return (
       <>
-        <Input
-          variant="bare"
-          inputSize="auto"
-          type="color"
-          data-testid={`${testid}-picker`}
+        <ColorPicker
+          value={shown}
           disabled={disabled}
-          value={asHex}
-          className="size-6 flex-none cursor-pointer rounded-control border border-line-soft"
-          onChange={(e) => {
-            onDraft(e.target.value)
-            onCommit(e.target.value)
+          testid={testid}
+          onChange={(value) => {
+            onDraft(value)
+            onCommit(value)
           }}
         />
         <Input
           variant="field"
           inputSize="auto"
           data-testid={testid}
-          className={field}
+          className="min-w-[9ch] flex-1"
           disabled={disabled}
           value={shown}
           spellCheck={false}
@@ -251,6 +387,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   const anchorKey = `${source?.filePath ?? ''}:${line ?? ''}`
   const [cursor, setCursor] = useState<{ key: string; line: number } | null>(null)
   const [collapsedDiff, setCollapsedDiff] = useState<string | null>(null)
+  const [confirmReset, setConfirmReset] = useState(false)
   const cursorLine = cursor?.key === anchorKey ? cursor.line : null
   const diffOpen = diff !== null && collapsedDiff !== diff
 
@@ -288,7 +425,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   }
 
   return (
-    <div data-testid="mount-source" className="px-3 py-2.5">
+    <div data-testid="mount-source" className="flex h-full min-h-0 flex-col px-3 py-2.5">
       <div className="mb-1.5 flex items-center gap-1.5">
         <span className="text-caption font-medium uppercase tracking-wide text-ink-faint">Source</span>
         <span
@@ -300,7 +437,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
           {activeLine ? `:${activeLine}` : ''}
         </span>
       </div>
-      <div className="relative flex h-52 overflow-hidden rounded-control border border-line-soft bg-sub">
+      <div className="relative flex min-h-[380px] flex-1 overflow-hidden rounded-control border border-line-soft bg-sub">
         <div
           data-testid="mount-source-gutter"
           aria-hidden="true"
@@ -365,7 +502,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
               if (gutterInner.current) gutterInner.current.style.transform = shift
               if (highlightTrack.current) highlightTrack.current.style.transform = shift
             }}
-            className="relative block h-full w-full resize-none font-mono text-caption"
+            className="absolute inset-0 block h-full w-full resize-none font-mono text-caption"
             style={{ lineHeight: `${CODE_LINE_HEIGHT}px`, padding: `${CODE_PAD}px 8px`, whiteSpace: 'pre', tabSize: 2 }}
           />
         </div>
@@ -379,6 +516,15 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
           onClick={() => applyMountSource(frameId, shown)}
         >
           Apply
+        </Button>
+        <Button
+          data-testid="mount-source-reset"
+          variant="bare"
+          size="pill"
+          disabled={source.readOnly || status === 'applying' || (!dirty && !source.modified && status !== 'applied')}
+          onClick={() => setConfirmReset(true)}
+        >
+          Reset
         </Button>
         <span
           data-testid="mount-source-status"
@@ -399,6 +545,39 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
                     : ''}
         </span>
       </div>
+      {confirmReset && (
+        <div
+          role="alertdialog"
+          aria-label="Reset code to original?"
+          className="mt-2 flex flex-wrap items-center gap-2 text-caption"
+        >
+          <span>Reset code to original?</span>
+          <Button
+            data-testid="mount-source-reset-confirm"
+            variant="brand"
+            size="pill"
+            onClick={() => {
+              if (!sendToMount(frameId, { type: 'host:reset', filePath: source.filePath })) return
+              useStore.getState().patchMountFrame(frameId, { ready: false })
+              useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
+              useStore
+                .getState()
+                .patchMountFrame(frameId, { sourceStatus: 'idle', sourceMessage: null, sourceDiff: null, source: null })
+              setConfirmReset(false)
+            }}
+          >
+            Confirm reset
+          </Button>
+          <Button
+            data-testid="mount-source-reset-cancel"
+            variant="bare"
+            size="pill"
+            onClick={() => setConfirmReset(false)}
+          >
+            Cancel
+          </Button>
+        </div>
+      )}
       {diff && (
         <div className="mt-2 rounded-control border border-line-soft bg-sub">
           <Button
@@ -674,11 +853,14 @@ function Body({
   /* what the user typed and the mount has not confirmed stays on screen, so a refused edit is never lost */
   const drafts = useMountDrafts((s) => s.drafts)
   const [traceOpen, setTraceOpen] = useState<Record<string, boolean>>({})
+  const [unlocked, setUnlocked] = useState(false)
   const sections = groupMountProps(node)
+  /* inside a component drill-in its own internals take edits for every instance */
+  const shared = useStore((s) => sharedEditComponent(s.mountFrames[frameId], node))
   const shownRefusal =
     refusal && refusal.nodeId === node.id && isOwnershipRefusal(refusal)
       ? refusal
-      : node.ownership !== 'LOCAL'
+      : node.ownership !== 'LOCAL' && !shared
         ? {
             nodeId: node.id,
             key: '',
@@ -697,6 +879,8 @@ function Body({
           ownership={shownRefusal.ownership}
           usedInCount={shownRefusal.usedInCount}
           reason={shownRefusal.reason}
+          unlocked={unlocked}
+          onToggle={() => setUnlocked((v) => !v)}
         />
       )}
       {sections.length === 0 && (
@@ -711,7 +895,9 @@ function Body({
           <div className="mb-1.5 text-caption font-medium uppercase tracking-wide text-ink-faint">{section.label}</div>
           {section.keys.map((key) => {
             const prop = node.props[key]!
-            const blocked = !!mountEditRefusal(node, key)
+            const mode =
+              key === 'widthDp' ? node.props.widthMode : key === 'heightDp' ? node.props.heightMode : undefined
+            const blocked = !!mountEditRefusal(node, key, shared ?? unlocked) || (!!mode && mode.value !== 'fixed')
             const open = !!traceOpen[key]
             const refused = refusal && refusal.nodeId === node.id && refusal.key === key && !isOwnershipRefusal(refusal)
             return (
@@ -731,7 +917,7 @@ function Body({
                         if (v === undefined) clearDraft(frameId, node.id, key)
                         else setDraft(frameId, node.id, key, v)
                       }}
-                      onCommit={(value) => setMountProp(frameId, node.id, key, value)}
+                      onCommit={(value) => setMountProp(frameId, node.id, key, value, unlocked)}
                     />
                   </label>
                   {prop.provenance && (
@@ -774,8 +960,19 @@ function Body({
 }
 
 /** The Inspector for a selected node of a neutral extension mount: Design | Code tabs, preserving unsent drafts. */
-export function MountInspector({ frameId, nodeId, onClose }: { frameId: string; nodeId: string; onClose: () => void }) {
-  const [tab, setTab] = useState<'design' | 'code'>('design')
+export function MountInspector({
+  frameId,
+  nodeId,
+  onClose,
+  tab,
+  onTabChange,
+}: {
+  frameId: string
+  nodeId: string
+  onClose: () => void
+  tab: 'design' | 'code'
+  onTabChange: (tab: 'design' | 'code') => void
+}) {
   const node = useStore((s) => {
     const st = s.mountFrames[frameId]
     return st ? findMountNode(st.nodes, nodeId) : null
@@ -788,18 +985,13 @@ export function MountInspector({ frameId, nodeId, onClose }: { frameId: string; 
 
   return (
     <div data-testid="mount-inspector" className="flex min-h-0 flex-1 flex-col">
-      <PanelTabsRoot value={tab} onValueChange={(v) => setTab(v === 'code' ? 'code' : 'design')}>
+      <PanelTabsRoot value={tab} onValueChange={(v) => onTabChange(v === 'code' ? 'code' : 'design')}>
         <PanelHeader className="pl-2">
           <PanelTabs>
-            <PanelTab value="design" data-testid="mount-tab-design" onClick={() => setTab('design')}>
+            <PanelTab value="design" data-testid="mount-tab-design">
               Design
             </PanelTab>
-            <PanelTab
-              value="code"
-              data-testid="mount-tab-code"
-              data-dirty={sourceDirty || undefined}
-              onClick={() => setTab('code')}
-            >
+            <PanelTab value="code" data-testid="mount-tab-code" data-dirty={sourceDirty || undefined}>
               Code
               {sourceDirty && (
                 <span
@@ -823,11 +1015,18 @@ export function MountInspector({ frameId, nodeId, onClose }: { frameId: string; 
             {node && <div className="truncate font-mono text-caption text-ink-faint">{node.kind}</div>}
           </div>
         </div>
+        <MountComponentDrillIn frameId={frameId} />
         <PanelTabPanel value="design">
           <PanelBody>
             {node ? (
               /* drafts live in the draft store by frame, node and prop, so changing selection keeps them */
-              <Body key={node.id} frameId={frameId} node={node} refusal={refusal} stackCatalog={stackCatalog} />
+              <Body
+                key={`${frameId}:${node.id}:${node.ownership}`}
+                frameId={frameId}
+                node={node}
+                refusal={refusal}
+                stackCatalog={stackCatalog}
+              />
             ) : (
               <div className="px-3 py-3 text-caption text-ink-soft">This node is no longer in the mounted page.</div>
             )}

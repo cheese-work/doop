@@ -122,6 +122,15 @@
           cs = getComputedStyle(n.el),
           editable = n.ownership === 'LOCAL'
         var out = {
+          heightMode: {
+            label: 'Height mode',
+            group: 'size_space',
+            kind: 'select',
+            value: window.fixtureHeightMode || 'wrapContent',
+            options: ['wrapContent', 'matchParent', 'fixed'],
+            editable: editable,
+          },
+          heightDp: { label: 'Height', group: 'size_space', kind: 'number', value: 40, unit: 'dp', editable: editable },
           width: {
             label: 'Width',
             group: 'size_space',
@@ -211,6 +220,7 @@
           name: n.name,
           kind: n.kind,
           bounds: bounds(n.el),
+          padding: id === 'title' ? { top: 4, right: 8, bottom: 4, left: 8 } : { top: 0, right: 0, bottom: 0, left: 0 },
           ownership: n.ownership,
           usedInCount: n.used,
           props: props(id),
@@ -333,7 +343,8 @@
               originals[m.nodeId] = parseInt(getComputedStyle(n.el).paddingLeft, 10) || 0
             overrides[m.nodeId] = m.value
             n.el.style.padding = m.value + 'px'
-          } else if (m.key === 'width') n.el.style.width = m.value + 'px'
+          } else if (m.key === 'heightMode') window.fixtureHeightMode = m.value
+          else if (m.key === 'width') n.el.style.width = m.value + 'px'
           else if (m.key === 'background') n.el.style.background = m.value
           else if (m.key === 'color') n.el.style.color = m.value
           else if (m.key === 'align') n.el.style.textAlign = m.value
@@ -393,8 +404,19 @@
           post({ type: 'mount:env', theme: envState.theme, fontScale: envState.fontScale })
           revision++
           post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
+        } else if (m.type === 'host:captureSnapshot') {
+          window.captures = (window.captures || 0) + 1
+          /* a 1x1 PNG */
+          post({
+            type: 'mount:snapshot',
+            reqId: m.reqId,
+            png: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+            width: 1,
+            height: 1,
+          })
         } else if (m.type === 'host:setPlayback') {
           window.lastPlayback = m
+          window.playbackLog = (window.playbackLog || []).concat([m])
           if (typeof m.paused === 'boolean') playbackState.paused = m.paused
           if (typeof m.rate === 'number' && m.rate > 0) playbackState.rate = m.rate
           if (typeof m.stepMs === 'number' && m.stepMs > 0) playbackState.frameTimeMs += m.stepMs
@@ -411,27 +433,32 @@
           revision++
           post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
           if (selectedId === m.nodeId) post({ type: 'mount:selection', nodeId: selectedId, node: describe(selectedId) })
-        } else if (m.type === 'host:reset') location.reload()
+        } else if (m.type === 'host:reset') {
+          sessionStorage.setItem('lastSourceReset', JSON.stringify(m))
+          location.reload()
+        }
       })
+      window.pageLoadId = Math.random()
       var sourceText = 'line one\nTitle line\nButton line\n'
       var envState = { theme: 'light', fontScale: 1 }
       var playbackState = { paused: false, rate: 1, frameTimeMs: 0 }
       var capsParam = new URLSearchParams(location.search).get('caps')
       var capabilities = capsParam ? capsParam.split(',').filter(Boolean) : undefined
-      post({
-        type: 'mount:ready',
-        preview: 'fixture',
-        viewport: { width: 400, height: 300 },
-        badge: {
-          label: 'Fixture runtime',
-          viewBox: '0 0 12 12',
-          paths: [{ d: 'M6 1L11 6L6 11L1 6Z', fill: 'currentColor' }],
-        },
-        capabilities: capabilities,
-        stackCatalog: stackCatalog,
-        env: capabilities && capabilities.indexOf('env') >= 0 ? envState : undefined,
-        playback: capabilities && capabilities.indexOf('playback') >= 0 ? playbackState : undefined,
-      })
+      if (!new URLSearchParams(location.search).has('neverReady'))
+        post({
+          type: 'mount:ready',
+          preview: 'fixture',
+          viewport: { width: 400, height: 300 },
+          badge: {
+            label: 'Fixture runtime',
+            viewBox: '0 0 12 12',
+            paths: [{ d: 'M6 1L11 6L6 11L1 6Z', fill: 'currentColor' }],
+          },
+          capabilities: capabilities,
+          stackCatalog: stackCatalog,
+          env: capabilities && capabilities.indexOf('env') >= 0 ? envState : undefined,
+          playback: capabilities && capabilities.indexOf('playback') >= 0 ? playbackState : undefined,
+        })
     </script>
   </body>
 </html>

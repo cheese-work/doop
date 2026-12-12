@@ -9,21 +9,29 @@
     <script type="module">
       import React from 'react'
       import { createRoot } from 'react-dom/client'
-      import { FrameView } from '/src/components/FrameView.tsx'
+      import { FrameStack } from '/src/components/Stage.tsx'
       import { LayersPanel } from '/src/components/LayersPanel.tsx'
       import { ElementPanel } from '/src/components/ElementPanel.tsx'
       import { FrameLabelLayer } from '/src/components/FrameLabelLayer.ts'
       import { layoutZoomFor } from '/src/lib/layoutZoom.ts'
       import { TooltipProvider } from '/src/components/ui/tooltip.tsx'
       import { useStore } from '/src/lib/store.ts'
+      import { requestMountSnapshot } from '/src/lib/neutralMountBridge.ts'
       import '/src/styles.css'
       window.mountHarness = {
         seed: (frame) =>
           useStore.getState().setCanvas({ id: 'c', name: 'Mount', frames: [frame], createdAt: 0, updatedAt: 0 }),
+        clear: () => useStore.getState().setCanvas(null),
         state: () => {
           const s = useStore.getState()
           return { mount: s.mountFrames[s.canvas?.frames[0]?.id], selected: s.selectedElement }
         },
+        setHidden: (hidden) => {
+          const s = useStore.getState()
+          const frames = s.canvas.frames.map((f) => ({ ...f, hidden }))
+          useStore.setState({ canvas: { ...s.canvas, frames } })
+        },
+        snapshotSize: async (frameId, scale) => (await requestMountSnapshot(frameId, scale))?.size ?? null,
         deselect: () => useStore.getState().select(null),
         layersOpen: () => useStore.getState().layersOpen,
         hideLayers: () => useStore.getState().setLayersOpen(false),
@@ -31,6 +39,7 @@
           useStore.getState().setViewport({ x: 0, y: 0, zoom })
           document.documentElement.style.setProperty('--zoom', String(zoom))
         },
+        setMounted: (mounted) => window.dispatchEvent(new CustomEvent('fixture-mounted', { detail: mounted })),
       }
       function Fixture() {
         const frame = useStore((s) => s.canvas?.frames?.[0])
@@ -38,6 +47,12 @@
         const panelOpen = useStore((s) => s.elementPanelOpen)
         const zoom = useStore((s) => s.viewport.zoom)
         const [labelLayer, setLabelLayer] = React.useState(null)
+        const [mounted, setMounted] = React.useState(true)
+        React.useEffect(() => {
+          const listener = (event) => setMounted(event.detail)
+          window.addEventListener('fixture-mounted', listener)
+          return () => window.removeEventListener('fixture-mounted', listener)
+        }, [])
         if (!frame) return null
         const k = layoutZoomFor(zoom, 16)
         return React.createElement(
@@ -63,7 +78,11 @@
             React.createElement(
               FrameLabelLayer.Provider,
               { value: labelLayer },
-              React.createElement(FrameView, { frame, stack: 1, layoutZoom: k, mounted: true }),
+              React.createElement(FrameStack, {
+                frames: [frame],
+                layoutZoom: k,
+                culled: mounted ? new Set() : new Set([frame.id]),
+              }),
             ),
           ),
           React.createElement(LayersPanel, { onAddFrame: () => {} }),

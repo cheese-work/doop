@@ -9,8 +9,10 @@ declare global {
   interface Window {
     mountHarness: {
       seed: (frame: Frame) => void
+      clear: () => void
       state: () => { mount?: MountFrameState; selected: { frameId: string; selector: string } | null }
       setZoom: (zoom: number) => void
+      setMounted: (mounted: boolean) => void
     }
   }
 }
@@ -137,6 +139,84 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     /* the toggle sits above the frame, outside its surface */
     const toggle = (await (await page.$('[data-testid="mount-mode-toggle"]'))!.boundingBox())!
     expect(toggle.y + toggle.height).toBeLessThanOrEqual(box.y)
+  })
+
+  it('shows padding and parent distances when a layer is hovered', async () => {
+    const box = await iframeBox()
+    await page.mouse.move(box.x + 60, box.y + 45)
+    await page.waitForSelector('[data-testid="mount-padding-top"]')
+    expect(await page.$eval('[data-testid="mount-padding-top"]', (el) => el.textContent)).toContain('4 dp')
+    expect(await page.$eval('[data-testid="mount-distance-top"]', (el) => el.textContent)).toContain('30 dp')
+    await page.mouse.click(box.x + 60, box.y + 45)
+    await page.mouse.move(box.x + 70, box.y + 130)
+    await page.waitForSelector('[data-testid="mount-distance-selection"]')
+  })
+
+  it('dismisses the color picker without selecting the canvas underneath', async () => {
+    const box = await iframeBox()
+    await page.mouse.click(box.x + 60, box.y + 45)
+    await page.waitForSelector('[data-testid="mount-prop-color-picker"]')
+    await page.click('[data-testid="mount-prop-color-picker"]')
+    await page.waitForSelector('[data-testid="mount-color-popover"]')
+    await page.mouse.click(box.x + 70, box.y + 130)
+    await page.waitForFunction(() => !document.querySelector('[data-testid="mount-color-popover"]'))
+    expect(await page.evaluate(() => window.mountHarness.state().mount?.selectedId)).toBe('title')
+  })
+
+  it('sends a neutral sizing mode and enables the fixed value', async () => {
+    const box = await iframeBox()
+    await page.mouse.click(box.x + 60, box.y + 45)
+    await page.waitForSelector('[data-testid="mount-prop-heightMode"]')
+    expect(await page.$eval('[data-testid="mount-prop-heightDp"]', (el) => (el as HTMLInputElement).disabled)).toBe(
+      true,
+    )
+    await page.select('[data-testid="mount-prop-heightMode"] select', 'fixed')
+    await page.waitForFunction(
+      () => window.mountHarness.state().mount?.nodes[0]?.children[0]?.props.heightMode?.value === 'fixed',
+    )
+    expect(await page.$eval('[data-testid="mount-prop-heightDp"]', (el) => (el as HTMLInputElement).disabled)).toBe(
+      false,
+    )
+  })
+
+  it('releases a culled preview and hydrates it again', async () => {
+    await page.evaluate(() => window.mountHarness.setMounted(false))
+    await page.waitForFunction(() => !document.querySelector('[data-testid="neutral-extension-mount"]'))
+    expect(await page.$('[data-testid="mount-loading"]')).not.toBeNull()
+    await page.evaluate(() => window.mountHarness.setMounted(true))
+    await page.waitForSelector('[data-testid="neutral-extension-mount"]')
+    await page.waitForFunction(() => window.mountHarness.state().mount?.ready === true)
+  })
+
+  it('shows a timeout when the preview never becomes ready', async () => {
+    await page.evaluate(() => window.mountHarness.clear())
+    await page.waitForFunction(() => !document.querySelector('[data-testid="neutral-extension-mount"]'))
+    await page.evaluate(
+      (frame) => window.mountHarness.seed(frame),
+      frameFor(fixtureUrl('neutralMountPage.html?neverReady')) as never,
+    )
+    await page.waitForSelector('[data-testid="neutral-extension-mount"]')
+    expect(
+      await page.$eval('[data-testid="neutral-extension-mount"]', (el) => (el as HTMLIFrameElement).src),
+    ).toContain('neverReady')
+    await page.waitForFunction(() => window.mountHarness.state().mount?.url.includes('neverReady'))
+    expect(await page.evaluate(() => window.mountHarness.state().mount?.ready)).toBe(false)
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="mount-loading"]')?.textContent?.includes('failed'),
+      { timeout: 25_000 },
+    )
+    await mountDoc(() => {
+      window.parent.postMessage(
+        { protocol: 'doop-mount/v1', type: 'mount:ready', preview: 'test', viewport: { width: 400, height: 300 } },
+        '*',
+      )
+    })
+    await page.waitForFunction(() => window.mountHarness.state().mount?.ready === true)
+    await page.evaluate(() => window.mountHarness.setMounted(false))
+    await page.waitForFunction(() => !document.querySelector('[data-testid="neutral-extension-mount"]'))
+    await page.evaluate(() => window.mountHarness.setMounted(true))
+    await page.waitForSelector('[data-testid="neutral-extension-mount"]')
+    expect(await page.$eval('[data-testid="mount-loading"]', (el) => el.textContent)).toContain('Loading preview')
   })
 
   it('Interact mode lifts the shield so the live page takes the pointer', async () => {
@@ -387,6 +467,57 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
   })
 
   const padding = () => mountDoc(() => parseInt(document.getElementById('title')!.style.padding, 10) || 0)
+
+  it('confirms source reset and preserves unsent edits on cancel', async () => {
+    await selectFrame()
+    await page.click('[data-testid="mount-tab-code"]')
+    await page.waitForSelector('[data-testid="mount-source-editor"]')
+    await page.click('[data-testid="mount-source-editor"]')
+    await page.keyboard.type(' unsent')
+    const edited = await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value)
+    await page.click('[data-testid="mount-source-reset"]')
+    expect(await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value)).toBe(
+      edited,
+    )
+    await page.click('[data-testid="mount-source-reset-cancel"]')
+    expect(await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value)).toBe(
+      edited,
+    )
+    await page.click('[data-testid="mount-source-reset"]')
+    await page.click('[data-testid="mount-source-reset-confirm"]')
+    await page.waitForFunction(
+      () =>
+        !(document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value.includes(
+          ' unsent',
+        ),
+    )
+    expect(await mountDoc(() => JSON.parse(sessionStorage.getItem('lastSourceReset')!))).toMatchObject({
+      type: 'host:reset',
+      filePath: 'src/Title.txt',
+    })
+  })
+
+  it('widens the code inspector and gives the editor room', async () => {
+    await selectFrame()
+    await page.click('[data-testid="mount-tab-code"]')
+    await page.waitForSelector('[data-testid="mount-source-editor"]')
+    await page.waitForFunction(
+      () => (document.querySelector('[data-testid="mount-inspector"]')?.getBoundingClientRect().width ?? 0) >= 440,
+    )
+    expect(
+      await page.$eval('[data-testid="mount-source-editor"]', (el) => el.getBoundingClientRect().height),
+    ).toBeGreaterThanOrEqual(320)
+    await page.focus('[aria-label="Resize inspector"]')
+    await page.keyboard.press('End')
+    expect(await page.$eval('[aria-label="Resize inspector"]', (el) => el.getAttribute('aria-valuenow'))).toBe('720')
+    await page.click('[data-testid="mount-tab-design"]')
+    await page.waitForFunction(
+      () =>
+        Math.abs(
+          (document.querySelector('[data-testid="mount-inspector"]')?.getBoundingClientRect().width ?? 0) - 260,
+        ) < 1,
+    )
+  })
 
   it('(CHE-12365) a numeric field steps with the wheel only while focused and a scrub-style Arrow key updates the mount', async () => {
     const box = await iframeBox()

@@ -605,8 +605,12 @@ export const api = {
       method: 'DELETE',
     }),
   /* design memory */
-  pinReference: (canvasId: string, frameId: string) =>
-    req(`/api/canvases/${canvasId}/references`, { method: 'POST', body: JSON.stringify({ frameId }) }),
+  /* `snapshotUrl`: for a live mount, the uploaded image of what it showed, pinned in place of its stub document */
+  pinReference: (canvasId: string, frameId: string, snapshotUrl?: string) =>
+    req(`/api/canvases/${canvasId}/references`, {
+      method: 'POST',
+      body: JSON.stringify({ frameId, ...(snapshotUrl ? { snapshotUrl } : {}) }),
+    }),
   unpinReference: (canvasId: string, refId: string) =>
     req(`/api/canvases/${canvasId}/references/${refId}`, { method: 'DELETE' }),
   resolveProposal: (canvasId: string, proposalId: string, accept: boolean) =>

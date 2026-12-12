@@ -79,6 +79,39 @@ describe('detectMountUrl', () => {
 })
 
 describe('parseMountMessage', () => {
+  it('preserves the optional modified source flag', () => {
+    expect(
+      parseMountMessage(msg('mount:source', { filePath: 'a', content: 'b', sha256: 'c', modified: true })),
+    ).toMatchObject({ modified: true })
+  })
+  it('accepts nested and flat environment and playback updates, rejecting invalid nested values', () => {
+    expect(parseMountMessage(msg('mount:env', { env: { theme: 'dark', fontScale: 1.25 } }))).toEqual({
+      type: 'mount:env',
+      theme: 'dark',
+      fontScale: 1.25,
+    })
+    expect(
+      parseMountMessage(msg('mount:playback', { playback: { paused: true, rate: 0.5, frameTimeMs: 32 } })),
+    ).toEqual({
+      type: 'mount:playback',
+      paused: true,
+      rate: 0.5,
+      frameTimeMs: 32,
+    })
+    expect(parseMountMessage(msg('mount:env', { theme: 'dark', fontScale: 1 }))).toEqual({
+      type: 'mount:env',
+      theme: 'dark',
+      fontScale: 1,
+    })
+    expect(parseMountMessage(msg('mount:playback', { paused: true, rate: 1 }))).toEqual({
+      type: 'mount:playback',
+      paused: true,
+      rate: 1,
+      frameTimeMs: 0,
+    })
+    expect(parseMountMessage(msg('mount:env', { env: 'bad', theme: 'dark', fontScale: 1 }))).toBeNull()
+    expect(parseMountMessage(msg('mount:playback', { playback: 'bad', paused: true, rate: 1 }))).toBeNull()
+  })
   it('rejects a wrong or missing protocol and unknown types', () => {
     expect(parseMountMessage({ type: 'mount:ready' })).toBeNull()
     expect(parseMountMessage({ protocol: 'other/v1', type: 'mount:ready' })).toBeNull()
@@ -97,6 +130,13 @@ describe('parseMountMessage', () => {
     if (parsed?.type !== 'mount:tree') return
     expect(parsed.nodes).toHaveLength(1)
     expect(parsed.nodes[0]!.children.map((c) => c.id)).toEqual(['c'])
+  })
+  it('accepts only complete finite nonnegative padding', () => {
+    const padding = { top: 4, right: 8, bottom: 0, left: 2 }
+    expect(parseMountNode({ ...node(), padding })?.padding).toEqual(padding)
+    expect(parseMountNode({ ...node(), padding: { ...padding, top: -1 } })?.padding).toBeUndefined()
+    expect(parseMountNode({ ...node(), padding: { ...padding, left: Infinity } })?.padding).toBeUndefined()
+    expect(parseMountNode({ ...node(), padding: { top: 1 } })?.padding).toBeUndefined()
   })
   it('treats an unknown ownership as not LOCAL', () => {
     const parsed = parseMountMessage(msg('mount:tree', { revision: 0, nodes: [{ ...node(), ownership: 'WHO_KNOWS' }] }))
@@ -353,6 +393,13 @@ describe('store + bridge', () => {
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:removeStackItem', itemId: 'stack-1' })
   })
 
+  it('waits for mount:ready even if a tree arrives first', () => {
+    applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [node()] })
+    expect(useStore.getState().mountFrames.f1!.ready).toBe(false)
+    applyMountMessage('f1', { type: 'mount:ready', preview: 'test', viewport: { width: 400, height: 300 } })
+    expect(useStore.getState().mountFrames.f1!.ready).toBe(true)
+  })
+
   it('selecting a node in mount frame B clears frame A and tells A host:select(null)', () => {
     /* the unit env has no window: stub just enough for the store subscription to install */
     if (typeof window === 'undefined') vi.stubGlobal('window', { addEventListener: () => undefined })
@@ -401,6 +448,30 @@ describe('store + bridge', () => {
     expect(refusal).toMatchObject({ ownership: 'SHARED_TOKEN', usedInCount: 9 })
     expect(post).toHaveBeenCalledTimes(1)
     expect(useStore.getState().mountFrames.f1!.refusal).toMatchObject({ nodeId: 'shared' })
+  })
+
+  it('allows only an explicitly unlocked shared component, while keeping read-only props locked', () => {
+    applyMountMessage('f1', {
+      type: 'mount:tree',
+      revision: 1,
+      nodes: [
+        node({ id: 'component', ownership: 'SHARED_COMPONENT' }),
+        node({ id: 'token', ownership: 'SHARED_TOKEN' }),
+        node({
+          id: 'readonly',
+          ownership: 'SHARED_COMPONENT',
+          props: { padding: { ...node().props.padding!, editable: false } },
+        }),
+      ],
+    })
+    expect(setMountProp('f1', 'component', 'padding', 12)).not.toBeNull()
+    expect(setMountProp('f1', 'component', 'padding', 12, true)).toBeNull()
+    expect(post).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'host:setProp', nodeId: 'component', allowShared: true }),
+      '*',
+    )
+    expect(setMountProp('f1', 'token', 'padding', 12, true)).not.toBeNull()
+    expect(setMountProp('f1', 'readonly', 'padding', 12, true)).not.toBeNull()
   })
 
   it('applies a confirmed value and records a mount refusal', () => {

@@ -1,0 +1,170 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Frame } from '../shared/types'
+import {
+  copyFrameImageUrl,
+  copyFramePng,
+  downloadFrameExport,
+  isMountFrame,
+  pinFrameReference,
+} from '../src/lib/frameExport'
+import { requestMountSnapshot } from '../src/lib/neutralMountBridge'
+import { rasterizeFrame } from '../src/lib/frameRaster'
+import { api } from '../src/lib/api'
+import { useStore } from '../src/lib/store'
+
+/* the live page answers (or not); the browser's own render and the server must never be asked for a mount */
+vi.mock('../src/lib/neutralMountBridge', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/lib/neutralMountBridge')>()),
+  requestMountSnapshot: vi.fn(),
+}))
+vi.mock('../src/lib/frameRaster', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/lib/frameRaster')>()),
+  rasterizeFrame: vi.fn(async () => new Blob(['static'], { type: 'image/png' })),
+}))
+
+const mountFrame: Frame = {
+  id: 'mf',
+  canvasId: 'canvas',
+  name: 'Live screen',
+  x: 0,
+  y: 0,
+  width: 200,
+  height: 100,
+  html: '<!doctype html><html><head><meta name="doop-extension-mount" content="https://x.test/m"></head><body></body></html>',
+  createdAt: 0,
+  updatedAt: 0,
+  updatedBy: 'me',
+}
+const plainFrame: Frame = { ...mountFrame, id: 'pf', html: '<p>hi</p>' }
+const png = () => new Blob(['live-png'], { type: 'image/png' })
+
+let clicked: HTMLAnchorElement[]
+beforeEach(() => {
+  clicked = []
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    clicked.push(this)
+  })
+  URL.createObjectURL = vi.fn(() => 'blob:export')
+  URL.revokeObjectURL = vi.fn()
+  vi.stubGlobal('fetch', vi.fn())
+  vi.mocked(requestMountSnapshot).mockReset()
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  useStore.setState({ notice: null })
+})
+
+function clipboard() {
+  const written: Blob[] = []
+  const write = vi.fn(async (items: ClipboardItem[]) => {
+    for (const item of items) {
+      const type = (item as unknown as { types: string[] }).types[0]!
+      written.push(await item.getType(type))
+    }
+  })
+  const writeText = vi.fn(async () => {})
+  vi.stubGlobal('navigator', { clipboard: { write, writeText } })
+  vi.stubGlobal(
+    'ClipboardItem',
+    class {
+      readonly types: string[]
+      constructor(private readonly items: Record<string, Promise<Blob>>) {
+        this.types = Object.keys(items)
+      }
+      getType(type: string) {
+        return this.items[type]!
+      }
+    },
+  )
+  return { write, writeText, written }
+}
+
+describe('a live mount frame', () => {
+  it('is told from a plain one by its declared mount', () => {
+    expect(isMountFrame(mountFrame)).toBe(true)
+    expect(isMountFrame(plainFrame)).toBe(false)
+  })
+
+  it('downloads the live PNG from the mount at the chosen scale, never the server or a static render', async () => {
+    vi.mocked(requestMountSnapshot).mockResolvedValue(png())
+    await downloadFrameExport(mountFrame, 'png', 3)
+    expect(requestMountSnapshot).toHaveBeenCalledWith('mf', 3)
+    expect(fetch).not.toHaveBeenCalled()
+    expect(rasterizeFrame).not.toHaveBeenCalled()
+    expect(clicked.map((a) => a.download)).toEqual(['Live screen@3x.png'])
+    expect(useStore.getState().notice).toMatchObject({ busy: false })
+  })
+
+  it('reports a mount that does not answer instead of saving a blank file', async () => {
+    vi.mocked(requestMountSnapshot).mockResolvedValue(null)
+    await downloadFrameExport(mountFrame, 'png')
+    expect(clicked).toHaveLength(0)
+    expect(useStore.getState().notice?.text).toMatch(/PNG/)
+  })
+
+  it('has no SVG: the live page is not a document to inline', async () => {
+    await downloadFrameExport(mountFrame, 'svg')
+    expect(requestMountSnapshot).not.toHaveBeenCalled()
+    expect(clicked).toHaveLength(0)
+  })
+
+  it('copies the live PNG to the clipboard as image/png', async () => {
+    vi.mocked(requestMountSnapshot).mockResolvedValue(png())
+    const { written } = clipboard()
+    await copyFramePng(mountFrame)
+    expect(requestMountSnapshot).toHaveBeenCalledWith('mf', 2)
+    expect(written).toHaveLength(1)
+    expect(written[0]!.type).toBe('image/png')
+    expect(await written[0]!.text()).toBe('live-png')
+    expect(fetch).not.toHaveBeenCalled()
+    expect(useStore.getState().notice).toMatchObject({ busy: false })
+  })
+
+  it('says so when the live PNG cannot be copied', async () => {
+    vi.mocked(requestMountSnapshot).mockResolvedValue(null)
+    clipboard()
+    await copyFramePng(mountFrame)
+    expect(useStore.getState().notice?.text).toBe('Couldn’t copy the PNG')
+  })
+
+  it('Copy image URL uploads the snapshot and copies its permanent address', async () => {
+    vi.mocked(requestMountSnapshot).mockResolvedValue(png())
+    const upload = vi
+      .spyOn(api, 'uploadAsset')
+      .mockResolvedValue({ url: 'https://doop.test/a/abc.png', mime: 'image/png', size: 8 })
+    const { written } = clipboard()
+    await copyFrameImageUrl(mountFrame, 2)
+    expect(upload).toHaveBeenCalledWith('canvas', expect.any(Blob))
+    expect(await written[0]!.text()).toBe('https://doop.test/a/abc.png')
+  })
+
+  it('Copy image URL fails visibly when there is no snapshot to upload', async () => {
+    vi.mocked(requestMountSnapshot).mockResolvedValue(null)
+    const upload = vi.spyOn(api, 'uploadAsset')
+    clipboard()
+    await expect(copyFrameImageUrl(mountFrame, 2)).rejects.toThrow()
+    expect(upload).not.toHaveBeenCalled()
+  })
+
+  it('Pin as reference pins the uploaded snapshot through the existing reference route', async () => {
+    vi.mocked(requestMountSnapshot).mockResolvedValue(png())
+    vi.spyOn(api, 'uploadAsset').mockResolvedValue({ url: 'https://doop.test/a/abc.png', mime: 'image/png', size: 8 })
+    const pin = vi.spyOn(api, 'pinReference').mockResolvedValue(undefined as never)
+    await pinFrameReference(mountFrame)
+    expect(pin).toHaveBeenCalledWith('canvas', 'mf', 'https://doop.test/a/abc.png')
+  })
+})
+
+describe('a plain frame is unchanged', () => {
+  it('copies the server image address and pins the frame itself', async () => {
+    const { writeText } = clipboard()
+    await copyFrameImageUrl(plainFrame, 2)
+    expect(writeText).toHaveBeenCalledWith(`${location.origin}/i/pf.png?scale=2`)
+    const pin = vi.spyOn(api, 'pinReference').mockResolvedValue(undefined as never)
+    await pinFrameReference(plainFrame)
+    expect(pin).toHaveBeenCalledWith('canvas', 'pf')
+    expect(requestMountSnapshot).not.toHaveBeenCalled()
+  })
+})
