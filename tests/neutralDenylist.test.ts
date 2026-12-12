@@ -55,6 +55,20 @@ describe('neutral-denylist check', () => {
     ])
   })
 
+  it('scans files containing NUL bytes for forbidden ASCII content', () => {
+    const dir = makeTempDir()
+    mkdirSync(join(dir, 'assets'), { recursive: true })
+    const nulPayload = Buffer.concat([
+      Buffer.from([0x00, 0x89, 0x50, 0x4e, 0x47, 0x00, 0x0a]),
+      Buffer.from(`header-${FORBIDDEN_MIXED}-trailer\n`, 'ascii'),
+    ])
+    writeFileSync(join(dir, 'assets', 'binary-payload.bin'), nulPayload)
+    writeFileSync(join(dir, 'assets', 'clean.bin'), Buffer.from([0x00, 0x01, 0x02, 0x03]))
+
+    const hits = scanFilesForDenylist(dir, ['assets/binary-payload.bin', 'assets/clean.bin'])
+    expect(hits).toEqual([{ path: 'assets/binary-payload.bin', line: 2, reason: 'content' }])
+  })
+
   it('passes cleanly when no forbidden strings exist outside LICENSE files', () => {
     const dir = makeTempDir()
     mkdirSync(join(dir, 'src'), { recursive: true })

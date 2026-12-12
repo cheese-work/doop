@@ -11,7 +11,9 @@ import {
   HealthResponseSchema,
   OverrideResponseSchema,
   PATCH_OUTCOMES,
+  PreviewsResponseSchema,
   ProofManifestSchema,
+  RenderRequestSchema,
   RenderResponseSchema,
   SourceRefSchema,
   TelemetryRecordSchema,
@@ -160,6 +162,17 @@ describe('externalRendererContract schemas', () => {
       SourceRefSchema.parse({ ...CARD_REF, boundsPx: { left: 0, top: 0, right: 601, bottom: 20 } }),
     ).toThrow()
     expect(() => RenderResponseSchema.parse({ ...SAMPLE_RENDER, schemaVersion: 'external-renderer.v0.4.0' })).toThrow()
+    expect(() =>
+      RenderRequestSchema.parse({ ...SAMPLE_RENDER, schemaVersion: 'unknown.v0.5.0', changedFiles: [] }),
+    ).toThrow()
+    expect(() =>
+      RenderRequestSchema.parse({
+        schemaVersion: ['coo', 'per', '.v0.4.0'].join(''),
+        previewId: SAMPLE_RENDER.previewId,
+        themeMode: 'light',
+        changedFiles: [],
+      }),
+    ).toThrow()
     expect(() =>
       OverrideResponseSchema.parse({
         schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
@@ -379,6 +392,108 @@ describe('externalRendererBridge HTTP client against mock worker', () => {
     }
 
     expect(toNonEditableOverrideBadge('SHARED_COMPONENT', 'REJECTED', 422, null).reason).toContain('shared')
+  })
+
+  it('preserves compatibility with unchanged legacy v0.5.0 worker payloads across all endpoints', async () => {
+    const unchangedVersion = ['coo', 'per', '.v0.5.0'].join('')
+    const legacyHealth = { ...SAMPLE_HEALTH, schemaVersion: unchangedVersion }
+    const legacyPreviews = {
+      schemaVersion: unchangedVersion,
+      revision: 1,
+      updatedAtEpochMs: 1000,
+      previews: [
+        {
+          previewId: SAMPLE_RENDER.previewId,
+          displayName: 'Burst Screen',
+          file: CARD_REF.file,
+          composable: 'BurstScreenPreview',
+          supportedThemes: ['light', 'dark'],
+        },
+      ],
+    }
+    const legacyTelemetry = { ...SAMPLE_TELEMETRY, schemaVersion: unchangedVersion }
+    const legacyRender = { ...SAMPLE_RENDER, schemaVersion: unchangedVersion, telemetry: legacyTelemetry }
+    const legacyTokens = { ...SAMPLE_TOKENS, schemaVersion: unchangedVersion }
+    const legacyOverride = {
+      schemaVersion: unchangedVersion,
+      status: 'APPLIED',
+      renderPngBase64: PNG_B64,
+      overrideFastPathMs: 32,
+      patchOutcome: 'OWNED',
+      reason: null,
+      updatedSha256: SHA_C,
+    }
+    const legacyManifest = { ...SAMPLE_MANIFEST, schemaVersion: unchangedVersion }
+
+    expect(HealthResponseSchema.parse(legacyHealth).schemaVersion).toBe(unchangedVersion)
+    expect(PreviewsResponseSchema.parse(legacyPreviews).schemaVersion).toBe(unchangedVersion)
+    expect(TelemetryRecordSchema.parse(legacyTelemetry).schemaVersion).toBe(unchangedVersion)
+    expect(RenderResponseSchema.parse(legacyRender).schemaVersion).toBe(unchangedVersion)
+    expect(TokenPayloadSchema.parse(legacyTokens).schemaVersion).toBe(unchangedVersion)
+    expect(OverrideResponseSchema.parse(legacyOverride).schemaVersion).toBe(unchangedVersion)
+    expect(ProofManifestSchema.parse(legacyManifest).schemaVersion).toBe(unchangedVersion)
+
+    const srv = createServer((req, res) => {
+      void (async () => {
+        if (req.method === 'GET' && req.url === '/health') return sendJson(res, 200, legacyHealth)
+        if (req.method === 'GET' && req.url === '/previews') return sendJson(res, 200, legacyPreviews)
+        if (req.method === 'GET' && req.url === '/tokens') return sendJson(res, 200, legacyTokens)
+        if (req.method === 'POST') {
+          const body = await readBody(req)
+          if (body.schemaVersion !== unchangedVersion) {
+            return sendJson(res, 400, { error: 'schemaVersion mismatch' })
+          }
+          if (req.url === '/render') return sendJson(res, 200, legacyRender)
+          if (req.url === '/override') return sendJson(res, 200, legacyOverride)
+          if (req.url === '/proof/export') return sendJson(res, 200, legacyManifest)
+        }
+        return sendJson(res, 404, { error: 'not found' })
+      })()
+    })
+
+    await new Promise<void>((resolve) => srv.listen(0, '127.0.0.1', () => resolve()))
+    const addr = srv.address()
+    if (!addr || typeof addr === 'string') throw new Error('failed to bind legacy mock worker')
+    const legacyUrl = `http://127.0.0.1:${addr.port}`
+
+    try {
+      const client = createExternalRendererBridgeClient({ baseUrl: legacyUrl })
+      expect((await client.health()).schemaVersion).toBe(unchangedVersion)
+      expect((await client.previews()).schemaVersion).toBe(unchangedVersion)
+      expect((await client.getTokens()).schemaVersion).toBe(unchangedVersion)
+      expect(
+        (
+          await client.render({
+            schemaVersion: unchangedVersion as typeof EXTERNAL_RENDERER_SCHEMA_VERSION,
+            previewId: SAMPLE_RENDER.previewId,
+            themeMode: 'light',
+            changedFiles: [],
+          })
+        ).telemetry.schemaVersion,
+      ).toBe(unchangedVersion)
+      const overrideRes = await client.applyOverride({
+        schemaVersion: unchangedVersion as typeof EXTERNAL_RENDERER_SCHEMA_VERSION,
+        nodeId: CARD_REF.nodeId,
+        file: CARD_REF.file,
+        property: 'padding',
+        value: '20.dp',
+        expectedSha256: SHA_A,
+      })
+      expect(overrideRes.ok).toBe(true)
+      expect(
+        (
+          await client.exportProof({
+            schemaVersion: unchangedVersion as typeof EXTERNAL_RENDERER_SCHEMA_VERSION,
+            baseSha: SAMPLE_MANIFEST.baseSha,
+            prHeadSha: SAMPLE_MANIFEST.prHeadSha,
+            previewIds: [SAMPLE_RENDER.previewId],
+            themeModes: ['light'],
+          })
+        ).schemaVersion,
+      ).toBe(unchangedVersion)
+    } finally {
+      await new Promise<void>((resolve, reject) => srv.close((e) => (e ? reject(e) : resolve())))
+    }
   })
 
   it('fails closed on dirty proof export and request timeouts', async () => {

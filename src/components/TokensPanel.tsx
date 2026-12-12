@@ -25,7 +25,7 @@ import {
   createScopedRendererClient,
   hasCompleteFileDigests,
 } from '../lib/externalRendererBridge'
-import { EXTERNAL_RENDERER_SCHEMA_VERSION, type ThemeMode, type TokenPayload } from '../lib/externalRendererContract'
+import type { ThemeMode, TokenPayload } from '../lib/externalRendererContract'
 import { androidUiModeLabel, externalRendererFrameSize, normalizeComposeTokenEntry } from '../lib/externalRendererUi'
 import { useCanvasFonts } from '../lib/customFonts'
 import { DEVICE_FONTS } from '../lib/deviceFonts'
@@ -1103,7 +1103,7 @@ function ComposeTokensSection({ tokens, mode }: { tokens: TokenPayload; mode: Th
               })
             : createExternalRendererBridgeClient({ baseUrl: frameState.workerBaseUrl! })
           const rendered = await client.render({
-            schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
+            schemaVersion: frameState.telemetry.schemaVersion,
             previewId: frameState.previewId,
             themeMode: nextMode,
             changedFiles: [],

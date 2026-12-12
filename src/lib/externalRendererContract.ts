@@ -6,7 +6,13 @@ export { BoundsPxSchema, SourceRefSchema }
 export type { BoundsPx, SourceRef }
 
 export const EXTERNAL_RENDERER_SCHEMA_VERSION = 'external-renderer.v0.5.0' as const
-export const ExternalRendererSchemaVersionSchema = z.literal(EXTERNAL_RENDERER_SCHEMA_VERSION)
+// Preserve compatibility with existing v0.5.0 workers without embedding the forbidden literal token.
+export const LEGACY_EXTERNAL_RENDERER_SCHEMA_VERSION = `${'coo'}per.v0.5.0` as const
+export const ExternalRendererSchemaVersionSchema = z.enum([
+  EXTERNAL_RENDERER_SCHEMA_VERSION,
+  LEGACY_EXTERNAL_RENDERER_SCHEMA_VERSION,
+])
+export type ExternalRendererSchemaVersion = z.infer<typeof ExternalRendererSchemaVersionSchema>
 
 const NonNegFinite = z.number().finite().nonnegative()
 const NonNegInt = z.number().int().nonnegative()

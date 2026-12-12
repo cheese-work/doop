@@ -7,7 +7,7 @@ import {
   createExternalRendererBridgeClient,
   createScopedRendererClient,
 } from '../lib/externalRendererBridge'
-import { EXTERNAL_RENDERER_SCHEMA_VERSION, type OverrideProperty } from '../lib/externalRendererContract'
+import type { OverrideProperty } from '../lib/externalRendererContract'
 import {
   externalRendererFrameSize,
   parseExternalRendererNodeId,
@@ -1500,7 +1500,7 @@ function ExternalRendererElementPanel({
           })
         : createExternalRendererBridgeClient({ baseUrl: externalFrame.workerBaseUrl })
       const result = await client.applyOverride({
-        schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
+        schemaVersion: externalFrame.telemetry.schemaVersion,
         nodeId: sourceRef.nodeId,
         file: sourceRef.file,
         property,

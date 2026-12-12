@@ -27,8 +27,9 @@ export function scanFilesForDenylist(root, relPaths) {
     if (!existsSync(absPath)) continue
     if (!statSync(absPath).isFile()) continue
     const buf = readFileSync(absPath)
-    if (buf.includes(0)) continue
-    const lines = buf.toString('utf8').split(/\r?\n/)
+    // Scan raw single-byte ASCII/UTF-8 bytes even when NUL bytes are present so
+    // binary-prefixed payloads cannot evade the content check.
+    const lines = buf.toString('latin1').split(/\r?\n/)
     for (let i = 0; i < lines.length; i++) {
       if (FORBIDDEN_RE.test(lines[i])) {
         hits.push({ path: relPath, line: i + 1, reason: 'content' })
