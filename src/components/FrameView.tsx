@@ -1069,6 +1069,13 @@ export const FrameView = memo(function FrameView({
   const hoverKey = useRef<string | null>(null)
 
   const hoverLast = useRef(0)
+  const mountHoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(
+    () => () => {
+      if (mountHoverTimer.current) clearTimeout(mountHoverTimer.current)
+    },
+    [],
+  )
   /* where the pointer last was over this frame, in design px, while it is
      still over it: the document under it can change without it moving */
   const hoverAt = useRef<{ x: number; y: number } | null>(null)
@@ -1102,7 +1109,24 @@ export const FrameView = memo(function FrameView({
       /* the mount answers with `mount:hover`; the Interact mode hands the pointer to the page */
       const at = mountInteract ? null : frameHitPoint(x, y, frame.width, frame.height)
       const now = Date.now()
-      if (!at || (!force && now - hoverLast.current < 30)) return
+      if (!at) return
+      if (!force && now - hoverLast.current < 30) {
+        if (!mountHoverTimer.current)
+          mountHoverTimer.current = setTimeout(
+            () => {
+              mountHoverTimer.current = null
+              const point = hoverAt.current
+              const latest = point && frameHitPoint(point.x, point.y, frame.width, frame.height)
+              if (!latest || useStore.getState().mountFrames[frame.id]?.interact) return
+              hoverLast.current = Date.now()
+              sendToMount(frame.id, { type: 'host:hitTest', x: latest.x, y: latest.y, mode: 'hover' })
+            },
+            30 - (now - hoverLast.current),
+          )
+        return
+      }
+      if (mountHoverTimer.current) clearTimeout(mountHoverTimer.current)
+      mountHoverTimer.current = null
       hoverLast.current = now
       sendToMount(frame.id, { type: 'host:hitTest', x: at.x, y: at.y, mode: 'hover' })
       return
@@ -1129,6 +1153,8 @@ export const FrameView = memo(function FrameView({
   }
 
   function clearHover() {
+    if (mountHoverTimer.current) clearTimeout(mountHoverTimer.current)
+    mountHoverTimer.current = null
     hoverReq.current += 1 // drop any in-flight result
     hoverKey.current = null
     setHover(null)

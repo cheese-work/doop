@@ -143,11 +143,17 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
 
   it('shows padding and parent distances when a layer is hovered', async () => {
     const box = await iframeBox()
+    // Keep both moves in the same throttle window, even on a slow CI runner.
+    await page.evaluate(() => {
+      const now = Date.now()
+      Date.now = () => now
+    })
     await page.mouse.move(box.x + 60, box.y + 45)
     await page.waitForSelector('[data-testid="mount-padding-top"]')
     expect(await page.$eval('[data-testid="mount-padding-top"]', (el) => el.textContent)).toContain('4 dp')
     expect(await page.$eval('[data-testid="mount-distance-top"]', (el) => el.textContent)).toContain('30 dp')
     await page.mouse.click(box.x + 60, box.y + 45)
+    await page.waitForFunction(() => window.mountHarness.state().mount?.selectedId === 'title')
     await page.mouse.move(box.x + 70, box.y + 130)
     await page.waitForSelector('[data-testid="mount-distance-selection"]')
   })
