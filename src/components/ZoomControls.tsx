@@ -85,9 +85,15 @@ export function ZoomControls({
         <DropdownMenuTrigger asChild>
           <ToolbarButton
             aria-label={t('canvas.zoomLevel')}
-            className={cn(stepBtn, 'w-auto min-w-[48px] px-1.5 font-mono text-[12px] text-ink sm:w-auto sm:px-1.5')}
+            className={cn(stepBtn, 'w-[56px] px-1.5 font-mono text-[12px] text-ink sm:w-[56px] sm:px-1.5')}
           >
-            <span ref={labelRef}>100%</span>
+            <span
+              ref={labelRef}
+              className="inline-block h-4 w-[44px] text-center leading-4 tabular-nums"
+              style={{ contain: 'strict' }}
+            >
+              100%
+            </span>
           </ToolbarButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent side="top" align="end" width="md">

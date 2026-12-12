@@ -1,4 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MutableRefObject,
+  type RefObject,
+} from 'react'
 import { roleOf, toolAllowed, useStore, type Viewport } from '../lib/store'
 import { usePaper, type Paper } from '../lib/paper'
 import { roleAllows } from '../../shared/canvasRole'
@@ -48,7 +59,7 @@ import { TOOLS, isDrawingTool, resolvePointerAction, toolForKey, type Tool } fro
 import { useCanvasDrawing } from './CanvasDrawing'
 import { FrameLabelLayer } from './FrameLabelLayer'
 import { useCulledFrames } from './useCulledFrames'
-import { pixelGridLines } from './PixelGrid'
+import { pixelGridLines, pixelGridOpacity, setFramePixelGridOpacity } from './PixelGrid'
 import { layoutZoomFor } from '../lib/layoutZoom'
 import { useT, type PlainMessageKey } from '../lib/i18n'
 import { NO_INSETS, fitBox, type StageInsets } from '../lib/viewFit'
@@ -56,12 +67,10 @@ import { spaceWouldScroll } from '../lib/spaceScroll'
 import { ZOOM_DRAG_MIN, ZOOM_TOOL_STEP, zoomAtPoint, zoomToBox } from '../lib/zoomTool'
 
 const MIN_ZOOM = 0.08
-/* The settled world is laid out at up to this zoom too (layoutZoomFor), so
-   the desktop app stays sharp all the way in. That costs little: WebKit and
-   Chromium both tile what is on screen, so backing memory follows the
-   viewport rather than the zoom, and frame documents never re-lay out (each
-   iframe undoes the zoom). Mirrored by FOLLOW_MAX_ZOOM. */
 const MAX_ZOOM = 16
+/* Settled world layout zoom cap: 3x keeps text and vector edges sharp at 300%+
+   without rasterizing massive (16^2 = 256x area) iframe surfaces on zoom. */
+const MAX_LAYOUT_ZOOM = 3
 
 /* The Comment tool's cursor wins over everything under the stage — frames
    included, like the Hand tool's grab — except inside the comment UI itself
@@ -87,16 +96,6 @@ const PEN_CURSOR = {
    100%. The element's own zoom also scales its translate, hence the /k. */
 function worldTransform(vp: Viewport, k: number): string {
   return `translate(${vp.x / k}px, ${vp.y / k}px) scale(${vp.zoom / k})`
-}
-
-/* The pixel grid, as Figma draws it zoomed in: a hairline on every design-px
-   boundary. Below PIXEL_GRID_FROM the cells are too small to read as anything
-   but a tint, so it fades in from there and is fully on at PIXEL_GRID_FULL. */
-const PIXEL_GRID_FROM = 3
-const PIXEL_GRID_FULL = 5
-
-function pixelGridOpacity(zoom: number): number {
-  return Math.min(1, Math.max(0, (zoom - PIXEL_GRID_FROM) / (PIXEL_GRID_FULL - PIXEL_GRID_FROM)))
 }
 
 /** The canvas-pinned root comment a ?comment= link names, if it is loaded. */
@@ -161,14 +160,14 @@ const TOOL_ICONS: Record<Tool, React.ReactNode> = {
 const sendCursor = throttle((x: number, y: number) => sendWs({ type: 'cursor', x, y }), 50)
 /* the camera is shared so others can follow it — same cadence as the cursor */
 const sendViewport = throttle(
-  (vp: { x: number; y: number; zoom: number }, el: HTMLElement) =>
+  (vp: { x: number; y: number; zoom: number }, size: { width: number; height: number }) =>
     sendWs({
       type: 'viewport',
       viewport: {
         ...vp,
         pageId: useStore.getState().activePageId ?? undefined,
-        width: el.clientWidth,
-        height: el.clientHeight,
+        width: size.width,
+        height: size.height,
       },
     }),
   50,
@@ -184,7 +183,29 @@ function paperStyle(paper: Paper): CSSProperties {
   }
 }
 
-export function Stage({
+function ZoomChromeSync({
+  worldRef,
+  selectedChromeRef,
+  frames,
+}: {
+  worldRef: RefObject<HTMLDivElement | null>
+  selectedChromeRef: MutableRefObject<HTMLElement[]>
+  frames: Frame[] | undefined
+}) {
+  const selectedIds = useStore((s) => s.selectedIds)
+  const comments = useStore((s) => s.comments)
+  useLayoutEffect(() => {
+    const world = worldRef.current
+    if (!world) return
+    const els = [...world.querySelectorAll<HTMLElement>('[data-zoom-chrome]')]
+    const zoom = String(useStore.getState().viewport.zoom)
+    for (const el of els) el.style.setProperty('--zoom', zoom)
+    selectedChromeRef.current = els
+  }, [selectedIds, frames, comments, worldRef, selectedChromeRef])
+  return null
+}
+
+export const Stage = memo(function Stage({
   onAddFrame,
   insets = NO_INSETS,
   bounds,
@@ -202,18 +223,20 @@ export function Stage({
   docked?: boolean
 }) {
   const ref = useRef<HTMLDivElement>(null)
-  /* frames far from the camera, too small to read or over the live cap hold no iframe */
-  const culledFrames = useCulledFrames(ref)
-  /* read by the fit callbacks, which outlive a render */
   const insetsRef = useRef(insets)
   /* a fit that opens a panel (a frame link opens the Inspector) runs once
      more when that panel arrives, so the panel can't cover it: floating, it
      changes the insets; docked, it narrows the stage itself */
   const refitRef = useRef<(() => void) | null>(null)
   const stageSizeRef = useRef({ width: 0, height: 0 })
+  const stageOriginRef = useRef({ left: 0, top: 0 })
   useLayoutEffect(() => {
     const el = ref.current
     const size = { width: el?.clientWidth ?? 0, height: el?.clientHeight ?? 0 }
+    if (el) {
+      const r = el.getBoundingClientRect()
+      stageOriginRef.current = { left: r.left, top: r.top }
+    }
     const changed =
       (Object.keys(insets) as (keyof StageInsets)[]).some((k) => insets[k] !== insetsRef.current[k]) ||
       size.width !== stageSizeRef.current.width ||
@@ -223,7 +246,7 @@ export function Stage({
     const refit = refitRef.current
     refitRef.current = null
     if (refit && changed) refit()
-  })
+  }, [insets, bounds?.left, bounds?.top, bounds?.right, bounds?.bottom])
   /* the camera that fits a world box into the open part of the stage */
   const fitView = useCallback(
     (el: HTMLElement, box: { x: number; y: number; width: number; height: number }, maxZoom: number) =>
@@ -237,7 +260,15 @@ export function Stage({
   const worldRef = useRef<HTMLDivElement>(null)
   const gridRef = useRef<HTMLDivElement>(null)
   const pixelGridRef = useRef<HTMLDivElement>(null)
+  const overlayChromeRef = useRef<HTMLDivElement>(null)
+  const titleElsRef = useRef<{ el: HTMLElement; x: number; y: number; width: number; height: number }[]>([])
+  const selectedChromeRef = useRef<HTMLElement[]>([])
+  const labelLayerRef = useRef<HTMLDivElement | null>(null)
   const [labelLayer, setLabelLayer] = useState<HTMLDivElement | null>(null)
+  const setLabelLayerNode = useCallback((el: HTMLDivElement | null) => {
+    labelLayerRef.current = el
+    setLabelLayer(el)
+  }, [])
   const zoomLabelRef = useRef<HTMLSpanElement>(null)
   const setViewport = useStore((s) => s.setViewport)
   const canvas = usePageCanvas()
@@ -294,66 +325,194 @@ export function Stage({
     return () => window.removeEventListener('popstate', onPop)
   }, [])
 
+  useLayoutEffect(() => {
+    const world = worldRef.current
+    if (!world) return
+    const byId = new Map((canvas?.frames ?? []).map((f) => [f.id, f]))
+    const titles: { el: HTMLElement; x: number; y: number; width: number; height: number }[] = []
+    for (const el of world.querySelectorAll<HTMLElement>('[data-frame-title]')) {
+      const id = el.parentElement?.getAttribute('data-frame-id')
+      const f = id ? byId.get(id) : undefined
+      titles.push(
+        f ? { el, x: f.x, y: f.y, width: f.width, height: f.height } : { el, x: 0, y: 0, width: 1e9, height: 1e9 },
+      )
+    }
+    titleElsRef.current = titles
+    const vp = useStore.getState().viewport
+    const w = `${vp.zoom * 100}%`
+    const t = `scale(${1 / vp.zoom}) translateY(-6px)`
+    for (const item of titleElsRef.current) {
+      item.el.style.width = w
+      item.el.style.transform = t
+    }
+  }, [canvas?.frames])
+
+  /* ZoomChromeSync updates selectedChromeRef without re-rendering Stage */
+
   /* Viewport → DOM without React: no component subscribes to the viewport, so
      pan/zoom never renders anything. A store subscription writes the world
-     transform, the grid layer, the --zoom variable (which counter-scales
-     labels/pins/cursors from CSS), and the zoom pill's % directly. */
+     transform, the grid layer, the --zoom variable (on lightweight chrome
+     and frame titles during active zoom, and onto .stage on settle so
+     1,600+ subtree nodes don't recalc 60 times a second), and the zoom pill. */
   useLayoutEffect(() => {
-    function apply(vp: { x: number; y: number; zoom: number }) {
+    let prevZoom = Number.NaN
+    let committedStageZoom = Number.NaN
+    let committedGridZoom = Number.NaN
+    let prevPixelGrid: boolean | null = null
+    let prevPixelOpacity = Number.NaN
+    let prevZoomText = ''
+    let pixelGridVisible = false
+    function apply(vp: { x: number; y: number; zoom: number }, commitStageZoom: boolean) {
       const world = worldRef.current
       const grid = gridRef.current
       const stage = ref.current
       if (!world || !grid || !stage) return
       world.style.transform = worldTransform(vp, layoutZoomRef.current)
-      stage.style.setProperty('--zoom', String(vp.zoom))
-      /* the camera's offset, for chrome drawn in screen px (FrameLabelLayer) */
-      stage.style.setProperty('--vx', `${vp.x}px`)
-      stage.style.setProperty('--vy', `${vp.y}px`)
+      const pixelGridOpt = useStore.getState().viewOptions.pixelGrid
+      const zoomChanged = vp.zoom !== prevZoom
+      const pixelOptChanged = pixelGridOpt !== prevPixelGrid
+      const zoomStr = String(vp.zoom)
+      const label = labelLayerRef.current
+      /* --vx/--vy are only read inside labelLayer (selected frame size badge):
+         keeping them off .stage prevents pan from invalidating 128 frames */
+      if (label) {
+        label.style.setProperty('--vx', `${vp.x}px`)
+        label.style.setProperty('--vy', `${vp.y}px`)
+        if (zoomChanged) label.style.setProperty('--zoom', zoomStr)
+      }
+      const deferZoom = (currentPageCanvas()?.frames.length ?? 0) > 8
+      const commitNow = commitStageZoom || !deferZoom
       const period = 26 * vp.zoom
-      grid.style.backgroundSize = `${period}px ${period}px`
-      /* one period of overhang: the layer slides back by up to a period */
-      grid.style.width = grid.style.height = `calc(100% + ${period}px)`
+      if (zoomChanged) {
+        if (commitNow) {
+          stage.style.setProperty('--zoom', zoomStr)
+          committedStageZoom = vp.zoom
+        }
+        if (overlayChromeRef.current) overlayChromeRef.current.style.setProperty('--zoom', zoomStr)
+        for (const el of selectedChromeRef.current) el.style.setProperty('--zoom', zoomStr)
+        const w = `${vp.zoom * 100}%`
+        const t = `scale(${1 / vp.zoom}) translateY(-6px)`
+        const sSize = stageSizeRef.current
+        const hasSize = sSize.width > 0 && sSize.height > 0
+        const vx0 = -vp.x / vp.zoom - 200
+        const vy0 = -vp.y / vp.zoom - 200
+        const vx1 = (sSize.width - vp.x) / vp.zoom + 200
+        const vy1 = (sSize.height - vp.y) / vp.zoom + 200
+        for (const item of titleElsRef.current) {
+          if (commitNow) {
+            item.el.style.width = w
+            item.el.style.transform = t
+          } else if (
+            !hasSize ||
+            (item.x + item.width >= vx0 && item.x <= vx1 && item.y + item.height >= vy0 && item.y - 40 <= vy1)
+          ) {
+            item.el.style.transform = t
+          }
+        }
+        if (commitNow || Number.isNaN(committedGridZoom) || vp.zoom > committedGridZoom * 1.45) {
+          committedGridZoom = vp.zoom
+          grid.style.backgroundSize = `${period}px ${period}px`
+        } else if (vp.zoom < committedGridZoom) {
+          committedGridZoom = Math.max(MIN_ZOOM, vp.zoom * 0.69)
+          const gp = 26 * committedGridZoom
+          grid.style.backgroundSize = `${gp}px ${gp}px`
+        }
+        const zoomText = `${Math.round(vp.zoom * 100)}%`
+        const labelEl = zoomLabelRef.current
+        if (zoomText !== prevZoomText && labelEl) {
+          if (labelEl.firstChild?.nodeType === Node.TEXT_NODE && labelEl.childNodes.length === 1) {
+            labelEl.firstChild.nodeValue = zoomText
+          } else {
+            labelEl.textContent = zoomText
+          }
+          prevZoomText = zoomText
+        }
+      } else if (commitNow && (vp.zoom !== committedStageZoom || vp.zoom !== committedGridZoom)) {
+        stage.style.setProperty('--zoom', zoomStr)
+        committedStageZoom = vp.zoom
+        committedGridZoom = vp.zoom
+        grid.style.backgroundSize = `${period}px ${period}px`
+        const w = `${vp.zoom * 100}%`
+        const t = `scale(${1 / vp.zoom}) translateY(-6px)`
+        for (const item of titleElsRef.current) {
+          item.el.style.width = w
+          item.el.style.transform = t
+        }
+      }
       const gx = (((vp.x % period) + period) % period) - period
       const gy = (((vp.y % period) + period) % period) - period
-      grid.style.transform = `translate(${gx}px, ${gy}px)`
+      const gridScale = committedGridZoom > 0 ? vp.zoom / committedGridZoom : 1
+      grid.style.transform =
+        Math.abs(gridScale - 1) < 1e-4
+          ? `translate(${gx}px, ${gy}px)`
+          : `translate(${gx}px, ${gy}px) scale(${gridScale})`
       const pixels = pixelGridRef.current
       if (pixels) {
-        const opacity = useStore.getState().viewOptions.pixelGrid ? pixelGridOpacity(vp.zoom) : 0
-        pixels.hidden = opacity === 0
-        pixels.style.opacity = String(opacity)
-        /* the frames' own grids read the same fade */
-        stage.style.setProperty('--pixel-grid', String(opacity))
-        pixels.style.backgroundSize = `${vp.zoom}px ${vp.zoom}px`
-        const px = (((vp.x % vp.zoom) + vp.zoom) % vp.zoom) - vp.zoom
-        const py = (((vp.y % vp.zoom) + vp.zoom) % vp.zoom) - vp.zoom
-        pixels.style.transform = `translate(${px}px, ${py}px)`
+        if (zoomChanged || pixelOptChanged) {
+          const opacity = pixelGridOpt ? pixelGridOpacity(vp.zoom) : 0
+          if (opacity !== prevPixelOpacity) {
+            prevPixelOpacity = opacity
+            pixelGridVisible = opacity !== 0
+            pixels.hidden = !pixelGridVisible
+            const opStr = String(opacity)
+            pixels.style.opacity = opStr
+            setFramePixelGridOpacity(opStr)
+          }
+          if (zoomChanged && pixelGridVisible) pixels.style.backgroundSize = `${vp.zoom}px ${vp.zoom}px`
+        }
+        if (pixelGridVisible) {
+          const px = (((vp.x % vp.zoom) + vp.zoom) % vp.zoom) - vp.zoom
+          const py = (((vp.y % vp.zoom) + vp.zoom) % vp.zoom) - vp.zoom
+          pixels.style.transform = `translate(${px}px, ${py}px)`
+        }
       }
-      if (zoomLabelRef.current) zoomLabelRef.current.textContent = `${Math.round(vp.zoom * 100)}%`
+      prevZoom = vp.zoom
+      prevPixelGrid = pixelGridOpt
     }
-    apply(useStore.getState().viewport)
+    apply(useStore.getState().viewport, true)
+    let zoomSettle = 0
     let settle = 0
     const unsub = useStore.subscribe((s, prev) => {
       /* a (re)connect needs the camera announced afresh — the server only
          knows what this socket has sent */
-      if (s.connected && !prev.connected && ref.current) sendViewport(s.viewport, ref.current)
-      if (s.viewOptions.pixelGrid !== prev.viewOptions.pixelGrid) apply(s.viewport)
+      if (s.connected && !prev.connected && ref.current) sendViewport(s.viewport, stageSizeRef.current)
+      if (s.viewOptions.pixelGrid !== prev.viewOptions.pixelGrid) apply(s.viewport, false)
       if (s.viewport === prev.viewport) return
-      apply(s.viewport)
-      if (ref.current) sendViewport(s.viewport, ref.current)
+      apply(s.viewport, false)
+      if (ref.current) sendViewport(s.viewport, stageSizeRef.current)
+      /* zooming back out to <= 1x: drop world.style.zoom to 1 so Chromium doesn't
+         keep compositing a zoomed-in layer all the way down to fit-all */
+      if (s.viewport.zoom < prev.viewport.zoom && layoutZoomRef.current > 1 && s.viewport.zoom <= 1) {
+        setLayoutZoom(1)
+      }
+      const defer = (currentPageCanvas()?.frames.length ?? 0) > 8
+      window.clearTimeout(zoomSettle)
+      zoomSettle = window.setTimeout(
+        () => {
+          const vp = useStore.getState().viewport
+          if (vp.zoom !== committedStageZoom || vp.zoom !== committedGridZoom) apply(vp, true)
+        },
+        defer ? 700 : 250,
+      )
       window.clearTimeout(settle)
-      settle = window.setTimeout(() => {
-        setLayoutZoom(layoutZoomFor(useStore.getState().viewport.zoom, MAX_ZOOM))
-      }, 250)
+      settle = window.setTimeout(
+        () => {
+          setLayoutZoom(layoutZoomFor(useStore.getState().viewport.zoom, MAX_LAYOUT_ZOOM))
+        },
+        defer ? 700 : 250,
+      )
     })
     return () => {
       unsub()
+      window.clearTimeout(zoomSettle)
       window.clearTimeout(settle)
     }
-  }, [])
+  }, [labelLayer])
 
   /* a new layout zoom lands in the same commit as the frames' counter-zoom
      (FrameView), so no paint sees one without the other */
   useLayoutEffect(() => {
+    const rezooming = layoutZoomRef.current !== layoutZoom
     layoutZoomRef.current = layoutZoom
     const world = worldRef.current
     if (!world) return
@@ -361,11 +520,13 @@ export function Stage({
        transition (a peer's cursor glides between positions) would animate
        from its old-zoom value while the world itself snaps, so it jumped
        off its spot and slid back. Transitions are off for this one change. */
-    world.dataset.rezoom = ''
+    if (rezooming) world.dataset.rezoom = ''
     world.style.zoom = String(layoutZoom)
     world.style.transform = worldTransform(useStore.getState().viewport, layoutZoom)
-    void world.offsetWidth
-    delete world.dataset.rezoom
+    if (rezooming) {
+      void world.offsetWidth
+      delete world.dataset.rezoom
+    }
   }, [layoutZoom])
 
   /* following a peer: whenever their camera (or, lacking one, their cursor)
@@ -426,7 +587,10 @@ export function Stage({
     const el = ref.current
     const ro = new ResizeObserver(() => {
       if (!el) return
-      sendViewport(useStore.getState().viewport, el)
+      stageSizeRef.current = { width: el.clientWidth, height: el.clientHeight }
+      const r = el.getBoundingClientRect()
+      stageOriginRef.current = { left: r.left, top: r.top }
+      sendViewport(useStore.getState().viewport, stageSizeRef.current)
       retarget()
     })
     if (el) ro.observe(el)
@@ -437,50 +601,57 @@ export function Stage({
     }
   }, [])
 
-  /** where a fly-to lands: a frame fitted with padding, or a bare world
-   *  point centred at the zoom we already have (a peer's cursor) */
-  function flyTargetFor(
-    req: NonNullable<typeof flyTo>,
-    el: HTMLDivElement,
-    from: { x: number; y: number; zoom: number },
-  ): { x: number; y: number; zoom: number } | undefined {
-    if ('point' in req) {
-      return {
-        x: el.clientWidth / 2 - req.point.x * from.zoom,
-        y: el.clientHeight / 2 - req.point.y * from.zoom,
-        zoom: from.zoom,
-      }
-    }
-    const f = currentPageCanvas()?.frames.find((x) => x.id === req.frameId)
-    if (!f) return undefined
-    return fitView(el, f, 1)
-  }
-
-  /* a fly-to request (prompt bar): glide the camera to the frame instead of
-     snapping, so the new design streams in on-screen with a bit of drama.
-     The request object stays in the store; only a NEW request re-runs this. */
-  const flyTo = useStore((s) => s.flyTo)
+  /* a fly-to request (prompt bar, N): glide the camera without re-rendering Stage */
   useEffect(() => {
-    if (!flyTo) return
-    const el = ref.current
-    if (!el) return
-    const from = useStore.getState().viewport
-    const target = flyTargetFor(flyTo, el, from)
-    if (!target) return
-    const start = performance.now()
-    const DURATION = 700
-    const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
-    let raf = requestAnimationFrame(function step(now: number) {
-      const k = ease(Math.min(1, (now - start) / DURATION))
-      setViewport({
-        x: from.x + (target.x - from.x) * k,
-        y: from.y + (target.y - from.y) * k,
-        zoom: from.zoom + (target.zoom - from.zoom) * k,
+    let raf = 0
+    function startFlyTo(req: NonNullable<ReturnType<typeof useStore.getState>['flyTo']>) {
+      if (raf) {
+        cancelAnimationFrame(raf)
+        raf = 0
+      }
+      const el = ref.current
+      if (!el) return
+      const from = useStore.getState().viewport
+      const target =
+        'point' in req
+          ? {
+              x:
+                (stageSizeRef.current.width > 0 ? stageSizeRef.current.width : el.clientWidth) / 2 -
+                req.point.x * from.zoom,
+              y:
+                (stageSizeRef.current.height > 0 ? stageSizeRef.current.height : el.clientHeight) / 2 -
+                req.point.y * from.zoom,
+              zoom: from.zoom,
+            }
+          : (() => {
+              const f = currentPageCanvas()?.frames.find((x) => x.id === req.frameId)
+              return f ? fitView(el, f, 1) : undefined
+            })()
+      if (!target) return
+      const start = performance.now()
+      const DURATION = 700
+      const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
+      raf = requestAnimationFrame(function step(now: number) {
+        const k = ease(Math.min(1, (now - start) / DURATION))
+        setViewport({
+          x: from.x + (target.x - from.x) * k,
+          y: from.y + (target.y - from.y) * k,
+          zoom: from.zoom + (target.zoom - from.zoom) * k,
+        })
+        if (now - start < DURATION) raf = requestAnimationFrame(step)
+        else raf = 0
       })
-      if (now - start < DURATION) raf = requestAnimationFrame(step)
+    }
+    const initial = useStore.getState().flyTo
+    if (initial) startFlyTo(initial)
+    const unsub = useStore.subscribe((s, prev) => {
+      if (s.flyTo && s.flyTo !== prev.flyTo) startFlyTo(s.flyTo)
     })
-    return () => cancelAnimationFrame(raf)
-  }, [flyTo]) // eslint-disable-line react-hooks/exhaustive-deps
+    return () => {
+      unsub()
+      if (raf) cancelAnimationFrame(raf)
+    }
+  }, [fitView, setViewport])
 
   /* center one frame in the viewport and select it (shared frame links) */
   const focusFrame = useCallback(
@@ -555,14 +726,15 @@ export function Stage({
     if (frames.length) fitFrames(frames)
   }, [fitFrames])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     fitted.current = focusedPage.current === activePageId
     focusedPage.current = null
   }, [activePageId])
 
   /* zoom-to-fit once the canvas arrives — unless the URL deep-links a frame,
-     a comment pinned to the canvas, or a page */
-  useEffect(() => {
+     a comment pinned to the canvas, or a page. Layout effect so culling sees
+     the fitted viewport before first paint. */
+  useLayoutEffect(() => {
     if (!canvas || fitted.current) return
     fitted.current = true
     if (useStore.getState().following) return
@@ -594,6 +766,10 @@ export function Stage({
     }
     fit()
   }, [canvas, activePageId, fit, focusFrame, focusPoint, linkSearch])
+
+  /* frames far from the camera, too small to read or over the live cap hold no iframe;
+     declared after initial fit so the first layout pass sees the fitted viewport */
+  const culledFrames = useCulledFrames(ref)
 
   /* wheel: pan / pinch-zoom — needs a non-passive listener. Trackpads fire
      wheel events faster than the display refreshes, so deltas accumulate and
@@ -636,9 +812,8 @@ export function Stage({
       if ((e.target as Element | null)?.closest('[data-stage-scroll]')) return
       e.preventDefault()
       if (e.ctrlKey || e.metaKey) {
-        const rect = el!.getBoundingClientRect()
-        pivotX = e.clientX - rect.left
-        pivotY = e.clientY - rect.top
+        pivotX = e.clientX - stageOriginRef.current.left
+        pivotY = e.clientY - stageOriginRef.current.top
         zoomDelta += Math.max(-40, Math.min(40, e.deltaY))
       } else if (e.shiftKey && e.deltaX === 0) {
         panX += e.deltaY
@@ -1149,7 +1324,7 @@ export function Stage({
             {/* dot grid on its own composited layer: panning is transform-only
             (zero paint), zooming repaints just this layer's tiny tile */}
             <div
-              className="pointer-events-none absolute left-0 top-0 origin-top-left will-change-transform [background-image:radial-gradient(circle,var(--dot)_1.2px,transparent_1.2px)]"
+              className="pointer-events-none absolute left-0 top-0 h-[calc(100%+420px)] w-[calc(100%+420px)] origin-top-left will-change-transform [background-image:radial-gradient(circle,var(--dot)_1.2px,transparent_1.2px)]"
               ref={gridRef}
             />
             {/* the pixel grid over the bare paper. Each frame draws its own over
@@ -1169,27 +1344,30 @@ export function Stage({
               className="world absolute left-0 top-0 origin-top-left will-change-transform data-rezoom:**:transition-none!"
               ref={worldRef}
             >
+              <ZoomChromeSync worldRef={worldRef} selectedChromeRef={selectedChromeRef} frames={canvas?.frames} />
               <FrameLabelLayer.Provider value={labelLayer}>
                 <FrameStack frames={canvas?.frames ?? []} layoutZoom={layoutZoom} culled={culledFrames} />
               </FrameLabelLayer.Provider>
-              <GhostFrames />
-              <FlowOverlay />
-              <GuideLines stage={ref} />
-              <PrototypeOverlay />
-              <SnapGuides />
-              <CanvasComments composeAt={composeAt} onComposeDone={dismissCompose} />
-              {showCursors && <Cursors />}
-              {drawing.preview}
-              {marquee && (
-                <div
-                  className="pointer-events-none absolute bg-brand/10 [box-shadow:inset_0_0_0_calc(1px/var(--zoom,1))_var(--brand)]"
-                  style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }}
-                />
-              )}
+              <div ref={overlayChromeRef} className="contents">
+                <GhostFrames />
+                <FlowOverlay />
+                <GuideLines stage={ref} />
+                <PrototypeOverlay />
+                <SnapGuides />
+                <CanvasComments composeAt={composeAt} onComposeDone={dismissCompose} />
+                {showCursors && <Cursors />}
+                {drawing.preview}
+                {marquee && (
+                  <div
+                    className="pointer-events-none absolute bg-brand/10 [box-shadow:inset_0_0_0_calc(1px/var(--zoom,1))_var(--brand)]"
+                    style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }}
+                  />
+                )}
+              </div>
             </div>
             {/* the selected frame's size badge, in screen px (FrameLabelLayer); after
                 the world so no frame, however it stacks, covers it */}
-            <div className="pointer-events-none absolute inset-0" ref={setLabelLayer} />
+            <div data-label-layer="" className="pointer-events-none absolute inset-0" ref={setLabelLayerNode} />
             {showRulers && <Rulers stage={ref} />}
           </div>
         </ContextMenuTrigger>
@@ -1295,7 +1473,7 @@ export function Stage({
       </ContextMenu>
     </>
   )
-}
+})
 
 type Mode = 'edit' | 'prototype' | 'comment'
 
@@ -1374,27 +1552,34 @@ function byCreation(a: Frame, b: Frame) {
  *  an iframe in the DOM reloads it, so a restack must not move any. The
  *  layer isolates the stack, so the overlays after it (cursors, guides, the
  *  marquee) stay above every frame. */
-function FrameStack({
+const FrameStack = memo(function FrameStack({
   frames,
   layoutZoom,
   culled,
 }: {
   frames: Frame[]
   layoutZoom: number
-  /** frames that hold no iframe (see frameCulling) */
-  culled: ReadonlySet<string>
+  /** frames that hold no iframe (see frameCulling); null until first layout measurement */
+  culled: ReadonlySet<string> | null
 }) {
   const mounted = useMemo(() => [...frames].sort(byCreation), [frames])
   const rank = useMemo(() => new Map(frames.map((f, i) => [f.id, i + 1])), [frames])
   return (
     <div className="absolute top-0 left-0 isolate">
-      {mounted.map((f) =>
-        f.hidden ? (
+      {mounted.map((f) => {
+        const isMounted = culled !== null && !culled.has(f.id)
+        return f.hidden ? (
           <HiddenFrameView key={f.id} frame={f} stack={rank.get(f.id)} />
         ) : (
-          <FrameView key={f.id} frame={f} stack={rank.get(f.id)} layoutZoom={layoutZoom} mounted={!culled.has(f.id)} />
-        ),
-      )}
+          <FrameView
+            key={f.id}
+            frame={f}
+            stack={rank.get(f.id)}
+            layoutZoom={isMounted || frames.length <= 8 || !f.html ? layoutZoom : 1}
+            mounted={isMounted}
+          />
+        )
+      })}
     </div>
   )
-}
+})

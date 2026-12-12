@@ -35,6 +35,7 @@ export function FramePreview({
       src={`/i/${frameId}.jpg?preview`}
       alt=""
       loading="lazy"
+      decoding="async"
       className="h-full w-full object-cover object-top"
       onError={() => setFailedId(frameId)}
     />
