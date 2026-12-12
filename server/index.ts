@@ -2466,7 +2466,8 @@ app.post('/api/canvases/:id/pages/:pageId/duplicate', async (req, res) => {
 
 app.post('/api/canvases/:id/frames', (req, res) => {
   if (!requireCanvas(req, res, req.params.id, 'edit')) return
-  const { name, pageId, x, y, width, height, html, hidden, locked, reason, z, rotation } = req.body ?? {}
+  const { name, pageId, x, y, width, height, html, hidden, locked, reason, z, rotation, externalPreviewId } =
+    req.body ?? {}
   const lockReason = lockReasonOf(reason)
   if (lockReason === false) return res.status(400).json({ error: LOCK_REASON_ERROR })
   if (pageId !== undefined && !store.getCanvas(req.params.id)?.pages?.some((p) => p.id === pageId))
@@ -2489,6 +2490,10 @@ app.post('/api/canvases/:id/frames', (req, res) => {
         lockReason: locked === true ? lockReason : undefined,
         z: Number.isFinite(z) ? z : undefined,
         rotation: normalizeRotation(rotation),
+        externalPreviewId:
+          typeof externalPreviewId === 'string' && externalPreviewId.length > 0 && externalPreviewId.length <= 200
+            ? externalPreviewId
+            : undefined,
       },
       actor,
     )
@@ -2677,6 +2682,13 @@ app.patch('/api/frames/:id', async (req, res) => {
     if (patch.rotation !== null && !Number.isFinite(patch.rotation))
       return res.status(400).json({ error: 'rotation must be a finite number of degrees' })
     clean.rotation = normalizeRotation(patch.rotation)
+  }
+  /* the preview this frame shows: a reused frame is rebound on connect, so a reload finds it by this id */
+  if (patch.externalPreviewId !== undefined) {
+    const previewId = patch.externalPreviewId
+    if (typeof previewId !== 'string' || previewId.length === 0 || previewId.length > 200)
+      return res.status(400).json({ error: 'externalPreviewId must be a non-empty string of at most 200 characters' })
+    clean.externalPreviewId = previewId
   }
   try {
     /* a bare unlock goes through its own durable path: a pin answers `pinned`, the row is written before the reply.

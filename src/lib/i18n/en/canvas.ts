@@ -39,6 +39,7 @@ export const canvas = {
   externalRendererStaleTitle: 'External renderer is stale',
   externalRendererFrameBadge: 'Compose',
   externalRendererFrameBadgeTitle: 'External Compose preview frame',
+  externalRendererNotConnected: 'External renderer not connected',
   exportTitle: 'Export frames as a PDF',
   export: 'Export',
   share: 'Share',

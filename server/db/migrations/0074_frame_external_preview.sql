@@ -1,0 +1,1 @@
+ALTER TABLE "frames" ADD COLUMN "external_preview_id" text;
