@@ -23,6 +23,7 @@ import {
   reorderMountStack,
   setMountEnv,
   setMountPlayback,
+  setMountViewportCrop,
   setMountProp,
   startMountInlineTextEdit,
   toggleMountStackItem,
@@ -796,6 +797,47 @@ describe('CHE-12383 diff, capabilities, env/playback and inline canvas text edit
     /* a new apply attempt clears the old diff */
     expect(applyMountSource('f1', 'line 1\nnext\n')).toBe(true)
     expect(useStore.getState().mountFrames.f1!.sourceDiff).toBeNull()
+  })
+
+  it('sends host:setViewportCrop only to a mount that advertises viewportCrop (CHE-12553)', () => {
+    const crop = { x: 10, y: 20, width: 72, height: 58, scale: 16 }
+    expect(setMountViewportCrop('f1', crop)).toBe(false)
+    expect(setMountViewportCrop('f1', null)).toBe(false)
+    expect(post).not.toHaveBeenCalled()
+
+    const plain = parseMountMessage(
+      msg('mount:ready', { preview: 'p', viewport: { width: 400, height: 300 }, capabilities: ['env'] }),
+    )!
+    applyMountMessage('f1', plain)
+    post.mockClear()
+    expect(setMountViewportCrop('f1', crop)).toBe(false)
+    expect(post).not.toHaveBeenCalled()
+
+    const ready = parseMountMessage(
+      msg('mount:ready', {
+        preview: 'p',
+        viewport: { width: 400, height: 300 },
+        capabilities: ['viewportCrop', 'bogus', 'env'],
+      }),
+    )!
+    expect(ready).toMatchObject({ capabilities: ['viewportCrop', 'env'] })
+    applyMountMessage('f1', ready)
+    post.mockClear()
+    expect(setMountViewportCrop('f1', crop)).toBe(true)
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({
+      protocol: MOUNT_PROTOCOL,
+      frameId: 'f1',
+      type: 'host:setViewportCrop',
+      crop,
+    })
+    expect(setMountViewportCrop('f1', null)).toBe(true)
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:setViewportCrop', crop: null })
+    /* a malformed rect never reaches the mount */
+    post.mockClear()
+    expect(setMountViewportCrop('f1', { ...crop, width: 0 })).toBe(false)
+    expect(setMountViewportCrop('f1', { ...crop, scale: 99 })).toBe(false)
+    expect(setMountViewportCrop('f1', { ...crop, x: Number.NaN })).toBe(false)
+    expect(post).not.toHaveBeenCalled()
   })
 
   it('parses capabilities, env and playback on mount:ready and fails closed when unadvertised', () => {

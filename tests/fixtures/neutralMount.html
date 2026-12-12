@@ -71,8 +71,9 @@
                 transform: `scale(${zoom / k})`,
                 transformOrigin: '0 0',
                 position: 'absolute',
-                left: 300,
-                top: 80,
+                /* the world's own zoom multiplies its offsets: this keeps the frame at screen (300, 80) at any zoom */
+                left: 300 / k,
+                top: 80 / k,
               },
             },
             React.createElement(

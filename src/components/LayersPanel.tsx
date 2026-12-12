@@ -87,7 +87,6 @@ import {
   CollapseAllIcon,
   EyeClosedIcon,
   EyeIcon,
-  FrameIcon,
   LayersIcon,
   ComponentIcon,
   BracesIcon,
