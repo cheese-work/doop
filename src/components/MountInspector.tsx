@@ -435,7 +435,8 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
       const shift = `translateY(${-nextTop}px)`
       if (gutterInner.current) gutterInner.current.style.transform = shift
       if (highlightTrack.current) highlightTrack.current.style.transform = shift
-      if (syntaxTrack.current) syntaxTrack.current.style.transform = `translate(0, ${-nextTop}px)`
+      if (syntaxTrack.current)
+        syntaxTrack.current.style.transform = `translate(${-area.current.scrollLeft}px, ${-nextTop}px)`
     }
   }, [jump, line, source?.filePath])
 
@@ -585,7 +586,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
             ref={syntaxTrack}
             aria-hidden="true"
             data-testid="mount-source-highlighted-code"
-            className="pointer-events-none absolute inset-x-0 top-0 m-0 overflow-hidden font-mono text-caption"
+            className="pointer-events-none absolute left-0 top-0 min-w-full m-0 font-mono text-caption"
             style={{ lineHeight: `${CODE_LINE_HEIGHT}px`, padding: `${CODE_PAD}px 8px`, whiteSpace: 'pre', tabSize: 2 }}
           >
             {tokens.map((item) => {

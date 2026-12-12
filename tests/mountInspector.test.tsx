@@ -234,6 +234,13 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     })
     expect(container.querySelector('[data-testid="mount-source-path"]')?.textContent).toContain('Screen.kt:2')
     expect(container.querySelector('[data-testid="mount-source-highlight"]')?.getAttribute('data-line')).toBe('2')
+    expect(container.querySelector('[data-testid="mount-source-highlighted-code"]')?.getAttribute('style')).toContain(
+      'translate(-24px, 0px)',
+    )
+    expect(container.querySelector('[data-testid="mount-source-highlighted-code"]')?.className).toContain('min-w-full')
+    expect(container.querySelector('[data-testid="mount-source-highlighted-code"]')?.className).not.toContain(
+      'overflow-hidden',
+    )
 
     const headerOffset = screenSource.indexOf('Header') + 2
     editor.focus()
