@@ -177,7 +177,7 @@ interface State {
   allowanceVersion: number
   /** a request for the Stage to glide the camera to a frame — the prompt bar
    *  raises it so a first deliverable streams in on-screen, never off-canvas */
-  flyTo: { frameId: string; at: number } | { point: { x: number; y: number }; at: number } | null
+  flyTo: { frameId: string; at: number; focus?: boolean } | { point: { x: number; y: number }; at: number } | null
   /** a request for the frame holding this comment thread to open its pin —
    *  the Comments panel raises it; the FrameView that owns the root consumes it */
   threadRequest: { id: string; at: number } | null
@@ -251,6 +251,8 @@ interface State {
   setLimitWall(v: boolean): void
   allowanceChanged(): void
   requestFlyTo(frameId: string): void
+  /** glide and zoom to frame one frame at ~78% of the open height (Layers click, frame-header double-click) */
+  requestFocusFrame(frameId: string): void
   /** glide the camera to a world point at the current zoom (a peer's cursor) */
   requestFlyToPoint(x: number, y: number): void
   /** open the pin of this comment thread on its frame (the Comments panel) */
@@ -691,6 +693,13 @@ export const useStore = create<State>((set, get) => ({
     const frame = s.canvas?.frames.find((f) => f.id === frameId)
     if (frame && s.canvas) s.setActivePage(framePageId(s.canvas, frame))
     set({ flyTo: { frameId, at: Date.now() } })
+  },
+  requestFocusFrame: (frameId) => {
+    const s = get()
+    const frame = s.canvas?.frames.find((f) => f.id === frameId)
+    if (!frame || !s.canvas) return
+    s.setActivePage(framePageId(s.canvas, frame))
+    set({ flyTo: { frameId, at: Date.now(), focus: true } })
   },
   requestFlyToPoint: (x, y) => set({ flyTo: { point: { x, y }, at: Date.now() } }),
   requestOpenThread: (id) => set({ threadRequest: { id, at: Date.now() } }),

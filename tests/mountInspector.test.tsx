@@ -18,6 +18,7 @@ import {
   type MountNode,
 } from '../src/lib/neutralMountBridge'
 import { useStore } from '../src/lib/store'
+import type { Canvas } from '../shared/types'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const makeNode = (over: Partial<MountNode> = {}): MountNode => ({
@@ -49,6 +50,11 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     resetMountBridgeForTests()
     post.mockReset()
     registerMountWindow('f1', { postMessage: post } as unknown as Window)
+    useStore.getState().setCanvas({
+      id: 'c1',
+      name: 'c',
+      frames: [{ id: 'f1', canvasId: 'c1', name: 'Mounted', html: '', x: 0, y: 0, width: 400, height: 300 }],
+    } as unknown as Canvas)
     useStore.setState({
       mountFrames: {
         f1: {
@@ -117,7 +123,7 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     })
 
     /* Design tab is active by default; Code editor is not stacked above properties */
-    expect(container.querySelector('[data-testid="mount-section-size_space"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="mount-section-layout"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="mount-source-editor"]')).toBeNull()
     expect(container.querySelector('[data-testid="mount-tab-code-dirty"]')).toBeNull()
 
@@ -171,11 +177,17 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     expect(container.querySelector('[data-testid="mount-source-diff"]')).not.toBeNull()
   })
 
-  it('renders MountControlBar only when capabilities advertise env / playback and dispatches messages', async () => {
+  it('renders the glass MountControlBar with host-only controls, and env / playback only when advertised', async () => {
+    useStore.getState().patchMountFrame('f1', { capabilities: [] })
     await act(async () => {
       root.render(<MountControlBar frameId="f1" />)
     })
-    expect(container.querySelector('[data-testid="mount-control-bar"]')).toBeNull()
+    /* unadvertised: the mode toggle, width presets and size readout stay; env and playback are absent */
+    expect(container.querySelector('[data-testid="mount-control-bar"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="mount-mode-toggle"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="mount-preset-trigger"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="mount-env-theme"]')).toBeNull()
+    expect(container.querySelector('[data-testid="mount-playback-toggle"]')).toBeNull()
 
     await act(async () => {
       applyMountMessage(
@@ -190,20 +202,26 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
       )
     })
     post.mockClear()
-    expect(container.querySelector('[data-testid="mount-control-bar"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="mount-env-theme"]')).not.toBeNull()
 
     click(container.querySelector('[data-testid="mount-env-theme"]'))
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:setEnv', theme: 'dark' })
 
     click(container.querySelector('[data-testid="mount-env-scale-1.25"]'))
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:setEnv', fontScale: 1.25 })
+    expect(container.querySelector('[data-testid="mount-env-scale-1"]')?.textContent).toBe('1.0×')
 
     click(container.querySelector('[data-testid="mount-playback-toggle"]'))
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:setPlayback', paused: true })
 
+    /* the speed options live in a popover opened by the speed button */
+    expect(container.querySelector('[data-testid="mount-playback-rate-0.5"]')).toBeNull()
+    click(container.querySelector('[data-testid="mount-playback-speed"]'))
     click(container.querySelector('[data-testid="mount-playback-rate-0.5"]'))
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:setPlayback', rate: 0.5 })
+    expect(container.querySelector('[data-testid="mount-playback-rate-0.5"]')).toBeNull()
 
+    click(container.querySelector('[data-testid="mount-playback-speed"]'))
     click(container.querySelector('[data-testid="mount-playback-step"]'))
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:setPlayback', stepMs: 16 })
 

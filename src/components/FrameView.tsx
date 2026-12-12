@@ -47,7 +47,6 @@ import { PixelGrid } from './PixelGrid'
 import {
   MountControlBar,
   MountFrameBadge,
-  MountModeToggle,
   MountOverlay,
   NeutralMountFrame,
   useMountDetection,
@@ -1946,6 +1945,11 @@ export const FrameView = memo(function FrameView({
                 zIndex: lifted ? stack : undefined,
               }}
               onPointerDown={(e) => startDrag(e, 'move', false, true)}
+              /* Option A: a double-click on the header focuses the frame; a single click on the canvas never moves the camera */
+              onDoubleClick={(e) => {
+                if ((e.target as HTMLElement).closest('button,input,[role="toolbar"]')) return
+                useStore.getState().requestFocusFrame(frame.id)
+              }}
               onPointerEnter={() => setNameHovered(true)}
               onPointerLeave={() => setNameHovered(false)}
             >
@@ -1983,7 +1987,6 @@ export const FrameView = memo(function FrameView({
               )}
               <span className="min-w-0 overflow-hidden text-ellipsis">{frame.name}</span>
               {mountUrl && <MountFrameBadge frameId={frame.id} />}
-              {mountUrl && selected && <MountModeToggle frameId={frame.id} />}
               {cooperFrame && (
                 <Tooltip label={t('canvas.externalRendererFrameBadgeTitle')} side="top" align="start">
                   <Badge

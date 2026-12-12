@@ -375,7 +375,7 @@ export function LayersPanel({
 
   /* a layer row opens the element properties panel; a frame row closes it
      and leaves the frame's own inspector to the frame-name click */
-  function activate(row: VisibleRow, toggle = false) {
+  function activate(row: VisibleRow, toggle = false, focus = false) {
     const s = useStore.getState()
     /* ⇧/⌘-click adds a layer to the frame's picked set, or drops it */
     if (toggle && row.kind === 'node' && s.selectedElement?.frameId === row.frame.id) {
@@ -385,6 +385,11 @@ export function LayersPanel({
     s.select(row.frame.id)
     /* a plain click narrows a multi-element pick to this row, as on the canvas */
     s.pickElement(row.kind === 'node' ? { frameId: row.frame.id, selector: row.node.selector } : null, true)
+    /* Option A: choosing a frame glides and zooms the camera onto it, which replaces the plain pan */
+    if (focus && row.kind === 'frame') {
+      s.requestFocusFrame(row.frame.id)
+      return
+    }
     const selector = row.kind === 'node' ? row.node.selector : ''
     const node = selector.startsWith('mount:')
       ? findMountNode(s.mountFrames[row.frame.id]?.nodes ?? [], selector.slice(6))
@@ -727,7 +732,7 @@ export function LayersPanel({
                     dragging={drag?.key === row.key}
                     drop={drop?.key === row.key ? drop.place : undefined}
                     onToggle={() => setOpen(row.key, !row.open)}
-                    onActivate={() => activate(row)}
+                    onActivate={(focus) => activate(row, false, focus)}
                     onPointerDown={(e) => onRowPointerDown(e, row)}
                   />
                   {row.frame.id === selectedId && mountFrames[row.frame.id] && (
@@ -894,7 +899,7 @@ function FrameRow({
   dragging: boolean
   drop?: Drop['place']
   onToggle: () => void
-  onActivate: () => void
+  onActivate: (focus?: boolean) => void
   onPointerDown: (e: ReactPointerEvent<HTMLDivElement>) => void
 }) {
   const { frame } = row
@@ -934,7 +939,7 @@ function FrameRow({
             onToggleHidden={readOnly ? undefined : () => setFrameHidden(frame, !frame.hidden)}
             locked={!!frame.locked}
             onToggleLocked={readOnly ? undefined : () => setFramesLocked([frame], !frame.locked)}
-            onClick={onActivate}
+            onClick={(e) => onActivate(!e.shiftKey && !e.metaKey && !e.ctrlKey)}
             onDoubleClick={startRename}
             onContextMenu={() => {
               pasteAt.current = { x: window.innerWidth / 2, y: window.innerHeight / 2 }

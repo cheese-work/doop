@@ -53,7 +53,7 @@ import { useCulledFrames } from './useCulledFrames'
 import { pixelGridLines } from './PixelGrid'
 import { layoutZoomFor } from '../lib/layoutZoom'
 import { useT, type PlainMessageKey } from '../lib/i18n'
-import { NO_INSETS, fitBox, type StageInsets } from '../lib/viewFit'
+import { NO_INSETS, fitBox, focusBox, springEase, type StageInsets } from '../lib/viewFit'
 import { spaceWouldScroll } from '../lib/spaceScroll'
 import { ZOOM_DRAG_MIN, ZOOM_TOOL_STEP, zoomAtPoint, zoomToBox } from '../lib/zoomTool'
 
@@ -493,6 +493,12 @@ export function Stage({
     }
     const f = currentPageCanvas()?.frames.find((x) => x.id === req.frameId)
     if (!f) return undefined
+    if (req.focus) {
+      return focusBox(f, { width: el.clientWidth, height: el.clientHeight }, insetsRef.current, {
+        min: MIN_ZOOM,
+        max: MAX_ZOOM,
+      })
+    }
     return fitView(el, f, 1)
   }
 
@@ -508,8 +514,11 @@ export function Stage({
     const target = flyTargetFor(flyTo, el, from)
     if (!target) return
     const start = performance.now()
-    const DURATION = 700
-    const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
+    /* a focus settles like a spring; the prompt bar's fly-to keeps its slow ease; reduced motion jumps */
+    const focus = 'frameId' in flyTo && !!flyTo.focus
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    const DURATION = reduced ? 1 : focus ? 560 : 700
+    const ease = focus ? springEase : (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
     let raf = requestAnimationFrame(function step(now: number) {
       const k = ease(Math.min(1, (now - start) / DURATION))
       setViewport({
