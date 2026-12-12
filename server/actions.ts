@@ -3123,6 +3123,7 @@ const updateFrameWrite = atomic(function updateFrame(
       | 'lockReason'
       | 'z'
       | 'rotation'
+      | 'externalPreviewId'
     >
   >,
   actor: Actor,

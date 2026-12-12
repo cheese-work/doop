@@ -264,3 +264,61 @@ describe('External Renderer rebinds a live frame by preview id after reload', ()
     expect(createFrame.mock.calls[0]![1]).toMatchObject({ externalPreviewId: PREVIEW_ID })
   })
 })
+
+describe('External Renderer keeps the saved preview binding in step with a preview switch', () => {
+  const PREVIEW_B = 'com.example.TemplateDetailPreview'
+
+  beforeEach(() => {
+    useStore.getState().setExternalRendererFrame('f-1', null)
+    useStore.getState().setExternalRendererConnectionState('idle', null, null, [])
+  })
+
+  it('A to B, reload, reconnect B reuses the one frame and keeps its binding on B', async () => {
+    useStore.getState().setCanvas(canvasWith([]))
+    const createFrame = vi.fn(async (canvasId: string, input: Partial<Frame> & { name: string }): Promise<Frame> => ({
+      id: 'f-1',
+      canvasId,
+      name: input.name,
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 400,
+      html: '',
+      createdAt: 1,
+      updatedAt: 1,
+      updatedBy: 'Tester',
+      externalPreviewId: input.externalPreviewId,
+    }))
+    /* stands in for the server: the write lands on the canvas the next reload reads */
+    const updateFrame = vi.fn(async (frameId: string, patch: Partial<Frame>): Promise<Frame> => {
+      const canvas = useStore.getState().canvas!
+      const frames = canvas.frames.map((f) => (f.id === frameId ? { ...f, ...patch } : f))
+      useStore.getState().setCanvas({ ...canvas, frames })
+      return frames.find((f) => f.id === frameId)!
+    })
+    const options = {
+      fetchImpl: fakeRendererFetch(),
+      createFrame,
+      updateFrame,
+      getActiveCanvasId: () => 'c-ext-1',
+      pollIntervalMs: 1_000_000,
+    }
+
+    const beforeReload = new ExternalRendererController(options)
+    expect(await beforeReload.connect('c-ext-1', PREVIEW_ID, 'light')).toBe(true)
+    expect(await beforeReload.connect('c-ext-1', PREVIEW_B, 'light')).toBe(true)
+
+    const framesAfterSwitch = useStore.getState().canvas!.frames
+    expect(framesAfterSwitch).toHaveLength(1)
+    expect(framesAfterSwitch[0]!.externalPreviewId).toBe(PREVIEW_B)
+
+    /* reload: a new controller, the canvas as the server persisted it */
+    createFrame.mockClear()
+    const afterReload = new ExternalRendererController(options)
+    expect(await afterReload.connect('c-ext-1', PREVIEW_B, 'light')).toBe(true)
+
+    expect(createFrame).not.toHaveBeenCalled()
+    expect(afterReload.snapshot().frameId).toBe('f-1')
+    expect(useStore.getState().canvas!.frames).toHaveLength(1)
+  })
+})

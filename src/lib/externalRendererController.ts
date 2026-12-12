@@ -137,6 +137,14 @@ export class ExternalRendererController {
     }
   }
 
+  /* A reused frame shows the preview it is connected to now: store that id on the frame so a reload rebinds it. */
+  private bindFramePreview(frameId: string, previewId: string) {
+    const frame = useStore.getState().canvas?.frames.find((f) => f.id === frameId)
+    if (!frame || frame.externalPreviewId === previewId) return
+    useStore.getState().patchFrameLocal(frameId, { externalPreviewId: previewId })
+    void this.updateFrame(frameId, { externalPreviewId: previewId }).catch(() => {})
+  }
+
   private activeSyncTargets(): Array<{ previewId: string; frameId: string }> {
     const targets: Array<{ previewId: string; frameId: string }> = []
     for (const [previewId, frameId] of this.frameIdsByPreviewId.entries()) {
@@ -286,6 +294,7 @@ export class ExternalRendererController {
         }
       } else {
         this.syncFrameSize(frameId, render.imageWidthPx, render.imageHeightPx)
+        this.bindFramePreview(frameId, targetPreviewId)
       }
 
       if (useStore.getState().externalRendererGeneration !== storeGen) return false

@@ -1677,6 +1677,7 @@ class Store {
         | 'rotation'
         | 'approval'
         | 'archiveOrigin'
+        | 'externalPreviewId'
       >
     >,
     by: string,

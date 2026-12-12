@@ -2683,6 +2683,13 @@ app.patch('/api/frames/:id', async (req, res) => {
       return res.status(400).json({ error: 'rotation must be a finite number of degrees' })
     clean.rotation = normalizeRotation(patch.rotation)
   }
+  /* the preview this frame shows: a reused frame is rebound on connect, so a reload finds it by this id */
+  if (patch.externalPreviewId !== undefined) {
+    const previewId = patch.externalPreviewId
+    if (typeof previewId !== 'string' || previewId.length === 0 || previewId.length > 200)
+      return res.status(400).json({ error: 'externalPreviewId must be a non-empty string of at most 200 characters' })
+    clean.externalPreviewId = previewId
+  }
   try {
     /* a bare unlock goes through its own durable path: a pin answers `pinned`, the row is written before the reply.
        An unlock that carries other changes falls through to the guard, which refuses it. */
