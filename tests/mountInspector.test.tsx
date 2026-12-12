@@ -212,6 +212,29 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     )
     click(container.querySelector('[data-testid="mount-tab-code"]'))
     const editor = container.querySelector<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')!
+    expect(
+      container.querySelector('[data-testid="mount-source-highlighted-code"] [data-token-kind="annotation"]')
+        ?.textContent,
+    ).toBe('@Composable')
+    expect(
+      container.querySelector('[data-testid="mount-source-highlighted-code"] [data-symbol="Header"]')?.textContent,
+    ).toBe('Header')
+    Object.defineProperty(editor, 'scrollLeft', { configurable: true, writable: true, value: 24 })
+    Object.defineProperty(editor, 'scrollTop', { configurable: true, writable: true, value: 32 })
+    await act(async () => editor.dispatchEvent(new Event('scroll', { bubbles: true })))
+    expect(container.querySelector('[data-testid="mount-source-highlighted-code"]')?.getAttribute('style')).toContain(
+      'translate(-24px, -32px)',
+    )
+
+    const sameFileOffset = screenSource.indexOf('Screen') + 2
+    editor.focus()
+    editor.setSelectionRange(sameFileOffset, sameFileOffset)
+    await act(async () => {
+      editor.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }))
+    })
+    expect(container.querySelector('[data-testid="mount-source-path"]')?.textContent).toContain('Screen.kt:2')
+    expect(container.querySelector('[data-testid="mount-source-highlight"]')?.getAttribute('data-line')).toBe('2')
+
     const headerOffset = screenSource.indexOf('Header') + 2
     editor.focus()
     editor.setSelectionRange(headerOffset, headerOffset)
@@ -232,7 +255,7 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
       })
     })
     expect(container.querySelector('[data-testid="mount-source-path"]')?.textContent).toContain('Components.kt:18')
-    expect(container.querySelector('[data-testid="mount-source-breadcrumb-0"]')?.textContent).toBe('Screen.kt:3')
+    expect(container.querySelector('[data-testid="mount-source-breadcrumb-0"]')?.textContent).toBe('Screen.kt:2')
 
     click(container.querySelector('[data-testid="mount-source-back"]'))
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:requestSource', filePath: 'Screen.kt' })

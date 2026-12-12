@@ -428,15 +428,16 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   }, [frameId, selectedId, source])
 
   useEffect(() => {
-    if (line && area.current) {
-      const nextTop = Math.max(0, (line - 3) * CODE_LINE_HEIGHT)
+    const targetLine = jump?.filePath === source?.filePath ? jump.line : line
+    if (targetLine && area.current) {
+      const nextTop = Math.max(0, (targetLine - 3) * CODE_LINE_HEIGHT)
       area.current.scrollTop = nextTop
       const shift = `translateY(${-nextTop}px)`
       if (gutterInner.current) gutterInner.current.style.transform = shift
       if (highlightTrack.current) highlightTrack.current.style.transform = shift
-      if (syntaxTrack.current) syntaxTrack.current.style.transform = shift
+      if (syntaxTrack.current) syntaxTrack.current.style.transform = `translate(0, ${-nextTop}px)`
     }
-  }, [line, source?.filePath])
+  }, [jump, line, source?.filePath])
 
   if (!source) {
     return (
@@ -457,6 +458,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
       setHistory((previous) => [...previous, currentLocation])
       setSourceCache((current) => ({ ...current, [source.filePath]: shown }))
     }
+    setCursor(null)
     setJump(location)
     if (location.filePath !== source.filePath)
       sendToMount(frameId, { type: 'host:requestSource', filePath: location.filePath })
@@ -476,11 +478,11 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
     if (target) jumpTo({ filePath: target.filePath, line: target.line }, true)
   }
 
-  const scrollTracks = (scrollTop: number) => {
+  const scrollTracks = (scrollLeft: number, scrollTop: number) => {
     const shift = `translateY(${-scrollTop}px)`
     if (gutterInner.current) gutterInner.current.style.transform = shift
     if (highlightTrack.current) highlightTrack.current.style.transform = shift
-    if (syntaxTrack.current) syntaxTrack.current.style.transform = shift
+    if (syntaxTrack.current) syntaxTrack.current.style.transform = `translate(${-scrollLeft}px, ${-scrollTop}px)`
   }
 
   const syncCursor = (el: HTMLTextAreaElement) => {
@@ -583,7 +585,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
             ref={syntaxTrack}
             aria-hidden="true"
             data-testid="mount-source-highlighted-code"
-            className="pointer-events-none absolute inset-0 m-0 overflow-hidden font-mono text-caption"
+            className="pointer-events-none absolute inset-x-0 top-0 m-0 overflow-hidden font-mono text-caption"
             style={{ lineHeight: `${CODE_LINE_HEIGHT}px`, padding: `${CODE_PAD}px 8px`, whiteSpace: 'pre', tabSize: 2 }}
           >
             {tokens.map((item) => {
@@ -620,7 +622,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
               if (e.key === 'Escape') useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
             }}
             onScroll={(e) => {
-              scrollTracks(e.currentTarget.scrollTop)
+              scrollTracks(e.currentTarget.scrollLeft, e.currentTarget.scrollTop)
             }}
             className="absolute inset-0 block h-full w-full resize-none font-mono text-caption"
             style={{
