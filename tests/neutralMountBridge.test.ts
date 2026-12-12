@@ -76,6 +76,14 @@ describe('detectMountUrl', () => {
     expect(detectMountUrl('')).toBeNull()
     expect(detectMountUrl(undefined)).toBeNull()
   })
+  it("accepts only this origin's authenticated mount proxy as a relative url", () => {
+    const meta = (url: string) => `<meta name="doop-extension-mount" content="${url}">`
+    expect(detectMountUrl(meta('/api/mounts/bundle/index.html?component=card'))).toBe(
+      '/api/mounts/bundle/index.html?component=card',
+    )
+    for (const bad of ['//evil.test/api/mounts/x', '/api/other/x', '/api/mounts/../x', '/api/mounts', 'api/mounts/x'])
+      expect(detectMountUrl(meta(bad))).toBeNull()
+  })
 })
 
 describe('parseMountMessage', () => {

@@ -422,6 +422,26 @@
       "noWrite": "external renderer POST render and override calls require a running allowlisted renderer worker; the contract call proves the route and its on/off switch"
     },
     {
+      "group": "/api/mounts",
+      "calls": [
+        {
+          "kind": "contract",
+          "method": "GET",
+          "path": "/api/mounts/a/..%2fb",
+          "expectByStatus": {
+            "400": {
+              "error": "bad mount path"
+            },
+            "404": {
+              "error": "mount upstream is not configured"
+            }
+          },
+          "contract": "a path outside the bundle alphabet is refused with the path text (400) when a mount upstream is configured, or the off text (404) when MOUNT_UPSTREAM_URL is unset; an absent route would fall through to the SPA and answer 200, and a request without a session would answer 401"
+        }
+      ],
+      "noWrite": "the mount proxy only relays GET and HEAD; every other method is refused with 405"
+    },
+    {
       "group": "/api/feedback",
       "calls": [
         {

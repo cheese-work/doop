@@ -14,7 +14,7 @@ import { CanvasComments, type CanvasComposeAt } from './CanvasComments'
 import { placeComposer } from '../lib/composerPlacement'
 import { isCanvasComment, type CanvasComment } from '../../shared/comments'
 import { elementIdSelector, isElementId } from '../../shared/elementId'
-import { canvasPages } from '../../shared/pages'
+import { canvasPages, framePageId } from '../../shared/pages'
 import { FlowOverlay } from './FlowOverlay'
 import { PrototypeOverlay } from './PrototypeOverlay'
 import { GhostFrames } from './GhostFrames'
@@ -282,6 +282,15 @@ export function Stage({
   }, [setViewport])
   const canvas = usePageCanvas()
   const activePageId = useStore((s) => s.activePageId)
+  /* the frames of the other pages: only their mounts matter, kept alive so coming back reloads nothing */
+  const allFrames = useStore((s) => s.canvas)
+  const offPageFrames = useMemo(
+    () =>
+      allFrames
+        ? allFrames.frames.filter((f) => framePageId(allFrames, f) !== (activePageId ?? canvasPages(allFrames)[0]!.id))
+        : NO_FRAMES,
+    [allFrames, activePageId],
+  )
   /* a page with a colour of its own paints the stage, dots in its contrast */
   const paper = usePaper()
   const select = useStore((s) => s.select)
@@ -1210,7 +1219,12 @@ export function Stage({
               ref={worldRef}
             >
               <FrameLabelLayer.Provider value={labelLayer}>
-                <FrameStack frames={canvas?.frames ?? []} layoutZoom={layoutZoom} culled={culledFrames} />
+                <FrameStack
+                  frames={canvas?.frames ?? []}
+                  offPageFrames={offPageFrames}
+                  layoutZoom={layoutZoom}
+                  culled={culledFrames}
+                />
               </FrameLabelLayer.Provider>
               <GhostFrames />
               <FlowOverlay />
@@ -1403,6 +1417,8 @@ function ModeSwitch({ canComment }: { canComment: boolean }) {
   )
 }
 
+const NO_FRAMES: Frame[] = []
+
 /* the order frames mount in: creation, then id (frames copied together
    share a creation time), neither of which ever changes */
 function byCreation(a: Frame, b: Frame) {
@@ -1416,30 +1432,41 @@ function byCreation(a: Frame, b: Frame) {
  *  marquee) stay above every frame. */
 export function FrameStack({
   frames,
+  offPageFrames = NO_FRAMES,
   layoutZoom,
   culled,
 }: {
+  /** the active page's frames */
   frames: Frame[]
+  /** the other pages' frames: a mount among them that has been shown stays in the DOM, hidden and paused */
+  offPageFrames?: Frame[]
   layoutZoom: number
   /** frames that hold no iframe (see frameCulling) */
   culled: ReadonlySet<string>
 }) {
-  const mounted = useMemo(() => [...frames].sort(byCreation), [frames])
+  const offMounts = useMemo(() => offPageFrames.filter((f) => detectMountUrl(f.html) !== null), [offPageFrames])
+  const offIds = useMemo(() => new Set(offMounts.map((f) => f.id)), [offMounts])
+  const mounted = useMemo(() => [...frames, ...offMounts].sort(byCreation), [frames, offMounts])
   const rank = useMemo(() => new Map(frames.map((f, i) => [f.id, i + 1])), [frames])
-  /* a hidden mount frame keeps its live page (and so its state) up to the keep-alive cap: hiding
-     must not make the next Show reload it */
+  /* a hidden mount frame, or one on another page, keeps its live page (and so its state) up to the
+     keep-alive cap: hiding or leaving must not make the next Show or return reload it */
   const [pool, setPool] = useState(EMPTY_KEEP_ALIVE)
-  const nextPool = reduceKeepAlive(
-    pool,
-    frames.map((f) => ({ id: f.id, hidden: !!f.hidden, mount: detectMountUrl(f.html) !== null })),
-  )
+  const nextPool = reduceKeepAlive(pool, [
+    ...frames.map((f) => ({ id: f.id, hidden: !!f.hidden, mount: detectMountUrl(f.html) !== null })),
+    ...offMounts.map((f) => ({ id: f.id, hidden: true, mount: true })),
+  ])
   if (nextPool !== pool) setPool(nextPool)
   const kept = new Set(nextPool.alive)
   const seen = new Set(nextPool.seen)
   return (
     <div className="absolute top-0 left-0 isolate">
       {mounted.map((f) =>
-        seen.has(f.id) ? (
+        offIds.has(f.id) ? (
+          /* same Fragment shape as the on-page branch, so a frame changing page keeps its FrameView (and iframe) */
+          <Fragment key={f.id}>
+            {kept.has(f.id) && <FrameView frame={f} layoutZoom={layoutZoom} mounted={false} hidden />}
+          </Fragment>
+        ) : seen.has(f.id) ? (
           /* a mount frame that has been shown: one stable FrameView, hidden in place, so its iframe is never
              moved or recreated by a visibility toggle */
           <Fragment key={f.id}>

@@ -53,6 +53,7 @@ import {
   useMountDetection,
 } from './NeutralMountFrame'
 import { getMountSnapshotUrl, resumeMountFrame, suspendMountFrame } from '../lib/mountKeepAlive'
+import { useMountBootSlot } from '../lib/mountBoot'
 import { frameHitPoint, sendToMount, startMountInlineTextEdit } from '../lib/neutralMountBridge'
 import { FRAME_COMMENT_SELECTOR, isElementComment, isFrameComment, elementCommentPosition } from '../../shared/comments'
 import { elementIdSelector } from '../../shared/elementId'
@@ -361,6 +362,9 @@ export const FrameView = memo(function FrameView({
   const [lastVisibleMount, setLastVisibleMount] = useState(mounted || selected)
   if (!hidden && lastVisibleMount !== (mounted || selected)) setLastVisibleMount(mounted || selected)
   const keepMount = mounted || selected || (hidden && lastVisibleMount)
+  /* a mount is a whole page to download: it boots when the queue says so (the frame nearest the middle
+     of the stage first, a selected one at once), and shows its snapshot or shimmer until then */
+  const bootGranted = useMountBootSlot(frame.id, !!mountUrl && keepMount, () => frame)
   /* a frame released from the keep-alive pool shows its last snapshot until its page has loaded again */
   const [mountLoaded, setMountLoaded] = useState(false)
   const [releasedSnapshot] = useState(() => getMountSnapshotUrl(frame.id))
@@ -2137,7 +2141,7 @@ export const FrameView = memo(function FrameView({
             {/* Compose PNG preview surface + normalized bounds hit-test overlay (keeps HTML iframe untouched) */}
             {mountUrl ? (
               <div data-testid="mount-surface" className="relative size-full">
-                {keepMount ? (
+                {keepMount && bootGranted ? (
                   <NeutralMountFrame
                     key={mountUrl}
                     frameId={frame.id}

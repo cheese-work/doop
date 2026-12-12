@@ -17,10 +17,29 @@
       import { TooltipProvider } from '/src/components/ui/tooltip.tsx'
       import { useStore } from '/src/lib/store.ts'
       import { requestMountSnapshot } from '/src/lib/neutralMountBridge.ts'
+      import { framePageId } from '/shared/pages.ts'
       import '/src/styles.css'
+      /* every time a mount turns ready, by frame (read from the store, so a cross-origin mount counts too):
+         a reload shows up as a second one */
+      window.readyCounts = {}
+      window.readyAt = {}
+      useStore.subscribe((s, prev) => {
+        for (const id of Object.keys(s.mountFrames)) {
+          if (s.mountFrames[id].ready && !prev.mountFrames[id]?.ready) {
+            window.readyCounts[id] = (window.readyCounts[id] || 0) + 1
+            window.readyAt[id] = performance.now()
+          }
+        }
+      })
       window.mountHarness = {
         seed: (frame) =>
           useStore.getState().setCanvas({ id: 'c', name: 'Mount', frames: [frame], createdAt: 0, updatedAt: 0 }),
+        /* several pages: frames carry a pageId, `pages` lists them, the first is active */
+        seedPages: (frames, pages) => {
+          useStore.getState().setCanvas({ id: 'c', name: 'Mount', frames, pages, createdAt: 0, updatedAt: 0 })
+          useStore.getState().setActivePage(pages[0].id)
+        },
+        setPage: (id) => useStore.getState().setActivePage(id),
         clear: () => useStore.getState().setCanvas(null),
         state: () => {
           const s = useStore.getState()
@@ -42,7 +61,18 @@
         setMounted: (mounted) => window.dispatchEvent(new CustomEvent('fixture-mounted', { detail: mounted })),
       }
       function Fixture() {
-        const frame = useStore((s) => s.canvas?.frames?.[0])
+        const canvas = useStore((s) => s.canvas)
+        const activePageId = useStore((s) => s.activePageId)
+        const pageId = activePageId ?? canvas?.pages?.[0]?.id
+        const frames = React.useMemo(
+          () => (canvas ? canvas.frames.filter((f) => !pageId || framePageId(canvas, f) === pageId) : []),
+          [canvas, pageId],
+        )
+        const offPageFrames = React.useMemo(
+          () => (canvas ? canvas.frames.filter((f) => !frames.includes(f)) : []),
+          [canvas, frames],
+        )
+        const frame = frames[0]
         const selected = useStore((s) => s.selectedElement)
         const panelOpen = useStore((s) => s.elementPanelOpen)
         const zoom = useStore((s) => s.viewport.zoom)
@@ -79,7 +109,8 @@
               FrameLabelLayer.Provider,
               { value: labelLayer },
               React.createElement(FrameStack, {
-                frames: [frame],
+                frames,
+                offPageFrames,
                 layoutZoom: k,
                 culled: mounted ? new Set() : new Set([frame.id]),
               }),

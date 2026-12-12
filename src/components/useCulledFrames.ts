@@ -2,6 +2,7 @@ import { useEffect, useState, type RefObject } from 'react'
 import { useStore } from '../lib/store'
 import { currentPageCanvas } from '../lib/pages'
 import { framesToMount } from '../lib/frameCulling'
+import { setMountStageSize } from '../lib/mountBoot'
 
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((id) => b.has(id))
 
@@ -18,6 +19,7 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
       const s = useStore.getState()
       const frames = currentPageCanvas()?.frames
       if (!el || !frames) return
+      setMountStageSize({ width: el.clientWidth, height: el.clientHeight })
       const next = framesToMount(
         frames,
         s.viewport,

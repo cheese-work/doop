@@ -318,7 +318,13 @@ export function sanitizeBadge(v: unknown): MountBadge | null {
 
 /* ---- detection ---- */
 
-/** The mount URL a frame's HTML declares, or null. Only http(s) URLs count. */
+/** This origin's authenticated mount proxy (server/mountProxy.ts): the one relative URL a mount may use. */
+function isMountProxyUrl(url: string): boolean {
+  const m = /^\/api\/mounts\/([A-Za-z0-9._~/-]+)(?:\?[^\s"'<>#]*)?$/.exec(url)
+  return !!m && m[1]!.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..')
+}
+
+/** The mount URL a frame's HTML declares, or null. Only http(s) URLs and this origin's mount proxy count. */
 export function detectMountUrl(html: string | undefined | null): string | null {
   if (!html || !html.includes(MOUNT_META_NAME)) return null
   for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
@@ -326,7 +332,7 @@ export function detectMountUrl(html: string | undefined | null): string | null {
     if ((name?.[1] ?? name?.[2]) !== MOUNT_META_NAME) continue
     const content = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag)
     const url = (content?.[1] ?? content?.[2] ?? '').trim()
-    if (/^https?:\/\/[^\s"'<>]+$/i.test(url)) return url
+    if (/^https?:\/\/[^\s"'<>]+$/i.test(url) || isMountProxyUrl(url)) return url
   }
   return null
 }

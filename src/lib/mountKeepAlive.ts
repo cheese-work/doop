@@ -1,8 +1,9 @@
 /**
- * Keep-alive for hidden mount frames.
+ * Keep-alive for hidden mount frames, and for mount frames on another page.
  *
- * Hiding a frame must not unmount a live mount's iframe: that destroys the page's state and makes the
- * next Show reload it from scratch (with its loading shimmer). Instead a hidden mount frame stays
+ * Hiding a frame, or switching to another page, must not unmount a live mount's iframe: that destroys the
+ * page's state and makes coming back reload it from scratch (a Compose build is an 11 MB Wasm download).
+ * Instead a hidden (or off-page) mount frame stays
  * mounted, hidden by CSS and paused, for as long as it is among the `MOUNT_KEEP_ALIVE_MAX` most
  * recently hidden. Past that cap the oldest is released, and the last snapshot taken when it was
  * hidden stands in for it until its page has loaded again.
@@ -10,8 +11,9 @@
 import { sendToMount, requestMountSnapshot, setMountPlayback } from './neutralMountBridge'
 import { useStore } from './store'
 
-/** The most hidden mount frames that keep a live iframe at once. */
-export const MOUNT_KEEP_ALIVE_MAX = 6
+/** The most hidden mount frames that keep a live iframe at once, across the whole canvas: a frame hidden
+ *  by the user and a frame on another page are the same to the pool. */
+export const MOUNT_KEEP_ALIVE_MAX = 12
 
 export interface KeepAlivePool {
   /** mount frames that have been on screen this session, so there is a live page to keep */

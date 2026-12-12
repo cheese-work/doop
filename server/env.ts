@@ -315,6 +315,10 @@ const schema = {
   EXTERNAL_RENDERER_URL: str({ default: undefined }),
   EXTERNAL_RENDERER_ALLOWED_HOSTS: list({ default: [] }),
 
+  /* ------------------------------------------------- mount bundles */
+  /* the local server that serves mounted bundles; /api/mounts/* proxies to it behind the session gate */
+  MOUNT_UPSTREAM_URL: str({ default: undefined }),
+
   /* ---------------------------------------------------- MCP behaviour */
   /* 0 = tool results carry no piggybacked task feedback; get_feedback still claims it */
   DOOP_MCP_FEEDBACK_PIGGYBACK: bool({ default: true }),
