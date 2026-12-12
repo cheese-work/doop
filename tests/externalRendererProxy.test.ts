@@ -14,6 +14,7 @@ import {
 } from '../server/externalRenderer.ts'
 import { RENDERER_TIMEOUTS, rendererTimeoutMs } from '../shared/rendererTimeouts.ts'
 import { RENDERER_SCHEMA_VERSION } from '../src/lib/api.ts'
+import { LEGACY_EXTERNAL_RENDERER_SCHEMA_VERSION } from '../src/lib/externalRendererContract.ts'
 import { requestTimeoutForPath } from '../src/lib/externalRendererBridge.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
 import { Client, freePort, startServer, type Server } from './harness.ts'
@@ -406,7 +407,7 @@ describe('GET/POST /api/external-renderer/* authorization, stripping, and fail-c
           if (nextProofStatus === 409) {
             return sendJson(res, 409, { error: 'DIRTY_WORKING_TREE' })
           }
-          return sendJson(res, 200, { schemaVersion: RENDERER_SCHEMA_VERSION, marker: 'proof-stub' })
+          return sendJson(res, 200, { schemaVersion: LEGACY_EXTERNAL_RENDERER_SCHEMA_VERSION, marker: 'proof-stub' })
         }
         sendJson(res, 404, { error: 'not found' })
       })()
@@ -673,6 +674,19 @@ describe('GET/POST /api/external-renderer/* authorization, stripping, and fail-c
     nextProofStatus = 200
     expect(dirty.status).toBe(409)
     expect(((await dirty.json()) as { error: string }).error).toBe('DIRTY_WORKING_TREE')
+  }, 30_000)
+
+  it('POST /proof/export: legacy schemaVersion is accepted and forwarded unchanged; legacy worker reply passes through', async () => {
+    workerCalls = []
+    expect((await owner.patch(`/api/canvases/${canvasId}`, { linkAccess: 'edit' })).status).toBe(200)
+    const body = proofBody({ schemaVersion: LEGACY_EXTERNAL_RENDERER_SCHEMA_VERSION })
+    const res = await postProof(owner, body)
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as { schemaVersion: string }).schemaVersion).toBe(
+      LEGACY_EXTERNAL_RENDERER_SCHEMA_VERSION,
+    )
+    expect(workerCalls).toHaveLength(1)
+    expect(JSON.parse(workerCalls[0]!.body)).toEqual(body)
   }, 30_000)
 
   it('keeps every other two-segment path at 404 and wrong methods off /proof/export', async () => {
