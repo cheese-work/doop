@@ -83,11 +83,24 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('defers flyTo-selected frames until the camera settles and resets culling across canvas switches until fitted', async () => {
+it('defers flyTo-selected and viewport-entered frames on dense canvases (>8) while updating small canvases immediately', async () => {
+  const denseFrames = [
+    ...Array.from({ length: 10 }, (_, i) => makeFrame(`f${i}`, i * 50)),
+    makeFrame('near-later', 4000),
+    makeFrame('far', 50_000),
+  ]
+  useStore.setState({ canvas: makeCanvas('c1', denseFrames) })
   act(() => root.render(<Harness />))
   expect(observed).not.toBeNull()
-  expect(observed!.has('f1')).toBe(false)
+  expect(observed!.has('f0')).toBe(false)
+  expect(observed!.has('near-later')).toBe(true)
   expect(observed!.has('far')).toBe(true)
+
+  // Panning on a dense canvas defers newly in-view frames until camera motion settles
+  act(() => {
+    useStore.getState().setViewport({ x: -3500, y: 0, zoom: 1 })
+  })
+  expect(observed!.has('near-later')).toBe(true)
 
   // Step to an off-screen frame via flyTo + select in the same action: stay culled during flight
   act(() => {
@@ -105,10 +118,10 @@ it('defers flyTo-selected frames until the camera settles and resets culling acr
   })
   expect(observed!.has('far')).toBe(false)
 
-  // Switch canvas: all frames start culled until the initial fit updates viewport
+  // Switch canvas (small <= 8): all frames start culled until initial fit, then pan updates immediately
   act(() => {
     useStore.setState({
-      canvas: makeCanvas('c2', [makeFrame('n1', 0), makeFrame('n2', 50_000)]),
+      canvas: makeCanvas('c2', [makeFrame('n1', 0), makeFrame('n2', 4000), makeFrame('n3', 50_000)]),
     })
   })
   expect(observed!.has('n1')).toBe(true)
@@ -119,4 +132,10 @@ it('defers flyTo-selected frames until the camera settles and resets culling acr
   })
   expect(observed!.has('n1')).toBe(false)
   expect(observed!.has('n2')).toBe(true)
+
+  act(() => {
+    useStore.getState().setViewport({ x: -3500, y: 0, zoom: 1 })
+  })
+  expect(observed!.has('n2')).toBe(false)
+  expect(observed!.has('n3')).toBe(true)
 })

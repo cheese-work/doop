@@ -9,6 +9,7 @@ const sameSet = (a: ReadonlySet<string> | null, b: ReadonlySet<string>) =>
 const SETTLE_MOUNT_MS = 650
 const FLY_SETTLE_MS = 1200
 const DRIP_PER_FRAME = 1
+const DEFER_FRAME_THRESHOLD = 8
 
 /** Ids of the frames that go without an iframe (see frameCulling). Recomputed on a
  *  camera move, a frame change or a selection change, without touching DOM layout
@@ -158,7 +159,9 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
         })
       }
       if (s.viewport !== prev.viewport) {
-        scheduleSettledMount()
+        const frameCount = currentPageCanvas()?.frames.length ?? 0
+        if (frameCount <= DEFER_FRAME_THRESHOLD && performance.now() >= flyingUntil) applyImmediate()
+        else scheduleSettledMount()
       } else if (s.selectedIds !== prev.selectedIds) {
         scheduleSettledMount()
       }

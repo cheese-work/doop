@@ -370,9 +370,11 @@ export function Stage({
         label.style.setProperty('--vy', `${vp.y}px`)
         if (zoomChanged) label.style.setProperty('--zoom', zoomStr)
       }
+      const deferZoom = (currentPageCanvas()?.frames.length ?? 0) > 8
+      const commitNow = commitStageZoom || !deferZoom
       const period = 26 * vp.zoom
       if (zoomChanged) {
-        if (commitStageZoom) {
+        if (commitNow) {
           stage.style.setProperty('--zoom', zoomStr)
           committedStageZoom = vp.zoom
         }
@@ -387,7 +389,7 @@ export function Stage({
         const vx1 = (sSize.width - vp.x) / vp.zoom + 200
         const vy1 = (sSize.height - vp.y) / vp.zoom + 200
         for (const item of titleElsRef.current) {
-          if (commitStageZoom) {
+          if (commitNow) {
             item.el.style.width = w
             item.el.style.transform = t
           } else if (
@@ -397,7 +399,7 @@ export function Stage({
             item.el.style.transform = t
           }
         }
-        if (commitStageZoom || Number.isNaN(committedGridZoom) || vp.zoom > committedGridZoom * 1.45) {
+        if (commitNow || Number.isNaN(committedGridZoom) || vp.zoom > committedGridZoom * 1.45) {
           committedGridZoom = vp.zoom
           grid.style.backgroundSize = `${period}px ${period}px`
         } else if (vp.zoom < committedGridZoom) {
@@ -415,7 +417,7 @@ export function Stage({
           }
           prevZoomText = zoomText
         }
-      } else if (commitStageZoom && (vp.zoom !== committedStageZoom || vp.zoom !== committedGridZoom)) {
+      } else if (commitNow && (vp.zoom !== committedStageZoom || vp.zoom !== committedGridZoom)) {
         stage.style.setProperty('--zoom', zoomStr)
         committedStageZoom = vp.zoom
         committedGridZoom = vp.zoom
@@ -476,12 +478,12 @@ export function Stage({
       window.clearTimeout(zoomSettle)
       zoomSettle = window.setTimeout(() => {
         const vp = useStore.getState().viewport
-        if (vp.zoom !== committedStageZoom) apply(vp, true)
-      }, 700)
+        if (vp.zoom !== committedStageZoom || vp.zoom !== committedGridZoom) apply(vp, true)
+      }, 300)
       window.clearTimeout(settle)
       settle = window.setTimeout(() => {
         setLayoutZoom(layoutZoomFor(useStore.getState().viewport.zoom, MAX_LAYOUT_ZOOM))
-      }, 700)
+      }, 250)
     })
     return () => {
       unsub()
