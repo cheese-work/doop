@@ -225,9 +225,13 @@ export function verdict(results: InteractionResult[], minFps = MIN_FPS) {
  * a function: tsx's keepNames would inject a `__name` helper the page does not have. `start()` also runs at once. */
 const RECORDER = `{
   const vp = () => {
-    const e = document.querySelector('[data-frame-surface]') || document.querySelector('.stage')
-    if (!e) return null
-    const s = getComputedStyle(e)
+    const stage = document.querySelector('.stage')
+    const inline = stage && stage.style.getPropertyValue('--zoom')
+    const s = inline ? stage.style : (() => {
+      const e = stage || document.querySelector('[data-frame-surface]')
+      return e ? getComputedStyle(e) : null
+    })()
+    if (!s) return null
     const x = parseFloat(s.getPropertyValue('--vx'))
     const y = parseFloat(s.getPropertyValue('--vy'))
     const z = Number(s.getPropertyValue('--zoom'))
@@ -274,7 +278,13 @@ async function startRecording(page: Page) {
 }
 
 async function stopRecording(page: Page): Promise<Segment> {
-  const seg = await page.evaluate(() => (window as never as { __rec: { stop(): Segment | null } }).__rec.stop())
+  const seg = await page.evaluate(async () => {
+    const r = (window as never as { __rec: { cur: { frames: number[] } | null; stop(): Segment | null } }).__rec
+    if (r.cur && r.cur.frames.length === 0) {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    }
+    return r.stop()
+  })
   if (!seg || seg.frames.length === 0) throw new Error('the page recorded no frames in the window')
   return seg
 }
