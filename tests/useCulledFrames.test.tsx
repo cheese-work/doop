@@ -118,11 +118,17 @@ it('defers flyTo-selected and viewport-entered frames on dense canvases (>8) whi
   })
   expect(observed!.has('far')).toBe(false)
 
-  // Switch canvas (small <= 8): all frames start culled until initial fit, then pan updates immediately
+  // Switch canvas (small <= 8): all frames stay culled across pre-fit canvas updates until initial fit, then pan updates immediately
   act(() => {
     useStore.setState({
       canvas: makeCanvas('c2', [makeFrame('n1', 0), makeFrame('n2', 4000), makeFrame('n3', 50_000)]),
     })
+  })
+  expect(observed!.has('n1')).toBe(true)
+  expect(observed!.has('n2')).toBe(true)
+
+  act(() => {
+    useStore.getState().patchFrameLocal('n1', { name: 'n1-updated' })
   })
   expect(observed!.has('n1')).toBe(true)
   expect(observed!.has('n2')).toBe(true)

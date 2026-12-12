@@ -110,7 +110,7 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
 
     const ro = new ResizeObserver(() => {
       measure()
-      applyImmediate()
+      if (!pendingFit) applyImmediate()
     })
     ro.observe(el)
 
@@ -124,7 +124,11 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
         return
       }
       if (s.canvas !== prev.canvas) {
-        pendingFit = false
+        if (pendingFit) {
+          const frames = currentPageCanvas()?.frames
+          if (frames) setCulled(new Set(frames.map((f) => f.id)))
+          return
+        }
         applyImmediate()
         return
       }
