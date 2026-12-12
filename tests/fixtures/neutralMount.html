@@ -9,18 +9,62 @@
     <script type="module">
       import React from 'react'
       import { createRoot } from 'react-dom/client'
-      import { FrameStack } from '/src/components/Stage.tsx'
+      import { FrameStack, useOffPageMounts } from '/src/components/Stage.tsx'
       import { LayersPanel } from '/src/components/LayersPanel.tsx'
       import { ElementPanel } from '/src/components/ElementPanel.tsx'
       import { FrameLabelLayer } from '/src/components/FrameLabelLayer.ts'
       import { layoutZoomFor } from '/src/lib/layoutZoom.ts'
       import { TooltipProvider } from '/src/components/ui/tooltip.tsx'
       import { useStore } from '/src/lib/store.ts'
+      import { usePageCanvas } from '/src/lib/pages.ts'
       import { requestMountSnapshot } from '/src/lib/neutralMountBridge.ts'
       import '/src/styles.css'
       window.mountHarness = {
         seed: (frame) =>
           useStore.getState().setCanvas({ id: 'c', name: 'Mount', frames: [frame], createdAt: 0, updatedAt: 0 }),
+        /* two pages, the first frame on page 1 and the second on page 2: a page switch is setActivePage */
+        seedPages: (a, b) => {
+          const s = useStore.getState()
+          s.setCanvas({
+            id: 'c',
+            name: 'Mount',
+            pages: [
+              { id: 'p1', name: 'Page 1' },
+              { id: 'p2', name: 'Page 2' },
+            ],
+            frames: [
+              { ...a, pageId: 'p1' },
+              { ...b, pageId: 'p2' },
+            ],
+            createdAt: 0,
+            updatedAt: 0,
+          })
+          s.setActivePage('p1')
+        },
+        /* eight mounts on one page: how many iframes exist when the first says ready, and when */
+        seedMany: (frames) => {
+          const t0 = performance.now()
+          window.__boot = { firstReadyMs: null, framesAtFirstReady: null, readyMs: [] }
+          useStore.getState().setCanvas({ id: 'c', name: 'Mount', frames, createdAt: 0, updatedAt: 0 })
+          const seen = new Set()
+          /* a synchronous store subscription: the iframe count is read at the very moment of the first ready */
+          const unsub = useStore.subscribe((s) => {
+            for (const f of frames) {
+              if (!s.mountFrames[f.id]?.ready || seen.has(f.id)) continue
+              seen.add(f.id)
+              const now = Math.round(performance.now() - t0)
+              window.__boot.readyMs.push(now)
+              if (window.__boot.firstReadyMs === null) {
+                window.__boot.firstReadyMs = now
+                window.__boot.framesAtFirstReady = document.querySelectorAll(
+                  '[data-testid="neutral-extension-mount"]',
+                ).length
+              }
+            }
+            if (seen.size === frames.length) unsub()
+          })
+        },
+        setPage: (id) => useStore.getState().setActivePage(id),
         clear: () => useStore.getState().setCanvas(null),
         state: () => {
           const s = useStore.getState()
@@ -43,6 +87,8 @@
       }
       function Fixture() {
         const frame = useStore((s) => s.canvas?.frames?.[0])
+        const pageFrames = usePageCanvas()?.frames
+        const offPage = useOffPageMounts()
         const selected = useStore((s) => s.selectedElement)
         const panelOpen = useStore((s) => s.elementPanelOpen)
         const zoom = useStore((s) => s.viewport.zoom)
@@ -79,7 +125,8 @@
               FrameLabelLayer.Provider,
               { value: labelLayer },
               React.createElement(FrameStack, {
-                frames: [frame],
+                frames: pageFrames ?? [frame],
+                offPage,
                 layoutZoom: k,
                 culled: mounted ? new Set() : new Set([frame.id]),
               }),

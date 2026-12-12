@@ -696,6 +696,26 @@
       "noWrite": "changing the model needs a connected provider account"
     },
     {
+      "group": "/api/mounts",
+      "calls": [
+        {
+          "kind": "contract",
+          "method": "GET",
+          "path": "/api/mounts/..%2Fprobe",
+          "expectByStatus": {
+            "400": {
+              "error": "bad mount path"
+            },
+            "404": {
+              "error": "mount upstream is not configured"
+            }
+          },
+          "contract": "a path that climbs out of the mount prefix answers the route's own 400 text when MOUNT_UPSTREAM_URL is set, or the off text (404) when unset, and never reaches the upstream; an absent route answers neither body"
+        }
+      ],
+      "noWrite": "the mount proxy is read-only (GET and HEAD); it serves the configured upstream's bundles and writes nothing"
+    },
+    {
       "group": "/api/notifications",
       "calls": [
         {

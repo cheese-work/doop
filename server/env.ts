@@ -315,6 +315,10 @@ const schema = {
   EXTERNAL_RENDERER_URL: str({ default: undefined }),
   EXTERNAL_RENDERER_ALLOWED_HOSTS: list({ default: [] }),
 
+  /* ------------------------------------------------------ mount proxy */
+  /* Origin and path of the mount upstream behind /api/mounts. Unset = 404. */
+  MOUNT_UPSTREAM_URL: origin({ default: undefined }),
+
   /* ---------------------------------------------------- MCP behaviour */
   /* 0 = tool results carry no piggybacked task feedback; get_feedback still claims it */
   DOOP_MCP_FEEDBACK_PIGGYBACK: bool({ default: true }),

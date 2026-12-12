@@ -69,6 +69,18 @@ describe('detectMountUrl', () => {
       'http://localhost:5/a?b=1',
     )
   })
+  it('reads the same-origin mount proxy, but not a path that climbs out of it', () => {
+    const meta = (u: string) => `<meta name="doop-extension-mount" content="${u}">`
+    expect(detectMountUrl(meta('/api/mounts/index.html?component=x'))).toBe('/api/mounts/index.html?component=x')
+    for (const bad of [
+      '/api/mounts/../canvases',
+      '/api/mounts/%2e%2e/canvases',
+      '/api/other/x',
+      '//evil.test/api/mounts/x',
+      '/api/mounts/',
+    ])
+      expect(detectMountUrl(meta(bad))).toBeNull()
+  })
   it('ignores other meta tags, non-http schemes and empty html', () => {
     expect(detectMountUrl('<meta name="viewport" content="https://x.test">')).toBeNull()
     expect(detectMountUrl('<meta name="doop-extension-mount" content="javascript:alert(1)">')).toBeNull()

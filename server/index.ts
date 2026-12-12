@@ -88,6 +88,7 @@ import { parseGuide } from '../shared/guides.ts'
 import { getImage } from './previews.ts'
 import { LayerNotFoundError, layerRefFromQuery, layerSelector } from './layerExport.ts'
 import * as actions from './actions.ts'
+import { createMountProxyRouter } from './mountProxy.ts'
 import { createExternalRendererRouter } from './externalRenderer.ts'
 import { runFramePurge, type PurgeReply } from './framePurge.ts'
 import { captureFeature, captureTokenResults } from './featureEvents.ts'
@@ -1175,6 +1176,7 @@ function requireFrame(
 
 app.use('/api/local-agent', localAgentRouter)
 app.use('/api/external-renderer', createExternalRendererRouter())
+app.use('/api/mounts', createMountProxyRouter())
 app.use('/api/image-descriptions', imageDescriptions.imageDescriptionsRouter)
 app.use('/api/notifications', notificationsRouter)
 app.use('/api/webhooks', webhooksRouter)

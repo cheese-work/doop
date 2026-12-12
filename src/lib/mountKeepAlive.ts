@@ -1,7 +1,7 @@
 /**
  * Keep-alive for hidden mount frames.
  *
- * Hiding a frame must not unmount a live mount's iframe: that destroys the page's state and makes the
+ * Hiding a frame, or switching to another page, must not unmount a live mount's iframe: that destroys the page's state and makes the
  * next Show reload it from scratch (with its loading shimmer). Instead a hidden mount frame stays
  * mounted, hidden by CSS and paused, for as long as it is among the `MOUNT_KEEP_ALIVE_MAX` most
  * recently hidden. Past that cap the oldest is released, and the last snapshot taken when it was
@@ -11,7 +11,7 @@ import { sendToMount, requestMountSnapshot, setMountPlayback } from './neutralMo
 import { useStore } from './store'
 
 /** The most hidden mount frames that keep a live iframe at once. */
-export const MOUNT_KEEP_ALIVE_MAX = 6
+export const MOUNT_KEEP_ALIVE_MAX = 12
 
 export interface KeepAlivePool {
   /** mount frames that have been on screen this session, so there is a live page to keep */
@@ -84,6 +84,13 @@ export function clearMountSnapshots(): void {
   snapshotUrls.clear()
 }
 
+/** Take a snapshot of a page that has just said `mount:ready`, so a culled or released frame shows a picture, never a shimmer. */
+export function captureMountSnapshot(frameId: string): void {
+  void requestMountSnapshot(frameId, 1).then((png) => {
+    if (png) setMountSnapshot(frameId, png)
+  })
+}
+
 /* ---- hide / show ---- */
 
 /** frames that were playing when hidden, so Show resumes exactly those */
@@ -96,9 +103,7 @@ export function suspendMountFrame(frameId: string): void {
   if (!st.playback.paused) resumeOnShow.add(frameId)
   if (st.capabilities.includes('playback')) setMountPlayback(frameId, { paused: true })
   else sendToMount(frameId, { type: 'host:setPlayback', paused: true })
-  void requestMountSnapshot(frameId, 1).then((png) => {
-    if (png) setMountSnapshot(frameId, png)
-  })
+  captureMountSnapshot(frameId)
 }
 
 /** The frame is shown again: resume what was playing. Nothing reloads. */
