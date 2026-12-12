@@ -1,5 +1,6 @@
 import type { z } from 'zod'
 import { externalRendererImageBox } from './externalRendererUi'
+import { rendererTimeoutMs } from '../../shared/rendererTimeouts'
 import {
   HealthResponseSchema,
   OverrideRequestSchema,
@@ -50,12 +51,9 @@ export class ExternalRendererBridgeError extends Error {
   }
 }
 
-const DEFAULT_TIMEOUT_MS = 10_000
-const RENDER_TIMEOUT_MS = 30_000
-
-/** /render and /override run the renderer worker; the rest answer quickly. */
+/** /render and /override run the renderer worker, /proof/export runs several renders; the rest answer quickly. Same budgets as the proxy. */
 export function requestTimeoutForPath(path: string): number {
-  return path === '/render' || path === '/override' ? RENDER_TIMEOUT_MS : DEFAULT_TIMEOUT_MS
+  return rendererTimeoutMs(path)
 }
 
 const NON_EDITABLE_DEFAULT_REASONS: Record<NonEditablePatchOutcome, string> = {

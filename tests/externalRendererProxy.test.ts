@@ -1,7 +1,9 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import express from 'express'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  createExternalRendererRouter,
   EXTERNAL_RENDERER_MAX_REQUEST_BYTES,
   EXTERNAL_RENDERER_MAX_RESPONSE_BYTES,
   ExternalRendererError,
@@ -10,11 +12,40 @@ import {
   parseAllowedRendererHost,
   validateRendererOrigin,
 } from '../server/externalRenderer.ts'
+import { RENDERER_TIMEOUTS, rendererTimeoutMs } from '../shared/rendererTimeouts.ts'
 import { RENDERER_SCHEMA_VERSION } from '../src/lib/api.ts'
+import { requestTimeoutForPath } from '../src/lib/externalRendererBridge.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
 import { Client, freePort, startServer, type Server } from './harness.ts'
 
+/* The in-process route tests below drive the router with a stubbed canvas store and access gate.
+   The child-process tests boot the real server and never see these mocks. */
+const { proofTimeoutOverrideMs } = vi.hoisted(() => ({ proofTimeoutOverrideMs: { value: null as number | null } }))
+vi.mock('../server/store.ts', () => ({
+  store: {
+    load: async () => {},
+    hold: () => () => {},
+    getCanvas: (id: string) => (id === 'canvas-1' ? { id, ownerId: 'user-1' } : undefined),
+  },
+}))
+vi.mock('../server/access.ts', () => ({
+  canAccessCanvas: () => true,
+  canEditCanvas: (userId: string | undefined) => userId === 'user-1',
+}))
+vi.mock('../shared/rendererTimeouts.ts', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../shared/rendererTimeouts.ts')>()
+  return {
+    ...original,
+    rendererTimeoutMs: (subpath: string) =>
+      subpath === '/proof/export' && proofTimeoutOverrideMs.value !== null
+        ? proofTimeoutOverrideMs.value
+        : original.rendererTimeoutMs(subpath),
+  }
+})
+
 const SHA_A = 'a'.repeat(64)
+const HEAD_SHA = '1'.repeat(40)
+const BASE_SHA = 'e'.repeat(40)
 const SHA_B = 'b'.repeat(64)
 const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 
@@ -248,6 +279,7 @@ describe('GET/POST /api/external-renderer/* authorization, stripping, and fail-c
   let canvasId = ''
   let privateCanvasId = ''
   let nextOverrideStatus = 200
+  let nextProofStatus = 200
 
   beforeAll(async () => {
     const srv = createServer((req, res) => {
@@ -369,6 +401,12 @@ describe('GET/POST /api/external-renderer/* authorization, stripping, and fail-c
             reason: null,
             updatedSha256: SHA_B,
           })
+        }
+        if (req.method === 'POST' && req.url === '/proof/export') {
+          if (nextProofStatus === 409) {
+            return sendJson(res, 409, { error: 'DIRTY_WORKING_TREE' })
+          }
+          return sendJson(res, 200, { schemaVersion: RENDERER_SCHEMA_VERSION, marker: 'proof-stub' })
         }
         sendJson(res, 404, { error: 'not found' })
       })()
@@ -541,4 +579,205 @@ describe('GET/POST /api/external-renderer/* authorization, stripping, and fail-c
     expect(tooBig.status).toBe(413)
     expect(await freePort()).toBeGreaterThan(0)
   }, 30_000)
+
+  const proofBody = (over: Record<string, unknown> = {}) => ({
+    schemaVersion: RENDERER_SCHEMA_VERSION,
+    baseSha: BASE_SHA,
+    prHeadSha: HEAD_SHA,
+    previewIds: ['com.example.A', 'com.example.B'],
+    themeModes: ['light', 'dark'],
+    ...over,
+  })
+  const postProof = (client: Client, body: unknown, cid = canvasId) =>
+    client.req('/api/external-renderer/proof/export', {
+      method: 'POST',
+      headers: { 'X-Canvas-Id': cid },
+      body: JSON.stringify(body),
+    })
+
+  it('POST /proof/export: 401 logged out, 403 for view and comment links, zero upstream calls', async () => {
+    workerCalls = []
+    const anon = await fetch(`${server.base}/api/external-renderer/proof/export`, {
+      method: 'POST',
+      headers: { 'X-Canvas-Id': canvasId, 'Content-Type': 'application/json' },
+      body: JSON.stringify(proofBody()),
+    })
+    expect(anon.status).toBe(401)
+
+    for (const linkAccess of ['view', 'comment'] as const) {
+      expect((await owner.patch(`/api/canvases/${canvasId}`, { linkAccess })).status).toBe(200)
+      const res = await postProof(viewerUser, proofBody())
+      expect(res.status).toBe(403)
+    }
+    expect(workerCalls).toHaveLength(0)
+  }, 30_000)
+
+  it('POST /proof/export: 422 for a bad body, zero upstream calls, exactly 16 frames allowed', async () => {
+    workerCalls = []
+    expect((await owner.patch(`/api/canvases/${canvasId}`, { linkAccess: 'edit' })).status).toBe(200)
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => `com.example.P${i}`)
+    const bad: Array<[string, unknown]> = [
+      ['array body', []],
+      ['missing schemaVersion', (({ schemaVersion: _s, ...rest }) => rest)(proofBody())],
+      ['blank schemaVersion', proofBody({ schemaVersion: '  ' })],
+      ['short baseSha', proofBody({ baseSha: 'abc123' })],
+      ['non-hex baseSha', proofBody({ baseSha: 'g'.repeat(40) })],
+      ['41-char prHeadSha', proofBody({ prHeadSha: '1'.repeat(41) })],
+      ['missing prHeadSha', proofBody({ prHeadSha: undefined })],
+      ['empty previewIds', proofBody({ previewIds: [] })],
+      ['missing previewIds', proofBody({ previewIds: undefined })],
+      ['duplicate previewIds', proofBody({ previewIds: ['com.example.A', 'com.example.A'] })],
+      ['blank previewId', proofBody({ previewIds: ['com.example.A', ' '] })],
+      ['non-string previewId', proofBody({ previewIds: [1] })],
+      ['empty themeModes', proofBody({ themeModes: [] })],
+      ['unknown themeMode', proofBody({ themeModes: ['sepia'] })],
+      ['duplicate themeModes', proofBody({ themeModes: ['light', 'light'] })],
+      ['17 frames (9 previews x 2 themes is 18)', proofBody({ previewIds: ids(9) })],
+      ['17 frames (17 previews x 1 theme)', proofBody({ previewIds: ids(17), themeModes: ['light'] })],
+    ]
+    for (const [label, body] of bad) {
+      const res = await postProof(owner, body)
+      expect(res.status, label).toBe(422)
+      expect(((await res.json()) as { error: string }).error, label).toBeTruthy()
+    }
+    expect(workerCalls).toHaveLength(0)
+
+    const edge = await postProof(owner, proofBody({ previewIds: ids(8) }))
+    expect(edge.status).toBe(200)
+    const edge2 = await postProof(owner, proofBody({ previewIds: ids(16), themeModes: ['dark'] }))
+    expect(edge2.status).toBe(200)
+    expect(workerCalls).toHaveLength(2)
+  }, 30_000)
+
+  it('POST /proof/export: 200 passthrough with stripping, strict field copy, and worker 409 passthrough', async () => {
+    workerCalls = []
+    expect((await owner.patch(`/api/canvases/${canvasId}`, { linkAccess: 'edit' })).status).toBe(200)
+    const res = await editorUser.req('/api/external-renderer/proof/export', {
+      method: 'POST',
+      headers: { 'X-Canvas-Id': canvasId, Authorization: 'Bearer secret-token' },
+      body: JSON.stringify(proofBody({ canvasId, extra: 'drop-me' })),
+    })
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as { marker: string }).marker).toBe('proof-stub')
+    expect(workerCalls).toHaveLength(1)
+    const call = workerCalls[0]!
+    expect(call.method).toBe('POST')
+    expect(call.url).toBe('/proof/export')
+    expect(call.headers['x-canvas-id']).toBeUndefined()
+    expect(call.headers.cookie).toBeUndefined()
+    expect(call.headers.authorization).toBeUndefined()
+    expect(JSON.parse(call.body)).toEqual(proofBody())
+
+    nextProofStatus = 409
+    const dirty = await postProof(owner, proofBody())
+    nextProofStatus = 200
+    expect(dirty.status).toBe(409)
+    expect(((await dirty.json()) as { error: string }).error).toBe('DIRTY_WORKING_TREE')
+  }, 30_000)
+
+  it('keeps every other two-segment path at 404 and wrong methods off /proof/export', async () => {
+    workerCalls = []
+    const headers = { 'X-Canvas-Id': canvasId }
+    for (const path of ['/proof/other', '/proof', '/render/export', '/proof/export/extra', '/override/x']) {
+      const post = await owner.req(`/api/external-renderer${path}`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(proofBody()),
+      })
+      expect(post.status, `POST ${path}`).toBe(404)
+    }
+    const get = await owner.req('/api/external-renderer/proof/export', { headers })
+    expect(get.status).toBe(405)
+    expect(workerCalls).toHaveLength(0)
+  }, 30_000)
+})
+
+describe('POST /api/external-renderer/proof/export timeouts and configuration', () => {
+  let worker: ReturnType<typeof createServer>
+  let app: ReturnType<typeof createServer>
+  let appBase = ''
+  let workerHits = 0
+  let workerPort = 0
+
+  /* the file-level afterEach(unstubAllEnvs) resets env after every test, so each test points it at the worker */
+  beforeEach(() => {
+    stubEnv('EXTERNAL_RENDERER_URL', `http://127.0.0.1:${workerPort}`)
+    stubEnv('EXTERNAL_RENDERER_ALLOWED_HOSTS', `127.0.0.1:${workerPort}`)
+  })
+
+  beforeAll(async () => {
+    worker = createServer((req, res) => {
+      workerHits += 1
+      if (req.url === '/proof/export') return /* stall: never answer */
+      sendJson(res, 404, { error: 'not found' })
+    })
+    await new Promise<void>((resolve) => worker.listen(0, '127.0.0.1', () => resolve()))
+    workerPort = (worker.address() as AddressInfo).port
+
+    const expressApp = express()
+    expressApp.use(express.json())
+    expressApp.use((req, _res, next) => {
+      if (req.headers['x-test-user']) Object.assign(req, { user: { id: String(req.headers['x-test-user']) } })
+      next()
+    })
+    expressApp.use('/api/external-renderer', createExternalRendererRouter())
+    app = createServer(expressApp)
+    await new Promise<void>((resolve) => app.listen(0, '127.0.0.1', () => resolve()))
+    appBase = `http://127.0.0.1:${(app.address() as AddressInfo).port}`
+  })
+
+  afterAll(async () => {
+    proofTimeoutOverrideMs.value = null
+    worker.closeAllConnections?.()
+    app.closeAllConnections?.()
+    await new Promise<void>((resolve) => worker.close(() => resolve()))
+    await new Promise<void>((resolve) => app.close(() => resolve()))
+  })
+
+  const call = (user: string | null = 'user-1') =>
+    fetch(`${appBase}/api/external-renderer/proof/export`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Canvas-Id': 'canvas-1',
+        ...(user ? { 'X-Test-User': user } : {}),
+      },
+      body: JSON.stringify({
+        schemaVersion: RENDERER_SCHEMA_VERSION,
+        baseSha: BASE_SHA,
+        prHeadSha: HEAD_SHA,
+        previewIds: ['com.example.A'],
+        themeModes: ['light'],
+      }),
+    })
+
+  it('gives proof export a 120 s budget on the server and in the bridge, and other paths keep theirs', () => {
+    expect(RENDERER_TIMEOUTS.proofMs).toBe(120_000)
+    expect(rendererTimeoutMs('/proof/export')).toBe(120_000)
+    expect(requestTimeoutForPath('/proof/export')).toBe(RENDERER_TIMEOUTS.proofMs)
+    expect(rendererTimeoutMs('/render')).toBe(30_000)
+    expect(rendererTimeoutMs('/health')).toBe(10_000)
+    expect(requestTimeoutForPath('/render')).toBe(30_000)
+    expect(requestTimeoutForPath('/health')).toBe(10_000)
+  })
+
+  it('returns 504 when the worker does not answer within the proof budget', async () => {
+    proofTimeoutOverrideMs.value = 150
+    workerHits = 0
+    try {
+      const res = await call()
+      expect(res.status).toBe(504)
+      expect(((await res.json()) as { error: string }).error).toMatch(/timed out/i)
+      expect(workerHits).toBe(1)
+    } finally {
+      proofTimeoutOverrideMs.value = null
+    }
+  }, 15_000)
+
+  it('returns 404 with zero worker hits when the renderer is not configured', async () => {
+    stubEnv('EXTERNAL_RENDERER_URL', undefined)
+    workerHits = 0
+    expect((await call()).status).toBe(404)
+    expect(workerHits).toBe(0)
+  })
 })
