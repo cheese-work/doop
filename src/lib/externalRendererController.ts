@@ -11,7 +11,7 @@ import {
   type ScopedRendererClient,
   type ThemeMode,
 } from './api'
-import { externalRendererFrameSize } from './cooperUi'
+import { externalRendererFrameSize } from './externalRendererUi'
 import { renderPreviewsSequentially } from './rendererSyncSequence'
 import { frameCenterPosition, stageViewportSize } from './framePlacement'
 import { useStore, type ExternalRendererStatus } from './store'

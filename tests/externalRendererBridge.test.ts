@@ -1,13 +1,13 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
-  CooperBridgeError,
-  createCooperBridgeClient,
+  ExternalRendererBridgeError,
+  createExternalRendererBridgeClient,
   resolveSourceAtDisplayPoint,
   toNonEditableOverrideBadge,
-} from '../src/lib/cooperBridge.ts'
+} from '../src/lib/externalRendererBridge.ts'
 import {
-  COOPER_SCHEMA_VERSION,
+  EXTERNAL_RENDERER_SCHEMA_VERSION,
   HealthResponseSchema,
   OverrideResponseSchema,
   PATCH_OUTCOMES,
@@ -23,7 +23,7 @@ import {
   type SourceRef,
   type TelemetryRecord,
   type TokenPayload,
-} from '../src/lib/cooperContract.ts'
+} from '../src/lib/externalRendererContract.ts'
 
 const SHA_A = 'a'.repeat(64)
 const SHA_B = 'b'.repeat(64)
@@ -31,7 +31,7 @@ const SHA_C = 'c'.repeat(64)
 const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 
 const SAMPLE_TELEMETRY: TelemetryRecord = {
-  schemaVersion: COOPER_SCHEMA_VERSION,
+  schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
   syncMs: 42.15,
   psiScanMs: 18.4,
   compileMs: 953.62,
@@ -78,7 +78,7 @@ const INNER_TEXT_REF: SourceRef = {
 }
 
 const SAMPLE_RENDER: RenderResponse = {
-  schemaVersion: COOPER_SCHEMA_VERSION,
+  schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
   commitSha: 'cffcd927651d4d967a5b63d91cabed8ac8676c3c',
   dirtyTree: false,
   previewId: 'com.example.ui.ScreenKt.BurstScreenPreview',
@@ -91,7 +91,7 @@ const SAMPLE_RENDER: RenderResponse = {
 }
 
 const SAMPLE_TOKENS: TokenPayload = {
-  schemaVersion: COOPER_SCHEMA_VERSION,
+  schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
   tokens: {
     'color.primary.light': '#2457A7',
     'color.primary.dark': '#AAC7FF',
@@ -106,7 +106,7 @@ const SAMPLE_TOKENS: TokenPayload = {
 }
 
 const SAMPLE_MANIFEST: ProofManifest = {
-  schemaVersion: COOPER_SCHEMA_VERSION,
+  schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
   baseSha: 'cffcd927651d4d967a5b63d91cabed8ac8676c3c',
   prHeadSha: '6a596705d2afe7445585f8c0bd058f15b5b1d9bd',
   dirtyTree: false,
@@ -124,14 +124,14 @@ const SAMPLE_MANIFEST: ProofManifest = {
 }
 
 const SAMPLE_HEALTH: HealthResponse = {
-  schemaVersion: COOPER_SCHEMA_VERSION,
+  schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
   status: 'ok',
   irPluginEnabled: true,
   nonRootUid: 1000,
 }
 
-describe('cooperContract schemas', () => {
-  it('validates canonical cooper.v0.5.0 payloads and ignores additive metadata', () => {
+describe('externalRendererContract schemas', () => {
+  it('validates canonical external-renderer.v0.5.0 payloads and ignores additive metadata', () => {
     expect(SourceRefSchema.parse({ ...CARD_REF, extraNote: 'ignored' })).toEqual(CARD_REF)
     expect(TelemetryRecordSchema.parse(SAMPLE_TELEMETRY)).toEqual(SAMPLE_TELEMETRY)
     expect(RenderResponseSchema.parse(SAMPLE_RENDER)).toEqual(SAMPLE_RENDER)
@@ -140,7 +140,7 @@ describe('cooperContract schemas', () => {
     expect(HealthResponseSchema.parse(SAMPLE_HEALTH)).toEqual(SAMPLE_HEALTH)
     expect(
       OverrideResponseSchema.parse({
-        schemaVersion: COOPER_SCHEMA_VERSION,
+        schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
         status: 'APPLIED',
         renderPngBase64: PNG_B64,
         overrideFastPathMs: 92.4,
@@ -159,10 +159,10 @@ describe('cooperContract schemas', () => {
     expect(() =>
       SourceRefSchema.parse({ ...CARD_REF, boundsPx: { left: 0, top: 0, right: 601, bottom: 20 } }),
     ).toThrow()
-    expect(() => RenderResponseSchema.parse({ ...SAMPLE_RENDER, schemaVersion: 'cooper.v0.4.0' })).toThrow()
+    expect(() => RenderResponseSchema.parse({ ...SAMPLE_RENDER, schemaVersion: 'external-renderer.v0.4.0' })).toThrow()
     expect(() =>
       OverrideResponseSchema.parse({
-        schemaVersion: COOPER_SCHEMA_VERSION,
+        schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
         status: 'APPLIED',
         renderPngBase64: null,
         overrideFastPathMs: 10,
@@ -210,7 +210,7 @@ describe('resolveSourceAtDisplayPoint', () => {
   })
 })
 
-describe('cooperBridge HTTP client against mock worker', () => {
+describe('externalRendererBridge HTTP client against mock worker', () => {
   let serverUrl = ''
   let closeServer: () => Promise<void>
 
@@ -252,7 +252,7 @@ describe('cooperBridge HTTP client against mock worker', () => {
           const value = String(body.value ?? '')
           if (body.expectedSha256 !== SHA_A) {
             const payload: OverrideResponse = {
-              schemaVersion: COOPER_SCHEMA_VERSION,
+              schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
               status: 'REJECTED',
               renderPngBase64: null,
               overrideFastPathMs: null,
@@ -265,7 +265,7 @@ describe('cooperBridge HTTP client against mock worker', () => {
           const matchedOutcome = PATCH_OUTCOMES.find((o) => o !== 'OWNED' && value === `reject:${o}`)
           if (matchedOutcome) {
             const payload: OverrideResponse = {
-              schemaVersion: COOPER_SCHEMA_VERSION,
+              schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
               status: 'REJECTED',
               renderPngBase64: null,
               overrideFastPathMs: null,
@@ -276,7 +276,7 @@ describe('cooperBridge HTTP client against mock worker', () => {
             return sendJson(res, matchedOutcome === 'CONFLICT_SHA_MISMATCH' ? 409 : 422, payload)
           }
           const ok: OverrideResponse = {
-            schemaVersion: COOPER_SCHEMA_VERSION,
+            schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
             status: 'APPLIED',
             renderPngBase64: PNG_B64,
             overrideFastPathMs: 84.5,
@@ -305,12 +305,12 @@ describe('cooperBridge HTTP client against mock worker', () => {
   })
 
   it('fetches health, render (with hit-test), tokens, and proof manifest', async () => {
-    const client = createCooperBridgeClient({ baseUrl: serverUrl })
+    const client = createExternalRendererBridgeClient({ baseUrl: serverUrl })
     const health = await client.health()
     expect(health).toEqual(SAMPLE_HEALTH)
 
     const render = await client.render({
-      schemaVersion: COOPER_SCHEMA_VERSION,
+      schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
       previewId: SAMPLE_RENDER.previewId,
       themeMode: 'light',
       changedFiles: [CARD_REF.file],
@@ -331,7 +331,7 @@ describe('cooperBridge HTTP client against mock worker', () => {
     expect(tokens.schemes.dark.primary).toBe('#AAC7FF')
 
     const manifest = await client.exportProof({
-      schemaVersion: COOPER_SCHEMA_VERSION,
+      schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
       baseSha: SAMPLE_MANIFEST.baseSha,
       prHeadSha: SAMPLE_MANIFEST.prHeadSha,
       previewIds: [SAMPLE_RENDER.previewId],
@@ -342,11 +342,11 @@ describe('cooperBridge HTTP client against mock worker', () => {
   })
 
   it('applies OWNED override fast-path and fails closed on every non-OWNED outcome', async () => {
-    const client = createCooperBridgeClient({ baseUrl: serverUrl })
+    const client = createExternalRendererBridgeClient({ baseUrl: serverUrl })
     const localState = { sha: SHA_A, padding: '12.dp' }
 
     const applied = await client.applyOverride({
-      schemaVersion: COOPER_SCHEMA_VERSION,
+      schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
       nodeId: CARD_REF.nodeId,
       file: CARD_REF.file,
       property: 'padding',
@@ -361,7 +361,7 @@ describe('cooperBridge HTTP client against mock worker', () => {
 
     for (const outcome of PATCH_OUTCOMES.filter((o) => o !== 'OWNED')) {
       const rejected = await client.applyOverride({
-        schemaVersion: COOPER_SCHEMA_VERSION,
+        schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
         nodeId: CARD_REF.nodeId,
         file: CARD_REF.file,
         property: 'padding',
@@ -382,10 +382,10 @@ describe('cooperBridge HTTP client against mock worker', () => {
   })
 
   it('fails closed on dirty proof export and request timeouts', async () => {
-    const client = createCooperBridgeClient({ baseUrl: serverUrl, timeoutMs: 50 })
+    const client = createExternalRendererBridgeClient({ baseUrl: serverUrl, timeoutMs: 50 })
     await expect(
       client.exportProof({
-        schemaVersion: COOPER_SCHEMA_VERSION,
+        schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
         baseSha: SAMPLE_MANIFEST.baseSha,
         prHeadSha: 'dirty-head',
         previewIds: [SAMPLE_RENDER.previewId],
@@ -395,7 +395,7 @@ describe('cooperBridge HTTP client against mock worker', () => {
 
     await expect(
       client.exportProof({
-        schemaVersion: COOPER_SCHEMA_VERSION,
+        schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
         baseSha: SAMPLE_MANIFEST.baseSha,
         prHeadSha: 'dirty-flag-200',
         previewIds: [SAMPLE_RENDER.previewId],
@@ -407,8 +407,8 @@ describe('cooperBridge HTTP client against mock worker', () => {
       new Promise<Response>((_resolve, reject) => {
         init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
       })
-    const slowClient = createCooperBridgeClient({ baseUrl: serverUrl, fetchImpl: slowFetch, timeoutMs: 10 })
-    await expect(slowClient.health()).rejects.toBeInstanceOf(CooperBridgeError)
+    const slowClient = createExternalRendererBridgeClient({ baseUrl: serverUrl, fetchImpl: slowFetch, timeoutMs: 10 })
+    await expect(slowClient.health()).rejects.toBeInstanceOf(ExternalRendererBridgeError)
     await expect(slowClient.health()).rejects.toMatchObject({ code: 'TIMEOUT' })
   })
 })

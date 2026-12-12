@@ -21,12 +21,12 @@ import {
 import { canEditOpenCanvas, useStore } from '../lib/store'
 import {
   EXTERNAL_RENDERER_PROXY_BASE,
-  createCooperBridgeClient,
+  createExternalRendererBridgeClient,
   createScopedRendererClient,
   hasCompleteFileDigests,
-} from '../lib/cooperBridge'
-import { COOPER_SCHEMA_VERSION, type ThemeMode, type TokenPayload } from '../lib/cooperContract'
-import { androidUiModeLabel, externalRendererFrameSize, normalizeComposeTokenEntry } from '../lib/cooperUi'
+} from '../lib/externalRendererBridge'
+import { EXTERNAL_RENDERER_SCHEMA_VERSION, type ThemeMode, type TokenPayload } from '../lib/externalRendererContract'
+import { androidUiModeLabel, externalRendererFrameSize, normalizeComposeTokenEntry } from '../lib/externalRendererUi'
 import { useCanvasFonts } from '../lib/customFonts'
 import { DEVICE_FONTS } from '../lib/deviceFonts'
 import { fontStack, libraryFamilies } from '../../shared/fonts'
@@ -129,8 +129,8 @@ export function TokensSection() {
   const canvasId = useStore((s) => s.canvas?.id)
   const tokens = useStore((s) => s.canvas?.tokens ?? [])
   const themes = useStore((s) => s.canvas?.tokenThemes ?? [])
-  const cooperTokens = useStore((s) => s.cooperTokens)
-  const cooperThemeMode = useStore((s) => s.cooperThemeMode)
+  const externalRendererTokens = useStore((s) => s.externalRendererTokens)
+  const externalRendererThemeMode = useStore((s) => s.externalRendererThemeModeValue)
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
   /** the open token's name, a type to create one of, or null */
   const [open, setOpen] = useState<{ name: string } | { create: TokenType } | null>(null)
@@ -319,7 +319,9 @@ export function TokensSection() {
           )
         })}
       </div>
-      {cooperTokens && <ComposeTokensSection tokens={cooperTokens} mode={cooperThemeMode} />}
+      {externalRendererTokens && (
+        <ComposeTokensSection tokens={externalRendererTokens} mode={externalRendererThemeMode} />
+      )}
       {open !== null && (
         <TokenModal
           canvasId={canvasId}
@@ -1076,11 +1078,11 @@ function ComposeTokensSection({ tokens, mode }: { tokens: TokenPayload; mode: Th
   async function selectAndroidMode(nextMode: ThemeMode) {
     if (busy || nextMode === mode) return
     setModeError(null)
-    const activeFrames = Object.entries(useStore.getState().cooperFrames).filter(([, frame]) =>
+    const activeFrames = Object.entries(useStore.getState().externalRendererFramesById).filter(([, frame]) =>
       Boolean(frame.workerBaseUrl),
     )
     if (!activeFrames.length) {
-      useStore.getState().setCooperThemeMode(nextMode)
+      useStore.getState().setExternalRendererThemeMode(nextMode)
       return
     }
     setBusy(true)
@@ -1099,9 +1101,9 @@ function ComposeTokensSection({ tokens, mode }: { tokens: TokenPayload; mode: Th
                 canvasId: frameState.canvasId,
                 getActiveCanvasId: () => useStore.getState().canvas?.id,
               })
-            : createCooperBridgeClient({ baseUrl: frameState.workerBaseUrl! })
+            : createExternalRendererBridgeClient({ baseUrl: frameState.workerBaseUrl! })
           const rendered = await client.render({
-            schemaVersion: COOPER_SCHEMA_VERSION,
+            schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
             previewId: frameState.previewId,
             themeMode: nextMode,
             changedFiles: [],
@@ -1115,7 +1117,7 @@ function ComposeTokensSection({ tokens, mode }: { tokens: TokenPayload; mode: Th
       const store = useStore.getState()
       if (store.externalRendererGeneration !== storeGen) return
       for (const { frameId, frameState, rendered } of renderedFrames) {
-        store.patchCooperFrame(frameId, {
+        store.patchExternalRendererFrame(frameId, {
           themeMode: rendered.themeMode,
           commitSha: rendered.commitSha,
           dirtyTree: rendered.dirtyTree,
@@ -1136,7 +1138,7 @@ function ComposeTokensSection({ tokens, mode }: { tokens: TokenPayload; mode: Th
           void api.updateFrame(frameId, nextSize).catch(() => {})
         }
       }
-      store.setCooperThemeMode(nextMode)
+      store.setExternalRendererThemeMode(nextMode)
     } catch (e) {
       setModeError(firstMessage(e, 'Failed to refresh Compose preview for Android UI mode.'))
     } finally {
@@ -1145,18 +1147,18 @@ function ComposeTokensSection({ tokens, mode }: { tokens: TokenPayload; mode: Th
   }
 
   return (
-    <div data-testid="cooper-tokens-section" className="mt-2 border-t border-line-soft pt-1.5">
+    <div data-testid="external-renderer-tokens-section" className="mt-2 border-t border-line-soft pt-1.5">
       <div className={cn('flex h-6 flex-none items-center justify-between pr-2.5 pl-3.5', sectionHeading)}>
         <span className={sectionHeading}>Compose Tokens</span>
         <span
-          data-testid="cooper-android-mode-badge"
+          data-testid="external-renderer-mode-badge"
           className="rounded-tag bg-sub px-1.5 py-0.5 font-mono text-micro text-ink-soft"
         >
           {androidUiModeLabel(mode)}
         </span>
       </div>
       <div
-        data-testid="cooper-android-mode-toggle"
+        data-testid="external-renderer-mode-toggle"
         role="radiogroup"
         aria-label="Android UI Mode"
         className="flex gap-1 px-2 pb-1.5"
@@ -1166,7 +1168,7 @@ function ComposeTokensSection({ tokens, mode }: { tokens: TokenPayload; mode: Th
           return (
             <Pressable
               key={option}
-              data-testid={`cooper-mode-${option}`}
+              data-testid={`external-renderer-mode-${option}`}
               role="radio"
               aria-checked={checked}
               disabled={busy}
@@ -1194,7 +1196,7 @@ function ComposeTokensSection({ tokens, mode }: { tokens: TokenPayload; mode: Th
           {schemeEntries.map(([name, hex]) => (
             <div
               key={name}
-              data-testid="cooper-scheme-token"
+              data-testid="external-renderer-scheme-token"
               className="flex h-7 items-center gap-2 rounded-row px-2 text-body"
             >
               <span
@@ -1214,7 +1216,7 @@ function ComposeTokensSection({ tokens, mode }: { tokens: TokenPayload; mode: Th
           {normalizedTokens.map((entry) => (
             <div
               key={entry.rawKey}
-              data-testid="cooper-token-row"
+              data-testid="external-renderer-token-row"
               data-raw-key={entry.rawKey}
               data-token-group={entry.group}
               title={entry.rawKey}
@@ -1241,7 +1243,7 @@ function ComposeTokensSection({ tokens, mode }: { tokens: TokenPayload; mode: Th
           {spacingEntries.map(([name, dp]) => (
             <div
               key={name}
-              data-testid="cooper-spacing-token"
+              data-testid="external-renderer-spacing-token"
               className="flex h-7 items-center gap-2 rounded-row px-2 text-body"
             >
               <span className="min-w-0 flex-1 truncate font-mono text-label text-ink">{name}</span>
@@ -1257,7 +1259,7 @@ function ComposeTokensSection({ tokens, mode }: { tokens: TokenPayload; mode: Th
           {radiusEntries.map(([name, dp]) => (
             <div
               key={name}
-              data-testid="cooper-radius-token"
+              data-testid="external-renderer-radius-token"
               className="flex h-7 items-center gap-2 rounded-row px-2 text-body"
             >
               <span className="min-w-0 flex-1 truncate font-mono text-label text-ink">{name}</span>

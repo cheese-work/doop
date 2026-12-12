@@ -2,19 +2,19 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { Frame, SourceRef } from '../../shared/types'
 import { useStore } from '../lib/store'
 import {
-  CooperBridgeError,
+  ExternalRendererBridgeError,
   EXTERNAL_RENDERER_PROXY_BASE,
-  createCooperBridgeClient,
+  createExternalRendererBridgeClient,
   createScopedRendererClient,
-} from '../lib/cooperBridge'
-import { COOPER_SCHEMA_VERSION, type OverrideProperty } from '../lib/cooperContract'
+} from '../lib/externalRendererBridge'
+import { EXTERNAL_RENDERER_SCHEMA_VERSION, type OverrideProperty } from '../lib/externalRendererContract'
 import {
   externalRendererFrameSize,
-  parseCooperNodeId,
+  parseExternalRendererNodeId,
   readPngDimensions,
   sourceRefBasename,
-  type CooperFrameState,
-} from '../lib/cooperUi'
+  type ExternalRendererFrameState,
+} from '../lib/externalRendererUi'
 import { Input } from './ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import {
@@ -171,12 +171,14 @@ export function ElementPanel({
   const t = useT()
   const [tab, setTab] = useState<Tab>(readTab)
   const prototypeMode = useStore((s) => s.prototypeMode)
-  const cooperFrame = useStore((s) => s.cooperFrames[frame.id] ?? null)
-  const cooperNodeId = cooperFrame ? parseCooperNodeId(selector) : null
-  const cooperSourceRef = useMemo(
+  const externalFrame = useStore((s) => s.externalRendererFramesById[frame.id] ?? null)
+  const externalNodeId = externalFrame ? parseExternalRendererNodeId(selector) : null
+  const externalSourceRef = useMemo(
     () =>
-      cooperFrame && cooperNodeId ? (cooperFrame.sourceRefs.find((r) => r.nodeId === cooperNodeId) ?? null) : null,
-    [cooperFrame, cooperNodeId],
+      externalFrame && externalNodeId
+        ? (externalFrame.sourceRefs.find((r) => r.nodeId === externalNodeId) ?? null)
+        : null,
+    [externalFrame, externalNodeId],
   )
   /* Values belong to their element. A newly selected one keeps the previous
      values on screen, inert, until its own read lands (loading placeholders
@@ -215,7 +217,7 @@ export function ElementPanel({
   /* re-read after every html change — remote edits and our own saves alike —
      and when the runtime finishes rendering or loading fonts */
   useEffect(() => {
-    if (cooperFrame && cooperNodeId) return
+    if (externalFrame && externalNodeId) return
     let live = true
     let timer: number | null = null
     let request = 0
@@ -248,7 +250,7 @@ export function ElementPanel({
       offSelection()
       if (timer) window.clearTimeout(timer)
     }
-  }, [cooperFrame, cooperNodeId, frame.id, frame.html, selector])
+  }, [externalFrame, externalNodeId, frame.id, frame.html, selector])
 
   function updateRead(request: Promise<ElementInfo | null>) {
     request
@@ -291,7 +293,7 @@ export function ElementPanel({
   const name = node ? layerName(node) : selector.split(' > ').at(-1)
   const parentLabel = parentNode ? `${parentNode.tag}${parentNode.detail}` : 'body'
 
-  if (cooperFrame && cooperNodeId) {
+  if (externalFrame && externalNodeId) {
     return (
       <Panel
         surface={surface}
@@ -302,11 +304,11 @@ export function ElementPanel({
         )}
         style={style}
       >
-        <CooperElementPanel
+        <ExternalRendererElementPanel
           frame={frame}
-          cooperFrame={cooperFrame}
-          sourceRef={cooperSourceRef}
-          nodeId={cooperNodeId}
+          externalFrame={externalFrame}
+          sourceRef={externalSourceRef}
+          nodeId={externalNodeId}
           onClose={close}
         />
       </Panel>
@@ -1388,7 +1390,7 @@ function HtmlTab({ frame, selector }: { frame: Frame; selector: string }) {
   )
 }
 
-const COOPER_ALIGNMENTS = [
+const EXTERNAL_RENDERER_ALIGNMENTS = [
   'Alignment.Start',
   'Alignment.CenterHorizontally',
   'Alignment.End',
@@ -1417,7 +1419,7 @@ function validateAndNormalizeOverrideInput(
     if (!trimmed) {
       return { ok: false, error: 'Select a Compose alignment (for example Alignment.CenterHorizontally).' }
     }
-    if (!(COOPER_ALIGNMENTS as readonly string[]).includes(trimmed)) {
+    if (!(EXTERNAL_RENDERER_ALIGNMENTS as readonly string[]).includes(trimmed)) {
       return {
         ok: false,
         error:
@@ -1433,22 +1435,22 @@ function validateAndNormalizeOverrideInput(
   return { ok: true, value: trimmed.endsWith('.dp') ? trimmed : `${trimmed}.dp` }
 }
 
-function CooperElementPanel({
+function ExternalRendererElementPanel({
   frame,
-  cooperFrame,
+  externalFrame,
   sourceRef,
   nodeId,
   onClose,
 }: {
   frame: Frame
-  cooperFrame: CooperFrameState
+  externalFrame: ExternalRendererFrameState
   sourceRef: SourceRef | null
   nodeId: string
   onClose: () => void
 }) {
-  const applied = cooperFrame.appliedOverridesByNodeId[nodeId]
-  const badge = cooperFrame.overrideBadgeByNodeId[nodeId] ?? null
-  const fastPathMs = cooperFrame.overrideFastPathMsByNodeId[nodeId] ?? null
+  const applied = externalFrame.appliedOverridesByNodeId[nodeId]
+  const badge = externalFrame.overrideBadgeByNodeId[nodeId] ?? null
+  const fastPathMs = externalFrame.overrideFastPathMsByNodeId[nodeId] ?? null
   const [padding, setPadding] = useState(applied?.padding ?? '')
   const [spacing, setSpacing] = useState(applied?.spacing ?? '')
   const [alignment, setAlignment] = useState(applied?.alignment ?? '')
@@ -1475,7 +1477,7 @@ function CooperElementPanel({
     if (property === 'padding') setPadding(value)
     else if (property === 'spacing') setSpacing(value)
     else setAlignment(value)
-    const expectedSha256 = cooperFrame.fileSha256ByPath[sourceRef.file]
+    const expectedSha256 = externalFrame.fileSha256ByPath[sourceRef.file]
     if (!expectedSha256) {
       setError(`Missing file digest for ${sourceRefBasename(sourceRef.file)}; reload preview before editing.`)
       return
@@ -1484,28 +1486,28 @@ function CooperElementPanel({
     setError(null)
     try {
       const store = useStore.getState()
-      const useScoped = cooperFrame.workerBaseUrl === EXTERNAL_RENDERER_PROXY_BASE || Boolean(cooperFrame.canvasId)
-      if (useScoped && !cooperFrame.canvasId) {
+      const useScoped = externalFrame.workerBaseUrl === EXTERNAL_RENDERER_PROXY_BASE || Boolean(externalFrame.canvasId)
+      if (useScoped && !externalFrame.canvasId) {
         setError('Missing canvas scope for external renderer override.')
         return
       }
       store.bumpExternalRendererGeneration()
       const client = useScoped
         ? createScopedRendererClient({
-            baseUrl: cooperFrame.workerBaseUrl,
-            canvasId: cooperFrame.canvasId,
+            baseUrl: externalFrame.workerBaseUrl,
+            canvasId: externalFrame.canvasId,
             getActiveCanvasId: () => useStore.getState().canvas?.id,
           })
-        : createCooperBridgeClient({ baseUrl: cooperFrame.workerBaseUrl })
+        : createExternalRendererBridgeClient({ baseUrl: externalFrame.workerBaseUrl })
       const result = await client.applyOverride({
-        schemaVersion: COOPER_SCHEMA_VERSION,
+        schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
         nodeId: sourceRef.nodeId,
         file: sourceRef.file,
         property,
         value,
         expectedSha256,
       })
-      const live = useStore.getState().cooperFrames[frame.id]
+      const live = useStore.getState().externalRendererFramesById[frame.id]
       if (!live) return
       if (result.ok) {
         const nextPng = result.response.renderPngBase64 ?? live.renderPngBase64
@@ -1513,7 +1515,7 @@ function CooperElementPanel({
         const realPngDims = pngDims && (pngDims.width > 1 || pngDims.height > 1) ? pngDims : null
         const nextBadges = { ...live.overrideBadgeByNodeId }
         delete nextBadges[sourceRef.nodeId]
-        useStore.getState().patchCooperFrame(frame.id, {
+        useStore.getState().patchExternalRendererFrame(frame.id, {
           renderPngBase64: nextPng,
           ...(realPngDims ? { imageWidthPx: realPngDims.width, imageHeightPx: realPngDims.height } : {}),
           fileSha256ByPath: {
@@ -1548,7 +1550,7 @@ function CooperElementPanel({
         }
       } else {
         /* Fail closed: never mutate renderPngBase64, fileSha256ByPath, or appliedOverridesByNodeId */
-        useStore.getState().patchCooperFrame(frame.id, {
+        useStore.getState().patchExternalRendererFrame(frame.id, {
           overrideBadgeByNodeId: {
             ...live.overrideBadgeByNodeId,
             [sourceRef.nodeId]: result.badge,
@@ -1556,14 +1558,16 @@ function CooperElementPanel({
         })
       }
     } catch (err) {
-      setError(err instanceof CooperBridgeError ? err.message : 'Override failed; local preview left unchanged.')
+      setError(
+        err instanceof ExternalRendererBridgeError ? err.message : 'Override failed; local preview left unchanged.',
+      )
     } finally {
       setBusyProp(null)
     }
   }
 
   return (
-    <div data-testid="cooper-element-panel" className="flex min-h-0 flex-1 flex-col">
+    <div data-testid="external-renderer-element-panel" className="flex min-h-0 flex-1 flex-col">
       <PanelHeader className="pl-3">
         <span className="text-label font-medium text-ink">Compose Inspector</span>
         <PanelClose onClick={onClose} />
@@ -1576,7 +1580,7 @@ function CooperElementPanel({
           <div className="truncate text-[12.5px] font-medium text-ink">{sourceRef?.composable ?? nodeId}</div>
           {sourceRef && (
             <div
-              data-testid="cooper-element-source-ref"
+              data-testid="external-renderer-element-source-ref"
               title={`${sourceRef.file}:${sourceRef.line}`}
               className="truncate font-mono text-[11px] text-ink-faint"
             >
@@ -1586,7 +1590,7 @@ function CooperElementPanel({
         </div>
         {fastPathMs !== null && (
           <span
-            data-testid="cooper-fast-path-ms"
+            data-testid="external-renderer-fast-path-ms"
             className="flex-none rounded-tag bg-sub px-1.5 py-0.5 font-mono text-[10px] text-ink-soft"
           >
             {Math.round(fastPathMs)} ms
@@ -1597,10 +1601,10 @@ function CooperElementPanel({
         {!sourceRef ? (
           <div className="px-3 py-3 text-caption text-ink-soft">No Compose source reference found for this node.</div>
         ) : (
-          <div data-testid="cooper-override-controls" className="min-w-0 overflow-x-hidden">
+          <div data-testid="external-renderer-override-controls" className="min-w-0 overflow-x-hidden">
             {badge && (
               <div
-                data-testid="cooper-non-editable-badge"
+                data-testid="external-renderer-non-editable-badge"
                 data-patch-outcome={badge.patchOutcome}
                 role="status"
                 className="mx-3 mt-2.5 rounded-control border border-accent-ink/30 bg-accent-ink/10 p-2 text-caption break-words text-accent-ink"
@@ -1611,7 +1615,7 @@ function CooperElementPanel({
             )}
             {error && (
               <div
-                data-testid="cooper-override-error"
+                data-testid="external-renderer-override-error"
                 role="alert"
                 className="mx-3 mt-2.5 rounded-control border border-accent-ink/30 bg-accent-ink/10 p-2 text-caption break-words text-accent-ink"
               >
@@ -1620,7 +1624,7 @@ function CooperElementPanel({
             )}
             <PropertySection title="Escape-hatch overrides">
               <p
-                data-testid="cooper-override-guidance"
+                data-testid="external-renderer-override-guidance"
                 className="px-0.5 pb-1.5 text-[11px] leading-[1.35] break-words text-ink-soft"
               >
                 Applies only when this composable owns a direct literal argument or modifier (such as{' '}
@@ -1631,7 +1635,7 @@ function CooperElementPanel({
               <PropertyRow label="Padding">
                 <div className="flex w-full min-w-0 items-center gap-1">
                   <Input
-                    data-testid="cooper-override-padding"
+                    data-testid="external-renderer-override-padding"
                     aria-label="Compose padding"
                     placeholder="16.dp"
                     value={padding}
@@ -1642,7 +1646,7 @@ function CooperElementPanel({
                     className="h-6 w-0 min-w-0 flex-1 font-mono text-caption"
                   />
                   <Button
-                    data-testid="cooper-apply-padding"
+                    data-testid="external-renderer-apply-padding"
                     variant="default"
                     size="sm"
                     className="shrink-0 px-2"
@@ -1658,7 +1662,7 @@ function CooperElementPanel({
                   <PropertyRow label="Spacing">
                     <div className="flex w-full min-w-0 items-center gap-1">
                       <Input
-                        data-testid="cooper-override-spacing"
+                        data-testid="external-renderer-override-spacing"
                         aria-label="Compose spacing"
                         placeholder="12.dp"
                         value={spacing}
@@ -1669,7 +1673,7 @@ function CooperElementPanel({
                         className="h-6 w-0 min-w-0 flex-1 font-mono text-caption"
                       />
                       <Button
-                        data-testid="cooper-apply-spacing"
+                        data-testid="external-renderer-apply-spacing"
                         variant="default"
                         size="sm"
                         className="shrink-0 px-2"
@@ -1685,14 +1689,14 @@ function CooperElementPanel({
                       <Select value={alignment} onValueChange={setAlignment}>
                         <SelectTrigger
                           size="field"
-                          data-testid="cooper-override-alignment"
+                          data-testid="external-renderer-override-alignment"
                           aria-label="Compose alignment"
                           className="h-6 w-0 min-w-0 flex-1 font-mono text-caption"
                         >
                           <SelectValue placeholder="Alignment.*" />
                         </SelectTrigger>
                         <SelectContent>
-                          {COOPER_ALIGNMENTS.map((opt) => (
+                          {EXTERNAL_RENDERER_ALIGNMENTS.map((opt) => (
                             <SelectItem key={opt} value={opt} className="font-mono text-caption">
                               {opt}
                             </SelectItem>
@@ -1700,7 +1704,7 @@ function CooperElementPanel({
                         </SelectContent>
                       </Select>
                       <Button
-                        data-testid="cooper-apply-alignment"
+                        data-testid="external-renderer-apply-alignment"
                         variant="default"
                         size="sm"
                         className="shrink-0 px-2"
