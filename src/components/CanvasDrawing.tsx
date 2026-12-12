@@ -278,11 +278,12 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement>) {
       onFinish={() => finish()}
     />
   )
-  const penZoom = useStore((s) => s.viewport.zoom)
+  const isPathDraft = draft?.drawing.tool === 'path'
+  const penZoom = useStore((s) => (isPathDraft ? s.viewport.zoom : 1))
   /* what the pen's badge says a press would do: close the path, land on an
      anchor it already placed, or just add the next point */
   const penCursor = (() => {
-    const points = draft?.drawing.tool === 'path' ? (draft.drawing.points ?? []) : []
+    const points = isPathDraft ? (draft.drawing.points ?? []) : []
     const snapped = hover && !hover.unsnapped && points.length ? nearestPathAnchor(points, hover, penZoom) : null
     if (snapped === null) return 'pen' as const
     return snapped === 0 && points.length >= 2 ? ('pen-close' as const) : ('pen-anchor' as const)

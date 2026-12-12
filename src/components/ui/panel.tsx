@@ -55,6 +55,13 @@ function Panel({
   /* marks the panel while its edge is dragged; styles.css pauses the chrome's
      position transitions then, so neighbours follow the pointer in step */
   const [dragging, setDragging] = React.useState(false)
+  React.useEffect(() => {
+    if (!dragging) return
+    document.documentElement.setAttribute('data-panel-resizing', '')
+    return () => {
+      document.documentElement.removeAttribute('data-panel-resizing')
+    }
+  }, [dragging])
   const endDrag = () => {
     drag.current = null
     setDragging(false)

@@ -1792,6 +1792,7 @@ export const FrameView = memo(function FrameView({
       <ContextMenuTrigger asChild>
         <div
           /* the Stage reads this: a press on a locked frame is a press on the canvas */
+          data-frame-id={frame.id}
           data-frame-locked={frame.locked ? '' : undefined}
           className={cn(
             'group absolute',
@@ -1884,10 +1885,14 @@ export const FrameView = memo(function FrameView({
                Below 180px on screen (a container query on that width) the
                editor chips drop their words and move to the front, so on a
                zoomed-out canvas it is the name and badges that get cut off */
-              className="@container/title pointer-events-auto absolute bottom-full left-0 flex origin-bottom-left cursor-default select-none items-center gap-2 overflow-hidden whitespace-nowrap text-[12px] font-semibold text-ink-soft"
+              className={cn(
+                (externalFrame || stream || editors.length > 0) && '@container/title',
+                'pointer-events-auto absolute bottom-full left-0 flex origin-bottom-left cursor-default select-none items-center gap-2 overflow-hidden whitespace-nowrap text-[12px] font-semibold text-ink-soft',
+              )}
               style={{
                 width: 'calc(100% * var(--zoom, 1))',
                 transform: `scale(calc(1 / var(--zoom, 1))) translateY(-${LABEL_GAP}px)`,
+                contain: 'layout style paint',
                 cursor: duping || dupKeyHeld ? DUP_CURSOR : undefined,
                 /* the frame's place in the stack, while its wrapper gives it up */
                 zIndex: lifted ? stack : undefined,
@@ -2016,6 +2021,7 @@ export const FrameView = memo(function FrameView({
                  pixel in from the edge: painted to the edge, it showed past the
                  scaled iframe's antialiased edge as a light seam */
               !isCanvasElement(frame.html) &&
+                keepIframe &&
                 "before:absolute before:inset-[calc(1px/var(--zoom,1))] before:bg-white before:content-['']",
               /* Select keeps the arrow, like Figma: the frame is a thing to
                  point at, not a handle. The Hand tool's grab and the Comment
@@ -2039,8 +2045,13 @@ export const FrameView = memo(function FrameView({
             /* a remote editor's ring has the selection ring's geometry: two
                screen pixels straddling the frame's edge at every zoom */
             style={{
-              outlineWidth: 'calc(2px / var(--zoom, 1))',
-              outlineOffset: 'calc(-1px / var(--zoom, 1))',
+              ...(!stream && remoteEditor
+                ? {
+                    outlineWidth: 'calc(2px / var(--zoom, 1))',
+                    outlineOffset: 'calc(-1px / var(--zoom, 1))',
+                  }
+                : null),
+              ...(!isCanvasElement(frame.html) ? { contain: 'layout style paint' } : null),
               cursor: duping || (dupKeyHeld && !editing) ? DUP_CURSOR : undefined,
               /* only while selected, when the wrapper gives up its place: inside
                  an unselected frame's own stacking context a z-index here would
@@ -2133,8 +2144,9 @@ export const FrameView = memo(function FrameView({
                     />
                   )}
                 </div>
-                {/* a standalone element is see-through: the paper's grid shows */}
-                {!isCanvasElement(frame.html) && <PixelGrid layoutZoom={layoutZoom} />}
+                {/* a standalone element is see-through: the paper's grid shows;
+                    culled frames with HTML are covered by opaque bg-white FramePreview */}
+                {!isCanvasElement(frame.html) && (keepIframe || !frame.html) && <PixelGrid layoutZoom={layoutZoom} />}
                 {/* The stored preview stands in while the frame is culled (far, small or over the live cap),
                     and covers a live frame until its runtime is ready, so zooming in swaps in place with no
                     jump or blank. Same box as the iframe: the surface is absolute inset-0. */}
@@ -2163,6 +2175,7 @@ export const FrameView = memo(function FrameView({
               layer in front of this one never hides what is being worked on */}
           <div
             data-frame-chrome=""
+            data-zoom-chrome={selected || comments.length > 0 || editing || !!flash ? '' : undefined}
             className="pointer-events-none absolute inset-0"
             style={{ zIndex: lifted ? SELECTION_CHROME_Z : undefined }}
           >

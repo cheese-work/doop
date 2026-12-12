@@ -226,15 +226,16 @@ export function verdict(results: InteractionResult[], minFps = MIN_FPS) {
 const RECORDER = `{
   const vp = () => {
     const stage = document.querySelector('.stage')
-    const inline = stage && stage.style.getPropertyValue('--zoom')
-    const s = inline ? stage.style : (() => {
-      const e = stage || document.querySelector('[data-frame-surface]')
-      return e ? getComputedStyle(e) : null
-    })()
-    if (!s) return null
+    const label = document.querySelector('[data-label-layer]')
+    const ls = label && label.style.getPropertyValue('--vx') ? label.style : null
+    const ss = stage && stage.style.getPropertyValue('--zoom') ? stage.style : null
+    const cs = (el) => (el ? getComputedStyle(el) : null)
+    const s = ls || cs(label) || ss || cs(stage)
+    const zs = ls || ss || cs(label) || cs(stage) || cs(document.querySelector('[data-frame-surface]'))
+    if (!s || !zs) return null
     const x = parseFloat(s.getPropertyValue('--vx'))
     const y = parseFloat(s.getPropertyValue('--vy'))
-    const z = Number(s.getPropertyValue('--zoom'))
+    const z = Number(zs.getPropertyValue('--zoom'))
     return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) ? { x, y, zoom: z } : null
   }
   const rec = { cur: null, last: performance.now() }
@@ -331,6 +332,9 @@ async function waitForLink(page: Page, timeout = 60_000) {
 
 async function readZoom(page: Page): Promise<number> {
   return page.evaluate(() => {
+    const label = document.querySelector<HTMLElement>('[data-label-layer]')
+    const z = label?.style.getPropertyValue('--zoom')
+    if (z) return Number(z)
     const e = document.querySelector('[data-frame-surface]')
     return e ? Number(getComputedStyle(e).getPropertyValue('--zoom')) : Number.NaN
   })
