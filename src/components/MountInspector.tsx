@@ -93,8 +93,9 @@ function ColorPicker({
           className="z-[100] w-56 rounded-control border border-line-soft bg-surface p-3 shadow-float"
         >
           <div
+            data-testid="mount-color-area"
             aria-hidden="true"
-            className="h-28 touch-none rounded-control"
+            className="relative h-28 cursor-crosshair touch-none rounded-control"
             style={{
               background: `linear-gradient(to top, black, transparent), linear-gradient(to right, white, hsl(${h} 100% 50%))`,
             }}
@@ -105,7 +106,17 @@ function ColorPicker({
             onPointerMove={(e) => {
               if (e.buttons) pick(e)
             }}
-          />
+          >
+            <span
+              data-testid="mount-color-indicator"
+              className="pointer-events-none absolute size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_rgba(0,0,0,0.55)]"
+              style={{
+                left: `${Math.max(0, Math.min(100, s))}%`,
+                top: `${Math.max(0, Math.min(100, 100 - v))}%`,
+                backgroundColor: HEX.test(value) ? value : '#000000',
+              }}
+            />
+          </div>
           {(
             [
               ['Hue', h, 360],

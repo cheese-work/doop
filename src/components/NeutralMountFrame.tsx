@@ -17,7 +17,7 @@ import {
   type MountInlineEdit,
   type MountNode,
 } from '../lib/neutralMountBridge'
-import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom } from '../lib/layoutZoom'
+import { counterZoom } from '../lib/layoutZoom'
 import { cn } from '@/lib/utils'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
@@ -95,6 +95,11 @@ export function NeutralMountFrame({
   style?: CSSProperties
 }) {
   const ready = useStore((s) => s.mountFrames[frameId]?.ready ?? false)
+  useEffect(() => {
+    if (!register || !ready) return
+    const scale = Math.min(4, Math.max(1, Math.round((layoutZoom ?? 1) * 2) / 2))
+    sendToMount(frameId, { type: 'host:setRenderScale', scale })
+  }, [frameId, ready, layoutZoom, register])
   const ref = useCallback(
     (el: HTMLIFrameElement | null) => {
       if (register) {
@@ -124,7 +129,7 @@ export function NeutralMountFrame({
         style={{
           width,
           height,
-          ...(layoutZoom && !FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY
+          ...(layoutZoom
             ? { zoom: counterZoom(layoutZoom), transform: `scale(${layoutZoom})` }
             : null),
           transformOrigin: '0 0',
@@ -155,10 +160,48 @@ export function MountBadgeIcon({ badge, size = 12 }: { badge: MountBadge; size?:
   )
 }
 
+/** Crisp paired HTML5 + CSS3 leading badge for standard HTML frames. */
+export function HtmlCssBadgeIcon({ size = 12 }: { size?: number }) {
+  return (
+    <span
+      data-testid="html-css-badge"
+      title="HTML + CSS"
+      aria-label="HTML + CSS"
+      role="img"
+      className="inline-flex shrink-0 items-center"
+    >
+      <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M2 3h9.5v16.2L6.75 21 2 19.2V3z" fill="#E34F26" />
+        <path d="M12.5 3H22v16.2L17.25 21l-4.75-1.8V3z" fill="#1572B6" />
+        <path d="M4.2 7h5.1v1.7H5.9v1.8h3.4v4.6l-2.55.9-2.55-.9v-2.1h1.7v.9l.85.3.85-.3v-1.7H4.2V7z" fill="#FFFFFF" />
+        <path d="M14.7 7h5.1v1.7h-3.4v1.8h3.4v4.6l-2.55.9-2.55-.9v-2.1h1.7v.9l.85.3.85-.3v-1.7h-3.4V7z" fill="#FFFFFF" />
+      </svg>
+    </span>
+  )
+}
+
+const DEFAULT_COMPOSE_BADGE: MountBadge = {
+  label: 'Jetpack Compose',
+  viewBox: '0 0 24 24',
+  paths: [
+    { d: 'M12 2L21 7L12 12L3 7Z', fill: '#3DDC84' },
+    { d: 'M3 7L12 12V22L3 17Z', fill: '#4285F4' },
+    { d: 'M21 7V17L12 22V12Z', fill: '#073042' },
+    { d: 'M12 5L15 7L12 9L9 7Z', fill: '#FFFFFF' },
+  ],
+}
+
 /** The badge of a mounted frame, or nothing. */
 export function MountFrameBadge({ frameId, size }: { frameId: string; size?: number }) {
   const badge = useStore((s) => s.mountFrames[frameId]?.badge ?? null)
   return badge ? <MountBadgeIcon badge={badge} size={size} /> : null
+}
+
+/** Leading frame-kind icon: Jetpack Compose (or mount badge) for mounted frames, HTML + CSS for HTML frames. */
+export function FrameKindBadge({ frameId, isMount, size = 12 }: { frameId: string; isMount: boolean; size?: number }) {
+  const badge = useStore((s) => (isMount ? s.mountFrames[frameId]?.badge ?? null : null))
+  if (isMount) return <MountBadgeIcon badge={badge ?? DEFAULT_COMPOSE_BADGE} size={size} />
+  return <HtmlCssBadgeIcon size={size} />
 }
 
 /**
@@ -553,7 +596,7 @@ function MountInlineTextInput({
 export function MountOverlay({ frameId }: { frameId: string }) {
   const st = useStore((s) => s.mountFrames[frameId])
   const layerHover = useStore((s) => (s.hoveredLayer?.frameId === frameId ? s.hoveredLayer.selector : null))
-  if (!st) return null
+  if (!st || st.interact) return null
   const selected = st.selectedNode && st.selectedNode.id === st.selectedId ? st.selectedNode : null
   const inlineNode = st.inlineEdit
     ? selected && selected.id === st.inlineEdit.nodeId

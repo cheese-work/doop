@@ -100,9 +100,10 @@ import {
 import { useT } from '@/lib/i18n'
 import { libraryAttention, useLibraryStatus } from '../lib/library'
 import { Dot } from './ui/dot'
-import { MountFrameBadge } from './NeutralMountFrame'
+import { FrameKindBadge } from './NeutralMountFrame'
 import { MountComponentList } from './MountComponents'
 import {
+  detectMountUrl,
   findMountNode,
   isMountSelector,
   mountLayerNodes,
@@ -925,7 +926,7 @@ function FrameRow({
             drop={row.empty && drop === 'inside' ? undefined : drop}
             caret={<Caret open={row.open} present />}
             onCaret={onToggle}
-            icon={<FrameIcon className="size-3.5" />}
+            icon={<FrameKindBadge frameId={frame.id} isMount={!!detectMountUrl(frame.html)} size={13} />}
             label={label}
             className={cn(current && !selected && 'text-ink', dragging && 'opacity-40')}
             selected={selected}
@@ -943,7 +944,6 @@ function FrameRow({
             onPointerDown={onPointerDown}
             trailing={
               <>
-                <MountFrameBadge frameId={frame.id} />
                 {isComposeFrame && (
                   <span
                     data-testid="cooper-layers-frame-badge"

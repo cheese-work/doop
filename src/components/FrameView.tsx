@@ -45,6 +45,7 @@ import { isResidentLimit } from './TeamAllowance'
 import { CommentComposer, CommentPin, CommentThread } from './CommentPopovers'
 import { PixelGrid } from './PixelGrid'
 import {
+  FrameKindBadge,
   MountControlBar,
   MountFrameBadge,
   MountModeToggle,
@@ -1981,8 +1982,8 @@ export const FrameView = memo(function FrameView({
                   </span>
                 </Tooltip>
               )}
+              <FrameKindBadge frameId={frame.id} isMount={!!mountUrl} size={12} />
               <span className="min-w-0 overflow-hidden text-ellipsis">{frame.name}</span>
-              {mountUrl && <MountFrameBadge frameId={frame.id} />}
               {mountUrl && selected && <MountModeToggle frameId={frame.id} />}
               {cooperFrame && (
                 <Tooltip label={t('canvas.externalRendererFrameBadgeTitle')} side="top" align="start">
@@ -2160,6 +2161,7 @@ export const FrameView = memo(function FrameView({
                     className="pointer-events-none absolute inset-0 size-full select-none object-fill"
                   />
                 )}
+                <PixelGrid layoutZoom={layoutZoom} />
               </div>
             ) : cooperFrame ? (
               <div data-testid="cooper-compose-surface" className="relative size-full">

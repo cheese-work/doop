@@ -264,6 +264,8 @@ export type HostToMount =
   | { type: 'host:removeStackItem'; nodeId: string; itemId: string }
   /** ask for the mount's rendered surface as a PNG at `scale` (answered by `mount:snapshot`) */
   | { type: 'host:captureSnapshot'; reqId: string; scale: number }
+  /** ask the mount to supersample its backing surface at `scale` (1..4) while keeping 1x CSS layout */
+  | { type: 'host:setRenderScale'; scale: number }
 
 const OWNERSHIPS: readonly string[] = ['LOCAL', 'SHARED_COMPONENT', 'REPEATED_INSTANCE', 'SHARED_TOKEN', 'COMPUTED']
 const GROUPS: readonly string[] = ['size_space', 'visual', 'typography', 'text_layout']
