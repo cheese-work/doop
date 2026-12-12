@@ -6,6 +6,7 @@
  * property results; the host asks for a tree, hit tests, selection and property edits. The host knows
  * nothing about what is mounted.
  */
+import { buildSymbolMap, resolveDefinition, type NavEntry } from './mountCodeNav'
 import type { LayerNode } from './layers'
 import { useStore } from './store'
 import { mountDraftKey, useMountDrafts } from './mountDrafts'
@@ -207,6 +208,12 @@ export interface MountFrameState {
   highlightComponentId: string | null
   /** the component the Inspector is drilled into (edits there are shared across its instances) */
   componentId: string | null
+  /** every source file the mount has served this session (path → text): the Go to Definition symbol map reads it */
+  sourceCache: Record<string, string>
+  /** the Go to Definition path: where the person started, then each place a jump landed. Empty when not navigating */
+  codeTrail: NavEntry[]
+  /** a jump or Back waiting for its file to arrive; the line it lands on */
+  codeJump: NavEntry | null
 }
 
 export type MountToHost =
@@ -820,6 +827,9 @@ export function emptyMountState(url: string): MountFrameState {
     components: [],
     highlightComponentId: null,
     componentId: null,
+    sourceCache: {},
+    codeTrail: [],
+    codeJump: null,
   }
 }
 
@@ -1251,6 +1261,65 @@ export function isOwnershipRefusal(r: MountRefusal): boolean {
   return r.code === 'OWNERSHIP_LOCKED' || (r.code !== 'VALIDATION_ERROR' && r.ownership !== 'LOCAL')
 }
 
+const MAX_CACHED_SOURCES = 64
+
+/** The served files kept for Go to Definition, newest last, capped so a long session cannot grow without bound. */
+function cacheSource(cache: Record<string, string>, filePath: string, content: string): Record<string, string> {
+  const { [filePath]: _old, ...rest } = cache
+  const next = { ...rest, [filePath]: content }
+  const keys = Object.keys(next)
+  for (const key of keys.slice(0, Math.max(0, keys.length - MAX_CACHED_SOURCES))) delete next[key]
+  return next
+}
+
+/** Land on `target`: move the line when its file is already open, else ask the mount for the file and land on arrival. */
+function openCodeTarget(frameId: string, target: NavEntry): void {
+  const store = useStore.getState()
+  const st = store.mountFrames[frameId]
+  if (!st) return
+  if (st.source?.filePath === target.filePath) {
+    store.patchMountFrame(frameId, { source: { ...st.source, highlightLine: target.line }, codeJump: null })
+    return
+  }
+  store.patchMountFrame(frameId, { codeJump: target })
+  sendToMount(frameId, { type: 'host:requestSource', filePath: target.filePath })
+}
+
+/**
+ * Go to Definition: find `name` among the served files and the page's components[], then open its file at its line.
+ * `fromLine` is where the person clicked, so Back can return there. False when nothing defines the name.
+ */
+export function goToDefinition(frameId: string, name: string, fromLine: number): boolean {
+  const st = useStore.getState().mountFrames[frameId]
+  const from = st?.source
+  if (!st || !from) return false
+  const def = resolveDefinition(buildSymbolMap(st.components, st.sourceCache), name, from.filePath)
+  if (!def) return false
+  const target: NavEntry = { filePath: def.filePath, line: def.line }
+  const trail = st.codeTrail.length ? st.codeTrail : [{ filePath: from.filePath, line: Math.max(1, fromLine) }]
+  const tip = trail[trail.length - 1]!
+  const same = tip.filePath === target.filePath && tip.line === target.line
+  useStore.getState().patchMountFrame(frameId, { codeTrail: same ? trail : [...trail, target] })
+  openCodeTarget(frameId, target)
+  return true
+}
+
+/** Return to entry `index` of the Go to Definition trail, dropping everything after it. */
+export function goToTrailEntry(frameId: string, index: number): boolean {
+  const st = useStore.getState().mountFrames[frameId]
+  if (!st || index < 0 || index >= st.codeTrail.length - 1) return false
+  const trail = st.codeTrail.slice(0, index + 1)
+  useStore.getState().patchMountFrame(frameId, { codeTrail: trail })
+  openCodeTarget(frameId, trail[index]!)
+  return true
+}
+
+/** Back along the Go to Definition trail. False when there is nowhere to go back to. */
+export function goBackFromDefinition(frameId: string): boolean {
+  const st = useStore.getState().mountFrames[frameId]
+  return st ? goToTrailEntry(frameId, st.codeTrail.length - 2) : false
+}
+
 /** Send the edited source to the mount. Fails closed on a read-only source. The edit stays in the draft store until confirmed. */
 export function applyMountSource(frameId: string, content: string): boolean {
   const store = useStore.getState()
@@ -1319,17 +1388,24 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       return
     case 'mount:source': {
       const sameFile = st.source?.filePath === msg.filePath
+      const jump = st.codeJump && st.codeJump.filePath === msg.filePath ? st.codeJump : null
+      /* a file the person did not navigate to (a new selection) ends the trail */
+      const last = st.codeTrail[st.codeTrail.length - 1]
+      const keepTrail = jump !== null || last === undefined || last.filePath === msg.filePath
       store.patchMountFrame(frameId, {
         source: {
           filePath: msg.filePath,
           language: msg.language,
           content: msg.content,
-          highlightLine: msg.highlightLine,
+          highlightLine: jump ? jump.line : msg.highlightLine,
           sha256: msg.sha256,
           readOnly: msg.readOnly,
           ...(msg.modified !== undefined ? { modified: msg.modified } : {}),
           ...(msg.applyEndpoint ? { applyEndpoint: msg.applyEndpoint } : {}),
         },
+        sourceCache: cacheSource(st.sourceCache, msg.filePath, msg.content),
+        codeJump: jump ? null : st.codeJump,
+        ...(keepTrail ? {} : { codeTrail: [] }),
         ...(sameFile ? {} : { sourceStatus: 'idle', sourceMessage: null, sourceDiff: null }),
       })
       return
@@ -1342,6 +1418,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       const cur = st.source
       store.patchMountFrame(frameId, {
         source: cur ? { ...cur, content: asked.content, sha256: msg.sha256 } : cur,
+        sourceCache: cacheSource(st.sourceCache, asked.filePath, asked.content),
         sourceStatus: 'applied',
         sourceMessage: null,
         sourceDiff: msg.diff && msg.diff.trim().length > 0 ? msg.diff : null,

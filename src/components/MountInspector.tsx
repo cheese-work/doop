@@ -1,9 +1,21 @@
 import { useStore } from '../lib/store'
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { highlightKotlin, type KotlinTokenKind } from '../lib/kotlinHighlight'
+import {
+  buildSymbolMap,
+  formatBreadcrumb,
+  identifierAt,
+  resolveDefinition,
+  fileBase,
+  type SymbolMap,
+} from '../lib/mountCodeNav'
 import { mountDraftKey, mountSourceKey, useMountDrafts } from '../lib/mountDrafts'
 import {
   applyMountSource,
   findMountNode,
+  goBackFromDefinition,
+  goToDefinition,
+  goToTrailEntry,
   groupMountProps,
   isOwnershipRefusal,
   mountEditRefusal,
@@ -369,6 +381,56 @@ function PropControl({
   )
 }
 
+const TOKEN_CLASS: Record<KotlinTokenKind, string> = {
+  plain: 'text-ink-soft',
+  keyword: 'text-brand',
+  annotation: 'text-warning-ink',
+  type: 'text-success-ink',
+  composable: 'text-success-ink',
+  function: 'text-ink',
+  modifier: 'text-warning-ink',
+  string: 'text-accent-ink',
+  number: 'text-brand',
+  comment: 'text-ink-faint',
+}
+const DEFINES = new Set(['fun', 'class', 'object', 'interface'])
+const isKotlinSource = (source: { language: string; filePath: string }) =>
+  source.language === 'kotlin' || /\.kts?$/.test(source.filePath)
+
+/** The highlighted copy of the source that sits under the transparent editor. Calls that resolve to a definition are marked. */
+function SyntaxLayer({ text, symbols, filePath }: { text: string; symbols: SymbolMap; filePath: string }) {
+  const lines = useMemo(() => highlightKotlin(text), [text])
+  return (
+    <>
+      {lines.map((tokens, row) => {
+        let defines = false
+        return (
+          <Fragment key={row}>
+            {tokens.map((token, col) => {
+              const jump =
+                !defines &&
+                (token.kind === 'composable' || token.kind === 'function' || token.kind === 'type') &&
+                resolveDefinition(symbols, token.text, filePath) !== null
+              if (token.kind === 'keyword' && DEFINES.has(token.text)) defines = true
+              return (
+                <span
+                  key={col}
+                  data-token={token.kind}
+                  data-jump={jump || undefined}
+                  className={`${TOKEN_CLASS[token.kind]}${jump ? ' underline decoration-dotted underline-offset-2' : ''}`}
+                >
+                  {token.text}
+                </span>
+              )
+            })}
+            {row < lines.length - 1 ? '\n' : null}
+          </Fragment>
+        )
+      })}
+    </>
+  )
+}
+
 const CODE_LINE_HEIGHT = 16
 const CODE_PAD = 6
 
@@ -383,6 +445,11 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   const area = useRef<HTMLTextAreaElement>(null)
   const gutterInner = useRef<HTMLDivElement>(null)
   const highlightTrack = useRef<HTMLDivElement>(null)
+  const syntaxTrack = useRef<HTMLDivElement>(null)
+  const components = useStore((s) => s.mountFrames[frameId]?.components)
+  const sourceCache = useStore((s) => s.mountFrames[frameId]?.sourceCache)
+  const trail = useStore((s) => s.mountFrames[frameId]?.codeTrail)
+  const symbols = useMemo(() => buildSymbolMap(components ?? [], sourceCache ?? {}), [components, sourceCache])
   const line = source?.highlightLine ?? null
   const anchorKey = `${source?.filePath ?? ''}:${line ?? ''}`
   const [cursor, setCursor] = useState<{ key: string; line: number } | null>(null)
@@ -402,6 +469,8 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
       const shift = `translateY(${-nextTop}px)`
       if (gutterInner.current) gutterInner.current.style.transform = shift
       if (highlightTrack.current) highlightTrack.current.style.transform = shift
+      if (syntaxTrack.current)
+        syntaxTrack.current.style.transform = `translate(${-area.current.scrollLeft}px, ${-nextTop}px)`
     }
   }, [line, source?.filePath])
 
@@ -418,6 +487,16 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   const lineCount = Math.max(1, shown.split('\n').length)
   const rawActive = cursorLine ?? line
   const activeLine = rawActive !== null ? Math.min(Math.max(1, rawActive), lineCount) : null
+
+  const kotlin = isKotlinSource(source)
+  /** Cmd/Ctrl+click, or any click when the file is read-only (browse mode), jumps to the symbol under the caret. */
+  const jumpFromClick = (e: React.MouseEvent<HTMLTextAreaElement>) => {
+    if (!(e.metaKey || e.ctrlKey || source.readOnly)) return
+    const el = e.currentTarget
+    const offset = typeof el.selectionStart === 'number' ? el.selectionStart : 0
+    const name = identifierAt(el.value, offset)
+    if (name && goToDefinition(frameId, name, el.value.slice(0, offset).split('\n').length)) e.preventDefault()
+  }
 
   const syncCursor = (el: HTMLTextAreaElement) => {
     const pos = typeof el.selectionStart === 'number' ? el.selectionStart : 0
@@ -437,6 +516,44 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
           {activeLine ? `:${activeLine}` : ''}
         </span>
       </div>
+      {trail && trail.length > 1 && (
+        <div className="mb-1.5 flex items-center gap-1.5 text-caption">
+          <Button
+            data-testid="mount-source-back"
+            variant="bare"
+            size="pill"
+            aria-label="Back to previous definition"
+            onClick={() => goBackFromDefinition(frameId)}
+          >
+            Back
+          </Button>
+          <div
+            data-testid="mount-source-breadcrumb"
+            className="min-w-0 flex-1 truncate font-mono text-ink-faint"
+            title={formatBreadcrumb(trail)}
+          >
+            {trail.map((entry, idx) => (
+              <Fragment key={idx}>
+                {idx > 0 && <span aria-hidden="true"> → </span>}
+                {idx < trail.length - 1 ? (
+                  <Button
+                    variant="bare"
+                    size="inline"
+                    className="font-mono text-caption hover:text-ink"
+                    onClick={() => goToTrailEntry(frameId, idx)}
+                  >
+                    {fileBase(entry.filePath)}:{entry.line}
+                  </Button>
+                ) : (
+                  <span className="text-ink-soft">
+                    {fileBase(entry.filePath)}:{entry.line}
+                  </span>
+                )}
+              </Fragment>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="relative flex min-h-[380px] flex-1 overflow-hidden rounded-control border border-line-soft bg-sub">
         <div
           data-testid="mount-source-gutter"
@@ -478,6 +595,23 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
               />
             )}
           </div>
+          {kotlin && (
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+              <div
+                ref={syntaxTrack}
+                data-testid="mount-source-syntax"
+                className="font-mono text-caption"
+                style={{
+                  lineHeight: `${CODE_LINE_HEIGHT}px`,
+                  padding: `${CODE_PAD}px 8px`,
+                  whiteSpace: 'pre',
+                  tabSize: 2,
+                }}
+              >
+                <SyntaxLayer text={shown} symbols={symbols} filePath={source.filePath} />
+              </div>
+            </div>
+          )}
           <Textarea
             variant="bare"
             ref={area}
@@ -491,7 +625,10 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
               useMountDrafts.getState().setSourceDraft(frameId, source.filePath, e.target.value)
               syncCursor(e.currentTarget)
             }}
-            onClick={(e) => syncCursor(e.currentTarget)}
+            onClick={(e) => {
+              syncCursor(e.currentTarget)
+              jumpFromClick(e)
+            }}
             onKeyUp={(e) => syncCursor(e.currentTarget)}
             onSelect={(e) => syncCursor(e.currentTarget)}
             onKeyDown={(e) => {
@@ -501,8 +638,10 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
               const shift = `translateY(${-e.currentTarget.scrollTop}px)`
               if (gutterInner.current) gutterInner.current.style.transform = shift
               if (highlightTrack.current) highlightTrack.current.style.transform = shift
+              if (syntaxTrack.current)
+                syntaxTrack.current.style.transform = `translate(${-e.currentTarget.scrollLeft}px, ${-e.currentTarget.scrollTop}px)`
             }}
-            className="absolute inset-0 block h-full w-full resize-none font-mono text-caption"
+            className={`absolute inset-0 block h-full w-full resize-none font-mono text-caption${kotlin ? ' text-transparent caret-ink selection:bg-brand/25' : ''}`}
             style={{ lineHeight: `${CODE_LINE_HEIGHT}px`, padding: `${CODE_PAD}px 8px`, whiteSpace: 'pre', tabSize: 2 }}
           />
         </div>
