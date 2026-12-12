@@ -10,14 +10,17 @@ import {
   registerMountWindow,
   sendToMount,
   setMountEnv,
+  setMountViewportCrop,
   setMountPlayback,
   updateMountInlineTextEdit,
   type MountBadge,
   type MountBounds,
   type MountInlineEdit,
   type MountNode,
+  type MountViewportCrop,
 } from '../lib/neutralMountBridge'
 import { counterZoom } from '../lib/layoutZoom'
+import { computeMountViewportCrop, sameMountViewportCrop } from '../lib/mountViewportCrop'
 import { cn } from '@/lib/utils'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
@@ -66,6 +69,75 @@ export function useMountDetection(frameId: string, html: string): string | null 
   return url
 }
 
+/* the camera has to hold still this long before a deep-zoom crop is worked out: nothing renders while it moves */
+const CROP_SETTLE_MS = 120
+
+/**
+ * The deep-zoom crop of a mount that advertises `viewportCrop`: worked out from where the frame is on screen
+ * once the camera settles (never during a pan or wheel gesture, and never through React state while it moves),
+ * sent to the mount only when the quantized rect or scale changes, and `null` again at 400% and below.
+ */
+function useMountViewportCrop(
+  frameId: string,
+  surface: HTMLElement | null,
+  width: number,
+  height: number,
+  enabled: boolean,
+  layoutZoom: number | undefined,
+): MountViewportCrop | null {
+  const [crop, setCrop] = useState<MountViewportCrop | null>(null)
+  const sent = useRef<MountViewportCrop | null>(null)
+  const ready = useStore((s) => s.mountFrames[frameId]?.ready ?? false)
+  const supported = useStore((s) => s.mountFrames[frameId]?.capabilities.includes('viewportCrop') ?? false)
+  const active = enabled && ready && supported && surface !== null
+  useEffect(() => {
+    const drop = () => {
+      if (!sent.current) return
+      /* a mount that is still ready and able gets the whole frame back */
+      if (enabled && ready && supported) setMountViewportCrop(frameId, null)
+      sent.current = null
+      setCrop(null)
+    }
+    if (!active || !surface) {
+      drop()
+      return
+    }
+    /* the whole frame's box, which the surface's parent always is, crop or not */
+    const frameEl = surface.parentElement
+    if (!frameEl) return
+    const settle = () => {
+      const rect = frameEl.getBoundingClientRect()
+      const stageEl = frameEl.closest('.stage')
+      const stageRect = stageEl
+        ? stageEl.getBoundingClientRect()
+        : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight }
+      const next =
+        width > 0 && rect.width > 0
+          ? computeMountViewportCrop({
+              frameRect: { x: 0, y: 0, width, height },
+              viewport: { x: rect.left - stageRect.left, y: rect.top - stageRect.top, zoom: rect.width / width },
+              stage: { width: stageRect.width, height: stageRect.height },
+            })
+          : null
+      if (sameMountViewportCrop(next, sent.current)) return
+      if (!setMountViewportCrop(frameId, next)) return
+      sent.current = next
+      setCrop(next)
+    }
+    let timer = window.setTimeout(settle, CROP_SETTLE_MS)
+    const unsub = useStore.subscribe((s, prev) => {
+      if (s.viewport === prev.viewport) return
+      window.clearTimeout(timer)
+      timer = window.setTimeout(settle, CROP_SETTLE_MS)
+    })
+    return () => {
+      unsub()
+      window.clearTimeout(timer)
+    }
+  }, [frameId, surface, width, height, active, enabled, ready, supported, layoutZoom])
+  return crop
+}
+
 /**
  * The live mount: a sandboxed iframe on the declared URL. `register` ties its window to the frame so the
  * bridge can accept its messages (matched on `event.source`) and send to it.
@@ -78,6 +150,7 @@ export function NeutralMountFrame({
   height,
   layoutZoom,
   register = true,
+  cropEnabled = true,
   onLoad,
   className,
   style,
@@ -90,6 +163,8 @@ export function NeutralMountFrame({
   layoutZoom?: number
   /** False for a second view of the same frame (the player): it plays, and takes no part in the bridge. */
   register?: boolean
+  /** False where the frame's on-screen box is not its design box scaled (a rotated frame): no deep-zoom crop. */
+  cropEnabled?: boolean
   onLoad?: () => void
   className?: string
   style?: CSSProperties
@@ -100,6 +175,8 @@ export function NeutralMountFrame({
     const scale = Math.min(4, Math.max(1, Math.round((layoutZoom ?? 1) * 2) / 2))
     sendToMount(frameId, { type: 'host:setRenderScale', scale })
   }, [frameId, ready, layoutZoom, register])
+  const [surface, setSurface] = useState<HTMLDivElement | null>(null)
+  const crop = useMountViewportCrop(frameId, surface, width, height, register && cropEnabled, layoutZoom)
   const ref = useCallback(
     (el: HTMLIFrameElement | null) => {
       if (register) {
@@ -111,31 +188,41 @@ export function NeutralMountFrame({
   )
   return (
     <>
-      <iframe
-        ref={ref}
-        data-testid="neutral-extension-mount"
-        data-mount-frame={frameId}
-        title={title}
-        src={url}
-        sandbox="allow-scripts allow-same-origin allow-forms"
-        className={cn('block border-none bg-white', className)}
-        onLoad={(e) => {
-          if (register) {
-            registerMountWindow(frameId, e.currentTarget.contentWindow)
-            sendToMount(frameId, { type: 'host:requestTree' })
-          }
-          onLoad?.()
-        }}
-        style={{
-          width,
-          height,
-          ...(layoutZoom
-            ? { zoom: counterZoom(layoutZoom), transform: `scale(${layoutZoom})` }
-            : null),
-          transformOrigin: '0 0',
-          ...style,
-        }}
-      />
+      {/* always the iframe's parent, so a crop moves the box and never reloads the document */}
+      <div
+        ref={setSurface}
+        data-testid="neutral-mount-viewport"
+        style={
+          crop
+            ? { position: 'absolute', left: crop.x, top: crop.y, width: crop.width, height: crop.height }
+            : { width, height }
+        }
+      >
+        <iframe
+          ref={ref}
+          data-testid="neutral-extension-mount"
+          data-mount-frame={frameId}
+          data-mount-crop={crop ? `${crop.x},${crop.y},${crop.width},${crop.height}@${crop.scale}` : undefined}
+          title={title}
+          src={url}
+          sandbox="allow-scripts allow-same-origin allow-forms"
+          className={cn('block border-none bg-white', className)}
+          onLoad={(e) => {
+            if (register) {
+              registerMountWindow(frameId, e.currentTarget.contentWindow)
+              sendToMount(frameId, { type: 'host:requestTree' })
+            }
+            onLoad?.()
+          }}
+          style={{
+            width: crop ? crop.width : width,
+            height: crop ? crop.height : height,
+            ...(layoutZoom ? { zoom: counterZoom(layoutZoom), transform: `scale(${layoutZoom})` } : null),
+            transformOrigin: '0 0',
+            ...style,
+          }}
+        />
+      </div>
       {register && <MountLoading ready={ready} />}
     </>
   )
@@ -174,7 +261,10 @@ export function HtmlCssBadgeIcon({ size = 12 }: { size?: number }) {
         <path d="M2 3h9.5v16.2L6.75 21 2 19.2V3z" fill="#E34F26" />
         <path d="M12.5 3H22v16.2L17.25 21l-4.75-1.8V3z" fill="#1572B6" />
         <path d="M4.2 7h5.1v1.7H5.9v1.8h3.4v4.6l-2.55.9-2.55-.9v-2.1h1.7v.9l.85.3.85-.3v-1.7H4.2V7z" fill="#FFFFFF" />
-        <path d="M14.7 7h5.1v1.7h-3.4v1.8h3.4v4.6l-2.55.9-2.55-.9v-2.1h1.7v.9l.85.3.85-.3v-1.7h-3.4V7z" fill="#FFFFFF" />
+        <path
+          d="M14.7 7h5.1v1.7h-3.4v1.8h3.4v4.6l-2.55.9-2.55-.9v-2.1h1.7v.9l.85.3.85-.3v-1.7h-3.4V7z"
+          fill="#FFFFFF"
+        />
       </svg>
     </span>
   )
@@ -199,7 +289,7 @@ export function MountFrameBadge({ frameId, size }: { frameId: string; size?: num
 
 /** Leading frame-kind icon: Jetpack Compose (or mount badge) for mounted frames, HTML + CSS for HTML frames. */
 export function FrameKindBadge({ frameId, isMount, size = 12 }: { frameId: string; isMount: boolean; size?: number }) {
-  const badge = useStore((s) => (isMount ? s.mountFrames[frameId]?.badge ?? null : null))
+  const badge = useStore((s) => (isMount ? (s.mountFrames[frameId]?.badge ?? null) : null))
   if (isMount) return <MountBadgeIcon badge={badge ?? DEFAULT_COMPOSE_BADGE} size={size} />
   return <HtmlCssBadgeIcon size={size} />
 }

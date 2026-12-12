@@ -414,6 +414,8 @@
             width: 1,
             height: 1,
           })
+        } else if (m.type === 'host:setViewportCrop') {
+          window.cropLog = (window.cropLog || []).concat([m.crop])
         } else if (m.type === 'host:setPlayback') {
           window.lastPlayback = m
           window.playbackLog = (window.playbackLog || []).concat([m])

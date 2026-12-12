@@ -601,4 +601,83 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     )
     expect(await padding()).not.toBe(30)
   })
+
+  describe('(CHE-12553) deep-zoom viewport crop', () => {
+    const surfaceBox = async () => {
+      const el = (await page.$('[data-testid="mount-surface"]')) as ElementHandle<HTMLElement>
+      return (await el.boundingBox())!
+    }
+    const cropLog = () => mountDoc(() => (window as unknown as { cropLog?: unknown[] }).cropLog ?? [])
+    const reseed = async (caps: string) => {
+      await page.evaluate(() => window.mountHarness.clear())
+      await page.evaluate(
+        (frame) => window.mountHarness.seed(frame),
+        frameFor(`${fixtureUrl('neutralMountPage.html')}?caps=${caps}`) as never,
+      )
+      await page.waitForFunction(() => window.mountHarness.state().mount?.ready === true)
+    }
+
+    it('sends the exact visible frame-local bounds at 1600%, repositions the iframe under the pixel grid and restores null at 100%', async () => {
+      await reseed('viewportCrop')
+      expect(await cropLog()).toEqual([])
+      await page.evaluate(() => window.mountHarness.setZoom(16))
+      await page.waitForFunction(() =>
+        document.querySelector('[data-testid="neutral-extension-mount"]')?.hasAttribute('data-mount-crop'),
+      )
+      const sent = (await cropLog()) as ({
+        x: number
+        y: number
+        width: number
+        height: number
+        scale: number
+      } | null)[]
+      expect(sent).toHaveLength(1)
+      const crop = sent[0]!
+      /* the visible part, worked out here from the surface's own on-screen box: window 1400x900 */
+      const surface = await surfaceBox()
+      const vis = { x1: (1400 - surface.x) / 16, y1: (900 - surface.y) / 16 }
+      expect(crop).toEqual({
+        x: 0,
+        y: 0,
+        width: Math.min(400, Math.ceil(vis.x1 * 1.15)),
+        height: Math.min(300, Math.ceil(vis.y1 * 1.15)),
+        scale: 16,
+      })
+      /* the iframe sits where the crop is, in the frame's own coordinates */
+      const box = await iframeBox()
+      expect(box.x - surface.x).toBeCloseTo(crop.x * 16, 0)
+      expect(box.y - surface.y).toBeCloseTo(crop.y * 16, 0)
+      expect(box.width).toBeCloseTo(crop.width * 16, 0)
+      expect(box.height).toBeCloseTo(crop.height * 16, 0)
+      /* the grid and the overlay still span the whole frame */
+      const grid = (await (await page.$('[data-testid="mount-surface"] [data-pixel-grid="frame"]'))!.boundingBox())!
+      expect(grid.width).toBeCloseTo(surface.width, 0)
+      expect(grid.height).toBeCloseTo(surface.height, 0)
+      expect(errors).toEqual([])
+
+      /* hit-testing stays in whole-frame coordinates: the title is at (20..220, 30..70) */
+      await page.mouse.move(surface.x + 60 * 16, surface.y + 45 * 16)
+      await page.waitForFunction(() => window.mountHarness.state().mount?.hoverId === 'title')
+
+      /* back to 100%: the whole frame again */
+      await page.evaluate(() => window.mountHarness.setZoom(1))
+      await page.waitForFunction(
+        () => !document.querySelector('[data-testid="neutral-extension-mount"]')?.hasAttribute('data-mount-crop'),
+      )
+      expect(((await cropLog()) as unknown[]).at(-1)).toBeNull()
+      const whole = await iframeBox()
+      const frameBox = await surfaceBox()
+      expect(whole.x).toBeCloseTo(frameBox.x, 0)
+      expect(whole.width).toBeCloseTo(frameBox.width, 0)
+      expect(whole.height).toBeCloseTo(frameBox.height, 0)
+    })
+
+    it('never sends host:setViewportCrop to a mount that does not advertise viewportCrop', async () => {
+      await reseed('env')
+      await page.evaluate(() => window.mountHarness.setZoom(16))
+      await new Promise((r) => setTimeout(r, 500))
+      expect(await cropLog()).toEqual([])
+      expect(await page.$('[data-mount-crop]')).toBeNull()
+    })
+  })
 })

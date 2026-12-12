@@ -47,7 +47,6 @@ import { PixelGrid } from './PixelGrid'
 import {
   FrameKindBadge,
   MountControlBar,
-  MountFrameBadge,
   MountModeToggle,
   MountOverlay,
   NeutralMountFrame,
@@ -2147,6 +2146,7 @@ export const FrameView = memo(function FrameView({
                     width={frame.width}
                     height={frame.height}
                     layoutZoom={layoutZoom}
+                    cropEnabled={!frame.rotation}
                     onLoad={() => setMountLoaded(true)}
                   />
                 ) : (

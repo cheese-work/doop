@@ -17,11 +17,21 @@ export const MOUNT_META_NAME = 'doop-extension-mount'
 export type MountOwnership = 'LOCAL' | 'SHARED_COMPONENT' | 'REPEATED_INSTANCE' | 'SHARED_TOKEN' | 'COMPUTED'
 export type MountPropGroup = 'size_space' | 'visual' | 'typography' | 'text_layout'
 export type MountPropKind = 'text' | 'number' | 'color' | 'select'
-export type MountCapability = 'env' | 'playback'
+export type MountCapability = 'env' | 'playback' | 'viewportCrop'
 export type MountTheme = 'light' | 'dark'
 export type MountStackCategory = 'standard' | 'custom'
 export type MountStackArg = string | number | boolean | null
 export type MountStackArgs = Record<string, MountStackArg>
+
+/** The part of a frame a deep-zoomed mount draws: frame-local design px, whole numbers, inside the frame. */
+export interface MountViewportCrop {
+  x: number
+  y: number
+  width: number
+  height: number
+  /** the settled camera zoom, 4..16 */
+  scale: number
+}
 
 export interface MountStackCatalogItem {
   id: string
@@ -266,11 +276,13 @@ export type HostToMount =
   | { type: 'host:captureSnapshot'; reqId: string; scale: number }
   /** ask the mount to supersample its backing surface at `scale` (1..4) while keeping 1x CSS layout */
   | { type: 'host:setRenderScale'; scale: number }
+  /** only to a mount that advertises `viewportCrop`: draw just this frame-local rect at `scale` (4..16), or the whole frame on `null` */
+  | { type: 'host:setViewportCrop'; crop: MountViewportCrop | null }
 
 const OWNERSHIPS: readonly string[] = ['LOCAL', 'SHARED_COMPONENT', 'REPEATED_INSTANCE', 'SHARED_TOKEN', 'COMPUTED']
 const GROUPS: readonly string[] = ['size_space', 'visual', 'typography', 'text_layout']
 const KINDS: readonly string[] = ['text', 'number', 'color', 'select']
-const CAPABILITIES: readonly MountCapability[] = ['env', 'playback']
+const CAPABILITIES: readonly MountCapability[] = ['env', 'playback', 'viewportCrop']
 const MAX_NODES = 5000
 const MAX_DEPTH = 64
 const MAX_SOURCE_CHARS = 1_000_000
@@ -1141,6 +1153,21 @@ export function setMountEnv(frameId: string, patch: { theme?: MountTheme; fontSc
     ...(patch.theme !== undefined ? { theme: next.theme } : {}),
     ...(patch.fontScale !== undefined ? { fontScale: next.fontScale } : {}),
   })
+}
+
+const validCrop = (c: MountViewportCrop) =>
+  [c.x, c.y].every((v) => num(v) && v >= 0) &&
+  [c.width, c.height].every((v) => num(v) && v > 0) &&
+  num(c.scale) &&
+  c.scale >= 1 &&
+  c.scale <= 16
+
+/** Ask a mount for a deep-zoom crop (or the whole frame on `null`). Fails closed: a mount without `viewportCrop` never gets it. */
+export function setMountViewportCrop(frameId: string, crop: MountViewportCrop | null): boolean {
+  const st = useStore.getState().mountFrames[frameId]
+  if (!st || !st.capabilities.includes('viewportCrop')) return false
+  if (crop && !validCrop(crop)) return false
+  return sendToMount(frameId, { type: 'host:setViewportCrop', crop })
 }
 
 /** Control live animation playback when the mount advertises `"playback"`. */
