@@ -19,6 +19,7 @@ import {
   sourceRefBasename,
   type ExternalRendererFrameState,
 } from '../lib/externalRendererUi'
+import { buildSourceRefTree, sourceRefAncestorIds, type SourceRefTreeNode } from '../lib/layerTree'
 import { layerPlacement } from '../lib/frameBridge'
 import { currentPageCanvas, usePageCanvas } from '../lib/pages'
 import { PagesPanel, sectionHeading } from './PagesPanel'
@@ -184,18 +185,22 @@ function targetOf(row: VisibleRow, place: DropPlace): DropTarget {
   return { selector: row.kind === 'frame' ? 'body' : row.node.selector, place }
 }
 
+/** Nested by the worker's `parentNodeId`; a flat list (older worker) stays flat. */
 function externalRendererLayerNodes(state: ExternalRendererFrameState): LayerNode[] {
-  return state.sourceRefs.map((ref) => ({
-    selector: externalRendererSelectorForNode(ref.nodeId),
-    tag: ref.composable,
-    label: ref.composable,
-    detail: `${sourceRefBasename(ref.file)}:${ref.line}`,
+  const toNode = (n: SourceRefTreeNode): LayerNode => ({
+    selector: externalRendererSelectorForNode(n.ref.nodeId),
+    tag: n.ref.composable,
+    label: n.ref.composable,
+    detail: `${sourceRefBasename(n.ref.file)}:${n.ref.line}`,
     kind: 'box',
     hidden: false,
     locked: false,
-    children: [],
-  }))
+    children: n.children.map(toNode),
+  })
+  return buildSourceRefTree(state.sourceRefs).map(toNode)
 }
+
+export { externalRendererLayerNodes as rendererLayerNodes }
 
 /** The tree's lines. `frames` is the page's paint order, back to front; the
  *  list runs the other way, so the frame in front is at the top. */
@@ -317,10 +322,15 @@ export function LayersPanel({
     if (selectedElement) {
       const { frameId, selector } = selectedElement
       const frame = frames.find((f) => f.id === frameId)
-      const above = frame ? (ancestorsOf(frameTree(frame), selector) ?? []) : []
+      const externalRenderer = externalRendererFramesById[frameId]
+      const nodeId = parseExternalRendererNodeId(selector)
+      const aboveSelectors =
+        externalRenderer && nodeId
+          ? sourceRefAncestorIds(externalRenderer.sourceRefs, nodeId).map(externalRendererSelectorForNode)
+          : (frame && !externalRenderer ? (ancestorsOf(frameTree(frame), selector) ?? []) : []).map((n) => n.selector)
       setExpanded((prev) => {
         const next = new Set(prev).add(frameId)
-        for (const node of above) next.add(rowKey(frameId, node.selector))
+        for (const sel of aboveSelectors) next.add(rowKey(frameId, sel))
         return next
       })
     }

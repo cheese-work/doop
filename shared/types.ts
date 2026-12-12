@@ -616,6 +616,8 @@ export interface SourceRef {
   boundsPx: BoundsPx
   imageWidthPx: number
   imageHeightPx: number
+  /** `nodeId` of the enclosing layer; `null`/omitted for a root or a flat (legacy) ref. */
+  parentNodeId?: string | null
 }
 
 /** A comment pinned to a specific element inside a frame, to a frame as a

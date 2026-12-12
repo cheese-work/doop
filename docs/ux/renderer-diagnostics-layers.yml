@@ -1,0 +1,33 @@
+# UI admission sheet for the Renderer diagnostics drawer and the nested Layers tree.
+# Design-lock waiver approved for this one slice only (decision 07887352-4ac9-48ce-b66e-b93d4fe6cec6,
+# answer quote comment 01a25d83-6c8c-73ed-b683-b6e08c498941).
+issue: renderer-diagnostics-layers
+design: waiver 01a25d83-6c8c-73ed-b683-b6e08c498941
+pages:
+  - id: renderer-diagnostics-drawer
+    url: /c/<canvas-id> (Connect External Renderer modal, Diagnostics button)
+    keep:
+      - external-renderer-dialog
+      - canvas-stage
+      - frame-comments-layer
+    change:
+      - renderer-diagnostics-open-btn: 'Diagnostics button in the Connect External Renderer dialog opening the drawer'
+      - renderer-diagnostics-drawer: 'Right-hand Sheet listing the last 10 renders, newest first'
+      - renderer-diagnostics-entry: 'Per render: OK/Failed badge, preview, time, traceId, error note, file:line severity message rows'
+      - renderer-diagnostics-timings: 'Sync, PSI scan, Compile, Render, Total reload, Heap, Cache and Conflicts'
+      - renderer-diagnostics-copy: 'One-click Copy diagnostic bundle button (disabled when nothing is recorded)'
+      - renderer-diagnostics-empty: 'Empty state: No renders recorded yet.'
+    remove: []
+  - id: nested-layers-tree
+    url: /c/<canvas-id> (Layers panel, external renderer frame)
+    keep:
+      - layers-panel-rows
+      - frame-comments-layer
+      - frame-viewport-zoom
+    change:
+      - nested-layer-rows: 'Renderer layers nest under their parent (parentNodeId); a flat list stays flat'
+      - ancestor-auto-expand: 'Selecting a deep layer opens every ancestor row'
+      - overlap-cycling: 'Repeated click at the same point selects the next layer behind; a new point restarts at the front-most'
+      - hover-bounds: 'Hovering a row or the canvas outlines the layer bounds'
+      - source-ref-annotation: 'One-click comment carries the exact sourceRef, parentNodeId included, readable over MCP'
+    remove: []

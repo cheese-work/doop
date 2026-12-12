@@ -1101,12 +1101,18 @@ export {
   HealthResponseSchema,
   PreviewCatalogEntrySchema,
   PreviewsResponseSchema,
+  RenderErrorResponseSchema,
   RenderResponseSchema,
+  TelemetryRecordSchema,
   TokenPayloadSchema,
+  type ErrorSummary,
   type HealthResponse,
   type PreviewCatalogEntry,
   type PreviewsResponse,
+  type RenderDiagnostic,
+  type RenderErrorResponse,
   type RenderResponse,
+  type TelemetryRecord,
   type ThemeMode,
   type TokenPayload,
 } from './externalRendererContract'
@@ -1115,6 +1121,8 @@ export {
   EXTERNAL_RENDERER_PROXY_BASE,
   createScopedRendererClient,
   hasCompleteFileDigests,
+  resolveSourceAtDisplayPoint,
+  resolveSourcesAtDisplayPoint,
   type ExternalRendererBridgeClient as ScopedRendererClient,
 } from './externalRendererBridge'
 export {
