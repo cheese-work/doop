@@ -1,5 +1,5 @@
 import type { z } from 'zod'
-import { externalRendererImageBox } from './cooperUi'
+import { externalRendererImageBox } from './externalRendererUi'
 import {
   HealthResponseSchema,
   OverrideRequestSchema,
@@ -23,7 +23,7 @@ import {
   type RenderResponse,
   type SourceRef,
   type TokenPayload,
-} from './cooperContract.ts'
+} from './externalRendererContract.ts'
 
 export type NonEditablePatchOutcome = Exclude<PatchOutcome, 'OWNED'>
 
@@ -38,17 +38,22 @@ export interface NonEditableOverrideBadge {
 export type OverrideResult =
   { ok: true; response: OverrideResponse } | { ok: false; badge: NonEditableOverrideBadge; response: OverrideResponse }
 
-export type CooperBridgeErrorCode = 'TIMEOUT' | 'NETWORK_ERROR' | 'HTTP_ERROR' | 'INVALID_SCHEMA'
+export type ExternalRendererBridgeErrorCode = 'TIMEOUT' | 'NETWORK_ERROR' | 'HTTP_ERROR' | 'INVALID_SCHEMA'
 
-export class CooperBridgeError extends Error {
-  readonly code: CooperBridgeErrorCode
+export class ExternalRendererBridgeError extends Error {
+  readonly code: ExternalRendererBridgeErrorCode
   readonly httpStatus?: number
   /** Structured diagnostics from a failed render body, when the worker sent them. */
   readonly renderError?: RenderErrorResponse
 
-  constructor(code: CooperBridgeErrorCode, message: string, httpStatus?: number, renderError?: RenderErrorResponse) {
+  constructor(
+    code: ExternalRendererBridgeErrorCode,
+    message: string,
+    httpStatus?: number,
+    renderError?: RenderErrorResponse,
+  ) {
     super(message)
-    this.name = 'CooperBridgeError'
+    this.name = 'ExternalRendererBridgeError'
     this.code = code
     this.httpStatus = httpStatus
     if (renderError) this.renderError = renderError
@@ -160,13 +165,13 @@ export function toNonEditableOverrideBadge(
   }
 }
 
-export interface CooperBridgeClientOptions {
+export interface ExternalRendererBridgeClientOptions {
   baseUrl: string
   fetchImpl?: typeof fetch
   timeoutMs?: number
 }
 
-export interface CooperBridgeClient {
+export interface ExternalRendererBridgeClient {
   health(): Promise<HealthResponse>
   previews(): Promise<PreviewsResponse>
   render(request: RenderRequest): Promise<RenderResponse>
@@ -194,10 +199,10 @@ export interface ScopedRendererClientOptions {
   getActiveCanvasId?: () => string | undefined
 }
 
-export function createScopedRendererClient(options: ScopedRendererClientOptions): CooperBridgeClient {
+export function createScopedRendererClient(options: ScopedRendererClientOptions): ExternalRendererBridgeClient {
   const canvasId = options.canvasId?.trim()
   if (!canvasId) {
-    throw new CooperBridgeError('HTTP_ERROR', 'External renderer connection is missing canvas scope.')
+    throw new ExternalRendererBridgeError('HTTP_ERROR', 'External renderer connection is missing canvas scope.')
   }
   const baseFetch = options.fetchImpl ?? globalThis.fetch
   const scopedFetch: typeof fetch = (input, init) => {
@@ -205,7 +210,7 @@ export function createScopedRendererClient(options: ScopedRendererClientOptions)
       const active = options.getActiveCanvasId()
       if (!active || active !== canvasId) {
         return Promise.reject(
-          new CooperBridgeError('HTTP_ERROR', 'Active canvas changed; cancelled external renderer request.'),
+          new ExternalRendererBridgeError('HTTP_ERROR', 'Active canvas changed; cancelled external renderer request.'),
         )
       }
     }
@@ -213,7 +218,7 @@ export function createScopedRendererClient(options: ScopedRendererClientOptions)
     headers.set('X-Canvas-Id', canvasId)
     return baseFetch(input, { ...init, headers })
   }
-  return createCooperBridgeClient({
+  return createExternalRendererBridgeClient({
     baseUrl: options.baseUrl ?? EXTERNAL_RENDERER_PROXY_BASE,
     fetchImpl: scopedFetch,
     timeoutMs: options.timeoutMs,
@@ -229,7 +234,7 @@ function parseSchema<T>(
   if (!parsed.success) {
     const first = parsed.error.issues[0]
     const detail = first ? `${first.path.join('.') || '<root>'}: ${first.message}` : 'schema validation failed'
-    throw new CooperBridgeError('INVALID_SCHEMA', `${label} failed schema validation: ${detail}`)
+    throw new ExternalRendererBridgeError('INVALID_SCHEMA', `${label} failed schema validation: ${detail}`)
   }
   return parsed.data
 }
@@ -238,11 +243,17 @@ async function readJsonResponse(res: Response, label: string): Promise<unknown> 
   try {
     return await res.json()
   } catch {
-    throw new CooperBridgeError('INVALID_SCHEMA', `${label} returned non-JSON response (${res.status})`, res.status)
+    throw new ExternalRendererBridgeError(
+      'INVALID_SCHEMA',
+      `${label} returned non-JSON response (${res.status})`,
+      res.status,
+    )
   }
 }
 
-export function createCooperBridgeClient(options: CooperBridgeClientOptions): CooperBridgeClient {
+export function createExternalRendererBridgeClient(
+  options: ExternalRendererBridgeClientOptions,
+): ExternalRendererBridgeClient {
   const baseUrl = options.baseUrl.replace(/\/+$/, '')
   const fetchFn = options.fetchImpl ?? globalThis.fetch
   async function requestRaw(path: string, init: RequestInit, label: string): Promise<Response> {
@@ -261,12 +272,12 @@ export function createCooperBridgeClient(options: CooperBridgeClientOptions): Co
       })
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
-        throw new CooperBridgeError('TIMEOUT', `${label} timed out after ${pathTimeoutMs}ms`)
+        throw new ExternalRendererBridgeError('TIMEOUT', `${label} timed out after ${pathTimeoutMs}ms`)
       }
       if (err instanceof Error && err.name === 'AbortError') {
-        throw new CooperBridgeError('TIMEOUT', `${label} timed out after ${pathTimeoutMs}ms`)
+        throw new ExternalRendererBridgeError('TIMEOUT', `${label} timed out after ${pathTimeoutMs}ms`)
       }
-      throw new CooperBridgeError(
+      throw new ExternalRendererBridgeError(
         'NETWORK_ERROR',
         `${label} network error: ${err instanceof Error ? err.message : String(err)}`,
       )
@@ -280,7 +291,7 @@ export function createCooperBridgeClient(options: CooperBridgeClientOptions): Co
     if (!res.ok) {
       const body = await res.json().catch(() => null)
       const detail = RenderErrorResponseSchema.safeParse(body)
-      throw new CooperBridgeError(
+      throw new ExternalRendererBridgeError(
         'HTTP_ERROR',
         `${label} failed with HTTP ${res.status}`,
         res.status,
@@ -314,7 +325,7 @@ export function createCooperBridgeClient(options: CooperBridgeClientOptions): Co
       const validated = parseSchema(OverrideRequestSchema, request, 'OverrideRequest')
       const res = await requestRaw('/override', { method: 'POST', body: JSON.stringify(validated) }, 'POST /override')
       if (!res.ok && res.status !== 409 && res.status !== 422) {
-        throw new CooperBridgeError('HTTP_ERROR', `POST /override failed with HTTP ${res.status}`, res.status)
+        throw new ExternalRendererBridgeError('HTTP_ERROR', `POST /override failed with HTTP ${res.status}`, res.status)
       }
       const json = await readJsonResponse(res, 'POST /override')
       const parsed = parseSchema(OverrideResponseSchema, json, 'OverrideResponse')
@@ -343,7 +354,7 @@ export function createCooperBridgeClient(options: CooperBridgeClientOptions): Co
         'POST /proof/export',
       )
       if (manifest.dirtyTree) {
-        throw new CooperBridgeError('HTTP_ERROR', 'POST /proof/export refused dirty working tree', 409)
+        throw new ExternalRendererBridgeError('HTTP_ERROR', 'POST /proof/export refused dirty working tree', 409)
       }
       return manifest
     },

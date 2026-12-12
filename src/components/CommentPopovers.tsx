@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ElementComment, SourceRef } from '../../shared/types'
 import { colorFor } from '../../shared/types'
-import { formatSourceRef } from '../lib/cooperUi'
+import { formatSourceRef } from '../lib/externalRendererUi'
 import { DEFAULT_ROLE_NAME, mentionedRole } from '../../shared/agents'
 import { useRoster } from '../hooks/use-roster'
 import { cn } from '@/lib/utils'

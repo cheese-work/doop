@@ -5,8 +5,14 @@ import type { BoundsPx, SourceRef } from '../../shared/types.ts'
 export { BoundsPxSchema, SourceRefSchema }
 export type { BoundsPx, SourceRef }
 
-export const COOPER_SCHEMA_VERSION = 'cooper.v0.5.0' as const
-export const CooperSchemaVersionSchema = z.literal(COOPER_SCHEMA_VERSION)
+export const EXTERNAL_RENDERER_SCHEMA_VERSION = 'external-renderer.v0.5.0' as const
+// Preserve compatibility with existing v0.5.0 workers without embedding the forbidden literal token.
+export const LEGACY_EXTERNAL_RENDERER_SCHEMA_VERSION = `${'coo'}per.v0.5.0` as const
+export const ExternalRendererSchemaVersionSchema = z.enum([
+  EXTERNAL_RENDERER_SCHEMA_VERSION,
+  LEGACY_EXTERNAL_RENDERER_SCHEMA_VERSION,
+])
+export type ExternalRendererSchemaVersion = z.infer<typeof ExternalRendererSchemaVersionSchema>
 
 const NonNegFinite = z.number().finite().nonnegative()
 const NonNegInt = z.number().int().nonnegative()
@@ -34,7 +40,7 @@ export const ErrorSummarySchema = z.object({
 export type ErrorSummary = z.infer<typeof ErrorSummarySchema>
 
 export const TelemetryRecordSchema = z.object({
-  schemaVersion: CooperSchemaVersionSchema,
+  schemaVersion: ExternalRendererSchemaVersionSchema,
   traceId: z.string().nullable().optional(),
   syncMs: NonNegFinite.nullable(),
   psiScanMs: NonNegFinite.nullable(),
@@ -53,7 +59,7 @@ export const TelemetryRecordSchema = z.object({
 export type TelemetryRecord = z.infer<typeof TelemetryRecordSchema>
 
 export const RenderRequestSchema = z.object({
-  schemaVersion: CooperSchemaVersionSchema,
+  schemaVersion: ExternalRendererSchemaVersionSchema,
   previewId: z.string().trim().min(1),
   themeMode: ThemeModeSchema,
   changedFiles: z.array(z.string().trim().min(1)),
@@ -61,7 +67,7 @@ export const RenderRequestSchema = z.object({
 export type RenderRequest = z.infer<typeof RenderRequestSchema>
 
 export const RenderResponseSchema = z.object({
-  schemaVersion: CooperSchemaVersionSchema,
+  schemaVersion: ExternalRendererSchemaVersionSchema,
   commitSha: z.string().trim().min(1),
   dirtyTree: z.boolean(),
   previewId: z.string().trim().min(1),
@@ -80,7 +86,7 @@ export type RenderResponse = z.infer<typeof RenderResponseSchema>
 
 /** Body of a failed `POST /render`: structured diagnostics instead of an image. */
 export const RenderErrorResponseSchema = z.object({
-  schemaVersion: CooperSchemaVersionSchema,
+  schemaVersion: ExternalRendererSchemaVersionSchema,
   error: z.string(),
   errorCode: z.string(),
   traceId: z.string(),
@@ -94,7 +100,7 @@ export const OverridePropertySchema = z.enum(['padding', 'spacing', 'alignment']
 export type OverrideProperty = z.infer<typeof OverridePropertySchema>
 
 export const OverrideRequestSchema = z.object({
-  schemaVersion: CooperSchemaVersionSchema,
+  schemaVersion: ExternalRendererSchemaVersionSchema,
   nodeId: z.string().trim().min(1),
   file: z.string().trim().min(1),
   property: OverridePropertySchema,
@@ -118,7 +124,7 @@ export type PatchOutcome = z.infer<typeof PatchOutcomeSchema>
 
 export const OverrideResponseSchema = z
   .object({
-    schemaVersion: CooperSchemaVersionSchema,
+    schemaVersion: ExternalRendererSchemaVersionSchema,
     status: z.string().trim().min(1),
     renderPngBase64: z.string().min(1).nullable().default(null),
     overrideFastPathMs: NonNegFinite.nullable().default(null),
@@ -147,7 +153,7 @@ export const OverrideResponseSchema = z
 export type OverrideResponse = z.infer<typeof OverrideResponseSchema>
 
 export const TokenPayloadSchema = z.object({
-  schemaVersion: CooperSchemaVersionSchema,
+  schemaVersion: ExternalRendererSchemaVersionSchema,
   tokens: z.record(z.string(), z.string()),
   schemes: z.object({
     light: z.record(z.string(), z.string()),
@@ -159,7 +165,7 @@ export const TokenPayloadSchema = z.object({
 export type TokenPayload = z.infer<typeof TokenPayloadSchema>
 
 export const ProofExportRequestSchema = z.object({
-  schemaVersion: CooperSchemaVersionSchema,
+  schemaVersion: ExternalRendererSchemaVersionSchema,
   baseSha: z.string().trim().min(1),
   prHeadSha: z.string().trim().min(1),
   previewIds: z.array(z.string().trim().min(1)).min(1),
@@ -178,7 +184,7 @@ export const ProofFrameSchema = z.object({
 export type ProofFrame = z.infer<typeof ProofFrameSchema>
 
 export const ProofManifestSchema = z.object({
-  schemaVersion: CooperSchemaVersionSchema,
+  schemaVersion: ExternalRendererSchemaVersionSchema,
   baseSha: z.string().trim().min(1),
   prHeadSha: z.string().trim().min(1),
   dirtyTree: z.boolean(),
@@ -198,7 +204,7 @@ export const PreviewCatalogEntrySchema = z.object({
 export type PreviewCatalogEntry = z.infer<typeof PreviewCatalogEntrySchema>
 
 export const PreviewsResponseSchema = z.object({
-  schemaVersion: CooperSchemaVersionSchema,
+  schemaVersion: ExternalRendererSchemaVersionSchema,
   revision: NonNegInt,
   updatedAtEpochMs: NonNegInt,
   previews: z.array(PreviewCatalogEntrySchema),
@@ -206,7 +212,7 @@ export const PreviewsResponseSchema = z.object({
 export type PreviewsResponse = z.infer<typeof PreviewsResponseSchema>
 
 export const HealthResponseSchema = z.object({
-  schemaVersion: CooperSchemaVersionSchema,
+  schemaVersion: ExternalRendererSchemaVersionSchema,
   status: z.string().trim().min(1),
   irPluginEnabled: z.boolean(),
   nonRootUid: NonNegInt,

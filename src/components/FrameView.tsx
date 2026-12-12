@@ -2,15 +2,15 @@ import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, use
 import { createPortal } from 'react-dom'
 import type { ElementComment, Frame, SourceRef } from '../../shared/types'
 import { canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
-import { resolveSourcesAtDisplayPoint } from '../lib/cooperBridge'
+import { resolveSourcesAtDisplayPoint } from '../lib/externalRendererBridge'
 import { nextCycledHit, type CycleState } from '../lib/layerTree'
 import {
-  cooperSelectorForNode,
+  externalRendererSelectorForNode,
   formatSourceRef,
-  parseCooperNodeId,
+  parseExternalRendererNodeId,
   renderComposeDataUrl,
   sourceRefDisplayRect,
-} from '../lib/cooperUi'
+} from '../lib/externalRendererUi'
 import { isCanvasElement } from '../lib/drawing'
 import { isLayerLocked, standaloneSelector } from '../lib/layerEdits'
 import { documentRect } from '../lib/frameBleed'
@@ -309,7 +309,7 @@ export const FrameView = memo(function FrameView({
   const select = useStore((s) => s.select)
   const flash = useStore((s) => s.flashes[frame.id])
   const stream = useStore((s) => s.streams[frame.id])
-  const cooperFrame = useStore((s) => s.cooperFrames[frame.id] ?? null)
+  const externalFrame = useStore((s) => s.externalRendererFramesById[frame.id] ?? null)
   const isExternalStale = useStore(
     (s) =>
       (s.externalRendererFrameId === frame.id || s.externalRendererFrameIds.includes(frame.id)) &&
@@ -341,7 +341,7 @@ export const FrameView = memo(function FrameView({
      text save arrives on a delay and a removed iframe's message is dropped, so there is no safe moment to
      release it. Frames nobody edited (the bulk of a canvas) are still culled. */
   const [everEdited, setEverEdited] = useState(false)
-  const keepIframe = !cooperFrame && (mounted || everEdited)
+  const keepIframe = !externalFrame && (mounted || everEdited)
   /* after exiting edit mode, hold renders until the final serialized HTML
      lands in the store — otherwise a stale post would morph the edit away */
   const [suspendPost, setSuspendPost] = useState(false)
@@ -420,7 +420,7 @@ export const FrameView = memo(function FrameView({
       mode === 'move' &&
       probeOnClick &&
       !skipElement &&
-      !cooperFrame &&
+      !externalFrame &&
       elementMove.start(
         e,
         (press, move, released) => {
@@ -1042,21 +1042,21 @@ export const FrameView = memo(function FrameView({
   const hoverAt = useRef<{ x: number; y: number } | null>(null)
   /* where the last Compose pick landed, so a repeat click at the same point steps to the layer behind */
   const cycleState = useRef<CycleState | null>(null)
-  function cooperHitsAt(at: { x: number; y: number }): SourceRef[] {
-    if (!cooperFrame) return []
+  function externalRendererHitsAt(at: { x: number; y: number }): SourceRef[] {
+    if (!externalFrame) return []
     return resolveSourcesAtDisplayPoint(
       at.x,
       at.y,
       frame.width,
       frame.height,
-      cooperFrame.sourceRefs,
-      cooperFrame.imageWidthPx,
-      cooperFrame.imageHeightPx,
+      externalFrame.sourceRefs,
+      externalFrame.imageWidthPx,
+      externalFrame.imageHeightPx,
     )
   }
-  function cooperProbeHit(ref: SourceRef, at: { x: number; y: number }): ProbeHit {
+  function externalRendererProbeHit(ref: SourceRef, at: { x: number; y: number }): ProbeHit {
     return {
-      selector: cooperSelectorForNode(ref.nodeId),
+      selector: externalRendererSelectorForNode(ref.nodeId),
       tag: ref.composable,
       text: '',
       snippet: formatSourceRef(ref),
@@ -1067,17 +1067,20 @@ export const FrameView = memo(function FrameView({
     }
   }
   /** `pick`: 'front' = front-most layer (hover, comment); 'cycle' = repeat clicks walk back through overlaps. */
-  function resolveCooperHit(at: { x: number; y: number }, pick: 'front' | 'cycle' = 'front'): ProbeHit | null {
-    const hits = cooperHitsAt(at)
+  function resolveExternalRendererHit(
+    at: { x: number; y: number },
+    pick: 'front' | 'cycle' = 'front',
+  ): ProbeHit | null {
+    const hits = externalRendererHitsAt(at)
     const ref = pick === 'cycle' ? nextCycledHit(hits, cycleState.current, at) : (hits[0] ?? null)
     if (pick === 'cycle') cycleState.current = ref ? { at, nodeId: ref.nodeId } : null
-    return ref ? cooperProbeHit(ref, at) : null
+    return ref ? externalRendererProbeHit(ref, at) : null
   }
 
   function sendHover(x: number, y: number, force = false) {
     hoverAt.current = { x, y }
-    if (cooperFrame) {
-      const hit = resolveCooperHit({ x, y })
+    if (externalFrame) {
+      const hit = resolveExternalRendererHit({ x, y })
       const key = hit?.selector ?? null
       if (key === hoverKey.current && !force) return
       hoverKey.current = key
@@ -1143,14 +1146,14 @@ export const FrameView = memo(function FrameView({
   const [seenLayerHover, setSeenLayerHover] = useState(layerHover)
   if (seenLayerHover !== layerHover) {
     setSeenLayerHover(layerHover)
-    if (cooperFrame && layerHover) {
-      const nodeId = parseCooperNodeId(layerHover)
-      const ref = nodeId ? cooperFrame.sourceRefs.find((r) => r.nodeId === nodeId) : undefined
+    if (externalFrame && layerHover) {
+      const nodeId = parseExternalRendererNodeId(layerHover)
+      const ref = nodeId ? externalFrame.sourceRefs.find((r) => r.nodeId === nodeId) : undefined
       setHover(
         ref
           ? {
               tag: formatSourceRef(ref),
-              selector: cooperSelectorForNode(ref.nodeId),
+              selector: externalRendererSelectorForNode(ref.nodeId),
               rect: sourceRefDisplayRect(ref, frame.width, frame.height),
             }
           : null,
@@ -1210,10 +1213,10 @@ export const FrameView = memo(function FrameView({
   }
 
   function probeAt(x: number, y: number, intent: ProbeIntent = 'toolbar') {
-    if (cooperFrame) {
+    if (externalFrame) {
       if (editing) return
       closeElementPopovers()
-      const hit = resolveCooperHit({ x, y }, intent === 'toolbar' ? 'cycle' : 'front')
+      const hit = resolveExternalRendererHit({ x, y }, intent === 'toolbar' ? 'cycle' : 'front')
       if (intent === 'comment') {
         setProbe(hit ?? frameCommentHit(x, y))
         setComposePrefill('')
@@ -1271,12 +1274,12 @@ export const FrameView = memo(function FrameView({
     iframeRef.current?.contentWindow?.postMessage({ type: 'doop:locate', reqId: '__probe__', selector: probeSel }, '*')
   }, [runtimeReady, html, probeSel])
   useEffect(() => {
-    if (cooperFrame || !runtimeReady || !layerHover) return
+    if (externalFrame || !runtimeReady || !layerHover) return
     iframeRef.current?.contentWindow?.postMessage(
       { type: 'doop:locate', reqId: '__layer-hover__', selector: layerHover },
       '*',
     )
-  }, [cooperFrame, runtimeReady, html, layerHover])
+  }, [externalFrame, runtimeReady, html, layerHover])
 
   /* Resets of the probe are queued from layout effects, not made during
      render as other derived state is: the runtime's replies refresh the
@@ -1419,15 +1422,15 @@ export const FrameView = memo(function FrameView({
   }, [runtimeReady, html, pickedKey])
   const selectReq = useRef(0)
   const selectSel = useRef<string | null>(null)
-  const [seenCooperSel, setSeenCooperSel] = useState<string | null>(null)
-  if (cooperFrame && wantedSel !== seenCooperSel) {
-    setSeenCooperSel(wantedSel)
+  const [seenExternalSel, setSeenExternalSel] = useState<string | null>(null)
+  if (externalFrame && wantedSel !== seenExternalSel) {
+    setSeenExternalSel(wantedSel)
     if (wantedSel && wantedSel !== probeSel) {
-      const nodeId = parseCooperNodeId(wantedSel)
-      const ref = nodeId ? cooperFrame.sourceRefs.find((r) => r.nodeId === nodeId) : undefined
+      const nodeId = parseExternalRendererNodeId(wantedSel)
+      const ref = nodeId ? externalFrame.sourceRefs.find((r) => r.nodeId === nodeId) : undefined
       if (ref) {
         setProbe({
-          selector: cooperSelectorForNode(ref.nodeId),
+          selector: externalRendererSelectorForNode(ref.nodeId),
           tag: ref.composable,
           text: '',
           snippet: formatSourceRef(ref),
@@ -1441,7 +1444,7 @@ export const FrameView = memo(function FrameView({
   useEffect(() => {
     // A new drawing can be selected before throttled HTML reaches the iframe.
     // Wait for that document before asking it to locate the new layer.
-    if (cooperFrame || !runtimeReady || !wantedSel || wantedSel === probeSel || html !== frame.html) return
+    if (externalFrame || !runtimeReady || !wantedSel || wantedSel === probeSel || html !== frame.html) return
     /* a surface click clears the probe, and the effect above has just cleared
        the store to match — but this render still carries the old selector.
        Re-selecting it here would resurrect the previous element and (via the
@@ -1457,7 +1460,7 @@ export const FrameView = memo(function FrameView({
       { type: 'doop:select', reqId: selectReq.current, selector: wantedSel },
       '*',
     )
-  }, [cooperFrame, runtimeReady, wantedSel, probeSel, frame.id, html, frame.html])
+  }, [externalFrame, runtimeReady, wantedSel, probeSel, frame.id, html, frame.html])
 
   useEffect(() => {
     function onMsg(ev: MessageEvent) {
@@ -1602,7 +1605,8 @@ export const FrameView = memo(function FrameView({
   }, [selected]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---- inline text editing ---- */
-  const canEdit = !cooperFrame && !!frame.html && !stream && !frame.locked && !readOnly && !/<script/i.test(frame.html)
+  const canEdit =
+    !externalFrame && !!frame.html && !stream && !frame.locked && !readOnly && !/<script/i.test(frame.html)
 
   async function enterGroup(at: { x: number; y: number }): Promise<boolean> {
     const selected = pickedHere()
@@ -1939,7 +1943,7 @@ export const FrameView = memo(function FrameView({
                 </Tooltip>
               )}
               <span className="min-w-0 overflow-hidden text-ellipsis">{frame.name}</span>
-              {cooperFrame && (
+              {externalFrame && (
                 <Tooltip label={t('canvas.externalRendererFrameBadgeTitle')} side="top" align="start">
                   <Badge
                     tone="outline"
@@ -2076,7 +2080,7 @@ export const FrameView = memo(function FrameView({
                 elementMove.moving ||
                 resizing ||
                 frame.locked ||
-                (!cooperFrame && (!frame.html || !runtimeReady)) ||
+                (!externalFrame && (!frame.html || !runtimeReady)) ||
                 tool === 'hand' ||
                 tool === 'zoom'
               )
@@ -2086,16 +2090,16 @@ export const FrameView = memo(function FrameView({
             onPointerLeave={leaveHover}
           >
             {/* Compose PNG preview surface + normalized bounds hit-test overlay (keeps HTML iframe untouched) */}
-            {cooperFrame ? (
-              <div data-testid="cooper-compose-surface" className="relative size-full">
+            {externalFrame ? (
+              <div data-testid="external-renderer-surface" className="relative size-full">
                 <img
-                  data-testid="cooper-compose-image"
-                  src={renderComposeDataUrl(cooperFrame.renderPngBase64)}
+                  data-testid="external-renderer-image"
+                  src={renderComposeDataUrl(externalFrame.renderPngBase64)}
                   alt={frame.name}
                   draggable={false}
                   className="block size-full select-none object-contain"
                 />
-                <div data-testid="cooper-hit-overlay" className="pointer-events-none absolute inset-0" />
+                <div data-testid="external-renderer-hit-overlay" className="pointer-events-none absolute inset-0" />
               </div>
             ) : (
               <>
@@ -2342,7 +2346,7 @@ export const FrameView = memo(function FrameView({
                   {comments.map((c) => {
                     const pos = isFrameComment(c)
                       ? { x: c.x, y: c.y }
-                      : c.sourceRef && cooperFrame
+                      : c.sourceRef && externalFrame
                         ? c.x !== undefined && c.y !== undefined
                           ? { x: c.x, y: c.y }
                           : (() => {
