@@ -538,9 +538,18 @@ export function parseMountMessage(data: unknown): MountToHost | null {
       }
     }
     case 'mount:snapshot': {
-      if (typeof data.reqId !== 'string' || typeof data.png !== 'string') return null
+      if (typeof data.reqId !== 'string') return null
+      if (typeof data.error === 'string') {
+        return {
+          type: 'mount:snapshotError',
+          reqId: data.reqId,
+          message: data.error || 'the snapshot could not be captured',
+        }
+      }
+      const rawPng = typeof data.png === 'string' ? data.png : data.dataUrl
+      if (typeof rawPng !== 'string') return null
       /* a data URL is accepted as well as bare base64 */
-      const png = data.png.replace(/^data:image\/png;base64,/i, '')
+      const png = rawPng.replace(/^data:image\/png;base64,/i, '')
       if (!png || png.length > MAX_SNAPSHOT_CHARS) return null
       return {
         type: 'mount:snapshot',
