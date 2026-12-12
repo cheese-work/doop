@@ -6,23 +6,23 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Canvas, ElementComment, Frame, SourceRef } from '../shared/types'
 import {
-  COOPER_SCHEMA_VERSION,
+  EXTERNAL_RENDERER_SCHEMA_VERSION,
   PATCH_OUTCOMES,
   TokenPayloadSchema,
   type PatchOutcome,
   type RenderResponse,
   type TokenPayload,
-} from '../src/lib/cooperContract'
+} from '../src/lib/externalRendererContract'
 import {
-  cooperFrameStateFromRender,
-  cooperSelectorForNode,
+  externalRendererFrameStateFromRender,
+  externalRendererSelectorForNode,
   externalRendererFrameSize,
   formatComposeTokenKey,
   formatSourceRef,
   normalizeComposeTokenEntry,
   sourceRefDisplayRect,
-} from '../src/lib/cooperUi'
-import { resolveSourceAtDisplayPoint } from '../src/lib/cooperBridge'
+} from '../src/lib/externalRendererUi'
+import { resolveSourceAtDisplayPoint } from '../src/lib/externalRendererBridge'
 
 const addCommentMock = vi.fn(
   (
@@ -39,7 +39,7 @@ const addCommentMock = vi.fn(
   ): Promise<ElementComment> =>
     Promise.resolve({
       id: 'cmt-compose-1',
-      canvasId: 'c-cooper',
+      canvasId: 'c-ext-renderer',
       frameId,
       snippet: input.snippet,
       text: input.text,
@@ -112,7 +112,7 @@ const CARD_REF: SourceRef = {
 }
 
 const SAMPLE_TOKENS: TokenPayload = TokenPayloadSchema.parse({
-  schemaVersion: COOPER_SCHEMA_VERSION,
+  schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
   tokens: {
     'color.primary.light': '#2457A7',
     TemplateLightPrimary: '#2457A7',
@@ -131,7 +131,7 @@ const SAMPLE_TOKENS: TokenPayload = TokenPayloadSchema.parse({
 function makeRenderResponse(themeMode: 'light' | 'dark', options: { edited?: boolean } = {}): RenderResponse {
   const edited = options.edited ?? false
   return {
-    schemaVersion: COOPER_SCHEMA_VERSION,
+    schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
     commitSha: '1111111111111111111111111111111111111111',
     dirtyTree: false,
     previewId: 'com.example.ui.ScreenKt.BurstPreview',
@@ -142,7 +142,7 @@ function makeRenderResponse(themeMode: 'light' | 'dark', options: { edited?: boo
     sourceRefs: [OUTER_REF, CARD_REF],
     fileSha256ByPath: { [CARD_REF.file]: edited ? SHA_UPDATED : SHA_INITIAL },
     telemetry: {
-      schemaVersion: COOPER_SCHEMA_VERSION,
+      schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
       syncMs: 12,
       psiScanMs: 8,
       compileMs: 120,
@@ -222,7 +222,7 @@ beforeAll(async () => {
         res.statusCode = 200
         res.end(
           JSON.stringify({
-            schemaVersion: COOPER_SCHEMA_VERSION,
+            schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
             status: 'APPLIED',
             renderPngBase64: PNG_OTHER,
             overrideFastPathMs: 84.2,
@@ -236,7 +236,7 @@ beforeAll(async () => {
       res.statusCode = nextOverrideOutcome === 'CONFLICT_SHA_MISMATCH' ? 409 : 422
       res.end(
         JSON.stringify({
-          schemaVersion: COOPER_SCHEMA_VERSION,
+          schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
           status: 'REJECTED',
           renderPngBase64: null,
           overrideFastPathMs: null,
@@ -263,7 +263,7 @@ afterAll(async () => {
 function makeCanvas(): { canvas: Canvas; composeFrame: Frame; webFrame: Frame } {
   const composeFrame: Frame = {
     id: 'f-compose',
-    canvasId: 'c-cooper',
+    canvasId: 'c-ext-renderer',
     name: 'Compose Preview',
     x: 0,
     y: 0,
@@ -276,7 +276,7 @@ function makeCanvas(): { canvas: Canvas; composeFrame: Frame; webFrame: Frame } 
   }
   const webFrame: Frame = {
     id: 'f-web',
-    canvasId: 'c-cooper',
+    canvasId: 'c-ext-renderer',
     name: 'Web Hero',
     x: 360,
     y: 0,
@@ -288,8 +288,8 @@ function makeCanvas(): { canvas: Canvas; composeFrame: Frame; webFrame: Frame } 
     updatedBy: 'Tester',
   }
   const canvas: Canvas = {
-    id: 'c-cooper',
-    name: 'Cooper Canvas',
+    id: 'c-ext-renderer',
+    name: 'External Renderer Canvas',
     createdAt: 1,
     updatedAt: 1,
     frames: [composeFrame, webFrame],
@@ -308,7 +308,7 @@ function setInputValue(el: HTMLInputElement | HTMLTextAreaElement, value: string
   })
 }
 
-describe('Cooper V0.5 Slice 2 UI panels', () => {
+describe('External Renderer V0.5 Slice 2 UI panels', () => {
   let container: HTMLDivElement
   let root: Root
 
@@ -328,15 +328,15 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
     useStore.getState().setTool('select')
     useStore.getState().select(null)
     useStore.getState().pickElement(null)
-    useStore.getState().setCooperFrame(
+    useStore.getState().setExternalRendererFrame(
       'f-compose',
-      cooperFrameStateFromRender(makeRenderResponse('light'), {
+      externalRendererFrameStateFromRender(makeRenderResponse('light'), {
         workerBaseUrl,
         fileSha256ByPath: { [CARD_REF.file]: SHA_INITIAL },
       }),
     )
-    useStore.getState().setCooperTokens(SAMPLE_TOKENS)
-    useStore.getState().setCooperThemeMode('light')
+    useStore.getState().setExternalRendererTokens(SAMPLE_TOKENS)
+    useStore.getState().setExternalRendererThemeMode('light')
 
     container = document.createElement('div')
     document.body.appendChild(container)
@@ -360,14 +360,14 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
     )
 
     /* Compose frame renders PNG (object-contain) + hit overlay + neutral title badge with zero iframe; web frame keeps its iframe without badge */
-    const composeImg = container.querySelector<HTMLImageElement>('[data-testid="cooper-compose-image"]')
+    const composeImg = container.querySelector<HTMLImageElement>('[data-testid="external-renderer-image"]')
     expect(composeImg).not.toBeNull()
     expect(composeImg?.className).toContain('object-contain')
     expect(composeImg?.className).not.toContain('object-fill')
     expect(container.querySelectorAll('[data-testid="external-renderer-frame-badge"]')).toHaveLength(1)
     expect(container.querySelector('[data-testid="external-renderer-frame-badge"]')?.textContent).toBe('Compose')
-    expect(container.querySelector('[data-testid="cooper-compose-surface"]')).not.toBeNull()
-    expect(container.querySelector('[data-testid="cooper-hit-overlay"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="external-renderer-surface"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="external-renderer-hit-overlay"]')).not.toBeNull()
     expect(container.querySelectorAll('iframe[data-doop-frame]').length).toBe(1)
 
     /* Proportional density auto-size preserves wide preview ratios (e.g. 1000x397) and object-contain hit-testing */
@@ -453,7 +453,7 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
   it('displays sourceRef badge in CommentThread and CanvasComments composer', () => {
     const commentWithRef: ElementComment = {
       id: 'c-1',
-      canvasId: 'c-cooper',
+      canvasId: 'c-ext-renderer',
       frameId: 'f-compose',
       snippet: formatSourceRef(CARD_REF),
       text: 'Check elevation',
@@ -491,7 +491,7 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
 
   it('applies OWNED override < 1.0s and renders fail-closed non-editable badge for all 6 non-OWNED outcomes without mutating state', async () => {
     const { composeFrame } = makeCanvas()
-    const selector = cooperSelectorForNode(CARD_REF.nodeId)
+    const selector = externalRendererSelectorForNode(CARD_REF.nodeId)
     act(() =>
       root.render(
         <TooltipProvider>
@@ -500,32 +500,40 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
       ),
     )
 
-    expect(container.querySelector('[data-testid="cooper-element-panel"]')).not.toBeNull()
-    expect(container.querySelector('[data-testid="cooper-element-source-ref"]')?.textContent).toBe('Screen.kt:18')
-    expect(container.querySelector('[data-testid="cooper-override-guidance"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="external-renderer-element-panel"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="external-renderer-element-source-ref"]')?.textContent).toBe(
+      'Screen.kt:18',
+    )
+    expect(container.querySelector('[data-testid="external-renderer-override-guidance"]')).not.toBeNull()
 
     /* Inputs start empty with placeholders instead of misleading hardcoded defaults */
-    const paddingInput = container.querySelector<HTMLInputElement>('[data-testid="cooper-override-padding"]')!
+    const paddingInput = container.querySelector<HTMLInputElement>(
+      '[data-testid="external-renderer-override-padding"]',
+    )!
     expect(paddingInput.value).toBe('')
     /* BurstCard is a leaf: Spacing and Alignment are not offered, Padding still is */
-    expect(container.querySelector('[data-testid="cooper-override-spacing"]')).toBeNull()
+    expect(container.querySelector('[data-testid="external-renderer-override-spacing"]')).toBeNull()
     expect(container.textContent).toContain('Spacing and Alignment apply to layout containers only.')
 
     /* Invalid dp input fails client-side validation cleanly without dispatching /override */
     setInputValue(paddingInput, '12.5.dp')
-    const applyBtn = container.querySelector<HTMLButtonElement>('[data-testid="cooper-apply-padding"]')!
+    const applyBtn = container.querySelector<HTMLButtonElement>('[data-testid="external-renderer-apply-padding"]')!
     await act(async () => {
       applyBtn.click()
       await Promise.resolve()
     })
-    expect(container.querySelector('[data-testid="cooper-override-error"]')?.textContent).toMatch(/integer dp literal/i)
+    expect(container.querySelector('[data-testid="external-renderer-override-error"]')?.textContent).toMatch(
+      /integer dp literal/i,
+    )
     expect(lastOverrideRequest).toBeNull()
 
     /* Bare integer dp input normalizes ('24' -> '24.dp') and OWNED apply updates PNG, SHA-256, applied overrides, and latency badge */
     setInputValue(paddingInput, '24')
     await act(async () => {
       applyBtn.click()
-      await vi.waitFor(() => expect(useStore.getState().cooperFrames['f-compose']?.renderPngBase64).toBe(PNG_RENDERED))
+      await vi.waitFor(() =>
+        expect(useStore.getState().externalRendererFramesById['f-compose']?.renderPngBase64).toBe(PNG_RENDERED),
+      )
     })
 
     expect(lastOverrideRequest).toEqual({
@@ -534,20 +542,20 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
       nodeId: CARD_REF.nodeId,
     })
     expect(paddingInput.value).toBe('24.dp')
-    const afterOwned = useStore.getState().cooperFrames['f-compose']!
+    const afterOwned = useStore.getState().externalRendererFramesById['f-compose']!
     /* The painted PNG comes from the follow-up /render of the edited preview, not from /override (CHE-12144) */
     expect(afterOwned.renderPngBase64).toBe(PNG_RENDERED)
     expect(afterOwned.fileSha256ByPath[CARD_REF.file]).toBe(SHA_UPDATED)
     expect(afterOwned.appliedOverridesByNodeId[CARD_REF.nodeId]?.padding).toBe('24.dp')
-    expect(container.querySelector('[data-testid="cooper-fast-path-ms"]')?.textContent).toContain('84 ms')
-    expect(container.querySelector('[data-testid="cooper-non-editable-badge"]')).toBeNull()
+    expect(container.querySelector('[data-testid="external-renderer-fast-path-ms"]')?.textContent).toContain('84 ms')
+    expect(container.querySelector('[data-testid="external-renderer-non-editable-badge"]')).toBeNull()
 
     /* Pre-applied alignment sends full Compose Alignment.* qualifier */
-    useStore.getState().patchCooperFrame('f-compose', {
+    useStore.getState().patchExternalRendererFrame('f-compose', {
       appliedOverridesByNodeId: {
-        ...useStore.getState().cooperFrames['f-compose']!.appliedOverridesByNodeId,
+        ...useStore.getState().externalRendererFramesById['f-compose']!.appliedOverridesByNodeId,
         [OUTER_REF.nodeId]: {
-          ...useStore.getState().cooperFrames['f-compose']!.appliedOverridesByNodeId[OUTER_REF.nodeId],
+          ...useStore.getState().externalRendererFramesById['f-compose']!.appliedOverridesByNodeId[OUTER_REF.nodeId],
           alignment: 'Alignment.CenterHorizontally',
         },
       },
@@ -555,19 +563,19 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
     act(() => {
       root.render(
         <TooltipProvider>
-          <ElementPanel frame={composeFrame} selector={cooperSelectorForNode(OUTER_REF.nodeId)} />
+          <ElementPanel frame={composeFrame} selector={externalRendererSelectorForNode(OUTER_REF.nodeId)} />
         </TooltipProvider>,
       )
     })
     act(() => {
       root.render(
         <TooltipProvider>
-          <ElementPanel frame={composeFrame} selector={cooperSelectorForNode(OUTER_REF.nodeId)} />
+          <ElementPanel frame={composeFrame} selector={externalRendererSelectorForNode(OUTER_REF.nodeId)} />
         </TooltipProvider>,
       )
     })
     await act(async () => {
-      container.querySelector<HTMLButtonElement>('[data-testid="cooper-apply-alignment"]')!.click()
+      container.querySelector<HTMLButtonElement>('[data-testid="external-renderer-apply-alignment"]')!.click()
       /* OWNED: wait for the follow-up /render too, so it cannot land inside the next step */
       await vi.waitFor(() => expect(renderRequests).toHaveLength(2))
       await new Promise((r) => setTimeout(r, 100))
@@ -590,21 +598,25 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
     expect(nonOwnedOutcomes).toHaveLength(6)
     for (const outcome of nonOwnedOutcomes) {
       nextOverrideOutcome = outcome
-      const paddingOverride = container.querySelector<HTMLInputElement>('[data-testid="cooper-override-padding"]')!
+      const paddingOverride = container.querySelector<HTMLInputElement>(
+        '[data-testid="external-renderer-override-padding"]',
+      )!
       setInputValue(paddingOverride, '20.dp')
-      const applyPadding = container.querySelector<HTMLButtonElement>('[data-testid="cooper-apply-padding"]')!
+      const applyPadding = container.querySelector<HTMLButtonElement>(
+        '[data-testid="external-renderer-apply-padding"]',
+      )!
       await act(async () => {
         applyPadding.click()
         await new Promise((r) => setTimeout(r, 40))
       })
 
-      const badge = container.querySelector<HTMLElement>('[data-testid="cooper-non-editable-badge"]')
+      const badge = container.querySelector<HTMLElement>('[data-testid="external-renderer-non-editable-badge"]')
       expect(badge).not.toBeNull()
       expect(badge?.dataset.patchOutcome).toBe(outcome)
       expect(badge?.textContent).toContain(outcome)
 
       /* Local PNG, SHA, and appliedOverrides stay untouched */
-      const live = useStore.getState().cooperFrames['f-compose']!
+      const live = useStore.getState().externalRendererFramesById['f-compose']!
       expect(live.renderPngBase64).toBe(PNG_RENDERED)
       expect(live.fileSha256ByPath[CARD_REF.file]).toBe(SHA_UPDATED)
       expect(live.appliedOverridesByNodeId[CARD_REF.nodeId]?.padding).toBe('24.dp')
@@ -619,13 +631,16 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
       act(() =>
         root.render(
           <TooltipProvider>
-            <ElementPanel frame={composeFrame} selector={cooperSelectorForNode(CARD_REF.nodeId)} />
+            <ElementPanel frame={composeFrame} selector={externalRendererSelectorForNode(CARD_REF.nodeId)} />
           </TooltipProvider>,
         ),
       )
-      setInputValue(container.querySelector<HTMLInputElement>('[data-testid="cooper-override-padding"]')!, value)
+      setInputValue(
+        container.querySelector<HTMLInputElement>('[data-testid="external-renderer-override-padding"]')!,
+        value,
+      )
       await act(async () => {
-        container.querySelector<HTMLButtonElement>('[data-testid="cooper-apply-padding"]')!.click()
+        container.querySelector<HTMLButtonElement>('[data-testid="external-renderer-apply-padding"]')!.click()
         await Promise.resolve()
       })
       /* Poll in short act() slices: React state set inside one long async act() is not flushed to the DOM until it ends */
@@ -643,11 +658,12 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
       }
     }
 
-    const errorText = () => container.querySelector('[data-testid="cooper-override-error"]')?.textContent ?? null
+    const errorText = () =>
+      container.querySelector('[data-testid="external-renderer-override-error"]')?.textContent ?? null
 
     it('T1: paints the /render PNG of the edited preview, never the PNG /override returns for another preview', async () => {
       await applyPadding('24.dp', () =>
-        expect(useStore.getState().cooperFrames['f-compose']?.renderPngBase64).not.toBe(PNG_LIGHT),
+        expect(useStore.getState().externalRendererFramesById['f-compose']?.renderPngBase64).not.toBe(PNG_LIGHT),
       )
 
       expect(renderRequests).toHaveLength(1)
@@ -656,7 +672,7 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
         themeMode: 'light',
         changedFiles: [CARD_REF.file],
       })
-      const live = useStore.getState().cooperFrames['f-compose']!
+      const live = useStore.getState().externalRendererFramesById['f-compose']!
       expect(live.renderPngBase64).not.toBe(PNG_OTHER)
       expect(live.renderPngBase64).toBe(PNG_RENDERED)
       expect(live.previewId).toBe(TARGET_PREVIEW_ID)
@@ -671,13 +687,15 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
       renderReply = { status: 500, body: { error: 'worker render failed' } }
       await applyPadding('24.dp', () => expect(errorText()).toMatch(/preview refresh failed/))
 
-      const live = useStore.getState().cooperFrames['f-compose']!
+      const live = useStore.getState().externalRendererFramesById['f-compose']!
       expect(live.renderPngBase64).toBe(PNG_LIGHT)
       expect(live.fileSha256ByPath[CARD_REF.file]).toBe(SHA_UPDATED)
       expect(live.appliedOverridesByNodeId[CARD_REF.nodeId]?.padding).toBe('24.dp')
       expect(errorText()).toMatch(/Override applied; preview refresh failed: .+ The next poll will retry\./)
       expect(container.textContent).not.toContain('Override failed')
-      expect(container.querySelector<HTMLButtonElement>('[data-testid="cooper-apply-padding"]')!.disabled).toBe(false)
+      expect(
+        container.querySelector<HTMLButtonElement>('[data-testid="external-renderer-apply-padding"]')!.disabled,
+      ).toBe(false)
     })
 
     it('T3: skips the paint without an error when a newer generation owns the frame while /render is in flight', async () => {
@@ -700,7 +718,7 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
       })
       await pending
 
-      const live = useStore.getState().cooperFrames['f-compose']!
+      const live = useStore.getState().externalRendererFramesById['f-compose']!
       expect(live.renderPngBase64).toBe(PNG_LIGHT)
       expect(live.fileSha256ByPath[CARD_REF.file]).toBe(SHA_UPDATED)
       expect(errorText()).toBeNull()
@@ -713,7 +731,7 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
       }
       await applyPadding('24.dp', () => expect(errorText()).toMatch(/preview refresh failed/))
 
-      const live = useStore.getState().cooperFrames['f-compose']!
+      const live = useStore.getState().externalRendererFramesById['f-compose']!
       expect(live.renderPngBase64).toBe(PNG_LIGHT)
       expect(live.previewId).toBe(TARGET_PREVIEW_ID)
       expect(errorText()).toMatch(/preview refresh failed/)
@@ -732,8 +750,8 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
     })
     act(() => useStore.getState().select('f-compose'))
 
-    expect(container.querySelector('[data-testid="cooper-layers-frame-badge"]')?.textContent).toBe('Compose')
-    const composeRows = [...container.querySelectorAll<HTMLElement>('[data-testid="cooper-layer-row"]')]
+    expect(container.querySelector('[data-testid="external-renderer-layers-frame-badge"]')?.textContent).toBe('Compose')
+    const composeRows = [...container.querySelectorAll<HTMLElement>('[data-testid="external-renderer-layer-row"]')]
     expect(composeRows.map((row) => row.dataset.nodeId)).toEqual([OUTER_REF.nodeId, CARD_REF.nodeId])
     expect(composeRows[1]?.textContent).toContain('BurstCard')
     expect(composeRows[1]?.textContent).toContain('Screen.kt:18')
@@ -742,7 +760,7 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
     act(() => composeRows[1]!.click())
     expect(useStore.getState().selectedElement).toEqual({
       frameId: 'f-compose',
-      selector: cooperSelectorForNode(CARD_REF.nodeId),
+      selector: externalRendererSelectorForNode(CARD_REF.nodeId),
     })
 
     /* Sibling web/HTML frame still expands into its HTML layer tree */
@@ -764,28 +782,34 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
       ),
     )
 
-    expect(container.querySelector('[data-testid="cooper-tokens-section"]')).not.toBeNull()
-    expect(container.querySelector('[data-testid="cooper-android-mode-badge"]')?.textContent).toBe('UI_MODE_NIGHT_NO')
-    expect(container.querySelector('[data-testid="cooper-mode-light"]')?.getAttribute('aria-checked')).toBe('true')
+    expect(container.querySelector('[data-testid="external-renderer-tokens-section"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="external-renderer-mode-badge"]')?.textContent).toBe(
+      'UI_MODE_NIGHT_NO',
+    )
+    expect(container.querySelector('[data-testid="external-renderer-mode-light"]')?.getAttribute('aria-checked')).toBe(
+      'true',
+    )
 
     /* Both dotted and property-name token keys render cleanly with raw key preserved */
-    const tokenRows = [...container.querySelectorAll<HTMLElement>('[data-testid="cooper-token-row"]')]
+    const tokenRows = [...container.querySelectorAll<HTMLElement>('[data-testid="external-renderer-token-row"]')]
     expect(tokenRows.map((el) => el.dataset.rawKey)).toContain('color.primary.light')
     expect(tokenRows.map((el) => el.dataset.rawKey)).toContain('TemplateLightPrimary')
     expect(container.textContent).toContain('template.light.primary')
     expect(container.textContent).toContain('#2457A7')
 
     /* Toggle to Dark mode (UI_MODE_NIGHT_YES) -> switches scheme and re-renders active Compose frame */
-    const darkBtn = container.querySelector<HTMLButtonElement>('[data-testid="cooper-mode-dark"]')!
+    const darkBtn = container.querySelector<HTMLButtonElement>('[data-testid="external-renderer-mode-dark"]')!
     await act(async () => {
       darkBtn.click()
       await new Promise((r) => setTimeout(r, 40))
     })
 
-    expect(useStore.getState().cooperThemeMode).toBe('dark')
-    expect(container.querySelector('[data-testid="cooper-android-mode-badge"]')?.textContent).toBe('UI_MODE_NIGHT_YES')
+    expect(useStore.getState().externalRendererThemeModeValue).toBe('dark')
+    expect(container.querySelector('[data-testid="external-renderer-mode-badge"]')?.textContent).toBe(
+      'UI_MODE_NIGHT_YES',
+    )
     expect(lastRenderRequest?.themeMode).toBe('dark')
-    expect(useStore.getState().cooperFrames['f-compose']?.renderPngBase64).toBe(PNG_DARK)
+    expect(useStore.getState().externalRendererFramesById['f-compose']?.renderPngBase64).toBe(PNG_DARK)
     expect(container.textContent).toContain('#121316')
   })
 
@@ -793,9 +817,9 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
     /* Seed a second active Compose frame so we also verify multi-frame atomicity on partial failure */
     useStore
       .getState()
-      .setCooperFrame(
+      .setExternalRendererFrame(
         'f-compose-2',
-        cooperFrameStateFromRender(
+        externalRendererFrameStateFromRender(
           { ...makeRenderResponse('light'), previewId: 'com.example.ScreenKt.SecondaryPreview' },
           { workerBaseUrl, fileSha256ByPath: { [CARD_REF.file]: SHA_INITIAL } },
         ),
@@ -811,28 +835,34 @@ describe('Cooper V0.5 Slice 2 UI panels', () => {
 
     /* Single-frame and partial multi-frame failure: second preview returns 500 while first returns 200 */
     failRenderPreviewId = 'com.example.ScreenKt.SecondaryPreview'
-    const darkBtn = container.querySelector<HTMLButtonElement>('[data-testid="cooper-mode-dark"]')!
+    const darkBtn = container.querySelector<HTMLButtonElement>('[data-testid="external-renderer-mode-dark"]')!
     await act(async () => {
       darkBtn.click()
       await new Promise((r) => setTimeout(r, 40))
     })
 
-    expect(useStore.getState().cooperThemeMode).toBe('light')
-    expect(container.querySelector('[data-testid="cooper-android-mode-badge"]')?.textContent).toBe('UI_MODE_NIGHT_NO')
-    expect(container.querySelector('[data-testid="cooper-mode-light"]')?.getAttribute('aria-checked')).toBe('true')
-    expect(useStore.getState().cooperFrames['f-compose']?.renderPngBase64).toBe(PNG_LIGHT)
-    expect(useStore.getState().cooperFrames['f-compose-2']?.renderPngBase64).toBe(PNG_LIGHT)
+    expect(useStore.getState().externalRendererThemeModeValue).toBe('light')
+    expect(container.querySelector('[data-testid="external-renderer-mode-badge"]')?.textContent).toBe(
+      'UI_MODE_NIGHT_NO',
+    )
+    expect(container.querySelector('[data-testid="external-renderer-mode-light"]')?.getAttribute('aria-checked')).toBe(
+      'true',
+    )
+    expect(useStore.getState().externalRendererFramesById['f-compose']?.renderPngBase64).toBe(PNG_LIGHT)
+    expect(useStore.getState().externalRendererFramesById['f-compose-2']?.renderPngBase64).toBe(PNG_LIGHT)
 
     /* Total failure on single frame also keeps light mode and PNG unchanged */
-    useStore.getState().setCooperFrame('f-compose-2', null)
+    useStore.getState().setExternalRendererFrame('f-compose-2', null)
     failRenderPreviewId = '*'
     await act(async () => {
       darkBtn.click()
       await new Promise((r) => setTimeout(r, 40))
     })
 
-    expect(useStore.getState().cooperThemeMode).toBe('light')
-    expect(container.querySelector('[data-testid="cooper-android-mode-badge"]')?.textContent).toBe('UI_MODE_NIGHT_NO')
-    expect(useStore.getState().cooperFrames['f-compose']?.renderPngBase64).toBe(PNG_LIGHT)
+    expect(useStore.getState().externalRendererThemeModeValue).toBe('light')
+    expect(container.querySelector('[data-testid="external-renderer-mode-badge"]')?.textContent).toBe(
+      'UI_MODE_NIGHT_NO',
+    )
+    expect(useStore.getState().externalRendererFramesById['f-compose']?.renderPngBase64).toBe(PNG_LIGHT)
   })
 })

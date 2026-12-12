@@ -1,0 +1,22 @@
+# ci-policy: class=pr-validation
+name: Neutral Denylist
+
+on:
+  push:
+    branches: [cheese/main]
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: neutral-denylist-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  neutral-denylist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/ci/neutral-denylist.mjs

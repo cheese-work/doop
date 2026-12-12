@@ -1,4 +1,4 @@
-/* The build label people read in Settings: `<version>-<build> · <commit>` (CHE-9772, parent CHE-9323), the format
+/* The build label people read in Settings: `<version>-<build>` (CHE-9772, parent CHE-9323), the format
    of the multica fork (CHE-1307, CHE-1910). `build` is the COMMIT time as YYYYMMDD-hhmm in ICT (Asia/Ho_Chi_Minh,
    UTC+7, no DST). `commit` is the first 8 characters of the SHA. Whatever was not stamped reads `dev`. */
 export interface BuildInfo {
@@ -39,5 +39,5 @@ export function buildInfo({ version, revision, commitTime }: BuildStamp): BuildI
   const build = buildStamp(commitTime)
   const sha = revision?.trim().toLowerCase() ?? ''
   const commit = /^[0-9a-f]{7,40}$/.test(sha) ? sha.slice(0, 8) : DEV
-  return { version, build, commit, label: `${version}-${build}${commit === DEV ? '' : ` · ${commit}`}` }
+  return { version, build, commit, label: `${version}-${build}` }
 }

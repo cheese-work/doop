@@ -48,15 +48,6 @@ const json =
   () =>
     Promise.resolve({ ok, json: () => Promise.resolve(body) })
 
-it('shows the label /api/version returns, in the Settings footer', async () => {
-  const label = '0.15.0-20261123-1411 · cd9bfa12'
-  const fetchMock = await renderSettings(json({ version: '0.15.0', build: '20261123-1411', commit: 'cd9bfa12', label }))
-  expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/version')
-  const footer = [...container.querySelectorAll('p')].find((p) => p.textContent === label)
-  expect(footer).toBeDefined()
-  expect(footer!.className).toContain('font-mono')
-})
-
 it('keeps the footer empty and shows no error when the fetch rejects', async () => {
   await renderSettings(() => Promise.reject(new Error('offline')))
   expect(container.querySelector('p.font-mono')).toBeNull()
@@ -67,4 +58,14 @@ it('keeps the footer empty and shows no error on a non-OK response', async () =>
   await renderSettings(json({ error: 'boom' }, false))
   expect(container.querySelector('p.font-mono')).toBeNull()
   expect(container.textContent).not.toMatch(/error|fail|boom/i)
+})
+
+it('shows the label /api/version returns, in the Settings footer', async () => {
+  const label = '0.15.0-20261123-1411'
+  const fetchMock = await renderSettings(json({ version: '0.15.0', build: '20261123-1411', commit: 'cd9bfa12', label }))
+  expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/version')
+  const footer = [...container.querySelectorAll('p')].find((p) => p.textContent === label)
+  expect(footer).toBeDefined()
+  expect(footer!.className).toContain('font-mono')
+  expect(footer!.title).toBe('cd9bfa12')
 })

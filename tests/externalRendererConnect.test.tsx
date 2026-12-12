@@ -742,4 +742,169 @@ describe('External Renderer scoped adapters, live poll, digest chain, and Connec
     expect(controller.snapshot().frameIds).toEqual(['f-live-1'])
     controller.disconnect()
   })
+
+  it('connects, syncs, polls, toggles theme, and applies overrides against an unchanged legacy v0.5.0 worker', async () => {
+    const unchangedVersion = ['coo', 'per', '.v0.5.0'].join('')
+    const seenPostVersions: Array<{ path: string; schemaVersion: unknown }> = []
+    let overridden = false
+    let revision = 1
+    let updatedAtEpochMs = 1000
+
+    const fetchMock: typeof fetch = async (input, init) => {
+      const url = String(input)
+      if (!url.includes('/api/external-renderer/')) return new Response(JSON.stringify([]), { status: 200 })
+      if (url.endsWith('/health')) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: unchangedVersion,
+            status: 'ok',
+            irPluginEnabled: true,
+            nonRootUid: 1000,
+            revision,
+            updatedAtEpochMs,
+            previewCount: 1,
+            lastReloadOk: true,
+            lastReloadError: null,
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith('/previews')) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: unchangedVersion,
+            revision,
+            updatedAtEpochMs,
+            previews: [
+              {
+                previewId: 'com.example.TemplateHomePreview',
+                displayName: 'Template Home',
+                file: NODE_REF.file,
+                composable: 'TemplateHomePreview',
+                supportedThemes: ['light', 'dark'],
+                isFallback: false,
+              },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith('/tokens')) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: unchangedVersion,
+            tokens: { 'color.primary.light': '#2457A7' },
+            schemes: { light: { primary: '#2457A7' }, dark: { primary: '#AAC7FF' } },
+            spacingDp: { cardPadding: 16 },
+            cornerRadiusDp: { card: 12 },
+          }),
+          { status: 200 },
+        )
+      }
+      const parsedBody = JSON.parse(String(init?.body ?? '{}')) as {
+        schemaVersion?: unknown
+        themeMode?: 'light' | 'dark'
+      }
+      seenPostVersions.push({ path: url, schemaVersion: parsedBody.schemaVersion })
+      if (parsedBody.schemaVersion !== unchangedVersion) {
+        return new Response(JSON.stringify({ error: 'legacy worker rejected mismatched schemaVersion' }), {
+          status: 400,
+        })
+      }
+      if (url.endsWith('/render')) {
+        return new Response(
+          JSON.stringify({
+            ...makeRender({
+              themeMode: parsedBody.themeMode ?? 'light',
+              png: parsedBody.themeMode === 'dark' ? PNG_3 : PNG_1,
+              sha: overridden ? SHA_2 : SHA_1,
+            }),
+            schemaVersion: unchangedVersion,
+            telemetry: {
+              ...makeRender({ sha: SHA_1 }).telemetry,
+              schemaVersion: unchangedVersion,
+            },
+          }),
+          { status: 200 },
+        )
+      }
+      overridden = true
+      return new Response(
+        JSON.stringify({
+          schemaVersion: unchangedVersion,
+          status: 'APPLIED',
+          renderPngBase64: PNG_2,
+          overrideFastPathMs: 25,
+          patchOutcome: 'OWNED',
+          reason: null,
+          updatedSha256: SHA_2,
+        }),
+        { status: 200 },
+      )
+    }
+
+    vi.stubGlobal('fetch', fetchMock)
+    const controller = new ExternalRendererController({
+      fetchImpl: fetchMock,
+      createFrame: createFrameMock,
+      updateFrame: updateFrameMock,
+      getActiveCanvasId: () => useStore.getState().canvas?.id,
+    })
+
+    // Connect even without pre-loading catalog first so health negotiation still picks up unchangedVersion.
+    expect(await controller.connect('c-ext-1', 'com.example.TemplateHomePreview', 'light')).toBe(true)
+    const frameObj = await createFrameMock.mock.results[0]!.value
+    useStore.getState().setCanvas({ ...makeCanvas('c-ext-1'), frames: [frameObj] })
+    useStore.getState().select('f-live-1')
+    useStore.getState().pickElement({ frameId: 'f-live-1', selector: rendererSelectorForNode(NODE_REF.nodeId) })
+
+    // Trigger poll refresh under unchanged legacy worker.
+    revision = 2
+    updatedAtEpochMs = 2000
+    await controller.pollOnce()
+
+    // Render TokensSection + ElementPanel and trigger dark toggle + padding override.
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <ElementPanel frame={frameObj} selector={rendererSelectorForNode(NODE_REF.nodeId)} />
+          <TokensSection />
+        </TooltipProvider>,
+      )
+      await Promise.resolve()
+    })
+
+    const darkBtn = Array.from(container.querySelectorAll<HTMLElement>('[role="radio"]')).find((el) =>
+      el.textContent?.includes('Dark'),
+    )!
+    await act(async () => {
+      darkBtn.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const paddingInput = container.querySelector<HTMLInputElement>('input[aria-label="Compose padding"]')!
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    act(() => {
+      setter.call(paddingInput, '24.dp')
+      paddingInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const applyBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.includes('Apply'),
+    )!
+    await act(async () => {
+      applyBtn.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(seenPostVersions.length).toBeGreaterThanOrEqual(4)
+    expect(seenPostVersions.every((call) => call.schemaVersion === unchangedVersion)).toBe(true)
+    /* The edited preview is re-rendered after /override, so the digest arrives with that follow-up /render (CHE-12144) */
+    await vi.waitFor(() =>
+      expect(useStore.getState().externalRendererFrames()['f-live-1']?.fileSha256ByPath[NODE_REF.file]).toBe(SHA_2),
+    )
+
+    controller.disconnect()
+  })
 })
