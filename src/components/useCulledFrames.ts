@@ -24,12 +24,7 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
       for (const id of Object.keys(s.mountFrames)) {
         if (s.mountFrames[id]?.ready) keep.add(id)
       }
-      const next = framesToMount(
-        frames,
-        s.viewport,
-        { width: el.clientWidth, height: el.clientHeight },
-        keep,
-      )
+      const next = framesToMount(frames, s.viewport, { width: el.clientWidth, height: el.clientHeight }, keep)
       const far = new Set(frames.filter((f) => !next.has(f.id)).map((f) => f.id))
       setCulled((prev) => (sameSet(prev, far) ? prev : far))
     }
