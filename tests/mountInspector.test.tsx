@@ -36,7 +36,7 @@ const makeNode = (over: Partial<MountNode> = {}): MountNode => ({
 })
 
 function TestInspector() {
-  const [tab, setTab] = useState<'design' | 'code'>('design')
+  const [tab, setTab] = useState<'design' | 'code' | 'library'>('design')
   return <MountInspector frameId="f1" nodeId="title" onClose={() => {}} tab={tab} onTabChange={setTab} />
 }
 

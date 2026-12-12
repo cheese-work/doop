@@ -247,4 +247,81 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
     await expect.poll(async () => (await stack()).some((item) => item.id === added.id)).toBe(false)
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 'p1e-stack-final.png') })
   })
+  it('6: Library insert renders an Unwired preview node and Wire with Agent hands off the structured task', async () => {
+    await seedMount('?library')
+    const iframeBox = (await page.locator('[data-testid="neutral-extension-mount"]').boundingBox())!
+    await page.mouse.click(iframeBox.x + 60, iframeBox.y + 45)
+    await page.locator('[data-testid="mount-inspector"]').waitFor()
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        wireTasks: unknown[]
+        mountHarness: { onWire: (fn: (t: unknown) => Promise<void>) => void }
+      }
+      w.wireTasks = []
+      w.mountHarness.onWire((task) => {
+        w.wireTasks.push(task)
+        return Promise.resolve()
+      })
+    })
+
+    /* the Library tab lists the modifiers and the reported composable */
+    await page.locator('[data-testid="mount-tab-library"]').click()
+    expect(await page.locator('[data-testid="mount-library-modifier"]').count()).toBe(8)
+    expect(await page.locator('[data-testid="mount-library-component"]').count()).toBe(1)
+
+    /* a real HTML5 drag from the Library row onto the frame sends host:insertPreviewComponent */
+    const row = (await page.locator('[data-testid="mount-library-component"]').boundingBox())!
+    await page.mouse.move(row.x + 20, row.y + row.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(iframeBox.x + 200, iframeBox.y + 200, { steps: 12 })
+    await page.locator('[data-testid="mount-drop-layer"]').waitFor()
+    await page.mouse.move(iframeBox.x + 300, iframeBox.y + 250, { steps: 4 })
+    await page.mouse.up()
+    await page.locator('[data-testid="mount-drop-layer"]').waitFor({ state: 'detached' })
+    const frameLoc = page.frameLocator('[data-testid="neutral-extension-mount"]')
+    await expect
+      .poll(async () =>
+        frameLoc.locator('#root').evaluate(() => (window as unknown as { lastInsert?: unknown }).lastInsert),
+      )
+      .toMatchObject({
+        type: 'host:insertPreviewComponent',
+        parentNodeId: 'root',
+        componentId: 'comp:Chip',
+        defaultProps: { label: 'Chip' },
+      })
+    await expect.poll(async () => frameLoc.locator('#chip-1').textContent()).toBe('Chip')
+
+    /* the node is reported unwired: banner and canvas badge say so */
+    await page.locator('[data-testid="mount-tab-design"]').click()
+    await page.locator('[data-testid="mount-unwired-banner"]').waitFor()
+    expect(await page.locator('[data-testid="mount-unwired-banner"]').textContent()).toContain(
+      'Component inserted in preview only — state/callbacks are not yet wired into Kotlin source.',
+    )
+    expect(await page.locator('[data-testid="mount-wired-flag"] [data-testid="mount-unwired-badge"]').count()).toBe(1)
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, 'che-12505-unwired.png') })
+
+    /* Wire with Agent emits the exact structured payload, then the badge reads Wired */
+    await page.locator('[data-testid="mount-wire-with-agent"]').click()
+    await expect
+      .poll(async () => page.evaluate(() => (window as unknown as { wireTasks: unknown[] }).wireTasks.length))
+      .toBe(1)
+    const task = await page.evaluate(() => (window as unknown as { wireTasks: unknown[] }).wireTasks[0])
+    expect(task).toMatchObject({
+      frameId: 'f',
+      parentSourceRef: null,
+      componentFqn: 'app.ui.Chip',
+      currentProps: expect.any(Object),
+      missingBindings: ['onClick'],
+    })
+    expect(Object.keys(task as object).sort()).toEqual([
+      'componentFqn',
+      'currentProps',
+      'frameId',
+      'insertIndex',
+      'missingBindings',
+      'parentSourceRef',
+    ])
+    await page.locator('[data-testid="mount-wired-badge"]').first().waitFor()
+    expect(await page.locator('[data-testid="mount-unwired-banner"]').count()).toBe(0)
+  })
 })

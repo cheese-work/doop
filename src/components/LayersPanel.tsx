@@ -220,7 +220,11 @@ function visibleRows(
   for (const frame of [...frames].reverse()) {
     const cooper = cooperFrames[frame.id]
     const mount = mountFrames[frame.id]
-    const baseTree = cooper ? cooperLayerNodes(cooper) : mount ? mountLayerNodes(mount.nodes) : frameTree(frame)
+    const baseTree = cooper
+      ? cooperLayerNodes(cooper)
+      : mount
+        ? mountLayerNodes(mount.nodes, mount.wire)
+        : frameTree(frame)
     const tree = query ? filterLayers(baseTree, query) : null
     if (query && !frame.name.toLowerCase().includes(query) && tree?.length === 0) continue
     const walk = (list: LayerNode[], depth: number, parentKey: string, dim: boolean) => {
@@ -335,7 +339,7 @@ export function LayersPanel({
       const { frameId, selector } = selectedElement
       const frame = frames.find((f) => f.id === frameId)
       const mount = mountFrames[frameId]
-      const tree = mount ? mountLayerNodes(mount.nodes) : frame ? frameTree(frame) : []
+      const tree = mount ? mountLayerNodes(mount.nodes, mount.wire) : frame ? frameTree(frame) : []
       const above = ancestorsOf(tree, selector) ?? []
       setExpanded((prev) => {
         const next = new Set(prev).add(frameId)

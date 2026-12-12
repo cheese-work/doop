@@ -172,7 +172,7 @@ export function ElementPanel({
      view must not snap back to Design on every row */
   const t = useT()
   const [tab, setTab] = useState<Tab>(readTab)
-  const [mountTab, setMountTab] = useState<'design' | 'code'>('design')
+  const [mountTab, setMountTab] = useState<'design' | 'code' | 'library'>('design')
   const [mountCodeWidth, setMountCodeWidth] = useState(480)
   const prototypeMode = useStore((s) => s.prototypeMode)
   const cooperFrame = useStore((s) => s.cooperFrames[frame.id] ?? null)

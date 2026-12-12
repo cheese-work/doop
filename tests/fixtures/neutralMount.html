@@ -17,6 +17,7 @@
       import { TooltipProvider } from '/src/components/ui/tooltip.tsx'
       import { useStore } from '/src/lib/store.ts'
       import { requestMountSnapshot } from '/src/lib/neutralMountBridge.ts'
+      import { setMountWireRunner } from '/src/lib/mountLibrary.ts'
       import '/src/styles.css'
       window.mountHarness = {
         seed: (frame) =>
@@ -32,6 +33,7 @@
           useStore.setState({ canvas: { ...s.canvas, frames } })
         },
         snapshotSize: async (frameId, scale) => (await requestMountSnapshot(frameId, scale))?.size ?? null,
+        onWire: (fn) => setMountWireRunner((task) => fn(task)),
         deselect: () => useStore.getState().select(null),
         layersOpen: () => useStore.getState().layersOpen,
         hideLayers: () => useStore.getState().setLayersOpen(false),

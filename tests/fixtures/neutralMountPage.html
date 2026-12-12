@@ -223,6 +223,7 @@
           padding: id === 'title' ? { top: 4, right: 8, bottom: 4, left: 8 } : { top: 0, right: 0, bottom: 0, left: 0 },
           ownership: n.ownership,
           usedInCount: n.used,
+          wiredStatus: n.wired,
           props: props(id),
           stack:
             id === 'title'
@@ -307,6 +308,31 @@
           revision++
           post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
           if (selectedId === 'title') post({ type: 'mount:selection', nodeId: selectedId, node: describe(selectedId) })
+        } else if (m.type === 'host:insertPreviewComponent' && libraryOn) {
+          window.lastInsert = m
+          var cid = 'chip-' + (chipIds.length + 1)
+          var chip = document.createElement('div')
+          chip.id = cid
+          chip.textContent = String((m.defaultProps || {}).label || 'Chip')
+          chip.style.cssText =
+            'position:absolute;left:20px;top:' +
+            (150 + chipIds.length * 30) +
+            'px;width:80px;height:24px;background:#fde68a'
+          document.getElementById('root').appendChild(chip)
+          nodes[cid] = {
+            el: chip,
+            name: 'Chip',
+            kind: 'box',
+            ownership: 'LOCAL',
+            used: 1,
+            parent: m.parentNodeId,
+            wired: 'unwired',
+          }
+          chipIds.push(cid)
+          revision++
+          post({ type: 'mount:state', components: [chipComponent()] })
+          post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
+          select(cid)
         } else if (m.type === 'host:hitTest') {
           var id = hit(m.x, m.y)
           if (m.mode === 'hover')
@@ -439,6 +465,24 @@
         }
       })
       window.pageLoadId = Math.random()
+      var libraryOn = new URLSearchParams(location.search).has('library')
+      var chipIds = []
+      function chipComponent() {
+        return {
+          id: 'comp:Chip',
+          name: 'Chip',
+          sourceFile: 'src/ui/Chip.kt',
+          line: 4,
+          shared: true,
+          instanceCount: chipIds.length,
+          instanceNodeIds: chipIds.slice(),
+          internalNodeIds: [],
+          editableProps: [],
+          fqn: 'app.ui.Chip',
+          defaultProps: { label: 'Chip' },
+          missingBindings: ['onClick'],
+        }
+      }
       var sourceText = 'line one\nTitle line\nButton line\n'
       var envState = { theme: 'light', fontScale: 1 }
       var playbackState = { paused: false, rate: 1, frameTimeMs: 0 }
@@ -456,6 +500,7 @@
           },
           capabilities: capabilities,
           stackCatalog: stackCatalog,
+          components: libraryOn ? [chipComponent()] : undefined,
           env: capabilities && capabilities.indexOf('env') >= 0 ? envState : undefined,
           playback: capabilities && capabilities.indexOf('playback') >= 0 ? playbackState : undefined,
         })

@@ -20,6 +20,8 @@ import {
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom } from '../lib/layoutZoom'
 import { cn } from '@/lib/utils'
 import { Button } from './ui/button'
+import { MountWiredBadge } from './MountLibrary'
+import { LIBRARY_DRAG_TYPE, dropMountComponent } from '../lib/mountLibrary'
 import { Input } from './ui/input'
 
 /* the canvas's selection blue, shared with the frame's own hover and selection outlines */
@@ -550,6 +552,43 @@ function MountInlineTextInput({
 }
 
 /** Hover outline, selected box with `W × H` badge, and direct canvas inline text input at exact node bounds. */
+function wiredNodes(nodes: readonly MountNode[], wire: Record<string, 'requested' | 'wired'>): MountNode[] {
+  const out: MountNode[] = []
+  for (const n of nodes) {
+    if (n.wiredStatus || wire[n.id]) out.push(n)
+    out.push(...wiredNodes(n.children, wire))
+  }
+  return out
+}
+
+/** Covers the frame while a Library row is dragged, so the drop reaches the host and not the mounted page. */
+function MountDropLayer({ frameId, componentId }: { frameId: string; componentId: string }) {
+  const clear = () => useStore.getState().patchMountFrame(frameId, { dragComponentId: null })
+  return (
+    <div
+      data-testid="mount-drop-layer"
+      className="pointer-events-auto absolute inset-0 z-[6] bg-brand/5"
+      onDragOver={(e) => {
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'copy'
+      }}
+      onDrop={(e) => {
+        e.preventDefault()
+        const id = e.dataTransfer.getData(LIBRARY_DRAG_TYPE) || componentId
+        /* the layer is laid out at design size and may be scaled: map the pointer back to design px */
+        const rect = e.currentTarget.getBoundingClientRect()
+        const sx = rect.width > 0 ? e.currentTarget.offsetWidth / rect.width : 1
+        const sy = rect.height > 0 ? e.currentTarget.offsetHeight / rect.height : 1
+        dropMountComponent(frameId, id, (e.clientX - rect.left) * sx, (e.clientY - rect.top) * sy)
+        clear()
+      }}
+      onDragLeave={(e) => {
+        if (e.target === e.currentTarget) clear()
+      }}
+    />
+  )
+}
+
 export function MountOverlay({ frameId }: { frameId: string }) {
   const st = useStore((s) => s.mountFrames[frameId])
   const layerHover = useStore((s) => (s.hoveredLayer?.frameId === frameId ? s.hoveredLayer.selector : null))
@@ -568,8 +607,26 @@ export function MountOverlay({ frameId }: { frameId: string }) {
       : null
   const hoverShown = hoverBounds && (layerId ?? st.hoverId) !== st.selectedId
   const guideNode = (hoverShown ? findMountNode(st.nodes, layerId ?? st.hoverId) : null) ?? selected
+  const flagged = wiredNodes(st.nodes, st.wire)
   return (
     <>
+      {st.dragComponentId && <MountDropLayer frameId={frameId} componentId={st.dragComponentId} />}
+      {flagged.map((n) => (
+        <div
+          key={n.id}
+          data-testid="mount-wired-flag"
+          data-node-id={n.id}
+          className="pointer-events-none absolute z-[5]"
+          style={{
+            left: n.bounds.x,
+            top: n.bounds.y,
+            transform: 'scale(calc(1 / var(--zoom, 1)))',
+            transformOrigin: '0 0',
+          }}
+        >
+          <MountWiredBadge node={n} wire={st.wire} />
+        </div>
+      ))}
       {guideNode && <MountGuides node={guideNode} parent={findParent(st.nodes, guideNode.id)} />}
       {hoverShown && selected && <SelectionDistance a={hoverBounds} b={selected.bounds} />}
       {hoverShown && (

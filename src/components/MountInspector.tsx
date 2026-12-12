@@ -24,6 +24,7 @@ import {
 } from '../lib/neutralMountBridge'
 import { LayerKindIcon } from './LayerKindIcon'
 import { MountComponentDrillIn } from './MountComponents'
+import { MountLibrary, MountUnwiredBanner, MountWiredBadge } from './MountLibrary'
 import { PanelBody, PanelClose, PanelHeader, PanelTab, PanelTabPanel, PanelTabs, PanelTabsRoot } from './ui/panel'
 import { Input } from './ui/input'
 import { NumberField, SelectField } from './ui/property-field'
@@ -976,8 +977,8 @@ export function MountInspector({
   frameId: string
   nodeId: string
   onClose: () => void
-  tab: 'design' | 'code'
-  onTabChange: (tab: 'design' | 'code') => void
+  tab: 'design' | 'code' | 'library'
+  onTabChange: (tab: 'design' | 'code' | 'library') => void
 }) {
   const node = useStore((s) => {
     const st = s.mountFrames[frameId]
@@ -986,12 +987,16 @@ export function MountInspector({
   const refusal = useStore((s) => s.mountFrames[frameId]?.refusal ?? null)
   const stackCatalog = useStore((s) => s.mountFrames[frameId]?.stackCatalog ?? null)
   const source = useStore((s) => s.mountFrames[frameId]?.source ?? null)
+  const wire = useStore((s) => s.mountFrames[frameId]?.wire)
   const sourceDraft = useMountDrafts((s) => (source ? s.sources[mountSourceKey(frameId, source.filePath)] : undefined))
   const sourceDirty = !!source && sourceDraft !== undefined && sourceDraft !== source.content
 
   return (
     <div data-testid="mount-inspector" className="flex min-h-0 flex-1 flex-col">
-      <PanelTabsRoot value={tab} onValueChange={(v) => onTabChange(v === 'code' ? 'code' : 'design')}>
+      <PanelTabsRoot
+        value={tab}
+        onValueChange={(v) => onTabChange(v === 'code' ? 'code' : v === 'library' ? 'library' : 'design')}
+      >
         <PanelHeader className="pl-2">
           <PanelTabs>
             <PanelTab value="design" data-testid="mount-tab-design">
@@ -1007,6 +1012,9 @@ export function MountInspector({
                 />
               )}
             </PanelTab>
+            <PanelTab value="library" data-testid="mount-tab-library">
+              Library
+            </PanelTab>
           </PanelTabs>
           <PanelClose onClick={onClose} />
         </PanelHeader>
@@ -1020,8 +1028,10 @@ export function MountInspector({
             </div>
             {node && <div className="truncate font-mono text-caption text-ink-faint">{node.kind}</div>}
           </div>
+          {node && <MountWiredBadge node={node} wire={wire ?? {}} testId="mount-inspector-wired-state" />}
         </div>
         <MountComponentDrillIn frameId={frameId} />
+        {node && <MountUnwiredBanner frameId={frameId} node={node} />}
         <PanelTabPanel value="design">
           <PanelBody>
             {node ? (
@@ -1036,6 +1046,11 @@ export function MountInspector({
             ) : (
               <div className="px-3 py-3 text-caption text-ink-soft">This node is no longer in the mounted page.</div>
             )}
+          </PanelBody>
+        </PanelTabPanel>
+        <PanelTabPanel value="library">
+          <PanelBody>
+            <MountLibrary frameId={frameId} nodeId={nodeId} />
           </PanelBody>
         </PanelTabPanel>
         <PanelTabPanel value="code">

@@ -125,7 +125,16 @@ export interface MountComponent {
   internalNodeIds: string[]
   /** prop keys the component exposes for editing; empty means every editable prop */
   editableProps: string[]
+  /** the fully qualified source name, when the mount knows it */
+  fqn?: string
+  /** the fixture props a preview insert renders it with */
+  defaultProps?: Record<string, MountStackArg>
+  /** callbacks and state a real call site must bind, which a preview insert leaves unwired */
+  missingBindings?: string[]
 }
+
+/** `unwired`: rendered in the preview only. `wired`: the source calls it. */
+export type MountWiredStatus = 'unwired' | 'wired'
 
 export interface MountNode {
   id: string
@@ -139,6 +148,7 @@ export interface MountNode {
   props: Record<string, MountProp>
   children: MountNode[]
   stack?: MountStackItem[]
+  wiredStatus?: MountWiredStatus
 }
 
 /** `OWNERSHIP_LOCKED`: the node is shared or computed. `VALIDATION_ERROR`: the value is not acceptable for a LOCAL prop. */
@@ -207,6 +217,10 @@ export interface MountFrameState {
   highlightComponentId: string | null
   /** the component the Inspector is drilled into (edits there are shared across its instances) */
   componentId: string | null
+  /** the Library component being dragged toward this frame; shows the frame's drop layer */
+  dragComponentId: string | null
+  /** nodes whose `Wire with Agent` task was sent (`requested`) and applied (`wired`) */
+  wire: Record<string, 'requested' | 'wired'>
 }
 
 export type MountToHost =
@@ -261,6 +275,13 @@ export type HostToMount =
   | { type: 'host:reorderStack'; nodeId: string; itemIds: string[] }
   | { type: 'host:toggleStackItem'; nodeId: string; itemId: string; enabled: boolean }
   | { type: 'host:addStackItem'; nodeId: string; catalogId: string }
+  | {
+      type: 'host:insertPreviewComponent'
+      parentNodeId: string
+      insertIndex: number
+      componentId: string
+      defaultProps: Record<string, MountStackArg>
+    }
   | { type: 'host:removeStackItem'; nodeId: string; itemId: string }
   /** ask for the mount's rendered surface as a PNG at `scale` (answered by `mount:snapshot`) */
   | { type: 'host:captureSnapshot'; reqId: string; scale: number }
@@ -473,6 +494,7 @@ export function parseMountNode(v: unknown, budget = { left: MAX_NODES }, depth =
     children,
   }
   if (typeof v.sourceRef === 'string') node.sourceRef = v.sourceRef
+  if (v.wiredStatus === 'unwired' || v.wiredStatus === 'wired') node.wiredStatus = v.wiredStatus
   const stack = parseStack(v.stack)
   if (stack) node.stack = stack
   const p = v.padding
@@ -501,7 +523,12 @@ export function parseMountComponent(v: unknown): MountComponent | null {
   const instanceNodeIds = strings(v.instanceNodeIds, MAX_COMPONENT_IDS)
   const instanceCount =
     num(v.instanceCount) && v.instanceCount >= 0 ? Math.floor(v.instanceCount) : Math.max(1, instanceNodeIds.length)
+  const defaultProps = parseStackArgs(v.defaultProps)
+  const missingBindings = strings(v.missingBindings, 200)
   return {
+    ...(typeof v.fqn === 'string' && v.fqn ? { fqn: v.fqn.slice(0, MAX_TEXT) } : {}),
+    ...(defaultProps ? { defaultProps } : {}),
+    ...(Array.isArray(v.missingBindings) ? { missingBindings } : {}),
     id: v.id,
     name: v.name.slice(0, MAX_TEXT),
     sourceFile: typeof v.sourceFile === 'string' ? v.sourceFile.slice(0, MAX_TEXT) : '',
@@ -820,6 +847,8 @@ export function emptyMountState(url: string): MountFrameState {
     components: [],
     highlightComponentId: null,
     componentId: null,
+    dragComponentId: null,
+    wire: {},
   }
 }
 
@@ -943,16 +972,31 @@ export function groupMountProps(node: MountNode): { id: MountPropGroup; label: s
   })).filter((g) => g.keys.length > 0)
 }
 
-export function mountLayerNodes(nodes: readonly MountNode[]): LayerNode[] {
+/** What the Layers row, canvas badge and Inspector show for a node: `unwired`, `requested`, `wired` or nothing. */
+export type MountWiredState = 'unwired' | 'requested' | 'wired' | null
+
+export function mountWiredState(node: MountNode, wire: MountFrameState['wire'] | undefined): MountWiredState {
+  if (node.wiredStatus === 'wired' || wire?.[node.id] === 'wired') return 'wired'
+  if (node.wiredStatus !== 'unwired') return null
+  return wire?.[node.id] === 'requested' ? 'requested' : 'unwired'
+}
+
+export function mountWiredLabel(state: MountWiredState): string | null {
+  if (state === 'unwired' || state === 'requested') return '⚠ Unwired — Preview only'
+  if (state === 'wired') return '✓ Wired'
+  return null
+}
+
+export function mountLayerNodes(nodes: readonly MountNode[], wire?: MountFrameState['wire']): LayerNode[] {
   return nodes.map((node) => ({
     selector: mountSelector(node.id),
     tag: node.kind,
     label: node.name,
-    detail: node.kind,
+    detail: mountWiredLabel(mountWiredState(node, wire)) ?? node.kind,
     kind: node.kind === 'text' ? 'text' : node.kind === 'image' ? 'image' : 'box',
     hidden: false,
     locked: false,
-    children: mountLayerNodes(node.children),
+    children: mountLayerNodes(node.children, wire),
   }))
 }
 
