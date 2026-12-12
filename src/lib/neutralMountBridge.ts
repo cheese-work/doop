@@ -125,6 +125,10 @@ export interface MountComponent {
   internalNodeIds: string[]
   /** prop keys the component exposes for editing; empty means every editable prop */
   editableProps: string[]
+  /** fully qualified name, for an agent wiring the component into source */
+  fqn?: string
+  /** fixture props a preview insert starts with */
+  defaultProps?: Record<string, MountStackArg>
 }
 
 export interface MountNode {
@@ -139,6 +143,10 @@ export interface MountNode {
   props: Record<string, MountProp>
   children: MountNode[]
   stack?: MountStackItem[]
+  /** `unwired`: inserted in preview only, not yet in source */
+  wiredStatus?: 'wired' | 'unwired'
+  /** the library component this node renders, when it is one */
+  componentId?: string
 }
 
 /** `OWNERSHIP_LOCKED`: the node is shared or computed. `VALIDATION_ERROR`: the value is not acceptable for a LOCAL prop. */
@@ -207,6 +215,8 @@ export interface MountFrameState {
   highlightComponentId: string | null
   /** the component the Inspector is drilled into (edits there are shared across its instances) */
   componentId: string | null
+  /** nodes a person handed to an agent with `Wire with Agent` */
+  wired: string[]
 }
 
 export type MountToHost =
@@ -238,6 +248,13 @@ export type MountToHost =
 
 export type HostToMount =
   | { type: 'host:requestTree' }
+  | {
+      type: 'host:insertPreviewComponent'
+      parentNodeId: string
+      insertIndex: number
+      componentId: string
+      defaultProps: Record<string, MountStackArg>
+    }
   | { type: 'host:hitTest'; x: number; y: number; mode: 'hover' | 'select' }
   | { type: 'host:select'; nodeId: string | null }
   | {
@@ -473,6 +490,8 @@ export function parseMountNode(v: unknown, budget = { left: MAX_NODES }, depth =
     children,
   }
   if (typeof v.sourceRef === 'string') node.sourceRef = v.sourceRef
+  if (v.wiredStatus === 'wired' || v.wiredStatus === 'unwired') node.wiredStatus = v.wiredStatus
+  if (typeof v.componentId === 'string' && v.componentId) node.componentId = v.componentId
   const stack = parseStack(v.stack)
   if (stack) node.stack = stack
   const p = v.padding
@@ -501,7 +520,15 @@ export function parseMountComponent(v: unknown): MountComponent | null {
   const instanceNodeIds = strings(v.instanceNodeIds, MAX_COMPONENT_IDS)
   const instanceCount =
     num(v.instanceCount) && v.instanceCount >= 0 ? Math.floor(v.instanceCount) : Math.max(1, instanceNodeIds.length)
+  const defaultProps: Record<string, MountStackArg> = {}
+  if (isObj(v.defaultProps)) {
+    for (const [k, x] of Object.entries(v.defaultProps).slice(0, 50)) {
+      if (x === null || ['string', 'number', 'boolean'].includes(typeof x)) defaultProps[k] = x as MountStackArg
+    }
+  }
   return {
+    ...(typeof v.fqn === 'string' && v.fqn ? { fqn: v.fqn.slice(0, MAX_TEXT) } : {}),
+    ...(Object.keys(defaultProps).length ? { defaultProps } : {}),
     id: v.id,
     name: v.name.slice(0, MAX_TEXT),
     sourceFile: typeof v.sourceFile === 'string' ? v.sourceFile.slice(0, MAX_TEXT) : '',
@@ -820,6 +847,7 @@ export function emptyMountState(url: string): MountFrameState {
     components: [],
     highlightComponentId: null,
     componentId: null,
+    wired: [],
   }
 }
 
@@ -948,7 +976,7 @@ export function mountLayerNodes(nodes: readonly MountNode[]): LayerNode[] {
     selector: mountSelector(node.id),
     tag: node.kind,
     label: node.name,
-    detail: node.kind,
+    detail: node.wiredStatus === 'unwired' ? `${node.kind} · ⚠ Unwired` : node.kind,
     kind: node.kind === 'text' ? 'text' : node.kind === 'image' ? 'image' : 'box',
     hidden: false,
     locked: false,
@@ -1185,6 +1213,27 @@ export function addMountStackItem(frameId: string, nodeId: string, catalogId: st
   if (!state || !findMountNode(state.nodes, nodeId) || !state.stackCatalog?.items.some((item) => item.id === catalogId))
     return false
   return sendToMount(frameId, { type: 'host:addStackItem', nodeId, catalogId })
+}
+
+/** Ask the mount to render a reported component live, as the `insertIndex`th child of `parentNodeId`. Fails closed. */
+export function insertMountComponent(
+  frameId: string,
+  componentId: string,
+  parentNodeId: string,
+  insertIndex: number,
+): boolean {
+  const st = useStore.getState().mountFrames[frameId]
+  const component = st ? findMountComponent(st.components, componentId) : null
+  const parent = st ? findMountNode(st.nodes, parentNodeId) : null
+  if (!component || !parent) return false
+  const index = Math.max(0, Math.min(Math.floor(insertIndex), parent.children.length))
+  return sendToMount(frameId, {
+    type: 'host:insertPreviewComponent',
+    parentNodeId,
+    insertIndex: index,
+    componentId,
+    defaultProps: { ...component.defaultProps },
+  })
 }
 
 export function removeMountStackItem(frameId: string, nodeId: string, itemId: string): boolean {

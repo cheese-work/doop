@@ -24,6 +24,7 @@ import {
 } from '../lib/neutralMountBridge'
 import { LayerKindIcon } from './LayerKindIcon'
 import { MountComponentDrillIn } from './MountComponents'
+import { MountLibrary, MountUnwiredBanner } from './MountLibrary'
 import { PanelBody, PanelClose, PanelHeader, PanelTab, PanelTabPanel, PanelTabs, PanelTabsRoot } from './ui/panel'
 import { Input } from './ui/input'
 import { NumberField, SelectField } from './ui/property-field'
@@ -1022,6 +1023,8 @@ export function MountInspector({
           </div>
         </div>
         <MountComponentDrillIn frameId={frameId} />
+        <MountLibrary frameId={frameId} />
+        <MountUnwiredBanner frameId={frameId} nodeId={nodeId} />
         <PanelTabPanel value="design">
           <PanelBody>
             {node ? (
