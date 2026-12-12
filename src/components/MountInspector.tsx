@@ -43,6 +43,7 @@ import { MAX_HIGHLIGHT_CHARS, isKotlinLanguage, tokenizeKotlin } from '../lib/co
 import { LayerKindIcon } from './LayerKindIcon'
 import { MountComponentDrillIn } from './MountComponents'
 import { popOutMountComponent } from '../lib/mountComponents'
+import { MountLibrary, MountUnwiredBanner } from './MountLibrary'
 import { PanelBody, PanelClose, PanelHeader, PanelTab, PanelTabPanel, PanelTabs, PanelTabsRoot } from './ui/panel'
 import { Input } from './ui/input'
 import { NumberField, SelectField } from './ui/property-field'
@@ -1513,6 +1514,8 @@ export function MountInspector({
           </div>
         </div>
         <MountComponentDrillIn frameId={frameId} />
+        <MountLibrary frameId={frameId} />
+        <MountUnwiredBanner frameId={frameId} nodeId={nodeId} />
         <PanelTabPanel value="design">
           <MountScrollScope scrollKey={`${frameId}:${nodeId}|design`} targetSelector='[data-slot="panel-body"]'>
             <PanelBody>
