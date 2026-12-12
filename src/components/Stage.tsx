@@ -59,7 +59,7 @@ import { TOOLS, isDrawingTool, resolvePointerAction, toolForKey, type Tool } fro
 import { useCanvasDrawing } from './CanvasDrawing'
 import { FrameLabelLayer } from './FrameLabelLayer'
 import { useCulledFrames } from './useCulledFrames'
-import { pixelGridLines } from './PixelGrid'
+import { pixelGridLines, pixelGridOpacity, setFramePixelGridOpacity } from './PixelGrid'
 import { layoutZoomFor } from '../lib/layoutZoom'
 import { useT, type PlainMessageKey } from '../lib/i18n'
 import { NO_INSETS, fitBox, type StageInsets } from '../lib/viewFit'
@@ -96,16 +96,6 @@ const PEN_CURSOR = {
    100%. The element's own zoom also scales its translate, hence the /k. */
 function worldTransform(vp: Viewport, k: number): string {
   return `translate(${vp.x / k}px, ${vp.y / k}px) scale(${vp.zoom / k})`
-}
-
-/* The pixel grid, as Figma draws it zoomed in: a hairline on every design-px
-   boundary. Below PIXEL_GRID_FROM the cells are too small to read as anything
-   but a tint, so it fades in from there and is fully on at PIXEL_GRID_FULL. */
-const PIXEL_GRID_FROM = 3
-const PIXEL_GRID_FULL = 5
-
-function pixelGridOpacity(zoom: number): number {
-  return Math.min(1, Math.max(0, (zoom - PIXEL_GRID_FROM) / (PIXEL_GRID_FULL - PIXEL_GRID_FROM)))
 }
 
 /** The canvas-pinned root comment a ?comment= link names, if it is loaded. */
@@ -272,7 +262,6 @@ export const Stage = memo(function Stage({
   const pixelGridRef = useRef<HTMLDivElement>(null)
   const overlayChromeRef = useRef<HTMLDivElement>(null)
   const titleElsRef = useRef<{ el: HTMLElement; x: number; y: number; width: number; height: number }[]>([])
-  const framePixelGridElsRef = useRef<HTMLElement[]>([])
   const selectedChromeRef = useRef<HTMLElement[]>([])
   const labelLayerRef = useRef<HTMLDivElement | null>(null)
   const [labelLayer, setLabelLayer] = useState<HTMLDivElement | null>(null)
@@ -349,7 +338,6 @@ export const Stage = memo(function Stage({
       )
     }
     titleElsRef.current = titles
-    framePixelGridElsRef.current = [...world.querySelectorAll<HTMLElement>('[data-pixel-grid="frame"]')]
     const vp = useStore.getState().viewport
     const w = `${vp.zoom * 100}%`
     const t = `scale(${1 / vp.zoom}) translateY(-6px)`
@@ -357,8 +345,6 @@ export const Stage = memo(function Stage({
       item.el.style.width = w
       item.el.style.transform = t
     }
-    const opacity = useStore.getState().viewOptions.pixelGrid ? pixelGridOpacity(vp.zoom) : 0
-    for (const el of framePixelGridElsRef.current) el.style.opacity = String(opacity)
   }, [canvas?.frames])
 
   /* ZoomChromeSync updates selectedChromeRef without re-rendering Stage */
@@ -470,7 +456,7 @@ export const Stage = memo(function Stage({
             pixels.hidden = !pixelGridVisible
             const opStr = String(opacity)
             pixels.style.opacity = opStr
-            for (const el of framePixelGridElsRef.current) el.style.opacity = opStr
+            setFramePixelGridOpacity(opStr)
           }
           if (zoomChanged && pixelGridVisible) pixels.style.backgroundSize = `${vp.zoom}px ${vp.zoom}px`
         }

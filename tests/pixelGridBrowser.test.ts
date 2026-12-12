@@ -154,4 +154,65 @@ describe.skipIf(!findBrowserPath())('pixel grid', { timeout: 30_000 }, () => {
     await page.waitForSelector('[data-pixel-grid="paper"][hidden]')
     expect(await page.$eval('[data-pixel-grid="frame"]', (el) => getComputedStyle(el).opacity)).toBe('0')
   })
+
+  it('keeps frame grids visible on dense (>8) canvases when a culled frame mounts, remounts, toggles, and zooms', async () => {
+    const frames = [
+      ...Array.from({ length: 9 }, (_, i) => ({
+        ...FRAME,
+        id: `f${i}`,
+        x: i * 60,
+      })),
+      { ...FRAME, id: 'far', x: 5000 },
+    ]
+    await page.evaluate((list) => {
+      window.rulersHarness.seed({
+        id: 'c',
+        name: 'Dense Grid',
+        frames: list,
+        pages: [{ id: 'first', name: 'Main' }],
+        createdAt: 0,
+        updatedAt: 0,
+      })
+    }, frames)
+    await page.waitForSelector('[data-frame-id="f0"] [data-pixel-grid="frame"]')
+    expect(await page.$('[data-frame-id="far"] [data-pixel-grid="frame"]')).toBeNull()
+
+    const panToFar = () =>
+      page.evaluate((z) => window.rulersHarness.viewport({ x: 40 - 5000 * z, y: 40, zoom: z }), CAMERA.zoom)
+    const panAway = () => page.evaluate((vp) => window.rulersHarness.viewport(vp), CAMERA)
+    const farOpacity = () =>
+      page.$eval('[data-frame-id="far"] [data-pixel-grid="frame"]', (el) => getComputedStyle(el).opacity)
+
+    // Pan to far -> mounts its PixelGrid at full opacity while enabled
+    await panToFar()
+    await page.waitForSelector('[data-frame-id="far"] [data-pixel-grid="frame"]', { timeout: 5000 })
+    expect(await farOpacity()).toBe('1')
+
+    // Pan away -> far culls and unmounts its PixelGrid; pan back -> remounts still visible
+    await panAway()
+    await page.waitForFunction(() => !document.querySelector('[data-frame-id="far"] [data-pixel-grid="frame"]'), {
+      timeout: 5000,
+    })
+    await panToFar()
+    await page.waitForSelector('[data-frame-id="far"] [data-pixel-grid="frame"]', { timeout: 5000 })
+    expect(await farOpacity()).toBe('1')
+
+    // Toggling ⇧' updates the remounted grid
+    const toggle = async () => {
+      await page.keyboard.down('Shift')
+      await page.keyboard.press('Quote')
+      await page.keyboard.up('Shift')
+    }
+    await toggle()
+    await page.waitForSelector('[data-pixel-grid="paper"][hidden]')
+    expect(await farOpacity()).toBe('0')
+    await toggle()
+    await page.waitForSelector('[data-pixel-grid="paper"]:not([hidden])')
+    expect(await farOpacity()).toBe('1')
+
+    // Zooming out fades out the remounted grid too
+    await page.evaluate(() => window.rulersHarness.viewport({ x: 40 - 5000 * 2, y: 40, zoom: 2 }))
+    await page.waitForSelector('[data-pixel-grid="paper"][hidden]')
+    expect(await farOpacity()).toBe('0')
+  })
 })
