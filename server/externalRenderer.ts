@@ -16,6 +16,14 @@ export const EXTERNAL_RENDERER_RENDER_TIMEOUT_MS = 30_000
 const ALLOWED_GET_PATHS = new Set(['/health', '/previews', '/tokens'])
 const ALLOWED_POST_PATHS = new Set(['/render', '/override'])
 
+type ForwardSubpath = '/health' | '/previews' | '/tokens' | '/render' | '/override' | '/proof/export'
+
+/** Proof export is validated per route (`validateProofExportBody`) and has its own path segment pair. */
+const PROOF_EXPORT_PATH = '/proof/export'
+/** Frames are previewIds x themeModes; one request may ask for at most this many. */
+export const PROOF_EXPORT_MAX_FRAMES = 16
+const GIT_SHA_RE = /^[0-9a-f]{40}$/
+
 export interface RendererAddress {
   address: string
   family: 4 | 6
@@ -221,7 +229,7 @@ async function readResponseBounded(response: Response, maxBytes: number): Promis
 
 export async function forwardExternalRendererRequest(
   reqSpec: {
-    subpath: '/health' | '/previews' | '/tokens' | '/render' | '/override'
+    subpath: ForwardSubpath
     method: 'GET' | 'POST'
     body?: unknown
   },
@@ -369,6 +377,57 @@ function sanitizePostBody(
   }
 }
 
+/** Validates and copies only the known fields of a `/proof/export` body; unknown fields never reach the worker. */
+export function validateProofExportBody(
+  rawBody: unknown,
+): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
+  if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+    return { ok: false, error: 'request body must be a JSON object' }
+  }
+  const obj = rawBody as Record<string, unknown>
+  if (typeof obj.schemaVersion !== 'string' || !obj.schemaVersion.trim()) {
+    return { ok: false, error: 'schemaVersion is required' }
+  }
+  for (const key of ['baseSha', 'prHeadSha'] as const) {
+    const value = obj[key]
+    if (typeof value !== 'string' || !GIT_SHA_RE.test(value)) {
+      return { ok: false, error: `${key} must be a 40-character lowercase hex SHA` }
+    }
+  }
+  const { previewIds, themeModes } = obj
+  if (!Array.isArray(previewIds) || previewIds.length === 0) {
+    return { ok: false, error: 'previewIds must be a non-empty array' }
+  }
+  if (!previewIds.every((id): id is string => typeof id === 'string' && id.trim() !== '')) {
+    return { ok: false, error: 'previewIds must be non-empty strings' }
+  }
+  if (new Set(previewIds).size !== previewIds.length) {
+    return { ok: false, error: 'previewIds must be unique' }
+  }
+  if (!Array.isArray(themeModes) || themeModes.length === 0) {
+    return { ok: false, error: 'themeModes must be a non-empty array' }
+  }
+  if (!themeModes.every((mode) => mode === 'light' || mode === 'dark')) {
+    return { ok: false, error: 'themeModes must be light or dark' }
+  }
+  if (new Set(themeModes).size !== themeModes.length) {
+    return { ok: false, error: 'themeModes must be unique' }
+  }
+  if (previewIds.length * themeModes.length > PROOF_EXPORT_MAX_FRAMES) {
+    return { ok: false, error: `at most ${PROOF_EXPORT_MAX_FRAMES} frames per request` }
+  }
+  return {
+    ok: true,
+    value: {
+      schemaVersion: obj.schemaVersion,
+      baseSha: obj.baseSha,
+      prHeadSha: obj.prHeadSha,
+      previewIds,
+      themeModes,
+    },
+  }
+}
+
 export function createExternalRendererRouter(): express.Router {
   const router = express.Router()
 
@@ -386,6 +445,93 @@ export function createExternalRendererRouter(): express.Router {
     next()
   })
 
+  /** Shared by every route: canvas header, canvas lookup and the read/edit gate. Sends the error itself. */
+  async function authorizeCanvas(
+    req: express.Request,
+    res: express.Response,
+    access: 'read' | 'edit',
+  ): Promise<boolean> {
+    const canvasId = parseCanvasIdHeader(req)
+    if (!canvasId) {
+      res.status(400).json({ error: 'X-Canvas-Id header is required' })
+      return false
+    }
+
+    await store.load(canvasId)
+    res.once('close', store.hold(canvasId))
+
+    const canvas = store.getCanvas(canvasId)
+    if (!canvas) {
+      res.status(404).json({ error: 'canvas not found' })
+      return false
+    }
+
+    const userId = req.user?.id
+    const allowed = access === 'read' ? canAccessCanvas(userId, canvas) : canEditCanvas(userId, canvas)
+    if (!allowed) {
+      res.status(403).json({
+        error:
+          access === 'read'
+            ? 'this canvas is private — ask the owner for access'
+            : 'you can view this canvas but not edit it — ask the owner for edit access',
+      })
+      return false
+    }
+    return true
+  }
+
+  async function forwardToWorker(
+    req: express.Request,
+    res: express.Response,
+    spec: { subpath: ForwardSubpath; method: 'GET' | 'POST'; body?: Record<string, unknown> },
+  ): Promise<void> {
+    const abortController = new AbortController()
+    const onClientClose = () => {
+      if (!res.writableFinished) abortController.abort()
+    }
+    res.on('close', onClientClose)
+
+    try {
+      const upstream = await forwardExternalRendererRequest(
+        {
+          subpath: spec.subpath,
+          method: spec.method,
+          ...(spec.body !== undefined ? { body: spec.body } : {}),
+        },
+        { signal: abortController.signal },
+      )
+      if (!res.writableEnded) {
+        res.status(upstream.status).json(upstream.data)
+      }
+    } catch (err) {
+      if (res.writableEnded || abortController.signal.aborted) return
+      if (err instanceof ExternalRendererError) {
+        res.status(err.statusCode).json({ error: err.message })
+        return
+      }
+      res.status(502).json({ error: 'External renderer request failed' })
+    } finally {
+      res.off('close', onClientClose)
+    }
+  }
+
+  /* Two path segments never match `/:subpath`, so the proof export route is explicit. */
+  router.post(PROOF_EXPORT_PATH, async (req, res) => {
+    if (!env.EXTERNAL_RENDERER_URL?.trim()) {
+      return res.status(404).json({ error: 'external renderer is not configured' })
+    }
+    if (!(await authorizeCanvas(req, res, 'edit'))) return
+    const checked = validateProofExportBody(req.body)
+    if (!checked.ok) {
+      return res.status(422).json({ error: checked.error })
+    }
+    await forwardToWorker(req, res, { subpath: PROOF_EXPORT_PATH, method: 'POST', body: checked.value })
+  })
+
+  router.all(PROOF_EXPORT_PATH, (_req, res) => {
+    res.status(405).json({ error: 'method not allowed' })
+  })
+
   router.all('/:subpath', async (req, res) => {
     if (!env.EXTERNAL_RENDERER_URL?.trim()) {
       return res.status(404).json({ error: 'external renderer is not configured' })
@@ -401,28 +547,7 @@ export function createExternalRendererRouter(): express.Router {
       return res.status(404).json({ error: 'not found' })
     }
 
-    const canvasId = parseCanvasIdHeader(req)
-    if (!canvasId) {
-      return res.status(400).json({ error: 'X-Canvas-Id header is required' })
-    }
-
-    await store.load(canvasId)
-    res.once('close', store.hold(canvasId))
-
-    const canvas = store.getCanvas(canvasId)
-    if (!canvas) {
-      return res.status(404).json({ error: 'canvas not found' })
-    }
-
-    const userId = req.user?.id
-    const allowed = isGet ? canAccessCanvas(userId, canvas) : canEditCanvas(userId, canvas)
-    if (!allowed) {
-      return res.status(403).json({
-        error: isGet
-          ? 'this canvas is private — ask the owner for access'
-          : 'you can view this canvas but not edit it — ask the owner for edit access',
-      })
-    }
+    if (!(await authorizeCanvas(req, res, isGet ? 'read' : 'edit'))) return
 
     let sanitizedBody: Record<string, unknown> | undefined
     if (isPost) {
@@ -433,33 +558,11 @@ export function createExternalRendererRouter(): express.Router {
       sanitizedBody = checked.value
     }
 
-    const abortController = new AbortController()
-    const onClientClose = () => {
-      if (!res.writableFinished) abortController.abort()
-    }
-    res.on('close', onClientClose)
-
-    try {
-      const upstream = await forwardExternalRendererRequest(
-        {
-          subpath: subpath as '/health' | '/previews' | '/tokens' | '/render' | '/override',
-          method: isGet ? 'GET' : 'POST',
-          ...(sanitizedBody !== undefined ? { body: sanitizedBody } : {}),
-        },
-        { signal: abortController.signal },
-      )
-      if (!res.writableEnded) {
-        res.status(upstream.status).json(upstream.data)
-      }
-    } catch (err) {
-      if (res.writableEnded || abortController.signal.aborted) return
-      if (err instanceof ExternalRendererError) {
-        return res.status(err.statusCode).json({ error: err.message })
-      }
-      res.status(502).json({ error: 'External renderer request failed' })
-    } finally {
-      res.off('close', onClientClose)
-    }
+    await forwardToWorker(req, res, {
+      subpath: subpath as ForwardSubpath,
+      method: isGet ? 'GET' : 'POST',
+      ...(sanitizedBody !== undefined ? { body: sanitizedBody } : {}),
+    })
   })
 
   router.use((_req, res) => {
