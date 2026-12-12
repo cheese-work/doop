@@ -161,6 +161,8 @@ export function slotCandidate(runs, slotMs, deployedSha = null) {
 //   confirmed      confirmedSinceSlot: a D2 run since the slot confirmed the candidate (a real deployment, delivered);
 //   quiet          quietSlotProof for the slot, used only when the candidate is already deployed and nothing confirmed it;
 //   runnerSeen     a cd-live-revision run exists since the slot (false points the quiet alarm at the X99 runner);
+//   candidateAtMs, newestD2AtMs (CHE-10559): when the candidate's D1 build ended, and when the newest D2 run since the
+//                  slot last ran (both NaN by default: no suppression);
 // `candidate.createdMs` (FP-05) is when the candidate landed on cheese/main: one that landed after the slot is not due yet.
 // Result: what to do, why, whether to rerun the failed D1 build, and a `diagnosis` on an alarm.
 export function freshness({
@@ -176,6 +178,8 @@ export function freshness({
   confirmed = null,
   quiet = null,
   runnerSeen = true,
+  candidateAtMs = NaN,
+  newestD2AtMs = NaN,
 }) {
   if (!trainOn)
     return { action: 'none', alarm: false, rerunD1: false, reason: 'DOOP_DEPLOY_TRAIN is not on: nothing is due' }
@@ -262,6 +266,13 @@ export function freshness({
     // CHE-10498: a missed window must not wait for the next slot. With no D2 run since the slot, send the one backup
     // dispatch as well as the alarm. With a D2 run since the slot (skipped, suspended or forward-only) it is alarm only.
     if (d2RunsSinceSlot === 0) return { ...alarm(`${lateText}; no D2 run since the slot`), action: 'dispatch' }
+    // CHE-10559: a candidate whose D1 finished after the newest D2 run since the slot FINISHED was never in that run's
+    // reach: D2 picks its candidate (`resolve`) somewhere between its creation and its end, so only a D1 that ended
+    // after the run's last activity is certainly out of reach. One that ended inside that interval may have been
+    // picked or not, so it keeps the alarm. A candidate out of reach is not overdue: it waits for the next slot,
+    // whose own 45 and 90 min marks apply to it.
+    if (candidateAtMs > newestD2AtMs)
+      return idle(`${behind}; it qualified after the last D2 run, so it waits for the next slot`)
     return alarm(lateText)
   }
   if (d2RunsSinceSlot > 0) return idle(`${behind}; a D2 run exists since the slot`)
@@ -605,6 +616,8 @@ async function cli(argv, env) {
       candidate,
       deployed,
       d2RunsSinceSlot: d2.total_count,
+      candidateAtMs: candidate?.readyMs,
+      newestD2AtMs: Math.max(...d2.workflow_runs.map((r) => Date.parse(r.updated_at)), NaN),
       head: newest && { conclusion: newest.conclusion, attempt: newest.run_attempt },
       skipReason,
       d2RunActive: d2.workflow_runs.some((r) => r.status !== 'completed'),
