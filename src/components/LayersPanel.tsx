@@ -1177,7 +1177,9 @@ function Row({
   const t = useT()
   /* a selection made in the frame may sit far down the tree — bring it into view */
   useEffect(() => {
-    if (selected) ref.current?.scrollIntoView({ block: 'nearest' })
+    if (!selected) return
+    const raf = requestAnimationFrame(() => ref.current?.scrollIntoView({ block: 'nearest' }))
+    return () => cancelAnimationFrame(raf)
   }, [selected])
   return (
     <div

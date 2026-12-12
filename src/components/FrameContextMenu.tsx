@@ -38,11 +38,54 @@ export function FrameContextMenu({
   at: MutableRefObject<{ x: number; y: number }>
   onRename?: () => void
 }) {
-  const t = useT()
   const renameRequested = useRef(false)
   /* the frames Export… acts on: this one, or the selection it belongs to */
   const [exportFrames, setExportFrames] = useState<Frame[] | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
+  return (
+    <>
+      <ContextMenuContent
+        onCloseAutoFocus={(event) => {
+          // Mount the editor after the menu releases focus, so it stays focused.
+          if (renameRequested.current) {
+            event.preventDefault()
+            renameRequested.current = false
+            onRename?.()
+          }
+          // The export dialog owns focus once the menu closes.
+          if (exportFrames || historyOpen) event.preventDefault()
+        }}
+      >
+        <FrameContextMenuItems
+          frame={frame}
+          at={at}
+          onRequestRename={onRename ? () => (renameRequested.current = true) : undefined}
+          onExport={setExportFrames}
+          onHistory={() => setHistoryOpen(true)}
+        />
+      </ContextMenuContent>
+      {exportFrames && (
+        <FrameExportModal frame={frame} groupFrames={exportFrames} onClose={() => setExportFrames(null)} />
+      )}
+      {historyOpen && <FrameHistoryModal frame={frame} onClose={() => setHistoryOpen(false)} />}
+    </>
+  )
+}
+
+function FrameContextMenuItems({
+  frame,
+  at,
+  onRequestRename,
+  onExport,
+  onHistory,
+}: {
+  frame: Frame
+  at: MutableRefObject<{ x: number; y: number }>
+  onRequestRename?: () => void
+  onExport: (frames: Frame[]) => void
+  onHistory: () => void
+}) {
+  const t = useT()
   const [savingApproval, setSavingApproval] = useState(false)
   /* a right-click inside a multi-selection acts on the whole group */
   const selectedIds = useStore((s) => s.selectedIds)
@@ -88,99 +131,82 @@ export function FrameContextMenu({
   }
   return (
     <>
-      <ContextMenuContent
-        onCloseAutoFocus={(event) => {
-          // Mount the editor after the menu releases focus, so it stays focused.
-          if (renameRequested.current) {
-            event.preventDefault()
-            renameRequested.current = false
-            onRename?.()
-          }
-          // The export dialog owns focus once the menu closes.
-          if (exportFrames || historyOpen) event.preventDefault()
+      <ContextMenuItem
+        onSelect={() => {
+          const frames = groupFrames()
+          if (frames.length) writeCanvasClipboard(() => copyFrames(frames))
         }}
       >
-        <ContextMenuItem
-          onSelect={() => {
-            const frames = groupFrames()
-            if (frames.length) writeCanvasClipboard(() => copyFrames(frames))
-          }}
-        >
-          {groupSize > 1 ? t('stage.copyFrames', { count: groupSize }) : t('common.copy')}
-          <MenuHint>{MOD_KEY}C</MenuHint>
-        </ContextMenuItem>
-        {!readOnly && (
-          <>
-            {onRename && (
-              <ContextMenuItem disabled={isStackLocked(frame)} onSelect={() => (renameRequested.current = true)}>
-                {t('panels.layersRename')}
-              </ContextMenuItem>
-            )}
-            <ContextMenuItem
-              disabled={!hasFrameClip()}
-              onSelect={() => pasteFrameAtScreen(frame.canvasId, at.current.x, at.current.y)}
-            >
-              {t('stage.paste')}
-              <MenuHint>{MOD_KEY}V</MenuHint>
+        {groupSize > 1 ? t('stage.copyFrames', { count: groupSize }) : t('common.copy')}
+        <MenuHint>{MOD_KEY}C</MenuHint>
+      </ContextMenuItem>
+      {!readOnly && (
+        <>
+          {onRequestRename && (
+            <ContextMenuItem disabled={isStackLocked(frame)} onSelect={onRequestRename}>
+              {t('panels.layersRename')}
             </ContextMenuItem>
-            <ContextMenuItem onSelect={() => duplicateFrames(groupFrames())}>
-              {groupSize > 1 ? t('stage.duplicateFrames', { count: groupSize }) : t('stage.duplicate')}
-              <MenuHint>{MOD_KEY}D</MenuHint>
-            </ContextMenuItem>
-            <ContextMenuItem onSelect={() => setFramesHidden(groupFrames(), !allHidden)}>
-              {groupSize > 1
-                ? t(allHidden ? 'stage.showFrames' : 'stage.hideFrames', { count: groupSize })
-                : t(allHidden ? 'stage.show' : 'stage.hide')}
-              <MenuHint>{MOD_KEY}⇧H</MenuHint>
-            </ContextMenuItem>
-          </>
-        )}
-        <ContextMenuSeparator />
-        <ContextMenuItem
-          onSelect={() => navigator.clipboard.writeText(`${location.origin}/c/${frame.canvasId}?frame=${frame.id}`)}
-        >
-          {t('stage.copyLink')}
-        </ContextMenuItem>
-        <ContextMenuItem
-          onSelect={() => {
-            trackPngCopy('frame', 'frame_menu')
-            void copyFramePng(frame)
-          }}
-        >
-          {t('stage.copyAsPng')}
-        </ContextMenuItem>
-        <ContextMenuItem onSelect={() => void copyImageUrl(frame)}>{t('stage.copyImageUrl')}</ContextMenuItem>
-        <ContextMenuItem onSelect={() => setExportFrames(groupFrames())}>{t('stage.exportEllipsis')}</ContextMenuItem>
-        <ContextMenuItem onSelect={() => setHistoryOpen(true)}>{t('stage.versionHistory')}</ContextMenuItem>
-        {!readOnly && (
-          <>
-            <ContextMenuSeparator />
-            <ContextMenuItem
-              disabled={savingApproval || (!allReady && (pendingSave || streaming))}
-              onSelect={() => void changeApproval()}
-            >
-              {allReady ? t('stage.moveToDraft') : t('stage.markReadyForDev')}
-              {groupSize > 1 && <MenuHint>{t('stage.framesCount', { count: groupSize })}</MenuHint>}
-            </ContextMenuItem>
-            <ContextMenuSeparator />
-            <ContextMenuItem onSelect={() => setFramesLocked(groupFrames(), !allLocked)}>
-              {groupSize > 1
-                ? t(allLocked ? 'stage.unlockFrames' : 'stage.lockFrames', { count: groupSize })
-                : t(allLocked ? 'stage.unlock' : 'stage.lock')}
-              <MenuHint>{MOD_KEY}⇧L</MenuHint>
-            </ContextMenuItem>
-            <ContextMenuSeparator />
-            <ContextMenuItem tone="danger" disabled={allLocked} onSelect={deleteSelection}>
-              {groupSize > 1 ? t('stage.deleteFrames', { count: groupSize }) : t('stage.deleteFrame')}
-              <MenuHint>⌫</MenuHint>
-            </ContextMenuItem>
-          </>
-        )}
-      </ContextMenuContent>
-      {exportFrames && (
-        <FrameExportModal frame={frame} groupFrames={exportFrames} onClose={() => setExportFrames(null)} />
+          )}
+          <ContextMenuItem
+            disabled={!hasFrameClip()}
+            onSelect={() => pasteFrameAtScreen(frame.canvasId, at.current.x, at.current.y)}
+          >
+            {t('stage.paste')}
+            <MenuHint>{MOD_KEY}V</MenuHint>
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => duplicateFrames(groupFrames())}>
+            {groupSize > 1 ? t('stage.duplicateFrames', { count: groupSize }) : t('stage.duplicate')}
+            <MenuHint>{MOD_KEY}D</MenuHint>
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => setFramesHidden(groupFrames(), !allHidden)}>
+            {groupSize > 1
+              ? t(allHidden ? 'stage.showFrames' : 'stage.hideFrames', { count: groupSize })
+              : t(allHidden ? 'stage.show' : 'stage.hide')}
+            <MenuHint>{MOD_KEY}⇧H</MenuHint>
+          </ContextMenuItem>
+        </>
       )}
-      {historyOpen && <FrameHistoryModal frame={frame} onClose={() => setHistoryOpen(false)} />}
+      <ContextMenuSeparator />
+      <ContextMenuItem
+        onSelect={() => navigator.clipboard.writeText(`${location.origin}/c/${frame.canvasId}?frame=${frame.id}`)}
+      >
+        {t('stage.copyLink')}
+      </ContextMenuItem>
+      <ContextMenuItem
+        onSelect={() => {
+          trackPngCopy('frame', 'frame_menu')
+          void copyFramePng(frame)
+        }}
+      >
+        {t('stage.copyAsPng')}
+      </ContextMenuItem>
+      <ContextMenuItem onSelect={() => void copyImageUrl(frame)}>{t('stage.copyImageUrl')}</ContextMenuItem>
+      <ContextMenuItem onSelect={() => onExport(groupFrames())}>{t('stage.exportEllipsis')}</ContextMenuItem>
+      <ContextMenuItem onSelect={onHistory}>{t('stage.versionHistory')}</ContextMenuItem>
+      {!readOnly && (
+        <>
+          <ContextMenuSeparator />
+          <ContextMenuItem
+            disabled={savingApproval || (!allReady && (pendingSave || streaming))}
+            onSelect={() => void changeApproval()}
+          >
+            {allReady ? t('stage.moveToDraft') : t('stage.markReadyForDev')}
+            {groupSize > 1 && <MenuHint>{t('stage.framesCount', { count: groupSize })}</MenuHint>}
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem onSelect={() => setFramesLocked(groupFrames(), !allLocked)}>
+            {groupSize > 1
+              ? t(allLocked ? 'stage.unlockFrames' : 'stage.lockFrames', { count: groupSize })
+              : t(allLocked ? 'stage.unlock' : 'stage.lock')}
+            <MenuHint>{MOD_KEY}⇧L</MenuHint>
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem tone="danger" disabled={allLocked} onSelect={deleteSelection}>
+            {groupSize > 1 ? t('stage.deleteFrames', { count: groupSize }) : t('stage.deleteFrame')}
+            <MenuHint>⌫</MenuHint>
+          </ContextMenuItem>
+        </>
+      )}
     </>
   )
 }

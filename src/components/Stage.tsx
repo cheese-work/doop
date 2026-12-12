@@ -1,4 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MutableRefObject,
+  type RefObject,
+} from 'react'
 import { roleOf, toolAllowed, useStore, type Viewport } from '../lib/store'
 import { usePaper, type Paper } from '../lib/paper'
 import { roleAllows } from '../../shared/canvasRole'
@@ -182,7 +193,29 @@ function paperStyle(paper: Paper): CSSProperties {
   }
 }
 
-export function Stage({
+function ZoomChromeSync({
+  worldRef,
+  selectedChromeRef,
+  frames,
+}: {
+  worldRef: RefObject<HTMLDivElement | null>
+  selectedChromeRef: MutableRefObject<HTMLElement[]>
+  frames: Frame[] | undefined
+}) {
+  const selectedIds = useStore((s) => s.selectedIds)
+  const comments = useStore((s) => s.comments)
+  useLayoutEffect(() => {
+    const world = worldRef.current
+    if (!world) return
+    const els = [...world.querySelectorAll<HTMLElement>('[data-zoom-chrome]')]
+    const zoom = String(useStore.getState().viewport.zoom)
+    for (const el of els) el.style.setProperty('--zoom', zoom)
+    selectedChromeRef.current = els
+  }, [selectedIds, frames, comments, worldRef, selectedChromeRef])
+  return null
+}
+
+export const Stage = memo(function Stage({
   onAddFrame,
   insets = NO_INSETS,
   bounds,
@@ -328,16 +361,7 @@ export function Stage({
     for (const el of framePixelGridElsRef.current) el.style.opacity = String(opacity)
   }, [canvas?.frames])
 
-  const selectedIds = useStore((s) => s.selectedIds)
-  const comments = useStore((s) => s.comments)
-  useLayoutEffect(() => {
-    const world = worldRef.current
-    if (!world) return
-    const els = [...world.querySelectorAll<HTMLElement>('[data-zoom-chrome]')]
-    const zoom = String(useStore.getState().viewport.zoom)
-    for (const el of els) el.style.setProperty('--zoom', zoom)
-    selectedChromeRef.current = els
-  }, [selectedIds, canvas?.frames, comments])
+  /* ZoomChromeSync updates selectedChromeRef without re-rendering Stage */
 
   /* Viewport → DOM without React: no component subscribes to the viewport, so
      pan/zoom never renders anything. A store subscription writes the world
@@ -588,50 +612,57 @@ export function Stage({
     }
   }, [])
 
-  /** where a fly-to lands: a frame fitted with padding, or a bare world
-   *  point centred at the zoom we already have (a peer's cursor) */
-  function flyTargetFor(
-    req: NonNullable<typeof flyTo>,
-    el: HTMLDivElement,
-    from: { x: number; y: number; zoom: number },
-  ): { x: number; y: number; zoom: number } | undefined {
-    if ('point' in req) {
-      return {
-        x: el.clientWidth / 2 - req.point.x * from.zoom,
-        y: el.clientHeight / 2 - req.point.y * from.zoom,
-        zoom: from.zoom,
-      }
-    }
-    const f = currentPageCanvas()?.frames.find((x) => x.id === req.frameId)
-    if (!f) return undefined
-    return fitView(el, f, 1)
-  }
-
-  /* a fly-to request (prompt bar): glide the camera to the frame instead of
-     snapping, so the new design streams in on-screen with a bit of drama.
-     The request object stays in the store; only a NEW request re-runs this. */
-  const flyTo = useStore((s) => s.flyTo)
+  /* a fly-to request (prompt bar, N): glide the camera without re-rendering Stage */
   useEffect(() => {
-    if (!flyTo) return
-    const el = ref.current
-    if (!el) return
-    const from = useStore.getState().viewport
-    const target = flyTargetFor(flyTo, el, from)
-    if (!target) return
-    const start = performance.now()
-    const DURATION = 700
-    const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
-    let raf = requestAnimationFrame(function step(now: number) {
-      const k = ease(Math.min(1, (now - start) / DURATION))
-      setViewport({
-        x: from.x + (target.x - from.x) * k,
-        y: from.y + (target.y - from.y) * k,
-        zoom: from.zoom + (target.zoom - from.zoom) * k,
+    let raf = 0
+    function startFlyTo(req: NonNullable<ReturnType<typeof useStore.getState>['flyTo']>) {
+      if (raf) {
+        cancelAnimationFrame(raf)
+        raf = 0
+      }
+      const el = ref.current
+      if (!el) return
+      const from = useStore.getState().viewport
+      const target =
+        'point' in req
+          ? {
+              x:
+                (stageSizeRef.current.width > 0 ? stageSizeRef.current.width : el.clientWidth) / 2 -
+                req.point.x * from.zoom,
+              y:
+                (stageSizeRef.current.height > 0 ? stageSizeRef.current.height : el.clientHeight) / 2 -
+                req.point.y * from.zoom,
+              zoom: from.zoom,
+            }
+          : (() => {
+              const f = currentPageCanvas()?.frames.find((x) => x.id === req.frameId)
+              return f ? fitView(el, f, 1) : undefined
+            })()
+      if (!target) return
+      const start = performance.now()
+      const DURATION = 700
+      const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
+      raf = requestAnimationFrame(function step(now: number) {
+        const k = ease(Math.min(1, (now - start) / DURATION))
+        setViewport({
+          x: from.x + (target.x - from.x) * k,
+          y: from.y + (target.y - from.y) * k,
+          zoom: from.zoom + (target.zoom - from.zoom) * k,
+        })
+        if (now - start < DURATION) raf = requestAnimationFrame(step)
+        else raf = 0
       })
-      if (now - start < DURATION) raf = requestAnimationFrame(step)
+    }
+    const initial = useStore.getState().flyTo
+    if (initial) startFlyTo(initial)
+    const unsub = useStore.subscribe((s, prev) => {
+      if (s.flyTo && s.flyTo !== prev.flyTo) startFlyTo(s.flyTo)
     })
-    return () => cancelAnimationFrame(raf)
-  }, [flyTo]) // eslint-disable-line react-hooks/exhaustive-deps
+    return () => {
+      unsub()
+      if (raf) cancelAnimationFrame(raf)
+    }
+  }, [fitView, setViewport])
 
   /* center one frame in the viewport and select it (shared frame links) */
   const focusFrame = useCallback(
@@ -1324,6 +1355,7 @@ export function Stage({
               className="world absolute left-0 top-0 origin-top-left will-change-transform data-rezoom:**:transition-none!"
               ref={worldRef}
             >
+              <ZoomChromeSync worldRef={worldRef} selectedChromeRef={selectedChromeRef} frames={canvas?.frames} />
               <FrameLabelLayer.Provider value={labelLayer}>
                 <FrameStack frames={canvas?.frames ?? []} layoutZoom={layoutZoom} culled={culledFrames} />
               </FrameLabelLayer.Provider>
@@ -1452,7 +1484,7 @@ export function Stage({
       </ContextMenu>
     </>
   )
-}
+})
 
 type Mode = 'edit' | 'prototype' | 'comment'
 
@@ -1531,7 +1563,7 @@ function byCreation(a: Frame, b: Frame) {
  *  an iframe in the DOM reloads it, so a restack must not move any. The
  *  layer isolates the stack, so the overlays after it (cursors, guides, the
  *  marquee) stay above every frame. */
-function FrameStack({
+const FrameStack = memo(function FrameStack({
   frames,
   layoutZoom,
   culled,
@@ -1560,4 +1592,4 @@ function FrameStack({
       )}
     </div>
   )
-}
+})
