@@ -4132,18 +4132,41 @@ export function recordChatDecision(canvasId: string, text: string, actor: Actor)
   })
 }
 
+/** The document a mount frame's pinned reference holds: its captured snapshot, which is what the person saw.
+ *  Only an `/a/` upload of this server counts (the origin is dropped), so a pin never names another address. */
+export function snapshotReferenceHtml(frame: Pick<Frame, 'width' | 'height'>, snapshotUrl: string): string {
+  let path: string
+  try {
+    path = new URL(snapshotUrl, 'http://doop.invalid').pathname
+  } catch {
+    throw new Error('the snapshot is not a valid address')
+  }
+  if (!/^\/a\/[A-Za-z0-9_-]+\.(png|jpe?g|webp)$/.test(path)) throw new Error('the snapshot must be an uploaded image')
+  const w = Math.max(1, Math.round(frame.width))
+  const h = Math.max(1, Math.round(frame.height))
+  return `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0"><img src="${path}" width="${w}" height="${h}" style="display:block;width:100%;height:auto"></body></html>`
+}
+
 /** Pin a frame to Memory as a style reference. Throws with a caller-facing
- *  message on limits; returns undefined when canvas/frame are missing. */
-export function pinReference(canvasId: string, frameId: string, actor: Actor): MemoryReference | undefined {
+ *  message on limits; returns undefined when canvas/frame are missing.
+ *  A live mount has no document of its own to remember, so its pin may carry `snapshotUrl`:
+ *  the uploaded image of what it showed, which is what agents then read. */
+export function pinReference(
+  canvasId: string,
+  frameId: string,
+  actor: Actor,
+  snapshotUrl?: string,
+): MemoryReference | undefined {
   const frame = store.getFrame(frameId)
   if (!frame || frame.canvasId !== canvasId) return undefined
+  const pinned = snapshotUrl ? { ...frame, html: snapshotReferenceHtml(frame, snapshotUrl) } : frame
   const existing = store.getReferences(canvasId)
-  if (existing.some((r) => r.frameId === frameId && r.html === frame.html)) {
+  if (existing.some((r) => r.frameId === frameId && r.html === pinned.html)) {
     throw new Error('this frame is already pinned to Memory in its current state')
   }
   if (existing.length >= MAX_REFERENCES)
     throw new Error(`Memory already holds ${MAX_REFERENCES} references — unpin one first`)
-  const ref = store.addReference(canvasId, frame, actor.name)
+  const ref = store.addReference(canvasId, pinned, actor.name)
   if (!ref) return undefined
   broadcast(canvasId, { type: 'reference', id: ref.id, reference: ref, actor })
   logActivity(canvasId, actor, `pinned “${frame.name}” to Memory as a style reference`, frameId)

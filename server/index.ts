@@ -2201,7 +2201,8 @@ app.post('/api/canvases/:id/references', (req, res) => {
   if (!requireCanvas(req, res, req.params.id, 'edit')) return
   const actor = userActor(req)
   try {
-    const ref = actions.pinReference(req.params.id, String(req.body?.frameId ?? ''), actor)
+    const snapshotUrl = typeof req.body?.snapshotUrl === 'string' ? req.body.snapshotUrl : undefined
+    const ref = actions.pinReference(req.params.id, String(req.body?.frameId ?? ''), actor, snapshotUrl)
     if (!ref) return res.status(404).json({ error: 'canvas or frame not found' })
     res.json(ref)
   } catch (e) {
