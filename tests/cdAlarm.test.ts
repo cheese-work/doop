@@ -1,5 +1,9 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { spawn } from 'node:child_process'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
 // @ts-expect-error plain .mjs without types
 import * as alarm from '../scripts/cd-alarm.mjs'
 // @ts-expect-error plain .mjs without types
@@ -240,4 +244,167 @@ describe('cd-freshness-watch.yml hands the incident to cd-alarm.yml', () => {
   it('has no secret and stays on the hosted runner (the DM job, not the watcher, holds the credential)', () => {
     expect(body).not.toMatch(/secrets\.|self-hosted/)
   })
+})
+
+describe('overdue slot incident reaches cd-alarm even when D2 dispatch fails (real CLIs)', () => {
+  const WATCH_CLI = path.resolve(import.meta.dirname, '../scripts/cd-watch.mjs')
+  const ALARM_CLI = path.resolve(import.meta.dirname, '../scripts/cd-alarm.mjs')
+  const MIN = 60_000
+  const SLOT = Date.UTC(2026, 10, 20, 7, 17)
+  const DEPLOYED = 'b'.repeat(40)
+  const CANDIDATE = 'c'.repeat(40)
+  const dirs: string[] = []
+  const servers: Server[] = []
+
+  afterEach(async () => {
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
+    await Promise.all(servers.splice(0).map((s) => new Promise<void>((resolve) => s.close(() => resolve()))))
+  })
+
+  const FAKE_GH = `#!/usr/bin/env node
+const fs = require('node:fs')
+const path = require('node:path')
+const fx = JSON.parse(fs.readFileSync(process.env.FAKE_FIXTURE, 'utf8'))
+const args = process.argv.slice(2)
+if (args[0] === 'api' && args.includes('-X')) {
+  const route = args[args.indexOf('-X') + 2]
+  if (route.includes('dispatches')) {
+    console.error('fake gh: dispatch failed (HTTP 500)')
+    process.exit(1)
+  }
+  process.stdout.write('{}')
+} else if (args[0] === 'api') {
+  const route = args[1]
+  const hit = fx.routes.find(([needle]) => route.includes(needle))
+  if (!hit) { console.error('fake gh: no route for ' + route); process.exit(1) }
+  process.stdout.write(JSON.stringify(hit[1]))
+} else if (args[0] === 'run' && args[1] === 'download') {
+  const key = args[2] + ':' + args[args.indexOf('--name') + 1]
+  const file = fx.artifacts[key]
+  if (!file || !fs.existsSync(file.from)) { console.error('no valid artifacts found to download'); process.exit(1) }
+  fs.copyFileSync(file.from, path.join(args[args.indexOf('--dir') + 1], file.as))
+} else {
+  console.error('fake gh: unexpected args ' + args.join(' '))
+  process.exit(1)
+}
+`
+
+  const runNode = (args: string[], nodeEnv: NodeJS.ProcessEnv) =>
+    new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+      const child = spawn(process.execPath, args, { env: nodeEnv })
+      let stdout = ''
+      let stderr = ''
+      child.stdout.setEncoding('utf8')
+      child.stderr.setEncoding('utf8')
+      child.stdout.on('data', (chunk: string) => {
+        stdout += chunk
+      })
+      child.stderr.on('data', (chunk: string) => {
+        stderr += chunk
+      })
+      child.on('error', reject)
+      child.on('close', (status) => resolve({ status, stdout, stderr }))
+    })
+
+  it('writes cd-incident.json before attempting dispatch, keeps the watch job red, and delivers the DM via cd-alarm', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'cd-alarm-cli-'))
+    dirs.push(dir)
+    const ghPath = path.join(dir, 'gh')
+    writeFileSync(ghPath, FAKE_GH)
+    chmodSync(ghPath, 0o755)
+    const preloadPath = path.join(dir, 'preload.mjs')
+    writeFileSync(preloadPath, 'const now = Number(process.env.FAKE_NOW)\nDate.now = () => now\n')
+
+    const incidentFile = path.join(dir, 'cd-incident.json')
+    const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z')
+    const d1 = {
+      id: 1,
+      head_sha: CANDIDATE,
+      event: 'push',
+      conclusion: 'success',
+      created_at: iso(SLOT - 60 * MIN),
+      updated_at: iso(SLOT - 30 * MIN),
+    }
+    const record = { id: 5, sha: DEPLOYED, description: `D2 run 9, confirmed ${iso(SLOT - 5 * 60 * MIN)}` }
+    writeFileSync(
+      path.join(dir, 'fixture.json'),
+      JSON.stringify({
+        routes: [
+          ['workflows/image.yml/runs', { workflow_runs: [d1] }],
+          ['workflows/cd-deploy.yml/runs?created', { total_count: 0, workflow_runs: [] }],
+          ['workflows/cd-deploy.yml/runs?per_page=100', { workflow_runs: [] }],
+          ['deployments/5/statuses', [{ state: 'success' }]],
+          ['deployments?environment', [record]],
+          [
+            'actions/runs/99',
+            { id: 99, name: 'CD freshness watch', html_url: 'https://github.com/o/r/actions/runs/99' },
+          ],
+        ],
+        artifacts: {
+          '99:cd-incident': { from: incidentFile, as: 'cd-incident.json' },
+        },
+      }),
+    )
+
+    const requests: Array<{
+      url: string | undefined
+      headers: Record<string, unknown>
+      body: Record<string, unknown>
+    }> = []
+    const server = createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on('data', (c: Buffer) => chunks.push(c))
+      req.on('end', () => {
+        requests.push({
+          url: req.url,
+          headers: req.headers,
+          body: JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<string, unknown>,
+        })
+        res.writeHead(201, { 'Content-Type': 'application/json' })
+        res.end('{}')
+      })
+    })
+    servers.push(server)
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+    const addr = server.address()
+    const port = typeof addr === 'object' && addr ? addr.port : 0
+
+    const baseEnv = {
+      ...process.env,
+      PATH: `${dir}:${process.env.PATH ?? ''}`,
+      FAKE_FIXTURE: path.join(dir, 'fixture.json'),
+      REPO: 'o/r',
+    }
+
+    const watchRun = await runNode(['--import', preloadPath, WATCH_CLI, 'freshness'], {
+      ...baseEnv,
+      DOOP_DEPLOY_TRAIN: 'on',
+      CD_INCIDENT_OUT: incidentFile,
+      GITHUB_RUN_ID: '99',
+      FAKE_NOW: String(SLOT + 100 * MIN),
+    })
+    expect(watchRun.status).toBe(1)
+    expect(watchRun.stdout + watchRun.stderr).toContain('dispatch failed')
+    expect(existsSync(incidentFile)).toBe(true)
+
+    const written = JSON.parse(readFileSync(incidentFile, 'utf8')) as Incident
+    expect(written).toMatchObject({ kind: 'slot-late', ref: CANDIDATE, step: 'D2' })
+
+    const alarmRun = await runNode([ALARM_CLI], {
+      ...baseEnv,
+      RUN_ID: '99',
+      MULTICA_SERVER_URL: `http://127.0.0.1:${port}`,
+      MULTICA_TOKEN: 'mul_secret',
+      MULTICA_WORKSPACE_ID: 'ws-1',
+      CD_ALARM_ISSUE: 'issue-1',
+      CD_ALARM_MEMBER_ID: 'member-1',
+      CD_ALARM_SOURCE_COMMENT: 'comment-1',
+    })
+    expect(alarmRun.status, alarmRun.stdout + alarmRun.stderr).toBe(0)
+    expect(alarmRun.stdout).toContain(`delivered one DM for slot-late:${CANDIDATE}:D2`)
+    expect(requests).toHaveLength(1)
+    expect(requests[0]?.url).toBe('/api/decisions/ci')
+    expect(requests[0]?.headers.authorization).toBe('Bearer mul_secret')
+    expect(requests[0]?.body.candidate_sha).toBe(dedupSha(written))
+  }, 30_000)
 })

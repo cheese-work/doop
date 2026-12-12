@@ -616,6 +616,15 @@ async function cli(argv, env) {
     })
     if (out.diagnosis) console.log(`diagnosis: ${JSON.stringify(out.diagnosis)}`)
     console.log(`cd-watch freshness: ${out.action}: ${out.reason}`)
+    if (out.alarm) {
+      console.log(`::error::D2 is overdue: ${out.reason}`)
+      // S5 (CHE-9959): record the overdue incident before rerun/dispatch so a failed API call cannot drop the DM.
+      if (env.CD_INCIDENT_OUT) {
+        const runUrl = `https://github.com/${repo}/actions/runs/${env.GITHUB_RUN_ID}`
+        writeFileSync(env.CD_INCIDENT_OUT, JSON.stringify(slotIncident({ out, candidate, slotMs, runUrl })))
+      }
+      process.exitCode = 1
+    }
     if (out.rerunD1) {
       console.log(`rerunning the failed D1 run ${newest.id} once`)
       gh(['run', 'rerun', String(newest.id), '--repo', repo, '--failed'])
@@ -634,15 +643,6 @@ async function cli(argv, env) {
         'inputs[schedule_backup]=true',
       ])
       console.log('sent one schedule_backup dispatch of cd-deploy.yml')
-    }
-    if (out.alarm) {
-      console.log(`::error::D2 is overdue: ${out.reason}`)
-      // S5 (CHE-9959): the incident `cd-alarm.yml` turns into one DM to Cheese.
-      if (env.CD_INCIDENT_OUT) {
-        const runUrl = `https://github.com/${repo}/actions/runs/${env.GITHUB_RUN_ID}`
-        writeFileSync(env.CD_INCIDENT_OUT, JSON.stringify(slotIncident({ out, candidate, slotMs, runUrl })))
-      }
-      process.exitCode = 1
     }
     return
   }
