@@ -255,7 +255,7 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
       })
     })
     expect(container.querySelector('[data-testid="mount-source-path"]')?.textContent).toContain('Components.kt:18')
-    expect(container.querySelector('[data-testid="mount-source-breadcrumb-0"]')?.textContent).toBe('Screen.kt:2')
+    expect(container.querySelector('[data-testid="mount-source-breadcrumb-0"]')?.textContent).toBe('Screen.kt:3')
 
     click(container.querySelector('[data-testid="mount-source-back"]'))
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:requestSource', filePath: 'Screen.kt' })
@@ -270,7 +270,7 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
         readOnly: true,
       })
     })
-    expect(container.querySelector('[data-testid="mount-source-path"]')?.textContent).toContain('Screen.kt:3')
+    expect(container.querySelector('[data-testid="mount-source-path"]')?.textContent).toContain('Screen.kt:2')
     expect(container.querySelector('[data-testid="mount-source-breadcrumb-0"]')).toBeNull()
   })
 

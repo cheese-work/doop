@@ -428,7 +428,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   }, [frameId, selectedId, source])
 
   useEffect(() => {
-    const targetLine = jump?.filePath === source?.filePath ? jump.line : line
+    const targetLine = jump && jump.filePath === source?.filePath ? jump.line : line
     if (targetLine && area.current) {
       const nextTop = Math.max(0, (targetLine - 3) * CODE_LINE_HEIGHT)
       area.current.scrollTop = nextTop
