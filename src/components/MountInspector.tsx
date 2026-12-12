@@ -633,6 +633,7 @@ function StackSection({
   const [query, setQuery] = useState('')
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const picker = useRef<HTMLDivElement>(null)
+  const addButton = useRef<HTMLButtonElement>(null)
   const items = node.stack ?? []
   const catalogItems = catalog?.items ?? []
   const filtered = catalogItems.filter((item) =>
@@ -653,7 +654,8 @@ function StackSection({
   useEffect(() => {
     if (!open) return
     const onPointerDown = (event: PointerEvent) => {
-      if (!picker.current?.contains(event.target as Node)) {
+      const target = event.target as Node
+      if (!picker.current?.contains(target) && !addButton.current?.contains(target)) {
         setOpen(false)
         event.stopPropagation()
       }
@@ -675,6 +677,7 @@ function StackSection({
         </div>
         {catalogItems.length > 0 && (
           <Button
+            ref={addButton}
             data-testid="mount-stack-add"
             variant="bare"
             size="inline"

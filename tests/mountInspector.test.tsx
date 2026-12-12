@@ -349,4 +349,45 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     expect(document.querySelector('[data-testid="mount-stack-picker"]')).toBeNull()
     expect(useStore.getState().selectedElement).toEqual(selection)
   })
+
+  it('toggles the stack picker closed when Add receives a pointer click twice', async () => {
+    useStore.setState((state) => ({
+      mountFrames: {
+        ...state.mountFrames,
+        f1: {
+          ...state.mountFrames.f1!,
+          nodes: [makeNode()],
+          selectedId: 'title',
+          selectedNode: makeNode(),
+          stackCatalog: {
+            label: 'Modifiers',
+            items: [{ id: 'spacing', name: 'Spacing', category: 'standard' }],
+          },
+        },
+      },
+    }))
+
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <MountInspector frameId="f1" nodeId="title" tab="design" onTabChange={() => {}} onClose={() => {}} />
+        </TooltipProvider>,
+      )
+    })
+
+    const add = container.querySelector<HTMLButtonElement>('[data-testid="mount-stack-add"]')!
+    const pointerClick = async () => {
+      await act(async () => {
+        add.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }))
+      })
+      await act(async () => {
+        add.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }))
+      })
+    }
+
+    await pointerClick()
+    expect(document.querySelector('[data-testid="mount-stack-picker"]')).not.toBeNull()
+    await pointerClick()
+    expect(document.querySelector('[data-testid="mount-stack-picker"]')).toBeNull()
+  })
 })
