@@ -50,12 +50,16 @@ export function buildWiringPayload(frameId: string, nodeId: string): WiringPaylo
   }
 }
 
-/** Hand the payload to the agent runner (a `doop:wire-with-agent` window event) and mark the node wired. */
+/** Hand the payload to the agent runner (a `doop:wire-with-agent` window event). The node stays Unwired until the runner calls `acknowledgeWired`. */
 export function wireWithAgent(frameId: string, nodeId: string): WiringPayload | null {
   const payload = buildWiringPayload(frameId, nodeId)
   if (!payload) return null
   window.dispatchEvent(new CustomEvent('doop:wire-with-agent', { detail: payload }))
+  return payload
+}
+
+/** The agent runner calls this once the wiring is applied to source; only then does the badge flip to Wired. */
+export function acknowledgeWired(frameId: string, nodeId: string): void {
   const st = useStore.getState().mountFrames[frameId]
   if (st && !st.wired.includes(nodeId)) useStore.getState().patchMountFrame(frameId, { wired: [...st.wired, nodeId] })
-  return payload
 }
