@@ -27,7 +27,15 @@ import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { chromium, type Page } from 'playwright-core'
 import { CHROME_FLAGS, launchOptions, median, parseViewport } from './measure-canvas-load.ts'
-import { LONG_FRAME_MS, measureFitAllRendered, panZoomPath, percentile } from './measure-canvas-perf.ts'
+import {
+  LONG_FRAME_MS,
+  measureFitAllRendered,
+  panZoomPath,
+  percentile,
+  summarizeGesture,
+  type PathStep,
+  type WheelEntry,
+} from './measure-canvas-perf.ts'
 import { withLocalDoop } from './measure-local.ts'
 
 export const FRAME_COUNT = 128
@@ -107,9 +115,21 @@ export function syntheticManifestSha256(): string {
   return createHash('sha256').update(JSON.stringify(list)).digest('hex')
 }
 
+export interface ViewportSample {
+  x: number
+  y: number
+  zoom: number
+}
+
 export interface Segment {
   frames: number[]
   ms: number
+  t0?: number
+  t1?: number
+  wheels?: WheelEntry[]
+  startVp?: ViewportSample | null
+  endVp?: ViewportSample | null
+  maxPanPx?: number
 }
 
 export interface InteractionResult {
@@ -122,6 +142,58 @@ export interface InteractionResult {
   worstMs: number
   longFrames: number
   note: string
+  verified?: boolean
+}
+
+const PEAK_SHARE = 0.8
+const MIN_PAN_MOVE_PX = 100
+const MIN_ZOOM_IN_RATIO = 1.05
+const MAX_ZOOM_OUT_RATIO = 0.95
+
+/** Check that a pan or zoom phase delivered its wheel events inside the recording window and moved the viewport. */
+export function panZoomProblems(
+  phase: 'pan' | 'zoom-in' | 'zoom-out',
+  steps: PathStep[],
+  seg: Pick<Segment, 'wheels' | 't0' | 't1' | 'startVp' | 'endVp' | 'maxPanPx'>,
+): string[] {
+  const problems: string[] = []
+  const want = summarizeGesture(
+    steps.map((s) => ({ t: s.atMs, ctrl: s.kind === 'zoom', dx: s.deltaX, dy: s.deltaY })),
+    0,
+    Number.POSITIVE_INFINITY,
+  )
+  const g = summarizeGesture(seg.wheels ?? [], seg.t0 ?? 0, seg.t1 ?? Number.POSITIVE_INFINITY)
+  if (g.lateEvents > 0)
+    problems.push(`${g.lateEvents} wheel events arrived after the window (up to ${Math.round(g.lateByMs)} ms late)`)
+
+  if (phase === 'pan') {
+    if (g.panEvents === 0) problems.push('no pan wheel events reached the page')
+    else if (g.panNetDx !== want.panNetDx || g.panNetDy !== want.panNetDy)
+      problems.push(
+        `pan deltas received (${g.panNetDx}, ${g.panNetDy}) differ from script (${want.panNetDx}, ${want.panNetDy})`,
+      )
+    else if (g.panPeakDy < PEAK_SHARE * want.panPeakDy)
+      problems.push(`pan wheel peak ${g.panPeakDy} fell below ${PEAK_SHARE * want.panPeakDy}`)
+    if (g.zoomEvents > 0) problems.push(`unexpected ctrl+wheel events (${g.zoomEvents}) during pan`)
+    if (!seg.startVp || !seg.endVp) problems.push('viewport CSS variables (--vx, --vy, --zoom) were missing')
+    else if ((seg.maxPanPx ?? 0) < MIN_PAN_MOVE_PX)
+      problems.push(`pan moved viewport only ${(seg.maxPanPx ?? 0).toFixed(1)} px (expected >= ${MIN_PAN_MOVE_PX} px)`)
+  } else {
+    if (g.zoomEvents === 0) problems.push(`no ${phase} wheel events reached the page with Control held`)
+    else if (g.zoomNetDx !== want.zoomNetDx || g.zoomNetDy !== want.zoomNetDy)
+      problems.push(
+        `${phase} deltas received (${g.zoomNetDx}, ${g.zoomNetDy}) differ from script (${want.zoomNetDx}, ${want.zoomNetDy})`,
+      )
+    else if (g.zoomPeakDy < PEAK_SHARE * want.zoomPeakDy)
+      problems.push(`${phase} wheel peak ${g.zoomPeakDy} fell below ${PEAK_SHARE * want.zoomPeakDy}`)
+    if (g.panEvents > 0) problems.push(`unexpected non-Control wheel events (${g.panEvents}) during ${phase}`)
+    if (!seg.startVp || !seg.endVp) problems.push('viewport CSS variables (--vx, --vy, --zoom) were missing')
+    else if (phase === 'zoom-in' && !(seg.endVp.zoom > seg.startVp.zoom * MIN_ZOOM_IN_RATIO))
+      problems.push(`zoom-in did not increase zoom (${seg.startVp.zoom.toFixed(3)} to ${seg.endVp.zoom.toFixed(3)})`)
+    else if (phase === 'zoom-out' && !(seg.endVp.zoom < seg.startVp.zoom * MAX_ZOOM_OUT_RATIO))
+      problems.push(`zoom-out did not decrease zoom (${seg.startVp.zoom.toFixed(3)} to ${seg.endVp.zoom.toFixed(3)})`)
+  }
+  return problems
 }
 
 /** Frames per second over the time the windows cover (not over the gaps between them), and the frame-time spread. */
@@ -140,23 +212,59 @@ export function summarizeSegments(segments: Segment[]) {
   }
 }
 
-/** Pass when every named interaction was measured and holds `minFps`; an interaction that is missing is a failure. */
+/** Pass when every named interaction was measured, verified, and holds `minFps`; missing or unverified fails. */
 export function verdict(results: InteractionResult[], minFps = MIN_FPS) {
   const failing = INTERACTIONS.filter((n) => {
     const r = results.find((x) => x.name === n)
-    return !r || !(r.fps >= minFps)
+    return !r || r.verified === false || !(r.fps >= minFps)
   })
   return { pass: failing.length === 0, minFps, failing }
 }
 
-/** Recorder in the page: rAF deltas between `start()` and `stop()`. A string, not a function: tsx's keepNames would
- * inject a `__name` helper the page does not have. `start()` also runs at once, for the open window. */
+/** Recorder in the page: rAF deltas, wheel events, and viewport movement between `start()` and `stop()`. A string, not
+ * a function: tsx's keepNames would inject a `__name` helper the page does not have. `start()` also runs at once. */
 const RECORDER = `{
+  const vp = () => {
+    const e = document.querySelector('[data-frame-surface]') || document.querySelector('.stage')
+    if (!e) return null
+    const s = getComputedStyle(e)
+    const x = parseFloat(s.getPropertyValue('--vx'))
+    const y = parseFloat(s.getPropertyValue('--vy'))
+    const z = Number(s.getPropertyValue('--zoom'))
+    return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) ? { x, y, zoom: z } : null
+  }
   const rec = { cur: null, last: performance.now() }
   window.__rec = rec
-  rec.start = () => { rec.last = performance.now(); rec.cur = { frames: [], t0: rec.last } }
-  rec.stop = () => { const c = rec.cur; rec.cur = null; return c ? { frames: c.frames, ms: performance.now() - c.t0 } : null }
-  const tick = (now) => { if (rec.cur) rec.cur.frames.push(now - rec.last); rec.last = now; requestAnimationFrame(tick) }
+  addEventListener('wheel', (e) => {
+    if (rec.cur) rec.cur.wheels.push({ t: performance.now(), ctrl: e.ctrlKey, dx: e.deltaX, dy: e.deltaY })
+  }, { capture: true, passive: true })
+  rec.start = () => {
+    const now = performance.now()
+    rec.last = now
+    rec.cur = { frames: [], wheels: [], t0: now, startVp: vp(), maxPanPx: 0 }
+  }
+  rec.stop = () => {
+    const c = rec.cur
+    rec.cur = null
+    if (!c) return null
+    const now = performance.now()
+    const endVp = vp()
+    if (c.startVp && endVp) {
+      c.maxPanPx = Math.max(c.maxPanPx, Math.hypot(endVp.x - c.startVp.x, endVp.y - c.startVp.y))
+    }
+    return { frames: c.frames, ms: now - c.t0, t0: c.t0, t1: now, wheels: c.wheels, startVp: c.startVp, endVp, maxPanPx: c.maxPanPx }
+  }
+  const tick = (now) => {
+    if (rec.cur) {
+      rec.cur.frames.push(now - rec.last)
+      const v = vp()
+      if (v && rec.cur.startVp) {
+        rec.cur.maxPanPx = Math.max(rec.cur.maxPanPx, Math.hypot(v.x - rec.cur.startVp.x, v.y - rec.cur.startVp.y))
+      }
+    }
+    rec.last = now
+    requestAnimationFrame(tick)
+  }
   requestAnimationFrame(tick)
   rec.start()
 }`
@@ -218,8 +326,8 @@ async function readZoom(page: Page): Promise<number> {
   })
 }
 
-function result(name: InteractionName, segments: Segment[], note: string): InteractionResult {
-  return { name, ...summarizeSegments(segments), note }
+function result(name: InteractionName, segments: Segment[], note: string, verified = true): InteractionResult {
+  return { name, ...summarizeSegments(segments), note, verified }
 }
 
 /** Seed the canvas: frame i links to frame i + 1, so the frames are created from the last backwards to know the ids. */
@@ -293,15 +401,32 @@ async function oneRun(
 
     await startRecording(page)
     await sendWheels(page, pan, false)
-    results.push(result('pan', [await stopRecording(page)], `${pan.length} wheel events at ${TICK_MS} ms`))
+    const segPan = await stopRecording(page)
+    const panProblems = panZoomProblems('pan', pan, segPan)
+    results.push(
+      result(
+        'pan',
+        [segPan],
+        `${pan.length} wheel events at ${TICK_MS} ms, max viewport move ${(segPan.maxPanPx ?? 0).toFixed(0)} px` +
+          (panProblems.length ? `; INVALID: ${panProblems.join('; ')}` : ''),
+        panProblems.length === 0,
+      ),
+    )
     await sleep(500)
 
     await startRecording(page)
     await sendWheels(page, zoomIn, true)
     const segIn = await stopRecording(page)
     const zoom1 = await readZoom(page)
+    const zoomInProblems = panZoomProblems('zoom-in', zoomIn, segIn)
     results.push(
-      result('zoom-in', [segIn], `${zoomIn.length} wheel events, zoom ${zoom0.toFixed(3)} to ${zoom1.toFixed(3)}`),
+      result(
+        'zoom-in',
+        [segIn],
+        `${zoomIn.length} wheel events, zoom ${zoom0.toFixed(3)} to ${zoom1.toFixed(3)}` +
+          (zoomInProblems.length ? `; INVALID: ${zoomInProblems.join('; ')}` : ''),
+        zoomInProblems.length === 0,
+      ),
     )
     await sleep(500)
 
@@ -309,8 +434,15 @@ async function oneRun(
     await sendWheels(page, zoomOut, true)
     const segOut = await stopRecording(page)
     const zoom2 = await readZoom(page)
+    const zoomOutProblems = panZoomProblems('zoom-out', zoomOut, segOut)
     results.push(
-      result('zoom-out', [segOut], `${zoomOut.length} wheel events, zoom ${zoom1.toFixed(3)} to ${zoom2.toFixed(3)}`),
+      result(
+        'zoom-out',
+        [segOut],
+        `${zoomOut.length} wheel events, zoom ${zoom1.toFixed(3)} to ${zoom2.toFixed(3)}` +
+          (zoomOutProblems.length ? `; INVALID: ${zoomOutProblems.join('; ')}` : ''),
+        zoomOutProblems.length === 0,
+      ),
     )
     await sleep(500)
 
@@ -326,7 +458,18 @@ async function oneRun(
       await sleep(300)
     }
     const heroZoom = await readZoom(page)
-    results.push(result('hero-focus', hero, `${HERO_FLIGHTS} flights of 700 ms, ending at zoom ${heroZoom.toFixed(3)}`))
+    const heroMoved = hero.some(
+      (s) => (s.maxPanPx ?? 0) > 1 || (!!s.startVp && !!s.endVp && Math.abs(s.endVp.zoom - s.startVp.zoom) > 1e-4),
+    )
+    results.push(
+      result(
+        'hero-focus',
+        hero,
+        `${HERO_FLIGHTS} flights of 700 ms, ending at zoom ${heroZoom.toFixed(3)}` +
+          (heroMoved ? '' : '; INVALID: hero focus did not move viewport'),
+        heroMoved,
+      ),
+    )
 
     // prototype: Present from the selected frame, then click through the links. A player whose first screen never shows
     // its link (the runtime's ready message lost) is closed and opened again, and the retries are reported.
@@ -398,6 +541,7 @@ export function aggregateInteractions(runs: InteractionResult[][]): InteractionR
         worstMs: m('worstMs'),
         longFrames: m('longFrames'),
         note: all[all.length - 1]!.note,
+        verified: all.every((x) => x.verified !== false),
       },
     ]
   })

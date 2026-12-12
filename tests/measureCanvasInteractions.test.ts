@@ -3,6 +3,8 @@ import {
   FRAME_COUNT,
   MIN_FPS,
   INTERACTIONS,
+  aggregateInteractions,
+  panZoomProblems,
   summarizeSegments,
   syntheticFrame,
   syntheticFrames,
@@ -10,6 +12,7 @@ import {
   verdict,
   type InteractionResult,
 } from '../scripts/perf/measure-canvas-interactions.ts'
+import type { PathStep } from '../scripts/perf/measure-canvas-perf.ts'
 
 /* CHE-12498 (CHE-12494 scope 3): the 128-frame interaction benchmark. The
    browser part is exercised by running the script; these cover the parts that
@@ -116,5 +119,130 @@ describe('verdict', () => {
     const v = verdict(INTERACTIONS.filter((n) => n !== 'prototype').map((n) => ok(n, 60)))
     expect(v.pass).toBe(false)
     expect(v.failing).toEqual(['prototype'])
+  })
+
+  it('fails when an interaction has verified: false even if fps >= MIN_FPS', () => {
+    const results = INTERACTIONS.map((n) => ({ ...ok(n, 60), verified: n !== 'zoom-in' }))
+    const v = verdict(results)
+    expect(v.pass).toBe(false)
+    expect(v.failing).toEqual(['zoom-in'])
+  })
+})
+
+describe('panZoomProblems', () => {
+  const panSteps: PathStep[] = [
+    { atMs: 0, kind: 'pan', deltaX: -200, deltaY: 100 },
+    { atMs: 50, kind: 'pan', deltaX: 200, deltaY: 100 },
+    { atMs: 100, kind: 'pan', deltaX: -200, deltaY: -100 },
+    { atMs: 150, kind: 'pan', deltaX: 200, deltaY: -100 },
+  ]
+  const zoomInSteps: PathStep[] = [
+    { atMs: 0, kind: 'zoom', deltaX: 0, deltaY: -40 },
+    { atMs: 50, kind: 'zoom', deltaX: 0, deltaY: -40 },
+  ]
+  const zoomOutSteps: PathStep[] = [
+    { atMs: 0, kind: 'zoom', deltaX: 0, deltaY: 40 },
+    { atMs: 50, kind: 'zoom', deltaX: 0, deltaY: 40 },
+  ]
+
+  it('accepts valid pan, zoom-in, and zoom-out wheel delivery with viewport movement', () => {
+    expect(
+      panZoomProblems('pan', panSteps, {
+        t0: 1000,
+        t1: 1500,
+        wheels: panSteps.map((s) => ({ t: 1000 + s.atMs, ctrl: false, dx: s.deltaX, dy: s.deltaY })),
+        startVp: { x: 0, y: 0, zoom: 0.12 },
+        endVp: { x: 0, y: 0, zoom: 0.12 },
+        maxPanPx: 200,
+      }),
+    ).toEqual([])
+    expect(
+      panZoomProblems('zoom-in', zoomInSteps, {
+        t0: 1000,
+        t1: 1500,
+        wheels: zoomInSteps.map((s) => ({ t: 1000 + s.atMs, ctrl: true, dx: 0, dy: s.deltaY })),
+        startVp: { x: 0, y: 0, zoom: 0.12 },
+        endVp: { x: 0, y: 0, zoom: 0.45 },
+        maxPanPx: 0,
+      }),
+    ).toEqual([])
+    expect(
+      panZoomProblems('zoom-out', zoomOutSteps, {
+        t0: 1000,
+        t1: 1500,
+        wheels: zoomOutSteps.map((s) => ({ t: 1000 + s.atMs, ctrl: true, dx: 0, dy: s.deltaY })),
+        startVp: { x: 0, y: 0, zoom: 16 },
+        endVp: { x: 0, y: 0, zoom: 4 },
+        maxPanPx: 0,
+      }),
+    ).toEqual([])
+  })
+
+  it('rejects swallowed pan when wheel events arrive but viewport never moves', () => {
+    const probs = panZoomProblems('pan', panSteps, {
+      t0: 1000,
+      t1: 1500,
+      wheels: panSteps.map((s) => ({ t: 1000 + s.atMs, ctrl: false, dx: s.deltaX, dy: s.deltaY })),
+      startVp: { x: 10, y: 20, zoom: 0.12 },
+      endVp: { x: 10, y: 20, zoom: 0.12 },
+      maxPanPx: 0,
+    })
+    expect(probs.join(' ')).toMatch(/moved viewport only 0\.0 px/)
+  })
+
+  it('rejects no-op zoom-in and zoom-out when zoom stays unchanged', () => {
+    const inProbs = panZoomProblems('zoom-in', zoomInSteps, {
+      t0: 1000,
+      t1: 1500,
+      wheels: zoomInSteps.map((s) => ({ t: 1000 + s.atMs, ctrl: true, dx: 0, dy: s.deltaY })),
+      startVp: { x: 0, y: 0, zoom: 0.12 },
+      endVp: { x: 0, y: 0, zoom: 0.12 },
+      maxPanPx: 0,
+    })
+    expect(inProbs.join(' ')).toMatch(/did not increase zoom/)
+
+    const outProbs = panZoomProblems('zoom-out', zoomOutSteps, {
+      t0: 1000,
+      t1: 1500,
+      wheels: zoomOutSteps.map((s) => ({ t: 1000 + s.atMs, ctrl: true, dx: 0, dy: s.deltaY })),
+      startVp: { x: 0, y: 0, zoom: 16 },
+      endVp: { x: 0, y: 0, zoom: 16 },
+      maxPanPx: 0,
+    })
+    expect(outProbs.join(' ')).toMatch(/did not decrease zoom/)
+  })
+
+  it('rejects swallowed zoom wheels (no events or missing Control) and missing viewport CSS vars', () => {
+    const noCtrl = panZoomProblems('zoom-in', zoomInSteps, {
+      t0: 1000,
+      t1: 1500,
+      wheels: zoomInSteps.map((s) => ({ t: 1000 + s.atMs, ctrl: false, dx: 0, dy: s.deltaY })),
+      startVp: null,
+      endVp: null,
+      maxPanPx: 0,
+    })
+    expect(noCtrl.join(' ')).toMatch(/Control/)
+    expect(noCtrl.join(' ')).toMatch(/CSS variables/)
+  })
+})
+
+describe('aggregateInteractions', () => {
+  it('propagates verified: false if any run failed gesture verification', () => {
+    const mk = (verified: boolean): InteractionResult[] =>
+      INTERACTIONS.map((name) => ({
+        name,
+        fps: 60,
+        frameCount: 100,
+        seconds: 1,
+        p50: 16,
+        p95: 20,
+        worstMs: 30,
+        longFrames: 0,
+        note: '',
+        verified: name === 'pan' ? verified : true,
+      }))
+    const agg = aggregateInteractions([mk(true), mk(false), mk(true)])
+    expect(verdict(agg).pass).toBe(false)
+    expect(verdict(agg).failing).toEqual(['pan'])
   })
 })
