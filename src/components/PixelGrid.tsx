@@ -16,7 +16,7 @@ const activeFramePixelGrids = new Set<HTMLElement>()
 
 function applyGridOpacity(el: HTMLElement, opacity: string) {
   el.style.opacity = opacity
-  el.hidden = opacity === '0'
+  el.style.visibility = opacity === '0' ? 'hidden' : ''
 }
 
 /** Update opacity on every currently mounted frame pixel grid without writing `--pixel-grid` onto `.stage`. */
@@ -52,10 +52,9 @@ export function PixelGrid({ layoutZoom }: { layoutZoom: number }) {
   return (
     <div
       ref={ref}
-      hidden
       data-pixel-grid="frame"
       className="pointer-events-none absolute inset-0 will-change-[opacity]"
-      style={{ ...pixelGridLines(1 / layoutZoom), backgroundSize: '1px 1px', opacity: 0 }}
+      style={{ ...pixelGridLines(1 / layoutZoom), backgroundSize: '1px 1px', opacity: 0, visibility: 'hidden' }}
     />
   )
 }
