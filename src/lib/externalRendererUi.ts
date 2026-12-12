@@ -1,8 +1,8 @@
 import type { SourceRef } from '../../shared/types'
-import type { NonEditableOverrideBadge } from './cooperBridge'
-import type { OverrideProperty, RenderResponse, TelemetryRecord, ThemeMode } from './cooperContract'
+import type { NonEditableOverrideBadge } from './externalRendererBridge'
+import type { OverrideProperty, RenderResponse, TelemetryRecord, ThemeMode } from './externalRendererContract'
 
-export const COOPER_SELECTOR_PREFIX = 'cooper:'
+export const EXTERNAL_RENDERER_SELECTOR_PREFIX = 'external-renderer:'
 
 export type AndroidUiMode = 'UI_MODE_NIGHT_NO' | 'UI_MODE_NIGHT_YES'
 
@@ -16,9 +16,10 @@ export interface NormalizedComposeToken {
   isColor: boolean
 }
 
-export interface CooperFrameState {
+export interface ExternalRendererFrameState {
   previewId: string
   workerBaseUrl: string
+  canvasId?: string
   themeMode: ThemeMode
   commitSha: string
   dirtyTree: boolean
@@ -37,17 +38,17 @@ export interface CooperFrameState {
   telemetry: TelemetryRecord
 }
 
-export function cooperSelectorForNode(nodeId: string): string {
-  return `${COOPER_SELECTOR_PREFIX}${nodeId}`
+export function externalRendererSelectorForNode(nodeId: string): string {
+  return `${EXTERNAL_RENDERER_SELECTOR_PREFIX}${nodeId}`
 }
 
-export function isCooperSelector(selector: string | null | undefined): boolean {
-  return typeof selector === 'string' && selector.startsWith(COOPER_SELECTOR_PREFIX)
+export function isExternalRendererSelector(selector: string | null | undefined): boolean {
+  return typeof selector === 'string' && selector.startsWith(EXTERNAL_RENDERER_SELECTOR_PREFIX)
 }
 
-export function parseCooperNodeId(selector: string | null | undefined): string | null {
-  if (!isCooperSelector(selector)) return null
-  const nodeId = selector!.slice(COOPER_SELECTOR_PREFIX.length)
+export function parseExternalRendererNodeId(selector: string | null | undefined): string | null {
+  if (!isExternalRendererSelector(selector)) return null
+  const nodeId = selector!.slice(EXTERNAL_RENDERER_SELECTOR_PREFIX.length)
   return nodeId.length > 0 ? nodeId : null
 }
 
@@ -60,15 +61,95 @@ export function formatSourceRef(ref: SourceRef): string {
   return `${sourceRefBasename(ref.file)}:${ref.line} · ${ref.composable}`
 }
 
+export const EXTERNAL_RENDERER_DISPLAY_DENSITY = 2.75
+
+/**
+ * Compute proportional canvas display dimensions from rendered image pixels and device density,
+ * matching LayoutLib Pixel 5 density (2.75x) without clamping height or distorting aspect ratio.
+ */
+export function externalRendererFrameSize(
+  imageWidthPx: number,
+  imageHeightPx: number,
+  density = EXTERNAL_RENDERER_DISPLAY_DENSITY,
+): { width: number; height: number } {
+  const safeW = Math.max(1, Math.round(imageWidthPx))
+  const safeH = Math.max(1, Math.round(imageHeightPx))
+  const d = Number.isFinite(density) && density > 0 ? density : EXTERNAL_RENDERER_DISPLAY_DENSITY
+  const width = Math.max(80, Math.round(safeW / d))
+  const height = Math.max(40, Math.round((width * safeH) / safeW))
+  return { width, height }
+}
+
+/**
+ * Compute the rendered image rectangle inside a container under CSS `object-contain`.
+ */
+export function externalRendererImageBox(
+  imageWidthPx: number,
+  imageHeightPx: number,
+  containerWidth: number,
+  containerHeight: number,
+): { x: number; y: number; width: number; height: number } {
+  const safeContainerW = Math.max(1, containerWidth)
+  const safeContainerH = Math.max(1, containerHeight)
+  if (imageWidthPx <= 0 || imageHeightPx <= 0) {
+    return { x: 0, y: 0, width: safeContainerW, height: safeContainerH }
+  }
+  const scale = Math.min(safeContainerW / imageWidthPx, safeContainerH / imageHeightPx)
+  const width = imageWidthPx * scale
+  const height = imageHeightPx * scale
+  return {
+    x: (safeContainerW - width) / 2,
+    y: (safeContainerH - height) / 2,
+    width,
+    height,
+  }
+}
+
+/**
+ * Extract PNG pixel dimensions from the IHDR header of a base64 or data-URL PNG string.
+ */
+export function readPngDimensions(base64OrDataUrl: string): { width: number; height: number } | null {
+  try {
+    const raw = base64OrDataUrl.includes(',') ? base64OrDataUrl.split(',', 2)[1]! : base64OrDataUrl
+    const header = atob(raw.slice(0, 36))
+    if (header.length < 24) return null
+    if (
+      header.charCodeAt(0) !== 0x89 ||
+      header.charCodeAt(1) !== 0x50 ||
+      header.charCodeAt(2) !== 0x4e ||
+      header.charCodeAt(3) !== 0x47
+    ) {
+      return null
+    }
+    const width =
+      ((header.charCodeAt(16) << 24) |
+        (header.charCodeAt(17) << 16) |
+        (header.charCodeAt(18) << 8) |
+        header.charCodeAt(19)) >>>
+      0
+    const height =
+      ((header.charCodeAt(20) << 24) |
+        (header.charCodeAt(21) << 16) |
+        (header.charCodeAt(22) << 8) |
+        header.charCodeAt(23)) >>>
+      0
+    if (width <= 0 || height <= 0) return null
+    return { width, height }
+  } catch {
+    return null
+  }
+}
+
 export function sourceRefDisplayRect(
   ref: SourceRef,
   displayWidth: number,
   displayHeight: number,
 ): { x: number; y: number; width: number; height: number } {
-  const scaleX = ref.imageWidthPx > 0 ? displayWidth / ref.imageWidthPx : 1
-  const scaleY = ref.imageHeightPx > 0 ? displayHeight / ref.imageHeightPx : 1
-  const x = ref.boundsPx.left * scaleX
-  const y = ref.boundsPx.top * scaleY
+  const imageBox = externalRendererImageBox(ref.imageWidthPx, ref.imageHeightPx, displayWidth, displayHeight)
+  const scaleX = ref.imageWidthPx > 0 ? imageBox.width / ref.imageWidthPx : 1
+  const scaleY = ref.imageHeightPx > 0 ? imageBox.height / ref.imageHeightPx : 1
+  const x = imageBox.x + ref.boundsPx.left * scaleX
+  const y = imageBox.y + ref.boundsPx.top * scaleY
   const width = Math.max(1, (ref.boundsPx.right - ref.boundsPx.left) * scaleX)
   const height = Math.max(1, (ref.boundsPx.bottom - ref.boundsPx.top) * scaleY)
   return { x, y, width, height }
@@ -138,13 +219,14 @@ export function normalizeComposeTokenEntry(rawKey: string, value: string): Norma
   }
 }
 
-export function cooperFrameStateFromRender(
+export function externalRendererFrameStateFromRender(
   render: RenderResponse,
-  options: { workerBaseUrl: string; fileSha256ByPath?: Record<string, string> },
-): CooperFrameState {
+  options: { workerBaseUrl: string; canvasId?: string; fileSha256ByPath?: Record<string, string> },
+): ExternalRendererFrameState {
   return {
     previewId: render.previewId,
     workerBaseUrl: options.workerBaseUrl,
+    ...(options.canvasId ? { canvasId: options.canvasId } : {}),
     themeMode: render.themeMode,
     commitSha: render.commitSha,
     dirtyTree: render.dirtyTree,
@@ -152,7 +234,7 @@ export function cooperFrameStateFromRender(
     imageHeightPx: render.imageHeightPx,
     renderPngBase64: render.renderPngBase64,
     sourceRefs: render.sourceRefs,
-    fileSha256ByPath: { ...options.fileSha256ByPath },
+    fileSha256ByPath: { ...render.fileSha256ByPath, ...options.fileSha256ByPath },
     overrideBadgeByNodeId: {},
     appliedOverridesByNodeId: {},
     overrideFastPathMsByNodeId: {},

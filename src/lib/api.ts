@@ -1103,3 +1103,30 @@ export const adminApi = {
     req('/api/auth/admin/ban-user', { method: 'POST', body: JSON.stringify({ userId, banReason }) }),
   unban: (userId: string) => req('/api/auth/admin/unban-user', { method: 'POST', body: JSON.stringify({ userId }) }),
 }
+
+export {
+  EXTERNAL_RENDERER_SCHEMA_VERSION as RENDERER_SCHEMA_VERSION,
+  HealthResponseSchema,
+  PreviewCatalogEntrySchema,
+  PreviewsResponseSchema,
+  RenderResponseSchema,
+  TokenPayloadSchema,
+  type HealthResponse,
+  type PreviewCatalogEntry,
+  type PreviewsResponse,
+  type RenderResponse,
+  type ThemeMode,
+  type TokenPayload,
+} from './externalRendererContract'
+export {
+  ExternalRendererBridgeError as RendererBridgeError,
+  EXTERNAL_RENDERER_PROXY_BASE,
+  createScopedRendererClient,
+  hasCompleteFileDigests,
+  type ExternalRendererBridgeClient as ScopedRendererClient,
+} from './externalRendererBridge'
+export {
+  externalRendererFrameStateFromRender as rendererFrameStateFromRender,
+  externalRendererSelectorForNode as rendererSelectorForNode,
+  type ExternalRendererFrameState as RendererFrameState,
+} from './externalRendererUi'

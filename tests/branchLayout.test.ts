@@ -8,19 +8,18 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
    branch once cheese/main replaces main. */
 const read = (p: string) => readFileSync(resolve(p), 'utf8')
 
-describe('merge-queue-watch continuity (C-1.6)', () => {
+describe('merge-queue retirement (CHE-11766)', () => {
   for (const f of [
     '.github/workflows/merge-queue-watch.yml',
     'scripts/merge-queue-watch.py',
     'scripts/merge-queue-watch.test.py',
     'scripts/fixtures/merge-queue-watch/healthy.json',
   ]) {
-    it(`${f} exists`, () => expect(existsSync(resolve(f))).toBe(true))
+    it(`${f} is removed`, () => expect(existsSync(resolve(f))).toBe(false))
   }
-  it('keeps the queue on main and the schedule', () => {
-    const w = read('.github/workflows/merge-queue-watch.yml')
-    expect(w).toMatch(/^\s+MERGE_QUEUE_BRANCH: main$/m)
-    expect(w).toContain("cron: '3,18,33,48 * * * *'")
+  it('sets merge_queue: false and removes merge_group from ci-policy.yml', () => {
+    expect(read('.github/ci-policy.yml')).toMatch(/^merge_queue:\s*false$/m)
+    expect(read('.github/workflows/ci-policy.yml')).not.toContain('merge_group')
   })
 })
 

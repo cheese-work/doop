@@ -2,6 +2,7 @@ import { env } from './env.ts'
 import { readRevision } from './revision.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { buildInfo } from '../shared/buildInfo.ts'
+import { resolveBuildStamp } from './buildStamp.ts'
 import {
   changeInstances,
   componentDetail,
@@ -88,6 +89,7 @@ import { parseGuide } from '../shared/guides.ts'
 import { getImage } from './previews.ts'
 import { LayerNotFoundError, layerRefFromQuery, layerSelector } from './layerExport.ts'
 import * as actions from './actions.ts'
+import { createExternalRendererRouter } from './externalRenderer.ts'
 import { runFramePurge, type PurgeReply } from './framePurge.ts'
 import { captureFeature, captureTokenResults } from './featureEvents.ts'
 import { liveActivitiesRouter, logLiveActivityRequests, startLiveActivityDelivery } from './liveActivities.ts'
@@ -867,8 +869,7 @@ app.get('/api/oidc-config', (req, res) => {
    build args, Dockerfile ENV); read once because it cannot change under a running process. */
 const build = buildInfo({
   version: packageJson.version,
-  revision: env.DOOP_REVISION,
-  commitTime: env.DOOP_COMMIT_TIME,
+  ...resolveBuildStamp(env.DOOP_REVISION, env.DOOP_COMMIT_TIME),
 })
 app.get('/api/version', (_req, res) => res.json(build))
 
@@ -1173,6 +1174,7 @@ function requireFrame(
 }
 
 app.use('/api/local-agent', localAgentRouter)
+app.use('/api/external-renderer', createExternalRendererRouter())
 app.use('/api/image-descriptions', imageDescriptions.imageDescriptionsRouter)
 app.use('/api/notifications', notificationsRouter)
 app.use('/api/webhooks', webhooksRouter)
