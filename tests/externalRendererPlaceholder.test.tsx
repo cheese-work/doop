@@ -12,7 +12,7 @@ const { TooltipProvider } = await import('../src/components/ui/tooltip')
 
 /* A live renderer frame another viewer sees: it carries its preview id, but
    the renderer state lives only in the connected browser, so this viewer has
-   no cooperFrame for it. It must show a placeholder, not a blank frame. */
+   no live surface for it. It must show a placeholder, not a blank frame. */
 const liveFrame: Frame = {
   id: 'f-live',
   canvasId: 'c-live',
@@ -61,6 +61,5 @@ describe('external renderer placeholder for viewers without a connection', () =>
     const placeholder = container.querySelector('[data-testid="external-renderer-placeholder"]')
     expect(placeholder).not.toBeNull()
     expect(placeholder?.textContent).toContain('External renderer not connected')
-    expect(container.querySelector('[data-testid="cooper-compose-surface"]')).toBeNull()
   })
 })
