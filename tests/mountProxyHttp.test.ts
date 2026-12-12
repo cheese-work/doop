@@ -14,27 +14,48 @@ const WASM_BR = brotliCompressSync(WASM)
 
 let upstream: HttpServer
 let server: Server
-let seen: { url: string; headers: IncomingMessage['headers'] }[] = []
+let seen: { method: string; url: string; headers: IncomingMessage['headers']; bodyBytesSent: number }[] = []
 
 function handle(req: IncomingMessage, res: ServerResponse) {
-  seen.push({ url: req.url ?? '', headers: req.headers })
   const url = (req.url ?? '').replace(/^\/mount/, '')
-  if (url === '/assets/engine-3f9a1c2b.wasm') {
+  let bodyBytesSent = 0
+  if (url === '/assets/engine-3f9a1c2b.wasm' || url === '/658820f72b4617efb380.wasm') {
     res.writeHead(200, {
       'Content-Type': 'application/wasm',
       'Content-Encoding': 'br',
       'Content-Length': WASM_BR.length,
       'Cache-Control': 'no-store',
     })
-    res.end(WASM_BR)
+    if (req.method === 'HEAD') {
+      res.end()
+    } else {
+      bodyBytesSent = WASM_BR.length
+      res.end(WASM_BR)
+    }
+  } else if (url === '/mount.js') {
+    const js = 'console.log("mount")'
+    res.writeHead(200, { 'Content-Type': 'application/javascript' })
+    if (req.method === 'HEAD') {
+      res.end()
+    } else {
+      bodyBytesSent = Buffer.byteLength(js)
+      res.end(js)
+    }
   } else if (url === '/index.html?component=x') {
     res.writeHead(200, { 'Content-Type': 'text/html' })
-    res.end('<html>mount</html>')
+    const html = '<html>mount</html>'
+    if (req.method === 'HEAD') {
+      res.end()
+    } else {
+      bodyBytesSent = Buffer.byteLength(html)
+      res.end(html)
+    }
   } else if (url === '/secret') {
-    res.writeHead(200).end('secret')
+    res.writeHead(200).end(req.method === 'HEAD' ? undefined : 'secret')
   } else {
-    res.writeHead(404).end('nope')
+    res.writeHead(404).end(req.method === 'HEAD' ? undefined : 'nope')
   }
+  seen.push({ method: req.method ?? '', url: req.url ?? '', headers: req.headers, bodyBytesSent })
 }
 
 beforeAll(async () => {
@@ -71,12 +92,34 @@ describe('GET /api/mounts/*', () => {
     expect(seen[0]?.headers.cookie).toBeUndefined()
   })
 
+  it('forwards HEAD upstream without fetching or returning a body', async () => {
+    const client = await new Client(server).signUp('mounts-head@example.test', 'MountsHead')
+    seen = []
+    const res = await client.req('/api/mounts/assets/engine-3f9a1c2b.wasm', { method: 'HEAD' })
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-encoding')).toBe('br')
+    expect(res.headers.get('content-type')).toBe('application/wasm')
+    expect(res.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
+    expect(res.headers.get('content-length')).toBe(String(WASM_BR.length))
+    expect((await res.arrayBuffer()).byteLength).toBe(0)
+    expect(seen[0]?.method).toBe('HEAD')
+    expect(seen[0]?.bodyBytesSent).toBe(0)
+  })
+
   it('keeps an unhashed page revalidating and passes the query through', async () => {
     const client = await new Client(server).signUp('mounts2@example.test', 'Mounts')
     const res = await client.get('/api/mounts/index.html?component=x')
     expect(res.status).toBe(200)
     expect(res.headers.get('cache-control')).toBe('no-cache')
     expect(await res.text()).toBe('<html>mount</html>')
+
+    const hashedChunk = await client.get('/api/mounts/658820f72b4617efb380.wasm')
+    expect(hashedChunk.status).toBe(200)
+    expect(hashedChunk.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
+
+    const unhashedJs = await client.get('/api/mounts/mount.js')
+    expect(unhashedJs.status).toBe(200)
+    expect(unhashedJs.headers.get('cache-control')).toBe('no-cache')
   })
 
   it('stays inside the mount path and the read-only verbs', async () => {

@@ -13,8 +13,8 @@ import { env } from './env.ts'
 
 export const MOUNT_IMMUTABLE_CACHE = 'public, max-age=31536000, immutable'
 
-/** `engine-3f9a1c2b.wasm`, `index.4e5d6f7a8b.js`: a build's content-hashed asset, which never changes. */
-const HASHED_ASSET = /[-.][A-Za-z0-9_]{8,}\.(?:wasm|m?js|css)$/
+/** `engine-3f9a1c2b.wasm`, `index.4e5d6f7a8b.js`, or webpack `658820f72b4617efb380.wasm`: a content-hashed asset. */
+const HASHED_ASSET = /^(?:.*[-.][A-Za-z0-9_]{8,}|[0-9a-f]{16,})\.(?:wasm|m?js|css)$/i
 
 /** Request headers the upstream may see. Never the cookie or any credential. */
 const FORWARDED_REQUEST = [
@@ -79,7 +79,8 @@ export function createMountProxyRouter(): express.Router {
     const abort = new AbortController()
     res.once('close', () => abort.abort())
     try {
-      const up = await request(target, { method: 'GET', headers, signal: abort.signal })
+      const method = req.method === 'HEAD' ? 'HEAD' : 'GET'
+      const up = await request(target, { method, headers, signal: abort.signal })
       /* undici does not follow redirects, and one could name any host: pass nothing of it on */
       if (up.statusCode >= 300 && up.statusCode < 400 && up.statusCode !== 304) {
         up.body.destroy()
