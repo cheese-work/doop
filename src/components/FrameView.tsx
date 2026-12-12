@@ -294,6 +294,7 @@ export const FrameView = memo(function FrameView({
     setPathEdit(null)
   }, [])
   const selected = useStore((s) => s.selectedIds.includes(frame.id))
+  const smallCanvas = useStore((s) => !s.canvas || s.canvas.frames.length <= 8)
   const contextMenuOpen = useStore((s) => s.ctxMenu?.frameId === frame.id)
   /* space held: the shield stays up even in edit mode, so the press reaches
      the Stage and pans instead of vanishing into the editable iframe */
@@ -2045,8 +2046,12 @@ export const FrameView = memo(function FrameView({
             /* a remote editor's ring has the selection ring's geometry: two
                screen pixels straddling the frame's edge at every zoom */
             style={{
-              outlineWidth: 'calc(2px / var(--zoom, 1))',
-              outlineOffset: 'calc(-1px / var(--zoom, 1))',
+              ...(selected || (!stream && remoteEditor)
+                ? {
+                    outlineWidth: 'calc(2px / var(--zoom, 1))',
+                    outlineOffset: 'calc(-1px / var(--zoom, 1))',
+                  }
+                : null),
               ...(!isCanvasElement(frame.html) ? { contain: 'layout style paint' } : null),
               cursor: duping || (dupKeyHeld && !editing) ? DUP_CURSOR : undefined,
               /* only while selected, when the wrapper gives up its place: inside
@@ -2140,8 +2145,11 @@ export const FrameView = memo(function FrameView({
                     />
                   )}
                 </div>
-                {/* a standalone element is see-through: the paper's grid shows */}
-                {!isCanvasElement(frame.html) && <PixelGrid layoutZoom={layoutZoom} />}
+                {/* a standalone element is see-through: the paper's grid shows;
+                    culled frames on large canvases sit beneath opaque bg-white FramePreview */}
+                {!isCanvasElement(frame.html) && (keepIframe || !frame.html || smallCanvas) && (
+                  <PixelGrid layoutZoom={layoutZoom} />
+                )}
                 {/* The stored preview stands in while the frame is culled (far, small or over the live cap),
                     and covers a live frame until its runtime is ready, so zooming in swaps in place with no
                     jump or blank. Same box as the iframe: the surface is absolute inset-0. */}

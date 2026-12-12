@@ -475,15 +475,22 @@ export function Stage({
       if (s.viewport.zoom < prev.viewport.zoom && layoutZoomRef.current > 1 && s.viewport.zoom <= 1) {
         setLayoutZoom(1)
       }
+      const defer = (currentPageCanvas()?.frames.length ?? 0) > 8
       window.clearTimeout(zoomSettle)
-      zoomSettle = window.setTimeout(() => {
-        const vp = useStore.getState().viewport
-        if (vp.zoom !== committedStageZoom || vp.zoom !== committedGridZoom) apply(vp, true)
-      }, 300)
+      zoomSettle = window.setTimeout(
+        () => {
+          const vp = useStore.getState().viewport
+          if (vp.zoom !== committedStageZoom || vp.zoom !== committedGridZoom) apply(vp, true)
+        },
+        defer ? 700 : 250,
+      )
       window.clearTimeout(settle)
-      settle = window.setTimeout(() => {
-        setLayoutZoom(layoutZoomFor(useStore.getState().viewport.zoom, MAX_LAYOUT_ZOOM))
-      }, 250)
+      settle = window.setTimeout(
+        () => {
+          setLayoutZoom(layoutZoomFor(useStore.getState().viewport.zoom, MAX_LAYOUT_ZOOM))
+        },
+        defer ? 700 : 250,
+      )
     })
     return () => {
       unsub()
