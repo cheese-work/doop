@@ -128,21 +128,21 @@ export class ExternalRendererController {
     })
   }
 
-  private syncFrameSize(frameId: string, imageWidthPx: number, imageHeightPx: number) {
+  /* One write carries both the frame size and, when given, the preview id the frame now shows,
+     so a reload rebinds the reused frame without a second PATCH on the switch. */
+  private syncFrameSize(frameId: string, imageWidthPx: number, imageHeightPx: number, previewId?: string) {
     const nextSize = externalRendererFrameSize(imageWidthPx, imageHeightPx)
     const liveFrame = useStore.getState().canvas?.frames.find((f) => f.id === frameId)
-    if (liveFrame && (liveFrame.width !== nextSize.width || liveFrame.height !== nextSize.height)) {
-      useStore.getState().patchFrameLocal(frameId, nextSize)
-      void this.updateFrame(frameId, nextSize).catch(() => {})
+    if (!liveFrame) return
+    const sizeChanged = liveFrame.width !== nextSize.width || liveFrame.height !== nextSize.height
+    const bindChanged = previewId !== undefined && liveFrame.externalPreviewId !== previewId
+    if (!sizeChanged && !bindChanged) return
+    const patch: Partial<Frame> = {
+      ...(sizeChanged ? nextSize : {}),
+      ...(bindChanged ? { externalPreviewId: previewId } : {}),
     }
-  }
-
-  /* A reused frame shows the preview it is connected to now: store that id on the frame so a reload rebinds it. */
-  private bindFramePreview(frameId: string, previewId: string) {
-    const frame = useStore.getState().canvas?.frames.find((f) => f.id === frameId)
-    if (!frame || frame.externalPreviewId === previewId) return
-    useStore.getState().patchFrameLocal(frameId, { externalPreviewId: previewId })
-    void this.updateFrame(frameId, { externalPreviewId: previewId }).catch(() => {})
+    useStore.getState().patchFrameLocal(frameId, patch)
+    void this.updateFrame(frameId, patch).catch(() => {})
   }
 
   private activeSyncTargets(): Array<{ previewId: string; frameId: string }> {
@@ -293,8 +293,7 @@ export class ExternalRendererController {
           })
         }
       } else {
-        this.syncFrameSize(frameId, render.imageWidthPx, render.imageHeightPx)
-        this.bindFramePreview(frameId, targetPreviewId)
+        this.syncFrameSize(frameId, render.imageWidthPx, render.imageHeightPx, targetPreviewId)
       }
 
       if (useStore.getState().externalRendererGeneration !== storeGen) return false
