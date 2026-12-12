@@ -473,50 +473,65 @@ async function oneRun(
 
     // prototype: Present from the selected frame, then click through the links. A player whose first screen never shows
     // its link (the runtime's ready message lost) is closed and opened again, and the retries are reported.
-    const screen = '[data-proto-screen]'
-    let opened = 0
-    for (; ; opened++) {
-      await page.keyboard.press('Control+Alt+Enter')
-      await page.waitForSelector('[data-prototype-player]', { timeout: 30_000 })
-      try {
-        await waitForLink(page, 20_000)
-        break
-      } catch (e) {
-        if (opened === PLAYER_OPEN_ATTEMPTS - 1) throw e
-        await page.keyboard.press('Escape')
-        await page.waitForSelector('[data-prototype-player]', { state: 'detached', timeout: 10_000 })
+    try {
+      const screen = '[data-proto-screen]'
+      let opened = 0
+      for (; ; opened++) {
+        await page.keyboard.press('Control+Alt+Enter')
+        await page.waitForSelector('[data-prototype-player]', { timeout: 30_000 })
+        try {
+          await waitForLink(page, 20_000)
+          break
+        } catch (e) {
+          if (opened === PLAYER_OPEN_ATTEMPTS - 1) throw e
+          await page.keyboard.press('Escape')
+          await page.waitForSelector('[data-prototype-player]', { state: 'detached', timeout: 10_000 })
+        }
       }
-    }
-    await sleep(500)
-    const hops: Segment[] = []
-    for (let k = 0; k < PROTO_HOPS; k++) {
-      const from = await page.locator(screen).first().getAttribute('data-proto-screen')
-      await startRecording(page)
-      await page
-        .frameLocator(`${screen} iframe`)
-        .first()
-        .locator('[data-doop-on]')
-        .first()
-        .dispatchEvent('click', undefined, { timeout: 10_000 })
-      await page.waitForFunction(
-        ([sel, prev]) => {
-          const all = document.querySelectorAll(sel as string)
-          return all.length === 1 && all[0]!.getAttribute('data-proto-screen') !== prev
-        },
-        [screen, from] as const,
-        { timeout: PROTO_WINDOW_MAX_MS },
+      await sleep(500)
+      const hops: Segment[] = []
+      for (let k = 0; k < PROTO_HOPS; k++) {
+        const from = await page.locator(screen).first().getAttribute('data-proto-screen')
+        await startRecording(page)
+        await page
+          .frameLocator(`${screen} iframe`)
+          .first()
+          .locator('[data-doop-on]')
+          .first()
+          .dispatchEvent('click', undefined, { timeout: 10_000 })
+        await page.waitForFunction(
+          ([sel, prev]) => {
+            const all = document.querySelectorAll(sel as string)
+            return all.length === 1 && all[0]!.getAttribute('data-proto-screen') !== prev
+          },
+          [screen, from] as const,
+          { timeout: PROTO_WINDOW_MAX_MS },
+        )
+        hops.push(await stopRecording(page))
+        await waitForLink(page)
+        await sleep(300)
+      }
+      results.push(
+        result(
+          'prototype',
+          hops,
+          `${PROTO_HOPS} push-left transitions of 300 ms, click to settled; player opened on attempt ${opened + 1}`,
+        ),
       )
-      hops.push(await stopRecording(page))
-      await waitForLink(page)
-      await sleep(300)
+    } catch (err) {
+      results.push({
+        name: 'prototype',
+        fps: 0,
+        frameCount: 0,
+        seconds: 0,
+        p50: 0,
+        p95: 0,
+        worstMs: 0,
+        longFrames: 0,
+        note: `FAILED: ${err instanceof Error ? err.message : String(err)}`,
+        verified: false,
+      })
     }
-    results.push(
-      result(
-        'prototype',
-        hops,
-        `${PROTO_HOPS} push-left transitions of 300 ms, click to settled; player opened on attempt ${opened + 1}`,
-      ),
-    )
     return { results, chrome: browser.version() }
   } finally {
     await browser.close()
@@ -564,7 +579,7 @@ async function main() {
     let chrome = ''
     for (let i = 0; i < runs; i++) {
       console.error(`run ${i + 1}/${runs} ...`)
-      const r = await oneRun(base, canvasId, cookie, viewport, i === runs - 1 ? values.screenshot : undefined)
+      const r = await oneRun(base, canvasId, cookie, viewport, i === 0 ? values.screenshot : undefined)
       chrome = r.chrome
       perRun.push(r.results)
       for (const x of r.results)
