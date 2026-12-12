@@ -12,6 +12,13 @@ import {
 import type { Frame } from '../../shared/types'
 import type { ComponentDef } from '../../shared/components'
 import { canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
+import {
+  externalRendererSelectorForNode,
+  isExternalRendererSelector,
+  parseExternalRendererNodeId,
+  sourceRefBasename,
+  type ExternalRendererFrameState,
+} from '../lib/externalRendererUi'
 import { layerPlacement } from '../lib/frameBridge'
 import { currentPageCanvas, usePageCanvas } from '../lib/pages'
 import { PagesPanel, sectionHeading } from './PagesPanel'
@@ -177,12 +184,32 @@ function targetOf(row: VisibleRow, place: DropPlace): DropTarget {
   return { selector: row.kind === 'frame' ? 'body' : row.node.selector, place }
 }
 
+function externalRendererLayerNodes(state: ExternalRendererFrameState): LayerNode[] {
+  return state.sourceRefs.map((ref) => ({
+    selector: externalRendererSelectorForNode(ref.nodeId),
+    tag: ref.composable,
+    label: ref.composable,
+    detail: `${sourceRefBasename(ref.file)}:${ref.line}`,
+    kind: 'box',
+    hidden: false,
+    locked: false,
+    children: [],
+  }))
+}
+
 /** The tree's lines. `frames` is the page's paint order, back to front; the
  *  list runs the other way, so the frame in front is at the top. */
-function visibleRows(frames: Frame[], query: string, expanded: Set<string>): VisibleRow[] {
+function visibleRows(
+  frames: Frame[],
+  query: string,
+  expanded: Set<string>,
+  externalRendererFramesById: Record<string, ExternalRendererFrameState>,
+): VisibleRow[] {
   const rows: VisibleRow[] = []
   for (const frame of [...frames].reverse()) {
-    const tree = query ? filterLayers(frameTree(frame), query) : null
+    const externalFrame = externalRendererFramesById[frame.id]
+    const baseTree = externalFrame ? externalRendererLayerNodes(externalFrame) : frameTree(frame)
+    const tree = query ? filterLayers(baseTree, query) : null
     if (query && !frame.name.toLowerCase().includes(query) && tree?.length === 0) continue
     const walk = (list: LayerNode[], depth: number, parentKey: string, dim: boolean) => {
       for (const node of list) {
@@ -193,8 +220,8 @@ function visibleRows(frames: Frame[], query: string, expanded: Set<string>): Vis
       }
     }
     /* a standalone element is its one layer, at the root */
-    const standalone = standaloneSelector(frame)
-    const shape = standalone ? (tree ?? frameTree(frame)).find((n) => n.selector === standalone) : undefined
+    const standalone = externalFrame ? null : standaloneSelector(frame)
+    const shape = standalone ? (tree ?? baseTree).find((n) => n.selector === standalone) : undefined
     if (standalone && shape) {
       const key = rowKey(frame.id, shape.selector)
       const open = shape.children.length > 0 && (!!query || expanded.has(key))
@@ -213,7 +240,7 @@ function visibleRows(frames: Frame[], query: string, expanded: Set<string>): Vis
       continue
     }
     const open = !!query || expanded.has(frame.id)
-    const nodes = open ? (tree ?? frameTree(frame)) : []
+    const nodes = open ? (tree ?? baseTree) : []
     rows.push({ kind: 'frame', key: frame.id, frame, open, empty: open && nodes.length === 0 })
     walk(nodes, 1, frame.id, !!frame.hidden)
   }
@@ -251,6 +278,7 @@ export function LayersPanel({
   const libraryWaits = !readOnly && attention.unpublished + attention.updates > 0
   const pageCanvas = usePageCanvas()
   const frames = useMemo(() => pageCanvas?.frames ?? [], [pageCanvas])
+  const externalRendererFramesById = useStore((s) => s.externalRendererFramesById)
   const selectedId = useStore((s) => s.selectedId)
   const selectedElement = useStore((s) => s.selectedElement)
   /* every row of a multi-element pick is highlighted; a string key keeps
@@ -317,7 +345,10 @@ export function LayersPanel({
   }
 
   const q = query.trim().toLowerCase()
-  const rows = useMemo(() => visibleRows(frames, q, expanded), [frames, q, expanded])
+  const rows = useMemo(
+    () => visibleRows(frames, q, expanded, externalRendererFramesById),
+    [frames, q, expanded, externalRendererFramesById],
+  )
   useEffect(() => {
     rowsRef.current = rows
   }, [rows])
@@ -833,6 +864,7 @@ function FrameRow({
 }) {
   const { frame } = row
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
+  const isComposeFrame = useStore((s) => !!s.externalRendererFramesById[frame.id])
   const { label, startRename } = useItemRename(frame.name, !readOnly && !frame.locked, (value) =>
     renameFrame(frame.id, value),
   )
@@ -876,6 +908,14 @@ function FrameRow({
             onPointerDown={onPointerDown}
             trailing={
               <>
+                {isComposeFrame && (
+                  <span
+                    data-testid="external-renderer-layers-frame-badge"
+                    className="rounded-tag bg-brand/15 px-1.5 py-px font-mono text-[10px] font-medium text-brand"
+                  >
+                    Compose
+                  </span>
+                )}
                 <FrameApprovalBadge frame={frame} compact />
                 {stream && (
                   <span className={editorChip} style={{ background: stream.color }}>
@@ -938,6 +978,8 @@ function NodeRow({
 }) {
   const { frame, node } = row
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
+  const isComposeNode = isExternalRendererSelector(node.selector)
+  const composeNodeId = isComposeNode ? parseExternalRendererNodeId(node.selector) : null
   const hasChildren = node.children.length > 0
   const component = useStore((s) =>
     node.componentId ? s.canvas?.components?.find((def) => def.id === node.componentId) : undefined,
@@ -965,9 +1007,11 @@ function NodeRow({
   const pasteAt = useRef({ x: 0, y: 0 })
   return (
     <ContextMenu>
-      <ContextMenuTrigger asChild disabled={readOnly}>
+      <ContextMenuTrigger asChild disabled={readOnly || isComposeNode}>
         <Row
           data-row-key={row.key}
+          data-testid={isComposeNode ? 'external-renderer-layer-row' : undefined}
+          data-node-id={composeNodeId ?? undefined}
           depth={row.depth}
           drop={drop}
           caret={<Caret open={row.open} present={hasChildren} />}
@@ -992,7 +1036,7 @@ function NodeRow({
           hidden={standalone ? !!frame.hidden || node.hidden : node.hidden}
           dimmed={row.dim || node.hidden}
           onToggleHidden={
-            readOnly
+            readOnly || isComposeNode
               ? undefined
               : standalone
                 ? () => {
@@ -1008,7 +1052,7 @@ function NodeRow({
              lock clears both or locks the frame */
           locked={standalone ? !!frame.locked || node.locked : node.locked}
           onToggleLocked={
-            readOnly
+            readOnly || isComposeNode
               ? undefined
               : standalone
                 ? () => {
@@ -1022,13 +1066,13 @@ function NodeRow({
           className={cn(dragging && 'opacity-40')}
           onClick={(e) => onActivate(e.shiftKey || e.metaKey || e.ctrlKey)}
           onDoubleClick={() => {
-            if (!isLayerLocked(frame, node.selector)) startRename()
+            if (!isComposeNode && !isLayerLocked(frame, node.selector)) startRename()
           }}
           onContextMenu={() => {
             pasteAt.current = { x: window.innerWidth / 2, y: window.innerHeight / 2 }
             onActivate(false)
           }}
-          onPointerDown={onPointerDown}
+          onPointerDown={isComposeNode ? undefined : onPointerDown}
           /* the row under the pointer is outlined on the canvas too, as a
              hover over the frame itself would */
           onPointerEnter={() => useStore.getState().setHoveredLayer({ frameId: frame.id, selector: node.selector })}

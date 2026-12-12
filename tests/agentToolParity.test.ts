@@ -38,6 +38,7 @@ const BY_CONTEXT = [
 /** Real gaps: MCP agents can do these and resident agents cannot yet. */
 const MISSING = [
   'get_canvas',
+  'add_comment', // creating new root comments over MCP; resident agents reply and resolve
   'delete_frame',
   'restore_frame',
   'restore_page',

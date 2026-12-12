@@ -1,6 +1,22 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import type { Frame } from '../../shared/types'
+import type { Frame, SourceRef } from '../../shared/types'
 import { useStore } from '../lib/store'
+import {
+  ExternalRendererBridgeError,
+  EXTERNAL_RENDERER_PROXY_BASE,
+  createExternalRendererBridgeClient,
+  createScopedRendererClient,
+  hasCompleteFileDigests,
+} from '../lib/externalRendererBridge'
+import type { OverrideProperty } from '../lib/externalRendererContract'
+import {
+  externalRendererFrameSize,
+  parseExternalRendererNodeId,
+  sourceRefBasename,
+  type ExternalRendererFrameState,
+} from '../lib/externalRendererUi'
+import { Input } from './ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import {
   editElementGeometry,
   inspectElement,
@@ -108,6 +124,7 @@ import {
 } from './ui/property-field'
 import { useT, type PlainMessageKey } from '../lib/i18n'
 import { LayerExportSection } from './LayerExportSection'
+import { isLayoutContainerComposable } from '../lib/inspectorControls'
 
 const TAB_KEY = 'doop:element-panel-tab'
 /* Only refreshes wait for streaming chunks to settle; a new selection is
@@ -154,6 +171,15 @@ export function ElementPanel({
   const t = useT()
   const [tab, setTab] = useState<Tab>(readTab)
   const prototypeMode = useStore((s) => s.prototypeMode)
+  const externalFrame = useStore((s) => s.externalRendererFramesById[frame.id] ?? null)
+  const externalNodeId = externalFrame ? parseExternalRendererNodeId(selector) : null
+  const externalSourceRef = useMemo(
+    () =>
+      externalFrame && externalNodeId
+        ? (externalFrame.sourceRefs.find((r) => r.nodeId === externalNodeId) ?? null)
+        : null,
+    [externalFrame, externalNodeId],
+  )
   /* Values belong to their element. A newly selected one keeps the previous
      values on screen, inert, until its own read lands (loading placeholders
      only once that takes a while), so old values are never edited and the
@@ -191,6 +217,7 @@ export function ElementPanel({
   /* re-read after every html change — remote edits and our own saves alike —
      and when the runtime finishes rendering or loading fonts */
   useEffect(() => {
+    if (externalFrame && externalNodeId) return
     let live = true
     let timer: number | null = null
     let request = 0
@@ -223,7 +250,7 @@ export function ElementPanel({
       offSelection()
       if (timer) window.clearTimeout(timer)
     }
-  }, [frame.id, frame.html, selector])
+  }, [externalFrame, externalNodeId, frame.id, frame.html, selector])
 
   function updateRead(request: Promise<ElementInfo | null>) {
     request
@@ -265,6 +292,28 @@ export function ElementPanel({
 
   const name = node ? layerName(node) : selector.split(' > ').at(-1)
   const parentLabel = parentNode ? `${parentNode.tag}${parentNode.detail}` : 'body'
+
+  if (externalFrame && externalNodeId) {
+    return (
+      <Panel
+        surface={surface}
+        className={cn(
+          'w-[244px]',
+          surface === 'floating' ? 'top-2.5 max-h-[calc(100%-24px)] transition-[right] duration-150' : 'border-l',
+          className,
+        )}
+        style={style}
+      >
+        <ExternalRendererElementPanel
+          frame={frame}
+          externalFrame={externalFrame}
+          sourceRef={externalSourceRef}
+          nodeId={externalNodeId}
+          onClose={close}
+        />
+      </Panel>
+    )
+  }
 
   return (
     <Panel
@@ -1338,5 +1387,393 @@ function HtmlTab({ frame, selector }: { frame: Frame; selector: string }) {
       onBlur={() => setTyping(false)}
       onChange={(e) => onChange(e.target.value)}
     />
+  )
+}
+
+const EXTERNAL_RENDERER_ALIGNMENTS = [
+  'Alignment.Start',
+  'Alignment.CenterHorizontally',
+  'Alignment.End',
+  'Alignment.Center',
+  'Alignment.CenterVertically',
+  'Alignment.Top',
+  'Alignment.Bottom',
+  'Alignment.TopStart',
+  'Alignment.TopCenter',
+  'Alignment.TopEnd',
+  'Alignment.CenterStart',
+  'Alignment.CenterEnd',
+  'Alignment.BottomStart',
+  'Alignment.BottomCenter',
+  'Alignment.BottomEnd',
+] as const
+
+const DP_LITERAL_RE = /^\d+(\.dp)?$/
+
+function validateAndNormalizeOverrideInput(
+  property: OverrideProperty,
+  rawValue: string,
+): { ok: true; value: string } | { ok: false; error: string } {
+  const trimmed = rawValue.trim()
+  if (property === 'alignment') {
+    if (!trimmed) {
+      return { ok: false, error: 'Select a Compose alignment (for example Alignment.CenterHorizontally).' }
+    }
+    if (!(EXTERNAL_RENDERER_ALIGNMENTS as readonly string[]).includes(trimmed)) {
+      return {
+        ok: false,
+        error:
+          'Alignment must use a Compose Alignment.* qualifier (for example Alignment.Start or Alignment.CenterHorizontally).',
+      }
+    }
+    return { ok: true, value: trimmed }
+  }
+  const label = property === 'padding' ? 'Padding' : 'Spacing'
+  if (!trimmed || !DP_LITERAL_RE.test(trimmed)) {
+    return { ok: false, error: `${label} must match an integer dp literal (for example 16 or 16.dp).` }
+  }
+  return { ok: true, value: trimmed.endsWith('.dp') ? trimmed : `${trimmed}.dp` }
+}
+
+function ExternalRendererElementPanel({
+  frame,
+  externalFrame,
+  sourceRef,
+  nodeId,
+  onClose,
+}: {
+  frame: Frame
+  externalFrame: ExternalRendererFrameState
+  sourceRef: SourceRef | null
+  nodeId: string
+  onClose: () => void
+}) {
+  const applied = externalFrame.appliedOverridesByNodeId[nodeId]
+  const badge = externalFrame.overrideBadgeByNodeId[nodeId] ?? null
+  const fastPathMs = externalFrame.overrideFastPathMsByNodeId[nodeId] ?? null
+  const [padding, setPadding] = useState(applied?.padding ?? '')
+  const [spacing, setSpacing] = useState(applied?.spacing ?? '')
+  const [alignment, setAlignment] = useState(applied?.alignment ?? '')
+  const [busyProp, setBusyProp] = useState<OverrideProperty | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const [seenNodeId, setSeenNodeId] = useState(nodeId)
+  if (seenNodeId !== nodeId) {
+    setSeenNodeId(nodeId)
+    setPadding(applied?.padding ?? '')
+    setSpacing(applied?.spacing ?? '')
+    setAlignment(applied?.alignment ?? '')
+    setError(null)
+  }
+
+  async function submitOverride(property: OverrideProperty, rawValue: string) {
+    if (!sourceRef || busyProp) return
+    const normalized = validateAndNormalizeOverrideInput(property, rawValue)
+    if (!normalized.ok) {
+      setError(normalized.error)
+      return
+    }
+    const value = normalized.value
+    if (property === 'padding') setPadding(value)
+    else if (property === 'spacing') setSpacing(value)
+    else setAlignment(value)
+    const expectedSha256 = externalFrame.fileSha256ByPath[sourceRef.file]
+    if (!expectedSha256) {
+      setError(`Missing file digest for ${sourceRefBasename(sourceRef.file)}; reload preview before editing.`)
+      return
+    }
+    setBusyProp(property)
+    setError(null)
+    try {
+      const store = useStore.getState()
+      const useScoped = externalFrame.workerBaseUrl === EXTERNAL_RENDERER_PROXY_BASE || Boolean(externalFrame.canvasId)
+      if (useScoped && !externalFrame.canvasId) {
+        setError('Missing canvas scope for external renderer override.')
+        return
+      }
+      const generation = store.bumpExternalRendererGeneration()
+      const client = useScoped
+        ? createScopedRendererClient({
+            baseUrl: externalFrame.workerBaseUrl,
+            canvasId: externalFrame.canvasId,
+            getActiveCanvasId: () => useStore.getState().canvas?.id,
+          })
+        : createExternalRendererBridgeClient({ baseUrl: externalFrame.workerBaseUrl })
+      const result = await client.applyOverride({
+        schemaVersion: externalFrame.telemetry.schemaVersion,
+        nodeId: sourceRef.nodeId,
+        file: sourceRef.file,
+        property,
+        value,
+        expectedSha256,
+      })
+      const live = useStore.getState().externalRendererFramesById[frame.id]
+      if (!live) return
+      if (result.ok) {
+        /* The worker's /override PNG is rendered for its own last preview, not necessarily this frame's, so it is
+           never painted. Patch the non-image state now, then re-render this frame's own preview below. */
+        const nextBadges = { ...live.overrideBadgeByNodeId }
+        delete nextBadges[sourceRef.nodeId]
+        useStore.getState().patchExternalRendererFrame(frame.id, {
+          fileSha256ByPath: {
+            ...live.fileSha256ByPath,
+            ...(result.response.updatedSha256 ? { [sourceRef.file]: result.response.updatedSha256 } : {}),
+          },
+          appliedOverridesByNodeId: {
+            ...live.appliedOverridesByNodeId,
+            [sourceRef.nodeId]: {
+              ...live.appliedOverridesByNodeId[sourceRef.nodeId],
+              [property]: value,
+            },
+          },
+          overrideFastPathMsByNodeId: {
+            ...live.overrideFastPathMsByNodeId,
+            ...(result.response.overrideFastPathMs !== null
+              ? { [sourceRef.nodeId]: result.response.overrideFastPathMs }
+              : {}),
+          },
+          overrideBadgeByNodeId: nextBadges,
+        })
+        try {
+          const rendered = await client.render({
+            schemaVersion: externalFrame.telemetry.schemaVersion,
+            previewId: live.previewId,
+            themeMode: live.themeMode,
+            changedFiles: [sourceRef.file],
+          })
+          const after = useStore.getState()
+          const current = after.externalRendererFramesById[frame.id]
+          const canvasChanged = Boolean(current?.canvasId) && after.canvas?.id !== current?.canvasId
+          if (
+            !current ||
+            current.previewId !== live.previewId ||
+            current.themeMode !== live.themeMode ||
+            after.externalRendererGeneration !== generation ||
+            canvasChanged
+          ) {
+            /* A newer Sync, theme switch, connect or canvas switch owns the frame; the poll repaints it. */
+            return
+          }
+          if (rendered.previewId !== live.previewId || !hasCompleteFileDigests(rendered)) {
+            throw new ExternalRendererBridgeError(
+              'INVALID_SCHEMA',
+              rendered.previewId !== live.previewId
+                ? 'Renderer returned a different preview.'
+                : 'Renderer response is missing per-file SHA-256 digests.',
+            )
+          }
+          after.patchExternalRendererFrame(frame.id, {
+            renderPngBase64: rendered.renderPngBase64,
+            sourceRefs: rendered.sourceRefs,
+            imageWidthPx: rendered.imageWidthPx,
+            imageHeightPx: rendered.imageHeightPx,
+            fileSha256ByPath: rendered.fileSha256ByPath ?? {},
+            commitSha: rendered.commitSha,
+            dirtyTree: rendered.dirtyTree,
+            telemetry: rendered.telemetry,
+          })
+          const nextSize = externalRendererFrameSize(rendered.imageWidthPx, rendered.imageHeightPx)
+          const liveCanvasFrame = useStore.getState().canvas?.frames.find((f) => f.id === frame.id)
+          if (
+            liveCanvasFrame &&
+            (liveCanvasFrame.width !== nextSize.width || liveCanvasFrame.height !== nextSize.height)
+          ) {
+            useStore.getState().patchFrameLocal(frame.id, nextSize)
+            void api.updateFrame(frame.id, nextSize).catch(() => {})
+          }
+        } catch (renderErr) {
+          const reason = renderErr instanceof Error ? renderErr.message : 'unknown error'
+          setError(`Override applied; preview refresh failed: ${reason}. The next poll will retry.`)
+        }
+      } else {
+        /* Fail closed: never mutate renderPngBase64, fileSha256ByPath, or appliedOverridesByNodeId */
+        useStore.getState().patchExternalRendererFrame(frame.id, {
+          overrideBadgeByNodeId: {
+            ...live.overrideBadgeByNodeId,
+            [sourceRef.nodeId]: result.badge,
+          },
+        })
+      }
+    } catch (err) {
+      setError(
+        err instanceof ExternalRendererBridgeError ? err.message : 'Override failed; local preview left unchanged.',
+      )
+    } finally {
+      setBusyProp(null)
+    }
+  }
+
+  return (
+    <div data-testid="external-renderer-element-panel" className="flex min-h-0 flex-1 flex-col">
+      <PanelHeader className="pl-3">
+        <span className="text-label font-medium text-ink">Compose Inspector</span>
+        <PanelClose onClick={onClose} />
+      </PanelHeader>
+      <div className="flex flex-none items-center gap-[7px] border-b border-line-soft px-3 py-2.5">
+        <span className="grid size-5 flex-none place-items-center text-ink-faint">
+          <LayerKindIcon kind="box" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[12.5px] font-medium text-ink">{sourceRef?.composable ?? nodeId}</div>
+          {sourceRef && (
+            <div
+              data-testid="external-renderer-element-source-ref"
+              title={`${sourceRef.file}:${sourceRef.line}`}
+              className="truncate font-mono text-[11px] text-ink-faint"
+            >
+              {sourceRefBasename(sourceRef.file)}:{sourceRef.line}
+            </div>
+          )}
+        </div>
+        {fastPathMs !== null && (
+          <span
+            data-testid="external-renderer-fast-path-ms"
+            className="flex-none rounded-tag bg-sub px-1.5 py-0.5 font-mono text-[10px] text-ink-soft"
+          >
+            {Math.round(fastPathMs)} ms
+          </span>
+        )}
+      </div>
+      <PanelBody>
+        {!sourceRef ? (
+          <div className="px-3 py-3 text-caption text-ink-soft">No Compose source reference found for this node.</div>
+        ) : (
+          <div data-testid="external-renderer-override-controls" className="min-w-0 overflow-x-hidden">
+            {badge && (
+              <div
+                data-testid="external-renderer-non-editable-badge"
+                data-patch-outcome={badge.patchOutcome}
+                role="status"
+                className="mx-3 mt-2.5 rounded-control border border-accent-ink/30 bg-accent-ink/10 p-2 text-caption break-words text-accent-ink"
+              >
+                <div className="font-medium">Non-editable · {badge.patchOutcome}</div>
+                <div className="mt-0.5 text-ink-soft">{badge.reason}</div>
+              </div>
+            )}
+            {error && (
+              <div
+                data-testid="external-renderer-override-error"
+                role="alert"
+                className="mx-3 mt-2.5 rounded-control border border-accent-ink/30 bg-accent-ink/10 p-2 text-caption break-words text-accent-ink"
+              >
+                {error}
+              </div>
+            )}
+            <PropertySection title="Escape-hatch overrides">
+              <p
+                data-testid="external-renderer-override-guidance"
+                className="px-0.5 pb-1.5 text-[11px] leading-[1.35] break-words text-ink-soft"
+              >
+                Applies only when this composable owns a direct literal argument or modifier (such as{' '}
+                <code className="font-mono">.padding(16.dp)</code> or{' '}
+                <code className="font-mono">Alignment.CenterHorizontally</code>). Shared tokens or inherited modifiers
+                are rejected safely.
+              </p>
+              <PropertyRow label="Padding">
+                <div className="flex w-full min-w-0 items-center gap-1">
+                  <Input
+                    data-testid="external-renderer-override-padding"
+                    aria-label="Compose padding"
+                    placeholder="16.dp"
+                    value={padding}
+                    onChange={(e) => setPadding(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void submitOverride('padding', padding)
+                    }}
+                    className="h-6 w-0 min-w-0 flex-1 font-mono text-caption"
+                  />
+                  <Button
+                    data-testid="external-renderer-apply-padding"
+                    variant="default"
+                    size="sm"
+                    className="shrink-0 px-2"
+                    disabled={busyProp !== null}
+                    onClick={() => void submitOverride('padding', padding)}
+                  >
+                    {busyProp === 'padding' ? '…' : 'Apply'}
+                  </Button>
+                </div>
+              </PropertyRow>
+              {isLayoutContainerComposable(sourceRef?.composable ?? '') ? (
+                <>
+                  <PropertyRow label="Spacing">
+                    <div className="flex w-full min-w-0 items-center gap-1">
+                      <Input
+                        data-testid="external-renderer-override-spacing"
+                        aria-label="Compose spacing"
+                        placeholder="12.dp"
+                        value={spacing}
+                        onChange={(e) => setSpacing(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void submitOverride('spacing', spacing)
+                        }}
+                        className="h-6 w-0 min-w-0 flex-1 font-mono text-caption"
+                      />
+                      <Button
+                        data-testid="external-renderer-apply-spacing"
+                        variant="default"
+                        size="sm"
+                        className="shrink-0 px-2"
+                        disabled={busyProp !== null}
+                        onClick={() => void submitOverride('spacing', spacing)}
+                      >
+                        {busyProp === 'spacing' ? '…' : 'Apply'}
+                      </Button>
+                    </div>
+                  </PropertyRow>
+                  <PropertyRow label="Alignment">
+                    <div className="flex w-full min-w-0 items-center gap-1">
+                      <Select value={alignment} onValueChange={setAlignment}>
+                        <SelectTrigger
+                          size="field"
+                          data-testid="external-renderer-override-alignment"
+                          aria-label="Compose alignment"
+                          className="h-6 w-0 min-w-0 flex-1 font-mono text-caption"
+                        >
+                          <SelectValue placeholder="Alignment.*" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {EXTERNAL_RENDERER_ALIGNMENTS.map((opt) => (
+                            <SelectItem key={opt} value={opt} className="font-mono text-caption">
+                              {opt}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Button
+                        data-testid="external-renderer-apply-alignment"
+                        variant="default"
+                        size="sm"
+                        className="shrink-0 px-2"
+                        disabled={busyProp !== null}
+                        onClick={() => void submitOverride('alignment', alignment)}
+                      >
+                        {busyProp === 'alignment' ? '…' : 'Apply'}
+                      </Button>
+                    </div>
+                  </PropertyRow>
+                </>
+              ) : (
+                <p className="text-caption text-ink-faint">
+                  Not set on this node: Spacing and Alignment apply to layout containers only.
+                </p>
+              )}
+            </PropertySection>
+            <PropertySection title="Source metadata">
+              <PropertyRow label="Node">
+                <StaticField className="w-0 min-w-0 flex-1 truncate font-mono text-caption">
+                  {sourceRef.nodeId}
+                </StaticField>
+              </PropertyRow>
+              <PropertyRow label="Bounds">
+                <StaticField className="w-0 min-w-0 flex-1 truncate font-mono text-caption">
+                  {`${sourceRef.boundsPx.left},${sourceRef.boundsPx.top} → ${sourceRef.boundsPx.right},${sourceRef.boundsPx.bottom}`}
+                </StaticField>
+              </PropertyRow>
+            </PropertySection>
+          </div>
+        )}
+      </PanelBody>
+    </div>
   )
 }

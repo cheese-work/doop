@@ -1,6 +1,7 @@
 import { env } from './env.ts'
 import { resolveAgentBrand } from '../shared/agentBrand.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
+import { SourceRefSchema } from '../shared/comments.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
@@ -1254,7 +1255,7 @@ export function buildMcpServer(
     {
       title: 'Read comments',
       description:
-        'Read comments and replies on a canvas, newest first, including author, text, parentId thread links, and claim/failure/resolution metadata. An element comment carries its frameId, its elementId (the data-doop-id attribute of the element in the frame HTML) and an HTML snippet from when it was left; a comment on a frame as a whole has no elementId and x, y (design px from the frame top-left) where it was left; a canvas comment is pinned to a point on the canvas instead and carries pageId, x and y (world coordinates) with no frame. Includes resolved comments by default so complete conversations remain readable; set include_resolved to false for unresolved comments only. Returns the retained comment history (up to 100 entries per canvas), not an archive. Reading does not claim feedback or comments, or mark them resolved.',
+        'Read comments and replies on a canvas, newest first, including author, text, parentId thread links, optional sourceRef native source location, and claim/failure/resolution metadata. An element comment carries its frameId, its elementId (the data-doop-id attribute of the element in the frame HTML) and an HTML snippet from when it was left; a comment on a frame as a whole has no elementId and x, y (design px from the frame top-left) where it was left; a canvas comment is pinned to a point on the canvas instead and carries pageId, x and y (world coordinates) with no frame. Includes resolved comments by default so complete conversations remain readable; set include_resolved to false for unresolved comments only. Returns the retained comment history (up to 100 entries per canvas), not an archive. Reading does not claim feedback or comments, or mark them resolved.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -1318,6 +1319,74 @@ export function buildMcpServer(
     },
     async ({ ids }) =>
       text({ acked: await persist.ackCommentEvents(ids, (canvasId) => canvasFor(canvasId, 'comment') !== undefined) }),
+  )
+
+  server.registerTool(
+    'add_comment',
+    {
+      title: 'Add a comment on a frame',
+      description:
+        'Create a root comment on a frame or layer, optionally anchored with a native sourceRef ({ file, line, composable, nodeId, boundsPx, imageWidthPx, imageHeightPx }).',
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      inputSchema: {
+        canvas_id: z.string(),
+        frame_id: z.string().describe('The frame id on the canvas'),
+        text: z.string().describe('Comment text. Trimmed; empty comments are rejected.'),
+        selector: z.string().optional().describe('Optional CSS selector for HTML element anchoring'),
+        element_id: z.string().optional().describe('Optional data-doop-id for HTML element anchoring'),
+        snippet: z.string().optional().describe('Optional HTML excerpt'),
+        x: z.number().optional().describe('Optional design x coordinate'),
+        y: z.number().optional().describe('Optional design y coordinate'),
+        sourceRef: SourceRefSchema.optional().describe('Optional native preview source reference'),
+        agent_name: agentName,
+      },
+    },
+    async ({ canvas_id, frame_id, text: body, selector, element_id, snippet, x, y, sourceRef, agent_name }) => {
+      if (!canvasFor(canvas_id, 'comment')) return noCanvas(canvas_id)
+      const frame = frameFor(frame_id, 'comment')
+      if (!frame || frame.canvasId !== canvas_id) return noFrame(frame_id)
+      if (!body.trim()) return err('empty comment text')
+      const mentioned = mentionedRole(body, actions.canvasRoster(canvas_id))
+      if (mentioned && !canvasFor(canvas_id, 'edit'))
+        return err('asking an agent to change the canvas needs edit access')
+      const actor = actorFrom(agent_name)
+      arrive(canvas_id, agent_name)
+      let gate: Awaited<ReturnType<typeof allowance.consumeResidentTask>> | undefined
+      if (mentioned && ownerId) {
+        gate = await allowance.consumeResidentTask(ownerId)
+        if (!gate.ok)
+          return err(
+            `resident task limit reached (${gate.used}/${gate.limit}) — connect a model account or retry later`,
+          )
+      }
+      let created: Awaited<ReturnType<typeof actions.addElementComment>>
+      try {
+        created = await actions.addElementComment(
+          frame_id,
+          { selector, elementId: element_id, snippet, x, y, sourceRef, text: body },
+          actor.name,
+          ownerId,
+          'agent',
+        )
+      } catch (e) {
+        console.error('[mcp] could not store a comment:', e)
+        if (gate && ownerId) {
+          await allowance
+            .refundResidentTask(gate, ownerId)
+            .catch((e2) => console.error(`[mcp] could not refund a resident task for ${ownerId}:`, e2))
+        }
+        return err('comment not stored — nothing was saved, retry later')
+      }
+      if (!created) {
+        if (gate && ownerId) {
+          await allowance
+            .refundResidentTask(gate, ownerId)
+            .catch((e) => console.error(`[mcp] could not refund a resident task for ${ownerId}:`, e))
+        }
+        return noFrame(frame_id)
+      }
+      return withFeedback(text(created), canvas_id, actor)
+    },
   )
 
   server.registerTool(
@@ -1756,7 +1825,7 @@ export function buildMcpServer(
     {
       title: 'Check a design page for completeness',
       description:
-        'Run the completeness check on one page (one design direction) and store the result as an attestation you cannot edit; the UX verdict cites its attestation_id. A page is complete when it has: a recon inventory (a frame with <script type="application/json" id="doop-recon"> holding {scanHash, candidates:[{id, file, line, decision: keep|change|remove|n/a, reason}]}) where every Keep/Change candidate has an element with data-recon-ref="<id>" in a design frame and every other decision has a reason; a wireframe (data-doop-stage="wireframe") and a hi-fi frame; the states loading, empty, error, disconnected (data-doop-state="<state>", or data-doop-state-na="<state>: <reason>"); a motion block (data-doop-motion=\'{"trigger","property","duration","easing","reducedMotion"}\', every field nonempty) on the element or in the frame of every prototype interaction that has a transition (rule motion_per_transition), and at least one on the page; prototype wiring with a flow start (set_prototype_start) where every screen is reachable (a frame named "<screen> · doc" is a doc, not a screen); the canvas has a page named Motion with a visible frame "<ISSUE-KEY> · motion" (motion_page_missing; the key is that of the bound issue), whose table rows each end with a cell naming an animated frame on the Motion page, by id or name, that holds @keyframes or an animation or transition with a duration above zero (motion_frame_missing; at least one row); every hi-fi frame (not a wireframe, hidden or recon frame) has a doc frame on the same page named "<frame name> · doc" with the headings Purpose, UX reasoning, UI reasoning, Ergonomics, States, Motion and Accessibility, each with text, not empty or only TBD, TODO, … or - (screen_doc_missing). Ruleset g3-r7 adds: a Hallmark sloplint result for every design frame (visible, not recon; doc frames included) at the current updatedAt of the frame, sent in the sloplint argument as {frame_id, updated_at, tool_sha, result_json, sha256}: tool_sha must be the pinned 407fa689f4a276f2fd389208d271d0fef08f5058 (static tier, --json, no browser flags), sha256 is the hex SHA256 of result_json exactly as sent, and a frame with no result, a NOT-RUN one, a stale updated_at, another tool_sha or a sha256 that does not match is sloplint_missing; a canvas Components page (components_page_missing) with a visible frame holding data-doop-tokens whose CSS variables define at least one token each of colour (--color-*), type (--type-* or --font-*), spacing (--space-* or --spacing-*) and radius (--radius-*), and at least one visible component (data-doop-component="<name>"); every data-doop-component in a design frame names a component on that page (component_unknown, exact name); every component on that page shows at least one data-doop-variant and each of the states default, hover, focus, disabled, loading and error as data-doop-state="<state>" on its markup (the element or inside it, across all its instances) or data-doop-state-na="<state>: <reason>" (component_states_missing); every non-default data-doop-state of a component on that page (named "<component> · <state>") and every element in a design frame marked data-doop-interaction="<name>" carries data-doop-motion with trigger, property, duration, easing and reducedMotion nonempty, or data-doop-motion-na="<reason>", and its name is the first cell of a row in the "<ISSUE-KEY> · motion" spec table (motion_per_micro_interaction; the row check waits for the Motion page). The page must be bound to a Multica issue (an unbound page, or a server with no readable Multica, is incomplete: req_not_checked / req_source_unavailable), and every non-empty line of the issue description and of its member comments needs an entry in a requirement ledger (a script with type="application/json" id="doop-reqledger" holding {"<line id>": {"d": "map"|"ctx"|"defer", "reason": "…"}}; line ids are in the req_missing findings): map = a design element has data-req-ref="<line id>"; ctx and defer need a reason, and deferred lines are printed for Cheese. Returns complete, the missing list, deferred lines and the attestation_id. A later edit to any frame ends the attestation: run it again. It checks that artefacts exist, not that they are drawn well, which stays the reviewer\'s check.',
+        'Run the completeness check on one page (one design direction) and store the result as an attestation you cannot edit; the UX verdict cites its attestation_id. A page is complete when it has: a recon inventory (a frame with <script type="application/json" id="doop-recon"> holding {scanHash, candidates:[{id, file, line, decision: keep|change|remove|n/a, reason}]}) where every Keep/Change candidate has an element with data-recon-ref="<id>" in a design frame and every other decision has a reason; a wireframe (data-doop-stage="wireframe") and a hi-fi frame; the states loading, empty, error, disconnected (data-doop-state="<state>", or data-doop-state-na="<state>: <reason>"); a motion block (data-doop-motion=\'{"trigger","property","duration","easing","reducedMotion"}\', every field nonempty) on the element or in the frame of every prototype interaction that has a transition (rule motion_per_transition), and at least one on the page; prototype wiring with a flow start (set_prototype_start) where every screen is reachable (a frame named "<screen> · doc" is a doc, not a screen); the canvas has a page named Motion with a visible frame "<ISSUE-KEY> · motion" (motion_page_missing; the key is that of the bound issue), whose table rows each end with a cell naming an animated frame on the Motion page, by id or name, that holds @keyframes or an animation or transition with a duration above zero (motion_frame_missing; at least one row); every hi-fi frame (not a wireframe, hidden or recon frame) has a doc frame on the same page named "<frame name> · doc" with the headings Purpose, UX reasoning, UI reasoning, Ergonomics, States, Motion and Accessibility, each with text, not empty or only TBD, TODO, … or - (screen_doc_missing). Ruleset g3-r7 adds: a Hallmark sloplint result for every design frame (visible, not recon; doc frames included) at the current updatedAt of the frame, sent in the sloplint argument as {frame_id, updated_at, tool_sha, result_json, sha256}: tool_sha must be the pinned 407fa689f4a276f2fd389208d271d0fef08f5058 (static tier, --json, no browser flags), sha256 is the hex SHA256 of result_json exactly as sent, and a frame with no result, a NOT-RUN one, a stale updated_at, another tool_sha or a sha256 that does not match is sloplint_missing; a canvas Components page (components_page_missing) with a visible frame holding data-doop-tokens whose CSS variables define at least one token each of colour (--color-*), type (--type-* or --font-*), spacing (--space-* or --spacing-*) and radius (--radius-*), and at least one visible component (data-doop-component="<name>"); every data-doop-component in a design frame names a component on that page (component_unknown, exact name); every component on that page shows at least one data-doop-variant and each of the states default, hover, focus, disabled, loading and error as data-doop-state="<state>" on its markup (the element or inside it, across all its instances) or data-doop-state-na="<state>: <reason>" (component_states_missing; an enum prop of the component counts too: its data-<prop> on an instance is a variant, and a value that is one of the six states is that state); every non-default data-doop-state of a component on that page (named "<component> · <state>") and every element in a design frame marked data-doop-interaction="<name>" carries data-doop-motion with trigger, property, duration, easing and reducedMotion nonempty, or data-doop-motion-na="<reason>", and its name is the first cell of a row in the "<ISSUE-KEY> · motion" spec table (motion_per_micro_interaction; the row check waits for the Motion page). The page must be bound to a Multica issue (an unbound page, or a server with no readable Multica, is incomplete: req_not_checked / req_source_unavailable), and every non-empty line of the issue description and of its member comments needs an entry in a requirement ledger (a script with type="application/json" id="doop-reqledger" holding {"<line id>": {"d": "map"|"ctx"|"defer", "reason": "…"}}; line ids are in the req_missing findings): map = a design element has data-req-ref="<line id>"; ctx and defer need a reason, and deferred lines are printed for Cheese. Returns complete, the missing list, deferred lines and the attestation_id. A later edit to any frame ends the attestation: run it again. It checks that artefacts exist, not that they are drawn well, which stays the reviewer\'s check.',
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),

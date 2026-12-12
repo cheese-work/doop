@@ -19,6 +19,14 @@ import {
   type TokenType,
 } from '../../shared/designTokens'
 import { canEditOpenCanvas, useStore } from '../lib/store'
+import {
+  EXTERNAL_RENDERER_PROXY_BASE,
+  createExternalRendererBridgeClient,
+  createScopedRendererClient,
+  hasCompleteFileDigests,
+} from '../lib/externalRendererBridge'
+import type { ThemeMode, TokenPayload } from '../lib/externalRendererContract'
+import { androidUiModeLabel, externalRendererFrameSize, normalizeComposeTokenEntry } from '../lib/externalRendererUi'
 import { useCanvasFonts } from '../lib/customFonts'
 import { DEVICE_FONTS } from '../lib/deviceFonts'
 import { fontStack, libraryFamilies } from '../../shared/fonts'
@@ -121,6 +129,8 @@ export function TokensSection() {
   const canvasId = useStore((s) => s.canvas?.id)
   const tokens = useStore((s) => s.canvas?.tokens ?? [])
   const themes = useStore((s) => s.canvas?.tokenThemes ?? [])
+  const externalRendererTokens = useStore((s) => s.externalRendererTokens)
+  const externalRendererThemeMode = useStore((s) => s.externalRendererThemeModeValue)
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
   /** the open token's name, a type to create one of, or null */
   const [open, setOpen] = useState<{ name: string } | { create: TokenType } | null>(null)
@@ -309,6 +319,9 @@ export function TokensSection() {
           )
         })}
       </div>
+      {externalRendererTokens && (
+        <ComposeTokensSection tokens={externalRendererTokens} mode={externalRendererThemeMode} />
+      )}
       {open !== null && (
         <TokenModal
           canvasId={canvasId}
@@ -1047,5 +1060,214 @@ function ThemeRow({
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
+  )
+}
+
+function ComposeTokensSection({ tokens, mode }: { tokens: TokenPayload; mode: ThemeMode }) {
+  const [busy, setBusy] = useState(false)
+  const [modeError, setModeError] = useState<string | null>(null)
+  const normalizedTokens = useMemo(
+    () => Object.entries(tokens.tokens).map(([rawKey, value]) => normalizeComposeTokenEntry(rawKey, value)),
+    [tokens.tokens],
+  )
+  const activeScheme = mode === 'dark' ? tokens.schemes.dark : tokens.schemes.light
+  const schemeEntries = Object.entries(activeScheme)
+  const spacingEntries = Object.entries(tokens.spacingDp)
+  const radiusEntries = Object.entries(tokens.cornerRadiusDp)
+
+  async function selectAndroidMode(nextMode: ThemeMode) {
+    if (busy || nextMode === mode) return
+    setModeError(null)
+    const activeFrames = Object.entries(useStore.getState().externalRendererFramesById).filter(([, frame]) =>
+      Boolean(frame.workerBaseUrl),
+    )
+    if (!activeFrames.length) {
+      useStore.getState().setExternalRendererThemeMode(nextMode)
+      return
+    }
+    setBusy(true)
+    try {
+      const storeBefore = useStore.getState()
+      const storeGen = storeBefore.bumpExternalRendererGeneration()
+      const renderedFrames = await Promise.all(
+        activeFrames.map(async ([frameId, frameState]) => {
+          const useScoped = frameState.workerBaseUrl === EXTERNAL_RENDERER_PROXY_BASE || Boolean(frameState.canvasId)
+          if (useScoped && !frameState.canvasId) {
+            throw new Error('Missing canvas scope for external renderer theme refresh.')
+          }
+          const client = useScoped
+            ? createScopedRendererClient({
+                baseUrl: frameState.workerBaseUrl,
+                canvasId: frameState.canvasId,
+                getActiveCanvasId: () => useStore.getState().canvas?.id,
+              })
+            : createExternalRendererBridgeClient({ baseUrl: frameState.workerBaseUrl! })
+          const rendered = await client.render({
+            schemaVersion: frameState.telemetry.schemaVersion,
+            previewId: frameState.previewId,
+            themeMode: nextMode,
+            changedFiles: [],
+          })
+          if (useScoped && !hasCompleteFileDigests(rendered)) {
+            throw new Error('Render response is missing per-file SHA-256 digests required for safe overrides.')
+          }
+          return { frameId, frameState, rendered }
+        }),
+      )
+      const store = useStore.getState()
+      if (store.externalRendererGeneration !== storeGen) return
+      for (const { frameId, frameState, rendered } of renderedFrames) {
+        store.patchExternalRendererFrame(frameId, {
+          themeMode: rendered.themeMode,
+          commitSha: rendered.commitSha,
+          dirtyTree: rendered.dirtyTree,
+          imageWidthPx: rendered.imageWidthPx,
+          imageHeightPx: rendered.imageHeightPx,
+          renderPngBase64: rendered.renderPngBase64,
+          sourceRefs: rendered.sourceRefs,
+          fileSha256ByPath: rendered.fileSha256ByPath ?? frameState.fileSha256ByPath,
+          telemetry: rendered.telemetry,
+        })
+        const nextSize = externalRendererFrameSize(rendered.imageWidthPx, rendered.imageHeightPx)
+        const liveCanvasFrame = store.canvas?.frames.find((f) => f.id === frameId)
+        if (
+          liveCanvasFrame &&
+          (liveCanvasFrame.width !== nextSize.width || liveCanvasFrame.height !== nextSize.height)
+        ) {
+          store.patchFrameLocal(frameId, nextSize)
+          void api.updateFrame(frameId, nextSize).catch(() => {})
+        }
+      }
+      store.setExternalRendererThemeMode(nextMode)
+    } catch (e) {
+      setModeError(firstMessage(e, 'Failed to refresh Compose preview for Android UI mode.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div data-testid="external-renderer-tokens-section" className="mt-2 border-t border-line-soft pt-1.5">
+      <div className={cn('flex h-6 flex-none items-center justify-between pr-2.5 pl-3.5', sectionHeading)}>
+        <span className={sectionHeading}>Compose Tokens</span>
+        <span
+          data-testid="external-renderer-mode-badge"
+          className="rounded-tag bg-sub px-1.5 py-0.5 font-mono text-micro text-ink-soft"
+        >
+          {androidUiModeLabel(mode)}
+        </span>
+      </div>
+      <div
+        data-testid="external-renderer-mode-toggle"
+        role="radiogroup"
+        aria-label="Android UI Mode"
+        className="flex gap-1 px-2 pb-1.5"
+      >
+        {(['light', 'dark'] as const).map((option) => {
+          const checked = mode === option
+          return (
+            <Pressable
+              key={option}
+              data-testid={`external-renderer-mode-${option}`}
+              role="radio"
+              aria-checked={checked}
+              disabled={busy}
+              className={cn(
+                'flex h-7 flex-1 items-center justify-center gap-1 rounded-row border px-2 text-label font-medium',
+                checked
+                  ? 'border-brand bg-brand/10 text-ink'
+                  : 'border-line-soft bg-transparent text-ink-soft hover:bg-sub',
+              )}
+              onClick={() => void selectAndroidMode(option)}
+            >
+              <span>{option === 'light' ? 'Light' : 'Dark'}</span>
+              <span className="font-mono text-micro text-ink-faint">
+                {option === 'light' ? 'NIGHT_NO' : 'NIGHT_YES'}
+              </span>
+            </Pressable>
+          )
+        })}
+      </div>
+      {modeError && <p className="px-3 pb-1 text-caption text-accent-ink">{modeError}</p>}
+
+      {schemeEntries.length > 0 && (
+        <div className="px-2 pb-1">
+          <div className="px-1.5 py-1 text-micro font-medium text-ink-faint">Scheme ({androidUiModeLabel(mode)})</div>
+          {schemeEntries.map(([name, hex]) => (
+            <div
+              key={name}
+              data-testid="external-renderer-scheme-token"
+              className="flex h-7 items-center gap-2 rounded-row px-2 text-body"
+            >
+              <span
+                className="inline-block size-3 flex-none overflow-hidden rounded-tag shadow-ring"
+                style={{ background: hex }}
+              />
+              <span className="min-w-0 flex-1 truncate font-mono text-label text-ink">{name}</span>
+              <span className="max-w-[45%] flex-none truncate font-mono text-caption text-ink-soft">{hex}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {normalizedTokens.length > 0 && (
+        <div className="px-2 pb-1">
+          <div className="px-1.5 py-1 text-micro font-medium text-ink-faint">Tokens</div>
+          {normalizedTokens.map((entry) => (
+            <div
+              key={entry.rawKey}
+              data-testid="external-renderer-token-row"
+              data-raw-key={entry.rawKey}
+              data-token-group={entry.group}
+              title={entry.rawKey}
+              className="flex h-7 items-center gap-2 rounded-row px-2 text-body"
+            >
+              {entry.isColor ? (
+                <span
+                  className="inline-block size-3 flex-none overflow-hidden rounded-tag shadow-ring"
+                  style={{ background: entry.value }}
+                />
+              ) : (
+                <span className="inline-block size-3 flex-none rounded-tag bg-paper-deep" />
+              )}
+              <span className="min-w-0 flex-1 truncate font-mono text-label text-ink">{entry.displayKey}</span>
+              <span className="max-w-[45%] flex-none truncate font-mono text-caption text-ink-soft">{entry.value}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {spacingEntries.length > 0 && (
+        <div className="px-2 pb-1">
+          <div className="px-1.5 py-1 text-micro font-medium text-ink-faint">Spacing (dp)</div>
+          {spacingEntries.map(([name, dp]) => (
+            <div
+              key={name}
+              data-testid="external-renderer-spacing-token"
+              className="flex h-7 items-center gap-2 rounded-row px-2 text-body"
+            >
+              <span className="min-w-0 flex-1 truncate font-mono text-label text-ink">{name}</span>
+              <span className="flex-none font-mono text-caption text-ink-soft">{dp}dp</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {radiusEntries.length > 0 && (
+        <div className="px-2 pb-1">
+          <div className="px-1.5 py-1 text-micro font-medium text-ink-faint">Corner Radius (dp)</div>
+          {radiusEntries.map(([name, dp]) => (
+            <div
+              key={name}
+              data-testid="external-renderer-radius-token"
+              className="flex h-7 items-center gap-2 rounded-row px-2 text-body"
+            >
+              <span className="min-w-0 flex-1 truncate font-mono text-label text-ink">{name}</span>
+              <span className="flex-none font-mono text-caption text-ink-soft">{dp}dp</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }

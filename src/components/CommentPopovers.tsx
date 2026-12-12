@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { ElementComment } from '../../shared/types'
+import type { ElementComment, SourceRef } from '../../shared/types'
 import { colorFor } from '../../shared/types'
+import { formatSourceRef } from '../lib/externalRendererUi'
 import { DEFAULT_ROLE_NAME, mentionedRole } from '../../shared/agents'
 import { useRoster } from '../hooks/use-roster'
 import { cn } from '@/lib/utils'
@@ -143,7 +144,7 @@ export function CommentPin({
         }
         onToggle()
       }}
-      title={`${root.from}: ${root.text}${thread.length > 1 ? t('stage.pinReplies', { count: thread.length - 1 }) : ''}`}
+      title={`${root.from}: ${root.text}${root.sourceRef ? ` [${formatSourceRef(root.sourceRef)}]` : ''}${thread.length > 1 ? t('stage.pinReplies', { count: thread.length - 1 }) : ''}`}
     >
       {agentItem?.failedAt ? '!' : working ? <SparkIcon size={14} /> : <CommentIcon size={14} />}
       {open && !dragged && children}
@@ -156,11 +157,13 @@ export function CommentComposer({
   onCancel,
   initialText = '',
   placeholder,
+  sourceRef,
 }: {
   onSubmit: (text: string) => void
   onCancel: () => void
   initialText?: string
   placeholder?: string
+  sourceRef?: SourceRef
 }) {
   const t = useT()
   const [text, setText] = useState(initialText)
@@ -173,6 +176,15 @@ export function CommentComposer({
   const mentioned = mentionedRole(text, roster)
   return (
     <div className="w-[240px] rounded-[10px] border border-line bg-surface p-2 shadow-pop animate-[chip-in_0.18s_ease]">
+      {sourceRef && (
+        <div
+          data-testid="comment-source-ref-badge"
+          title={`${sourceRef.file}:${sourceRef.line} (${sourceRef.composable})`}
+          className="mb-1.5 truncate rounded-tag bg-sub px-2 py-0.5 font-mono text-[11px] font-medium text-ink-soft"
+        >
+          {formatSourceRef(sourceRef)}
+        </div>
+      )}
       <Textarea
         ref={taRef}
         variant="bare"
@@ -301,6 +313,15 @@ export function CommentThread({
                   </span>
                 )}
               </div>
+              {c.sourceRef && (
+                <div
+                  data-testid="comment-thread-source-ref"
+                  title={`${c.sourceRef.file}:${c.sourceRef.line} (${c.sourceRef.composable})`}
+                  className="mt-1 truncate rounded-tag bg-sub px-1.5 py-0.5 font-mono text-[11px] text-ink-soft"
+                >
+                  {formatSourceRef(c.sourceRef)}
+                </div>
+              )}
               <div className="mt-1 break-words text-[13px] leading-[1.45] text-ink">{c.text}</div>
               {c.failedAt ? (
                 <div className="mt-1 flex items-center gap-2 text-[11px] leading-[1.4] text-accent-ink">
