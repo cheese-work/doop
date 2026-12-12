@@ -13,9 +13,14 @@ export function pixelGridOpacity(zoom: number): number {
 
 const activeFramePixelGrids = new Set<HTMLElement>()
 
+function applyGridOpacity(el: HTMLElement, opacity: string) {
+  el.style.opacity = opacity
+  el.hidden = opacity === '0'
+}
+
 /** Update opacity on every currently mounted frame pixel grid without writing `--pixel-grid` onto `.stage`. */
 export function setFramePixelGridOpacity(opacity: string) {
-  for (const el of activeFramePixelGrids) el.style.opacity = opacity
+  for (const el of activeFramePixelGrids) applyGridOpacity(el, opacity)
 }
 
 /** A hairline on every design-px boundary, `width` px thick in the layer's
@@ -37,7 +42,7 @@ export function PixelGrid({ layoutZoom }: { layoutZoom: number }) {
     const el = ref.current
     if (!el) return
     const s = useStore.getState()
-    el.style.opacity = String(s.viewOptions.pixelGrid ? pixelGridOpacity(s.viewport.zoom) : 0)
+    applyGridOpacity(el, String(s.viewOptions.pixelGrid ? pixelGridOpacity(s.viewport.zoom) : 0))
     activeFramePixelGrids.add(el)
     return () => {
       activeFramePixelGrids.delete(el)
@@ -46,6 +51,7 @@ export function PixelGrid({ layoutZoom }: { layoutZoom: number }) {
   return (
     <div
       ref={ref}
+      hidden
       data-pixel-grid="frame"
       className="pointer-events-none absolute inset-0"
       style={{ ...pixelGridLines(1 / layoutZoom), backgroundSize: '1px 1px', opacity: 0 }}

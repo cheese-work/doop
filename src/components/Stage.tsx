@@ -480,11 +480,6 @@ export const Stage = memo(function Stage({
       if (s.viewport === prev.viewport) return
       apply(s.viewport, false)
       if (ref.current) sendViewport(s.viewport, stageSizeRef.current)
-      /* zooming back out to <= 1x: drop world.style.zoom to 1 so Chromium doesn't
-         keep compositing a huge zoomed-in layer all the way down to fit-all */
-      if (s.viewport.zoom < prev.viewport.zoom && layoutZoomRef.current > 1 && s.viewport.zoom <= 1) {
-        setLayoutZoom(1)
-      }
       const defer = (currentPageCanvas()?.frames.length ?? 0) > 8
       window.clearTimeout(zoomSettle)
       zoomSettle = window.setTimeout(
