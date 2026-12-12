@@ -602,7 +602,9 @@ describe('External Renderer scoped adapters, live poll, digest chain, and Connec
       )
       await Promise.resolve()
     })
-    expect(container.querySelectorAll('[data-testid="external-renderer-frame-badge"]')).toHaveLength(2)
+    expect(
+      [...container.querySelectorAll('[data-testid="frame-kind-icon"]')].map((e) => e.getAttribute('data-kind')),
+    ).toEqual(['compose', 'compose'])
 
     revision = 2
     updatedAtEpochMs = 2000

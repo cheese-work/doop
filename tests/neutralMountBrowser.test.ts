@@ -355,17 +355,17 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.waitForFunction(() => !document.querySelector('[data-testid="mount-mode-toggle"]'))
   })
 
-  it('(CHE-12365) draws the mount badge on the frame title and the Layers frame row, tooltip = label', async () => {
-    await page.waitForSelector('[data-frame-title] [data-testid="mount-badge"]')
-    await page.waitForSelector('[data-row-key="f"] [data-testid="mount-badge"]')
+  it('(CHE-12503) leads the frame title and the Layers row with the Compose cube, no trailing badge', async () => {
     for (const where of ['[data-frame-title]', '[data-row-key="f"]']) {
-      const t = await page.$eval(`${where} [data-testid="mount-badge"]`, (el) => ({
+      await page.waitForSelector(`${where} [data-testid="frame-kind-icon"]`)
+      const t = await page.$eval(`${where} [data-testid="frame-kind-icon"]`, (el) => ({
+        kind: el.getAttribute('data-kind'),
         title: el.getAttribute('title'),
-        path: el.querySelector('path')?.getAttribute('d'),
         script: el.querySelectorAll('script, foreignObject').length,
       }))
-      expect(t).toEqual({ title: 'Fixture runtime', path: 'M6 1L11 6L6 11L1 6Z', script: 0 })
+      expect(t).toEqual({ kind: 'compose', title: 'Jetpack Compose', script: 0 })
     }
+    expect(await page.$('[data-testid="mount-badge"]')).toBeNull()
   })
 
   it('(CHE-12365) selecting an element unfolds and highlights its Layers row', async () => {

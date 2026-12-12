@@ -87,7 +87,6 @@ import {
   CollapseAllIcon,
   EyeClosedIcon,
   EyeIcon,
-  FrameIcon,
   LayersIcon,
   ComponentIcon,
   BracesIcon,
@@ -100,7 +99,7 @@ import {
 import { useT } from '@/lib/i18n'
 import { libraryAttention, useLibraryStatus } from '../lib/library'
 import { Dot } from './ui/dot'
-import { MountFrameBadge } from './NeutralMountFrame'
+import { FrameKindIcon, useFrameKind } from './FrameKindIcon'
 import { MountComponentList } from './MountComponents'
 import {
   findMountNode,
@@ -904,7 +903,8 @@ function FrameRow({
 }) {
   const { frame } = row
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
-  const isComposeFrame = useStore((s) => !!s.cooperFrames[frame.id])
+  const isMounted = useStore((s) => !!s.mountFrames[frame.id])
+  const frameKind = useFrameKind(frame.id, isMounted)
   const { label, startRename } = useItemRename(frame.name, !readOnly && !frame.locked, (value) =>
     renameFrame(frame.id, value),
   )
@@ -930,7 +930,7 @@ function FrameRow({
             drop={row.empty && drop === 'inside' ? undefined : drop}
             caret={<Caret open={row.open} present />}
             onCaret={onToggle}
-            icon={<FrameIcon className="size-3.5" />}
+            icon={<FrameKindIcon kind={frameKind} />}
             label={label}
             className={cn(current && !selected && 'text-ink', dragging && 'opacity-40')}
             selected={selected}
@@ -948,15 +948,6 @@ function FrameRow({
             onPointerDown={onPointerDown}
             trailing={
               <>
-                <MountFrameBadge frameId={frame.id} />
-                {isComposeFrame && (
-                  <span
-                    data-testid="cooper-layers-frame-badge"
-                    className="rounded-tag bg-brand/15 px-1.5 py-px font-mono text-[10px] font-medium text-brand"
-                  >
-                    Compose
-                  </span>
-                )}
                 <FrameApprovalBadge frame={frame} compact />
                 {stream && (
                   <span className={editorChip} style={{ background: stream.color }}>
