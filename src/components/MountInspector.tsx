@@ -8,6 +8,7 @@ import {
   isOwnershipRefusal,
   mountEditRefusal,
   resetMountProp,
+  sharedEditComponent,
   sendToMount,
   setMountProp,
   type MountNode,
@@ -17,6 +18,7 @@ import {
   type MountRefusal,
 } from '../lib/neutralMountBridge'
 import { LayerKindIcon } from './LayerKindIcon'
+import { MountComponentDrillIn } from './MountComponents'
 import { PanelBody, PanelClose, PanelHeader, PanelTab, PanelTabPanel, PanelTabs, PanelTabsRoot } from './ui/panel'
 import { Input } from './ui/input'
 import { NumberField, SelectField } from './ui/property-field'
@@ -620,10 +622,12 @@ function Body({ frameId, node, refusal }: { frameId: string; node: MountNode; re
   const [traceOpen, setTraceOpen] = useState<Record<string, boolean>>({})
   const [unlocked, setUnlocked] = useState(false)
   const sections = groupMountProps(node)
+  /* inside a component drill-in its own internals take edits for every instance */
+  const shared = useStore((s) => sharedEditComponent(s.mountFrames[frameId], node))
   const shownRefusal =
     refusal && refusal.nodeId === node.id && isOwnershipRefusal(refusal)
       ? refusal
-      : node.ownership !== 'LOCAL'
+      : node.ownership !== 'LOCAL' && !shared
         ? {
             nodeId: node.id,
             key: '',
@@ -657,7 +661,7 @@ function Body({ frameId, node, refusal }: { frameId: string; node: MountNode; re
             const prop = node.props[key]!
             const mode =
               key === 'widthDp' ? node.props.widthMode : key === 'heightDp' ? node.props.heightMode : undefined
-            const blocked = !!mountEditRefusal(node, key, unlocked) || (!!mode && mode.value !== 'fixed')
+            const blocked = !!mountEditRefusal(node, key, shared ?? unlocked) || (!!mode && mode.value !== 'fixed')
             const open = !!traceOpen[key]
             const refused = refusal && refusal.nodeId === node.id && refusal.key === key && !isOwnershipRefusal(refusal)
             return (
@@ -774,6 +778,7 @@ export function MountInspector({
             {node && <div className="truncate font-mono text-caption text-ink-faint">{node.kind}</div>}
           </div>
         </div>
+        <MountComponentDrillIn frameId={frameId} />
         <PanelTabPanel value="design">
           <PanelBody>
             {node ? (
