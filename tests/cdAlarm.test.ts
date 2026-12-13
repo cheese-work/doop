@@ -379,6 +379,7 @@ if (args[0] === 'api' && args.includes('-X')) {
     const watchRun = await runNode(['--import', preloadPath, WATCH_CLI, 'freshness'], {
       ...baseEnv,
       DOOP_DEPLOY_TRAIN: 'on',
+      DOOP_DEPLOY_BRANCH: 'cheese/main', // CHE-11272: an explicit input
       CD_INCIDENT_OUT: incidentFile,
       GITHUB_RUN_ID: '99',
       FAKE_NOW: String(SLOT + 100 * MIN),
