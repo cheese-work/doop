@@ -5,6 +5,7 @@ import type { Canvas, Frame } from '../shared/types.ts'
 const writes = vi.hoisted(() => [] as string[])
 
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
   saveCanvas: (c: Canvas) => void writes.push(`canvas:${c.id}`),
   deleteCanvas: (id: string) => void writes.push(`delete-canvas:${id}`),
   saveFrame: (f: Frame, now?: boolean) => void writes.push(`frame:${f.id}${now ? ':now' : ''}`),
