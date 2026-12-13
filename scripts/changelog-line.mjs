@@ -1,17 +1,32 @@
 #!/usr/bin/env node
-// Changelog line guard (CHE-10491, CHE-10416 S1). A feat/fix/perf PR to cheese/main must carry a valid
+// Changelog line guard (CHE-10491, CHE-10416 S1). A feat/fix/perf PR to the deploy branch must carry a valid
 // `Changelog(feat|fix|perf): <sentence>` line, so the /changelog page has one line per fork PR.
 // The line grammar is ported from the Multica fork's scripts/fork-changelog.mjs (CHE-1631 contract):
 // 140 code points, invisible characters stripped, credential and issue-id probe.
 // Pure functions plus one CLI, Node standard library only (CI runs it from the PR base SHA, so it must
 // not import anything from the checkout):
-//   node changelog-line.mjs --pr <json> --files <file>
+//   node changelog-line.mjs --pr <json> --files <file> --branch <deploy branch>
 //     <json>  { title, body, baseRef }       <file>  one changed path per line
 // Prints one result line (also to $GITHUB_STEP_SUMMARY) and exits 1 when the PR fails.
 import { appendFileSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
-const BASE_BRANCH = 'cheese/main'
+// CHE-11272: the deploy branch is an explicit input (the workflow passes the repository's default branch), never a
+// default. This copy of the validator mirrors assertBranch in deploy-gate.mjs (tests/branchAware.test.ts keeps the two
+// the same): this script runs from the PR base SHA and must not import from the checkout.
+const BRANCH_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
+export function assertBranch(branch, label = '--branch') {
+  const plain =
+    typeof branch === 'string' &&
+    BRANCH_NAME.test(branch) &&
+    !branch.startsWith('refs/') &&
+    !branch.includes('..') &&
+    !branch.includes('//') &&
+    !branch.endsWith('/') &&
+    !branch.endsWith('.lock')
+  if (!plain) throw new Error(`${label} must be a plain branch name such as main, got ${JSON.stringify(branch)}`)
+  return branch
+}
 const SYNC_TITLE = /merge upstream doop/i
 const MAX_CODE_POINTS = 140
 const REQUIRES_LINE = new Set(['feat', 'fix', 'perf'])
@@ -139,15 +154,16 @@ export function parseChangelogLine(body) {
 export const titleType = (title) => /^([a-z]+)(?:\([^)]*\))?!?:/i.exec(title ?? '')?.[1].toLowerCase() ?? null
 
 /**
- * One PR: { title, body, baseRef, files } -> one of
+ * One PR: { title, body, baseRef, files, branch } -> one of
  *   skip   { reason: base | upstream-sync }       not checked
  *   entry  { text, warnings }                     a valid line
  *   none   { warnings }                           `Changelog: none` on internal paths only
  *   absent { reason, warnings }                   no valid line, and this PR type does not need one
  *   fail   { reason: missing | parse-error | none-on-user-facing, paths?, warnings }
  */
-export function evaluatePr({ title = '', body = '', baseRef = '', files = [] }) {
-  if (baseRef !== BASE_BRANCH) return { kind: 'skip', reason: 'base', warnings: [] }
+export function evaluatePr({ title = '', body = '', baseRef = '', files = [], branch }) {
+  assertBranch(branch)
+  if (baseRef !== branch) return { kind: 'skip', reason: 'base', branch, warnings: [] }
   if (SYNC_TITLE.test(title)) return { kind: 'skip', reason: 'upstream-sync', warnings: [] }
 
   const parsed = parseChangelogLine(body)
@@ -172,7 +188,7 @@ export function formatCheck(evaluation) {
   switch (evaluation.kind) {
     case 'skip':
       return {
-        line: `Skipped: ${evaluation.reason === 'base' ? `the base is not ${BASE_BRANCH}` : 'an upstream sync'}.`,
+        line: `Skipped: ${evaluation.reason === 'base' ? `the base is not ${evaluation.branch}` : 'an upstream sync'}.`,
         failing: false,
         warnings,
       }
@@ -198,11 +214,11 @@ export function formatCheck(evaluation) {
   }
 }
 
-function runCheck(prPath, filesPath, env) {
+function runCheck(prPath, filesPath, branch, env) {
   const pr = JSON.parse(readFileSync(prPath, 'utf8'))
   const files = readFileSync(filesPath, 'utf8').split('\n').filter(Boolean)
   const check = formatCheck(
-    evaluatePr({ title: pr.title ?? '', body: pr.body ?? '', baseRef: pr.baseRef ?? '', files }),
+    evaluatePr({ title: pr.title ?? '', body: pr.body ?? '', baseRef: pr.baseRef ?? '', files, branch }),
   )
   console.log(check.line)
   for (const message of check.warnings) console.log(`::warning::${message}`)
@@ -228,8 +244,10 @@ function parseArgs(argv) {
 export function main(argv, env) {
   try {
     const args = parseArgs(argv)
-    if (!args.pr || !args.files) throw new Error('Use --pr <json> --files <file>')
-    return runCheck(args.pr, args.files, env)
+    if (!args.pr || !args.files) throw new Error('Use --pr <json> --files <file> --branch <deploy branch>')
+    // Before the PR file is read or the job summary is written.
+    const branch = assertBranch(args.branch)
+    return runCheck(args.pr, args.files, branch, env)
   } catch (error) {
     console.error(`changelog-line: ${error.message}`)
     return 1
