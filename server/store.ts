@@ -157,11 +157,12 @@ function pageAuthorOf(
   return { kind: 'unknown' }
 }
 
-/** Append the writer to each page's ledger, in the same tick as the write and before the frame save is queued. */
+/** Append the writer to each page's ledger. The row waits for the journal commit, so an undone
+ *  operation never leaves a writer behind; at commit it is queued in the same tick, ahead of the frame save's run. */
 function recordWriter(ctx: WriteContext, canvasId: string, frameId: string, pageIds: string[]) {
   const who = pageAuthorOf(ctx)
   for (const pageId of new Set(pageIds)) {
-    persist.appendPageAuthor({ ...who, canvasId, pageId, frameId, source: 'write' })
+    afterCommit(() => persist.appendPageAuthor({ ...who, canvasId, pageId, frameId, source: 'write' }))
   }
 }
 

@@ -17,6 +17,7 @@ process.chdir(cwd)
 vi.mock('../server/resident.ts', () => ({ onFeedback: () => {} }))
 const { store } = await import('../server/store.ts')
 const { systemContext } = await import('../server/writePolicy.ts')
+const { transaction } = await import('../server/journal.ts')
 const { canvasPages } = await import('../shared/pages.ts')
 const { eq, sql } = await import('drizzle-orm')
 import type { WriteContext } from '../server/writePolicy.ts'
@@ -177,5 +178,46 @@ describe('shutdown flush with a save already in flight', () => {
     spy.mockRestore()
     expect(await userRows(canvas.id)).toContain('u-late-fail')
     expect(await frameHtml(frame.id)).toEqual(['v1'])
+  })
+})
+
+describe('an undone operation leaves no writer behind', () => {
+  it('drops the row of a rolled-back update, so a later write never records it', async () => {
+    const { canvas, frame } = fresh()
+    await flush()
+
+    expect(() =>
+      transaction(() => {
+        store.updateFrame(who('u-rolled'), frame.id, { html: 'v1' }, 'x')
+        throw new Error('operation failed')
+      }),
+    ).toThrow('operation failed')
+    store.updateFrame(who('u-kept'), frame.id, { html: 'v2' }, 'x')
+    await flush()
+
+    const rows = await userRows(canvas.id)
+    expect(rows).toContain('u-kept')
+    expect(rows).not.toContain('u-rolled')
+    expect(await frameHtml(frame.id)).toEqual(['v2'])
+  })
+
+  it('drops only the undone savepoint, and records the writer of one that committed', async () => {
+    const { canvas, frame } = fresh()
+    await flush()
+
+    transaction(() => {
+      store.updateFrame(who('u-outer'), frame.id, { html: 'v1' }, 'x')
+      expect(() =>
+        transaction(() => {
+          store.updateFrame(who('u-inner'), frame.id, { html: 'v2' }, 'x')
+          throw new Error('savepoint failed')
+        }),
+      ).toThrow('savepoint failed')
+    })
+    await flush()
+
+    const rows = await userRows(canvas.id)
+    expect(rows).toContain('u-outer')
+    expect(rows).not.toContain('u-inner')
   })
 })
