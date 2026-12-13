@@ -1005,11 +1005,13 @@ function withAuthors(frameId: string, exec: Exec, work: (tx: Exec) => Promise<un
     const authors = pendingAuthors.get(frameId) ?? []
     pendingAuthors.delete(frameId)
     const write = async (tx: Exec) => {
-      if (authors.length) await tx.insert(t.pageAuthors).values(authors).onConflictDoNothing()
+      await tx.insert(t.pageAuthors).values(authors).onConflictDoNothing()
       await work(tx)
     }
     try {
-      if (exec === db) await db.transaction(write)
+      /* no rows pending: the plain write, as before the ledger; else rows and frame commit together */
+      if (!authors.length) await work(exec)
+      else if (exec === db) await db.transaction(write)
       else await write(exec)
     } catch (err) {
       pendingAuthors.set(frameId, [...authors, ...(pendingAuthors.get(frameId) ?? [])])
