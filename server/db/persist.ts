@@ -999,16 +999,18 @@ const pendingAuthors = new Map<string, (typeof t.pageAuthors.$inferInsert)[]>()
 const authorChains = new Map<string, Promise<unknown>>()
 
 /** Run `work` with the frame's pending ledger rows inserted in the same transaction; keep the rows on failure.
- *  Inside an open transaction (`exec` is not `db`) it joins that transaction as a savepoint, unqueued. */
+ *  With `exec` already a transaction the rows join it and the job runs at once, outside the per-frame queue. */
 function withAuthors(frameId: string, exec: Exec, work: (tx: Exec) => Promise<unknown>) {
   const job = async () => {
     const authors = pendingAuthors.get(frameId) ?? []
     pendingAuthors.delete(frameId)
+    const write = async (tx: Exec) => {
+      if (authors.length) await tx.insert(t.pageAuthors).values(authors).onConflictDoNothing()
+      await work(tx)
+    }
     try {
-      await exec.transaction(async (tx) => {
-        if (authors.length) await tx.insert(t.pageAuthors).values(authors).onConflictDoNothing()
-        await work(tx)
-      })
+      if (exec === db) await db.transaction(write)
+      else await write(exec)
     } catch (err) {
       pendingAuthors.set(frameId, [...authors, ...(pendingAuthors.get(frameId) ?? [])])
       throw err
