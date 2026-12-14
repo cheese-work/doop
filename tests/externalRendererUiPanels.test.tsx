@@ -54,6 +54,7 @@ const addCommentMock = vi.fn(
 vi.mock('../src/lib/api', () => ({
   api: {
     addComment: (...args: Parameters<typeof addCommentMock>) => addCommentMock(...args),
+    canvasPeople: vi.fn(() => Promise.resolve([])),
     addCanvasComment: vi.fn(() => Promise.resolve({})),
     replyComment: vi.fn(() => Promise.resolve({})),
     resolveComment: vi.fn(() => Promise.resolve({})),

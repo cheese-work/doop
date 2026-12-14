@@ -411,7 +411,7 @@ const CODE_LINE_HEIGHT = 16
 const CODE_PAD = 6
 
 /** The mounted file, with synced line numbers, active line highlight, and collapsible applied diff preview. */
-export function MountSourceEditor({ frameId }: { frameId: string }) {
+function MountSourceEditor({ frameId }: { frameId: string }) {
   const source = useStore((s) => s.mountFrames[frameId]?.source ?? null)
   const selectedId = useStore((s) => s.mountFrames[frameId]?.selectedId ?? null)
   const status = useStore((s) => s.mountFrames[frameId]?.sourceStatus ?? 'idle')

@@ -34,7 +34,7 @@ export interface NonEditableOverrideBadge {
   reason: string
 }
 
-export type OverrideResult =
+type OverrideResult =
   { ok: true; response: OverrideResponse } | { ok: false; badge: NonEditableOverrideBadge; response: OverrideResponse }
 
 export type ExternalRendererBridgeErrorCode = 'TIMEOUT' | 'NETWORK_ERROR' | 'HTTP_ERROR' | 'INVALID_SCHEMA'
@@ -226,15 +226,14 @@ export function createExternalRendererBridgeClient(
     const controller = new AbortController()
     const pathTimeoutMs = options.timeoutMs ?? requestTimeoutForPath(path)
     const timer = setTimeout(() => controller.abort(), pathTimeoutMs)
+    const headers = new Headers(init.headers)
+    headers.set('Accept', 'application/json')
+    if (init.body !== undefined) headers.set('Content-Type', 'application/json; charset=utf-8')
     try {
       return await fetchFn(`${baseUrl}${path}`, {
         ...init,
         signal: controller.signal,
-        headers: {
-          Accept: 'application/json',
-          ...(init.body !== undefined ? { 'Content-Type': 'application/json; charset=utf-8' } : {}),
-          ...init.headers,
-        },
+        headers,
       })
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {

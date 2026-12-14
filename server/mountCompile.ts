@@ -8,11 +8,11 @@ import { z } from 'zod'
 import { env } from './env.ts'
 import type { McpToolHelpers } from './extensions.ts'
 
-export const MAX_COMPILE_FILES = 50
-export const MAX_COMPILE_BYTES = 1_000_000
-export const COMPILE_CHECK_TIMEOUT_MS = 120_000
+const MAX_COMPILE_FILES = 50
+const MAX_COMPILE_BYTES = 1_000_000
+const COMPILE_CHECK_TIMEOUT_MS = 120_000
 
-export const CompileFilesSchema = z
+const CompileFilesSchema = z
   .array(
     z.object({
       path: z

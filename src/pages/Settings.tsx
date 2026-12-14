@@ -11,11 +11,13 @@ import { PlanSettings } from '../components/PlanSettings'
 import { AppearanceSettings } from '../components/AppearanceSettings'
 import { GeneralSettings } from '../components/GeneralSettings'
 import { AgentKeys } from '../components/AgentKeys'
+import { ConnectedAgents } from '../components/ConnectedAgents'
 import { Webhooks } from '../components/Webhooks'
 import { FontLibrary } from '../components/FontLibrary'
 import { CustomAgents } from '../components/CustomAgents'
+import { Skills } from '../components/Skills'
 import { AccountMenu } from '../components/DashShell'
-import { railLayout } from '../components/AppRail'
+import { RailFooter, railLayout } from '../components/AppRail'
 import {
   BellIcon,
   ChevronLeftIcon,
@@ -180,9 +182,7 @@ export function Settings() {
             {t('settings.fontsTitle')}
           </DashNavItem>
         </nav>
-        <div className="mt-auto flex items-center gap-2.5 px-1 pt-4">
-          <AccountMenu face side="top" align="start" />
-        </div>
+        <RailFooter />
       </DashSidebar>
 
       <DashMain className="[background:var(--paper)]">
@@ -256,11 +256,15 @@ export function Settings() {
               <ImageModelCard />
               <ImageDescriptionsCard />
               <CustomAgents />
+              <Skills />
             </>
           ) : pane === 'fonts' ? (
             <FontLibrary />
           ) : pane === 'keys' ? (
-            <AgentKeys />
+            <>
+              <AgentKeys />
+              <ConnectedAgents />
+            </>
           ) : pane === 'webhooks' ? (
             <Webhooks />
           ) : pane === 'account' ? (

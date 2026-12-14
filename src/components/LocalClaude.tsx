@@ -7,10 +7,13 @@ import {
   hasLocalClaude,
   canChooseClaude,
   canInstallClaude,
+  canChooseLogin,
   invokeClaude,
   refreshLocalAgent,
   selectLocalAgent,
+  setSubscriptionOnly,
   useLocalAgent,
+  type NativeStatus,
 } from '../lib/localAgent'
 import {
   CLAUDE_EFFORT_OPTIONS,
@@ -21,10 +24,11 @@ import {
   type ClaudeModel,
   type ClaudeModelAlias,
 } from '../../shared/localAgent'
-import { useT, type PlainMessageKey } from '../lib/i18n'
+import { useT, type PlainMessageKey, type Translate } from '../lib/i18n'
 import { Button } from './ui/button'
 import { AvailableRow, ConnectionRow, ModelSelect } from './ConnectionTable'
 import { Input } from './ui/input'
+import { Switch } from './ui/switch'
 import { Modal, ModalActions, ModalLede, ModalTitle } from './ui/modal'
 import { Disclosure } from './ui/collapsible'
 import { AppIcon } from './ui/brand-mark'
@@ -34,7 +38,7 @@ import { DOWNLOAD_URL } from '../lib/siteLinks'
 
 /* a path or command inside the panel's prose */
 const codeChip =
-  'inline-block rounded-[6px] bg-surface px-[7px] py-px font-mono text-[11.5px] text-ink shadow-ring [overflow-wrap:anywhere]'
+  'inline-block rounded-row bg-surface px-[7px] py-px font-mono text-caption text-ink shadow-ring [overflow-wrap:anywhere]'
 
 /** How the desktop found the Claude Code it runs, beside its version. */
 const CLI_SOURCE_NOTE: Record<'chosen' | 'shell' | 'found', PlainMessageKey> = {
@@ -62,6 +66,34 @@ const EFFORT_LABELS: Record<ClaudeEffort, { name: PlainMessageKey; blurb: PlainM
   max: { name: 'models.effortMax', blurb: 'models.claudeEffortMaxBlurb' },
 }
 
+/** The backends `claude auth status` names in `apiProvider` besides Anthropic's own API. */
+const PROVIDER_NAMES: Record<string, PlainMessageKey> = {
+  bedrock: 'models.loginBedrock',
+  vertex: 'models.loginVertex',
+  foundry: 'models.loginFoundry',
+  anthropicAws: 'models.loginAnthropicAws',
+  anthropicGoogleCloud: 'models.loginAnthropicGoogleCloud',
+  mantle: 'models.loginMantle',
+  gateway: 'models.loginGateway',
+}
+
+const capitalized = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`
+
+/** What pays for the Plan's tasks, named after "This computer" on its row: a cloud provider, a gateway,
+ *  an API key, the Claude plan or a token, in the order Claude Code itself prefers them. A desktop app
+ *  without the subscription-only switch runs every task on the subscription, whatever its status check
+ *  saw in Claude Code's settings, so only the plan is named for it. */
+function loginLabel(native: NativeStatus, t: Translate): string | undefined {
+  if (!canChooseLogin()) return native.plan ? capitalized(native.plan) : undefined
+  if (native.apiProvider && native.apiProvider !== 'firstParty')
+    return t(PROVIDER_NAMES[native.apiProvider] ?? 'models.loginProvider')
+  if (native.gateway) return t('models.loginGateway')
+  if (native.authMethod === 'api_key' || native.authMethod === 'api_key_helper') return t('models.loginApiKey')
+  if (native.plan) return capitalized(native.plan)
+  if (native.authMethod === 'oauth_token') return t('models.loginToken')
+  return undefined
+}
+
 /** A model chip's name: the alias as is, the CLI default in words. */
 function useModelName(): (model: (typeof CLAUDE_MODELS)[number]) => string {
   const t = useT()
@@ -87,7 +119,7 @@ function DesktopOnlyClaudeRow({ active }: { active: boolean }) {
       sub={active ? t('models.waitingDesktop') : t('models.desktopOnly')}
       action={
         <a
-          className="inline-flex items-center gap-[6px] py-1 text-[12.5px] font-medium text-brand hover:underline"
+          className="inline-flex items-center gap-[6px] py-1 text-body font-medium text-brand hover:underline"
           href={DOWNLOAD_URL}
           target="_blank"
           rel="noreferrer"
@@ -96,6 +128,84 @@ function DesktopOnlyClaudeRow({ active }: { active: boolean }) {
           {t('models.downloadShort')}
         </a>
       }
+    />
+  )
+}
+
+/** Whether the person's desktop is checking in now, as the server sees it
+ *  (its last poll under 30 s ago), asked again while the row is on screen. */
+function useDesktopOnline(): boolean | null {
+  const [online, setOnline] = useState<boolean | null>(null)
+  useEffect(() => {
+    let live = true
+    const ask = () =>
+      api.agentRunners().then(
+        (runners) => {
+          if (live) setOnline(runners.runners.find((r) => r.provider === 'claude-local')?.online ?? false)
+        },
+        () => {},
+      )
+    void ask()
+    const timer = window.setInterval(ask, 15_000)
+    return () => {
+      live = false
+      window.clearInterval(timer)
+    }
+  }, [])
+  return online
+}
+
+/** The Plan as a browser sees it once it is on: connected, carried out by the
+ *  person's desktop, which may be online or not. Only the desktop can change
+ *  which Claude Code runs it, so the model is named here, not picked. */
+function BrowserPlanRow({ isDefault = false, onMakeDefault, onChange }: PlanRowProps) {
+  const t = useT()
+  const modelName = useModelName()
+  const { data: session } = authClient.useSession()
+  const userId = session?.user.id
+  const { preference } = useLocalAgent()
+  const online = useDesktopOnline()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const turnOff = async () => {
+    if (!userId || !preference) return
+    setBusy(true)
+    setError('')
+    try {
+      await selectLocalAgent(userId, { ...preference, enabled: false })
+      onChange?.()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const model = CLAUDE_MODELS.find((m) => m.id === normalizeClaudeModel(preference?.model))
+  return (
+    <ConnectionRow
+      mark={<AppIcon brand="claude-code" />}
+      name={t('models.claudePlan')}
+      sub={
+        online === null
+          ? t('models.planRunsOnDesktop')
+          : online
+            ? t('models.planDesktopOnline')
+            : t('models.planDesktopOffline')
+      }
+      state="on"
+      isDefault={isDefault}
+      busy={busy}
+      model={
+        <span className="block truncate text-body text-ink-soft" title={t('models.planModelOnDesktop')}>
+          {model ? modelName(model) : preference?.model}
+        </span>
+      }
+      onToggle={(on) => {
+        if (!on) void turnOff()
+      }}
+      onMakeDefault={onMakeDefault}
+      onDisconnect={() => void turnOff()}
+      error={error || undefined}
     />
   )
 }
@@ -148,7 +258,8 @@ export function LocalClaudeRow({ isDefault = false, onMakeDefault, onChange }: P
       const enabled = next.enabled ?? (connected ? active : true)
       if (enabled && (!active || !connected)) {
         const { native: current } = await refreshLocalAgent(userId)
-        if (!current?.installed) throw new Error(t('models.installToConnect'))
+        if (!current?.installed)
+          throw new Error(t(canChooseClaude() ? 'models.chooseOrInstallToConnect' : 'models.installToConnect'))
         if (!current.connected) throw new Error(t('models.signInToConnect'))
       }
       const effort = 'effort' in next ? next.effort : selectedEffort
@@ -168,11 +279,24 @@ export function LocalClaudeRow({ isDefault = false, onMakeDefault, onChange }: P
       await invokeClaude('claude_reset_cli')
       await refreshLocalAgent(userId!)
     })
+  const subscriptionOnly = !!native?.subscriptionOnly
 
   /* the Claude Code settings (which CLI, a pinned model), from the row's menu */
   const [settingsOpen, setSettingsOpen] = useState(false)
+  /* the modal belongs to the connected row: a row that stops being connected (the subscription-only
+     switch turned on with no subscription signed in) closes it, so it never reopens by itself later */
+  const [shownConnected, setShownConnected] = useState(connected)
+  if (shownConnected !== connected) {
+    setShownConnected(connected)
+    if (!connected) setSettingsOpen(false)
+  }
 
-  if (!isDesktopShell()) return <DesktopOnlyClaudeRow active={active} />
+  if (!isDesktopShell())
+    return active ? (
+      <BrowserPlanRow isDefault={isDefault} onMakeDefault={onMakeDefault} onChange={onChange} />
+    ) : (
+      <DesktopOnlyClaudeRow active={false} />
+    )
 
   const models = [
     ...CLAUDE_MODELS.map((model) => ({ id: model.id, name: modelName(model), blurb: t(MODEL_BLURBS[model.id]) })),
@@ -233,6 +357,24 @@ export function LocalClaudeRow({ isDefault = false, onMakeDefault, onChange }: P
       </div>
     ) : null
 
+  /* keeps API keys, gateways and cloud providers out of every run; the Plan then runs on the
+     subscription or not at all */
+  const loginSwitch =
+    supported && native && canChooseLogin() ? (
+      <label className="flex items-start gap-3">
+        <Switch
+          className="mt-0.5"
+          checked={subscriptionOnly}
+          disabled={busy || running}
+          onCheckedChange={(on) => void act(() => setSubscriptionOnly(userId!, on))}
+        />
+        <span className="flex flex-col">
+          <span className="text-body font-medium text-ink">{t('models.subscriptionOnly')}</span>
+          <span className="text-label text-ink-faint">{t('models.subscriptionOnlyHint')}</span>
+        </span>
+      </label>
+    ) : null
+
   /* an exact model id in place of the alias */
   const pinField = (
     <div className="flex items-center gap-2">
@@ -272,6 +414,8 @@ export function LocalClaudeRow({ isDefault = false, onMakeDefault, onChange }: P
       {/* shown with no install found too: one Doop did not find can still be
           picked; once connected it lives in the Claude Code settings */}
       {!connected && cliChooser}
+      {/* while it is on, a Plan it keeps from connecting must still be able to turn it off */}
+      {!connected && subscriptionOnly && loginSwitch}
       {supported && native && !native.installed && (
         <p>
           <a className="underline" href="https://code.claude.com/docs/en/setup" target="_blank" rel="noreferrer">
@@ -357,7 +501,7 @@ export function LocalClaudeRow({ isDefault = false, onMakeDefault, onChange }: P
       <AvailableRow
         mark={<AppIcon brand="claude-code" />}
         name={t('models.claudePlan')}
-        sub={t('models.claudePlanShort')}
+        sub={t(canChooseLogin() ? 'models.claudePlanAnyLoginShort' : 'models.claudePlanShort')}
         action={
           /* a shell without the CLI bridge can only point at an update, in the panel */
           supported ? (
@@ -377,17 +521,14 @@ export function LocalClaudeRow({ isDefault = false, onMakeDefault, onChange }: P
      field, a task under way or failed, a warning */
   const showPanel = running || !!runnerError || !!error || !!native?.outdated
   const menuItems = [{ label: t('models.claudeCodeSettings'), onSelect: () => setSettingsOpen(true) }]
+  const login = native ? loginLabel(native, t) : undefined
 
   return (
     <>
       <ConnectionRow
         mark={<AppIcon brand="claude-code" />}
         name={t('models.claudePlan')}
-        sub={
-          native?.plan
-            ? `${t('models.thisMac')} · ${native.plan.charAt(0).toUpperCase()}${native.plan.slice(1)}`
-            : t('models.thisMac')
-        }
+        sub={login ? `${t('models.thisComputer')} · ${login}` : t('models.thisComputer')}
         state={active ? 'on' : 'off'}
         isDefault={isDefault}
         busy={busy || running}
@@ -420,7 +561,13 @@ export function LocalClaudeRow({ isDefault = false, onMakeDefault, onChange }: P
                 {cliChooser}
               </section>
             )}
-            <section className={cn(cliChooser && 'pt-5')}>
+            {loginSwitch && (
+              <section className={cn('border-b border-line-soft pb-5', cliChooser && 'pt-5')}>
+                <h3 className="mb-2.5 text-caption font-medium text-ink-faint">{t('models.loginTitle')}</h3>
+                {loginSwitch}
+              </section>
+            )}
+            <section className={cn((cliChooser || loginSwitch) && 'pt-5')}>
               <h3 className="mb-1 text-caption font-medium text-ink-faint">{t('models.pinTitle')}</h3>
               <p className="mb-2.5 text-label">
                 {pinnedModel ? t('models.pinnedNow', { model: pinnedModel }) : t('models.pinLede')}

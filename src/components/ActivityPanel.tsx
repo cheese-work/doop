@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import type { AgentTask } from '../../shared/types'
 import { canEditOpenCanvas, useStore } from '../lib/store'
 import { api } from '../lib/api'
+import { authClient } from '../lib/auth'
 import { timeAgo } from '../lib/time'
 import { cn } from '@/lib/utils'
 import { AgentIcon } from './AgentIcon'
@@ -25,7 +26,7 @@ import { Dot } from './ui/dot'
 import { isResidentLimit } from './TeamAllowance'
 import { CommentsPanel } from './CommentsPanel'
 import { BridgeChat } from './BridgeChat'
-import { PromptBar } from './PromptBar'
+import { PromptBar, SCOPE_ROW_CLEARANCE } from './PromptBar'
 import { AgentChat } from './AgentChat'
 import { isChatCard } from '../lib/agentChat'
 import { clampRecentHeight, MIN_CHAT_PX, MIN_RECENT_PX, readRecentHeight, writeRecentHeight } from '../lib/agentsSplit'
@@ -33,7 +34,7 @@ import { taskFrameId } from '../lib/taskFrame'
 import { useOpenThreadCount } from '../lib/comments'
 import { useT } from '@/lib/i18n'
 
-const emptyNote = 'px-4 py-6 text-center text-[12px] text-ink-faint'
+const emptyNote = 'px-4 py-6 text-center text-label text-ink-faint'
 
 /* Radix mounts a tab's content on switch, so this plays once per switch */
 const tabEnter =
@@ -44,6 +45,11 @@ const tabEnter =
 function reportLimit(err: unknown) {
   if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
   else console.error(err)
+}
+
+/** How far a job with countable steps has come, as a whole percent. */
+function jobPercent(task: AgentTask): number {
+  return task.progress ? Math.round((task.progress.done / task.progress.total) * 100) : 0
 }
 
 function duration(t: AgentTask): string {
@@ -106,7 +112,7 @@ export function ActivityPanel({
               <PanelIconTab value="tasks" icon={<SparkIcon />} title={t('panels.activityAgents')}>
                 {t('panels.activityAgents')}
                 {working > 0 && (
-                  <em className="ml-[7px] text-[11px] font-normal not-italic text-ink-faint">{working}</em>
+                  <em className="ml-[7px] text-caption font-normal not-italic text-ink-faint">{working}</em>
                 )}
               </PanelIconTab>
             )}
@@ -121,7 +127,7 @@ export function ActivityPanel({
               /* open threads on this page: a count on the tab itself */
               badge={
                 openThreads > 0 && (
-                  <span className="absolute -top-1 -right-1 grid h-[14px] min-w-[14px] place-items-center rounded-lg bg-brand px-[3px] font-mono text-[8px] font-medium text-white">
+                  <span className="absolute -top-1 -right-1 grid h-[14px] min-w-[14px] place-items-center rounded-control bg-brand px-[3px] font-mono text-badge font-medium text-white">
                     {openThreads > 99 ? '99+' : openThreads}
                   </span>
                 )
@@ -151,7 +157,10 @@ export function ActivityPanel({
             {hasChat ? (
               <AgentsSplit />
             ) : (
-              <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
+              /* the strip scrolls itself, so the clearance for the composer's
+                 scope chip is kept here, under it, and its pinned toggle stays
+                 clear of the chip */
+              <div className={cn('flex min-h-0 flex-1 flex-col', SCOPE_ROW_CLEARANCE)}>
                 <RecentTasks />
               </div>
             )}
@@ -221,7 +230,8 @@ function AgentsSplit() {
       <div
         ref={recent}
         className={cn(
-          'flex min-h-0 flex-none flex-col overflow-y-auto overscroll-contain',
+          /* Recent tasks scrolls itself, its toggle pinned to its bottom edge */
+          'flex min-h-0 flex-none flex-col overflow-hidden',
           height === null && 'max-h-[45%]',
         )}
         style={height === null ? undefined : { height, maxHeight: `calc(100% - ${MIN_CHAT_PX}px)` }}
@@ -272,7 +282,8 @@ function AgentsSplit() {
         {/* the hairline, which thickens while hovered, dragged or focused */}
         <span className="h-px w-full bg-line-soft transition-[height,background-color] group-hover:h-[3px] group-hover:bg-line group-focus-visible:h-[3px] group-focus-visible:bg-brand group-active:h-[3px] group-active:bg-brand" />
       </div>
-      <AgentChat className="flex-1" />
+      {/* its end stays clear for the composer's scope chip, which floats there */}
+      <AgentChat className={cn('flex-1', SCOPE_ROW_CLEARANCE)} />
     </div>
   )
 }
@@ -282,23 +293,40 @@ const RECENT_SHOWN = 3
 
 /* The "Recent tasks" strip at the top of the Agents tab: what each agent is
    working on or just finished, and for whom. "Show all" opens the whole
-   history in the same rows, split into what is running and what is done. */
+   history in the same rows, split into what is running and what is done.
+   The strip scrolls itself, and its toggle after the rows is pinned to the
+   strip's bottom edge, so "Show less" stays in reach however long the list is
+   and wherever it is scrolled. */
 function RecentTasks() {
   const tasks = useStore((s) => s.tasks)
   const [all, setAll] = useState(false)
-  /* unclaimed board cards have no agent yet, so they are not activity */
-  const claimed = useMemo(() => tasks.filter((t) => t.agentName), [tasks])
+  const strip = useRef<HTMLElement>(null)
+  /* unclaimed board cards have no agent yet, so they are not activity, except
+     repo import cards, which can wait a long while (for the person's own
+     agent, or for their desktop to come online) and must show that they do */
+  const claimed = useMemo(() => tasks.filter((t) => t.agentName || isWaitingRepoCard(t)), [tasks])
   const working = useMemo(() => claimed.filter((t) => !t.endedAt && !t.failedAt), [claimed])
   const finished = useMemo(() => claimed.filter((t) => t.endedAt || t.failedAt), [claimed])
   const t = useT()
+  const hasMore = claimed.length > RECENT_SHOWN
+
+  const toggle = () => {
+    /* collapsing goes back to the top, where the three rows left are */
+    if (all && strip.current) strip.current.scrollTop = 0
+    setAll(!all)
+  }
 
   return (
-    <section aria-label={t('panels.activityRecentTasks')} className="flex flex-none flex-col pt-1.5 pb-1">
-      <h3 className="flex h-7 flex-none items-center px-3 text-[11.5px] font-normal text-ink-faint">
+    <section
+      ref={strip}
+      aria-label={t('panels.activityRecentTasks')}
+      className={cn('flex min-h-0 flex-initial flex-col overflow-y-auto overscroll-contain pt-1.5', !hasMore && 'pb-1')}
+    >
+      <h3 className="flex h-7 flex-none items-center px-3 text-caption font-normal text-ink-faint">
         {t('panels.activityRecentTasks')}
       </h3>
       {claimed.length === 0 ? (
-        <p className="px-3 pb-2 text-[12px] leading-[1.45] text-ink-faint">{t('panels.activityNoTasks')}</p>
+        <p className="px-3 pb-2 text-label text-ink-faint">{t('panels.activityNoTasks')}</p>
       ) : all ? (
         <>
           {working.length > 0 && <TaskGroup label={t('panels.activityWorkingOn')} tasks={working} />}
@@ -307,16 +335,20 @@ function RecentTasks() {
       ) : (
         claimed.slice(0, RECENT_SHOWN).map((task) => <RecentTaskRow key={task.id} task={task} />)
       )}
-      {claimed.length > RECENT_SHOWN && (
-        <Button
-          variant="bare"
-          className="mx-1.5 mt-0.5 h-[26px] flex-none justify-start gap-1.5 self-start rounded-[7px] px-1.5 text-[11.5px] font-normal text-ink-soft"
-          aria-expanded={all}
-          onClick={() => setAll((v) => !v)}
-        >
-          {all ? t('panels.activityShowLess') : t('panels.activityShowAll')}
-          <ChevronDownIcon className={cn('size-3 text-ink-faint transition-transform', all && 'rotate-180')} />
-        </Button>
+      {hasMore && (
+        /* pinned to the strip's bottom edge, on the panel's own fill so the
+           rows scroll under it */
+        <div className="sticky bottom-0 z-[1] flex flex-none bg-surface px-1.5 pt-0.5 pb-1">
+          <Button
+            variant="bare"
+            className="h-[26px] justify-start gap-1.5 rounded-row px-1.5 text-caption font-normal text-ink-soft"
+            aria-expanded={all}
+            onClick={toggle}
+          >
+            {all ? t('panels.activityShowLess') : t('panels.activityShowAll')}
+            <ChevronDownIcon className={cn('size-3 text-ink-faint transition-transform', all && 'rotate-180')} />
+          </Button>
+        </div>
       )}
     </section>
   )
@@ -326,7 +358,7 @@ function RecentTasks() {
 function TaskGroup({ label, tasks }: { label: string; tasks: AgentTask[] }) {
   return (
     <>
-      <h4 className="flex h-6 flex-none items-center px-3 pt-1 text-[11px] font-normal text-ink-faint">{label}</h4>
+      <h4 className="flex h-6 flex-none items-center px-3 pt-1 text-caption font-normal text-ink-faint">{label}</h4>
       {tasks.map((t) => (
         <RecentTaskRow key={t.id} task={t} />
       ))}
@@ -334,8 +366,7 @@ function TaskGroup({ label, tasks }: { label: string; tasks: AgentTask[] }) {
   )
 }
 
-/** The one figure a row shows at its right end: how far a job has got, how
- *  long a running task has been at it, or how long ago a finished one ended. */
+/** Elapsed time while running, then how long ago the task ended. */
 function taskTime(task: AgentTask): string {
   if (task.failedAt) return timeAgo(task.failedAt)
   if (task.endedAt) return timeAgo(task.endedAt)
@@ -358,6 +389,16 @@ function RecentTaskRow({ task }: { task: AgentTask }) {
   }
   const t = useT()
   const running = !task.endedAt && !task.failedAt
+  const waiting = isWaitingRepoCard(task)
+  const userId = authClient.useSession().data?.user.id
+  /* a waiting card has no agent yet: name who it waits for, whose it is */
+  const agentLabel =
+    task.agentName ||
+    (!task.payload?.outside
+      ? t('panels.activityDoopAgent')
+      : task.queuedByUserId === userId
+        ? t('panels.activityYourAgent')
+        : t('panels.activityAgentOf', { name: task.queuedBy ?? '' }))
   const failed = !!task.failedAt
   const reason = task.failureReason ?? t('panels.activityTaskUnfinished')
   /* a job's status already is its reason; a card's status is its brief */
@@ -376,20 +417,21 @@ function RecentTaskRow({ task }: { task: AgentTask }) {
         }
       }}
       className={cn(
-        'mx-1.5 grid animate-[chip-in_0.25s_ease] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-[2px] rounded-[8px] px-1.5 py-2 text-[12px] leading-[18px]',
+        'mx-1.5 grid animate-[chip-in_0.25s_ease] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-[2px] rounded-control px-1.5 py-2 text-label leading-4.5',
         frameId && 'cursor-pointer hover:bg-sub focus-visible:bg-sub focus-visible:outline-none',
       )}
     >
       <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
         <span className="grid size-4 flex-none place-items-center">
-          <AgentIcon name={task.agentName} size={14} />
+          <AgentIcon name={agentLabel} size={14} />
         </span>
-        <b className="truncate font-medium text-ink">{task.agentName}</b>
+        <b className="truncate font-medium text-ink">{agentLabel}</b>
+        {waiting && <em className="flex-none not-italic text-ink-faint">{t('panels.activityWaiting')}</em>}
         {task.owner && (
           <em className="truncate not-italic text-ink-faint">{t('panels.activityFor', { name: task.owner })}</em>
         )}
       </span>
-      <span className="text-[11px] text-ink-faint tabular-nums">{taskTime(task)}</span>
+      <span className="text-caption text-ink-faint tabular-nums">{taskTime(task)}</span>
       <span className="col-span-2 flex min-w-0 items-center gap-[7px] pl-[22px] text-ink-soft">
         <TaskMark task={task} />
         {/* one line, with the whole text on hover: a card's status is its
@@ -437,13 +479,35 @@ function RecentTaskRow({ task }: { task: AgentTask }) {
           )}
         </span>
       )}
+      {running && task.progress && (
+        <span
+          className="col-span-2 ml-[22px] block h-[3px] overflow-hidden rounded-full bg-line-soft"
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={jobPercent(task)}
+          aria-label={task.status}
+        >
+          <span
+            className="block h-full rounded-full transition-[width] duration-300 ease-out"
+            style={{ width: `${Math.max(3, jobPercent(task))}%`, background: task.color }}
+          />
+        </span>
+      )}
     </div>
   )
 }
 
+/** A repo import card nobody has taken yet. */
+function isWaitingRepoCard(task: AgentTask): boolean {
+  return !!task.queuedBy && !!task.kind && !task.agentName && !task.endedAt && !task.failedAt
+}
+
 /** Where a task stands, as one 12px glyph: the working matrix, a done check,
- *  or the failure mark. */
+ *  the failure mark, or an empty ring while nobody has taken it. */
+
 function TaskMark({ task }: { task: AgentTask }) {
+  if (isWaitingRepoCard(task)) return <span className="size-3 flex-none rounded-full border border-ink-faint" />
   if (task.failedAt)
     return (
       <span className="flex size-3 flex-none flex-col items-center justify-center gap-[1px] rounded-full bg-accent-ink">
@@ -468,17 +532,17 @@ function ActivityList() {
     <PanelBody className="py-2">
       {activity.length === 0 && <div className={emptyNote}>{t('panels.activityEmpty')}</div>}
       {activity.map((a) => (
-        <div key={a.id} className="flex animate-[chip-in_0.25s_ease] gap-2.5 px-3.5 py-2 text-[12px] leading-[1.45]">
+        <div key={a.id} className="flex animate-[chip-in_0.25s_ease] gap-2.5 px-3.5 py-2 text-label">
           <Dot className="mt-[5px]" style={{ background: a.actorColor }} />
           <div className="min-w-0">
             <div>
               <span className="font-medium">
                 {a.actorName}
-                <span className="ml-[5px] text-[11px] font-normal text-ink-faint">{a.actorKind}</span>
+                <span className="ml-[5px] text-caption font-normal text-ink-faint">{a.actorKind}</span>
               </span>{' '}
               <span className="text-ink-soft">{a.message}</span>
             </div>
-            <div className="mt-0.5 text-[11px] text-ink-faint">{timeAgo(a.at)}</div>
+            <div className="mt-0.5 text-caption text-ink-faint">{timeAgo(a.at)}</div>
           </div>
         </div>
       ))}

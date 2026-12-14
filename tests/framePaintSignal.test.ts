@@ -90,10 +90,12 @@ describe.skipIf(!findBrowserPath())('frame paint signals (real bootstrap)', { ti
 
   it('C1-e: a body hidden by CSS for 800 ms paints no earlier than 800 ms after the html', async () => {
     const r = await run(
-      '<!doctype html><html><head><style>@keyframes show{to{visibility:visible}}body{visibility:hidden;animation:show 0s 800ms forwards}</style></head>' +
+      // Record before CSS is parsed so the delay starts after the marker.
+      '<!doctype html><html><head>' +
+        '<script>parent.postMessage({ type: "doop:test-applied", time: performance.timeOrigin + performance.now() }, "*")</script>' +
+        '<style>@keyframes show{to{visibility:visible}}body{visibility:hidden;animation:show 0s 800ms forwards}</style></head>' +
         '<body style="margin:0"><div style="width:150px;height:120px;background:#c33"></div>' +
-        // the frame's own clock at apply time, so a busy host cannot skew the bound
-        '<script>parent.postMessage({ type: "doop:test-applied", time: performance.timeOrigin + performance.now() }, "*")</script></body></html>',
+        '</body></html>',
       5000,
       true,
     )

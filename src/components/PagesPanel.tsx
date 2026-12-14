@@ -14,18 +14,29 @@ import {
 import { copyPageLink } from '../lib/pageUrl'
 import { api, ApiError } from '../lib/api'
 import { Button } from './ui/button'
+import { Input } from './ui/input'
+import { Pressable } from './ui/pressable'
 import { ArchiveIcon, BookOpenIcon, ChevronDownIcon, ChevronRightIcon, PageIcon, PlusIcon } from './ui/icons'
 import { cn } from '../lib/utils'
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from './ui/context-menu'
 import { PanelState } from './PanelState'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
+import {
+  clampPagesPx,
+  pagesHeightCss,
+  pagesMaxPx,
+  pagesMinPx,
+  pagesPctOf,
+  pagesPxAfterKey,
+  usePagesPct,
+} from '../lib/pagesSplit'
 import { useT } from '@/lib/i18n'
 
 /** The small grey sub-heading over a section of the Layers panel, shared with
  *  its "Layers" row: the two must read as one family (a browser test checks
  *  their typography). */
-export const sectionHeading = 'text-[11px] font-normal text-ink-faint'
-const sectionBtn = 'size-5 rounded-[5px] text-ink-faint hover:bg-paper-deep hover:text-ink'
+export const sectionHeading = 'text-caption font-normal text-ink-faint'
+const sectionBtn = 'size-5 rounded-tag text-ink-faint hover:bg-paper-deep hover:text-ink'
 
 /** A page the work goes on in: not the ledger, not Finished, not the Archive. */
 const isOpenPage = (page: CanvasPageInfo) => !page.ledger && !page.finished && page.id !== ARCHIVE_PAGE_ID
@@ -34,8 +45,9 @@ type StateChange = 'ledger' | 'finish' | 'restore'
 /** A ledger or Finished change that did not settle, kept for the panel's error row. */
 type StateFailure = { outcome: PageStateOutcome; action: string; retry: () => void }
 
-export function PagesPanel({ fill = false }: { fill?: boolean }) {
+export function PagesPanel({ canvasId, fill = false }: { canvasId?: string; fill?: boolean }) {
   const canvas = useStore((s) => s.canvas)
+  const [pagesPct, setPagesPct] = usePagesPct(canvasId ?? canvas?.id ?? '')
   const activePageId = useStore((s) => s.activePageId)
   const selectedIds = useStore((s) => s.selectedIds)
   /* view and comment links switch pages; they add, rename and move none */
@@ -81,6 +93,8 @@ export function PagesPanel({ fill = false }: { fill?: boolean }) {
   /* the page "Mark … as ledger" offers: Baseline, else the first open page */
   const ledgerCandidate = pages.find((page) => isOpenPage(page) && page.name === 'Baseline') ?? pages.find(isOpenPage)
   const movableIds = canvas.frames.filter((f) => selectedIds.includes(f.id) && !f.locked).map((f) => f.id)
+  const showMovePicker = canWrite && selectedIds.length > 0 && pages.length > 1
+  const minPx = pagesMinPx(showMovePicker)
 
   async function moveSelection(pageId: string) {
     if (!canvas || busy || !movableIds.length) return
@@ -316,9 +330,8 @@ export function PagesPanel({ fill = false }: { fill?: boolean }) {
         <ContextMenuTrigger asChild>
           <div
             data-page-id={page.id}
-            onContextMenu={() => useStore.getState().setActivePage(page.id)}
             className={cn(
-              'group relative flex h-[27px] items-center gap-1 rounded-[7px] pr-2.5 text-[12px] text-ink-soft hover:bg-sub',
+              'group relative flex h-[27px] items-center gap-1 rounded-row pr-2.5 text-label text-ink-soft hover:bg-sub',
               page.id === activePageId && 'bg-paper-deep text-ink hover:bg-paper-deep',
               drag?.id === page.id && 'opacity-40',
               finished && 'pl-3.5',
@@ -345,13 +358,15 @@ export function PagesPanel({ fill = false }: { fill?: boolean }) {
                   void commitRename(page)
                 }}
               >
-                <input
+                <Input
+                  variant="bare"
+                  inputSize="auto"
                   autoFocus
                   aria-label={t('panels.pagesName')}
                   maxLength={100}
                   disabled={busy}
                   onFocus={(e) => e.target.select()}
-                  className="w-full rounded-[6px] bg-surface px-2 py-1 text-[12px] text-ink shadow-elevation-1-focus outline-none"
+                  className="rounded-row bg-surface px-2 py-1 text-label shadow-elevation-1-focus md:text-label"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   onBlur={() => void commitRename(page)}
@@ -363,8 +378,12 @@ export function PagesPanel({ fill = false }: { fill?: boolean }) {
                 />
               </form>
             ) : (
-              <button
-                className={`min-w-0 flex-1 touch-none select-none truncate py-1.5 pl-0.5 text-left text-[12px] ${drag ? 'cursor-grabbing' : draggable && canWrite ? 'cursor-grab' : ''} ${page.id === activePageId ? 'font-medium' : ''}`}
+              <Pressable
+                className={cn(
+                  'min-w-0 flex-1 touch-none select-none truncate py-1.5 pl-0.5 text-label',
+                  drag ? 'cursor-grabbing' : draggable && canWrite ? 'cursor-grab' : '',
+                  page.id === activePageId && 'font-medium',
+                )}
                 aria-current={page.id === activePageId ? 'page' : undefined}
                 onPointerDown={(e) => {
                   didDrag.current = false
@@ -384,7 +403,7 @@ export function PagesPanel({ fill = false }: { fill?: boolean }) {
                 }}
               >
                 {page.name}
-              </button>
+              </Pressable>
             )}
             {page.id === ARCHIVE_PAGE_ID && (
               <span
@@ -473,15 +492,15 @@ export function PagesPanel({ fill = false }: { fill?: boolean }) {
 
   const finishedGroup = finishedPages.length > 0 && (
     <>
-      <button
-        className="flex h-[27px] w-full items-center gap-1 rounded-[7px] pr-2.5 pl-2.5 text-left text-[12px] text-ink-soft hover:bg-sub"
+      <Pressable
+        className="flex h-[27px] items-center gap-1 rounded-row pr-2.5 pl-2.5 text-label text-ink-soft hover:bg-sub"
         aria-expanded={finishedOpen}
         onClick={() => setFinishedOpen((open) => !open)}
       >
         {finishedOpen ? <ChevronDownIcon className="size-3.5" /> : <ChevronRightIcon className="size-3.5" />}
         <span className="min-w-0 flex-1 truncate">{t('panels.pagesFinishedGroup')}</span>
         <span className="font-mono text-micro text-ink-faint">{finishedPages.length}</span>
-      </button>
+      </Pressable>
       {finishedOpen && (
         <>
           {finishedPages.map(row)}
@@ -517,43 +536,55 @@ export function PagesPanel({ fill = false }: { fill?: boolean }) {
   const reloads = failure?.outcome.kind === 'changed' || failure?.outcome.kind === 'unknown'
 
   return (
-    <div className={cn('flex flex-none flex-col', fill && 'min-h-0 flex-1')}>
+    <div
+      data-slot={fill ? undefined : 'pages-panel'}
+      className={cn('relative flex flex-none flex-col', fill ? 'min-h-0 flex-1' : 'border-b border-line-soft')}
+      style={
+        fill
+          ? undefined
+          : pagesPct === null
+            ? { maxHeight: pagesHeightCss(100, minPx) }
+            : { height: pagesHeightCss(pagesPct, minPx) }
+      }
+    >
       <div className={cn('mt-1.5 flex h-6 flex-none items-center justify-between pr-2.5 pl-3.5', sectionHeading)}>
         <span data-slot="page-section-heading" className={sectionHeading}>
           {t('panels.pagesTitle')}
         </span>
         {!readOnly && addPage}
       </div>
-      {(stateStatus !== 'ready' || !connected) && (
-        <div className="px-3.5 pb-2">
-          <PanelState
-            status={stateStatus}
-            offline={t('panels.pagesOffline')}
-            error={failureText}
-            onRetry={failure ? (reloads ? () => void reload() : () => void failure.retry()) : undefined}
-            retryLabel={reloads ? t('panels.pagesReload') : undefined}
-            empty={
-              ledgerCandidate
-                ? {
-                    title: t('panels.pagesNoLedger'),
-                    hint: t('panels.pagesNoLedgerHint'),
-                    action: {
-                      label: t('panels.pagesMarkLedger', { name: ledgerCandidate.name }),
-                      onClick: () => void changeState('ledger', ledgerCandidate),
-                    },
-                  }
-                : undefined
-            }
-          />
-        </div>
-      )}
-      <div className={cn('overflow-y-auto px-2 pb-1', fill ? 'min-h-0 flex-1' : 'max-h-[30vh]')}>{list}</div>
-      {canWrite && selectedIds.length > 0 && pages.length > 1 && (
+      <div className={cn('min-h-0 overflow-y-auto', fill ? 'flex-1' : pagesPct === null && 'max-h-[30vh]')}>
+        {(stateStatus !== 'ready' || !connected) && (
+          <div className="px-3.5 pb-2">
+            <PanelState
+              status={stateStatus}
+              offline={t('panels.pagesOffline')}
+              error={failureText}
+              onRetry={failure ? (reloads ? () => void reload() : () => failure.retry()) : undefined}
+              retryLabel={reloads ? t('panels.pagesReload') : undefined}
+              empty={
+                ledgerCandidate
+                  ? {
+                      title: t('panels.pagesNoLedger'),
+                      hint: t('panels.pagesNoLedgerHint'),
+                      action: {
+                        label: t('panels.pagesMarkLedger', { name: ledgerCandidate.name }),
+                        onClick: () => void changeState('ledger', ledgerCandidate),
+                      },
+                    }
+                  : undefined
+              }
+            />
+          </div>
+        )}
+        <div className="px-2 pb-1">{list}</div>
+      </div>
+      {showMovePicker && (
         /* the canvas shortcuts listen on window: ⌫ would delete the frames
            being moved and typed letters would switch tools, so the picker's
            keys stop here; React bubbles the portalled list's keys through this
            div too, before the native event reaches window */
-        <div className="px-2 pb-2" onKeyDown={(e) => e.stopPropagation()}>
+        <div className="flex-none px-2 pb-2" onKeyDown={(e) => e.stopPropagation()}>
           <Select value="" disabled={busy || !movableIds.length} onValueChange={(id) => void moveSelection(id)}>
             <SelectTrigger size="sm" className="w-full" aria-label={t('panels.pagesMoveSelection')}>
               <SelectValue placeholder={t('panels.pagesMoveSelectionPlaceholder')} />
@@ -570,6 +601,76 @@ export function PagesPanel({ fill = false }: { fill?: boolean }) {
           </Select>
         </div>
       )}
+      {!fill && <PagesSplitHandle minPx={minPx} onChange={setPagesPct} />}
     </div>
   )
+}
+
+/** The Pages section's bottom edge: dragged, or moved with the arrow keys, Home and End. Each step measures the
+ *  section and its rail again, so it starts from what is on screen. The separator's value and range are those
+ *  measures too: the section also changes height when its content or the window does, not only on a drag. The
+ *  browser releases the pointer's capture when the drag ends, which resets the drag. */
+function PagesSplitHandle({ minPx, onChange }: { minPx: number; onChange: (pct: number) => void }) {
+  const t = useT()
+  const handle = useRef<HTMLDivElement>(null)
+  const drag = useRef<{ y: number; pagesPx: number; railPx: number } | null>(null)
+  const [sizes, setSizes] = useState({ pagesPx: 0, railPx: 0 })
+  useEffect(() => {
+    const el = handle.current
+    if (!el) return
+    const measure = () => {
+      const next = measurePages(el)
+      setSizes((prev) => (prev.pagesPx === next.pagesPx && prev.railPx === next.railPx ? prev : next))
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(el.closest('[data-slot="pages-panel"]')!)
+    observer.observe(el.closest('[data-slot="panel"]')!)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <div
+      ref={handle}
+      role="separator"
+      tabIndex={0}
+      aria-orientation="horizontal"
+      aria-label={t('panels.pagesResize')}
+      aria-valuemin={minPx}
+      aria-valuemax={pagesMaxPx(sizes.railPx, minPx)}
+      aria-valuenow={Math.round(sizes.pagesPx)}
+      data-slot="pages-split"
+      className="absolute inset-x-2 top-full h-1.5 cursor-row-resize touch-none rounded-full focus-visible:bg-ink/20 focus-visible:outline-none"
+      onPointerDown={(e) => {
+        if (e.button !== 0) return
+        e.preventDefault()
+        e.stopPropagation()
+        drag.current = { y: e.clientY, ...measurePages(e.currentTarget) }
+        e.currentTarget.setPointerCapture(e.pointerId)
+      }}
+      onPointerMove={(e) => {
+        const start = drag.current
+        if (!start) return
+        e.stopPropagation()
+        const px = clampPagesPx(start.pagesPx + e.clientY - start.y, start.railPx, minPx)
+        onChange(pagesPctOf(px, start.railPx))
+      }}
+      onLostPointerCapture={() => {
+        drag.current = null
+      }}
+      onKeyDown={(e) => {
+        const { pagesPx, railPx } = measurePages(e.currentTarget)
+        const px = pagesPxAfterKey(e.key, pagesPx, railPx, minPx)
+        if (px === undefined) return
+        e.preventDefault()
+        e.stopPropagation()
+        onChange(pagesPctOf(px, railPx))
+      }}
+    />
+  )
+}
+
+/** The Pages section and the rail it sits in, both in px. */
+function measurePages(handle: HTMLElement) {
+  const pages = handle.closest<HTMLElement>('[data-slot="pages-panel"]')!
+  const rail = handle.closest<HTMLElement>('[data-slot="panel"]')!
+  return { pagesPx: pages.getBoundingClientRect().height, railPx: rail.getBoundingClientRect().height }
 }

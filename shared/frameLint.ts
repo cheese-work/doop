@@ -8,7 +8,7 @@ import { statesPageRule } from './frameLintStates.ts'
 import { repeatedMarkupRule } from './frameLintRepeated.ts'
 
 export { FRAME_LINT_RULESET } from './frameLintResult.ts'
-export type { LintFinding, FindingLevel } from './frameLintResult.ts'
+export type { LintFinding } from './frameLintResult.ts'
 
 /** The Hallmark commit the overlap inventory was read from (plan "Hallmark sloplint overlap"). */
 export const HALLMARK_PIN = '407fa689f4a276f2fd389208d271d0fef08f5058'
@@ -255,13 +255,7 @@ export interface FrameRule {
 
 /** The axe-core rules S5 runs (`runOnly`), and the frame-lint rule each one maps to. axe-core 4.14.1 (MPL-2.0) is
  *  used unmodified and is not copied into the repo. */
-export const AXE_NAME_RULE_IDS = [
-  'button-name',
-  'link-name',
-  'label',
-  'aria-command-name',
-  'input-button-name',
-] as const
+const AXE_NAME_RULE_IDS = ['button-name', 'link-name', 'label', 'aria-command-name', 'input-button-name'] as const
 export const AXE_TARGET_RULE_ID = 'target-size'
 export const AXE_RULE_IDS: readonly string[] = [...AXE_NAME_RULE_IDS, AXE_TARGET_RULE_ID]
 
@@ -381,7 +375,7 @@ function cutBorderSides(el: FactElement): Array<[Side, number]> {
  *  is missing on that side (a field one px too wide for its card). Only the outermost box is reported: its own
  *  bordered children that ride along inside it are not. A scroll container is not a clip, because the box scrolls
  *  into view. */
-export const borderClippedRule: FrameRule = {
+const borderClippedRule: FrameRule = {
   id: 'border-clipped',
   run(facts) {
     const findings: LintFinding[] = []
@@ -409,7 +403,7 @@ export const borderClippedRule: FrameRule = {
  *  does not see those). An ellipsis or a line clamp is a cut on purpose and is not reported. Text that is gone
  *  entirely, such as a collapsed panel, is not cut text either; a line gone while another line shows is. A line box is
  *  taller than the glyphs, so the vertical tolerance is a third of the line, not a pixel. */
-export const textClippedRule: FrameRule = {
+const textClippedRule: FrameRule = {
   id: 'text-clipped',
   run(facts) {
     const findings: LintFinding[] = []
@@ -452,7 +446,7 @@ export const textClippedRule: FrameRule = {
 /** Rule 4 `control-occluded`, narrowed from Hallmark gate 73: an interactive control with no text of its own (icon-only
  *  button, form field, image link) whose center another element hits, so a click lands elsewhere. Covered text and
  *  covered text buttons are Hallmark's, not this rule's. The collector hit-tests inside the viewport only. */
-export const controlOccludedRule: FrameRule = {
+const controlOccludedRule: FrameRule = {
   id: 'control-occluded',
   run(facts) {
     const findings: LintFinding[] = []
@@ -503,7 +497,7 @@ function bleedingCorners(child: FactElement, parent: FactElement, radius: [numbe
 /** Rule 16 `radius-bleed`, a Cheese extra: a painted box whose square corner sticks out of the rounded corner of the
  *  card it sits in, or whose border that rounded `overflow` cuts. A background or image that a clip rounds is the
  *  usual image-in-a-card pattern and is fine. Only the outermost bleeding box is reported. */
-export const radiusBleedRule: FrameRule = {
+const radiusBleedRule: FrameRule = {
   id: 'radius-bleed',
   run(facts) {
     const { elements } = facts
@@ -559,7 +553,7 @@ function axeFinding(facts: FrameFacts, node: AxeFact, rule: string, level: LintF
 
 /** Rule 8 `interactive-name`: the accessible name of a control, not the label of the graphic inside it. Gate 33
  *  checks `<svg>` and `<canvas>` for `aria-hidden` or `aria-label` and stays its own check. */
-export const interactiveNameRule: FrameRule = {
+const interactiveNameRule: FrameRule = {
   id: 'interactive-name',
   needsAxe: true,
   run: (facts) =>
@@ -570,7 +564,7 @@ export const interactiveNameRule: FrameRule = {
 
 /** Rule 7 `target-spacing`: axe `target-size` unmodified (WCAG 2.5.8: under 24 x 24 CSS px and not enough space).
  *  No own height threshold, so Hallmark gate 39b's 44 to 52 px band stays its own check. */
-export const targetSpacingRule: FrameRule = {
+const targetSpacingRule: FrameRule = {
   id: 'target-spacing',
   needsAxe: true,
   run: (facts) =>
@@ -590,7 +584,7 @@ function ordinal(n: number): string {
  *  order is the document order, which a screen reader follows. A positive `tabindex` is the only way to make the two
  *  differ, so each control that has one gets a finding: it says where the control lands in each order, and says
  *  so even when the two orders happen to agree, because the next edit to the markup breaks that. */
-export const focusOrderRule: FrameRule = {
+const focusOrderRule: FrameRule = {
   id: 'focus-order',
   run(facts) {
     const stops = facts.focusables ?? []

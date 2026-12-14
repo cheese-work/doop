@@ -1,6 +1,7 @@
 import { useEffect, useState, type RefObject } from 'react'
 import { useStore } from '../lib/store'
 import { currentPageCanvas } from '../lib/pages'
+import { isCanvasElement } from '../lib/drawing'
 import { framesToMount } from '../lib/frameCulling'
 
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((id) => b.has(id))
@@ -19,7 +20,11 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
       const frames = currentPageCanvas()?.frames
       if (!el || !frames) return
       const next = framesToMount(
-        frames,
+        frames.map((f) =>
+          isCanvasElement(f.html)
+            ? { id: f.id, x: f.x, y: f.y, width: f.width, height: f.height, standalone: true }
+            : f,
+        ),
         s.viewport,
         { width: el.clientWidth, height: el.clientHeight },
         new Set(s.selectedIds),

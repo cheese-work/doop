@@ -7,6 +7,14 @@
 import type { DropTarget, FlowPlacement } from './layers'
 import type { Interaction } from '../../shared/prototype'
 import type { TextFormatCommand } from './richText'
+import type {
+  EditorMessage,
+  FrameMessage,
+  FrameReply,
+  FrameRequests,
+  FrameRequestType,
+  ReqId,
+} from '../frame-runtime/protocol'
 
 export interface LayoutDrop {
   target: DropTarget
@@ -28,7 +36,7 @@ export async function elementMoveTarget(
   at?: ElementInfo['rect'],
 ) {
   const reply = await requestFrame(frameId, 'doop:move-target', { selector, x, y, at })
-  return reply?.result as { free: boolean; drop: LayoutDrop | null } | undefined
+  return reply?.result
 }
 
 /** Where the frame's body places its absolute layers from, in design px
@@ -38,9 +46,7 @@ export async function elementMoveTarget(
 export function bodyPlacementOrigin(frameId: string): PlacementOrigin | Promise<PlacementOrigin> {
   /* nothing to ask, and no turn of the event loop spent, without a live frame */
   if (!windows.has(frameId)) return FRAME_CORNER
-  return requestFrame(frameId, 'doop:placement-origin', {}).then(
-    (reply) => (reply?.origin as PlacementOrigin | undefined) ?? FRAME_CORNER,
-  )
+  return requestFrame(frameId, 'doop:placement-origin', {}).then((reply) => reply?.origin ?? FRAME_CORNER)
 }
 
 export interface PlacementOrigin {
@@ -55,12 +61,12 @@ const FRAME_CORNER: PlacementOrigin = { x: 0, y: 0, scale: { x: 1, y: 1 } }
  *  styles as authored (and when the frame is not mounted). */
 export async function layerPlacement(frameId: string, selector: string, target: DropTarget) {
   const reply = await requestFrame(frameId, 'doop:layer-placement', { selector, target })
-  return (reply?.styles ?? undefined) as FlowPlacement | undefined
+  return reply?.styles ?? undefined
 }
 
 /** The runtime's summary of one element: computed styles resolved to what
  *  the Design panel shows, plus the inline styles the element already carries.
- *  Mirrors `inspect()` in frameRuntime.ts — keep the two in lockstep. */
+ *  What `inspect()` in src/frame-runtime/inspect.ts answers; the compiler holds the two together. */
 export interface ElementInfo {
   tag: string
   id: string
@@ -83,8 +89,8 @@ export interface ElementInfo {
   rect: { x: number; y: number; width: number; height: number }
   /** Rendered bounds relative to the parent's border box, in frame pixels. */
   geometry: {
-    x: number
-    y: number
+    x: number | null
+    y: number | null
     rotation: number | null
     scaleX: number
     scaleY: number
@@ -107,7 +113,7 @@ export interface ElementInfo {
   height: number | null
   widthValue: string
   heightValue: string
-  flexGrow: number
+  flexGrow: number | null
   boxSizing: string
   /** Unrounded computed padding and border sums, for content-box sizing. */
   boxExtras: { width: number; height: number }
@@ -181,11 +187,11 @@ export async function editElementGeometry(
 }
 
 /* A request `doop:<name>` is answered by `doop:<name>-result` carrying the
-   same reqId — the convention every runtime request already follows. */
+   same reqId; src/frame-runtime/protocol.ts lists every request and reply. */
 interface PendingAsk {
   win: Window
   replyType: string
-  resolve: (reply: Record<string, unknown>) => void
+  resolve: (reply: FrameMessage) => void
 }
 
 const REPLY_TIMEOUT_MS = 2000
@@ -195,35 +201,88 @@ const windows = new Map<string, Window>()
 let outlines = false
 const changeListeners = new Map<string, Set<() => void>>()
 const selectionListeners = new Map<string, Set<() => void>>()
-const pending = new Map<number, PendingAsk>()
+const pending = new Map<ReqId, PendingAsk>()
 let nextReq = 0
+
+interface FrameSubscription {
+  from: () => Window | null | undefined
+  handler: (message: FrameMessage) => void
+}
+const subscriptions = new Set<FrameSubscription>()
 let listening = false
 
+/* The one window listener for every frame's runtime: a reply resolves the
+   request it answers, and every message, replies too, reaches the
+   subscriptions of the window it came from. */
 function listen() {
   if (listening) return
   listening = true
   window.addEventListener('message', (ev: MessageEvent) => {
-    const data = ev.data as { type?: string; reqId?: number } | null
-    if (data?.type === 'doop:frame-updated' || data?.type === 'doop:text-selection') {
-      const listeners = data.type === 'doop:frame-updated' ? changeListeners : selectionListeners
+    const message = frameMessage(ev.data)
+    if (!message) return
+    if (message.type === 'doop:frame-updated' || message.type === 'doop:text-selection') {
+      const listeners = message.type === 'doop:frame-updated' ? changeListeners : selectionListeners
       for (const [frameId, win] of windows) {
         if (ev.source === win) listeners.get(frameId)?.forEach((cb) => cb())
       }
-      return
+    } else if ('reqId' in message && typeof message.reqId === 'number' && message.type !== 'doop:settle-result') {
+      finishRequest(ev.source, message.type, message.reqId, message)
     }
-    if (typeof data?.type !== 'string' || typeof data.reqId !== 'number') return
-    const ask = pending.get(data.reqId)
-    /* the reply must come from the window that was asked — request ids are
-       predictable, so another frame's script could otherwise answer for it */
-    if (!ask || ask.replyType !== data.type || ev.source !== ask.win) return
-    pending.delete(data.reqId)
-    ask.resolve(data)
+    /* a subscription dropped by an earlier handler hears nothing more */
+    for (const sub of [...subscriptions]) {
+      const from = subscriptions.has(sub) ? sub.from() : null
+      if (from && ev.source === from) sub.handler(message)
+    }
   })
+}
+
+/* A frame's window carries whatever its own scripts post, so what is not a
+   `doop:*` message is no runtime's. Past its name a message has the shape
+   protocol.ts gives it: the runtime's word, as it always was. */
+function frameMessage(data: unknown): FrameMessage | null {
+  if (typeof data !== 'object' || data === null) return null
+  const type = (data as { type?: unknown }).type
+  return typeof type === 'string' && type.startsWith('doop:') ? (data as FrameMessage) : null
+}
+
+function finishRequest(source: MessageEventSource | null, type: string, reqId: number, reply: FrameMessage) {
+  const ask = pending.get(reqId)
+  if (!ask || ask.replyType !== type || source !== ask.win) return
+  pending.delete(reqId)
+  ask.resolve(reply)
+}
+
+/** Arrives on the same private port as the edits undo is waiting for. */
+export function finishFrameSettle(win: Window, reqId: number) {
+  finishRequest(win, 'doop:settle-result', reqId, { type: 'doop:settle-result', reqId })
+}
+
+/** Hear what the runtime in `from()`'s window posts: its events, and the
+ *  replies to requests whoever sent them. `from` is read for each message,
+ *  so an iframe that has not loaded yet is heard once it has. */
+export function onFrameMessage(
+  from: () => Window | null | undefined,
+  handler: (message: FrameMessage) => void,
+): () => void {
+  listen()
+  const sub: FrameSubscription = { from, handler }
+  subscriptions.add(sub)
+  return () => {
+    subscriptions.delete(sub)
+  }
+}
+
+/** Tell a frame's runtime something; nothing happens without a window. A
+ *  frame is a sandboxed srcdoc with an opaque origin, so the target is '*'. */
+export function postToFrame(win: Window | null | undefined, message: EditorMessage, transfer?: Transferable[]) {
+  if (!win) return
+  if (transfer) win.postMessage(message, '*', transfer)
+  else win.postMessage(message, '*')
 }
 
 export function registerFrameWindow(frameId: string, win: Window) {
   windows.set(frameId, win)
-  if (outlines) win.postMessage({ type: 'doop:outlines', on: true }, '*')
+  if (outlines) postToFrame(win, { type: 'doop:outlines', on: true })
   changeListeners.get(frameId)?.forEach((cb) => cb())
 }
 
@@ -294,20 +353,35 @@ function subscribe(listeners: Map<string, Set<() => void>>, frameId: string, cb:
 
 /** Post `{ type, ...payload }` to the frame and resolve with its reply, or
  *  null when the frame is not registered or never answers. */
-export function requestFrame(
+export function requestFrame<K extends FrameRequestType>(
   frameId: string,
-  type: `doop:${string}`,
-  payload: Record<string, unknown>,
+  type: K,
+  payload: FrameRequests[K]['send'],
   timeoutMs = REPLY_TIMEOUT_MS,
-): Promise<Record<string, unknown> | null> {
+): Promise<FrameReply<K> | null> {
   const win = windows.get(frameId)
   if (!win) return Promise.resolve(null)
+  return askFrameWindow(win, type, payload, timeoutMs)
+}
+
+/** `requestFrame` to a window the caller holds itself (its own iframe, a
+ *  prototype screen), registered or not: null when it never answers. Every
+ *  request is numbered here, so two callers asking one frame the same
+ *  question never take each other's answers. */
+export function askFrameWindow<K extends FrameRequestType>(
+  win: Window,
+  type: K,
+  payload: FrameRequests[K]['send'],
+  timeoutMs = REPLY_TIMEOUT_MS,
+): Promise<FrameReply<K> | null> {
   listen()
   nextReq += 1
   const reqId = nextReq
   return new Promise((resolve) => {
-    pending.set(reqId, { win, replyType: `${type}-result`, resolve })
-    win.postMessage({ ...payload, type, reqId }, '*')
+    /* resolved only with a message of this request's reply type (finishRequest checks it) */
+    pending.set(reqId, { win, replyType: `${type}-result`, resolve: resolve as (reply: FrameMessage) => void })
+    /* TypeScript cannot follow one `K` through the spread; `payload` is K's own fields */
+    postToFrame(win, { ...payload, type, reqId } as EditorMessage)
     /* a frame that unloads mid-request would leave the promise hanging */
     window.setTimeout(() => {
       if (pending.delete(reqId)) resolve(null)
@@ -337,13 +411,51 @@ export async function snapshotFrame(frameId: string): Promise<FrameSnapshot | nu
 }
 
 /* the runtime's replies carry the element summary under `info` */
-function infoOf(reply: Record<string, unknown> | null): ElementInfo | null {
-  return reply && typeof reply.info === 'object' ? (reply.info as ElementInfo | null) : null
+function infoOf(reply: { info: ElementInfo | null } | null): ElementInfo | null {
+  return reply && typeof reply.info === 'object' ? reply.info : null
+}
+
+/** What ⌥ measures from the picked elements: their boxes (the primary's
+ *  first), the box around the primary, and what sits at the design point when
+ *  that is none of them. */
+export interface ElementMeasure {
+  rects: ElementInfo['rect'][]
+  parent: ElementInfo['rect']
+  over: ElementInfo['rect'] | null
+}
+
+/** Null when the selector no longer resolves or the frame is not mounted. */
+export async function measureElement(
+  frameId: string,
+  selector: string,
+  at: { x: number; y: number },
+  selected: string[],
+): Promise<ElementMeasure | null> {
+  const reply = await requestFrame(frameId, 'doop:measure', { selector, x: at.x, y: at.y, selected })
+  return reply?.measure ?? null
 }
 
 /** Computed properties of the element, or null when the selector no longer resolves. */
 export async function inspectElement(frameId: string, selector: string): Promise<ElementInfo | null> {
   return infoOf(await requestFrame(frameId, 'doop:inspect', { selector }))
+}
+
+export interface InspectedLayer {
+  selector: string
+  info: ElementInfo
+}
+
+export interface PickedLayerEdit {
+  selector: string
+  styles?: StylePatch
+  geometry?: GeometryEdit
+}
+
+export type PanelEditPhase = 'read' | 'apply' | 'begin' | 'preview' | 'commit' | 'cancel'
+
+export async function editPickedLayers(frameId: string, targets: PickedLayerEdit[], phase: PanelEditPhase) {
+  const reply = await requestFrame(frameId, 'doop:design-selection', { targets, phase })
+  return Array.isArray(reply?.layers) ? (reply.layers as InspectedLayer[]) : undefined
 }
 
 /** Write inline styles onto the element. The runtime saves the edited
@@ -360,14 +472,38 @@ export async function styleElement(
   return infoOf(await requestFrame(frameId, 'doop:style', { selector, styles, uniformText }))
 }
 
-/** Replace image content through the same live edit/undo path as styles. */
+/** The frame's own fill, as Figma's frame Fill: the root element that paints
+ *  the frame's background (`body`, or `html` when only the root is painted),
+ *  its computed colour and the inline value the Fill field binds tokens on. */
+export interface FrameFill {
+  selector: 'body' | 'html'
+  backgroundColor: string
+  /** a single image fill, edited as an element's is */
+  image: ElementInfo['image']
+  /** a gradient or layered image painted over the colour */
+  overlay: boolean
+  inline: Record<string, string>
+  /** the element's inline style uses the `background` shorthand */
+  shorthand: boolean
+  locked: boolean
+}
+
+/** Read the frame's fill, or null when the frame is not mounted. */
+export async function readFrameFill(frameId: string): Promise<FrameFill | null> {
+  const reply = await requestFrame(frameId, 'doop:root-fill', {})
+  return reply && typeof reply.fill === 'object' ? reply.fill : null
+}
+
+/** Replace image content through the same live edit/undo path as styles;
+ *  resolves with whether the frame took it. */
 export async function replaceElementImage(
   frameId: string,
   selector: string,
   image: NonNullable<ElementInfo['image']>,
   url: string,
-): Promise<ElementInfo | null> {
-  return infoOf(await requestFrame(frameId, 'doop:replace-image', { selector, image, url }))
+): Promise<boolean> {
+  const reply = await requestFrame(frameId, 'doop:replace-image', { selector, image, url })
+  return reply?.ok === true
 }
 
 /** One element with interactions, as the frame runtime reports it. */
@@ -381,7 +517,7 @@ export interface ScannedHotspot {
  *  including ones a script created; empty when the frame is not mounted. */
 export async function scanHotspots(frameId: string): Promise<ScannedHotspot[]> {
   const reply = await requestFrame(frameId, 'doop:proto-scan', {})
-  return Array.isArray(reply?.items) ? (reply.items as ScannedHotspot[]) : []
+  return Array.isArray(reply?.items) ? reply.items : []
 }
 
 /** Preview a whole scrub locally, then save once or restore its original CSS.
@@ -405,7 +541,7 @@ export async function formatElementText(
   command: TextFormatCommand,
 ): Promise<string[] | null> {
   const reply = await requestFrame(frameId, 'doop:text-format', { selectors, command })
-  return Array.isArray(reply?.selectors) ? (reply.selectors as string[]) : null
+  return Array.isArray(reply?.selectors) ? reply.selectors : null
 }
 
 /** The element's computed values for `properties`, or null when the selector
@@ -419,15 +555,12 @@ export async function computedStyles(
   { fromTextRun = false }: { fromTextRun?: boolean } = {},
 ): Promise<Record<string, string> | null> {
   const reply = await requestFrame(frameId, 'doop:computed', { selector, properties: [...properties], fromTextRun })
-  return reply && reply.values && typeof reply.values === 'object' ? (reply.values as Record<string, string>) : null
+  return reply && reply.values && typeof reply.values === 'object' ? reply.values : null
 }
 
 /** ⌘Y: draw every mounted frame (and any frame mounted later, through
  *  `outlinesOn`) as outlines. Nothing is saved. */
 export function setOutlines(on: boolean) {
   outlines = on
-  for (const win of windows.values()) win.postMessage({ type: 'doop:outlines', on }, '*')
-}
-export function outlinesOn() {
-  return outlines
+  for (const win of windows.values()) postToFrame(win, { type: 'doop:outlines', on })
 }

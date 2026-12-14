@@ -24,9 +24,10 @@ afterEach(() => {
 })
 
 describe('neutral-denylist check', () => {
-  it('allows only LICENSE and cursor-plugin/LICENSE', () => {
+  it('allows only LICENSE, cursor-plugin/LICENSE, and vscode-extension/LICENSE', () => {
     expect(isAllowedDenylistPath('LICENSE')).toBe(true)
     expect(isAllowedDenylistPath('cursor-plugin/LICENSE')).toBe(true)
+    expect(isAllowedDenylistPath('vscode-extension/LICENSE')).toBe(true)
     expect(isAllowedDenylistPath('src/LICENSE')).toBe(false)
     expect(isAllowedDenylistPath('README.md')).toBe(false)
   })

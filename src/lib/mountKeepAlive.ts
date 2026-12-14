@@ -73,13 +73,13 @@ export function getMountSnapshotUrl(frameId: string): string | null {
   return snapshotUrls.get(frameId) ?? null
 }
 
-export function setMountSnapshot(frameId: string, png: Blob): void {
+function setMountSnapshot(frameId: string, png: Blob): void {
   const old = snapshotUrls.get(frameId)
   if (old) URL.revokeObjectURL(old)
   snapshotUrls.set(frameId, URL.createObjectURL(png))
 }
 
-export function clearMountSnapshots(): void {
+function clearMountSnapshots(): void {
   for (const url of snapshotUrls.values()) URL.revokeObjectURL(url)
   snapshotUrls.clear()
 }

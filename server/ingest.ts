@@ -8,6 +8,7 @@ import { FrameLockedError, store } from './store.ts'
 import { PageFinishedError } from './pageState.ts'
 import * as actions from './actions.ts'
 import type { Frame } from '../shared/types.ts'
+import { placeInHead } from '../shared/htmlSlots.ts'
 import { MAX_FRAME_HTML_BYTES } from './limits.ts'
 
 /**
@@ -93,7 +94,7 @@ const SYNC_PAGE_META = 'doop-sync-page'
 /** Which key/page a synced frame belongs to: `<keyId>/<page>` or undefined.
  *  The marker carries the key's public id, never its secret — frame HTML is
  *  readable by everyone on the canvas. */
-export function syncFrameMarker(html: string): string | undefined {
+function syncFrameMarker(html: string): string | undefined {
   const encoded = html.match(
     new RegExp(`<meta\\s+name=["']${SYNC_PAGE_META}["']\\s+content=["']([^"']+)["']`, 'i'),
   )?.[1]
@@ -138,9 +139,7 @@ export function wrapSnapshotHtml(html: string, marker: string, baseUrl: string |
     `<meta name="${SYNC_PAGE_META}" content="${encodeURIComponent(marker)}">` +
     `<meta http-equiv="Content-Security-Policy" content="${SNAPSHOT_CSP}">` +
     (baseUrl ? `<base href="${escapeAttr(baseUrl)}">` : '')
-  const headMatch = out.match(/<head[^>]*>/i)
-  if (headMatch) out = out.replace(headMatch[0], headMatch[0] + inject)
-  else out = inject + out
+  out = placeInHead(out, inject)
   if (!/^\s*<!doctype/i.test(out)) out = '<!doctype html>\n' + out
   return out
 }

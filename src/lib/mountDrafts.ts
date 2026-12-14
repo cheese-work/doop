@@ -9,7 +9,7 @@
  */
 import { create } from 'zustand'
 
-export const MOUNT_DRAFTS_KEY = 'doop-mount-drafts-v1'
+const MOUNT_DRAFTS_KEY = 'doop-mount-drafts-v1'
 
 interface Persisted {
   drafts: Record<string, string>

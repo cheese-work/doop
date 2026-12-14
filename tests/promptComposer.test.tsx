@@ -12,20 +12,22 @@ import type { Canvas } from '../shared/types'
 
 const mocks = vi.hoisted(() => ({
   addCard: vi.fn(() => Promise.resolve({})),
+  uploadImageFrames: vi.fn<typeof import('../src/lib/frameClipboard').uploadImageFrames>().mockResolvedValue([]),
   agentAllowance: vi.fn(() => Promise.resolve({ used: 0, limit: 5, byoModel: false })),
+  agentRunners: vi.fn<() => Promise<import('../shared/agentRunner').AgentRunners>>(),
 }))
 vi.mock('../src/lib/api', () => ({
   api: {
     addCard: mocks.addCard,
     agentAllowance: mocks.agentAllowance,
     /* the composer's model picker lists the connections a task can run on */
-    agentRunners: () => Promise.resolve({ runners: [] }),
+    agentRunners: mocks.agentRunners,
   },
   ApiError: class ApiError extends Error {},
 }))
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
 vi.mock('../src/lib/auth', () => ({ authClient: { useSession: () => ({ data: { user: { id: 'alice' } } }) } }))
-vi.mock('../src/lib/frameClipboard', () => ({ uploadImageFrames: () => Promise.resolve([]) }))
+vi.mock('../src/lib/frameClipboard', () => ({ uploadImageFrames: mocks.uploadImageFrames }))
 vi.mock('../src/components/ChatPanel', () => ({ ChatPanel: () => null }))
 vi.mock('../src/components/MemoryPanel', () => ({ MemoryPanel: () => null }))
 vi.mock('../src/components/BridgeChat', () => ({ BridgeChat: () => null }))
@@ -77,6 +79,7 @@ async function press(key: string, init: KeyboardEventInit = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.agentRunners.mockImplementation(() => Promise.resolve({ runners: [] }))
   useStore.setState({
     canvas,
     panelTab: 'tasks',
@@ -85,7 +88,9 @@ beforeEach(() => {
     composerSend: null,
     flyTo: null,
     selectedId: null,
+    selectedIds: [],
     selectedElement: null,
+    selectedElements: [],
   })
 })
 
@@ -141,6 +146,63 @@ describe('the Agents tab composer', () => {
     await type('make it bolder')
     await press('Enter')
     expect(mocks.addCard).toHaveBeenCalledWith('c1', 'make it bolder', ['doop'], [], { frameId: 'f1' }, undefined)
+  })
+
+  it('scopes an element selection to its picked selectors and leaves the rest of the frame alone', async () => {
+    useStore.setState({ canvas: { ...canvas, frames: [frameOn(canvas.id, 'hero')] } })
+    useStore.getState().select('hero')
+    useStore.getState().pickElements('hero', ['#heading', '#subtitle'])
+    await render()
+    await type('increase the font size')
+    await press('Enter')
+    expect(mocks.addCard).toHaveBeenCalledWith(
+      canvas.id,
+      'increase the font size',
+      ['doop'],
+      [],
+      {
+        frameId: 'hero',
+        selector: '#subtitle',
+        additionalTargets: [{ frameId: 'hero', selector: '#heading' }],
+      },
+      undefined,
+    )
+  })
+
+  it('keeps the draft and attachment at 129 targets, then sends both at 128', async () => {
+    const ids = Array.from({ length: 129 }, (_, i) => `frame-${i}`)
+    useStore.setState({ canvas: { ...canvas, frames: ids.map((id) => frameOn(canvas.id, id)) } })
+    useStore.getState().selectMany(ids)
+    await render()
+    const draft = 'Match these frames to the reference'
+    await type(draft)
+    const reference = new File(['reference'], 'reference.png', { type: 'image/png' })
+    const clipboard = new DataTransfer()
+    clipboard.items.add(reference)
+    await act(async () => {
+      composer().dispatchEvent(new ClipboardEvent('paste', { clipboardData: clipboard, bubbles: true }))
+    })
+
+    await press('Enter')
+    expect(mocks.uploadImageFrames).not.toHaveBeenCalled()
+    expect(mocks.addCard).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('Select up to 128 targets per prompt.')
+    expect(composer().value).toBe(draft)
+    expect(container.querySelector('img[alt="reference.png"]')).toBeTruthy()
+
+    const allowed = ids.slice(0, 128)
+    await act(async () => useStore.getState().selectMany(allowed))
+    mocks.uploadImageFrames.mockResolvedValueOnce([frameOn(canvas.id, 'reference-frame')])
+    await press('Enter')
+    expect(mocks.uploadImageFrames).toHaveBeenCalledExactlyOnceWith(canvas.id, [reference], expect.anything())
+    expect(mocks.addCard).toHaveBeenCalledExactlyOnceWith(
+      canvas.id,
+      draft,
+      ['doop'],
+      ['reference-frame'],
+      { frameId: allowed.at(-1), additionalTargets: allowed.slice(0, -1).map((frameId) => ({ frameId })) },
+      undefined,
+    )
   })
 
   it('takes the keyboard on a focus request', async () => {
@@ -208,5 +270,19 @@ describe('the Agents tab composer', () => {
     useStore.setState({ canvas: null }) // a reconnect, not a navigation
     useStore.setState({ canvas: { ...canvas, frames: [frameOn('c1', 'delivered')] } as Canvas })
     expect(useStore.getState().flyTo).toMatchObject({ frameId: 'delivered' })
+  })
+
+  /* OpenAI ended the ChatGPT sign-in the composer would send to: anything
+     sent there fails, so it says so and points at the way back */
+  it('offers the reconnect when the picked connection is signed out', async () => {
+    mocks.agentRunners.mockImplementation(() =>
+      Promise.resolve({
+        runners: [{ provider: 'chatgpt', name: 'ChatGPT', model: 'gpt-6.2-sol', models: [], signedOut: true }],
+        default: 'chatgpt',
+      }),
+    )
+    await render()
+    expect(container.textContent).toContain('Your ChatGPT sign-in expired')
+    expect(Array.from(container.querySelectorAll('button')).some((b) => b.textContent === 'Reconnect')).toBe(true)
   })
 })

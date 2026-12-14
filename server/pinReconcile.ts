@@ -7,7 +7,7 @@
 import { getMulticaPort, releasePin, type MulticaStatus } from './framePins.ts'
 import { allPins, type Pin, type PinState } from './pinState.ts'
 
-export const T_RECONCILE_MS = 120_000
+const T_RECONCILE_MS = 120_000
 export type ReconcileOutcome = {
   cardRequestId: string
   state: PinState
@@ -16,7 +16,7 @@ export type ReconcileOutcome = {
   aborted?: boolean
   status?: MulticaStatus
 }
-export type StuckPin = { cardRequestId: string; state: PinState; ageMs: number }
+type StuckPin = { cardRequestId: string; state: PinState; ageMs: number }
 
 /** Test seam: runs between the `ref_status` read and the A2 call, where a slow publisher can still open the card. */
 export const reconcileHooks: { afterRead?: (cardRequestId: string, status: MulticaStatus) => Promise<void> | void } = {}

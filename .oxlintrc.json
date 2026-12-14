@@ -1,8 +1,8 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "unicorn"],
+  "plugins": ["typescript", "unicorn", "oxc"],
   "categories": {
-    "correctness": "off"
+    "correctness": "error"
   },
   "options": {
     "typeAware": true
@@ -16,59 +16,37 @@
     "desktop/src-tauri/target/",
     "desktop/src-tauri-chromium/target/",
     "public/figma-plugin/",
+    "public/cli/",
+    "cli/dist/",
+    "vscode-extension/out/",
+    "vscode-extension/dist/",
     "storybook-static/"
   ],
+  // The whole correctness category is on for every plugin above, so an oxlint upgrade's new correctness rules apply
+  // without a config change.
+  // `rules` lists only what the category leaves out (rules from other categories, and options it cannot set).
   "rules": {
-    "constructor-super": "error",
-    "for-direction": "error",
-    "getter-return": "error",
-    "no-async-promise-executor": "error",
+    // Off: 175 hits, nearly all `String(x ?? '')` on unknown request or tool input at the server's seams and
+    // `String(err.body.error ?? fallback)` in the UI, where the value is a string in practice; 114 are in tests.
+    "typescript/no-base-to-string": "off",
+    // Off: 145 hits, nearly all a store action picked by a selector, helpers destructured from a props or deps object,
+    // or `expect(mock.method)` in tests: functions typed with method syntax that never use `this`. The rest
+    // (`Element.prototype.matches`, `history.replaceState`) are kept to be called with `.apply` on purpose.
+    "typescript/unbound-method": "off",
+    // Off: its `for…of` case (`for (const a of [...el.attributes])`) drops the copy that lets a loop change what it
+    // walks: a live `el.attributes`, or a waiter set its callbacks edit. 38 hits, most of them that copy on purpose.
+    "unicorn/no-useless-spread": "off",
+    // A type guard such as `isTokenName(x): x is string` narrows a string that fails it to `never`, which the
+    // template still prints as the string it is.
+    "typescript/restrict-template-expressions": ["error", { "allowNever": true }],
+    // Spreading a string is how this code cuts text by code point (`[...name].slice(0, 80)`), on purpose.
+    "typescript/no-misused-spread": ["error", { "allow": [{ "from": "lib", "name": "string" }] }],
     "no-case-declarations": "error",
-    "no-class-assign": "error",
-    "no-compare-neg-zero": "error",
-    "no-cond-assign": "error",
-    "no-const-assign": "error",
-    "no-constant-binary-expression": "error",
-    "no-constant-condition": "error",
-    "no-control-regex": "error",
-    "no-debugger": "error",
-    "no-delete-var": "error",
-    "no-dupe-class-members": "error",
-    "no-dupe-else-if": "error",
-    "no-dupe-keys": "error",
-    "no-duplicate-case": "error",
     "no-empty": "error",
-    "no-empty-character-class": "error",
-    "no-empty-pattern": "error",
-    "no-empty-static-block": "error",
-    "no-ex-assign": "error",
-    "no-extra-boolean-cast": "error",
     "no-fallthrough": "error",
-    "no-func-assign": "error",
-    "no-global-assign": "error",
-    "no-import-assign": "error",
-    "no-invalid-regexp": "error",
-    "no-irregular-whitespace": "error",
-    "no-loss-of-precision": "error",
-    "no-misleading-character-class": "error",
-    "no-new-native-nonconstructor": "error",
-    "no-nonoctal-decimal-escape": "error",
-    "no-obj-calls": "error",
     "no-prototype-builtins": "error",
     "no-redeclare": "error",
     "no-regex-spaces": "error",
-    "no-self-assign": "error",
-    "no-setter-return": "error",
-    "no-shadow-restricted-names": "error",
-    "no-sparse-arrays": "error",
-    "no-this-before-super": "error",
-    "no-unassigned-vars": "error",
-    "no-unreachable": "error",
-    "no-unsafe-finally": "error",
-    "no-unsafe-negation": "error",
-    "no-unsafe-optional-chaining": "error",
-    "no-unused-labels": "error",
-    "no-unused-private-class-members": "error",
     "no-unused-vars": [
       "error",
       {
@@ -77,38 +55,20 @@
         "ignoreRestSiblings": true
       }
     ],
-    "no-useless-backreference": "error",
-    "no-useless-catch": "error",
-    "no-useless-escape": "error",
-    "no-with": "error",
     "preserve-caught-error": "error",
-    "require-yield": "error",
-    "use-isnan": "error",
-    "valid-typeof": "error",
     "no-array-constructor": "error",
-    "no-unused-expressions": "error",
     "typescript/ban-ts-comment": "error",
-    "typescript/no-duplicate-enum-values": "error",
     "typescript/no-empty-object-type": "error",
     "typescript/no-explicit-any": "error",
-    "typescript/no-extra-non-null-assertion": "error",
-    "typescript/no-misused-new": "error",
     "typescript/no-namespace": [
       "error",
       {
         "allowDeclarations": true
       }
     ],
-    "typescript/no-non-null-asserted-optional-chain": "error",
     "typescript/no-require-imports": "error",
-    "typescript/no-this-alias": "error",
     "typescript/no-unnecessary-type-constraint": "error",
-    "typescript/no-unsafe-declaration-merging": "error",
-    "typescript/no-unsafe-function-type": "error",
-    "typescript/no-wrapper-object-types": "error",
-    "typescript/prefer-as-const": "error",
-    "typescript/prefer-namespace-keyword": "error",
-    "typescript/triple-slash-reference": "error"
+    "typescript/no-unsafe-function-type": "error"
   },
   "overrides": [
     {
@@ -157,12 +117,6 @@
       "plugins": ["react"]
     },
     {
-      "files": ["src/**/*.{ts,tsx}", "server/**/*.ts", "shared/**/*.ts", "tests/**/*.ts"],
-      "rules": {
-        "typescript/no-floating-promises": "error"
-      }
-    },
-    {
       "files": ["scripts/**/*.{js,mjs}", "ios/scripts/**/*.{js,mjs}"],
       "globals": {
         "process": "readonly",
@@ -205,6 +159,17 @@
         "FileReader": "readonly",
         "Promise": "readonly",
         "MutationObserver": "readonly"
+      }
+    },
+    {
+      "files": [
+        "shared/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "server/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"
+      ],
+      "jsPlugins": ["./scripts/lint-import-boundaries.mjs"],
+      "rules": {
+        "boundaries/layers": "error"
       }
     }
   ]

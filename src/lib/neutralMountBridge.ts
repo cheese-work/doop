@@ -11,19 +11,19 @@ import { useStore } from './store'
 import { mountDraftKey, useMountDrafts } from './mountDrafts'
 
 export const MOUNT_PROTOCOL = 'doop-mount/v1'
-export const MOUNT_SELECTOR_PREFIX = 'mount:'
-export const MOUNT_META_NAME = 'doop-extension-mount'
+const MOUNT_SELECTOR_PREFIX = 'mount:'
+const MOUNT_META_NAME = 'doop-extension-mount'
 
 export type MountOwnership = 'LOCAL' | 'SHARED_COMPONENT' | 'REPEATED_INSTANCE' | 'SHARED_TOKEN' | 'COMPUTED'
 export type MountPropGroup = 'size_space' | 'visual' | 'typography' | 'text_layout'
-export type MountPropKind = 'text' | 'number' | 'color' | 'select'
-export type MountCapability = 'env' | 'playback'
+type MountPropKind = 'text' | 'number' | 'color' | 'select'
+type MountCapability = 'env' | 'playback'
 export type MountTheme = 'light' | 'dark'
-export type MountStackCategory = 'standard' | 'custom'
-export type MountStackArg = string | number | boolean | null
-export type MountStackArgs = Record<string, MountStackArg>
+type MountStackCategory = 'standard' | 'custom'
+type MountStackArg = string | number | boolean | null
+type MountStackArgs = Record<string, MountStackArg>
 
-export interface MountStackCatalogItem {
+interface MountStackCatalogItem {
   id: string
   name: string
   category: MountStackCategory
@@ -37,7 +37,7 @@ export interface MountStackCatalog {
   items: MountStackCatalogItem[]
 }
 
-export interface MountStackItem {
+interface MountStackItem {
   id: string
   catalogId: string
   name: string
@@ -48,12 +48,12 @@ export interface MountStackItem {
   editable: boolean
 }
 
-export interface MountEnvState {
+interface MountEnvState {
   theme: MountTheme
   fontScale: number
 }
 
-export interface MountPlaybackState {
+interface MountPlaybackState {
   paused: boolean
   rate: number
   frameTimeMs: number
@@ -73,7 +73,7 @@ export interface MountBounds {
   height: number
 }
 
-export type MountPropOrigin =
+type MountPropOrigin =
   'INLINE_LITERAL' | 'THEME_TOKEN' | 'INHERITED' | 'COMPONENT_DEFAULT' | 'LIVE_OVERRIDE' | 'COMPUTED'
 
 /** One candidate value for a prop: the active one wins, the others are shadowed and say why. */
@@ -87,7 +87,7 @@ export interface MountPropLayer {
   reason?: string
 }
 
-export interface MountPropProvenance {
+interface MountPropProvenance {
   origin: MountPropOrigin
   summary: string
   sourceRef?: string
@@ -142,7 +142,7 @@ export interface MountNode {
 }
 
 /** `OWNERSHIP_LOCKED`: the node is shared or computed. `VALIDATION_ERROR`: the value is not acceptable for a LOCAL prop. */
-export type MountRefusalCode = 'OWNERSHIP_LOCKED' | 'VALIDATION_ERROR'
+type MountRefusalCode = 'OWNERSHIP_LOCKED' | 'VALIDATION_ERROR'
 
 export interface MountRefusal {
   code?: MountRefusalCode
@@ -153,20 +153,20 @@ export interface MountRefusal {
   reason: string
 }
 
-export interface MountBadgePath {
+interface MountBadgePath {
   d: string
   fill?: string
   stroke?: string
 }
 
 /** A small icon the mount draws next to its frame's name: sanitized path data only, never markup. */
-export interface MountBadge {
+interface MountBadge {
   label: string
   viewBox: string
   paths: MountBadgePath[]
 }
 
-export interface MountSource {
+interface MountSource {
   filePath: string
   language: string
   content: string
@@ -177,7 +177,7 @@ export interface MountSource {
   applyEndpoint?: string
 }
 
-export type MountSourceStatus = 'idle' | 'applying' | 'applied' | 'error'
+type MountSourceStatus = 'idle' | 'applying' | 'applied' | 'error'
 
 export interface MountFrameState {
   url: string
@@ -284,7 +284,7 @@ const MAX_COMPONENT_IDS = 5000
 /* a PNG of a large frame at 3x, as base64 */
 const MAX_SNAPSHOT_CHARS = 64_000_000
 
-export const MOUNT_GROUPS: readonly { id: MountPropGroup; label: string }[] = [
+const MOUNT_GROUPS: readonly { id: MountPropGroup; label: string }[] = [
   { id: 'size_space', label: 'Size & Space' },
   { id: 'visual', label: 'Visual' },
   { id: 'typography', label: 'Typography' },
@@ -300,7 +300,7 @@ const MAX_BADGE_PATHS = 16
 const MAX_PATH_LENGTH = 4096
 
 /** A badge when every part is safe, else null: one bad path drops the whole icon rather than half-drawing it. */
-export function sanitizeBadge(v: unknown): MountBadge | null {
+function sanitizeBadge(v: unknown): MountBadge | null {
   if (!isObj(v) || typeof v.label !== 'string' || typeof v.viewBox !== 'string' || !Array.isArray(v.paths)) return null
   if (!VIEW_BOX.test(v.viewBox.trim()) || v.label.length > 80) return null
   if (v.paths.length === 0 || v.paths.length > MAX_BADGE_PATHS) return null
@@ -358,7 +358,7 @@ function isObj(v: unknown): v is Record<string, unknown> {
 }
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
-export function parseBounds(v: unknown): MountBounds | null {
+function parseBounds(v: unknown): MountBounds | null {
   if (!isObj(v) || !num(v.x) || !num(v.y) || !num(v.width) || !num(v.height)) return null
   return { x: v.x, y: v.y, width: v.width, height: v.height }
 }
@@ -500,7 +500,7 @@ const strings = (v: unknown, cap: number): string[] =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length > 0).slice(0, cap) : []
 
 /** One component, or null when it has no id or name. The rest falls back to a sensible default. */
-export function parseMountComponent(v: unknown): MountComponent | null {
+function parseMountComponent(v: unknown): MountComponent | null {
   if (!isObj(v) || typeof v.id !== 'string' || !v.id || typeof v.name !== 'string' || !v.name) return null
   const instanceNodeIds = strings(v.instanceNodeIds, MAX_COMPONENT_IDS)
   const instanceCount =
@@ -519,7 +519,7 @@ export function parseMountComponent(v: unknown): MountComponent | null {
 }
 
 /** The `components[]` of a message, or undefined when the field is absent (older mounts) or not a list. */
-export function parseMountComponents(v: unknown): MountComponent[] | undefined {
+function parseMountComponents(v: unknown): MountComponent[] | undefined {
   if (!Array.isArray(v)) return undefined
   const out: MountComponent[] = []
   const seen = new Set<string>()
@@ -838,7 +838,7 @@ export function findMountNode(nodes: readonly MountNode[], id: string | null): M
 }
 
 /** Replace one prop's value in a tree, sharing everything else. */
-export function withPropValue(nodes: MountNode[], nodeId: string, key: string, value: string | number): MountNode[] {
+function withPropValue(nodes: MountNode[], nodeId: string, key: string, value: string | number): MountNode[] {
   return nodes.map((node) => {
     if (node.id === nodeId) {
       const prop = node.props[key]
@@ -967,23 +967,6 @@ export function mountTextPropKey(node: MountNode | null): string | null {
   return null
 }
 
-/** Double-click on a selected text node: open its Inspector and focus the text field. */
-export function focusMountText(frameId: string): boolean {
-  const store = useStore.getState()
-  const key = mountTextPropKey(store.mountFrames[frameId]?.selectedNode ?? null)
-  if (!key) return false
-  store.setElementPanelOpen(true)
-  const focus = (tries: number) => {
-    const el = document.querySelector<HTMLInputElement>(`[data-testid="mount-prop-${key}"]`)
-    if (el) {
-      el.focus()
-      el.select?.()
-    } else if (tries > 0) setTimeout(() => focus(tries - 1), 50)
-  }
-  focus(10)
-  return true
-}
-
 /* ---- host runtime: registry, sending, receiving ---- */
 
 const windows = new Map<string, Window>()
@@ -997,7 +980,7 @@ const pendingSource = new Map<string, { frameId: string; filePath: string; conte
 const pendingSnapshots = new Map<string, { frameId: string; settle: (png: Blob | null) => void }>()
 
 /** How long a mount gets to answer `host:captureSnapshot` before the caller falls back. */
-export const MOUNT_SNAPSHOT_TIMEOUT_MS = 8_000
+const MOUNT_SNAPSHOT_TIMEOUT_MS = 8_000
 
 function base64ToBlob(base64: string, type: string): Blob | null {
   try {

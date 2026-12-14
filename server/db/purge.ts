@@ -44,8 +44,11 @@ export type PurgeArgs = {
 
 /** Thrown inside the transaction, before COMMIT, to roll back with a known reason. */
 class Refusal extends Error {
-  constructor(readonly reason: PurgeRefusal) {
+  readonly reason: PurgeRefusal
+
+  constructor(reason: PurgeRefusal) {
     super(`purge refused: ${reason}`)
+    this.reason = reason
   }
 }
 

@@ -6,6 +6,8 @@ import { join } from 'node:path'
 
 // The Gemini cloud worker is its own process with its own `app`; its routes are not the server's.
 const SEPARATE_PROCESS = new Set(['geminiCloudWorker.ts'])
+// `DOOP_TEST_HOOKS`-only `/test` routes and Express 5's `/{*splat}` SPA fallback are not deployed route groups.
+const NOT_DEPLOYED = new Set(['/test'])
 const CALL = /\bapp\.(?:get|post|put|patch|delete|all|use)\(\s*(?:\[\s*)?(['"`])(\/[^'"`]*)\1/g
 
 const walk = (dir) =>
@@ -24,9 +26,12 @@ export function groupOf(path) {
 export function routeGroups(serverDir = 'server') {
   const groups = new Set()
   for (const file of walk(serverDir)) {
-    for (const m of readFileSync(file, 'utf8').matchAll(CALL)) groups.add(groupOf(m[2]))
+    for (const m of readFileSync(file, 'utf8').matchAll(CALL)) {
+      const group = groupOf(m[2])
+      if (!group.startsWith('/{') && !NOT_DEPLOYED.has(group)) groups.add(group)
+    }
   }
-  return [...groups].sort()
+  return [...groups].sort((a, b) => a.localeCompare(b))
 }
 
 const listed = (routes) => new Set((routes?.groups ?? []).map((g) => g.group))

@@ -7,10 +7,10 @@ import { describe, expect, it } from 'vitest'
    content (and so must inherit the source page's authors) cannot keep saying `new` unnoticed. */
 const root = path.resolve(import.meta.dirname, '..')
 
-/** the text of each `createFrame(...)` call in a file, balanced to its closing paren */
+/** the text of each `createFrame(...)` call or `{ type: 'create-frame', ... }` command in a file */
 function calls(file: string): string[] {
   const src = fs.readFileSync(path.join(root, file), 'utf8')
-  const out: string[] = []
+  const hits: { index: number; text: string }[] = []
   for (const match of src.matchAll(/(?<!function )\bcreateFrame\(/g)) {
     const start = match.index! + match[0].length
     let depth = 1
@@ -19,9 +19,30 @@ function calls(file: string): string[] {
       if (src[i] === '(') depth++
       else if (src[i] === ')') depth--
     }
-    out.push(src.slice(start, i - 1))
+    hits.push({ index: match.index!, text: src.slice(start, i - 1) })
   }
-  return out
+  for (const match of src.matchAll(/type:\s*'create-frame'/g)) {
+    let depth = 0
+    let start = match.index!
+    while (start > 0) {
+      if (src[start] === '}') depth++
+      else if (src[start] === '{') {
+        if (depth === 0) break
+        depth--
+      }
+      start--
+    }
+    let end = match.index!
+    depth = 1
+    while (end < src.length && depth > 0) {
+      if (src[end] === '{') depth++
+      else if (src[end] === '}') depth--
+      end++
+    }
+    if (src.slice(Math.max(0, start - 40), start).includes('type CreateFrameCommand')) continue
+    hits.push({ index: match.index!, text: src.slice(start + 1, end - 1) })
+  }
+  return hits.sort((a, b) => a.index - b.index).map((h) => h.text)
 }
 
 /** the origin a call passes: the literal `new`, the `origin` a route computed, or a `copy` literal */
@@ -31,11 +52,14 @@ function originOf(call: string): string {
     .trim()
     .replace(/,\s*([}\]])/g, ' $1')
     .replace(/,$/, '')
-    /* the signed-in user id a REST route passes after the origin */
-    .replace(/, req\.user!\.id$/, '')
-  if (/\{ kind: 'new' \}$/.test(tail)) return 'new'
+    /* the signed-in user id passed after the origin */
+    .replace(/, (?:req\.user!\.id|command\.userId)$/, '')
+  if (/\borigin:\s*\{ kind: 'new' \}/.test(tail)) return 'new'
+  if (/\borigin:\s*\{ kind: 'copy'/.test(tail)) return 'copy'
+  if (/\borigin:\s*(?:command\.)?origin\b/.test(tail) || /,\s*origin(?:\s*,|\s*$)/.test(tail)) return 'origin'
+  if (tail.endsWith("{ kind: 'new' }")) return 'new'
   if (/\{ kind: 'copy'/.test(tail)) return 'copy'
-  if (/\borigin$/.test(tail)) return 'origin'
+  if (/\b(?:command\.)?origin$/.test(tail)) return 'origin'
   return `unknown: ${tail.slice(-60)}`
 }
 
@@ -43,16 +67,18 @@ function originOf(call: string): string {
  *  (or, for the REST route that takes it from the client, a computed `origin`). */
 const CALLERS: Record<string, string[]> = {
   'server/actions.ts': ['origin'], // the passthrough to the store hands on the origin its own caller declared
+  'server/agentApi.ts': ['new'],
+  'server/canvasWrites.ts': ['origin'], // forwards each command's declared origin to actions.createFrame
   'server/componentActions.ts': ['new'], // a component's main frame is new content
   'server/demo.ts': ['new'],
   'server/githubRecon.ts': ['new'],
-  'server/index.ts': ['origin', 'new', 'new'], // REST create (new, or copy when the client names copiedFrom); import; clone-from-url
+  'server/index.ts': ['origin', 'new'], // REST create (new, or copy when the client names copiedFrom); website import
   'server/ingest.ts': ['new'],
   'server/mcp.ts': ['new'],
   'server/meta.ts': ['new'],
   'server/resident.ts': ['new'],
   'server/seed.ts': ['new', 'new'],
-  'server/webpageImport.ts': ['new'],
+  'server/webpageImport.ts': ['origin', 'new'],
 }
 
 describe('createFrame callers declare their origin', () => {

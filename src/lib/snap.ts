@@ -12,7 +12,7 @@ import { MIN_FRAME_SIZE, movingEdges } from './frameResize'
  */
 
 /* how close (in screen px) an edge must be before it locks on */
-export const SNAP_PX = 8
+const SNAP_PX = 8
 
 export interface SnapGuide {
   /** 'v': vertical line at x=`at` spanning `from`..`to` in y; 'h': the converse */

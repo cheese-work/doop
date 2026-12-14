@@ -11,6 +11,7 @@ const addComment = vi.fn(async (_frameId: string, _input: Record<string, unknown
 vi.mock('../src/lib/api', () => ({
   api: {
     addComment: (...args: Parameters<typeof addComment>) => addComment(...args),
+    canvasPeople: vi.fn(async () => []),
     addCanvasComment: vi.fn(async () => ({})),
     replyComment: vi.fn(async () => ({})),
     resolveComment: vi.fn(async () => ({})),

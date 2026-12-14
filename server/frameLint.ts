@@ -90,7 +90,7 @@ export async function lintFrame(input: LintRenderInput, opts: LintOptions): Prom
       async (page) => {
         if (input.media) await page.emulateMediaFeatures(mediaFeatures(input.media))
         const loaded = await loadFrameInto(page, {
-          html: input.frame.html,
+          ...input.frame,
           width: viewport.width,
           height: viewport.height,
         })

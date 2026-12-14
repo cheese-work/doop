@@ -6,6 +6,7 @@ vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
   inheritedAuthors: () => [],
   saveCanvas: () => {},
+  refreshAssetRefs: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},
   saveActivity: () => {},
@@ -21,9 +22,10 @@ vi.mock('../server/db/persist.ts', () => ({
 }))
 
 import { buildMcpServer } from '../server/mcp.ts'
-import { execTool, RESIDENT_TOOL_NAMES } from '../server/resident.ts'
+import { execTool, newRunState, RESIDENT_TOOL_NAMES } from '../server/resident.ts'
 import { store } from '../server/store.ts'
 import * as actions from '../server/actions.ts'
+import { settleIdleStreams } from '../server/canvasWrites.ts'
 import * as propagation from '../server/propagation.ts'
 import { blankComponent } from '../server/components.ts'
 import {
@@ -40,9 +42,10 @@ import {
   syncComponent,
   updateComponent,
 } from '../server/componentActions.ts'
-import { COMPONENT_ATTR, INSTANCE_ATTR } from '../shared/components.ts'
 import { DEFAULT_ROLE_ID, roleName } from '../shared/agents.ts'
+import { renderedHtml } from './rendered.ts'
 import type { Actor } from '../shared/types.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 const OWNER = 'owner-soft-delete'
 const actor = { name: 'Tester', kind: 'user', color: '#000', clientId: 'x' } as unknown as Actor
@@ -50,7 +53,7 @@ const actor = { name: 'Tester', kind: 'user', color: '#000', clientId: 'x' } as 
 const doc = (body: string, css = '') =>
   `<!doctype html><html><head><style>${css}</style></head><body>${body}</body></html>`
 
-const framed = (id: string) => store.getFrame(id)!.html
+const framed = renderedHtml
 const current = (canvasId: string, id: string) => store.getComponents(canvasId).find((d) => d.id === id)!
 
 /** A Button, a Card built from it, and pages using each. */
@@ -63,7 +66,7 @@ function setup(pages = 6) {
     buttonMain.id,
     {
       html: doc(
-        `<button class="btn" ${COMPONENT_ATTR}="${button.id}"><span data-doop-prop="label">Buy</span></button>`,
+        `<button class="btn" ${DOOP_ATTR.component}="${button.id}"><span data-doop-prop="label">Buy</span></button>`,
         '.btn { padding: 8px; background: teal }',
       ),
     },
@@ -76,7 +79,7 @@ function setup(pages = 6) {
     cardMain.id,
     {
       html: doc(
-        `<div class="card" ${COMPONENT_ATTR}="${card.id}"><h2 data-doop-prop="title">Title</h2><doop-use component="Button" label="Inside"></doop-use></div>`,
+        `<div class="card" ${DOOP_ATTR.component}="${card.id}"><h2 data-doop-prop="title">Title</h2><doop-use component="Button" label="Inside"></doop-use></div>`,
         '.card { border: 1px solid }',
       ),
     },
@@ -95,7 +98,7 @@ function setup(pages = 6) {
 }
 
 const allHtml = (canvasId: string) =>
-  Object.fromEntries(store.getCanvas(canvasId)!.frames.map((frame) => [frame.id, frame.html]))
+  Object.fromEntries(store.getCanvas(canvasId)!.frames.map((frame) => [frame.id, framed(frame.id)]))
 
 afterEach(async () => {
   vi.restoreAllMocks()
@@ -144,7 +147,7 @@ describe('deleting a component', () => {
     const edited = framed(buttonMain.id).replace('class="btn"', 'class="btn stale-edit"')
     actions.updateFrame(buttonMain.id, { html: edited }, actor)
     expect(framed(buttonMain.id)).toContain('btn stale-edit')
-    expect(framed(buttonMain.id)).toContain(`${COMPONENT_ATTR}="${button.id}"`)
+    expect(framed(buttonMain.id)).toContain(`${DOOP_ATTR.component}="${button.id}"`)
     expect(propagation.pendingFrames(canvas.id)).toBe(0)
     await propagation.whenIdle()
 
@@ -168,7 +171,7 @@ describe('deleting a component', () => {
     actions.updateFrame(fresh.id, { html: doc(`${main.replace('Buy', 'Sell')}<p>pasted</p>`) }, actor)
     expect(current(canvas.id, button.id)).toBe(definition)
     expect(framed(fresh.id)).toContain('Sell')
-    expect(framed(fresh.id)).toContain(`${COMPONENT_ATTR}="${button.id}"`)
+    expect(framed(fresh.id)).toContain(`${DOOP_ATTR.component}="${button.id}"`)
     expect(actions.takeComponentIssues(fresh.id)).toEqual([])
   })
 
@@ -201,7 +204,7 @@ describe('deleting a component', () => {
     const before = framed(page.id)
     const compact = compactFrameHtml(store.getFrame(page.id)!)
     expect(compact).not.toContain('<doop-use')
-    expect(compact).toContain(INSTANCE_ATTR)
+    expect(compact).toContain(DOOP_ATTR.instance)
     actions.updateFrame(page.id, { html: compact }, actor)
     expect(framed(page.id)).toBe(before)
     expect(actions.takeComponentIssues(page.id)).toEqual([])
@@ -238,7 +241,7 @@ describe('deleting a component', () => {
       /was deleted/,
     )
     changeInstances(canvas.id, page.id, [{ instanceId, detach: true }], actor)
-    expect(framed(page.id)).not.toContain(` ${INSTANCE_ATTR}="`)
+    expect(framed(page.id)).not.toContain(` ${DOOP_ATTR.instance}="`)
     expect(framed(page.id)).toContain('data-doop-detached-from')
     expect(framed(page.id)).toContain('Go 0')
   })
@@ -346,7 +349,7 @@ describe('restoring a component', () => {
     const def = current(canvas.id, button.id)
     expect(def.mainFrameId).not.toBeNull()
     expect(def.mainFrameId).not.toBe(buttonMain.id)
-    expect(framed(def.mainFrameId!)).toContain(`${COMPONENT_ATTR}="${button.id}"`)
+    expect(framed(def.mainFrameId!)).toContain(`${DOOP_ATTR.component}="${button.id}"`)
     expect(framed(def.mainFrameId!)).toContain('Buy')
     expect(def.template).toContain('btn')
     expect(framed(frames[0]!.id)).toBe(before)
@@ -408,7 +411,7 @@ describe('detaching every instance', () => {
     await propagation.whenIdle()
     expect(Math.max(...perTurn.values())).toBe(1)
     const direct = framed(frames[0]!.id)
-    expect(direct).not.toContain(` ${INSTANCE_ATTR}="${button.id}"`)
+    expect(direct).not.toContain(` ${DOOP_ATTR.instance}="${button.id}"`)
     expect(direct).toContain(`data-doop-detached-from="${button.id}.`)
     expect(direct).toContain('Go 0')
     expect(deletedComponentsInUse(canvas)).toEqual([])
@@ -428,7 +431,7 @@ describe('detaching every instance', () => {
       { start: true },
     )
     expect(actions.isFrameMidStream(streaming.id)).toBe(true)
-    expect(framed(streaming.id)).toContain(` ${INSTANCE_ATTR}="${button.id}"`)
+    expect(framed(streaming.id)).toContain(` ${DOOP_ATTR.instance}="${button.id}"`)
 
     let visits = 0
     const immediate = globalThis.setImmediate
@@ -441,8 +444,8 @@ describe('detaching every instance', () => {
     await propagation.whenIdle()
 
     /* everything else is done, the queue is empty, and the request is kept, not dropped */
-    expect(framed(frames[2]!.id)).not.toContain(` ${INSTANCE_ATTR}="${button.id}"`)
-    expect(framed(streaming.id)).toContain(` ${INSTANCE_ATTR}="${button.id}"`)
+    expect(framed(frames[2]!.id)).not.toContain(` ${DOOP_ATTR.instance}="${button.id}"`)
+    expect(framed(streaming.id)).toContain(` ${DOOP_ATTR.instance}="${button.id}"`)
     expect(propagation.pendingFrames(canvas.id)).toBe(0)
     expect(propagation.deferredFrames()).toContain(streaming.id)
     const settled = visits
@@ -452,7 +455,7 @@ describe('detaching every instance', () => {
 
     actions.appendFrameHtml(streaming.id, '<p>last</p></body></html>', agent, { done: true })
     await propagation.whenIdle()
-    expect(framed(streaming.id)).not.toContain(` ${INSTANCE_ATTR}="${button.id}"`)
+    expect(framed(streaming.id)).not.toContain(` ${DOOP_ATTR.instance}="${button.id}"`)
     expect(framed(streaming.id)).toContain(`data-doop-detached-from="${button.id}.`)
     expect(framed(streaming.id)).toContain('Streamed')
     expect(propagation.deferredFrames()).toEqual([])
@@ -472,11 +475,11 @@ describe('detaching every instance', () => {
     )
     detachAllInstances(canvas.id, 'Button', actor)
     await propagation.whenIdle()
-    expect(framed(streaming.id)).toContain(` ${INSTANCE_ATTR}="${button.id}"`)
+    expect(framed(streaming.id)).toContain(` ${DOOP_ATTR.instance}="${button.id}"`)
 
-    actions.expireIdleStreams(Date.now() + 60 * 60_000)
+    await settleIdleStreams(Date.now() + 60 * 60_000)
     await propagation.whenIdle()
-    expect(framed(streaming.id)).not.toContain(` ${INSTANCE_ATTR}="${button.id}"`)
+    expect(framed(streaming.id)).not.toContain(` ${DOOP_ATTR.instance}="${button.id}"`)
     expect(framed(streaming.id)).toContain('Left')
     expect(propagation.deferredFrames()).toEqual([])
   })
@@ -486,7 +489,7 @@ describe('detaching every instance', () => {
     await propagation.whenIdle()
     detachAllInstances(canvas.id, 'Button', actor)
     await propagation.whenIdle()
-    expect(framed(frames[0]!.id)).not.toContain(` ${INSTANCE_ATTR}="${button.id}"`)
+    expect(framed(frames[0]!.id)).not.toContain(` ${DOOP_ATTR.instance}="${button.id}"`)
     expect(current(canvas.id, button.id).status ?? 'active').toBe('active')
     expect(catalog(canvas).find((entry) => entry.name === 'Button')!.instances).toBe(0)
   })
@@ -571,20 +574,7 @@ describe('agents', () => {
     await propagation.whenIdle()
     const before = allHtml(canvas.id)
     const resident = actions.resolveActor({ name: roleName(DEFAULT_ROLE_ID), kind: 'agent' })
-    const runState = {
-      mutatedFrames: new Set<string>(),
-      sourceFrames: new Set<string>(),
-      verificationFrames: new Set<string>(),
-      verifiedFrames: new Set<string>(),
-      seenVerified: new Set<string>(),
-      rewriteDrafts: new Map<string, string>(),
-      vision: false,
-      imagesGenerated: 0,
-      repliedThreads: new Set<string>(),
-      awaitingThreads: new Set<string>(),
-      tokenWrites: 0,
-      arrangeWrites: 0,
-    }
+    const runState = newRunState()
     const call = (name: string, input: unknown) => ({ type: 'tool_use' as const, id: 't1', name, input })
 
     const deleted = await execTool(call('delete_component', { component: 'Button' }), canvas.id, resident, runState)

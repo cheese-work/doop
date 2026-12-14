@@ -18,6 +18,8 @@ vi.mock('../src/components/AgentKeys', () => ({ AgentKeys: () => null }))
 vi.mock('../src/components/Webhooks', () => ({ Webhooks: () => null }))
 vi.mock('../src/components/FontLibrary', () => ({ FontLibrary: () => null }))
 vi.mock('../src/components/CustomAgents', () => ({ CustomAgents: () => null }))
+vi.mock('../src/components/Skills', () => ({ Skills: () => null }))
+vi.mock('../src/components/ConnectedAgents', () => ({ ConnectedAgents: () => null }))
 vi.mock('../src/components/DashShell', () => ({ AccountMenu: () => null }))
 import { Settings } from '../src/pages/Settings'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true

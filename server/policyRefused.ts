@@ -2,13 +2,15 @@ import type { Frame } from '../shared/types.ts'
 
 /** A refused write. A separate type: the store's `undefined` means "not found". */
 export class PolicyRefused extends Error {
-  constructor(
-    readonly op: string,
-    readonly reason: string,
-    /** `policy_refused` unless a subclass names its own refusal (`page_finished`) */
-    readonly code: string = 'policy_refused',
-  ) {
+  readonly op: string
+  readonly reason: string
+  /** `policy_refused` unless a subclass names its own refusal (`page_finished`) */
+  readonly code: string
+  constructor(op: string, reason: string, code: string = 'policy_refused') {
     super(`${code}: ${op}: ${reason}`)
+    this.op = op
+    this.reason = reason
+    this.code = code
   }
 }
 

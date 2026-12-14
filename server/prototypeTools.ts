@@ -3,7 +3,14 @@ import * as actions from './actions.ts'
 import { NO_OPEN_PAGE } from './store.ts'
 import { PageFinishedError } from './pageState.ts'
 import { canvasPages, defaultWritePageId, framePageId } from '../shared/pages.ts'
-import { actionString, flowStartFrame, prototypeLinks, targetsFrame, triggerString } from '../shared/prototype.ts'
+import {
+  actionString,
+  flowStartFrame,
+  overlayValues,
+  prototypeLinks,
+  targetsFrame,
+  triggerString,
+} from '../shared/prototype.ts'
 import type { Actor, Canvas, CanvasPageInfo } from '../shared/types.ts'
 
 /**
@@ -38,6 +45,7 @@ export function prototypeReport(canvas: Canvas) {
       on: triggerString(link.interaction),
       action: actionString(link.interaction),
       ...(targetsFrame(link.interaction) ? { targetName: names.get(link.interaction.target) ?? null } : {}),
+      ...(Object.keys(overlayValues(link.interaction)).length ? { overlay: overlayValues(link.interaction) } : {}),
       transition: link.interaction.transition,
       duration: link.interaction.duration,
       ...(link.problem ? { problem: link.problem } : {}),

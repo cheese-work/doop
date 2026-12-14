@@ -14,12 +14,12 @@ import type { PageFinding, PageFrameInput, PageRule } from './frameLint.ts'
 /** The most candidate subtrees one frame reports. A frame over it is `capped`; `evaluate` skips it and says so. */
 export const SUBTREE_HASH_CAP = 5000
 /** Identical subtrees needed on the page before the rule speaks. */
-export const REPEAT_THRESHOLD = 3
+const REPEAT_THRESHOLD = 3
 
 const SKIPPED_TAGS = new Set(['head', 'script', 'style', 'template', 'noscript'])
 const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
 
-export interface RepeatedEntry {
+interface RepeatedEntry {
   /** hash of the normalized subtree */
   hash: string
   /** index into `entries` of the nearest candidate ancestor, or -1 */

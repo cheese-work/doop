@@ -57,7 +57,7 @@ function unsafe(text: string) {
 }
 
 /** The path (and query) to append to the upstream, or null when the request must be refused. */
-export function upstreamTarget(url: string): string | null {
+function upstreamTarget(url: string): string | null {
   const queryAt = url.indexOf('?')
   const path = queryAt === -1 ? url : url.slice(0, queryAt)
   const query = queryAt === -1 ? '' : url.slice(queryAt)
@@ -113,9 +113,9 @@ mountProxy.use((req, res) => {
   const upstream = new URL(base + target)
   const send = upstream.protocol === 'https:' ? httpsRequest : httpRequest
   const headers = headersFrom(req.headers, REQUEST_HEADERS)
-  /* express.json already consumed a JSON body; send it again. Any other body is still a stream. */
+  /* Express 5's express.json no longer sets req._body; once it consumes a JSON stream, req.readableEnded is true. */
   let body: Buffer | undefined
-  if (req.method === 'POST' && (req as { _body?: boolean })._body) {
+  if (req.method === 'POST' && req.readableEnded && req.is('json')) {
     body = Buffer.from(JSON.stringify(req.body))
     headers['content-length'] = String(body.length)
   } else if (req.method === 'POST' && req.headers['content-length']) {
@@ -153,6 +153,6 @@ mountProxy.use((req, res) => {
     if (!res.writableFinished) upstreamReq.destroy()
   })
   if (body) upstreamReq.end(body)
-  else if (req.method === 'POST') req.pipe(upstreamReq)
+  else if (req.method === 'POST' && !req.readableEnded) req.pipe(upstreamReq)
   else upstreamReq.end()
 })

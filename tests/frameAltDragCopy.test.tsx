@@ -84,9 +84,9 @@ it('an ⌥⇧ drag of a frame creates its copy with the source page as the origi
   act(() => {
     window.dispatchEvent(pointer('pointermove', { altKey: true, shiftKey: true, clientX: 60, clientY: 40 }))
   })
+  act(() => {
+    window.dispatchEvent(pointer('pointerup', { altKey: true, shiftKey: true, clientX: 60, clientY: 40 }))
+  })
   expect(createFrame).toHaveBeenCalledTimes(1)
   expect(createFrame.mock.calls[0]![2]).toEqual([{ canvasId: 'c1', pageId: 'first' }])
-  act(() => {
-    window.dispatchEvent(pointer('pointerup', { clientX: 60, clientY: 40 }))
-  })
 })

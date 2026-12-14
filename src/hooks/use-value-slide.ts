@@ -20,13 +20,13 @@ export function slidePosition(value: number, [min, max]: readonly [number, numbe
 
 /** where a drag of `fraction` of the track's width takes `start`, unsnapped; a value
  *  `origin` already held past the range is not pulled back into it */
-export function slideRaw(start: number, fraction: number, [min, max]: readonly [number, number], origin = start) {
+function slideRaw(start: number, fraction: number, [min, max]: readonly [number, number], origin = start) {
   const raw = start + fraction * (max - min)
   return Math.min(Math.max(max, origin), Math.max(Math.min(min, origin), raw))
 }
 
 /** `raw` on the step's grid, kept inside what `slideRaw` allows */
-export function snapSlide(raw: number, step: number, [min, max]: readonly [number, number], origin: number) {
+function snapSlide(raw: number, step: number, [min, max]: readonly [number, number], origin: number) {
   const snapped = Math.round(raw / step) * step
   return Number(Math.min(Math.max(max, origin), Math.max(Math.min(min, origin), snapped)).toFixed(4))
 }

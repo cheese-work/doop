@@ -39,7 +39,7 @@ const sh = (cmd: string, args: string[], cwd: string) =>
 beforeAll(async () => {
   root = await mkdtemp(path.join(tmpdir(), 'admit-root-'))
   upstream = path.join(root, 'upstream')
-  await sh('git', ['init', '-q', upstream], root)
+  sh('git', ['init', '-q', upstream], root)
   const commit = (m: string) => {
     sh('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', m], upstream)
     return sh('git', ['rev-parse', 'HEAD'], upstream)

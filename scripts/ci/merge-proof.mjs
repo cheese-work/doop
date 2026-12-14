@@ -139,7 +139,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log('merge-proof FAIL evidence unreadable: usage: merge-proof.mjs <pr number>')
     process.exit(1)
   }
-  mergeProof({ pr, api: realApi }).then(({ ok, line }) => {
+  void mergeProof({ pr, api: realApi }).then(({ ok, line }) => {
     console.log(line)
     process.exit(ok ? 0 : 1)
   })

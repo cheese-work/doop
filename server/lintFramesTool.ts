@@ -20,7 +20,7 @@ import { lintFrame } from './frameLint.ts'
 import { scanPage, type PageScan } from './frameLintPageScan.ts'
 
 /** The whole call, from the first line of the handler to the reply. The SDK's default request timeout is 60 s. */
-export const FRAME_LINT_DEADLINE_MS = 45_000
+const FRAME_LINT_DEADLINE_MS = 45_000
 /** Frames rendered at the same time; the gate admits two background pages at most. */
 const PARALLEL_FRAMES = 2
 /** The second viewport of every frame, plan "lint_frames v1". */
@@ -58,8 +58,8 @@ export interface LintFramesInput {
 
 /** Size limits of the whole-page rule scan (plan S3p): a frame over the first is skipped, a page over the second is
  *  not scanned. Both are by size alone, never by time. */
-export const PAGE_SCAN_MAX_FRAME_CHARS = 1_500_000
-export const PAGE_SCAN_MAX_PAGE_CHARS = 10_000_000
+const PAGE_SCAN_MAX_FRAME_CHARS = 1_500_000
+const PAGE_SCAN_MAX_PAGE_CHARS = 10_000_000
 /** The scan stops at T0 + this fraction of the deadline: 15 s of 45 s. */
 const PAGE_SCAN_BUDGET = 15 / 45
 
@@ -175,8 +175,8 @@ export async function runLintFrames(input: LintFramesInput): Promise<AssembledLi
     giveUpTimer = setTimeout(resolve, untilT0(GIVE_UP_WAITING))
   })
 
-  const results: Array<LintRowInput | undefined> = new Array(window.frames.length)
-  const started: boolean[] = new Array(window.frames.length).fill(false)
+  const results: Array<LintRowInput | undefined> = Array.from({ length: window.frames.length })
+  const started: boolean[] = Array.from({ length: window.frames.length }, () => false)
   let next = 0
   const worker = async (): Promise<void> => {
     for (;;) {

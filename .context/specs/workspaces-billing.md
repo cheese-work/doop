@@ -68,8 +68,8 @@ canceled+incomplete_expired → canceled, else inactive.
 
 ## Tests
 
-`tests/workspaces.test.ts` (billing off: membership, access over REST and WS, moves, roles,
-invites accepted at signup, restart, delete) and `tests/billing.test.ts` (billing on: 402 gating,
+`tests/workspaces.server.test.ts` (billing off: membership, access over REST and WS, moves, roles,
+invites accepted at signup, restart, delete) and `tests/billing.server.test.ts` (billing on: 402 gating,
 signed webhook activates/cancels, plan catalogue).
 
 ## Deliberately not done

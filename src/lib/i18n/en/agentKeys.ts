@@ -27,4 +27,19 @@ export const agentKeys = {
   revokeConfirmTitle: 'Revoke “{name}”?',
   revokeConfirmDescription: 'Agents using it lose access immediately.',
   revokeConfirm: 'Revoke key',
+
+  connectedTitle: 'Connected agents',
+  connectedDescription:
+    'Agents you signed in through the browser, such as Claude Code, Codex or Cursor. Each one acts as you until it is disconnected. Disconnecting signs it out at once; it can connect again by asking you to approve it.',
+  connectedLoadFailed: 'Your connected agents could not be loaded',
+  connectedDisconnectFailed: 'That agent could not be disconnected',
+  connectedUsed: 'connected {connected} · last used {used}',
+  disconnect: 'Disconnect',
+  disconnectAria: 'Disconnect {name}',
+  noConnectedRow: 'None connected',
+  noConnectedNote: 'An agent shows up here once you approve it in the browser.',
+  disconnectConfirmTitle: 'Disconnect “{name}”?',
+  disconnectConfirmDescription:
+    'Its access and refresh tokens stop working immediately. To use it again, connect it again and approve it.',
+  disconnectConfirm: 'Disconnect',
 } as const

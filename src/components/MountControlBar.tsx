@@ -22,7 +22,7 @@ function scaleLabel(scale: number): string {
  * Select / Interact, a compact segmented control: the first cluster of the floating bar above the selected
  * frame. An unselected frame shows nothing (its bar is not drawn).
  */
-export function MountModeToggle({ frameId }: { frameId: string }) {
+function MountModeToggle({ frameId }: { frameId: string }) {
   const interact = useStore((s) => s.mountFrames[frameId]?.interact ?? false)
   const set = (next: boolean) =>
     useStore
@@ -139,7 +139,7 @@ const menuItem = (active: boolean) =>
   )
 
 /** Resize a mounted frame to a preset width, as an undoable edit like the Inspector's W field. */
-export function applyMountWidth(frame: Frame, width: number) {
+function applyMountWidth(frame: Frame, width: number) {
   if (frame.width === width) return
   const patch = { width }
   recordUpdate(frame.id, { width: frame.width }, patch)
