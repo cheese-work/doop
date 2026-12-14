@@ -58,7 +58,10 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
     const url = `${fixtureUrl('neutralMountPage.html')}${query}`
     await page.evaluate((frame) => window.mountHarness.seed(frame), frameFor(url))
     await page.locator('[data-testid="neutral-extension-mount"]').waitFor()
-    await page.waitForFunction(() => (window.mountHarness.state().mount?.nodes?.length ?? 0) > 0)
+    await page.waitForFunction((expectedUrl) => {
+      const mount = window.mountHarness.state().mount
+      return mount?.url === expectedUrl && mount.ready && mount.nodes.length > 0
+    }, url)
   }
 
   it('1 & 2: Design | Code tabs preserve unsent drafts with dirty dot, synced line gutter, active line & collapsible Diff', async () => {
@@ -81,10 +84,10 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
     expect(initialLines).toBeGreaterThanOrEqual(3)
 
     /* Type multi-line source so editor can scroll and verify gutter scroll sync + active line update */
-    const manyLines = Array.from({ length: 20 }, (_, i) => `row ${i + 1}${i === 1 ? ' updated' : ''}`).join('\n')
+    const manyLines = Array.from({ length: 100 }, (_, i) => `row ${i + 1}${i === 1 ? ' updated' : ''}`).join('\n')
     await editor.fill(manyLines)
     expect(await page.locator('[data-testid="mount-tab-code-dirty"]').count()).toBe(1)
-    expect(await page.locator('[data-testid="mount-source-line-number"]').count()).toBe(20)
+    expect(await page.locator('[data-testid="mount-source-line-number"]').count()).toBe(100)
 
     /* Move caret to line 1 with real keyboard input -> active line highlight updates to 1 */
     await editor.focus()
@@ -150,6 +153,9 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
     await page.locator('[data-testid="mount-env-theme"]').click()
     await page.locator('[data-testid="mount-env-scale-1.5"]').click()
     const frameLoc = page.frameLocator('[data-testid="neutral-extension-mount"]')
+    await expect
+      .poll(async () => frameLoc.locator('#title').evaluate(() => (window as unknown as { lastEnv?: unknown }).lastEnv))
+      .toMatchObject({ type: 'host:setEnv', fontScale: 1.5 })
     await expect
       .poll(async () => frameLoc.locator('#title').evaluate((el) => getComputedStyle(el).fontSize))
       .toBe('36px')

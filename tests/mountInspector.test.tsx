@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '../src/components/ui/tooltip'
@@ -33,6 +33,11 @@ const makeNode = (over: Partial<MountNode> = {}): MountNode => ({
   children: [],
   ...over,
 })
+
+function TestInspector() {
+  const [tab, setTab] = useState<'design' | 'code'>('design')
+  return <MountInspector frameId="f1" nodeId="title" onClose={() => {}} tab={tab} onTabChange={setTab} />
+}
 
 describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline text overlay', () => {
   let root: Root
@@ -81,11 +86,31 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     })
   }
 
+  it('requires explicit shared edit opt-in and can lock again', async () => {
+    const shared = makeNode({ ownership: 'SHARED_COMPONENT', usedInCount: 4 })
+    useStore.getState().patchMountFrame('f1', { nodes: [shared], selectedNode: shared })
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <TestInspector />
+        </TooltipProvider>,
+      ),
+    )
+    const button = () =>
+      Array.from(container.querySelectorAll('button')).find((el) => el.textContent?.includes('Edit shared')) ?? null
+    expect(container.querySelector<HTMLInputElement>('[data-testid="mount-prop-padding"]')?.disabled).toBe(true)
+    click(button())
+    expect(container.textContent).toContain('Editing shared')
+    expect(container.querySelector<HTMLInputElement>('[data-testid="mount-prop-padding"]')?.disabled).toBe(false)
+    click(Array.from(container.querySelectorAll('button')).find((el) => el.textContent === 'Lock again') ?? null)
+    expect(container.querySelector<HTMLInputElement>('[data-testid="mount-prop-padding"]')?.disabled).toBe(true)
+  })
+
   it('switches between Design and Code tabs, preserves unsent source draft, and shows unsaved dot on Code tab', async () => {
     await act(async () => {
       root.render(
         <TooltipProvider>
-          <MountInspector frameId="f1" nodeId="title" onClose={() => {}} />
+          <TestInspector />
         </TooltipProvider>,
       )
     })

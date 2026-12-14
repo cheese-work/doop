@@ -91,6 +91,7 @@ export interface MountNode {
   kind: string
   sourceRef?: string
   bounds: MountBounds
+  padding?: { top: number; right: number; bottom: number; left: number }
   ownership: MountOwnership
   usedInCount: number
   props: Record<string, MountProp>
@@ -129,6 +130,7 @@ export interface MountSource {
   highlightLine: number | null
   sha256: string
   readOnly: boolean
+  modified?: boolean
   applyEndpoint?: string
 }
 
@@ -182,8 +184,8 @@ export type HostToMount =
   | { type: 'host:requestTree' }
   | { type: 'host:hitTest'; x: number; y: number; mode: 'hover' | 'select' }
   | { type: 'host:select'; nodeId: string | null }
-  | { type: 'host:setProp'; reqId: string; nodeId: string; key: string; value: string | number }
-  | { type: 'host:reset'; nodeId?: string; key?: string }
+  | { type: 'host:setProp'; reqId: string; nodeId: string; key: string; value: string | number; allowShared?: boolean }
+  | { type: 'host:reset'; nodeId?: string; key?: string; filePath?: string }
   | { type: 'host:requestSource'; nodeId?: string; filePath?: string }
   | { type: 'host:applySource'; reqId: string; filePath: string; content: string; baseSha256: string }
   | { type: 'host:setEnv'; theme?: MountTheme; fontScale?: number }
@@ -390,6 +392,20 @@ export function parseMountNode(v: unknown, budget = { left: MAX_NODES }, depth =
     children,
   }
   if (typeof v.sourceRef === 'string') node.sourceRef = v.sourceRef
+  const p = v.padding
+  if (
+    isObj(p) &&
+    num(p.top) &&
+    num(p.right) &&
+    num(p.bottom) &&
+    num(p.left) &&
+    p.top >= 0 &&
+    p.right >= 0 &&
+    p.bottom >= 0 &&
+    p.left >= 0
+  ) {
+    node.padding = { top: p.top, right: p.right, bottom: p.bottom, left: p.left }
+  }
   return node
 }
 
@@ -450,6 +466,7 @@ export function parseMountMessage(data: unknown): MountToHost | null {
         highlightLine: num(data.highlightLine) && data.highlightLine >= 1 ? Math.floor(data.highlightLine) : null,
         sha256: data.sha256,
         readOnly: data.readOnly === true,
+        ...(typeof data.modified === 'boolean' ? { modified: data.modified } : {}),
         ...(typeof data.applyEndpoint === 'string' ? { applyEndpoint: data.applyEndpoint } : {}),
       }
     }
@@ -477,11 +494,11 @@ export function parseMountMessage(data: unknown): MountToHost | null {
       }
     }
     case 'mount:env': {
-      const env = parseEnvState(data)
+      const env = parseEnvState(data.env ?? data)
       return env ? { type: 'mount:env', ...env } : null
     }
     case 'mount:playback': {
-      const playback = parsePlaybackState(data)
+      const playback = parsePlaybackState(data.playback ?? data)
       return playback ? { type: 'mount:playback', ...playback } : null
     }
     case 'mount:tree': {
@@ -605,9 +622,9 @@ export function clientToFramePoint(
 }
 
 /** A node is editable only when it is the one place a change lands. Anything else is refused up front. */
-export function mountEditRefusal(node: MountNode, key: string): MountRefusal | null {
+export function mountEditRefusal(node: MountNode, key: string, allowShared = false): MountRefusal | null {
   const prop = node.props[key]
-  if (node.ownership !== 'LOCAL') {
+  if (node.ownership !== 'LOCAL' && !(allowShared && node.ownership === 'SHARED_COMPONENT')) {
     return {
       nodeId: node.id,
       key,
@@ -700,18 +717,26 @@ export function setMountProp(
   nodeId: string,
   key: string,
   value: string | number,
+  allowShared = false,
 ): MountRefusal | null {
   const st = useStore.getState().mountFrames[frameId]
   const node = st ? findMountNode(st.nodes, nodeId) : null
   if (!node) return null
-  const refusal = mountEditRefusal(node, key)
+  const refusal = mountEditRefusal(node, key, allowShared)
   if (refusal) {
     useStore.getState().patchMountFrame(frameId, { refusal })
     return refusal
   }
   const reqId = `req-${++reqCounter}`
   pending.set(reqId, { frameId, nodeId, key, value })
-  sendToMount(frameId, { type: 'host:setProp', reqId, nodeId, key, value })
+  sendToMount(frameId, {
+    type: 'host:setProp',
+    reqId,
+    nodeId,
+    key,
+    value,
+    ...(allowShared && node.ownership === 'SHARED_COMPONENT' ? { allowShared: true } : {}),
+  })
   return null
 }
 
@@ -860,6 +885,9 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         ...(msg.playback ? { playback: msg.playback } : {}),
       })
       sendToMount(frameId, { type: 'host:requestTree' })
+      // A response from the previous document may have arrived during reload.
+      // Refresh source from the newly ready document even if one is cached.
+      sendToMount(frameId, { type: 'host:requestSource', ...(st.selectedId ? { nodeId: st.selectedId } : {}) })
       return
     case 'mount:source': {
       const sameFile = st.source?.filePath === msg.filePath
@@ -871,6 +899,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
           highlightLine: msg.highlightLine,
           sha256: msg.sha256,
           readOnly: msg.readOnly,
+          ...(msg.modified !== undefined ? { modified: msg.modified } : {}),
           ...(msg.applyEndpoint ? { applyEndpoint: msg.applyEndpoint } : {}),
         },
         ...(sameFile ? {} : { sourceStatus: 'idle', sourceMessage: null, sourceDiff: null }),
@@ -907,7 +936,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
     case 'mount:tree': {
       if (msg.revision < st.revision) return
       const selectedNode = findMountNode(msg.nodes, st.selectedId) ?? st.selectedNode
-      store.patchMountFrame(frameId, { ready: true, revision: msg.revision, nodes: msg.nodes, selectedNode })
+      store.patchMountFrame(frameId, { revision: msg.revision, nodes: msg.nodes, selectedNode })
       return
     }
     case 'mount:selection': {

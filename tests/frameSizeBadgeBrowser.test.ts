@@ -76,4 +76,29 @@ describe.skipIf(!findBrowserPath())('frame size badge', { timeout: 30_000 }, () 
     })
     expect(top).toEqual({ onBadge: true, underneath: true })
   })
+
+  it('pans an offscreen layer row into view while keeping zoom', async () => {
+    await page.goto(fixtureUrl('rulers.html?layers'))
+    await page.waitForFunction(() => !!window.rulersHarness)
+    await page.evaluate(
+      (frames) =>
+        window.rulersHarness.seed({
+          id: 'c',
+          name: 'Pan',
+          frames,
+          pages: [{ id: 'first', name: 'Main' }],
+          createdAt: 0,
+          updatedAt: 0,
+        }),
+      [frame('far', 4000, 200)],
+    )
+    await page.evaluate(() => window.rulersHarness.viewport({ x: 100, y: 100, zoom: 0.5 }))
+    await page.waitForSelector('[data-row-key="far"]')
+    await page.click('[data-row-key="far"]')
+    await page.waitForFunction(() => window.rulersHarness.state().viewport.y < -1000)
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    const viewport = await page.evaluate(() => window.rulersHarness.state().viewport)
+    expect(viewport.zoom).toBe(0.5)
+    expect(Math.abs(viewport.y + 4100 * viewport.zoom - 380)).toBeLessThan(5)
+  }, 60_000)
 })

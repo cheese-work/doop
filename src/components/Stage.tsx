@@ -240,6 +240,44 @@ export function Stage({
   const [labelLayer, setLabelLayer] = useState<HTMLDivElement | null>(null)
   const zoomLabelRef = useRef<HTMLSpanElement>(null)
   const setViewport = useStore((s) => s.setViewport)
+  useEffect(() => {
+    let raf = 0
+    const pan = (event: Event) => {
+      const el = ref.current
+      if (!el) return
+      const box = (event as CustomEvent<{ x: number; y: number; width: number; height: number }>).detail
+      const vp = useStore.getState().viewport
+      const inset = insetsRef.current
+      const left = inset.left,
+        right = el.clientWidth - inset.right,
+        top = inset.top,
+        bottom = el.clientHeight - inset.bottom
+      const x = box.x * vp.zoom + vp.x,
+        y = box.y * vp.zoom + vp.y
+      if (
+        x >= left + 24 &&
+        y >= top + 24 &&
+        x + box.width * vp.zoom <= right - 24 &&
+        y + box.height * vp.zoom <= bottom - 24
+      )
+        return
+      const targetX = (left + right) / 2 - (box.x + box.width / 2) * vp.zoom
+      const targetY = (top + bottom) / 2 - (box.y + box.height / 2) * vp.zoom
+      cancelAnimationFrame(raf)
+      const start = performance.now()
+      raf = requestAnimationFrame(function step(now) {
+        const t = Math.min(1, (now - start) / 300)
+        const k = 1 - Math.pow(1 - t, 3)
+        setViewport({ x: vp.x + (targetX - vp.x) * k, y: vp.y + (targetY - vp.y) * k, zoom: vp.zoom })
+        if (t < 1) raf = requestAnimationFrame(step)
+      })
+    }
+    window.addEventListener('doop:pan-to-layer', pan)
+    return () => {
+      window.removeEventListener('doop:pan-to-layer', pan)
+      cancelAnimationFrame(raf)
+    }
+  }, [setViewport])
   const canvas = usePageCanvas()
   const activePageId = useStore((s) => s.activePageId)
   /* a page with a colour of its own paints the stage, dots in its contrast */
