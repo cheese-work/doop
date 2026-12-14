@@ -1,0 +1,116 @@
+/**
+ * Keep-alive for hidden mount frames.
+ *
+ * Hiding a frame must not unmount a live mount's iframe: that destroys the page's state and makes the
+ * next Show reload it from scratch (with its loading shimmer). Instead a hidden mount frame stays
+ * mounted, hidden by CSS and paused, for as long as it is among the `MOUNT_KEEP_ALIVE_MAX` most
+ * recently hidden. Past that cap the oldest is released, and the last snapshot taken when it was
+ * hidden stands in for it until its page has loaded again.
+ */
+import { sendToMount, requestMountSnapshot, setMountPlayback } from './neutralMountBridge'
+import { useStore } from './store'
+
+/** The most hidden mount frames that keep a live iframe at once. */
+export const MOUNT_KEEP_ALIVE_MAX = 6
+
+export interface KeepAlivePool {
+  /** mount frames that have been on screen this session, so there is a live page to keep */
+  seen: readonly string[]
+  /** hidden mount frames still holding their iframe, most recently hidden first */
+  alive: readonly string[]
+}
+
+export const EMPTY_KEEP_ALIVE: KeepAlivePool = { seen: [], alive: [] }
+
+export interface KeepAliveFrame {
+  id: string
+  hidden: boolean
+  /** the frame declares a mount */
+  mount: boolean
+}
+
+/**
+ * The pool after this render's frames. Pure; returns `pool` itself when nothing changed, so it can drive
+ * a set-state-during-render without looping.
+ */
+export function reduceKeepAlive(
+  pool: KeepAlivePool,
+  frames: readonly KeepAliveFrame[],
+  max = MOUNT_KEEP_ALIVE_MAX,
+): KeepAlivePool {
+  const seen = new Set(pool.seen)
+  let alive = [...pool.alive]
+  const mountIds = new Set<string>()
+  for (const f of frames) {
+    if (!f.mount) continue
+    mountIds.add(f.id)
+    if (!f.hidden) {
+      seen.add(f.id)
+      alive = alive.filter((id) => id !== f.id)
+    } else if (seen.has(f.id) && !alive.includes(f.id)) {
+      alive.unshift(f.id)
+    }
+  }
+  /* a frame that is gone, or no longer a mount, has nothing to keep */
+  for (const id of [...seen]) if (!mountIds.has(id)) seen.delete(id)
+  alive = alive.filter((id) => mountIds.has(id))
+  /* past the cap the oldest is released; showing it again loads it fresh */
+  for (const id of alive.splice(max)) seen.delete(id)
+  const same =
+    seen.size === pool.seen.length &&
+    pool.seen.every((id) => seen.has(id)) &&
+    alive.length === pool.alive.length &&
+    alive.every((id, i) => id === pool.alive[i])
+  return same ? pool : { seen: [...seen], alive }
+}
+
+/* ---- snapshots: what stands in for a released frame ---- */
+
+const snapshotUrls = new Map<string, string>()
+
+/** The object URL of the last snapshot taken of this frame, or null. */
+export function getMountSnapshotUrl(frameId: string): string | null {
+  return snapshotUrls.get(frameId) ?? null
+}
+
+export function setMountSnapshot(frameId: string, png: Blob): void {
+  const old = snapshotUrls.get(frameId)
+  if (old) URL.revokeObjectURL(old)
+  snapshotUrls.set(frameId, URL.createObjectURL(png))
+}
+
+export function clearMountSnapshots(): void {
+  for (const url of snapshotUrls.values()) URL.revokeObjectURL(url)
+  snapshotUrls.clear()
+}
+
+/* ---- hide / show ---- */
+
+/** frames that were playing when hidden, so Show resumes exactly those */
+const resumeOnShow = new Set<string>()
+
+/** The frame was hidden: pause its page so it costs nothing, and keep a snapshot in case it is released. */
+export function suspendMountFrame(frameId: string): void {
+  const st = useStore.getState().mountFrames[frameId]
+  if (!st) return
+  if (!st.playback.paused) resumeOnShow.add(frameId)
+  if (st.capabilities.includes('playback')) setMountPlayback(frameId, { paused: true })
+  else sendToMount(frameId, { type: 'host:setPlayback', paused: true })
+  void requestMountSnapshot(frameId, 1).then((png) => {
+    if (png) setMountSnapshot(frameId, png)
+  })
+}
+
+/** The frame is shown again: resume what was playing. Nothing reloads. */
+export function resumeMountFrame(frameId: string): void {
+  if (!resumeOnShow.delete(frameId)) return
+  const st = useStore.getState().mountFrames[frameId]
+  if (st?.capabilities.includes('playback')) setMountPlayback(frameId, { paused: false })
+  else sendToMount(frameId, { type: 'host:setPlayback', paused: false })
+}
+
+/** Test seam. */
+export function resetMountKeepAliveForTests(): void {
+  resumeOnShow.clear()
+  clearMountSnapshots()
+}
