@@ -616,6 +616,8 @@ export interface SourceRef {
   boundsPx: BoundsPx
   imageWidthPx: number
   imageHeightPx: number
+  /** the layer selector the comment was pinned with (`mount:<nodeId>` on a live mount); absent for a rendered preview */
+  selector?: string
 }
 
 /** A comment pinned to a specific element inside a frame, to a frame as a
