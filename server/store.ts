@@ -16,6 +16,7 @@ import * as persist from './db/persist.ts'
 import { exclusive, isPinned, pinHooks } from './pinState.ts'
 import { assertWritable, FrameLockedError, PolicyRefused, type WriteContext } from './writePolicy.ts'
 import { assertPagesOpen, restoring } from './pageState.ts'
+import type { PageAuthorInput } from './db/persist.ts'
 import type { LinkAccess } from '../shared/canvasRole.ts'
 import { MAX_GUIDES } from '../shared/guides.ts'
 import { remapFrameTargets } from '../shared/prototype.ts'
@@ -138,6 +139,31 @@ type PageCopy = {
   pages: CanvasPageInfo[]
   frames: Frame[]
   guides: CanvasGuide[]
+}
+
+/**
+ * The ledger identity of a writer (CHE-7064 D1.5). The kind comes from the write context, never from
+ * client text: an agent is an `agent` only when Multica vouched for its task (`verified` with an
+ * agent and a task id); any other agent is `unknown`, and nothing it claimed is recorded.
+ */
+function pageAuthorOf(
+  ctx: WriteContext,
+): Pick<PageAuthorInput, 'kind' | 'agentId' | 'taskId' | 'provider' | 'model' | 'userId'> {
+  if (ctx.kind === 'system') return { kind: 'system' }
+  if (ctx.kind === 'user') return { kind: 'user', userId: ctx.userId }
+  if (ctx.verified && ctx.agentId && ctx.taskId) {
+    return { kind: 'agent', agentId: ctx.agentId, taskId: ctx.taskId, provider: ctx.provider, model: ctx.model }
+  }
+  return { kind: 'unknown' }
+}
+
+/** Append the writer to each page's ledger. The row waits for the journal commit, so an undone
+ *  operation never leaves a writer behind; at commit it is queued in the same tick, ahead of the frame save's run. */
+function recordWriter(ctx: WriteContext, canvasId: string, frameId: string, pageIds: string[]) {
+  const who = pageAuthorOf(ctx)
+  for (const pageId of new Set(pageIds)) {
+    afterCommit(() => persist.appendPageAuthor({ ...who, canvasId, pageId, frameId, source: 'write' }))
+  }
 }
 
 const names = (pages: CanvasPageInfo[]) => pages.map((page) => page.name)
@@ -447,6 +473,12 @@ class Store {
       loading: this.loading.size,
       held: this.holds.size,
     }
+  }
+
+  /** Boot, once, after init: every page that holds frames and has no ledger row gets one `legacy`
+   *  `unknown` row (CHE-7064 D1.5). Idempotent. Returns how many rows it wrote. */
+  backfillPageAuthors(): Promise<number> {
+    return persist.backfillPageAuthors([...this.canvases.values()])
   }
 
   /** The dashboard row for one canvas. `viewerId` decides only whether the
@@ -1613,6 +1645,8 @@ class Store {
     if (!pageId) throw new NoOpenPageError()
     if (!canvasPages(c).some((page) => page.id === pageId)) return undefined
     assertWritable(ctx, 'create_frame', { canvas: c, pageIds: [pageId], html: input.html })
+    const frameId = nanoid(10)
+    recordWriter(ctx, canvasId, frameId, [pageId])
     const frames = pageFrames(c, pageId)
     const now = Date.now()
     // auto-place: to the right of the right-most frame
@@ -1620,7 +1654,7 @@ class Store {
     const x = input.x ?? at.x
     const y = input.y ?? at.y
     const frame: Frame = {
-      id: nanoid(10),
+      id: frameId,
       canvasId,
       pageId,
       name: input.name,
@@ -1741,6 +1775,14 @@ class Store {
     const designChanged =
       !opts.annotation && DESIGN_KEYS.some((key) => patch[key] !== undefined && patch[key] !== frame[key])
     requireBoundary('store.updateFrame')
+    recordWriter(
+      ctx,
+      frame.canvasId,
+      frame.id,
+      patch.pageId !== undefined
+        ? [framePageId(this.canvases.get(frame.canvasId)!, frame), patch.pageId]
+        : [framePageId(this.canvases.get(frame.canvasId)!, frame)],
+    )
     const before = inTransaction() ? frameState(frame) : undefined
     /* a frame moved to another page lands in front there, as Figma does */
     if (patch.pageId !== undefined && patch.pageId !== frame.pageId && patch.z === undefined)
@@ -1972,6 +2014,7 @@ class Store {
     if (idx === -1) return undefined
     requireBoundary('store.deleteFrame')
     assertWritable(ctx, 'delete_frame', { canvas: c, frame: c.frames[idx]!, pageIds: [framePageId(c, c.frames[idx]!)] })
+    recordWriter(ctx, canvasId, frameId, [framePageId(c, c.frames[idx]!)])
     const [frame] = c.frames.splice(idx, 1)
     const deletedAt = Date.now()
     frame!.deletedAt = deletedAt

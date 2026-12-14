@@ -11,7 +11,8 @@ import {
   type ScopedRendererClient,
   type ThemeMode,
 } from './api'
-import { externalRendererFrameSize } from './cooperUi'
+import type { ExternalRendererSchemaVersion } from './externalRendererContract'
+import { externalRendererFrameSize } from './externalRendererUi'
 import { renderPreviewsSequentially } from './rendererSyncSequence'
 import { frameCenterPosition, stageViewportSize } from './framePlacement'
 import { useStore, type ExternalRendererStatus } from './store'
@@ -58,6 +59,7 @@ export class ExternalRendererController {
   private pollTimer: ReturnType<typeof setTimeout> | null = null
   private abortController: AbortController | null = null
   private frameIdsByPreviewId = new Map<string, string>()
+  private workerSchemaVersion: ExternalRendererSchemaVersion | null = null
 
   private state: ExternalRendererSnapshot = {
     status: 'idle',
@@ -177,6 +179,7 @@ export class ExternalRendererController {
     try {
       const [health, catalog] = await Promise.all([client.health(), client.previews()])
       if (this.getActiveCanvasId() !== canvasId) return
+      this.workerSchemaVersion = health.schemaVersion
       const nextPreviewId = catalog.previews.some((p) => p.previewId === this.state.selectedPreviewId)
         ? this.state.selectedPreviewId
         : (catalog.previews[0]?.previewId ?? '')
@@ -238,17 +241,24 @@ export class ExternalRendererController {
     const storeGen = store.bumpExternalRendererGeneration()
 
     try {
+      const preloadedHealth = this.workerSchemaVersion ? null : await client.health()
+      if (preloadedHealth) {
+        if (gen !== this.opGen || this.getActiveCanvasId() !== canvasId) return false
+        this.workerSchemaVersion = preloadedHealth.schemaVersion
+      }
+      const wireVersion = this.workerSchemaVersion ?? RENDERER_SCHEMA_VERSION
       const [tokens, render, health] = await Promise.all([
         client.getTokens(),
         client.render({
-          schemaVersion: RENDERER_SCHEMA_VERSION,
+          schemaVersion: wireVersion,
           previewId: targetPreviewId,
           themeMode: targetTheme,
           changedFiles: [],
         }),
-        client.health(),
+        preloadedHealth ? Promise.resolve(preloadedHealth) : client.health(),
       ])
       if (gen !== this.opGen || this.getActiveCanvasId() !== canvasId) return false
+      this.workerSchemaVersion = health.schemaVersion
       if (!hasCompleteFileDigests(render)) {
         const msg = 'Render response is missing per-file SHA-256 digests required for safe overrides.'
         this.emit({ status: 'error', message: msg, busy: false })
@@ -369,6 +379,8 @@ export class ExternalRendererController {
     try {
       const [tokens, health, catalog] = await Promise.all([client.getTokens(), client.health(), client.previews()])
       if (gen !== this.opGen || this.getActiveCanvasId() !== canvasId) return false
+      const wireVersion = health.schemaVersion
+      this.workerSchemaVersion = wireVersion
       if (catalog.previews.length === 0) {
         const msg = 'No previews available from external renderer.'
         this.emit({ previews: [], status: 'error', message: msg, busy: false })
@@ -391,7 +403,7 @@ export class ExternalRendererController {
         async (preview) => ({
           preview,
           render: await client.render({
-            schemaVersion: RENDERER_SCHEMA_VERSION,
+            schemaVersion: wireVersion,
             previewId: preview.previewId,
             themeMode: targetTheme,
             changedFiles: [],
@@ -567,6 +579,7 @@ export class ExternalRendererController {
     try {
       const health = await client.health()
       if (gen !== this.opGen || this.getActiveCanvasId() !== canvasId) return
+      this.workerSchemaVersion = health.schemaVersion
       if (health.lastReloadOk === false) {
         const msg = health.lastReloadError || 'Worker reload failed'
         this.emit({ status: 'stale', message: msg })
@@ -588,7 +601,7 @@ export class ExternalRendererController {
         targets.map(async (target) => ({
           ...target,
           rendered: await client.render({
-            schemaVersion: RENDERER_SCHEMA_VERSION,
+            schemaVersion: health.schemaVersion,
             previewId: target.previewId,
             themeMode: activeTheme,
             changedFiles: [],
@@ -671,6 +684,7 @@ export class ExternalRendererController {
     this.abortController = null
     this.inFlight = false
     this.pendingPoll = false
+    this.workerSchemaVersion = null
     const toClear = new Set<string>(this.frameIdsByPreviewId.values())
     for (const id of this.state.frameIds) toClear.add(id)
     if (this.state.frameId) toClear.add(this.state.frameId)
