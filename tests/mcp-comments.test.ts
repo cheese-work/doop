@@ -125,6 +125,68 @@ describe('get_comments MCP tool', () => {
     }
   })
 
+  it('returns the full annotation payload (layer, rect, arrow) with sourceRef intact, and documents the kinds', async () => {
+    const ref = {
+      file: 'ui/Buttons.kt',
+      line: 42,
+      composable: 'PrimaryButton',
+      nodeId: 'n-button',
+      boundsPx: { left: 20, top: 100, right: 220, bottom: 148 },
+      imageWidthPx: 400,
+      imageHeightPx: 800,
+    }
+    const layer = comment({
+      id: 'a1',
+      at: 1,
+      annotation: {
+        kind: 'layer',
+        nodeId: 'n-button',
+        label: 'PrimaryButton',
+        bounds: { x: 20, y: 100, width: 200, height: 48 },
+        sourceRef: ref,
+      },
+    })
+    const rect = comment({
+      id: 'a2',
+      at: 2,
+      annotation: {
+        kind: 'rect',
+        rect: { x: 0, y: 90, width: 60, height: 30 },
+        overlappingNodes: [
+          { nodeId: 'n-button', name: 'PrimaryButton', sourceRef: ref },
+          { nodeId: 'n-card', name: 'Card' },
+        ],
+      },
+    })
+    const arrow = comment({
+      id: 'a3',
+      at: 3,
+      annotation: {
+        kind: 'arrow',
+        from: { x: 300, y: 400 },
+        to: { x: 30, y: 110 },
+        targetNode: { nodeId: 'n-button', name: 'PrimaryButton', sourceRef: ref },
+      },
+    })
+    const plain = comment({ id: 'a4', at: 4 })
+    vi.spyOn(actions, 'getComments').mockReturnValue([plain, arrow, rect, layer])
+    const { client, close } = await connect()
+    try {
+      const { parsed } = await callComments(client, { canvas_id: CANVAS.id })
+      const byId = Object.fromEntries((parsed as ElementComment[]).map((c) => [c.id, c]))
+      expect(byId.a1!.annotation).toEqual(layer.annotation)
+      expect(byId.a2!.annotation).toEqual(rect.annotation)
+      expect(byId.a3!.annotation).toEqual(arrow.annotation)
+      expect(byId.a4!.annotation).toBeUndefined()
+      const { tools } = await client.listTools()
+      const description = tools.find((t) => t.name === 'get_comments')!.description ?? ''
+      for (const word of ['annotation', 'layer', 'rect', 'arrow', 'overlappingNodes', 'targetNode', 'sourceRef'])
+        expect(description).toContain(word)
+    } finally {
+      await close()
+    }
+  })
+
   it('returns stored comments newest first with full metadata and replies', async () => {
     const reply = comment({ id: 'm2', text: 'Agreed', from: 'bob', at: 2, parentId: 'm1' })
     const root = comment({

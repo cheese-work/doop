@@ -5,7 +5,8 @@
 import type { PlainMessageKey } from './i18n'
 
 export type DrawingTool = 'rectangle' | 'circle' | 'path' | 'text' | 'frame'
-export type Tool = 'select' | 'hand' | 'zoom' | 'comment' | DrawingTool
+/** `arrow` points a comment at a layer of a mount frame; it draws nothing of its own. */
+export type Tool = 'select' | 'hand' | 'zoom' | 'comment' | 'arrow' | DrawingTool
 
 export function isDrawingTool(tool: Tool): tool is DrawingTool {
   return tool === 'rectangle' || tool === 'circle' || tool === 'path' || tool === 'text' || tool === 'frame'
@@ -21,6 +22,7 @@ export const TOOLS: { id: Tool; label: PlainMessageKey; key: string }[] = [
   { id: 'path', label: 'canvas.toolPath', key: 'P' },
   { id: 'text', label: 'canvas.toolText', key: 'T' },
   { id: 'comment', label: 'canvas.toolComment', key: 'C' },
+  { id: 'arrow', label: 'canvas.toolArrow', key: 'A' },
   /* only while Z is held, no rail button (Stage.tsx) */
   { id: 'zoom', label: 'canvas.toolZoom', key: 'Z' },
 ]
@@ -36,6 +38,8 @@ export type PointerAction =
   | 'comment'
   /** start a comment pinned to the canvas at the pointer */
   | 'comment-canvas'
+  /** drag an arrow annotation onto a mount frame */
+  | 'annotate'
   /** zoom in on a click (out with ⌥), or onto the box a drag draws */
   | 'zoom'
   /** draw an element, on the background or inside a frame */
@@ -60,6 +64,8 @@ export function resolvePointerAction({ tool, target, button, pointerType, spaceH
   if (tool === 'hand' || spaceHeld) return 'pan'
   if (tool === 'zoom') return 'zoom'
   if (isDrawingTool(tool)) return 'draw'
+  /* the Arrow points at a frame's layer; on the bare canvas it has nothing to point at */
+  if (tool === 'arrow') return target === 'frame' ? 'annotate' : 'none'
   /* a finger on the background pans: touch has no space bar, and one-finger
      pan is how phones move around. The Comment tool is the exception — a tap
      is how a phone places a comment; the stage still pans a finger that

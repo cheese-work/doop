@@ -59,7 +59,12 @@ import {
 import { normalizePageBackground } from '../shared/pageBackground.ts'
 import { MAX_STACK_WRITES, type StackWrite } from '../shared/frameStack.ts'
 import { normalizeRotation } from '../shared/frameRotation.ts'
-import { parseOptionalSourceRef, parseResolveBody, type CommentAnchorInput } from '../shared/comments.ts'
+import {
+  parseOptionalAnnotation,
+  parseOptionalSourceRef,
+  parseResolveBody,
+  type CommentAnchorInput,
+} from '../shared/comments.ts'
 import type { LocaleConfig } from '../shared/locales.ts'
 import { FIRST_CANVAS_PATH, SIGNUP_PARAM, parseSignupMethod } from '../shared/firstCanvas.ts'
 import { localAgentRouter, handleLocalAgentMcp, wake as wakeUserWork } from './localAgent.ts'
@@ -3421,9 +3426,21 @@ async function storeComment<T>(
 app.post('/api/frames/:id/comments', async (req, res) => {
   const frame = requireFrame(req, res, req.params.id, 'comment')
   if (!frame) return
-  const { selector, elementId, snippet, text, x, y, elementOrigin, sourceRef: rawSourceRef } = req.body ?? {}
+  const {
+    selector,
+    elementId,
+    snippet,
+    text,
+    x,
+    y,
+    elementOrigin,
+    sourceRef: rawSourceRef,
+    annotation,
+  } = req.body ?? {}
   const parsedSourceRef = parseOptionalSourceRef(rawSourceRef)
   if (!parsedSourceRef.ok) return res.status(400).json({ error: parsedSourceRef.error })
+  const parsedAnnotation = parseOptionalAnnotation(annotation)
+  if (!parsedAnnotation.ok) return res.status(400).json({ error: `invalid annotation: ${parsedAnnotation.error}` })
   if (refuseAgentMention(req, res, frame.canvasId, String(text ?? ''))) return
   /* a comment that @mentions a resident agent is a new command to the team,
      so it's metered like a card; plain comments and replies stay free */
@@ -3437,7 +3454,17 @@ app.post('/api/frames/:id/comments', async (req, res) => {
   const stored = await storeComment(res, req.user!.id, gate, () =>
     actions.addElementComment(
       req.params.id,
-      { selector, elementId, snippet, text: String(text ?? ''), x, y, elementOrigin, sourceRef: parsedSourceRef.value },
+      {
+        selector,
+        elementId,
+        snippet,
+        text: String(text ?? ''),
+        x,
+        y,
+        elementOrigin,
+        sourceRef: parsedSourceRef.value,
+        annotation: parsedAnnotation.value,
+      },
       req.user!.name,
       req.user!.id,
     ),

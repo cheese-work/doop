@@ -1,4 +1,4 @@
-import type { SourceRef } from '../../shared/types'
+import type { CommentAnnotation, SourceRef } from '../../shared/types'
 
 /** What a Comment-tool click pinned to: the probe's answer (an HTML element, a rendered preview or a mount layer). */
 export interface CommentAnchorHit {
@@ -8,6 +8,8 @@ export interface CommentAnchorHit {
   point?: { x: number; y: number }
   rect: { x: number; y: number }
   sourceRef?: SourceRef
+  /** the box or arrow a mount-frame annotation drew, or the layer it picked */
+  annotation?: CommentAnnotation
 }
 
 export interface CommentPayload {
@@ -19,6 +21,7 @@ export interface CommentPayload {
   y: number
   elementOrigin?: { x: number; y: number }
   sourceRef?: SourceRef
+  annotation?: CommentAnnotation
 }
 
 /**
@@ -32,6 +35,7 @@ export function commentPayload(anchor: CommentAnchorHit, text: string): CommentP
     ...(anchor.sourceRef ? {} : { selector: anchor.selector }),
     ...(anchor.elementId ? { elementId: anchor.elementId } : {}),
     ...(anchor.sourceRef ? { sourceRef: anchor.sourceRef } : {}),
+    ...(anchor.annotation ? { annotation: anchor.annotation } : {}),
     snippet: anchor.snippet,
     text,
     x: anchor.point?.x ?? anchor.rect.x,
