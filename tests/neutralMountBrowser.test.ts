@@ -173,7 +173,7 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     expect(await page.$eval('[data-testid="mount-prop-heightDp"]', (el) => (el as HTMLInputElement).disabled)).toBe(
       true,
     )
-    await page.select('[data-testid="mount-prop-heightMode"] select', 'fixed')
+    await page.click('[data-testid="mount-prop-heightMode-fixed"]')
     await page.waitForFunction(
       () => window.mountHarness.state().mount?.nodes[0]?.children[0]?.props.heightMode?.value === 'fixed',
     )
@@ -274,8 +274,8 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
   it('(d) Inspector edits update the iframe live; a shared node shows the refusal badge', async () => {
     const box = await iframeBox()
     await page.mouse.click(box.x + 60, box.y + 45) // title
-    await page.waitForSelector('[data-testid="mount-section-size_space"]')
-    for (const g of ['size_space', 'visual', 'typography', 'text_layout'])
+    await page.waitForSelector('[data-testid="mount-section-layout"]')
+    for (const g of ['layout', 'appearance', 'typography'])
       expect(await page.$(`[data-testid="mount-section-${g}"]`)).not.toBeNull()
     expect(await page.$('[data-testid="mount-refusal-badge"]')).toBeNull()
 
@@ -341,32 +341,34 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     expect(await hex()).not.toBe('#12')
   })
 
-  it('(CHE-12365) shows the header toggle only on the selected frame, inline in the header', async () => {
+  it('(CHE-12503) shows the mode toggle only on the selected frame, in the floating glass bar above it', async () => {
     expect(await page.$('[data-testid="mount-mode-toggle"]')).toBeNull()
     await selectFrame()
     const box = await iframeBox()
     const toggle = (await (await page.$('[data-testid="mount-mode-toggle"]'))!.boundingBox())!
-    const title = (await (await page.$('[data-frame-title]'))!.boundingBox())!
+    const bar = (await (await page.$('[data-testid="mount-control-bar"]'))!.boundingBox())!
+    /* the toggle is the first cluster of the bar, which floats above the frame's surface */
     expect(toggle.y + toggle.height).toBeLessThanOrEqual(box.y)
-    expect(toggle.y).toBeGreaterThanOrEqual(title.y - 1)
-    expect(toggle.y + toggle.height).toBeLessThanOrEqual(title.y + title.height + 1)
-    expect(toggle.height).toBeLessThan(24)
+    expect(toggle.x).toBeGreaterThanOrEqual(bar.x)
+    expect(toggle.x + toggle.width).toBeLessThanOrEqual(bar.x + bar.width)
+    expect(toggle.height).toBeLessThan(28)
+    expect(await page.$('[data-frame-title] [data-testid="mount-mode-toggle"]')).toBeNull()
     /* deselecting the frame removes it */
     await page.evaluate(() => (window as never as { mountHarness: { deselect: () => void } }).mountHarness.deselect())
     await page.waitForFunction(() => !document.querySelector('[data-testid="mount-mode-toggle"]'))
   })
 
-  it('(CHE-12365) draws the mount badge on the frame title and the Layers frame row, tooltip = label', async () => {
-    await page.waitForSelector('[data-frame-title] [data-testid="mount-badge"]')
-    await page.waitForSelector('[data-row-key="f"] [data-testid="mount-badge"]')
+  it('(CHE-12503) leads the frame title and the Layers row with the Compose cube, no trailing badge', async () => {
     for (const where of ['[data-frame-title]', '[data-row-key="f"]']) {
-      const t = await page.$eval(`${where} [data-testid="mount-badge"]`, (el) => ({
+      await page.waitForSelector(`${where} [data-testid="frame-kind-icon"]`)
+      const t = await page.$eval(`${where} [data-testid="frame-kind-icon"]`, (el) => ({
+        kind: el.getAttribute('data-kind'),
         title: el.getAttribute('title'),
-        path: el.querySelector('path')?.getAttribute('d'),
         script: el.querySelectorAll('script, foreignObject').length,
       }))
-      expect(t).toEqual({ title: 'Fixture runtime', path: 'M6 1L11 6L6 11L1 6Z', script: 0 })
+      expect(t).toEqual({ kind: 'compose', title: 'Jetpack Compose', script: 0 })
     }
+    expect(await page.$('[data-testid="mount-badge"]')).toBeNull()
   })
 
   it('(CHE-12365) selecting an element unfolds and highlights its Layers row', async () => {

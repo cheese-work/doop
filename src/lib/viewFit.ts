@@ -52,3 +52,40 @@ export function fitBox(
     zoom,
   }
 }
+
+/** the share of the open height a focused frame fills (Option A) */
+export const FOCUS_HEIGHT_RATIO = 0.78
+
+/** the deepest zoom a focus goes in to, so a tiny frame is not blown up past reading */
+export const FOCUS_MAX_ZOOM = 4
+
+/** the camera that focuses a frame: it fills FOCUS_HEIGHT_RATIO of the open height, never overflows the open
+ *  width, and sits centred in the area the panels leave open */
+export function focusBox(
+  box: WorldBox,
+  stage: { width: number; height: number },
+  insets: StageInsets,
+  limits: { min: number; max: number },
+): { x: number; y: number; zoom: number } {
+  const across = span(stage.width, insets.left, insets.right)
+  const down = span(stage.height, insets.top, insets.bottom)
+  const wanted = Math.min(
+    (down.length * FOCUS_HEIGHT_RATIO) / Math.max(1, box.height),
+    (across.length - FIT_PAD * 2) / Math.max(1, box.width),
+  )
+  const zoom = Math.min(limits.max, FOCUS_MAX_ZOOM, Math.max(limits.min, wanted))
+  return {
+    x: across.from + (across.length - box.width * zoom) / 2 - box.x * zoom,
+    y: down.from + (down.length - box.height * zoom) / 2 - box.y * zoom,
+    zoom,
+  }
+}
+
+/** a critically damped spring's settle, 0 to 1 with no overshoot, rescaled so t = 1 lands exactly on 1 */
+export function springEase(t: number): number {
+  if (t <= 0) return 0
+  if (t >= 1) return 1
+  const w = 9
+  const raw = (x: number) => 1 - (1 + w * x) * Math.exp(-w * x)
+  return raw(t) / raw(1)
+}

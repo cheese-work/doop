@@ -44,14 +44,8 @@ import { posthog } from '../lib/posthog'
 import { isResidentLimit } from './TeamAllowance'
 import { CommentComposer, CommentPin, CommentThread } from './CommentPopovers'
 import { PixelGrid } from './PixelGrid'
-import {
-  MountControlBar,
-  MountFrameBadge,
-  MountModeToggle,
-  MountOverlay,
-  NeutralMountFrame,
-  useMountDetection,
-} from './NeutralMountFrame'
+import { FrameKindIcon, useFrameKind } from './FrameKindIcon'
+import { MountControlBar, MountOverlay, NeutralMountFrame, useMountDetection } from './NeutralMountFrame'
 import { getMountSnapshotUrl, resumeMountFrame, suspendMountFrame } from '../lib/mountKeepAlive'
 import { frameHitPoint, sendToMount, startMountInlineTextEdit } from '../lib/neutralMountBridge'
 import { FRAME_COMMENT_SELECTOR, isElementComment, isFrameComment, elementCommentPosition } from '../../shared/comments'
@@ -355,6 +349,7 @@ export const FrameView = memo(function FrameView({
   const [everEdited, setEverEdited] = useState(false)
   /* a frame that declares a neutral extension mount is that live page, not a doop document */
   const mountUrl = useMountDetection(frame.id, frame.html)
+  const frameKind = useFrameKind(frame.id, !!mountUrl)
   const mountInteract = useStore((s) => (mountUrl ? !!s.mountFrames[frame.id]?.interact : false))
   const keepIframe = !externalFrame && !mountUrl && (mounted || everEdited)
   /* A hidden frame keeps only an iframe that was live when it was hidden, even if culling changes. */
@@ -1946,9 +1941,15 @@ export const FrameView = memo(function FrameView({
                 zIndex: lifted ? stack : undefined,
               }}
               onPointerDown={(e) => startDrag(e, 'move', false, true)}
+              /* Option A: a double-click on the header focuses the frame; a single click on the canvas never moves the camera */
+              onDoubleClick={(e) => {
+                if ((e.target as HTMLElement).closest('button,input,[role="toolbar"]')) return
+                useStore.getState().requestFocusFrame(frame.id)
+              }}
               onPointerEnter={() => setNameHovered(true)}
               onPointerLeave={() => setNameHovered(false)}
             >
+              <FrameKindIcon kind={frameKind} />
               {frame.locked && (
                 <Tooltip label={t('stage.lockedTip')} side="top" align="start">
                   <span className="flex shrink-0 items-center text-ink-faint">
@@ -1982,28 +1983,6 @@ export const FrameView = memo(function FrameView({
                 </Tooltip>
               )}
               <span className="min-w-0 overflow-hidden text-ellipsis">{frame.name}</span>
-              {mountUrl && <MountFrameBadge frameId={frame.id} />}
-              {mountUrl && selected && <MountModeToggle frameId={frame.id} />}
-              {externalFrame && (
-                <Tooltip label={t('canvas.externalRendererFrameBadgeTitle')} side="top" align="start">
-                  <Badge
-                    tone="outline"
-                    data-testid="external-renderer-frame-badge"
-                    className="shrink-0 gap-1 border-brand/35 bg-brand/10 font-mono text-[10px] font-medium text-brand"
-                  >
-                    <svg width={9} height={9} viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                      <path
-                        d="M6 1.25L10.5 3.75V8.25L6 10.75L1.5 8.25V3.75L6 1.25Z"
-                        stroke="currentColor"
-                        strokeWidth="1.25"
-                        strokeLinejoin="round"
-                      />
-                      <path d="M1.5 3.75L6 6.25L10.5 3.75M6 6.25V10.75" stroke="currentColor" strokeWidth="1.1" />
-                    </svg>
-                    <span className="@max-[180px]/title:hidden">{t('canvas.externalRendererFrameBadge')}</span>
-                  </Badge>
-                </Tooltip>
-              )}
               {isExternalStale && (
                 <Badge
                   tone="banned"

@@ -296,6 +296,8 @@ export function ElementPanel({
   }
 
   const name = node ? layerName(node) : selector.split(' > ').at(-1)
+  const parentLabel = parentNode ? `${parentNode.tag}${parentNode.detail}` : 'body'
+
   if (mountNodeId) {
     return (
       <Panel
@@ -325,8 +327,6 @@ export function ElementPanel({
       </Panel>
     )
   }
-
-  const parentLabel = parentNode ? `${parentNode.tag}${parentNode.detail}` : 'body'
 
   if (externalFrame && externalNodeId) {
     return (
