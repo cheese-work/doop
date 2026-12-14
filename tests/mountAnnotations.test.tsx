@@ -425,7 +425,7 @@ describe('annotating a mount frame', () => {
       expect(typed()).toBe('First, and more')
       expect(draftShape()).not.toBeNull()
 
-      /* a different annotation begun while the next post is in flight is not closed by it */
+      /* a new annotation begun while that text is still on its way does not replace it either */
       addComment.mockImplementationOnce(() => new Promise((resolve) => (land = () => resolve({}))))
       await act(async () => {
         postButton().click()
@@ -433,14 +433,103 @@ describe('annotating a mount frame', () => {
       })
       act(() => useStore.getState().setTool('comment'))
       drag([30, 110], [30, 110])
-      expect(typed()).toBe('')
+      expect(typed()).toBe('First, and more')
       await act(async () => {
         land()
         await Promise.resolve()
       })
-      expect(container.querySelector('textarea')).not.toBeNull()
-      type('Second draft')
-      expect(typed()).toBe('Second draft')
+      /* it landed and was all that was there: the composer is free for the next annotation */
+      expect(container.querySelector('textarea')).toBeNull()
+      drag([30, 110], [30, 110])
+      expect(typed()).toBe('')
+    })
+
+    it('a new gesture does not clear or replace an unsent note, and the note posts on its own anchor', async () => {
+      act(() => useStore.getState().setTool('comment'))
+      drag([30, 110], [30, 110])
+      type('Keep me')
+      /* a second layer click, a box and an arrow while the note is unsent */
+      drag([30, 110], [30, 110])
+      expect(typed()).toBe('Keep me')
+      drag([0, 90], [60, 120])
+      expect(typed()).toBe('Keep me')
+      expect(container.querySelector('[data-testid="mount-annotation-draft-rect"]')).toBeNull()
+      act(() => useStore.getState().setTool('arrow'))
+      drag([300, 400], [30, 110])
+      expect(typed()).toBe('Keep me')
+      expect(draftShape()).toBeNull()
+      await post('Keep me')
+      expect(addComment).toHaveBeenCalledTimes(1)
+      expect(addComment.mock.calls[0]![1]).toMatchObject({
+        text: 'Keep me',
+        x: 30,
+        y: 110,
+        annotation: { kind: 'layer', nodeId: 'n-button' },
+      })
+      /* posted: the next gesture starts a fresh note */
+      expect(container.querySelector('textarea')).toBeNull()
+    })
+
+    it('an empty composer is replaced by the next gesture', () => {
+      act(() => useStore.getState().setTool('arrow'))
+      drag([300, 400], [30, 110])
+      expect(draftShape()).not.toBeNull()
+      act(() => useStore.getState().setTool('comment'))
+      drag([0, 90], [60, 120])
+      expect(draftShape()).toBeNull()
+      expect(container.querySelector('[data-testid="mount-annotation-draft-rect"]')).not.toBeNull()
+    })
+
+    it('a gesture while a thread is open over an unsent note leaves the note set aside, and it returns with the thread closed', () => {
+      act(() => useStore.getState().setComments([saved]))
+      act(() => useStore.getState().setTool('arrow'))
+      drag([300, 400], [30, 110])
+      type('Half written')
+      act(() => void pin().click())
+      expect(typed()).toBe('')
+      act(() => useStore.getState().setTool('comment'))
+      drag([30, 110], [30, 110])
+      expect(typed()).toBe('')
+      act(() => void pin().click())
+      expect(typed()).toBe('Half written')
+      expect(draftShape()).not.toBeNull()
+    })
+
+    it('a late response after a thread switch cannot clear text typed since', async () => {
+      let land!: () => void
+      addComment.mockImplementationOnce(() => new Promise((resolve) => (land = () => resolve({}))))
+      act(() => useStore.getState().setComments([saved]))
+      act(() => useStore.getState().setTool('arrow'))
+      drag([300, 400], [30, 110])
+      await post('Sent text')
+      /* open another pin, come back, and edit the draft before the first post answers */
+      act(() => void pin().click())
+      act(() => void pin().click())
+      expect(typed()).toBe('Sent text')
+      type('Sent text, then more')
+      await act(async () => {
+        land()
+        await Promise.resolve()
+      })
+      expect(typed()).toBe('Sent text, then more')
+      expect(draftShape()).not.toBeNull()
+    })
+
+    it('a post that lands while its draft is set aside does not bring the sent text back', async () => {
+      let land!: () => void
+      addComment.mockImplementationOnce(() => new Promise((resolve) => (land = () => resolve({}))))
+      act(() => useStore.getState().setComments([saved]))
+      act(() => useStore.getState().setTool('arrow'))
+      drag([300, 400], [30, 110])
+      await post('Sent text')
+      act(() => void pin().click())
+      await act(async () => {
+        land()
+        await Promise.resolve()
+      })
+      act(() => void pin().click())
+      expect(container.querySelector('[data-testid="mount-annotation-draft-arrow"]')).toBeNull()
+      expect(typed() ?? '').not.toBe('Sent text')
     })
 
     it('brings the draft back when the other thread is dismissed with Escape', () => {

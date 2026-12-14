@@ -1219,8 +1219,11 @@ export const FrameView = memo(function FrameView({
     }
   }
 
+  /* the draft set aside for an open thread, for a gesture that arrives while it is away */
+  const parkedLive = useRef<typeof parkedDraft>(null)
   useEffect(() => {
     liveAnchor.current = composing ? (editing ? activeHit : probe) : null
+    parkedLive.current = parkedDraft
   })
 
   /* opening a thread sets an unsent annotation composer aside instead of dropping it */
@@ -1279,8 +1282,16 @@ export const FrameView = memo(function FrameView({
   /* what asks this frame to open an annotation composer arrives through the store, not a render:
      a Rectangle drawn over it (CanvasDrawing), or C pressed with one of its layers selected */
   const beginAnnotation = useRef(beginMountAnnotation)
+  /* an unsent note is the designer's until posted or discarded: a new gesture neither clears nor
+     replaces it, including one set aside while a thread is open (it returns when that closes). */
+  const beginGuarded = useRef<(gesture: AnnotationGesture) => void>(() => {})
   useEffect(() => {
     beginAnnotation.current = beginMountAnnotation
+    beginGuarded.current = (gesture) => {
+      if (liveAnchor.current && composeText.current.trim() !== '') return
+      if (!liveAnchor.current && parkedLive.current && parkedLive.current.text.trim() !== '') return
+      beginAnnotation.current(gesture)
+    }
   })
   useEffect(
     () =>
@@ -1288,13 +1299,12 @@ export const FrameView = memo(function FrameView({
         const request = s.mountAnnotationRequest
         if (request && request !== prev.mountAnnotationRequest && request.frameId === frame.id) {
           s.requestMountAnnotation(null)
-          beginAnnotation.current(request.gesture)
+          beginGuarded.current(request.gesture)
           return
         }
         if (s.tool !== 'comment' || prev.tool === 'comment' || !s.selectedIds.includes(frame.id)) return
         const node = s.mountFrames[frame.id]?.selectedNode
-        if (node)
-          beginAnnotation.current({ kind: 'layer', at: { x: node.bounds.x, y: node.bounds.y }, nodeId: node.id })
+        if (node) beginGuarded.current({ kind: 'layer', at: { x: node.bounds.x, y: node.bounds.y }, nodeId: node.id })
       }),
     [frame.id],
   )
@@ -2322,7 +2332,7 @@ export const FrameView = memo(function FrameView({
                 toDesign={(clientX, clientY, el) =>
                   designPoint({ clientX, clientY } as React.MouseEvent, el, frame.rotation)
                 }
-                onGesture={beginMountAnnotation}
+                onGesture={(gesture) => beginGuarded.current(gesture)}
               />
             )}
           </div>
@@ -2684,9 +2694,15 @@ export const FrameView = memo(function FrameView({
                                    comment landed, and only if it still holds what was sent: a
                                    rejected post keeps the text for a retry, and text typed or a
                                    new annotation begun meanwhile is a draft of its own */
-                                if (anchor.draftId !== undefined && liveAnchor.current?.draftId !== anchor.draftId)
-                                  return
-                                if (latest() !== text) return
+                                if (anchor.draftId !== undefined) {
+                                  /* the draft's own text lives here, not in the composer that sent it:
+                                     that one may be long gone (a thread was opened and closed) */
+                                  setParkedDraft((p) =>
+                                    p && p.probe.draftId === anchor.draftId && p.text === text ? null : p,
+                                  )
+                                  if (liveAnchor.current?.draftId !== anchor.draftId) return
+                                  if (composeText.current !== text) return
+                                } else if (latest() !== text) return
                                 if (editing) setComposing(false)
                                 else closePopovers()
                               })
