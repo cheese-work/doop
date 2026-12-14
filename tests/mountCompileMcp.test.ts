@@ -8,7 +8,7 @@ import { compileCheckUrl, verifyMountCompile } from '../server/mountCompile.ts'
 import { reloadEnv } from '../server/env.ts'
 import { extensions, type ServerExtension } from '../server/extensions.ts'
 import { buildMcpServer } from '../server/mcp.ts'
-import { registerMountCompileTool } from '../server/mountCompile.ts'
+import { extraCompileToolNames, registerMountCompileTool } from '../server/mountCompile.ts'
 import { commentPayload } from '../src/lib/commentPayload.ts'
 import { mountCommentHit } from '../src/lib/mountComment.ts'
 import type { MountNode } from '../src/lib/neutralMountBridge.ts'
@@ -265,6 +265,67 @@ describe('MCP compile gate under an integration-chosen name', () => {
       expect(received.map((r) => r.url)).toEqual(['/compile-check', '/compile-check'])
     } finally {
       extensions.splice(extensions.indexOf(extension), 1)
+      await close()
+    }
+  })
+})
+
+describe('MCP compile gate under deployment-configured names', () => {
+  it('parses the list: trimmed, well-formed, once each, never the default', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(
+      extraCompileToolNames(
+        ' verify_alias_compile, verify_other_compile ,verify_alias_compile,verify_mount_compile,Bad-Name,,x',
+      ),
+    ).toEqual(['verify_alias_compile', 'verify_other_compile'])
+    expect(extraCompileToolNames(undefined)).toEqual([])
+    expect(extraCompileToolNames('')).toEqual([])
+    expect(warn).toHaveBeenCalledTimes(2)
+    warn.mockRestore()
+  })
+
+  it('with no configuration only the neutral name is listed', async () => {
+    vi.stubEnv('MOUNT_COMPILE_TOOL_NAMES', '')
+    reloadEnv()
+    const { client, close } = await connect()
+    try {
+      const names = (await client.listTools()).tools.map((t) => t.name)
+      expect(names).toContain('verify_mount_compile')
+      expect(names.filter((n) => n.startsWith('verify_') && n.endsWith('_compile'))).toEqual(['verify_mount_compile'])
+    } finally {
+      await close()
+    }
+  })
+
+  it('MOUNT_COMPILE_TOOL_NAMES adds the names, with no extension injected: unset upstream, success and diagnostics', async () => {
+    vi.stubEnv('MOUNT_COMPILE_TOOL_NAMES', 'verify_alias_compile,verify_other_compile')
+    vi.stubEnv('MOUNT_UPSTREAM_URL', '')
+    reloadEnv()
+    const { client, close } = await connect()
+    try {
+      const names = (await client.listTools()).tools.map((t) => t.name)
+      expect(names).toEqual(
+        expect.arrayContaining(['verify_mount_compile', 'verify_alias_compile', 'verify_other_compile']),
+      )
+
+      const unset = await call(client, 'verify_alias_compile', { app: 'demo', files: FILES })
+      expect(unset.isError).toBe(true)
+      expect(unset.raw).toContain('MOUNT_UPSTREAM_URL')
+
+      const base = await startUpstream()
+      vi.stubEnv('MOUNT_UPSTREAM_URL', base)
+      reloadEnv()
+      const ok = await call(client, 'verify_alias_compile', { app: 'demo', files: FILES })
+      expect(ok.isError).toBeFalsy()
+      expect(ok.parsed).toEqual({ ok: true })
+
+      const errors = [{ path: FILES[0]!.path, line: 4, column: 1, message: 'Unresolved reference' }]
+      answer = { status: 422, body: { ok: false, errors } }
+      const fail = await call(client, 'verify_other_compile', { app: 'demo', files: FILES })
+      expect(fail.isError).toBeFalsy()
+      expect(fail.parsed).toEqual({ ok: false, errors })
+      expect(received.map((r) => r.url)).toEqual(['/compile-check', '/compile-check'])
+    } finally {
       await close()
     }
   })

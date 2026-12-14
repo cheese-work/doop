@@ -229,4 +229,28 @@ describe('CHE-12866 mount auto-refresh on a new build', () => {
     applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: tree(99) })
     expect(useStore.getState().mountFrames.f1?.nodes[0]?.sourceRef).toBe('Screen.kt:99')
   })
+
+  it('a rebuild that drops or renames the selected layer leaves no stale selection box; a surviving one is matched again', async () => {
+    const survivor = tree(10)[0]!
+    useStore.getState().patchMountFrame('f1', { selectedId: survivor.id, selectedNode: survivor })
+    applyMountMessage('f1', { type: 'mount:tree', revision: 5, nodes: [survivor] })
+    await mount()
+    buildId = 'b2'
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(MOUNT_BUILD_POLL_MS)
+    })
+    expect(useStore.getState().mountFrames.f1).toMatchObject({ selectedNode: null, selectedId: survivor.id })
+
+    /* the layer was renamed away: its id is not in the new tree */
+    applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [{ ...survivor, id: 'Screen.kt:10:Box#0' }] })
+    expect(useStore.getState().mountFrames.f1).toMatchObject({ selectedNode: null, selectedId: survivor.id })
+
+    /* the next build keeps it: the id is found again and carries the new line */
+    buildId = 'b3'
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(MOUNT_BUILD_POLL_MS)
+    })
+    applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [{ ...survivor, sourceRef: 'Screen.kt:77' }] })
+    expect(useStore.getState().mountFrames.f1?.selectedNode?.sourceRef).toBe('Screen.kt:77')
+  })
 })

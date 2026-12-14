@@ -132,3 +132,17 @@ export function registerMountCompileTool(
     },
   )
 }
+
+const TOOL_NAME = /^[a-z][a-z0-9_]{2,63}$/
+
+/** The names from `MOUNT_COMPILE_TOOL_NAMES`: comma-separated, trimmed, well-formed, once each, never the default. */
+export function extraCompileToolNames(raw: string | undefined): string[] {
+  const names = new Set<string>()
+  for (const part of (raw ?? '').split(',')) {
+    const name = part.trim()
+    if (!name || name === DEFAULT_COMPILE_TOOL_NAME) continue
+    if (TOOL_NAME.test(name)) names.add(name)
+    else console.warn(`[mcp] MOUNT_COMPILE_TOOL_NAMES: ignoring "${name}" (not a lower_snake_case tool name)`)
+  }
+  return [...names]
+}

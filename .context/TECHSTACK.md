@@ -56,7 +56,8 @@
   composable for `reply_to_comment` / `resolve_comment`. A node without a `file:line` pins as a frame comment (the
   server drops a `mount:` selector it cannot resolve). MCP `verify_mount_compile` (`server/mountCompile.ts`) posts
   `{ app, files }` to `${MOUNT_UPSTREAM_URL}/compile-check` and returns `{ ok, errors }`; unset, unreachable or a
-  non-verdict answer is a tool error (fails closed). A hosted mount (`/api/mounts/apps/<app>/<branch>/…`,
+  non-verdict answer is a tool error (fails closed); `MOUNT_COMPILE_TOOL_NAMES` (comma-separated, per
+  deployment) registers the same handler under extra names for an integration's skills. A hosted mount (`/api/mounts/apps/<app>/<branch>/…`,
   `src/lib/mountBuild.ts`) polls its `meta.json` `buildId` (15 s while visible, and on focus); the first answer is the
   baseline and an advance reloads the iframe with `?v=<buildId>`, keeping the canvas selection; the mount toolbar's
   Refresh forces a reload. Tests: `mountComment.test.tsx`, `mountCompileMcp.test.ts`, `mountBuildRefresh.test.tsx`.

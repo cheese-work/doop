@@ -1296,7 +1296,7 @@ function withComponents(st: MountFrameState, components: MountComponent[]): Part
 /**
  * The mount page is about to reload (a new build, or the toolbar's Refresh): its tree counter starts over, so the
  * old tree and revision go and the new page's first `mount:tree` (revision 1) is accepted rather than dropped as
- * older than the last one. The pick (`selectedId`, the canvas selection) stays; it is matched to a node of the new tree.
+ * older than the last one. The pick (`selectedId`, the canvas selection) stays and is matched to a node of the new tree; `selectedNode` goes until it is.
  */
 export function resetMountForReload(frameId: string, patch: Partial<MountFrameState> = {}): void {
   const store = useStore.getState()
@@ -1306,6 +1306,9 @@ export function resetMountForReload(frameId: string, patch: Partial<MountFrameSt
     ready: false,
     revision: -1,
     nodes: [],
+    /* the old node is the old build's: it is matched again by `selectedId` when the new tree arrives, and a layer
+       the rebuild removed or renamed must not keep its selection box */
+    selectedNode: null,
     hoverId: null,
     hoverBounds: null,
     inlineEdit: null,

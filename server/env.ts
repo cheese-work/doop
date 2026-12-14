@@ -268,6 +268,9 @@ const schema = {
   DOOP_ATTESTATION_READ_TOKEN: secret(32)({ default: undefined }),
   /* CHE-12866: the Compose mount upstream; MCP `verify_mount_compile` posts to `${MOUNT_UPSTREAM_URL}/compile-check`, unset fails closed */
   MOUNT_UPSTREAM_URL: str({ default: undefined }),
+  /* CHE-12866: extra MCP tool names (comma-separated) the compile gate is also registered under, set by the deployment
+     that exposes it to an integration's skills; none by default, so the repo carries no integration-specific name */
+  MOUNT_COMPILE_TOOL_NAMES: str({ default: '' }),
   LINEAR_API_URL: str({ default: 'https://api.linear.app/graphql' }),
   LINEAR_TOKEN_URL: str({ default: 'https://api.linear.app/oauth/token' }),
   SLACK_CLIENT_ID: str({ default: undefined }),
