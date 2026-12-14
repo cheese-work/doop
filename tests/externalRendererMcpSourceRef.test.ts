@@ -1,8 +1,12 @@
 import { createServer } from 'node:http'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Client, startServer, type Server } from './harness.ts'
-import { createCooperBridgeClient, resolveSourceAtDisplayPoint } from '../src/lib/cooperBridge.ts'
-import { COOPER_SCHEMA_VERSION, type RenderResponse, type SourceRef } from '../src/lib/cooperContract.ts'
+import { createExternalRendererBridgeClient, resolveSourceAtDisplayPoint } from '../src/lib/externalRendererBridge.ts'
+import {
+  EXTERNAL_RENDERER_SCHEMA_VERSION,
+  type RenderResponse,
+  type SourceRef,
+} from '../src/lib/externalRendererContract.ts'
 
 const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 
@@ -27,7 +31,7 @@ const TEXT_REF: SourceRef = {
 }
 
 const MOCK_RENDER: RenderResponse = {
-  schemaVersion: COOPER_SCHEMA_VERSION,
+  schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
   commitSha: 'cffcd927651d4d967a5b63d91cabed8ac8676c3c',
   dirtyTree: false,
   previewId: 'com.example.ui.ScreenKt.BurstScreenPreview',
@@ -37,7 +41,7 @@ const MOCK_RENDER: RenderResponse = {
   renderPngBase64: PNG_B64,
   sourceRefs: [CARD_REF, TEXT_REF],
   telemetry: {
-    schemaVersion: COOPER_SCHEMA_VERSION,
+    schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
     syncMs: 12,
     psiScanMs: 8,
     compileMs: 120,
@@ -86,7 +90,7 @@ function parseMcpToolJson<T>(res: McpToolCallResult): T {
   return JSON.parse(raw) as T
 }
 
-describe('cooperBridge hit-test -> sourceRef persistence -> MCP readback with agentKeys auth', () => {
+describe('externalRendererBridge hit-test -> sourceRef persistence -> MCP readback with agentKeys auth', () => {
   let server: Server
   let workerUrl = ''
   let closeWorker: () => Promise<void>
@@ -116,8 +120,8 @@ describe('cooperBridge hit-test -> sourceRef persistence -> MCP readback with ag
     server = await startServer()
     owner = new Client(server)
     stranger = new Client(server)
-    await owner.signUp('cooper-owner@test.dev', 'Owner')
-    await stranger.signUp('cooper-stranger@test.dev', 'Stranger')
+    await owner.signUp('external-renderer-owner@test.dev', 'Owner')
+    await stranger.signUp('external-renderer-stranger@test.dev', 'Stranger')
 
     const createdCanvas = await (await owner.post('/api/canvases', { name: 'Native Preview' })).json()
     canvasId = (createdCanvas as { id: string }).id
@@ -133,7 +137,9 @@ describe('cooperBridge hit-test -> sourceRef persistence -> MCP readback with ag
     ).json()
     frameId = (createdFrame as { id: string }).id
 
-    const ownerKey = (await (await owner.post('/api/agent-keys', { name: 'cooper-mcp' })).json()) as { secret: string }
+    const ownerKey = (await (await owner.post('/api/agent-keys', { name: 'external-renderer-mcp' })).json()) as {
+      secret: string
+    }
     const strangerKey = (await (await stranger.post('/api/agent-keys', { name: 'stranger-mcp' })).json()) as {
       secret: string
     }
@@ -147,9 +153,9 @@ describe('cooperBridge hit-test -> sourceRef persistence -> MCP readback with ag
   })
 
   it('persists scaled hit-test sourceRef across server reboot, preserves legacy HTML comments, and enforces agentKeys auth', async () => {
-    const client = createCooperBridgeClient({ baseUrl: workerUrl })
+    const client = createExternalRendererBridgeClient({ baseUrl: workerUrl })
     const rendered = await client.render({
-      schemaVersion: COOPER_SCHEMA_VERSION,
+      schemaVersion: EXTERNAL_RENDERER_SCHEMA_VERSION,
       previewId: MOCK_RENDER.previewId,
       themeMode: 'light',
       changedFiles: [CARD_REF.file],

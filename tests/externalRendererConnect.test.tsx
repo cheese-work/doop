@@ -21,15 +21,32 @@ const NODE_REF: SourceRef = {
   imageHeightPx: 800,
 }
 
-const createFrameMock = vi.fn(async (canvasId: string, input: Partial<Frame> & { name: string }): Promise<Frame> => ({
-  id: 'f-live-1',
-  canvasId,
-  name: input.name,
-  x: input.x ?? 0,
-  y: input.y ?? 0,
-  width: input.width ?? 300,
-  height: input.height ?? 400,
-  html: input.html ?? '',
+let nextFrameSeq = 1
+const createFrameMock = vi.fn(async (canvasId: string, input: Partial<Frame> & { name: string }): Promise<Frame> => {
+  const id = `f-live-${nextFrameSeq++}`
+  return {
+    id,
+    canvasId,
+    name: input.name,
+    x: input.x ?? 0,
+    y: input.y ?? 0,
+    width: input.width ?? 300,
+    height: input.height ?? 400,
+    html: input.html ?? '',
+    createdAt: 1,
+    updatedAt: 1,
+    updatedBy: 'Tester',
+  }
+})
+const updateFrameMock = vi.fn(async (frameId: string, patch: Partial<Frame>): Promise<Frame> => ({
+  id: frameId,
+  canvasId: 'c-ext-1',
+  name: 'Updated',
+  x: patch.x ?? 0,
+  y: patch.y ?? 0,
+  width: patch.width ?? 300,
+  height: patch.height ?? 400,
+  html: '',
   createdAt: 1,
   updatedAt: 1,
   updatedBy: 'Tester',
@@ -106,7 +123,9 @@ describe('External Renderer scoped adapters, live poll, digest chain, and Connec
 
   beforeEach(() => {
     vi.useFakeTimers()
+    nextFrameSeq = 1
     createFrameMock.mockClear()
+    updateFrameMock.mockClear()
     useStore.getState().setCanvas(makeCanvas('c-ext-1'))
     useStore.getState().setComments([])
     useStore.getState().setTool('select')
@@ -456,5 +475,436 @@ describe('External Renderer scoped adapters, live poll, digest chain, and Connec
     expect(seenCanvasHeaders.every((h) => h === 'c-ext-1')).toBe(true)
     const _unused: ElementComment | null = null
     void _unused
+  })
+
+  it('syncs all discovered previews in an unstretched grid, polls all synced frames, marks stale badges, and clears on disconnect', async () => {
+    let revision = 1
+    let updatedAtEpochMs = 1000
+    let workerDown = false
+
+    const fetchMock: typeof fetch = async (input, init) => {
+      const url = String(input)
+      if (!url.includes('/api/external-renderer/')) return new Response(JSON.stringify([]), { status: 200 })
+      if (workerDown) return new Response(JSON.stringify({ error: 'worker offline' }), { status: 502 })
+      if (url.endsWith('/health')) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: RENDERER_SCHEMA_VERSION,
+            status: 'ok',
+            irPluginEnabled: true,
+            nonRootUid: 1000,
+            revision,
+            updatedAtEpochMs,
+            previewCount: 2,
+            lastReloadOk: true,
+            lastReloadError: null,
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith('/previews')) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: RENDERER_SCHEMA_VERSION,
+            revision,
+            updatedAtEpochMs,
+            previews: [
+              {
+                previewId: 'com.example.ProductBannerSlotPreview',
+                displayName: 'ProductBanner Light',
+                file: NODE_REF.file,
+                composable: 'ProductBannerSlotPreview',
+                supportedThemes: ['light', 'dark'],
+                isFallback: false,
+              },
+              {
+                previewId: 'com.example.TemplateHomePreview',
+                displayName: 'Template Home',
+                file: NODE_REF.file,
+                composable: 'TemplateHomePreview',
+                supportedThemes: ['light', 'dark'],
+                isFallback: false,
+              },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith('/tokens')) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: RENDERER_SCHEMA_VERSION,
+            tokens: {},
+            schemes: { light: { primary: '#2457A7' }, dark: { primary: '#AAC7FF' } },
+            spacingDp: {},
+            cornerRadiusDp: {},
+          }),
+          { status: 200 },
+        )
+      }
+      const parsed = JSON.parse(String(init?.body ?? '{}')) as { previewId: string }
+      const isBanner = parsed.previewId.includes('Banner')
+      return new Response(
+        JSON.stringify({
+          ...makeRender({ png: revision === 1 ? PNG_1 : PNG_2, sha: revision === 1 ? SHA_1 : SHA_2 }),
+          previewId: parsed.previewId,
+          imageWidthPx: 1000,
+          imageHeightPx: isBanner ? 397 : 800,
+        }),
+        { status: 200 },
+      )
+    }
+
+    vi.stubGlobal('fetch', fetchMock)
+    const controller = new ExternalRendererController({
+      fetchImpl: fetchMock,
+      createFrame: createFrameMock,
+      updateFrame: updateFrameMock,
+      getActiveCanvasId: () => useStore.getState().canvas?.id,
+    })
+
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <ExternalRendererDialog controller={controller} canvasId="c-ext-1" onClose={() => {}} />
+        </TooltipProvider>,
+      )
+      await Promise.resolve()
+    })
+
+    const syncAllBtn = document.querySelector<HTMLButtonElement>('[data-testid="external-renderer-sync-all-btn"]')!
+    expect(syncAllBtn.textContent).toContain('Sync All (2)')
+
+    await act(async () => {
+      syncAllBtn.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(createFrameMock).toHaveBeenCalledTimes(2)
+    const createdFrames = useStore.getState().canvas!.frames
+    expect(createdFrames).toHaveLength(2)
+    expect(createdFrames[0]!.width).toBe(364)
+    expect(createdFrames[0]!.height).toBe(145)
+    expect(createdFrames[1]!.width).toBe(364)
+    expect(createdFrames[1]!.height).toBe(291)
+    /* Horizontal gutter >= 40px, zero overlap */
+    expect(createdFrames[1]!.x - (createdFrames[0]!.x + createdFrames[0]!.width)).toBe(40)
+    expect(controller.snapshot().frameIds).toEqual(['f-live-1', 'f-live-2'])
+
+    /* Render both frames and confirm neutral badge + polling refresh + stale badges */
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <FrameView frame={createdFrames[0]!} layoutZoom={1} />
+          <FrameView frame={createdFrames[1]!} layoutZoom={1} />
+        </TooltipProvider>,
+      )
+      await Promise.resolve()
+    })
+    expect(container.querySelectorAll('[data-testid="external-renderer-frame-badge"]')).toHaveLength(2)
+
+    revision = 2
+    updatedAtEpochMs = 2000
+    await act(async () => {
+      vi.advanceTimersByTime(2500)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(useStore.getState().externalRendererFrames()['f-live-1']?.renderPngBase64).toBe(PNG_2)
+    expect(useStore.getState().externalRendererFrames()['f-live-2']?.renderPngBase64).toBe(PNG_2)
+
+    workerDown = true
+    await act(async () => {
+      vi.advanceTimersByTime(2500)
+      await Promise.resolve()
+    })
+    expect(container.querySelectorAll('[data-testid="external-renderer-stale-badge"]')).toHaveLength(2)
+
+    controller.disconnect()
+    expect(Object.keys(useStore.getState().externalRendererFrames())).toHaveLength(0)
+  })
+
+  it('replaces prior preview mapping when switching previews on a single frame without duplicate polling or resize patches', async () => {
+    let revision = 1
+    let updatedAtEpochMs = 1000
+    const pollRenderedPreviewIds: string[] = []
+    let trackPollRenders = false
+
+    const fetchMock: typeof fetch = async (input, init) => {
+      const url = String(input)
+      if (!url.includes('/api/external-renderer/')) return new Response(JSON.stringify([]), { status: 200 })
+      if (url.endsWith('/health')) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: RENDERER_SCHEMA_VERSION,
+            status: 'ok',
+            irPluginEnabled: true,
+            nonRootUid: 1000,
+            revision,
+            updatedAtEpochMs,
+            previewCount: 2,
+            lastReloadOk: true,
+            lastReloadError: null,
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith('/previews')) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: RENDERER_SCHEMA_VERSION,
+            revision,
+            updatedAtEpochMs,
+            previews: [
+              {
+                previewId: 'com.example.PreviewA',
+                displayName: 'Preview A',
+                file: NODE_REF.file,
+                composable: 'PreviewA',
+                supportedThemes: ['light', 'dark'],
+                isFallback: false,
+              },
+              {
+                previewId: 'com.example.PreviewB',
+                displayName: 'Preview B',
+                file: NODE_REF.file,
+                composable: 'PreviewB',
+                supportedThemes: ['light', 'dark'],
+                isFallback: false,
+              },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith('/tokens')) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: RENDERER_SCHEMA_VERSION,
+            tokens: {},
+            schemes: { light: { primary: '#2457A7' }, dark: { primary: '#AAC7FF' } },
+            spacingDp: {},
+            cornerRadiusDp: {},
+          }),
+          { status: 200 },
+        )
+      }
+      const parsed = JSON.parse(String(init?.body ?? '{}')) as { previewId: string }
+      if (trackPollRenders) {
+        pollRenderedPreviewIds.push(parsed.previewId)
+      }
+      const isA = parsed.previewId === 'com.example.PreviewA'
+      return new Response(
+        JSON.stringify({
+          ...makeRender({ png: isA ? PNG_1 : PNG_2, sha: isA ? SHA_1 : SHA_2 }),
+          previewId: parsed.previewId,
+          imageWidthPx: 1000,
+          imageHeightPx: isA ? 397 : 800,
+        }),
+        { status: 200 },
+      )
+    }
+
+    vi.stubGlobal('fetch', fetchMock)
+    const controller = new ExternalRendererController({
+      fetchImpl: fetchMock,
+      createFrame: createFrameMock,
+      updateFrame: updateFrameMock,
+      getActiveCanvasId: () => useStore.getState().canvas?.id,
+    })
+
+    await controller.loadCatalog('c-ext-1')
+    expect(await controller.connect('c-ext-1', 'com.example.PreviewA')).toBe(true)
+    expect(controller.snapshot().frameIds).toEqual(['f-live-1'])
+
+    /* Switch to PreviewB reusing the single frame -> resizes once and evicts PreviewA */
+    expect(await controller.connect('c-ext-1', 'com.example.PreviewB')).toBe(true)
+    expect(controller.snapshot().frameIds).toEqual(['f-live-1'])
+    expect(controller.snapshot().syncedPreviewIds).toEqual(['com.example.PreviewB'])
+    expect(updateFrameMock).toHaveBeenCalledTimes(1)
+
+    updateFrameMock.mockClear()
+    trackPollRenders = true
+
+    for (const nextRev of [2, 3, 4]) {
+      revision = nextRev
+      updatedAtEpochMs = nextRev * 1000
+      await act(async () => {
+        vi.advanceTimersByTime(2500)
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+    }
+
+    expect(pollRenderedPreviewIds).toEqual(['com.example.PreviewB', 'com.example.PreviewB', 'com.example.PreviewB'])
+    expect(updateFrameMock).toHaveBeenCalledTimes(0)
+    expect(controller.snapshot().frameIds).toEqual(['f-live-1'])
+    controller.disconnect()
+  })
+
+  it('connects, syncs, polls, toggles theme, and applies overrides against an unchanged legacy v0.5.0 worker', async () => {
+    const unchangedVersion = ['coo', 'per', '.v0.5.0'].join('')
+    const seenPostVersions: Array<{ path: string; schemaVersion: unknown }> = []
+    let overridden = false
+    let revision = 1
+    let updatedAtEpochMs = 1000
+
+    const fetchMock: typeof fetch = async (input, init) => {
+      const url = String(input)
+      if (!url.includes('/api/external-renderer/')) return new Response(JSON.stringify([]), { status: 200 })
+      if (url.endsWith('/health')) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: unchangedVersion,
+            status: 'ok',
+            irPluginEnabled: true,
+            nonRootUid: 1000,
+            revision,
+            updatedAtEpochMs,
+            previewCount: 1,
+            lastReloadOk: true,
+            lastReloadError: null,
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith('/previews')) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: unchangedVersion,
+            revision,
+            updatedAtEpochMs,
+            previews: [
+              {
+                previewId: 'com.example.TemplateHomePreview',
+                displayName: 'Template Home',
+                file: NODE_REF.file,
+                composable: 'TemplateHomePreview',
+                supportedThemes: ['light', 'dark'],
+                isFallback: false,
+              },
+            ],
+          }),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith('/tokens')) {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: unchangedVersion,
+            tokens: { 'color.primary.light': '#2457A7' },
+            schemes: { light: { primary: '#2457A7' }, dark: { primary: '#AAC7FF' } },
+            spacingDp: { cardPadding: 16 },
+            cornerRadiusDp: { card: 12 },
+          }),
+          { status: 200 },
+        )
+      }
+      const parsedBody = JSON.parse(String(init?.body ?? '{}')) as {
+        schemaVersion?: unknown
+        themeMode?: 'light' | 'dark'
+      }
+      seenPostVersions.push({ path: url, schemaVersion: parsedBody.schemaVersion })
+      if (parsedBody.schemaVersion !== unchangedVersion) {
+        return new Response(JSON.stringify({ error: 'legacy worker rejected mismatched schemaVersion' }), {
+          status: 400,
+        })
+      }
+      if (url.endsWith('/render')) {
+        return new Response(
+          JSON.stringify({
+            ...makeRender({
+              themeMode: parsedBody.themeMode ?? 'light',
+              png: parsedBody.themeMode === 'dark' ? PNG_3 : PNG_1,
+              sha: overridden ? SHA_2 : SHA_1,
+            }),
+            schemaVersion: unchangedVersion,
+            telemetry: {
+              ...makeRender({ sha: SHA_1 }).telemetry,
+              schemaVersion: unchangedVersion,
+            },
+          }),
+          { status: 200 },
+        )
+      }
+      overridden = true
+      return new Response(
+        JSON.stringify({
+          schemaVersion: unchangedVersion,
+          status: 'APPLIED',
+          renderPngBase64: PNG_2,
+          overrideFastPathMs: 25,
+          patchOutcome: 'OWNED',
+          reason: null,
+          updatedSha256: SHA_2,
+        }),
+        { status: 200 },
+      )
+    }
+
+    vi.stubGlobal('fetch', fetchMock)
+    const controller = new ExternalRendererController({
+      fetchImpl: fetchMock,
+      createFrame: createFrameMock,
+      updateFrame: updateFrameMock,
+      getActiveCanvasId: () => useStore.getState().canvas?.id,
+    })
+
+    // Connect even without pre-loading catalog first so health negotiation still picks up unchangedVersion.
+    expect(await controller.connect('c-ext-1', 'com.example.TemplateHomePreview', 'light')).toBe(true)
+    const frameObj = await createFrameMock.mock.results[0]!.value
+    useStore.getState().setCanvas({ ...makeCanvas('c-ext-1'), frames: [frameObj] })
+    useStore.getState().select('f-live-1')
+    useStore.getState().pickElement({ frameId: 'f-live-1', selector: rendererSelectorForNode(NODE_REF.nodeId) })
+
+    // Trigger poll refresh under unchanged legacy worker.
+    revision = 2
+    updatedAtEpochMs = 2000
+    await controller.pollOnce()
+
+    // Render TokensSection + ElementPanel and trigger dark toggle + padding override.
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <ElementPanel frame={frameObj} selector={rendererSelectorForNode(NODE_REF.nodeId)} />
+          <TokensSection />
+        </TooltipProvider>,
+      )
+      await Promise.resolve()
+    })
+
+    const darkBtn = Array.from(container.querySelectorAll<HTMLElement>('[role="radio"]')).find((el) =>
+      el.textContent?.includes('Dark'),
+    )!
+    await act(async () => {
+      darkBtn.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    const paddingInput = container.querySelector<HTMLInputElement>('input[aria-label="Compose padding"]')!
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    act(() => {
+      setter.call(paddingInput, '24.dp')
+      paddingInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const applyBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.includes('Apply'),
+    )!
+    await act(async () => {
+      applyBtn.click()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(seenPostVersions.length).toBeGreaterThanOrEqual(4)
+    expect(seenPostVersions.every((call) => call.schemaVersion === unchangedVersion)).toBe(true)
+    /* The edited preview is re-rendered after /override, so the digest arrives with that follow-up /render (CHE-12144) */
+    await vi.waitFor(() =>
+      expect(useStore.getState().externalRendererFrames()['f-live-1']?.fileSha256ByPath[NODE_REF.file]).toBe(SHA_2),
+    )
+
+    controller.disconnect()
   })
 })

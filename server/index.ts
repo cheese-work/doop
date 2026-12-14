@@ -2,6 +2,7 @@ import { env } from './env.ts'
 import { readRevision } from './revision.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { buildInfo } from '../shared/buildInfo.ts'
+import { resolveBuildStamp } from './buildStamp.ts'
 import {
   changeInstances,
   componentDetail,
@@ -65,7 +66,7 @@ import { localAgentRouter, handleLocalAgentMcp, wake as wakeUserWork } from './l
 import { handleGeminiCloudMcp } from './geminiCloudMcp.ts'
 import { geminiCloudWorkerFor } from './geminiCloudRuns.ts'
 import http from 'node:http'
-import { createHash } from 'node:crypto'
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import express from 'express'
@@ -135,7 +136,7 @@ import { resealSecrets } from './secretBackfill.ts'
 import { encryptionConfigured } from './secretBox.ts'
 import * as authSchema from './db/auth-schema.ts'
 import * as persist from './db/persist.ts'
-import { readAttestation } from './designAttestations.ts'
+import { readAttestation, readServiceAttestation } from './designAttestations.ts'
 import { syncAllDesignLinks } from './designLinkSync.ts'
 import { handleMcpRequest } from './mcp.ts'
 import { RendererBusyError } from './renderBrowser.ts'
@@ -219,6 +220,7 @@ store.init(data.canvases, data.trash)
 configurePins({ secret: env.DOOP_PIN_SECRET })
 await loadPins()
 startPinReconcile()
+await store.backfillPageAuthors() // CHE-7082: every page with frames and no ledger row gets one legacy `unknown` row, once
 await workspaces.hydrateWorkspaces() // before the first request: canvasRole reads membership
 await hydrateInstanceSettings() // the sign-in policy, read on every signup
 await webhooks.hydrateWebhooks()
@@ -271,7 +273,7 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.once(sig, () => {
     setTimeout(() => process.exit(0), 1500).unref()
     persist
-      .flush((id) => store.getFrame(id))
+      .flush((id) => store.getFrame(id) ?? store.getDeletedFrame(id))
       .catch((err) => console.error('flush on shutdown failed', err))
       .finally(() => process.exit(0))
   })
@@ -868,8 +870,7 @@ app.get('/api/oidc-config', (req, res) => {
    build args, Dockerfile ENV); read once because it cannot change under a running process. */
 const build = buildInfo({
   version: packageJson.version,
-  revision: env.DOOP_REVISION,
-  commitTime: env.DOOP_COMMIT_TIME,
+  ...resolveBuildStamp(env.DOOP_REVISION, env.DOOP_COMMIT_TIME),
 })
 app.get('/api/version', (_req, res) => res.json(build))
 
@@ -930,6 +931,18 @@ declare global {
    the gate looks at that session (shared/desktopConnect.ts) */
 app.get('/api/integrations/:provider/callback', relayDesktopCallback)
 app.use('/api/live-activities', logLiveActivityRequests)
+/* G4 (CHE-7080): Multica reads an attestation with one shared bearer token, not a session. Registered
+   before the /api session gate; GET only; SHA-256 digests are compared so the token's length leaks nothing. */
+const sha256 = (value: string) => createHash('sha256').update(value).digest()
+app.get('/api/service/design-attestations/:id', async (req, res) => {
+  const expected = env.DOOP_ATTESTATION_READ_TOKEN
+  if (!expected) return res.status(503).json({ error: 'attestation read token not configured' })
+  const presented = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? ''
+  if (!timingSafeEqual(sha256(presented), sha256(expected))) return res.status(401).json({ error: 'unauthorized' })
+  const view = await readServiceAttestation(req.params.id)
+  if (!view) return res.status(404).json({ error: 'attestation not found' })
+  res.json(view)
+})
 app.use('/api', async (req, res, next) => {
   try {
     const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })

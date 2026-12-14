@@ -38,7 +38,12 @@ const rig = vi.hoisted(() => ({
 const never = () => new Promise<never>(() => {})
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-vi.mock('../server/db/persist.ts', () => ({ saveCanvas: () => {}, saveFrame: () => {}, saveActivity: () => {} }))
+vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  saveCanvas: () => {},
+  saveFrame: () => {},
+  saveActivity: () => {},
+}))
 vi.mock('../server/auth.ts', () => ({
   auth: { api: { getMcpSession: async () => ({ userId: 'lint-owner', clientId: null }) } },
   getUserName: async () => 'Lint Owner',

@@ -7,6 +7,7 @@ import { useRailDrawer } from '../lib/railDrawer'
 import { timeAgo } from '../lib/time'
 import { openCanvasTab } from '../lib/desktop'
 import { useT } from '../lib/i18n'
+import { useBuildInfo } from '../lib/buildInfo'
 import { cn } from '@/lib/utils'
 import { AgentTile } from './AgentIcon'
 import { AccountMenu } from './DashShell'
@@ -125,6 +126,7 @@ export function AppRail({
   children?: ReactNode
 }) {
   const t = useT()
+  const build = useBuildInfo()
   const { data: session } = authClient.useSession()
   const me = useMe(session?.user.id)
   const offerUpgrade = offersUpgrade(me)
@@ -577,6 +579,11 @@ export function AppRail({
           <AccountMenu face side="top" align="start" />
           <AccountName />
         </div>
+        {build && (
+          <p className="mt-2 px-1 font-mono text-caption text-ink-faint" title={build.commit}>
+            {build.label}
+          </p>
+        )}
       </div>
     </div>
   )
