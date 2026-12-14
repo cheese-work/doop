@@ -1090,7 +1090,12 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   On this branch a component's main and instances carry its definition id (`data-doop-component` / `data-doop-instance`), so the check
   reads names from the canvas's component definitions (`CheckOptions.components`); a hand-written name marker still counts. The id/name
   mapping is an attested input (`inputs.componentNames`): a rename writes no frame, so `currentAttestation` compares it with the live definitions and ends the run. `readAttestation`
-  loads the canvas first (frame html is lazy). `extraChecks` is the plug-in point for the requirement ledger. Tests: `designCompleteness.test.ts`,
+  loads the canvas first (frame html is lazy).
+  `GET /api/service/design-attestations/:id` (G4, CHE-7080) serves the same JSON plus `pageIssueId` (the attested
+  page's current Multica issue, or null) to Multica: it sits before the `/api` session gate, wants
+  `Authorization: Bearer <DOOP_ATTESTATION_READ_TOKEN>` (compared as SHA-256 digests with `timingSafeEqual`; 401 if
+  missing or wrong, 503 while the variable is unset, at least 32 characters), is GET only, and 404s an unknown id.
+  `extraChecks` is the plug-in point for the requirement ledger. Tests: `designCompleteness.test.ts`,
   `designAttestation.test.ts`.
 
 - Recon guard (G2, CHE-6627, `server/reconGuard.ts`, `server/reconScan.ts`): `assertWritable` refuses an agent's

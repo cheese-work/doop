@@ -19,18 +19,33 @@ import { fetchWithRateLimit } from './gh-rate-limit.mjs'
 import { inventory } from './migration-inventory.mjs'
 
 const OWNER = 'congvc-dev'
-const BRANCH = 'cheese/main'
+// CHE-11272: the deploy branch is an explicit, validated input (the repository's default branch, passed by the
+// workflow as DOOP_DEPLOY_BRANCH). There is no default: a missing or odd value throws before any read or write.
+const BRANCH_NAME = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
+export function assertBranch(branch, label = 'DOOP_DEPLOY_BRANCH') {
+  const plain =
+    typeof branch === 'string' &&
+    BRANCH_NAME.test(branch) &&
+    !branch.startsWith('refs/') &&
+    !branch.includes('..') &&
+    !branch.includes('//') &&
+    !branch.endsWith('/') &&
+    !branch.endsWith('.lock')
+  if (!plain) throw new Error(`${label} must be a plain branch name such as main, got ${JSON.stringify(branch)}`)
+  return branch
+}
 const logins = (extra) =>
   new Set([OWNER, ...String(extra ?? '').split(',')].map((s) => s.trim().toLowerCase()).filter(Boolean))
 
-async function mergerOf({ repo, sha, ghApi }) {
+export async function mergerOf({ repo, sha, ghApi, branch }) {
+  assertBranch(branch)
   const owners = await ghApi(`repos/${repo}/commits/${sha}/pulls`)
   const listed = owners.find((p) => p.merge_commit_sha === sha)
   if (!listed) return { error: `no pull request merged ${sha.slice(0, 7)}; nobody found to authorize it` }
   // The list endpoint omits merged_by; read the pull request itself.
   const pr = await ghApi(`repos/${repo}/pulls/${listed.number}`)
-  if (!pr.merged_at || pr.merge_commit_sha !== sha || pr.base?.ref !== BRANCH) {
-    return { error: `pull request #${listed.number} is not a merge of ${sha.slice(0, 7)} into ${BRANCH}` }
+  if (!pr.merged_at || pr.merge_commit_sha !== sha || pr.base?.ref !== branch) {
+    return { error: `pull request #${listed.number} is not a merge of ${sha.slice(0, 7)} into ${branch}` }
   }
   const login = pr.merged_by?.login
   if (!login) return { error: `pull request #${listed.number} has no merger; nobody found to authorize it` }
@@ -296,6 +311,7 @@ export function runCreatedEpoch(run, runId) {
 // (`pre-arm`) a "no" is a skip; after it every "no" is a refusal, because the marker already reads
 // as suspended and the run must fail loudly.
 export async function recheckOp({
+  branch,
   mode,
   op,
   expect,
@@ -318,6 +334,7 @@ export async function recheckOp({
   attempt,
   inputs = {},
 }) {
+  assertBranch(branch)
   if (!(mode in MODES)) throw new Error(`unknown mode '${mode}'`)
   if (!OPS.includes(op)) throw new Error(`unknown operation '${op}'`)
   const armed = op !== 'pre-arm'
@@ -399,7 +416,7 @@ export async function recheckOp({
     return refuse(`running ${now.label.slice(0, 7)} is not an ancestor of the candidate`)
   if (op === 'pre-arm') {
     for (const sha of await firstParent(now.label, candidate.sha)) {
-      const merger = await mergerOf({ repo, sha, ghApi })
+      const merger = await mergerOf({ repo, sha, ghApi, branch })
       if (merger.error) return skip(merger.error)
       if (!MERGERS.has(lower(merger.login)) && !logins(extra).has(lower(merger.login))) {
         return skip(`${sha.slice(0, 7)} was merged by ${merger.login}, who is not on the deploy allowlist`)
@@ -522,19 +539,20 @@ async function cli(argv, env) {
     return settle(await liftAdmit({ repo, runId: env.RUN_ID, attempt: env.ATTEMPT, ghApi: gh }), {})
   }
   if (command === 'resolve') {
+    const branch = assertBranch(env.DOOP_DEPLOY_BRANCH)
     const runs = (q) =>
       gh(`repos/${repo}/actions/workflows/image.yml/runs?${q}&per_page=50`).then((r) => r.workflow_runs)
     let hit
-    if (env.MODE === 'train') hit = pickCandidate(await runs(`branch=${BRANCH}&event=push&status=success`))
+    if (env.MODE === 'train') hit = pickCandidate(await runs(`branch=${branch}&event=push&status=success`))
     else {
       const sha = env.CANDIDATE_SHA ?? ''
       if (!SHA40.test(sha)) throw new Error(`candidate_sha must be a full SHA, got '${sha}'`)
-      const run = (await runs(`branch=${BRANCH}&event=push&head_sha=${sha}`)).find((r) => r.head_sha === sha)
+      const run = (await runs(`branch=${branch}&event=push&head_sha=${sha}`)).find((r) => r.head_sha === sha)
       hit = run ? { sha, runId: run.id } : null
     }
     if (!hit)
       return settle(
-        env.MODE === 'train' ? skip('no successful D1 push run on cheese/main') : refuse('no D1 run for the candidate'),
+        env.MODE === 'train' ? skip(`no successful D1 push run on ${branch}`) : refuse('no D1 run for the candidate'),
         { candidate: '', run_id: '' },
       )
     return settle(go(), { candidate: hit.sha, run_id: hit.runId })
@@ -575,9 +593,11 @@ async function cli(argv, env) {
     return
   }
   if (command === 'recheck') {
+    const branch = assertBranch(env.DOOP_DEPLOY_BRANCH)
     const [mode] = rest
     const op = flag(rest, '--op')
     const out = await recheckOp({
+      branch,
       mode,
       op,
       expect: flag(rest, '--expect'),
