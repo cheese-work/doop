@@ -600,6 +600,14 @@ export function MountOverlay({ frameId }: { frameId: string }) {
           >
             {Math.round(selected.bounds.width)} × {Math.round(selected.bounds.height)}
           </span>
+          {selected.wiredStatus === 'unwired' && !st.wired.includes(selected.id) && (
+            <span
+              data-testid="mount-unwired-badge"
+              className="absolute left-0 bottom-full whitespace-nowrap rounded-tag bg-warning px-1 py-px text-micro font-medium leading-none text-warning-ink"
+            >
+              ⚠ Unwired — Preview only
+            </span>
+          )}
         </div>
       )}
       {st.inlineEdit && inlineNode && (

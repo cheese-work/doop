@@ -1,0 +1,101 @@
+import { useState } from 'react'
+import { MOUNT_MODIFIERS, wireWithAgent } from '../lib/mountLibrary'
+import { findMountNode, insertMountComponent } from '../lib/neutralMountBridge'
+import { useStore } from '../lib/store'
+import { Button } from './ui/button'
+
+/** Library drawer: modifiers, plus the shared composables the mounted runtime reports. Click inserts into the selection. */
+export function MountLibrary({ frameId }: { frameId: string }) {
+  const st = useStore((s) => s.mountFrames[frameId])
+  const [open, setOpen] = useState(true)
+  if (!st) return null
+  const shared = st.components.filter((c) => c.shared)
+  const insert = (componentId: string) => {
+    const parent = findMountNode(st.nodes, st.selectedId) ?? st.nodes[0] ?? null
+    if (parent) insertMountComponent(frameId, componentId, parent.id, parent.children.length)
+  }
+  return (
+    <section data-testid="mount-library" className="mx-1.5 mb-1 rounded-control border border-line-soft bg-sub">
+      <Button
+        variant="bare"
+        size="inline"
+        aria-expanded={open}
+        data-testid="mount-library-toggle"
+        className="flex w-full justify-between px-2 py-1 text-left text-caption font-medium text-ink-soft"
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span>Library</span>
+        <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+      </Button>
+      {open && (
+        <div className="px-1 pb-1">
+          <div className="px-1 text-micro text-ink-faint">Modifiers</div>
+          <ul className="flex flex-wrap gap-1 px-1 pb-1">
+            {MOUNT_MODIFIERS.map((m) => (
+              <li
+                key={m.id}
+                data-testid="mount-library-modifier"
+                className="rounded-tag bg-paper-deep px-1.5 py-px text-caption"
+              >
+                {m.label}
+              </li>
+            ))}
+          </ul>
+          <div className="px-1 text-micro text-ink-faint">Shared composables</div>
+          <ul className="flex flex-col">
+            {shared.map((c) => (
+              <li key={c.id}>
+                <Button
+                  variant="bare"
+                  size="inline"
+                  data-testid="mount-library-component"
+                  data-component-id={c.id}
+                  draggable
+                  title={`Insert ${c.name} into the selection (preview only)`}
+                  className="w-full justify-start px-1.5 py-0.5 text-left text-caption"
+                  onDragStart={(e) => e.dataTransfer.setData('application/x-doop-mount-component', c.id)}
+                  onClick={() => insert(c.id)}
+                >
+                  {c.name}
+                </Button>
+              </li>
+            ))}
+            {shared.length === 0 && <li className="px-1.5 text-caption text-ink-faint">The page reports none.</li>}
+          </ul>
+        </div>
+      )}
+    </section>
+  )
+}
+
+/** Inspector banner for a node inserted in preview only, with the 1-click agent handoff. */
+export function MountUnwiredBanner({ frameId, nodeId }: { frameId: string; nodeId: string }) {
+  const node = useStore((s) => {
+    const m = s.mountFrames[frameId]
+    return m ? findMountNode(m.nodes, nodeId) : null
+  })
+  const wired = useStore((s) => s.mountFrames[frameId]?.wired.includes(nodeId) ?? false)
+  if (!node || (node.wiredStatus !== 'unwired' && !wired)) return null
+  if (wired || node.wiredStatus !== 'unwired')
+    return (
+      <div data-testid="mount-wired-badge" role="status" className="px-3 py-2 text-caption text-success-ink">
+        ✓ Wired
+      </div>
+    )
+  return (
+    <div data-testid="mount-unwired-banner" role="status" className="border-b border-line-soft bg-warning/15 px-3 py-2">
+      <div className="text-caption font-medium text-warning-ink">⚠ Unwired — Preview only</div>
+      <div className="text-caption text-ink-soft">
+        Component inserted in preview only — state/callbacks are not yet wired into Kotlin source.
+      </div>
+      <Button
+        data-testid="mount-wire-with-agent"
+        size="inline"
+        className="mt-1"
+        onClick={() => wireWithAgent(frameId, nodeId)}
+      >
+        Wire with Agent
+      </Button>
+    </div>
+  )
+}
