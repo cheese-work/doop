@@ -207,6 +207,11 @@ describe('a page move', () => {
       }),
     ).toThrow('rolled back')
     expect(await rows(target.id, targetPage)).toEqual([])
+    /* the in-memory mirror must be clean too: a later copy of the page inherits nothing */
+    const copy = await store.duplicatePage(sys, target.id, targetPage, 'x')
+    const copied = await rows(target.id, copy!.page.id)
+    expect(copied.filter((r) => r.source === 'copy')).toEqual([])
+    expect(copied).toEqual([row('system', {}, 'write')])
   })
 })
 
