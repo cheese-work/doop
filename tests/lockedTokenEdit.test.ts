@@ -5,6 +5,7 @@ import type { Actor } from '../shared/types'
    can compare the store with what would reach Postgres. */
 const persisted = new Map<string, string>()
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},

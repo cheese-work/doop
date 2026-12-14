@@ -732,6 +732,20 @@
       "noWrite": "read-only server configuration; there is nothing to write"
     },
     {
+      "group": "/api/service",
+      "calls": [
+        {
+          "kind": "contract",
+          "method": "GET",
+          "path": "/api/service/design-attestations/none",
+          "expect": [401, 503],
+          "contract": "a request with no bearer token is refused before the lookup: 401, or 503 while DOOP_ATTESTATION_READ_TOKEN is unset; an absent route would answer 404",
+          "auth": false
+        }
+      ],
+      "noWrite": "service routes are read-only for Multica; the server's own check run writes attestations, there is no write route"
+    },
+    {
       "group": "/api/tasks",
       "calls": [
         {

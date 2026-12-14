@@ -8,6 +8,7 @@ const sys = systemContext()
 /* Frame writes mirror into Postgres and broadcast; only the saved HTML and
    what the room is sent matter here. */
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
   saveComponent: () => {},
   saveTask: () => {},
   saveFeedback: () => {},

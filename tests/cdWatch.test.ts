@@ -1290,6 +1290,7 @@ globalThis.fetch = async () => ({ json: async () => JSON.parse(process.env.FAKE_
         FAKE_FIXTURE: path.join(dir, 'fixture.json'),
         REPO: 'o/r',
         DOOP_DEPLOY_TRAIN: 'on',
+        DOOP_DEPLOY_BRANCH: 'cheese/main', // CHE-11272: the watcher takes its branch as an explicit input
         ...env,
       },
     })
