@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
   saveCanvas: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},

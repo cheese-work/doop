@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 const behind = vi.hoisted(() => ({ list: [] as { canvasId: string; componentId: string }[] }))
 
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
   saveCanvas: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},

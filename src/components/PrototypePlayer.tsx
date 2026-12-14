@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { NeutralMountFrame } from './NeutralMountFrame'
+import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY } from '../lib/layoutZoom'
+import { detectMountUrl } from '../lib/neutralMountBridge'
 import type { Frame } from '../../shared/types'
 import type { Interaction, ProtoTransition } from '../../shared/prototype'
 import { useStore } from '../lib/store'
@@ -547,6 +550,13 @@ export function PrototypePlayer({
 
 const playerBtn = 'text-code-ink/80 hover:bg-white/10 hover:text-code-ink'
 
+/** Where Chromium takes zoom as pixel density the mount is drawn at `zoom`, so the page rasterizes at the
+ *  scaled density and stays crisp; a `transform: scale` would stretch a 1× bitmap. Other engines keep the transform. */
+export function mountScaleStyle(scale: number, density = FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY): CSSProperties {
+  if (scale === 1) return {}
+  return density ? { zoom: scale } : { transform: `scale(${scale})` }
+}
+
 /** How the player scales its screens: the two recommended choices, then
  *  the scaled ones. */
 function ScalingMenu({ scaling, onChange }: { scaling: ProtoScaling; onChange: (next: ProtoScaling) => void }) {
@@ -721,10 +731,27 @@ function ProtoScreen({
     iframe.contentWindow?.postMessage({ type: 'doop:proto', on: interactive, reqId }, '*')
   }, [shown, interactive])
 
+  const mountUrl = detectMountUrl(frame?.html)
   if (!frame || !layout) return <div className="text-body text-code-ink/70">{t('panels.protoDeleted')}</div>
 
   const { width, height, scale } = layout
   const box: CSSProperties = { width: Math.round(width * scale), height: Math.round(height * scale) }
+  if (mountUrl) {
+    return (
+      <div className="relative overflow-hidden bg-white" style={box}>
+        <NeutralMountFrame
+          frameId={frame.id}
+          url={mountUrl}
+          title={frame.name}
+          width={width}
+          height={height}
+          register={false}
+          onLoad={() => latest.current.onReady(entry.key)}
+          style={mountScaleStyle(scale)}
+        />
+      </div>
+    )
+  }
   return (
     <div className="relative overflow-hidden bg-white" style={box}>
       <iframe
