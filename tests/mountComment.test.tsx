@@ -104,7 +104,7 @@ describe('CHE-12866 Comment tool on a mount frame', () => {
   const frame: Frame = {
     id: 'mf',
     canvasId: 'c-mount',
-    name: 'Cooper screen',
+    name: 'Compose screen',
     x: 0,
     y: 0,
     width: 320,

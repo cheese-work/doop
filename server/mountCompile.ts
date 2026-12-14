@@ -1,5 +1,5 @@
 /**
- * Pre-push compile gate for Cooper (Compose) sources (CHE-12866): an agent sends the Kotlin it is about to push
+ * Pre-push compile gate for Compose sources (CHE-12866): an agent sends the Kotlin it is about to push
  * to the mount upstream's `POST /compile-check` and learns whether it compiles. It fails closed: with no
  * upstream, or one that cannot answer, nothing is reported as compiling.
  */
@@ -43,7 +43,7 @@ export function compileCheckUrl(upstream: string): string {
  * Ask the upstream. Its verdict (`{ ok, errors }`) is passed on as it came; anything that is not a verdict (no
  * upstream, a network error, a non-2xx status, a body without a boolean `ok`) is `unavailable`, never "ok".
  */
-export async function verifyCooperCompile(
+export async function verifyMountCompile(
   input: { app: string; files: CompileFile[] },
   options: { upstreamUrl: string | undefined; fetchImpl?: typeof fetch; timeoutMs?: number },
 ): Promise<CompileCheckResult> {

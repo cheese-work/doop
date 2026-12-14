@@ -1,5 +1,5 @@
 /**
- * Layer-pinned comments on a Cooper mount frame (CHE-12866).
+ * Layer-pinned comments on a Compose mount frame (CHE-12866).
  *
  * A click with the Comment tool resolves the deepest layer of the mount's node tree under the point and
  * pins the comment to it: `mount:<nodeId>` as the selector, and a structured `SourceRef` so `get_comments`

@@ -2,7 +2,7 @@ import { env } from './env.ts'
 import { resolveAgentBrand } from '../shared/agentBrand.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
 import { SourceRefSchema } from '../shared/comments.ts'
-import { CompileFilesSchema, verifyCooperCompile } from './cooperCompile.ts'
+import { CompileFilesSchema, verifyMountCompile } from './mountCompile.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
@@ -2499,19 +2499,19 @@ export function buildMcpServer(
   )
 
   server.registerTool(
-    'verify_cooper_compile',
+    'verify_mount_compile',
     {
-      title: 'Verify Cooper (Compose) code compiles before git push',
+      title: 'Verify Compose code compiles before git push',
       description:
-        'Compile-check Kotlin source files for a Cooper app BEFORE you `git push`, so broken code never reaches GitHub. Sends { app, files: [{ path, content }] } to the mount upstream and returns { ok: true } when it compiles, or { ok: false, errors } with the compiler errors verbatim. Fails closed: if the server has no mount upstream (MOUNT_UPSTREAM_URL) or it cannot be reached, this is an error and the code is NOT verified — do not push.',
+        'Compile-check Kotlin source files for a Compose app BEFORE you `git push`, so broken code never reaches GitHub. Sends { app, files: [{ path, content }] } to the mount upstream and returns { ok: true } when it compiles, or { ok: false, errors } with the compiler errors verbatim. Fails closed: if the server has no mount upstream (MOUNT_UPSTREAM_URL) or it cannot be reached, this is an error and the code is NOT verified — do not push.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       inputSchema: {
-        app: z.string().trim().min(1).max(200).describe('The Cooper app name, as in /api/mounts/apps/<app>/…'),
+        app: z.string().trim().min(1).max(200).describe('The Compose app name, as in /api/mounts/apps/<app>/…'),
         files: CompileFilesSchema.describe('The changed source files: repo-relative path and full content'),
       },
     },
     async ({ app, files }) => {
-      const result = await verifyCooperCompile({ app, files }, { upstreamUrl: env.MOUNT_UPSTREAM_URL })
+      const result = await verifyMountCompile({ app, files }, { upstreamUrl: env.MOUNT_UPSTREAM_URL })
       if (result.kind === 'unavailable') return err(result.message)
       return text(result.ok ? { ok: true } : { ok: false, errors: result.errors })
     },

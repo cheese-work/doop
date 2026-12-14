@@ -4,7 +4,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as actions from '../server/actions.ts'
-import { compileCheckUrl, verifyCooperCompile } from '../server/cooperCompile.ts'
+import { compileCheckUrl, verifyMountCompile } from '../server/mountCompile.ts'
 import { reloadEnv } from '../server/env.ts'
 import { buildMcpServer } from '../server/mcp.ts'
 import { store } from '../server/store.ts'
@@ -29,11 +29,11 @@ vi.mock('../server/resident.ts', () => ({ onFeedback: () => {} }))
 vi.mock('../server/distill.ts', () => ({ onDecision: () => {} }))
 
 const OWNER_ID = 'owner-1'
-const CANVAS: Canvas = { id: 'c1', name: 'Cooper', ownerId: OWNER_ID, createdAt: 0, updatedAt: 0, frames: [] }
+const CANVAS: Canvas = { id: 'c1', name: 'Compose', ownerId: OWNER_ID, createdAt: 0, updatedAt: 0, frames: [] }
 const FRAME: Frame = {
   id: 'f1',
   canvasId: CANVAS.id,
-  name: 'Cooper screen',
+  name: 'Compose screen',
   html: '<!doctype html><html><head><meta name="doop-extension-mount" content="https://x.test/m"></head><body></body></html>',
   x: 0,
   y: 0,
@@ -51,7 +51,7 @@ interface CallResult {
 
 async function connect() {
   const server = buildMcpServer('Test Owner', OWNER_ID)
-  const client = new Client({ name: 'cooper-compile-test', version: '1.0.0' })
+  const client = new Client({ name: 'mount-compile-test', version: '1.0.0' })
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
   await server.connect(serverTransport)
   await client.connect(clientTransport)
@@ -107,7 +107,7 @@ afterEach(async () => {
   upstream = undefined
 })
 
-describe('verifyCooperCompile', () => {
+describe('verifyMountCompile', () => {
   it('builds the compile-check URL from the upstream, whatever its trailing slashes', () => {
     expect(compileCheckUrl('https://up.test/')).toBe('https://up.test/compile-check')
     expect(compileCheckUrl('https://up.test/base//')).toBe('https://up.test/base/compile-check')
@@ -115,21 +115,21 @@ describe('verifyCooperCompile', () => {
 
   it('fails closed when no upstream is set, without calling anything', async () => {
     const fetchImpl = vi.fn()
-    const r = await verifyCooperCompile({ app: 'cooper', files: FILES }, { upstreamUrl: undefined, fetchImpl })
+    const r = await verifyMountCompile({ app: 'demo', files: FILES }, { upstreamUrl: undefined, fetchImpl })
     expect(r).toMatchObject({ kind: 'unavailable', message: expect.stringContaining('MOUNT_UPSTREAM_URL') })
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
   it('forwards { app, files } to /compile-check and passes the verdict on', async () => {
     const base = await startUpstream()
-    expect(await verifyCooperCompile({ app: 'cooper', files: FILES }, { upstreamUrl: base })).toEqual({
+    expect(await verifyMountCompile({ app: 'demo', files: FILES }, { upstreamUrl: base })).toEqual({
       kind: 'verdict',
       ok: true,
     })
-    expect(received).toEqual([{ method: 'POST', url: '/compile-check', body: { app: 'cooper', files: FILES } }])
+    expect(received).toEqual([{ method: 'POST', url: '/compile-check', body: { app: 'demo', files: FILES } }])
     const errors = [{ path: FILES[0]!.path, line: 3, message: 'Unresolved reference: Foo' }]
     answer = { status: 200, body: { ok: false, errors } }
-    expect(await verifyCooperCompile({ app: 'cooper', files: FILES }, { upstreamUrl: base })).toEqual({
+    expect(await verifyMountCompile({ app: 'demo', files: FILES }, { upstreamUrl: base })).toEqual({
       kind: 'verdict',
       ok: false,
       errors,
@@ -139,24 +139,24 @@ describe('verifyCooperCompile', () => {
   it('treats a 422 verdict as a compile failure, but a 500 or a body without ok as unverified', async () => {
     const base = await startUpstream()
     answer = { status: 422, body: { ok: false, errors: ['e1'] } }
-    expect(await verifyCooperCompile({ app: 'a', files: FILES }, { upstreamUrl: base })).toEqual({
+    expect(await verifyMountCompile({ app: 'a', files: FILES }, { upstreamUrl: base })).toEqual({
       kind: 'verdict',
       ok: false,
       errors: ['e1'],
     })
     answer = { status: 500, body: 'boom' }
-    expect(await verifyCooperCompile({ app: 'a', files: FILES }, { upstreamUrl: base })).toMatchObject({
+    expect(await verifyMountCompile({ app: 'a', files: FILES }, { upstreamUrl: base })).toMatchObject({
       kind: 'unavailable',
       message: expect.stringContaining('HTTP 500'),
     })
     answer = { status: 200, body: { fine: true } }
-    expect(await verifyCooperCompile({ app: 'a', files: FILES }, { upstreamUrl: base })).toMatchObject({
+    expect(await verifyMountCompile({ app: 'a', files: FILES }, { upstreamUrl: base })).toMatchObject({
       kind: 'unavailable',
     })
   })
 
   it('treats an unreachable upstream as unverified', async () => {
-    const r = await verifyCooperCompile(
+    const r = await verifyMountCompile(
       { app: 'a', files: FILES },
       { upstreamUrl: 'http://127.0.0.1:1', timeoutMs: 2000 },
     )
@@ -164,11 +164,11 @@ describe('verifyCooperCompile', () => {
   })
 })
 
-describe('MCP verify_cooper_compile', () => {
+describe('MCP verify_mount_compile', () => {
   it('is registered as a read-only tool taking app and files', async () => {
     const { client, close } = await connect()
     try {
-      const tool = (await client.listTools()).tools.find((t) => t.name === 'verify_cooper_compile')
+      const tool = (await client.listTools()).tools.find((t) => t.name === 'verify_mount_compile')
       expect(tool).toBeDefined()
       expect(tool!.annotations?.readOnlyHint).toBe(true)
       expect(new Set((tool!.inputSchema as { required?: string[] }).required)).toEqual(new Set(['app', 'files']))
@@ -182,7 +182,7 @@ describe('MCP verify_cooper_compile', () => {
     reloadEnv()
     const { client, close } = await connect()
     try {
-      const r = await call(client, 'verify_cooper_compile', { app: 'cooper', files: FILES })
+      const r = await call(client, 'verify_mount_compile', { app: 'demo', files: FILES })
       expect(r.isError).toBe(true)
       expect(r.raw).toContain('MOUNT_UPSTREAM_URL')
     } finally {
@@ -196,14 +196,14 @@ describe('MCP verify_cooper_compile', () => {
     reloadEnv()
     const { client, close } = await connect()
     try {
-      const pass = await call(client, 'verify_cooper_compile', { app: 'cooper', files: FILES })
+      const pass = await call(client, 'verify_mount_compile', { app: 'demo', files: FILES })
       expect(pass.isError).toBeFalsy()
       expect(pass.parsed).toEqual({ ok: true })
-      expect(received[0]).toEqual({ method: 'POST', url: '/compile-check', body: { app: 'cooper', files: FILES } })
+      expect(received[0]).toEqual({ method: 'POST', url: '/compile-check', body: { app: 'demo', files: FILES } })
 
       const errors = [{ path: FILES[0]!.path, line: 1, column: 5, message: 'Expecting a top level declaration' }]
       answer = { status: 200, body: { ok: false, errors } }
-      const fail = await call(client, 'verify_cooper_compile', { app: 'cooper', files: FILES })
+      const fail = await call(client, 'verify_mount_compile', { app: 'demo', files: FILES })
       expect(fail.isError).toBeFalsy()
       expect(fail.parsed).toEqual({ ok: false, errors })
     } finally {
@@ -217,12 +217,12 @@ describe('MCP verify_cooper_compile', () => {
     reloadEnv()
     const { client, close } = await connect()
     try {
-      const bad = await call(client, 'verify_cooper_compile', {
-        app: 'cooper',
+      const bad = await call(client, 'verify_mount_compile', {
+        app: 'demo',
         files: [{ path: '../etc/passwd', content: 'x' }],
       })
       expect(bad.isError).toBe(true)
-      const empty = await call(client, 'verify_cooper_compile', { app: 'cooper', files: [] })
+      const empty = await call(client, 'verify_mount_compile', { app: 'demo', files: [] })
       expect(empty.isError).toBe(true)
       expect(received).toEqual([])
     } finally {

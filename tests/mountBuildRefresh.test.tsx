@@ -13,20 +13,20 @@ const { NeutralMountFrame, MOUNT_BUILD_POLL_MS } = await import('../src/componen
 const { MountControlBar } = await import('../src/components/MountControlBar')
 const { useStore } = await import('../src/lib/store')
 
-const APP_URL = 'https://doop.test/api/mounts/apps/cooper/main/index.html'
+const APP_URL = 'https://doop.test/api/mounts/apps/demo/main/index.html'
 
 describe('CHE-12866 mount build helpers', () => {
   it('finds meta.json only for hosted app mounts', () => {
-    expect(mountMetaUrl(APP_URL)).toBe('https://doop.test/api/mounts/apps/cooper/main/meta.json')
-    expect(mountMetaUrl('/api/mounts/apps/cooper/feat%2Fx/')).toBe('/api/mounts/apps/cooper/feat%2Fx/meta.json')
+    expect(mountMetaUrl(APP_URL)).toBe('https://doop.test/api/mounts/apps/demo/main/meta.json')
+    expect(mountMetaUrl('/api/mounts/apps/demo/feat%2Fx/')).toBe('/api/mounts/apps/demo/feat%2Fx/meta.json')
     expect(mountMetaUrl('https://x.test/m')).toBeNull()
-    expect(mountMetaUrl('https://doop.test/api/mounts/other/cooper/main/')).toBeNull()
+    expect(mountMetaUrl('https://doop.test/api/mounts/other/demo/main/')).toBeNull()
   })
 
   it('sets ?v=<buildId> and keeps the rest of the URL', () => {
     expect(withBuildId(`${APP_URL}?theme=dark#top`, 'b2')).toBe(`${APP_URL}?theme=dark&v=b2#top`)
     expect(withBuildId(`${APP_URL}?v=b1`, 'b2')).toBe(`${APP_URL}?v=b2`)
-    expect(withBuildId('/api/mounts/apps/cooper/main/', 'b2')).toBe('/api/mounts/apps/cooper/main/?v=b2')
+    expect(withBuildId('/api/mounts/apps/demo/main/', 'b2')).toBe('/api/mounts/apps/demo/main/?v=b2')
     expect(withBuildId(APP_URL, null)).toBe(APP_URL)
   })
 
@@ -78,7 +78,7 @@ describe('CHE-12866 mount auto-refresh on a new build', () => {
 
   const mount = async () => {
     await act(async () =>
-      root.render(<NeutralMountFrame frameId="f1" url={APP_URL} title="Cooper" width={320} height={480} />),
+      root.render(<NeutralMountFrame frameId="f1" url={APP_URL} title="Compose" width={320} height={480} />),
     )
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0)
@@ -142,7 +142,7 @@ describe('CHE-12866 mount auto-refresh on a new build', () => {
     await act(async () =>
       root.render(
         <>
-          <NeutralMountFrame frameId="f1" url={APP_URL} title="Cooper" width={320} height={480} />
+          <NeutralMountFrame frameId="f1" url={APP_URL} title="Compose" width={320} height={480} />
           <MountControlBar frameId="f1" />
         </>,
       ),
