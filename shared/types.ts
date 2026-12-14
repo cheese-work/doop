@@ -618,6 +618,37 @@ export interface SourceRef {
   imageHeightPx: number
 }
 
+/** A mounted layer a designer annotated or pointed at (a Cooper `MountNode`). */
+export interface AnnotatedNode {
+  nodeId: string
+  name: string
+  sourceRef?: SourceRef
+}
+
+/** How a comment was drawn onto a mount frame, in frame design px. Additive:
+ *  a comment without one is a plain pin. `kind: 'layer'` selects one layer;
+ *  `'rect'` boxes a region (`overlappingNodes`: every layer the box touches);
+ *  `'arrow'` points from `from` to `to` (`targetNode`: the deepest layer at `to`). */
+export type CommentAnnotation =
+  | {
+      kind: 'layer'
+      nodeId: string
+      label: string
+      bounds?: { x: number; y: number; width: number; height: number }
+      sourceRef?: SourceRef
+    }
+  | {
+      kind: 'rect'
+      rect: { x: number; y: number; width: number; height: number }
+      overlappingNodes: AnnotatedNode[]
+    }
+  | {
+      kind: 'arrow'
+      from: { x: number; y: number }
+      to: { x: number; y: number }
+      targetNode?: AnnotatedNode
+    }
+
 /** A comment pinned to a specific element inside a frame, to a frame as a
  *  whole, or to a point on the canvas itself. Comments that mention @Doop are
  *  routed to the resident agent; others are notes for the humans in the room.
@@ -637,6 +668,8 @@ export interface ElementComment {
   elementId?: string
   /** optional native source mapping for rendered preview comments */
   sourceRef?: SourceRef
+  /** how it was drawn onto a mount frame (layer, rectangle or arrow); set on a thread's root only */
+  annotation?: CommentAnnotation
   /** outerHTML excerpt of the element, for agent context and dead-anchor display ('' off an element) */
   snippet: string
   /** canvas comment: the page it sits on … */

@@ -950,6 +950,8 @@ export const api = {
       y: number
       elementOrigin?: { x: number; y: number }
       sourceRef?: import('../../shared/types').SourceRef
+      /** how it was drawn onto a mount frame: a layer, a rectangle or an arrow */
+      annotation?: import('../../shared/types').CommentAnnotation
     },
   ) => req<ElementComment>(`/api/frames/${frameId}/comments`, { method: 'POST', body: JSON.stringify(input) }),
   /** the stable id of the element a positional selector names, stamped into the frame if needed */

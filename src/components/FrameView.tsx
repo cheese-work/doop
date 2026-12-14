@@ -1,7 +1,9 @@
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ElementComment, Frame, SourceRef } from '../../shared/types'
-import { canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
+import { canCommentOpenCanvas, canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
+import { resolveAnnotation, type AnnotationDraft, type AnnotationGesture } from '../lib/mountAnnotations'
+import { AnnotationShape, MountAnnotationOverlays, MountAnnotationSurface } from './MountAnnotations'
 import { resolveSourceAtDisplayPoint } from '../lib/externalRendererBridge'
 import {
   externalRendererSelectorForNode,
@@ -994,10 +996,15 @@ export const FrameView = memo(function FrameView({
   /* only thread roots get a pin; replies live inside the root's popover */
   const comments = frameComments.filter((c) => !c.parentId && !c.resolvedAt)
   /* ⇧C hides the pins (an open thread stays); the Comment tool shows them */
-  const pinsShown = useStore((s) => s.viewOptions.comments || s.tool === 'comment')
+  const pinsShown = useStore((s) => s.viewOptions.comments || s.tool === 'comment' || s.tool === 'arrow')
   /* a pin being dragged stays mounted: its release listeners live on it */
   const draggedPin = useStore((s) => s.commentDrag?.id)
   const [probe, setProbe] = useState<ProbeHit | null>(null)
+  /* what a Cooper mount annotation (layer, rectangle or arrow) resolved to, while its composer is open */
+  const [annotationDraft, setAnnotationDraft] = useState<AnnotationDraft | null>(null)
+  /* the thread whose pin the pointer is over: its drawn callout lights up */
+  const [hoverCallout, setHoverCallout] = useState<string | null>(null)
+  const canComment = useStore(canCommentOpenCanvas)
   useEffect(() => {
     // The request also distinguishes a return to previously rendered HTML
     // while a newer document is still being delivered.
@@ -1204,6 +1211,7 @@ export const FrameView = memo(function FrameView({
   /* everything hanging off the picked element except the pick itself */
   function closeElementPopovers() {
     cancelProbe()
+    setAnnotationDraft(null)
     setComposing(false)
     setComposePrefill('')
     setOpenThread(null)
@@ -1213,6 +1221,52 @@ export const FrameView = memo(function FrameView({
     closeElementPopovers()
     setProbe(null)
   }
+
+  /* a layer click, a box or an arrow drawn on a Cooper mount frame: resolved
+     against the layers the mount reports, then the composer opens anchored to
+     it. The frame's HTML is never touched. */
+  function beginMountAnnotation(gesture: AnnotationGesture) {
+    if (!mountUrl || !canComment) return
+    const draft = resolveAnnotation(gesture, useStore.getState().mountFrames[frame.id]?.nodes ?? [], frame)
+    const a = draft.annotation
+    const sourceRef = a?.kind === 'layer' ? a.sourceRef : a?.kind === 'arrow' ? a.targetNode?.sourceRef : undefined
+    closeElementPopovers()
+    setAnnotationDraft(draft)
+    setProbe({
+      selector: FRAME_COMMENT_SELECTOR,
+      tag: draft.label || 'frame',
+      text: '',
+      snippet: draft.label,
+      rect: { x: draft.point.x, y: draft.point.y, width: 0, height: 0 },
+      point: draft.point,
+      sizable: false,
+      ...(sourceRef ? { sourceRef } : {}),
+    })
+    setComposePrefill('')
+    setComposing(true)
+  }
+  /* what asks this frame to open an annotation composer arrives through the store, not a render:
+     a Rectangle drawn over it (CanvasDrawing), or C pressed with one of its layers selected */
+  const beginAnnotation = useRef(beginMountAnnotation)
+  useEffect(() => {
+    beginAnnotation.current = beginMountAnnotation
+  })
+  useEffect(
+    () =>
+      useStore.subscribe((s, prev) => {
+        const request = s.mountAnnotationRequest
+        if (request && request !== prev.mountAnnotationRequest && request.frameId === frame.id) {
+          s.requestMountAnnotation(null)
+          beginAnnotation.current(request.gesture)
+          return
+        }
+        if (s.tool !== 'comment' || prev.tool === 'comment' || !s.selectedIds.includes(frame.id)) return
+        const node = s.mountFrames[frame.id]?.selectedNode
+        if (node)
+          beginAnnotation.current({ kind: 'layer', at: { x: node.bounds.x, y: node.bounds.y }, nodeId: node.id })
+      }),
+    [frame.id],
+  )
 
   function commentOnFrame() {
     closeElementPopovers()
@@ -2224,6 +2278,18 @@ export const FrameView = memo(function FrameView({
               : !editing || panMode || fileDragging || tool !== 'select') && (
               <div data-testid={mountUrl ? 'mount-pointer-shield' : undefined} className="absolute inset-0" />
             )}
+            {/* Comment and Arrow on a mount frame: a click picks the layer, a drag boxes a region
+                or points an arrow — nothing is written into the mount's document */}
+            {mountUrl && (tool === 'comment' || tool === 'arrow') && canComment && !panMode && !fileDragging && (
+              <MountAnnotationSurface
+                frame={frame}
+                tool={tool}
+                toDesign={(clientX, clientY, el) =>
+                  designPoint({ clientX, clientY } as React.MouseEvent, el, frame.rotation)
+                }
+                onGesture={beginMountAnnotation}
+              />
+            )}
           </div>
           {/* everything drawn over the frame rather than in it: selection ring,
               element outlines, grips, comments and the element toolbar. While
@@ -2395,6 +2461,18 @@ export const FrameView = memo(function FrameView({
           the actively edited element in edit mode. `data-comment-ui`: the
           Comment tool's cursor is forced over the whole stage except inside
           the comment UI, which keeps its own cursors. */}
+            {mountUrl && (
+              <MountAnnotationOverlays
+                frame={frame}
+                comments={comments}
+                shown={pinsShown}
+                openId={openThread}
+                hoverId={hoverCallout}
+              />
+            )}
+            {mountUrl && annotationDraft?.annotation && annotationDraft.annotation.kind !== 'layer' && (
+              <AnnotationShape frame={frame} annotation={annotationDraft.annotation} draft />
+            )}
             {(() => {
               const anchor = editing ? activeHit : probe
               return (
@@ -2421,6 +2499,7 @@ export const FrameView = memo(function FrameView({
                         open={open}
                         left={pos.x}
                         top={pos.y}
+                        onHover={(over) => setHoverCallout(over ? c.id : null)}
                         onToggle={() => {
                           setProbe(null)
                           setComposing(false)
@@ -2551,6 +2630,7 @@ export const FrameView = memo(function FrameView({
                                 ...(anchor.sourceRef ? {} : { selector: anchor.selector }),
                                 ...(anchor.elementId ? { elementId: anchor.elementId } : {}),
                                 ...(anchor.sourceRef ? { sourceRef: anchor.sourceRef } : {}),
+                                ...(annotationDraft?.annotation ? { annotation: annotationDraft.annotation } : {}),
                                 snippet: anchor.snippet,
                                 text,
                                 x: anchor.point?.x ?? anchor.rect.x,

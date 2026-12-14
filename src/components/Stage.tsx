@@ -34,6 +34,7 @@ import { Toolbar, ToolbarButton, ToolbarDivider, ToolbarHighlight } from './ui/t
 import { ZoomControls } from './ZoomControls'
 import { Tooltip } from './ui/tooltip'
 import {
+  ArrowToolIcon,
   BoxIcon,
   CircleIcon,
   CommentIcon,
@@ -153,6 +154,7 @@ const TOOL_ICONS: Record<Tool, React.ReactNode> = {
   hand: <HandIcon />,
   zoom: <ZoomInIcon />,
   comment: <CommentIcon />,
+  arrow: <ArrowToolIcon />,
   rectangle: <BoxIcon />,
   circle: <CircleIcon />,
   path: <VectorIcon />,
@@ -1168,7 +1170,7 @@ export function Stage({
                     ? ZOOM_CURSOR[altHeld ? 'out' : 'in']
                     : tool === 'comment'
                       ? COMMENT_CURSOR
-                      : isDrawingTool(tool)
+                      : isDrawingTool(tool) || tool === 'arrow'
                         ? tool === 'text'
                           ? 'cursor-text! [&_:not([data-comment-ui]_*)]:cursor-text!'
                           : tool === 'path'

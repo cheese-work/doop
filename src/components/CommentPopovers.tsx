@@ -37,6 +37,7 @@ export function CommentPin({
   left,
   top,
   onToggle,
+  onHover,
   children,
 }: {
   /** root comment first, then its replies oldest → newest */
@@ -45,6 +46,8 @@ export function CommentPin({
   left: number
   top: number
   onToggle: () => void
+  /** the pointer entered or left the pin: a drawn annotation (rectangle, arrow) lights up with it */
+  onHover?: (over: boolean) => void
   children?: ReactNode
 }) {
   const [root] = thread
@@ -137,6 +140,8 @@ export function CommentPin({
       )}
       style={{ left, top, background: colorFor(root.from) }}
       onPointerDown={onPointerDown}
+      onPointerEnter={onHover && (() => onHover(true))}
+      onPointerLeave={onHover && (() => onHover(false))}
       onClick={() => {
         if (suppressClick.current) {
           suppressClick.current = false
