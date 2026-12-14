@@ -18,6 +18,7 @@ vi.mock('../server/db/persist.ts', () => {
     saveCanvasCopy: noop,
     saveFrame: noop,
     appendPageAuthor: noop,
+    inheritedAuthors: () => [],
     saveGuideline: noop,
     saveToken: noop,
     saveMember: noop,

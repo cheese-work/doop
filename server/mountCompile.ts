@@ -125,7 +125,7 @@ export function registerMountCompileTool(
     async ({ app, files }) => {
       const result = await verifyMountCompile(
         { app, files },
-        { upstreamUrl: upstreamUrl(), fetchImpl: options.fetchImpl },
+        { upstreamUrl: upstreamUrl(), fetchImpl: options.fetchImpl, timeoutMs: env.MOUNT_COMPILE_TIMEOUT_MS },
       )
       if (result.kind === 'unavailable') return helpers.err(result.message)
       return helpers.text(result.ok ? { ok: true } : { ok: false, errors: result.errors })

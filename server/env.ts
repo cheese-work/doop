@@ -266,8 +266,15 @@ const schema = {
   MULTICA_WEB_URL: str({ default: undefined }),
   /* G4: the bearer token Multica sends to GET /api/service/design-attestations/:id; unset = route answers 503 */
   DOOP_ATTESTATION_READ_TOKEN: secret(32)({ default: undefined }),
-  /* CHE-12866: the Compose mount upstream; MCP `verify_mount_compile` posts to `${MOUNT_UPSTREAM_URL}/compile-check`, unset fails closed */
-  MOUNT_UPSTREAM_URL: str({ default: undefined }),
+  /* CHE-12850: origin of the mount host (e.g. http://x99:18900) that /api/mounts/* proxies to;
+     unset = the route answers 404 `mounts not configured`. CHE-12866: MCP `verify_mount_compile` posts to
+     `${MOUNT_UPSTREAM_URL}/compile-check` too, and unset fails closed there as well */
+  MOUNT_UPSTREAM_URL: origin({ default: undefined }),
+  /* time to first byte, and idle time between bytes, before the mount proxy answers 502 */
+  MOUNT_UPSTREAM_TIMEOUT_MS: int(1)({ default: 30_000 }),
+  /* the same bound for POST /api/mounts/compile-check, where a Gradle compile can stay silent for over a minute;
+     MCP `verify_mount_compile` waits this long for its verdict */
+  MOUNT_COMPILE_TIMEOUT_MS: int(1)({ default: 90_000 }),
   /* CHE-12866: extra MCP tool names (comma-separated) the compile gate is also registered under, set by the deployment
      that exposes it to an integration's skills; none by default, so the repo carries no integration-specific name */
   MOUNT_COMPILE_TOOL_NAMES: str({ default: '' }),

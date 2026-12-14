@@ -4,6 +4,7 @@ const behind = vi.hoisted(() => ({ list: [] as { canvasId: string; componentId: 
 
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveCanvas: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},
@@ -41,6 +42,7 @@ describe('catching up instances behind', () => {
       canvas.id,
       { name: 'Page', html: doc('<doop-use component="Badge"></doop-use>') },
       actor,
+      { kind: 'new' },
     )!
     actions.setFrameApproval(page.id, true, { id: 'u', name: 'Reviewer' })
     const stale = store.getFrame(page.id)!.html
