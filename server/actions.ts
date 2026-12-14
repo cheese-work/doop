@@ -3011,8 +3011,8 @@ export function deleteGuide(canvasId: string, guideId: string, actor: Actor) {
 }
 
 /** Copy a page with its frames; peers get the page list and each new frame. */
-export async function duplicatePage(canvasId: string, pageId: string, actor: Actor) {
-  const copy = await store.duplicatePage(writeContextFor(actor), canvasId, pageId, actor.name)
+export async function duplicatePage(canvasId: string, pageId: string, actor: Actor, userId?: string) {
+  const copy = await store.duplicatePage(writeContextFor(actor, userId), canvasId, pageId, actor.name)
   if (!copy) return undefined
   broadcast(canvasId, { type: 'canvas:pages', pages: copy.pages, actor })
   for (const guide of copy.guides) broadcast(canvasId, { type: 'guide', id: guide.id, guide, actor })
@@ -3075,6 +3075,8 @@ export const createFrame = atomic(function createFrame(
   actor: Actor,
   /** where the content comes from: a copy hands its source pages' authors to the new frame's page (D1.5) */
   origin: FrameOrigin,
+  /** the signed-in user, so the ledger names them and not "a user" */
+  userId?: string,
 ): Frame | undefined {
   if (input.html !== undefined) {
     /* no id yet: a main marker arriving in a new frame is a copy of that main */
@@ -3083,7 +3085,7 @@ export const createFrame = atomic(function createFrame(
   }
   let moved = false
   if (actor.kind === 'agent') ({ input, moved } = clearOfOverlap(canvasId, input))
-  const frame = store.createFrame(writeContextFor(actor), canvasId, input, actor.name, origin)
+  const frame = store.createFrame(writeContextFor(actor, userId), canvasId, input, actor.name, origin)
   if (!frame) return undefined
   if (moved) relocated.add(frame)
   const createIssues = takeComponentIssues('')
@@ -3412,14 +3414,18 @@ export function finishCommitted(
 
 /** Bring a deleted frame back with its version history; peers get the frame. Its canvas is
  *  loaded first: a trashed frame's html is read from the database like a live one's. */
-export async function restoreFrame(frameId: string, actor: Actor): Promise<Frame | undefined> {
+export async function restoreFrame(frameId: string, actor: Actor, userId?: string): Promise<Frame | undefined> {
   const canvasId = store.getDeletedFrame(frameId)?.canvasId
   if (canvasId) await store.load(canvasId)
-  return restoreLoadedFrame(frameId, actor)
+  return restoreLoadedFrame(frameId, actor, userId)
 }
 
-const restoreLoadedFrame = atomic(function restoreLoadedFrame(frameId: string, actor: Actor): Frame | undefined {
-  const frame = store.restoreFrame(writeContextFor(actor), frameId)
+const restoreLoadedFrame = atomic(function restoreLoadedFrame(
+  frameId: string,
+  actor: Actor,
+  userId?: string,
+): Frame | undefined {
+  const frame = store.restoreFrame(writeContextFor(actor, userId), frameId)
   if (!frame) return undefined
   broadcast(frame.canvasId, { type: 'frame:created', frame, actor })
   logActivity(frame.canvasId, actor, `restored frame “${frame.name}”`, frame.id)
@@ -3428,13 +3434,18 @@ const restoreLoadedFrame = atomic(function restoreLoadedFrame(frameId: string, a
 })
 
 /** Bring a deleted page back with its deleted frames. */
-export async function restorePage(canvasId: string, pageId: string, actor: Actor) {
+export async function restorePage(canvasId: string, pageId: string, actor: Actor, userId?: string) {
   await store.load(canvasId)
-  return restoreLoadedPage(canvasId, pageId, actor)
+  return restoreLoadedPage(canvasId, pageId, actor, userId)
 }
 
-const restoreLoadedPage = atomic(function restoreLoadedPage(canvasId: string, pageId: string, actor: Actor) {
-  const restored = store.restorePage(writeContextFor(actor), canvasId, pageId)
+const restoreLoadedPage = atomic(function restoreLoadedPage(
+  canvasId: string,
+  pageId: string,
+  actor: Actor,
+  userId?: string,
+) {
+  const restored = store.restorePage(writeContextFor(actor, userId), canvasId, pageId)
   if (!restored) return undefined
   broadcast(canvasId, { type: 'canvas:pages', pages: restored.pages, actor })
   for (const frame of restored.frames) broadcast(canvasId, { type: 'frame:created', frame, actor })

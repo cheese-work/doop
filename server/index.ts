@@ -2474,7 +2474,7 @@ app.post('/api/canvases/:id/pages/:pageId/duplicate', async (req, res) => {
     return res.status(404).json({ error: 'page not found' })
   const actor = userActor(req)
   try {
-    const copy = await actions.duplicatePage(canvas.id, req.params.pageId, actor)
+    const copy = await actions.duplicatePage(canvas.id, req.params.pageId, actor, req.user!.id)
     if (!copy) return res.status(404).json({ error: 'page not found' })
     res.json({ page: copy.page, pages: copy.pages, frames: copy.frames })
   } catch (e) {
@@ -2515,6 +2515,7 @@ app.post('/api/canvases/:id/frames', (req, res) => {
       },
       actor,
       origin,
+      req.user!.id,
     )
     if (!frame) return res.status(404).json({ error: 'canvas not found' })
     res.json(frame)
@@ -2523,9 +2524,9 @@ app.post('/api/canvases/:id/frames', (req, res) => {
   }
 })
 
-/** The origin of a frame the client posts: `new`, or `copy` of the pages it names. The caller must be able to read
- *  each source canvas (a page of a canvas they cannot see is never inherited from). Answers the refusal itself
- *  and returns null. */
+/** The origin of a frame the client posts: `new`, or `copy` of the pages it names. Each named page must exist on a
+ *  canvas the caller can read (a page they cannot see is never inherited from), else the request is a 400.
+ *  Answers the refusal itself and returns null. */
 function copyOrigin(req: express.Request, res: express.Response, raw: unknown): FrameOrigin | null {
   if (raw === undefined) return { kind: 'new' }
   const refs = Array.isArray(raw) ? raw : []
@@ -2537,10 +2538,13 @@ function copyOrigin(req: express.Request, res: express.Response, raw: unknown): 
     return null
   }
   const pages = new Map(refs.map((r) => [`${r.canvasId}\u0000${r.pageId}`, { canvasId: r.canvasId, pageId: r.pageId }]))
-  for (const canvasId of new Set(refs.map((r) => r.canvasId))) {
+  for (const { canvasId, pageId } of pages.values()) {
     const source = store.getCanvas(canvasId)
-    /* a canvas that is gone has nothing to inherit from */
-    if (source && !checkRole(req, res, source, 'view')) return null
+    /* gone, unreadable and unknown look alike: a probe learns nothing about a canvas it cannot read */
+    if (!source || !canvasRole(req.user!.id, source) || !canvasPages(source).some((page) => page.id === pageId)) {
+      res.status(400).json({ error: 'copiedFrom names a page that is not available' })
+      return null
+    }
   }
   return pages.size ? { kind: 'copy', sourcePages: [...pages.values()] } : { kind: 'new' }
 }
@@ -3216,7 +3220,7 @@ app.post('/api/frames/:id/restore', async (req, res) => {
   if (!frame || !canvas) return res.status(404).json({ error: 'deleted frame not found' })
   if (!checkRole(req, res, canvas, 'edit')) return
   try {
-    const restored = await actions.restoreFrame(frame.id, userActor(req))
+    const restored = await actions.restoreFrame(frame.id, userActor(req), req.user!.id)
     if (!restored) return res.status(404).json({ error: 'deleted frame not found' })
     res.json(restored)
   } catch (e) {
@@ -3335,7 +3339,7 @@ app.post('/api/canvases/:id/pages/:pageId/restore', async (req, res) => {
   const canvas = requireCanvas(req, res, req.params.id, 'edit')
   if (!canvas) return
   try {
-    const restored = await actions.restorePage(canvas.id, req.params.pageId, userActor(req))
+    const restored = await actions.restorePage(canvas.id, req.params.pageId, userActor(req), req.user!.id)
     if (!restored) return res.status(404).json({ error: 'deleted page not found' })
     res.json(restored)
   } catch (e) {

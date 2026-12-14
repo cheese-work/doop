@@ -18,6 +18,7 @@ const { store, PurgeInProgressError } = await import('../server/store.ts')
 const actions = await import('../server/actions.ts')
 const { systemContext } = await import('../server/writePolicy.ts')
 const { canvasPages } = await import('../shared/pages.ts')
+const { transaction } = await import('../server/journal.ts')
 import type { WriteContext } from '../server/writePolicy.ts'
 
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))
@@ -173,6 +174,40 @@ describe('a page move', () => {
     store.updateFrame(user, frame.id, { html: '<p>edited</p>' }, 'cheese')
     expect(await rows(canvas.id, pb)).toEqual([writtenByB()])
   })
+
+  it('a move that is rolled back leaves nothing: a later copy of the destination inherits no mover', async () => {
+    const { canvas, pa, pb } = twoPages()
+    const frame = canvas.frames.find((f) => f.pageId === pa)!
+    const rollback = new Error('rolled back')
+    expect(() =>
+      transaction(() => {
+        store.updateFrame(user, frame.id, { pageId: pb }, 'cheese')
+        throw rollback
+      }),
+    ).toThrow(rollback)
+    /* an ordinary save on the destination, then a copy of it */
+    store.createFrame(agentB, canvas.id, { name: 'b2', pageId: pb, html: RECON_HTML }, 'agent', NEW)
+    const copy = await store.duplicatePage(sys, canvas.id, pb, 'x')
+    expect(await rows(canvas.id, pb)).toEqual([writtenByB()])
+    const inherited = (await rows(canvas.id, copy!.page.id)).filter((r) => r.source === 'copy')
+    expect(inherited).toEqual([writtenByB('copy', pb)])
+  })
+
+  it('a copy frame that is rolled back leaves nothing on the destination page', async () => {
+    const { canvas, pa } = twoPages()
+    const target = store.createCanvas('Target', 'alice')
+    const targetPage = canvasPages(target)[0]!.id
+    expect(() =>
+      transaction(() => {
+        store.createFrame(user, target.id, { name: 'p', html: '<p/>' }, 'cheese', {
+          kind: 'copy',
+          sourcePages: [{ canvasId: canvas.id, pageId: pa }],
+        })
+        throw new Error('rolled back')
+      }),
+    ).toThrow('rolled back')
+    expect(await rows(target.id, targetPage)).toEqual([])
+  })
 })
 
 describe('restore paths add the restorer and keep earlier rows', () => {
@@ -212,6 +247,8 @@ describe('restore paths add the restorer and keep earlier rows', () => {
 
 describe('trash restore adds the restorer and keeps earlier rows', () => {
   const cheese = row('user', { userId: 'cheese' }, 'write')
+  const bob: WriteContext = { kind: 'user', userId: 'bob' }
+  const bobRow = row('user', { userId: 'bob' }, 'write')
 
   it('restoreFrame: the restorer joins the page; the deleter and the first author stay', async () => {
     const { canvas, pa } = twoPages()
@@ -224,11 +261,22 @@ describe('trash restore adds the restorer and keeps earlier rows', () => {
   it('restorePage: the restorer joins the page with its frames; earlier rows stay', async () => {
     const { canvas, pa, pb } = twoPages()
     /* a page is deleted frames first, then the page itself */
-    store.deleteFrame(user, canvas.frames.find((f) => f.pageId === pb)!.id)
+    store.deleteFrame(bob, canvas.frames.find((f) => f.pageId === pb)!.id)
     store.setPages(sys, canvas.id, [{ id: pa, name: canvasPages(canvas)[0]!.name }])
     const back = store.restorePage(user, canvas.id, pb)
     expect(back?.frames).toHaveLength(1)
-    expect(await rows(canvas.id, pb)).toEqual(sorted([writtenByB(), cheese]))
+    expect(await rows(canvas.id, pb)).toEqual(sorted([writtenByB(), bobRow, cheese]))
+  })
+
+  it('restorePage: an empty page records the restorer, and the restorer is not the deleter', async () => {
+    const canvas = store.createCanvas('Empty', 'alice')
+    const first = canvasPages(canvas)[0]!
+    store.setPages(sys, canvas.id, [first, { id: 'pe', name: 'E' }])
+    store.setPages(bob, canvas.id, [first])
+    expect(await rows(canvas.id, 'pe')).toEqual([])
+    const back = store.restorePage(user, canvas.id, 'pe')
+    expect(back?.frames).toHaveLength(0)
+    expect(await rows(canvas.id, 'pe')).toEqual([cheese])
   })
 
   it('negative, restoreFrame: a frame that is not in the trash writes no row', async () => {
@@ -257,7 +305,7 @@ describe('trash restore adds the restorer and keeps earlier rows', () => {
   it('negative, restorePage: a page with a frame being deleted forever stays in the trash and records nobody', async () => {
     const { canvas, pa, pb } = twoPages()
     /* a page is deleted frames first, then the page itself */
-    store.deleteFrame(user, canvas.frames.find((f) => f.pageId === pb)!.id)
+    store.deleteFrame(bob, canvas.frames.find((f) => f.pageId === pb)!.id)
     store.setPages(sys, canvas.id, [{ id: pa, name: canvasPages(canvas)[0]!.name }])
     const frame = [...store.listTrash(canvas.id).frames].find((f) => f.pageId === pb)!
     const before = await rows(canvas.id, pb) /* the writer of the delete is already there */

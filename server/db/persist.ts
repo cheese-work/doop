@@ -89,6 +89,14 @@ export function saveDeletedPages(canvasId: string, pages: DeletedPage[]) {
   )
 }
 
+/** Ledger rows of a write that has no frame to carry them (a page restored empty). Like `saveDeletedPages`, it
+ * is fire and forget: a failed write is logged, and the mirror already holds the row. */
+export function savePageAuthors(authors: PageAuthorInput[]) {
+  if (!authors.length) return
+  rememberAuthors(authors)
+  swallow(db.transaction((tx) => insertAuthors(tx, authors)))
+}
+
 /** Persist a newly duplicated canvas as one unit. Unlike ordinary live edits,
  * duplication must not report success until every copied row is durable. */
 export async function saveCanvasCopy(c: Canvas, authors: PageAuthorInput[] = []): Promise<void> {

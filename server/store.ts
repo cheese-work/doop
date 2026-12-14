@@ -178,9 +178,12 @@ function copierRow(ctx: WriteContext, canvasId: string, pageId: string, frameId?
   return { ...pageAuthorOf(ctx), canvasId, pageId, frameId, source: 'write' }
 }
 
-/** Queue a `copy` row on `dest` for every row of the source pages, in the same tick as the write that needs them. */
+/** Queue a `copy` row on `dest` for every row of the source pages, after the commit: a rolled-back write leaves
+ *  nothing. Queue it before `recordWriter`, so the source rows are read before the writer joins them. */
 function inheritRows(sources: persist.PageRef[], dest: persist.PageRef, frameId: string) {
-  for (const row of persist.inheritedAuthors(sources, dest, frameId)) persist.appendPageAuthor(row)
+  afterCommit(() => {
+    for (const row of persist.inheritedAuthors(sources, dest, frameId)) persist.appendPageAuthor(row)
+  })
 }
 
 const names = (pages: CanvasPageInfo[]) => pages.map((page) => page.name)
@@ -1672,8 +1675,8 @@ class Store {
     if (!canvasPages(c).some((page) => page.id === pageId)) return undefined
     assertWritable(ctx, 'create_frame', { canvas: c, pageIds: [pageId], html: input.html })
     const frameId = nanoid(10)
-    recordWriter(ctx, canvasId, frameId, [pageId])
     if (origin.kind === 'copy') inheritRows(origin.sourcePages, { canvasId, pageId }, frameId)
+    recordWriter(ctx, canvasId, frameId, [pageId])
     const frames = pageFrames(c, pageId)
     const now = Date.now()
     // auto-place: to the right of the right-most frame
@@ -2134,6 +2137,8 @@ class Store {
       .filter((f) => f.pageId === pageId)
       .map((f) => this.restoreFrame(ctx, f.id))
       .filter((f): f is Frame => !!f)
+    /* a restored frame carries the restorer's row; a page with none has no frame to carry it */
+    if (!frames.length) afterCommit(() => persist.savePageAuthors([copierRow(ctx, canvasId, pageId)]))
     return { pages: c.pages, page: restoredPage, frames }
   }
 
