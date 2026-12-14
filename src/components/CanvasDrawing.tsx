@@ -78,7 +78,8 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement>) {
         /* a rectangle over a mount frame is a callout, not an element:
            the frame opens its comment composer on the box */
         const frame = currentPageCanvas()?.frames.find((f) => f.id === mountFrameId)
-        if (frame) {
+        /* another frame holds an unsent note: it comes back, and this box does not start a new one */
+        if (frame && !useStore.getState().refocusHeldDraft(frame.id)) {
           /* the drag is in world px; a turned frame's design px are the world turned back about its centre */
           const [from, to] = dragDiagonal(drawing, current.start)
           const rect = rectOnFrame(from, to, frame)

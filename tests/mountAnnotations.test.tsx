@@ -578,6 +578,145 @@ describe('annotating a mount frame', () => {
     })
   })
 
+  describe('one unsent note across two mounted frames', () => {
+    const OTHER: Frame = { ...FRAME, id: 'mg', name: 'Mounted settings', x: 700 }
+    const saved: ElementComment = {
+      id: 'k-a',
+      canvasId: 'c',
+      frameId: 'mf',
+      snippet: '',
+      from: 'Designer',
+      text: 'thread on A',
+      at: 2,
+      x: 300,
+      y: 600,
+    }
+    const typed = () => container.querySelector<HTMLTextAreaElement>('textarea')?.value
+    function type(text: string) {
+      const ta = container.querySelector<HTMLTextAreaElement>('textarea')!
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+      act(() => {
+        setter.call(ta, text)
+        ta.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+    /* a pointer gesture on the n-th frame's annotation surface (0 = A, 1 = B) */
+    function dragOn(n: number, from: [number, number], to: [number, number]) {
+      const el = container.querySelectorAll<HTMLElement>('[data-testid="mount-annotation-surface"]')[n]!
+      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        top: 0,
+        right: 400,
+        bottom: 800,
+        width: 400,
+        height: 800,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      })
+      act(() => void el.dispatchEvent(ptr('pointerdown', ...from)))
+      act(() => void window.dispatchEvent(ptr('pointermove', ...to)))
+      act(() => void window.dispatchEvent(ptr('pointerup', ...to)))
+    }
+    const draftArrow = () => container.querySelector('[data-testid="mount-annotation-draft-arrow"]')
+    const draftRect = () => container.querySelector('[data-testid="mount-annotation-draft-rect"]')
+    const select = (id: string) => act(() => useStore.getState().select(id))
+
+    beforeEach(() => {
+      act(() =>
+        useStore.getState().setCanvas({ id: 'c', name: 'C', frames: [FRAME, OTHER], createdAt: 1, updatedAt: 1 }),
+      )
+      act(() =>
+        root.render(
+          <TooltipProvider>
+            <FrameView frame={FRAME} layoutZoom={1} />
+            <FrameView frame={OTHER} layoutZoom={1} />
+          </TooltipProvider>,
+        ),
+      )
+      act(() => useStore.getState().setMountFrame('mg', { ...emptyMountState(URL_), ready: true, nodes: [ROOT] }))
+      act(() => useStore.getState().setMountFrame('mf', { ...emptyMountState(URL_), ready: true, nodes: [ROOT] }))
+      select('mf')
+      act(() => useStore.getState().setTool('arrow'))
+      dragOn(0, [300, 400], [30, 110])
+      type('Note on A')
+    })
+
+    it('a click or box on B while A has an unsent note leaves A selected with its note and anchor', async () => {
+      act(() => useStore.getState().setTool('comment'))
+      dragOn(1, [30, 110], [30, 110])
+      expect(useStore.getState().selectedIds).toEqual(['mf'])
+      expect(typed()).toBe('Note on A')
+      expect(container.querySelectorAll('textarea')).toHaveLength(1)
+      dragOn(1, [0, 90], [60, 120])
+      expect(useStore.getState().selectedIds).toEqual(['mf'])
+      expect(typed()).toBe('Note on A')
+      expect(draftRect()).toBeNull()
+      expect(draftArrow()).not.toBeNull()
+      /* only A can post, at its own anchor */
+      await post('Note on A')
+      expect(addComment).toHaveBeenCalledTimes(1)
+      expect(addComment.mock.calls[0]![0]).toBe('mf')
+      expect(addComment.mock.calls[0]![1]).toMatchObject({
+        x: 300,
+        y: 400,
+        annotation: { kind: 'arrow', from: { x: 300, y: 400 }, to: { x: 30, y: 110 } },
+      })
+      /* B works once A's note is posted */
+      dragOn(1, [30, 110], [30, 110])
+      expect(useStore.getState().selectedIds).toEqual(['mg'])
+      expect(typed()).toBe('')
+      await post('Note on B')
+      expect(addComment.mock.calls[1]![0]).toBe('mg')
+    })
+
+    it('a rectangle request for B brings A and its note back', () => {
+      act(() => {
+        useStore.getState().select('mg')
+        useStore.getState().requestMountAnnotation({
+          frameId: 'mg',
+          gesture: { kind: 'rect', rect: { x: 0, y: 90, width: 60, height: 30 } },
+        })
+      })
+      expect(useStore.getState().selectedIds).toEqual(['mf'])
+      expect(typed()).toBe('Note on A')
+      expect(draftRect()).toBeNull()
+      expect(draftArrow()).not.toBeNull()
+    })
+
+    it('picking B some other way sets the note aside and A selected again brings it back', () => {
+      select('mg')
+      expect(container.querySelector('textarea')).toBeNull()
+      expect(draftArrow()).toBeNull()
+      select('mf')
+      expect(typed()).toBe('Note on A')
+      expect(draftArrow()).not.toBeNull()
+    })
+
+    it('a note set aside behind a thread on A survives a gesture on B', () => {
+      act(() => useStore.getState().setComments([saved]))
+      act(() => void container.querySelector<HTMLElement>('[title^="Designer: thread on A"]')!.click())
+      expect(draftArrow()).toBeNull()
+      act(() => useStore.getState().setTool('comment'))
+      dragOn(1, [30, 110], [30, 110])
+      expect(useStore.getState().selectedIds).toEqual(['mf'])
+      expect(container.querySelector('[data-testid="mount-annotation-draft-arrow"]')).toBeNull()
+      act(() => void container.querySelector<HTMLElement>('[title^="Designer: thread on A"]')!.click())
+      expect(typed()).toBe('Note on A')
+      expect(draftArrow()).not.toBeNull()
+    })
+
+    it('B works after A discards its note with Escape', () => {
+      act(() => useStore.getState().setTool('comment'))
+      act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+      expect(container.querySelector('textarea')).toBeNull()
+      dragOn(1, [30, 110], [30, 110])
+      expect(useStore.getState().selectedIds).toEqual(['mg'])
+      expect(typed()).toBe('')
+      expect(container.querySelectorAll('textarea')).toHaveLength(1)
+    })
+  })
+
   describe('callouts on the frame chrome', () => {
     const rectComment: ElementComment = {
       id: 'k-rect',

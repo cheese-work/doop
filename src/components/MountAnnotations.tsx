@@ -58,6 +58,8 @@ export function MountAnnotationSurface({
     e.stopPropagation()
     e.preventDefault()
     stop.current?.()
+    /* another frame holds an unsent note: it comes back, and this gesture does not start */
+    if (s.refocusHeldDraft(frame.id)) return
     if (!s.selectedIds.includes(frame.id)) s.select(frame.id)
     const el = e.currentTarget
     const at = (ev: { clientX: number; clientY: number }) => clampToFrame(toDesign(ev.clientX, ev.clientY, el), frame)

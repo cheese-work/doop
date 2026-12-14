@@ -1224,7 +1224,20 @@ export const FrameView = memo(function FrameView({
   useEffect(() => {
     liveAnchor.current = composing ? (editing ? activeHit : probe) : null
     parkedLive.current = parkedDraft
+    publishHeld.current()
   })
+  /* the store learns whether this frame holds an unsent note, so a gesture on another frame
+     brings it back instead of replacing it: typed text (a ref) is reported from onChange too */
+  const publishHeld = useRef<() => void>(() => {})
+  useEffect(() => {
+    publishHeld.current = () => {
+      const held =
+        (!!liveAnchor.current && composeText.current.trim() !== '') ||
+        (!!parkedLive.current && parkedLive.current.text.trim() !== '')
+      useStore.getState().setHeldDraft(frame.id, held)
+    }
+    return () => useStore.getState().setHeldDraft(frame.id, false)
+  }, [frame.id])
 
   /* opening a thread sets an unsent annotation composer aside instead of dropping it */
   function parkDraft() {
@@ -1288,6 +1301,7 @@ export const FrameView = memo(function FrameView({
   useEffect(() => {
     beginAnnotation.current = beginMountAnnotation
     beginGuarded.current = (gesture) => {
+      if (useStore.getState().refocusHeldDraft(frame.id)) return
       if (liveAnchor.current && composeText.current.trim() !== '') return
       if (!liveAnchor.current && parkedLive.current && parkedLive.current.text.trim() !== '') return
       beginAnnotation.current(gesture)
@@ -1727,10 +1741,20 @@ export const FrameView = memo(function FrameView({
 
   useEffect(() => {
     if (!selected) {
-      closePopovers()
+      /* an unsent annotation note is set aside, not dropped, when another frame is picked: it
+         comes back with this frame's selection */
+      if (composing && probe?.annotation && composeText.current.trim() !== '') {
+        const draft = { probe, text: composeText.current }
+        closePopovers()
+        setParkedDraft(draft)
+      } else if (!(parkedDraft && parkedDraft.text.trim() !== '')) closePopovers()
+      else {
+        cancelProbe()
+        setOpenThread(null)
+      }
       const s = useStore.getState()
       if (s.ctxMenu?.frameId === frame.id) s.closeCtxMenu()
-    }
+    } else if (parkedDraft && parkedDraft.text.trim() !== '') resumeDraft()
   }, [selected]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---- inline text editing ---- */
@@ -2668,7 +2692,10 @@ export const FrameView = memo(function FrameView({
                         <CommentComposer
                           key={anchor.draftId ?? 'anchor'}
                           initialText={composePrefill}
-                          onChange={(text) => (composeText.current = text)}
+                          onChange={(text) => {
+                            composeText.current = text
+                            publishHeld.current()
+                          }}
                           sourceRef={anchor.sourceRef}
                           placeholder={
                             anchor.selector === FRAME_COMMENT_SELECTOR ? t('stage.commentOnFrame') : undefined
