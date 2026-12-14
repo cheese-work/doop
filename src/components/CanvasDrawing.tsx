@@ -6,7 +6,7 @@ import { visibleGuides } from '../lib/guides'
 import { snapPointToGuides } from '../lib/snap'
 import { isTypingTarget } from '../lib/keys'
 import { useT } from '../lib/i18n'
-import { clampToFrame, normalizeRect } from '../lib/mountAnnotations'
+import { rectOnFrame } from '../lib/mountAnnotations'
 import { currentPageCanvas } from '../lib/pages'
 import { usePaper } from '../lib/paper'
 import {
@@ -63,13 +63,15 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement>) {
       if (drawing.tool === 'text' && !drawing.text?.trim()) return
       const mountFrameId = current.target.mountFrameId
       if (mountFrameId) {
-        /* a rectangle over a Cooper mount frame is a callout, not an element:
+        /* a rectangle over a mount frame is a callout, not an element:
            the frame opens its comment composer on the box */
         const frame = currentPageCanvas()?.frames.find((f) => f.id === mountFrameId)
         if (frame) {
-          const rect = normalizeRect(
-            clampToFrame({ x: drawing.x - frame.x, y: drawing.y - frame.y }, frame),
-            clampToFrame({ x: drawing.x + drawing.width - frame.x, y: drawing.y + drawing.height - frame.y }, frame),
+          /* the drag is in world px; a turned frame's design px are the world turned back about its centre */
+          const rect = rectOnFrame(
+            { x: drawing.x, y: drawing.y },
+            { x: drawing.x + drawing.width, y: drawing.y + drawing.height },
+            frame,
           )
           useStore.getState().select(frame.id)
           useStore.getState().requestMountAnnotation({ frameId: frame.id, gesture: { kind: 'rect', rect } })
@@ -343,7 +345,7 @@ function DrawingPreview({
   const t = useT()
   const paper = usePaper()
   const d = draft.drawing
-  /* over a Cooper mount frame the rectangle is a see-through callout */
+  /* over a mount frame the rectangle is a see-through callout */
   const mountCallout = !!draft.target.mountFrameId
   const ink = drawingInk(draft.target, paper.tone)
   if (draft.typing)

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act } from 'react'
+import { act, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { ElementComment, Frame } from '../shared/types'
 import { CommentAnnotationSchema, parseOptionalAnnotation } from '../shared/comments'
@@ -41,15 +41,16 @@ const { useStore } = await import('../src/lib/store')
 const { FrameView } = await import('../src/components/FrameView')
 const { TooltipProvider } = await import('../src/components/ui/tooltip')
 const { drawingTarget, saveDrawing } = await import('../src/lib/drawing')
+const { useCanvasDrawing } = await import('../src/components/CanvasDrawing')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const URL_ = 'https://cooper.test/m'
+const URL_ = 'https://mount.test/m'
 const MOUNT_HTML = `<!doctype html><html><head><meta name="doop-extension-mount" content="${URL_}"></head><body></body></html>`
 const FRAME: Frame = {
   id: 'mf',
   canvasId: 'c',
-  name: 'Cooper home',
+  name: 'Mounted home',
   x: 100,
   y: 50,
   width: 400,
@@ -212,7 +213,7 @@ describe('mount frames are never drawn into', () => {
   })
 })
 
-describe('annotating a Cooper mount frame', () => {
+describe('annotating a mount frame', () => {
   let container: HTMLDivElement
   let root: Root
 
@@ -344,21 +345,6 @@ describe('annotating a Cooper mount frame', () => {
     expect(container.querySelector('textarea')).toBeNull()
   })
 
-  it('Rectangle tool over a mount frame opens the same callout composer, without drawing into the page', async () => {
-    act(() =>
-      useStore.getState().requestMountAnnotation({
-        frameId: 'mf',
-        gesture: { kind: 'rect', rect: { x: 0, y: 10, width: 100, height: 30 } },
-      }),
-    )
-    await post('Tighten this block')
-    const input = addComment.mock.calls[0]![1] as { annotation: { kind: string; overlappingNodes: { name: string }[] } }
-    expect(input.annotation.kind).toBe('rect')
-    expect(input.annotation.overlappingNodes.map((n) => n.name)).toEqual(['HomeScreen', 'Title'])
-    expect(updateFrame).not.toHaveBeenCalled()
-    expect(useStore.getState().mountAnnotationRequest).toBeNull()
-  })
-
   it('pressing C with a layer selected comments on that layer', async () => {
     act(() => useStore.getState().patchMountFrame('mf', { selectedId: 'n-card', selectedNode: CARD }))
     act(() => useStore.getState().setTool('comment'))
@@ -366,6 +352,72 @@ describe('annotating a Cooper mount frame', () => {
     expect(addComment.mock.calls[0]![1]).toMatchObject({
       annotation: { kind: 'layer', nodeId: 'n-card', sourceRef: { file: 'ui/Card.kt', line: 9 } },
       sourceRef: { file: 'ui/Card.kt' },
+    })
+  })
+
+  describe('an unsent annotation draft', () => {
+    const saved: ElementComment = {
+      id: 'k-other',
+      canvasId: 'c',
+      frameId: 'mf',
+      snippet: '',
+      from: 'Designer',
+      text: 'other thread',
+      at: 2,
+      x: 300,
+      y: 600,
+    }
+    const typed = () => container.querySelector<HTMLTextAreaElement>('textarea')?.value
+    function type(text: string) {
+      const ta = container.querySelector<HTMLTextAreaElement>('textarea')!
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+      act(() => {
+        setter.call(ta, text)
+        ta.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+    const pin = () => container.querySelector<HTMLElement>('[title^="Designer: other thread"]')!
+    const draftShape = () => container.querySelector('[data-testid="mount-annotation-draft-arrow"]')
+
+    it('hides its shape while another thread is open and brings text and shape back when it closes', () => {
+      act(() => useStore.getState().setComments([saved]))
+      act(() => useStore.getState().setTool('arrow'))
+      drag([300, 400], [30, 110])
+      type('Half written')
+      expect(draftShape()).not.toBeNull()
+      act(() => void pin().click())
+      /* only the open thread's reply field is left, empty */
+      expect(typed()).toBe('')
+      expect(draftShape()).toBeNull()
+      act(() => void pin().click())
+      expect(typed()).toBe('Half written')
+      expect(draftShape()).not.toBeNull()
+    })
+
+    it('does not lend its shape to the next annotation after a thread switch', async () => {
+      act(() => useStore.getState().setComments([saved]))
+      act(() => useStore.getState().setTool('arrow'))
+      drag([300, 400], [30, 110])
+      act(() => void pin().click())
+      act(() => useStore.getState().setTool('comment'))
+      drag([5, 5], [5, 5])
+      await post('Plain frame note')
+      expect((addComment.mock.calls[0]![1] as { annotation: { kind: string } }).annotation.kind).toBe('layer')
+    })
+
+    it('stays open with its text and shape when the post is rejected, and closes once a retry lands', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      act(() => useStore.getState().setTool('arrow'))
+      drag([300, 400], [30, 110])
+      addComment.mockRejectedValueOnce(new Error('offline'))
+      await post('Do not lose me')
+      expect(typed()).toBe('Do not lose me')
+      expect(draftShape()).not.toBeNull()
+      expect(container.textContent).toContain('did not go through')
+      await post('Do not lose me')
+      expect(addComment).toHaveBeenCalledTimes(2)
+      expect(container.querySelector('textarea')).toBeNull()
+      expect(draftShape()).toBeNull()
     })
   })
 
@@ -400,13 +452,162 @@ describe('annotating a Cooper mount frame', () => {
       expect(container.querySelector('[data-testid="mount-annotation-arrow"]')).not.toBeNull()
     })
 
-    it('hides callouts with the comments view option', () => {
-      act(() => useStore.getState().setComments([rectComment]))
+    const rect = () => container.querySelector('[data-testid="mount-annotation-rect"]')
+    const hidden = () => (useStore.getState().viewOptions.comments ? 0 : 1)
+
+    it('hides saved callouts with the comments view option, whatever the tool or thread', () => {
+      act(() => useStore.getState().setComments([rectComment, arrowComment]))
       act(() => useStore.getState().setTool('select'))
-      expect(container.querySelector('[data-testid="mount-annotation-rect"]')).not.toBeNull()
+      expect(rect()).not.toBeNull()
       act(() => useStore.getState().toggleViewOption('comments'))
-      expect(container.querySelector('[data-testid="mount-annotation-rect"]')).toBeNull()
+      expect(hidden()).toBe(1)
+      for (const tool of ['select', 'comment', 'arrow'] as const) {
+        act(() => useStore.getState().setTool(tool))
+        expect(rect(), `${tool} tool`).toBeNull()
+        expect(container.querySelector('[data-testid="mount-annotation-arrow"]'), `${tool} tool`).toBeNull()
+      }
+      act(() => useStore.getState().requestOpenThread('k-rect'))
+      expect(rect(), 'open thread').toBeNull()
       act(() => useStore.getState().toggleViewOption('comments'))
+      expect(rect()).not.toBeNull()
+    })
+
+    it('lights a callout up while its pin is hovered or its thread is open', () => {
+      act(() => useStore.getState().setComments([rectComment]))
+      const pin = container.querySelector<HTMLElement>('[title^="Designer: box"]')!
+      expect(rect()!.hasAttribute('data-highlighted')).toBe(false)
+      act(() => void pin.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })))
+      expect(rect()!.hasAttribute('data-highlighted')).toBe(true)
+      act(() => void pin.dispatchEvent(new PointerEvent('pointerout', { bubbles: true })))
+      expect(rect()!.hasAttribute('data-highlighted')).toBe(false)
+      act(() => void pin.click())
+      expect(rect()!.hasAttribute('data-highlighted')).toBe(true)
+    })
+  })
+})
+
+describe('many layers and a turned frame', () => {
+  it('lists every layer a box touches, past a hundred, up to the bridge limit', () => {
+    const many = Array.from({ length: 150 }, (_, i) =>
+      node(`n-${i}`, `Item${i}`, [0, i, 50, 1], { sourceRef: `ui/List.kt:${i + 1}` }),
+    )
+    const screen = node('screen', 'Screen', [0, 0, 400, 800], { children: many })
+    const list = resolveAnnotation({ kind: 'rect', rect: { x: 0, y: 0, width: 60, height: 200 } }, [screen], FRAME)
+    const nodes = (list.annotation as { overlappingNodes: { nodeId: string; sourceRef?: { line: number } }[] })
+      .overlappingNodes
+    expect(nodes).toHaveLength(151)
+    expect(nodes.at(-1)).toMatchObject({ nodeId: 'n-149', sourceRef: { line: 150 } })
+    expect(
+      CommentAnnotationSchema.safeParse({
+        kind: 'rect',
+        rect: { x: 0, y: 0, width: 1, height: 1 },
+        overlappingNodes: Array.from({ length: 5001 }, (_, i) => ({ nodeId: `n${i}`, name: 'N' })),
+      }).success,
+    ).toBe(false)
+  })
+
+  describe('a Rectangle drag over a turned mount frame', () => {
+    const TURNED: Frame = { ...FRAME, rotation: 90 }
+    let container: HTMLDivElement
+    let root: Root
+
+    function Stage() {
+      const ref = useRef<HTMLDivElement>(null as unknown as HTMLDivElement)
+      const drawing = useCanvasDrawing(ref)
+      return (
+        <div ref={ref} data-testid="stage" onPointerDown={drawing.onPointerDown}>
+          {drawing.preview}
+        </div>
+      )
+    }
+
+    beforeEach(() => {
+      addComment.mockClear()
+      updateFrame.mockClear()
+      useStore.getState().setCanvas({ id: 'c', name: 'C', frames: [TURNED], createdAt: 1, updatedAt: 1 })
+      useStore.getState().setComments([])
+      useStore.getState().setTool('rectangle')
+      useStore.getState().select('mf')
+      container = document.createElement('div')
+      document.body.appendChild(container)
+      root = createRoot(container)
+      act(() =>
+        root.render(
+          <TooltipProvider>
+            <Stage />
+            <FrameView frame={TURNED} layoutZoom={1} />
+          </TooltipProvider>,
+        ),
+      )
+      act(() => useStore.getState().setMountFrame('mf', { ...emptyMountState(URL_), ready: true, nodes: [ROOT] }))
+    })
+    afterEach(() => {
+      act(() => root.unmount())
+      container.remove()
+    })
+
+    it('turns both corners back into the frame, so the callout lands on the layer under the drag', async () => {
+      const stage = container.querySelector<HTMLElement>('[data-testid="stage"]')!
+      vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        top: 0,
+        right: 1000,
+        bottom: 1000,
+        width: 1000,
+        height: 1000,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      })
+      /* the frame sits at (100,50) 400×800, turned 90° about (300,450): its button box
+         (20,100)–(220,148) is on screen from world (600,270) to (552,470) */
+      const ptr = (type: string, x: number, y: number) =>
+        new PointerEvent(type, {
+          bubbles: true,
+          button: 0,
+          clientX: x,
+          clientY: y,
+          pointerId: 1,
+          isPrimary: true,
+          pointerType: 'mouse',
+        })
+      act(() => void stage.dispatchEvent(ptr('pointerdown', 600, 270)))
+      act(() => void window.dispatchEvent(ptr('pointermove', 552, 470)))
+      act(() => void window.dispatchEvent(ptr('pointerup', 552, 470)))
+      const ta = container.querySelector<HTMLTextAreaElement>('textarea')
+      expect(ta, 'a callout composer opened').not.toBeNull()
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+      act(() => {
+        setter.call(ta!, 'On the button')
+        ta!.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      const post = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+        (b) => b.textContent?.trim() === 'Post',
+      )!
+      await act(async () => {
+        post.click()
+        await Promise.resolve()
+      })
+      const input = addComment.mock.calls[0]![1] as {
+        annotation: {
+          kind: string
+          rect: { x: number; y: number; width: number; height: number }
+          overlappingNodes: { name: string }[]
+        }
+      }
+      expect(input.annotation.kind).toBe('rect')
+      expect(input.annotation.rect.x).toBeCloseTo(20, 1)
+      expect(input.annotation.rect.y).toBeCloseTo(100, 1)
+      expect(input.annotation.rect.width).toBeCloseTo(200, 1)
+      expect(input.annotation.rect.height).toBeCloseTo(48, 1)
+      expect(input.annotation.overlappingNodes.map((n) => n.name)).toEqual(['HomeScreen', 'Card', 'PrimaryButton'])
+      expect(updateFrame).not.toHaveBeenCalled()
+    })
+
+    it('hit-tests the turned frame, not its axis-aligned box', () => {
+      /* world (110, 60) is inside the unturned box's corner but outside the turned frame */
+      expect(drawingTarget({ x: 110, y: 60 }, 'rectangle')?.mountFrameId).toBeUndefined()
+      expect(drawingTarget({ x: 600, y: 270 }, 'rectangle')?.mountFrameId).toBe('mf')
     })
   })
 })

@@ -1,10 +1,11 @@
-/* Designer annotations on a Cooper mount frame (CHE-12867): a layer, a
+/* Designer annotations on a mount frame (CHE-12867): a layer, a
    rectangle callout or an arrow, each resolved against the layers the mount
    reports so a comment carries exact coordinates and the Kotlin source of
    what it points at. Pure geometry — the gestures live in FrameView and
    MountAnnotations.tsx. Coordinates are the frame's design px. */
 
 import { MAX_OVERLAPPING_NODES } from '../../shared/comments'
+import { unrotatePoint } from '../../shared/frameRotation'
 import type { AnnotatedNode, CommentAnnotation, Frame, SourceRef } from '../../shared/types'
 import { findMountNode, type MountBounds, type MountNode } from './neutralMountBridge'
 
@@ -33,6 +34,33 @@ const round = (n: number) => Math.round(n * 100) / 100
 
 export function normalizeRect(a: Pt, b: Pt): MountBounds {
   return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(b.x - a.x), height: Math.abs(b.y - a.y) }
+}
+
+type FrameBox = Pick<Frame, 'x' | 'y' | 'width' | 'height'> & { rotation?: number }
+
+/** A world point as the frame's own design px: the frame's turn undone about its centre. */
+export function worldToFrame(p: Pt, frame: FrameBox): Pt {
+  return unrotatePoint(
+    p,
+    { left: frame.x, top: frame.y, width: frame.width, height: frame.height },
+    { width: frame.width, height: frame.height },
+    frame.rotation ?? 0,
+  )
+}
+
+/** Is a world point on the frame as it sits on the canvas, turned or not? */
+export function worldPointInFrame(p: Pt, frame: FrameBox): boolean {
+  const at = worldToFrame(p, frame)
+  return at.x >= 0 && at.y >= 0 && at.x <= frame.width && at.y <= frame.height
+}
+
+/** The box a Rectangle drag (world px, its two opposite corners) calls out on a frame, in the
+ *  frame's design px: both corners are turned back into the frame, then clipped to it. */
+export function rectOnFrame(corner: Pt, opposite: Pt, frame: FrameBox): MountBounds {
+  return normalizeRect(
+    clampToFrame(worldToFrame(corner, frame), frame),
+    clampToFrame(worldToFrame(opposite, frame), frame),
+  )
 }
 
 /** Pull a point into the frame, so a drag that leaves it still ends on its edge. */

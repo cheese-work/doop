@@ -160,12 +160,16 @@ export function CommentPin({
 export function CommentComposer({
   onSubmit,
   onCancel,
+  onChange,
   initialText = '',
   placeholder,
   sourceRef,
 }: {
-  onSubmit: (text: string) => void
+  /** a promise holds the composer open until it settles: a rejection keeps the text for a retry */
+  onSubmit: (text: string) => void | Promise<unknown>
   onCancel: () => void
+  /** every edit of the text, so a parent can keep an unsent draft */
+  onChange?: (text: string) => void
   initialText?: string
   placeholder?: string
   sourceRef?: SourceRef
@@ -174,7 +178,26 @@ export function CommentComposer({
   const [text, setText] = useState(initialText)
   const taRef = useRef<HTMLTextAreaElement>(null)
   useEffect(() => taRef.current?.focus(), [])
-  const send = () => text.trim() && onSubmit(text)
+  const [sending, setSending] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const edit = (next: string) => {
+    setText(next)
+    onChange?.(next)
+  }
+  const send = () => {
+    if (!text.trim() || sending) return
+    const result = onSubmit(text)
+    if (!(result instanceof Promise)) return
+    setSending(true)
+    setFailed(false)
+    result.then(
+      () => setSending(false),
+      () => {
+        setSending(false)
+        setFailed(true)
+      },
+    )
+  }
   /* @mention a resident agent to route the comment to it; without one the
      comment is a note for the humans in the room */
   const roster = useRoster()
@@ -196,7 +219,7 @@ export function CommentComposer({
         className="min-h-[58px] md:text-[13px]"
         value={text}
         placeholder={placeholder ?? t('stage.commentOnElement')}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => edit(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send()
           if (e.key === 'Escape') onCancel()
@@ -212,13 +235,14 @@ export function CommentComposer({
               size="pill"
               className="border-dashed px-2 text-[11px] font-semibold text-ink-soft hover:border-brand hover:bg-transparent hover:text-brand"
               title={`${role.name} — ${role.blurb}`}
-              onClick={() => setText((current) => (current ? current.replace(/\s*$/, ' ') : '') + `@${role.id} `)}
+              onClick={() => edit((text ? text.replace(/\s*$/, ' ') : '') + `@${role.id} `)}
             >
               <RoleMark role={role} size={13} /> @{role.id}
             </Button>
           ))}
         </div>
       )}
+      {failed && <div className="mb-1 text-[11px] leading-[1.4] text-accent-ink">{t('stage.commentFailed')}</div>}
       <div className="flex items-center justify-end gap-2">
         {mentioned && (
           <span className="mr-auto inline-flex items-center gap-1 text-[11px] font-semibold text-brand">
@@ -226,7 +250,13 @@ export function CommentComposer({
             {t('stage.willPickUp', { name: mentioned.name })}
           </span>
         )}
-        <Button variant="solid" size="pill" className="px-3.5 py-[5px] text-xs" disabled={!text.trim()} onClick={send}>
+        <Button
+          variant="solid"
+          size="pill"
+          className="px-3.5 py-[5px] text-xs"
+          disabled={!text.trim() || sending}
+          onClick={send}
+        >
           {t('stage.post')}
         </Button>
       </div>

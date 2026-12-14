@@ -618,7 +618,7 @@ export interface SourceRef {
   imageHeightPx: number
 }
 
-/** A mounted layer a designer annotated or pointed at (a Cooper `MountNode`). */
+/** A mounted layer a designer annotated or pointed at (a `MountNode`). */
 export interface AnnotatedNode {
   nodeId: string
   name: string

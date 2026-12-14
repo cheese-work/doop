@@ -8,6 +8,7 @@ import { currentPaper } from './paper'
 import type { ResolvedTheme } from './theme'
 import type { DrawingTool } from './tools'
 import { detectMountUrl } from './neutralMountBridge'
+import { worldPointInFrame } from './mountAnnotations'
 import { paddedBounds, subpathsData } from './svgPath'
 
 export interface Point {
@@ -51,7 +52,7 @@ export interface DrawingTarget {
   canvasId: string
   pageId: string | null
   frameId?: string
-  /** a Cooper mount frame the press landed on: its HTML is the live app's mount
+  /** a mount frame the press landed on: its HTML is the live app's mount
    *  page, never drawn into. A rectangle becomes a callout comment on it. */
   mountFrameId?: string
 }
@@ -86,9 +87,7 @@ export function isCanvasElement(html: string): boolean {
 export function drawingTarget(point: Point, tool: DrawingTool): DrawingTarget | null {
   const canvas = currentPageCanvas()
   if (!canvas) return null
-  const hit = [...canvas.frames]
-    .reverse()
-    .find((f) => !f.hidden && point.x >= f.x && point.y >= f.y && point.x <= f.x + f.width && point.y <= f.y + f.height)
+  const hit = [...canvas.frames].reverse().find((f) => !f.hidden && worldPointInFrame(point, f))
   /* a mount frame's document is the live app: a shape drawn over it is its own
      canvas element, or (Rectangle) a callout comment, never an edit of the page */
   const mounted = tool !== 'frame' && !!hit && !!detectMountUrl(hit.html)
@@ -213,7 +212,7 @@ export function saveDrawing(drawing: Drawing, target: DrawingTarget): Promise<vo
         return
       }
       if (detectMountUrl(frame.html)) {
-        s.pushNotice('Couldn’t draw into a Cooper mount frame: its page is the live app. Annotate it with a comment.')
+        s.pushNotice('Couldn’t draw into a mount frame: its page is the live app. Annotate it with a comment.')
         return
       }
       const doc = new DOMParser().parseFromString(frame.html, 'text/html')

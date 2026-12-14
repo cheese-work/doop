@@ -1308,7 +1308,9 @@ export function Stage({
                   <ToolbarButton
                     aria-label={t(entry.label)}
                     aria-pressed={tool === entry.id}
-                    className="relative z-[1] hover:bg-transparent aria-pressed:text-ink"
+                    /* 36px wide on a phone: eight tools plus the mode switch must fit
+                        a 390px screen, and 36px is still a comfortable touch target */
+                    className="relative z-[1] hover:bg-transparent aria-pressed:text-ink max-sm:min-w-9"
                     onClick={() => setTool(entry.id)}
                   >
                     {TOOL_ICONS[entry.id]}

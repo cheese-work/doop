@@ -1,4 +1,4 @@
-/* Designer annotations on a Cooper mount frame (CHE-12867): the surface that
+/* Designer annotations on a mount frame (CHE-12867): the surface that
    takes a Comment-tool drag or an Arrow-tool drag, and the callout shapes
    drawn over the frame for the comments that carry one. Neither writes to the
    frame's HTML — a callout is an overlay on the chrome, stored on the comment. */
@@ -186,8 +186,8 @@ export function AnnotationShape({
 
 /** The persisted callouts of a frame's open threads. A resolved thread is not
  *  in `comments` (the frame lists only unresolved roots), so its callout is
- *  gone with it; the view option that hides pins hides them too, but an open
- *  thread keeps its own. */
+ *  gone with it. `shown` is the comments view option alone: with comments
+ *  hidden no saved callout draws, whatever tool or thread is active. */
 export function MountAnnotationOverlays({
   frame,
   comments,
@@ -205,7 +205,7 @@ export function MountAnnotationOverlays({
     <>
       {comments.map((c) => {
         const a = c.annotation
-        if (!a || a.kind === 'layer' || c.resolvedAt || (!shown && openId !== c.id)) return null
+        if (!shown || !a || a.kind === 'layer' || c.resolvedAt) return null
         return (
           <AnnotationShape
             key={c.id}

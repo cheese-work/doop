@@ -66,7 +66,7 @@ describe('mount annotations: REST → PGlite → MCP', () => {
     server = await startServer()
     owner = new Client(server)
     await owner.signUp('annotator@test.dev', 'Annotator')
-    canvasId = ((await (await owner.post('/api/canvases', { name: 'Cooper' })).json()) as { id: string }).id
+    canvasId = ((await (await owner.post('/api/canvases', { name: 'Mounted app' })).json()) as { id: string }).id
     frameId = (
       (await (
         await owner.post(`/api/canvases/${canvasId}/frames`, {
@@ -128,4 +128,35 @@ describe('mount annotations: REST → PGlite → MCP', () => {
     expect(byId.get(ids.arrow!)?.annotation).toEqual(ARROW)
     expect(byId.get(plain.id)?.annotation).toBeUndefined()
   }, 90_000)
+
+  it('keeps the last sourceRef of a box over 150 layers from REST to MCP', async () => {
+    const overlappingNodes = Array.from({ length: 150 }, (_, i) => ({
+      nodeId: `n-${i}`,
+      name: `Item${i}`,
+      sourceRef: { ...REF, line: i + 1, nodeId: `n-${i}` },
+    }))
+    const annotation: CommentAnnotation = {
+      kind: 'rect',
+      rect: { x: 0, y: 0, width: 400, height: 800 },
+      overlappingNodes,
+    }
+    const res = await owner.post(`/api/frames/${frameId}/comments`, { text: 'whole screen', x: 0, y: 0, annotation })
+    expect(res.status).toBe(200)
+    const created = (await res.json()) as ElementComment
+    const read = (await mcp(server.base, key, { canvas_id: canvasId, frame_id: frameId })).find(
+      (c) => c.id === created.id,
+    )
+    const annotation_ = read?.annotation as Extract<CommentAnnotation, { kind: 'rect' }>
+    const nodes = annotation_.overlappingNodes
+    expect(nodes).toHaveLength(150)
+    expect(nodes.at(-1)?.sourceRef?.line).toBe(150)
+    const tooMany = {
+      ...annotation,
+      overlappingNodes: Array.from({ length: 5001 }, (_, i) => ({ nodeId: `n${i}`, name: 'N' })),
+    }
+    expect(
+      (await owner.post(`/api/frames/${frameId}/comments`, { text: 'too many', x: 0, y: 0, annotation: tooMany }))
+        .status,
+    ).toBe(400)
+  }, 60_000)
 })

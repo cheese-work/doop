@@ -65,8 +65,9 @@ const AnnotatedNodeSchema = z.object({
   sourceRef: SourceRefSchema.optional(),
 })
 
-/** Most layers a rectangle annotation lists: a box over a whole screen touches them all. */
-export const MAX_OVERLAPPING_NODES = 100
+/** Most layers a rectangle annotation lists: the mount bridge reports at most 5000 layers
+ *  (MAX_NODES in neutralMountBridge), and a box over a whole screen touches every one. */
+export const MAX_OVERLAPPING_NODES = 5000
 
 export const CommentAnnotationSchema: z.ZodType<CommentAnnotation> = z.discriminatedUnion('kind', [
   z.object({
