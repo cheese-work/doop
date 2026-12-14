@@ -70,6 +70,7 @@ import { ShortcutsSheet } from '../components/ShortcutsSheet'
 import { FindBar } from '../components/FindBar'
 import { LinkDialog } from '../components/LinkDialog'
 import { FrameHistoryModal } from '../components/FrameHistoryModal'
+import { MountedScreenPicker } from '../components/MountedScreenPicker'
 import { getIdentity, setName } from '../lib/identity'
 import {
   copyFrames,
@@ -268,6 +269,8 @@ export function CanvasPage({
   /* a Finished page opens read only: no Inspector, element panel or Page panel to edit it with (the server
      refuses those writes too) */
   const pageEditable = useStore((s) => !guest && canEditActivePage(s))
+  const mountPickerOpen = useStore((s) => s.mountPickerOpen)
+  const setMountPickerOpen = useStore((s) => s.setMountPickerOpen)
   const editorReady = useStore((s) => !guest && s.canvas?.id === canvasId && canEditOpenCanvas(s))
   const isMobile = useIsMobile()
   const prototypeMode = useStore((s) => s.prototypeMode)
@@ -1379,6 +1382,7 @@ export function CanvasPage({
       {shortcutsOpen && <ShortcutsSheet onClose={() => setShortcutsOpen(false)} />}
       {linkOpen && <LinkDialog onClose={() => setLinkOpen(false)} />}
       {historyFrame && <FrameHistoryModal frame={historyFrame} onClose={() => setHistoryFrame(null)} />}
+      {mountPickerOpen && !readOnly && <MountedScreenPicker onClose={() => setMountPickerOpen(false)} />}
       <Input
         ref={placeImageRef}
         type="file"

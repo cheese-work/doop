@@ -1,18 +1,19 @@
 /**
  * Neutral extension-mount bridge: the host side of the `doop-mount/v1` postMessage contract.
  *
- * A frame whose HTML carries `<meta name="doop-extension-mount" content="https://…">` is rendered
+ * A frame whose HTML carries `<meta name="doop-extension-mount" content="https://…">` (or a same-origin `/api/mounts/…` path) is rendered
  * as a live iframe pointing at that URL. The mounted page reports a node tree, selection, hover and
  * property results; the host asks for a tree, hit tests, selection and property edits. The host knows
  * nothing about what is mounted.
  */
+import { MOUNT_META_NAME } from '../../shared/mountApps'
 import type { LayerNode } from './layers'
 import { useStore } from './store'
 import { mountDraftKey, useMountDrafts } from './mountDrafts'
 
 export const MOUNT_PROTOCOL = 'doop-mount/v1'
 export const MOUNT_SELECTOR_PREFIX = 'mount:'
-export const MOUNT_META_NAME = 'doop-extension-mount'
+export { MOUNT_META_NAME }
 
 export type MountOwnership = 'LOCAL' | 'SHARED_COMPONENT' | 'REPEATED_INSTANCE' | 'SHARED_TOKEN' | 'COMPUTED'
 export type MountPropGroup = 'size_space' | 'visual' | 'typography' | 'text_layout'
@@ -322,7 +323,7 @@ export function sanitizeBadge(v: unknown): MountBadge | null {
 
 /* ---- detection ---- */
 
-/** The mount URL a frame's HTML declares, or null. Only http(s) URLs count. */
+/** The mount URL a frame's HTML declares, or null. Only http(s) URLs and Doop's own same-origin `/api/mounts/` proxy count. */
 export function detectMountUrl(html: string | undefined | null): string | null {
   if (!html || !html.includes(MOUNT_META_NAME)) return null
   for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
@@ -331,6 +332,12 @@ export function detectMountUrl(html: string | undefined | null): string | null {
     const content = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag)
     const url = (content?.[1] ?? content?.[2] ?? '').trim()
     if (/^https?:\/\/[^\s"'<>]+$/i.test(url)) return url
+    /* the same-origin proxy: no dot segments, so it cannot climb out of /api/mounts/ onto Doop's own API */
+    if (
+      /^\/api\/mounts\/[^\s"'<>\\]+$/i.test(url) &&
+      !/(?:^|[/=?&#])(?:\.|%2e){1,2}(?:[/?#]|$)/i.test(url.split('?')[0]!)
+    )
+      return url
   }
   return null
 }
