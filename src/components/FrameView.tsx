@@ -231,6 +231,8 @@ interface ProbeHit {
   sourceRef?: SourceRef
   /** how a mount annotation (layer, rectangle, arrow) was drawn; it travels with the anchor it made */
   annotation?: CommentAnnotation
+  /** which annotation draft this is: a new one gets a fresh composer, never the last one's text */
+  draftId?: number
 }
 
 /* what a surface click's probe is for; see `probeIntent` */
@@ -1008,6 +1010,9 @@ export const FrameView = memo(function FrameView({
   const [parkedDraft, setParkedDraft] = useState<{ probe: ProbeHit; text: string } | null>(null)
   /* the composer's text as typed, for parking it */
   const composeText = useRef('')
+  const draftSeq = useRef(0)
+  /* the anchor the composer is on now, for a post that lands after the user moved on */
+  const liveAnchor = useRef<ProbeHit | null>(null)
   /* the thread whose pin the pointer is over: its drawn callout lights up */
   const [hoverCallout, setHoverCallout] = useState<string | null>(null)
   const canComment = useStore(canCommentOpenCanvas)
@@ -1214,6 +1219,10 @@ export const FrameView = memo(function FrameView({
     }
   }
 
+  useEffect(() => {
+    liveAnchor.current = composing ? (editing ? activeHit : probe) : null
+  })
+
   /* opening a thread sets an unsent annotation composer aside instead of dropping it */
   function parkDraft() {
     if (composing && probe?.annotation) setParkedDraft({ probe, text: composeText.current })
@@ -1224,6 +1233,7 @@ export const FrameView = memo(function FrameView({
     setProbe(parkedDraft.probe)
     setComposePrefill(parkedDraft.text)
     setComposing(true)
+    setOpenThread(null)
     setParkedDraft(null)
   }
 
@@ -1261,6 +1271,7 @@ export const FrameView = memo(function FrameView({
       sizable: false,
       ...(sourceRef ? { sourceRef } : {}),
       ...(a ? { annotation: a } : {}),
+      draftId: ++draftSeq.current,
     })
     setComposePrefill('')
     setComposing(true)
@@ -1695,11 +1706,14 @@ export const FrameView = memo(function FrameView({
   useEffect(() => {
     if (!probe && !openThread) return
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') closePopovers()
+      if (e.key !== 'Escape') return
+      /* Esc on a thread opened over an unsent annotation closes the thread and brings the draft back */
+      if (openThread && parkedDraft) resumeDraft()
+      else closePopovers()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [probe, openThread])
+  }, [probe, openThread, parkedDraft]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!selected) {
@@ -2522,10 +2536,8 @@ export const FrameView = memo(function FrameView({
                         top={pos.y}
                         onHover={(over) => setHoverCallout(over ? c.id : null)}
                         onToggle={() => {
-                          if (open) {
-                            setOpenThread(null)
-                            if (parkedDraft) return resumeDraft()
-                          } else parkDraft()
+                          if (open && parkedDraft) return resumeDraft()
+                          if (!open) parkDraft()
                           setProbe(null)
                           setComposing(false)
                           setOpenThread(open ? null : c.id)
@@ -2549,7 +2561,9 @@ export const FrameView = memo(function FrameView({
                               .resolveComment(c.id)
                               .then(() => posthog.capture('element_comment_resolved'))
                               .catch(console.error)
-                            setOpenThread(null)
+                            /* the thread is done with: an annotation draft set aside for it comes back */
+                            if (parkedDraft) resumeDraft()
+                            else setOpenThread(null)
                           }}
                           onRetry={(id) =>
                             api.retryComment(id).catch((err) => {
@@ -2642,13 +2656,14 @@ export const FrameView = memo(function FrameView({
                         </>
                       ) : (
                         <CommentComposer
+                          key={anchor.draftId ?? 'anchor'}
                           initialText={composePrefill}
                           onChange={(text) => (composeText.current = text)}
                           sourceRef={anchor.sourceRef}
                           placeholder={
                             anchor.selector === FRAME_COMMENT_SELECTOR ? t('stage.commentOnFrame') : undefined
                           }
-                          onSubmit={(text) => {
+                          onSubmit={(text, latest) => {
                             /* Keep the clicked point until the element moves. If the
                              element cannot be found in saved HTML, use a frame pin. */
                             return api
@@ -2666,7 +2681,12 @@ export const FrameView = memo(function FrameView({
                               .then(() => {
                                 posthog.capture('element_comment_created')
                                 /* the composer (and an annotation's shape) closes only once the
-                                   comment landed: a rejected post keeps the text for a retry */
+                                   comment landed, and only if it still holds what was sent: a
+                                   rejected post keeps the text for a retry, and text typed or a
+                                   new annotation begun meanwhile is a draft of its own */
+                                if (anchor.draftId !== undefined && liveAnchor.current?.draftId !== anchor.draftId)
+                                  return
+                                if (latest() !== text) return
                                 if (editing) setComposing(false)
                                 else closePopovers()
                               })

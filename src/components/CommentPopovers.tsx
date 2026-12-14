@@ -165,8 +165,10 @@ export function CommentComposer({
   placeholder,
   sourceRef,
 }: {
-  /** a promise holds the composer open until it settles: a rejection keeps the text for a retry */
-  onSubmit: (text: string) => void | Promise<unknown>
+  /** a promise holds the composer open until it settles: a rejection keeps the text for a retry.
+   *  `latest()` is the text now in the box, for a caller deciding whether what it sent is all
+   *  that is there once the answer comes back. */
+  onSubmit: (text: string, latest: () => string) => void | Promise<unknown>
   onCancel: () => void
   /** every edit of the text, so a parent can keep an unsent draft */
   onChange?: (text: string) => void
@@ -180,13 +182,15 @@ export function CommentComposer({
   useEffect(() => taRef.current?.focus(), [])
   const [sending, setSending] = useState(false)
   const [failed, setFailed] = useState(false)
+  const latest = useRef(initialText)
   const edit = (next: string) => {
+    latest.current = next
     setText(next)
     onChange?.(next)
   }
   const send = () => {
     if (!text.trim() || sending) return
-    const result = onSubmit(text)
+    const result = onSubmit(text, () => latest.current)
     if (!(result instanceof Promise)) return
     setSending(true)
     setFailed(false)

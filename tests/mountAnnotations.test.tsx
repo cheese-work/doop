@@ -405,6 +405,74 @@ describe('annotating a mount frame', () => {
       expect((addComment.mock.calls[0]![1] as { annotation: { kind: string } }).annotation.kind).toBe('layer')
     })
 
+    it('keeps text typed, or a new annotation begun, while a post is still on its way', async () => {
+      let land!: () => void
+      addComment.mockImplementationOnce(() => new Promise((resolve) => (land = () => resolve({}))))
+      act(() => useStore.getState().setTool('arrow'))
+      drag([300, 400], [30, 110])
+      type('First')
+      const postButton = () =>
+        [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.trim() === 'Post')!
+      await act(async () => {
+        postButton().click()
+        await Promise.resolve()
+      })
+      type('First, and more')
+      await act(async () => {
+        land()
+        await Promise.resolve()
+      })
+      expect(typed()).toBe('First, and more')
+      expect(draftShape()).not.toBeNull()
+
+      /* a different annotation begun while the next post is in flight is not closed by it */
+      addComment.mockImplementationOnce(() => new Promise((resolve) => (land = () => resolve({}))))
+      await act(async () => {
+        postButton().click()
+        await Promise.resolve()
+      })
+      act(() => useStore.getState().setTool('comment'))
+      drag([30, 110], [30, 110])
+      expect(typed()).toBe('')
+      await act(async () => {
+        land()
+        await Promise.resolve()
+      })
+      expect(container.querySelector('textarea')).not.toBeNull()
+      type('Second draft')
+      expect(typed()).toBe('Second draft')
+    })
+
+    it('brings the draft back when the other thread is dismissed with Escape', () => {
+      act(() => useStore.getState().setComments([saved]))
+      act(() => useStore.getState().setTool('arrow'))
+      drag([300, 400], [30, 110])
+      type('Half written')
+      act(() => void pin().click())
+      expect(draftShape()).toBeNull()
+      act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+      expect(typed()).toBe('Half written')
+      expect(draftShape()).not.toBeNull()
+      /* a second Escape discards it */
+      act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+      expect(container.querySelector('textarea')).toBeNull()
+      expect(draftShape()).toBeNull()
+    })
+
+    it('brings the draft back when the other thread is resolved', () => {
+      act(() => useStore.getState().setComments([saved]))
+      act(() => useStore.getState().setTool('arrow'))
+      drag([300, 400], [30, 110])
+      type('Half written')
+      act(() => void pin().click())
+      const resolve = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+        (b) => b.textContent?.trim() === 'Resolve',
+      )!
+      act(() => void resolve.click())
+      expect(typed()).toBe('Half written')
+      expect(draftShape()).not.toBeNull()
+    })
+
     it('stays open with its text and shape when the post is rejected, and closes once a retry lands', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {})
       act(() => useStore.getState().setTool('arrow'))
@@ -602,6 +670,121 @@ describe('many layers and a turned frame', () => {
       expect(input.annotation.rect.height).toBeCloseTo(48, 1)
       expect(input.annotation.overlappingNodes.map((n) => n.name)).toEqual(['HomeScreen', 'Card', 'PrimaryButton'])
       expect(updateFrame).not.toHaveBeenCalled()
+    })
+
+    /* a frame's design px for a world point, worked out here from first principles:
+       turn the offset from the frame's centre back by `rotation` degrees */
+    const local = (rotation: number, x: number, y: number) => {
+      const r = (-rotation * Math.PI) / 180
+      const dx = x - 300
+      const dy = y - 450
+      return { x: dx * Math.cos(r) - dy * Math.sin(r) + 200, y: dx * Math.sin(r) + dy * Math.cos(r) + 400 }
+    }
+
+    describe.each([30, 90, 200])('turned %i°', (rotation) => {
+      const world = (lx: number, ly: number) => {
+        const r = (rotation * Math.PI) / 180
+        return {
+          x: 300 + (lx - 200) * Math.cos(r) - (ly - 400) * Math.sin(r),
+          y: 450 + (lx - 200) * Math.sin(r) + (ly - 400) * Math.cos(r),
+        }
+      }
+      async function drawR(from: { x: number; y: number }, to: { x: number; y: number }) {
+        const turned: Frame = { ...FRAME, rotation }
+        act(() => useStore.getState().setCanvas({ id: 'c', name: 'C', frames: [turned], createdAt: 1, updatedAt: 1 }))
+        act(() =>
+          root.render(
+            <TooltipProvider>
+              <Stage />
+              <FrameView frame={turned} layoutZoom={1} />
+            </TooltipProvider>,
+          ),
+        )
+        const stage = container.querySelector<HTMLElement>('[data-testid="stage"]')!
+        vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+          left: 0,
+          top: 0,
+          right: 1000,
+          bottom: 1000,
+          width: 1000,
+          height: 1000,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        })
+        const ptr = (type: string, p: { x: number; y: number }) =>
+          new PointerEvent(type, {
+            bubbles: true,
+            button: 0,
+            clientX: p.x,
+            clientY: p.y,
+            pointerId: 1,
+            isPrimary: true,
+            pointerType: 'mouse',
+          })
+        act(() => void stage.dispatchEvent(ptr('pointerdown', from)))
+        act(() => void window.dispatchEvent(ptr('pointermove', to)))
+        /* mid-drag, the callout is drawn turned with the frame, as it will be saved */
+        const preview = container.querySelector<HTMLElement>('[data-mount-callout-preview]')!
+        const box = {
+          left: parseFloat(preview.style.left),
+          top: parseFloat(preview.style.top),
+          w: parseFloat(preview.style.width),
+          h: parseFloat(preview.style.height),
+        }
+        act(() => void window.dispatchEvent(ptr('pointerup', to)))
+        const ta = container.querySelector<HTMLTextAreaElement>('textarea')!
+        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+        act(() => {
+          setter.call(ta, 'Callout')
+          ta.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+        const post = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+          (b) => b.textContent?.trim() === 'Post',
+        )!
+        await act(async () => {
+          post.click()
+          await Promise.resolve()
+        })
+        const input = addComment.mock.calls.at(-1)![1] as {
+          annotation: {
+            rect: { x: number; y: number; width: number; height: number }
+            overlappingNodes: { name: string }[]
+          }
+        }
+        return { rect: input.annotation.rect, names: input.annotation.overlappingNodes.map((n) => n.name), box }
+      }
+
+      it('keeps the drag diagonal whichever way it is dragged', async () => {
+        /* the button's box (20,100)–(220,148) in the frame, dragged corner to corner */
+        const a = world(20, 100)
+        const b = world(220, 148)
+        const forward = await drawR(a, b)
+        expect(forward.rect.x).toBeCloseTo(20, 1)
+        expect(forward.rect.y).toBeCloseTo(100, 1)
+        expect(forward.rect.width).toBeCloseTo(200, 1)
+        expect(forward.rect.height).toBeCloseTo(48, 1)
+        expect(forward.names).toEqual(['HomeScreen', 'Card', 'PrimaryButton'])
+        expect(forward.box.w).toBeCloseTo(200, 1)
+        expect(forward.box.h).toBeCloseTo(48, 1)
+        addComment.mockClear()
+        act(() => useStore.getState().setTool('rectangle'))
+        const reverse = await drawR(b, a)
+        expect(reverse.rect.x).toBeCloseTo(forward.rect.x, 1)
+        expect(reverse.rect.y).toBeCloseTo(forward.rect.y, 1)
+        expect(reverse.rect.width).toBeCloseTo(forward.rect.width, 1)
+        expect(reverse.rect.height).toBeCloseTo(forward.rect.height, 1)
+      })
+
+      it('sizes a diagonal drag by its endpoints in the frame, not by the screen box', async () => {
+        const from = { x: 350, y: 400 }
+        const to = { x: 250, y: 500 }
+        const p = local(rotation, from.x, from.y)
+        const q = local(rotation, to.x, to.y)
+        const got = await drawR(from, to)
+        expect(got.rect.width).toBeCloseTo(Math.abs(q.x - p.x), 1)
+        expect(got.rect.height).toBeCloseTo(Math.abs(q.y - p.y), 1)
+      })
     })
 
     it('hit-tests the turned frame, not its axis-aligned box', () => {
