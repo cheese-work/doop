@@ -3,6 +3,7 @@ import { resolveAgentBrand } from '../shared/agentBrand.ts'
 import { agentKeyOf, isAgentsTask } from '../shared/agentIdentity.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
 import { SourceRefSchema } from '../shared/comments.ts'
+import { DEFAULT_COMPILE_TOOL_NAME, extraCompileToolNames, registerMountCompileTool } from './mountCompile.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
@@ -2271,6 +2272,10 @@ export function buildMcpServer(
       }
     },
   )
+
+  /* the gate under its neutral name, and under any name the deployment configures for an integration's skills */
+  for (const name of [DEFAULT_COMPILE_TOOL_NAME, ...extraCompileToolNames(env.MOUNT_COMPILE_TOOL_NAMES)])
+    registerMountCompileTool(server, { err, text }, { name })
 
   server.registerTool(
     'search_icons',

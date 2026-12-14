@@ -26,6 +26,7 @@ export const SourceRefSchema: z.ZodType<SourceRef> = z
     boundsPx: BoundsPxSchema,
     imageWidthPx: z.number().int().min(1),
     imageHeightPx: z.number().int().min(1),
+    selector: z.string().trim().min(1).max(500).optional(),
   })
   .superRefine((ref, ctx) => {
     if (ref.boundsPx.right > ref.imageWidthPx) {

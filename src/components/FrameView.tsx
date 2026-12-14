@@ -43,6 +43,8 @@ import {
 import type { FrameRequests, RuntimePortMessage } from '../frame-runtime/protocol'
 import { api } from '../lib/api'
 import { resolveFrameLink } from '../lib/elementLink'
+import { mountCommentHit } from '../lib/mountComment'
+import { commentPayload } from '../lib/commentPayload'
 import { sendWs } from '../lib/ws'
 import { throttle } from '../lib/throttle'
 import { getIdentity } from '../lib/identity'
@@ -1726,7 +1728,18 @@ export const FrameView = memo(function FrameView({
 
   function probeAt(x: number, y: number, intent: ProbeIntent = 'pick') {
     if (mountUrl) {
-      const at = mountInteract || intent === 'comment' ? null : frameHitPoint(x, y, frame.width, frame.height)
+      if (intent === 'comment') {
+        /* pin to the deepest layer of the mount's tree under the click, with its Kotlin source location;
+           a click on no layer comments on the frame at the point */
+        if (mountInteract) return
+        closeElementPopovers()
+        const nodes = useStore.getState().mountFrames[frame.id]?.nodes ?? []
+        setProbe(mountCommentHit(nodes, { x, y }, frame.width, frame.height) ?? frameCommentHit(x, y))
+        setComposePrefill('')
+        setComposing(true)
+        return
+      }
+      const at = mountInteract ? null : frameHitPoint(x, y, frame.width, frame.height)
       if (at) sendToMount(frame.id, { type: 'host:hitTest', x: at.x, y: at.y, mode: 'select' })
       return
     }
@@ -3100,19 +3113,7 @@ export const FrameView = memo(function FrameView({
                               /* Keep the clicked point until the element moves. If the
                                  element cannot be found in saved HTML, use a frame pin. */
                               api
-                                .addComment(frame.id, {
-                                  ...(anchor.sourceRef ? {} : { selector: anchor.selector }),
-                                  ...(anchor.elementId ? { elementId: anchor.elementId } : {}),
-                                  ...(anchor.sourceRef ? { sourceRef: anchor.sourceRef } : {}),
-                                  snippet: anchor.snippet,
-                                  text,
-                                  mentions,
-                                  x: anchor.point?.x ?? anchor.rect.x,
-                                  y: anchor.point?.y ?? anchor.rect.y,
-                                  ...(anchor.sourceRef
-                                    ? {}
-                                    : { elementOrigin: { x: anchor.rect.x, y: anchor.rect.y } }),
-                                })
+                                .addComment(frame.id, { ...commentPayload(anchor, text), mentions })
                                 .then(() => posthog.capture('element_comment_created'))
                                 .catch((err) => {
                                   /* an @mention past the free tier raises the wall */

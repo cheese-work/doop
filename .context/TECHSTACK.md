@@ -75,6 +75,17 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   (`PagesPanel.tsx`, viewers too; the link always names its page). Agents get the form in the MCP
   instructions, the guide's Pages bullet and the resident kickoff. Tests: `pageLink.test.ts`, the
   "pages in the URL" cases in `tests/pageCanvasBrowser.test.ts`.
+- Compose mount loop (CHE-12866): a Comment-tool click on a mount frame pins to the deepest layer of its node tree
+  (`src/lib/mountComment.ts`: `mount:<nodeId>` selector, snippet `File.kt:line`, and a structured `SourceRef` built from
+  the node's `File.kt:line` with the frame as its image), so `get_comments` returns the exact `nodeId`, file, line and
+  composable for `reply_to_comment` / `resolve_comment`. A node without a `file:line` pins as a frame comment (the
+  server drops a `mount:` selector it cannot resolve). MCP `verify_mount_compile` (`server/mountCompile.ts`) posts
+  `{ app, files }` to `${MOUNT_UPSTREAM_URL}/compile-check` and returns `{ ok, errors }`; unset, unreachable or a
+  non-verdict answer is a tool error (fails closed); `MOUNT_COMPILE_TOOL_NAMES` (comma-separated, per
+  deployment) registers the same handler under extra names for an integration's skills. A hosted mount (`/api/mounts/apps/<app>/<branch>/…`,
+  `src/lib/mountBuild.ts`) polls its `meta.json` `buildId` (15 s while visible, and on focus); the first answer is the
+  baseline and an advance reloads the iframe with `?v=<buildId>`, keeping the canvas selection; the mount toolbar's
+  Refresh forces a reload. Tests: `mountComment.test.tsx`, `mountCompileMcp.test.ts`, `mountBuildRefresh.test.tsx`.
 - Radix UI primitives (`@radix-ui/react-*`, ^1.x-2.x) + shadcn 4.19.0 - accessible UI primitives
   generated into `src/components/ui`.
 - `@anthropic-ai/sdk` 0.115.0 and `@modelcontextprotocol/sdk` 1.12.0 - power the built-in Doop

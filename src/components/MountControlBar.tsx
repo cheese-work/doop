@@ -381,6 +381,26 @@ export function MountControlBar({ frameId }: { frameId: string }) {
       <Button
         variant="bare"
         size="inline"
+        data-testid="mount-refresh"
+        aria-label="Refresh preview"
+        title="Refresh preview"
+        className={iconBtn()}
+        onClick={() => useStore.getState().patchMountFrame(frameId, { reloadNonce: (st.reloadNonce ?? 0) + 1 })}
+      >
+        <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+          <path
+            d="M10 6a4 4 0 11-1.2-2.85M10 1.6v2.2H7.8"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </Button>
+      <Button
+        variant="bare"
+        size="inline"
         data-testid="mount-copy-png"
         aria-label="Copy PNG"
         title="Copy PNG"

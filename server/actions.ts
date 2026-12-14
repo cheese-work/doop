@@ -1130,7 +1130,14 @@ async function frameAnchor(frame: Frame, input: FrameAnchorInput, by: string): P
     })
     if (stamped) return { frame: stamped.frame, elementId: stamped.id, snippet, ...placement }
   }
-  return { frame, snippet: '', ...(point ? { point } : {}), ...(sourceRef ? { sourceRef } : {}) }
+  /* a native anchor (a mount layer, a rendered preview) has no HTML to stamp, but its snippet (`File.kt:line`) is what
+     an agent reads, so it stays; an element that could not be found keeps none */
+  return {
+    frame,
+    snippet: sourceRef ? snippet : '',
+    ...(point ? { point } : {}),
+    ...(sourceRef ? { sourceRef } : {}),
+  }
 }
 
 export async function addElementComment(
