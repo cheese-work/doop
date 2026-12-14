@@ -1,4 +1,5 @@
 import {
+  Fragment,
   memo,
   useCallback,
   useEffect,
@@ -19,6 +20,8 @@ import { usePageCanvas, currentPageCanvas } from '../lib/pages'
 import { sendWs } from '../lib/ws'
 import { throttle } from '../lib/throttle'
 import { FrameView, HiddenFrameView } from './FrameView'
+import { detectMountUrl } from '../lib/neutralMountBridge'
+import { EMPTY_KEEP_ALIVE, reduceKeepAlive } from '../lib/mountKeepAlive'
 import { CanvasComments, type CanvasComposeAt } from './CanvasComments'
 import { placeComposer } from '../lib/composerPlacement'
 import { isCanvasComment, type CanvasComment } from '../../shared/comments'
@@ -62,7 +65,7 @@ import { useCulledFrames } from './useCulledFrames'
 import { pixelGridLines, pixelGridOpacity, setFramePixelGridOpacity } from './PixelGrid'
 import { layoutZoomFor } from '../lib/layoutZoom'
 import { useT, type PlainMessageKey } from '../lib/i18n'
-import { NO_INSETS, fitBox, type StageInsets } from '../lib/viewFit'
+import { NO_INSETS, fitBox, focusBox, springEase, type StageInsets } from '../lib/viewFit'
 import { spaceWouldScroll } from '../lib/spaceScroll'
 import { ZOOM_DRAG_MIN, ZOOM_TOOL_STEP, zoomAtPoint, zoomToBox } from '../lib/zoomTool'
 
@@ -271,6 +274,44 @@ export const Stage = memo(function Stage({
   }, [])
   const zoomLabelRef = useRef<HTMLSpanElement>(null)
   const setViewport = useStore((s) => s.setViewport)
+  useEffect(() => {
+    let raf = 0
+    const pan = (event: Event) => {
+      const el = ref.current
+      if (!el) return
+      const box = (event as CustomEvent<{ x: number; y: number; width: number; height: number }>).detail
+      const vp = useStore.getState().viewport
+      const inset = insetsRef.current
+      const left = inset.left,
+        right = el.clientWidth - inset.right,
+        top = inset.top,
+        bottom = el.clientHeight - inset.bottom
+      const x = box.x * vp.zoom + vp.x,
+        y = box.y * vp.zoom + vp.y
+      if (
+        x >= left + 24 &&
+        y >= top + 24 &&
+        x + box.width * vp.zoom <= right - 24 &&
+        y + box.height * vp.zoom <= bottom - 24
+      )
+        return
+      const targetX = (left + right) / 2 - (box.x + box.width / 2) * vp.zoom
+      const targetY = (top + bottom) / 2 - (box.y + box.height / 2) * vp.zoom
+      cancelAnimationFrame(raf)
+      const start = performance.now()
+      raf = requestAnimationFrame(function step(now) {
+        const t = Math.min(1, (now - start) / 300)
+        const k = 1 - Math.pow(1 - t, 3)
+        setViewport({ x: vp.x + (targetX - vp.x) * k, y: vp.y + (targetY - vp.y) * k, zoom: vp.zoom })
+        if (t < 1) raf = requestAnimationFrame(step)
+      })
+    }
+    window.addEventListener('doop:pan-to-layer', pan)
+    return () => {
+      window.removeEventListener('doop:pan-to-layer', pan)
+      cancelAnimationFrame(raf)
+    }
+  }, [setViewport])
   const canvas = usePageCanvas()
   const activePageId = useStore((s) => s.activePageId)
   /* a page with a colour of its own paints the stage, dots in its contrast */
@@ -625,12 +666,22 @@ export const Stage = memo(function Stage({
             }
           : (() => {
               const f = currentPageCanvas()?.frames.find((x) => x.id === req.frameId)
-              return f ? fitView(el, f, 1) : undefined
+              if (!f) return undefined
+              if (req.focus) {
+                return focusBox(f, { width: el.clientWidth, height: el.clientHeight }, insetsRef.current, {
+                  min: MIN_ZOOM,
+                  max: MAX_ZOOM,
+                })
+              }
+              return fitView(el, f, 1)
             })()
       if (!target) return
       const start = performance.now()
-      const DURATION = 700
-      const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
+      /* a focus settles like a spring; the prompt bar's fly-to keeps its slow ease; reduced motion jumps */
+      const focus = 'frameId' in req && !!req.focus
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+      const DURATION = reduced ? 1 : focus ? 560 : 700
+      const ease = focus ? springEase : (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
       raf = requestAnimationFrame(function step(now: number) {
         const k = ease(Math.min(1, (now - start) / DURATION))
         setViewport({
@@ -1552,7 +1603,7 @@ function byCreation(a: Frame, b: Frame) {
  *  an iframe in the DOM reloads it, so a restack must not move any. The
  *  layer isolates the stack, so the overlays after it (cursors, guides, the
  *  marquee) stay above every frame. */
-const FrameStack = memo(function FrameStack({
+export const FrameStack = memo(function FrameStack({
   frames,
   layoutZoom,
   culled,
@@ -1564,20 +1615,40 @@ const FrameStack = memo(function FrameStack({
 }) {
   const mounted = useMemo(() => [...frames].sort(byCreation), [frames])
   const rank = useMemo(() => new Map(frames.map((f, i) => [f.id, i + 1])), [frames])
+  /* a hidden mount frame keeps its live page (and so its state) up to the keep-alive cap: hiding
+     must not make the next Show reload it */
+  const [pool, setPool] = useState(EMPTY_KEEP_ALIVE)
+  const nextPool = reduceKeepAlive(
+    pool,
+    frames.map((f) => ({ id: f.id, hidden: !!f.hidden, mount: detectMountUrl(f.html) !== null })),
+  )
+  if (nextPool !== pool) setPool(nextPool)
+  const kept = new Set(nextPool.alive)
+  const seen = new Set(nextPool.seen)
   return (
     <div className="absolute top-0 left-0 isolate">
       {mounted.map((f) => {
         const isMounted = culled !== null && !culled.has(f.id)
-        return f.hidden ? (
+        const frameLayoutZoom = isMounted || frames.length <= 8 || !f.html ? layoutZoom : 1
+        return seen.has(f.id) ? (
+          /* a mount frame that has been shown: one stable FrameView, hidden in place, so its iframe is never
+             moved or recreated by a visibility toggle */
+          <Fragment key={f.id}>
+            {(!f.hidden || kept.has(f.id)) && (
+              <FrameView
+                frame={f}
+                stack={rank.get(f.id)}
+                layoutZoom={frameLayoutZoom}
+                mounted={isMounted}
+                hidden={!!f.hidden}
+              />
+            )}
+            {f.hidden && <HiddenFrameView frame={f} stack={rank.get(f.id)} />}
+          </Fragment>
+        ) : f.hidden ? (
           <HiddenFrameView key={f.id} frame={f} stack={rank.get(f.id)} />
         ) : (
-          <FrameView
-            key={f.id}
-            frame={f}
-            stack={rank.get(f.id)}
-            layoutZoom={isMounted || frames.length <= 8 || !f.html ? layoutZoom : 1}
-            mounted={isMounted}
-          />
+          <FrameView key={f.id} frame={f} stack={rank.get(f.id)} layoutZoom={frameLayoutZoom} mounted={isMounted} />
         )
       })}
     </div>

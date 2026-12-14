@@ -19,6 +19,7 @@ const fake = vi.hoisted(() => ({
 }))
 
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},

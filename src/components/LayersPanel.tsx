@@ -1,4 +1,5 @@
 import {
+  Fragment,
   memo,
   useCallback,
   useEffect,
@@ -88,7 +89,6 @@ import {
   CollapseAllIcon,
   EyeClosedIcon,
   EyeIcon,
-  FrameIcon,
   LayersIcon,
   ComponentIcon,
   BracesIcon,
@@ -101,6 +101,15 @@ import {
 import { useT } from '@/lib/i18n'
 import { libraryAttention, useLibraryStatus } from '../lib/library'
 import { Dot } from './ui/dot'
+import { FrameKindIcon, useFrameKind } from './FrameKindIcon'
+import { MountComponentList } from './MountComponents'
+import {
+  findMountNode,
+  isMountSelector,
+  mountLayerNodes,
+  parseMountNodeId,
+  type MountFrameState,
+} from '../lib/neutralMountBridge'
 
 /* the tree indents 16px per level; frame rows sit at depth 0 */
 const INDENT = 16
@@ -206,11 +215,17 @@ function visibleRows(
   query: string,
   expanded: Set<string>,
   externalRendererFramesById: Record<string, ExternalRendererFrameState>,
+  mountFrames: Record<string, MountFrameState>,
 ): VisibleRow[] {
   const rows: VisibleRow[] = []
   for (const frame of [...frames].reverse()) {
     const externalFrame = externalRendererFramesById[frame.id]
-    const baseTree = externalFrame ? externalRendererLayerNodes(externalFrame) : frameTree(frame)
+    const mount = mountFrames[frame.id]
+    const baseTree = externalFrame
+      ? externalRendererLayerNodes(externalFrame)
+      : mount
+        ? mountLayerNodes(mount.nodes)
+        : frameTree(frame)
     const tree = query ? filterLayers(baseTree, query) : null
     if (query && !frame.name.toLowerCase().includes(query) && tree?.length === 0) continue
     const walk = (list: LayerNode[], depth: number, parentKey: string, dim: boolean) => {
@@ -222,7 +237,7 @@ function visibleRows(
       }
     }
     /* a standalone element is its one layer, at the root */
-    const standalone = externalFrame ? null : standaloneSelector(frame)
+    const standalone = externalFrame || mount ? null : standaloneSelector(frame)
     const shape = standalone ? (tree ?? baseTree).find((n) => n.selector === standalone) : undefined
     if (standalone && shape) {
       const key = rowKey(frame.id, shape.selector)
@@ -286,6 +301,7 @@ export function LayersPanel({
   const pageCanvas = usePageCanvas()
   const frames = useMemo(() => pageCanvas?.frames ?? [], [pageCanvas])
   const externalRendererFramesById = useStore((s) => s.externalRendererFramesById)
+  const mountFrames = useStore((s) => s.mountFrames)
   const selectedId = useStore((s) => s.selectedId)
   const selectedElement = useStore((s) => s.selectedElement)
   /* every row of a multi-element pick is highlighted; a string key keeps
@@ -329,13 +345,19 @@ export function LayersPanel({
     }, 1200)
     return () => window.clearTimeout(timer)
   }, [selectedId, frames.length])
+  /* a mount's tree may arrive after its selection: its revision re-opens the path */
+  const mountRevision = selectedElement ? mountFrames[selectedElement.frameId]?.revision : undefined
   const [seenElement, setSeenElement] = useState(selectedElement)
-  if (seenElement !== selectedElement) {
+  const [seenRevision, setSeenRevision] = useState(mountRevision)
+  if (seenElement !== selectedElement || seenRevision !== mountRevision) {
     setSeenElement(selectedElement)
+    setSeenRevision(mountRevision)
     if (selectedElement) {
       const { frameId, selector } = selectedElement
       const frame = frames.find((f) => f.id === frameId)
-      const above = frame ? (ancestorsOf(frameTree(frame), selector) ?? []) : []
+      const mount = mountFrames[frameId]
+      const tree = mount ? mountLayerNodes(mount.nodes) : frame ? frameTree(frame) : []
+      const above = ancestorsOf(tree, selector) ?? []
       setExpanded((prev) => {
         const next = new Set(prev).add(frameId)
         for (const node of above) next.add(rowKey(frameId, node.selector))
@@ -364,8 +386,8 @@ export function LayersPanel({
 
   const q = query.trim().toLowerCase()
   const rows = useMemo(
-    () => visibleRows(frames, q, expanded, externalRendererFramesById),
-    [frames, q, expanded, externalRendererFramesById],
+    () => visibleRows(frames, q, expanded, externalRendererFramesById, mountFrames),
+    [frames, q, expanded, externalRendererFramesById, mountFrames],
   )
   useEffect(() => {
     rowsRef.current = rows
@@ -408,7 +430,7 @@ export function LayersPanel({
 
   /* a layer row opens the element properties panel; a frame row closes it
      and leaves the frame's own inspector to the frame-name click */
-  const activate = useCallback((row: VisibleRow, toggle = false) => {
+  const activate = useCallback((row: VisibleRow, toggle = false, focus = false) => {
     const s = useStore.getState()
     /* ⇧/⌘-click adds a layer to the frame's picked set, or drops it */
     if (toggle && row.kind === 'node' && s.selectedElement?.frameId === row.frame.id) {
@@ -418,6 +440,23 @@ export function LayersPanel({
     s.select(row.frame.id)
     /* a plain click narrows a multi-element pick to this row, as on the canvas */
     s.pickElement(row.kind === 'node' ? { frameId: row.frame.id, selector: row.node.selector } : null, true)
+    /* Option A: choosing a frame glides and zooms the camera onto it, which replaces the plain pan */
+    if (focus && row.kind === 'frame') {
+      s.requestFocusFrame(row.frame.id)
+      return
+    }
+    const selector = row.kind === 'node' ? row.node.selector : ''
+    const node = selector.startsWith('mount:')
+      ? findMountNode(s.mountFrames[row.frame.id]?.nodes ?? [], selector.slice(6))
+      : null
+    const b = node?.bounds
+    window.dispatchEvent(
+      new CustomEvent('doop:pan-to-layer', {
+        detail: b
+          ? { x: row.frame.x + b.x, y: row.frame.y + b.y, width: b.width, height: b.height }
+          : { x: row.frame.x, y: row.frame.y, width: row.frame.width, height: row.frame.height },
+      }),
+    )
   }, [])
 
   /* the root drop just past `root`: the line above the next top-level row,
@@ -751,17 +790,21 @@ export function LayersPanel({
             {windowing && startIdx > 0 && <div aria-hidden style={{ height: startIdx * LAYER_ROW_H }} />}
             {visibleSlice.map((row) =>
               row.kind === 'frame' ? (
-                <FrameRow
-                  key={row.key}
-                  row={row}
-                  selected={row.frame.id === selectedId && !selectedElement}
-                  current={row.frame.id === selectedId}
-                  dragging={drag?.key === row.key}
-                  drop={drop?.key === row.key ? drop.place : undefined}
-                  onToggleRow={setOpen}
-                  onActivateRow={activate}
-                  onRowPointerDown={handleRowPointerDown}
-                />
+                <Fragment key={row.key}>
+                  <FrameRow
+                    row={row}
+                    selected={row.frame.id === selectedId && !selectedElement}
+                    current={row.frame.id === selectedId}
+                    dragging={drag?.key === row.key}
+                    drop={drop?.key === row.key ? drop.place : undefined}
+                    onToggleRow={setOpen}
+                    onActivateRow={activate}
+                    onRowPointerDown={handleRowPointerDown}
+                  />
+                  {row.frame.id === selectedId && mountFrames[row.frame.id] && (
+                    <MountComponentList frameId={row.frame.id} />
+                  )}
+                </Fragment>
               ) : (
                 <NodeRow
                   key={row.key}
@@ -926,15 +969,16 @@ const FrameRow = memo(
     dragging: boolean
     drop?: Drop['place']
     onToggleRow: (key: string, open: boolean) => void
-    onActivateRow: (row: VisibleRow) => void
+    onActivateRow: (row: VisibleRow, toggle?: boolean, focus?: boolean) => void
     onRowPointerDown: (e: ReactPointerEvent<HTMLDivElement>, row: VisibleRow) => void
   }) {
     const { frame } = row
     const onToggle = () => onToggleRow(row.key, !row.open)
-    const onActivate = () => onActivateRow(row)
+    const onActivate = (focus = false) => onActivateRow(row, false, focus)
     const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => onRowPointerDown(e, row)
     const readOnly = useStore((s) => !canEditOpenCanvas(s))
-    const isComposeFrame = useStore((s) => !!s.externalRendererFramesById[frame.id])
+    const isMounted = useStore((s) => !!s.mountFrames[frame.id])
+    const frameKind = useFrameKind(frame.id, isMounted)
     const { label, startRename } = useItemRename(frame.name, !readOnly && !frame.locked, (value) =>
       renameFrame(frame.id, value),
     )
@@ -960,7 +1004,7 @@ const FrameRow = memo(
               drop={row.empty && drop === 'inside' ? undefined : drop}
               caret={<Caret open={row.open} present />}
               onCaret={onToggle}
-              icon={<FrameIcon className="size-3.5" />}
+              icon={<FrameKindIcon kind={frameKind} />}
               label={label}
               className={cn(current && !selected && 'text-ink', dragging && 'opacity-40')}
               selected={selected}
@@ -969,7 +1013,7 @@ const FrameRow = memo(
               onToggleHidden={readOnly ? undefined : () => setFrameHidden(frame, !frame.hidden)}
               locked={!!frame.locked}
               onToggleLocked={readOnly ? undefined : () => setFramesLocked([frame], !frame.locked)}
-              onClick={onActivate}
+              onClick={(e) => onActivate(!e.shiftKey && !e.metaKey && !e.ctrlKey)}
               onDoubleClick={startRename}
               onContextMenu={() => {
                 pasteAt.current = { x: window.innerWidth / 2, y: window.innerHeight / 2 }
@@ -978,14 +1022,6 @@ const FrameRow = memo(
               onPointerDown={onPointerDown}
               trailing={
                 <>
-                  {isComposeFrame && (
-                    <span
-                      data-testid="external-renderer-layers-frame-badge"
-                      className="rounded-tag bg-brand/15 px-1.5 py-px font-mono text-[10px] font-medium text-brand"
-                    >
-                      Compose
-                    </span>
-                  )}
                   <FrameApprovalBadge frame={frame} compact />
                   {stream && (
                     <span className={editorChip} style={{ background: stream.color }}>
@@ -1060,7 +1096,8 @@ function NodeRow({
 }) {
   const { frame, node } = row
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
-  const isComposeNode = isExternalRendererSelector(node.selector)
+  const isMountNode = isMountSelector(node.selector)
+  const isComposeNode = isExternalRendererSelector(node.selector) || isMountNode
   const composeNodeId = isComposeNode ? parseExternalRendererNodeId(node.selector) : null
   const hasChildren = node.children.length > 0
   const component = useStore((s) =>
@@ -1092,8 +1129,8 @@ function NodeRow({
       <ContextMenuTrigger asChild disabled={readOnly || isComposeNode}>
         <Row
           data-row-key={row.key}
-          data-testid={isComposeNode ? 'external-renderer-layer-row' : undefined}
-          data-node-id={composeNodeId ?? undefined}
+          data-testid={isMountNode ? 'mount-layer-row' : isComposeNode ? 'external-renderer-layer-row' : undefined}
+          data-node-id={composeNodeId ?? (isMountNode ? (parseMountNodeId(node.selector) ?? undefined) : undefined)}
           depth={row.depth}
           drop={drop}
           caret={<Caret open={row.open} present={hasChildren} />}

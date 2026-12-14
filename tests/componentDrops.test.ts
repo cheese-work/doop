@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Actor } from '../shared/types'
 
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},
