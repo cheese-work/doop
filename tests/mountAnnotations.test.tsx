@@ -96,6 +96,7 @@ describe('mount annotation geometry', () => {
       boundsPx: { left: 20, top: 100, right: 220, bottom: 148 },
       imageWidthPx: 400,
       imageHeightPx: 800,
+      selector: 'mount:n-button',
     })
     expect(mountNodeSourceRef(node('x', 'X', [0, 0, 1, 1]), FRAME)).toBeUndefined()
   })
@@ -118,7 +119,12 @@ describe('mount annotation geometry', () => {
   it('resolves each gesture to its annotation kind and pin point', () => {
     const layer = resolveAnnotation({ kind: 'layer', at: { x: 30, y: 110 } }, [ROOT], FRAME)
     expect(layer.annotation).toMatchObject({ kind: 'layer', nodeId: 'n-button', label: 'PrimaryButton' })
-    expect(layer.annotation).toMatchObject({ sourceRef: { file: 'ui/Buttons.kt', line: 42 } })
+    expect(layer.annotation).toMatchObject({
+      sourceRef: { file: 'ui/Buttons.kt', line: 42, selector: 'mount:n-button' },
+    })
+    /* stored the way a plain layer comment is: the `File.kt:line`, not the display name */
+    expect(layer.snippet).toBe('ui/Buttons.kt:42')
+    expect(layer.label).toBe('PrimaryButton')
     const rect = resolveAnnotation({ kind: 'rect', rect: { x: 0, y: 10, width: 100, height: 30 } }, [ROOT], FRAME)
     expect(rect.annotation).toMatchObject({
       kind: 'rect',
@@ -134,6 +140,7 @@ describe('mount annotation geometry', () => {
       targetNode: { nodeId: 'n-button', sourceRef: { file: 'ui/Buttons.kt' } },
     })
     expect(arrow.point).toEqual({ x: 300, y: 400 })
+    expect(arrow.snippet).toBe('ui/Buttons.kt:42')
     /* a click on no layer is a plain frame pin */
     expect(resolveAnnotation({ kind: 'layer', at: { x: 5, y: 5 } }, [], FRAME).annotation).toBeUndefined()
   })
@@ -283,14 +290,18 @@ describe('annotating a mount frame', () => {
       text: 'Make it taller',
       x: 30,
       y: 110,
-      sourceRef: { file: 'ui/Buttons.kt', line: 42 },
+      /* the native anchor a plain layer comment sends: the source line as the snippet, the layer
+         selector inside the sourceRef (top level and nested in the annotation), no positional selector */
+      snippet: 'ui/Buttons.kt:42',
+      sourceRef: { file: 'ui/Buttons.kt', line: 42, selector: 'mount:n-button' },
       annotation: {
         kind: 'layer',
         nodeId: 'n-button',
         label: 'PrimaryButton',
-        sourceRef: { file: 'ui/Buttons.kt', line: 42 },
+        sourceRef: { file: 'ui/Buttons.kt', line: 42, selector: 'mount:n-button' },
       },
     })
+    expect(input).not.toHaveProperty('selector')
     expect(updateFrame).not.toHaveBeenCalled()
   })
 
@@ -333,7 +344,11 @@ describe('annotating a mount frame', () => {
     expect(input.annotation.kind).toBe('arrow')
     expect(input.annotation.from).toEqual({ x: 300, y: 400 })
     expect(input.annotation.to).toEqual({ x: 30, y: 110 })
-    expect(input.annotation.targetNode).toMatchObject({ nodeId: 'n-button', sourceRef: { file: 'ui/Buttons.kt' } })
+    expect(input.annotation.targetNode).toMatchObject({
+      nodeId: 'n-button',
+      sourceRef: { file: 'ui/Buttons.kt', selector: 'mount:n-button' },
+    })
+    expect(input).toMatchObject({ snippet: 'ui/Buttons.kt:42' })
     /* the composer is anchored at the arrow's tail */
     expect([input.x, input.y]).toEqual([300, 400])
     expect(updateFrame).not.toHaveBeenCalled()
@@ -350,8 +365,13 @@ describe('annotating a mount frame', () => {
     act(() => useStore.getState().setTool('comment'))
     await post('Round the corners')
     expect(addComment.mock.calls[0]![1]).toMatchObject({
-      annotation: { kind: 'layer', nodeId: 'n-card', sourceRef: { file: 'ui/Card.kt', line: 9 } },
-      sourceRef: { file: 'ui/Card.kt' },
+      snippet: 'ui/Card.kt:9',
+      annotation: {
+        kind: 'layer',
+        nodeId: 'n-card',
+        sourceRef: { file: 'ui/Card.kt', line: 9, selector: 'mount:n-card' },
+      },
+      sourceRef: { file: 'ui/Card.kt', selector: 'mount:n-card' },
     })
   })
 

@@ -1293,7 +1293,7 @@ export const FrameView = memo(function FrameView({
       selector: FRAME_COMMENT_SELECTOR,
       tag: draft.label || 'frame',
       text: '',
-      snippet: draft.label,
+      snippet: draft.snippet,
       rect: { x: draft.point.x, y: draft.point.y, width: 0, height: 0 },
       point: draft.point,
       sizable: false,

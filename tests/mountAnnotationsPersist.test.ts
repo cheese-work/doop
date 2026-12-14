@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Client, startServer, type Server } from './harness.ts'
 import type { CommentAnnotation, ElementComment } from '../shared/types.ts'
+import { FRAME_COMMENT_SELECTOR } from '../shared/comments.ts'
+import { commentPayload } from '../src/lib/commentPayload.ts'
+import { resolveAnnotation } from '../src/lib/mountAnnotations.ts'
+import type { MountNode } from '../src/lib/neutralMountBridge.ts'
 
 /* CHE-12867: a rectangle / arrow / layer annotation survives the REST write, the
    PGlite column and a server reboot, reaches Claude Desktop through MCP
@@ -32,6 +36,18 @@ const ARROW: CommentAnnotation = {
   from: { x: 300, y: 400 },
   to: { x: 30, y: 110 },
   targetNode: { nodeId: 'n-button', name: 'PrimaryButton', sourceRef: REF },
+}
+
+const BUTTON_NODE: MountNode = {
+  id: 'n-button',
+  name: 'PrimaryButton',
+  kind: 'Composable',
+  bounds: { x: 20, y: 100, width: 200, height: 48 },
+  ownership: 'LOCAL',
+  usedInCount: 1,
+  props: {},
+  children: [],
+  sourceRef: 'ui/Buttons.kt:42',
 }
 
 async function mcp(base: string, bearer: string, args: Record<string, unknown>) {
@@ -129,29 +145,40 @@ describe('mount annotations: REST → PGlite → MCP', () => {
     expect(byId.get(plain.id)?.annotation).toBeUndefined()
   }, 90_000)
 
-  it("keeps a mounted layer's selector, source snippet and annotation together from REST to MCP", async () => {
-    const ref = { ...REF, selector: 'mount:n-button' }
-    const res = await owner.post(`/api/frames/${frameId}/comments`, {
-      text: 'taller',
-      snippet: 'ui/Buttons.kt:42',
-      x: 30,
-      y: 110,
-      sourceRef: ref,
-      annotation: { ...LAYER, sourceRef: ref },
+  it("keeps a mounted layer's selector, snippet and annotation together, from the UI payload to MCP", async () => {
+    /* what the Comment tool sends for a click on the button, built by the same code the UI runs */
+    const draft = resolveAnnotation({ kind: 'layer', at: { x: 30, y: 110 } }, [BUTTON_NODE], {
+      width: 400,
+      height: 800,
     })
+    const annotation = draft.annotation!
+    const payload = commentPayload(
+      {
+        selector: FRAME_COMMENT_SELECTOR,
+        snippet: draft.snippet,
+        rect: { x: draft.point.x, y: draft.point.y },
+        point: draft.point,
+        sourceRef: annotation.kind === 'layer' ? annotation.sourceRef : undefined,
+        annotation,
+      },
+      'taller',
+    )
+    const res = await owner.post(`/api/frames/${frameId}/comments`, payload)
     expect(res.status).toBe(200)
     const created = (await res.json()) as ElementComment
-    expect(created.snippet).toBe('ui/Buttons.kt:42')
-    expect(created.sourceRef?.selector).toBe('mount:n-button')
-    expect(created.annotation).toEqual({ ...LAYER, sourceRef: ref })
-    expect([created.x, created.y]).toEqual([30, 110])
     const read = (await mcp(server.base, key, { canvas_id: canvasId, frame_id: frameId })).find(
       (c) => c.id === created.id,
     )
-    expect(read?.snippet).toBe('ui/Buttons.kt:42')
-    expect(read?.sourceRef?.selector).toBe('mount:n-button')
-    expect(read?.annotation).toEqual({ ...LAYER, sourceRef: ref })
-    expect([read?.x, read?.y]).toEqual([30, 110])
+    for (const c of [created, read]) {
+      expect(c?.snippet).toBe('ui/Buttons.kt:42')
+      expect(c?.sourceRef).toMatchObject({ file: 'ui/Buttons.kt', line: 42, selector: 'mount:n-button' })
+      expect(c?.annotation).toMatchObject({
+        kind: 'layer',
+        nodeId: 'n-button',
+        sourceRef: { selector: 'mount:n-button' },
+      })
+      expect([c?.x, c?.y]).toEqual([30, 110])
+    }
   }, 60_000)
 
   it('keeps the last sourceRef of a box over 150 layers from REST to MCP', async () => {

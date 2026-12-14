@@ -7,7 +7,7 @@
 import { MAX_OVERLAPPING_NODES } from '../../shared/comments'
 import { unrotatePoint } from '../../shared/frameRotation'
 import type { AnnotatedNode, CommentAnnotation, Frame, SourceRef } from '../../shared/types'
-import { findMountNode, type MountBounds, type MountNode } from './neutralMountBridge'
+import { findMountNode, mountSelector, type MountBounds, type MountNode } from './neutralMountBridge'
 
 export interface Pt {
   x: number
@@ -28,6 +28,9 @@ export interface AnnotationDraft {
   point: Pt
   /** the composer's badge: what the comment is about */
   label: string
+  /** the snippet the comment is stored with: the layer's `File.kt:line`, else its name (as a plain
+   *  layer comment does), so an agent can find it */
+  snippet: string
 }
 
 const round = (n: number) => Math.round(n * 100) / 100
@@ -103,7 +106,8 @@ export function parseMountSourceRef(ref: string | undefined): { file: string; li
   return m && line >= 1 ? { file: m[1]!, line } : null
 }
 
-/** The structured native source reference of a layer; undefined when the mount named no `File.kt:line`. */
+/** The structured native source reference of a layer, with the `mount:<nodeId>` selector the layer is
+ *  pinned by; undefined when the mount named no `File.kt:line`. */
 export function mountNodeSourceRef(node: MountNode, frame: Pick<Frame, 'width' | 'height'>): SourceRef | undefined {
   const at = parseMountSourceRef(node.sourceRef)
   if (!at) return undefined
@@ -121,6 +125,7 @@ export function mountNodeSourceRef(node: MountNode, frame: Pick<Frame, 'width' |
     boundsPx: { left, top, right, bottom },
     imageWidthPx,
     imageHeightPx,
+    selector: mountSelector(node.id),
   }
 }
 
@@ -170,7 +175,9 @@ export function resolveAnnotation(
   if (gesture.kind === 'layer') {
     const node = (gesture.nodeId ? findMountNode(nodes, gesture.nodeId) : null) ?? deepestMountNodeAt(nodes, gesture.at)
     const point = { x: round(gesture.at.x), y: round(gesture.at.y) }
-    return node ? { annotation: layerAnnotation(node, frame), point, label: node.name } : { point, label: '' }
+    return node
+      ? { annotation: layerAnnotation(node, frame), point, label: node.name, snippet: node.sourceRef || node.name }
+      : { point, label: '', snippet: '' }
   }
   if (gesture.kind === 'rect') {
     const rect = {
@@ -184,6 +191,7 @@ export function resolveAnnotation(
       annotation: { kind: 'rect', rect, overlappingNodes },
       point: { x: rect.x, y: rect.y },
       label: overlappingNodes.length === 1 ? overlappingNodes[0]!.name : `${overlappingNodes.length} layers`,
+      snippet: overlappingNodes.length === 1 ? overlappingNodes[0]!.name : `${overlappingNodes.length} layers`,
     }
   }
   const from = { x: round(gesture.from.x), y: round(gesture.from.y) }
@@ -193,6 +201,7 @@ export function resolveAnnotation(
     annotation: { kind: 'arrow', from, to, ...(target ? { targetNode: annotatedNode(target, frame) } : {}) },
     point: from,
     label: target?.name ?? '',
+    snippet: target ? target.sourceRef || target.name : '',
   }
 }
 
