@@ -1936,7 +1936,9 @@ export function buildMcpServer(
       const targetPageId = pageId ?? defaultWritePageId(target)
       if (!targetPageId) return err(NO_OPEN_PAGE)
       await warmReconEvidence(target, targetPageId, writeContextFor(actor))
-      const frame = actions.createFrame(canvas_id, { name, pageId: targetPageId, html, x, y, width, height }, actor)
+      const frame = actions.createFrame(canvas_id, { name, pageId: targetPageId, html, x, y, width, height }, actor, {
+        kind: 'new',
+      })
       if (!frame) return noCanvas(canvas_id)
       const canvas = store.getCanvas(canvas_id)
       const summary = {

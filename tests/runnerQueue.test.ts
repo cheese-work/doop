@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
    which work a run claims. */
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},

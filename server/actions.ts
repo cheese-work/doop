@@ -18,7 +18,7 @@ import { dedupeIssues, prepareChunk, prepareFrameHtml, referencesComponent, rede
 import { COMPONENT_ATTR, isDeleted, isHollow, type ComponentDef, type ComponentIssue } from '../shared/components.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
 import { FrameLockedError, MAX_PAGES, PageLimitError, PurgeInProgressError, store } from './store.ts'
-import type { PurgeLease } from './store.ts'
+import type { FrameOrigin, PurgeLease } from './store.ts'
 import type { PurgeReceipt } from './db/purge.ts'
 import * as persist from './db/persist.ts'
 import * as thumbs from './thumbs.ts'
@@ -3073,6 +3073,8 @@ export const createFrame = atomic(function createFrame(
     rotation?: number
   },
   actor: Actor,
+  /** where the content comes from: a copy hands its source pages' authors to the new frame's page (D1.5) */
+  origin: FrameOrigin,
 ): Frame | undefined {
   if (input.html !== undefined) {
     /* no id yet: a main marker arriving in a new frame is a copy of that main */
@@ -3081,7 +3083,7 @@ export const createFrame = atomic(function createFrame(
   }
   let moved = false
   if (actor.kind === 'agent') ({ input, moved } = clearOfOverlap(canvasId, input))
-  const frame = store.createFrame(writeContextFor(actor), canvasId, input, actor.name)
+  const frame = store.createFrame(writeContextFor(actor), canvasId, input, actor.name, origin)
   if (!frame) return undefined
   if (moved) relocated.add(frame)
   const createIssues = takeComponentIssues('')
@@ -3417,7 +3419,7 @@ export async function restoreFrame(frameId: string, actor: Actor): Promise<Frame
 }
 
 const restoreLoadedFrame = atomic(function restoreLoadedFrame(frameId: string, actor: Actor): Frame | undefined {
-  const frame = store.restoreFrame(frameId)
+  const frame = store.restoreFrame(writeContextFor(actor), frameId)
   if (!frame) return undefined
   broadcast(frame.canvasId, { type: 'frame:created', frame, actor })
   logActivity(frame.canvasId, actor, `restored frame “${frame.name}”`, frame.id)
@@ -3432,7 +3434,7 @@ export async function restorePage(canvasId: string, pageId: string, actor: Actor
 }
 
 const restoreLoadedPage = atomic(function restoreLoadedPage(canvasId: string, pageId: string, actor: Actor) {
-  const restored = store.restorePage(canvasId, pageId)
+  const restored = store.restorePage(writeContextFor(actor), canvasId, pageId)
   if (!restored) return undefined
   broadcast(canvasId, { type: 'canvas:pages', pages: restored.pages, actor })
   for (const frame of restored.frames) broadcast(canvasId, { type: 'frame:created', frame, actor })

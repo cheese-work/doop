@@ -84,6 +84,7 @@ import {
   PurgeInProgressError,
   PurgeRefusedError,
   store,
+  type FrameOrigin,
 } from './store.ts'
 import { parseGuide } from '../shared/guides.ts'
 import { getImage } from './previews.ts'
@@ -1626,7 +1627,13 @@ app.post('/api/canvases/:id/duplicate', async (req, res) => {
       ? sourceWs.id
       : undefined
   try {
-    const copy = await store.duplicateCanvas(source.id, req.user!.id, req.user!.name, { workspaceId })
+    const copy = await store.duplicateCanvas(
+      { kind: 'user', userId: req.user!.id },
+      source.id,
+      req.user!.id,
+      req.user!.name,
+      { workspaceId },
+    )
     res.json(copy)
   } catch (error) {
     console.error('[canvas] duplicate failed', error)
@@ -2479,11 +2486,14 @@ app.post('/api/canvases/:id/pages/:pageId/duplicate', async (req, res) => {
 
 app.post('/api/canvases/:id/frames', (req, res) => {
   if (!requireCanvas(req, res, req.params.id, 'edit')) return
-  const { name, pageId, x, y, width, height, html, hidden, locked, reason, z, rotation } = req.body ?? {}
+  const { name, pageId, x, y, width, height, html, hidden, locked, reason, z, rotation, copiedFrom } = req.body ?? {}
   const lockReason = lockReasonOf(reason)
   if (lockReason === false) return res.status(400).json({ error: LOCK_REASON_ERROR })
   if (pageId !== undefined && !store.getCanvas(req.params.id)?.pages?.some((p) => p.id === pageId))
     return res.status(400).json({ error: 'page not found' })
+  /* a paste or a duplicate names the pages its content came from, and the new page inherits their authors (D1.5) */
+  const origin = copyOrigin(req, res, copiedFrom)
+  if (!origin) return
   const actor = userActor(req)
   try {
     /* `hidden`, `locked` and `z` let undo bring a deleted frame back as it was */
@@ -2504,6 +2514,7 @@ app.post('/api/canvases/:id/frames', (req, res) => {
         rotation: normalizeRotation(rotation),
       },
       actor,
+      origin,
     )
     if (!frame) return res.status(404).json({ error: 'canvas not found' })
     res.json(frame)
@@ -2511,6 +2522,28 @@ app.post('/api/canvases/:id/frames', (req, res) => {
     frameWriteFailed(res, e)
   }
 })
+
+/** The origin of a frame the client posts: `new`, or `copy` of the pages it names. The caller must be able to read
+ *  each source canvas (a page of a canvas they cannot see is never inherited from). Answers the refusal itself
+ *  and returns null. */
+function copyOrigin(req: express.Request, res: express.Response, raw: unknown): FrameOrigin | null {
+  if (raw === undefined) return { kind: 'new' }
+  const refs = Array.isArray(raw) ? raw : []
+  const valid = (r: unknown): r is { canvasId: string; pageId: string } =>
+    typeof (r as { canvasId?: unknown })?.canvasId === 'string' &&
+    typeof (r as { pageId?: unknown })?.pageId === 'string'
+  if (!Array.isArray(raw) || raw.length > 100 || !refs.every(valid)) {
+    res.status(400).json({ error: 'copiedFrom must list at most 100 { canvasId, pageId } pages' })
+    return null
+  }
+  const pages = new Map(refs.map((r) => [`${r.canvasId}\u0000${r.pageId}`, { canvasId: r.canvasId, pageId: r.pageId }]))
+  for (const canvasId of new Set(refs.map((r) => r.canvasId))) {
+    const source = store.getCanvas(canvasId)
+    /* a canvas that is gone has nothing to inherit from */
+    if (source && !checkRole(req, res, source, 'view')) return null
+  }
+  return pages.size ? { kind: 'copy', sourcePages: [...pages.values()] } : { kind: 'new' }
+}
 
 const LOCK_REASON_ERROR = 'reason must be a string of at most 500 characters'
 
@@ -3657,6 +3690,7 @@ app.post('/api/canvases/:id/import', async (req, res) => {
             html: imported.html,
           },
           actor,
+          { kind: 'new' },
         )
         if (!frame) {
           failures.push({ url: capture.url, error: 'canvas not found' })
@@ -3684,6 +3718,7 @@ app.post('/api/canvases/:id/import', async (req, res) => {
       canvas.id,
       { name: imported.title.slice(0, 80), width: imported.width, height: imported.height, html: imported.html },
       actor,
+      { kind: 'new' },
     )
     if (!frame) return res.status(404).json({ error: 'canvas not found' })
     res.json(frame)
