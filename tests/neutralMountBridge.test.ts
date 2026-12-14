@@ -18,7 +18,13 @@ import {
   parseMountNodeId,
   registerMountWindow,
   resetMountBridgeForTests,
+  setMountEnv,
+  setMountPlayback,
   setMountProp,
+  startMountInlineTextEdit,
+  updateMountInlineTextEdit,
+  commitMountInlineTextEdit,
+  cancelMountInlineTextEdit,
   type MountNode,
   type MountRefusal,
 } from '../src/lib/neutralMountBridge'
@@ -501,5 +507,177 @@ describe('CHE-12365 addendum: provenance and refusal code', () => {
     expect(isOwnershipRefusal(msg())).toBe(false)
     expect(isOwnershipRefusal({ ...msg(), code: 'OWNERSHIP_LOCKED' } as never)).toBe(true)
     expect(isOwnershipRefusal({ ...msg(), ownership: 'SHARED_COMPONENT' } as never)).toBe(true)
+  })
+})
+
+describe('CHE-12383 diff, capabilities, env/playback and inline canvas text edit', () => {
+  const post = vi.fn()
+  beforeEach(() => {
+    resetMountBridgeForTests()
+    post.mockReset()
+    registerMountWindow('f1', { postMessage: post } as unknown as Window)
+    useStore.setState({
+      mountFrames: { f1: emptyMountState('https://x.test') },
+      selectedElement: null,
+      selectedElements: [],
+    })
+  })
+
+  it('stores diff from mount:sourceApplied and clears it on a new apply or new file', () => {
+    applyMountMessage(
+      'f1',
+      parseMountMessage(
+        msg('mount:source', {
+          filePath: 'a.txt',
+          language: 'text',
+          content: 'line 1\nline 2\n',
+          highlightLine: 2,
+          sha256: 'h0',
+          readOnly: false,
+        }),
+      )!,
+    )
+    expect(applyMountSource('f1', 'line 1\nupdated\n')).toBe(true)
+    const reqId = post.mock.calls.at(-1)![0].reqId as string
+    const applied = parseMountMessage(
+      msg('mount:sourceApplied', {
+        reqId,
+        filePath: 'a.txt',
+        newSha256: 'h1',
+        diff: '@@ -1,2 +1,2 @@\n line 1\n-line 2\n+updated',
+      }),
+    )!
+    expect(applied).toMatchObject({
+      type: 'mount:sourceApplied',
+      sha256: 'h1',
+      diff: '@@ -1,2 +1,2 @@\n line 1\n-line 2\n+updated',
+    })
+    applyMountMessage('f1', applied)
+    expect(useStore.getState().mountFrames.f1!.sourceDiff).toContain('+updated')
+
+    /* a new apply attempt clears the old diff */
+    expect(applyMountSource('f1', 'line 1\nnext\n')).toBe(true)
+    expect(useStore.getState().mountFrames.f1!.sourceDiff).toBeNull()
+  })
+
+  it('parses capabilities, env and playback on mount:ready and fails closed when unadvertised', () => {
+    expect(setMountEnv('f1', { theme: 'dark' })).toBe(false)
+    expect(setMountPlayback('f1', { paused: true })).toBe(false)
+    expect(post).not.toHaveBeenCalled()
+
+    const ready = parseMountMessage(
+      msg('mount:ready', {
+        preview: 'p',
+        viewport: { width: 400, height: 300 },
+        capabilities: ['env', 'unknown', 'playback', 'env'],
+        env: { theme: 'dark', fontScale: 1.25 },
+        playback: { paused: true, rate: 0.5, frameTimeMs: 32 },
+      }),
+    )!
+    expect(ready).toMatchObject({
+      type: 'mount:ready',
+      capabilities: ['env', 'playback'],
+      env: { theme: 'dark', fontScale: 1.25 },
+      playback: { paused: true, rate: 0.5, frameTimeMs: 32 },
+    })
+    applyMountMessage('f1', ready)
+    post.mockClear()
+
+    expect(setMountEnv('f1', { theme: 'light', fontScale: 1.5 })).toBe(true)
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({
+      protocol: MOUNT_PROTOCOL,
+      frameId: 'f1',
+      type: 'host:setEnv',
+      theme: 'light',
+      fontScale: 1.5,
+    })
+    expect(useStore.getState().mountFrames.f1!.env).toEqual({ theme: 'light', fontScale: 1.5 })
+
+    applyMountMessage('f1', parseMountMessage(msg('mount:env', { theme: 'dark', fontScale: 0.85 }))!)
+    expect(useStore.getState().mountFrames.f1!.env).toEqual({ theme: 'dark', fontScale: 0.85 })
+
+    expect(setMountPlayback('f1', { paused: false, rate: 0.25 })).toBe(true)
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({
+      protocol: MOUNT_PROTOCOL,
+      frameId: 'f1',
+      type: 'host:setPlayback',
+      paused: false,
+      rate: 0.25,
+    })
+    expect(setMountPlayback('f1', { stepMs: 16 })).toBe(true)
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:setPlayback', stepMs: 16 })
+    expect(setMountPlayback('f1', { reset: true })).toBe(true)
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:setPlayback', reset: true })
+
+    applyMountMessage('f1', parseMountMessage(msg('mount:playback', { paused: true, rate: 1, frameTimeMs: 160 }))!)
+    expect(useStore.getState().mountFrames.f1!.playback).toEqual({ paused: true, rate: 1, frameTimeMs: 160 })
+  })
+
+  it('manages direct canvas inline text edit lifecycle: live setProp, Enter commit, Escape cancel & restore', () => {
+    const textNode = node({
+      id: 'title',
+      props: {
+        text: { label: 'Text', group: 'text_layout', kind: 'text', value: 'Original', editable: true },
+      },
+    })
+    const sharedNode = node({
+      id: 'cta',
+      ownership: 'SHARED_COMPONENT',
+      usedInCount: 4,
+      props: {
+        text: { label: 'Text', group: 'text_layout', kind: 'text', value: 'Shared', editable: false },
+      },
+    })
+    applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [textNode, sharedNode] })
+
+    /* refused on non-LOCAL node */
+    applyMountMessage('f1', { type: 'mount:selection', nodeId: 'cta' })
+    expect(startMountInlineTextEdit('f1')).toBe(false)
+    expect(useStore.getState().mountFrames.f1!.inlineEdit).toBeNull()
+
+    /* starts on selected LOCAL text node */
+    applyMountMessage('f1', { type: 'mount:selection', nodeId: 'title' })
+    post.mockClear()
+    expect(startMountInlineTextEdit('f1')).toBe(true)
+    expect(useStore.getState().mountFrames.f1!.inlineEdit).toEqual({
+      nodeId: 'title',
+      propKey: 'text',
+      initialValue: 'Original',
+      value: 'Original',
+    })
+
+    /* live typing dispatches host:setProp and records draft */
+    updateMountInlineTextEdit('f1', 'Live draft')
+    expect(useStore.getState().mountFrames.f1!.inlineEdit?.value).toBe('Live draft')
+    expect(useMountDrafts.getState().drafts[mountDraftKey('f1', 'title', 'text')]).toBe('Live draft')
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({
+      type: 'host:setProp',
+      nodeId: 'title',
+      key: 'text',
+      value: 'Live draft',
+    })
+
+    /* Escape cancels, clears draft, and restores initialValue via host:setProp */
+    cancelMountInlineTextEdit('f1')
+    expect(useStore.getState().mountFrames.f1!.inlineEdit).toBeNull()
+    expect(useMountDrafts.getState().drafts[mountDraftKey('f1', 'title', 'text')]).toBeUndefined()
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({
+      type: 'host:setProp',
+      nodeId: 'title',
+      key: 'text',
+      value: 'Original',
+    })
+
+    /* Enter commits and closes inlineEdit */
+    expect(startMountInlineTextEdit('f1')).toBe(true)
+    updateMountInlineTextEdit('f1', 'Committed')
+    commitMountInlineTextEdit('f1')
+    expect(useStore.getState().mountFrames.f1!.inlineEdit).toBeNull()
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({
+      type: 'host:setProp',
+      nodeId: 'title',
+      key: 'text',
+      value: 'Committed',
+    })
   })
 })

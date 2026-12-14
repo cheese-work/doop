@@ -270,12 +270,47 @@
           window.lastApply = m
           if (m.content.indexOf('FAIL') >= 0)
             return post({ type: 'mount:sourceError', reqId: m.reqId, filePath: m.filePath, message: 'syntax error' })
+          var oldLines = sourceText.split('\n')
+          var newLines = m.content.split('\n')
+          var diffLines = ['@@ -1,' + oldLines.length + ' +1,' + newLines.length + ' @@']
+          var maxLen = Math.max(oldLines.length, newLines.length)
+          for (var li = 0; li < maxLen; li++) {
+            if (oldLines[li] === newLines[li]) {
+              if (oldLines[li] !== undefined) diffLines.push(' ' + oldLines[li])
+            } else {
+              if (oldLines[li] !== undefined) diffLines.push('-' + oldLines[li])
+              if (newLines[li] !== undefined) diffLines.push('+' + newLines[li])
+            }
+          }
           sourceText = m.content
           post({
             type: 'mount:sourceApplied',
             reqId: m.reqId,
             filePath: m.filePath,
             sha256: 'sha-' + sourceText.length,
+            diff: diffLines.join('\n'),
+          })
+        } else if (m.type === 'host:setEnv') {
+          window.lastEnv = m
+          if (m.theme === 'dark' || m.theme === 'light') envState.theme = m.theme
+          if (typeof m.fontScale === 'number' && m.fontScale > 0) envState.fontScale = m.fontScale
+          nodes.root.el.style.background = envState.theme === 'dark' ? '#121316' : '#f5f5f5'
+          nodes.title.el.style.color = envState.theme === 'dark' ? '#f5f7fa' : '#112233'
+          nodes.title.el.style.fontSize = Math.round(24 * envState.fontScale) + 'px'
+          post({ type: 'mount:env', theme: envState.theme, fontScale: envState.fontScale })
+          revision++
+          post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
+        } else if (m.type === 'host:setPlayback') {
+          window.lastPlayback = m
+          if (typeof m.paused === 'boolean') playbackState.paused = m.paused
+          if (typeof m.rate === 'number' && m.rate > 0) playbackState.rate = m.rate
+          if (typeof m.stepMs === 'number' && m.stepMs > 0) playbackState.frameTimeMs += m.stepMs
+          if (m.reset) playbackState.frameTimeMs = 0
+          post({
+            type: 'mount:playback',
+            paused: playbackState.paused,
+            rate: playbackState.rate,
+            frameTimeMs: playbackState.frameTimeMs,
           })
         } else if (m.type === 'host:reset' && m.key === 'padding' && m.nodeId) {
           delete overrides[m.nodeId]
@@ -286,6 +321,10 @@
         } else if (m.type === 'host:reset') location.reload()
       })
       var sourceText = 'line one\nTitle line\nButton line\n'
+      var envState = { theme: 'light', fontScale: 1 }
+      var playbackState = { paused: false, rate: 1, frameTimeMs: 0 }
+      var capsParam = new URLSearchParams(location.search).get('caps')
+      var capabilities = capsParam ? capsParam.split(',').filter(Boolean) : undefined
       post({
         type: 'mount:ready',
         preview: 'fixture',
@@ -295,6 +334,9 @@
           viewBox: '0 0 12 12',
           paths: [{ d: 'M6 1L11 6L6 11L1 6Z', fill: 'currentColor' }],
         },
+        capabilities: capabilities,
+        env: capabilities && capabilities.indexOf('env') >= 0 ? envState : undefined,
+        playback: capabilities && capabilities.indexOf('playback') >= 0 ? playbackState : undefined,
       })
     </script>
   </body>

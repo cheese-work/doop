@@ -8,6 +8,7 @@ import {
   isOwnershipRefusal,
   mountEditRefusal,
   resetMountProp,
+  sendToMount,
   setMountProp,
   type MountNode,
   type MountProp,
@@ -16,7 +17,7 @@ import {
   type MountRefusal,
 } from '../lib/neutralMountBridge'
 import { LayerKindIcon } from './LayerKindIcon'
-import { PanelBody, PanelClose, PanelHeader } from './ui/panel'
+import { PanelBody, PanelClose, PanelHeader, PanelTab, PanelTabPanel, PanelTabs, PanelTabsRoot } from './ui/panel'
 import { Input } from './ui/input'
 import { NumberField, SelectField } from './ui/property-field'
 import { Button } from './ui/button'
@@ -229,62 +230,139 @@ function PropControl({
 const CODE_LINE_HEIGHT = 16
 const CODE_PAD = 6
 
-/** The mounted file, with the selected node's line marked. Edits stay as a draft until the mount confirms them. */
+/** The mounted file, with synced line numbers, active line highlight, and collapsible applied diff preview. */
 export function MountSourceEditor({ frameId }: { frameId: string }) {
   const source = useStore((s) => s.mountFrames[frameId]?.source ?? null)
+  const selectedId = useStore((s) => s.mountFrames[frameId]?.selectedId ?? null)
   const status = useStore((s) => s.mountFrames[frameId]?.sourceStatus ?? 'idle')
   const message = useStore((s) => s.mountFrames[frameId]?.sourceMessage ?? null)
+  const diff = useStore((s) => s.mountFrames[frameId]?.sourceDiff ?? null)
   const draft = useMountDrafts((s) => (source ? s.sources[mountSourceKey(frameId, source.filePath)] : undefined))
   const area = useRef<HTMLTextAreaElement>(null)
+  const gutterInner = useRef<HTMLDivElement>(null)
+  const highlightTrack = useRef<HTMLDivElement>(null)
   const line = source?.highlightLine ?? null
+  const anchorKey = `${source?.filePath ?? ''}:${line ?? ''}`
+  const [cursor, setCursor] = useState<{ key: string; line: number } | null>(null)
+  const [collapsedDiff, setCollapsedDiff] = useState<string | null>(null)
+  const cursorLine = cursor?.key === anchorKey ? cursor.line : null
+  const diffOpen = diff !== null && collapsedDiff !== diff
+
   useEffect(() => {
-    if (line && area.current) area.current.scrollTop = Math.max(0, (line - 3) * CODE_LINE_HEIGHT)
+    if (!source) sendToMount(frameId, { type: 'host:requestSource', ...(selectedId ? { nodeId: selectedId } : {}) })
+  }, [frameId, selectedId, source])
+
+  useEffect(() => {
+    if (line && area.current) {
+      const nextTop = Math.max(0, (line - 3) * CODE_LINE_HEIGHT)
+      area.current.scrollTop = nextTop
+      const shift = `translateY(${-nextTop}px)`
+      if (gutterInner.current) gutterInner.current.style.transform = shift
+      if (highlightTrack.current) highlightTrack.current.style.transform = shift
+    }
   }, [line, source?.filePath])
-  if (!source) return null
+
+  if (!source) {
+    return (
+      <div data-testid="mount-source-empty" className="px-3 py-3 text-caption text-ink-soft">
+        No source file reported for this selection.
+      </div>
+    )
+  }
+
   const shown = draft ?? source.content
   const dirty = draft !== undefined && draft !== source.content
+  const lineCount = Math.max(1, shown.split('\n').length)
+  const rawActive = cursorLine ?? line
+  const activeLine = rawActive !== null ? Math.min(Math.max(1, rawActive), lineCount) : null
+
+  const syncCursor = (el: HTMLTextAreaElement) => {
+    const pos = typeof el.selectionStart === 'number' ? el.selectionStart : 0
+    setCursor({ key: anchorKey, line: el.value.slice(0, pos).split('\n').length })
+  }
+
   return (
-    <div data-testid="mount-source" className="border-b border-line-soft px-3 py-2.5">
+    <div data-testid="mount-source" className="px-3 py-2.5">
       <div className="mb-1.5 flex items-center gap-1.5">
-        <span className="text-caption font-medium uppercase tracking-wide text-ink-faint">Code</span>
+        <span className="text-caption font-medium uppercase tracking-wide text-ink-faint">Source</span>
         <span
           data-testid="mount-source-path"
           className="min-w-0 flex-1 truncate text-right font-mono text-caption text-ink-faint"
           title={source.filePath}
         >
           {source.filePath}
-          {line ? `:${line}` : ''}
+          {activeLine ? `:${activeLine}` : ''}
         </span>
       </div>
-      <div className="relative overflow-hidden rounded-control border border-line-soft bg-sub">
-        {line && (
+      <div className="relative flex h-52 overflow-hidden rounded-control border border-line-soft bg-sub">
+        <div
+          data-testid="mount-source-gutter"
+          aria-hidden="true"
+          className="flex-none select-none overflow-hidden border-r border-line-soft bg-paper-deep/50 text-right font-mono text-caption text-ink-faint"
+        >
           <div
-            data-testid="mount-source-highlight"
-            data-line={line}
-            className="pointer-events-none absolute inset-x-0 bg-brand/15"
-            style={{ top: CODE_PAD + (line - 1) * CODE_LINE_HEIGHT, height: CODE_LINE_HEIGHT }}
+            ref={gutterInner}
+            style={{
+              padding: `${CODE_PAD}px 6px`,
+              lineHeight: `${CODE_LINE_HEIGHT}px`,
+            }}
+          >
+            {Array.from({ length: lineCount }, (_, idx) => {
+              const num = idx + 1
+              const active = activeLine === num
+              return (
+                <div
+                  key={num}
+                  data-testid="mount-source-line-number"
+                  data-line={num}
+                  data-active={active || undefined}
+                  className={active ? 'font-medium text-brand' : undefined}
+                >
+                  {num}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+        <div className="relative min-w-0 flex-1 overflow-hidden">
+          <div ref={highlightTrack} className="pointer-events-none absolute inset-x-0 top-0">
+            {activeLine && (
+              <div
+                data-testid="mount-source-highlight"
+                data-line={activeLine}
+                className="pointer-events-none absolute inset-x-0 bg-brand/15"
+                style={{ top: CODE_PAD + (activeLine - 1) * CODE_LINE_HEIGHT, height: CODE_LINE_HEIGHT }}
+              />
+            )}
+          </div>
+          <Textarea
+            variant="bare"
+            ref={area}
+            data-testid="mount-source-editor"
+            data-language={source.language}
+            spellCheck={false}
+            wrap="off"
+            readOnly={source.readOnly}
+            value={shown}
+            onChange={(e) => {
+              useMountDrafts.getState().setSourceDraft(frameId, source.filePath, e.target.value)
+              syncCursor(e.currentTarget)
+            }}
+            onClick={(e) => syncCursor(e.currentTarget)}
+            onKeyUp={(e) => syncCursor(e.currentTarget)}
+            onSelect={(e) => syncCursor(e.currentTarget)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
+            }}
+            onScroll={(e) => {
+              const shift = `translateY(${-e.currentTarget.scrollTop}px)`
+              if (gutterInner.current) gutterInner.current.style.transform = shift
+              if (highlightTrack.current) highlightTrack.current.style.transform = shift
+            }}
+            className="relative block h-full w-full resize-none font-mono text-caption"
+            style={{ lineHeight: `${CODE_LINE_HEIGHT}px`, padding: `${CODE_PAD}px 8px`, whiteSpace: 'pre', tabSize: 2 }}
           />
-        )}
-        <Textarea
-          variant="bare"
-          ref={area}
-          data-testid="mount-source-editor"
-          data-language={source.language}
-          spellCheck={false}
-          wrap="off"
-          readOnly={source.readOnly}
-          value={shown}
-          onChange={(e) => useMountDrafts.getState().setSourceDraft(frameId, source.filePath, e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
-          }}
-          onScroll={(e) => {
-            const bar = e.currentTarget.previousElementSibling as HTMLElement | null
-            if (bar && line) bar.style.top = `${CODE_PAD + (line - 1) * CODE_LINE_HEIGHT - e.currentTarget.scrollTop}px`
-          }}
-          className="relative block h-40 resize-y font-mono text-caption"
-          style={{ lineHeight: `${CODE_LINE_HEIGHT}px`, padding: `${CODE_PAD}px 8px`, whiteSpace: 'pre', tabSize: 2 }}
-        />
+        </div>
       </div>
       <div className="mt-1.5 flex items-center gap-1.5">
         <Button
@@ -315,6 +393,44 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
                     : ''}
         </span>
       </div>
+      {diff && (
+        <div className="mt-2 rounded-control border border-line-soft bg-sub">
+          <Button
+            variant="bare"
+            size="inline"
+            data-testid="mount-source-diff-toggle"
+            aria-expanded={diffOpen}
+            onClick={() => setCollapsedDiff((prev) => (prev === diff ? null : diff))}
+            className="flex w-full items-center justify-between px-2 py-1 text-left text-caption font-medium text-ink-soft hover:text-ink"
+          >
+            <span>Diff</span>
+            <span aria-hidden="true" className="font-mono text-micro text-ink-faint">
+              {diffOpen ? '▾' : '▸'}
+            </span>
+          </Button>
+          {diffOpen && (
+            <pre
+              data-testid="mount-source-diff"
+              className="max-h-40 overflow-auto border-t border-line-soft px-2 py-1.5 font-mono text-micro leading-relaxed"
+            >
+              {diff.split('\n').map((row, idx) => (
+                <div
+                  key={idx}
+                  className={
+                    row.startsWith('+') && !row.startsWith('+++')
+                      ? 'text-brand'
+                      : row.startsWith('-') && !row.startsWith('---')
+                        ? 'text-accent-ink'
+                        : 'text-ink-faint'
+                  }
+                >
+                  {row || ' '}
+                </div>
+              ))}
+            </pre>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -338,7 +454,6 @@ function Body({ frameId, node, refusal }: { frameId: string; node: MountNode; re
         : null
   return (
     <>
-      <MountSourceEditor frameId={frameId} />
       {shownRefusal && (
         <RefusalBadge
           ownership={shownRefusal.ownership}
@@ -420,38 +535,71 @@ function Body({ frameId, node, refusal }: { frameId: string; node: MountNode; re
   )
 }
 
-/** The Inspector for a selected node of a neutral extension mount: its props in four sections, edited live. */
+/** The Inspector for a selected node of a neutral extension mount: Design | Code tabs, preserving unsent drafts. */
 export function MountInspector({ frameId, nodeId, onClose }: { frameId: string; nodeId: string; onClose: () => void }) {
+  const [tab, setTab] = useState<'design' | 'code'>('design')
   const node = useStore((s) => {
     const st = s.mountFrames[frameId]
     return st ? findMountNode(st.nodes, nodeId) : null
   })
   const refusal = useStore((s) => s.mountFrames[frameId]?.refusal ?? null)
+  const source = useStore((s) => s.mountFrames[frameId]?.source ?? null)
+  const sourceDraft = useMountDrafts((s) => (source ? s.sources[mountSourceKey(frameId, source.filePath)] : undefined))
+  const sourceDirty = !!source && sourceDraft !== undefined && sourceDraft !== source.content
+
   return (
     <div data-testid="mount-inspector" className="flex min-h-0 flex-1 flex-col">
-      <PanelHeader className="pl-3">
-        <span className="text-label font-medium text-ink">Inspector</span>
-        <PanelClose onClick={onClose} />
-      </PanelHeader>
-      <div className="flex flex-none items-center gap-[7px] border-b border-line-soft px-3 py-2.5">
-        <span className="grid size-5 flex-none place-items-center text-ink-faint">
-          <LayerKindIcon kind="box" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div data-testid="mount-inspector-name" className="truncate text-label font-medium text-ink">
-            {node?.name ?? nodeId}
+      <PanelTabsRoot value={tab} onValueChange={(v) => setTab(v === 'code' ? 'code' : 'design')}>
+        <PanelHeader className="pl-2">
+          <PanelTabs>
+            <PanelTab value="design" data-testid="mount-tab-design" onClick={() => setTab('design')}>
+              Design
+            </PanelTab>
+            <PanelTab
+              value="code"
+              data-testid="mount-tab-code"
+              data-dirty={sourceDirty || undefined}
+              onClick={() => setTab('code')}
+            >
+              Code
+              {sourceDirty && (
+                <span
+                  data-testid="mount-tab-code-dirty"
+                  aria-label="Unsaved code edits"
+                  className="size-1.5 rounded-full bg-brand"
+                />
+              )}
+            </PanelTab>
+          </PanelTabs>
+          <PanelClose onClick={onClose} />
+        </PanelHeader>
+        <div className="flex flex-none items-center gap-[7px] border-b border-line-soft px-3 py-2.5">
+          <span className="grid size-5 flex-none place-items-center text-ink-faint">
+            <LayerKindIcon kind={node?.kind === 'text' ? 'text' : node?.kind === 'image' ? 'image' : 'box'} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div data-testid="mount-inspector-name" className="truncate text-label font-medium text-ink">
+              {node?.name ?? nodeId}
+            </div>
+            {node && <div className="truncate font-mono text-caption text-ink-faint">{node.kind}</div>}
           </div>
-          {node && <div className="truncate font-mono text-caption text-ink-faint">{node.kind}</div>}
         </div>
-      </div>
-      <PanelBody>
-        {node ? (
-          /* drafts live in the draft store by frame, node and prop, so changing selection keeps them */
-          <Body key={node.id} frameId={frameId} node={node} refusal={refusal} />
-        ) : (
-          <div className="px-3 py-3 text-caption text-ink-soft">This node is no longer in the mounted page.</div>
-        )}
-      </PanelBody>
+        <PanelTabPanel value="design">
+          <PanelBody>
+            {node ? (
+              /* drafts live in the draft store by frame, node and prop, so changing selection keeps them */
+              <Body key={node.id} frameId={frameId} node={node} refusal={refusal} />
+            ) : (
+              <div className="px-3 py-3 text-caption text-ink-soft">This node is no longer in the mounted page.</div>
+            )}
+          </PanelBody>
+        </PanelTabPanel>
+        <PanelTabPanel value="code">
+          <PanelBody>
+            <MountSourceEditor frameId={frameId} />
+          </PanelBody>
+        </PanelTabPanel>
+      </PanelTabsRoot>
     </div>
   )
 }
