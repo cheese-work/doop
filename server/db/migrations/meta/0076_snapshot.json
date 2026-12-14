@@ -1224,6 +1224,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "annotation": {
+          "name": "annotation",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "selector": {
           "name": "selector",
           "type": "text",
