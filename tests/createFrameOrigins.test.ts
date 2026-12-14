@@ -48,7 +48,7 @@ const CALLERS: Record<string, string[]> = {
   'server/githubRecon.ts': ['new'],
   'server/index.ts': ['origin', 'new', 'new'], // REST create (new, or copy when the client names copiedFrom); import; clone-from-url
   'server/ingest.ts': ['new'],
-  'server/mcp.ts': ['new'],
+  'server/mcp.ts': ['new', 'new'], // create_frame, upsert_mount_frame
   'server/meta.ts': ['new'],
   'server/resident.ts': ['new'],
   'server/seed.ts': ['new', 'new'],
