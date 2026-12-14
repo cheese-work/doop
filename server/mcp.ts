@@ -2536,8 +2536,8 @@ export function buildMcpServer(
       title: 'Put a mounted screen on a canvas',
       _meta: previewToolMeta('Mounting the screen…', 'Screen mounted'),
       description:
-        'Create, or update, a frame that shows a hosted app screen live. mountUrl is a same-origin path under /api/mounts/ (take it from list_mounted_apps); anything else is refused. Without frameId a new frame is created (default 390x844, auto-placed unless x/y are given); with frameId that frame is retitled, repointed, moved and resized in place. screen picks the screen inside the app (adds ?screen=).',
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+        'Create, or update, a frame that shows a hosted app screen live. mountUrl is a same-origin path under /api/mounts/ (take it from list_mounted_apps); anything else is refused. Without frameId a new frame is created each call (default 390x844, auto-placed unless x/y are given), so do not retry a call that succeeded; with frameId that frame is retitled, repointed, moved and resized in place, and its HTML is replaced. screen picks the screen inside the app (adds ?screen=).',
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         canvasId: z.string(),
         pageId: z.string().optional().describe('Target page from get_canvas; defaults to the first open page'),
@@ -2549,7 +2549,7 @@ export function buildMcpServer(
         height: z.number().positive().optional().describe('Default 844'),
         x: z.number().optional(),
         y: z.number().optional(),
-        agent_name: agentName,
+        agent_name: agentName.optional(),
       },
     },
     async ({ canvasId, pageId, frameId, title, mountUrl, screen, width, height, x, y, agent_name }) => {

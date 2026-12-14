@@ -98,6 +98,12 @@ describe('mountUrlWithScreen', () => {
     expect(mountUrlWithScreen('/api/mounts/apps/a/b/', undefined)).toBe('/api/mounts/apps/a/b/')
   })
 
+  it('encodes every character that is not safe in an attribute, apostrophes included', () => {
+    expect(mountUrlWithScreen('/api/mounts/a/', `a'b"c<d>e f(g)!*`)).toBe(
+      '/api/mounts/a/?screen=a%27b%22c%3Cd%3Ee%20f%28g%29%21%2A',
+    )
+  })
+
   it('replaces a screen already in the url', () => {
     expect(mountUrlWithScreen('/api/mounts/apps/a/b/?screen=old&v=1', 'new')).toBe(
       '/api/mounts/apps/a/b/?screen=new&v=1',
@@ -106,9 +112,9 @@ describe('mountUrlWithScreen', () => {
 })
 
 describe('mountMarkerHtml', () => {
-  it('is the neutral extension-mount meta document the canvas detects', () => {
+  it('is the neutral extension-mount meta document the canvas detects, with a doop-mount comment', () => {
     expect(mountMarkerHtml('/api/mounts/apps/a/b/')).toBe(
-      `<!doctype html><html><head><meta name="${MOUNT_META_NAME}" content="/api/mounts/apps/a/b/"></head><body></body></html>`,
+      `<!doctype html><!-- doop-mount url="/api/mounts/apps/a/b/" --><html><head><meta name="${MOUNT_META_NAME}" content="/api/mounts/apps/a/b/"></head><body></body></html>`,
     )
   })
 

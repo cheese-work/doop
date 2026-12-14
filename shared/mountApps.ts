@@ -42,9 +42,14 @@ export function isSafeMountPath(path: unknown): path is string {
   return !segments.some((s, i) => s === '.' || s === '..' || (s === '' && i < segments.length - 1))
 }
 
+/** `encodeURIComponent`, plus the marks it leaves bare (`!'()*`), so the result is safe inside a quoted attribute. */
+function encodeStrict(value: string): string {
+  return encodeURIComponent(value).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
+}
+
 /** `/api/mounts/apps/<app>/<branch>/`, each name one encoded path segment. */
 export function mountAppUrl(app: string, branch: string): string {
-  return `${MOUNT_PATH_PREFIX}apps/${encodeURIComponent(app)}/${encodeURIComponent(branch)}/`
+  return `${MOUNT_PATH_PREFIX}apps/${encodeStrict(app)}/${encodeStrict(branch)}/`
 }
 
 /** The mount url with `screen` set (any `screen` already there is replaced); unchanged without a screen. */
@@ -57,17 +62,21 @@ export function mountUrlWithScreen(mountUrl: string, screen: string | undefined)
   const queryAt = noHash.indexOf('?')
   const base = queryAt === -1 ? noHash : noHash.slice(0, queryAt)
   const params = (queryAt === -1 ? '' : noHash.slice(queryAt + 1)).split('&').filter(Boolean)
-  const next = 'screen=' + encodeURIComponent(wanted)
+  const next = 'screen=' + encodeStrict(wanted)
   const at = params.findIndex((p) => /^screen(=|$)/.test(p))
   if (at === -1) params.push(next)
   else params[at] = next
   return `${base}?${params.join('&')}${hash}`
 }
 
-/** The HTML of a frame that mounts `mountUrl`. Refuses anything but a safe same-origin mount path. */
+/**
+ * The HTML of a frame that mounts `mountUrl`. The `<meta>` is what the canvas reads (`detectMountUrl`); the
+ * `<!-- doop-mount … -->` comment states the same url for a person reading the source. Refuses anything but a
+ * safe same-origin mount path, which cannot hold `<`, `>` or a quote, so neither can close the comment or the attribute.
+ */
 export function mountMarkerHtml(mountUrl: string): string {
   if (!isSafeMountPath(mountUrl)) throw new Error(`not a safe /api/mounts/… path: ${JSON.stringify(mountUrl)}`)
-  return `<!doctype html><html><head><meta name="${MOUNT_META_NAME}" content="${mountUrl}"></head><body></body></html>`
+  return `<!doctype html><!-- doop-mount url="${mountUrl}" --><html><head><meta name="${MOUNT_META_NAME}" content="${mountUrl}"></head><body></body></html>`
 }
 
 function nonEmpty(v: unknown): string | null {

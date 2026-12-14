@@ -99,8 +99,13 @@ async function connect() {
   }
 }
 
-async function call(client: Client, name: string, args: Record<string, unknown>) {
-  const result = (await client.callTool({ name, arguments: { agent_name: 'Claude', ...args } })) as unknown as {
+async function call(
+  client: Client,
+  name: string,
+  args: Record<string, unknown>,
+  identity: Record<string, unknown> = { agent_name: 'Claude' },
+) {
+  const result = (await client.callTool({ name, arguments: { ...identity, ...args } })) as unknown as {
     content: Array<{ type: string; text?: string }>
     isError?: boolean
   }
@@ -215,6 +220,60 @@ describe('list_mounted_apps', () => {
 })
 
 describe('upsert_mount_frame', () => {
+  it('is not idempotent and says it replaces a frame’s HTML; agent_name is optional', async () => {
+    const { client, close } = await connect()
+    try {
+      const tool = (await client.listTools()).tools.find((t) => t.name === 'upsert_mount_frame')!
+      expect(tool.annotations).toMatchObject({ readOnlyHint: false, idempotentHint: false, destructiveHint: true })
+      expect(new Set((tool.inputSchema as { required?: string[] }).required)).toEqual(
+        new Set(['canvasId', 'title', 'mountUrl']),
+      )
+    } finally {
+      await close()
+    }
+  })
+
+  it('works with only { canvasId, title, mountUrl }', async () => {
+    const { client, close } = await connect()
+    try {
+      const r = await call(client, 'upsert_mount_frame', { canvasId: 'c1', title: 'Cart', mountUrl: MOUNT }, {})
+      expect(r.isError).toBe(false)
+      expect(store.getCanvas('c1')!.frames).toHaveLength(1)
+    } finally {
+      await close()
+    }
+  })
+
+  it('accepts an apostrophe in the screen name, percent-encoded', async () => {
+    const { client, close } = await connect()
+    try {
+      const r = await call(client, 'upsert_mount_frame', {
+        canvasId: 'c1',
+        title: 'Picks',
+        mountUrl: '/api/mounts/shop/',
+        screen: "Today's picks (new)!*",
+      })
+      expect(r.isError).toBe(false)
+      const html = store.getCanvas('c1')!.frames[0]!.html
+      expect(detectMountUrl(html)).toBe('/api/mounts/shop/?screen=Today%27s%20picks%20%28new%29%21%2A')
+      expect(html).not.toContain("'")
+    } finally {
+      await close()
+    }
+  })
+
+  it('keeps the doop-mount comment beside the meta marker the canvas reads', async () => {
+    const { client, close } = await connect()
+    try {
+      await call(client, 'upsert_mount_frame', { canvasId: 'c1', title: 'Cart', mountUrl: MOUNT })
+      const html = store.getCanvas('c1')!.frames[0]!.html
+      expect(html).toContain(`<!-- doop-mount url="${MOUNT}" -->`)
+      expect(html).toContain(`<meta name="doop-extension-mount" content="${MOUNT}">`)
+    } finally {
+      await close()
+    }
+  })
+
   it('creates a frame whose HTML the canvas detects as a mount, on the page asked for, at the phone default size', async () => {
     const { client, close } = await connect()
     try {
@@ -228,7 +287,7 @@ describe('upsert_mount_frame', () => {
       const frame = store.getCanvas('c1')!.frames[0]!
       expect(frame).toMatchObject({ name: 'Cart', pageId: 'p2', width: 390, height: 844 })
       expect(frame.html).toBe(
-        `<!doctype html><html><head><meta name="doop-extension-mount" content="${MOUNT}"></head><body></body></html>`,
+        `<!doctype html><!-- doop-mount url="${MOUNT}" --><html><head><meta name="doop-extension-mount" content="${MOUNT}"></head><body></body></html>`,
       )
       expect(detectMountUrl(frame.html)).toBe(MOUNT)
       expect(r.parsed).toMatchObject({ ok: true, created: true, frame: { id: frame.id, name: 'Cart' } })
@@ -343,7 +402,7 @@ describe('upsert_mount_frame', () => {
       expect(r.isError).toBe(false)
       const html = store.getCanvas('c1')!.frames[0]!.html
       expect(html).not.toMatch(/<script/i)
-      expect(html.match(/</g)).toHaveLength(html.match(/<\/?(html|head|body|meta)\b|<!doctype/gi)!.length)
+      expect(html.match(/</g)).toHaveLength(html.match(/<\/?(html|head|body|meta)\b|<!doctype|<!--/gi)!.length)
     } finally {
       await close()
     }
