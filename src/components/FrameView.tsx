@@ -1,7 +1,9 @@
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { ElementComment, Frame, SourceRef } from '../../shared/types'
-import { canEditActivePage, pickedSelectors, useStore } from '../lib/store'
+import type { CommentAnnotation, ElementComment, Frame, SourceRef } from '../../shared/types'
+import { canCommentOpenCanvas, canEditActivePage, pickedSelectors, useStore } from '../lib/store'
+import { resolveAnnotation, type AnnotationGesture } from '../lib/mountAnnotations'
+import { AnnotationShape, MountAnnotationOverlays, MountAnnotationSurface } from './MountAnnotations'
 import { resolveSourceAtDisplayPoint } from '../lib/externalRendererBridge'
 import {
   externalRendererSelectorForNode,
@@ -21,6 +23,8 @@ import { loadPathEdit, type PathEditSource } from '../lib/pathEditing'
 import { currentPageCanvas } from '../lib/pages'
 import { noteFrameDocument, registerFrameWindow, requestFrame, unregisterFrameWindow } from '../lib/frameBridge'
 import { api } from '../lib/api'
+import { mountCommentHit } from '../lib/mountComment'
+import { commentPayload } from '../lib/commentPayload'
 import { copyElementLink } from '../lib/elementLink'
 import { sendWs } from '../lib/ws'
 import { throttle } from '../lib/throttle'
@@ -40,6 +44,7 @@ import { TextFormatToolbar } from './TextFormatToolbar'
 import type { TextFormatState } from '../lib/richText'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/context-menu'
 import { DEFAULT_ROLE_ID } from '../../shared/agents'
+import { framePageId } from '../../shared/pages'
 import { posthog } from '../lib/posthog'
 import { isResidentLimit } from './TeamAllowance'
 import { CommentComposer, CommentPin, CommentThread } from './CommentPopovers'
@@ -70,7 +75,6 @@ import {
   turnedDropRect,
   unrotatePoint,
 } from '../../shared/frameRotation'
-import { framePageId } from '../../shared/pages'
 import { sizeLabel, type ResizeHandle } from '../lib/elementResize'
 import { withFontFaces } from '../../shared/fonts'
 import { withWebFontLinks } from '../../shared/webFonts'
@@ -227,6 +231,10 @@ interface ProbeHit {
   locked?: boolean
   /** Compose source location when the hit came from a Compose PNG overlay */
   sourceRef?: SourceRef
+  /** how a mount annotation (layer, rectangle, arrow) was drawn; it travels with the anchor it made */
+  annotation?: CommentAnnotation
+  /** which annotation draft this is: a new one gets a fresh composer, never the last one's text */
+  draftId?: number
 }
 
 /* what a surface click's probe is for; see `probeIntent` */
@@ -420,6 +428,9 @@ export const FrameView = memo(function FrameView({
          surface opens the composer on the element under the pointer */
       e.stopPropagation()
       e.preventDefault()
+      /* one unsent note at a time: a press that would start another (a frame's title included)
+         brings the holding frame's note back and starts nothing */
+      if (s.draftHeldFor(frame.id)) return
       if (!s.selectedIds.includes(frame.id)) select(frame.id)
       if (probeOnClick) {
         const at = designOffset(e, frame.rotation)
@@ -602,8 +613,15 @@ export const FrameView = memo(function FrameView({
         for (const g of group) {
           const src = frames.find((f) => f.id === g.id)
           if (!src) continue
+          const canvas = useStore.getState().canvas
+          const sourcePage = canvas ? framePageId(canvas, src) : src.pageId
           api
-            .createFrame(src.canvasId, { name: src.name, html: src.html, rotation: src.rotation, ...g.orig })
+            .createFrame(
+              src.canvasId,
+              { name: src.name, html: src.html, rotation: src.rotation, ...g.orig },
+              /* an Alt-drag copy: the new frame's page inherits the authors of the page it was copied from */
+              sourcePage ? [{ canvasId: src.canvasId, pageId: sourcePage }] : undefined,
+            )
             .then((f) => {
               /* a gesture called off takes its copy back, however late the
                  copy arrives; one that finished keeps it, as an undo step */
@@ -994,10 +1012,22 @@ export const FrameView = memo(function FrameView({
   /* only thread roots get a pin; replies live inside the root's popover */
   const comments = frameComments.filter((c) => !c.parentId && !c.resolvedAt)
   /* ⇧C hides the pins (an open thread stays); the Comment tool shows them */
-  const pinsShown = useStore((s) => s.viewOptions.comments || s.tool === 'comment')
+  const commentsOn = useStore((s) => s.viewOptions.comments)
+  const pinsShown = commentsOn || tool === 'comment' || tool === 'arrow'
   /* a pin being dragged stays mounted: its release listeners live on it */
   const draggedPin = useStore((s) => s.commentDrag?.id)
   const [probe, setProbe] = useState<ProbeHit | null>(null)
+  /* an annotation composer set aside while a thread is open: its text and its shape come back
+     together when that thread closes, and go only on a post or an explicit discard */
+  const [parkedDraft, setParkedDraft] = useState<{ probe: ProbeHit; text: string } | null>(null)
+  /* the composer's text as typed, for parking it */
+  const composeText = useRef('')
+  const draftSeq = useRef(0)
+  /* the anchor the composer is on now, for a post that lands after the user moved on */
+  const liveAnchor = useRef<ProbeHit | null>(null)
+  /* the thread whose pin the pointer is over: its drawn callout lights up */
+  const [hoverCallout, setHoverCallout] = useState<string | null>(null)
+  const canComment = useStore(canCommentOpenCanvas)
   useEffect(() => {
     // The request also distinguishes a return to previously rendered HTML
     // while a newer document is still being delivered.
@@ -1201,9 +1231,44 @@ export const FrameView = memo(function FrameView({
     }
   }
 
+  /* the draft set aside for an open thread, for a gesture that arrives while it is away */
+  const parkedLive = useRef<typeof parkedDraft>(null)
+  useEffect(() => {
+    liveAnchor.current = composing ? (editing ? activeHit : probe) : null
+    parkedLive.current = parkedDraft
+    publishHeld.current()
+  })
+  /* the store learns whether this frame holds an unsent note, so a gesture on another frame
+     brings it back instead of replacing it: typed text (a ref) is reported from onChange too */
+  const publishHeld = useRef<() => void>(() => {})
+  useEffect(() => {
+    publishHeld.current = () => {
+      const held =
+        (!!liveAnchor.current && composeText.current.trim() !== '') ||
+        (!!parkedLive.current && parkedLive.current.text.trim() !== '')
+      useStore.getState().setHeldDraft(frame.id, held)
+    }
+    return () => useStore.getState().setHeldDraft(frame.id, false)
+  }, [frame.id])
+
+  /* opening a thread sets an unsent annotation composer aside instead of dropping it */
+  function parkDraft() {
+    if (composing && probe?.annotation) setParkedDraft({ probe, text: composeText.current })
+  }
+  function resumeDraft() {
+    if (!parkedDraft) return
+    composeText.current = parkedDraft.text
+    setProbe(parkedDraft.probe)
+    setComposePrefill(parkedDraft.text)
+    setComposing(true)
+    setOpenThread(null)
+    setParkedDraft(null)
+  }
+
   /* everything hanging off the picked element except the pick itself */
   function closeElementPopovers() {
     cancelProbe()
+    setParkedDraft(null)
     setComposing(false)
     setComposePrefill('')
     setOpenThread(null)
@@ -1213,6 +1278,62 @@ export const FrameView = memo(function FrameView({
     closeElementPopovers()
     setProbe(null)
   }
+
+  /* a layer click, a box or an arrow drawn on a mount frame: resolved
+     against the layers the mount reports, then the composer opens anchored to
+     it. The frame's HTML is never touched. */
+  function beginMountAnnotation(gesture: AnnotationGesture) {
+    if (!mountUrl || !canComment) return
+    const draft = resolveAnnotation(gesture, useStore.getState().mountFrames[frame.id]?.nodes ?? [], frame)
+    const a = draft.annotation
+    const sourceRef = a?.kind === 'layer' ? a.sourceRef : a?.kind === 'arrow' ? a.targetNode?.sourceRef : undefined
+    closeElementPopovers()
+    composeText.current = ''
+    setProbe({
+      selector: FRAME_COMMENT_SELECTOR,
+      tag: draft.label || 'frame',
+      text: '',
+      snippet: draft.snippet,
+      rect: { x: draft.point.x, y: draft.point.y, width: 0, height: 0 },
+      point: draft.point,
+      sizable: false,
+      ...(sourceRef ? { sourceRef } : {}),
+      ...(a ? { annotation: a } : {}),
+      draftId: ++draftSeq.current,
+    })
+    setComposePrefill('')
+    setComposing(true)
+  }
+  /* what asks this frame to open an annotation composer arrives through the store, not a render:
+     a Rectangle drawn over it (CanvasDrawing), or C pressed with one of its layers selected */
+  const beginAnnotation = useRef(beginMountAnnotation)
+  /* an unsent note is the designer's until posted or discarded: a new gesture neither clears nor
+     replaces it, including one set aside while a thread is open (it returns when that closes). */
+  const beginGuarded = useRef<(gesture: AnnotationGesture) => void>(() => {})
+  useEffect(() => {
+    beginAnnotation.current = beginMountAnnotation
+    beginGuarded.current = (gesture) => {
+      if (useStore.getState().refocusHeldDraft(frame.id)) return
+      if (liveAnchor.current && composeText.current.trim() !== '') return
+      if (!liveAnchor.current && parkedLive.current && parkedLive.current.text.trim() !== '') return
+      beginAnnotation.current(gesture)
+    }
+  })
+  useEffect(
+    () =>
+      useStore.subscribe((s, prev) => {
+        const request = s.mountAnnotationRequest
+        if (request && request !== prev.mountAnnotationRequest && request.frameId === frame.id) {
+          s.requestMountAnnotation(null)
+          beginGuarded.current(request.gesture)
+          return
+        }
+        if (s.tool !== 'comment' || prev.tool === 'comment' || !s.selectedIds.includes(frame.id)) return
+        const node = s.mountFrames[frame.id]?.selectedNode
+        if (node) beginGuarded.current({ kind: 'layer', at: { x: node.bounds.x, y: node.bounds.y }, nodeId: node.id })
+      }),
+    [frame.id],
+  )
 
   function commentOnFrame() {
     closeElementPopovers()
@@ -1239,7 +1360,18 @@ export const FrameView = memo(function FrameView({
 
   function probeAt(x: number, y: number, intent: ProbeIntent = 'toolbar') {
     if (mountUrl) {
-      const at = mountInteract || intent === 'comment' ? null : frameHitPoint(x, y, frame.width, frame.height)
+      if (intent === 'comment') {
+        /* pin to the deepest layer of the mount's tree under the click, with its Kotlin source location;
+           a click on no layer comments on the frame at the point */
+        if (mountInteract) return
+        closeElementPopovers()
+        const nodes = useStore.getState().mountFrames[frame.id]?.nodes ?? []
+        setProbe(mountCommentHit(nodes, { x, y }, frame.width, frame.height) ?? frameCommentHit(x, y))
+        setComposePrefill('')
+        setComposing(true)
+        return
+      }
+      const at = mountInteract ? null : frameHitPoint(x, y, frame.width, frame.height)
       if (at) sendToMount(frame.id, { type: 'host:hitTest', x: at.x, y: at.y, mode: 'select' })
       return
     }
@@ -1344,6 +1476,7 @@ export const FrameView = memo(function FrameView({
   if (requestedThread !== seenThreadRequest) {
     setSeenThreadRequest(requestedThread)
     if (requestedThread) {
+      parkDraft()
       setProbe(null)
       setComposing(false)
       setOpenThread(requestedThread.id)
@@ -1620,18 +1753,31 @@ export const FrameView = memo(function FrameView({
   useEffect(() => {
     if (!probe && !openThread) return
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') closePopovers()
+      if (e.key !== 'Escape') return
+      /* Esc on a thread opened over an unsent annotation closes the thread and brings the draft back */
+      if (openThread && parkedDraft) resumeDraft()
+      else closePopovers()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [probe, openThread])
+  }, [probe, openThread, parkedDraft]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!selected) {
-      closePopovers()
+      /* an unsent annotation note is set aside, not dropped, when another frame is picked: it
+         comes back with this frame's selection */
+      if (composing && probe?.annotation && composeText.current.trim() !== '') {
+        const draft = { probe, text: composeText.current }
+        closePopovers()
+        setParkedDraft(draft)
+      } else if (!(parkedDraft && parkedDraft.text.trim() !== '')) closePopovers()
+      else {
+        cancelProbe()
+        setOpenThread(null)
+      }
       const s = useStore.getState()
       if (s.ctxMenu?.frameId === frame.id) s.closeCtxMenu()
-    }
+    } else if (parkedDraft && parkedDraft.text.trim() !== '') resumeDraft()
   }, [selected]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---- inline text editing ---- */
@@ -2224,6 +2370,18 @@ export const FrameView = memo(function FrameView({
               : !editing || panMode || fileDragging || tool !== 'select') && (
               <div data-testid={mountUrl ? 'mount-pointer-shield' : undefined} className="absolute inset-0" />
             )}
+            {/* Comment and Arrow on a mount frame: a click picks the layer, a drag boxes a region
+                or points an arrow — nothing is written into the mount's document */}
+            {mountUrl && (tool === 'comment' || tool === 'arrow') && canComment && !panMode && !fileDragging && (
+              <MountAnnotationSurface
+                frame={frame}
+                tool={tool}
+                toDesign={(clientX, clientY, el) =>
+                  designPoint({ clientX, clientY } as React.MouseEvent, el, frame.rotation)
+                }
+                onGesture={(gesture) => beginGuarded.current(gesture)}
+              />
+            )}
           </div>
           {/* everything drawn over the frame rather than in it: selection ring,
               element outlines, grips, comments and the element toolbar. While
@@ -2395,6 +2553,18 @@ export const FrameView = memo(function FrameView({
           the actively edited element in edit mode. `data-comment-ui`: the
           Comment tool's cursor is forced over the whole stage except inside
           the comment UI, which keeps its own cursors. */}
+            {mountUrl && (
+              <MountAnnotationOverlays
+                frame={frame}
+                comments={comments}
+                shown={commentsOn}
+                openId={openThread}
+                hoverId={hoverCallout}
+              />
+            )}
+            {mountUrl && composing && probe?.annotation && probe.annotation.kind !== 'layer' && (
+              <AnnotationShape frame={frame} annotation={probe.annotation} draft />
+            )}
             {(() => {
               const anchor = editing ? activeHit : probe
               return (
@@ -2421,7 +2591,10 @@ export const FrameView = memo(function FrameView({
                         open={open}
                         left={pos.x}
                         top={pos.y}
+                        onHover={(over) => setHoverCallout(over ? c.id : null)}
                         onToggle={() => {
+                          if (open && parkedDraft) return resumeDraft()
+                          if (!open) parkDraft()
                           setProbe(null)
                           setComposing(false)
                           setOpenThread(open ? null : c.id)
@@ -2445,7 +2618,9 @@ export const FrameView = memo(function FrameView({
                               .resolveComment(c.id)
                               .then(() => posthog.capture('element_comment_resolved'))
                               .catch(console.error)
-                            setOpenThread(null)
+                            /* the thread is done with: an annotation draft set aside for it comes back */
+                            if (parkedDraft) resumeDraft()
+                            else setOpenThread(null)
                           }}
                           onRetry={(id) =>
                             api.retryComment(id).catch((err) => {
@@ -2538,33 +2713,45 @@ export const FrameView = memo(function FrameView({
                         </>
                       ) : (
                         <CommentComposer
+                          key={anchor.draftId ?? 'anchor'}
                           initialText={composePrefill}
+                          onChange={(text) => {
+                            composeText.current = text
+                            publishHeld.current()
+                          }}
                           sourceRef={anchor.sourceRef}
                           placeholder={
                             anchor.selector === FRAME_COMMENT_SELECTOR ? t('stage.commentOnFrame') : undefined
                           }
-                          onSubmit={(text) => {
+                          onSubmit={(text, latest) => {
                             /* Keep the clicked point until the element moves. If the
                              element cannot be found in saved HTML, use a frame pin. */
-                            api
-                              .addComment(frame.id, {
-                                ...(anchor.sourceRef ? {} : { selector: anchor.selector }),
-                                ...(anchor.elementId ? { elementId: anchor.elementId } : {}),
-                                ...(anchor.sourceRef ? { sourceRef: anchor.sourceRef } : {}),
-                                snippet: anchor.snippet,
-                                text,
-                                x: anchor.point?.x ?? anchor.rect.x,
-                                y: anchor.point?.y ?? anchor.rect.y,
-                                ...(anchor.sourceRef ? {} : { elementOrigin: { x: anchor.rect.x, y: anchor.rect.y } }),
+                            return api
+                              .addComment(frame.id, commentPayload(anchor, text))
+                              .then(() => {
+                                posthog.capture('element_comment_created')
+                                /* the composer (and an annotation's shape) closes only once the
+                                   comment landed, and only if it still holds what was sent: a
+                                   rejected post keeps the text for a retry, and text typed or a
+                                   new annotation begun meanwhile is a draft of its own */
+                                if (anchor.draftId !== undefined) {
+                                  /* the draft's own text lives here, not in the composer that sent it:
+                                     that one may be long gone (a thread was opened and closed) */
+                                  setParkedDraft((p) =>
+                                    p && p.probe.draftId === anchor.draftId && p.text === text ? null : p,
+                                  )
+                                  if (liveAnchor.current?.draftId !== anchor.draftId) return
+                                  if (composeText.current !== text) return
+                                } else if (latest() !== text) return
+                                if (editing) setComposing(false)
+                                else closePopovers()
                               })
-                              .then(() => posthog.capture('element_comment_created'))
                               .catch((err) => {
                                 /* an @mention past the free tier raises the wall */
                                 if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
                                 else console.error(err)
+                                throw err
                               })
-                            if (editing) setComposing(false)
-                            else closePopovers()
                           }}
                           onCancel={() => (editing ? setComposing(false) : closePopovers())}
                         />

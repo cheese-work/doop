@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveCanvas: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},
@@ -55,6 +56,7 @@ describe('a component made from a table part', () => {
         ),
       },
       actor,
+      { kind: 'new' },
     )!
     const html = store.getFrame(page.id)!.html
     expect(html).toMatch(new RegExp(`<tr><td[^>]*${INSTANCE_ATTR}="${component.id}"[^>]*>`))

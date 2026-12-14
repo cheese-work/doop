@@ -40,6 +40,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveCanvas: () => {},
   saveFrame: () => {},
   saveActivity: () => {},

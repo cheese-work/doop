@@ -244,12 +244,17 @@ export function moveDrawing(
     const html = withCarriedCss(serialize(destinationDoc), css, scope)
     const destination = target
       ? await conditional(target, api.updateFrame(target.id, { html }, target.updatedAt))
-      : await api.createFrame(source.canvasId, {
-          name: el.getAttribute('data-name') ?? 'Drawing',
-          pageId,
-          ...rect,
-          html,
-        })
+      : await api.createFrame(
+          source.canvasId,
+          {
+            name: el.getAttribute('data-name') ?? 'Drawing',
+            pageId,
+            ...rect,
+            html,
+          },
+          /* the drawing came out of the source frame: its page's authors come with it */
+          [{ canvasId: source.canvasId, pageId }],
+        )
     updateLocal(destination)
     let remaining: Frame | null = null
     try {

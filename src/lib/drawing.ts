@@ -7,6 +7,8 @@ import { bodyPlacementOrigin } from './frameBridge'
 import { currentPaper } from './paper'
 import type { ResolvedTheme } from './theme'
 import type { DrawingTool } from './tools'
+import { detectMountUrl } from './neutralMountBridge'
+import { worldPointInFrame } from './mountAnnotations'
 import { paddedBounds, subpathsData } from './svgPath'
 
 export interface Point {
@@ -50,6 +52,9 @@ export interface DrawingTarget {
   canvasId: string
   pageId: string | null
   frameId?: string
+  /** a mount frame the press landed on: its HTML is the live app's mount
+   *  page, never drawn into. A rectangle becomes a callout comment on it. */
+  mountFrameId?: string
 }
 
 export const DRAWING_FILL = '#d9d9d9'
@@ -82,13 +87,15 @@ export function isCanvasElement(html: string): boolean {
 export function drawingTarget(point: Point, tool: DrawingTool): DrawingTarget | null {
   const canvas = currentPageCanvas()
   if (!canvas) return null
-  const hit = [...canvas.frames]
-    .reverse()
-    .find((f) => !f.hidden && point.x >= f.x && point.y >= f.y && point.x <= f.x + f.width && point.y <= f.y + f.height)
+  const hit = [...canvas.frames].reverse().find((f) => !f.hidden && worldPointInFrame(point, f))
+  /* a mount frame's document is the live app: a shape drawn over it is its own
+     canvas element, or (Rectangle) a callout comment, never an edit of the page */
+  const mounted = tool !== 'frame' && !!hit && !!detectMountUrl(hit.html)
   return {
     canvasId: canvas.id,
     pageId: useStore.getState().activePageId,
-    frameId: tool !== 'frame' && hit && !hit.locked && !isCanvasElement(hit.html) ? hit.id : undefined,
+    frameId: tool !== 'frame' && hit && !mounted && !hit.locked && !isCanvasElement(hit.html) ? hit.id : undefined,
+    ...(mounted && tool === 'rectangle' ? { mountFrameId: hit.id } : {}),
   }
 }
 
@@ -202,6 +209,10 @@ export function saveDrawing(drawing: Drawing, target: DrawingTarget): Promise<vo
       const frame = canvas.frames.find((f) => f.id === target.frameId)
       if (!frame || frame.locked || frame.hidden) {
         s.pushNotice('Couldn’t add the drawing: its frame was deleted, locked, or hidden.')
+        return
+      }
+      if (detectMountUrl(frame.html)) {
+        s.pushNotice('Couldn’t draw into a mount frame: its page is the live app. Annotate it with a comment.')
         return
       }
       const doc = new DOMParser().parseFromString(frame.html, 'text/html')

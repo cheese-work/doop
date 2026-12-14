@@ -519,6 +519,13 @@
       "when": 1797181023529,
       "tag": "0074_page_authors",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1797253821002,
+      "tag": "0075_comment_annotation",
+      "breakpoints": true
     }
   ]
 }
