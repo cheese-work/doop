@@ -99,6 +99,8 @@ import {
 import { useT } from '@/lib/i18n'
 import { libraryAttention, useLibraryStatus } from '../lib/library'
 import { Dot } from './ui/dot'
+import { MountFrameBadge } from './NeutralMountFrame'
+import { isMountSelector, mountLayerNodes, parseMountNodeId, type MountFrameState } from '../lib/neutralMountBridge'
 
 /* the tree indents 16px per level; frame rows sit at depth 0 */
 const INDENT = 16
@@ -204,11 +206,17 @@ function visibleRows(
   query: string,
   expanded: Set<string>,
   externalRendererFramesById: Record<string, ExternalRendererFrameState>,
+  mountFrames: Record<string, MountFrameState>,
 ): VisibleRow[] {
   const rows: VisibleRow[] = []
   for (const frame of [...frames].reverse()) {
     const externalFrame = externalRendererFramesById[frame.id]
-    const baseTree = externalFrame ? externalRendererLayerNodes(externalFrame) : frameTree(frame)
+    const mount = mountFrames[frame.id]
+    const baseTree = externalFrame
+      ? externalRendererLayerNodes(externalFrame)
+      : mount
+        ? mountLayerNodes(mount.nodes)
+        : frameTree(frame)
     const tree = query ? filterLayers(baseTree, query) : null
     if (query && !frame.name.toLowerCase().includes(query) && tree?.length === 0) continue
     const walk = (list: LayerNode[], depth: number, parentKey: string, dim: boolean) => {
@@ -220,7 +228,7 @@ function visibleRows(
       }
     }
     /* a standalone element is its one layer, at the root */
-    const standalone = externalFrame ? null : standaloneSelector(frame)
+    const standalone = externalFrame || mount ? null : standaloneSelector(frame)
     const shape = standalone ? (tree ?? baseTree).find((n) => n.selector === standalone) : undefined
     if (standalone && shape) {
       const key = rowKey(frame.id, shape.selector)
@@ -279,6 +287,7 @@ export function LayersPanel({
   const pageCanvas = usePageCanvas()
   const frames = useMemo(() => pageCanvas?.frames ?? [], [pageCanvas])
   const externalRendererFramesById = useStore((s) => s.externalRendererFramesById)
+  const mountFrames = useStore((s) => s.mountFrames)
   const selectedId = useStore((s) => s.selectedId)
   const selectedElement = useStore((s) => s.selectedElement)
   /* every row of a multi-element pick is highlighted; a string key keeps
@@ -311,13 +320,19 @@ export function LayersPanel({
     setSeenFrame(selectedId)
     if (selectedId) setExpanded((prev) => new Set(prev).add(selectedId))
   }
+  /* a mount's tree may arrive after its selection: its revision re-opens the path */
+  const mountRevision = selectedElement ? mountFrames[selectedElement.frameId]?.revision : undefined
   const [seenElement, setSeenElement] = useState(selectedElement)
-  if (seenElement !== selectedElement) {
+  const [seenRevision, setSeenRevision] = useState(mountRevision)
+  if (seenElement !== selectedElement || seenRevision !== mountRevision) {
     setSeenElement(selectedElement)
+    setSeenRevision(mountRevision)
     if (selectedElement) {
       const { frameId, selector } = selectedElement
       const frame = frames.find((f) => f.id === frameId)
-      const above = frame ? (ancestorsOf(frameTree(frame), selector) ?? []) : []
+      const mount = mountFrames[frameId]
+      const tree = mount ? mountLayerNodes(mount.nodes) : frame ? frameTree(frame) : []
+      const above = ancestorsOf(tree, selector) ?? []
       setExpanded((prev) => {
         const next = new Set(prev).add(frameId)
         for (const node of above) next.add(rowKey(frameId, node.selector))
@@ -346,8 +361,8 @@ export function LayersPanel({
 
   const q = query.trim().toLowerCase()
   const rows = useMemo(
-    () => visibleRows(frames, q, expanded, externalRendererFramesById),
-    [frames, q, expanded, externalRendererFramesById],
+    () => visibleRows(frames, q, expanded, externalRendererFramesById, mountFrames),
+    [frames, q, expanded, externalRendererFramesById, mountFrames],
   )
   useEffect(() => {
     rowsRef.current = rows
@@ -908,6 +923,7 @@ function FrameRow({
             onPointerDown={onPointerDown}
             trailing={
               <>
+                <MountFrameBadge frameId={frame.id} />
                 {isComposeFrame && (
                   <span
                     data-testid="external-renderer-layers-frame-badge"
@@ -978,7 +994,8 @@ function NodeRow({
 }) {
   const { frame, node } = row
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
-  const isComposeNode = isExternalRendererSelector(node.selector)
+  const isMountNode = isMountSelector(node.selector)
+  const isComposeNode = isExternalRendererSelector(node.selector) || isMountNode
   const composeNodeId = isComposeNode ? parseExternalRendererNodeId(node.selector) : null
   const hasChildren = node.children.length > 0
   const component = useStore((s) =>
@@ -1010,8 +1027,8 @@ function NodeRow({
       <ContextMenuTrigger asChild disabled={readOnly || isComposeNode}>
         <Row
           data-row-key={row.key}
-          data-testid={isComposeNode ? 'external-renderer-layer-row' : undefined}
-          data-node-id={composeNodeId ?? undefined}
+          data-testid={isMountNode ? 'mount-layer-row' : isComposeNode ? 'external-renderer-layer-row' : undefined}
+          data-node-id={composeNodeId ?? (isMountNode ? (parseMountNodeId(node.selector) ?? undefined) : undefined)}
           depth={row.depth}
           drop={drop}
           caret={<Caret open={row.open} present={hasChildren} />}

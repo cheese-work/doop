@@ -1,0 +1,78 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { FrameView } from '/src/components/FrameView.tsx'
+      import { LayersPanel } from '/src/components/LayersPanel.tsx'
+      import { ElementPanel } from '/src/components/ElementPanel.tsx'
+      import { FrameLabelLayer } from '/src/components/FrameLabelLayer.ts'
+      import { layoutZoomFor } from '/src/lib/layoutZoom.ts'
+      import { TooltipProvider } from '/src/components/ui/tooltip.tsx'
+      import { useStore } from '/src/lib/store.ts'
+      import '/src/styles.css'
+      window.mountHarness = {
+        seed: (frame) =>
+          useStore.getState().setCanvas({ id: 'c', name: 'Mount', frames: [frame], createdAt: 0, updatedAt: 0 }),
+        state: () => {
+          const s = useStore.getState()
+          return { mount: s.mountFrames[s.canvas?.frames[0]?.id], selected: s.selectedElement }
+        },
+        deselect: () => useStore.getState().select(null),
+        layersOpen: () => useStore.getState().layersOpen,
+        hideLayers: () => useStore.getState().setLayersOpen(false),
+        setZoom: (zoom) => {
+          useStore.getState().setViewport({ x: 0, y: 0, zoom })
+          document.documentElement.style.setProperty('--zoom', String(zoom))
+        },
+      }
+      function Fixture() {
+        const frame = useStore((s) => s.canvas?.frames?.[0])
+        const selected = useStore((s) => s.selectedElement)
+        const panelOpen = useStore((s) => s.elementPanelOpen)
+        const zoom = useStore((s) => s.viewport.zoom)
+        const [labelLayer, setLabelLayer] = React.useState(null)
+        if (!frame) return null
+        const k = layoutZoomFor(zoom, 16)
+        return React.createElement(
+          TooltipProvider,
+          null,
+          React.createElement('div', {
+            style: { position: 'absolute', inset: 0, pointerEvents: 'none' },
+            ref: setLabelLayer,
+          }),
+          React.createElement(
+            'div',
+            {
+              className: 'world',
+              style: {
+                zoom: k,
+                transform: `scale(${zoom / k})`,
+                transformOrigin: '0 0',
+                position: 'absolute',
+                left: 300,
+                top: 80,
+              },
+            },
+            React.createElement(
+              FrameLabelLayer.Provider,
+              { value: labelLayer },
+              React.createElement(FrameView, { frame, stack: 1, layoutZoom: k, mounted: true }),
+            ),
+          ),
+          React.createElement(LayersPanel, { onAddFrame: () => {} }),
+          selected &&
+            panelOpen &&
+            React.createElement(ElementPanel, { frame, selector: selected.selector, style: { right: 12 } }),
+        )
+      }
+      createRoot(document.getElementById('root')).render(React.createElement(Fixture))
+    </script>
+  </body>
+</html>

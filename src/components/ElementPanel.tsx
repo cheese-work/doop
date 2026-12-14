@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { parseMountNodeId } from '../lib/neutralMountBridge'
+import { MountInspector } from './MountInspector'
 import type { Frame, SourceRef } from '../../shared/types'
 import { useStore } from '../lib/store'
 import {
@@ -172,6 +174,7 @@ export function ElementPanel({
   const [tab, setTab] = useState<Tab>(readTab)
   const prototypeMode = useStore((s) => s.prototypeMode)
   const externalFrame = useStore((s) => s.externalRendererFramesById[frame.id] ?? null)
+  const mountNodeId = useStore((s) => (s.mountFrames[frame.id] ? parseMountNodeId(selector) : null))
   const externalNodeId = externalFrame ? parseExternalRendererNodeId(selector) : null
   const externalSourceRef = useMemo(
     () =>
@@ -217,7 +220,7 @@ export function ElementPanel({
   /* re-read after every html change — remote edits and our own saves alike —
      and when the runtime finishes rendering or loading fonts */
   useEffect(() => {
-    if (externalFrame && externalNodeId) return
+    if ((externalFrame && externalNodeId) || mountNodeId) return
     let live = true
     let timer: number | null = null
     let request = 0
@@ -250,7 +253,7 @@ export function ElementPanel({
       offSelection()
       if (timer) window.clearTimeout(timer)
     }
-  }, [externalFrame, externalNodeId, frame.id, frame.html, selector])
+  }, [externalFrame, externalNodeId, mountNodeId, frame.id, frame.html, selector])
 
   function updateRead(request: Promise<ElementInfo | null>) {
     request
@@ -292,6 +295,22 @@ export function ElementPanel({
 
   const name = node ? layerName(node) : selector.split(' > ').at(-1)
   const parentLabel = parentNode ? `${parentNode.tag}${parentNode.detail}` : 'body'
+
+  if (mountNodeId) {
+    return (
+      <Panel
+        surface={surface}
+        className={cn(
+          'w-[244px]',
+          surface === 'floating' ? 'top-2.5 max-h-[calc(100%-24px)] transition-[right] duration-150' : 'border-l',
+          className,
+        )}
+        style={style}
+      >
+        <MountInspector frameId={frame.id} nodeId={mountNodeId} onClose={close} />
+      </Panel>
+    )
+  }
 
   if (externalFrame && externalNodeId) {
     return (
