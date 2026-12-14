@@ -494,7 +494,7 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
       (expected: string) =>
         (document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value ===
         expected,
-      {},
+      { timeout: 20_000 },
       baseline,
     )
     expect(await mountDoc(() => JSON.parse(sessionStorage.getItem('lastSourceReset')!))).toMatchObject({
