@@ -34,6 +34,7 @@ import { Toolbar, ToolbarButton, ToolbarDivider, ToolbarHighlight } from './ui/t
 import { ZoomControls } from './ZoomControls'
 import { Tooltip } from './ui/tooltip'
 import {
+  ArrowToolIcon,
   BoxIcon,
   CircleIcon,
   CommentIcon,
@@ -53,7 +54,7 @@ import { useCulledFrames } from './useCulledFrames'
 import { pixelGridLines } from './PixelGrid'
 import { layoutZoomFor } from '../lib/layoutZoom'
 import { useT, type PlainMessageKey } from '../lib/i18n'
-import { NO_INSETS, fitBox, type StageInsets } from '../lib/viewFit'
+import { NO_INSETS, fitBox, focusBox, springEase, type StageInsets } from '../lib/viewFit'
 import { spaceWouldScroll } from '../lib/spaceScroll'
 import { ZOOM_DRAG_MIN, ZOOM_TOOL_STEP, zoomAtPoint, zoomToBox } from '../lib/zoomTool'
 
@@ -153,6 +154,7 @@ const TOOL_ICONS: Record<Tool, React.ReactNode> = {
   hand: <HandIcon />,
   zoom: <ZoomInIcon />,
   comment: <CommentIcon />,
+  arrow: <ArrowToolIcon />,
   rectangle: <BoxIcon />,
   circle: <CircleIcon />,
   path: <VectorIcon />,
@@ -494,6 +496,12 @@ export function Stage({
     }
     const f = currentPageCanvas()?.frames.find((x) => x.id === req.frameId)
     if (!f) return undefined
+    if (req.focus) {
+      return focusBox(f, { width: el.clientWidth, height: el.clientHeight }, insetsRef.current, {
+        min: MIN_ZOOM,
+        max: MAX_ZOOM,
+      })
+    }
     return fitView(el, f, 1)
   }
 
@@ -509,8 +517,11 @@ export function Stage({
     const target = flyTargetFor(flyTo, el, from)
     if (!target) return
     const start = performance.now()
-    const DURATION = 700
-    const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
+    /* a focus settles like a spring; the prompt bar's fly-to keeps its slow ease; reduced motion jumps */
+    const focus = 'frameId' in flyTo && !!flyTo.focus
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    const DURATION = reduced ? 1 : focus ? 560 : 700
+    const ease = focus ? springEase : (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
     let raf = requestAnimationFrame(function step(now: number) {
       const k = ease(Math.min(1, (now - start) / DURATION))
       setViewport({
@@ -1160,7 +1171,7 @@ export function Stage({
                     ? ZOOM_CURSOR[altHeld ? 'out' : 'in']
                     : tool === 'comment'
                       ? COMMENT_CURSOR
-                      : isDrawingTool(tool)
+                      : isDrawingTool(tool) || tool === 'arrow'
                         ? tool === 'text'
                           ? 'cursor-text! [&_:not([data-comment-ui]_*)]:cursor-text!'
                           : tool === 'path'
@@ -1303,7 +1314,9 @@ export function Stage({
                   <ToolbarButton
                     aria-label={t(entry.label)}
                     aria-pressed={tool === entry.id}
-                    className="relative z-[1] hover:bg-transparent aria-pressed:text-ink"
+                    /* 36px wide on a phone: eight tools plus the mode switch must fit
+                        a 390px screen, and 36px is still a comfortable touch target */
+                    className="relative z-[1] hover:bg-transparent aria-pressed:text-ink max-sm:min-w-9"
                     onClick={() => setTool(entry.id)}
                   >
                     {TOOL_ICONS[entry.id]}

@@ -106,11 +106,11 @@ describe('GET /api/mounts/*', () => {
     expect(seen[0]?.bodyBytesSent).toBe(0)
   })
 
-  it('keeps an unhashed page revalidating and passes the query through', async () => {
+  it('keeps an unhashed page private when upstream omits Cache-Control and passes the query through', async () => {
     const client = await new Client(server).signUp('mounts2@example.test', 'Mounts')
     const res = await client.get('/api/mounts/index.html?component=x')
     expect(res.status).toBe(200)
-    expect(res.headers.get('cache-control')).toBe('no-cache')
+    expect(res.headers.get('cache-control')).toBe('private')
     expect(await res.text()).toBe('<html>mount</html>')
 
     const hashedChunk = await client.get('/api/mounts/658820f72b4617efb380.wasm')
@@ -119,17 +119,18 @@ describe('GET /api/mounts/*', () => {
 
     const unhashedJs = await client.get('/api/mounts/mount.js')
     expect(unhashedJs.status).toBe(200)
-    expect(unhashedJs.headers.get('cache-control')).toBe('no-cache')
+    expect(unhashedJs.headers.get('cache-control')).toBe('private')
   })
 
-  it('stays inside the mount path and the read-only verbs', async () => {
+  it('stays inside the mount path and allows only GET, HEAD and POST', async () => {
     const client = await new Client(server).signUp('mounts3@example.test', 'Mounts')
     seen = []
     /* a literal `%2e%2e/` segment is collapsed by the URL parser before it is sent, so only encoded separators reach the server */
     for (const p of ['/api/mounts/..%2fsecret', '/api/mounts/a%2f..%2f..%2fsecret', '/api/mounts/a%5c..%5csecret']) {
       expect((await client.get(p)).status).toBe(400)
     }
-    expect((await client.post('/api/mounts/assets/engine-3f9a1c2b.wasm', {})).status).toBe(405)
+    expect((await client.delete('/api/mounts/assets/engine-3f9a1c2b.wasm')).status).toBe(405)
+    expect((await client.req('/api/mounts/assets/engine-3f9a1c2b.wasm', { method: 'PUT' })).status).toBe(405)
     expect(seen).toEqual([])
   })
 })

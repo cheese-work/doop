@@ -3,6 +3,8 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveCanvas: () => {},
   saveFrame: () => {},
   saveActivity: () => {},
@@ -37,7 +39,7 @@ function setup(pages = 2) {
   const canvas = store.createCanvas('budget test', OWNER)
   const def = blankComponent({ name: 'Button', by: 'Tester' })
   store.saveComponent(canvas.id, def)
-  const mainFrame = actions.createFrame(canvas.id, { name: 'Main', html: '' }, actor)!
+  const mainFrame = actions.createFrame(canvas.id, { name: 'Main', html: '' }, actor, { kind: 'new' })!
   actions.updateFrame(
     mainFrame.id,
     {
@@ -49,7 +51,7 @@ function setup(pages = 2) {
     actor,
   )
   const frames = Array.from({ length: pages }, (_, index) => {
-    const frame = actions.createFrame(canvas.id, { name: `Page ${index}`, html: '' }, actor)!
+    const frame = actions.createFrame(canvas.id, { name: `Page ${index}`, html: '' }, actor, { kind: 'new' })!
     actions.updateFrame(frame.id, { html: doc(`<doop-use component="Button" label="Go ${index}"></doop-use>`) }, actor)
     return frame
   })

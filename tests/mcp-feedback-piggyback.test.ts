@@ -8,6 +8,8 @@ import type { Canvas, Frame, TaskFeedback } from '../shared/types.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
 
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},

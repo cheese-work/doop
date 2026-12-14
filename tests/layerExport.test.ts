@@ -7,7 +7,13 @@ import { findBrowserPath, renderFrame } from '../server/screenshot.ts'
 import { store } from '../server/store.ts'
 import type { Canvas, Frame } from '../shared/types.ts'
 
-vi.mock('../server/db/persist.ts', () => ({ saveCanvas: () => {}, saveFrame: () => {}, saveActivity: () => {} }))
+vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
+  saveCanvas: () => {},
+  saveFrame: () => {},
+  saveActivity: () => {},
+}))
 
 /** export_layer and the `/i/` layer crop behind it. */
 

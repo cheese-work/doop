@@ -117,6 +117,7 @@ export const stage: Catalog['stage'] = {
   retry: 'Tentar de novo',
   replyAskAgent: 'Responder… (@doop para chamar o agente)',
   replyEllipsis: 'Responder…',
+  commentFailed: 'Esse comentário não foi enviado. O texto foi mantido — tente de novo.',
   replyFailed: 'Essa resposta não foi enviada — talvez a conversa já esteja resolvida. Tente de novo.',
   resolve: 'Resolver',
   posting: 'Publicando…',

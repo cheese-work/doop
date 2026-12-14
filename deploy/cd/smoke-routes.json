@@ -701,19 +701,13 @@
         {
           "kind": "contract",
           "method": "GET",
-          "path": "/api/mounts/..%2Fprobe",
-          "expectByStatus": {
-            "400": {
-              "error": "bad mount path"
-            },
-            "404": {
-              "error": "mount upstream is not configured"
-            }
-          },
-          "contract": "a path that climbs out of the mount prefix answers the route's own 400 text when MOUNT_UPSTREAM_URL is set, or the off text (404) when unset, and never reaches the upstream; an absent route answers neither body"
+          "path": "/api/mounts/apps/demo/main/meta.json",
+          "expect": [401],
+          "contract": "a signed-out request is refused at the session gate before the proxy: the route is mounted behind sign-in",
+          "auth": false
         }
       ],
-      "noWrite": "the mount proxy is read-only (GET and HEAD); it serves the configured upstream's bundles and writes nothing"
+      "noWrite": "mounts proxy to an external host; smoke must not mutate it, and POST bodies are covered by tests/mountUpstreamProxy.test.ts"
     },
     {
       "group": "/api/notifications",
@@ -750,6 +744,20 @@
         }
       ],
       "noWrite": "read-only server configuration; there is nothing to write"
+    },
+    {
+      "group": "/api/service",
+      "calls": [
+        {
+          "kind": "contract",
+          "method": "GET",
+          "path": "/api/service/design-attestations/none",
+          "expect": [401, 503],
+          "contract": "a request with no bearer token is refused before the lookup: 401, or 503 while DOOP_ATTESTATION_READ_TOKEN is unset; an absent route would answer 404",
+          "auth": false
+        }
+      ],
+      "noWrite": "service routes are read-only for Multica; the server's own check run writes attestations, there is no write route"
     },
     {
       "group": "/api/tasks",

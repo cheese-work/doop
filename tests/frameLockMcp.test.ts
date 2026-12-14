@@ -20,6 +20,8 @@ const version: FrameVersion = {
   htmlBytes: 14,
 }
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},

@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveCanvas: () => {},
   saveFrame: () => {},
   saveActivity: () => {},
@@ -53,7 +55,7 @@ function library(pages: number) {
   const canvas = store.createCanvas('propagation test')
   const button = blankComponent({ name: 'Button', by: 'Tester' })
   store.saveComponent(canvas.id, button)
-  const buttonMain = actions.createFrame(canvas.id, { name: 'Button main', html: '' }, actor)!
+  const buttonMain = actions.createFrame(canvas.id, { name: 'Button main', html: '' }, actor, { kind: 'new' })!
   actions.updateFrame(
     buttonMain.id,
     {
@@ -66,7 +68,7 @@ function library(pages: number) {
   )
   const card = blankComponent({ name: 'Card', by: 'Tester' })
   store.saveComponent(canvas.id, card)
-  const cardMain = actions.createFrame(canvas.id, { name: 'Card main', html: '' }, actor)!
+  const cardMain = actions.createFrame(canvas.id, { name: 'Card main', html: '' }, actor, { kind: 'new' })!
   actions.updateFrame(
     cardMain.id,
     {
@@ -78,7 +80,7 @@ function library(pages: number) {
     actor,
   )
   const frames = Array.from({ length: pages }, (_, index) => {
-    const frame = actions.createFrame(canvas.id, { name: `Page ${index}`, html: '' }, actor)!
+    const frame = actions.createFrame(canvas.id, { name: `Page ${index}`, html: '' }, actor, { kind: 'new' })!
     const body =
       index % 3 === 0
         ? `<doop-use component="Card" title="Card ${index}"></doop-use>`

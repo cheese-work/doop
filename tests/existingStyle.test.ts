@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Actor } from '../shared/types'
 
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},
@@ -40,7 +42,9 @@ const screen = (title: string) =>
 function canvasWithPages(count: number) {
   const canvasId = store.createCanvas('established', 'kevin').id
   for (let index = 0; index < count; index++)
-    actions.createFrame(canvasId, { name: `Page ${index + 1}`, html: screen(`Page ${index + 1}`) }, human)
+    actions.createFrame(canvasId, { name: `Page ${index + 1}`, html: screen(`Page ${index + 1}`) }, human, {
+      kind: 'new',
+    })
   return canvasId
 }
 

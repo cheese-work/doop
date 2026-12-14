@@ -2,6 +2,7 @@ import { env } from './env.ts'
 import { readRevision } from './revision.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { buildInfo } from '../shared/buildInfo.ts'
+import { resolveBuildStamp } from './buildStamp.ts'
 import {
   changeInstances,
   componentDetail,
@@ -58,14 +59,19 @@ import {
 import { normalizePageBackground } from '../shared/pageBackground.ts'
 import { MAX_STACK_WRITES, type StackWrite } from '../shared/frameStack.ts'
 import { normalizeRotation } from '../shared/frameRotation.ts'
-import { parseOptionalSourceRef, parseResolveBody, type CommentAnchorInput } from '../shared/comments.ts'
+import {
+  parseOptionalAnnotation,
+  parseOptionalSourceRef,
+  parseResolveBody,
+  type CommentAnchorInput,
+} from '../shared/comments.ts'
 import type { LocaleConfig } from '../shared/locales.ts'
 import { FIRST_CANVAS_PATH, SIGNUP_PARAM, parseSignupMethod } from '../shared/firstCanvas.ts'
 import { localAgentRouter, handleLocalAgentMcp, wake as wakeUserWork } from './localAgent.ts'
 import { handleGeminiCloudMcp } from './geminiCloudMcp.ts'
 import { geminiCloudWorkerFor } from './geminiCloudRuns.ts'
 import http from 'node:http'
-import { createHash } from 'node:crypto'
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import express from 'express'
@@ -83,12 +89,12 @@ import {
   PurgeInProgressError,
   PurgeRefusedError,
   store,
+  type FrameOrigin,
 } from './store.ts'
 import { parseGuide } from '../shared/guides.ts'
 import { getImage } from './previews.ts'
 import { LayerNotFoundError, layerRefFromQuery, layerSelector } from './layerExport.ts'
 import * as actions from './actions.ts'
-import { createMountProxyRouter } from './mountProxy.ts'
 import { createExternalRendererRouter } from './externalRenderer.ts'
 import { runFramePurge, type PurgeReply } from './framePurge.ts'
 import { captureFeature, captureTokenResults } from './featureEvents.ts'
@@ -123,6 +129,7 @@ import { communityRouter, parseListing, publishableFrames } from './community.ts
 import { automationsRouter, startScheduler } from './automations.ts'
 import { startMcpTokenPrune } from './mcpTokens.ts'
 import { integrationsRouter, relayDesktopCallback } from './integrations.ts'
+import { mountProxy } from './mountProxy.ts'
 import { extensions } from './extensions.ts'
 import * as workspaces from './workspaces.ts'
 import { uploadCap } from './entitlements.ts'
@@ -136,7 +143,7 @@ import { resealSecrets } from './secretBackfill.ts'
 import { encryptionConfigured } from './secretBox.ts'
 import * as authSchema from './db/auth-schema.ts'
 import * as persist from './db/persist.ts'
-import { readAttestation } from './designAttestations.ts'
+import { readAttestation, readServiceAttestation } from './designAttestations.ts'
 import { syncAllDesignLinks } from './designLinkSync.ts'
 import { handleMcpRequest } from './mcp.ts'
 import { RendererBusyError } from './renderBrowser.ts'
@@ -220,6 +227,7 @@ store.init(data.canvases, data.trash)
 configurePins({ secret: env.DOOP_PIN_SECRET })
 await loadPins()
 startPinReconcile()
+await store.backfillPageAuthors() // CHE-7082: every page with frames and no ledger row gets one legacy `unknown` row, once
 await workspaces.hydrateWorkspaces() // before the first request: canvasRole reads membership
 await hydrateInstanceSettings() // the sign-in policy, read on every signup
 await webhooks.hydrateWebhooks()
@@ -272,7 +280,7 @@ for (const sig of ['SIGINT', 'SIGTERM'] as const) {
   process.once(sig, () => {
     setTimeout(() => process.exit(0), 1500).unref()
     persist
-      .flush((id) => store.getFrame(id))
+      .flush((id) => store.getFrame(id) ?? store.getDeletedFrame(id))
       .catch((err) => console.error('flush on shutdown failed', err))
       .finally(() => process.exit(0))
   })
@@ -869,8 +877,7 @@ app.get('/api/oidc-config', (req, res) => {
    build args, Dockerfile ENV); read once because it cannot change under a running process. */
 const build = buildInfo({
   version: packageJson.version,
-  revision: env.DOOP_REVISION,
-  commitTime: env.DOOP_COMMIT_TIME,
+  ...resolveBuildStamp(env.DOOP_REVISION, env.DOOP_COMMIT_TIME),
 })
 app.get('/api/version', (_req, res) => res.json(build))
 
@@ -931,6 +938,18 @@ declare global {
    the gate looks at that session (shared/desktopConnect.ts) */
 app.get('/api/integrations/:provider/callback', relayDesktopCallback)
 app.use('/api/live-activities', logLiveActivityRequests)
+/* G4 (CHE-7080): Multica reads an attestation with one shared bearer token, not a session. Registered
+   before the /api session gate; GET only; SHA-256 digests are compared so the token's length leaks nothing. */
+const sha256 = (value: string) => createHash('sha256').update(value).digest()
+app.get('/api/service/design-attestations/:id', async (req, res) => {
+  const expected = env.DOOP_ATTESTATION_READ_TOKEN
+  if (!expected) return res.status(503).json({ error: 'attestation read token not configured' })
+  const presented = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? ''
+  if (!timingSafeEqual(sha256(presented), sha256(expected))) return res.status(401).json({ error: 'unauthorized' })
+  const view = await readServiceAttestation(req.params.id)
+  if (!view) return res.status(404).json({ error: 'attestation not found' })
+  res.json(view)
+})
 app.use('/api', async (req, res, next) => {
   try {
     const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })
@@ -970,6 +989,8 @@ function loadFirst(canvasOf: (id: string) => string | undefined | Promise<string
       .catch(next)
   }
 }
+/* Mounts hosted elsewhere (CHE-12850); behind the session gate above */
+app.use('/api/mounts', mountProxy)
 app.use(
   '/api/canvases/:id',
   loadFirst((id) => id),
@@ -1176,7 +1197,6 @@ function requireFrame(
 
 app.use('/api/local-agent', localAgentRouter)
 app.use('/api/external-renderer', createExternalRendererRouter())
-app.use('/api/mounts', createMountProxyRouter())
 app.use('/api/image-descriptions', imageDescriptions.imageDescriptionsRouter)
 app.use('/api/notifications', notificationsRouter)
 app.use('/api/webhooks', webhooksRouter)
@@ -1615,7 +1635,13 @@ app.post('/api/canvases/:id/duplicate', async (req, res) => {
       ? sourceWs.id
       : undefined
   try {
-    const copy = await store.duplicateCanvas(source.id, req.user!.id, req.user!.name, { workspaceId })
+    const copy = await store.duplicateCanvas(
+      { kind: 'user', userId: req.user!.id },
+      source.id,
+      req.user!.id,
+      req.user!.name,
+      { workspaceId },
+    )
     res.json(copy)
   } catch (error) {
     console.error('[canvas] duplicate failed', error)
@@ -2457,7 +2483,7 @@ app.post('/api/canvases/:id/pages/:pageId/duplicate', async (req, res) => {
     return res.status(404).json({ error: 'page not found' })
   const actor = userActor(req)
   try {
-    const copy = await actions.duplicatePage(canvas.id, req.params.pageId, actor)
+    const copy = await actions.duplicatePage(canvas.id, req.params.pageId, actor, req.user!.id)
     if (!copy) return res.status(404).json({ error: 'page not found' })
     res.json({ page: copy.page, pages: copy.pages, frames: copy.frames })
   } catch (e) {
@@ -2469,11 +2495,14 @@ app.post('/api/canvases/:id/pages/:pageId/duplicate', async (req, res) => {
 
 app.post('/api/canvases/:id/frames', (req, res) => {
   if (!requireCanvas(req, res, req.params.id, 'edit')) return
-  const { name, pageId, x, y, width, height, html, hidden, locked, reason, z, rotation } = req.body ?? {}
+  const { name, pageId, x, y, width, height, html, hidden, locked, reason, z, rotation, copiedFrom } = req.body ?? {}
   const lockReason = lockReasonOf(reason)
   if (lockReason === false) return res.status(400).json({ error: LOCK_REASON_ERROR })
   if (pageId !== undefined && !store.getCanvas(req.params.id)?.pages?.some((p) => p.id === pageId))
     return res.status(400).json({ error: 'page not found' })
+  /* a paste or a duplicate names the pages its content came from, and the new page inherits their authors (D1.5) */
+  const origin = copyOrigin(req, res, copiedFrom)
+  if (!origin) return
   const actor = userActor(req)
   try {
     /* `hidden`, `locked` and `z` let undo bring a deleted frame back as it was */
@@ -2494,6 +2523,8 @@ app.post('/api/canvases/:id/frames', (req, res) => {
         rotation: normalizeRotation(rotation),
       },
       actor,
+      origin,
+      req.user!.id,
     )
     if (!frame) return res.status(404).json({ error: 'canvas not found' })
     res.json(frame)
@@ -2501,6 +2532,31 @@ app.post('/api/canvases/:id/frames', (req, res) => {
     frameWriteFailed(res, e)
   }
 })
+
+/** The origin of a frame the client posts: `new`, or `copy` of the pages it names. Each named page must exist on a
+ *  canvas the caller can read (a page they cannot see is never inherited from), else the request is a 400.
+ *  Answers the refusal itself and returns null. */
+function copyOrigin(req: express.Request, res: express.Response, raw: unknown): FrameOrigin | null {
+  if (raw === undefined) return { kind: 'new' }
+  const refs = Array.isArray(raw) ? raw : []
+  const valid = (r: unknown): r is { canvasId: string; pageId: string } =>
+    typeof (r as { canvasId?: unknown })?.canvasId === 'string' &&
+    typeof (r as { pageId?: unknown })?.pageId === 'string'
+  if (!Array.isArray(raw) || raw.length > 100 || !refs.every(valid)) {
+    res.status(400).json({ error: 'copiedFrom must list at most 100 { canvasId, pageId } pages' })
+    return null
+  }
+  const pages = new Map(refs.map((r) => [`${r.canvasId}\u0000${r.pageId}`, { canvasId: r.canvasId, pageId: r.pageId }]))
+  for (const { canvasId, pageId } of pages.values()) {
+    const source = store.getCanvas(canvasId)
+    /* gone, unreadable and unknown look alike: a probe learns nothing about a canvas it cannot read */
+    if (!source || !canvasRole(req.user!.id, source) || !canvasPages(source).some((page) => page.id === pageId)) {
+      res.status(400).json({ error: 'copiedFrom names a page that is not available' })
+      return null
+    }
+  }
+  return pages.size ? { kind: 'copy', sourcePages: [...pages.values()] } : { kind: 'new' }
+}
 
 const LOCK_REASON_ERROR = 'reason must be a string of at most 500 characters'
 
@@ -3173,7 +3229,7 @@ app.post('/api/frames/:id/restore', async (req, res) => {
   if (!frame || !canvas) return res.status(404).json({ error: 'deleted frame not found' })
   if (!checkRole(req, res, canvas, 'edit')) return
   try {
-    const restored = await actions.restoreFrame(frame.id, userActor(req))
+    const restored = await actions.restoreFrame(frame.id, userActor(req), req.user!.id)
     if (!restored) return res.status(404).json({ error: 'deleted frame not found' })
     res.json(restored)
   } catch (e) {
@@ -3292,7 +3348,7 @@ app.post('/api/canvases/:id/pages/:pageId/restore', async (req, res) => {
   const canvas = requireCanvas(req, res, req.params.id, 'edit')
   if (!canvas) return
   try {
-    const restored = await actions.restorePage(canvas.id, req.params.pageId, userActor(req))
+    const restored = await actions.restorePage(canvas.id, req.params.pageId, userActor(req), req.user!.id)
     if (!restored) return res.status(404).json({ error: 'deleted page not found' })
     res.json(restored)
   } catch (e) {
@@ -3370,9 +3426,21 @@ async function storeComment<T>(
 app.post('/api/frames/:id/comments', async (req, res) => {
   const frame = requireFrame(req, res, req.params.id, 'comment')
   if (!frame) return
-  const { selector, elementId, snippet, text, x, y, elementOrigin, sourceRef: rawSourceRef } = req.body ?? {}
+  const {
+    selector,
+    elementId,
+    snippet,
+    text,
+    x,
+    y,
+    elementOrigin,
+    sourceRef: rawSourceRef,
+    annotation,
+  } = req.body ?? {}
   const parsedSourceRef = parseOptionalSourceRef(rawSourceRef)
   if (!parsedSourceRef.ok) return res.status(400).json({ error: parsedSourceRef.error })
+  const parsedAnnotation = parseOptionalAnnotation(annotation)
+  if (!parsedAnnotation.ok) return res.status(400).json({ error: `invalid annotation: ${parsedAnnotation.error}` })
   if (refuseAgentMention(req, res, frame.canvasId, String(text ?? ''))) return
   /* a comment that @mentions a resident agent is a new command to the team,
      so it's metered like a card; plain comments and replies stay free */
@@ -3386,7 +3454,17 @@ app.post('/api/frames/:id/comments', async (req, res) => {
   const stored = await storeComment(res, req.user!.id, gate, () =>
     actions.addElementComment(
       req.params.id,
-      { selector, elementId, snippet, text: String(text ?? ''), x, y, elementOrigin, sourceRef: parsedSourceRef.value },
+      {
+        selector,
+        elementId,
+        snippet,
+        text: String(text ?? ''),
+        x,
+        y,
+        elementOrigin,
+        sourceRef: parsedSourceRef.value,
+        annotation: parsedAnnotation.value,
+      },
       req.user!.name,
       req.user!.id,
     ),
@@ -3647,6 +3725,7 @@ app.post('/api/canvases/:id/import', async (req, res) => {
             html: imported.html,
           },
           actor,
+          { kind: 'new' },
         )
         if (!frame) {
           failures.push({ url: capture.url, error: 'canvas not found' })
@@ -3674,6 +3753,7 @@ app.post('/api/canvases/:id/import', async (req, res) => {
       canvas.id,
       { name: imported.title.slice(0, 80), width: imported.width, height: imported.height, html: imported.html },
       actor,
+      { kind: 'new' },
     )
     if (!frame) return res.status(404).json({ error: 'canvas not found' })
     res.json(frame)

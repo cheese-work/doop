@@ -1,10 +1,9 @@
 import { useStore } from '../lib/store'
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { mountDraftKey, mountSourceKey, useMountDrafts } from '../lib/mountDrafts'
 import {
   applyMountSource,
   findMountNode,
-  groupMountProps,
   isOwnershipRefusal,
   mountEditRefusal,
   addMountStackItem,
@@ -18,10 +17,17 @@ import {
   type MountNode,
   type MountProp,
   type MountPropLayer,
-  type MountPropOrigin,
   type MountRefusal,
   type MountStackCatalog,
 } from '../lib/neutralMountBridge'
+import {
+  SIZING_MODE_LABELS,
+  inspectorSections,
+  isSizingMode,
+  provenancePill,
+  shortFieldLabel,
+} from '../lib/mountInspectorLayout'
+import { cn } from '@/lib/utils'
 import { LayerKindIcon } from './LayerKindIcon'
 import { MountComponentDrillIn } from './MountComponents'
 import { PanelBody, PanelClose, PanelHeader, PanelTab, PanelTabPanel, PanelTabs, PanelTabsRoot } from './ui/panel'
@@ -29,7 +35,17 @@ import { Input } from './ui/input'
 import { NumberField, SelectField } from './ui/property-field'
 import { Button } from './ui/button'
 import { Textarea } from './ui/textarea'
-import { ArrowDownIcon, ArrowUpIcon, EyeClosedIcon, EyeIcon, PlusIcon, XIcon } from './ui/icons'
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  EyeClosedIcon,
+  EyeIcon,
+  LockIcon,
+  PlusIcon,
+  XIcon,
+} from './ui/icons'
 import * as Popover from '@radix-ui/react-popover'
 import Color from 'colorjs.io'
 
@@ -186,15 +202,6 @@ function RefusalBadge({
   )
 }
 
-const ORIGIN_LABEL: Record<MountPropOrigin, string> = {
-  INLINE_LITERAL: 'Local',
-  THEME_TOKEN: 'Token',
-  INHERITED: 'Inherited',
-  COMPONENT_DEFAULT: 'Default',
-  LIVE_OVERRIDE: 'Edited',
-  COMPUTED: 'Computed',
-}
-
 function LayerRow({ layer }: { layer: MountPropLayer }) {
   return (
     <li
@@ -226,7 +233,7 @@ function ProvenanceTrace({ prop, id, onReset }: { prop: MountProp; id: string; o
   return (
     <div
       data-testid={`mount-prop-trace-${id}`}
-      className="mb-1.5 ml-[84px] rounded-control border border-line-soft bg-sub p-2 text-caption"
+      className="mb-1.5 rounded-control border border-line-soft bg-sub p-2 text-caption"
     >
       <div className="text-ink-soft">{p.summary}</div>
       {(p.sourceRef || p.expression) && (
@@ -277,12 +284,43 @@ function PropControl({
     if (e.key === 'Escape') onDraft(undefined)
   }
   const testid = `mount-prop-${id}`
+  if (prop.kind === 'select' && isSizingMode(id, prop)) {
+    return (
+      <div
+        data-testid={testid}
+        role="radiogroup"
+        aria-label={prop.label}
+        className="flex h-6 min-w-0 flex-1 items-center rounded-pill bg-paper-deep/70 p-0.5"
+      >
+        {(prop.options ?? []).map((option) => {
+          const active = shown === option
+          return (
+            <Button
+              key={option}
+              variant="bare"
+              size="inline"
+              role="radio"
+              aria-checked={active}
+              data-testid={`${testid}-${option}`}
+              disabled={disabled}
+              className={cn(
+                'h-5 flex-1 rounded-pill px-1.5 py-0 text-micro leading-none',
+                active ? 'bg-surface font-medium text-ink shadow-ring' : 'text-ink-faint hover:text-ink-soft',
+              )}
+              onClick={() => {
+                onDraft(option)
+                onCommit(option)
+              }}
+            >
+              {SIZING_MODE_LABELS[option]}
+            </Button>
+          )
+        })}
+      </div>
+    )
+  }
   if (prop.kind === 'select') {
-    const modes: Record<string, string> = { wrapContent: 'Hug', matchParent: 'Fill', fixed: 'Fixed' }
-    const options = (prop.options ?? [String(prop.value)]).map((o) => ({
-      value: o,
-      label: (id === 'widthMode' || id === 'heightMode' ? modes[o] : undefined) ?? o,
-    }))
+    const options = (prop.options ?? [String(prop.value)]).map((o) => ({ value: o, label: o }))
     return (
       <span data-testid={testid} className="min-w-0 flex-1">
         <SelectField
@@ -624,10 +662,14 @@ function StackSection({
   frameId,
   node,
   catalog,
+  folded,
+  onToggle,
 }: {
   frameId: string
   node: MountNode
   catalog: MountStackCatalog | null
+  folded: boolean
+  onToggle: () => void
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -667,181 +709,342 @@ function StackSection({
   return (
     <section
       data-testid="mount-stack-section"
+      data-open={!folded}
       className="relative border-b border-line-soft px-3 py-2.5"
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
     >
-      <div className="mb-1.5 flex items-center">
-        <div className="flex-1 text-caption font-medium uppercase tracking-wide text-ink-faint">
-          {catalog?.label || 'Stack'}
-        </div>
-        {catalogItems.length > 0 && (
-          <Button
-            ref={addButton}
-            data-testid="mount-stack-add"
-            variant="bare"
-            size="inline"
-            aria-expanded={open}
-            aria-label={`Add ${catalog?.label || 'stack item'}`}
-            onClick={() => {
-              setQuery('')
-              setOpen((value) => !value)
-            }}
-            className="gap-1 text-caption"
-          >
-            <PlusIcon size={12} /> Add
-          </Button>
-        )}
-      </div>
-      <div className="flex flex-col gap-1">
-        {items.map((item, index) => (
-          <div
-            key={item.id}
-            data-testid={`mount-stack-item-${item.id}`}
-            draggable={items.length > 1}
-            onDragStart={(event) => {
-              setDraggedId(item.id)
-              event.dataTransfer.effectAllowed = 'move'
-              event.dataTransfer.setData('text/plain', item.id)
-            }}
-            onDragEnd={() => setDraggedId(null)}
-            onDragOver={(event) => {
-              if (draggedId && draggedId !== item.id) event.preventDefault()
-            }}
-            onDrop={(event) => {
-              event.preventDefault()
-              const sourceId = draggedId || event.dataTransfer.getData('text/plain')
-              const from = items.findIndex((candidate) => candidate.id === sourceId)
-              if (from >= 0 && from !== index) ordered(from, index)
-              setDraggedId(null)
-            }}
-            className={`flex min-w-0 items-center gap-1 rounded-control border border-line-soft bg-sub px-1.5 py-1 ${draggedId === item.id ? 'opacity-50' : ''}`}
-          >
-            <span aria-hidden="true" className="cursor-grab select-none px-1 text-ink-faint">
-              ⠿
-            </span>
-            <span
-              data-testid={`mount-stack-chip-${item.id}`}
-              className={`min-w-0 flex-1 truncate text-caption ${item.enabled ? 'text-ink' : 'text-ink-faint line-through'}`}
-              title={item.sourceRef ?? undefined}
+      <SectionHeader
+        id="modifiers"
+        label={catalog?.label || 'Modifiers'}
+        open={!folded}
+        onToggle={onToggle}
+        trailing={
+          !folded &&
+          catalogItems.length > 0 && (
+            <Button
+              ref={addButton}
+              data-testid="mount-stack-add"
+              variant="bare"
+              size="inline"
+              aria-expanded={open}
+              aria-label={`Add ${catalog?.label || 'stack item'}`}
+              onClick={() => {
+                setQuery('')
+                setOpen((value) => !value)
+              }}
+              className="gap-1 text-caption"
             >
-              {item.name}
-              {Object.values(item.args).length ? `(${Object.values(item.args).join(', ')})` : ''}
-            </span>
-            {item.category === 'custom' && (
-              <span
-                data-testid={`mount-stack-custom-${item.id}`}
-                title={item.sourceRef ? `Source: ${item.sourceRef}` : 'Project item'}
-                className="flex-none rounded-tag bg-brand/10 px-1 py-0.5 text-micro leading-none text-brand"
+              <PlusIcon size={12} /> Add
+            </Button>
+          )
+        }
+      />
+      {!folded && (
+        <>
+          <div className="flex flex-col gap-1">
+            {items.map((item, index) => (
+              <div
+                key={item.id}
+                data-testid={`mount-stack-item-${item.id}`}
+                draggable={items.length > 1}
+                onDragStart={(event) => {
+                  setDraggedId(item.id)
+                  event.dataTransfer.effectAllowed = 'move'
+                  event.dataTransfer.setData('text/plain', item.id)
+                }}
+                onDragEnd={() => setDraggedId(null)}
+                onDragOver={(event) => {
+                  if (draggedId && draggedId !== item.id) event.preventDefault()
+                }}
+                onDrop={(event) => {
+                  event.preventDefault()
+                  const sourceId = draggedId || event.dataTransfer.getData('text/plain')
+                  const from = items.findIndex((candidate) => candidate.id === sourceId)
+                  if (from >= 0 && from !== index) ordered(from, index)
+                  setDraggedId(null)
+                }}
+                className={`flex min-w-0 items-center gap-1 rounded-control border border-line-soft bg-sub px-1.5 py-1 ${draggedId === item.id ? 'opacity-50' : ''}`}
               >
-                Custom
-              </span>
-            )}
-            <Button
-              data-testid={`mount-stack-move-up-${item.id}`}
-              variant="bare"
-              size="icon-sm"
-              aria-label={`Move ${item.name} up`}
-              title="Move up"
-              disabled={index === 0}
-              onClick={() => ordered(index, index - 1)}
-            >
-              <ArrowUpIcon size={12} />
-            </Button>
-            <Button
-              data-testid={`mount-stack-move-down-${item.id}`}
-              variant="bare"
-              size="icon-sm"
-              aria-label={`Move ${item.name} down`}
-              title="Move down"
-              disabled={index === items.length - 1}
-              onClick={() => ordered(index, index + 1)}
-            >
-              <ArrowDownIcon size={12} />
-            </Button>
-            <Button
-              data-testid={`mount-stack-toggle-${item.id}`}
-              variant="bare"
-              size="icon-sm"
-              aria-label={`${item.enabled ? 'Disable' : 'Enable'} ${item.name}`}
-              aria-pressed={item.enabled}
-              title={item.enabled ? 'Disable' : 'Enable'}
-              disabled={!item.editable}
-              onClick={() => toggleMountStackItem(frameId, node.id, item.id, !item.enabled)}
-            >
-              {item.enabled ? <EyeIcon size={12} /> : <EyeClosedIcon size={12} />}
-            </Button>
-            <Button
-              data-testid={`mount-stack-remove-${item.id}`}
-              variant="bare"
-              size="icon-sm"
-              aria-label={`Remove ${item.name}`}
-              title="Remove"
-              disabled={!item.editable}
-              onClick={() => removeMountStackItem(frameId, node.id, item.id)}
-            >
-              <XIcon size={12} />
-            </Button>
+                <span aria-hidden="true" className="cursor-grab select-none px-1 text-ink-faint">
+                  ⠿
+                </span>
+                <span
+                  data-testid={`mount-stack-chip-${item.id}`}
+                  className={`min-w-0 flex-1 truncate text-caption ${item.enabled ? 'text-ink' : 'text-ink-faint line-through'}`}
+                  title={item.sourceRef ?? undefined}
+                >
+                  {item.name}
+                  {Object.values(item.args).length ? `(${Object.values(item.args).join(', ')})` : ''}
+                </span>
+                {item.category === 'custom' && (
+                  <span
+                    data-testid={`mount-stack-custom-${item.id}`}
+                    title={item.sourceRef ? `Source: ${item.sourceRef}` : 'Project item'}
+                    className="flex-none rounded-tag bg-brand/10 px-1 py-0.5 text-micro leading-none text-brand"
+                  >
+                    Custom
+                  </span>
+                )}
+                <Button
+                  data-testid={`mount-stack-move-up-${item.id}`}
+                  variant="bare"
+                  size="icon-sm"
+                  aria-label={`Move ${item.name} up`}
+                  title="Move up"
+                  disabled={index === 0}
+                  onClick={() => ordered(index, index - 1)}
+                >
+                  <ArrowUpIcon size={12} />
+                </Button>
+                <Button
+                  data-testid={`mount-stack-move-down-${item.id}`}
+                  variant="bare"
+                  size="icon-sm"
+                  aria-label={`Move ${item.name} down`}
+                  title="Move down"
+                  disabled={index === items.length - 1}
+                  onClick={() => ordered(index, index + 1)}
+                >
+                  <ArrowDownIcon size={12} />
+                </Button>
+                <Button
+                  data-testid={`mount-stack-toggle-${item.id}`}
+                  variant="bare"
+                  size="icon-sm"
+                  aria-label={`${item.enabled ? 'Disable' : 'Enable'} ${item.name}`}
+                  aria-pressed={item.enabled}
+                  title={item.enabled ? 'Disable' : 'Enable'}
+                  disabled={!item.editable}
+                  onClick={() => toggleMountStackItem(frameId, node.id, item.id, !item.enabled)}
+                >
+                  {item.enabled ? <EyeIcon size={12} /> : <EyeClosedIcon size={12} />}
+                </Button>
+                <Button
+                  data-testid={`mount-stack-remove-${item.id}`}
+                  variant="bare"
+                  size="icon-sm"
+                  aria-label={`Remove ${item.name}`}
+                  title="Remove"
+                  disabled={!item.editable}
+                  onClick={() => removeMountStackItem(frameId, node.id, item.id)}
+                >
+                  <XIcon size={12} />
+                </Button>
+              </div>
+            ))}
+            {items.length === 0 && <div className="py-1 text-caption text-ink-faint">No items</div>}
           </div>
-        ))}
-        {items.length === 0 && <div className="py-1 text-caption text-ink-faint">No items</div>}
-      </div>
-      {open && (
-        <div
-          ref={picker}
-          data-testid="mount-stack-picker"
-          className="absolute left-3 right-3 top-full z-20 mt-1 rounded-control border border-line bg-surface p-2 shadow-elevation-2"
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={(event) => event.stopPropagation()}
-        >
-          <Input
-            data-testid="mount-stack-search"
-            aria-label={`Search ${catalog?.label || 'stack catalog'}`}
-            placeholder="Search catalog"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            className="h-8 rounded-control border border-line-soft bg-sub px-2 text-caption"
-            autoFocus
-          />
-          <div className="mt-2 max-h-52 overflow-auto">
-            {(['custom', 'standard'] as const).map((category) => {
-              const group = filtered.filter((item) => item.category === category)
-              if (!group.length) return null
-              return (
-                <div key={category}>
-                  <div className="px-1 py-1 text-micro font-medium uppercase tracking-wide text-ink-faint">
-                    {category === 'custom' ? 'Custom (Project)' : 'Standard'}
-                  </div>
-                  {group.map((item) => (
-                    <Button
-                      key={item.id}
-                      variant="bare"
-                      size="inline"
-                      block
-                      data-testid={`mount-stack-picker-item-${item.id}`}
-                      title={item.summary ?? item.sourceRef}
-                      className="justify-start rounded-row px-2 py-1.5 text-left text-caption text-ink"
-                      onClick={() => {
-                        addMountStackItem(frameId, node.id, item.id)
-                        setOpen(false)
-                      }}
-                    >
-                      <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                      {item.sourceRef && (
-                        <span className="ml-2 max-w-28 truncate font-mono text-micro text-ink-faint">
-                          {item.sourceRef}
-                        </span>
-                      )}
-                    </Button>
-                  ))}
-                </div>
-              )
-            })}
-            {filtered.length === 0 && <div className="px-2 py-2 text-caption text-ink-faint">No matches</div>}
-          </div>
-        </div>
+          {open && (
+            <div
+              ref={picker}
+              data-testid="mount-stack-picker"
+              className="absolute left-3 right-3 top-full z-20 mt-1 rounded-control border border-line bg-surface p-2 shadow-elevation-2"
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <Input
+                data-testid="mount-stack-search"
+                aria-label={`Search ${catalog?.label || 'stack catalog'}`}
+                placeholder="Search catalog"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                className="h-8 rounded-control border border-line-soft bg-sub px-2 text-caption"
+                autoFocus
+              />
+              <div className="mt-2 max-h-52 overflow-auto">
+                {(['custom', 'standard'] as const).map((category) => {
+                  const group = filtered.filter((item) => item.category === category)
+                  if (!group.length) return null
+                  return (
+                    <div key={category}>
+                      <div className="px-1 py-1 text-micro font-medium uppercase tracking-wide text-ink-faint">
+                        {category === 'custom' ? 'Custom (Project)' : 'Standard'}
+                      </div>
+                      {group.map((item) => (
+                        <Button
+                          key={item.id}
+                          variant="bare"
+                          size="inline"
+                          block
+                          data-testid={`mount-stack-picker-item-${item.id}`}
+                          title={item.summary ?? item.sourceRef}
+                          className="justify-start rounded-row px-2 py-1.5 text-left text-caption text-ink"
+                          onClick={() => {
+                            addMountStackItem(frameId, node.id, item.id)
+                            setOpen(false)
+                          }}
+                        >
+                          <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                          {item.sourceRef && (
+                            <span className="ml-2 max-w-28 truncate font-mono text-micro text-ink-faint">
+                              {item.sourceRef}
+                            </span>
+                          )}
+                        </Button>
+                      ))}
+                    </div>
+                  )
+                })}
+                {filtered.length === 0 && <div className="px-2 py-2 text-caption text-ink-faint">No matches</div>}
+              </div>
+            </div>
+          )}
+        </>
       )}
     </section>
+  )
+}
+
+const COLLAPSED_KEY = 'doop:mount-inspector-collapsed'
+
+/** Which Inspector sections are folded away: remembered per browser, so a fold sticks across nodes. */
+function useCollapsedSections() {
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '{}')
+      return saved && typeof saved === 'object' ? (saved as Record<string, boolean>) : {}
+    } catch {
+      return {}
+    }
+  })
+  const toggle = (id: string) =>
+    setCollapsed((current) => {
+      const next = { ...current, [id]: !current[id] }
+      try {
+        localStorage.setItem(COLLAPSED_KEY, JSON.stringify(next))
+      } catch {
+        /* a full or blocked store only costs the memory of the fold */
+      }
+      return next
+    })
+  return [collapsed, toggle] as const
+}
+
+/** The heading of a collapsible section: a chevron and its name, with an optional control at the far end. */
+function SectionHeader({
+  id,
+  label,
+  open,
+  onToggle,
+  trailing,
+}: {
+  id: string
+  label: string
+  open: boolean
+  onToggle: () => void
+  trailing?: ReactNode
+}) {
+  return (
+    <div className="mb-1.5 flex items-center">
+      <Button
+        data-testid={`mount-section-toggle-${id}`}
+        variant="bare"
+        size="inline"
+        aria-expanded={open}
+        onClick={onToggle}
+        className="flex-1 justify-start gap-1 text-caption font-medium uppercase tracking-wide text-ink-faint hover:text-ink"
+      >
+        {open ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
+        {label}
+      </Button>
+      {trailing}
+    </div>
+  )
+}
+
+const PILL_TONE = {
+  Token: 'bg-brand/10 text-brand',
+  Shared: 'bg-warning/15 text-warning-ink',
+  Local: 'bg-paper-deep text-ink-soft',
+} as const
+
+/** Where a value comes from as one word: Token, Shared or Local, with a lock while edits are refused. */
+function ProvenanceChip({
+  id,
+  node,
+  prop,
+  locked,
+  open,
+  onToggle,
+}: {
+  id: string
+  node: MountNode
+  prop: MountProp
+  locked: boolean
+  open: boolean
+  onToggle: () => void
+}) {
+  const pill = provenancePill(node.ownership, prop)
+  const showLock = locked && pill !== 'Local'
+  const live = prop.provenance?.origin === 'LIVE_OVERRIDE'
+  const className = cn(
+    'inline-flex h-4 flex-none items-center gap-1 rounded-pill px-1.5 text-micro font-medium leading-none',
+    PILL_TONE[pill],
+  )
+  const content = (
+    <>
+      {live && <span aria-hidden className="inline-block size-1.5 rounded-full bg-brand" />}
+      {pill}
+      {showLock && <LockIcon size={9} aria-label="Locked" />}
+    </>
+  )
+  if (!prop.provenance) {
+    return (
+      <span
+        data-testid={`mount-prop-origin-${id}`}
+        data-pill={pill}
+        data-locked={showLock || undefined}
+        className={className}
+      >
+        {content}
+      </span>
+    )
+  }
+  return (
+    <Button
+      data-testid={`mount-prop-origin-${id}`}
+      data-origin={prop.provenance.origin}
+      data-pill={pill}
+      data-locked={showLock || undefined}
+      aria-expanded={open}
+      variant="bare"
+      size="inline"
+      title={prop.provenance.summary}
+      className={className}
+      onClick={onToggle}
+    >
+      {content}
+    </Button>
+  )
+}
+
+/** The node's padding drawn as a box inside a box, as design tools draw the spacing model. */
+function BoxModel({ node }: { node: MountNode }) {
+  const p = node.padding
+  if (!p) return null
+  const side = (name: 'top' | 'right' | 'bottom' | 'left') => (
+    <span data-testid={`mount-box-model-${name}`} className="min-w-4 text-center tabular-nums">
+      {p[name]}
+    </span>
+  )
+  return (
+    <div
+      data-testid="mount-box-model"
+      role="img"
+      aria-label={`Padding ${p.top} ${p.right} ${p.bottom} ${p.left}`}
+      className="mt-2 rounded-control border border-dashed border-line bg-sub px-2 py-1 text-micro text-ink-soft"
+    >
+      <div className="flex justify-center">{side('top')}</div>
+      <div className="flex items-center gap-1.5">
+        {side('left')}
+        <div className="min-w-0 flex-1 truncate rounded-tag bg-brand/10 py-2 text-center tabular-nums text-brand ring-1 ring-brand/30">
+          {Math.round(node.bounds.width)} × {Math.round(node.bounds.height)}
+        </div>
+        {side('right')}
+      </div>
+      <div className="flex justify-center">{side('bottom')}</div>
+    </div>
   )
 }
 
@@ -860,7 +1063,8 @@ function Body({
   const drafts = useMountDrafts((s) => s.drafts)
   const [traceOpen, setTraceOpen] = useState<Record<string, boolean>>({})
   const [unlocked, setUnlocked] = useState(false)
-  const sections = groupMountProps(node)
+  const sections = inspectorSections(node)
+  const [collapsed, toggleSection] = useCollapsedSections()
   /* inside a component drill-in its own internals take edits for every instance */
   const shared = useStore((s) => sharedEditComponent(s.mountFrames[frameId], node))
   const shownRefusal =
@@ -878,7 +1082,13 @@ function Body({
   return (
     <>
       {(node.stack !== undefined || stackCatalog !== null) && (
-        <StackSection frameId={frameId} node={node} catalog={stackCatalog} />
+        <StackSection
+          frameId={frameId}
+          node={node}
+          catalog={stackCatalog}
+          folded={!!collapsed.modifiers}
+          onToggle={() => toggleSection('modifiers')}
+        />
       )}
       {shownRefusal && (
         <RefusalBadge
@@ -892,75 +1102,140 @@ function Body({
       {sections.length === 0 && (
         <div className="px-3 py-3 text-caption text-ink-soft">This node reports no properties.</div>
       )}
-      {sections.map((section) => (
-        <div
-          key={section.id}
-          data-testid={`mount-section-${section.id}`}
-          className="border-b border-line-soft px-3 py-2.5"
-        >
-          <div className="mb-1.5 text-caption font-medium uppercase tracking-wide text-ink-faint">{section.label}</div>
-          {section.keys.map((key) => {
-            const prop = node.props[key]!
-            const mode =
-              key === 'widthDp' ? node.props.widthMode : key === 'heightDp' ? node.props.heightMode : undefined
-            const blocked = !!mountEditRefusal(node, key, shared ?? unlocked) || (!!mode && mode.value !== 'fixed')
-            const open = !!traceOpen[key]
-            const refused = refusal && refusal.nodeId === node.id && refusal.key === key && !isOwnershipRefusal(refusal)
-            return (
-              <div key={key}>
-                <div className="mb-1.5 flex items-center gap-1.5">
-                  <label className="flex min-w-0 flex-1 items-center gap-1.5">
-                    <span className="w-[78px] flex-none truncate text-caption text-ink-soft" title={prop.label}>
-                      {prop.label}
-                    </span>
-                    <PropControl
-                      id={key}
-                      prop={prop}
-                      disabled={blocked}
-                      draft={drafts[mountDraftKey(frameId, node.id, key)]}
-                      onDraft={(v) => {
-                        const { setDraft, clearDraft } = useMountDrafts.getState()
-                        if (v === undefined) clearDraft(frameId, node.id, key)
-                        else setDraft(frameId, node.id, key, v)
-                      }}
-                      onCommit={(value) => setMountProp(frameId, node.id, key, value, unlocked)}
-                    />
-                  </label>
-                  {prop.provenance && (
-                    <Button
-                      data-testid={`mount-prop-origin-${key}`}
-                      data-origin={prop.provenance.origin}
-                      aria-expanded={open}
-                      variant="bare"
-                      size="inline"
-                      title={prop.provenance.summary}
-                      className="flex-none text-caption text-ink-faint"
-                      onClick={() => setTraceOpen((o) => ({ ...o, [key]: !o[key] }))}
-                    >
-                      {prop.provenance.origin === 'LIVE_OVERRIDE' && (
-                        <span aria-hidden className="mr-1 inline-block size-1.5 rounded-full bg-brand" />
-                      )}
-                      {ORIGIN_LABEL[prop.provenance.origin]}
-                    </Button>
-                  )}
+      {sections.map((section) => {
+        const open = !collapsed[section.id]
+        const sized = section.keys.filter((k) => isSizingMode(k, node.props[k]!))
+        const numbers = section.keys.filter((k) => node.props[k]!.kind === 'number')
+        const rest = section.keys.filter((k) => !sized.includes(k) && !numbers.includes(k))
+        const state = (key: string) => {
+          const prop = node.props[key]!
+          const mode = key === 'widthDp' ? node.props.widthMode : key === 'heightDp' ? node.props.heightMode : undefined
+          const refused = !!mountEditRefusal(node, key, shared ?? unlocked)
+          return { prop, refused, blocked: refused || (!!mode && mode.value !== 'fixed') }
+        }
+        const control = (key: string) => {
+          const { prop, blocked } = state(key)
+          return (
+            <PropControl
+              id={key}
+              prop={prop}
+              disabled={blocked}
+              draft={drafts[mountDraftKey(frameId, node.id, key)]}
+              onDraft={(v) => {
+                const { setDraft, clearDraft } = useMountDrafts.getState()
+                if (v === undefined) clearDraft(frameId, node.id, key)
+                else setDraft(frameId, node.id, key, v)
+              }}
+              onCommit={(value) => setMountProp(frameId, node.id, key, value, unlocked)}
+            />
+          )
+        }
+        const chip = (key: string) => (
+          <ProvenanceChip
+            id={key}
+            node={node}
+            prop={node.props[key]!}
+            locked={state(key).refused}
+            open={!!traceOpen[key]}
+            onToggle={() => setTraceOpen((o) => ({ ...o, [key]: !o[key] }))}
+          />
+        )
+        /* a refused edit's reason and the open provenance trace sit right under their field */
+        const extras = (key: string, indent: string) => {
+          const prop = node.props[key]!
+          const refused = refusal && refusal.nodeId === node.id && refusal.key === key && !isOwnershipRefusal(refusal)
+          return (
+            <>
+              {refused && (
+                <div
+                  data-testid={`mount-prop-hint-${key}`}
+                  role="alert"
+                  className={cn('mb-1.5 text-caption break-words text-accent-ink', indent)}
+                >
+                  {refusal!.reason}
                 </div>
-                {refused && (
-                  <div
-                    data-testid={`mount-prop-hint-${key}`}
-                    role="alert"
-                    className="mb-1.5 ml-[84px] text-caption break-words text-accent-ink"
-                  >
-                    {refusal!.reason}
+              )}
+              {traceOpen[key] && prop.provenance && (
+                <div className={indent}>
+                  <ProvenanceTrace prop={prop} id={key} onReset={() => resetMountProp(frameId, node.id, key)} />
+                </div>
+              )}
+            </>
+          )
+        }
+        return (
+          <div
+            key={section.id}
+            data-testid={`mount-section-${section.id}`}
+            data-open={open}
+            className="border-b border-line-soft px-3 py-2.5"
+          >
+            <SectionHeader
+              id={section.id}
+              label={section.label}
+              open={open}
+              onToggle={() => toggleSection(section.id)}
+            />
+            {open && (
+              <>
+                {sized.map((key) => (
+                  <div key={key}>
+                    <div className="mb-1.5 flex items-center gap-1.5">
+                      <span
+                        className="w-[44px] flex-none truncate text-caption text-ink-soft"
+                        title={node.props[key]!.label}
+                      >
+                        {key.toLowerCase().startsWith('width') ? 'Width' : 'Height'}
+                      </span>
+                      {control(key)}
+                      {chip(key)}
+                    </div>
+                    {extras(key, '')}
+                  </div>
+                ))}
+                {numbers.length > 0 && (
+                  <div data-testid={`mount-grid-${section.id}`} className="mb-1.5 grid grid-cols-2 gap-x-2 gap-y-1.5">
+                    {numbers.map((key) => (
+                      <Fragment key={key}>
+                        <div className="min-w-0">
+                          <div className="mb-0.5 flex items-center justify-between gap-1">
+                            <span className="truncate text-micro text-ink-faint" title={node.props[key]!.label}>
+                              {shortFieldLabel(key, node.props[key]!)}
+                            </span>
+                            {chip(key)}
+                          </div>
+                          {control(key)}
+                        </div>
+                        {(traceOpen[key] || (refusal && refusal.nodeId === node.id && refusal.key === key)) && (
+                          <div className="col-span-2">{extras(key, '')}</div>
+                        )}
+                      </Fragment>
+                    ))}
                   </div>
                 )}
-                {open && prop.provenance && (
-                  <ProvenanceTrace prop={prop} id={key} onReset={() => resetMountProp(frameId, node.id, key)} />
-                )}
-              </div>
-            )
-          })}
-        </div>
-      ))}
+                {rest.map((key) => (
+                  <div key={key}>
+                    <div className="mb-1.5 flex items-center gap-1.5">
+                      <label className="flex min-w-0 flex-1 items-center gap-1.5">
+                        <span
+                          className="w-[78px] flex-none truncate text-caption text-ink-soft"
+                          title={node.props[key]!.label}
+                        >
+                          {node.props[key]!.label}
+                        </span>
+                        {control(key)}
+                      </label>
+                      {chip(key)}
+                    </div>
+                    {extras(key, 'ml-[84px]')}
+                  </div>
+                ))}
+                {section.id === 'layout' && <BoxModel node={node} />}
+              </>
+            )}
+          </div>
+        )
+      })}
     </>
   )
 }

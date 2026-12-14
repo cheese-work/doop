@@ -514,6 +514,8 @@ const dispatched = (mode: string) => ({
 function ops(vars: Vars = {}, over: Record<string, unknown> = {}) {
   const base = {
     mode: 'train',
+    // The trusted deploy branch the workflow passes (CHE-11272); `cheese/main` until the flip.
+    branch: 'cheese/main',
     repo: REPO,
     extra: '',
     candidate: cand,
@@ -991,7 +993,7 @@ describe('deploy-gate CLI', () => {
     try {
       const r = spawnSync('node', ['scripts/deploy-gate.mjs', 'recheck', 'train', '--op', 'confirm', '--expect', 'x'], {
         encoding: 'utf8',
-        env: { PATH: process.env.PATH, C00_SH: sh, REPO: 'cheese-work/doop' },
+        env: { PATH: process.env.PATH, C00_SH: sh, REPO: 'cheese-work/doop', DOOP_DEPLOY_BRANCH: 'cheese/main' },
       })
       expect(r.status).not.toBe(0)
       expect(r.stderr + r.stdout).toMatch(/quiescence not proven: .*live migrate sessions/)

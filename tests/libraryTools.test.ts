@@ -3,6 +3,8 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveCanvas: () => {},
   saveFrame: () => {},
   saveActivity: () => {},
@@ -27,6 +29,7 @@ vi.mock('../server/workspaces.ts', async (original) => ({
 }))
 
 import { buildMcpServer } from '../server/mcp.ts'
+import { systemContext } from '../server/writePolicy.ts'
 import { store } from '../server/store.ts'
 import { getActivity } from '../server/actions.ts'
 import { unpublishLibrary } from '../server/componentLibrary.ts'
@@ -331,7 +334,10 @@ describe('workspace library tools', () => {
     const kit = workspaceCanvas('Kit', workspace.id)
     await card(kit.id)
     /* a copied canvas keeps its component ids: two libraries now publish a "Card" under one id */
-    const copy = (await store.duplicateCanvas(kit.id, OWNER, 'Owner', { name: 'Kit copy', workspaceId: workspace.id }))!
+    const copy = (await store.duplicateCanvas(systemContext(), kit.id, OWNER, 'Owner', {
+      name: 'Kit copy',
+      workspaceId: workspace.id,
+    }))!
     await call('update_component', { canvas_id: copy.id, component: 'Card', find: 'Title', replace: 'Copied' })
     await call('publish_library', { canvas_id: kit.id })
     await call('publish_library', { canvas_id: copy.id })
@@ -358,7 +364,10 @@ describe('workspace library tools', () => {
     await card(kit.id)
     await call('publish_library', { canvas_id: kit.id })
     /* the consumer is a copy of the kit, so it has its own Card under the kit's id */
-    const consumer = (await store.duplicateCanvas(kit.id, OWNER, 'Owner', { name: 'Site', workspaceId: workspace.id }))!
+    const consumer = (await store.duplicateCanvas(systemContext(), kit.id, OWNER, 'Owner', {
+      name: 'Site',
+      workspaceId: workspace.id,
+    }))!
 
     const pricing = workspaceCanvas('Pricing', workspace.id)
     await call('create_component', {
