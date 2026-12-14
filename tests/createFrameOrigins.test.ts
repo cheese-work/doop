@@ -31,6 +31,8 @@ function originOf(call: string): string {
     .trim()
     .replace(/,\s*([}\]])/g, ' $1')
     .replace(/,$/, '')
+    /* the signed-in user id a REST route passes after the origin */
+    .replace(/, req\.user!\.id$/, '')
   if (/\{ kind: 'new' \}$/.test(tail)) return 'new'
   if (/\{ kind: 'copy'/.test(tail)) return 'copy'
   if (/\borigin$/.test(tail)) return 'origin'
