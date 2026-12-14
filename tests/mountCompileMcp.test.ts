@@ -6,7 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as actions from '../server/actions.ts'
 import { compileCheckUrl, verifyMountCompile } from '../server/mountCompile.ts'
 import { reloadEnv } from '../server/env.ts'
+import { extensions, type ServerExtension } from '../server/extensions.ts'
 import { buildMcpServer } from '../server/mcp.ts'
+import { registerMountCompileTool } from '../server/mountCompile.ts'
+import { commentPayload } from '../src/lib/commentPayload.ts'
+import { mountCommentHit } from '../src/lib/mountComment.ts'
+import type { MountNode } from '../src/lib/neutralMountBridge.ts'
 import { store } from '../server/store.ts'
 import type { Canvas, Frame, SourceRef } from '../shared/types.ts'
 
@@ -149,6 +154,11 @@ describe('verifyMountCompile', () => {
       kind: 'unavailable',
       message: expect.stringContaining('HTTP 500'),
     })
+    answer = { status: 500, body: { ok: true } }
+    expect(await verifyMountCompile({ app: 'a', files: FILES }, { upstreamUrl: base })).toMatchObject({
+      kind: 'unavailable',
+      message: expect.stringContaining('HTTP 500'),
+    })
     answer = { status: 200, body: { fine: true } }
     expect(await verifyMountCompile({ app: 'a', files: FILES }, { upstreamUrl: base })).toMatchObject({
       kind: 'unavailable',
@@ -231,17 +241,36 @@ describe('MCP verify_mount_compile', () => {
   })
 })
 
-describe('get_comments on a layer-pinned mount comment', () => {
-  const REF: SourceRef = {
-    file: 'app/src/main/kotlin/Screen.kt',
-    line: 22,
-    composable: 'Text',
-    nodeId: 'Screen.kt:22:Text#0',
-    boundsPx: { left: 24, top: 40, right: 224, bottom: 70 },
-    imageWidthPx: 320,
-    imageHeightPx: 480,
-  }
+describe('MCP compile gate under an integration-chosen name', () => {
+  it('an extension registers the same neutral handler under its own tool name', async () => {
+    const base = await startUpstream()
+    const extension: ServerExtension = {
+      id: 'test-compile-alias',
+      registerMcpTools: (server, helpers) =>
+        registerMountCompileTool(server, helpers, { name: 'verify_alias_compile', upstreamUrl: () => base }),
+    }
+    extensions.push(extension)
+    const { client, close } = await connect()
+    try {
+      expect((await client.listTools()).tools.map((t) => t.name)).toEqual(
+        expect.arrayContaining(['verify_alias_compile', 'verify_mount_compile']),
+      )
+      const errors = [{ path: FILES[0]!.path, line: 2, message: 'Unresolved reference' }]
+      answer = { status: 422, body: { ok: false, errors } }
+      const fail = await call(client, 'verify_alias_compile', { app: 'demo', files: FILES })
+      expect(fail.isError).toBeFalsy()
+      expect(fail.parsed).toEqual({ ok: false, errors })
+      answer = { status: 200, body: { ok: true } }
+      expect((await call(client, 'verify_alias_compile', { app: 'demo', files: FILES })).parsed).toEqual({ ok: true })
+      expect(received.map((r) => r.url)).toEqual(['/compile-check', '/compile-check'])
+    } finally {
+      extensions.splice(extensions.indexOf(extension), 1)
+      await close()
+    }
+  })
+})
 
+describe('get_comments on a layer-pinned mount comment', () => {
   beforeEach(() => {
     vi.spyOn(store, 'getCanvas').mockImplementation((id: string) => (id === CANVAS.id ? CANVAS : undefined))
     vi.spyOn(actions, 'heartbeatAgent').mockImplementation(() => {})
@@ -260,28 +289,39 @@ describe('get_comments on a layer-pinned mount comment', () => {
     vi.spyOn(store, 'getFrame').mockImplementation((id: string) => (id === FRAME.id ? FRAME : undefined))
   })
 
-  it('hands Claude Desktop the nodeId and Kotlin location, then reply and resolve work on it', async () => {
-    /* what FrameView posts for a mount click: no selector, the structured sourceRef and the point */
-    const created = await actions.addElementComment(
-      FRAME.id,
-      { snippet: 'app/src/main/kotlin/Screen.kt:22', sourceRef: REF, x: 30, y: 50, text: 'Title is too small' },
-      'Designer',
-    )
-    expect(created?.sourceRef).toEqual(REF)
+  const TITLE: MountNode = {
+    id: 'Screen.kt:22:Text#0',
+    name: 'Text',
+    kind: 'composable',
+    sourceRef: 'app/src/main/kotlin/Screen.kt:22',
+    bounds: { x: 24, y: 40, width: 200, height: 30 },
+    ownership: 'LOCAL',
+    usedInCount: 1,
+    props: {},
+    children: [],
+  }
+
+  it('keeps mount:<nodeId>, the snippet and the sourceRef from the click to get_comments, then reply and resolve', async () => {
+    /* the client side, unchanged: the Comment-tool hit on the layer, then the body FrameView posts */
+    const hit = mountCommentHit([TITLE], { x: 30, y: 50 }, 320, 480)!
+    const body = commentPayload(hit, 'Title is too small')
+    expect(body.selector).toBeUndefined()
+    /* the server side: what POST /api/frames/:id/comments hands addElementComment */
+    const created = await actions.addElementComment(FRAME.id, body, 'Designer')
+    expect(created).toMatchObject({ snippet: 'app/src/main/kotlin/Screen.kt:22', x: 30, y: 50 })
+    expect(created?.elementId).toBeUndefined()
     const { client, close } = await connect()
     try {
       const read = await call(client, 'get_comments', { canvas_id: CANVAS.id, agent_name: 'Claude' })
       expect(read.isError).toBeFalsy()
-      const list = ((read.parsed as { comments?: unknown[] }).comments ?? read.parsed) as Array<{
-        id: string
-        text: string
-        sourceRef?: SourceRef
-      }>
+      const list = read.parsed as Array<{ id: string; text: string; snippet: string; sourceRef?: SourceRef }>
       const found = list.find((c) => c.id === created!.id)
       expect(found?.text).toBe('Title is too small')
+      expect(found?.snippet).toBe('app/src/main/kotlin/Screen.kt:22')
       expect(found?.sourceRef).toMatchObject({
+        selector: 'mount:Screen.kt:22:Text#0',
         nodeId: 'Screen.kt:22:Text#0',
-        file: REF.file,
+        file: 'app/src/main/kotlin/Screen.kt',
         line: 22,
         composable: 'Text',
       })

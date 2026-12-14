@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { fetchBuildId, mountMetaUrl, withBuildId } from '../src/lib/mountBuild'
-import { emptyMountState } from '../src/lib/neutralMountBridge'
+import { applyMountMessage, emptyMountState, type MountNode } from '../src/lib/neutralMountBridge'
+import { mountCommentHit } from '../src/lib/mountComment'
 
 vi.mock('../src/lib/api', () => ({ api: { updateFrame: vi.fn(async () => ({})) } }))
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
@@ -160,5 +161,72 @@ describe('CHE-12866 mount auto-refresh on a new build', () => {
     expect(useStore.getState().mountFrames.f1?.reloadNonce).toBe(1)
     expect(setAttr).toHaveBeenCalledWith('src', APP_URL)
     expect(useStore.getState().mountFrames.f1?.ready).toBe(false)
+  })
+
+  const tree = (line: number): MountNode[] => [
+    {
+      id: 'Screen.kt:10:Column#0',
+      name: 'Column',
+      kind: 'composable',
+      sourceRef: `Screen.kt:${line}`,
+      bounds: { x: 0, y: 0, width: 320, height: 480 },
+      ownership: 'LOCAL',
+      usedInCount: 1,
+      props: {},
+      children: [],
+    },
+  ]
+
+  it('a new build starts its tree over: revision 1 after revision 5 is accepted, the pick stays, and the next comment uses the new line', async () => {
+    useStore.getState().patchMountFrame('f1', { selectedId: 'Screen.kt:10:Column#0' })
+    applyMountMessage('f1', { type: 'mount:tree', revision: 5, nodes: tree(10) })
+    await mount()
+    expect(mountCommentHit(useStore.getState().mountFrames.f1!.nodes, { x: 5, y: 5 }, 320, 480)?.sourceRef?.line).toBe(
+      10,
+    )
+
+    buildId = 'b2'
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(MOUNT_BUILD_POLL_MS)
+    })
+    expect(useStore.getState().mountFrames.f1).toMatchObject({
+      revision: -1,
+      nodes: [],
+      selectedId: 'Screen.kt:10:Column#0',
+    })
+
+    /* the reloaded page counts its trees from 1 again */
+    applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: tree(42) })
+    const st = useStore.getState().mountFrames.f1!
+    expect(st.revision).toBe(1)
+    expect(st.selectedId).toBe('Screen.kt:10:Column#0')
+    expect(mountCommentHit(st.nodes, { x: 5, y: 5 }, 320, 480)?.sourceRef?.line).toBe(42)
+  })
+
+  it('the manual Refresh starts the tree over too, when the build has not moved', async () => {
+    useStore.getState().setCanvas({
+      id: 'c1',
+      name: 'c',
+      frames: [{ id: 'f1', canvasId: 'c1', name: 'm', html: '', x: 0, y: 0, width: 320, height: 480 }],
+    } as never)
+    applyMountMessage('f1', { type: 'mount:tree', revision: 7, nodes: tree(10) })
+    await act(async () =>
+      root.render(
+        <>
+          <NeutralMountFrame frameId="f1" url={APP_URL} title="Compose" width={320} height={480} />
+          <MountControlBar frameId="f1" />
+        </>,
+      ),
+    )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    await act(async () => {
+      container.querySelector<HTMLElement>('[data-testid="mount-refresh"]')!.click()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(useStore.getState().mountFrames.f1).toMatchObject({ revision: -1, nodes: [] })
+    applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: tree(99) })
+    expect(useStore.getState().mountFrames.f1?.nodes[0]?.sourceRef).toBe('Screen.kt:99')
   })
 })

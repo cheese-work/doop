@@ -22,6 +22,7 @@ import { currentPageCanvas } from '../lib/pages'
 import { noteFrameDocument, registerFrameWindow, requestFrame, unregisterFrameWindow } from '../lib/frameBridge'
 import { api } from '../lib/api'
 import { mountCommentHit } from '../lib/mountComment'
+import { commentPayload } from '../lib/commentPayload'
 import { copyElementLink } from '../lib/elementLink'
 import { sendWs } from '../lib/ws'
 import { throttle } from '../lib/throttle'
@@ -2559,16 +2560,7 @@ export const FrameView = memo(function FrameView({
                             /* Keep the clicked point until the element moves. If the
                              element cannot be found in saved HTML, use a frame pin. */
                             api
-                              .addComment(frame.id, {
-                                ...(anchor.sourceRef ? {} : { selector: anchor.selector }),
-                                ...(anchor.elementId ? { elementId: anchor.elementId } : {}),
-                                ...(anchor.sourceRef ? { sourceRef: anchor.sourceRef } : {}),
-                                snippet: anchor.snippet,
-                                text,
-                                x: anchor.point?.x ?? anchor.rect.x,
-                                y: anchor.point?.y ?? anchor.rect.y,
-                                ...(anchor.sourceRef ? {} : { elementOrigin: { x: anchor.rect.x, y: anchor.rect.y } }),
-                              })
+                              .addComment(frame.id, commentPayload(anchor, text))
                               .then(() => posthog.capture('element_comment_created'))
                               .catch((err) => {
                                 /* an @mention past the free tier raises the wall */

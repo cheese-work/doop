@@ -48,6 +48,7 @@ export function mountNodeSourceRef(node: MountNode, frameWidth: number, frameHei
     boundsPx: { left, top, right, bottom },
     imageWidthPx,
     imageHeightPx,
+    selector: mountSelector(node.id),
   }
 }
 

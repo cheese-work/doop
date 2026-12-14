@@ -3,7 +3,10 @@
  * to the mount upstream's `POST /compile-check` and learns whether it compiles. It fails closed: with no
  * upstream, or one that cannot answer, nothing is reported as compiling.
  */
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
+import { env } from './env.ts'
+import type { McpToolHelpers } from './extensions.ts'
 
 export const MAX_COMPILE_FILES = 50
 export const MAX_COMPILE_BYTES = 1_000_000
@@ -64,13 +67,25 @@ export async function verifyMountCompile(
     })
     const body: unknown = await res.json().catch(() => null)
     const verdict = body as { ok?: unknown; errors?: unknown } | null
-    if (!res.ok && typeof verdict?.ok !== 'boolean') {
-      return { kind: 'unavailable', message: `compile-check answered HTTP ${res.status}; the code was not verified.` }
-    }
     if (typeof verdict?.ok !== 'boolean') {
-      return { kind: 'unavailable', message: 'compile-check answered without an ok flag; the code was not verified.' }
+      return {
+        kind: 'unavailable',
+        message: res.ok
+          ? 'compile-check answered without an ok flag; the code was not verified.'
+          : `compile-check answered HTTP ${res.status}; the code was not verified.`,
+      }
     }
-    if (verdict.ok) return { kind: 'verdict', ok: true }
+    /* a pass needs a 2xx: a failing status with ok:true is a broken upstream, never a green light.
+       A non-2xx with ok:false (422) is a compile failure and its diagnostics stay. */
+    if (verdict.ok) {
+      if (!res.ok) {
+        return {
+          kind: 'unavailable',
+          message: `compile-check answered HTTP ${res.status} with ok:true; the code was not verified.`,
+        }
+      }
+      return { kind: 'verdict', ok: true }
+    }
     return { kind: 'verdict', ok: false, errors: Array.isArray(verdict.errors) ? verdict.errors : [] }
   } catch (e) {
     return {
@@ -78,4 +93,42 @@ export async function verifyMountCompile(
       message: `compile-check could not be reached (${e instanceof Error ? e.message : String(e)}); the code was not verified.`,
     }
   }
+}
+
+export const DEFAULT_COMPILE_TOOL_NAME = 'verify_mount_compile'
+
+/**
+ * Register the pre-push compile gate on an MCP server under `name`. The core registers it as
+ * `verify_mount_compile`; an integration that must expose the gate under another name (an extension in
+ * `server/extensions.ts`, handed `server` and `helpers` by `registerMcpTools`) calls this with its own, so the name
+ * lives with that integration and the handler stays here. `upstreamUrl` is read per call, so a restart is not needed
+ * to pick up a changed `MOUNT_UPSTREAM_URL`.
+ */
+export function registerMountCompileTool(
+  server: McpServer,
+  helpers: Pick<McpToolHelpers, 'err' | 'text'>,
+  options: { name?: string; upstreamUrl?: () => string | undefined; fetchImpl?: typeof fetch } = {},
+): void {
+  const upstreamUrl = options.upstreamUrl ?? (() => env.MOUNT_UPSTREAM_URL)
+  server.registerTool(
+    options.name ?? DEFAULT_COMPILE_TOOL_NAME,
+    {
+      title: 'Verify Compose code compiles before git push',
+      description:
+        'Compile-check Kotlin source files for a Compose app BEFORE you `git push`, so broken code never reaches GitHub. Sends { app, files: [{ path, content }] } to the mount upstream and returns { ok: true } when it compiles, or { ok: false, errors } with the compiler errors verbatim. Fails closed: if the server has no mount upstream (MOUNT_UPSTREAM_URL), it cannot be reached or it does not answer with a verdict, this is an error and the code is NOT verified — do not push.',
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      inputSchema: {
+        app: z.string().trim().min(1).max(200).describe('The Compose app name, as in /api/mounts/apps/<app>/…'),
+        files: CompileFilesSchema.describe('The changed source files: repo-relative path and full content'),
+      },
+    },
+    async ({ app, files }) => {
+      const result = await verifyMountCompile(
+        { app, files },
+        { upstreamUrl: upstreamUrl(), fetchImpl: options.fetchImpl },
+      )
+      if (result.kind === 'unavailable') return helpers.err(result.message)
+      return helpers.text(result.ok ? { ok: true } : { ok: false, errors: result.errors })
+    },
+  )
 }

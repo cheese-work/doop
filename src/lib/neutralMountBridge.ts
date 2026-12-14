@@ -1293,6 +1293,25 @@ function withComponents(st: MountFrameState, components: MountComponent[]): Part
   }
 }
 
+/**
+ * The mount page is about to reload (a new build, or the toolbar's Refresh): its tree counter starts over, so the
+ * old tree and revision go and the new page's first `mount:tree` (revision 1) is accepted rather than dropped as
+ * older than the last one. The pick (`selectedId`, the canvas selection) stays; it is matched to a node of the new tree.
+ */
+export function resetMountForReload(frameId: string, patch: Partial<MountFrameState> = {}): void {
+  const store = useStore.getState()
+  if (!store.mountFrames[frameId]) return
+  store.patchMountFrame(frameId, {
+    ...patch,
+    ready: false,
+    revision: -1,
+    nodes: [],
+    hoverId: null,
+    hoverBounds: null,
+    inlineEdit: null,
+  })
+}
+
 /** Apply one validated mount message to the store. */
 export function applyMountMessage(frameId: string, msg: MountToHost): void {
   if (msg.type === 'mount:snapshot' || msg.type === 'mount:snapshotError') {

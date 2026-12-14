@@ -78,6 +78,7 @@ describe('CHE-12866 mount layer hit', () => {
       line: 22,
       boundsPx: { left: 24, top: 40, right: 224, bottom: 70 },
     })
+    expect(ref.selector).toBe('mount:Screen.kt:22:Text#0')
     expect(SourceRefSchema.safeParse(ref).success).toBe(true)
     const overflow = mountNodeSourceRef(node('o#0', 'O', [300, 470, 100, 100], 'O.kt:3'), 320, 480)!
     expect(overflow.boundsPx).toEqual({ left: 300, top: 470, right: 320, bottom: 480 })
@@ -177,6 +178,7 @@ describe('CHE-12866 Comment tool on a mount frame', () => {
       text: 'Title is too small',
       snippet: 'app/src/main/kotlin/Screen.kt:22',
       sourceRef: expect.objectContaining({
+        selector: 'mount:Screen.kt:22:Text#0',
         nodeId: 'Screen.kt:22:Text#0',
         composable: 'Text',
         file: 'app/src/main/kotlin/Screen.kt',

@@ -8,6 +8,7 @@ import {
   findMountNode,
   installMountBridge,
   registerMountWindow,
+  resetMountForReload,
   sendToMount,
   updateMountInlineTextEdit,
   type MountBadge,
@@ -90,7 +91,7 @@ function useMountBuildRefresh(
       if (!id || signal?.aborted || id === seen.current) return false
       const advanced = seen.current !== null
       seen.current = id
-      if (advanced) useStore.getState().patchMountFrame(frameId, { buildId: id, ready: false })
+      if (advanced) resetMountForReload(frameId, { buildId: id })
       return advanced
     },
     [metaUrl, frameId],
@@ -122,7 +123,7 @@ function useMountBuildRefresh(
       const el = iframe.current
       if (advanced || !el) return
       /* the build did not move (or there is no meta.json): reload the page as it is */
-      useStore.getState().patchMountFrame(frameId, { ready: false })
+      resetMountForReload(frameId)
       el.setAttribute('src', el.getAttribute('src') ?? url)
     })
   }, [enabled, reloadNonce, check, frameId, iframe, url])
