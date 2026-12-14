@@ -40,10 +40,15 @@ import { TextFormatToolbar } from './TextFormatToolbar'
 import type { TextFormatState } from '../lib/richText'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/context-menu'
 import { DEFAULT_ROLE_ID } from '../../shared/agents'
+import { framePageId } from '../../shared/pages'
 import { posthog } from '../lib/posthog'
 import { isResidentLimit } from './TeamAllowance'
 import { CommentComposer, CommentPin, CommentThread } from './CommentPopovers'
 import { PixelGrid } from './PixelGrid'
+import { FrameKindIcon, useFrameKind } from './FrameKindIcon'
+import { MountControlBar, MountOverlay, NeutralMountFrame, useMountDetection } from './NeutralMountFrame'
+import { getMountSnapshotUrl, resumeMountFrame, suspendMountFrame } from '../lib/mountKeepAlive'
+import { frameHitPoint, sendToMount, startMountInlineTextEdit } from '../lib/neutralMountBridge'
 import { FRAME_COMMENT_SELECTOR, isElementComment, isFrameComment, elementCommentPosition } from '../../shared/comments'
 import { elementIdSelector } from '../../shared/elementId'
 import { cn } from '@/lib/utils'
@@ -66,7 +71,6 @@ import {
   turnedDropRect,
   unrotatePoint,
 } from '../../shared/frameRotation'
-import { framePageId } from '../../shared/pages'
 import { sizeLabel, type ResizeHandle } from '../lib/elementResize'
 import { withFontFaces } from '../../shared/fonts'
 import { withWebFontLinks } from '../../shared/webFonts'
@@ -269,6 +273,7 @@ export const FrameView = memo(function FrameView({
   stack,
   layoutZoom,
   mounted = true,
+  hidden = false,
 }: {
   frame: Frame
   /** its place in the page's paint order (the Stage's z-index), front highest */
@@ -276,6 +281,8 @@ export const FrameView = memo(function FrameView({
   layoutZoom: number
   /** False while the frame is culled (far, small or over the live cap): it keeps its box but holds no iframe (frameCulling). */
   mounted?: boolean
+  /** A hidden mount frame kept alive (see mountKeepAlive): invisible, untouchable and paused, but still the same iframe. */
+  hidden?: boolean
 }) {
   const t = useT()
   const [menuTarget, setMenuTarget] = useState<
@@ -340,7 +347,27 @@ export const FrameView = memo(function FrameView({
      text save arrives on a delay and a removed iframe's message is dropped, so there is no safe moment to
      release it. Frames nobody edited (the bulk of a canvas) are still culled. */
   const [everEdited, setEverEdited] = useState(false)
-  const keepIframe = !externalFrame && (mounted || everEdited)
+  /* a frame that declares a neutral extension mount is that live page, not a doop document */
+  const mountUrl = useMountDetection(frame.id, frame.html)
+  const frameKind = useFrameKind(frame.id, !!mountUrl)
+  const mountInteract = useStore((s) => (mountUrl ? !!s.mountFrames[frame.id]?.interact : false))
+  const keepIframe = !externalFrame && !mountUrl && (mounted || everEdited)
+  /* A hidden frame keeps only an iframe that was live when it was hidden, even if culling changes. */
+  const [lastVisibleMount, setLastVisibleMount] = useState(mounted || selected)
+  if (!hidden && lastVisibleMount !== (mounted || selected)) setLastVisibleMount(mounted || selected)
+  const keepMount = mounted || selected || (hidden && lastVisibleMount)
+  /* a frame released from the keep-alive pool shows its last snapshot until its page has loaded again */
+  const [mountLoaded, setMountLoaded] = useState(false)
+  const [releasedSnapshot] = useState(() => getMountSnapshotUrl(frame.id))
+  /* hide pauses the live page, show resumes it; the iframe itself is never touched */
+  const wasHidden = useRef(hidden)
+  useEffect(() => {
+    if (wasHidden.current === hidden) return
+    wasHidden.current = hidden
+    if (!mountUrl) return
+    if (hidden) suspendMountFrame(frame.id)
+    else resumeMountFrame(frame.id)
+  }, [hidden, mountUrl, frame.id])
   /* after exiting edit mode, hold renders until the final serialized HTML
      lands in the store — otherwise a stale post would morph the edit away */
   const [suspendPost, setSuspendPost] = useState(false)
@@ -420,6 +447,7 @@ export const FrameView = memo(function FrameView({
       probeOnClick &&
       !skipElement &&
       !externalFrame &&
+      !mountUrl &&
       elementMove.start(
         e,
         (press, move, released) => {
@@ -574,8 +602,15 @@ export const FrameView = memo(function FrameView({
         for (const g of group) {
           const src = frames.find((f) => f.id === g.id)
           if (!src) continue
+          const canvas = useStore.getState().canvas
+          const sourcePage = canvas ? framePageId(canvas, src) : src.pageId
           api
-            .createFrame(src.canvasId, { name: src.name, html: src.html, rotation: src.rotation, ...g.orig })
+            .createFrame(
+              src.canvasId,
+              { name: src.name, html: src.html, rotation: src.rotation, ...g.orig },
+              /* an Alt-drag copy: the new frame's page inherits the authors of the page it was copied from */
+              sourcePage ? [{ canvasId: src.canvasId, pageId: sourcePage }] : undefined,
+            )
             .then((f) => {
               /* a gesture called off takes its copy back, however late the
                  copy arrives; one that finished keeps it, as an undo step */
@@ -1065,6 +1100,15 @@ export const FrameView = memo(function FrameView({
 
   function sendHover(x: number, y: number, force = false) {
     hoverAt.current = { x, y }
+    if (mountUrl) {
+      /* the mount answers with `mount:hover`; the Interact mode hands the pointer to the page */
+      const at = mountInteract ? null : frameHitPoint(x, y, frame.width, frame.height)
+      const now = Date.now()
+      if (!at || (!force && now - hoverLast.current < 30)) return
+      hoverLast.current = now
+      sendToMount(frame.id, { type: 'host:hitTest', x: at.x, y: at.y, mode: 'hover' })
+      return
+    }
     if (externalFrame) {
       const hit = resolveExternalRendererHit({ x, y })
       const key = hit?.selector ?? null
@@ -1090,6 +1134,8 @@ export const FrameView = memo(function FrameView({
     hoverReq.current += 1 // drop any in-flight result
     hoverKey.current = null
     setHover(null)
+    if (mountUrl && useStore.getState().mountFrames[frame.id]?.hoverId)
+      useStore.getState().patchMountFrame(frame.id, { hoverId: null, hoverBounds: null })
   }
 
   function leaveHover() {
@@ -1199,6 +1245,11 @@ export const FrameView = memo(function FrameView({
   }
 
   function probeAt(x: number, y: number, intent: ProbeIntent = 'toolbar') {
+    if (mountUrl) {
+      const at = mountInteract || intent === 'comment' ? null : frameHitPoint(x, y, frame.width, frame.height)
+      if (at) sendToMount(frame.id, { type: 'host:hitTest', x: at.x, y: at.y, mode: 'select' })
+      return
+    }
     if (externalFrame) {
       if (editing) return
       closeElementPopovers()
@@ -1592,7 +1643,7 @@ export const FrameView = memo(function FrameView({
 
   /* ---- inline text editing ---- */
   const canEdit =
-    !externalFrame && !!frame.html && !stream && !frame.locked && !readOnly && !/<script/i.test(frame.html)
+    !externalFrame && !mountUrl && !!frame.html && !stream && !frame.locked && !readOnly && !/<script/i.test(frame.html)
 
   async function enterGroup(at: { x: number; y: number }): Promise<boolean> {
     const selected = pickedHere()
@@ -1611,6 +1662,7 @@ export const FrameView = memo(function FrameView({
 
   async function enterElementEdit(where: { x: number; y: number } | { selector: string }) {
     if (
+      mountUrl ||
       !frame.html ||
       stream ||
       frame.locked ||
@@ -1793,8 +1845,10 @@ export const FrameView = memo(function FrameView({
         <div
           /* the Stage reads this: a press on a locked frame is a press on the canvas */
           data-frame-locked={frame.locked ? '' : undefined}
+          aria-hidden={hidden || undefined}
           className={cn(
             'group absolute',
+            hidden && 'pointer-events-none invisible opacity-0',
             stream &&
               "before:pointer-events-none before:absolute before:-inset-[3px] before:border-2 before:border-dashed before:border-[var(--editing-color,var(--brand))] before:content-[''] before:animate-[stream-pulse_1.1s_ease-in-out_infinite]",
           )}
@@ -1846,6 +1900,7 @@ export const FrameView = memo(function FrameView({
           }}
         >
           {labelLayer &&
+            !hidden &&
             selected &&
             !shapeMoving &&
             !editing &&
@@ -1893,9 +1948,15 @@ export const FrameView = memo(function FrameView({
                 zIndex: lifted ? stack : undefined,
               }}
               onPointerDown={(e) => startDrag(e, 'move', false, true)}
+              /* Option A: a double-click on the header focuses the frame; a single click on the canvas never moves the camera */
+              onDoubleClick={(e) => {
+                if ((e.target as HTMLElement).closest('button,input,[role="toolbar"]')) return
+                useStore.getState().requestFocusFrame(frame.id)
+              }}
               onPointerEnter={() => setNameHovered(true)}
               onPointerLeave={() => setNameHovered(false)}
             >
+              <FrameKindIcon kind={frameKind} />
               {frame.locked && (
                 <Tooltip label={t('stage.lockedTip')} side="top" align="start">
                   <span className="flex shrink-0 items-center text-ink-faint">
@@ -1929,26 +1990,6 @@ export const FrameView = memo(function FrameView({
                 </Tooltip>
               )}
               <span className="min-w-0 overflow-hidden text-ellipsis">{frame.name}</span>
-              {externalFrame && (
-                <Tooltip label={t('canvas.externalRendererFrameBadgeTitle')} side="top" align="start">
-                  <Badge
-                    tone="outline"
-                    data-testid="external-renderer-frame-badge"
-                    className="shrink-0 gap-1 border-brand/35 bg-brand/10 font-mono text-[10px] font-medium text-brand"
-                  >
-                    <svg width={9} height={9} viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                      <path
-                        d="M6 1.25L10.5 3.75V8.25L6 10.75L1.5 8.25V3.75L6 1.25Z"
-                        stroke="currentColor"
-                        strokeWidth="1.25"
-                        strokeLinejoin="round"
-                      />
-                      <path d="M1.5 3.75L6 6.25L10.5 3.75M6 6.25V10.75" stroke="currentColor" strokeWidth="1.1" />
-                    </svg>
-                    <span className="@max-[180px]/title:hidden">{t('canvas.externalRendererFrameBadge')}</span>
-                  </Badge>
-                </Tooltip>
-              )}
               {isExternalStale && (
                 <Badge
                   tone="banned"
@@ -2049,6 +2090,10 @@ export const FrameView = memo(function FrameView({
             }}
             onPointerDown={(e) => startDrag(e, 'move', true)}
             onDoubleClick={(e) => {
+              if (mountUrl) {
+                if (!readOnly) startMountInlineTextEdit(frame.id)
+                return
+              }
               void enterElementEdit(designPoint(e, e.currentTarget, frame.rotation))
             }}
             onPointerMove={(e) => {
@@ -2066,7 +2111,7 @@ export const FrameView = memo(function FrameView({
                 elementMove.moving ||
                 resizing ||
                 frame.locked ||
-                (!externalFrame && (!frame.html || !runtimeReady)) ||
+                (!externalFrame && !mountUrl && (!frame.html || !runtimeReady)) ||
                 tool === 'hand' ||
                 tool === 'zoom'
               )
@@ -2076,7 +2121,33 @@ export const FrameView = memo(function FrameView({
             onPointerLeave={leaveHover}
           >
             {/* Compose PNG preview surface + normalized bounds hit-test overlay (keeps HTML iframe untouched) */}
-            {externalFrame ? (
+            {mountUrl ? (
+              <div data-testid="mount-surface" className="relative size-full">
+                {keepMount ? (
+                  <NeutralMountFrame
+                    key={mountUrl}
+                    frameId={frame.id}
+                    url={mountUrl}
+                    title={frame.name}
+                    width={frame.width}
+                    height={frame.height}
+                    layoutZoom={layoutZoom}
+                    onLoad={() => setMountLoaded(true)}
+                  />
+                ) : (
+                  <div data-testid="mount-loading" className="size-full animate-pulse bg-sub" />
+                )}
+                {!mountLoaded && releasedSnapshot && (
+                  <img
+                    data-testid="mount-snapshot"
+                    src={releasedSnapshot}
+                    alt=""
+                    draggable={false}
+                    className="pointer-events-none absolute inset-0 size-full select-none object-fill"
+                  />
+                )}
+              </div>
+            ) : externalFrame ? (
               <div data-testid="external-renderer-surface" className="relative size-full">
                 <img
                   data-testid="external-renderer-image"
@@ -2165,7 +2236,11 @@ export const FrameView = memo(function FrameView({
             {/* shield keeps pointer events on the canvas, not the iframe;
             lifted while editing so clicks land in the editable document,
             but not under a file drag, whose drop belongs to the canvas */}
-            {(!editing || panMode || fileDragging || tool !== 'select') && <div className="absolute inset-0" />}
+            {(mountUrl
+              ? !mountInteract || panMode || fileDragging || tool !== 'select'
+              : !editing || panMode || fileDragging || tool !== 'select') && (
+              <div data-testid={mountUrl ? 'mount-pointer-shield' : undefined} className="absolute inset-0" />
+            )}
           </div>
           {/* everything drawn over the frame rather than in it: selection ring,
               element outlines, grips, comments and the element toolbar. While
@@ -2176,6 +2251,7 @@ export const FrameView = memo(function FrameView({
             className="pointer-events-none absolute inset-0"
             style={{ zIndex: lifted ? SELECTION_CHROME_Z : undefined }}
           >
+            {mountUrl && selected && <MountControlBar frameId={frame.id} />}
             {/* the frame's selection ring (not over an agent's stream, which has
               its own): two screen pixels straddling its edge, so on the pixel
               grid it runs down the middle of the edge's line */}
@@ -2195,6 +2271,7 @@ export const FrameView = memo(function FrameView({
               covers the surface, where the document starts, so a rect in
               design px lands on the element it measures */}
             <div data-element-furniture="" className="pointer-events-none absolute inset-0">
+              {mountUrl && <MountOverlay frameId={frame.id} />}
               {frameCommentHover && (
                 <div
                   data-frame-comment-hover=""

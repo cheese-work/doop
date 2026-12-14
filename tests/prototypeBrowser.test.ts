@@ -544,4 +544,26 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'DETAIL')
     })
   })
+
+  it('plays a neutral mount at crisp native density, not a stretched 1× bitmap (CHE-12365)', async () => {
+    const mountFrame: Frame = {
+      ...frame('live', ''),
+      html: `<!doctype html><html><head><meta name="doop-extension-mount" content="${fixtureUrl('neutralMountPage.html')}"></head><body></body></html>`,
+    }
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), {
+      ...CANVAS,
+      frames: [mountFrame],
+    } as never)
+    await page.evaluate(() => (window as unknown as Fixture).play('live'))
+    const handle = await page.waitForSelector('[data-prototype-player] iframe[data-testid="neutral-extension-mount"]')
+    const info = await handle!.evaluate((el) => {
+      const cs = getComputedStyle(el)
+      return { transform: cs.transform, zoom: cs.zoom, width: el.getBoundingClientRect().width }
+    })
+    /* the player letterboxes a 400×300 frame into 1000×700: it must be scaled up */
+    expect(info.width).toBeGreaterThan(400)
+    expect(info.transform).toBe('none')
+    expect(Number(info.zoom)).toBeGreaterThan(1)
+    expect(Math.abs(Number(info.zoom) * 400 - info.width)).toBeLessThan(2)
+  })
 })

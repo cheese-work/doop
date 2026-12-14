@@ -605,8 +605,12 @@ export const api = {
       method: 'DELETE',
     }),
   /* design memory */
-  pinReference: (canvasId: string, frameId: string) =>
-    req(`/api/canvases/${canvasId}/references`, { method: 'POST', body: JSON.stringify({ frameId }) }),
+  /* `snapshotUrl`: for a live mount, the uploaded image of what it showed, pinned in place of its stub document */
+  pinReference: (canvasId: string, frameId: string, snapshotUrl?: string) =>
+    req(`/api/canvases/${canvasId}/references`, {
+      method: 'POST',
+      body: JSON.stringify({ frameId, ...(snapshotUrl ? { snapshotUrl } : {}) }),
+    }),
   unpinReference: (canvasId: string, refId: string) =>
     req(`/api/canvases/${canvasId}/references/${refId}`, { method: 'DELETE' }),
   resolveProposal: (canvasId: string, proposalId: string, accept: boolean) =>
@@ -678,13 +682,19 @@ export const api = {
       pages: import('../../shared/types').CanvasPageInfo[]
       frames: Frame[]
     }>(`/api/canvases/${canvasId}/pages/${pageId}/duplicate`, { method: 'POST' }),
-  createFrame: (canvasId: string, input: Partial<Frame> & { name: string }) =>
+  /** `copiedFrom` names the pages the content was copied from (a paste or a duplicate), so the server can carry their authors over */
+  createFrame: (
+    canvasId: string,
+    input: Partial<Frame> & { name: string },
+    copiedFrom?: { canvasId: string; pageId: string }[],
+  ) =>
     req<Frame>(`/api/canvases/${canvasId}/frames`, {
       method: 'POST',
       body: JSON.stringify({
         pageId:
           useStore.getState().canvas?.id === canvasId ? (useStore.getState().activePageId ?? undefined) : undefined,
         ...input,
+        ...(copiedFrom?.length ? { copiedFrom } : {}),
         actor: actor(),
       }),
     }),

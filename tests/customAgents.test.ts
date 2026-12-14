@@ -6,6 +6,7 @@ import type { CustomAgent } from '../shared/customAgents.ts'
    matters here */
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},

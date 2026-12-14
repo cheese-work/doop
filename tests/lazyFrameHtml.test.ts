@@ -32,8 +32,8 @@ beforeEach(() => store.setInUse(() => false))
  *  what the store holds after a restart. */
 async function bootedCanvas(name: string) {
   const canvas = store.createCanvas(name, 'owner')
-  const first = store.createFrame(sys, canvas.id, { name: 'First', html: '<p>first</p>' }, 'owner')!
-  const second = store.createFrame(sys, canvas.id, { name: 'Second', html: '<p>second</p>' }, 'owner')!
+  const first = store.createFrame(sys, canvas.id, { name: 'First', html: '<p>first</p>' }, 'owner', { kind: 'new' })!
+  const second = store.createFrame(sys, canvas.id, { name: 'Second', html: '<p>second</p>' }, 'owner', { kind: 'new' })!
   await persist.saveFrameNow(first)
   await persist.saveFrameNow(second)
   const { canvases } = await persist.hydrate()
@@ -114,7 +114,7 @@ it('renders one frame of an unloaded canvas without loading the canvas', async (
 
 it('loads the source canvas of a copy', async () => {
   const { canvasId } = await bootedCanvas('Copy source')
-  const copy = await store.duplicateCanvas(canvasId, 'owner', 'owner')
+  const copy = await store.duplicateCanvas(systemContext(), canvasId, 'owner', 'owner')
   expect(copy!.frames.map((frame) => frame.html).sort()).toEqual(['<p>first</p>', '<p>second</p>'])
   expect(store.isLoaded(copy!.id)).toBe(true)
 })
