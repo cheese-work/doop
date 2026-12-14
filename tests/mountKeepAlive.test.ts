@@ -111,6 +111,22 @@ describe('snapshots and pause on hide', () => {
     expect(parseMountMessage({ protocol: MOUNT_PROTOCOL, type: 'mount:snapshot', reqId: 'r' })).toBeNull()
   })
 
+  it('accepts the live mount dataUrl alias and maps wire errors', () => {
+    expect(
+      parseMountMessage({
+        protocol: MOUNT_PROTOCOL,
+        type: 'mount:snapshot',
+        reqId: 'url',
+        dataUrl: 'data:image/png;base64,QUJD',
+        width: 2,
+        height: 3,
+      }),
+    ).toEqual({ type: 'mount:snapshot', reqId: 'url', png: 'QUJD', width: 2, height: 3 })
+    expect(
+      parseMountMessage({ protocol: MOUNT_PROTOCOL, type: 'mount:snapshot', reqId: 'error', error: 'capture failed' }),
+    ).toEqual({ type: 'mount:snapshotError', reqId: 'error', message: 'capture failed' })
+  })
+
   it('requestMountSnapshot asks the mount and resolves its PNG bytes', async () => {
     const p = requestMountSnapshot('m', 2)
     const ask = posted.find((x) => x.type === 'host:captureSnapshot')!
