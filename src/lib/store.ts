@@ -142,6 +142,8 @@ interface State {
   selectedGuideId: string | null
   /** ⌘Y — frames drawn as outlines, fills off; nothing is saved */
   outlines: boolean
+  /** the Insert Mounted Screen picker (CHE-12926) is open */
+  mountPickerOpen: boolean
   /** ⌥L asks the Layers panel to fold every row; it watches the stamp */
   layersCollapseAt: number
   connected: boolean
@@ -319,6 +321,7 @@ interface State {
   toggleRulers(): void
   toggleViewOption(name: ViewOption): void
   toggleOutlines(): void
+  setMountPickerOpen(open: boolean): void
   requestCollapseLayers(): void
   selectGuide(id: string | null): void
   /** add or move (guide set) or remove (null) a ruler guide on the open canvas */
@@ -413,6 +416,7 @@ export const useStore = create<State>((set, get) => ({
   viewOptions: readViewOptions(),
   selectedGuideId: null,
   outlines: false,
+  mountPickerOpen: false,
   layersCollapseAt: 0,
   connected: false,
   canvasNotFound: false,
@@ -887,6 +891,7 @@ export const useStore = create<State>((set, get) => ({
       setOutlines(!s.outlines)
       return { outlines: !s.outlines }
     }),
+  setMountPickerOpen: (mountPickerOpen) => set({ mountPickerOpen }),
   requestCollapseLayers: () => set({ layersCollapseAt: Date.now() }),
   toggleViewOption: (name) =>
     set((s) => {

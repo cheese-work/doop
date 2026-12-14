@@ -63,6 +63,8 @@ const MISSING = [
   'lint_frames', // reviewer check; resident agents do not review
   'lock_frame_if_version', // the G5a publish lock (CHE-6626); only the reviewer's publish step locks
   'verify_mount_compile', // the pre-push compile gate (CHE-12866); resident agents do not push Kotlin to git
+  'list_mounted_apps', // mount host tools (CHE-12926): the resident agent has no mount host to read
+  'upsert_mount_frame',
   'list_linear_issues', // integration tools, registered by their connections
   'get_linear_issue',
 ]

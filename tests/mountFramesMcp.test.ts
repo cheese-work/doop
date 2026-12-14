@@ -1,0 +1,363 @@
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Canvas } from '../shared/types.ts'
+
+/**
+ * `list_mounted_apps` and `upsert_mount_frame` (CHE-12926) over MCP. The real store and actions run; only
+ * persistence is mocked, and the mount upstream is a local HTTP server.
+ */
+vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
+  saveTask: () => {},
+  saveFeedback: () => {},
+  saveComment: () => {},
+  saveActivity: () => {},
+  saveDecision: () => {},
+  saveProposal: () => {},
+  saveCanvas: () => {},
+  saveFrame: () => {},
+  saveFrameNow: async () => {},
+  saveFrameVersion: () => {},
+  deleteFrame: () => {},
+  listFrameVersions: async () => [],
+}))
+vi.mock('../server/resident.ts', () => ({ onFeedback: () => {} }))
+vi.mock('../server/distill.ts', () => ({ onDecision: () => {} }))
+
+const actions = await import('../server/actions.ts')
+const { buildMcpServer } = await import('../server/mcp.ts')
+const { store } = await import('../server/store.ts')
+const { reloadEnv } = await import('../server/env.ts')
+const { detectMountUrl } = await import('../src/lib/neutralMountBridge.ts')
+
+const OWNER = 'owner-1'
+const MOUNT = '/api/mounts/apps/shop/design-cart/'
+
+beforeEach(() => {
+  const canvas: Canvas = {
+    id: 'c1',
+    name: 'Mounts',
+    ownerId: OWNER,
+    createdAt: 0,
+    updatedAt: 0,
+    pages: [
+      { id: 'p1', name: 'Page 1' },
+      { id: 'p2', name: 'Page 2' },
+    ],
+    frames: [],
+  }
+  store.init([canvas])
+  actions.wire(
+    () => {},
+    () => {},
+  )
+})
+
+let upstream: Server | undefined
+let answer: { status: number; body: unknown; headers?: Record<string, string> } = { status: 200, body: [] }
+let hits: string[] = []
+async function startUpstream(): Promise<string> {
+  hits = []
+  upstream = createServer((req, res) => {
+    hits.push(`${req.method} ${req.url}`)
+    res.writeHead(answer.status, { 'Content-Type': 'application/json', ...answer.headers })
+    res.end(typeof answer.body === 'string' ? answer.body : JSON.stringify(answer.body))
+  })
+  await new Promise<void>((r) => upstream!.listen(0, '127.0.0.1', r))
+  return `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`
+}
+async function configure(url: string) {
+  vi.stubEnv('MOUNT_UPSTREAM_URL', url)
+  reloadEnv()
+}
+
+afterEach(async () => {
+  vi.unstubAllEnvs()
+  reloadEnv()
+  vi.restoreAllMocks()
+  await new Promise<void>((r) => (upstream ? upstream.close(() => r()) : r()))
+  upstream = undefined
+  answer = { status: 200, body: [] }
+})
+
+async function connect() {
+  const server = buildMcpServer('Test Owner', OWNER)
+  const client = new Client({ name: 'mount-frames-test', version: '1.0.0' })
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+  await server.connect(serverTransport)
+  await client.connect(clientTransport)
+  return {
+    client,
+    close: async () => {
+      await client.close()
+      await server.close()
+    },
+  }
+}
+
+async function call(client: Client, name: string, args: Record<string, unknown>) {
+  const result = (await client.callTool({ name, arguments: { agent_name: 'Claude', ...args } })) as unknown as {
+    content: Array<{ type: string; text?: string }>
+    isError?: boolean
+  }
+  const raw = result.content.map((b) => b.text ?? '').join('\n')
+  let parsed: unknown = raw
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    /* error text */
+  }
+  return { raw, parsed: parsed as Record<string, unknown>, isError: !!result.isError }
+}
+
+describe('list_mounted_apps', () => {
+  it('is a read-only tool with no required input', async () => {
+    const { client, close } = await connect()
+    try {
+      const tool = (await client.listTools()).tools.find((t) => t.name === 'list_mounted_apps')
+      expect(tool?.annotations?.readOnlyHint).toBe(true)
+      expect((tool!.inputSchema as { required?: string[] }).required ?? []).toEqual([])
+    } finally {
+      await close()
+    }
+  })
+
+  it('returns the published { app, branch, mountUrl, updatedAt } entries from the upstream index', async () => {
+    const base = await startUpstream()
+    answer = {
+      status: 200,
+      body: [
+        { app: 'shop', branch: 'design-cart', updatedAt: '2026-12-15T01:00:00Z' },
+        { app: 'shop', branch: 'main' },
+      ],
+    }
+    await configure(base)
+    const { client, close } = await connect()
+    try {
+      const r = await call(client, 'list_mounted_apps', {})
+      expect(r.isError).toBe(false)
+      expect(r.parsed).toEqual({
+        ok: true,
+        apps: [
+          { app: 'shop', branch: 'design-cart', mountUrl: MOUNT, updatedAt: '2026-12-15T01:00:00Z' },
+          { app: 'shop', branch: 'main', mountUrl: '/api/mounts/apps/shop/main/', updatedAt: null },
+        ],
+      })
+      expect(hits).toEqual(['GET /apps/index.json'])
+    } finally {
+      await close()
+    }
+  })
+
+  it('says so when nothing is published', async () => {
+    await configure(await startUpstream())
+    answer = { status: 200, body: [] }
+    const { client, close } = await connect()
+    try {
+      const r = await call(client, 'list_mounted_apps', {})
+      expect(r.isError).toBe(false)
+      expect(r.parsed).toMatchObject({ ok: true, apps: [] })
+      expect(String(r.parsed.note)).toMatch(/nothing is published/i)
+    } finally {
+      await close()
+    }
+  })
+
+  it('is an error when MOUNT_UPSTREAM_URL is unset, with zero upstream calls', async () => {
+    const base = await startUpstream()
+    vi.stubEnv('MOUNT_UPSTREAM_URL', '')
+    reloadEnv()
+    const { client, close } = await connect()
+    try {
+      const r = await call(client, 'list_mounted_apps', {})
+      expect(r.isError).toBe(true)
+      expect(r.raw).toContain('MOUNT_UPSTREAM_URL')
+      expect(hits).toEqual([])
+      expect(base).toBeTruthy()
+    } finally {
+      await close()
+    }
+  })
+
+  it.each([
+    ['a 502', { status: 502, body: { error: 'down' } }, /HTTP 502/],
+    ['a 404', { status: 404, body: { error: 'nope' } }, /HTTP 404/],
+    ['a body that is not JSON', { status: 200, body: 'not json' }, /not valid JSON|index/i],
+    ['a redirect', { status: 302, body: '', headers: { Location: 'http://169.254.169.254/' } }, /redirect/i],
+  ])('is an error, not an empty list, on %s', async (_label, scripted, message) => {
+    await configure(await startUpstream())
+    answer = scripted
+    const { client, close } = await connect()
+    try {
+      const r = await call(client, 'list_mounted_apps', {})
+      expect(r.isError).toBe(true)
+      expect(r.raw).toMatch(message)
+    } finally {
+      await close()
+    }
+  })
+
+  it('is an error when the upstream cannot be reached', async () => {
+    await configure('http://127.0.0.1:1')
+    const { client, close } = await connect()
+    try {
+      const r = await call(client, 'list_mounted_apps', {})
+      expect(r.isError).toBe(true)
+      expect(r.raw).toMatch(/could not be reached/)
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe('upsert_mount_frame', () => {
+  it('creates a frame whose HTML the canvas detects as a mount, on the page asked for, at the phone default size', async () => {
+    const { client, close } = await connect()
+    try {
+      const r = await call(client, 'upsert_mount_frame', {
+        canvasId: 'c1',
+        pageId: 'p2',
+        title: 'Cart',
+        mountUrl: MOUNT,
+      })
+      expect(r.isError).toBe(false)
+      const frame = store.getCanvas('c1')!.frames[0]!
+      expect(frame).toMatchObject({ name: 'Cart', pageId: 'p2', width: 390, height: 844 })
+      expect(frame.html).toBe(
+        `<!doctype html><html><head><meta name="doop-extension-mount" content="${MOUNT}"></head><body></body></html>`,
+      )
+      expect(detectMountUrl(frame.html)).toBe(MOUNT)
+      expect(r.parsed).toMatchObject({ ok: true, created: true, frame: { id: frame.id, name: 'Cart' } })
+    } finally {
+      await close()
+    }
+  })
+
+  it('puts the screen in the mount url and takes size and position as given', async () => {
+    const { client, close } = await connect()
+    try {
+      await call(client, 'upsert_mount_frame', {
+        canvasId: 'c1',
+        title: 'Cart',
+        mountUrl: MOUNT,
+        screen: 'Cart Page',
+        width: 412,
+        height: 900,
+        x: 40,
+        y: 60,
+      })
+      const frame = store.getCanvas('c1')!.frames[0]!
+      expect(frame).toMatchObject({ x: 40, y: 60, width: 412, height: 900 })
+      expect(detectMountUrl(frame.html)).toBe(`${MOUNT}?screen=Cart%20Page`)
+    } finally {
+      await close()
+    }
+  })
+
+  it('updates the frame it is given, keeping its id, and retitles, repoints and resizes it', async () => {
+    const { client, close } = await connect()
+    try {
+      const created = await call(client, 'upsert_mount_frame', { canvasId: 'c1', title: 'Cart', mountUrl: MOUNT })
+      const id = (created.parsed.frame as { id: string }).id
+      const r = await call(client, 'upsert_mount_frame', {
+        canvasId: 'c1',
+        frameId: id,
+        title: 'Cart v2',
+        mountUrl: '/api/mounts/apps/shop/main/',
+        screen: 'checkout',
+        width: 412,
+      })
+      expect(r.isError).toBe(false)
+      expect(r.parsed).toMatchObject({ ok: true, created: false, frame: { id } })
+      const frames = store.getCanvas('c1')!.frames
+      expect(frames).toHaveLength(1)
+      expect(frames[0]).toMatchObject({ id, name: 'Cart v2', width: 412, height: 844 })
+      expect(detectMountUrl(frames[0]!.html)).toBe('/api/mounts/apps/shop/main/?screen=checkout')
+    } finally {
+      await close()
+    }
+  })
+
+  it('refuses a frameId from another canvas or that does not exist', async () => {
+    const { client, close } = await connect()
+    try {
+      const r = await call(client, 'upsert_mount_frame', {
+        canvasId: 'c1',
+        frameId: 'nope',
+        title: 'Cart',
+        mountUrl: MOUNT,
+      })
+      expect(r.isError).toBe(true)
+      expect(r.raw).toMatch(/nope/)
+      expect(store.getCanvas('c1')!.frames).toHaveLength(0)
+    } finally {
+      await close()
+    }
+  })
+
+  it('refuses a canvas this account cannot write', async () => {
+    const { client, close } = await connect()
+    try {
+      const r = await call(client, 'upsert_mount_frame', { canvasId: 'missing', title: 'x', mountUrl: MOUNT })
+      expect(r.isError).toBe(true)
+    } finally {
+      await close()
+    }
+  })
+
+  it.each([
+    'https://evil.test/api/mounts/apps/a/b/',
+    '//evil.test/x',
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    '/api/other/x',
+    '/api/mounts/../../etc/passwd',
+    '/api/mounts/apps/a/b/"><script>alert(1)</script>',
+    "/api/mounts/apps/a/b/' onload='alert(1)",
+    '/api/mounts/apps/a/b/ onload=alert(1)',
+  ])('refuses the mount url %j and writes nothing', async (mountUrl) => {
+    const { client, close } = await connect()
+    try {
+      const r = await call(client, 'upsert_mount_frame', { canvasId: 'c1', title: 'Bad', mountUrl })
+      expect(r.isError).toBe(true)
+      expect(r.raw).toMatch(/mountUrl/)
+      expect(store.getCanvas('c1')!.frames).toHaveLength(0)
+    } finally {
+      await close()
+    }
+  })
+
+  it('refuses a markup-bearing screen as data, never as HTML: it is percent-encoded into the url', async () => {
+    const { client, close } = await connect()
+    try {
+      const r = await call(client, 'upsert_mount_frame', {
+        canvasId: 'c1',
+        title: 'x',
+        mountUrl: MOUNT,
+        screen: '"><script>alert(1)</script>',
+      })
+      expect(r.isError).toBe(false)
+      const html = store.getCanvas('c1')!.frames[0]!.html
+      expect(html).not.toMatch(/<script/i)
+      expect(html.match(/</g)).toHaveLength(html.match(/<\/?(html|head|body|meta)\b|<!doctype/gi)!.length)
+    } finally {
+      await close()
+    }
+  })
+
+  it('neither fetches the upstream nor needs MOUNT_UPSTREAM_URL', async () => {
+    vi.stubEnv('MOUNT_UPSTREAM_URL', '')
+    reloadEnv()
+    const { client, close } = await connect()
+    try {
+      const r = await call(client, 'upsert_mount_frame', { canvasId: 'c1', title: 'Cart', mountUrl: MOUNT })
+      expect(r.isError).toBe(false)
+    } finally {
+      await close()
+    }
+  })
+})

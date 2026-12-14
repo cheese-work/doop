@@ -95,6 +95,7 @@ import {
   PanelCollapseIcon,
   PanelExpandIcon,
   PlusIcon,
+  ImportIcon,
 } from './ui/icons'
 import { useT } from '@/lib/i18n'
 import { libraryAttention, useLibraryStatus } from '../lib/library'
@@ -701,6 +702,20 @@ export function LayersPanel({
                     onClick={onAddFrame}
                   >
                     <PlusIcon className="size-3.5" />
+                  </Button>
+                </Tooltip>
+              )}
+              {!readOnly && (
+                <Tooltip label="Insert mounted screen" side="bottom" align="end">
+                  <Button
+                    variant="bare"
+                    size="icon-sm"
+                    className={sectionBtn}
+                    aria-label="Insert mounted screen"
+                    data-testid="layers-insert-mounted-screen"
+                    onClick={() => useStore.getState().setMountPickerOpen(true)}
+                  >
+                    <ImportIcon className="size-3.5" />
                   </Button>
                 </Tooltip>
               )}

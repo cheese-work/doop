@@ -1,0 +1,126 @@
+/**
+ * Published mounts, shared by the canvas picker and the MCP tools (CHE-12926): the index the mount upstream
+ * publishes (`/api/mounts/apps/index.json`), the same-origin mount paths a frame may point at, and the marker
+ * document a mounted-screen frame carries.
+ */
+
+/** The `<meta name>` a frame's HTML uses to declare its mount; `detectMountUrl` reads it back. */
+export const MOUNT_META_NAME = 'doop-extension-mount'
+
+export const MOUNT_PATH_PREFIX = '/api/mounts/'
+
+/** Where the proxied upstream lists what it has published. */
+export const MOUNT_INDEX_PATH = '/api/mounts/apps/index.json'
+
+export interface MountedApp {
+  app: string
+  branch: string
+  /** a same-origin `/api/mounts/…` path */
+  mountUrl: string
+  /** when the branch was last published, as the index reported it; null when it did not say */
+  updatedAt: string | null
+}
+
+const SAFE_CHARS = /^[A-Za-z0-9\-._~!$&()*+,;=:@%/?#]+$/
+
+/**
+ * A root-relative `/api/mounts/…` path that is safe to put in a frame: only URL characters (no quote, angle
+ * bracket, backslash, whitespace or control character), no `.`/`..`/empty segments even once decoded, no
+ * double encoding and no `://`. Anything else (an external URL, `javascript:`, markup) is refused.
+ */
+export function isSafeMountPath(path: unknown): path is string {
+  if (typeof path !== 'string' || !path.startsWith(MOUNT_PATH_PREFIX) || !SAFE_CHARS.test(path)) return false
+  const pathOnly = path.split(/[?#]/, 1)[0] ?? ''
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(pathOnly)
+  } catch {
+    return false
+  }
+  if (decoded.includes('%') || decoded.includes('://') || decoded.includes('\\')) return false
+  const segments = decoded.split('/').slice(1)
+  return !segments.some((s, i) => s === '.' || s === '..' || (s === '' && i < segments.length - 1))
+}
+
+/** `/api/mounts/apps/<app>/<branch>/`, each name one encoded path segment. */
+export function mountAppUrl(app: string, branch: string): string {
+  return `${MOUNT_PATH_PREFIX}apps/${encodeURIComponent(app)}/${encodeURIComponent(branch)}/`
+}
+
+/** The mount url with `screen` set (any `screen` already there is replaced); unchanged without a screen. */
+export function mountUrlWithScreen(mountUrl: string, screen: string | undefined): string {
+  const wanted = screen?.trim()
+  if (!wanted) return mountUrl
+  const hashAt = mountUrl.indexOf('#')
+  const hash = hashAt === -1 ? '' : mountUrl.slice(hashAt)
+  const noHash = hashAt === -1 ? mountUrl : mountUrl.slice(0, hashAt)
+  const queryAt = noHash.indexOf('?')
+  const base = queryAt === -1 ? noHash : noHash.slice(0, queryAt)
+  const params = (queryAt === -1 ? '' : noHash.slice(queryAt + 1)).split('&').filter(Boolean)
+  const next = 'screen=' + encodeURIComponent(wanted)
+  const at = params.findIndex((p) => /^screen(=|$)/.test(p))
+  if (at === -1) params.push(next)
+  else params[at] = next
+  return `${base}?${params.join('&')}${hash}`
+}
+
+/** The HTML of a frame that mounts `mountUrl`. Refuses anything but a safe same-origin mount path. */
+export function mountMarkerHtml(mountUrl: string): string {
+  if (!isSafeMountPath(mountUrl)) throw new Error(`not a safe /api/mounts/… path: ${JSON.stringify(mountUrl)}`)
+  return `<!doctype html><html><head><meta name="${MOUNT_META_NAME}" content="${mountUrl}"></head><body></body></html>`
+}
+
+function nonEmpty(v: unknown): string | null {
+  return typeof v === 'string' && v.trim() ? v.trim() : null
+}
+
+function entry(app: unknown, branch: unknown, raw: Record<string, unknown>): MountedApp | null {
+  const a = nonEmpty(app)
+  const b = nonEmpty(branch)
+  if (!a || !b) return null
+  const given = typeof raw.mountUrl === 'string' ? raw.mountUrl.trim() : ''
+  return {
+    app: a,
+    branch: b,
+    mountUrl: isSafeMountPath(given) ? given : mountAppUrl(a, b),
+    updatedAt: nonEmpty(raw.updatedAt),
+  }
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/**
+ * The published `{ app, branch, mountUrl, updatedAt }` entries of the upstream's `apps/index.json`. The index is read
+ * tolerantly: a flat list of `{ app, branch }`, `{ apps: [{ app, branches: [...] }] }` or `{ apps: { app: { branch } } }`.
+ * Malformed entries are skipped; anything that is not an index is an empty list. A `mountUrl` the index carries is
+ * kept only when it is a safe mount path.
+ */
+export function parseMountIndex(raw: unknown): MountedApp[] {
+  const out: MountedApp[] = []
+  const add = (m: MountedApp | null) => {
+    if (m) out.push(m)
+  }
+  const flat = (list: unknown[]) => {
+    for (const item of list) {
+      if (!isObj(item)) continue
+      if (Array.isArray(item.branches)) {
+        for (const b of item.branches) {
+          if (typeof b === 'string') add(entry(item.app, b, {}))
+          else if (isObj(b)) add(entry(item.app, b.branch ?? b.name, b))
+        }
+      } else add(entry(item.app, item.branch, item))
+    }
+  }
+  if (Array.isArray(raw)) flat(raw)
+  else if (isObj(raw)) {
+    const apps = raw.apps ?? raw.entries
+    if (Array.isArray(apps)) flat(apps)
+    else if (isObj(apps)) {
+      for (const [app, branches] of Object.entries(apps)) {
+        if (!isObj(branches)) continue
+        for (const [branch, info] of Object.entries(branches)) add(entry(app, branch, isObj(info) ? info : {}))
+      }
+    }
+  }
+  return out
+}

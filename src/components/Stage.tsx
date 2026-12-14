@@ -1343,6 +1343,9 @@ export function Stage({
               <MenuHint>{MOD_KEY}V</MenuHint>
             </ContextMenuItem>
             <ContextMenuItem onSelect={onAddFrame}>{t('stage.newFrame')}</ContextMenuItem>
+            <ContextMenuItem onSelect={() => useStore.getState().setMountPickerOpen(true)}>
+              Insert Mounted Screen…
+            </ContextMenuItem>
           </ContextMenuContent>
         )}
       </ContextMenu>
