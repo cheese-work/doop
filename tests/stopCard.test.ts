@@ -5,6 +5,7 @@ import type { AgentTurnRequest } from '../server/agentModel.ts'
 const mocks = vi.hoisted(() => ({ pickModel: vi.fn() }))
 
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},

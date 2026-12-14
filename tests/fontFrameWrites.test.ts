@@ -6,6 +6,7 @@ import type { CustomFont } from '../shared/fonts'
    matters here. The stream idle sweep is a module-level interval, so the
    clock is faked before actions.ts loads. */
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
   saveToken: () => {},
   deleteToken: () => {},
   saveTask: () => {},

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 /* The queue mirrors into Postgres and broadcasts; this test only cares about
    which work a run claims. */
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},
