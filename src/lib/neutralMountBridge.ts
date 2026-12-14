@@ -1515,6 +1515,13 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         sendToMount(frameId, { type: 'host:setEnv', theme: st.env.theme, fontScale: st.env.fontScale })
       }
       sendToMount(frameId, { type: 'host:requestTree' })
+      /* A reload or a new build brings a new document, and the source held here is the old build's. Ask the
+         ready document for the current selection's source (or the file already open when nothing is selected);
+         the answer replaces the text, and an unsent draft is kept in the draft store, keyed by file. */
+      sendToMount(frameId, {
+        type: 'host:requestSource',
+        ...(st.selectedId ? { nodeId: st.selectedId } : st.source ? { filePath: st.source.filePath } : {}),
+      })
       return
     }
     case 'mount:state':

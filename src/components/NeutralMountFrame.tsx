@@ -68,17 +68,30 @@ export function parseStaticMountTarget(mountUrl: string): { dir: string; key: st
   }
 }
 
+/** The build revision of a mount frame: its `buildId` and how many times Refresh was pressed. Empty until either
+ *  moves, so the first load keeps its plain URLs. Every cached picture of the page (backdrop, snapshot, tile) is
+ *  keyed by it, so a new build or a Refresh can never show the old build's picture. */
+export function mountRevOf(frameId: string): string {
+  const st = useStore.getState().mountFrames[frameId]
+  return st && (st.buildId || st.reloadNonce) ? `${st.buildId ?? ''}.${st.reloadNonce ?? 0}` : ''
+}
+
+function backdropKeyFor(frameId: string, mountUrl: string, rev: string): string {
+  return `${frameId}|${mountUrl}|${rev}`
+}
+
 export function getMountBackdropUrl(frameId: string, mountUrl: string): string | null {
-  const cached = backdropCache.get(`${frameId}|${mountUrl}`)
+  const rev = mountRevOf(frameId)
+  const cached = backdropCache.get(backdropKeyFor(frameId, mountUrl, rev))
   if (cached) return cached
-  const staticUrl = staticBackdropUrlFor(mountUrl)
+  const staticUrl = staticBackdropUrlFor(mountUrl, rev)
   return staticUrl && staticBackdropProbe.get(staticUrl) === 'ok' ? staticUrl : null
 }
 
-function staticBackdropUrlFor(mountUrl: string): string | null {
+function staticBackdropUrlFor(mountUrl: string, rev = ''): string | null {
   const target = parseStaticMountTarget(mountUrl)
   if (!target) return null
-  return `${target.dir}snapshots/${encodeURIComponent(target.key)}.png`
+  return `${target.dir}snapshots/${encodeURIComponent(target.key)}.png${rev ? `?rev=${encodeURIComponent(rev)}` : ''}`
 }
 
 interface StaticTileSpec {
@@ -98,10 +111,11 @@ export function staticTileUrlFor(
   width: number,
   height: number,
   scale: number,
+  rev = '',
 ): string | null {
   const target = parseStaticMountTarget(mountUrl)
   if (!target) return null
-  return `${target.dir}tile?screen=${encodeURIComponent(target.key)}&x=${x}&y=${y}&w=${width}&h=${height}&scale=${scale}`
+  return `${target.dir}tile?screen=${encodeURIComponent(target.key)}&x=${x}&y=${y}&w=${width}&h=${height}&scale=${scale}${rev ? `&rev=${encodeURIComponent(rev)}` : ''}`
 }
 
 const STATIC_TILE_FROM_ZOOM = 0.8
@@ -125,7 +139,7 @@ function quantizedTileScale(zoom: number): number {
  * its static 2x backdrop at zoom (> 105% on constrained WebKit, > 220% on desktop, up to 1600%). Keeps
  * iPhone/Safari & unselected frames razor-sharp with zero Wasm/WebGL RAM on the client.
  */
-function useStaticZoomTile(
+export function useStaticZoomTile(
   mountUrl: string,
   surface: HTMLElement | null,
   frameX: number | undefined,
@@ -134,8 +148,11 @@ function useStaticZoomTile(
   height: number,
   enabled: boolean,
   minZoom: number,
+  rev: string,
 ): StaticTileSpec | null {
-  const [tile, setTile] = useState<StaticTileSpec | null>(null)
+  /* a tile belongs to the build revision it was fetched for: after a new build or a Refresh it is never shown */
+  const [tileState, setTileState] = useState<{ tile: StaticTileSpec | null; rev: string }>({ tile: null, rev })
+  const tile = tileState.rev === rev ? tileState.tile : null
   const reqUrlRef = useRef<string | null>(null)
   const activeCoverageRef = useRef<{ x: number; y: number; width: number; height: number; scale: number } | null>(null)
   useEffect(() => {
@@ -148,6 +165,10 @@ function useStaticZoomTile(
     if (!frameEl) return
     let alive = true
     let timer = 0
+    const setTile = (next: StaticTileSpec | null) => setTileState({ tile: next, rev })
+    /* a new build revision starts clean: the old coverage and any request still in flight must not answer for it */
+    reqUrlRef.current = null
+    activeCoverageRef.current = null
 
     const settle = () => {
       if (!alive) return
@@ -216,7 +237,7 @@ function useStaticZoomTile(
       const tw = x1 - x0
       const th = y1 - y0
       if (tw < 8 || th < 8) return
-      const nextUrl = staticTileUrlFor(mountUrl, x0, y0, tw, th, scale)
+      const nextUrl = staticTileUrlFor(mountUrl, x0, y0, tw, th, scale, rev)
       if (!nextUrl || reqUrlRef.current === nextUrl) return
       reqUrlRef.current = nextUrl
       const img = new Image()
@@ -254,7 +275,7 @@ function useStaticZoomTile(
       unsub()
       window.clearTimeout(timer)
     }
-  }, [mountUrl, surface, frameX, frameY, width, height, enabled, minZoom])
+  }, [mountUrl, surface, frameX, frameY, width, height, enabled, minZoom, rev])
   return enabled && surface && width > 0 && height > 0 ? tile : null
 }
 
@@ -895,19 +916,26 @@ export function NeutralMountFrame({
   const hasPlayback = useStore((s) => s.mountFrames[frameId]?.capabilities.includes('playback') ?? false)
   const isPaused = useStore((s) => s.mountFrames[frameId]?.playback.paused ?? false)
   const revision = useStore((s) => s.mountFrames[frameId]?.revision ?? 0)
+  /* the frame's identity (live and cold slots keep it across builds) and the key of its pictures, which moves with
+     the build revision so a new build or a Refresh starts from no backdrop, no static snapshot and no tile */
   const cacheKey = `${frameId}|${url}`
-  const staticUrl = staticBackdropUrlFor(url)
+  const buildId = useStore((s) => s.mountFrames[frameId]?.buildId ?? null)
+  const reloadNonce = useStore((s) => s.mountFrames[frameId]?.reloadNonce ?? 0)
+  const rev = buildId || reloadNonce ? `${buildId ?? ''}.${reloadNonce}` : ''
+  const backdropKey = backdropKeyFor(frameId, url, rev)
+  const staticUrl = staticBackdropUrlFor(url, rev)
   const [capturedBackdrop, setCapturedBackdrop] = useState<{ key: string; url: string | null }>(() => ({
-    key: cacheKey,
-    url: backdropCache.get(cacheKey) ?? (staticUrl && staticBackdropProbe.get(staticUrl) === 'ok' ? staticUrl : null),
+    key: backdropKey,
+    url:
+      backdropCache.get(backdropKey) ?? (staticUrl && staticBackdropProbe.get(staticUrl) === 'ok' ? staticUrl : null),
   }))
   const [probeBump, setProbeBump] = useState(0)
   void probeBump
-  const cachedForKey = backdropCache.get(cacheKey) ?? null
+  const cachedForKey = backdropCache.get(backdropKey) ?? null
   const staticProbeState = staticUrl ? staticBackdropProbe.get(staticUrl) : 'missing'
   const backdropUrl =
     cachedForKey ??
-    (capturedBackdrop.key === cacheKey ? capturedBackdrop.url : null) ??
+    (capturedBackdrop.key === backdropKey ? capturedBackdrop.url : null) ??
     (staticUrl && staticProbeState === 'ok' ? staticUrl : null)
   const staticPending = Boolean(staticUrl && !backdropUrl && staticProbeState === undefined)
   const [surface, setSurface] = useState<HTMLDivElement | null>(null)
@@ -916,14 +944,14 @@ export function NeutralMountFrame({
 
   /* Probe pre-rendered 2x server snapshot once per URL so overview loads in <100ms with zero Wasm boot and full icons. */
   useEffect(() => {
-    if (!staticUrl || backdropCache.get(cacheKey) || staticBackdropProbe.get(staticUrl) !== undefined) return
+    if (!staticUrl || backdropCache.get(backdropKey) || staticBackdropProbe.get(staticUrl) !== undefined) return
     let alive = true
     const img = new Image()
     img.onload = () => {
       if (!alive) return
       staticBackdropProbe.set(staticUrl, 'ok')
-      backdropCache.set(cacheKey, staticUrl)
-      setCapturedBackdrop({ key: cacheKey, url: staticUrl })
+      backdropCache.set(backdropKey, staticUrl)
+      setCapturedBackdrop({ key: backdropKey, url: staticUrl })
       setProbeBump((n) => n + 1)
     }
     img.onerror = () => {
@@ -935,7 +963,18 @@ export function NeutralMountFrame({
     return () => {
       alive = false
     }
-  }, [cacheKey, staticUrl])
+  }, [backdropKey, staticUrl])
+
+  /* the previous build's backdrop is dropped as soon as the revision moves, so it can never be shown again */
+  const prevBackdropKey = useRef(backdropKey)
+  useEffect(() => {
+    const prev = prevBackdropKey.current
+    prevBackdropKey.current = backdropKey
+    if (prev === backdropKey) return
+    const old = backdropCache.get(prev)
+    backdropCache.delete(prev)
+    if (old?.startsWith('blob:')) URL.revokeObjectURL(old)
+  }, [backdropKey])
 
   const constrainedWebKit = isConstrainedWebKit()
   const allowSelectedIframe = !constrainedWebKit || !backdropUrl
@@ -978,11 +1017,11 @@ export function NeutralMountFrame({
       () => {
         enqueueBackdropCapture(
           frameId,
-          cacheKey,
+          backdropKey,
           (nextUrl) => {
             if (!alive) return
             capturedRevision.current = revision
-            setCapturedBackdrop({ key: cacheKey, url: nextUrl })
+            setCapturedBackdrop({ key: backdropKey, url: nextUrl })
           },
           needsRefresh,
         )
@@ -993,7 +1032,7 @@ export function NeutralMountFrame({
       alive = false
       window.clearTimeout(timer)
     }
-  }, [register, ready, crop, backdropUrl, frameId, cacheKey, revision, constrainedWebKit, staticUrl])
+  }, [register, ready, crop, backdropUrl, frameId, backdropKey, revision, constrainedWebKit, staticUrl])
 
   /* Keep live Compose/mount iframes at constant 1x renderScale (= native DPR) across all zoom levels so
      Skia/Compose Density NEVER mutates on zoom (prevents text re-wrapping and font size jumps on zoom in/out).
@@ -1065,7 +1104,6 @@ export function NeutralMountFrame({
     }, 33)
     return () => window.clearInterval(timer)
   }, [register, selected, selectedNodeId, keepLiveIframe, ready, interact, frameId])
-  const buildId = useStore((s) => s.mountFrames[frameId]?.buildId ?? null)
   const iframeElRef = useRef<HTMLIFrameElement | null>(null)
   useMountBuildRefresh(frameId, url, register, iframeElRef)
   const ref = useCallback(
@@ -1091,7 +1129,7 @@ export function NeutralMountFrame({
   const showBackdropCover = Boolean(backdropUrl) && (!keepLiveIframe || !ready)
   const allowZoomTile =
     register && cropEnabled && !isHidden && !interact && !isHtmlVectorMount && (showBackdropCover || !constrainedWebKit)
-  const staticZoomTile = useStaticZoomTile(url, surface, x, y, width, height, allowZoomTile, minStaticTileZoom)
+  const staticZoomTile = useStaticZoomTile(url, surface, x, y, width, height, allowZoomTile, minStaticTileZoom, rev)
   const portalTileActive = Boolean(staticZoomTile && allowZoomTile && rawPortalTileActive)
   const showInlineBackdrop = showBackdropCover && !portalTileActive
   useEffect(() => {

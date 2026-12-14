@@ -366,6 +366,9 @@ export const FrameView = memo(function FrameView({
   /* a frame that declares a neutral extension mount is that live page, not a doop document */
   const mountUrl = useMountDetection(frame.id, frame.html)
   const frameKind = useFrameKind(frame.id, !!mountUrl)
+  /* the fallback backdrop is keyed by the build revision, so a new build or a Refresh must re-render it */
+  useStore((s) => s.mountFrames[frame.id]?.buildId ?? null)
+  useStore((s) => s.mountFrames[frame.id]?.reloadNonce ?? 0)
   /* Unified tools: Select (V) = inspect/select layers, Hand (H) = live interact inside mount frames.
      While in Hand (H) mode, hide all Select-mode inspection chrome (bounding boxes, rulers, popups, control bar)
      without clearing selection state, so pressing V restores the exact previous inspection instantly. */

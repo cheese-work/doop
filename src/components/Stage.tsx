@@ -706,7 +706,7 @@ export function Stage({
       if (!raf) raf = requestAnimationFrame(flush)
     }
     /* Block macOS trackpad / browser page pinch-zoom EVERYWHERE on the page (header, sidebars, toolbars)
-       so MBP touchpad pinch ALWAYS zooms only the canvas and never zooms Cooper UI chrome. */
+       so MBP touchpad pinch ALWAYS zooms only the canvas and never zooms the app chrome. */
     function onWindowCtrlWheel(e: WheelEvent) {
       if (!(e.ctrlKey || e.metaKey)) return
       e.preventDefault()
@@ -812,7 +812,7 @@ export function Stage({
       prev = null
       gesture.pinching = false
     }
-    /* Block macOS Safari & iOS Safari native page pinch-zoom (which ignores user-scalable=no and zooms Cooper UI chrome).
+    /* Block macOS Safari & iOS Safari native page pinch-zoom (which ignores user-scalable=no and zooms the app chrome).
        On macOS Safari desktop trackpad, gesturechange carries pinch scale -> route smoothly to canvas zoom! */
     let lastGestureScale = 1
     function onGestureStart(e: Event) {

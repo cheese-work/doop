@@ -505,16 +505,38 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     )
     await page.click('[data-testid="mount-source-reset"]')
     await page.click('[data-testid="mount-source-reset-confirm"]')
+    /* the reloaded build's editor is there, and holds exactly the original text: no editor at all is a failure */
     await page.waitForFunction(
       () =>
-        !(document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value.includes(
-          ' unsent',
-        ),
+        (document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value ===
+        'line one\nTitle line\nButton line\n',
     )
     expect(await mountDoc(() => JSON.parse(sessionStorage.getItem('lastSourceReset')!))).toMatchObject({
       type: 'host:reset',
       filePath: 'src/Title.txt',
     })
+  })
+
+  it('shows the new build’s source in the open Code tab after the mount reloads', async () => {
+    await selectFrame()
+    await page.click('[data-testid="mount-tab-code"]')
+    await page.waitForFunction(
+      () =>
+        (document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value ===
+        'line one\nTitle line\nButton line\n',
+    )
+    /* the next build says something else; a reset reloads the page as a new build would */
+    await page.click('[data-testid="mount-source-editor"]')
+    await page.keyboard.type(' unsent')
+    await mountDoc(() => sessionStorage.setItem('nextSourceText', 'new build\nTitle line v2\nButton line v2\n'))
+    await page.click('[data-testid="mount-source-reset"]')
+    await page.click('[data-testid="mount-source-reset-confirm"]')
+    await page.waitForFunction(
+      () =>
+        (document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value ===
+        'new build\nTitle line v2\nButton line v2\n',
+    )
+    await mountDoc(() => sessionStorage.removeItem('nextSourceText'))
   })
 
   it('widens the code inspector and gives the editor room', async () => {

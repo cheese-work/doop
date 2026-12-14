@@ -104,7 +104,7 @@ describe('mount UX regression suite', () => {
       kind: 'Text',
       bounds: { x: 16, y: 24, width: 200, height: 32 },
       props: {
-        title: { label: 'Title', group: 'text_layout', kind: 'text', value: 'Hello Cooper', editable: true },
+        title: { label: 'Title', group: 'text_layout', kind: 'text', value: 'Hello world', editable: true },
       },
     })
     expect(mountTextPropKey(titleNode)).toBe('title')
