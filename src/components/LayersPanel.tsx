@@ -14,12 +14,12 @@ import type { Frame } from '../../shared/types'
 import type { ComponentDef } from '../../shared/components'
 import { canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
 import {
-  cooperSelectorForNode,
-  isCooperSelector,
-  parseCooperNodeId,
+  externalRendererSelectorForNode,
+  isExternalRendererSelector,
+  parseExternalRendererNodeId,
   sourceRefBasename,
-  type CooperFrameState,
-} from '../lib/cooperUi'
+  type ExternalRendererFrameState,
+} from '../lib/externalRendererUi'
 import { layerPlacement } from '../lib/frameBridge'
 import { currentPageCanvas, usePageCanvas } from '../lib/pages'
 import { PagesPanel, sectionHeading } from './PagesPanel'
@@ -193,9 +193,9 @@ function targetOf(row: VisibleRow, place: DropPlace): DropTarget {
   return { selector: row.kind === 'frame' ? 'body' : row.node.selector, place }
 }
 
-function cooperLayerNodes(state: CooperFrameState): LayerNode[] {
+function externalRendererLayerNodes(state: ExternalRendererFrameState): LayerNode[] {
   return state.sourceRefs.map((ref) => ({
-    selector: cooperSelectorForNode(ref.nodeId),
+    selector: externalRendererSelectorForNode(ref.nodeId),
     tag: ref.composable,
     label: ref.composable,
     detail: `${sourceRefBasename(ref.file)}:${ref.line}`,
@@ -212,14 +212,18 @@ function visibleRows(
   frames: Frame[],
   query: string,
   expanded: Set<string>,
-  cooperFrames: Record<string, CooperFrameState>,
+  externalRendererFramesById: Record<string, ExternalRendererFrameState>,
   mountFrames: Record<string, MountFrameState>,
 ): VisibleRow[] {
   const rows: VisibleRow[] = []
   for (const frame of [...frames].reverse()) {
-    const cooper = cooperFrames[frame.id]
+    const externalFrame = externalRendererFramesById[frame.id]
     const mount = mountFrames[frame.id]
-    const baseTree = cooper ? cooperLayerNodes(cooper) : mount ? mountLayerNodes(mount.nodes) : frameTree(frame)
+    const baseTree = externalFrame
+      ? externalRendererLayerNodes(externalFrame)
+      : mount
+        ? mountLayerNodes(mount.nodes)
+        : frameTree(frame)
     const tree = query ? filterLayers(baseTree, query) : null
     if (query && !frame.name.toLowerCase().includes(query) && tree?.length === 0) continue
     const walk = (list: LayerNode[], depth: number, parentKey: string, dim: boolean) => {
@@ -231,7 +235,7 @@ function visibleRows(
       }
     }
     /* a standalone element is its one layer, at the root */
-    const standalone = cooper || mount ? null : standaloneSelector(frame)
+    const standalone = externalFrame || mount ? null : standaloneSelector(frame)
     const shape = standalone ? (tree ?? baseTree).find((n) => n.selector === standalone) : undefined
     if (standalone && shape) {
       const key = rowKey(frame.id, shape.selector)
@@ -289,7 +293,7 @@ export function LayersPanel({
   const libraryWaits = !readOnly && attention.unpublished + attention.updates > 0
   const pageCanvas = usePageCanvas()
   const frames = useMemo(() => pageCanvas?.frames ?? [], [pageCanvas])
-  const cooperFrames = useStore((s) => s.cooperFrames)
+  const externalRendererFramesById = useStore((s) => s.externalRendererFramesById)
   const mountFrames = useStore((s) => s.mountFrames)
   const selectedId = useStore((s) => s.selectedId)
   const selectedElement = useStore((s) => s.selectedElement)
@@ -364,8 +368,8 @@ export function LayersPanel({
 
   const q = query.trim().toLowerCase()
   const rows = useMemo(
-    () => visibleRows(frames, q, expanded, cooperFrames, mountFrames),
-    [frames, q, expanded, cooperFrames, mountFrames],
+    () => visibleRows(frames, q, expanded, externalRendererFramesById, mountFrames),
+    [frames, q, expanded, externalRendererFramesById, mountFrames],
   )
   useEffect(() => {
     rowsRef.current = rows
@@ -1011,8 +1015,8 @@ function NodeRow({
   const { frame, node } = row
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
   const isMountNode = isMountSelector(node.selector)
-  const isComposeNode = isCooperSelector(node.selector) || isMountNode
-  const composeNodeId = isComposeNode ? parseCooperNodeId(node.selector) : null
+  const isComposeNode = isExternalRendererSelector(node.selector) || isMountNode
+  const composeNodeId = isComposeNode ? parseExternalRendererNodeId(node.selector) : null
   const hasChildren = node.children.length > 0
   const component = useStore((s) =>
     node.componentId ? s.canvas?.components?.find((def) => def.id === node.componentId) : undefined,
@@ -1043,7 +1047,7 @@ function NodeRow({
       <ContextMenuTrigger asChild disabled={readOnly || isComposeNode}>
         <Row
           data-row-key={row.key}
-          data-testid={isMountNode ? 'mount-layer-row' : isComposeNode ? 'cooper-layer-row' : undefined}
+          data-testid={isMountNode ? 'mount-layer-row' : isComposeNode ? 'external-renderer-layer-row' : undefined}
           data-node-id={composeNodeId ?? (isMountNode ? (parseMountNodeId(node.selector) ?? undefined) : undefined)}
           depth={row.depth}
           drop={drop}

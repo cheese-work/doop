@@ -37,7 +37,7 @@ let root: Root
 
 beforeEach(() => {
   useStore.getState().setCanvas({ id: 'c1', name: 'Canvas', frames: [frame] } as Canvas)
-  useStore.setState({ cooperFrames: {} })
+  useStore.setState({ externalRendererFramesById: {} })
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -75,12 +75,16 @@ describe('CHE-12503 leading frame-kind icon', () => {
     const icon = icons[0]!
     const name = [...row.querySelectorAll('*')].find((e) => e.children.length === 0 && e.textContent === 'Home')!
     expect(icon.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(row.querySelector('[data-testid="mount-badge"], [data-testid="cooper-layers-frame-badge"]')).toBeNull()
+    expect(
+      row.querySelector('[data-testid="mount-badge"], [data-testid="external-renderer-layers-frame-badge"]'),
+    ).toBeNull()
   })
 
   it('Layers row of a Compose frame shows the cube', () => {
     useStore.setState({
-      cooperFrames: { f1: { sourceRefs: [], renderPngBase64: '', imageWidthPx: 412, imageHeightPx: 800 } as never },
+      externalRendererFramesById: {
+        f1: { sourceRefs: [], renderPngBase64: '', imageWidthPx: 412, imageHeightPx: 800 } as never,
+      },
     })
     act(() =>
       root.render(

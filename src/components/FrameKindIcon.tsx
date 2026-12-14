@@ -65,6 +65,6 @@ export function FrameKindIcon({
 
 /** Whether the frame renders through a Compose runtime (mounted or external renderer). */
 export function useFrameKind(frameId: string, mounted: boolean): FrameKind {
-  const external = useStore((s) => !!s.cooperFrames[frameId])
+  const external = useStore((s) => !!s.externalRendererFramesById[frameId])
   return mounted || external ? 'compose' : 'html'
 }

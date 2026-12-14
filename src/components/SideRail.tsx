@@ -10,6 +10,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { openSupportChat } from '../lib/posthog'
 import { PresenceFace } from './PeerAvatars'
 import { useT } from '../lib/i18n'
+import { useBuildInfo } from '../lib/buildInfo'
 
 const island = 'pointer-events-auto absolute z-[38]'
 /* docked, both islands share one full-height column instead */
@@ -52,6 +53,7 @@ export function SideRail({
   onRenameSelf: () => void
 }) {
   const t = useT()
+  const build = useBuildInfo()
   const setPanelTab = useStore((s) => s.setPanelTab)
   const openTab = (tab: PanelTab) => {
     setPanelTab(tab)
@@ -111,6 +113,11 @@ export function SideRail({
             <DropdownMenuItem onSelect={() => openSupportChat()}>
               <CommentIcon /> {t('canvas.contactSupport')}
             </DropdownMenuItem>
+            {build && (
+              <p className="px-2 py-1 font-mono text-caption text-ink-faint" title={build.commit}>
+                {build.label}
+              </p>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
         {!guest && (
