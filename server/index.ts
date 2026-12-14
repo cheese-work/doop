@@ -983,7 +983,7 @@ function loadFirst(canvasOf: (id: string) => string | undefined | Promise<string
       .catch(next)
   }
 }
-/* Cooper mounts hosted elsewhere (CHE-12850); behind the session gate above */
+/* Mounts hosted elsewhere (CHE-12850); behind the session gate above */
 app.use('/api/mounts', mountProxy)
 app.use(
   '/api/canvases/:id',

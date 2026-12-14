@@ -266,7 +266,7 @@ const schema = {
   MULTICA_WEB_URL: str({ default: undefined }),
   /* G4: the bearer token Multica sends to GET /api/service/design-attestations/:id; unset = route answers 503 */
   DOOP_ATTESTATION_READ_TOKEN: secret(32)({ default: undefined }),
-  /* CHE-12850: origin of the Cooper mount host (e.g. http://x99:18900) that /api/mounts/* proxies to;
+  /* CHE-12850: origin of the mount host (e.g. http://x99:18900) that /api/mounts/* proxies to;
      unset = the route answers 404 `mounts not configured` */
   MOUNT_UPSTREAM_URL: origin({ default: undefined }),
   /* time to first byte, and idle time between bytes, before the mount proxy answers 502 */

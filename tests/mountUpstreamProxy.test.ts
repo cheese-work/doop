@@ -10,7 +10,7 @@ import { Client, startServer, type Server } from './harness.ts'
 
 /**
  * /api/mounts/* reverse proxy (CHE-12850): a real Doop server in front of a real
- * upstream (a stand-in for the X99 Cooper mount host), exercised over HTTP.
+ * upstream (a stand-in for the X99 mount host), exercised over HTTP.
  */
 
 const VIDEO = Buffer.from('0123456789abcdefghijklmnopqrstuvwxyz')

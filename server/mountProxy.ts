@@ -4,7 +4,7 @@ import express from 'express'
 import { env } from './env.ts'
 
 /**
- * /api/mounts/* reverse proxy (CHE-12850): Cooper Compose Wasm mounts live on a build host
+ * /api/mounts/* reverse proxy (CHE-12850): Compose Wasm mounts live on a build host
  * (X99); production Doop (C00) serves them to signed-in users only. Mounted behind the /api
  * session gate in server/index.ts, so nothing here sees an unauthenticated request.
  *
