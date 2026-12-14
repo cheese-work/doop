@@ -26,7 +26,7 @@ import { CanvasComments, type CanvasComposeAt } from './CanvasComments'
 import { placeComposer } from '../lib/composerPlacement'
 import { isCanvasComment, type CanvasComment } from '../../shared/comments'
 import { elementIdSelector, isElementId } from '../../shared/elementId'
-import { canvasPages } from '../../shared/pages'
+import { canvasPages, framePageId } from '../../shared/pages'
 import { FlowOverlay } from './FlowOverlay'
 import { PrototypeOverlay } from './PrototypeOverlay'
 import { GhostFrames } from './GhostFrames'
@@ -46,6 +46,7 @@ import { Toolbar, ToolbarButton, ToolbarDivider, ToolbarHighlight } from './ui/t
 import { ZoomControls } from './ZoomControls'
 import { Tooltip } from './ui/tooltip'
 import {
+  ArrowToolIcon,
   BoxIcon,
   CircleIcon,
   CommentIcon,
@@ -153,6 +154,7 @@ const TOOL_ICONS: Record<Tool, React.ReactNode> = {
   hand: <HandIcon />,
   zoom: <ZoomInIcon />,
   comment: <CommentIcon />,
+  arrow: <ArrowToolIcon />,
   rectangle: <BoxIcon />,
   circle: <CircleIcon />,
   path: <VectorIcon />,
@@ -314,6 +316,7 @@ export const Stage = memo(function Stage({
   }, [setViewport])
   const canvas = usePageCanvas()
   const activePageId = useStore((s) => s.activePageId)
+  const offPageMounts = useOffPageMounts()
   /* a page with a colour of its own paints the stage, dots in its contrast */
   const paper = usePaper()
   const select = useStore((s) => s.select)
@@ -1345,7 +1348,7 @@ export const Stage = memo(function Stage({
                     ? ZOOM_CURSOR[altHeld ? 'out' : 'in']
                     : tool === 'comment'
                       ? COMMENT_CURSOR
-                      : isDrawingTool(tool)
+                      : isDrawingTool(tool) || tool === 'arrow'
                         ? tool === 'text'
                           ? 'cursor-text! [&_:not([data-comment-ui]_*)]:cursor-text!'
                           : tool === 'path'
@@ -1397,7 +1400,12 @@ export const Stage = memo(function Stage({
             >
               <ZoomChromeSync worldRef={worldRef} selectedChromeRef={selectedChromeRef} frames={canvas?.frames} />
               <FrameLabelLayer.Provider value={labelLayer}>
-                <FrameStack frames={canvas?.frames ?? []} layoutZoom={layoutZoom} culled={culledFrames} />
+                <FrameStack
+                  frames={canvas?.frames ?? []}
+                  offPage={offPageMounts}
+                  layoutZoom={layoutZoom}
+                  culled={culledFrames}
+                />
               </FrameLabelLayer.Provider>
               <div ref={overlayChromeRef} className="contents">
                 <GhostFrames />
@@ -1486,7 +1494,9 @@ export const Stage = memo(function Stage({
                   <ToolbarButton
                     aria-label={t(entry.label)}
                     aria-pressed={tool === entry.id}
-                    className="relative z-[1] hover:bg-transparent aria-pressed:text-ink"
+                    /* 36px wide on a phone: eight tools plus the mode switch must fit
+                        a 390px screen, and 36px is still a comfortable touch target */
+                    className="relative z-[1] hover:bg-transparent aria-pressed:text-ink max-sm:min-w-9"
                     onClick={() => setTool(entry.id)}
                   >
                     {TOOL_ICONS[entry.id]}
@@ -1598,6 +1608,22 @@ function byCreation(a: Frame, b: Frame) {
   return a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 }
 
+const NO_FRAMES: Frame[] = []
+
+/** Mount frames on the canvas's other pages, for the keep-alive pool (FrameStack). */
+export function useOffPageMounts(): Frame[] {
+  const canvas = useStore((s) => s.canvas)
+  const activePageId = useStore((s) => s.activePageId)
+  return useMemo(() => {
+    if (!canvas) return NO_FRAMES
+    const pages = canvasPages(canvas)
+    if (pages.length < 2) return NO_FRAMES
+    const active = activePageId ?? pages[0]!.id
+    const found = canvas.frames.filter((f) => framePageId(canvas, f) !== active && detectMountUrl(f.html) !== null)
+    return found.length ? found : NO_FRAMES
+  }, [canvas, activePageId])
+}
+
 /** The page's frames, `frames` in paint order (back to front, as the store
  *  keeps them). They mount in creation order and stack by z-index: moving
  *  an iframe in the DOM reloads it, so a restack must not move any. The
@@ -1605,29 +1631,44 @@ function byCreation(a: Frame, b: Frame) {
  *  marquee) stay above every frame. */
 export const FrameStack = memo(function FrameStack({
   frames,
+  offPage = NO_FRAMES,
   layoutZoom,
   culled,
 }: {
   frames: Frame[]
+  /** mount frames of the canvas's other pages: kept alive, hidden, so coming back to their page reloads nothing */
+  offPage?: Frame[]
   layoutZoom: number
   /** frames that hold no iframe (see frameCulling); null until first layout measurement */
   culled: ReadonlySet<string> | null
 }) {
-  const mounted = useMemo(() => [...frames].sort(byCreation), [frames])
+  /* one creation order across every page, so a page switch never moves an iframe in the DOM */
+  const mounted = useMemo(() => [...frames, ...offPage].sort(byCreation), [frames, offPage])
+  const onPage = useMemo(() => new Set(frames.map((f) => f.id)), [frames])
   const rank = useMemo(() => new Map(frames.map((f, i) => [f.id, i + 1])), [frames])
-  /* a hidden mount frame keeps its live page (and so its state) up to the keep-alive cap: hiding
-     must not make the next Show reload it */
+  /* a hidden mount frame keeps its live page (and so its state) up to the keep-alive cap: hiding, or
+     leaving its page, must not make the next Show reload it */
   const [pool, setPool] = useState(EMPTY_KEEP_ALIVE)
-  const nextPool = reduceKeepAlive(
-    pool,
-    frames.map((f) => ({ id: f.id, hidden: !!f.hidden, mount: detectMountUrl(f.html) !== null })),
-  )
+  const nextPool = reduceKeepAlive(pool, [
+    ...frames.map((f) => ({ id: f.id, hidden: !!f.hidden, mount: detectMountUrl(f.html) !== null })),
+    ...offPage.map((f) => ({ id: f.id, hidden: true, mount: true })),
+  ])
   if (nextPool !== pool) setPool(nextPool)
   const kept = new Set(nextPool.alive)
   const seen = new Set(nextPool.seen)
   return (
     <div className="absolute top-0 left-0 isolate">
       {mounted.map((f) => {
+        const off = !onPage.has(f.id)
+        if (off) {
+          /* another page's frame: only a mount that is kept holds anything, and it is the one FrameView it had */
+          return seen.has(f.id) && kept.has(f.id) ? (
+            <Fragment key={f.id}>
+              <FrameView frame={f} layoutZoom={layoutZoom} mounted={false} hidden />
+              {false}
+            </Fragment>
+          ) : null
+        }
         const isMounted = culled !== null && !culled.has(f.id)
         const frameLayoutZoom = isMounted || frames.length <= 8 || !f.html ? layoutZoom : 1
         return seen.has(f.id) ? (

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveCanvas: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},
@@ -57,7 +58,7 @@ function setup(pages = 6) {
   const canvas = store.createCanvas('soft delete test', OWNER)
   const button = blankComponent({ name: 'Button', by: 'Tester' })
   store.saveComponent(canvas.id, button)
-  const buttonMain = actions.createFrame(canvas.id, { name: 'Button main', html: '' }, actor)!
+  const buttonMain = actions.createFrame(canvas.id, { name: 'Button main', html: '' }, actor, { kind: 'new' })!
   actions.updateFrame(
     buttonMain.id,
     {
@@ -70,7 +71,7 @@ function setup(pages = 6) {
   )
   const card = blankComponent({ name: 'Card', by: 'Tester' })
   store.saveComponent(canvas.id, card)
-  const cardMain = actions.createFrame(canvas.id, { name: 'Card main', html: '' }, actor)!
+  const cardMain = actions.createFrame(canvas.id, { name: 'Card main', html: '' }, actor, { kind: 'new' })!
   actions.updateFrame(
     cardMain.id,
     {
@@ -82,7 +83,7 @@ function setup(pages = 6) {
     actor,
   )
   const frames = Array.from({ length: pages }, (_, index) => {
-    const frame = actions.createFrame(canvas.id, { name: `Page ${index}`, html: '' }, actor)!
+    const frame = actions.createFrame(canvas.id, { name: `Page ${index}`, html: '' }, actor, { kind: 'new' })!
     const body =
       index % 2 === 0
         ? `<doop-use component="Button" label="Go ${index}"></doop-use><p>text ${index}</p>`
@@ -163,7 +164,7 @@ describe('deleting a component', () => {
     const main = /<button[\s\S]*?<\/button>/.exec(framed(buttonMain.id))![0]
     deleteComponent(canvas.id, 'Button', actor)
     const definition = current(canvas.id, button.id)
-    const fresh = actions.createFrame(canvas.id, { name: 'Pasted', html: '' }, actor)!
+    const fresh = actions.createFrame(canvas.id, { name: 'Pasted', html: '' }, actor, { kind: 'new' })!
     actions.updateFrame(fresh.id, { html: doc(`${main.replace('Buy', 'Sell')}<p>pasted</p>`) }, actor)
     expect(current(canvas.id, button.id)).toBe(definition)
     expect(framed(fresh.id)).toContain('Sell')
@@ -263,7 +264,7 @@ describe('importing a component built from a deleted one', () => {
     expect(card.template).toContain(`component="${source.button.id}"`)
     expect(framed(card.mainFrameId!)).toContain('Inside')
     expect(framed(card.mainFrameId!)).toContain('class="btn"')
-    const page = actions.createFrame(target.id, { name: 'Page', html: '' }, actor)!
+    const page = actions.createFrame(target.id, { name: 'Page', html: '' }, actor, { kind: 'new' })!
     actions.updateFrame(page.id, { html: doc('<doop-use component="Card" title="Mine"></doop-use>') }, actor)
     expect(framed(page.id)).toContain('Mine')
     expect(framed(page.id)).toContain('Inside')

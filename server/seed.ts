@@ -41,6 +41,7 @@ function seedWelcomeCanvas() {
 </body></html>`,
     },
     'seed',
+    { kind: 'new' },
   )
 
   store.createFrame(
@@ -79,6 +80,7 @@ function seedWelcomeCanvas() {
 </body></html>`,
     },
     'seed',
+    { kind: 'new' },
   )
 
   console.log(`⟡ seeded demo canvas ${canvas.id}`)

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveCanvas: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},
@@ -29,7 +30,7 @@ function canvasWithButton() {
   const canvas = store.createCanvas('unicode', 'owner-unicode')
   const def = blankComponent({ name: 'Buton', by: 'Tester' })
   store.saveComponent(canvas.id, def)
-  const main = actions.createFrame(canvas.id, { name: 'Buton main', html: '' }, actor)!
+  const main = actions.createFrame(canvas.id, { name: 'Buton main', html: '' }, actor, { kind: 'new' })!
   actions.updateFrame(
     main.id,
     { html: doc(`<button ${COMPONENT_ATTR}="${def.id}"><span data-doop-prop="label">Aç</span></button>`) },
@@ -41,7 +42,7 @@ function canvasWithButton() {
 describe('a frame with a Turkish capital dotted I', () => {
   it('expands every <doop-use>, those after the character included', () => {
     const { canvas, def } = canvasWithButton()
-    const page = actions.createFrame(canvas.id, { name: 'Sayfa', html: '' }, actor)!
+    const page = actions.createFrame(canvas.id, { name: 'Sayfa', html: '' }, actor, { kind: 'new' })!
     actions.updateFrame(
       page.id,
       {

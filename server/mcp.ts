@@ -2,6 +2,7 @@ import { env } from './env.ts'
 import { resolveAgentBrand } from '../shared/agentBrand.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
 import { SourceRefSchema } from '../shared/comments.ts'
+import { DEFAULT_COMPILE_TOOL_NAME, extraCompileToolNames, registerMountCompileTool } from './mountCompile.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
@@ -1255,7 +1256,7 @@ export function buildMcpServer(
     {
       title: 'Read comments',
       description:
-        'Read comments and replies on a canvas, newest first, including author, text, parentId thread links, optional sourceRef native source location, and claim/failure/resolution metadata. An element comment carries its frameId, its elementId (the data-doop-id attribute of the element in the frame HTML) and an HTML snippet from when it was left; a comment on a frame as a whole has no elementId and x, y (design px from the frame top-left) where it was left; a canvas comment is pinned to a point on the canvas instead and carries pageId, x and y (world coordinates) with no frame. Includes resolved comments by default so complete conversations remain readable; set include_resolved to false for unresolved comments only. Returns the retained comment history (up to 100 entries per canvas), not an archive. Reading does not claim feedback or comments, or mark them resolved.',
+        'Read comments and replies on a canvas, newest first, including author, text, parentId thread links, optional sourceRef native source location, optional annotation (how a designer drew the comment onto a mount frame, in frame design px, see below), and claim/failure/resolution metadata. An element comment carries its frameId, its elementId (the data-doop-id attribute of the element in the frame HTML) and an HTML snippet from when it was left; a comment on a frame as a whole has no elementId and x, y (design px from the frame top-left) where it was left; a canvas comment is pinned to a point on the canvas instead and carries pageId, x and y (world coordinates) with no frame. An annotation has kind "layer" (the designer selected one layer: nodeId, label, bounds, sourceRef = its Kotlin file:line), "rect" (a box drawn over a region: rect {x,y,width,height} plus overlappingNodes, every layer the box touches, each with nodeId, name and sourceRef) or "arrow" (an arrow from `from` to `to`: targetNode is the deepest layer at the tip, with nodeId, name and sourceRef). Read overlappingNodes / targetNode.sourceRef to find the Kotlin the designer means; the coordinates are exact. Includes resolved comments by default so complete conversations remain readable; set include_resolved to false for unresolved comments only. Returns the retained comment history (up to 100 entries per canvas), not an archive. Reading does not claim feedback or comments, or mark them resolved.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -1936,7 +1937,9 @@ export function buildMcpServer(
       const targetPageId = pageId ?? defaultWritePageId(target)
       if (!targetPageId) return err(NO_OPEN_PAGE)
       await warmReconEvidence(target, targetPageId, writeContextFor(actor))
-      const frame = actions.createFrame(canvas_id, { name, pageId: targetPageId, html, x, y, width, height }, actor)
+      const frame = actions.createFrame(canvas_id, { name, pageId: targetPageId, html, x, y, width, height }, actor, {
+        kind: 'new',
+      })
       if (!frame) return noCanvas(canvas_id)
       const canvas = store.getCanvas(canvas_id)
       const summary = {
@@ -2496,6 +2499,10 @@ export function buildMcpServer(
       }
     },
   )
+
+  /* the gate under its neutral name, and under any name the deployment configures for an integration's skills */
+  for (const name of [DEFAULT_COMPILE_TOOL_NAME, ...extraCompileToolNames(env.MOUNT_COMPILE_TOOL_NAMES)])
+    registerMountCompileTool(server, { err, text }, { name })
 
   server.registerTool(
     'search_icons',

@@ -207,6 +207,10 @@ export interface MountFrameState {
   highlightComponentId: string | null
   /** the component the Inspector is drilled into (edits there are shared across its instances) */
   componentId: string | null
+  /** the build the hosted mount last reported in its `meta.json`; the iframe reloads with `?v=<buildId>` when it advances */
+  buildId?: string | null
+  /** bumped by the toolbar's Refresh: the mount reloads even when its build has not moved */
+  reloadNonce?: number
 }
 
 export type MountToHost =
@@ -318,7 +322,7 @@ export function sanitizeBadge(v: unknown): MountBadge | null {
 
 /* ---- detection ---- */
 
-/** The mount URL a frame's HTML declares, or null. Only http(s) URLs count. */
+/** The mount URL a frame's HTML declares, or null. Only http(s) URLs and Doop's own same-origin `/api/mounts/` proxy count. */
 export function detectMountUrl(html: string | undefined | null): string | null {
   if (!html || !html.includes(MOUNT_META_NAME)) return null
   for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
@@ -327,6 +331,12 @@ export function detectMountUrl(html: string | undefined | null): string | null {
     const content = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag)
     const url = (content?.[1] ?? content?.[2] ?? '').trim()
     if (/^https?:\/\/[^\s"'<>]+$/i.test(url)) return url
+    /* the same-origin proxy: no dot segments, so it cannot climb out of /api/mounts/ onto Doop's own API */
+    if (
+      /^\/api\/mounts\/[^\s"'<>\\]+$/i.test(url) &&
+      !/(?:^|[/=?&#])(?:\.|%2e){1,2}(?:[/?#]|$)/i.test(url.split('?')[0]!)
+    )
+      return url
   }
   return null
 }
@@ -1287,6 +1297,28 @@ function withComponents(st: MountFrameState, components: MountComponent[]): Part
     highlightComponentId: has(st.highlightComponentId) ? st.highlightComponentId : null,
     componentId: has(st.componentId) ? st.componentId : null,
   }
+}
+
+/**
+ * The mount page is about to reload (a new build, or the toolbar's Refresh): its tree counter starts over, so the
+ * old tree and revision go and the new page's first `mount:tree` (revision 1) is accepted rather than dropped as
+ * older than the last one. The pick (`selectedId`, the canvas selection) stays and is matched to a node of the new tree; `selectedNode` goes until it is.
+ */
+export function resetMountForReload(frameId: string, patch: Partial<MountFrameState> = {}): void {
+  const store = useStore.getState()
+  if (!store.mountFrames[frameId]) return
+  store.patchMountFrame(frameId, {
+    ...patch,
+    ready: false,
+    revision: -1,
+    nodes: [],
+    /* the old node is the old build's: it is matched again by `selectedId` when the new tree arrives, and a layer
+       the rebuild removed or renamed must not keep its selection box */
+    selectedNode: null,
+    hoverId: null,
+    hoverBounds: null,
+    inlineEdit: null,
+  })
 }
 
 /** Apply one validated mount message to the store. */
