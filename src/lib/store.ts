@@ -295,6 +295,9 @@ interface State {
   /** true when another frame holds an unsent note; that frame is selected again so the note is in
    *  front of the designer, and the caller drops its gesture */
   refocusHeldDraft(forFrameId: string): boolean
+  /** true while any frame, this one included, holds an unsent note: a way to start another note
+   *  (a frame title) is closed. Another holder is selected again so its note is in front. */
+  draftHeldFor(forFrameId: string): boolean
   /** an element picked by the user — on the frame surface or in the Layers
    *  rail: selects it and opens its properties panel; picking nothing clears
    *  the selection and closes the panel */
@@ -791,6 +794,12 @@ export const useStore = create<State>((set, get) => ({
     const holder = get().heldDraftFrameId
     if (!holder || holder === forFrameId) return false
     get().select(holder)
+    return true
+  },
+  draftHeldFor: (forFrameId) => {
+    const holder = get().heldDraftFrameId
+    if (!holder) return false
+    if (holder !== forFrameId) get().select(holder)
     return true
   },
   setHoveredLayer: (hoveredLayer) =>

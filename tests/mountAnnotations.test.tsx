@@ -706,6 +706,59 @@ describe('annotating a mount frame', () => {
       expect(draftArrow()).not.toBeNull()
     })
 
+    const title = (n: number) => container.querySelectorAll<HTMLElement>('[data-frame-title]')[n]!
+    const press = (el: HTMLElement) =>
+      act(
+        () =>
+          void el.dispatchEvent(
+            new PointerEvent('pointerdown', {
+              bubbles: true,
+              button: 0,
+              pointerId: 1,
+              isPrimary: true,
+              pointerType: 'mouse',
+            }),
+          ),
+      )
+
+    it("a click on A's or B's title while A has an unsent note keeps A's text and shape", async () => {
+      act(() => useStore.getState().setTool('comment'))
+      press(title(0))
+      expect(typed()).toBe('Note on A')
+      expect(draftArrow()).not.toBeNull()
+      press(title(1))
+      expect(useStore.getState().selectedIds).toEqual(['mf'])
+      expect(typed()).toBe('Note on A')
+      expect(draftArrow()).not.toBeNull()
+      expect(container.querySelectorAll('textarea')).toHaveLength(1)
+      await post('Note on A')
+      expect(addComment).toHaveBeenCalledTimes(1)
+      expect(addComment.mock.calls[0]![0]).toBe('mf')
+      expect(addComment.mock.calls[0]![1]).toMatchObject({ x: 300, y: 400, annotation: { kind: 'arrow' } })
+      /* posted: the titles work again */
+      press(title(1))
+      expect(useStore.getState().selectedIds).toEqual(['mg'])
+      expect(container.querySelectorAll('textarea')).toHaveLength(1)
+      expect(typed()).toBe('')
+    })
+
+    it('titles leave a note set aside behind a thread alone, and work after it is discarded', () => {
+      act(() => useStore.getState().setComments([saved]))
+      act(() => void container.querySelector<HTMLElement>('[title^="Designer: thread on A"]')!.click())
+      act(() => useStore.getState().setTool('comment'))
+      press(title(0))
+      press(title(1))
+      expect(useStore.getState().selectedIds).toEqual(['mf'])
+      act(() => void container.querySelector<HTMLElement>('[title^="Designer: thread on A"]')!.click())
+      expect(typed()).toBe('Note on A')
+      expect(draftArrow()).not.toBeNull()
+      act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+      expect(container.querySelector('textarea')).toBeNull()
+      press(title(1))
+      expect(useStore.getState().selectedIds).toEqual(['mg'])
+      expect(container.querySelectorAll('textarea')).toHaveLength(1)
+    })
+
     it('B works after A discards its note with Escape', () => {
       act(() => useStore.getState().setTool('comment'))
       act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
@@ -800,6 +853,120 @@ describe('many layers and a turned frame', () => {
         overlappingNodes: Array.from({ length: 5001 }, (_, i) => ({ nodeId: `n${i}`, name: 'N' })),
       }).success,
     ).toBe(false)
+  })
+
+  describe('a Rectangle drag across two mount frames', () => {
+    const A: Frame = FRAME
+    const B: Frame = { ...FRAME, id: 'mg', name: 'Mounted settings', x: 700 }
+    let container: HTMLDivElement
+    let root: Root
+    function Stage() {
+      const ref = useRef<HTMLDivElement>(null as unknown as HTMLDivElement)
+      const drawing = useCanvasDrawing(ref)
+      return (
+        <div ref={ref} data-testid="stage" onPointerDown={drawing.onPointerDown}>
+          {drawing.preview}
+        </div>
+      )
+    }
+    const typed = () => container.querySelector<HTMLTextAreaElement>('textarea')?.value
+    const ptr = (type: string, x: number, y: number) =>
+      new PointerEvent(type, {
+        bubbles: true,
+        button: 0,
+        clientX: x,
+        clientY: y,
+        pointerId: 1,
+        isPrimary: true,
+        pointerType: 'mouse',
+      })
+    function rectangle(from: [number, number], to: [number, number]) {
+      const stage = container.querySelector<HTMLElement>('[data-testid="stage"]')!
+      vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        top: 0,
+        right: 2000,
+        bottom: 1000,
+        width: 2000,
+        height: 1000,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      })
+      act(() => useStore.getState().setTool('rectangle'))
+      act(() => void stage.dispatchEvent(ptr('pointerdown', ...from)))
+      act(() => void window.dispatchEvent(ptr('pointermove', ...to)))
+      act(() => void window.dispatchEvent(ptr('pointerup', ...to)))
+    }
+    /* B's design (30,110)-(90,150) is world (730,160)-(790,200) */
+    const ON_B: [[number, number], [number, number]] = [
+      [730, 160],
+      [790, 200],
+    ]
+
+    beforeEach(() => {
+      addComment.mockClear()
+      useStore.getState().setCanvas({ id: 'c', name: 'C', frames: [A, B], createdAt: 1, updatedAt: 1 })
+      useStore.getState().setComments([])
+      useStore.getState().setTool('select')
+      useStore.getState().select('mf')
+      container = document.createElement('div')
+      document.body.appendChild(container)
+      root = createRoot(container)
+      act(() =>
+        root.render(
+          <TooltipProvider>
+            <Stage />
+            <FrameView frame={A} layoutZoom={1} />
+            <FrameView frame={B} layoutZoom={1} />
+          </TooltipProvider>,
+        ),
+      )
+      for (const id of ['mf', 'mg'])
+        act(() => useStore.getState().setMountFrame(id, { ...emptyMountState(URL_), ready: true, nodes: [ROOT] }))
+    })
+    afterEach(() => {
+      act(() => root.unmount())
+      container.remove()
+    })
+
+    it("never selects B or opens a box on it while A has an unsent note, and works once A's note is gone", () => {
+      /* A's note: a box drawn over A */
+      rectangle([130, 140], [190, 170])
+      expect(useStore.getState().selectedIds).toEqual(['mf'])
+      const ta = container.querySelector<HTMLTextAreaElement>('textarea')!
+      expect(ta).not.toBeNull()
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+      act(() => {
+        setter.call(ta, 'Note on A')
+        ta.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      const requests: unknown[] = []
+      const unsubscribe = useStore.subscribe((s, prev) => {
+        if (s.mountAnnotationRequest && s.mountAnnotationRequest !== prev.mountAnnotationRequest)
+          requests.push(s.mountAnnotationRequest)
+      })
+      const selections: string[][] = []
+      const unsubscribeSelect = useStore.subscribe((s, prev) => {
+        if (s.selectedIds !== prev.selectedIds) selections.push(s.selectedIds)
+      })
+      rectangle(...ON_B)
+      unsubscribe()
+      unsubscribeSelect()
+      /* B was never selected and never asked for a composer */
+      expect(requests).toEqual([])
+      expect(selections.flat()).not.toContain('mg')
+      expect(useStore.getState().selectedIds).toEqual(['mf'])
+      expect(typed()).toBe('Note on A')
+      expect(container.querySelectorAll('textarea')).toHaveLength(1)
+      /* A discards its note: B can start one */
+      act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+      expect(container.querySelector('textarea')).toBeNull()
+      rectangle(...ON_B)
+      expect(useStore.getState().selectedIds).toEqual(['mg'])
+      expect(typed()).toBe('')
+      expect(container.querySelectorAll('textarea')).toHaveLength(1)
+    })
   })
 
   describe('a Rectangle drag over a turned mount frame', () => {

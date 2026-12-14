@@ -426,6 +426,9 @@ export const FrameView = memo(function FrameView({
          surface opens the composer on the element under the pointer */
       e.stopPropagation()
       e.preventDefault()
+      /* one unsent note at a time: a press that would start another (a frame's title included)
+         brings the holding frame's note back and starts nothing */
+      if (s.draftHeldFor(frame.id)) return
       if (!s.selectedIds.includes(frame.id)) select(frame.id)
       if (probeOnClick) {
         const at = designOffset(e, frame.rotation)
