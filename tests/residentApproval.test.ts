@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
    about the approval the tool leaves behind, so both are stubbed, and so is the name lookup. */
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveFrame: () => {},
   saveFrameNow: async () => {},
   saveCanvas: () => {},
@@ -54,7 +55,9 @@ beforeEach(() => {
   canvasId = store.createCanvas('approval', 'kevin').id
   /* made by a person: an agent's new frame plays back first, and approval waits for that */
   const person = actions.resolveActor({ name: 'Kevin', kind: 'user' })
-  frameId = actions.createFrame(canvasId, { name: 'Home', width: 390, height: 844, html, x: 0, y: 0 }, person)!.id
+  frameId = actions.createFrame(canvasId, { name: 'Home', width: 390, height: 844, html, x: 0, y: 0 }, person, {
+    kind: 'new',
+  })!.id
 })
 
 describe('the resident agent sets approval', () => {

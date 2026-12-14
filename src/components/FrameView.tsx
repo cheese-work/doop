@@ -23,6 +23,8 @@ import { loadPathEdit, type PathEditSource } from '../lib/pathEditing'
 import { currentPageCanvas } from '../lib/pages'
 import { noteFrameDocument, registerFrameWindow, requestFrame, unregisterFrameWindow } from '../lib/frameBridge'
 import { api } from '../lib/api'
+import { mountCommentHit } from '../lib/mountComment'
+import { commentPayload } from '../lib/commentPayload'
 import { copyElementLink } from '../lib/elementLink'
 import { sendWs } from '../lib/ws'
 import { throttle } from '../lib/throttle'
@@ -42,6 +44,7 @@ import { TextFormatToolbar } from './TextFormatToolbar'
 import type { TextFormatState } from '../lib/richText'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/context-menu'
 import { DEFAULT_ROLE_ID } from '../../shared/agents'
+import { framePageId } from '../../shared/pages'
 import { posthog } from '../lib/posthog'
 import { isResidentLimit } from './TeamAllowance'
 import { CommentComposer, CommentPin, CommentThread } from './CommentPopovers'
@@ -72,7 +75,6 @@ import {
   turnedDropRect,
   unrotatePoint,
 } from '../../shared/frameRotation'
-import { framePageId } from '../../shared/pages'
 import { sizeLabel, type ResizeHandle } from '../lib/elementResize'
 import { withFontFaces } from '../../shared/fonts'
 import { withWebFontLinks } from '../../shared/webFonts'
@@ -611,8 +613,15 @@ export const FrameView = memo(function FrameView({
         for (const g of group) {
           const src = frames.find((f) => f.id === g.id)
           if (!src) continue
+          const canvas = useStore.getState().canvas
+          const sourcePage = canvas ? framePageId(canvas, src) : src.pageId
           api
-            .createFrame(src.canvasId, { name: src.name, html: src.html, rotation: src.rotation, ...g.orig })
+            .createFrame(
+              src.canvasId,
+              { name: src.name, html: src.html, rotation: src.rotation, ...g.orig },
+              /* an Alt-drag copy: the new frame's page inherits the authors of the page it was copied from */
+              sourcePage ? [{ canvasId: src.canvasId, pageId: sourcePage }] : undefined,
+            )
             .then((f) => {
               /* a gesture called off takes its copy back, however late the
                  copy arrives; one that finished keeps it, as an undo step */
@@ -1351,7 +1360,18 @@ export const FrameView = memo(function FrameView({
 
   function probeAt(x: number, y: number, intent: ProbeIntent = 'toolbar') {
     if (mountUrl) {
-      const at = mountInteract || intent === 'comment' ? null : frameHitPoint(x, y, frame.width, frame.height)
+      if (intent === 'comment') {
+        /* pin to the deepest layer of the mount's tree under the click, with its Kotlin source location;
+           a click on no layer comments on the frame at the point */
+        if (mountInteract) return
+        closeElementPopovers()
+        const nodes = useStore.getState().mountFrames[frame.id]?.nodes ?? []
+        setProbe(mountCommentHit(nodes, { x, y }, frame.width, frame.height) ?? frameCommentHit(x, y))
+        setComposePrefill('')
+        setComposing(true)
+        return
+      }
+      const at = mountInteract ? null : frameHitPoint(x, y, frame.width, frame.height)
       if (at) sendToMount(frame.id, { type: 'host:hitTest', x: at.x, y: at.y, mode: 'select' })
       return
     }
@@ -2707,17 +2727,7 @@ export const FrameView = memo(function FrameView({
                             /* Keep the clicked point until the element moves. If the
                              element cannot be found in saved HTML, use a frame pin. */
                             return api
-                              .addComment(frame.id, {
-                                ...(anchor.sourceRef ? {} : { selector: anchor.selector }),
-                                ...(anchor.elementId ? { elementId: anchor.elementId } : {}),
-                                ...(anchor.sourceRef ? { sourceRef: anchor.sourceRef } : {}),
-                                ...(anchor.annotation ? { annotation: anchor.annotation } : {}),
-                                snippet: anchor.snippet,
-                                text,
-                                x: anchor.point?.x ?? anchor.rect.x,
-                                y: anchor.point?.y ?? anchor.rect.y,
-                                ...(anchor.sourceRef ? {} : { elementOrigin: { x: anchor.rect.x, y: anchor.rect.y } }),
-                              })
+                              .addComment(frame.id, commentPayload(anchor, text))
                               .then(() => {
                                 posthog.capture('element_comment_created')
                                 /* the composer (and an annotation's shape) closes only once the

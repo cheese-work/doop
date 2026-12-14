@@ -3,6 +3,7 @@ import type { Actor } from '../shared/types'
 
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},
@@ -53,7 +54,7 @@ async function canvasWith(components: Record<string, string>) {
 }
 
 function write(canvasId: string, body: string) {
-  const frame = actions.createFrame(canvasId, { name: 'Screen', html: page(body) }, agent)!
+  const frame = actions.createFrame(canvasId, { name: 'Screen', html: page(body) }, agent, { kind: 'new' })!
   return { html: store.getFrame(frame.id)!.html, notes: componentWriteNotes(frame) }
 }
 
@@ -98,7 +99,7 @@ describe('a <doop-use> that would render nothing', () => {
 
   it('leaves an open one alone mid-stream, until the stream is done', async () => {
     const canvasId = await canvasWith({ Header: '<header class="hd"><b data-doop-prop="brand">Keep</b></header>' })
-    const frame = actions.createFrame(canvasId, { name: 'Stream' }, agent)!
+    const frame = actions.createFrame(canvasId, { name: 'Stream' }, agent, { kind: 'new' })!
     actions.appendFrameHtml(frame.id, '<html><head></head><body><doop-use component="Header" brand="Acme">', agent, {
       start: true,
     })
@@ -139,7 +140,7 @@ describe('a <doop-use> that would render nothing', () => {
     const canvasId = await canvasWith({ Badge: '<span class="badge" data-doop-prop="label">New</span>' })
     const def = store.getComponents(canvasId).find((component) => component.name === 'Badge')!
     store.saveComponent(canvasId, { ...def, template: '' })
-    const frame = actions.createFrame(canvasId, { name: 'Stream' }, agent)!
+    const frame = actions.createFrame(canvasId, { name: 'Stream' }, agent, { kind: 'new' })!
     actions.appendFrameHtml(frame.id, '<html><head></head><body><doop-use component="Badge"></doop-use>', agent, {
       start: true,
     })

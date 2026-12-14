@@ -2,6 +2,7 @@ import { env } from './env.ts'
 import { resolveAgentBrand } from '../shared/agentBrand.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
 import { SourceRefSchema } from '../shared/comments.ts'
+import { DEFAULT_COMPILE_TOOL_NAME, extraCompileToolNames, registerMountCompileTool } from './mountCompile.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
@@ -1936,7 +1937,9 @@ export function buildMcpServer(
       const targetPageId = pageId ?? defaultWritePageId(target)
       if (!targetPageId) return err(NO_OPEN_PAGE)
       await warmReconEvidence(target, targetPageId, writeContextFor(actor))
-      const frame = actions.createFrame(canvas_id, { name, pageId: targetPageId, html, x, y, width, height }, actor)
+      const frame = actions.createFrame(canvas_id, { name, pageId: targetPageId, html, x, y, width, height }, actor, {
+        kind: 'new',
+      })
       if (!frame) return noCanvas(canvas_id)
       const canvas = store.getCanvas(canvas_id)
       const summary = {
@@ -2496,6 +2499,10 @@ export function buildMcpServer(
       }
     },
   )
+
+  /* the gate under its neutral name, and under any name the deployment configures for an integration's skills */
+  for (const name of [DEFAULT_COMPILE_TOOL_NAME, ...extraCompileToolNames(env.MOUNT_COMPILE_TOOL_NAMES)])
+    registerMountCompileTool(server, { err, text }, { name })
 
   server.registerTool(
     'search_icons',

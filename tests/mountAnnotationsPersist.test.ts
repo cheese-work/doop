@@ -129,6 +129,31 @@ describe('mount annotations: REST → PGlite → MCP', () => {
     expect(byId.get(plain.id)?.annotation).toBeUndefined()
   }, 90_000)
 
+  it("keeps a mounted layer's selector, source snippet and annotation together from REST to MCP", async () => {
+    const ref = { ...REF, selector: 'mount:n-button' }
+    const res = await owner.post(`/api/frames/${frameId}/comments`, {
+      text: 'taller',
+      snippet: 'ui/Buttons.kt:42',
+      x: 30,
+      y: 110,
+      sourceRef: ref,
+      annotation: { ...LAYER, sourceRef: ref },
+    })
+    expect(res.status).toBe(200)
+    const created = (await res.json()) as ElementComment
+    expect(created.snippet).toBe('ui/Buttons.kt:42')
+    expect(created.sourceRef?.selector).toBe('mount:n-button')
+    expect(created.annotation).toEqual({ ...LAYER, sourceRef: ref })
+    expect([created.x, created.y]).toEqual([30, 110])
+    const read = (await mcp(server.base, key, { canvas_id: canvasId, frame_id: frameId })).find(
+      (c) => c.id === created.id,
+    )
+    expect(read?.snippet).toBe('ui/Buttons.kt:42')
+    expect(read?.sourceRef?.selector).toBe('mount:n-button')
+    expect(read?.annotation).toEqual({ ...LAYER, sourceRef: ref })
+    expect([read?.x, read?.y]).toEqual([30, 110])
+  }, 60_000)
+
   it('keeps the last sourceRef of a box over 150 layers from REST to MCP', async () => {
     const overlappingNodes = Array.from({ length: 150 }, (_, i) => ({
       nodeId: `n-${i}`,
