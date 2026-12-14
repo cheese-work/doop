@@ -47,6 +47,16 @@ const RESPONSE_HEADERS = [
 const MOUNT_PREFIX = '/api/mounts'
 const METHODS = new Set(['GET', 'HEAD', 'POST'])
 
+export const MOUNT_IMMUTABLE_CACHE = 'public, max-age=31536000, immutable'
+/** `engine-3f9a1c2b.wasm`, `index.4e5d6f7a8b.js`, or webpack `658820f72b4617efb380.wasm`: a content-hashed asset. */
+const HASHED_ASSET = /^(?:.*[-.][A-Za-z0-9_]{8,}|[0-9a-f]{16,})\.(?:wasm|m?js|css)$/i
+
+function isHashedAsset(target: string): boolean {
+  const path = target.split('?')[0] ?? ''
+  const last = path.slice(path.lastIndexOf('/') + 1)
+  return HASHED_ASSET.test(last)
+}
+
 /** A backslash or a control character, which a proxy and an upstream may read differently. */
 function unsafe(text: string) {
   for (let i = 0; i < text.length; i++) {
@@ -142,7 +152,15 @@ mountProxy.use((req, res) => {
       res.status(status)
       for (const [name, value] of Object.entries(headersFrom(upstreamRes.headers, RESPONSE_HEADERS)))
         res.set(name, value)
-      if (!upstreamRes.headers['cache-control']) res.set('Cache-Control', 'private')
+      if ((req.method === 'GET' || req.method === 'HEAD') && status < 400 && isHashedAsset(target)) {
+        res.set('Cache-Control', MOUNT_IMMUTABLE_CACHE)
+      } else if (!upstreamRes.headers['cache-control']) {
+        res.set('Cache-Control', 'private')
+      }
+      if (req.method === 'HEAD') {
+        upstreamRes.resume()
+        return res.end()
+      }
       upstreamRes.on('error', () => res.destroy())
       upstreamRes.pipe(res)
     },

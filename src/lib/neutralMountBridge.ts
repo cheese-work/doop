@@ -6,7 +6,7 @@
  * property results; the host asks for a tree, hit tests, selection and property edits. The host knows
  * nothing about what is mounted.
  */
-import { MOUNT_META_NAME, isSafeMountPath } from '../../shared/mountApps'
+import { MOUNT_META_NAME } from '../../shared/mountApps'
 import type { LayerNode } from './layers'
 import { useStore } from './store'
 import { mountDraftKey, useMountDrafts } from './mountDrafts'
@@ -323,7 +323,7 @@ export function sanitizeBadge(v: unknown): MountBadge | null {
 
 /* ---- detection ---- */
 
-/** The mount URL a frame's HTML declares, or null. Only http(s) URLs and same-origin `/api/mounts/…` paths count. */
+/** The mount URL a frame's HTML declares, or null. Only http(s) URLs and Doop's own same-origin `/api/mounts/` proxy count. */
 export function detectMountUrl(html: string | undefined | null): string | null {
   if (!html || !html.includes(MOUNT_META_NAME)) return null
   for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
@@ -331,7 +331,13 @@ export function detectMountUrl(html: string | undefined | null): string | null {
     if ((name?.[1] ?? name?.[2]) !== MOUNT_META_NAME) continue
     const content = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag)
     const url = (content?.[1] ?? content?.[2] ?? '').trim()
-    if (/^https?:\/\/[^\s"'<>]+$/i.test(url) || isSafeMountPath(url)) return url
+    if (/^https?:\/\/[^\s"'<>]+$/i.test(url)) return url
+    /* the same-origin proxy: no dot segments, so it cannot climb out of /api/mounts/ onto Doop's own API */
+    if (
+      /^\/api\/mounts\/[^\s"'<>\\]+$/i.test(url) &&
+      !/(?:^|[/=?&#])(?:\.|%2e){1,2}(?:[/?#]|$)/i.test(url.split('?')[0]!)
+    )
+      return url
   }
   return null
 }

@@ -6,11 +6,19 @@ import type { Frame } from '../shared/types'
 
 interface Harness {
   seed: (frame: Frame) => void
+  seedPages: (a: Frame, b: Frame) => void
+  setPage: (id: string) => void
+  seedMany: (frames: Frame[]) => void
   setHidden: (hidden: boolean) => void
   setMounted: (mounted: boolean) => void
   snapshotSize: (frameId: string, scale: number) => Promise<number | null>
 }
-type HarnessWindow = Window & { mountHarness: Harness; __mountNode?: Element | null; __loads?: number }
+type HarnessWindow = Window & {
+  __boot?: { firstReadyMs: number | null; framesAtFirstReady: number | null; readyMs: number[] }
+  mountHarness: Harness
+  __mountNode?: Element | null
+  __loads?: number
+}
 
 /* The real path: the app's own Stage frame stack in Chromium around a live iframe that speaks doop-mount/v1.
    Hiding a mount frame must keep the same iframe element and the same page (no reload, no shimmer). */
@@ -127,5 +135,95 @@ describe.skipIf(!findBrowserPath())('hidden mount frames stay alive', { timeout:
     })
     const size = await page.evaluate(() => (window as unknown as HarnessWindow).mountHarness.snapshotSize('f', 2))
     expect(size).toBeGreaterThan(50)
+  })
+  it('switching Page 1 -> Page 2 -> Page 1 keeps the very same iframe: no reload, no new mount:ready', async () => {
+    const plain: Frame = { ...frame(''), id: 'g', name: 'Plain', html: '<div>plain</div>' }
+    await page.evaluate(
+      (a, b) => (window as unknown as HarnessWindow).mountHarness.seedPages(a, b),
+      frame(fixtureUrl('neutralMountPage.html')) as never,
+      plain as never,
+    )
+    await page.waitForFunction(() => {
+      const el = document.querySelector<HTMLIFrameElement>('[data-testid="neutral-extension-mount"]')
+      return !!(el?.contentWindow as (Window & { pageLoadId?: number }) | null)?.pageLoadId
+    })
+    const before = await pageLoadId()
+    await page.evaluate(() => {
+      const w = window as unknown as HarnessWindow
+      const el = document.querySelector('[data-testid="neutral-extension-mount"]')
+      w.__mountNode = el
+      w.__loads = 0
+      el?.addEventListener('load', () => (w.__loads = (w.__loads ?? 0) + 1))
+    })
+
+    await page.evaluate(() => (window as unknown as HarnessWindow).mountHarness.setPage('p2'))
+    await page.waitForFunction(() => {
+      const el = document.querySelector<HTMLIFrameElement>('[data-testid="neutral-extension-mount"]')
+      const log = (el?.contentWindow as unknown as { playbackLog?: { paused?: boolean }[] })?.playbackLog ?? []
+      return log.at(-1)?.paused === true
+    })
+    const away = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="neutral-extension-mount"]')!
+      const wrapper = el.closest('[aria-hidden="true"]')
+      return {
+        same: el === (window as unknown as HarnessWindow).__mountNode,
+        hidden: wrapper ? getComputedStyle(wrapper).visibility : null,
+      }
+    })
+    expect(away).toEqual({ same: true, hidden: 'hidden' })
+
+    /* the way back: same element in the same rAF, resumed, within 100 ms */
+    const back = await page.evaluate(
+      () =>
+        new Promise<{ ms: number; same: boolean; visibility: string }>((resolve) => {
+          const t0 = performance.now()
+          ;(window as unknown as HarnessWindow).mountHarness.setPage('p1')
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              const el = document.querySelector('[data-testid="neutral-extension-mount"]')!
+              resolve({
+                ms: performance.now() - t0,
+                same: el === (window as unknown as HarnessWindow).__mountNode,
+                visibility: getComputedStyle(el).visibility,
+              })
+            }),
+          )
+        }),
+    )
+    expect(back.same).toBe(true)
+    expect(back.visibility).toBe('visible')
+    expect(back.ms).toBeLessThan(100)
+    await page.waitForFunction(() => {
+      const el = document.querySelector<HTMLIFrameElement>('[data-testid="neutral-extension-mount"]')
+      const log = (el?.contentWindow as unknown as { playbackLog?: { paused?: boolean }[] })?.playbackLog ?? []
+      return log.at(-1)?.paused === false
+    })
+    expect(await page.evaluate(() => (window as unknown as HarnessWindow).__loads)).toBe(0)
+    /* the very same page: it never booted again, so it never said mount:ready again */
+    expect(await pageLoadId()).toBe(before)
+    expect(await page.evaluate(() => document.querySelectorAll('[data-testid="neutral-extension-mount"]').length)).toBe(
+      1,
+    )
+  })
+  it('boots eight mounts one after another: the first is ready in under 5 s with no sibling started yet', async () => {
+    const many = Array.from({ length: 8 }, (_, i) => ({
+      ...frame(fixtureUrl('neutralMountPage.html')),
+      id: `m${i}`,
+      x: i * 420,
+    }))
+    /* a cold page: no mount has been ready yet, so the queue opens one slot only */
+    await page.goto(fixtureUrl('neutralMount.html'))
+    await page.waitForFunction(() => typeof (window as unknown as HarnessWindow).mountHarness === 'object')
+    await page.evaluate((fs) => (window as unknown as HarnessWindow).mountHarness.seedMany(fs), many as never)
+    await page.waitForFunction(() => ((window as unknown as HarnessWindow).__boot?.readyMs.length ?? 0) === 8, {
+      timeout: 30_000,
+    })
+    const boot = await page.evaluate(() => (window as unknown as HarnessWindow).__boot!)
+    expect(boot.firstReadyMs).toBeLessThan(5000)
+    /* the others waited for a slot: only the first frame's iframe existed when it said ready */
+    expect(boot.framesAtFirstReady).toBe(1)
+    expect(await page.evaluate(() => document.querySelectorAll('[data-testid="neutral-extension-mount"]').length)).toBe(
+      8,
+    )
   })
 })
