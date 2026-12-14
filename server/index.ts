@@ -124,6 +124,7 @@ import { communityRouter, parseListing, publishableFrames } from './community.ts
 import { automationsRouter, startScheduler } from './automations.ts'
 import { startMcpTokenPrune } from './mcpTokens.ts'
 import { integrationsRouter, relayDesktopCallback } from './integrations.ts'
+import { mountProxy } from './mountProxy.ts'
 import { extensions } from './extensions.ts'
 import * as workspaces from './workspaces.ts'
 import { uploadCap } from './entitlements.ts'
@@ -983,6 +984,8 @@ function loadFirst(canvasOf: (id: string) => string | undefined | Promise<string
       .catch(next)
   }
 }
+/* Mounts hosted elsewhere (CHE-12850); behind the session gate above */
+app.use('/api/mounts', mountProxy)
 app.use(
   '/api/canvases/:id',
   loadFirst((id) => id),
