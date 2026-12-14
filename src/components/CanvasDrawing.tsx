@@ -6,6 +6,8 @@ import { visibleGuides } from '../lib/guides'
 import { snapPointToGuides } from '../lib/snap'
 import { isTypingTarget } from '../lib/keys'
 import { useT } from '../lib/i18n'
+import { rectOnFrame } from '../lib/mountAnnotations'
+import { currentPageCanvas } from '../lib/pages'
 import { usePaper } from '../lib/paper'
 import {
   defaultDrawing,
@@ -26,6 +28,18 @@ interface Draft {
   drawing: Drawing
   target: DrawingTarget
   typing?: boolean
+  /** where the press began: the drag's own diagonal, which the normalized box has lost */
+  start?: Point
+}
+
+/** The two ends of a drag's diagonal: the box corner nearest the press, and the one opposite it. */
+function dragDiagonal(d: Drawing, start: Point | undefined): [Point, Point] {
+  const atLeft = !start || Math.abs(start.x - d.x) <= Math.abs(start.x - (d.x + d.width))
+  const atTop = !start || Math.abs(start.y - d.y) <= Math.abs(start.y - (d.y + d.height))
+  return [
+    { x: atLeft ? d.x : d.x + d.width, y: atTop ? d.y : d.y + d.height },
+    { x: atLeft ? d.x + d.width : d.x, y: atTop ? d.y + d.height : d.y },
+  ]
 }
 
 /** Stage owns the pointer capture, including presses over a frame's shield.
@@ -59,6 +73,21 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement>) {
       cancel()
       useStore.getState().setTool('select')
       if (drawing.tool === 'text' && !drawing.text?.trim()) return
+      const mountFrameId = current.target.mountFrameId
+      if (mountFrameId) {
+        /* a rectangle over a mount frame is a callout, not an element:
+           the frame opens its comment composer on the box */
+        const frame = currentPageCanvas()?.frames.find((f) => f.id === mountFrameId)
+        /* another frame holds an unsent note: it comes back, and this box does not start a new one */
+        if (frame && !useStore.getState().refocusHeldDraft(frame.id)) {
+          /* the drag is in world px; a turned frame's design px are the world turned back about its centre */
+          const [from, to] = dragDiagonal(drawing, current.start)
+          const rect = rectOnFrame(from, to, frame)
+          useStore.getState().select(frame.id)
+          useStore.getState().requestMountAnnotation({ frameId: frame.id, gesture: { kind: 'rect', rect } })
+        }
+        return
+      }
       void saveDrawing(drawing, current.target)
     },
     [cancel],
@@ -230,7 +259,7 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement>) {
     }
     cancel()
     const drawTool: DrawingTool = tool
-    setDraft({ target, drawing: drawingBounds(tool, start, start) })
+    setDraft({ target, drawing: drawingBounds(tool, start, start), start })
     const el = e.currentTarget
     const pointerId = e.pointerId
     el.setPointerCapture(pointerId)
@@ -240,6 +269,7 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement>) {
       setDraft({
         target: target!,
         drawing: drawingBounds(drawTool, start, snappedWorld(ev), ev.shiftKey),
+        start,
       })
     }
     function up(ev: PointerEvent) {
@@ -251,7 +281,7 @@ export function useCanvasDrawing(stage: RefObject<HTMLDivElement>) {
       cleanup.current?.()
       cleanup.current = null
       if (drawing.width < 1 || drawing.height < 1) return cancel()
-      setDraft({ target: target!, drawing, typing: tool === 'text' })
+      setDraft({ target: target!, drawing, typing: tool === 'text', start })
       if (tool !== 'text') finish()
     }
     function cancelled(ev: PointerEvent) {
@@ -326,6 +356,8 @@ function DrawingPreview({
   const t = useT()
   const paper = usePaper()
   const d = draft.drawing
+  /* over a mount frame the rectangle is a see-through callout */
+  const mountCallout = !!draft.target.mountFrameId
   const ink = drawingInk(draft.target, paper.tone)
   if (draft.typing)
     return (
@@ -414,6 +446,7 @@ function DrawingPreview({
       </svg>
     )
   }
+  if (mountCallout) return <MountCalloutPreview draft={draft} />
   return (
     <div
       className="pointer-events-none absolute z-20 [box-shadow:0_0_0_calc(1px/var(--zoom,1))_var(--brand)]"
@@ -426,5 +459,32 @@ function DrawingPreview({
         borderRadius: d.tool === 'circle' ? '50%' : 0,
       }}
     />
+  )
+}
+
+/** The callout a Rectangle drag will leave on a mount frame, drawn as the frame will hold it:
+ *  the drag's diagonal turned back into the frame, then the whole turned with the frame. */
+function MountCalloutPreview({ draft }: { draft: Draft }) {
+  const frame = useStore((s) => s.canvas?.frames.find((f) => f.id === draft.target.mountFrameId))
+  if (!frame) return null
+  const [from, to] = dragDiagonal(draft.drawing, draft.start)
+  const box = rectOnFrame(from, to, frame)
+  return (
+    <div
+      className="pointer-events-none absolute z-20"
+      style={{
+        left: frame.x,
+        top: frame.y,
+        width: frame.width,
+        height: frame.height,
+        transform: frame.rotation ? `rotate(${frame.rotation}deg)` : undefined,
+      }}
+    >
+      <div
+        data-mount-callout-preview=""
+        className="absolute [box-shadow:0_0_0_calc(1px/var(--zoom,1))_var(--brand)]"
+        style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
+      />
+    </div>
   )
 }

@@ -22,6 +22,7 @@ import type {
   DeletedPage,
   FrameApproval,
   SnapshotFrame,
+  CommentAnnotation,
   SourceRef,
 } from '../../shared/types.ts'
 import type { AutomationRunState, AutomationTrigger, Schedule, Step } from '../../shared/automations.ts'
@@ -588,6 +589,8 @@ export const comments = pgTable(
     elementId: text('element_id'),
     elementOrigin: jsonb('element_origin').$type<{ x: number; y: number }>(),
     sourceRef: jsonb('source_ref').$type<SourceRef>(),
+    /* how the comment was drawn onto a mount frame (layer / rectangle / arrow); null on every older row */
+    annotation: jsonb('annotation').$type<CommentAnnotation>(),
     selector: text('selector'),
     snippet: text('snippet').notNull(),
     pageId: text('page_id'),

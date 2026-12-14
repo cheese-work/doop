@@ -523,8 +523,15 @@
     {
       "idx": 75,
       "version": "7",
-      "when": 1797181024000,
-      "tag": "0075_frame_external_preview",
+      "when": 1797253821002,
+      "tag": "0075_comment_annotation",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1797253822000,
+      "tag": "0076_frame_external_preview",
       "breakpoints": true
     }
   ]

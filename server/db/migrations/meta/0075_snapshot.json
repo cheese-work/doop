@@ -1,5 +1,5 @@
 {
-  "id": "5bc7cbf6-6054-4575-ab5f-1967a00ad40e",
+  "id": "9c4e66d9-9212-494b-a0bd-e5c11e3a48da",
   "prevId": "f357fb5c-afc4-4a81-a915-0e47ff22a2c0",
   "version": "7",
   "dialect": "postgresql",
@@ -1220,6 +1220,12 @@
         },
         "source_ref": {
           "name": "source_ref",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "annotation": {
+          "name": "annotation",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
@@ -2577,12 +2583,6 @@
         "hidden": {
           "name": "hidden",
           "type": "boolean",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "external_preview_id": {
-          "name": "external_preview_id",
-          "type": "text",
           "primaryKey": false,
           "notNull": false
         },

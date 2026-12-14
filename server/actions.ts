@@ -22,7 +22,7 @@ import type { FrameOrigin, PurgeLease } from './store.ts'
 import type { PurgeReceipt } from './db/purge.ts'
 import * as persist from './db/persist.ts'
 import * as thumbs from './thumbs.ts'
-import { colorFor, type SourceRef } from '../shared/types.ts'
+import { colorFor, type CommentAnnotation, type SourceRef } from '../shared/types.ts'
 import type { AgentBrand } from '../shared/agentBrand.ts'
 import type { StackWrite } from '../shared/frameStack.ts'
 import {
@@ -42,6 +42,7 @@ import { SnapshotError, capturePage, compareFrames, sameState, signature, stateO
 import {
   FRAME_COMMENT_SELECTOR,
   isCanvasComment,
+  parseOptionalAnnotation,
   parseOptionalSourceRef,
   trimComments,
   type CommentAnchorInput,
@@ -812,6 +813,7 @@ type CommentAnchor =
       point?: { x: number; y: number }
       elementOrigin?: { x: number; y: number }
       sourceRef?: SourceRef
+      annotation?: CommentAnnotation
     }
   | { pageId: string; x: number; y: number }
 
@@ -826,6 +828,8 @@ export interface FrameAnchorInput {
   y?: unknown
   elementOrigin?: unknown
   sourceRef?: unknown
+  /** how the comment was drawn onto a mount frame; validated, dropped when malformed */
+  annotation?: unknown
 }
 
 export const MAX_ELEMENT_SELECTOR_CHARS = 1_000
@@ -943,10 +947,13 @@ async function frameAnchor(frame: Frame, input: FrameAnchorInput, by: string): P
       : undefined
   const parsedSourceRef = parseOptionalSourceRef(input.sourceRef)
   const sourceRef = parsedSourceRef.ok ? parsedSourceRef.value : undefined
+  const parsedAnnotation = parseOptionalAnnotation(input.annotation)
+  const annotation = parsedAnnotation.ok ? parsedAnnotation.value : undefined
   const placement = {
     ...(point ? { point } : {}),
     ...(elementOrigin ? { elementOrigin } : {}),
     ...(sourceRef ? { sourceRef } : {}),
+    ...(annotation ? { annotation } : {}),
   }
   const snippet = String(input.snippet ?? '').slice(0, 400)
   const selector = String(input.selector ?? '').trim()
@@ -962,7 +969,15 @@ async function frameAnchor(frame: Frame, input: FrameAnchorInput, by: string): P
     const stamped = await ensureElementId(frame.id, selector, by, snippet || undefined)
     if (stamped) return { frame: stamped.frame, elementId: stamped.id, snippet, ...placement }
   }
-  return { frame, snippet: '', ...(point ? { point } : {}), ...(sourceRef ? { sourceRef } : {}) }
+  /* a native anchor (a mount layer, a rendered preview) has no HTML to stamp, but its snippet (`File.kt:line`) is what
+     an agent reads, so it stays; an element that could not be found keeps none */
+  return {
+    frame,
+    snippet: sourceRef ? snippet : '',
+    ...(point ? { point } : {}),
+    ...(sourceRef ? { sourceRef } : {}),
+    ...(annotation ? { annotation } : {}),
+  }
 }
 
 export async function addElementComment(
@@ -984,7 +999,10 @@ export async function addElementComment(
  *  carry is absent, so a moved comment sheds its old frame, element or page. */
 function anchorFields(
   anchor: CommentAnchor,
-): Pick<ElementComment, 'frameId' | 'elementId' | 'snippet' | 'pageId' | 'x' | 'y' | 'elementOrigin' | 'sourceRef'> {
+): Pick<
+  ElementComment,
+  'frameId' | 'elementId' | 'snippet' | 'pageId' | 'x' | 'y' | 'elementOrigin' | 'sourceRef' | 'annotation'
+> {
   if ('frame' in anchor) {
     return {
       frameId: anchor.frame.id,
@@ -993,6 +1011,7 @@ function anchorFields(
       ...anchor.point,
       ...(anchor.elementOrigin ? { elementOrigin: anchor.elementOrigin } : {}),
       ...(anchor.sourceRef ? { sourceRef: anchor.sourceRef } : {}),
+      ...(anchor.annotation ? { annotation: anchor.annotation } : {}),
     }
   }
   return { snippet: '', pageId: anchor.pageId, x: anchor.x, y: anchor.y }
@@ -1163,6 +1182,8 @@ async function moveThread(
       elementId: _elementId,
       elementOrigin: _elementOrigin,
       sourceRef: _sourceRef,
+      /* a moved pin leaves the shape it was drawn with behind */
+      annotation: _annotation,
       pageId: _pageId,
       x: _x,
       y: _y,
