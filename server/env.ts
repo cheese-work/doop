@@ -271,6 +271,8 @@ const schema = {
   MOUNT_UPSTREAM_URL: origin({ default: undefined }),
   /* time to first byte, and idle time between bytes, before the mount proxy answers 502 */
   MOUNT_UPSTREAM_TIMEOUT_MS: int(1)({ default: 30_000 }),
+  /* the same bound for POST /api/mounts/compile-check, where a Gradle compile can stay silent for over a minute */
+  MOUNT_COMPILE_TIMEOUT_MS: int(1)({ default: 90_000 }),
   LINEAR_API_URL: str({ default: 'https://api.linear.app/graphql' }),
   LINEAR_TOKEN_URL: str({ default: 'https://api.linear.app/oauth/token' }),
   SLACK_CLIENT_ID: str({ default: undefined }),

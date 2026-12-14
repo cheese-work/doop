@@ -66,6 +66,17 @@ beforeAll(async () => {
         return res.end(VIDEO)
       }
       if (req.url === '/hang') return // never answers
+      if (req.url === '/slow' || req.url === '/compile-check') {
+        // silent for longer than the ordinary bound, shorter than the compile bound
+        return void setTimeout(() => {
+          res.writeHead(200, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ ok: true, path: req.url }))
+        }, 1500)
+      }
+      if (req.url === '/apps/demo/feature%2Fx/meta.json' || req.url === '/apps/demo/main/meta.json') {
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' })
+        return res.end(JSON.stringify({ app: 'demo', branch: 'main' }))
+      }
       if (req.url === '/redirect') {
         res.writeHead(302, { Location: 'http://evil.example/' })
         return res.end()
@@ -149,10 +160,23 @@ describe('/api/mounts upstream proxy', () => {
     expect(res.headers.get('content-range')).toBe('bytes 0-15/36')
     expect(res.headers.get('accept-ranges')).toBe('bytes')
     expect(res.headers.get('content-type')).toBe('video/mp4')
+    expect(res.headers.get('cache-control')).toBe('public, max-age=60')
     expect(Buffer.from(await res.arrayBuffer()).toString()).toBe('0123456789abcdef')
     expect(seen).toHaveLength(1)
     expect(seen[0]!.url).toBe('/media/clip.mp4?v=1')
     expect(seen[0]!.headers.range).toBe('bytes=0-15')
+  })
+
+  it('serves a nested apps/<app>/<branch>/meta.json, an encoded branch slash included, with its Cache-Control', async () => {
+    seen = []
+    const res = await user.get('/api/mounts/apps/demo/main/meta.json')
+    expect(res.status).toBe(200)
+    expect(res.headers.get('cache-control')).toBe('no-cache')
+    expect(await res.json()).toEqual({ app: 'demo', branch: 'main' })
+    expect(seen[0]!.url).toBe('/apps/demo/main/meta.json')
+    const encoded = await user.get('/api/mounts/apps/demo/feature%2Fx/meta.json')
+    expect(encoded.status).toBe(200)
+    expect(seen[1]!.url).toBe('/apps/demo/feature%2Fx/meta.json')
   })
 
   it('keeps the session cookie away from the upstream and marks the response private when it set no policy', async () => {
@@ -218,6 +242,26 @@ describe('/api/mounts upstream proxy', () => {
       expect(await res.json()).toEqual({ error: 'mount upstream unavailable' })
     } finally {
       down.stop()
+    }
+  }, 70_000)
+
+  it('gives POST /api/mounts/compile-check the longer bound while other routes keep the ordinary one', async () => {
+    // test intervals: ordinary 500 ms, compile 5 s; the upstream answers both after 1.5 s
+    const bounded = await startServer({
+      MOUNT_UPSTREAM_URL: upstreamBase,
+      MOUNT_UPSTREAM_TIMEOUT_MS: '500',
+      MOUNT_COMPILE_TIMEOUT_MS: '5000',
+    })
+    try {
+      const client = await new Client(bounded).signUp('mounts-compile@test.dev', 'Compile')
+      const compile = await client.post('/api/mounts/compile-check', { branch: 'main' })
+      expect(compile.status).toBe(200)
+      expect(await compile.json()).toEqual({ ok: true, path: '/compile-check' })
+      expect((await client.get('/api/mounts/slow')).status).toBe(502)
+      // the longer bound is for the POST only
+      expect((await client.get('/api/mounts/compile-check')).status).toBe(502)
+    } finally {
+      bounded.stop()
     }
   }, 70_000)
 

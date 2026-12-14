@@ -86,6 +86,14 @@ function headersFrom(source: IncomingHttpHeaders, allowed: readonly string[]) {
   return out
 }
 
+/** 90s for a compile check (Gradle stays silent while it works), 30s for everything else. */
+function idleTimeout(method: string, target: string) {
+  const path = target.split('?')[0]
+  return method === 'POST' && (path === '/compile-check' || path === '/compile-check/')
+    ? env.MOUNT_COMPILE_TIMEOUT_MS
+    : env.MOUNT_UPSTREAM_TIMEOUT_MS
+}
+
 export const mountProxy = express.Router()
 
 mountProxy.use((req, res) => {
@@ -122,7 +130,7 @@ mountProxy.use((req, res) => {
   }
   const upstreamReq = send(
     upstream,
-    { method: req.method, headers, timeout: env.MOUNT_UPSTREAM_TIMEOUT_MS },
+    { method: req.method, headers, timeout: idleTimeout(req.method, target) },
     (upstreamRes) => {
       /* the 30s bound is time to first byte and idle time between bytes, so a long video
          that keeps flowing is never cut off */
