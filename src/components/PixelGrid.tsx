@@ -13,14 +13,10 @@ export function pixelGridLines(width: number): CSSProperties {
  *  design px is the tile and 1/layoutZoom px is one layout px of line. The
  *  Stage fades it in with the zoom through `--pixel-grid`. */
 export function PixelGrid({ layoutZoom }: { layoutZoom: number }) {
-  /* At layoutZoom <= 1 (e.g. iOS WebKit where world.style.zoom stays locked at 1),
-     a 1px line inside a 1px background tile fills the whole frame gray; Stage's
-     screen-space pixel grid overlays frames directly instead. */
-  if (layoutZoom <= 1.01) return null
   return (
     <div
       data-pixel-grid="frame"
-      className="pointer-events-none absolute inset-0 z-[3]"
+      className="pointer-events-none absolute inset-0"
       style={{ ...pixelGridLines(1 / layoutZoom), backgroundSize: '1px 1px', opacity: 'var(--pixel-grid, 0)' }}
     />
   )

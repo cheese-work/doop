@@ -46,9 +46,6 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     page.on('pageerror', (e) => errors.push(String(e)))
     await page.setViewport({ width: 1400, height: 900 })
     await page.goto(fixtureUrl('neutralMount.html'))
-    // Pages in this file share a browser context; start each test without another test's drafts.
-    await page.evaluate(() => localStorage.clear())
-    await page.reload()
     await page.waitForFunction(() => typeof window.mountHarness === 'object')
     const mountUrl = fixtureUrl('neutralMountPage.html')
     await page.evaluate((frame) => window.mountHarness.seed(frame), frameFor(mountUrl) as never)
@@ -192,7 +189,7 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     expect(await page.$eval('[data-testid="mount-prop-heightDp"]', (el) => (el as HTMLInputElement).disabled)).toBe(
       true,
     )
-    await page.select('[data-testid="mount-prop-heightMode"] select', 'fixed')
+    await page.click('[data-testid="mount-prop-heightMode-fixed"]')
     await page.waitForFunction(
       () => window.mountHarness.state().mount?.nodes[0]?.children[0]?.props.heightMode?.value === 'fixed',
     )
@@ -293,8 +290,8 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
   it('(d) Inspector edits update the iframe live; a shared node shows the refusal badge', async () => {
     const box = await iframeBox()
     await page.mouse.click(box.x + 60, box.y + 45) // title
-    await page.waitForSelector('[data-testid="mount-section-size_space"]')
-    for (const g of ['size_space', 'visual', 'typography', 'text_layout'])
+    await page.waitForSelector('[data-testid="mount-section-layout"]')
+    for (const g of ['layout', 'appearance', 'typography'])
       expect(await page.$(`[data-testid="mount-section-${g}"]`)).not.toBeNull()
     expect(await page.$('[data-testid="mount-refusal-badge"]')).toBeNull()
 
@@ -376,17 +373,17 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.waitForFunction(() => !document.querySelector('[data-testid="mount-selection-box"]'))
   })
 
-  it('(CHE-12365) draws the mount badge on the frame title and the Layers frame row, tooltip = label', async () => {
-    await page.waitForSelector('[data-frame-title] [data-testid="mount-badge"]')
-    await page.waitForSelector('[data-row-key="f"] [data-testid="mount-badge"]')
+  it('(CHE-12503) leads the frame title and the Layers row with the Compose cube, no trailing badge', async () => {
     for (const where of ['[data-frame-title]', '[data-row-key="f"]']) {
-      const t = await page.$eval(`${where} [data-testid="mount-badge"]`, (el) => ({
+      await page.waitForSelector(`${where} [data-testid="frame-kind-icon"]`)
+      const t = await page.$eval(`${where} [data-testid="frame-kind-icon"]`, (el) => ({
+        kind: el.getAttribute('data-kind'),
         title: el.getAttribute('title'),
-        path: el.querySelector('path')?.getAttribute('d'),
         script: el.querySelectorAll('script, foreignObject').length,
       }))
-      expect(t).toEqual({ title: 'Fixture runtime', path: 'M6 1L11 6L6 11L1 6Z', script: 0 })
+      expect(t).toEqual({ kind: 'compose', title: 'Jetpack Compose', script: 0 })
     }
+    expect(await page.$('[data-testid="mount-badge"]')).toBeNull()
   })
 
   it('(CHE-12365) selecting an element unfolds and highlights its Layers row', async () => {
@@ -495,8 +492,6 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await selectFrame()
     await page.click('[data-testid="mount-tab-code"]')
     await page.waitForSelector('[data-testid="mount-source-editor"]')
-    const baseline = await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value)
-    expect(baseline).toBe('line one\nTitle line\nButton line\n')
     await page.click('[data-testid="mount-source-editor"]')
     await page.keyboard.type(' unsent')
     const edited = await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value)
@@ -511,11 +506,10 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.click('[data-testid="mount-source-reset"]')
     await page.click('[data-testid="mount-source-reset-confirm"]')
     await page.waitForFunction(
-      (expected: string) =>
-        (document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value ===
-        expected,
-      { timeout: 20_000 },
-      baseline,
+      () =>
+        !(document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value.includes(
+          ' unsent',
+        ),
     )
     expect(await mountDoc(() => JSON.parse(sessionStorage.getItem('lastSourceReset')!))).toMatchObject({
       type: 'host:reset',

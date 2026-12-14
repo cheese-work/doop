@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveCanvas: () => {},
   saveFrame: () => {},
   saveActivity: () => {},
@@ -40,7 +42,7 @@ function setup() {
     props: [{ name: 'tone', type: 'enum', options: ['primary', 'ghost'], default: 'primary' }],
   })
   store.saveComponent(canvas.id, def)
-  const mainFrame = actions.createFrame(canvas.id, { name: 'Main', html: '' }, actor)!
+  const mainFrame = actions.createFrame(canvas.id, { name: 'Main', html: '' }, actor, { kind: 'new' })!
   actions.updateFrame(
     mainFrame.id,
     {
@@ -51,7 +53,7 @@ function setup() {
     },
     actor,
   )
-  const page = actions.createFrame(canvas.id, { name: 'Page', html: '' }, actor)!
+  const page = actions.createFrame(canvas.id, { name: 'Page', html: '' }, actor, { kind: 'new' })!
   return { canvas, def, mainFrame, page }
 }
 
@@ -128,7 +130,7 @@ describe('<doop-use>', () => {
     const { canvas, page } = setup()
     const row = blankComponent({ name: 'Row', by: 'Tester' })
     store.saveComponent(canvas.id, row)
-    const mainFrame = actions.createFrame(canvas.id, { name: 'RowMain', html: '' }, actor)!
+    const mainFrame = actions.createFrame(canvas.id, { name: 'RowMain', html: '' }, actor, { kind: 'new' })!
     actions.updateFrame(
       mainFrame.id,
       {
@@ -225,7 +227,7 @@ describe('propagation', () => {
     const { canvas, mainFrame, page } = setup()
     const card = blankComponent({ name: 'Card', by: 'Tester' })
     store.saveComponent(canvas.id, card)
-    const cardFrame = actions.createFrame(canvas.id, { name: 'CardMain', html: '' }, actor)!
+    const cardFrame = actions.createFrame(canvas.id, { name: 'CardMain', html: '' }, actor, { kind: 'new' })!
     actions.updateFrame(
       cardFrame.id,
       {
@@ -322,7 +324,7 @@ describe('slots', () => {
     const { canvas, page } = setup()
     const card = blankComponent({ name: 'Card', by: 'Tester' })
     store.saveComponent(canvas.id, card)
-    const cardFrame = actions.createFrame(canvas.id, { name: 'CardMain', html: '' }, actor)!
+    const cardFrame = actions.createFrame(canvas.id, { name: 'CardMain', html: '' }, actor, { kind: 'new' })!
     actions.updateFrame(
       cardFrame.id,
       {
@@ -373,7 +375,7 @@ describe('losing things', () => {
     const { canvas } = setup()
     const box = blankComponent({ name: 'Box', by: 'Tester' })
     store.saveComponent(canvas.id, box)
-    const frame = actions.createFrame(canvas.id, { name: 'BoxMain', html: '' }, actor)!
+    const frame = actions.createFrame(canvas.id, { name: 'BoxMain', html: '' }, actor, { kind: 'new' })!
     actions.updateFrame(frame.id, { html: doc(`<div ${COMPONENT_ATTR}="${box.id}"><p>x</p></div>`) }, actor)
     const before = current(canvas.id, box.id).rev
     actions.updateFrame(
@@ -403,7 +405,7 @@ describe('hostile markup', () => {
     expect(lookalikesIn(store.getFrame(page.id)!)).toEqual([])
     expect(findComponentCandidates(store.getCanvas(canvas.id)!).length).toBeGreaterThanOrEqual(0)
 
-    const main = actions.createFrame(canvas.id, { name: 'Deep', html: '' }, actor)!
+    const main = actions.createFrame(canvas.id, { name: 'Deep', html: '' }, actor, { kind: 'new' })!
     const before = current(canvas.id, def.id).rev
     const inside = doc(`<div ${COMPONENT_ATTR}="${def.id}">${deep(20_000, 'x')}</div>`)
     expect(actions.updateFrame(main.id, { html: inside }, actor)).toBeDefined()

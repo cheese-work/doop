@@ -6,6 +6,7 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
+  type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
 import { useStore } from '../lib/store'
@@ -18,9 +19,8 @@ import {
   installMountBridge,
   registerMountWindow,
   requestMountSnapshot,
+  resetMountForReload,
   sendToMount,
-  setMountEnv,
-  setMountPlayback,
   updateMountInlineTextEdit,
   type MountBadge,
   type MountBounds,
@@ -29,8 +29,8 @@ import {
   type MountViewportCrop,
 } from '../lib/neutralMountBridge'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom, isConstrainedWebKit } from '../lib/layoutZoom'
+import { fetchBuildId, mountMetaUrl, withBuildId } from '../lib/mountBuild'
 import { cn } from '@/lib/utils'
-import { Button } from './ui/button'
 import { Input } from './ui/input'
 
 /* the canvas's selection blue, shared with the frame's own hover and selection outlines */
@@ -781,6 +781,70 @@ function useModKeyHeld(): boolean {
   return held
 }
 
+/** How often a visible mount asks its `meta.json` whether GitHub/X99 published a newer build. */
+export const MOUNT_BUILD_POLL_MS = 15_000
+
+/**
+ * Follow the build of a hosted mount (`/api/mounts/apps/<app>/<branch>/…`): `meta.json`'s `buildId` is read on an
+ * interval while the tab is visible and again on focus. The first answer is the baseline; when it later advances
+ * the id goes to the store, which reloads the iframe with `?v=<buildId>`. Only the frame that owns the bridge polls.
+ * A manual refresh (`reloadNonce`) checks at once and reloads the iframe even when the build has not moved.
+ */
+function useMountBuildRefresh(
+  frameId: string,
+  url: string,
+  enabled: boolean,
+  iframe: RefObject<HTMLIFrameElement | null>,
+) {
+  const metaUrl = mountMetaUrl(url)
+  const reloadNonce = useStore((s) => s.mountFrames[frameId]?.reloadNonce ?? 0)
+  const seen = useRef<string | null>(null)
+  const handledNonce = useRef(reloadNonce)
+  const check = useCallback(
+    async (signal?: AbortSignal): Promise<boolean> => {
+      if (!metaUrl) return false
+      const id = await fetchBuildId(metaUrl, fetch, signal)
+      if (!id || signal?.aborted || id === seen.current) return false
+      const advanced = seen.current !== null
+      seen.current = id
+      if (advanced) resetMountForReload(frameId, { buildId: id })
+      return advanced
+    },
+    [metaUrl, frameId],
+  )
+  useEffect(() => {
+    seen.current = null
+  }, [metaUrl])
+  useEffect(() => {
+    if (!enabled || !metaUrl) return
+    const ctl = new AbortController()
+    const poll = () => {
+      if (document.visibilityState !== 'hidden') void check(ctl.signal)
+    }
+    poll()
+    const timer = window.setInterval(poll, MOUNT_BUILD_POLL_MS)
+    window.addEventListener('focus', poll)
+    document.addEventListener('visibilitychange', poll)
+    return () => {
+      ctl.abort()
+      window.clearInterval(timer)
+      window.removeEventListener('focus', poll)
+      document.removeEventListener('visibilitychange', poll)
+    }
+  }, [enabled, metaUrl, check])
+  useEffect(() => {
+    if (!enabled || reloadNonce === handledNonce.current) return
+    handledNonce.current = reloadNonce
+    void check().then((advanced) => {
+      const el = iframe.current
+      if (advanced || !el) return
+      /* the build did not move (or there is no meta.json): reload the page as it is */
+      resetMountForReload(frameId)
+      el.setAttribute('src', el.getAttribute('src') ?? url)
+    })
+  }, [enabled, reloadNonce, check, frameId, iframe, url])
+}
+
 /**
  * The live mount: a sandboxed iframe on the declared URL. `register` ties its window to the frame so the
  * bridge can accept its messages (matched on `event.source`) and send to it.
@@ -1001,7 +1065,9 @@ export function NeutralMountFrame({
     }, 33)
     return () => window.clearInterval(timer)
   }, [register, selected, selectedNodeId, keepLiveIframe, ready, interact, frameId])
+  const buildId = useStore((s) => s.mountFrames[frameId]?.buildId ?? null)
   const iframeElRef = useRef<HTMLIFrameElement | null>(null)
+  useMountBuildRefresh(frameId, url, register, iframeElRef)
   const ref = useCallback(
     (el: HTMLIFrameElement | null) => {
       if (iframeElRef.current && iframeElRef.current !== el) {
@@ -1057,7 +1123,7 @@ export function NeutralMountFrame({
             data-mount-frame={frameId}
             data-mount-crop={crop ? `${crop.x},${crop.y},${crop.width},${crop.height}@${crop.scale}` : undefined}
             title={title}
-            src={url}
+            src={withBuildId(url, buildId)}
             sandbox="allow-scripts allow-same-origin allow-forms"
             className={cn('block border-none bg-white', className)}
             onLoad={(e) => {
@@ -1149,277 +1215,13 @@ export function MountBadgeIcon({ badge, size = 12 }: { badge: MountBadge; size?:
   )
 }
 
-/** Crisp paired HTML5 + CSS3 leading badge for standard HTML frames. */
-export function HtmlCssBadgeIcon({ size = 12 }: { size?: number }) {
-  return (
-    <span
-      data-testid="html-css-badge"
-      title="HTML + CSS"
-      aria-label="HTML + CSS"
-      role="img"
-      className="inline-flex shrink-0 items-center"
-    >
-      <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M2 3h9.5v16.2L6.75 21 2 19.2V3z" fill="#E34F26" />
-        <path d="M12.5 3H22v16.2L17.25 21l-4.75-1.8V3z" fill="#1572B6" />
-        <path d="M4.2 7h5.1v1.7H5.9v1.8h3.4v4.6l-2.55.9-2.55-.9v-2.1h1.7v.9l.85.3.85-.3v-1.7H4.2V7z" fill="#FFFFFF" />
-        <path
-          d="M14.7 7h5.1v1.7h-3.4v1.8h3.4v4.6l-2.55.9-2.55-.9v-2.1h1.7v.9l.85.3.85-.3v-1.7h-3.4V7z"
-          fill="#FFFFFF"
-        />
-      </svg>
-    </span>
-  )
-}
-
-const DEFAULT_COMPOSE_BADGE: MountBadge = {
-  label: 'Jetpack Compose',
-  viewBox: '0 0 24 24',
-  paths: [
-    { d: 'M12 2L21 7L12 12L3 7Z', fill: '#3DDC84' },
-    { d: 'M3 7L12 12V22L3 17Z', fill: '#4285F4' },
-    { d: 'M21 7V17L12 22V12Z', fill: '#073042' },
-    { d: 'M12 5L15 7L12 9L9 7Z', fill: '#FFFFFF' },
-  ],
-}
-
 /** The badge of a mounted frame, or nothing. */
 export function MountFrameBadge({ frameId, size }: { frameId: string; size?: number }) {
   const badge = useStore((s) => s.mountFrames[frameId]?.badge ?? null)
   return badge ? <MountBadgeIcon badge={badge} size={size} /> : null
 }
 
-/** Leading frame-kind icon: Jetpack Compose (or mount badge) for mounted frames, HTML + CSS for HTML frames. */
-export function FrameKindBadge({ frameId, isMount, size = 12 }: { frameId: string; isMount: boolean; size?: number }) {
-  const badge = useStore((s) => (isMount ? (s.mountFrames[frameId]?.badge ?? null) : null))
-  if (isMount) return <MountBadgeIcon badge={badge ?? DEFAULT_COMPOSE_BADGE} size={size} />
-  return <HtmlCssBadgeIcon size={size} />
-}
-
-/**
- * Select / Interact, a compact segmented control that sits inline in the selected frame's header,
- * on the title's baseline. An unselected frame shows nothing.
- */
-export function MountModeToggle({ frameId, size = 'compact' }: { frameId: string; size?: 'compact' | 'toolbar' }) {
-  const interact = useStore((s) => s.mountFrames[frameId]?.interact ?? false)
-  const set = (next: boolean) => {
-    const store = useStore.getState()
-    if (next && store.tool !== 'select') store.setTool('select')
-    store.patchMountFrame(
-      frameId,
-      next ? { interact: true, hoverId: null, hoverBounds: null, inlineEdit: null } : { interact: false },
-    )
-  }
-  const isToolbar = size === 'toolbar'
-  const seg = (active: boolean) =>
-    cn(
-      isToolbar
-        ? 'h-[30px] gap-1 rounded-control px-2.5 py-0 text-caption font-medium leading-none touch-manipulation'
-        : 'h-4 gap-1 rounded-tag px-1.5 py-0 text-micro leading-none touch-manipulation',
-      active ? (isToolbar ? 'bg-sub text-ink shadow-xs' : 'bg-sub text-ink') : 'text-ink-faint hover:text-ink-soft',
-    )
-  return (
-    <div
-      data-testid={isToolbar ? 'mobile-mount-mode-toggle' : 'mount-mode-toggle'}
-      role="group"
-      aria-label="Canvas mode"
-      className={cn(
-        'pointer-events-auto flex shrink-0 items-center touch-manipulation',
-        isToolbar
-          ? 'h-9 gap-0.5 rounded-card bg-surface p-[3px] shadow-float'
-          : 'h-5 rounded-tag border border-line-soft p-px',
-      )}
-      onPointerDown={(e) => e.stopPropagation()}
-      onTouchStart={(e) => e.stopPropagation()}
-      onClick={(e) => e.stopPropagation()}
-    >
-      <Button
-        variant="bare"
-        size="inline"
-        data-testid={isToolbar ? 'mobile-mount-mode-select' : 'mount-mode-select'}
-        aria-pressed={!interact}
-        className={seg(!interact)}
-        onClick={() => set(false)}
-      >
-        <svg width={isToolbar ? 10 : 8} height={isToolbar ? 10 : 8} viewBox="0 0 8 8" aria-hidden="true">
-          <path d="M1 1l5.5 2.2-2.2.9-.9 2.2z" fill="currentColor" />
-        </svg>
-        Select
-      </Button>
-      <Button
-        variant="bare"
-        size="inline"
-        data-testid={isToolbar ? 'mobile-mount-mode-interact' : 'mount-mode-interact'}
-        aria-pressed={interact}
-        className={seg(interact)}
-        onClick={() => set(true)}
-      >
-        <svg width={isToolbar ? 10 : 8} height={isToolbar ? 10 : 8} viewBox="0 0 8 8" aria-hidden="true">
-          <path
-            d="M2 4.5V1.5a.8.8 0 011.6 0V4l.4-.1a.7.7 0 011 .5l.1-.1a.7.7 0 011 .6V6a1.5 1.5 0 01-1.5 1.5H4A1.5 1.5 0 012.9 7L1.4 5.3a.6.6 0 01.9-.8z"
-            fill="currentColor"
-          />
-        </svg>
-        Interact
-      </Button>
-    </div>
-  )
-}
-
-const FONT_SCALES = [0.85, 1, 1.25, 1.5] as const
-const PLAYBACK_RATES = [0.25, 0.5, 1] as const
-
-/**
- * Compact neutral Environment & Playback mini-bar for a selected mount frame.
- * Rendered only when `mount:ready.capabilities` advertises `"env"` and/or `"playback"`.
- */
-export function MountControlBar({ frameId }: { frameId: string }) {
-  const st = useStore((s) => s.mountFrames[frameId])
-  if (!st || !st.ready) return null
-  const hasEnv = st.capabilities.includes('env')
-  const hasPlayback = st.capabilities.includes('playback')
-  if (!hasEnv && !hasPlayback) return null
-
-  const pill = (active: boolean) =>
-    cn(
-      'h-4 rounded-tag px-1.5 py-0 text-micro leading-none tabular-nums',
-      active ? 'bg-sub font-medium text-ink' : 'text-ink-faint hover:text-ink-soft',
-    )
-
-  return (
-    <div
-      data-testid="mount-control-bar"
-      role="toolbar"
-      aria-label="Preview environment and playback"
-      className="pointer-events-auto absolute bottom-full right-0 z-[5] flex origin-bottom-right items-center gap-1.5 whitespace-nowrap rounded-control border border-line-soft bg-surface px-1.5 py-1 shadow-float"
-      style={{ transform: 'scale(calc(1 / var(--zoom, 1))) translateY(-4px)' }}
-      onPointerDown={(e) => e.stopPropagation()}
-      onClick={(e) => e.stopPropagation()}
-      onDoubleClick={(e) => e.stopPropagation()}
-    >
-      {hasEnv && (
-        <>
-          <Button
-            variant="bare"
-            size="inline"
-            data-testid="mount-env-theme"
-            data-theme={st.env.theme}
-            aria-label="Toggle theme"
-            aria-pressed={st.env.theme === 'dark'}
-            className={cn(pill(st.env.theme === 'dark'), 'gap-1')}
-            onClick={() => setMountEnv(frameId, { theme: st.env.theme === 'dark' ? 'light' : 'dark' })}
-          >
-            {st.env.theme === 'dark' ? (
-              <svg width="9" height="9" viewBox="0 0 12 12" aria-hidden="true">
-                <path d="M9.8 7.7A4.5 4.5 0 014.3 2.2a4.5 4.5 0 105.5 5.5z" fill="currentColor" />
-              </svg>
-            ) : (
-              <svg width="9" height="9" viewBox="0 0 12 12" aria-hidden="true">
-                <circle cx="6" cy="6" r="2.5" fill="currentColor" />
-                <path
-                  d="M6 1v1.4M6 9.6V11M1 6h1.4M9.6 6H11M2.5 2.5l1 1M8.5 8.5l1 1M9.5 2.5l-1 1M3.5 8.5l-1 1"
-                  stroke="currentColor"
-                  strokeWidth="1.2"
-                  strokeLinecap="round"
-                />
-              </svg>
-            )}
-            {st.env.theme === 'dark' ? 'Dark' : 'Light'}
-          </Button>
-          <div
-            data-testid="mount-env-font-scale"
-            role="group"
-            aria-label="Font scale"
-            className="flex items-center gap-0.5 rounded-tag border border-line-soft p-px"
-          >
-            {FONT_SCALES.map((scale) => {
-              const active = Math.abs(st.env.fontScale - scale) < 0.01
-              return (
-                <Button
-                  key={scale}
-                  variant="bare"
-                  size="inline"
-                  data-testid={`mount-env-scale-${scale}`}
-                  aria-pressed={active}
-                  className={pill(active)}
-                  onClick={() => setMountEnv(frameId, { fontScale: scale })}
-                >
-                  {scale}×
-                </Button>
-              )
-            })}
-          </div>
-        </>
-      )}
-      {hasEnv && hasPlayback && <span aria-hidden="true" className="h-3.5 w-px bg-line-soft" />}
-      {hasPlayback && (
-        <>
-          <Button
-            variant="bare"
-            size="inline"
-            data-testid="mount-playback-toggle"
-            aria-label={st.playback.paused ? 'Play' : 'Pause'}
-            aria-pressed={st.playback.paused}
-            className={cn(pill(st.playback.paused), 'gap-1')}
-            onClick={() => setMountPlayback(frameId, { paused: !st.playback.paused })}
-          >
-            {st.playback.paused ? (
-              <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
-                <path d="M1.8 1.2l5 2.8-5 2.8z" fill="currentColor" />
-              </svg>
-            ) : (
-              <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
-                <path d="M1.5 1.3h1.8v5.4H1.5zm3.2 0h1.8v5.4H4.7z" fill="currentColor" />
-              </svg>
-            )}
-            {st.playback.paused ? 'Play' : 'Pause'}
-          </Button>
-          <div
-            data-testid="mount-playback-speed"
-            role="group"
-            aria-label="Playback speed"
-            className="flex items-center gap-0.5 rounded-tag border border-line-soft p-px"
-          >
-            {PLAYBACK_RATES.map((rate) => {
-              const active = Math.abs(st.playback.rate - rate) < 0.01
-              return (
-                <Button
-                  key={rate}
-                  variant="bare"
-                  size="inline"
-                  data-testid={`mount-playback-rate-${rate}`}
-                  aria-pressed={active}
-                  className={pill(active)}
-                  onClick={() => setMountPlayback(frameId, { rate })}
-                >
-                  {rate}×
-                </Button>
-              )
-            })}
-          </div>
-          <Button
-            variant="bare"
-            size="inline"
-            data-testid="mount-playback-step"
-            className={pill(false)}
-            onClick={() => setMountPlayback(frameId, { stepMs: 16 })}
-          >
-            +16ms
-          </Button>
-          <Button
-            variant="bare"
-            size="inline"
-            data-testid="mount-playback-reset"
-            className={pill(false)}
-            onClick={() => setMountPlayback(frameId, { reset: true })}
-          >
-            Reset
-          </Button>
-        </>
-      )}
-    </div>
-  )
-}
+export { MountControlBar } from './MountControlBar'
 
 function boxStyle(b: MountBounds): CSSProperties {
   return { left: b.x, top: b.y, width: b.width, height: b.height }

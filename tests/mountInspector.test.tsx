@@ -22,9 +22,11 @@ import {
   registerMountWindow,
   resetMountBridgeForTests,
   startMountInlineTextEdit,
+  type MountStackCatalog,
   type MountNode,
 } from '../src/lib/neutralMountBridge'
 import { useStore } from '../src/lib/store'
+import type { Canvas } from '../shared/types'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const makeNode = (over: Partial<MountNode> = {}): MountNode => ({
@@ -56,6 +58,11 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     resetMountBridgeForTests()
     post.mockReset()
     registerMountWindow('f1', { postMessage: post } as unknown as Window)
+    useStore.getState().setCanvas({
+      id: 'c1',
+      name: 'c',
+      frames: [{ id: 'f1', canvasId: 'c1', name: 'Mounted', html: '', x: 0, y: 0, width: 400, height: 300 }],
+    } as unknown as Canvas)
     useStore.setState({
       mountFrames: {
         f1: {
@@ -124,7 +131,7 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     })
 
     /* Design tab is active by default; Code editor is not stacked above properties */
-    expect(container.querySelector('[data-testid="mount-section-size_space"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="mount-section-layout"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="mount-source-editor"]')).toBeNull()
     expect(container.querySelector('[data-testid="mount-tab-code-dirty"]')).toBeNull()
 
@@ -178,11 +185,18 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     expect(container.querySelector('[data-testid="mount-source-diff"]')).not.toBeNull()
   })
 
-  it('renders MountControlBar only when capabilities advertise env / playback and dispatches messages', async () => {
+  it('renders the glass MountControlBar with host-only controls, and env / playback only when advertised', async () => {
+    useStore.getState().patchMountFrame('f1', { capabilities: [] })
     await act(async () => {
       root.render(<MountControlBar frameId="f1" />)
     })
-    expect(container.querySelector('[data-testid="mount-control-bar"]')).toBeNull()
+    /* unadvertised: width presets and size readout stay; env and playback are absent. Select/Hand is a canvas
+       tool (V / H), so the bar carries no mode toggle */
+    expect(container.querySelector('[data-testid="mount-control-bar"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="mount-mode-toggle"]')).toBeNull()
+    expect(container.querySelector('[data-testid="mount-preset-trigger"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="mount-env-theme"]')).toBeNull()
+    expect(container.querySelector('[data-testid="mount-playback-toggle"]')).toBeNull()
 
     await act(async () => {
       applyMountMessage(
@@ -197,20 +211,26 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
       )
     })
     post.mockClear()
-    expect(container.querySelector('[data-testid="mount-control-bar"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="mount-env-theme"]')).not.toBeNull()
 
     click(container.querySelector('[data-testid="mount-env-theme"]'))
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:setEnv', theme: 'dark' })
 
     click(container.querySelector('[data-testid="mount-env-scale-1.25"]'))
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:setEnv', fontScale: 1.25 })
+    expect(container.querySelector('[data-testid="mount-env-scale-1"]')?.textContent).toBe('1.0×')
 
     click(container.querySelector('[data-testid="mount-playback-toggle"]'))
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:setPlayback', paused: true })
 
+    /* the speed options live in a popover opened by the speed button */
+    expect(container.querySelector('[data-testid="mount-playback-rate-0.5"]')).toBeNull()
+    click(container.querySelector('[data-testid="mount-playback-speed"]'))
     click(container.querySelector('[data-testid="mount-playback-rate-0.5"]'))
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:setPlayback', rate: 0.5 })
+    expect(container.querySelector('[data-testid="mount-playback-rate-0.5"]')).toBeNull()
 
+    click(container.querySelector('[data-testid="mount-playback-speed"]'))
     click(container.querySelector('[data-testid="mount-playback-step"]'))
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:setPlayback', stepMs: 16 })
 
@@ -230,6 +250,172 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     expect(input!.style.width).toBe('200px')
     expect(input!.style.height).toBe('40px')
     expect(input!.value).toBe('Hello world')
+  })
+
+  it('renders the ordered stack, preserves selection while picking, and sends every control action', async () => {
+    const stackCatalog: MountStackCatalog = {
+      label: 'Modifiers',
+      items: [
+        { id: 'spacing', name: 'Spacing', category: 'standard', defaultArgs: { value: 8 } },
+        { id: 'custom-shadow', name: 'Project Shadow', category: 'custom', sourceRef: 'src/Theme.txt:12' },
+      ],
+    }
+    useStore.setState({
+      mountFrames: {
+        f1: {
+          ...emptyMountState('https://x.test'),
+          ready: true,
+          nodes: [
+            makeNode({
+              stack: [
+                {
+                  id: 'stack-1',
+                  catalogId: 'spacing',
+                  name: 'Spacing',
+                  category: 'standard',
+                  args: { value: 8 },
+                  enabled: true,
+                  editable: true,
+                },
+                {
+                  id: 'stack-2',
+                  catalogId: 'custom-shadow',
+                  name: 'Project Shadow',
+                  category: 'custom',
+                  args: {},
+                  enabled: true,
+                  sourceRef: 'src/Theme.txt:12',
+                  editable: true,
+                },
+              ],
+            }),
+          ],
+          selectedId: 'title',
+          selectedNode: makeNode(),
+          stackCatalog,
+        },
+      },
+    })
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <MountInspector frameId="f1" nodeId="title" tab="design" onTabChange={() => {}} onClose={() => {}} />
+        </TooltipProvider>,
+      )
+    })
+
+    expect(container.querySelector('[data-testid="mount-stack-section"]')?.textContent).toContain('Modifiers')
+    expect(container.querySelector('[data-testid="mount-stack-chip-stack-1"]')?.textContent).toContain('Spacing(8)')
+    expect(container.querySelector('[data-testid="mount-stack-custom-stack-1"]')).toBeNull()
+
+    click(container.querySelector('[data-testid="mount-stack-move-down-stack-1"]'))
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({
+      type: 'host:reorderStack',
+      itemIds: ['stack-2', 'stack-1'],
+    })
+    click(container.querySelector('[data-testid="mount-stack-toggle-stack-1"]'))
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:toggleStackItem', enabled: false })
+
+    click(container.querySelector('[data-testid="mount-stack-add"]'))
+    const search = container.querySelector<HTMLInputElement>('[data-testid="mount-stack-search"]')
+    expect(search).not.toBeNull()
+    await act(async () => {
+      search!.value = 'Project'
+      search!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(container.querySelector('[data-testid="mount-stack-picker-item-custom-shadow"]')).not.toBeNull()
+    click(container.querySelector('[data-testid="mount-stack-picker-item-custom-shadow"]'))
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:addStackItem', catalogId: 'custom-shadow' })
+    expect(useStore.getState().selectedElement).toBeNull()
+
+    click(container.querySelector('[data-testid="mount-stack-remove-stack-1"]'))
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:removeStackItem', itemId: 'stack-1' })
+  })
+
+  it('closes the stack picker on an outside pointer without clearing the canvas selection', async () => {
+    const selection = { frameId: 'f1', selector: '#hero' }
+    useStore.setState((state) => ({
+      selectedElement: selection,
+      selectedElements: [selection.selector],
+      mountFrames: {
+        ...state.mountFrames,
+        f1: {
+          ...state.mountFrames.f1!,
+          nodes: [makeNode()],
+          selectedId: 'title',
+          selectedNode: makeNode(),
+          stackCatalog: {
+            label: 'Modifiers',
+            items: [{ id: 'spacing', name: 'Spacing', category: 'standard' }],
+          },
+        },
+      },
+    }))
+
+    await act(async () => {
+      root.render(
+        <>
+          <div data-testid="canvas-outside-picker" onPointerDown={() => useStore.getState().pickElement(null)} />
+          <TooltipProvider>
+            <MountInspector frameId="f1" nodeId="title" tab="design" onTabChange={() => {}} onClose={() => {}} />
+          </TooltipProvider>
+        </>,
+      )
+    })
+
+    click(container.querySelector('[data-testid="mount-stack-add"]'))
+    expect(document.querySelector('[data-testid="mount-stack-picker"]')).not.toBeNull()
+    expect(useStore.getState().selectedElement).toEqual(selection)
+
+    await act(async () => {
+      container
+        .querySelector('[data-testid="canvas-outside-picker"]')!
+        .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }))
+    })
+
+    expect(document.querySelector('[data-testid="mount-stack-picker"]')).toBeNull()
+    expect(useStore.getState().selectedElement).toEqual(selection)
+  })
+
+  it('toggles the stack picker closed when Add receives a pointer click twice', async () => {
+    useStore.setState((state) => ({
+      mountFrames: {
+        ...state.mountFrames,
+        f1: {
+          ...state.mountFrames.f1!,
+          nodes: [makeNode()],
+          selectedId: 'title',
+          selectedNode: makeNode(),
+          stackCatalog: {
+            label: 'Modifiers',
+            items: [{ id: 'spacing', name: 'Spacing', category: 'standard' }],
+          },
+        },
+      },
+    }))
+
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <MountInspector frameId="f1" nodeId="title" tab="design" onTabChange={() => {}} onClose={() => {}} />
+        </TooltipProvider>,
+      )
+    })
+
+    const add = container.querySelector<HTMLButtonElement>('[data-testid="mount-stack-add"]')!
+    const pointerClick = async () => {
+      await act(async () => {
+        add.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }))
+      })
+      await act(async () => {
+        add.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }))
+      })
+    }
+
+    await pointerClick()
+    expect(document.querySelector('[data-testid="mount-stack-picker"]')).not.toBeNull()
+    await pointerClick()
+    expect(document.querySelector('[data-testid="mount-stack-picker"]')).toBeNull()
   })
 
   it('useDesktopLiveSlot enforces MAX_DESKTOP_LIVE_MOUNTS across mounted components and re-acquires when a slot frees', async () => {

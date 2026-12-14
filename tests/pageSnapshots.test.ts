@@ -19,6 +19,8 @@ const fake = vi.hoisted(() => ({
 }))
 
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},
@@ -203,6 +205,7 @@ describe('compare_page_snapshots', () => {
       'c1',
       { name: 'New', html: '<b>new</b>', pageId: 'p1' },
       actions.resolveActor({ name: 'Claude', kind: 'agent' }),
+      { kind: 'new' },
     )
     const b = await snapshot(client, 'B')
 

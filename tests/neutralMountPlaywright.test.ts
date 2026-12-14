@@ -71,7 +71,7 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
 
     /* Design tab opens by default without stacked Code editor */
     await page.locator('[data-testid="mount-inspector"]').waitFor()
-    expect(await page.locator('[data-testid="mount-section-size_space"]').count()).toBe(1)
+    expect(await page.locator('[data-testid="mount-section-layout"]').count()).toBe(1)
     expect(await page.locator('[data-testid="mount-source-editor"]').count()).toBe(0)
     expect(await page.locator('[data-testid="mount-tab-code-dirty"]').count()).toBe(0)
 
@@ -132,13 +132,16 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
     expect(await page.locator('[data-testid="mount-source-diff"]').count()).toBe(1)
   })
 
-  it('3: Neutral Environment & Playback Mini-Bar renders only when advertised and drives host:setEnv / host:setPlayback', async () => {
-    /* Unadvertised capabilities -> mini-bar absent even when frame is selected */
+  it('3: Floating glass toolbar shows env and playback only when advertised and drives host:setEnv / host:setPlayback', async () => {
+    /* Unadvertised capabilities -> the bar carries the width presets, but no env or playback controls */
     await seedMount()
     const box1 = (await page.locator('[data-testid="neutral-extension-mount"]').boundingBox())!
     await page.mouse.click(box1.x + 60, box1.y + 45)
-    await page.locator('[data-testid="mount-mode-toggle"]').waitFor()
-    expect(await page.locator('[data-testid="mount-control-bar"]').count()).toBe(0)
+    await page.locator('[data-testid="mount-control-bar"]').waitFor()
+    expect(await page.locator('[data-testid="mount-control-bar"]').count()).toBe(1)
+    expect(await page.locator('[data-testid="mount-preset-trigger"]').count()).toBe(1)
+    expect(await page.locator('[data-testid="mount-env-theme"]').count()).toBe(0)
+    expect(await page.locator('[data-testid="mount-playback-toggle"]').count()).toBe(0)
 
     /* Advertised env + playback capabilities -> mini-bar renders above selected frame */
     await seedMount('?caps=env,playback')
@@ -165,7 +168,9 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
 
     /* Playback controls: Pause, Speed 0.25x, Step +16ms, Reset */
     await page.locator('[data-testid="mount-playback-toggle"]').click()
+    await page.locator('[data-testid="mount-playback-speed"]').click()
     await page.locator('[data-testid="mount-playback-rate-0.25"]').click()
+    await page.locator('[data-testid="mount-playback-speed"]').click()
     await page.locator('[data-testid="mount-playback-step"]').click()
     await expect
       .poll(async () => page.evaluate(() => window.mountHarness.state().mount?.playback))
@@ -215,5 +220,92 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
     await page.waitForFunction(() => window.mountHarness.state().mount?.selectedId === 'cta')
     await page.mouse.dblclick(iframeBox.x + 60, iframeBox.y + 140)
     expect(await inlineInput.count()).toBe(0)
+  })
+
+  it('5: Ordered stack drag and controls preserve the selected mount node', async () => {
+    await seedMount()
+    const iframeBox = (await page.locator('[data-testid="neutral-extension-mount"]').boundingBox())!
+    await page.mouse.click(iframeBox.x + 60, iframeBox.y + 45)
+    await page.locator('[data-testid="mount-stack-section"]').waitFor()
+
+    const stack = () => page.evaluate(() => window.mountHarness.state().mount?.selectedNode?.stack ?? [])
+    await expect.poll(async () => (await stack()).map((item) => item.id)).toEqual(['stack-spacing', 'stack-shadow'])
+
+    await page
+      .locator('[data-testid="mount-stack-item-stack-shadow"]')
+      .dragTo(page.locator('[data-testid="mount-stack-item-stack-spacing"]'))
+    await expect.poll(async () => (await stack()).map((item) => item.id)).toEqual(['stack-shadow', 'stack-spacing'])
+    expect(await page.evaluate(() => window.mountHarness.state().mount?.selectedId)).toBe('title')
+
+    await page.locator('[data-testid="mount-stack-toggle-stack-shadow"]').click()
+    await expect.poll(async () => (await stack()).find((item) => item.id === 'stack-shadow')?.enabled).toBe(false)
+
+    await page.locator('[data-testid="mount-stack-add"]').click()
+    await page.locator('[data-testid="mount-stack-search"]').fill('Project')
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, 'p1e-stack-picker.png') })
+    await page.locator('[data-testid="mount-stack-picker-item-custom-shadow"]').click()
+    await expect.poll(async () => (await stack()).some((item) => item.catalogId === 'custom-shadow')).toBe(true)
+    expect(await page.evaluate(() => window.mountHarness.state().mount?.selectedId)).toBe('title')
+
+    const added = (await stack()).find((item) => item.catalogId === 'custom-shadow' && item.id !== 'stack-shadow')!
+    await page.locator(`[data-testid="mount-stack-remove-${added.id}"]`).click()
+    await expect.poll(async () => (await stack()).some((item) => item.id === added.id)).toBe(false)
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, 'p1e-stack-final.png') })
+  })
+
+  it('6: Responsive presets resize the mounted iframe to 360 / 412 / 680 / 960 and update the breakpoint badge', async () => {
+    await seedMount('?caps=env,playback')
+    const iframe = page.locator('[data-testid="neutral-extension-mount"]')
+    const box = (await iframe.boundingBox())!
+    await page.mouse.click(box.x + 60, box.y + 45)
+    await page.locator('[data-testid="mount-control-bar"]').waitFor()
+    const expected = [
+      [360, 'Compact'],
+      [412, 'Compact'],
+      [680, 'Medium'],
+      [960, 'Expanded'],
+    ] as const
+    for (const [width, klass] of expected) {
+      await page.locator('[data-testid="mount-preset-trigger"]').click()
+      await page.locator(`[data-testid="mount-preset-${width}"]`).click()
+      await expect.poll(async () => iframe.evaluate((el) => (el as HTMLIFrameElement).offsetWidth)).toBe(width)
+      await expect.poll(async () => page.locator('[data-testid="mount-breakpoint"]').textContent()).toBe(klass)
+      expect(await page.locator('[data-testid="mount-size-readout"]').textContent()).toBe(`${width}×300 dp`)
+    }
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, 'che-12503-glass-toolbar.png') })
+    /* two clusters, split by a hairline, floating above the frame */
+    expect(await page.locator('[data-testid="mount-bar-divider"]').count()).toBe(1)
+    const bar = (await page.locator('[data-testid="mount-control-bar"]').boundingBox())!
+    const now = (await iframe.boundingBox())!
+    expect(bar.y + bar.height).toBeLessThanOrEqual(now.y)
+  })
+
+  it('7: Dragging a frame edge handle resizes the mounted iframe live and moves the breakpoint badge', async () => {
+    await seedMount()
+    const iframe = page.locator('[data-testid="neutral-extension-mount"]')
+    /* a click on the frame's name selects the frame itself, which wears the edge grips */
+    await page.locator('[data-frame-title]').click()
+    await page.locator('[data-testid="mount-control-bar"]').waitFor()
+    const width = () => iframe.evaluate((el) => (el as HTMLIFrameElement).offsetWidth)
+    const start = await width()
+    expect(await page.locator('[data-testid="mount-breakpoint"]').textContent()).toBe('Compact')
+    /* the east edge: halfway down the frame's right side */
+    const grip = (await page.locator('[data-frame-resize-handle="e"]').boundingBox())!
+    const x = grip.x + grip.width / 2
+    const y = grip.y + grip.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    const seen: number[] = []
+    for (let i = 1; i <= 8; i++) {
+      await page.mouse.move(x + i * 40, y)
+      seen.push(await width())
+    }
+    /* the iframe follows the pointer on every move, before release */
+    expect(seen[0]).toBeGreaterThan(start)
+    expect(new Set(seen).size).toBeGreaterThan(5)
+    expect(seen.at(-1)).toBeGreaterThanOrEqual(start + 300)
+    await expect.poll(async () => page.locator('[data-testid="mount-breakpoint"]').textContent()).toBe('Medium')
+    expect(await page.locator('[data-testid="mount-size-readout"]').textContent()).toContain(`${seen.at(-1)}×`)
+    await page.mouse.up()
   })
 })

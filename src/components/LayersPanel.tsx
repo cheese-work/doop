@@ -14,12 +14,12 @@ import type { Frame } from '../../shared/types'
 import type { ComponentDef } from '../../shared/components'
 import { canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
 import {
-  cooperSelectorForNode,
-  isCooperSelector,
-  parseCooperNodeId,
+  externalRendererSelectorForNode,
+  isExternalRendererSelector,
+  parseExternalRendererNodeId,
   sourceRefBasename,
-  type CooperFrameState,
-} from '../lib/cooperUi'
+  type ExternalRendererFrameState,
+} from '../lib/externalRendererUi'
 import { layerPlacement } from '../lib/frameBridge'
 import { currentPageCanvas, usePageCanvas } from '../lib/pages'
 import { PagesPanel, sectionHeading } from './PagesPanel'
@@ -99,10 +99,9 @@ import {
 import { useT } from '@/lib/i18n'
 import { libraryAttention, useLibraryStatus } from '../lib/library'
 import { Dot } from './ui/dot'
-import { FrameKindBadge } from './NeutralMountFrame'
+import { FrameKindIcon, useFrameKind } from './FrameKindIcon'
 import { MountComponentList } from './MountComponents'
 import {
-  detectMountUrl,
   findMountNode,
   isMountSelector,
   mountLayerNodes,
@@ -194,9 +193,9 @@ function targetOf(row: VisibleRow, place: DropPlace): DropTarget {
   return { selector: row.kind === 'frame' ? 'body' : row.node.selector, place }
 }
 
-function cooperLayerNodes(state: CooperFrameState): LayerNode[] {
+function externalRendererLayerNodes(state: ExternalRendererFrameState): LayerNode[] {
   return state.sourceRefs.map((ref) => ({
-    selector: cooperSelectorForNode(ref.nodeId),
+    selector: externalRendererSelectorForNode(ref.nodeId),
     tag: ref.composable,
     label: ref.composable,
     detail: `${sourceRefBasename(ref.file)}:${ref.line}`,
@@ -213,14 +212,18 @@ function visibleRows(
   frames: Frame[],
   query: string,
   expanded: Set<string>,
-  cooperFrames: Record<string, CooperFrameState>,
+  externalRendererFramesById: Record<string, ExternalRendererFrameState>,
   mountFrames: Record<string, MountFrameState>,
 ): VisibleRow[] {
   const rows: VisibleRow[] = []
   for (const frame of [...frames].reverse()) {
-    const cooper = cooperFrames[frame.id]
+    const externalFrame = externalRendererFramesById[frame.id]
     const mount = mountFrames[frame.id]
-    const baseTree = cooper ? cooperLayerNodes(cooper) : mount ? mountLayerNodes(mount.nodes) : frameTree(frame)
+    const baseTree = externalFrame
+      ? externalRendererLayerNodes(externalFrame)
+      : mount
+        ? mountLayerNodes(mount.nodes)
+        : frameTree(frame)
     const tree = query ? filterLayers(baseTree, query) : null
     if (query && !frame.name.toLowerCase().includes(query) && tree?.length === 0) continue
     const walk = (list: LayerNode[], depth: number, parentKey: string, dim: boolean) => {
@@ -232,7 +235,7 @@ function visibleRows(
       }
     }
     /* a standalone element is its one layer, at the root */
-    const standalone = cooper || mount ? null : standaloneSelector(frame)
+    const standalone = externalFrame || mount ? null : standaloneSelector(frame)
     const shape = standalone ? (tree ?? baseTree).find((n) => n.selector === standalone) : undefined
     if (standalone && shape) {
       const key = rowKey(frame.id, shape.selector)
@@ -290,7 +293,7 @@ export function LayersPanel({
   const libraryWaits = !readOnly && attention.unpublished + attention.updates > 0
   const pageCanvas = usePageCanvas()
   const frames = useMemo(() => pageCanvas?.frames ?? [], [pageCanvas])
-  const cooperFrames = useStore((s) => s.cooperFrames)
+  const externalRendererFramesById = useStore((s) => s.externalRendererFramesById)
   const mountFrames = useStore((s) => s.mountFrames)
   const selectedId = useStore((s) => s.selectedId)
   const selectedElement = useStore((s) => s.selectedElement)
@@ -365,8 +368,8 @@ export function LayersPanel({
 
   const q = query.trim().toLowerCase()
   const rows = useMemo(
-    () => visibleRows(frames, q, expanded, cooperFrames, mountFrames),
-    [frames, q, expanded, cooperFrames, mountFrames],
+    () => visibleRows(frames, q, expanded, externalRendererFramesById, mountFrames),
+    [frames, q, expanded, externalRendererFramesById, mountFrames],
   )
   useEffect(() => {
     rowsRef.current = rows
@@ -375,7 +378,7 @@ export function LayersPanel({
 
   /* a layer row opens the element properties panel; a frame row closes it
      and leaves the frame's own inspector to the frame-name click */
-  function activate(row: VisibleRow, toggle = false) {
+  function activate(row: VisibleRow, toggle = false, focus = false) {
     const s = useStore.getState()
     /* ⇧/⌘-click adds a layer to the frame's picked set, or drops it */
     if (toggle && row.kind === 'node' && s.selectedElement?.frameId === row.frame.id) {
@@ -385,6 +388,11 @@ export function LayersPanel({
     s.select(row.frame.id)
     /* a plain click narrows a multi-element pick to this row, as on the canvas */
     s.pickElement(row.kind === 'node' ? { frameId: row.frame.id, selector: row.node.selector } : null, true)
+    /* Option A: choosing a frame glides and zooms the camera onto it, which replaces the plain pan */
+    if (focus && row.kind === 'frame') {
+      s.requestFocusFrame(row.frame.id)
+      return
+    }
     const selector = row.kind === 'node' ? row.node.selector : ''
     const node = selector.startsWith('mount:')
       ? findMountNode(s.mountFrames[row.frame.id]?.nodes ?? [], selector.slice(6))
@@ -727,7 +735,7 @@ export function LayersPanel({
                     dragging={drag?.key === row.key}
                     drop={drop?.key === row.key ? drop.place : undefined}
                     onToggle={() => setOpen(row.key, !row.open)}
-                    onActivate={() => activate(row)}
+                    onActivate={(focus) => activate(row, false, focus)}
                     onPointerDown={(e) => onRowPointerDown(e, row)}
                   />
                   {row.frame.id === selectedId && mountFrames[row.frame.id] && (
@@ -894,12 +902,13 @@ function FrameRow({
   dragging: boolean
   drop?: Drop['place']
   onToggle: () => void
-  onActivate: () => void
+  onActivate: (focus?: boolean) => void
   onPointerDown: (e: ReactPointerEvent<HTMLDivElement>) => void
 }) {
   const { frame } = row
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
-  const isComposeFrame = useStore((s) => !!s.cooperFrames[frame.id])
+  const isMounted = useStore((s) => !!s.mountFrames[frame.id])
+  const frameKind = useFrameKind(frame.id, isMounted)
   const { label, startRename } = useItemRename(frame.name, !readOnly && !frame.locked, (value) =>
     renameFrame(frame.id, value),
   )
@@ -925,7 +934,7 @@ function FrameRow({
             drop={row.empty && drop === 'inside' ? undefined : drop}
             caret={<Caret open={row.open} present />}
             onCaret={onToggle}
-            icon={<FrameKindBadge frameId={frame.id} isMount={!!detectMountUrl(frame.html)} size={13} />}
+            icon={<FrameKindIcon kind={frameKind} />}
             label={label}
             className={cn(current && !selected && 'text-ink', dragging && 'opacity-40')}
             selected={selected}
@@ -934,7 +943,7 @@ function FrameRow({
             onToggleHidden={readOnly ? undefined : () => setFrameHidden(frame, !frame.hidden)}
             locked={!!frame.locked}
             onToggleLocked={readOnly ? undefined : () => setFramesLocked([frame], !frame.locked)}
-            onClick={onActivate}
+            onClick={(e) => onActivate(!e.shiftKey && !e.metaKey && !e.ctrlKey)}
             onDoubleClick={startRename}
             onContextMenu={() => {
               pasteAt.current = { x: window.innerWidth / 2, y: window.innerHeight / 2 }
@@ -943,14 +952,6 @@ function FrameRow({
             onPointerDown={onPointerDown}
             trailing={
               <>
-                {isComposeFrame && (
-                  <span
-                    data-testid="cooper-layers-frame-badge"
-                    className="rounded-tag bg-brand/15 px-1.5 py-px font-mono text-[10px] font-medium text-brand"
-                  >
-                    Compose
-                  </span>
-                )}
                 <FrameApprovalBadge frame={frame} compact />
                 {stream && (
                   <span className={editorChip} style={{ background: stream.color }}>
@@ -1014,8 +1015,8 @@ function NodeRow({
   const { frame, node } = row
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
   const isMountNode = isMountSelector(node.selector)
-  const isComposeNode = isCooperSelector(node.selector) || isMountNode
-  const composeNodeId = isComposeNode ? parseCooperNodeId(node.selector) : null
+  const isComposeNode = isExternalRendererSelector(node.selector) || isMountNode
+  const composeNodeId = isComposeNode ? parseExternalRendererNodeId(node.selector) : null
   const hasChildren = node.children.length > 0
   const component = useStore((s) =>
     node.componentId ? s.canvas?.components?.find((def) => def.id === node.componentId) : undefined,
@@ -1046,7 +1047,7 @@ function NodeRow({
       <ContextMenuTrigger asChild disabled={readOnly || isComposeNode}>
         <Row
           data-row-key={row.key}
-          data-testid={isMountNode ? 'mount-layer-row' : isComposeNode ? 'cooper-layer-row' : undefined}
+          data-testid={isMountNode ? 'mount-layer-row' : isComposeNode ? 'external-renderer-layer-row' : undefined}
           data-node-id={composeNodeId ?? (isMountNode ? (parseMountNodeId(node.selector) ?? undefined) : undefined)}
           depth={row.depth}
           drop={drop}

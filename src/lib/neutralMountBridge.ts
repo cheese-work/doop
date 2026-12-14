@@ -217,6 +217,10 @@ export interface MountFrameState {
   highlightComponentId: string | null
   /** the component the Inspector is drilled into (edits there are shared across its instances) */
   componentId: string | null
+  /** the build the hosted mount last reported in its `meta.json`; the iframe reloads with `?v=<buildId>` when it advances */
+  buildId?: string | null
+  /** bumped by the toolbar's Refresh: the mount reloads even when its build has not moved */
+  reloadNonce?: number
 }
 
 export type MountToHost =
@@ -507,7 +511,7 @@ export function parseMountNode(v: unknown, budget = { left: MAX_NODES }, depth =
 }
 
 const strings = (v: unknown, cap: number): string[] =>
-  Array.isArray(v) ? v.slice(0, cap).filter((x): x is string => typeof x === 'string' && x.length > 0) : []
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length > 0).slice(0, cap) : []
 
 /** One component, or null when it has no id or name. The rest falls back to a sensible default. */
 export function parseMountComponent(v: unknown): MountComponent | null {
@@ -1408,6 +1412,28 @@ function withComponents(st: MountFrameState, components: MountComponent[]): Part
   }
 }
 
+/**
+ * The mount page is about to reload (a new build, or the toolbar's Refresh): its tree counter starts over, so the
+ * old tree and revision go and the new page's first `mount:tree` (revision 1) is accepted rather than dropped as
+ * older than the last one. The pick (`selectedId`, the canvas selection) stays and is matched to a node of the new tree; `selectedNode` goes until it is.
+ */
+export function resetMountForReload(frameId: string, patch: Partial<MountFrameState> = {}): void {
+  const store = useStore.getState()
+  if (!store.mountFrames[frameId]) return
+  store.patchMountFrame(frameId, {
+    ...patch,
+    ready: false,
+    revision: -1,
+    nodes: [],
+    /* the old node is the old build's: it is matched again by `selectedId` when the new tree arrives, and a layer
+       the rebuild removed or renamed must not keep its selection box */
+    selectedNode: null,
+    hoverId: null,
+    hoverBounds: null,
+    inlineEdit: null,
+  })
+}
+
 /** Apply one validated mount message to the store. */
 function deriveSharedComponents(nodes: readonly MountNode[]): MountComponent[] {
   const byKey = new Map<string, MountComponent>()
@@ -1482,9 +1508,6 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         sendToMount(frameId, { type: 'host:setEnv', theme: st.env.theme, fontScale: st.env.fontScale })
       }
       sendToMount(frameId, { type: 'host:requestTree' })
-      // A response from the previous document may have arrived during reload.
-      // Refresh source from the newly ready document even if one is cached.
-      sendToMount(frameId, { type: 'host:requestSource', ...(st.selectedId ? { nodeId: st.selectedId } : {}) })
       return
     }
     case 'mount:state':

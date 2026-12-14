@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 /* Page and frame writes persist and broadcast like any canvas change; these
    tests only care about the canvas the tools leave behind, so both are stubbed. */
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveFrame: () => {},
   saveFrameNow: async () => {},
   saveCanvas: () => {},
@@ -56,7 +58,9 @@ beforeEach(() => {
     () => {},
   )
   canvasId = store.createCanvas('pages', 'kevin').id
-  frameId = actions.createFrame(canvasId, { name: 'Home', width: 390, height: 844, html, x: 10, y: 20 }, actor())!.id
+  frameId = actions.createFrame(canvasId, { name: 'Home', width: 390, height: 844, html, x: 10, y: 20 }, actor(), {
+    kind: 'new',
+  })!.id
 })
 
 describe('the resident agent reorganizes pages', () => {

@@ -5,6 +5,8 @@ import type { CustomAgent } from '../shared/customAgents.ts'
 /* the queue mirrors every claim into Postgres; only which items it claims
    matters here */
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},

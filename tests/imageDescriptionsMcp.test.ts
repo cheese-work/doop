@@ -21,7 +21,13 @@ vi.mock('../server/db/index.ts', async () => {
   const schema = await import('../server/db/schema.ts')
   return { db: drizzle(new PGlite(), { schema }) }
 })
-vi.mock('../server/db/persist.ts', () => ({ saveCanvas: () => {}, saveFrame: () => {}, saveActivity: () => {} }))
+vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
+  saveCanvas: () => {},
+  saveFrame: () => {},
+  saveActivity: () => {},
+}))
 
 const CANVAS = 'mcp-images'
 const frame = (id: string, name: string, html: string): Frame => ({

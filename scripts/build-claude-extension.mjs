@@ -55,16 +55,38 @@ async function addPackage(name, parent) {
   for (const dependency of Object.keys(manifest.dependencies ?? {}).sort()) await addPackage(dependency, directory)
 }
 
+/* A self-hosted build (DOOP_MCP_DEFAULT_URL) points the one-click install at its own /mcp
+   endpoint. The archive carries the patched copy; the tracked manifest stays as it is. */
+async function addManifest() {
+  const source = join(root, 'claude-extension/manifest.json')
+  const override = process.env.DOOP_MCP_DEFAULT_URL?.trim()
+  if (!override) return addFile(source, 'manifest.json')
+  let url
+  try {
+    url = new URL(override)
+  } catch {
+    throw new Error(`DOOP_MCP_DEFAULT_URL is not a URL: ${override}`)
+  }
+  if (
+    url.protocol !== 'https:' &&
+    !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
+  ) {
+    throw new Error('DOOP_MCP_DEFAULT_URL must be https (http only on localhost)')
+  }
+  const manifest = JSON.parse(await readFile(source, 'utf8'))
+  manifest.user_config.server_url.default = override
+  const info = await stat(source)
+  zip.file('manifest.json', `${JSON.stringify(manifest, null, 2)}\n`, { date, unixPermissions: info.mode & 0o777 })
+}
+
 await addPackage('mcp-remote', root)
-await addFile(join(root, 'claude-extension/manifest.json'), 'manifest.json')
+await addManifest()
 await addFile(join(root, 'claude-extension/README.md'), 'README.md')
 await addFile(join(root, 'public/logo.png'), 'icon.png')
 await addFile(join(root, 'LICENSE'), 'LICENSE')
 
-const output = join(root, 'public/claude-extension')
-await mkdir(output, { recursive: true })
-await writeFile(
-  join(output, 'doop.mcpb'),
-  await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', platform: 'UNIX' }),
-)
-console.log(`Built public/claude-extension/doop.mcpb (${packed.size} bundled packages)`)
+/* DOOP_MCPB_OUTPUT: write the archive elsewhere (tests; a build that must not touch public/) */
+const target = process.env.DOOP_MCPB_OUTPUT?.trim() || join(root, 'public/claude-extension/doop.mcpb')
+await mkdir(dirname(target), { recursive: true })
+await writeFile(target, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', platform: 'UNIX' }))
+console.log(`Built ${relative(root, target)} (${packed.size} bundled packages)`)

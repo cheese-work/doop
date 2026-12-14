@@ -162,17 +162,21 @@ describe.skipIf(!findBrowserPath())('frame name stacking', () => {
         const el = document.querySelector<HTMLElement>('[data-frame-title]')!
         const title = el.getBoundingClientRect()
         const box = el.parentElement!.getBoundingClientRect()
-        const text = el.querySelector('span')!.getBoundingClientRect()
+        const name = [...el.querySelectorAll('span')].find((span) => span.textContent === 'only')!
+        const text = name.getBoundingClientRect()
+        const icon = el.querySelector('[data-testid="frame-kind-icon"]')!.getBoundingClientRect()
         return {
           left: title.left - box.left,
           gap: box.top - title.bottom,
           right: box.right - title.right,
           textHeight: text.height,
+          iconBeforeName: icon.right <= text.left,
         }
       })
       expect(box.left).toBeCloseTo(0, 0)
       expect(box.gap).toBeCloseTo(6, 0)
       expect(box.right).toBeGreaterThanOrEqual(-0.5)
+      expect(box.iconBeforeName).toBe(true)
       // 12px type on an 18px line, the same on screen whatever the zoom
       expect(box.textHeight).toBeCloseTo(18, 0)
     }

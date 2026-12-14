@@ -5,6 +5,8 @@ import type { AgentTask, Frame } from '../shared/types.ts'
    that every mutation that should be an event is one, after the room has
    been told, and that one bad listener never reaches the mutation. */
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveFrame: () => {},
   saveFrameNow: async () => {},
   saveCanvas: () => {},
@@ -102,7 +104,7 @@ describe('what is an event', () => {
   })
 
   it('a frame being created', () => {
-    actions.createFrame(CANVAS, { name: 'Hero' }, alice)
+    actions.createFrame(CANVAS, { name: 'Hero' }, alice, { kind: 'new' })
     expect(seen).toEqual([{ canvasId: CANVAS, event: { type: 'frame.created', frame: FRAME, actor: alice } }])
   })
 

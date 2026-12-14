@@ -5,6 +5,8 @@ import type { Actor } from '../shared/types'
    can compare the store with what would reach Postgres. */
 const persisted = new Map<string, string>()
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},
@@ -47,8 +49,10 @@ const body = (css: string) => `<html><head></head><body style="${css}"></body></
 function setup() {
   const canvasId = store.createCanvas('locked tokens', 'kevin').id
   actions.createTokens(canvasId, [{ name: '--ink', type: 'color', value: '#111' }], human)
-  const open = actions.createFrame(canvasId, { name: 'open', html: body('color:var(--ink)') }, human)!
-  const locked = actions.createFrame(canvasId, { name: 'locked', html: body('color:var(--ink)') }, human)!
+  const open = actions.createFrame(canvasId, { name: 'open', html: body('color:var(--ink)') }, human, { kind: 'new' })!
+  const locked = actions.createFrame(canvasId, { name: 'locked', html: body('color:var(--ink)') }, human, {
+    kind: 'new',
+  })!
   actions.updateFrame(locked.id, { locked: true }, human)
   return {
     canvasId,
@@ -83,7 +87,7 @@ describe('token edits against a locked frame', () => {
   it('refuses a whole batch when a later edit reaches the locked frame', () => {
     const s = setup()
     actions.createTokens(s.canvasId, [{ name: '--gap', type: 'spacing', value: '4px' }], human)
-    const gap = actions.createFrame(s.canvasId, { name: 'gap', html: body('gap:var(--gap)') }, human)!
+    const gap = actions.createFrame(s.canvasId, { name: 'gap', html: body('gap:var(--gap)') }, human, { kind: 'new' })!
     const gapHtml = store.getFrame(gap.id)!.html
     expect(() =>
       actions.setTokens(
@@ -108,7 +112,9 @@ describe('token edits against a locked frame', () => {
 
   it('refuses a create that a locked frame already names', () => {
     const s = setup()
-    const locked = actions.createFrame(s.canvasId, { name: 'early', html: body('color:var(--new)') }, human)!
+    const locked = actions.createFrame(s.canvasId, { name: 'early', html: body('color:var(--new)') }, human, {
+      kind: 'new',
+    })!
     actions.updateFrame(locked.id, { locked: true }, human)
     expect(() => actions.createTokens(s.canvasId, [{ name: '--new', type: 'color', value: '#abc' }], human)).toThrow(
       FrameLockedError,

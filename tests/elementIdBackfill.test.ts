@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   stored: new Map<string, unknown>(),
 }))
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: (c: ElementComment) => {

@@ -77,7 +77,7 @@ describe.skipIf(!findBrowserPath())('frame size badge', { timeout: 30_000 }, () 
     expect(top).toEqual({ onBadge: true, underneath: true })
   })
 
-  it('pans an offscreen layer row into view while keeping zoom', async () => {
+  it('glides to an offscreen frame row and zooms onto it (Option A focus)', async () => {
     await page.goto(fixtureUrl('rulers.html?layers'))
     await page.waitForFunction(() => !!window.rulersHarness)
     await page.evaluate(
@@ -98,7 +98,8 @@ describe.skipIf(!findBrowserPath())('frame size badge', { timeout: 30_000 }, () 
     await page.waitForFunction(() => window.rulersHarness.state().viewport.y < -1000)
     await new Promise((resolve) => setTimeout(resolve, 400))
     const viewport = await page.evaluate(() => window.rulersHarness.state().viewport)
-    expect(viewport.zoom).toBe(0.5)
-    expect(Math.abs(viewport.y + 4100 * viewport.zoom - 380)).toBeLessThan(5)
+    /* the frame fills the open stage instead of staying a thumbnail, and sits centred in the open stage */
+    expect(viewport.zoom).toBeGreaterThan(1.5)
+    expect(Math.abs(viewport.y + 4100 * viewport.zoom - 388)).toBeLessThan(10)
   }, 60_000)
 })

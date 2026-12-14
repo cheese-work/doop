@@ -6,6 +6,8 @@ import type { CustomFont } from '../shared/fonts'
    matters here. The stream idle sweep is a module-level interval, so the
    clock is faked before actions.ts loads. */
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveToken: () => {},
   deleteToken: () => {},
   saveTask: () => {},
@@ -58,14 +60,16 @@ actions.wire(
 describe('library faces on frame writes', () => {
   it('adds them on create', () => {
     const canvasId = store.createCanvas('fonts', 'kevin').id
-    const frame = actions.createFrame(canvasId, { name: 'Hero', html: `${DESIGN}</body></html>` }, agent)!
+    const frame = actions.createFrame(canvasId, { name: 'Hero', html: `${DESIGN}</body></html>` }, agent, {
+      kind: 'new',
+    })!
     expect(store.getFrame(frame.id)!.html).toContain(BRAND.url)
   })
 
   it('links a hosted family the design names, next to the library faces', () => {
     const canvasId = store.createCanvas('fonts', 'kevin').id
     const html = `${DESIGN}<p style="font-family: 'Space Grotesk', sans-serif">x</p></body></html>`
-    const frame = actions.createFrame(canvasId, { name: 'Hero', html }, agent)!
+    const frame = actions.createFrame(canvasId, { name: 'Hero', html }, agent, { kind: 'new' })!
     const saved = store.getFrame(frame.id)!.html
     expect(saved).toContain(BRAND.url)
     expect(saved).toContain('data-doop-webfonts')
@@ -86,6 +90,7 @@ describe('library faces on frame writes', () => {
       canvasId,
       { name: 'Hero', html: '<html><head></head><body style="font-family:var(--font-body)">Hi</body></html>' },
       agent,
+      { kind: 'new' },
     )!
     expect(store.getFrame(frame.id)!.html).toContain(BRAND.url)
     /* and a token change to a hosted family links it */
@@ -95,7 +100,7 @@ describe('library faces on frame writes', () => {
 
   it('adds them from the first chunk of a stream once its head is in, once', () => {
     const canvasId = store.createCanvas('fonts', 'kevin').id
-    const frame = actions.createFrame(canvasId, { name: 'Hero' }, agent)!
+    const frame = actions.createFrame(canvasId, { name: 'Hero' }, agent, { kind: 'new' })!
     sent.length = 0
     actions.appendFrameHtml(frame.id, DESIGN, agent, { start: true })
     /* a mid-stream screenshot renders the store; viewers render what they are sent */
@@ -107,7 +112,7 @@ describe('library faces on frame writes', () => {
 
   it('adds them when an unfinished stream goes idle', () => {
     const canvasId = store.createCanvas('fonts', 'kevin').id
-    const frame = actions.createFrame(canvasId, { name: 'Hero' }, agent)!
+    const frame = actions.createFrame(canvasId, { name: 'Hero' }, agent, { kind: 'new' })!
     actions.appendFrameHtml(frame.id, FRAGMENT, agent, { start: true })
     expect(store.getFrame(frame.id)!.html).not.toContain(BRAND.url)
     sent.length = 0
@@ -119,7 +124,7 @@ describe('library faces on frame writes', () => {
 
   it('never sends viewers a script the stream left unfinished', () => {
     const canvasId = store.createCanvas('fonts', 'kevin').id
-    const frame = actions.createFrame(canvasId, { name: 'Hero' }, agent)!
+    const frame = actions.createFrame(canvasId, { name: 'Hero' }, agent, { kind: 'new' })!
     actions.appendFrameHtml(frame.id, `${FRAGMENT}<script>document.body.innerHTML = ''; // and then`, agent, {
       start: true,
     })
