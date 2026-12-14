@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveFrame: () => {},
   saveFrameNow: async () => {},
   saveCanvas: () => {},

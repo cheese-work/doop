@@ -696,6 +696,20 @@
       "noWrite": "changing the model needs a connected provider account"
     },
     {
+      "group": "/api/mounts",
+      "calls": [
+        {
+          "kind": "contract",
+          "method": "GET",
+          "path": "/api/mounts/apps/demo/main/meta.json",
+          "expect": [401],
+          "contract": "a signed-out request is refused at the session gate before the proxy: the route is mounted behind sign-in",
+          "auth": false
+        }
+      ],
+      "noWrite": "mounts proxy to an external host; smoke must not mutate it, and POST bodies are covered by tests/mountUpstreamProxy.test.ts"
+    },
+    {
       "group": "/api/notifications",
       "calls": [
         {
