@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
    about the approval the tool leaves behind, so both are stubbed, and so is the name lookup. */
 vi.mock('../server/db/persist.ts', () => ({
   refreshAssetRefs: () => {},
+  appendPageAuthor: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},
   saveCanvas: () => {},

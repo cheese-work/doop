@@ -5,6 +5,7 @@ import type { Frame } from '../shared/types.ts'
    care about how a thread is shaped, so both sides are stubbed. */
 vi.mock('../server/db/persist.ts', () => ({
   refreshAssetRefs: () => {},
+  appendPageAuthor: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},
   saveCanvas: () => {},

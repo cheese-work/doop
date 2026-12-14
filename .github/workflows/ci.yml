@@ -43,6 +43,8 @@ jobs:
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # The repository's default branch (CHE-11272). A base checker from before this option ignores it.
+          DOOP_DEPLOY_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/changelog-line"
@@ -59,7 +61,7 @@ jobs:
             cp scripts/changelog-line.mjs "$work/changelog-line.mjs"
             echo "Checker: this PR's own copy of scripts/changelog-line.mjs, because the base $BASE_SHA has no checker yet." >> "$GITHUB_STEP_SUMMARY"
           fi
-          node "$work/changelog-line.mjs" --pr "$work/pr.json" --files "$work/files.txt"
+          node "$work/changelog-line.mjs" --pr "$work/pr.json" --files "$work/files.txt" --branch "$DOOP_DEPLOY_BRANCH"
 
   # The checks run as parallel jobs so wall-clock is the slowest one, not the
   # sum. Install is ~5s per job (setup-bun restores ~/.bun/install/cache keyed

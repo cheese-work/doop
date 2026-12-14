@@ -4,6 +4,7 @@ import { parse } from 'parse5'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
   saveCanvas: () => {},
   refreshAssetRefs: () => {},
   saveFrame: () => {},

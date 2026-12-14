@@ -6,6 +6,7 @@ import type { Frame } from '../shared/types.ts'
 const rows = vi.hoisted(() => ({ frames: new Map<string, string>(), saved: [] as string[] }))
 
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
   saveCanvas: () => {},
   refreshAssetRefs: () => {},
   saveFrame: (f: Frame) => void rows.saved.push(f.id),

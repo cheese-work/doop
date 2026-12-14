@@ -43,4 +43,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           DOOP_DEPLOY_TRAIN: ${{ vars.DOOP_DEPLOY_TRAIN }}
+          # The repository's default branch (CHE-11272): where D1 builds are read and the backup dispatch is aimed.
+          DOOP_DEPLOY_BRANCH: ${{ github.event.repository.default_branch }}
         run: node scripts/cd-watch.mjs freshness

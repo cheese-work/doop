@@ -6,6 +6,7 @@ import type { AgentTask, Frame } from '../shared/types.ts'
    been told, and that one bad listener never reaches the mutation. */
 vi.mock('../server/db/persist.ts', () => ({
   refreshAssetRefs: () => {},
+  appendPageAuthor: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},
   saveCanvas: () => {},

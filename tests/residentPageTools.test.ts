@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
    tests only care about the canvas the tools leave behind, so both are stubbed. */
 vi.mock('../server/db/persist.ts', () => ({
   refreshAssetRefs: () => {},
+  appendPageAuthor: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},
   saveCanvas: () => {},

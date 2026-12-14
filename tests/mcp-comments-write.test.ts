@@ -13,6 +13,7 @@ import type { Canvas, ElementComment, Frame } from '../shared/types.ts'
  * comment/activity/decision logs back. */
 vi.mock('../server/db/persist.ts', () => ({
   refreshAssetRefs: () => {},
+  appendPageAuthor: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},
   saveCanvas: () => {},

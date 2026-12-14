@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
    only care about what the run counts as delivered, so both are stubbed. */
 vi.mock('../server/db/persist.ts', () => ({
   refreshAssetRefs: () => {},
+  appendPageAuthor: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},
   saveCanvas: () => {},

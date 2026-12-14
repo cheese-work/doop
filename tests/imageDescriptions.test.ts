@@ -45,7 +45,12 @@ vi.mock('../server/db/index.ts', async () => {
   const schema = await import('../server/db/schema.ts')
   return { db: drizzle(new PGlite(), { schema }) }
 })
-vi.mock('../server/db/persist.ts', () => ({ saveCanvas: () => {}, saveFrame: () => {}, saveActivity: () => {} }))
+vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  saveCanvas: () => {},
+  saveFrame: () => {},
+  saveActivity: () => {},
+}))
 vi.mock('../server/storage.ts', () => ({
   storageMode: 'disk',
   putObject: async (key: string, buf: Buffer) => void mocks.objects.set(key, buf),

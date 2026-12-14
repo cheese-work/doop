@@ -9,6 +9,7 @@ import * as t from './schema.ts'
 import { extractAssetIds } from '../assets.ts'
 import type { Pin } from '../pinState.ts'
 import { AGENT_ROLES, roleByAgentName } from '../../shared/agents.ts'
+import { framePageId } from '../../shared/pages.ts'
 import type { AttestationRow } from '../../shared/designCompleteness.ts'
 import { isCommunityCategory } from '../../shared/types.ts'
 import { storedLinkAccess } from '../../shared/canvasRole.ts'
@@ -836,6 +837,7 @@ export function forgetFrame(frameId: string): void {
   frameTimers.delete(frameId)
   dirtyFrames.delete(frameId)
   writesInFlight.delete(frameId)
+  pendingAuthors.delete(frameId)
   versionWrites.delete(frameId)
   const open = fences.get(frameId)
   fences.delete(frameId)
@@ -1069,18 +1071,20 @@ async function writeFrameRow(f: Frame, exec: Exec = db) {
      locks is the attested content and lands with the relock. */
   const keepWhileLocked = (column: typeof t.frames.html | typeof t.frames.width | typeof t.frames.height) =>
     sql`CASE WHEN ${t.frames.locked} IS TRUE AND excluded.locked IS TRUE AND COALESCE(${t.frames.lockEpoch}, 0) = COALESCE(excluded.lock_epoch, 0) THEN ${column} ELSE excluded.${sql.identifier(column.name)} END`
-  await exec
-    .insert(t.frames)
-    .values(row)
-    .onConflictDoUpdate({
-      target: t.frames.id,
-      set: {
-        ...set,
-        html: keepWhileLocked(t.frames.html),
-        width: keepWhileLocked(t.frames.width),
-        height: keepWhileLocked(t.frames.height),
-      },
-    })
+  await withAuthors(f.id, exec, (tx) =>
+    tx
+      .insert(t.frames)
+      .values(row)
+      .onConflictDoUpdate({
+        target: t.frames.id,
+        set: {
+          ...set,
+          html: keepWhileLocked(t.frames.html),
+          width: keepWhileLocked(t.frames.width),
+          height: keepWhileLocked(t.frames.height),
+        },
+      }),
+  )
   /* a save made while this one was in flight keeps the frame dirty */
   if (exec === db && dirtyFrames.get(f.id) === generation) dirtyFrames.delete(f.id)
   await syncAssetRefs(f, html, exec)
@@ -1141,7 +1145,7 @@ export function saveFramePage(frameId: string, pageId: string) {
 }
 
 async function writeFramePage(frameId: string, pageId: string) {
-  await db.update(t.frames).set({ pageId }).where(eq(t.frames.id, frameId))
+  await withAuthors(frameId, db, (tx) => tx.update(t.frames).set({ pageId }).where(eq(t.frames.id, frameId)))
 }
 
 /** A frame moved into or out of the trash, without its html (which may not be loaded). */
@@ -1150,10 +1154,53 @@ export function saveFrameTrash(f: Frame) {
 }
 
 async function writeFrameTrash(f: Frame) {
-  await db
-    .update(t.frames)
-    .set({ deletedAt: f.deletedAt ?? null, pageId: f.pageId ?? null, updatedAt: f.updatedAt })
-    .where(eq(t.frames.id, f.id))
+  await withAuthors(f.id, db, (tx) =>
+    tx
+      .update(t.frames)
+      .set({ deletedAt: f.deletedAt ?? null, pageId: f.pageId ?? null, updatedAt: f.updatedAt })
+      .where(eq(t.frames.id, f.id)),
+  )
+}
+
+/* G4 author ledger (page_authors), append-only (CHE-7082). The store queues a ledger row in the same tick
+   as the write it records; every frame row write (save, trash, page move) takes the rows pending for its
+   frame and commits them in one transaction with the frame. A failed commit puts the rows back and leaves
+   the frame row as it was, so the next write or flush retries both and a frame state is never durable
+   without the writers that produced it. This module has no update or delete of page_authors. */
+const pendingAuthors = new Map<string, (typeof t.pageAuthors.$inferInsert)[]>()
+
+/** Row writes of one frame run one after another, so a write that fails puts its ledger rows back before the
+ *  next one takes them; two overlapping writes can never land the frame without the rows of the first. */
+const authorChains = new Map<string, Promise<unknown>>()
+
+/** Run `work` with the frame's pending ledger rows inserted in the same transaction; keep the rows on failure.
+ *  With `exec` already a transaction the rows join it and the job runs at once, outside the per-frame queue. */
+function withAuthors(frameId: string, exec: Exec, work: (tx: Exec) => Promise<unknown>) {
+  const job = async () => {
+    const authors = pendingAuthors.get(frameId) ?? []
+    pendingAuthors.delete(frameId)
+    const write = async (tx: Exec) => {
+      await tx.insert(t.pageAuthors).values(authors).onConflictDoNothing()
+      await work(tx)
+    }
+    try {
+      /* no rows pending: the plain write, as before the ledger; else rows and frame commit together */
+      if (!authors.length) await work(exec)
+      else if (exec === db) await db.transaction(write)
+      else await write(exec)
+    } catch (err) {
+      pendingAuthors.set(frameId, [...authors, ...(pendingAuthors.get(frameId) ?? [])])
+      throw err
+    }
+  }
+  if (exec !== db) return job()
+  const run = (authorChains.get(frameId) ?? Promise.resolve()).then(job)
+  const tail = run.catch(() => undefined)
+  authorChains.set(frameId, tail)
+  void tail.then(() => {
+    if (authorChains.get(frameId) === tail) authorChains.delete(frameId)
+  })
+  return run
 }
 
 /** ids per query when frame html is read by id */
@@ -1612,6 +1659,90 @@ export function deleteCanvas(canvasId: string) {
   swallow(db.delete(t.memoryProposals).where(eq(t.memoryProposals.canvasId, canvasId)))
   swallow(db.delete(t.canvasMembers).where(eq(t.canvasMembers.canvasId, canvasId)))
   swallow(db.delete(t.canvases).where(eq(t.canvases.id, canvasId)))
+}
+
+/* ------------------------------------------------------------------ */
+/* G4 author ledger (page_authors), append-only                        */
+/* ------------------------------------------------------------------ */
+
+export type PageAuthorRow = typeof t.pageAuthors.$inferSelect
+
+/** The ledger rows of a canvas (one page when given), oldest first. Read side only. */
+export async function listPageAuthors(canvasId: string, pageId?: string): Promise<PageAuthorRow[]> {
+  const where = pageId
+    ? and(eq(t.pageAuthors.canvasId, canvasId), eq(t.pageAuthors.pageId, pageId))
+    : eq(t.pageAuthors.canvasId, canvasId)
+  return db.select().from(t.pageAuthors).where(where).orderBy(t.pageAuthors.firstAt, t.pageAuthors.id)
+}
+
+export type PageAuthorInput = {
+  canvasId: string
+  pageId: string
+  /** the frame the write touched (audit only) */
+  frameId?: string
+  kind: 'agent' | 'user' | 'system' | 'unknown'
+  agentId?: string
+  taskId?: string
+  provider?: string
+  model?: string
+  userId?: string
+  source: 'write' | 'copy' | 'legacy'
+  sourcePageId?: string
+}
+
+function pageAuthorValues(input: PageAuthorInput, firstAt: number): typeof t.pageAuthors.$inferInsert {
+  return {
+    id: nanoid(),
+    canvasId: input.canvasId,
+    pageId: input.pageId,
+    frameId: input.frameId ?? '',
+    kind: input.kind,
+    agentId: input.agentId ?? '',
+    taskId: input.taskId ?? '',
+    provider: input.provider ?? '',
+    model: input.model ?? '',
+    userId: input.userId ?? '',
+    source: input.source,
+    sourcePageId: input.sourcePageId ?? '',
+    firstAt,
+  }
+}
+
+/** Queue one ledger row for its frame. Called by the store in the same tick as the write it records; the
+ *  row commits with that frame's next save, delete or flush. Append-only: this module has no update or
+ *  delete of page_authors. The unique key makes a repeat of the same writer a no-op. */
+export function appendPageAuthor(input: PageAuthorInput) {
+  const key = input.frameId ?? ''
+  pendingAuthors.set(key, [...(pendingAuthors.get(key) ?? []), pageAuthorValues(input, Date.now())])
+}
+
+/** One `legacy` `unknown` row for every page that holds frames and has no row yet. Returns how many it wrote.
+ *  Idempotent: a page with any row, and a page the first run already filled, is skipped. */
+export async function backfillPageAuthors(canvases: Canvas[]): Promise<number> {
+  const have = new Set(
+    (
+      await db.selectDistinct({ canvasId: t.pageAuthors.canvasId, pageId: t.pageAuthors.pageId }).from(t.pageAuthors)
+    ).map((row) => `${row.canvasId}\u0000${row.pageId}`),
+  )
+  const missing: PageAuthorInput[] = []
+  for (const canvas of canvases) {
+    for (const pageId of new Set(canvas.frames.map((frame) => framePageId(canvas, frame)))) {
+      if (!have.has(`${canvas.id}\u0000${pageId}`)) {
+        missing.push({ canvasId: canvas.id, pageId, kind: 'unknown', source: 'legacy' })
+      }
+    }
+  }
+  const now = Date.now()
+  let written = 0
+  for (let i = 0; i < missing.length; i += 500) {
+    const inserted = await db
+      .insert(t.pageAuthors)
+      .values(missing.slice(i, i + 500).map((input) => pageAuthorValues(input, now)))
+      .onConflictDoNothing()
+      .returning({ id: t.pageAuthors.id })
+    written += inserted.length
+  }
+  return written
 }
 
 /** The frame/element a prompt card was scoped to, or nothing when the row

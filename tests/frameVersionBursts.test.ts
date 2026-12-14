@@ -10,6 +10,7 @@ import type { Canvas } from '../shared/types.ts'
 vi.mock('../server/db/persist.ts', () => ({
   refreshAssetRefs: () => {},
   saveFrame: () => {},
+  appendPageAuthor: () => {},
   saveCanvas: () => {},
   saveActivity: () => {},
   saveTask: () => {},

@@ -10,6 +10,7 @@ vi.mock('../server/db/persist.ts', () => ({
   saveCanvas: () => {},
   refreshAssetRefs: () => {},
   saveFrame: () => {},
+  appendPageAuthor: () => {},
   saveActivity: () => {},
 }))
 

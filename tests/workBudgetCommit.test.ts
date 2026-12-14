@@ -22,6 +22,7 @@ const db = vi.hoisted(() => ({
 }))
 
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
   saveCanvas: (c: Canvas) => void db.pages.set(c.id, JSON.stringify(c.pages ?? null)),
   /* the fork's delete is soft: a trashed frame is stored with deletedAt, and the model keeps only the live ones */
   saveFrame: (f: Frame) =>

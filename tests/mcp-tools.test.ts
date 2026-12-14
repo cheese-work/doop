@@ -11,7 +11,12 @@ import { systemContext } from '../server/writePolicy.ts'
 
 const sys = systemContext()
 
-vi.mock('../server/db/persist.ts', () => ({ saveCanvas: () => {}, saveFrame: () => {}, saveActivity: () => {} }))
+vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  saveCanvas: () => {},
+  saveFrame: () => {},
+  saveActivity: () => {},
+}))
 
 interface ToolInputSchema {
   properties?: Record<string, unknown>

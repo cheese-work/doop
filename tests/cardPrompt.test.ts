@@ -16,6 +16,7 @@ vi.mock('../server/db/persist.ts', () => ({
   saveCanvas: () => {},
   refreshAssetRefs: () => {},
   saveFrame: () => {},
+  appendPageAuthor: () => {},
 }))
 
 const actions = await import('../server/actions.ts')

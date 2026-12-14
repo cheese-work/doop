@@ -6,6 +6,7 @@ const sys = systemContext()
 
 /* persistence is not under test: the batch's all-or-nothing is */
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
   saveTask: () => {},
   saveActivity: () => {},
   saveCanvas: () => {},

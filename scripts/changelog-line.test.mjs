@@ -19,6 +19,8 @@ const pr = (over = {}) => ({
   body: 'Changelog: The selection now survives a zoom.',
   baseRef: 'cheese/main',
   files: ['src/canvas.ts'],
+  // CHE-11272: the trusted branch is an explicit input, never a default.
+  branch: 'cheese/main',
   ...over,
 })
 
@@ -301,6 +303,32 @@ describe('evaluatePr', () => {
     }
   })
 
+  it('takes the branch as an explicit input and refuses a missing or invalid one', () => {
+    const { branch: _gone, ...noBranch } = pr()
+    expect(() => evaluatePr(noBranch)).toThrow(/branch/i)
+    for (const branch of ['', 'refs/heads/main', 'a b', '--x', null]) {
+      expect(() => evaluatePr(pr({ branch })), String(branch)).toThrow(/branch/i)
+    }
+  })
+
+  it('checks a PR whose base is the given branch, whichever branch that is', () => {
+    for (const branch of ['cheese/main', 'main']) {
+      const got = evaluatePr(pr({ branch, baseRef: branch, title: 'feat: x', body: '' }))
+      expect(got, branch).toMatchObject({ kind: 'fail', reason: 'missing' })
+    }
+  })
+
+  it('a cheese/main PR is skipped under main, and a main PR under cheese/main', () => {
+    expect(evaluatePr(pr({ branch: 'main', baseRef: 'cheese/main', title: 'feat: x', body: '' }))).toMatchObject({
+      kind: 'skip',
+      reason: 'base',
+    })
+    expect(evaluatePr(pr({ branch: 'cheese/main', baseRef: 'main', title: 'feat: x', body: '' }))).toMatchObject({
+      kind: 'skip',
+      reason: 'base',
+    })
+  })
+
   it('skips a PR whose base is not cheese/main', () => {
     for (const baseRef of ['feature/stack-1', 'main', 'release']) {
       const got = evaluatePr(pr({ baseRef, title: 'feat: x', body: '' }))
@@ -338,7 +366,7 @@ describe('evaluatePr', () => {
 })
 
 describe('CLI', () => {
-  const run = (input, { files = ['src/a.ts'], env = {} } = {}) => {
+  const run = (input, { files = ['src/a.ts'], env = {}, branchArgs = ['--branch', 'cheese/main'] } = {}) => {
     const dir = mkdtempSync(join(tmpdir(), 'changelog-line-'))
     try {
       const prFile = join(dir, 'pr.json')
@@ -346,7 +374,7 @@ describe('CLI', () => {
       const summary = join(dir, 'summary.md')
       writeFileSync(prFile, JSON.stringify(input))
       writeFileSync(filesFile, files.join('\n') + '\n')
-      const res = spawnSync('node', [SCRIPT, '--pr', prFile, '--files', filesFile], {
+      const res = spawnSync('node', [SCRIPT, '--pr', prFile, '--files', filesFile, ...branchArgs], {
         encoding: 'utf8',
         env: { ...process.env, GITHUB_STEP_SUMMARY: summary, ...env },
       })
@@ -390,6 +418,31 @@ describe('CLI', () => {
     const res = run(input({ body: `Changelog: ${'d'.repeat(150)}` }))
     expect(res.status).toBe(0)
     expect(res.stdout).toMatch(/::warning::Truncated/)
+  })
+
+  // CHE-11272: the base-SHA checker runs from a trusted copy; the branch comes from the repository's default branch.
+  it('checks a main PR under --branch main and skips a cheese/main PR', () => {
+    const checked = run(input({ title: 'feat: x', body: '', baseRef: 'main' }), { branchArgs: ['--branch', 'main'] })
+    expect(checked.status).toBe(1)
+    expect(checked.stdout).toMatch(/Missing/)
+    const skipped = run(input({ title: 'feat: x', body: '', baseRef: 'cheese/main' }), {
+      branchArgs: ['--branch', 'main'],
+    })
+    expect(skipped.status).toBe(0)
+    expect(skipped.stdout).toContain('Skipped: the base is not main.')
+  })
+
+  it.each([
+    ['no --branch', []],
+    ['an empty --branch', ['--branch', '']],
+    ['a full ref', ['--branch', 'refs/heads/main']],
+    ['a leading dash', ['--branch', '--main']],
+  ])('fails closed with %s: exit 1 before it reads the PR or writes a summary', (_n, branchArgs) => {
+    const res = run(input({ title: 'feat: x', body: 'Changelog: Works now.' }), { branchArgs })
+    expect(res.status).toBe(1)
+    expect(res.stderr).toMatch(/branch/i)
+    expect(res.stdout).toBe('')
+    expect(res.summary).toBe('')
   })
 
   it('exits 1 on bad arguments or unreadable input, never 0', () => {

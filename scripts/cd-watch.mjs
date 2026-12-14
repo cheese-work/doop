@@ -17,10 +17,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { gitIsAncestor, pickCandidate } from './deploy-gate.mjs'
+import { assertBranch, gitIsAncestor, pickCandidate } from './deploy-gate.mjs'
 
 const MIN = 60_000
-const BRANCH = 'cheese/main'
 const RECORD_ENV = 'c00-doop'
 const SHA40 = /^[0-9a-f]{40}$/
 // D2's slots: cron `17 23,7,15 * * *`, as minutes after midnight UTC (06:17, 14:17 and 22:17 ICT).
@@ -34,6 +33,23 @@ const STUCK_AFTER = 3 * 60 * MIN // D2's job timeouts add up to under 2 h
 // missing or blank variable is not a failure (CHE-9479). Documented in deploy/cd/README.md.
 const DEFAULT_C00_HOST = 'congvc-c00.taila6fa8a.ts.net:34443'
 export const c00Host = (env) => env.DOOP_C00_HOST?.trim() || DEFAULT_C00_HOST
+// CHE-11272: the deploy branch is an explicit input (the repository's default branch, DOOP_DEPLOY_BRANCH), never a default.
+// D1 runs of that branch's pushes: `query` is '' or an extra `status=success&` filter.
+export const d1RunsPath = (branch, query) =>
+  `actions/workflows/image.yml/runs?branch=${assertBranch(branch)}&event=push&${query}per_page=50`
+// The one backup dispatch of D2, from the bot: ref is the deploy branch.
+export const dispatchArgs = (repo, branch) => [
+  'api',
+  '-X',
+  'POST',
+  `repos/${repo}/actions/workflows/cd-deploy.yml/dispatches`,
+  '-f',
+  `ref=${assertBranch(branch)}`,
+  '-f',
+  'inputs[mode]=train',
+  '-f',
+  'inputs[schedule_backup]=true',
+]
 const short = (sha) => String(sha ?? 'none').slice(0, 7)
 
 // The newest D2 slot at or before `nowMs`, as epoch ms.
@@ -537,13 +553,14 @@ async function cli(argv, env) {
     return console.log(recordDeployment({ repo, evidence, runId, gh, recordedSha: () => recordedSha(repo) }))
   }
   if (command === 'freshness') {
+    // First, before the train switch: a watcher that cannot name its branch is a broken caller, not an idle one.
+    const branch = assertBranch(env.DOOP_DEPLOY_BRANCH)
     const nowMs = Date.now()
     if (!trainOn) {
       console.log(`cd-watch freshness: ${freshness({ trainOn, nowMs }).reason}`)
       return
     }
-    const d1 = (q) =>
-      api(repo, `actions/workflows/image.yml/runs?branch=${BRANCH}&event=push&${q}per_page=50`).workflow_runs
+    const d1 = (q) => api(repo, d1RunsPath(branch, q)).workflow_runs
     const slotMs = lastSlot(nowMs)
     const d1Success = d1('status=success&')
     const newest = d1('')[0]
@@ -620,18 +637,7 @@ async function cli(argv, env) {
       gh(['run', 'rerun', String(newest.id), '--repo', repo, '--failed'])
     }
     if (out.action === 'dispatch') {
-      gh([
-        'api',
-        '-X',
-        'POST',
-        `repos/${repo}/actions/workflows/cd-deploy.yml/dispatches`,
-        '-f',
-        `ref=${BRANCH}`,
-        '-f',
-        'inputs[mode]=train',
-        '-f',
-        'inputs[schedule_backup]=true',
-      ])
+      gh(dispatchArgs(repo, branch))
       console.log('sent one schedule_backup dispatch of cd-deploy.yml')
     }
     if (out.alarm) {

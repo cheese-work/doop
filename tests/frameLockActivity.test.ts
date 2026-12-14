@@ -16,6 +16,7 @@ vi.mock('../server/db/persist.ts', () => ({
   refreshAssetRefs: () => {},
   saveFrame: () => {},
   savePageCopy: async () => undefined,
+  appendPageAuthor: () => {},
 }))
 
 const actions = await import('../server/actions.ts')
