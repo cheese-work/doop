@@ -23,6 +23,7 @@ vi.mock('../server/db/persist.ts', () => ({
   saveComment: () => {},
   saveDecision: () => {},
   saveProposal: () => {},
+  appendPageAuthor: () => {},
 }))
 vi.mock('../server/fonts.ts', () => ({ fontsForCanvas: () => [] }))
 /* the wait for a canvas's frames, which a test may make fail */

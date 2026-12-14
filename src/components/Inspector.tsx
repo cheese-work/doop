@@ -5,10 +5,12 @@ import { frameHtmlReady } from '../lib/pages'
 import { api, errorMessage } from '../lib/api'
 import { beginFrameSave } from '../lib/frameSaves'
 import {
+  copyFrameImageUrl,
   copyFramePng,
   downloadFrameExport,
   downloadFrameHtml,
   downloadFramesPdf,
+  pinFrameReference,
   useFrameExporting,
 } from '../lib/frameExport'
 import { setExportSettings, useExportSettings } from '../lib/exportSettings'
@@ -378,7 +380,7 @@ export function Inspector({
               className={cn(fillBtn, 'col-span-2')}
               title={t('inspector.copyImageUrlTitle')}
               onClick={() => {
-                navigator.clipboard.writeText(`${location.origin}/i/${frame.id}.png?scale=${exportScale}`).then(() => {
+                copyFrameImageUrl(frame, exportScale).then(() => {
                   setCopiedUrl(true)
                   window.setTimeout(() => setCopiedUrl(false), 1500)
                 }, console.error)
@@ -393,7 +395,7 @@ export function Inspector({
             variant="bare"
             className={cn(fillBtn, 'w-full')}
             title={t('inspector.pinReferenceTitle')}
-            onClick={() => api.pinReference(frame.canvasId, frame.id).catch(console.error)}
+            onClick={() => pinFrameReference(frame).catch(console.error)}
           >
             {t('inspector.pinReference')}
           </Button>

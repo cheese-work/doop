@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { readPanelPrefs, writePanelPref } from './panelPrefs'
 import { trimComments } from '../../shared/comments'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { openingPageId } from './pageLink'
@@ -30,6 +31,7 @@ import { setOutlines } from './frameBridge'
 import { readViewOptions, writeViewOptions, type ViewOption, type ViewOptions } from './viewOptions'
 import type { ThemeMode, TokenPayload } from './externalRendererContract'
 import type { ExternalRendererFrameState } from './externalRendererUi'
+import type { MountFrameState } from './neutralMountBridge'
 
 export type ExternalRendererStatus =
   'idle' | 'loading_catalog' | 'connecting' | 'connected' | 'stale' | 'error' | 'unavailable'
@@ -125,6 +127,7 @@ export interface State {
   propertiesClosed: boolean
   /** the Layers rail is showing (desktop); the choice sticks across visits */
   layersOpen: boolean
+  inspectorHidden: boolean
   /** which face the Layers panel shows: the layer tree, or the design tokens */
   layersTab: 'layers' | 'components' | 'tokens'
   /** ⌘. — every panel and toolbar is off screen, leaving only the canvas.
@@ -168,6 +171,8 @@ export interface State {
   externalRendererTokens: TokenPayload | null
   /** Active Android UI night mode for external renderer previews and tokens. */
   externalRendererThemeModeValue: ThemeMode
+  /** per-frame state of a neutral extension mount, keyed by frame id */
+  mountFrames: Record<string, MountFrameState>
   externalRendererStatus: ExternalRendererStatus
   externalRendererMessage: string | null
   externalRendererFrameId: string | null
@@ -185,7 +190,7 @@ export interface State {
   allowanceVersion: number
   /** a request for the Stage to glide the camera to a frame — the prompt bar
    *  raises it so a first deliverable streams in on-screen, never off-canvas */
-  flyTo: { frameId: string; at: number } | { point: { x: number; y: number }; at: number } | null
+  flyTo: { frameId: string; at: number; focus?: boolean } | { point: { x: number; y: number }; at: number } | null
   /** a request for the frame holding this comment thread to open its pin —
    *  the Comments panel raises it; the FrameView that owns the root consumes it */
   threadRequest: { id: string; at: number } | null
@@ -284,6 +289,8 @@ export interface State {
   setLimitWall(v: boolean): void
   allowanceChanged(): void
   requestFlyTo(frameId: string): void
+  /** glide and zoom to frame one frame at ~78% of the open height (Layers click, frame-header double-click) */
+  requestFocusFrame(frameId: string): void
   /** glide the camera to a world point at the current zoom (a peer's cursor) */
   requestFlyToPoint(x: number, y: number): void
   /** open the pin of this comment thread on its frame (the Comments panel) */
@@ -337,6 +344,7 @@ export interface State {
    *  opens and clicks open the slot again */
   openInspector(): void
   setLayersOpen(v: boolean): void
+  setInspectorHidden(v: boolean): void
   setLayersTab(tab: 'layers' | 'components' | 'tokens'): void
   toggleUiHidden(): void
   setPrototypeMode(on: boolean): void
@@ -351,6 +359,8 @@ export interface State {
   setGuideLocal(id: string, guide: CanvasGuide | null): void
   flash(frameId: string, color: string): void
   setStream(frameId: string, actor: StreamActor | null): void
+  setMountFrame(frameId: string, state: MountFrameState | null): void
+  patchMountFrame(frameId: string, patch: Partial<MountFrameState>): void
   externalRendererFrames(): Record<string, ExternalRendererFrameState>
   externalRendererThemeMode(): ThemeMode
   setExternalRendererConnectionState(
@@ -381,6 +391,12 @@ function readFlag(key: string, fallback: boolean): boolean {
   } catch {
     return fallback
   }
+}
+
+function readLayersOpen(): boolean {
+  const pref = readPanelPrefs().layers
+  if (pref !== undefined) return pref
+  return readFlag(LAYERS_OPEN_KEY, true)
 }
 
 function writeFlag(key: string, on: boolean): void {
@@ -456,7 +472,9 @@ export const useStore = create<State>((set, get) => ({
   commentDrag: null,
   elementPanelOpen: false,
   propertiesClosed: readFlag(PROPERTIES_CLOSED_KEY, false),
-  layersOpen: readFlag(LAYERS_OPEN_KEY, true),
+  layersOpen: readLayersOpen(),
+  /** the person hid the Inspector: selecting something does not bring it back (kept across reloads) */
+  inspectorHidden: readPanelPrefs().inspector === false,
   layersTab: 'layers',
   uiHidden: false,
   prototypeMode: false,
@@ -477,6 +495,7 @@ export const useStore = create<State>((set, get) => ({
   externalRendererFramesById: {},
   externalRendererTokens: null,
   externalRendererThemeModeValue: 'light',
+  mountFrames: {},
   externalRendererStatus: 'idle',
   externalRendererMessage: null,
   externalRendererFrameId: null,
@@ -513,6 +532,7 @@ export const useStore = create<State>((set, get) => ({
         uiHidden: canvas ? s.uiHidden : false,
         /* an agent follow outlives the agent's presence, not the canvas */
         ...(s.following && canvas?.id !== s.canvas?.id ? UNFOLLOW : {}),
+        mountFrames: sameCanvas ? s.mountFrames : {},
         externalRendererStatus: sameCanvas ? s.externalRendererStatus : 'idle',
         externalRendererMessage: sameCanvas ? s.externalRendererMessage : null,
         externalRendererFrameId: sameCanvas ? s.externalRendererFrameId : null,
@@ -833,6 +853,13 @@ export const useStore = create<State>((set, get) => ({
     if (frame && s.canvas) s.setActivePage(framePageId(s.canvas, frame))
     set({ flyTo: { frameId, at: Date.now() } })
   },
+  requestFocusFrame: (frameId) => {
+    const s = get()
+    const frame = s.canvas?.frames.find((f) => f.id === frameId)
+    if (!frame || !s.canvas) return
+    s.setActivePage(framePageId(s.canvas, frame))
+    set({ flyTo: { frameId, at: Date.now(), focus: true } })
+  },
   requestFlyToPoint: (x, y) => set({ flyTo: { point: { x, y }, at: Date.now() } }),
   requestOpenThread: (id) => set({ threadRequest: { id, at: Date.now() } }),
   clearThreadRequest: () => set({ threadRequest: null }),
@@ -971,7 +998,12 @@ export const useStore = create<State>((set, get) => ({
   },
   setLayersOpen: (layersOpen) => {
     writeFlag(LAYERS_OPEN_KEY, layersOpen)
+    writePanelPref('layers', layersOpen)
     set({ layersOpen })
+  },
+  setInspectorHidden: (inspectorHidden) => {
+    writePanelPref('inspector', !inspectorHidden)
+    set({ inspectorHidden })
   },
   setLayersTab: (layersTab) => set({ layersTab }),
   /* hidden guides cannot stay selected: Delete would remove one unseen */
@@ -1021,6 +1053,19 @@ export const useStore = create<State>((set, get) => ({
       if (actor) streams[frameId] = actor
       else delete streams[frameId]
       return { streams }
+    }),
+  setMountFrame: (frameId, state) =>
+    set((s) => {
+      const mountFrames = { ...s.mountFrames }
+      if (state) mountFrames[frameId] = state
+      else delete mountFrames[frameId]
+      return { mountFrames }
+    }),
+  patchMountFrame: (frameId, patch) =>
+    set((s) => {
+      const current = s.mountFrames[frameId]
+      if (!current) return s
+      return { mountFrames: { ...s.mountFrames, [frameId]: { ...current, ...patch } } }
     }),
   externalRendererFrames: () => get().externalRendererFramesById,
   externalRendererThemeMode: () => get().externalRendererThemeModeValue,

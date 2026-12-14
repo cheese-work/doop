@@ -365,8 +365,13 @@ describe('External Renderer V0.5 Slice 2 UI panels', () => {
     expect(composeImg).not.toBeNull()
     expect(composeImg?.className).toContain('object-contain')
     expect(composeImg?.className).not.toContain('object-fill')
-    expect(container.querySelectorAll('[data-testid="external-renderer-frame-badge"]')).toHaveLength(1)
-    expect(container.querySelector('[data-testid="external-renderer-frame-badge"]')?.textContent).toBe('Compose')
+    /* the kind icon leads the header and carries the Compose cube; no trailing text badge remains */
+    expect(container.querySelector('[data-testid="external-renderer-frame-badge"]')).toBeNull()
+    expect(
+      [...container.querySelectorAll('[data-frame-title] [data-testid="frame-kind-icon"]')].map((e) =>
+        e.getAttribute('data-kind'),
+      ),
+    ).toEqual(['compose', 'html'])
     expect(container.querySelector('[data-testid="external-renderer-surface"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="external-renderer-hit-overlay"]')).not.toBeNull()
     expect(container.querySelectorAll('iframe[data-doop-frame]').length).toBe(1)
@@ -751,7 +756,10 @@ describe('External Renderer V0.5 Slice 2 UI panels', () => {
     })
     act(() => useStore.getState().select('f-compose'))
 
-    expect(container.querySelector('[data-testid="external-renderer-layers-frame-badge"]')?.textContent).toBe('Compose')
+    expect(container.querySelector('[data-testid="external-renderer-layers-frame-badge"]')).toBeNull()
+    expect(
+      container.querySelector('[data-row-key="f-compose"] [data-testid="frame-kind-icon"]')?.getAttribute('data-kind'),
+    ).toBe('compose')
     const composeRows = [...container.querySelectorAll<HTMLElement>('[data-testid="external-renderer-layer-row"]')]
     expect(composeRows.map((row) => row.dataset.nodeId)).toEqual([OUTER_REF.nodeId, CARD_REF.nodeId])
     expect(composeRows[1]?.textContent).toContain('BurstCard')

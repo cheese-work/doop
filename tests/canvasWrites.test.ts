@@ -23,6 +23,7 @@ vi.mock('../server/db/persist.ts', () => ({
   saveComment: () => {},
   saveDecision: () => {},
   saveProposal: () => {},
+  appendPageAuthor: () => {},
 }))
 vi.mock('../server/fonts.ts', () => ({ fontsForCanvas: () => [] }))
 const actions = await import('../server/actions.ts')

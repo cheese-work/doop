@@ -39,6 +39,7 @@ vi.mock('../server/db/persist.ts', () => {
     deleteToken: () => {},
     saveComment: () => {},
     saveFeedback: () => {},
+    appendPageAuthor: () => {},
   }
 })
 vi.mock('../server/fonts.ts', () => ({ fontsForCanvas: () => [] }))

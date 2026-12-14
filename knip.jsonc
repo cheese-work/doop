@@ -66,5 +66,7 @@
     "server/pinReconcile.ts": ["exports"],
     // Hallmark overlap inventory pinned for fl-r2 rebuild (see shared/frameLint.ts comment)
     "shared/frameLint.ts": ["exports"],
+    // FrameStack is imported by tests/fixtures/neutralMount.html via Vite absolute /src/... path
+    "src/components/Stage.tsx": ["exports"],
   },
 }

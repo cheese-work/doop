@@ -1,6 +1,7 @@
 import { CAPTURE_PREFIX, pasteWebCapture } from '../lib/webCapture'
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { canEditOpenCanvas, pickedSelectors, roleOf, useStore } from '../lib/store'
+import { readPanelPrefs, writePanelPref } from '../lib/panelPrefs'
 import { followPageInUrl } from '../lib/pageUrl'
 import { MOD_KEY, PRESENT_SHORTCUT_HINT, isControlTarget, isMenuTarget, isTypingTarget, pressedKey } from '../lib/keys'
 import { enterSelection, exitSelection, selectSibling } from '../lib/selectionKeys'
@@ -272,7 +273,17 @@ export function CanvasPage({
   /* open on desktop for anyone signed in: an editor gets the Agents panel,
      a viewer or commenter its Comments tab alone (ActivityPanel). A guest has
      no panel at all — the team's conversation is not sent to them. */
-  const [showActivity, setShowActivity] = useState(() => !guest && !window.matchMedia('(max-width: 900px)').matches)
+  const [showActivity, setShowActivity] = useState(
+    () => !guest && (readPanelPrefs().agents ?? !window.matchMedia('(max-width: 900px)').matches),
+  )
+  /* the person's own show / hide of the Agents panel is remembered; panels the app opens by itself are not */
+  const setAgentsPref = useCallback((next: boolean | ((open: boolean) => boolean)) => {
+    setShowActivity((open) => {
+      const value = typeof next === 'function' ? next(open) : next
+      writePanelPref('agents', value)
+      return value
+    })
+  }, [])
   /* ?connect=1 (the "connect your agent" email) lands on the Connect AI
      modal; the flag comes off the URL once the page is up so a reload or a
      copied link does not reopen it */
@@ -701,7 +712,7 @@ export function CanvasPage({
         if (from) setPresenting(from)
       },
       toggleHideUi,
-      toggleAgents: () => setShowActivity((open) => !open),
+      toggleAgents: () => setAgentsPref((open) => !open),
     }
     setActionHost(host)
   })
@@ -778,8 +789,9 @@ export function CanvasPage({
   const pagePanelOpen = useStore((s) => s.pagePanelOpen)
   const pageShown = !readOnly && !selectedFrame && pagePanelOpen && !deferPanel
   /* the frame Inspector, the element panel or the Page panel, whichever has the slot */
+  const inspectorHidden = useStore((s) => s.inspectorHidden)
   const propertiesShown =
-    (!readOnly && !!selectedFrame && !deferPanel && (!!panelElement || inspectorOpen)) || pageShown
+    (!readOnly && !!selectedFrame && !deferPanel && !inspectorHidden && (!!panelElement || inspectorOpen)) || pageShown
   /* ⇧R docks the rulers on the canvas's top and left edges; the bar and the
      floating chrome step in past them (the same test Stage draws them by) */
   const rulers = useStore((s) => s.rulers)
@@ -829,7 +841,7 @@ export function CanvasPage({
         if (command === 'rulers') s.toggleRulers()
         else if (command === 'ui' && hideUiActive) toggleHideUi()
         else if (command === 'layers') s.setLayersOpen(!s.layersOpen)
-        else if (command === 'agents') setShowActivity((open) => !open)
+        else if (command === 'agents') setAgentsPref((open) => !open)
       }),
     [hideUiActive], // oxlint-disable-line react-hooks/exhaustive-deps
   )
@@ -1181,7 +1193,7 @@ export function CanvasPage({
             {!isMobile && showActivity && (
               <ActivityPanel
                 canvasId={canvasId}
-                onClose={() => setShowActivity(false)}
+                onClose={() => setAgentsPref(false)}
                 surface={panelSurface}
                 style={{ right: docked ? 0 : EDGE }}
                 resize={{
@@ -1200,7 +1212,7 @@ export function CanvasPage({
                 style={{ right: chrome.island }}
                 docked={docked}
                 agentsOpen={showActivity}
-                onToggleAgents={() => setShowActivity((open) => !open)}
+                onToggleAgents={() => setAgentsPref((open) => !open)}
                 inspectorOpen={propertiesShown}
                 inspectorAvailable={!readOnly}
                 inspectTarget={selectedFrame ? (elementPicked ? 'element' : 'frame') : 'page'}
@@ -1214,8 +1226,12 @@ export function CanvasPage({
                     /* the element panel and the inspector share the slot —
                        hiding it closes whichever is showing */
                     s.closeProperties()
-                  } else if (elementPicked) s.openElementPanel()
-                  else s.openInspector()
+                    s.setInspectorHidden(true)
+                  } else {
+                    s.setInspectorHidden(false)
+                    if (elementPicked) s.openElementPanel()
+                    else s.openInspector()
+                  }
                 }}
                 guest={guest}
               />
@@ -1385,7 +1401,7 @@ export function CanvasPage({
               className="max-h-[calc(100svh-56px)] gap-0 overflow-hidden rounded-t-panel border-line bg-surface p-0 shadow-pop data-[side=bottom]:h-[min(78svh,680px)]"
             >
               <SheetTitle className="sr-only">{t('canvas.canvasActivity')}</SheetTitle>
-              <ActivityPanel canvasId={canvasId} onClose={() => setShowActivity(false)} surface="inline" />
+              <ActivityPanel canvasId={canvasId} onClose={() => setAgentsPref(false)} surface="inline" />
             </SheetContent>
           </Sheet>
         </>

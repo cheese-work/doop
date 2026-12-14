@@ -3,7 +3,7 @@ import type { Frame } from '../../shared/types'
 import { errorMessage } from '../lib/api'
 import { copyFrames, duplicateFrames, hasFrameClip, pasteFrameAtScreen } from '../lib/frameClipboard'
 import { writeCanvasClipboard } from '../lib/canvasClipboard'
-import { copyFramePng } from '../lib/frameExport'
+import { copyFrameImageUrl, copyFramePng } from '../lib/frameExport'
 import { getExportSettings } from '../lib/exportSettings'
 import { deleteFramesTracked } from '../lib/history'
 import { cutFrames, setFramesHidden, setFramesLocked } from '../lib/layerEdits'
@@ -23,11 +23,25 @@ import { copyElementLink, type LinkTarget } from '../lib/elementLink'
 async function copyImageUrl(frame: Frame) {
   const notify = useStore.getState().pushNotice
   try {
-    await navigator.clipboard.writeText(`${location.origin}/i/${frame.id}.png?scale=2`)
+    await copyFrameImageUrl(frame, 2)
     notify(translate('stage.imageUrlCopied'))
   } catch (err) {
     notify(errorMessage(err, translate('stage.copyImageUrlFailed')))
   }
+}
+
+/* The menu content mounts on each open, so clipboard state is read at that point. */
+function PasteMenuItem({ frame, at }: { frame: Frame; at: MutableRefObject<{ x: number; y: number }> }) {
+  const t = useT()
+  return (
+    <ContextMenuItem
+      disabled={!hasFrameClip()}
+      onSelect={() => pasteFrameAtScreen(frame.canvasId, at.current.x, at.current.y)}
+    >
+      {t('stage.paste')}
+      <MenuHint>{MOD_KEY}V</MenuHint>
+    </ContextMenuItem>
+  )
 }
 
 /** Right-click menu for a frame. FrameView owns the trigger, and passes the
@@ -115,13 +129,7 @@ export function FrameContextMenu({
         </ContextMenuItem>
         {!readOnly && (
           <>
-            <ContextMenuItem
-              disabled={!hasFrameClip()}
-              onSelect={() => pasteFrameAtScreen(frame.canvasId, at.current.x, at.current.y)}
-            >
-              {t('stage.paste')}
-              <MenuHint>{MOD_KEY}V</MenuHint>
-            </ContextMenuItem>
+            <PasteMenuItem frame={frame} at={at} />
             <ContextMenuItem onSelect={() => duplicateFrames(groupFrames())}>
               {groupSize > 1 ? t('stage.duplicateFrames', { count: groupSize }) : t('stage.duplicate')}
               <MenuHint>{MOD_KEY}D</MenuHint>
