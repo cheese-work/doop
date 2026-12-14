@@ -321,4 +321,76 @@ describe('External Renderer keeps the saved preview binding in step with a previ
     expect(afterReload.snapshot().frameId).toBe('f-1')
     expect(useStore.getState().canvas!.frames).toHaveLength(1)
   })
+
+  it('a rejected switch keeps preview A saved and visible, reports the failure, and a retry after reload reuses the frame', async () => {
+    /* server state lives apart from the browser store: reload reads only what the server holds */
+    const server = { frames: [] as Frame[], locked: false }
+    const serverCanvas = (): Canvas => canvasWith(server.frames.map((f) => ({ ...f })))
+    const reloadFromServer = () => useStore.getState().setCanvas(serverCanvas())
+    const createFrame = vi.fn(async (canvasId: string, input: Partial<Frame> & { name: string }): Promise<Frame> => {
+      const frame: Frame = {
+        id: 'f-1',
+        canvasId,
+        name: input.name,
+        x: 0,
+        y: 0,
+        width: 300,
+        height: 400,
+        html: '',
+        createdAt: 1,
+        updatedAt: 1,
+        updatedBy: 'Tester',
+        externalPreviewId: input.externalPreviewId,
+      }
+      server.frames.push(frame)
+      return { ...frame }
+    })
+    const updateFrame = vi.fn(async (frameId: string, patch: Partial<Frame>): Promise<Frame> => {
+      if (server.locked) throw new Error('Frame is locked')
+      const target = server.frames.find((f) => f.id === frameId)!
+      Object.assign(target, patch)
+      return { ...target }
+    })
+    const options = {
+      fetchImpl: fakeRendererFetch(),
+      createFrame,
+      updateFrame,
+      getActiveCanvasId: () => 'c-ext-1',
+      pollIntervalMs: 1_000_000,
+    }
+
+    useStore.getState().setCanvas(canvasWith([]))
+    const first = new ExternalRendererController(options)
+    expect(await first.connect('c-ext-1', PREVIEW_ID, 'light')).toBe(true)
+    expect(server.frames).toHaveLength(1)
+
+    /* the frame is locked on the server: the switch to B must not be reported as connected */
+    server.locked = true
+    expect(await first.connect('c-ext-1', PREVIEW_B, 'light')).toBe(false)
+    expect(first.snapshot().status).toBe('error')
+    expect(first.snapshot().frameId).toBe('f-1')
+    expect(useStore.getState().canvas!.frames[0]!.externalPreviewId).toBe(PREVIEW_ID)
+    expect(server.frames[0]!.externalPreviewId).toBe(PREVIEW_ID)
+
+    /* reload while still locked: the frame comes back on A and A reconnects to the same frame */
+    reloadFromServer()
+    createFrame.mockClear()
+    const afterRejectReload = new ExternalRendererController(options)
+    expect(await afterRejectReload.connect('c-ext-1', PREVIEW_ID, 'light')).toBe(true)
+    expect(createFrame).not.toHaveBeenCalled()
+    expect(useStore.getState().canvas!.frames).toHaveLength(1)
+
+    /* the lock clears: retrying B saves on the server first, then reload reuses the same frame */
+    server.locked = false
+    expect(await afterRejectReload.connect('c-ext-1', PREVIEW_B, 'light')).toBe(true)
+    expect(server.frames[0]!.externalPreviewId).toBe(PREVIEW_B)
+
+    reloadFromServer()
+    createFrame.mockClear()
+    const afterRetryReload = new ExternalRendererController(options)
+    expect(await afterRetryReload.connect('c-ext-1', PREVIEW_B, 'light')).toBe(true)
+    expect(createFrame).not.toHaveBeenCalled()
+    expect(afterRetryReload.snapshot().frameId).toBe('f-1')
+    expect(server.frames).toHaveLength(1)
+  })
 })

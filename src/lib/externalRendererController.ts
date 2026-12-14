@@ -131,8 +131,15 @@ export class ExternalRendererController {
   }
 
   /* One write carries both the frame size and, when given, the preview id the frame now shows,
-     so a reload rebinds the reused frame without a second PATCH on the switch. */
-  private syncFrameSize(frameId: string, imageWidthPx: number, imageHeightPx: number, previewId?: string) {
+     so a reload rebinds the reused frame without a second PATCH on the switch. A binding change
+     is saved before the browser's copy takes it, and a refused save rejects the caller: the frame
+     keeps the preview it had and the switch is not reported as connected. */
+  private async syncFrameSize(
+    frameId: string,
+    imageWidthPx: number,
+    imageHeightPx: number,
+    previewId?: string,
+  ): Promise<void> {
     const nextSize = externalRendererFrameSize(imageWidthPx, imageHeightPx)
     const liveFrame = useStore.getState().canvas?.frames.find((f) => f.id === frameId)
     if (!liveFrame) return
@@ -142,6 +149,11 @@ export class ExternalRendererController {
     const patch: Partial<Frame> = {
       ...(sizeChanged ? nextSize : {}),
       ...(bindChanged ? { externalPreviewId: previewId } : {}),
+    }
+    if (bindChanged) {
+      await this.updateFrame(frameId, patch)
+      useStore.getState().patchFrameLocal(frameId, patch)
+      return
     }
     useStore.getState().patchFrameLocal(frameId, patch)
     void this.updateFrame(frameId, patch).catch(() => {})
@@ -303,7 +315,7 @@ export class ExternalRendererController {
           })
         }
       } else {
-        this.syncFrameSize(frameId, render.imageWidthPx, render.imageHeightPx, targetPreviewId)
+        await this.syncFrameSize(frameId, render.imageWidthPx, render.imageHeightPx, targetPreviewId)
       }
 
       if (useStore.getState().externalRendererGeneration !== storeGen) return false
@@ -426,7 +438,7 @@ export class ExternalRendererController {
           const existing =
             linkedFrame ?? (mappedId ? canvasFrames.find((f) => f.id === mappedId && !f.deletedAt) : undefined)
           if (existing) {
-            this.syncFrameSize(existing.id, item.render.imageWidthPx, item.render.imageHeightPx)
+            void this.syncFrameSize(existing.id, item.render.imageWidthPx, item.render.imageHeightPx)
             useStore
               .getState()
               .setExternalRendererFrame(
@@ -638,7 +650,7 @@ export class ExternalRendererController {
           fileSha256ByPath: rendered.fileSha256ByPath ?? {},
           telemetry: rendered.telemetry,
         })
-        this.syncFrameSize(targetFrameId, rendered.imageWidthPx, rendered.imageHeightPx)
+        void this.syncFrameSize(targetFrameId, rendered.imageWidthPx, rendered.imageHeightPx)
       }
       store.setExternalRendererConnectionState('connected', null, frameId, frameIds)
       this.emit({
