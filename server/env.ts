@@ -266,6 +266,11 @@ const schema = {
   MULTICA_WEB_URL: str({ default: undefined }),
   /* G4: the bearer token Multica sends to GET /api/service/design-attestations/:id; unset = route answers 503 */
   DOOP_ATTESTATION_READ_TOKEN: secret(32)({ default: undefined }),
+  /* CHE-12850: origin of the Cooper mount host (e.g. http://x99:18900) that /api/mounts/* proxies to;
+     unset = the route answers 404 `mounts not configured` */
+  MOUNT_UPSTREAM_URL: origin({ default: undefined }),
+  /* time to first byte, and idle time between bytes, before the mount proxy answers 502 */
+  MOUNT_UPSTREAM_TIMEOUT_MS: int(1)({ default: 30_000 }),
   LINEAR_API_URL: str({ default: 'https://api.linear.app/graphql' }),
   LINEAR_TOKEN_URL: str({ default: 'https://api.linear.app/oauth/token' }),
   SLACK_CLIENT_ID: str({ default: undefined }),
