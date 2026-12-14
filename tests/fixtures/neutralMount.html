@@ -33,6 +33,7 @@
         },
         snapshotSize: async (frameId, scale) => (await requestMountSnapshot(frameId, scale))?.size ?? null,
         deselect: () => useStore.getState().select(null),
+        setTool: (tool) => useStore.getState().setTool(tool),
         layersOpen: () => useStore.getState().layersOpen,
         hideLayers: () => useStore.getState().setLayersOpen(false),
         setZoom: (zoom) => {

@@ -313,8 +313,11 @@ function PropControl({
 }) {
   const shown = draft ?? String(prop.value)
   /* Esc is the explicit discard: the field goes back to the mount's value */
-  const discardOnEscape = (e: { key: string }) => {
-    if (e.key === 'Escape') onDraft(undefined)
+  const discardOnEscape = (e: { key: string; stopPropagation: () => void }) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation()
+      onDraft(undefined)
+    }
   }
   const testid = `mount-prop-${id}`
   if (prop.kind === 'select') {
@@ -537,7 +540,10 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
             onKeyUp={(e) => syncCursor(e.currentTarget)}
             onSelect={(e) => syncCursor(e.currentTarget)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape') useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
+              if (e.key === 'Escape') {
+                e.stopPropagation()
+                useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
+              }
             }}
             onScroll={(e) => {
               const shift = `translateY(${-e.currentTarget.scrollTop}px)`

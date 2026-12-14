@@ -4,7 +4,15 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { MountInspector } from '../src/components/MountInspector'
-import { MountControlBar, MountOverlay } from '../src/components/NeutralMountFrame'
+import {
+  MAX_DESKTOP_LIVE_MOUNTS,
+  MountControlBar,
+  MountOverlay,
+  NeutralMountFrame,
+  desktopLiveSlotCount,
+  resetDesktopLiveSlotsForTests,
+  useDesktopLiveSlot,
+} from '../src/components/NeutralMountFrame'
 import { useMountDrafts } from '../src/lib/mountDrafts'
 import {
   MOUNT_PROTOCOL,
@@ -222,5 +230,66 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     expect(input!.style.width).toBe('200px')
     expect(input!.style.height).toBe('40px')
     expect(input!.value).toBe('Hello world')
+  })
+
+  it('useDesktopLiveSlot enforces MAX_DESKTOP_LIVE_MOUNTS across mounted components and re-acquires when a slot frees', async () => {
+    resetDesktopLiveSlotsForTests()
+    useStore.setState({ canvas: { id: 'slot-canvas', name: 'Slots', frames: [] } as never })
+    function SlotProbe({ id }: { id: string }) {
+      const granted = useDesktopLiveSlot(id, true, false)
+      return <span data-testid={`slot-${id}`} data-granted={String(granted)} />
+    }
+    function Harness({ ids }: { ids: string[] }) {
+      return (
+        <>
+          {ids.map((id) => (
+            <SlotProbe key={id} id={id} />
+          ))}
+        </>
+      )
+    }
+
+    const thirteen = Array.from({ length: MAX_DESKTOP_LIVE_MOUNTS + 1 }, (_, i) => `k-${i + 1}`)
+    await act(async () => {
+      root.render(<Harness ids={thirteen} />)
+    })
+    const grantedIds = () =>
+      [...container.querySelectorAll('[data-granted="true"]')].map((el) => el.getAttribute('data-testid'))
+    expect(desktopLiveSlotCount()).toBe(MAX_DESKTOP_LIVE_MOUNTS)
+    expect(grantedIds()).toHaveLength(MAX_DESKTOP_LIVE_MOUNTS)
+    expect(container.querySelector('[data-testid="slot-k-1"]')?.getAttribute('data-granted')).toBe('false')
+    expect(container.querySelector('[data-testid="slot-k-13"]')?.getAttribute('data-granted')).toBe('true')
+
+    /* Unmounting one active frame frees a slot so the evicted frame re-acquires cleanly without ping-pong. */
+    await act(async () => {
+      root.render(<Harness ids={thirteen.slice(0, MAX_DESKTOP_LIVE_MOUNTS)} />)
+    })
+    expect(desktopLiveSlotCount()).toBe(MAX_DESKTOP_LIVE_MOUNTS)
+    expect(container.querySelector('[data-testid="slot-k-1"]')?.getAttribute('data-granted')).toBe('true')
+  })
+
+  it('NeutralMountFrame with hidden=true acquires no desktop live slot and renders no zoom tile', async () => {
+    resetDesktopLiveSlotsForTests()
+    useStore.setState({
+      canvas: { id: 'hidden-canvas', name: 'Hidden', frames: [] } as never,
+      viewport: { x: 0, y: 0, zoom: 2 },
+    })
+    await act(async () => {
+      root.render(
+        <NeutralMountFrame
+          frameId="f-hidden"
+          url="/api/mounts/?preview=HiddenScreen"
+          title="Hidden"
+          x={0}
+          y={0}
+          width={390}
+          height={844}
+          hidden
+        />,
+      )
+    })
+    expect(desktopLiveSlotCount()).toBe(0)
+    expect(container.querySelector('[data-testid="mount-crop-tile"]')).toBeNull()
+    expect(container.querySelector('[data-testid="screen-space-zoom-tile"]')).toBeNull()
   })
 })

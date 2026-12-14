@@ -68,6 +68,13 @@ export function parseStaticMountTarget(mountUrl: string): { dir: string; key: st
   }
 }
 
+export function getMountBackdropUrl(frameId: string, mountUrl: string): string | null {
+  const cached = backdropCache.get(`${frameId}|${mountUrl}`)
+  if (cached) return cached
+  const staticUrl = staticBackdropUrlFor(mountUrl)
+  return staticUrl && staticBackdropProbe.get(staticUrl) === 'ok' ? staticUrl : null
+}
+
 function staticBackdropUrlFor(mountUrl: string): string | null {
   const target = parseStaticMountTarget(mountUrl)
   if (!target) return null
@@ -682,7 +689,12 @@ export function hasDesktopLiveSlot(key: string): boolean {
  * Acquire or retain a desktop live-mount slot with strict LRU eviction (never exceeding MAX_DESKTOP_LIVE_MOUNTS).
  * Resets cleanly whenever the active canvas changes and notifies subscribed frames so evicted iframes unmount.
  */
-export function acquireDesktopLiveSlot(key: string, wanted: boolean, pinnedKeys?: ReadonlySet<string>): boolean {
+export function acquireDesktopLiveSlot(
+  key: string,
+  wanted: boolean,
+  pinnedKeys?: ReadonlySet<string>,
+  allowEvict = true,
+): boolean {
   const curCanvasId = useStore.getState().canvas?.id ?? null
   let changed = false
   if (curCanvasId !== desktopLiveCanvasId) {
@@ -699,7 +711,7 @@ export function acquireDesktopLiveSlot(key: string, wanted: boolean, pinnedKeys?
     if (changed) notifyDesktopLiveSlots()
     return true
   }
-  while (desktopLiveSlots.size >= MAX_DESKTOP_LIVE_MOUNTS) {
+  while (allowEvict && desktopLiveSlots.size >= MAX_DESKTOP_LIVE_MOUNTS) {
     let oldestKey: string | null = null
     let oldestSeq = Infinity
     for (const [k, seq] of desktopLiveSlots) {
@@ -727,21 +739,26 @@ function releaseDesktopLiveSlot(key: string) {
   if (desktopLiveSlots.delete(key)) notifyDesktopLiveSlots()
 }
 
-function useDesktopLiveSlot(key: string, wanted: boolean, priorityBump: boolean): boolean {
+export function useDesktopLiveSlot(key: string, wanted: boolean, priorityBump: boolean): boolean {
+  const slotState = useSyncExternalStore(
+    subscribeDesktopLiveSlots,
+    () => (desktopLiveSlots.has(key) ? 2 : desktopLiveSlots.size < MAX_DESKTOP_LIVE_MOUNTS ? 1 : 0),
+    () => 0,
+  )
   useEffect(() => {
     if (!wanted) return
     acquireDesktopLiveSlot(key, true)
   }, [key, wanted, priorityBump])
   useEffect(() => {
+    if (!wanted || slotState !== 1) return
+    acquireDesktopLiveSlot(key, true, undefined, false)
+  }, [key, wanted, slotState])
+  useEffect(() => {
     return () => {
       releaseDesktopLiveSlot(key)
     }
   }, [key])
-  return useSyncExternalStore(
-    subscribeDesktopLiveSlots,
-    () => desktopLiveSlots.has(key),
-    () => false,
-  )
+  return slotState === 2
 }
 
 /** Tracks whether Cmd (macOS) or Ctrl (Windows/Linux) is currently held for hover ruler inspection. */
@@ -1591,12 +1608,11 @@ export function MountOverlay({ frameId }: { frameId: string }) {
     frameSelected && st.selectedId
       ? (findMountNode(st.nodes, st.selectedId) ?? (st.selectedNode?.id === st.selectedId ? st.selectedNode : null))
       : null
-  const inlineNode =
-    frameSelected && st.inlineEdit
-      ? selected && selected.id === st.inlineEdit.nodeId
-        ? selected
-        : findMountNode(st.nodes, st.inlineEdit.nodeId)
-      : null
+  const inlineNode = st.inlineEdit
+    ? selected && selected.id === st.inlineEdit.nodeId
+      ? selected
+      : findMountNode(st.nodes, st.inlineEdit.nodeId)
+    : null
   const layerId = layerHover?.startsWith('mount:') ? layerHover.slice(6) : null
   const hoveredNodeId = layerId ?? st.hoverId
   const hoveredNode = hoveredNodeId ? findMountNode(st.nodes, hoveredNodeId) : null
@@ -1639,7 +1655,7 @@ export function MountOverlay({ frameId }: { frameId: string }) {
           </span>
         </div>
       )}
-      {frameSelected && st.inlineEdit && inlineNode && (
+      {st.inlineEdit && inlineNode && (
         <MountInlineTextInput frameId={frameId} edit={st.inlineEdit} bounds={inlineNode.bounds} />
       )}
     </>

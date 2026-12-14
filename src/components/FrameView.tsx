@@ -44,7 +44,14 @@ import { posthog } from '../lib/posthog'
 import { isResidentLimit } from './TeamAllowance'
 import { CommentComposer, CommentPin, CommentThread } from './CommentPopovers'
 import { PixelGrid } from './PixelGrid'
-import { FrameKindBadge, MountOverlay, NeutralMountFrame, useMountDetection } from './NeutralMountFrame'
+import {
+  FrameKindBadge,
+  MountOverlay,
+  NeutralMountFrame,
+  getMountBackdropUrl,
+  useMountDetection,
+} from './NeutralMountFrame'
+import { isTypingTarget } from '../lib/keys'
 import { getMountSnapshotUrl, resumeMountFrame, suspendMountFrame } from '../lib/mountKeepAlive'
 import { frameHitPoint, mountSelector, sendToMount, startMountInlineTextEdit } from '../lib/neutralMountBridge'
 import { FRAME_COMMENT_SELECTOR, isElementComment, isFrameComment, elementCommentPosition } from '../../shared/comments'
@@ -368,14 +375,10 @@ export const FrameView = memo(function FrameView({
     return find(st.nodes) ?? (st.selectedNode?.id === st.selectedId ? st.selectedNode.bounds : null)
   })
   const keepIframe = !cooperFrame && !mountUrl && (mounted || everEdited)
-  /* A hidden frame keeps only an iframe that was live when it was hidden, even if culling changes.
-     Once a mount frame has booted on this page, keep its live iframe across zoom-out so zooming out
-     never destroys WebGL state or flashes back into a blank shimmer box. */
-  const [everMounted, setEverMounted] = useState(!!mountUrl && (mounted || selected))
-  if (mountUrl && (mounted || selected) && !everMounted) setEverMounted(true)
+  /* A hidden frame keeps only an iframe that was live when it was hidden, even if culling changes. */
   const [lastVisibleMount, setLastVisibleMount] = useState(mounted || selected)
   if (!hidden && lastVisibleMount !== (mounted || selected)) setLastVisibleMount(mounted || selected)
-  const keepMount = mounted || selected || (hidden && lastVisibleMount) || (!!mountUrl && everMounted)
+  const keepMount = mounted || selected || (hidden && lastVisibleMount)
   /* a frame released from the keep-alive pool shows its last snapshot until its page has loaded again */
   const [mountLoaded, setMountLoaded] = useState(false)
   const [releasedSnapshot] = useState(() => getMountSnapshotUrl(frame.id))
@@ -1179,7 +1182,8 @@ export const FrameView = memo(function FrameView({
               mountHoverTimer.current = null
               const point = hoverAt.current
               const latest = point && frameHitPoint(point.x, point.y, frame.width, frame.height)
-              if (!latest || useStore.getState().mountFrames[frame.id]?.interact) return
+              const st = useStore.getState()
+              if (!latest || (st.tool === 'hand' && !st.panMode)) return
               hoverLast.current = Date.now()
               sendToMount(frame.id, { type: 'host:hitTest', x: latest.x, y: latest.y, mode: 'hover' })
             },
@@ -1744,11 +1748,19 @@ export const FrameView = memo(function FrameView({
     return () => window.removeEventListener('message', onMsg)
   }, [frame.id])
 
-  /* Esc dismisses popovers (edit mode has its own Esc path inside the iframe) */
+  /* Switching to Hand (Interact) clears hover state and inline text editing immediately while keeping selection intact. */
+  useEffect(() => {
+    if (!mountInteract) return
+    clearHover()
+    const cur = useStore.getState().mountFrames[frame.id]
+    if (cur?.inlineEdit) useStore.getState().patchMountFrame(frame.id, { inlineEdit: null })
+  }, [mountInteract, frame.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* Esc dismisses popovers (edit mode has its own Esc path inside the iframe; typing fields keep Esc for their own draft discard) */
   useEffect(() => {
     if (!probe && !openThread) return
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') closePopovers()
+      if (e.key === 'Escape' && !isTypingTarget(e.target)) closePopovers()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -2277,7 +2289,18 @@ export const FrameView = memo(function FrameView({
                     onLoad={() => setMountLoaded(true)}
                   />
                 ) : (
-                  <div data-testid="mount-loading" className="size-full animate-pulse bg-sub" />
+                  <>
+                    <div data-testid="mount-loading" className="size-full animate-pulse bg-sub" />
+                    {getMountBackdropUrl(frame.id, mountUrl) && (
+                      <img
+                        data-testid="mount-backdrop"
+                        src={getMountBackdropUrl(frame.id, mountUrl)!}
+                        alt=""
+                        draggable={false}
+                        className="pointer-events-none absolute inset-0 z-[1] size-full select-none object-fill"
+                      />
+                    )}
+                  </>
                 )}
                 {!mountLoaded && releasedSnapshot && (
                   <img
