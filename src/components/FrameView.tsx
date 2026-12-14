@@ -44,16 +44,9 @@ import { posthog } from '../lib/posthog'
 import { isResidentLimit } from './TeamAllowance'
 import { CommentComposer, CommentPin, CommentThread } from './CommentPopovers'
 import { PixelGrid } from './PixelGrid'
-import {
-  MountControlBar,
-  MountFrameBadge,
-  MountModeToggle,
-  MountOverlay,
-  NeutralMountFrame,
-  useMountDetection,
-} from './NeutralMountFrame'
+import { FrameKindBadge, MountOverlay, NeutralMountFrame, useMountDetection } from './NeutralMountFrame'
 import { getMountSnapshotUrl, resumeMountFrame, suspendMountFrame } from '../lib/mountKeepAlive'
-import { frameHitPoint, sendToMount, startMountInlineTextEdit } from '../lib/neutralMountBridge'
+import { frameHitPoint, mountSelector, sendToMount, startMountInlineTextEdit } from '../lib/neutralMountBridge'
 import { FRAME_COMMENT_SELECTOR, isElementComment, isFrameComment, elementCommentPosition } from '../../shared/comments'
 import { elementIdSelector } from '../../shared/elementId'
 import { cn } from '@/lib/utils'
@@ -355,12 +348,34 @@ export const FrameView = memo(function FrameView({
   const [everEdited, setEverEdited] = useState(false)
   /* a frame that declares a neutral extension mount is that live page, not a doop document */
   const mountUrl = useMountDetection(frame.id, frame.html)
-  const mountInteract = useStore((s) => (mountUrl ? !!s.mountFrames[frame.id]?.interact : false))
+  /* Unified tools: Select (V) = inspect/select layers, Hand (H) = live interact inside mount frames.
+     While in Hand (H) mode, hide all Select-mode inspection chrome (bounding boxes, rulers, popups, control bar)
+     without clearing selection state, so pressing V restores the exact previous inspection instantly. */
+  const hideSelectInspection = tool === 'hand' && !panMode
+  const mountInteract = Boolean(mountUrl && hideSelectInspection)
+  const liveMountSelectedBounds = useStore((s) => {
+    if (!mountUrl) return null
+    const st = s.mountFrames[frame.id]
+    if (!st?.selectedId) return null
+    const find = (list: typeof st.nodes): (typeof st.nodes)[number]['bounds'] | null => {
+      for (const n of list) {
+        if (n.id === st.selectedId) return n.bounds
+        const hit = find(n.children)
+        if (hit) return hit
+      }
+      return null
+    }
+    return find(st.nodes) ?? (st.selectedNode?.id === st.selectedId ? st.selectedNode.bounds : null)
+  })
   const keepIframe = !cooperFrame && !mountUrl && (mounted || everEdited)
-  /* A hidden frame keeps only an iframe that was live when it was hidden, even if culling changes. */
+  /* A hidden frame keeps only an iframe that was live when it was hidden, even if culling changes.
+     Once a mount frame has booted on this page, keep its live iframe across zoom-out so zooming out
+     never destroys WebGL state or flashes back into a blank shimmer box. */
+  const [everMounted, setEverMounted] = useState(!!mountUrl && (mounted || selected))
+  if (mountUrl && (mounted || selected) && !everMounted) setEverMounted(true)
   const [lastVisibleMount, setLastVisibleMount] = useState(mounted || selected)
   if (!hidden && lastVisibleMount !== (mounted || selected)) setLastVisibleMount(mounted || selected)
-  const keepMount = mounted || selected || (hidden && lastVisibleMount)
+  const keepMount = mounted || selected || (hidden && lastVisibleMount) || (!!mountUrl && everMounted)
   /* a frame released from the keep-alive pool shows its last snapshot until its page has loaded again */
   const [mountLoaded, setMountLoaded] = useState(false)
   const [releasedSnapshot] = useState(() => getMountSnapshotUrl(frame.id))
@@ -1072,6 +1087,53 @@ export const FrameView = memo(function FrameView({
   /* where the pointer last was over this frame, in design px, while it is
      still over it: the document under it can change without it moving */
   const hoverAt = useRef<{ x: number; y: number } | null>(null)
+  function resolveMountHit(at: { x: number; y: number }): {
+    hit: ProbeHit
+    nodeId: string
+    node: NonNullable<ReturnType<typeof useStore.getState>['mountFrames'][string]>['nodes'][number]
+  } | null {
+    const nodes = useStore.getState().mountFrames[frame.id]?.nodes
+    if (!nodes?.length) return null
+    let best: { node: (typeof nodes)[number]; area: number; depth: number } | null = null
+    const walk = (list: typeof nodes, depth: number) => {
+      for (const n of list) {
+        const b = n.bounds
+        if (
+          b &&
+          b.width > 0 &&
+          b.height > 0 &&
+          at.x >= b.x &&
+          at.x <= b.x + b.width &&
+          at.y >= b.y &&
+          at.y <= b.y + b.height
+        ) {
+          const area = b.width * b.height
+          if (!best || depth > best.depth || (depth === best.depth && area < best.area)) {
+            best = { node: n, area, depth }
+          }
+        }
+        if (n.children?.length) walk(n.children, depth + 1)
+      }
+    }
+    walk(nodes, 0)
+    if (!best) return null
+    const { node } = best as { node: (typeof nodes)[number]; area: number; depth: number }
+    const b = node.bounds
+    return {
+      nodeId: node.id,
+      node,
+      hit: {
+        selector: mountSelector(node.id),
+        tag: node.name || node.kind || 'Layer',
+        text: '',
+        snippet: node.sourceRef || node.name,
+        rect: { x: b.x, y: b.y, width: b.width, height: b.height },
+        point: at,
+        sizable: false,
+      },
+    }
+  }
+
   function resolveCooperHit(at: { x: number; y: number }): ProbeHit | null {
     if (!cooperFrame) return null
     const ref = resolveSourceAtDisplayPoint(
@@ -1244,8 +1306,28 @@ export const FrameView = memo(function FrameView({
 
   function probeAt(x: number, y: number, intent: ProbeIntent = 'toolbar') {
     if (mountUrl) {
-      const at = mountInteract || intent === 'comment' ? null : frameHitPoint(x, y, frame.width, frame.height)
+      if (mountInteract) return
+      closeElementPopovers()
+      const at = frameHitPoint(x, y, frame.width, frame.height)
+      const resolved = at ? resolveMountHit({ x: at.x, y: at.y }) : null
+      if (resolved) {
+        useStore.getState().patchMountFrame(frame.id, {
+          selectedId: resolved.nodeId,
+          selectedNode: resolved.node,
+        })
+      }
+      if (intent === 'comment') {
+        setProbe(resolved?.hit ?? frameCommentHit(x, y))
+        setComposePrefill('')
+        setComposing(true)
+        return
+      }
       if (at) sendToMount(frame.id, { type: 'host:hitTest', x: at.x, y: at.y, mode: 'select' })
+      if (resolved) {
+        setProbe(resolved.hit)
+      } else {
+        setProbe(null)
+      }
       return
     }
     if (cooperFrame) {
@@ -1324,12 +1406,27 @@ export const FrameView = memo(function FrameView({
      replay brought the stale probe back and the effect below re-picked the
      element a link or a deselect had just cleared (pageCanvasBrowser). An
      update queued from an effect is replayed in order, after the refresh. */
-  /* deselecting the frame drops its element selection too, so a stale
-     outline never reappears when the frame is picked again */
+  /* deselecting the frame drops its element selection and mount rulers too, so a stale
+     outline or ruler never remains stuck on canvas when focus is lost */
   useLayoutEffect(() => {
     // eslint-disable-next-line react/set-state-in-effect -- queued on purpose, see above
-    if (!selected) setProbe(null)
-  }, [selected])
+    if (!selected) {
+      setProbe(null)
+      if (mountUrl) {
+        const cur = useStore.getState().mountFrames[frame.id]
+        if (cur && (cur.selectedId || cur.selectedNode || cur.hoverId || cur.hoverBounds || cur.inlineEdit)) {
+          useStore.getState().patchMountFrame(frame.id, {
+            selectedId: null,
+            selectedNode: null,
+            hoverId: null,
+            hoverBounds: null,
+            inlineEdit: null,
+          })
+          sendToMount(frame.id, { type: 'host:select', nodeId: null })
+        }
+      }
+    }
+  }, [selected, mountUrl, frame.id])
   const [wasSelected, setWasSelected] = useState(selected)
   if (wasSelected !== selected) {
     setWasSelected(selected)
@@ -1981,9 +2078,8 @@ export const FrameView = memo(function FrameView({
                   </span>
                 </Tooltip>
               )}
+              <FrameKindBadge frameId={frame.id} isMount={!!mountUrl} size={12} />
               <span className="min-w-0 overflow-hidden text-ellipsis">{frame.name}</span>
-              {mountUrl && <MountFrameBadge frameId={frame.id} />}
-              {mountUrl && selected && <MountModeToggle frameId={frame.id} />}
               {cooperFrame && (
                 <Tooltip label={t('canvas.externalRendererFrameBadgeTitle')} side="top" align="start">
                   <Badge
@@ -2071,6 +2167,7 @@ export const FrameView = memo(function FrameView({
                  pixel in from the edge: painted to the edge, it showed past the
                  scaled iframe's antialiased edge as a light seam */
               !isCanvasElement(frame.html) &&
+                !mountUrl &&
                 "before:absolute before:inset-[calc(1px/var(--zoom,1))] before:bg-white before:content-['']",
               /* Select keeps the arrow, like Figma: the frame is a thing to
                  point at, not a handle. The Hand tool's grab and the Comment
@@ -2143,9 +2240,13 @@ export const FrameView = memo(function FrameView({
                     frameId={frame.id}
                     url={mountUrl}
                     title={frame.name}
+                    x={frame.x}
+                    y={frame.y}
                     width={frame.width}
                     height={frame.height}
                     layoutZoom={layoutZoom}
+                    selected={selected}
+                    cropEnabled={!frame.rotation}
                     onLoad={() => setMountLoaded(true)}
                   />
                 ) : (
@@ -2160,6 +2261,7 @@ export const FrameView = memo(function FrameView({
                     className="pointer-events-none absolute inset-0 size-full select-none object-fill"
                   />
                 )}
+                <PixelGrid layoutZoom={layoutZoom} />
               </div>
             ) : cooperFrame ? (
               <div data-testid="cooper-compose-surface" className="relative size-full">
@@ -2241,7 +2343,7 @@ export const FrameView = memo(function FrameView({
             lifted while editing so clicks land in the editable document,
             but not under a file drag, whose drop belongs to the canvas */}
             {(mountUrl
-              ? !mountInteract || panMode || fileDragging || tool !== 'select'
+              ? !mountInteract || panMode || fileDragging
               : !editing || panMode || fileDragging || tool !== 'select') && (
               <div data-testid={mountUrl ? 'mount-pointer-shield' : undefined} className="absolute inset-0" />
             )}
@@ -2255,19 +2357,24 @@ export const FrameView = memo(function FrameView({
             className="pointer-events-none absolute inset-0"
             style={{ zIndex: lifted ? SELECTION_CHROME_Z : undefined }}
           >
-            {mountUrl && selected && <MountControlBar frameId={frame.id} />}
+            {/* Preview Theme/Font/Playback controls now live cleanly inside the unified Design|Code Inspector. */}
             {/* the frame's selection ring (not over an agent's stream, which has
               its own): two screen pixels straddling its edge, so on the pixel
               grid it runs down the middle of the edge's line */}
             {/* a picked element inside the frame is the selection: the frame
               keeps no ring of its own then, as its grips go too */}
-            {selected && (!wantedSel || shellPicked) && !pathEdit && !stream && !shapeMoving && (
-              <div
-                data-frame-selection=""
-                className="pointer-events-none absolute inset-0 outline-solid outline-brand"
-                style={{ outlineWidth: 'calc(2px / var(--zoom, 1))', outlineOffset: 'calc(-1px / var(--zoom, 1))' }}
-              />
-            )}
+            {selected &&
+              !hideSelectInspection &&
+              (!wantedSel || shellPicked) &&
+              !pathEdit &&
+              !stream &&
+              !shapeMoving && (
+                <div
+                  data-frame-selection=""
+                  className="pointer-events-none absolute inset-0 outline-solid outline-brand"
+                  style={{ outlineWidth: 'calc(2px / var(--zoom, 1))', outlineOffset: 'calc(-1px / var(--zoom, 1))' }}
+                />
+              )}
             {/* the element's hover and selection furniture: outlines, grips and
               the size badge sit outside the surface, whose overflow clips the
               document to the frame, so a layer wider or taller than its frame
@@ -2327,6 +2434,8 @@ export const FrameView = memo(function FrameView({
                 </>
               )}
               {probe &&
+                !mountUrl &&
+                !hideSelectInspection &&
                 probe.selector !== FRAME_COMMENT_SELECTOR &&
                 probe.selector !== shellSel &&
                 selected &&
@@ -2357,6 +2466,7 @@ export const FrameView = memo(function FrameView({
                 />
               )}
               {selected &&
+                !hideSelectInspection &&
                 !editing &&
                 !pathEdit &&
                 !dragging &&
@@ -2479,119 +2589,139 @@ export const FrameView = memo(function FrameView({
                     )
                   })}
 
-                  {anchor && (editing || !multiPick) && selected && !contextMenuOpen && !elementMove.moving && (
-                    <div
-                      className={cn(
-                        'pointer-events-auto absolute z-[7] origin-top-left',
-                        furnitureShown && !composing ? POPOVER_SCALE_CLEAR : POPOVER_SCALE,
-                      )}
-                      style={{
-                        left: Math.min(
-                          Math.max(composing ? (anchor.point?.x ?? anchor.rect.x) : anchor.rect.x, 4),
-                          Math.max(4, frame.width - 60),
-                        ),
-                        top: Math.max(composing ? (anchor.point?.y ?? anchor.rect.y) : anchor.rect.y, 2),
-                      }}
-                      onPointerDown={(e) => e.stopPropagation()}
-                    >
-                      {!composing ? (
-                        <>
-                          {editing && (
-                            <div className="mb-1 flex w-fit rounded-control bg-ink p-1 shadow-pop">
-                              <TextFormatToolbar
-                                state={textFormat}
-                                onFormat={(command) => {
-                                  posthog.capture('text_formatted', { command })
-                                  iframeRef.current?.contentWindow?.postMessage(
-                                    { type: 'doop:text-format', command },
-                                    '*',
-                                  )
-                                }}
-                              />
-                            </div>
+                  {anchor &&
+                    !hideSelectInspection &&
+                    (editing || !multiPick) &&
+                    selected &&
+                    !contextMenuOpen &&
+                    !elementMove.moving &&
+                    (() => {
+                      const activeRect = liveMountSelectedBounds ?? anchor.rect
+                      const anchorTop = composing ? (anchor.point?.y ?? activeRect.y) : activeRect.y
+                      const flipBelow =
+                        !composing && anchorTop < 64 && activeRect.y + activeRect.height + 44 <= frame.height
+                      const topPos = flipBelow ? activeRect.y + activeRect.height + 8 : Math.max(anchorTop, 2)
+                      return (
+                        <div
+                          data-testid="element-action-popup"
+                          className={cn(
+                            'pointer-events-auto absolute z-[7] origin-top-left',
+                            flipBelow
+                              ? '[transform:scale(calc(1/var(--zoom,1)))]'
+                              : furnitureShown && !composing
+                                ? POPOVER_SCALE_CLEAR
+                                : POPOVER_SCALE,
                           )}
-                          <div className="flex items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-ink px-[7px] py-[5px] shadow-pop">
-                            <span className="rounded-[5px] bg-paper/[0.14] px-[5px] py-px text-[11px] font-bold text-paper [font-family:ui-monospace,monospace]">
-                              {anchor.tag}
-                            </span>
-                            <Button
-                              variant="inverse"
-                              className={EL_TOOLBAR_BTN}
-                              onClick={() => {
-                                setComposePrefill('')
-                                setComposing(true)
-                              }}
-                            >
-                              <CommentIcon size="rail" /> {t('stage.elementComment')}
-                            </Button>
-                            <Button
-                              variant="inverse"
-                              className={EL_TOOLBAR_BTN}
-                              onClick={() => {
-                                /* pre-mentioned → the comment dispatches as an agent
-                             job scoped to this element's selector + snippet */
-                                setComposePrefill(`@${DEFAULT_ROLE_ID} `)
-                                setComposing(true)
-                              }}
-                            >
-                              <SparkIcon size="rail" /> {t('stage.askAi')}
-                            </Button>
-                            <Button
-                              variant="inverse"
-                              className={EL_TOOLBAR_BTN}
-                              aria-label={t('stage.copyLinkToElement')}
-                              onClick={() => void copyElementLink(frame, anchor)}
-                            >
-                              {t('stage.copyLink')}
-                            </Button>
-                            {!editing && canEdit && anchor.text !== '' && (
-                              <Button
-                                variant="inverse"
-                                className={EL_TOOLBAR_BTN}
-                                onClick={() => {
-                                  enterEdit()
-                                }}
-                              >
-                                <EditIcon size="rail" /> {t('stage.editText')}
-                              </Button>
-                            )}
-                          </div>
-                        </>
-                      ) : (
-                        <CommentComposer
-                          initialText={composePrefill}
-                          sourceRef={anchor.sourceRef}
-                          placeholder={
-                            anchor.selector === FRAME_COMMENT_SELECTOR ? t('stage.commentOnFrame') : undefined
-                          }
-                          onSubmit={(text) => {
-                            /* Keep the clicked point until the element moves. If the
-                             element cannot be found in saved HTML, use a frame pin. */
-                            api
-                              .addComment(frame.id, {
-                                ...(anchor.sourceRef ? {} : { selector: anchor.selector }),
-                                ...(anchor.elementId ? { elementId: anchor.elementId } : {}),
-                                ...(anchor.sourceRef ? { sourceRef: anchor.sourceRef } : {}),
-                                snippet: anchor.snippet,
-                                text,
-                                x: anchor.point?.x ?? anchor.rect.x,
-                                y: anchor.point?.y ?? anchor.rect.y,
-                                ...(anchor.sourceRef ? {} : { elementOrigin: { x: anchor.rect.x, y: anchor.rect.y } }),
-                              })
-                              .then(() => posthog.capture('element_comment_created'))
-                              .catch((err) => {
-                                /* an @mention past the free tier raises the wall */
-                                if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
-                                else console.error(err)
-                              })
-                            if (editing) setComposing(false)
-                            else closePopovers()
+                          style={{
+                            left: Math.min(
+                              Math.max(composing ? (anchor.point?.x ?? activeRect.x) : activeRect.x, 4),
+                              Math.max(4, frame.width - 60),
+                            ),
+                            top: topPos,
                           }}
-                          onCancel={() => (editing ? setComposing(false) : closePopovers())}
-                        />
-                      )}
-                    </div>
-                  )}
+                          onPointerDown={(e) => e.stopPropagation()}
+                        >
+                          {!composing ? (
+                            <>
+                              {editing && (
+                                <div className="mb-1 flex w-fit rounded-control bg-ink p-1 shadow-pop">
+                                  <TextFormatToolbar
+                                    state={textFormat}
+                                    onFormat={(command) => {
+                                      posthog.capture('text_formatted', { command })
+                                      iframeRef.current?.contentWindow?.postMessage(
+                                        { type: 'doop:text-format', command },
+                                        '*',
+                                      )
+                                    }}
+                                  />
+                                </div>
+                              )}
+                              <div className="flex items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-ink px-[7px] py-[5px] shadow-pop">
+                                <span className="rounded-[5px] bg-paper/[0.14] px-[5px] py-px text-[11px] font-bold text-paper [font-family:ui-monospace,monospace]">
+                                  {anchor.tag}
+                                </span>
+                                <Button
+                                  variant="inverse"
+                                  className={EL_TOOLBAR_BTN}
+                                  onClick={() => {
+                                    setComposePrefill('')
+                                    setComposing(true)
+                                  }}
+                                >
+                                  <CommentIcon size="rail" /> {t('stage.elementComment')}
+                                </Button>
+                                <Button
+                                  variant="inverse"
+                                  className={EL_TOOLBAR_BTN}
+                                  onClick={() => {
+                                    /* pre-mentioned → the comment dispatches as an agent
+                             job scoped to this element's selector + snippet */
+                                    setComposePrefill(`@${DEFAULT_ROLE_ID} `)
+                                    setComposing(true)
+                                  }}
+                                >
+                                  <SparkIcon size="rail" /> {t('stage.askAi')}
+                                </Button>
+                                <Button
+                                  variant="inverse"
+                                  className={EL_TOOLBAR_BTN}
+                                  aria-label={t('stage.copyLinkToElement')}
+                                  onClick={() => void copyElementLink(frame, anchor)}
+                                >
+                                  {t('stage.copyLink')}
+                                </Button>
+                                {!editing && canEdit && anchor.text !== '' && (
+                                  <Button
+                                    variant="inverse"
+                                    className={EL_TOOLBAR_BTN}
+                                    onClick={() => {
+                                      enterEdit()
+                                    }}
+                                  >
+                                    <EditIcon size="rail" /> {t('stage.editText')}
+                                  </Button>
+                                )}
+                              </div>
+                            </>
+                          ) : (
+                            <CommentComposer
+                              initialText={composePrefill}
+                              sourceRef={anchor.sourceRef}
+                              placeholder={
+                                anchor.selector === FRAME_COMMENT_SELECTOR ? t('stage.commentOnFrame') : undefined
+                              }
+                              onSubmit={(text) => {
+                                /* Keep the clicked point until the element moves. If the
+                             element cannot be found in saved HTML, use a frame pin. */
+                                api
+                                  .addComment(frame.id, {
+                                    ...(anchor.sourceRef ? {} : { selector: anchor.selector }),
+                                    ...(anchor.elementId ? { elementId: anchor.elementId } : {}),
+                                    ...(anchor.sourceRef ? { sourceRef: anchor.sourceRef } : {}),
+                                    snippet: anchor.snippet,
+                                    text,
+                                    x: anchor.point?.x ?? anchor.rect.x,
+                                    y: anchor.point?.y ?? anchor.rect.y,
+                                    ...(anchor.sourceRef
+                                      ? {}
+                                      : { elementOrigin: { x: anchor.rect.x, y: anchor.rect.y } }),
+                                  })
+                                  .then(() => posthog.capture('element_comment_created'))
+                                  .catch((err) => {
+                                    /* an @mention past the free tier raises the wall */
+                                    if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
+                                    else console.error(err)
+                                  })
+                                if (editing) setComposing(false)
+                                else closePopovers()
+                              }}
+                              onCancel={() => (editing ? setComposing(false) : closePopovers())}
+                            />
+                          )}
+                        </div>
+                      )
+                    })()}
                 </div>
               )
             })()}

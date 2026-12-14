@@ -160,6 +160,7 @@ export function ElementPanel({
   surface = 'floating',
   className,
   style,
+  onWidthChange,
 }: {
   frame: Frame
   selector: string
@@ -167,6 +168,8 @@ export function ElementPanel({
   className?: string
   /** carries `right`, so it opens beside the Agents panel at the edge */
   style?: CSSProperties
+  /** reports live panel width (Design 260px vs Code 480..720px) so the SideRail never overlaps */
+  onWidthChange?: (width: number) => void
 }) {
   /* the tab sticks across elements and visits: walking the tree in HTML
      view must not snap back to Design on every row */
@@ -177,6 +180,10 @@ export function ElementPanel({
   const prototypeMode = useStore((s) => s.prototypeMode)
   const cooperFrame = useStore((s) => s.cooperFrames[frame.id] ?? null)
   const mountNodeId = useStore((s) => (s.mountFrames[frame.id] ? parseMountNodeId(selector) : null))
+  const activePanelWidth = mountNodeId ? (mountTab === 'code' ? mountCodeWidth : 260) : 244
+  useEffect(() => {
+    onWidthChange?.(activePanelWidth)
+  }, [activePanelWidth, onWidthChange])
   const cooperNodeId = cooperFrame ? parseCooperNodeId(selector) : null
   const cooperSourceRef = useMemo(
     () =>
@@ -301,8 +308,7 @@ export function ElementPanel({
       <Panel
         surface={surface}
         className={cn(
-          surface === 'floating' ? 'top-2.5 max-h-[calc(100%-24px)] transition-[right,width] duration-150' : 'border-l',
-          mountTab === 'code' && 'h-[calc(100%-24px)]',
+          surface === 'floating' ? 'top-2.5 bottom-3.5 transition-[right,width] duration-150' : 'border-l',
           className,
         )}
         style={style}

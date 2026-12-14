@@ -7,23 +7,31 @@ import {
   groupMountProps,
   isOwnershipRefusal,
   mountEditRefusal,
+  addMountStackItem,
+  removeMountStackItem,
+  reorderMountStack,
   resetMountProp,
   sharedEditComponent,
   sendToMount,
   setMountProp,
+  toggleMountStackItem,
   type MountNode,
   type MountProp,
   type MountPropLayer,
   type MountPropOrigin,
   type MountRefusal,
+  type MountStackCatalog,
 } from '../lib/neutralMountBridge'
 import { LayerKindIcon } from './LayerKindIcon'
 import { MountComponentDrillIn } from './MountComponents'
+import { popOutMountComponent } from '../lib/mountComponents'
+import { setMountEnv, setMountPlayback } from '../lib/neutralMountBridge'
 import { PanelBody, PanelClose, PanelHeader, PanelTab, PanelTabPanel, PanelTabs, PanelTabsRoot } from './ui/panel'
 import { Input } from './ui/input'
 import { NumberField, SelectField } from './ui/property-field'
 import { Button } from './ui/button'
 import { Textarea } from './ui/textarea'
+import { EyeClosedIcon, EyeIcon, PlusIcon, XIcon } from './ui/icons'
 import * as Popover from '@radix-ui/react-popover'
 import Color from 'colorjs.io'
 
@@ -87,8 +95,9 @@ function ColorPicker({
           className="z-[100] w-56 rounded-control border border-line-soft bg-surface p-3 shadow-float"
         >
           <div
+            data-testid="mount-color-area"
             aria-hidden="true"
-            className="h-28 touch-none rounded-control"
+            className="relative h-28 cursor-crosshair touch-none rounded-control"
             style={{
               background: `linear-gradient(to top, black, transparent), linear-gradient(to right, white, hsl(${h} 100% 50%))`,
             }}
@@ -99,7 +108,17 @@ function ColorPicker({
             onPointerMove={(e) => {
               if (e.buttons) pick(e)
             }}
-          />
+          >
+            <span
+              data-testid="mount-color-indicator"
+              className="pointer-events-none absolute size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_rgba(0,0,0,0.55)]"
+              style={{
+                left: `${Math.max(0, Math.min(100, s))}%`,
+                top: `${Math.max(0, Math.min(100, 100 - v))}%`,
+                backgroundColor: HEX.test(value) ? value : '#000000',
+              }}
+            />
+          </div>
           {(
             [
               ['Hue', h, 360],
@@ -147,18 +166,28 @@ function ColorPicker({
 }
 
 function RefusalBadge({
+  frameId,
+  nodeId,
   ownership,
   usedInCount,
   reason,
   unlocked,
   onToggle,
 }: {
+  frameId: string
+  nodeId: string
   ownership: string
   usedInCount: number
   reason: string
   unlocked: boolean
   onToggle: () => void
 }) {
+  const [popping, setPopping] = useState(false)
+  const matchingComponentId = useStore((s) => {
+    const comps = s.mountFrames[frameId]?.components ?? []
+    const hit = comps.find((c) => c.instanceNodeIds.includes(nodeId) || c.internalNodeIds.includes(nodeId))
+    return hit?.id ?? null
+  })
   return (
     <div
       data-testid="mount-refusal-badge"
@@ -172,9 +201,26 @@ function RefusalBadge({
       </div>
       <div className="mt-0.5 text-ink-soft">{reason}</div>
       {ownership === 'SHARED_COMPONENT' && (
-        <Button variant="bare" size="inline" onClick={onToggle}>
-          {unlocked ? 'Lock again' : `Edit shared (updates ${usedInCount} places)`}
-        </Button>
+        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          <Button variant="bare" size="inline" onClick={onToggle}>
+            {unlocked ? 'Lock again' : `Edit shared (updates ${usedInCount} places)`}
+          </Button>
+          {matchingComponentId && (
+            <Button
+              data-testid="mount-refusal-popout"
+              variant="bare"
+              size="inline"
+              disabled={popping}
+              className="text-brand hover:underline"
+              onClick={() => {
+                setPopping(true)
+                void popOutMountComponent(frameId, matchingComponentId).finally(() => setPopping(false))
+              }}
+            >
+              {popping ? 'Popping out…' : 'Pop out to canvas'}
+            </Button>
+          )}
+        </div>
       )}
     </div>
   )
@@ -614,7 +660,274 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   )
 }
 
-function Body({ frameId, node, refusal }: { frameId: string; node: MountNode; refusal: MountRefusal | null }) {
+function StackSection({
+  frameId,
+  node,
+  catalog,
+}: {
+  frameId: string
+  node: MountNode
+  catalog: MountStackCatalog | null
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [draggedId, setDraggedId] = useState<string | null>(null)
+  const [dropTargetIndex, setDropTargetIndex] = useState<number | null>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const picker = useRef<HTMLDivElement>(null)
+  const addButton = useRef<HTMLButtonElement>(null)
+  const items = node.stack ?? []
+  const catalogItems = catalog?.items ?? []
+  const filtered = catalogItems.filter((item) =>
+    `${item.name} ${item.summary ?? ''} ${item.sourceRef ?? ''}`.toLowerCase().includes(query.trim().toLowerCase()),
+  )
+  const ordered = (from: number, to: number) => {
+    if (from < 0 || to < 0 || from === to || from >= items.length || to >= items.length) return
+    const next = [...items]
+    const [item] = next.splice(from, 1)
+    if (!item) return
+    next.splice(to, 0, item)
+    reorderMountStack(
+      frameId,
+      node.id,
+      next.map((entry) => entry.id),
+    )
+  }
+
+  /* Smooth pointer-based drag-to-reorder: works reliably across mouse, macOS trackpad, Chrome, Brave & Safari
+     without HTML5 DnD quirks or redundant up/down arrow buttons. */
+  const startPointerReorder = (e: React.PointerEvent, itemId: string, fromIndex: number) => {
+    if (e.button !== 0 || items.length <= 1) return
+    const target = e.target as HTMLElement | null
+    if (target?.closest('button')) return
+    e.preventDefault()
+    e.stopPropagation()
+    const startY = e.clientY
+    let dragging = false
+    let latestTo = fromIndex
+
+    const computeTargetIndex = (clientY: number): number => {
+      const container = listRef.current
+      if (!container) return fromIndex
+      const rows = Array.from(container.querySelectorAll<HTMLElement>('[data-stack-row-index]'))
+      for (let i = 0; i < rows.length; i++) {
+        const rect = rows[i]!.getBoundingClientRect()
+        if (clientY < rect.top + rect.height / 2) return i
+      }
+      return Math.max(0, rows.length - 1)
+    }
+
+    const onMove = (ev: PointerEvent) => {
+      if (!dragging && Math.abs(ev.clientY - startY) < 4) return
+      if (!dragging) {
+        dragging = true
+        setDraggedId(itemId)
+      }
+      latestTo = computeTargetIndex(ev.clientY)
+      setDropTargetIndex(latestTo)
+    }
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onCancel)
+    }
+
+    const onUp = () => {
+      cleanup()
+      if (dragging && latestTo !== fromIndex) {
+        ordered(fromIndex, latestTo)
+      }
+      setDraggedId(null)
+      setDropTargetIndex(null)
+    }
+
+    const onCancel = () => {
+      cleanup()
+      setDraggedId(null)
+      setDropTargetIndex(null)
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onCancel)
+  }
+
+  return (
+    <section
+      data-testid="mount-stack-section"
+      className="relative border-b border-line-soft px-3 py-2.5"
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <div className="mb-1.5 flex items-center">
+        <div className="flex-1 text-caption font-medium uppercase tracking-wide text-ink-faint">
+          {catalog?.label || 'Stack'}
+        </div>
+        {catalogItems.length > 0 && (
+          <Popover.Root
+            open={open}
+            onOpenChange={(next) => {
+              if (next) setQuery('')
+              setOpen(next)
+            }}
+          >
+            <Popover.Trigger asChild>
+              <Button
+                ref={addButton}
+                data-testid="mount-stack-add"
+                variant="bare"
+                size="inline"
+                aria-expanded={open}
+                aria-label={`Add ${catalog?.label || 'stack item'}`}
+                className="gap-1 text-caption"
+              >
+                <PlusIcon size={12} /> Add
+              </Button>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content
+                ref={picker}
+                side="left"
+                align="start"
+                sideOffset={10}
+                collisionPadding={12}
+                data-testid="mount-stack-picker"
+                className="z-[120] w-[264px] rounded-control border border-line bg-surface p-2 shadow-pop outline-none"
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => event.stopPropagation()}
+              >
+                <Input
+                  data-testid="mount-stack-search"
+                  aria-label={`Search ${catalog?.label || 'stack catalog'}`}
+                  placeholder="Search modifiers…"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  className="h-8 rounded-control border border-line-soft bg-sub px-2 text-caption"
+                  autoFocus
+                />
+                <div className="mt-2 max-h-[320px] overflow-y-auto overscroll-contain">
+                  {(['custom', 'standard'] as const).map((category) => {
+                    const group = filtered.filter((item) => item.category === category)
+                    if (!group.length) return null
+                    return (
+                      <div key={category}>
+                        <div className="px-1 py-1 text-micro font-medium uppercase tracking-wide text-ink-faint">
+                          {category === 'custom' ? 'Custom (Project)' : 'Standard'}
+                        </div>
+                        {group.map((item) => (
+                          <Button
+                            key={item.id}
+                            variant="bare"
+                            size="inline"
+                            block
+                            data-testid={`mount-stack-picker-item-${item.id}`}
+                            title={item.summary ?? item.sourceRef}
+                            className="justify-start rounded-row px-2 py-1.5 text-left text-caption text-ink hover:bg-sub"
+                            onClick={() => {
+                              addMountStackItem(frameId, node.id, item.id)
+                              setOpen(false)
+                            }}
+                          >
+                            <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                            {item.sourceRef && (
+                              <span className="ml-2 max-w-28 truncate font-mono text-micro text-ink-faint">
+                                {item.sourceRef}
+                              </span>
+                            )}
+                          </Button>
+                        ))}
+                      </div>
+                    )
+                  })}
+                  {filtered.length === 0 && <div className="px-2 py-2 text-caption text-ink-faint">No matches</div>}
+                </div>
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
+        )}
+      </div>
+      <div ref={listRef} className="flex flex-col gap-1">
+        {items.map((item, index) => (
+          <div
+            key={item.id}
+            data-testid={`mount-stack-item-${item.id}`}
+            data-stack-row-index={index}
+            onPointerDown={(event) => startPointerReorder(event, item.id, index)}
+            className={`flex min-w-0 items-center gap-1 rounded-control border bg-sub px-1.5 py-1 transition-colors ${
+              draggedId === item.id
+                ? 'border-brand opacity-50'
+                : dropTargetIndex === index && draggedId !== null
+                  ? 'border-brand ring-1 ring-brand/60'
+                  : 'border-line-soft'
+            } ${items.length > 1 ? 'cursor-grab active:cursor-grabbing' : ''}`}
+          >
+            <span
+              aria-hidden="true"
+              title={items.length > 1 ? 'Drag to reorder' : undefined}
+              className="select-none px-1 text-ink-faint"
+            >
+              ⠿
+            </span>
+            <span
+              data-testid={`mount-stack-chip-${item.id}`}
+              className={`min-w-0 flex-1 truncate text-caption ${item.enabled ? 'text-ink' : 'text-ink-faint line-through'}`}
+              title={item.sourceRef ?? undefined}
+            >
+              {item.name}
+              {Object.values(item.args).length ? `(${Object.values(item.args).join(', ')})` : ''}
+            </span>
+            {item.category === 'custom' && (
+              <span
+                data-testid={`mount-stack-custom-${item.id}`}
+                title={item.sourceRef ? `Source: ${item.sourceRef}` : 'Project item'}
+                className="flex-none rounded-tag bg-brand/10 px-1 py-0.5 text-micro leading-none text-brand"
+              >
+                Custom
+              </span>
+            )}
+            <Button
+              data-testid={`mount-stack-toggle-${item.id}`}
+              variant="bare"
+              size="icon-sm"
+              aria-label={`${item.enabled ? 'Disable' : 'Enable'} ${item.name}`}
+              aria-pressed={item.enabled}
+              title={item.enabled ? 'Disable' : 'Enable'}
+              disabled={!item.editable}
+              onClick={() => toggleMountStackItem(frameId, node.id, item.id, !item.enabled)}
+            >
+              {item.enabled ? <EyeIcon size={12} /> : <EyeClosedIcon size={12} />}
+            </Button>
+            <Button
+              data-testid={`mount-stack-remove-${item.id}`}
+              variant="bare"
+              size="icon-sm"
+              aria-label={`Remove ${item.name}`}
+              title="Remove"
+              disabled={!item.editable}
+              onClick={() => removeMountStackItem(frameId, node.id, item.id)}
+            >
+              <XIcon size={12} />
+            </Button>
+          </div>
+        ))}
+        {items.length === 0 && <div className="py-1 text-caption text-ink-faint">No items</div>}
+      </div>
+    </section>
+  )
+}
+
+function Body({
+  frameId,
+  node,
+  refusal,
+  stackCatalog,
+}: {
+  frameId: string
+  node: MountNode
+  refusal: MountRefusal | null
+  stackCatalog: MountStackCatalog | null
+}) {
   /* what the user typed and the mount has not confirmed stays on screen, so a refused edit is never lost */
   const drafts = useMountDrafts((s) => s.drafts)
   const [traceOpen, setTraceOpen] = useState<Record<string, boolean>>({})
@@ -636,8 +949,13 @@ function Body({ frameId, node, refusal }: { frameId: string; node: MountNode; re
         : null
   return (
     <>
+      {(node.stack !== undefined || stackCatalog !== null) && (
+        <StackSection frameId={frameId} node={node} catalog={stackCatalog} />
+      )}
       {shownRefusal && (
         <RefusalBadge
+          frameId={frameId}
+          nodeId={node.id}
           ownership={shownRefusal.ownership}
           usedInCount={shownRefusal.usedInCount}
           reason={shownRefusal.reason}
@@ -740,13 +1058,23 @@ export function MountInspector({
     return st ? findMountNode(st.nodes, nodeId) : null
   })
   const refusal = useStore((s) => s.mountFrames[frameId]?.refusal ?? null)
+  const stackCatalog = useStore((s) => s.mountFrames[frameId]?.stackCatalog ?? null)
   const source = useStore((s) => s.mountFrames[frameId]?.source ?? null)
   const sourceDraft = useMountDrafts((s) => (source ? s.sources[mountSourceKey(frameId, source.filePath)] : undefined))
   const sourceDirty = !!source && sourceDraft !== undefined && sourceDraft !== source.content
 
+  const mountState = useStore((s) => s.mountFrames[frameId] ?? null)
+  const hasPreview = Boolean(
+    mountState && (mountState.capabilities.includes('env') || mountState.capabilities.includes('playback')),
+  )
+
   return (
     <div data-testid="mount-inspector" className="flex min-h-0 flex-1 flex-col">
-      <PanelTabsRoot value={tab} onValueChange={(v) => onTabChange(v === 'code' ? 'code' : 'design')}>
+      <PanelTabsRoot
+        value={tab}
+        onValueChange={(v) => onTabChange(v === 'code' ? 'code' : 'design')}
+        className="flex min-h-0 flex-1 flex-col"
+      >
         <PanelHeader className="pl-2">
           <PanelTabs>
             <PanelTab value="design" data-testid="mount-tab-design">
@@ -776,12 +1104,94 @@ export function MountInspector({
             {node && <div className="truncate font-mono text-caption text-ink-faint">{node.kind}</div>}
           </div>
         </div>
+        {hasPreview && mountState && tab === 'design' && (
+          <div className="flex flex-none flex-col gap-1.5 border-b border-line-soft px-3 py-2">
+            {mountState.capabilities.includes('env') && (
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex gap-1">
+                  {(['light', 'dark'] as const).map((mode) => (
+                    <Button
+                      key={mode}
+                      variant="bare"
+                      className={`h-6 rounded-control px-2 text-micro capitalize ${
+                        mountState.env.theme === mode ? 'bg-brand text-white' : 'bg-sub text-ink-soft hover:text-ink'
+                      }`}
+                      onClick={() => setMountEnv(frameId, { theme: mode })}
+                    >
+                      {mode}
+                    </Button>
+                  ))}
+                </div>
+                <div className="flex gap-0.5">
+                  {([0.85, 1, 1.25, 1.5] as const).map((sc) => (
+                    <Button
+                      key={sc}
+                      variant="bare"
+                      className={`h-6 rounded-control px-1.5 text-micro tabular-nums ${
+                        Math.abs(mountState.env.fontScale - sc) < 0.01
+                          ? 'bg-brand text-white'
+                          : 'bg-sub text-ink-soft hover:text-ink'
+                      }`}
+                      onClick={() => setMountEnv(frameId, { fontScale: sc })}
+                    >
+                      {sc}×
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {mountState.capabilities.includes('playback') && (
+              <div className="flex items-center justify-between gap-1.5">
+                <Button
+                  data-testid="mount-playback-toggle"
+                  variant="bare"
+                  aria-label={mountState.playback.paused ? 'Play' : 'Pause'}
+                  className={`h-6 rounded-control px-2 text-micro ${
+                    mountState.playback.paused ? 'bg-brand text-white' : 'bg-sub text-ink hover:bg-paper-deep'
+                  }`}
+                  onClick={() => setMountPlayback(frameId, { paused: !mountState.playback.paused })}
+                >
+                  {mountState.playback.paused ? 'Play' : 'Pause'}
+                </Button>
+                <div className="flex gap-0.5">
+                  {([0.25, 0.5, 1] as const).map((r) => (
+                    <Button
+                      key={r}
+                      variant="bare"
+                      className={`h-6 rounded-control px-1.5 text-micro tabular-nums ${
+                        Math.abs(mountState.playback.rate - r) < 0.01
+                          ? 'bg-brand text-white'
+                          : 'bg-sub text-ink-soft hover:text-ink'
+                      }`}
+                      onClick={() => setMountPlayback(frameId, { rate: r })}
+                    >
+                      {r}×
+                    </Button>
+                  ))}
+                  <Button
+                    variant="bare"
+                    className="h-6 rounded-control bg-sub px-1.5 text-micro text-ink-soft hover:text-ink"
+                    onClick={() => setMountPlayback(frameId, { stepMs: 16 })}
+                  >
+                    +16ms
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         <MountComponentDrillIn frameId={frameId} />
         <PanelTabPanel value="design">
           <PanelBody>
             {node ? (
               /* drafts live in the draft store by frame, node and prop, so changing selection keeps them */
-              <Body key={`${frameId}:${node.id}:${node.ownership}`} frameId={frameId} node={node} refusal={refusal} />
+              <Body
+                key={`${frameId}:${node.id}:${node.ownership}`}
+                frameId={frameId}
+                node={node}
+                refusal={refusal}
+                stackCatalog={stackCatalog}
+              />
             ) : (
               <div className="px-3 py-3 text-caption text-ink-soft">This node is no longer in the mounted page.</div>
             )}

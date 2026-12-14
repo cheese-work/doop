@@ -950,6 +950,36 @@ app.use('/api', async (req, res, next) => {
   }
 })
 
+/* Authenticated same-origin proxy for loopback-only live mount runtime (127.0.0.1:18900).
+   Strictly behind /api session auth so raw mount assets are never exposed without Doop login.
+   Streams raw bytes via node:http so pre-compressed br/gzip + immutable cache headers pass through untouched. */
+app.use('/api/mounts', (req, res) => {
+  const proxyReq = http.request(
+    {
+      hostname: '127.0.0.1',
+      port: 18900,
+      path: req.url || '/',
+      method: req.method,
+      headers: {
+        ...(req.headers['accept-encoding'] ? { 'accept-encoding': String(req.headers['accept-encoding']) } : {}),
+        ...(req.headers['content-type'] ? { 'content-type': String(req.headers['content-type']) } : {}),
+      },
+    },
+    (proxyRes) => {
+      res.writeHead(proxyRes.statusCode || 502, proxyRes.headers)
+      proxyRes.pipe(res)
+    },
+  )
+  proxyReq.on('error', (err) => {
+    if (!res.headersSent) res.status(502).json({ error: 'mount upstream unavailable', detail: String(err) })
+  })
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    req.pipe(proxyReq)
+  } else {
+    proxyReq.end()
+  }
+})
+
 /* Every route naming a canvas, frame or comment gets that canvas's frame
    HTML loaded before its handler runs (store.load), so handlers keep
    reading the store synchronously, and held until the response is done, so
