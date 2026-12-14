@@ -122,7 +122,6 @@ The lift never reads or writes `DOOP_DEPLOY_TRAIN`: the train stays off until Ch
 
 | Where         | Name                                               | Value                                                                                  |
 | ------------- | -------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Environment   | `doop-lift`                                        | holds the secrets below; restrict deployment branches to `cheese/main`                 |
 | Env secret    | `DOOP_LIFT_DECISION_READ_TOKEN`                    | read-only token for `GET /api/decisions/{id}/state`                                    |
 | Env secret    | `DOOP_LIFT_MULTICA_SERVER_URL`, `..._WORKSPACE_ID` | the Multica server (tailnet only, so the C00 runner must reach it) and its workspace   |
 | Repo variable | `DOOP_LIFT_DISPATCHERS`                            | logins that may dispatch a lift                                                        |
