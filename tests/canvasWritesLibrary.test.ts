@@ -127,7 +127,12 @@ const refuseTokens = () =>
 describe('before the entry is wired', () => {
   it('still carries the tokens of a component a frame write took up, saying it bypassed the entry', () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
-    actions.createFrame(consumerId, { name: 'Hero', html: '<main><doop-use component="Chip"></doop-use></main>' }, user)
+    actions.createFrame(
+      consumerId,
+      { name: 'Hero', html: '<main><doop-use component="Chip"></doop-use></main>' },
+      user,
+      { kind: 'new' },
+    )
     expect(componentsOn(consumerId)).toEqual(['Chip'])
     expect(tokensOn(consumerId)).toEqual(['--brand'])
     expect(String(logged.mock.calls[0]?.[0])).toContain('outside the canvas write entry')
@@ -201,6 +206,7 @@ describe('the workspace library through the canvas write entry', () => {
       consumerId,
       { name: 'Hero', html: '<main><doop-use component="Chip"></doop-use></main>' },
       user,
+      { kind: 'new' },
     )!
     expect(componentsOn(consumerId)).toEqual(['Chip'])
     expect(tokensOn(consumerId)).toEqual(['--brand'])
@@ -213,6 +219,7 @@ describe('the workspace library through the canvas write entry', () => {
       other,
       { name: 'Hero', html: '<main><doop-use component="Chip"></doop-use></main>' },
       user,
+      { kind: 'new' },
     )!
     await Promise.resolve()
     refused.mockRestore()

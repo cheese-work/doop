@@ -6,6 +6,7 @@ import { chatTurns } from '../src/lib/agentChat'
 const saved = vi.hoisted(() => ({ tasks: [] as AgentTask[], feedback: [] as TaskFeedback[] }))
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveTask: (_canvasId: string, task: AgentTask) => saved.tasks.push({ ...task }),
   saveFeedback: (fb: TaskFeedback) => saved.feedback.push({ ...fb }),
   saveComment: () => {},

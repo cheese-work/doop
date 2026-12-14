@@ -46,7 +46,7 @@ import {
 } from './inlineData.ts'
 import { inTransaction, transaction } from './journal.ts'
 import { updateFrameMeta, type FrameMetaPatch } from './pageTools.ts'
-import { store } from './store.ts'
+import { store, type FrameOrigin } from './store.ts'
 import { optional, runOperation, WorkBudgetError } from './workBudget.ts'
 
 /**
@@ -94,6 +94,8 @@ export type CreateFrameCommand = {
   type: 'create-frame'
   input: Parameters<typeof actions.createFrame>[1]
   actor: Actor
+  origin: FrameOrigin
+  userId?: string
   /** an agent's frame: refused, nothing written, if its HTML holds inline data */
   inline?: Surface
 }
@@ -628,7 +630,7 @@ const local = {
   'create-frame': (canvasId, command): Frame | InlineRefusal | undefined => {
     const inline = command.inline && inlineDataRefusal(command.input.html, '', command.inline)
     if (inline) return { ok: false, inline }
-    return actions.createFrame(canvasId, command.input, command.actor)
+    return actions.createFrame(canvasId, command.input, command.actor, command.origin, command.userId)
   },
   'write-frame': (_canvasId, command): Frame | InlineRefusal | undefined => {
     /* a frame that is not there holds nothing: the check never depends on the lookup */
@@ -866,6 +868,7 @@ export type CreateImportedFrame = (
   canvasId: string,
   input: CreateFrameCommand['input'],
   actor: Actor,
+  origin: FrameOrigin,
 ) => Promise<Frame | undefined>
 
 /** The rejections of imports' own writes, told apart from the imports' own failures */

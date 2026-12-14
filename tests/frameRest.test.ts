@@ -98,7 +98,9 @@ function setup(name = 'at rest') {
   createComponentFromHtml(canvas.id, { name: 'Button', html: BUTTON, css: '.btn { padding: 8px }' }, human)
   createComponentFromHtml(canvas.id, { name: 'Card', html: CARD, css: '.card { border: 1px solid }' }, human)
   const frame = (body: string, pageId?: string) =>
-    actions.createFrame(canvas.id, { name: 'Page', html: doc(body), ...(pageId ? { pageId } : {}) }, human)!
+    actions.createFrame(canvas.id, { name: 'Page', html: doc(body), ...(pageId ? { pageId } : {}) }, human, {
+      kind: 'new',
+    })!
   return { canvas, frame }
 }
 

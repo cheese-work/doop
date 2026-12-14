@@ -75,7 +75,7 @@ function setup() {
   )
   const button = blankComponent({ name: 'Button', by: human.name })
   transaction(() => store.saveComponent(canvas.id, button))
-  const main = actions.createFrame(canvas.id, { name: 'Button main', html: '' }, human)!
+  const main = actions.createFrame(canvas.id, { name: 'Button main', html: '' }, human, { kind: 'new' })!
   actions.updateFrame(
     main.id,
     {
@@ -93,8 +93,9 @@ function setup() {
       html: doc('<h1 style="color:var(--ink)">Title</h1><doop-use component="Button" label="Go"></doop-use>'),
     },
     human,
+    { kind: 'new' },
   )!
-  const plain = actions.createFrame(canvas.id, { name: 'Plain', html: doc('<p>plain</p>') }, human)!
+  const plain = actions.createFrame(canvas.id, { name: 'Plain', html: doc('<p>plain</p>') }, human, { kind: 'new' })!
   sent.length = 0
   return { canvasId: canvas.id, button, main, page, plain }
 }
@@ -256,6 +257,7 @@ describe('a canvas holding frames of both forms', () => {
         html: doc('<h1 style="color:var(--ink)">Title</h1><doop-use component="Button" label="Go"></doop-use>'),
       },
       human,
+      { kind: 'new' },
     )!
     sent.length = 0
     expect(design).toContain(DOOP_ATTR.tokens)

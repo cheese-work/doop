@@ -68,7 +68,7 @@ describe('compact storage on a heavy page', () => {
     createComponentFromHtml(canvas.id, { name: 'Button', html: BUTTON, css: '.btn { padding: 8px }' }, human)
     createComponentFromHtml(canvas.id, { name: 'Card', html: CARD, css: '.card { border: 1px solid }' }, human)
     const frames = Array.from({ length: FRAMES }, (_, at) =>
-      actions.createFrame(canvas.id, { name: `Frame ${at}`, html: body(at) }, human)!,
+      actions.createFrame(canvas.id, { name: `Frame ${at}`, html: body(at) }, human, { kind: 'new' })!,
     )
     /* overrides on a tenth of the plain buttons */
     const button = store.getComponents(canvas.id).find((def) => def.name === 'Button')!

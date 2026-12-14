@@ -5,6 +5,7 @@ import type { RepoScreenRef } from '../shared/types.ts'
    broadcasts; a unit test only cares about the cards themselves. */
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},

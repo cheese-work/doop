@@ -47,12 +47,15 @@ beforeEach(async () => {
     () => {},
   )
   workId = store.createCanvas('Work', KEVIN).id
-  actions.createFrame(workId, { name: 'Home', width: 390, height: 844, html: workHtml, x: 0, y: 0 }, person('Kevin'))
+  actions.createFrame(workId, { name: 'Home', width: 390, height: 844, html: workHtml, x: 0, y: 0 }, person('Kevin'), {
+    kind: 'new',
+  })
   sharedId = store.createCanvas('Ana brand', ANA).id
   sharedFrameId = actions.createFrame(
     sharedId,
     { name: 'Brand hero', width: 1200, height: 630, html: brandHtml, x: 0, y: 0 },
     person('Ana'),
+    { kind: 'new' },
   )!.id
   store.getCanvas(sharedId)!.linkAccess = 'view'
   privateId = store.createCanvas('Ana private', ANA).id
@@ -60,6 +63,7 @@ beforeEach(async () => {
     privateId,
     { name: 'Secret', width: 390, height: 844, html: brandHtml, x: 0, y: 0 },
     person('Ana'),
+    { kind: 'new' },
   )!.id
   /* each canvas's tokens, made by a run on it */
   await execTool(

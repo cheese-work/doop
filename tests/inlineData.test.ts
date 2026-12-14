@@ -6,6 +6,7 @@ import type { CustomFont } from '../shared/fonts'
 vi.mock('../server/db/persist.ts', () => ({
   refreshAssetRefs: () => {},
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveFrame: () => {},
   saveFrameNow: async () => {},
   saveCanvas: () => {},
@@ -537,6 +538,7 @@ describe('over MCP', () => {
       canvasId,
       { name: 'Imported PDF', html: doc(faceCss), width: 400, height: 300 },
       actions.resolveActor({ name: 'Kevin', kind: 'user' }),
+      { kind: 'new' },
     )!
 
   it('lets a rewrite keep data the frame already had', async () => {
@@ -551,6 +553,7 @@ describe('over MCP', () => {
       canvasId,
       { name: 'Hero', html: doc(''), width: 400, height: 300 },
       actions.resolveActor({ name: 'Kevin', kind: 'user' }),
+      { kind: 'new' },
     )!
     const [head, tail] = [faceCss.slice(0, faceCss.indexOf(';base') + 5), faceCss.slice(faceCss.indexOf(';base') + 5)]
     expect(
@@ -570,6 +573,7 @@ describe('over MCP', () => {
       canvasId,
       { name: 'Hero', html: doc(''), width: 400, height: 300 },
       actions.resolveActor({ name: 'Kevin', kind: 'user' }),
+      { kind: 'new' },
     )!
     const piece = 'Ab3+/9zQ'.repeat(250)
     const send = (html_chunk: string, start = false) =>
@@ -597,6 +601,7 @@ describe('over MCP', () => {
         height: 300,
       },
       actions.resolveActor({ name: 'Kevin', kind: 'user' }),
+      { kind: 'new' },
     )!
     const full = await call('get_frame', { frame_id: frame.id, expand_components: true })
     const html = (JSON.parse(full.text) as { html: string }).html
@@ -626,6 +631,7 @@ describe('over MCP', () => {
       canvasId,
       { name: 'Hero', html: doc('<style>i{background:url(data:image/png;X)}</style>'), width: 400, height: 300 },
       actions.resolveActor({ name: 'Kevin', kind: 'user' }),
+      { kind: 'new' },
     )!
     const edit = await call('edit_frame_html', { frame_id: frame.id, old_str: ';X)', new_str: ';base64,iVBORw0KGgo)' })
     expect(edit.isError).toBe(true)
@@ -641,6 +647,7 @@ describe('over MCP', () => {
       canvasId,
       { name: 'Page', html: doc(''), width: 400, height: 300 },
       actions.resolveActor({ name: 'Kevin', kind: 'user' }),
+      { kind: 'new' },
     )!
     const first = await call('append_frame_html', {
       frame_id: frame.id,
@@ -728,7 +735,9 @@ describe('the resident agent', () => {
     expect(created.is_error).toBe(true)
     expect(String(created.content)).toContain('upload_font')
 
-    const frameId = actions.createFrame(canvasId, { name: 'Hero', html: doc(''), width: 400, height: 300 }, actor())!.id
+    const frameId = actions.createFrame(canvasId, { name: 'Hero', html: doc(''), width: 400, height: 300 }, actor(), {
+      kind: 'new',
+    })!.id
     for (const [name, input] of [
       ['set_frame_html', { frame_id: frameId, html: doc(faceCss) }],
       ['edit_frame_html', { frame_id: frameId, old_str: '<h1>Hi</h1>', new_str: `<img src="${PNG}">` }],
@@ -777,7 +786,9 @@ describe('the resident agent', () => {
     expect(String(created.content)).toContain('<doop-use component="Card"> is opened and never closed')
     expect(store.getCanvas(canvasId)!.frames).toHaveLength(0)
 
-    const frameId = actions.createFrame(canvasId, { name: 'Hero', html: doc(''), width: 400, height: 300 }, actor())!.id
+    const frameId = actions.createFrame(canvasId, { name: 'Hero', html: doc(''), width: 400, height: 300 }, actor(), {
+      kind: 'new',
+    })!.id
     const before = store.getFrame(frameId)!.html
     for (const [name, input] of [
       ['set_frame_html', { frame_id: frameId, html: openCardDoc }],

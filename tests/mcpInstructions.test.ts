@@ -6,6 +6,7 @@ import { buildMcpServer, INSTRUCTIONS } from '../server/mcp.ts'
 
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveCanvas: () => {},
   saveFrame: () => {},
   saveActivity: () => {},

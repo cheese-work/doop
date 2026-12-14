@@ -80,7 +80,7 @@ describe('icons on frame writes', () => {
   it('points a created frame at Doop’s copies, slash and colon forms, and starts fetching them', async () => {
     const canvasId = store.createCanvas('icons', 'kevin').id
     const html = `<img src="${HOTLINK}"><i style="mask:url(https://api.iconify.design/lucide:x.svg)"></i>`
-    const frame = actions.createFrame(canvasId, { name: 'Hero', html }, agent)!
+    const frame = actions.createFrame(canvasId, { name: 'Hero', html }, agent, { kind: 'new' })!
     expect(store.getFrame(frame.id)!.html).toBe(
       `<img src="${HOSTED}"><i style="mask:url(${env.BETTER_AUTH_URL}/icons/iconify/lucide/x.svg)"></i>`,
     )
@@ -93,14 +93,14 @@ describe('icons on frame writes', () => {
 
   it('rewrites an edit', () => {
     const canvasId = store.createCanvas('icons', 'kevin').id
-    const frame = actions.createFrame(canvasId, { name: 'Hero', html: '<p>hi</p>' }, agent)!
+    const frame = actions.createFrame(canvasId, { name: 'Hero', html: '<p>hi</p>' }, agent, { kind: 'new' })!
     actions.updateFrame(frame.id, { html: `<img src="${HOTLINK}">` }, agent)
     expect(store.getFrame(frame.id)!.html).toBe(`<img src="${HOSTED}">`)
   })
 
   it('sends viewers rewritten partials before the stream’s top settles, and stores the rewrite at the end', () => {
     const canvasId = store.createCanvas('icons', 'kevin').id
-    const frame = actions.createFrame(canvasId, { name: 'Hero' }, agent)!
+    const frame = actions.createFrame(canvasId, { name: 'Hero' }, agent, { kind: 'new' })!
     actions.appendFrameHtml(frame.id, `<img src="${HOTLINK}">`, agent, { start: true })
     const partial = sent.filter((m) => m.frameId === frame.id).at(-1)!
     expect(partial.html).toBe(`<img src="${HOSTED}">`)
@@ -111,8 +111,8 @@ describe('icons on frame writes', () => {
   it('warms two icons at a time across every write, leaving the route’s other fetch slots to viewers', async () => {
     const canvasId = store.createCanvas('icons', 'kevin').id
     const icons = (names: string[]) => names.map((name) => `<img src="https://api.iconify.design/mdi/${name}.svg">`)
-    actions.createFrame(canvasId, { name: 'One', html: icons(['a', 'b', 'c']).join('') }, agent)
-    actions.createFrame(canvasId, { name: 'Two', html: icons(['d', 'e']).join('') }, agent)
+    actions.createFrame(canvasId, { name: 'One', html: icons(['a', 'b', 'c']).join('') }, agent, { kind: 'new' })
+    actions.createFrame(canvasId, { name: 'Two', html: icons(['d', 'e']).join('') }, agent, { kind: 'new' })
     await settle()
     expect(fetched).toHaveLength(2)
     answer()
@@ -123,7 +123,9 @@ describe('icons on frame writes', () => {
   it('saves the frame when Iconify fails', async () => {
     vi.stubGlobal('fetch', async () => new Response('error code: 1015', { status: 429 }))
     const canvasId = store.createCanvas('icons', 'kevin').id
-    const frame = actions.createFrame(canvasId, { name: 'Hero', html: `<img src="${HOTLINK}">` }, agent)!
+    const frame = actions.createFrame(canvasId, { name: 'Hero', html: `<img src="${HOTLINK}">` }, agent, {
+      kind: 'new',
+    })!
     await settle()
     expect(store.getFrame(frame.id)!.html).toBe(`<img src="${HOSTED}">`)
   })
@@ -133,11 +135,11 @@ describe('icons on frame writes', () => {
     const canvasId = store.createCanvas('icons', 'kevin').id
     const def = blankComponent({ name: 'Badge', by: 'Kevin' })
     store.saveComponent(canvasId, def)
-    const main = actions.createFrame(canvasId, { name: 'Main', html: '' }, human)!
+    const main = actions.createFrame(canvasId, { name: 'Main', html: '' }, human, { kind: 'new' })!
     const badge = (icon: string) =>
       `<html><head></head><body><span class="badge" ${DOOP_ATTR.component}="${def.id}"><img src="https://api.iconify.design/mdi/${icon}.svg">Hi</span></body></html>`
     actions.updateFrame(main.id, { html: badge('star') }, human)
-    const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, human)!
+    const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, human, { kind: 'new' })!
     actions.updateFrame(
       page.id,
       { html: '<html><head></head><body><doop-use component="Badge"></doop-use></body></html>' },

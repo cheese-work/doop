@@ -70,7 +70,7 @@ const BODY =
 
 async function screen() {
   const canvasId = await canvasWith(COMPONENTS)
-  const frame = actions.createFrame(canvasId, { name: 'Screen', html: page(BODY) }, agent)!
+  const frame = actions.createFrame(canvasId, { name: 'Screen', html: page(BODY) }, agent, { kind: 'new' })!
   return { canvasId, frameId: frame.id }
 }
 

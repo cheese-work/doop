@@ -23,6 +23,7 @@ vi.mock('../server/db/persist.ts', async (importOriginal) => {
   const noop = () => {}
   return {
     ...Object.fromEntries(Object.keys(actual).map((key) => [key, noop])),
+    inheritedAuthors: () => [],
     getFrameVersion: async () => undefined,
   }
 })
@@ -128,13 +129,15 @@ describe('a write with no page lands on the first open page', () => {
 
   it('store.createFrame and actions.createFrame', () => {
     const canvas = seed(layout())
-    expect(store.createFrame(sys, canvas.id, { name: 'a' }, 'T')?.pageId).toBe('open1')
-    expect(actions.createFrame(canvas.id, { name: 'b' }, actor)?.pageId).toBe('open1')
+    expect(store.createFrame(sys, canvas.id, { name: 'a' }, 'T', { kind: 'new' })?.pageId).toBe('open1')
+    expect(actions.createFrame(canvas.id, { name: 'b' }, actor, { kind: 'new' })?.pageId).toBe('open1')
   })
 
   it('overlap placement measures the first open page', async () => {
     const canvas = seed(layout())
-    store.createFrame(sys, canvas.id, { name: 'held', pageId: 'open1', x: 0, y: 0, html: '<p>a</p>' }, 'T')
+    store.createFrame(sys, canvas.id, { name: 'held', pageId: 'open1', x: 0, y: 0, html: '<p>a</p>' }, 'T', {
+      kind: 'new',
+    })
     const client = await connect()
     const out = await call(client, 'create_frame', { canvas_id: canvas.id, name: 'B', html: '<p>b</p>', x: 0, y: 0 })
     expect(out.isError, out.text).toBe(false)
@@ -154,7 +157,7 @@ describe('a write with no page lands on the first open page', () => {
 
   it('marking a non-first page as the ledger leaves the default where it was', () => {
     const canvas = seed([open('first'), { ...open('second'), ledger: true }, archive()])
-    expect(store.createFrame(sys, canvas.id, { name: 'a' }, 'T')?.pageId).toBe('first')
+    expect(store.createFrame(sys, canvas.id, { name: 'a' }, 'T', { kind: 'new' })?.pageId).toBe('first')
   })
 
   it('a verified agent bound to the first open page still writes there', () => {
@@ -167,7 +170,9 @@ describe('a write with no page lands on the first open page', () => {
       projectId: 'project-1',
       verified: true,
     }
-    expect(store.createFrame(ctx, canvas.id, { name: 'recon', html: RECON }, 'T')?.pageId).toBe('open1')
+    expect(store.createFrame(ctx, canvas.id, { name: 'recon', html: RECON }, 'T', { kind: 'new' })?.pageId).toBe(
+      'open1',
+    )
   })
 
   it('an explicit page id is used as given, the ledger included', async () => {
@@ -224,8 +229,8 @@ describe.each(Object.entries(CLOSED))('layout %s: no open page', (_name, pages) 
   it('store and action creates throw no_open_page and write nothing', () => {
     const canvas = seed(structuredClone(pages))
     const before = snapshot(canvas)
-    expect(() => actions.createFrame(canvas.id, { name: 'x' }, actor)).toThrow(/no open page/)
-    expect(() => store.createFrame(sys, canvas.id, { name: 'x' }, 'T')).toThrow(/no open page/)
+    expect(() => actions.createFrame(canvas.id, { name: 'x' }, actor, { kind: 'new' })).toThrow(/no open page/)
+    expect(() => store.createFrame(sys, canvas.id, { name: 'x' }, 'T', { kind: 'new' })).toThrow(/no open page/)
     expect(snapshot(canvas)).toEqual(before)
   })
 
@@ -245,7 +250,9 @@ describe.each(Object.entries(CLOSED))('layout %s: no open page', (_name, pages) 
 describe('trash restore with the origin page gone', () => {
   async function trashed(pages: CanvasPageInfo[]) {
     const canvas = seed([open('gone'), ...pages])
-    const frame = store.createFrame(sys, canvas.id, { name: 'Hero', html: '<h1>a</h1>', pageId: 'gone' }, 'T')!
+    const frame = store.createFrame(sys, canvas.id, { name: 'Hero', html: '<h1>a</h1>', pageId: 'gone' }, 'T', {
+      kind: 'new',
+    })!
     actions.deleteFrame(frame.id, actor)
     store.getCanvas(canvas.id)!.pages = pages
     return { canvas, frame }

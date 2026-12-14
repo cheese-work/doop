@@ -47,6 +47,7 @@ vi.mock('../server/db/index.ts', async () => {
 })
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveCanvas: () => {},
   saveFrame: () => {},
   saveActivity: () => {},

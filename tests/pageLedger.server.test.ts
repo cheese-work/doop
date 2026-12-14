@@ -22,6 +22,7 @@ vi.mock('../server/db/persist.ts', async (importOriginal) => {
   const noop = () => {}
   return {
     ...Object.fromEntries(Object.keys(actual).map((key) => [key, noop])),
+    inheritedAuthors: () => [],
     getFrameVersion: async () => undefined,
   }
 })

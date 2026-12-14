@@ -985,14 +985,21 @@ export const FrameView = memo(function FrameView({
            the copies are still on their way waits for them, then undoes them */
         trackSave(
           Promise.allSettled(
-            dropping.map(({ rect, srcFrame }) =>
-              api.createFrame(srcFrame.canvasId, {
-                name: srcFrame.name,
-                html: srcFrame.html,
-                ...(srcFrame.rotation ? { rotation: srcFrame.rotation } : {}),
-                ...rect,
-              }),
-            ),
+            dropping.map(({ rect, srcFrame }) => {
+              const canvas = useStore.getState().canvas
+              const sourcePage = canvas ? framePageId(canvas, srcFrame) : srcFrame.pageId
+              return api.createFrame(
+                srcFrame.canvasId,
+                {
+                  name: srcFrame.name,
+                  html: srcFrame.html,
+                  ...(srcFrame.rotation ? { rotation: srcFrame.rotation } : {}),
+                  ...rect,
+                },
+                /* an Alt-drag copy: the new frame's page inherits the authors of the page it was copied from */
+                sourcePage ? [{ canvasId: srcFrame.canvasId, pageId: sourcePage }] : undefined,
+              )
+            }),
           ).then((results) => {
             const now = useStore.getState()
             const created: Frame[] = []

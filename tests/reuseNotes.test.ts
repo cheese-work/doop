@@ -3,6 +3,7 @@ import type { Actor } from '../shared/types'
 
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},
@@ -55,7 +56,7 @@ function canvasWithTokens() {
 }
 
 function write(canvasId: string, html: string, review = true) {
-  const frame = actions.createFrame(canvasId, { name: 'Screen', html }, agent)!
+  const frame = actions.createFrame(canvasId, { name: 'Screen', html }, agent, { kind: 'new' })!
   return componentWriteNotes(frame, { review })
 }
 
@@ -259,14 +260,14 @@ describe('the component system notes', () => {
     /* a small write, not a review */
     expect(systemNotes(write(canvasId, screen, false))).toEqual([])
     /* a demo frame */
-    const demo = actions.createFrame(canvasId, { name: 'Welcome', html: screen }, agent)!
+    const demo = actions.createFrame(canvasId, { name: 'Welcome', html: screen }, agent, { kind: 'new' })!
     demo.demo = true
     expect(systemNotes(componentWriteNotes(demo, { review: true }))).toEqual([])
   })
 
   it('says it once per stream: on the chunk that shows the screen, not on every chunk or again at the end', () => {
     const canvasId = store.createCanvas('stream', 'kevin').id
-    const frame = actions.createFrame(canvasId, { name: 'Screen', html: '' }, agent)!
+    const frame = actions.createFrame(canvasId, { name: 'Screen', html: '' }, agent, { kind: 'new' })!
     const chunk = (html: string, flags: { start?: boolean; done?: boolean } = {}) =>
       systemNotes(streamChunkNotes(actions.appendFrameHtml(frame.id, html, agent, flags)!, flags))
     expect(chunk('<!doctype html><html><head><style>body{margin:0}</style></head><body>', { start: true })).toEqual([])

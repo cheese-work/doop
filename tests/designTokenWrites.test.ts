@@ -10,6 +10,7 @@ import { DOOP_ATTR } from '../shared/doopAttrs.ts'
    what the room is sent matter here. */
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveComponent: () => {},
   saveTask: () => {},
   saveFeedback: () => {},
@@ -80,6 +81,7 @@ describe('design tokens on frame writes', () => {
       canvasId,
       { name: 'Hero', html: '<html><head></head><body style="color:var(--color-primary)"></body></html>' },
       agent,
+      { kind: 'new' },
     )!
     expect(store.getFrame(frame.id)!.html).toContain(':root{--color-ink:#111;--color-primary:var(--color-ink)}')
     actions.updateFrame(
@@ -98,8 +100,11 @@ describe('design tokens on frame writes', () => {
       canvasId,
       { name: 'Uses', html: '<html><head></head><body style="gap:var(--spacing-4)"></body></html>' },
       human,
+      { kind: 'new' },
     )!
-    const other = actions.createFrame(canvasId, { name: 'Other', html: '<html><body>plain</body></html>' }, human)!
+    const other = actions.createFrame(canvasId, { name: 'Other', html: '<html><body>plain</body></html>' }, human, {
+      kind: 'new',
+    })!
     store.updateFrame(
       sys,
       uses.id,
@@ -133,6 +138,7 @@ describe('design tokens on frame writes', () => {
       canvasId,
       { name: 'Hero', html: '<html><head></head><body style="color:var(--color-ink)"></body></html>' },
       human,
+      { kind: 'new' },
     )!
     expect(actions.setTokenThemes(canvasId, ['night'], human, [{ from: 'dark', to: 'night' }])).toEqual(['night'])
     expect(store.getTokens(canvasId).find((t) => t.name === '--color-ink')!.themes).toEqual({ night: '#eee' })
@@ -151,6 +157,7 @@ describe('design tokens on frame writes', () => {
         html: '<html data-doop-theme="dark"><head></head><body style="color:var(--color-ink)"></body></html>',
       },
       human,
+      { kind: 'new' },
     )!
     expect(() => actions.setTokenThemes(canvasId, ['default'], human, [{ from: 'dark', to: 'night' }])).toThrow()
     /* the failed request left the rename unapplied */
@@ -188,6 +195,7 @@ describe('design tokens on frame writes', () => {
       canvasId,
       { name: 'Early', html: '<html><head></head><body style="gap:var(--spacing-8)"></body></html>' },
       human,
+      { kind: 'new' },
     )!
     expect(store.getFrame(frame.id)!.html).not.toContain('--spacing-8:')
     actions.createTokens(canvasId, [{ name: '--spacing-8', type: 'spacing', value: '32px' }], human)
@@ -196,7 +204,7 @@ describe('design tokens on frame writes', () => {
 
   it('writes the block into a streaming frame from its first chunk, without stacking it', () => {
     const canvasId = setup()
-    const frame = actions.createFrame(canvasId, { name: 'Stream' }, agent)!
+    const frame = actions.createFrame(canvasId, { name: 'Stream' }, agent, { kind: 'new' })!
     actions.appendFrameHtml(
       frame.id,
       '<!doctype html><html><head><style>body{color:var(--color-ink)}</style></head><body>',
@@ -217,7 +225,7 @@ describe('design tokens on frame writes', () => {
 
   it('waits for a complete head or body tag before writing into a stream', () => {
     const canvasId = setup()
-    const frame = actions.createFrame(canvasId, { name: 'Stream' }, agent)!
+    const frame = actions.createFrame(canvasId, { name: 'Stream' }, agent, { kind: 'new' })!
     /* a block placed now would land inside the tag the next chunk finishes */
     actions.appendFrameHtml(frame.id, '<!doctype html><ht', agent, { start: true })
     expect(store.getFrame(frame.id)!.html).toBe('<!doctype html><ht')
@@ -229,7 +237,7 @@ describe('design tokens on frame writes', () => {
 
   it('writes the block into a streaming fragment from its first chunk, once', () => {
     const canvasId = setup()
-    const frame = actions.createFrame(canvasId, { name: 'Stream' }, agent)!
+    const frame = actions.createFrame(canvasId, { name: 'Stream' }, agent, { kind: 'new' })!
     /* create_frame takes a fragment, and agents stream one: no head or body tag ever arrives */
     actions.appendFrameHtml(frame.id, '<style>h1{color:var(--color-ink)}</style><section><h1>Hero</h1>', agent, {
       start: true,
@@ -247,7 +255,7 @@ describe('design tokens on frame writes', () => {
 
   it('waits while a stream may still turn out to be a document', () => {
     const canvasId = setup()
-    const frame = actions.createFrame(canvasId, { name: 'Stream' }, agent)!
+    const frame = actions.createFrame(canvasId, { name: 'Stream' }, agent, { kind: 'new' })!
     const named = '<h1 style="color:var(--color-ink)">x</h1>'
     for (const start of ['<', '<ht', '<!-- hero --><!doc', `<!-- hero ${named}`, `<html lang="en">${named}`]) {
       actions.appendFrameHtml(frame.id, start, agent, { start: true })
@@ -269,7 +277,7 @@ describe('design tokens on frame writes', () => {
 
   it('applies a rename to a streaming frame when its stream closes', () => {
     const canvasId = setup()
-    const frame = actions.createFrame(canvasId, { name: 'Stream' }, agent)!
+    const frame = actions.createFrame(canvasId, { name: 'Stream' }, agent, { kind: 'new' })!
     actions.appendFrameHtml(frame.id, '<html><head></head><body style="gap:var(--spacing-4)">', agent, { start: true })
     actions.setTokens(canvasId, [{ name: '--spacing-4', newName: '--space-4' }], human)
     /* mid-stream the document is left alone */
@@ -309,6 +317,7 @@ describe('design tokens on frame writes', () => {
       canvasId,
       { name: 'Hero', html: '<html><head></head><body style="color:var(--color-ink, #000)"></body></html>' },
       agent,
+      { kind: 'new' },
     )!
     const results = actions.setTokens(canvasId, [{ name: '--color-ink', newName: '--color-text' }], human)!
     expect(results).toEqual([{ name: '--color-text', result: 'updated' }])
@@ -350,6 +359,7 @@ describe('design tokens on frame writes', () => {
       canvasId,
       { name: 'Hero', html: '<html><head></head><body style="gap:var(--spacing-4)"></body></html>' },
       agent,
+      { kind: 'new' },
     )!
     const results = actions.setTokens(canvasId, [{ name: '--spacing-4', delete: true }], human)!
     expect(results).toEqual([{ name: '--spacing-4', result: 'deleted' }])
@@ -359,7 +369,7 @@ describe('design tokens on frame writes', () => {
 
   it('copies tokens with a duplicated canvas', async () => {
     const canvasId = setup()
-    const copy = (await store.duplicateCanvas(canvasId, 'kevin', 'kevin'))!
+    const copy = (await store.duplicateCanvas(systemContext(), canvasId, 'kevin', 'kevin'))!
     expect(copy.tokens?.map((t) => t.name)).toEqual(['--color-ink', '--color-primary', '--spacing-4'])
   })
 })
@@ -384,6 +394,7 @@ describe('renames reach component definitions', () => {
       canvasId,
       { name: 'Screen', html: '<html><head></head><body><doop-use component="Chip"></doop-use></body></html>' },
       human,
+      { kind: 'new' },
     )!
     return { canvasId, def: component, screen }
   }

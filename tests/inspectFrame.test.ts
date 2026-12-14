@@ -105,7 +105,9 @@ describe.skipIf(!findBrowserPath())('inspectFrame', () => {
     const { buildMcpServer } = await import('../server/mcp.ts')
     const canvas = store.createCanvas('inspect', 'owner')
     const owner = actions.resolveActor({ name: 'Owner', kind: 'user' })
-    const made = actions.createFrame(canvas.id, { name: 'Screen', html: FAULTY.html, width: 400, height: 300 }, owner)!
+    const made = actions.createFrame(canvas.id, { name: 'Screen', html: FAULTY.html, width: 400, height: 300 }, owner, {
+      kind: 'new',
+    })!
     const client = new Client({ name: 'inspect-test', version: '1.0.0' })
     const [a, b] = InMemoryTransport.createLinkedPair()
     await buildMcpServer('Owner', 'owner').connect(b)

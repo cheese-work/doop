@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({ pickModel: vi.fn() }))
 
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},

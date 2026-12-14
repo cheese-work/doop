@@ -19,6 +19,7 @@ vi.mock('../server/db/persist.ts', () => {
     refreshAssetRefs: () => {},
     saveFrame: noop,
     appendPageAuthor: noop,
+    inheritedAuthors: () => [],
     saveGuideline: noop,
     saveToken: noop,
     saveMember: noop,

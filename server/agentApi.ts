@@ -281,6 +281,7 @@ export function mountAgentApi(app: express.Express): void {
           type: 'create-frame',
           input: { name, pageId, html: body, width: size('width'), height: size('height') },
           actor,
+          origin: { kind: 'new' },
           inline: 'mcp',
         })
         if (frame && 'inline' in frame) return fail(res, 422, 'refused', frame.inline)

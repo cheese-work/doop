@@ -1729,6 +1729,7 @@ export function buildMcpServer(
           type: 'create-frame',
           input: { name, pageId: targetPageId, html, x, y, width, height },
           actor,
+          origin: { kind: 'new' },
           inline: 'mcp',
         })
       } catch (e) {

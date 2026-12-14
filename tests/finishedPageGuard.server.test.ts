@@ -29,6 +29,7 @@ vi.mock('../server/db/persist.ts', async (importOriginal) => {
   const noop = () => {}
   return {
     ...Object.fromEntries(Object.keys(actual).map((key) => [key, noop])),
+    inheritedAuthors: () => [],
     saveFrameNow: async () => {},
     listFrameVersions: async () => [],
     getFrameVersion: async () => undefined,
@@ -205,9 +206,11 @@ describe('a Finished page refuses frame writes over MCP and in the store', () =>
     const before = state()
     expect(() => store.updateFrame(sys, 'f1', { name: 'x' }, 'T')).toThrow(PageFinishedError)
     expect(() => store.updateFrame(sys, 'o1', { pageId: 'fin' }, 'T')).toThrow(PageFinishedError)
-    expect(() => store.createFrame(sys, 'c1', { name: 'x', pageId: 'fin' }, 'T')).toThrow(PageFinishedError)
+    expect(() => store.createFrame(sys, 'c1', { name: 'x', pageId: 'fin' }, 'T', { kind: 'new' })).toThrow(
+      PageFinishedError,
+    )
     expect(() => store.deleteFrame(sys, 'f1')).toThrow(PageFinishedError)
-    expect(() => store.restoreFrame('t1')).toThrow(PageFinishedError)
+    expect(() => store.restoreFrame(sys, 't1')).toThrow(PageFinishedError)
     expect(() => store.setPageBackground('c1', 'fin', '#112233')).toThrow(PageFinishedError)
     expect(() => store.setFlowStart('c1', 'fin', 'f1')).toThrow(PageFinishedError)
     expect(state()).toBe(before)
@@ -363,7 +366,7 @@ describe('REQUIRED_TEST FP-01: a refused restore writes nothing', () => {
 
   it('a restore that moves a frame now on another Finished page skips it and reports page_finished', async () => {
     store.getCanvas('c1')!.pages!.push({ id: 'p2', name: 'Second' })
-    store.createFrame(sys, 'c1', { name: 'o2', pageId: 'p1', x: 400, y: 0, html: '<p>o2</p>' }, 'T')
+    store.createFrame(sys, 'c1', { name: 'o2', pageId: 'p1', x: 400, y: 0, html: '<p>o2</p>' }, 'T', { kind: 'new' })
     const o2 = store.getCanvas('c1')!.frames.find((f) => f.name === 'o2')!
     const client = await connect()
     const snapshotId = await snapshotP1()

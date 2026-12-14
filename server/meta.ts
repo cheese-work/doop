@@ -550,6 +550,7 @@ export async function pullCreatives(input: {
         html: creativeHtml(ad, src),
       },
       actor: input.actor,
+      origin: { kind: 'new' },
     })
     if (!landed.ok) {
       failed++

@@ -11,6 +11,7 @@ vi.mock('../server/db/persist.ts', () => ({
   refreshAssetRefs: () => {},
   saveFrame: () => {},
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveCanvas: () => {},
   saveActivity: () => {},
   saveTask: () => {},
@@ -39,14 +40,14 @@ describe('frame history bursts', () => {
   })
 
   it('files every explicit replace, however much of the document it keeps', () => {
-    const frame = actions.createFrame(CANVAS.id, { name: 'hero', html: doc('<h1>One</h1>') }, agent)!
+    const frame = actions.createFrame(CANVAS.id, { name: 'hero', html: doc('<h1>One</h1>') }, agent, { kind: 'new' })!
     actions.updateFrame(frame.id, { html: doc('<h1>Two</h1>') }, agent, { replace: true })
     actions.updateFrame(frame.id, { html: doc('<h1>Three</h1>') }, agent, { replace: true })
     expect(filed()).toEqual([doc('<h1>One</h1>'), doc('<h1>Two</h1>')])
   })
 
   it('folds a tweak into the burst of the replace it follows', () => {
-    const frame = actions.createFrame(CANVAS.id, { name: 'hero', html: doc('<h1>One</h1>') }, agent)!
+    const frame = actions.createFrame(CANVAS.id, { name: 'hero', html: doc('<h1>One</h1>') }, agent, { kind: 'new' })!
     actions.updateFrame(frame.id, { html: doc('<h1>Two</h1>') }, agent, { replace: true })
     actions.updateFrame(frame.id, { html: doc('<h1>Two!</h1>') }, agent)
     actions.updateFrame(frame.id, { html: doc('<h1>Two!!</h1>') }, agent)
@@ -54,7 +55,7 @@ describe('frame history bursts', () => {
   })
 
   it('opens a burst when another actor takes over, tweak or not', () => {
-    const frame = actions.createFrame(CANVAS.id, { name: 'hero', html: doc('<h1>One</h1>') }, agent)!
+    const frame = actions.createFrame(CANVAS.id, { name: 'hero', html: doc('<h1>One</h1>') }, agent, { kind: 'new' })!
     const human = actions.resolveActor({ name: 'Vera', kind: 'user' })
     actions.updateFrame(frame.id, { html: doc('<h1>One!</h1>') }, human)
     expect(filed()).toEqual([doc('<h1>One</h1>')])
@@ -69,7 +70,7 @@ describe('frame history bursts', () => {
     afterEach(() => vi.restoreAllMocks())
 
     it('files the state an edit replaced once 30 s have passed since the last version', () => {
-      const frame = actions.createFrame(CANVAS.id, { name: 'hero', html: doc('<h1>One</h1>') }, agent)!
+      const frame = actions.createFrame(CANVAS.id, { name: 'hero', html: doc('<h1>One</h1>') }, agent, { kind: 'new' })!
       now += 5_000
       actions.updateFrame(frame.id, { html: doc('<h1>One!</h1>') }, agent)
       now += 10_000
@@ -80,7 +81,7 @@ describe('frame history bursts', () => {
     })
 
     it('makes an edit after a stream undoable, and files no chunk of the stream itself', () => {
-      const frame = actions.createFrame(CANVAS.id, { name: 'hero' }, agent)!
+      const frame = actions.createFrame(CANVAS.id, { name: 'hero' }, agent, { kind: 'new' })!
       actions.appendFrameHtml(frame.id, `<!doctype html><html><head>${STYLE}</head><body>`, agent, { start: true })
       now += 40_000
       actions.appendFrameHtml(frame.id, '<h1>Streamed</h1>', agent)
@@ -95,7 +96,7 @@ describe('frame history bursts', () => {
 
     it('keeps a person’s tweaks in one burst while they keep editing', () => {
       const human = actions.resolveActor({ name: 'Vera', kind: 'user' })
-      const frame = actions.createFrame(CANVAS.id, { name: 'hero', html: doc('<h1>One</h1>') }, human)!
+      const frame = actions.createFrame(CANVAS.id, { name: 'hero', html: doc('<h1>One</h1>') }, human, { kind: 'new' })!
       actions.updateFrame(frame.id, { html: doc('<h1>Two</h1>') }, human, { replace: true })
       now += 60_000
       actions.updateFrame(frame.id, { html: doc('<h1>Two!</h1>') }, human)

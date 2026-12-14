@@ -758,7 +758,12 @@ export const api = {
       pages: import('../../shared/types').CanvasPageInfo[]
       frames: Frame[]
     }>(`/api/canvases/${canvasId}/pages/${pageId}/duplicate`, { method: 'POST' }),
-  createFrame: (canvasId: string, input: Partial<Frame> & { name: string }) =>
+  /** `copiedFrom` names the pages the content was copied from (a paste or a duplicate), so the server can carry their authors over */
+  createFrame: (
+    canvasId: string,
+    input: Partial<Frame> & { name: string },
+    copiedFrom?: { canvasId: string; pageId: string }[],
+  ) =>
     req<Frame>(`/api/canvases/${canvasId}/frames`, {
       method: 'POST',
       body: JSON.stringify({
@@ -766,6 +771,7 @@ export const api = {
           useStore.getState().canvas?.id === canvasId ? (useStore.getState().activePageId ?? undefined) : undefined,
         ...input,
         ...(typeof input.html === 'string' ? { html: frameSource(input.html) } : {}),
+        ...(copiedFrom?.length ? { copiedFrom } : {}),
         actor: actor(),
       }),
     }),

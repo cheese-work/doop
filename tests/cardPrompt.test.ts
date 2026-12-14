@@ -17,6 +17,7 @@ vi.mock('../server/db/persist.ts', () => ({
   refreshAssetRefs: () => {},
   saveFrame: () => {},
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
 }))
 
 const actions = await import('../server/actions.ts')
@@ -78,7 +79,7 @@ describe('addQueuedCard', () => {
   })
 
   it('carries the selected frame and element as the card scope', () => {
-    const frame = store.createFrame(systemContext(), canvasId, { name: 'Home' }, 'kevin')!
+    const frame = store.createFrame(systemContext(), canvasId, { name: 'Home' }, 'kevin', { kind: 'new' })!
     const card = actions.addQueuedCard(canvasId, 'make it bolder', 'kevin', undefined, undefined, undefined, {
       frameId: frame.id,
       selector: 'aside:nth-of-type(1)',
@@ -93,7 +94,7 @@ describe('addQueuedCard', () => {
   })
 
   it('accepts the full target limit and rejects a larger selection without queuing a partial card', () => {
-    const { id: frameId } = store.createFrame(systemContext(), canvasId, { name: 'Layers' }, 'kevin')!
+    const { id: frameId } = store.createFrame(systemContext(), canvasId, { name: 'Layers' }, 'kevin', { kind: 'new' })!
     const others = Array.from({ length: MAX_CARD_TARGETS - 1 }, (_, i) => ({ frameId, selector: `#layer-${i}` }))
     const queue = (additionalTargets: typeof others) =>
       actions.addQueuedCard(canvasId, 'Align the layers', 'kevin', undefined, undefined, undefined, {
@@ -108,7 +109,7 @@ describe('addQueuedCard', () => {
 
   it('drops a scope whose frame is not on this canvas', () => {
     const other = store.createCanvas('elsewhere', 'kevin').id
-    const foreign = store.createFrame(systemContext(), other, { name: 'Away' }, 'kevin')!
+    const foreign = store.createFrame(systemContext(), other, { name: 'Away' }, 'kevin', { kind: 'new' })!
     const card = actions.addQueuedCard(canvasId, 'tidy up', 'kevin', undefined, undefined, undefined, {
       frameId: foreign.id,
       selector: 'div',

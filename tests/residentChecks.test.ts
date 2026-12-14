@@ -100,7 +100,9 @@ beforeEach(async () => {
   })
   mainFrameId = JSON.parse(created.split('\n')[0]!).main_frame_id
   const screen = (name: string, body: string) =>
-    actions.createFrame(canvasId, { name, width: 390, height: 844, html: page(body), x: 0, y: 0 }, actor())!.id
+    actions.createFrame(canvasId, { name, width: 390, height: 844, html: page(body), x: 0, y: 0 }, actor(), {
+      kind: 'new',
+    })!.id
   poolId = screen('Pool – pick a slot', '<doop-use component="Button" label="Book"></doop-use>')
   bookedId = screen(
     'Booked',

@@ -12,6 +12,7 @@ import type { Canvas, Frame, TaskFeedback } from '../shared/types.ts'
 vi.mock('../server/db/persist.ts', () => ({
   refreshAssetRefs: () => {},
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveFrame: () => {},
   saveCanvas: () => {},
   saveTask: () => {},

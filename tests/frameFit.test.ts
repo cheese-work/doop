@@ -69,7 +69,9 @@ afterEach(async () => {
 const agent = () => actions.resolveActor({ name: 'Fitter', kind: 'agent' })
 
 function frameWith(html: string, size: { width?: number; height?: number } = {}) {
-  return actions.createFrame(canvasId, { name: 'Fit', html, width: 400, height: 300, ...size }, agent())!
+  return actions.createFrame(canvasId, { name: 'Fit', html, width: 400, height: 300, ...size }, agent(), {
+    kind: 'new',
+  })!
 }
 
 interface CallResult {

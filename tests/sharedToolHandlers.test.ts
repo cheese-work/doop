@@ -69,7 +69,9 @@ beforeEach(async () => {
     () => {},
   )
   canvasId = store.createCanvas('Shared', OWNER).id
-  frameId = actions.createFrame(canvasId, { name: 'Home', width: 390, height: 844, html, x: 0, y: 0 }, actor())!.id
+  frameId = actions.createFrame(canvasId, { name: 'Home', width: 390, height: 844, html, x: 0, y: 0 }, actor(), {
+    kind: 'new',
+  })!.id
   const server = buildMcpServer('Test Owner', OWNER)
   client = new Client({ name: 'shared-handlers-test', version: '1.0.0' })
   const [a, b] = InMemoryTransport.createLinkedPair()

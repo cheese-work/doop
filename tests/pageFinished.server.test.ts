@@ -29,6 +29,7 @@ vi.mock('../server/db/persist.ts', async (importOriginal) => {
   const noop = () => {}
   return {
     ...Object.fromEntries(Object.keys(actual).map((key) => [key, noop])),
+    inheritedAuthors: () => [],
     saveFrameNow: async () => {},
     listFrameVersions: async () => [],
     getFrameVersion: async () => undefined,
@@ -397,7 +398,7 @@ describe('Restore catches the page up', () => {
     ]
     actions.createTokens(canvas.id, [{ name: '--ink', type: 'color', value: '#111' }], human)
     const make = (name: string, html: string, pageId = 'work') =>
-      actions.createFrame(canvas.id, { name, html, pageId }, human)!
+      actions.createFrame(canvas.id, { name, html, pageId }, human, { kind: 'new' })!
     return { canvasId: canvas.id, make }
   }
 

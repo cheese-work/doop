@@ -85,6 +85,7 @@ describe('an import that writes inside a request or a tool call', () => {
           type: 'create-frame',
           input: { name: 'First page' },
           actor: person,
+          origin: { kind: 'new' },
         })
         refuseCreate(1)
         await createImportedWebpageFrame({ canvasId, url: 'https://example.com', actor: person })
@@ -114,7 +115,12 @@ describe('an import that writes inside a request or a tool call', () => {
 describe('an import that lands frame after frame in the background', () => {
   it('commits each frame by itself; one refused is answered, not thrown, and the ones before it stand', async () => {
     const land = (name: string) =>
-      landImportFrame('Meta pull', canvasId, { type: 'create-frame', input: { name }, actor: person })
+      landImportFrame('Meta pull', canvasId, {
+        type: 'create-frame',
+        input: { name },
+        actor: person,
+        origin: { kind: 'new' },
+      })
     const first = await land('One')
     refuseCreate(1)
     const second = await land('Two')
@@ -132,7 +138,12 @@ describe('an import that lands frame after frame in the background', () => {
     const request = openTransaction()
     const landed = await request.run(async () => {
       const land = (name: string) =>
-        landImportFrame('website import', canvasId, { type: 'create-frame', input: { name }, actor: person })
+        landImportFrame('website import', canvasId, {
+          type: 'create-frame',
+          input: { name },
+          actor: person,
+          origin: { kind: 'new' },
+        })
       const first = await land('One')
       refuseCreate(1)
       const second = await land('Two')
@@ -151,6 +162,7 @@ describe('an import that lands frame after frame in the background', () => {
           type: 'create-frame',
           input: { name: 'One' },
           actor: person,
+          origin: { kind: 'new' },
         })
         vi.spyOn(store, 'createFrame').mockImplementationOnce(() => {
           throw new WorkBudgetError('test', canvasId, 'bytes')
@@ -159,6 +171,7 @@ describe('an import that lands frame after frame in the background', () => {
           type: 'create-frame',
           input: { name: 'Two' },
           actor: person,
+          origin: { kind: 'new' },
         })
       })
       .catch((error: unknown) => error)
@@ -173,7 +186,7 @@ describe('the element-id backfill command', () => {
   const page = '<main><p>one</p><p>two</p></main>'
 
   it('saves and tells the room only when its operation commits: undone, it leaves both untouched', async () => {
-    const frame = actions.createFrame(canvasId, { name: 'Commented', html: page }, person)!
+    const frame = actions.createFrame(canvasId, { name: 'Commented', html: page }, person, { kind: 'new' })!
     await new Promise((resolve) => setTimeout(resolve, 0))
     rows.saved = []
     sent = []
@@ -192,7 +205,7 @@ describe('the element-id backfill command', () => {
   })
 
   it('refuses a frame that is being streamed into', async () => {
-    const frame = actions.createFrame(canvasId, { name: 'Streaming', html: page }, person)!
+    const frame = actions.createFrame(canvasId, { name: 'Streaming', html: page }, person, { kind: 'new' })!
     actions.appendFrameHtml(frame.id, '<main><p>one</p>', person, { start: true })
     const html = store.getFrame(frame.id)!.html
     expect(

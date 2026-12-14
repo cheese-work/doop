@@ -73,10 +73,16 @@ communityRouter.post('/:id/copy', async (req, res) => {
   if (!source || source.publishedAt === undefined || !linkSharingAllowed(source.workspaceId))
     return res.status(404).json({ error: 'not in the gallery' })
   try {
-    const copy = await store.duplicateCanvas(source.id, req.user!.id, req.user!.name, {
-      name: source.name,
-      dropDemo: true,
-    })
+    const copy = await store.duplicateCanvas(
+      { kind: 'user', userId: req.user!.id },
+      source.id,
+      req.user!.id,
+      req.user!.name,
+      {
+        name: source.name,
+        dropDemo: true,
+      },
+    )
     if (!copy) return res.status(404).json({ error: 'not in the gallery' })
     store.recordCommunityCopy(source.id)
     res.json(withWireComponents(copy))

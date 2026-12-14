@@ -16,6 +16,7 @@ vi.mock('../server/db/persist.ts', async (importOriginal) => {
   const noop = () => {}
   return {
     ...Object.fromEntries(Object.keys(actual).map((key) => [key, noop])),
+    inheritedAuthors: () => [],
     saveFrameNow: async () => {},
     saveNewComment: async () => {},
     saveCommentNow: async () => {},
@@ -52,7 +53,7 @@ function setup() {
     { id: 'fin', name: 'Done' },
   ]
   const make = (name: string, html: string, pageId: string) =>
-    actions.createFrame(canvas.id, { name, html, pageId }, human)!
+    actions.createFrame(canvas.id, { name, html, pageId }, human, { kind: 'new' })!
   const finish = () => {
     canvas.pages = canvas.pages!.map((page) =>
       page.id === 'fin' ? { ...page, finished: { at: 1, by: 'Cheese' } } : page,

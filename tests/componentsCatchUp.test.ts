@@ -7,6 +7,7 @@ const rows = vi.hoisted(() => ({ frames: new Map<string, string>(), saved: [] as
 
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveCanvas: () => {},
   refreshAssetRefs: () => {},
   saveFrame: (f: Frame) => void rows.saved.push(f.id),
@@ -49,6 +50,7 @@ async function leftBehind() {
     canvas.id,
     { name: 'Page', html: doc('<doop-use component="Badge"></doop-use>') },
     actor,
+    { kind: 'new' },
   )!
   actions.setFrameApproval(page.id, true, { id: 'u', name: 'Reviewer' })
   const stale = store.getFrame(page.id)!.html

@@ -40,7 +40,7 @@ describe('a nested instance added to a main', () => {
   ) {
     const def = blankComponent({ name, by: 'Tester', props })
     store.saveComponent(canvasId, def)
-    const frame = actions.createFrame(canvasId, { name: `${name} main`, html: '' }, actor)!
+    const frame = actions.createFrame(canvasId, { name: `${name} main`, html: '' }, actor, { kind: 'new' })!
     actions.updateFrame(frame.id, { html: doc(markup(def.id)) }, actor)
     return { def, frame }
   }
@@ -62,7 +62,7 @@ describe('a nested instance added to a main', () => {
       (id) => `<div class="row" ${DOOP_ATTR.component}="${id}"><p>Hello</p></div>`,
     )
     const pages = [0, 1].map((n) => {
-      const page = actions.createFrame(canvasId, { name: `Page ${n}`, html: '' }, actor)!
+      const page = actions.createFrame(canvasId, { name: `Page ${n}`, html: '' }, actor, { kind: 'new' })!
       actions.updateFrame(page.id, { html: doc(`<doop-use component="MessageRow"></doop-use>`) }, actor)
       return page.id
     })

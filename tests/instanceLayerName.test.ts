@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveCanvas: () => {},
   refreshAssetRefs: () => {},
   saveFrame: () => {},
@@ -42,7 +43,7 @@ describe('an instance’s own layer name', () => {
   function component(name: string, markup: (id: string) => string) {
     const def = blankComponent({ name, by: 'Tester', props: [] })
     store.saveComponent(canvasId, def)
-    const frame = actions.createFrame(canvasId, { name: `${name} main`, html: '' }, actor)!
+    const frame = actions.createFrame(canvasId, { name: `${name} main`, html: '' }, actor, { kind: 'new' })!
     actions.updateFrame(frame.id, { html: doc(markup(def.id)) }, actor)
     return store.getComponents(canvasId).find((candidate) => candidate.id === def.id)!
   }
@@ -62,7 +63,7 @@ describe('an instance’s own layer name', () => {
       'Card',
       (id) => `<div class="card" ${DOOP_ATTR.component}="${id}"><doop-use component="${button.id}"></doop-use></div>`,
     )
-    const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, actor)!
+    const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, actor, { kind: 'new' })!
     actions.updateFrame(page.id, { html: doc(`<doop-use component="${card.id}"></doop-use>`) }, actor)
 
     const nestedTag = (html: string) =>

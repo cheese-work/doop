@@ -7,6 +7,7 @@ import type { AgentTask, Frame } from '../shared/types.ts'
 vi.mock('../server/db/persist.ts', () => ({
   refreshAssetRefs: () => {},
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveFrame: () => {},
   saveFrameNow: async () => {},
   saveCanvas: () => {},
@@ -104,7 +105,7 @@ describe('what is an event', () => {
   })
 
   it('a frame being created', () => {
-    actions.createFrame(CANVAS, { name: 'Hero' }, alice)
+    actions.createFrame(CANVAS, { name: 'Hero' }, alice, { kind: 'new' })
     expect(seen).toEqual([{ canvasId: CANVAS, event: { type: 'frame.created', frame: FRAME, actor: alice } }])
   })
 

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../server/db/persist.ts', () => ({
   refreshAssetRefs: () => {},
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveFrame: () => {},
   saveFrameNow: async () => {},
   saveCanvas: () => {},
@@ -50,7 +51,9 @@ beforeEach(() => {
     () => {},
   )
   canvasId = store.createCanvas('pages', 'kevin').id
-  frameId = actions.createFrame(canvasId, { name: 'Home', width: 390, height: 844, html, x: 10, y: 20 }, actor())!.id
+  frameId = actions.createFrame(canvasId, { name: 'Home', width: 390, height: 844, html, x: 10, y: 20 }, actor(), {
+    kind: 'new',
+  })!.id
 })
 
 describe('the resident agent reorganizes pages', () => {
@@ -248,7 +251,9 @@ describe('the resident agent takes what an MCP agent takes', () => {
 
   it('sets a prototype start by pageId, and still reads the page_id it used to take', async () => {
     const pageId = await addPage('Mobile')
-    const onMobile = actions.createFrame(canvasId, { name: 'Splash', pageId, html, width: 390, height: 844 }, actor())!
+    const onMobile = actions.createFrame(canvasId, { name: 'Splash', pageId, html, width: 390, height: 844 }, actor(), {
+      kind: 'new',
+    })!
     const result = await execTool(
       call('set_prototype_start', { frame_id: onMobile.id, pageId }),
       canvasId,

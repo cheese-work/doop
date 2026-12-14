@@ -570,6 +570,7 @@ async function placeRepoFrame(
     type: 'create-frame',
     input: { name: screen.title.slice(0, 80), ...at, width, height, html },
     actor,
+    origin: { kind: 'new' },
   })
   if (!frame) throw new Error('canvas not found')
   return frame

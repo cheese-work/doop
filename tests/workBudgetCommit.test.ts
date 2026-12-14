@@ -23,6 +23,7 @@ const db = vi.hoisted(() => ({
 
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveCanvas: (c: Canvas) => void db.pages.set(c.id, JSON.stringify(c.pages ?? null)),
   /* the fork's delete is soft: a trashed frame is stored with deletedAt, and the model keeps only the live ones */
   saveFrame: (f: Frame) =>
@@ -166,7 +167,7 @@ function setup() {
   store.setWorkspace(library.id, workspaceId)
   const badge = blankComponent({ name: 'Badge', by: 'Tester' })
   store.saveComponent(library.id, badge)
-  const badgeMain = actions.createFrame(library.id, { name: 'Badge', html: '' }, actor)!
+  const badgeMain = actions.createFrame(library.id, { name: 'Badge', html: '' }, actor, { kind: 'new' })!
   actions.updateFrame(
     badgeMain.id,
     { html: doc(`<b class="badge" ${DOOP_ATTR.component}="${badge.id}">New</b>`, '.badge { color: green }') },
@@ -175,7 +176,7 @@ function setup() {
   publishLibrary(library, undefined, 'Tester')
   const def = blankComponent({ name: 'Button', by: 'Tester' })
   store.saveComponent(canvas.id, def)
-  const mainFrame = actions.createFrame(canvas.id, { name: 'Main', html: '' }, actor)!
+  const mainFrame = actions.createFrame(canvas.id, { name: 'Main', html: '' }, actor, { kind: 'new' })!
   actions.updateFrame(
     mainFrame.id,
     {
@@ -186,7 +187,7 @@ function setup() {
     },
     actor,
   )
-  const page = actions.createFrame(canvas.id, { name: 'Page', html: '' }, actor)!
+  const page = actions.createFrame(canvas.id, { name: 'Page', html: '' }, actor, { kind: 'new' })!
   actions.updateFrame(
     page.id,
     {
@@ -196,7 +197,7 @@ function setup() {
     },
     actor,
   )
-  const more = actions.createFrame(canvas.id, { name: 'More', html: '' }, actor)!
+  const more = actions.createFrame(canvas.id, { name: 'More', html: '' }, actor, { kind: 'new' })!
   actions.updateFrame(
     more.id,
     {
@@ -216,7 +217,7 @@ function setup() {
   ] as const) {
     const made = blankComponent({ name, by: 'Tester' })
     store.saveComponent(source.id, made)
-    const frame = actions.createFrame(source.id, { name, html: '' }, actor)!
+    const frame = actions.createFrame(source.id, { name, html: '' }, actor, { kind: 'new' })!
     actions.updateFrame(
       frame.id,
       { html: doc(markup.replace('ID', made.id), `.${name.toLowerCase()} { margin: 1px }`) },
@@ -392,6 +393,7 @@ const OPERATIONS: Record<string, Case> = {
         canvas.id,
         { name: 'New', html: doc('<doop-use component="Button"></doop-use><doop-use component="Badge"></doop-use>') },
         actor,
+        { kind: 'new' },
       ),
   },
   'a frame write that changes a main': {

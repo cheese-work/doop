@@ -14,6 +14,7 @@ import type { Canvas, ElementComment, Frame } from '../shared/types.ts'
 vi.mock('../server/db/persist.ts', () => ({
   refreshAssetRefs: () => {},
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveFrame: () => {},
   saveFrameNow: async () => {},
   saveCanvas: () => {},

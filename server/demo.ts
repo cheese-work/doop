@@ -141,6 +141,7 @@ async function play(canvasId: string) {
       type: 'create-frame',
       input: { name: 'Welcome to Doop', x: 120, y: 120, width: 760, height: 560, html: '', demo: true },
       actor,
+      origin: { kind: 'new' },
     }),
   )
   if (!frame) return

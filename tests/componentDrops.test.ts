@@ -3,6 +3,7 @@ import type { Actor } from '../shared/types'
 
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},
@@ -55,7 +56,7 @@ async function canvasWith(components: Record<string, string>) {
 }
 
 function write(canvasId: string, body: string, by: Actor = agent) {
-  const frame = actions.createFrame(canvasId, { name: 'Screen', html: page(body) }, by)!
+  const frame = actions.createFrame(canvasId, { name: 'Screen', html: page(body) }, by, { kind: 'new' })!
   return { html: store.getFrame(frame.id)!.html, notes: componentWriteNotes(frame) }
 }
 
@@ -101,7 +102,7 @@ describe('a <doop-use> that would render nothing', () => {
 
   it('leaves an open one alone mid-stream, until the stream is done', async () => {
     const canvasId = await canvasWith({ Header: '<header class="hd"><b data-doop-prop="brand">Keep</b></header>' })
-    const frame = actions.createFrame(canvasId, { name: 'Stream' }, agent)!
+    const frame = actions.createFrame(canvasId, { name: 'Stream' }, agent, { kind: 'new' })!
     actions.appendFrameHtml(frame.id, '<html><head></head><body><doop-use component="Header" brand="Acme">', agent, {
       start: true,
     })
@@ -142,7 +143,7 @@ describe('a <doop-use> that would render nothing', () => {
     const canvasId = await canvasWith({ Badge: '<span class="badge" data-doop-prop="label">New</span>' })
     const def = store.getComponents(canvasId).find((component) => component.name === 'Badge')!
     store.saveComponent(canvasId, { ...def, template: '' })
-    const frame = actions.createFrame(canvasId, { name: 'Stream' }, agent)!
+    const frame = actions.createFrame(canvasId, { name: 'Stream' }, agent, { kind: 'new' })!
     actions.appendFrameHtml(frame.id, '<html><head></head><body><doop-use component="Badge"></doop-use>', agent, {
       start: true,
     })
@@ -232,9 +233,9 @@ describe('an agent write that leaves a <doop-use> open (#528)', () => {
     )
     /* an escaped write is read as it is saved, decoded */
     const escaped = page('<doop-use component="Card"><p>x</p>').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-    expect(await refusal(() => actions.createFrame(canvasId, { name: 'Screen', html: escaped }, agent))).toContain(
-      'never closed',
-    )
+    expect(
+      await refusal(() => actions.createFrame(canvasId, { name: 'Screen', html: escaped }, agent, { kind: 'new' })),
+    ).toContain('never closed')
     /* a tag that cannot be read to its end would be saved as text */
     expect(await refusal(() => write(canvasId, '<doop-use component="Card" label="x>'))).toContain('never closed')
     expect(screens()).toHaveLength(0)
@@ -338,6 +339,7 @@ describe('an agent write that leaves a <doop-use> open (#528)', () => {
       canvasId,
       { name: 'Screen', html: page('<doop-use component="Card"><p>x</p></doop-use>') },
       agent,
+      { kind: 'new' },
     )!
     const key = partKey(store.getComponents(canvasId).find((component) => component.name === 'Card')!.template)
     const instanceId =

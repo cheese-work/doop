@@ -85,7 +85,12 @@ const refuseNextWrite = () =>
 
 describe('the canvas write entry, on its local host', () => {
   it('answers each command with what its action answers', async () => {
-    const created = await runCanvasWrite(canvasId, { type: 'create-frame', input: { name: 'A' }, actor: user })
+    const created = await runCanvasWrite(canvasId, {
+      type: 'create-frame',
+      input: { name: 'A' },
+      actor: user,
+      origin: { kind: 'new' },
+    })
     expect(created).toMatchObject({ name: 'A', canvasId })
     const id = created!.id
 
@@ -177,7 +182,7 @@ describe('the canvas write entry, on its local host', () => {
   })
 
   it('reports a failure only by rejecting, never by throwing from the call', async () => {
-    const frame = actions.createFrame(canvasId, { name: 'Kept' }, user)!
+    const frame = actions.createFrame(canvasId, { name: 'Kept' }, user, { kind: 'new' })!
     const fails = refuseNextWrite()
     let answer: Promise<unknown> | undefined
     expect(() => {
@@ -189,7 +194,7 @@ describe('the canvas write entry, on its local host', () => {
   })
 
   it('writes when it is called, before its answer is awaited', () => {
-    const frame = actions.createFrame(canvasId, { name: 'Now' }, user)!
+    const frame = actions.createFrame(canvasId, { name: 'Now' }, user, { kind: 'new' })!
     const answer = runCanvasWrite(canvasId, {
       type: 'write-frame',
       frameId: frame.id,
@@ -201,7 +206,9 @@ describe('the canvas write entry, on its local host', () => {
   })
 
   it('refuses a frame of another canvas than the one it is sent for, and writes nothing', async () => {
-    const elsewhere = actions.createFrame(store.createCanvas('other', 'ada').id, { name: 'Other' }, user)!
+    const elsewhere = actions.createFrame(store.createCanvas('other', 'ada').id, { name: 'Other' }, user, {
+      kind: 'new',
+    })!
     sent = []
     for (const command of [
       { type: 'write-frame', frameId: elsewhere.id, patch: { name: 'x' }, actor: user },
@@ -214,7 +221,7 @@ describe('the canvas write entry, on its local host', () => {
   })
 
   it('writes a version-checked command only while the frame is at that version', async () => {
-    const frame = actions.createFrame(canvasId, { name: 'Checked' }, user)!
+    const frame = actions.createFrame(canvasId, { name: 'Checked' }, user, { kind: 'new' })!
     const version = frame.updatedAt
     actions.updateFrame(frame.id, { name: 'Moved on' }, user)
     sent = []
@@ -257,11 +264,16 @@ describe('the canvas write entry, on its local host', () => {
       return types()
     }
     const direct = await run((name) => {
-      const frame = actions.createFrame(canvasId, { name }, user)!
+      const frame = actions.createFrame(canvasId, { name }, user, { kind: 'new' })!
       actions.updateFrame(frame.id, { html: `<p>${name}</p>` }, user)
     })
     const routed = await run(async (name) => {
-      const frame = await runCanvasWrite(canvasId, { type: 'create-frame', input: { name }, actor: user })
+      const frame = await runCanvasWrite(canvasId, {
+        type: 'create-frame',
+        input: { name },
+        actor: user,
+        origin: { kind: 'new' },
+      })
       await runCanvasWrite(canvasId, {
         type: 'write-frame',
         frameId: frame!.id,
@@ -274,7 +286,9 @@ describe('the canvas write entry, on its local host', () => {
   })
 
   it('hands back the promise of a command whose action awaits', async () => {
-    const frame = actions.createFrame(canvasId, { name: 'Versioned', html: '<main><p>a</p></main>' }, user)!
+    const frame = actions.createFrame(canvasId, { name: 'Versioned', html: '<main><p>a</p></main>' }, user, {
+      kind: 'new',
+    })!
     const restore = runCanvasWrite(canvasId, {
       type: 'restore-version',
       frameId: frame.id,
@@ -293,7 +307,12 @@ describe('a rejected canvas write inside each kind of operation', () => {
     let created: string | undefined
     await expect(
       runOperation('test', canvasId, async () => {
-        created = (await runCanvasWrite(canvasId, { type: 'create-frame', input: { name: 'Undone' }, actor: user }))!.id
+        created = (await runCanvasWrite(canvasId, {
+          type: 'create-frame',
+          input: { name: 'Undone' },
+          actor: user,
+          origin: { kind: 'new' },
+        }))!.id
         await runCanvasWrite(canvasId, { type: 'write-frame', frameId: created, patch: { name: 'x' }, actor: user })
       }),
     ).rejects.toThrow('storage refused')
@@ -314,6 +333,7 @@ describe('a rejected canvas write inside each kind of operation', () => {
             type: 'create-frame',
             input: { name: 'From a tool' },
             actor: agent,
+            origin: { kind: 'new' },
           }))!.id
           await runCanvasWrite(canvasId, { type: 'write-frame', frameId: created, patch: { name: 'x' }, actor: agent })
         },
@@ -326,7 +346,7 @@ describe('a rejected canvas write inside each kind of operation', () => {
   })
 
   it('a resident tool call answers an error, is undone and tells nobody', async () => {
-    const frame = actions.createFrame(canvasId, { name: 'Home', html: doc('<p>before</p>') }, user)!
+    const frame = actions.createFrame(canvasId, { name: 'Home', html: doc('<p>before</p>') }, user, { kind: 'new' })!
     sent = []
     const fails = refuseNextWrite()
     const result = await execTool(
@@ -347,7 +367,7 @@ describe('streams through the canvas write entry', () => {
   const base64 = (chars: number) => 'QUJD'.repeat(Math.ceil(chars / 4)).slice(0, chars)
 
   it('appends a chunk, and answers a frame that is gone as missing', async () => {
-    const frame = actions.createFrame(canvasId, { name: 'Streamed' }, agent)!
+    const frame = actions.createFrame(canvasId, { name: 'Streamed' }, agent, { kind: 'new' })!
     const first = await runCanvasWrite(canvasId, {
       type: 'append-frame-html',
       frameId: frame.id,
@@ -373,7 +393,7 @@ describe('streams through the canvas write entry', () => {
   })
 
   it('refuses a chunk that adds inline data, in the words the MCP tool used, and writes nothing', async () => {
-    const frame = actions.createFrame(canvasId, { name: 'Inline' }, agent)!
+    const frame = actions.createFrame(canvasId, { name: 'Inline' }, agent, { kind: 'new' })!
     const html = '<!doctype html><html><head></head><body>'
     await runCanvasWrite(canvasId, {
       type: 'append-frame-html',
@@ -435,6 +455,7 @@ describe('streams through the canvas write entry', () => {
       input: { name: 'Agent', html: doc(`<img src="${uri}">`) },
       actor: agent,
       inline: 'resident',
+      origin: { kind: 'new' },
     })
     expect(refused).toMatchObject({
       ok: false,
@@ -446,6 +467,7 @@ describe('streams through the canvas write entry', () => {
       type: 'create-frame',
       input: { name: 'Person', html: doc(`<img src="${uri}">`) },
       actor: user,
+      origin: { kind: 'new' },
     })
     expect(kept?.html).toContain(uri)
     /* a rewrite may carry over what the frame holds, on either surface */
@@ -493,7 +515,9 @@ describe('streams through the canvas write entry', () => {
   })
 
   it('a rejected chunk is undone inside its operation, opens no stream and tells nobody', async () => {
-    const frame = actions.createFrame(canvasId, { name: 'Refused', html: doc('<p>before</p>') }, agent)!
+    const frame = actions.createFrame(canvasId, { name: 'Refused', html: doc('<p>before</p>') }, agent, {
+      kind: 'new',
+    })!
     sent = []
     const fails = refuseNextWrite()
     await expect(
@@ -515,7 +539,7 @@ describe('streams through the canvas write entry', () => {
   })
 
   it('settles an idle stream through the entry, and closes one whose settling is refused', async () => {
-    const settledFrame = actions.createFrame(canvasId, { name: 'Idle' }, agent)!
+    const settledFrame = actions.createFrame(canvasId, { name: 'Idle' }, agent, { kind: 'new' })!
     actions.appendFrameHtml(settledFrame.id, '<!doctype html><html><head></head><body><p>half', agent, { start: true })
     sent = []
     await settleIdleStreams(Date.now() + 60_000)
@@ -525,9 +549,9 @@ describe('streams through the canvas write entry', () => {
     /* a stream that is behind its component, so that settling it rewrites the frame */
     const def = blankComponent({ name: 'Pill', by: 'Tester', props: [] })
     store.saveComponent(canvasId, def)
-    const main = actions.createFrame(canvasId, { name: 'Pill main', html: '' }, user)!
+    const main = actions.createFrame(canvasId, { name: 'Pill main', html: '' }, user, { kind: 'new' })!
     actions.updateFrame(main.id, { html: doc(`<div class="pill" ${DOOP_ATTR.component}="${def.id}">Old</div>`) }, user)
-    const refusedFrame = actions.createFrame(canvasId, { name: 'Too heavy' }, agent)!
+    const refusedFrame = actions.createFrame(canvasId, { name: 'Too heavy' }, agent, { kind: 'new' })!
     actions.appendFrameHtml(refusedFrame.id, doc(`<doop-use component="${def.id}"></doop-use>`), agent, {
       start: true,
     })
@@ -554,17 +578,17 @@ describe('settling idle streams', () => {
   function streamBehindItsComponent(name: string) {
     const def = blankComponent({ name, by: 'Tester', props: [] })
     store.saveComponent(canvasId, def)
-    const main = actions.createFrame(canvasId, { name: `${name} main`, html: '' }, user)!
+    const main = actions.createFrame(canvasId, { name: `${name} main`, html: '' }, user, { kind: 'new' })!
     actions.updateFrame(main.id, { html: doc(`<div class="pill" ${DOOP_ATTR.component}="${def.id}">Old</div>`) }, user)
-    const frame = actions.createFrame(canvasId, { name: `${name} page` }, agent)!
+    const frame = actions.createFrame(canvasId, { name: `${name} page` }, agent, { kind: 'new' })!
     actions.appendFrameHtml(frame.id, doc(`<doop-use component="${def.id}"></doop-use>`), agent, { start: true })
     updateComponent(canvasId, def.id, { html: `<div class="pill">Fresh</div>` }, user)
     return frame
   }
 
   it('leaves open a stream that receives a chunk while an earlier one settles', async () => {
-    const first = actions.createFrame(canvasId, { name: 'First' }, agent)!
-    const second = actions.createFrame(canvasId, { name: 'Second' }, agent)!
+    const first = actions.createFrame(canvasId, { name: 'First' }, agent, { kind: 'new' })!
+    const second = actions.createFrame(canvasId, { name: 'Second' }, agent, { kind: 'new' })!
     for (const frame of [first, second])
       actions.appendFrameHtml(frame.id, '<!doctype html><html><head></head><body><p>half', agent, { start: true })
     /* the chunk below must not share a millisecond with the streams' last activity: move the clock on */
@@ -687,7 +711,8 @@ describe('settling idle streams', () => {
     expectTypeOf<Awaited<ReturnType<typeof appendMaybe>>>().toEqualTypeOf<
       { ok: true; frame: Frame } | { ok: false; missing: true } | { ok: false; inline: string }
     >()
-    const createUnchecked = () => runCanvasWrite('c', { type: 'create-frame', input: { name: 'x' }, actor: user })
+    const createUnchecked = () =>
+      runCanvasWrite('c', { type: 'create-frame', input: { name: 'x' }, actor: user, origin: { kind: 'new' } })
     expectTypeOf<Awaited<ReturnType<typeof createUnchecked>>>().toEqualTypeOf<Frame | undefined>()
   })
 })
@@ -1013,7 +1038,7 @@ describe('instances through the canvas write entry', () => {
       from: { kind: 'html', name: 'Chip', html: '<span class="chip">Chip</span>' },
       actor: user,
     })
-    const page = actions.createFrame(canvasId, { name: 'Page', html: doc('<p>page</p>') }, user)!
+    const page = actions.createFrame(canvasId, { name: 'Page', html: doc('<p>page</p>') }, user, { kind: 'new' })!
     sent = []
     return { component: made.component, page }
   }
@@ -1134,7 +1159,7 @@ describe('the background queue through the canvas write entry', () => {
       actor: user,
     })
     const pages = Array.from({ length: count }, (_, n) =>
-      actions.createFrame(canvasId, { name: `Page ${n}`, html: doc(`<p>page ${n}</p>`) }, user)!,
+      actions.createFrame(canvasId, { name: `Page ${n}`, html: doc(`<p>page ${n}</p>`) }, user, { kind: 'new' })!,
     )
     for (const page of pages)
       await runCanvasWrite(canvasId, {

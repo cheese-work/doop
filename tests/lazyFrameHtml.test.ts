@@ -33,8 +33,8 @@ beforeEach(() => store.setInUse(() => false))
  *  what the store holds after a restart. */
 async function bootedCanvas(name: string) {
   const canvas = store.createCanvas(name, 'owner')
-  const first = store.createFrame(sys, canvas.id, { name: 'First', html: '<p>first</p>' }, 'owner')!
-  const second = store.createFrame(sys, canvas.id, { name: 'Second', html: '<p>second</p>' }, 'owner')!
+  const first = store.createFrame(sys, canvas.id, { name: 'First', html: '<p>first</p>' }, 'owner', { kind: 'new' })!
+  const second = store.createFrame(sys, canvas.id, { name: 'Second', html: '<p>second</p>' }, 'owner', { kind: 'new' })!
   await persist.saveFrameNow(first)
   await persist.saveFrameNow(second)
   const { canvases } = await persist.hydrate()
@@ -115,7 +115,7 @@ it('renders one frame of an unloaded canvas without loading the canvas', async (
 
 it('loads the source canvas of a copy', async () => {
   const { canvasId } = await bootedCanvas('Copy source')
-  const copy = await store.duplicateCanvas(canvasId, 'owner', 'owner')
+  const copy = await store.duplicateCanvas(systemContext(), canvasId, 'owner', 'owner')
   expect(copy!.frames.map((frame) => frame.html).sort()).toEqual(['<p>first</p>', '<p>second</p>'])
   expect(store.isLoaded(copy!.id)).toBe(true)
 })
@@ -163,9 +163,13 @@ async function bootedPages(name: string) {
   const home = canvas.pages![0]!
   const second = { id: `${canvas.id}-second`, name: 'Second' }
   store.setPages(sys, canvas.id, [home, second])
-  const onHome = store.createFrame(sys, canvas.id, { name: 'Home', html: '<p>home</p>' }, 'owner')!
-  const onSecond = store.createFrame(sys, canvas.id, { name: 'Second', pageId: second.id, html: '<p>2</p>' }, 'owner')!
-  const main = store.createFrame(sys, canvas.id, { name: 'Main', pageId: second.id, html: '<p>main</p>' }, 'owner')!
+  const onHome = store.createFrame(sys, canvas.id, { name: 'Home', html: '<p>home</p>' }, 'owner', { kind: 'new' })!
+  const onSecond = store.createFrame(sys, canvas.id, { name: 'Second', pageId: second.id, html: '<p>2</p>' }, 'owner', {
+    kind: 'new',
+  })!
+  const main = store.createFrame(sys, canvas.id, { name: 'Main', pageId: second.id, html: '<p>main</p>' }, 'owner', {
+    kind: 'new',
+  })!
   for (const frame of [onHome, onSecond, main]) await persist.saveFrameNow(frame)
   persist.saveCanvas(store.getCanvas(canvas.id)!)
   const stored = async () => (await persist.hydrate()).canvases.filter((c) => c.id === canvas.id)

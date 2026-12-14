@@ -9,8 +9,8 @@ interface WebpageImportDependencies {
 
 const dependencies: WebpageImportDependencies = {
   importPage,
-  createFrame: (canvasId, input, actor) =>
-    runImportWrite('webpage import', canvasId, { type: 'create-frame', input, actor }),
+  createFrame: (canvasId, input, actor, origin) =>
+    runImportWrite('webpage import', canvasId, { type: 'create-frame', input, actor, origin }),
 }
 
 export interface ImportedWebpageFrame {
@@ -49,6 +49,7 @@ export async function createImportedWebpageFrame(
       html: imported.html,
     },
     input.actor,
+    { kind: 'new' },
   )
   return { imported, frame }
 }

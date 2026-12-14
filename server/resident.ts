@@ -2074,6 +2074,7 @@ async function runResidentTool(
           type: 'create-frame',
           input: createFrameInput({ ...raw, html, pageId }, runState.placement, canvas),
           actor,
+          origin: { kind: 'new' },
           inline: 'resident',
         })
         if (created && 'inline' in created) return fail(created.inline)
