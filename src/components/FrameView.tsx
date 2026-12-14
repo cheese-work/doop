@@ -21,6 +21,7 @@ import { loadPathEdit, type PathEditSource } from '../lib/pathEditing'
 import { currentPageCanvas } from '../lib/pages'
 import { noteFrameDocument, registerFrameWindow, requestFrame, unregisterFrameWindow } from '../lib/frameBridge'
 import { api } from '../lib/api'
+import { mountCommentHit } from '../lib/mountComment'
 import { copyElementLink } from '../lib/elementLink'
 import { sendWs } from '../lib/ws'
 import { throttle } from '../lib/throttle'
@@ -1239,7 +1240,18 @@ export const FrameView = memo(function FrameView({
 
   function probeAt(x: number, y: number, intent: ProbeIntent = 'toolbar') {
     if (mountUrl) {
-      const at = mountInteract || intent === 'comment' ? null : frameHitPoint(x, y, frame.width, frame.height)
+      if (intent === 'comment') {
+        /* pin to the deepest layer of the mount's tree under the click, with its Kotlin source location;
+           a click on no layer comments on the frame at the point */
+        if (mountInteract) return
+        closeElementPopovers()
+        const nodes = useStore.getState().mountFrames[frame.id]?.nodes ?? []
+        setProbe(mountCommentHit(nodes, { x, y }, frame.width, frame.height) ?? frameCommentHit(x, y))
+        setComposePrefill('')
+        setComposing(true)
+        return
+      }
+      const at = mountInteract ? null : frameHitPoint(x, y, frame.width, frame.height)
       if (at) sendToMount(frame.id, { type: 'host:hitTest', x: at.x, y: at.y, mode: 'select' })
       return
     }

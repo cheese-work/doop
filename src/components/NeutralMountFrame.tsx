@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { useStore } from '../lib/store'
 import {
   cancelMountInlineTextEdit,
@@ -16,6 +16,7 @@ import {
   type MountNode,
 } from '../lib/neutralMountBridge'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom } from '../lib/layoutZoom'
+import { fetchBuildId, mountMetaUrl, withBuildId } from '../lib/mountBuild'
 import { cn } from '@/lib/utils'
 import { Input } from './ui/input'
 
@@ -63,6 +64,70 @@ export function useMountDetection(frameId: string, html: string): string | null 
   return url
 }
 
+/** How often a visible mount asks its `meta.json` whether GitHub/X99 published a newer build. */
+export const MOUNT_BUILD_POLL_MS = 15_000
+
+/**
+ * Follow the build of a hosted mount (`/api/mounts/apps/<app>/<branch>/…`): `meta.json`'s `buildId` is read on an
+ * interval while the tab is visible and again on focus. The first answer is the baseline; when it later advances
+ * the id goes to the store, which reloads the iframe with `?v=<buildId>`. Only the frame that owns the bridge polls.
+ * A manual refresh (`reloadNonce`) checks at once and reloads the iframe even when the build has not moved.
+ */
+function useMountBuildRefresh(
+  frameId: string,
+  url: string,
+  enabled: boolean,
+  iframe: RefObject<HTMLIFrameElement | null>,
+) {
+  const metaUrl = mountMetaUrl(url)
+  const reloadNonce = useStore((s) => s.mountFrames[frameId]?.reloadNonce ?? 0)
+  const seen = useRef<string | null>(null)
+  const handledNonce = useRef(reloadNonce)
+  const check = useCallback(
+    async (signal?: AbortSignal): Promise<boolean> => {
+      if (!metaUrl) return false
+      const id = await fetchBuildId(metaUrl, fetch, signal)
+      if (!id || signal?.aborted || id === seen.current) return false
+      const advanced = seen.current !== null
+      seen.current = id
+      if (advanced) useStore.getState().patchMountFrame(frameId, { buildId: id, ready: false })
+      return advanced
+    },
+    [metaUrl, frameId],
+  )
+  useEffect(() => {
+    seen.current = null
+  }, [metaUrl])
+  useEffect(() => {
+    if (!enabled || !metaUrl) return
+    const ctl = new AbortController()
+    const poll = () => {
+      if (document.visibilityState !== 'hidden') void check(ctl.signal)
+    }
+    poll()
+    const timer = window.setInterval(poll, MOUNT_BUILD_POLL_MS)
+    window.addEventListener('focus', poll)
+    document.addEventListener('visibilitychange', poll)
+    return () => {
+      ctl.abort()
+      window.clearInterval(timer)
+      window.removeEventListener('focus', poll)
+      document.removeEventListener('visibilitychange', poll)
+    }
+  }, [enabled, metaUrl, check])
+  useEffect(() => {
+    if (!enabled || reloadNonce === handledNonce.current) return
+    handledNonce.current = reloadNonce
+    void check().then((advanced) => {
+      const el = iframe.current
+      if (advanced || !el) return
+      /* the build did not move (or there is no meta.json): reload the page as it is */
+      useStore.getState().patchMountFrame(frameId, { ready: false })
+      el.setAttribute('src', el.getAttribute('src') ?? url)
+    })
+  }, [enabled, reloadNonce, check, frameId, iframe, url])
+}
+
 /**
  * The live mount: a sandboxed iframe on the declared URL. `register` ties its window to the frame so the
  * bridge can accept its messages (matched on `event.source`) and send to it.
@@ -92,8 +157,12 @@ export function NeutralMountFrame({
   style?: CSSProperties
 }) {
   const ready = useStore((s) => s.mountFrames[frameId]?.ready ?? false)
+  const buildId = useStore((s) => s.mountFrames[frameId]?.buildId ?? null)
+  const iframeEl = useRef<HTMLIFrameElement | null>(null)
+  useMountBuildRefresh(frameId, url, register, iframeEl)
   const ref = useCallback(
     (el: HTMLIFrameElement | null) => {
+      iframeEl.current = el
       if (register) {
         registerMountWindow(frameId, el?.contentWindow ?? null)
         if (el) useStore.getState().patchMountFrame(frameId, { ready: false })
@@ -108,7 +177,7 @@ export function NeutralMountFrame({
         data-testid="neutral-extension-mount"
         data-mount-frame={frameId}
         title={title}
-        src={url}
+        src={withBuildId(url, buildId)}
         sandbox="allow-scripts allow-same-origin allow-forms"
         className={cn('block border-none bg-white', className)}
         onLoad={(e) => {

@@ -207,6 +207,10 @@ export interface MountFrameState {
   highlightComponentId: string | null
   /** the component the Inspector is drilled into (edits there are shared across its instances) */
   componentId: string | null
+  /** the build the hosted mount last reported in its `meta.json`; the iframe reloads with `?v=<buildId>` when it advances */
+  buildId?: string | null
+  /** bumped by the toolbar's Refresh: the mount reloads even when its build has not moved */
+  reloadNonce?: number
 }
 
 export type MountToHost =
