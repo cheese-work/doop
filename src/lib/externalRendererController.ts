@@ -7,6 +7,7 @@ import {
   createScopedRendererClient,
   hasCompleteFileDigests,
   rendererFrameStateFromRender,
+  type HealthResponse,
   type PreviewCatalogEntry,
   type ScopedRendererClient,
   type ThemeMode,
@@ -15,6 +16,11 @@ import type { ExternalRendererSchemaVersion } from './externalRendererContract'
 import { externalRendererFrameSize } from './externalRendererUi'
 import { renderPreviewsSequentially } from './rendererSyncSequence'
 import { frameCenterPosition, stageViewportSize } from './framePlacement'
+import {
+  diagnosticsEntryFromError,
+  diagnosticsEntryFromHealth,
+  diagnosticsEntryFromRender,
+} from './rendererDiagnostics'
 import { useStore, type ExternalRendererStatus } from './store'
 
 export const EXTERNAL_RENDERER_POLL_MS = 2500
@@ -59,6 +65,7 @@ export class ExternalRendererController {
   private pollTimer: ReturnType<typeof setTimeout> | null = null
   private abortController: AbortController | null = null
   private frameIdsByPreviewId = new Map<string, string>()
+  private lastRecordedReloadKey: string | null = null
   private workerSchemaVersion: ExternalRendererSchemaVersion | null = null
 
   private state: ExternalRendererSnapshot = {
@@ -171,6 +178,7 @@ export class ExternalRendererController {
     try {
       const [health, catalog] = await Promise.all([client.health(), client.previews()])
       if (this.getActiveCanvasId() !== canvasId) return
+      this.recordReloadFailure(health)
       this.workerSchemaVersion = health.schemaVersion
       const nextPreviewId = catalog.previews.some((p) => p.previewId === this.state.selectedPreviewId)
         ? this.state.selectedPreviewId
@@ -241,7 +249,7 @@ export class ExternalRendererController {
       const wireVersion = this.workerSchemaVersion ?? RENDERER_SCHEMA_VERSION
       const [tokens, render, health] = await Promise.all([
         client.getTokens(),
-        client.render({
+        this.renderRecorded(client, {
           schemaVersion: wireVersion,
           previewId: targetPreviewId,
           themeMode: targetTheme,
@@ -341,6 +349,34 @@ export class ExternalRendererController {
     }
   }
 
+  /** Record a failed worker reload once; polls that see the same failure again add nothing. */
+  private recordReloadFailure(health: HealthResponse) {
+    if (health.lastReloadOk !== false) {
+      this.lastRecordedReloadKey = null
+      return
+    }
+    const key = [health.revision, health.updatedAtEpochMs, health.lastTraceId, health.lastReloadError].join('|')
+    if (key === this.lastRecordedReloadKey) return
+    this.lastRecordedReloadKey = key
+    const previewId = this.state.selectedPreviewId || this.state.syncedPreviewIds[0] || ''
+    useStore.getState().recordRendererDiagnostics(diagnosticsEntryFromHealth(health, { previewId }))
+  }
+
+  /** Render once and record the outcome (timings, traceId, structured errors) for the diagnostics drawer. */
+  private async renderRecorded(client: ScopedRendererClient, request: Parameters<ScopedRendererClient['render']>[0]) {
+    const meta = { previewId: request.previewId }
+    try {
+      const render = await client.render(request)
+      useStore.getState().recordRendererDiagnostics(diagnosticsEntryFromRender(render, meta))
+      return render
+    } catch (err) {
+      if (err instanceof RendererBridgeError && err.renderError) {
+        useStore.getState().recordRendererDiagnostics(diagnosticsEntryFromError(err.renderError, meta))
+      }
+      throw err
+    }
+  }
+
   async syncAll(canvasId: string, themeMode?: ThemeMode): Promise<boolean> {
     if (!canvasId || this.getActiveCanvasId() !== canvasId) return false
     const targetTheme = themeMode ?? this.state.themeMode
@@ -390,7 +426,7 @@ export class ExternalRendererController {
         catalog.previews,
         async (preview) => ({
           preview,
-          render: await client.render({
+          render: await this.renderRecorded(client, {
             schemaVersion: wireVersion,
             previewId: preview.previewId,
             themeMode: targetTheme,
@@ -563,6 +599,7 @@ export class ExternalRendererController {
     try {
       const health = await client.health()
       if (gen !== this.opGen || this.getActiveCanvasId() !== canvasId) return
+      this.recordReloadFailure(health)
       this.workerSchemaVersion = health.schemaVersion
       if (health.lastReloadOk === false) {
         const msg = health.lastReloadError || 'Worker reload failed'
@@ -584,7 +621,7 @@ export class ExternalRendererController {
       const renderedTargets = await Promise.all(
         targets.map(async (target) => ({
           ...target,
-          rendered: await client.render({
+          rendered: await this.renderRecorded(client, {
             schemaVersion: health.schemaVersion,
             previewId: target.previewId,
             themeMode: activeTheme,

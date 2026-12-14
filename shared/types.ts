@@ -616,6 +616,8 @@ export interface SourceRef {
   boundsPx: BoundsPx
   imageWidthPx: number
   imageHeightPx: number
+  /** `nodeId` of the enclosing layer; `null`/omitted for a root or a flat (legacy) ref. */
+  parentNodeId?: string | null
   /** the layer selector the comment was pinned with (`mount:<nodeId>` on a live mount); absent for a rendered preview */
   selector?: string
 }

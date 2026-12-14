@@ -1,6 +1,7 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { ThemeMode } from '../lib/api'
 import type { ExternalRendererController } from '../lib/externalRendererController'
+import { RendererDiagnosticsDrawer } from './RendererDiagnosticsDrawer'
 import { Badge } from './ui/badge'
 import { Button } from './ui/button'
 import { Field } from './ui/field'
@@ -28,6 +29,7 @@ export function ExternalRendererDialog({
   onClose: () => void
 }) {
   const snap = useSyncExternalStore(controller.subscribe, controller.snapshot, controller.snapshot)
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
 
   useEffect(() => {
     void controller.loadCatalog(canvasId)
@@ -132,6 +134,14 @@ export function ExternalRendererDialog({
           </Button>
         )}
         <ModalSpacer />
+        <Button
+          type="button"
+          variant="ghost"
+          data-testid="renderer-diagnostics-open-btn"
+          onClick={() => setDiagnosticsOpen(true)}
+        >
+          Diagnostics
+        </Button>
         <Button type="button" variant="ghost" onClick={onClose}>
           Close
         </Button>
@@ -158,6 +168,7 @@ export function ExternalRendererDialog({
           </>
         )}
       </ModalActions>
+      <RendererDiagnosticsDrawer open={diagnosticsOpen} onClose={() => setDiagnosticsOpen(false)} />
     </Modal>
   )
 }

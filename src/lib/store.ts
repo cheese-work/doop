@@ -28,6 +28,7 @@ import { setOutlines } from './frameBridge'
 import { readViewOptions, writeViewOptions, type ViewOption, type ViewOptions } from './viewOptions'
 import type { ThemeMode, TokenPayload } from './externalRendererContract'
 import type { ExternalRendererFrameState } from './externalRendererUi'
+import { pushDiagnosticsEntry, type DiagnosticsEntry } from './rendererDiagnostics'
 import type { MountFrameState } from './neutralMountBridge'
 
 export type ExternalRendererStatus =
@@ -165,6 +166,7 @@ interface State {
   externalRendererFrameId: string | null
   externalRendererFrameIds: string[]
   externalRendererGeneration: number
+  rendererDiagnostics: DiagnosticsEntry[]
   /** a transient toast — in the store so long actions fired from surfaces
    *  that close at once (a context menu) can still report back. A `busy`
    *  notice (an export in flight) stays up until the next notice replaces it. */
@@ -321,6 +323,7 @@ interface State {
     frameIds?: string[],
   ): void
   bumpExternalRendererGeneration(): number
+  recordRendererDiagnostics(entry: DiagnosticsEntry): void
   setExternalRendererFrame(frameId: string, state: ExternalRendererFrameState | null): void
   patchExternalRendererFrame(frameId: string, patch: Partial<ExternalRendererFrameState>): void
   setExternalRendererTokens(tokens: TokenPayload | null): void
@@ -413,6 +416,7 @@ export const useStore = create<State>((set, get) => ({
   externalRendererFrameId: null,
   externalRendererFrameIds: [],
   externalRendererGeneration: 0,
+  rendererDiagnostics: [],
 
   setCanvas: (canvas) =>
     set((s) => {
@@ -433,6 +437,7 @@ export const useStore = create<State>((set, get) => ({
         externalRendererFrameId: sameCanvas ? s.externalRendererFrameId : null,
         externalRendererFrameIds: sameCanvas ? s.externalRendererFrameIds : [],
         externalRendererGeneration: sameCanvas ? s.externalRendererGeneration : s.externalRendererGeneration + 1,
+        rendererDiagnostics: sameCanvas ? s.rendererDiagnostics : [],
         activePageId: canvas
           ? sameCanvas && canvasPages(canvas).some((p) => p.id === s.activePageId)
             ? s.activePageId
@@ -910,6 +915,8 @@ export const useStore = create<State>((set, get) => ({
     set({ externalRendererGeneration: next })
     return next
   },
+  recordRendererDiagnostics: (entry) =>
+    set((s) => ({ rendererDiagnostics: pushDiagnosticsEntry(s.rendererDiagnostics, entry) })),
   setExternalRendererFrame: (frameId, state) =>
     set((s) => {
       const externalRendererFramesById = { ...s.externalRendererFramesById }
