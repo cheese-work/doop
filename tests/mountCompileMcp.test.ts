@@ -175,6 +175,33 @@ describe('verifyMountCompile', () => {
 })
 
 describe('MCP verify_mount_compile', () => {
+  it('waits MOUNT_COMPILE_TIMEOUT_MS for the verdict, not a fixed limit', async () => {
+    const base = await startUpstream()
+    vi.stubEnv('MOUNT_UPSTREAM_URL', base)
+    vi.stubEnv('MOUNT_COMPILE_TIMEOUT_MS', '4321')
+    reloadEnv()
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    const { client, close } = await connect()
+    try {
+      const r = await call(client, 'verify_mount_compile', { app: 'demo', files: FILES })
+      expect(r.parsed).toEqual({ ok: true })
+      /* the verdict request carries the configured bound; the 120 s helper default would be 120000 */
+      expect(timeout).toHaveBeenCalledWith(4321)
+      expect(timeout).not.toHaveBeenCalledWith(120_000)
+
+      /* unset, the env default (the proxy's 90 s) applies, still not 120 s */
+      timeout.mockClear()
+      vi.stubEnv('MOUNT_COMPILE_TIMEOUT_MS', '')
+      reloadEnv()
+      await call(client, 'verify_mount_compile', { app: 'demo', files: FILES })
+      expect(timeout).toHaveBeenCalledWith(90_000)
+      expect(timeout).not.toHaveBeenCalledWith(120_000)
+    } finally {
+      timeout.mockRestore()
+      await close()
+    }
+  })
+
   it('is registered as a read-only tool taking app and files', async () => {
     const { client, close } = await connect()
     try {
