@@ -22,6 +22,7 @@ vi.mock('../server/db/persist.ts', async (importOriginal) => {
   const noop = () => {}
   return {
     ...Object.fromEntries(Object.keys(actual).map((key) => [key, noop])),
+    inheritedAuthors: () => [],
     saveFrame: (frame: { id: string; deletedAt?: number }) =>
       saved.frames.push({ id: frame.id, deletedAt: frame.deletedAt }),
     getFrameVersion: async () => ({ id: 'v1', html: '<p>old</p>', width: 100, height: 100, savedBy: 'x', savedAt: 0 }),
@@ -54,9 +55,9 @@ function seed() {
   store.canvases.clear()
   store.init([canvas])
   return {
-    a: store.createFrame(sys, cid, { name: 'Hero', html: '<h1>a</h1>', pageId: 'p1' }, 'Tester')!,
-    b: store.createFrame(sys, cid, { name: 'Footer', html: '<h1>b</h1>', pageId: 'p1' }, 'Tester')!,
-    c: store.createFrame(sys, cid, { name: 'Other', html: '<h1>c</h1>', pageId: 'p2' }, 'Tester')!,
+    a: store.createFrame(sys, cid, { name: 'Hero', html: '<h1>a</h1>', pageId: 'p1' }, 'Tester', { kind: 'new' })!,
+    b: store.createFrame(sys, cid, { name: 'Footer', html: '<h1>b</h1>', pageId: 'p1' }, 'Tester', { kind: 'new' })!,
+    c: store.createFrame(sys, cid, { name: 'Other', html: '<h1>c</h1>', pageId: 'p2' }, 'Tester', { kind: 'new' })!,
   }
 }
 

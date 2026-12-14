@@ -5,6 +5,7 @@ import type { AgentTask, ElementComment, TaskFeedback } from '../shared/types.ts
    unit test only cares about which items get claimed, so both are stubbed. */
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},
