@@ -2246,6 +2246,7 @@ export const FrameView = memo(function FrameView({
                     height={frame.height}
                     layoutZoom={layoutZoom}
                     selected={selected}
+                    hidden={hidden}
                     cropEnabled={!frame.rotation}
                     onLoad={() => setMountLoaded(true)}
                   />

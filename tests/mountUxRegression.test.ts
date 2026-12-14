@@ -16,6 +16,15 @@ import {
   type MountStackItem,
 } from '../src/lib/neutralMountBridge'
 import { useStore } from '../src/lib/store'
+import {
+  MAX_DESKTOP_LIVE_MOUNTS,
+  acquireDesktopLiveSlot,
+  desktopLiveSlotCount,
+  hasDesktopLiveSlot,
+  parseStaticMountTarget,
+  resetDesktopLiveSlotsForTests,
+  staticTileUrlFor,
+} from '../src/components/NeutralMountFrame'
 
 function makeNode(overrides: Partial<MountNode> = {}): MountNode {
   return {
@@ -250,5 +259,41 @@ describe('mount UX regression suite', () => {
       nodes: [makeNode({ id: 'hero', stack: [stack[1]!] })],
     })
     expect(useStore.getState().mountFrames.f1!.nodes[0]!.stack!.map((i) => i.id)).toEqual(['m2'])
+  })
+
+  it('bypasses screen-level static backdrop and zoom tiles for component pop-outs (?component=...)', () => {
+    expect(parseStaticMountTarget('/api/mounts/?preview=TemplateHomePreview')).toEqual({
+      dir: '/api/mounts/',
+      key: 'TemplateHomePreview',
+    })
+    expect(parseStaticMountTarget('/api/mounts/?preview=TemplateHomePreview&component=ProductBanner')).toBeNull()
+    expect(
+      staticTileUrlFor('/api/mounts/?preview=TemplateHomePreview&component=ProductBanner', 0, 0, 195, 422, 8),
+    ).toBeNull()
+    expect(staticTileUrlFor('/api/mounts/?preview=TemplateHomePreview', 0, 0, 195, 422, 8)).toContain(
+      'screen=TemplateHomePreview',
+    )
+  })
+
+  it('strictly enforces MAX_DESKTOP_LIVE_MOUNTS (12) via LRU eviction across 13+ frame requests', () => {
+    resetDesktopLiveSlotsForTests()
+    for (let i = 1; i <= MAX_DESKTOP_LIVE_MOUNTS; i++) {
+      expect(acquireDesktopLiveSlot(`frame-${i}`, true)).toBe(true)
+    }
+    expect(desktopLiveSlotCount()).toBe(MAX_DESKTOP_LIVE_MOUNTS)
+    expect(hasDesktopLiveSlot('frame-1')).toBe(true)
+
+    // 13th request must evict oldest (frame-1) so active count never exceeds 12
+    expect(acquireDesktopLiveSlot('frame-13', true)).toBe(true)
+    expect(desktopLiveSlotCount()).toBe(MAX_DESKTOP_LIVE_MOUNTS)
+    expect(hasDesktopLiveSlot('frame-1')).toBe(false)
+    expect(hasDesktopLiveSlot('frame-13')).toBe(true)
+
+    // Pinning all 12 active slots refuses a 14th request rather than exceeding the cap
+    const pinned = new Set<string>()
+    for (let i = 2; i <= 13; i++) pinned.add(`frame-${i}`)
+    expect(acquireDesktopLiveSlot('frame-14', true, pinned)).toBe(false)
+    expect(desktopLiveSlotCount()).toBe(MAX_DESKTOP_LIVE_MOUNTS)
+    expect(hasDesktopLiveSlot('frame-14')).toBe(false)
   })
 })

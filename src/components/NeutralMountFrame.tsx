@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+} from 'react'
 import { createPortal } from 'react-dom'
 import { useStore } from '../lib/store'
 import {
@@ -35,11 +43,14 @@ const SELECT_BLUE = '#3c82f6'
  */
 const staticBackdropProbe = new Map<string, 'ok' | 'missing'>()
 
-function parseStaticMountTarget(mountUrl: string): { dir: string; key: string } | null {
+export function parseStaticMountTarget(mountUrl: string): { dir: string; key: string } | null {
   try {
     const base = typeof window !== 'undefined' ? window.location.origin : 'http://localhost'
     const u = new URL(mountUrl, base)
     if (!u.pathname.startsWith('/api/mounts/')) return null
+    /* Standalone component pop-outs (?component=...) render a single isolated composable, never the full
+       screen snapshot or screen-level tile, so they must bypass static screen backdrops/tiles completely. */
+    if (u.searchParams.get('component')) return null
     const isHtml = u.pathname.endsWith('.html')
     const dir = isHtml
       ? u.pathname.slice(0, u.pathname.lastIndexOf('/') + 1)
@@ -73,7 +84,7 @@ interface StaticTileSpec {
   url: string
 }
 
-function staticTileUrlFor(
+export function staticTileUrlFor(
   mountUrl: string,
   x: number,
   y: number,
@@ -637,27 +648,58 @@ export function useMountDetection(frameId: string, html: string): string | null 
   return url
 }
 
-const MAX_DESKTOP_LIVE_MOUNTS = 12
+export const MAX_DESKTOP_LIVE_MOUNTS = 12
 const desktopLiveSlots = new Map<string, number>()
+const desktopLiveListeners = new Set<() => void>()
 let desktopLiveSeq = 0
 let desktopLiveCanvasId: string | null = null
 
+function notifyDesktopLiveSlots() {
+  for (const fn of desktopLiveListeners) fn()
+}
+
+function subscribeDesktopLiveSlots(listener: () => void): () => void {
+  desktopLiveListeners.add(listener)
+  return () => desktopLiveListeners.delete(listener)
+}
+
+export function resetDesktopLiveSlotsForTests() {
+  desktopLiveSlots.clear()
+  desktopLiveSeq = 0
+  desktopLiveCanvasId = null
+  notifyDesktopLiveSlots()
+}
+
+export function desktopLiveSlotCount(): number {
+  return desktopLiveSlots.size
+}
+
+export function hasDesktopLiveSlot(key: string): boolean {
+  return desktopLiveSlots.has(key)
+}
+
 /**
- * Synchronously acquire or retain a desktop live-mount slot with LRU eviction.
- * Resets cleanly whenever the active canvas changes so switching files/tabs never starves the new canvas.
+ * Acquire or retain a desktop live-mount slot with strict LRU eviction (never exceeding MAX_DESKTOP_LIVE_MOUNTS).
+ * Resets cleanly whenever the active canvas changes and notifies subscribed frames so evicted iframes unmount.
  */
-function acquireDesktopLiveSlot(key: string, wanted: boolean, pinnedKeys?: ReadonlySet<string>): boolean {
+export function acquireDesktopLiveSlot(key: string, wanted: boolean, pinnedKeys?: ReadonlySet<string>): boolean {
   const curCanvasId = useStore.getState().canvas?.id ?? null
+  let changed = false
   if (curCanvasId !== desktopLiveCanvasId) {
+    if (desktopLiveSlots.size > 0) changed = true
     desktopLiveSlots.clear()
     desktopLiveCanvasId = curCanvasId
   }
-  if (!wanted) return desktopLiveSlots.has(key)
+  if (!wanted) {
+    if (changed) notifyDesktopLiveSlots()
+    return desktopLiveSlots.has(key)
+  }
   if (desktopLiveSlots.has(key)) {
     desktopLiveSlots.set(key, ++desktopLiveSeq)
+    if (changed) notifyDesktopLiveSlots()
     return true
   }
-  if (desktopLiveSlots.size >= MAX_DESKTOP_LIVE_MOUNTS) {
+  while (desktopLiveSlots.size >= MAX_DESKTOP_LIVE_MOUNTS) {
     let oldestKey: string | null = null
     let oldestSeq = Infinity
     for (const [k, seq] of desktopLiveSlots) {
@@ -667,23 +709,39 @@ function acquireDesktopLiveSlot(key: string, wanted: boolean, pinnedKeys?: Reado
         oldestKey = k
       }
     }
-    if (oldestKey) desktopLiveSlots.delete(oldestKey)
+    if (!oldestKey) break
+    desktopLiveSlots.delete(oldestKey)
+    changed = true
   }
   if (desktopLiveSlots.size < MAX_DESKTOP_LIVE_MOUNTS) {
     desktopLiveSlots.set(key, ++desktopLiveSeq)
+    changed = true
+    notifyDesktopLiveSlots()
     return true
   }
+  if (changed) notifyDesktopLiveSlots()
   return false
 }
 
-function useDesktopLiveSlot(key: string, wanted: boolean): boolean {
-  const granted = acquireDesktopLiveSlot(key, wanted)
+function releaseDesktopLiveSlot(key: string) {
+  if (desktopLiveSlots.delete(key)) notifyDesktopLiveSlots()
+}
+
+function useDesktopLiveSlot(key: string, wanted: boolean, priorityBump: boolean): boolean {
+  useEffect(() => {
+    if (!wanted) return
+    acquireDesktopLiveSlot(key, true)
+  }, [key, wanted, priorityBump])
   useEffect(() => {
     return () => {
-      desktopLiveSlots.delete(key)
+      releaseDesktopLiveSlot(key)
     }
   }, [key])
-  return granted
+  return useSyncExternalStore(
+    subscribeDesktopLiveSlots,
+    () => desktopLiveSlots.has(key),
+    () => false,
+  )
 }
 
 /** Tracks whether Cmd (macOS) or Ctrl (Windows/Linux) is currently held for hover ruler inspection. */
@@ -720,6 +778,7 @@ export function NeutralMountFrame({
   height,
   layoutZoom,
   selected = false,
+  hidden = false,
   register = true,
   cropEnabled = true,
   onLoad,
@@ -735,6 +794,8 @@ export function NeutralMountFrame({
   height: number
   layoutZoom?: number
   selected?: boolean
+  /** True when the frame is hidden in the Layers panel: suppresses portaled zoom tiles & backdrops. */
+  hidden?: boolean
   /** False for a second view of the same frame (the player): it plays, and takes no part in the bridge. */
   register?: boolean
   /** False where the frame's on-screen box is not its design box scaled (a rotated frame): no deep-zoom crop. */
@@ -743,6 +804,8 @@ export function NeutralMountFrame({
   className?: string
   style?: CSSProperties
 }) {
+  const storeHidden = useStore((s) => Boolean(s.canvas?.frames.find((f) => f.id === frameId)?.hidden))
+  const isHidden = hidden || storeHidden
   const ready = useStore((s) => s.mountFrames[frameId]?.ready ?? false)
   /* Unified canvas tools: Select (V) = inspect/select, Hand (H) = live interact (unless holding Space to pan). */
   const interact = useStore((s) => s.tool === 'hand' && !s.panMode)
@@ -882,7 +945,11 @@ export function NeutralMountFrame({
   /* On desktop, keep up to MAX_DESKTOP_LIVE_MOUNTS frames live continuously across Select/Unselect and V <-> H
      switches without EVER unmounting the iframe (no flicker, no animation reset, no Pause loss, no 16-frame boot spike).
      On constrained iOS WebKit, keep the strict OOM cap (live only for the selected frame in Hand/Interact mode). */
-  const desktopLiveGranted = useDesktopLiveSlot(cacheKey, register && !constrainedWebKit && (onStage || selected))
+  const desktopLiveGranted = useDesktopLiveSlot(
+    cacheKey,
+    register && !isHidden && !constrainedWebKit && (onStage || selected),
+    selected,
+  )
   const keepLiveIframe =
     !register ||
     desktopLiveGranted ||
@@ -940,7 +1007,7 @@ export function NeutralMountFrame({
       : STATIC_TILE_FROM_ZOOM
   const showBackdropCover = Boolean(backdropUrl) && (!keepLiveIframe || !ready)
   const allowZoomTile =
-    register && cropEnabled && !interact && !isHtmlVectorMount && (showBackdropCover || !constrainedWebKit)
+    register && cropEnabled && !isHidden && !interact && !isHtmlVectorMount && (showBackdropCover || !constrainedWebKit)
   const staticZoomTile = useStaticZoomTile(url, surface, x, y, width, height, allowZoomTile, minStaticTileZoom)
   const portalTileActive = Boolean(staticZoomTile && allowZoomTile && rawPortalTileActive)
   const showInlineBackdrop = showBackdropCover && !portalTileActive
