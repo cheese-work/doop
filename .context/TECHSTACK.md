@@ -60,7 +60,22 @@
   deployment) registers the same handler under extra names for an integration's skills. A hosted mount (`/api/mounts/apps/<app>/<branch>/…`,
   `src/lib/mountBuild.ts`) polls its `meta.json` `buildId` (15 s while visible, and on focus); the first answer is the
   baseline and an advance reloads the iframe with `?v=<buildId>`, keeping the canvas selection; the mount toolbar's
-  Refresh forces a reload. Tests: `mountComment.test.tsx`, `mountCompileMcp.test.ts`, `mountBuildRefresh.test.tsx`.
+  Refresh forces a reload. Both move the frame's build revision (`buildId` + `reloadNonce`), which keys every cached
+  picture of the page: the captured backdrop, the static snapshot and the deep-zoom tile (`rev=` on their URLs), so
+  none of the old build's pictures is shown (the keep-alive snapshot is keyed by URL and revision, a capture that answers after
+  the revision moved is dropped), and the ready mount is asked for its source again: the open component's own file when the
+  selection is inside it, else the selected node, else the open file (the Code tab never keeps the old build's text; unsent
+  drafts stay in the draft store). Tests: `mountComment.test.tsx`, `mountCompileMcp.test.ts`, `mountBuildRefresh.test.tsx`.
+- Insert Mounted Screen (CHE-12926): the Layers header button and the stage context menu open `MountedScreenPicker`
+  (`store.mountPickerOpen`), which lists `GET /api/mounts/apps/index.json` (`src/lib/mountedScreens.ts`; empty,
+  not-configured and error states with Retry) and inserts a frame at the viewport centre, `390x844` or a chosen preset,
+  optionally with `?screen=`. MCP parity: `list_mounted_apps` (`server/mountFrames.ts`, reads
+  `${MOUNT_UPSTREAM_URL}/apps/index.json`, redirects not followed, fails closed) and `upsert_mount_frame`
+  (`{ canvasId, pageId?, frameId?, title, mountUrl, screen?, width?, height?, x?, y? }`, creates or updates in place).
+  `shared/mountApps.ts` owns the marker (`<meta name="doop-extension-mount" content="/api/mounts/…">`, which is
+  what `detectMountUrl` reads), the index parser and `isSafeMountPath`: a mount url must be a same-origin `/api/mounts/`
+  path, so an external host, `javascript:`, quotes, markup and `..` are refused. Tests: `mountApps.test.ts`,
+  `mountFramesMcp.test.ts`, `mountedScreenPicker.test.tsx`.
 - Radix UI primitives (`@radix-ui/react-*`, ^1.x-2.x) + shadcn 4.19.0 - accessible UI primitives
   generated into `src/components/ui`.
 - `@anthropic-ai/sdk` 0.115.0 and `@modelcontextprotocol/sdk` 1.12.0 - power the built-in Doop

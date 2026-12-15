@@ -18,7 +18,20 @@ import { setFramesLocked } from '../lib/layerEdits'
 import { FrameHistoryModal } from './FrameHistoryModal'
 import { FrameApprovalControl } from './FrameApproval'
 import { cn } from '@/lib/utils'
-import { Panel, PanelClose, PanelHeader, type PanelSurface } from './ui/panel'
+import {
+  Panel,
+  PanelBody,
+  PanelClose,
+  PanelHeader,
+  PanelTab,
+  PanelTabPanel,
+  PanelTabs,
+  PanelTabsRoot,
+  type PanelSurface,
+} from './ui/panel'
+import { MountSourceEditor } from './MountInspector'
+import { mountSourceKey, useMountDrafts } from '../lib/mountDrafts'
+import { setMountEnv, setMountPlayback } from '../lib/neutralMountBridge'
 import { Collapsible, CollapsibleContent } from './ui/collapsible'
 import { CopyIcon, DownloadIcon, FrameIcon, LockIcon, RotationIcon } from './ui/icons'
 import { Button } from './ui/button'
@@ -50,15 +63,29 @@ export function Inspector({
   surface = 'floating',
   className,
   style,
+  onWidthChange,
 }: {
   frame: Frame
   /* 'inline' when the inspector is filling a mobile Sheet */
   surface?: PanelSurface
   className?: string
   style?: CSSProperties
+  /** reports live width (244px in Inspector tab vs 480..720px in Code tab) so SideRail never overlaps */
+  onWidthChange?: (width: number) => void
 }) {
   const t = useT()
   const select = useStore((s) => s.select)
+  const mountState = useStore((s) => s.mountFrames[frame.id] ?? null)
+  const [frameTab, setFrameTab] = useState<'inspector' | 'code'>('inspector')
+  const [codeWidth, setCodeWidth] = useState(480)
+  const sourceDraft = useMountDrafts((s) =>
+    mountState?.source ? s.sources[mountSourceKey(frame.id, mountState.source.filePath)] : undefined,
+  )
+  const sourceDirty = !!mountState?.source && sourceDraft !== undefined && sourceDraft !== mountState.source.content
+  const isMountCodeView = !!mountState && frameTab === 'code'
+  useEffect(() => {
+    onWidthChange?.(isMountCodeView ? codeWidth : 244)
+  }, [isMountCodeView, codeWidth, onWidthChange])
   /* the raw HTML editor is a power tool — collapsed by default so the panel
      reads as frame properties, not a code dump; the choice sticks */
   const [showHtml, setShowHtml] = useState(() => localStorage.getItem(HTML_OPEN_KEY) === '1')
@@ -198,24 +225,8 @@ export function Inspector({
     },
   }
 
-  return (
-    <Panel
-      surface={surface}
-      className={cn(
-        surface === 'floating' && 'top-2.5 bottom-3.5 w-[244px] transition-[right] duration-150',
-        surface === 'docked' && 'w-[244px] border-l',
-        'max-md:overflow-y-auto max-md:overscroll-contain',
-        className,
-      )}
-      style={style}
-    >
-      <PanelHeader className="pl-2.5">
-        <span className="flex min-w-0 flex-1 items-center gap-1.5">
-          <FrameIcon className="size-3.5 flex-none text-ink-faint" />
-          <NameInput key={frame.id} value={frame.name} onCommit={(v) => v.trim() && commitMeta({ name: v.trim() })} />
-        </span>
-        <PanelClose onClick={() => select(null)} />
-      </PanelHeader>
+  const inspectorBody = (
+    <>
       {frame.locked && (
         <div className="flex items-center justify-between gap-2 border-b border-line-soft bg-sub py-1.5 pr-2 pl-3">
           <span
@@ -235,6 +246,94 @@ export function Inspector({
         </div>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        {mountState && (mountState.capabilities.includes('env') || mountState.capabilities.includes('playback')) && (
+          <InspectorGroup title="Preview">
+            <div className="flex flex-col gap-2">
+              {mountState.capabilities.includes('env') && (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12px] text-ink-soft">Theme</span>
+                    <div className="flex gap-1">
+                      {(['light', 'dark'] as const).map((mode) => (
+                        <Button
+                          key={mode}
+                          variant="bare"
+                          className={cn(
+                            'h-6 rounded-[6px] px-2 text-[11px] capitalize',
+                            mountState.env.theme === mode
+                              ? 'bg-brand text-white'
+                              : 'bg-sub text-ink-soft hover:text-ink',
+                          )}
+                          onClick={() => setMountEnv(frame.id, { theme: mode })}
+                        >
+                          {mode}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12px] text-ink-soft">Font</span>
+                    <div className="flex gap-0.5">
+                      {([0.85, 1, 1.25, 1.5] as const).map((sc) => (
+                        <Button
+                          key={sc}
+                          variant="bare"
+                          className={cn(
+                            'h-6 rounded-[6px] px-1.5 text-[11px] tabular-nums',
+                            Math.abs(mountState.env.fontScale - sc) < 0.01
+                              ? 'bg-brand text-white'
+                              : 'bg-sub text-ink-soft hover:text-ink',
+                          )}
+                          onClick={() => setMountEnv(frame.id, { fontScale: sc })}
+                        >
+                          {sc}×
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+              {mountState.capabilities.includes('playback') && (
+                <div className="flex items-center justify-between gap-1.5">
+                  <Button
+                    variant="bare"
+                    className={cn(
+                      'h-6 rounded-[6px] px-2 text-[11px]',
+                      mountState.playback.paused ? 'bg-brand text-white' : 'bg-sub text-ink hover:bg-paper-deep',
+                    )}
+                    onClick={() => setMountPlayback(frame.id, { paused: !mountState.playback.paused })}
+                  >
+                    {mountState.playback.paused ? 'Play' : 'Pause'}
+                  </Button>
+                  <div className="flex gap-0.5">
+                    {([0.25, 0.5, 1] as const).map((r) => (
+                      <Button
+                        key={r}
+                        variant="bare"
+                        className={cn(
+                          'h-6 rounded-[6px] px-1.5 text-[11px] tabular-nums',
+                          Math.abs(mountState.playback.rate - r) < 0.01
+                            ? 'bg-brand text-white'
+                            : 'bg-sub text-ink-soft hover:text-ink',
+                        )}
+                        onClick={() => setMountPlayback(frame.id, { rate: r })}
+                      >
+                        {r}×
+                      </Button>
+                    ))}
+                    <Button
+                      variant="bare"
+                      className="h-6 rounded-[6px] bg-sub px-1.5 text-[11px] text-ink-soft hover:text-ink"
+                      onClick={() => setMountPlayback(frame.id, { stepMs: 16 })}
+                    >
+                      +16ms
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </InspectorGroup>
+        )}
         <InspectorGroup title={t('inspector.groupDevelopment')}>
           <FrameApprovalControl key={frame.id} frame={frame} hasUnsavedChanges={saveState === 'dirty'} />
         </InspectorGroup>
@@ -424,6 +523,80 @@ export function Inspector({
           </Button>
         </span>
       </footer>
+    </>
+  )
+
+  return (
+    <Panel
+      surface={surface}
+      className={cn(
+        surface === 'floating' && 'top-2.5 bottom-3.5 transition-[right,width] duration-150',
+        !isMountCodeView && 'w-[244px]',
+        surface === 'docked' && 'border-l',
+        'max-md:overflow-y-auto max-md:overscroll-contain',
+        className,
+      )}
+      style={style}
+      resize={
+        mountState && surface !== 'inline'
+          ? {
+              label: 'Resize inspector',
+              edge: 'left',
+              width: isMountCodeView ? codeWidth : 244,
+              min: 244,
+              max: 720,
+              onResize: setCodeWidth,
+            }
+          : undefined
+      }
+    >
+      {mountState ? (
+        <PanelTabsRoot
+          value={frameTab}
+          onValueChange={(v) => setFrameTab(v === 'code' ? 'code' : 'inspector')}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          <PanelHeader className="pl-2">
+            <PanelTabs>
+              <PanelTab value="inspector" data-testid="frame-inspector-tab-design">
+                Design
+              </PanelTab>
+              <PanelTab value="code" data-testid="frame-inspector-tab-code" data-dirty={sourceDirty || undefined}>
+                Code
+                {sourceDirty && <span className="size-1.5 rounded-full bg-brand" aria-label="Unsaved code edits" />}
+              </PanelTab>
+            </PanelTabs>
+            <PanelClose onClick={() => select(null)} />
+          </PanelHeader>
+          <div className="flex flex-none items-center gap-1.5 border-b border-line-soft px-2.5 py-2">
+            <FrameIcon className="size-3.5 flex-none text-ink-faint" />
+            <NameInput key={frame.id} value={frame.name} onCommit={(v) => v.trim() && commitMeta({ name: v.trim() })} />
+          </div>
+          <PanelTabPanel value="code" className="flex min-h-0 flex-1 flex-col">
+            <PanelBody>
+              <MountSourceEditor frameId={frame.id} />
+            </PanelBody>
+          </PanelTabPanel>
+          <PanelTabPanel value="inspector" className="flex min-h-0 flex-1 flex-col">
+            {inspectorBody}
+          </PanelTabPanel>
+        </PanelTabsRoot>
+      ) : (
+        <>
+          <PanelHeader className="pl-2.5">
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+              <FrameIcon className="size-3.5 flex-none text-ink-faint" />
+              <NameInput
+                key={frame.id}
+                value={frame.name}
+                onCommit={(v) => v.trim() && commitMeta({ name: v.trim() })}
+              />
+            </span>
+            <PanelClose onClick={() => select(null)} />
+          </PanelHeader>
+          {inspectorBody}
+        </>
+      )}
       {historyOpen && <FrameHistoryModal frame={frame} onClose={() => setHistoryOpen(false)} />}
     </Panel>
   )

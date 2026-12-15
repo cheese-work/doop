@@ -44,16 +44,15 @@ describe('CHE-12503 floating glass toolbar: responsive presets and live size bad
     container.remove()
   })
 
-  it('groups the controls in three clusters split by hairline dividers', async () => {
+  it('groups the controls in two clusters split by a hairline divider', async () => {
     useStore.getState().patchMountFrame('f1', { capabilities: ['env', 'playback'] })
     await act(async () => root.render(<MountControlBar frameId="f1" />))
     const bar = q('mount-control-bar')!
     expect(bar.getAttribute('role')).toBe('toolbar')
     expect(bar.className).toContain('backdrop-blur')
-    expect(container.querySelectorAll('[data-testid="mount-bar-divider"]')).toHaveLength(2)
+    expect(container.querySelectorAll('[data-testid="mount-bar-divider"]')).toHaveLength(1)
     const order = Array.from(bar.querySelectorAll('[data-testid]')).map((el) => el.getAttribute('data-testid'))
     const at = (id: string) => order.indexOf(id)
-    expect(at('mount-mode-toggle')).toBeLessThan(at('mount-preset-trigger'))
     expect(at('mount-preset-trigger')).toBeLessThan(at('mount-env-font-scale'))
     expect(at('mount-env-font-scale')).toBeLessThan(at('mount-playback-toggle'))
     expect(at('mount-playback-toggle')).toBeLessThan(at('mount-copy-png'))

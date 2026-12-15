@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   isOwnershipRefusal,
   MOUNT_PROTOCOL,
@@ -17,7 +17,10 @@ import {
   parseMountNode,
   parseMountNodeId,
   registerMountWindow,
+  requestMountSnapshot,
   resetMountBridgeForTests,
+  resetMountForReload,
+  setMountViewportCrop,
   addMountStackItem,
   removeMountStackItem,
   reorderMountStack,
@@ -68,6 +71,32 @@ describe('detectMountUrl', () => {
     expect(detectMountUrl('<meta content="http://localhost:5/a?b=1" name="doop-extension-mount" />')).toBe(
       'http://localhost:5/a?b=1',
     )
+  })
+  it('reads the same-origin mount proxy, but not a path that climbs out of it', () => {
+    const meta = (u: string) => `<meta name="doop-extension-mount" content="${u}">`
+    expect(detectMountUrl(meta('/api/mounts/index.html?component=x'))).toBe('/api/mounts/index.html?component=x')
+    for (const bad of [
+      '/api/mounts/../canvases',
+      '/api/mounts/%2e%2e/canvases',
+      '/api/other/x',
+      '//evil.test/api/mounts/x',
+      '/api/mounts/',
+    ])
+      expect(detectMountUrl(meta(bad))).toBeNull()
+  })
+  it('accepts the published-snippet name doop-mount with the same strict validation', () => {
+    const meta = (u: string) => `<meta name="doop-mount" content="${u}">`
+    expect(detectMountUrl(meta('/api/mounts/apps/shop/main/'))).toBe('/api/mounts/apps/shop/main/')
+    expect(detectMountUrl("<meta content='https://x.test/m' name='doop-mount'>")).toBe('https://x.test/m')
+    for (const bad of [
+      '/api/mounts/../canvases',
+      '/api/mounts/%2e%2e/canvases',
+      '/api/other/x',
+      '//evil.test/api/mounts/x',
+      'javascript:alert(1)',
+      'file:///etc/passwd',
+    ])
+      expect(detectMountUrl(meta(bad))).toBeNull()
   })
   it('ignores other meta tags, non-http schemes and empty html', () => {
     expect(detectMountUrl('<meta name="viewport" content="https://x.test">')).toBeNull()
@@ -917,5 +946,350 @@ describe('CHE-12383 diff, capabilities, env/playback and inline canvas text edit
       key: 'text',
       value: 'Committed',
     })
+  })
+})
+
+describe('CHE-13065 per-frame crop controller and capture modes', () => {
+  type Sent = Record<string, unknown>
+  let posts: Record<string, Sent[]>
+  const win = (id: string) =>
+    ({
+      postMessage: (m: Sent) => {
+        ;(posts[id] ??= []).push(m)
+      },
+    }) as unknown as Window
+  const crop = (over: Record<string, number> = {}) => ({
+    x: 100,
+    y: 50,
+    width: 400,
+    height: 300,
+    scale: 4,
+    baseWidth: 2000,
+    baseHeight: 1500,
+    ...over,
+  })
+  const mountFrame = (caps: ('viewportCrop' | 'playback')[] = ['viewportCrop']) => ({
+    ...emptyMountState('https://x.test/m'),
+    capabilities: caps,
+  })
+  const types = (id: string) =>
+    (posts[id] ?? []).map((m) => (m.type === 'host:setViewportCrop' ? `crop:${m.crop ? 'on' : 'off'}` : m.type))
+  const cropPosts = (id: string) => (posts[id] ?? []).filter((m) => m.type === 'host:setViewportCrop')
+  const applied = (id: string) => useStore.getState().mountFrames[id]?.appliedCrop
+  const answer = (id: string, reqType = 'host:captureSnapshot') => {
+    const ask = (posts[id] ?? []).filter((m) => m.type === reqType).at(-1)!
+    applyMountMessage(id, { type: 'mount:snapshot', reqId: ask.reqId as string, png: btoa('P'), width: 1, height: 1 })
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.stubGlobal('devicePixelRatio', 1)
+    posts = {}
+    resetMountBridgeForTests()
+    registerMountWindow('a', win('a'))
+    registerMountWindow('b', win('b'))
+    useStore.setState({ mountFrames: { a: mountFrame(), b: mountFrame() }, selectedId: null })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('does not post a crop to a mount without viewportCrop', () => {
+    useStore.setState({ mountFrames: { a: mountFrame(['playback']) } })
+    expect(setMountViewportCrop('a', crop())).toBe(false)
+    expect(posts.a).toBeUndefined()
+    expect(applied('a')).toBeNull()
+  })
+
+  it('posts a valid crop and mirrors it in appliedCrop; returns true only when it posted', () => {
+    expect(setMountViewportCrop('a', crop())).toBe(true)
+    expect(types('a')).toEqual(['crop:on'])
+    expect(applied('a')).toEqual(crop())
+    /* the same crop again posts nothing */
+    expect(setMountViewportCrop('a', crop())).toBe(false)
+    expect(cropPosts('a')).toHaveLength(1)
+    expect(setMountViewportCrop('a', null)).toBe(true)
+    expect(applied('a')).toBeNull()
+    expect(setMountViewportCrop('a', null)).toBe(false)
+  })
+
+  it('never posts the geometry-only soft flag', () => {
+    setMountViewportCrop('a', { ...crop(), soft: true } as never)
+    expect(Object.keys(cropPosts('a')[0]!.crop as object).sort()).toEqual(
+      ['baseHeight', 'baseWidth', 'height', 'scale', 'width', 'x', 'y'].sort(),
+    )
+  })
+
+  it('refuses a crop with a bad base size and keeps the old state', () => {
+    expect(setMountViewportCrop('a', crop({ baseWidth: 300 }))).toBe(false)
+    expect(setMountViewportCrop('a', crop({ baseHeight: 0 }))).toBe(false)
+    expect(setMountViewportCrop('a', crop({ baseWidth: Number.NaN }))).toBe(false)
+    const { baseHeight: _h, ...onlyWidth } = crop()
+    expect(setMountViewportCrop('a', onlyWidth)).toBe(false)
+    expect(setMountViewportCrop('a', crop({ scale: 17 }))).toBe(false)
+    expect(setMountViewportCrop('a', crop({ scale: 1.05 }))).toBe(true)
+    expect(setMountViewportCrop('a', { x: 0, y: 0, width: 10, height: 10, scale: 2 })).toBe(true)
+  })
+
+  describe('48 MP budget', () => {
+    const big = () =>
+      crop({ width: 1500, height: 1500, scale: 4, baseWidth: 6000, baseHeight: 6000 }) /* 36 MP at dpr 1 */
+
+    it('refuses the second frame over budget and grants it once the first clears', () => {
+      expect(setMountViewportCrop('a', big())).toBe(true)
+      expect(setMountViewportCrop('b', big())).toBe(false)
+      expect(posts.b).toBeUndefined()
+      expect(applied('b')).toBeNull()
+      expect(setMountViewportCrop('a', null)).toBe(true)
+      /* b's wanted crop is posted as soon as the room is free */
+      expect(types('b')).toEqual(['crop:on'])
+      expect(applied('b')).toEqual(big())
+    })
+
+    it('clears a stale crop when a bigger one is refused, and posts the wanted one when room frees', () => {
+      const small = () => crop({ width: 500, height: 500, scale: 4, baseWidth: 6000, baseHeight: 6000 }) /* 4 MP */
+      const wide = () => crop({ width: 1000, height: 1000, scale: 4, baseWidth: 6000, baseHeight: 6000 }) /* 16 MP */
+      expect(setMountViewportCrop('b', small())).toBe(true)
+      expect(setMountViewportCrop('a', big())).toBe(true)
+      /* b asks for more than the budget leaves: refused, and its old 500-wide crop must not stay on the wire */
+      expect(setMountViewportCrop('b', wide())).toBe(false)
+      expect(types('b')).toEqual(['crop:on', 'crop:off'])
+      expect(applied('b')).toBeNull()
+      /* a shrinks to 4 MP: b gets its wanted 1000-wide crop without asking again */
+      expect(setMountViewportCrop('a', small())).toBe(true)
+      expect(applied('b')).toEqual(wide())
+      expect(types('b')).toEqual(['crop:on', 'crop:off', 'crop:on'])
+    })
+
+    it('retries waiting frames selected-first when a replacement frees room', () => {
+      const small = () => crop({ width: 500, height: 500, scale: 4, baseWidth: 6000, baseHeight: 6000 })
+      useStore.setState({
+        mountFrames: { a: mountFrame(), b: mountFrame(), c: mountFrame() },
+      })
+      registerMountWindow('c', win('c'))
+      expect(setMountViewportCrop('a', big())).toBe(true)
+      expect(setMountViewportCrop('b', big())).toBe(false)
+      expect(setMountViewportCrop('c', big())).toBe(false)
+      useStore.setState({ selectedId: 'c' })
+      expect(setMountViewportCrop('a', small())).toBe(true)
+      expect(applied('c')).toEqual(big())
+      expect(applied('b')).toBeNull()
+    })
+
+    it('counts device pixels: the same crop at 2 dpr costs four times as much', () => {
+      vi.stubGlobal('devicePixelRatio', 2)
+      expect(
+        setMountViewportCrop('a', crop({ width: 1000, height: 1000, scale: 4, baseWidth: 6000, baseHeight: 6000 })),
+      ).toBe(false)
+      expect(
+        setMountViewportCrop('a', crop({ width: 500, height: 500, scale: 4, baseWidth: 6000, baseHeight: 6000 })),
+      ).toBe(true)
+    })
+
+    it('gives the selected frame its room first by clearing the others', () => {
+      expect(setMountViewportCrop('a', big())).toBe(true)
+      useStore.setState({ selectedId: 'b' })
+      expect(setMountViewportCrop('b', big())).toBe(true)
+      expect(types('a')).toEqual(['crop:on', 'crop:off'])
+      expect(applied('a')).toBeNull()
+      expect(applied('b')).toEqual(big())
+      /* a keeps wanting its crop and gets it back when b lets go */
+      setMountViewportCrop('b', null)
+      expect(applied('a')).toEqual(big())
+    })
+
+    it('never grants a single crop bigger than the whole budget', () => {
+      useStore.setState({ selectedId: 'a' })
+      expect(
+        setMountViewportCrop('a', crop({ width: 3000, height: 3000, scale: 4, baseWidth: 6000, baseHeight: 6000 })),
+      ).toBe(false)
+      expect(posts.a).toBeUndefined()
+    })
+  })
+
+  describe('fullFrame (export lease)', () => {
+    it('posts crop off, captures, then restores the crop on the reply', async () => {
+      setMountViewportCrop('a', crop())
+      posts.a = []
+      const p = requestMountSnapshot('a', 2, undefined, 'fullFrame')
+      expect(types('a')).toEqual(['crop:off', 'host:captureSnapshot'])
+      expect(applied('a')).toBeNull()
+      answer('a')
+      expect((await p)?.size).toBe(1)
+      expect(types('a')).toEqual(['crop:off', 'host:captureSnapshot', 'crop:on'])
+      expect(applied('a')).toEqual(crop())
+    })
+
+    it('posts no crop message when nothing was cropped', async () => {
+      const p = requestMountSnapshot('a', 1, undefined, 'fullFrame')
+      answer('a')
+      await p
+      expect(types('a')).toEqual(['host:captureSnapshot'])
+    })
+
+    it('restores exactly one crop, the latest wanted, when the reply is late', async () => {
+      setMountViewportCrop('a', crop())
+      posts.a = []
+      const p = requestMountSnapshot('a', 2, undefined, 'fullFrame')
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(setMountViewportCrop('a', crop({ x: 200 }))).toBe(false)
+      expect(setMountViewportCrop('a', crop({ x: 300 }))).toBe(false)
+      expect(cropPosts('a')).toHaveLength(1)
+      answer('a')
+      await p
+      const crops = cropPosts('a')
+      expect(crops).toHaveLength(2)
+      expect(crops[1]!.crop).toMatchObject({ x: 300 })
+      expect(applied('a')).toMatchObject({ x: 300 })
+    })
+
+    it('restores the latest crop after the 8 s timeout and resolves null', async () => {
+      setMountViewportCrop('a', crop())
+      const p = requestMountSnapshot('a', 2, undefined, 'fullFrame')
+      setMountViewportCrop('a', crop({ x: 250 }))
+      await vi.advanceTimersByTimeAsync(8001)
+      expect(await p).toBeNull()
+      expect(cropPosts('a').at(-1)!.crop).toMatchObject({ x: 250 })
+      expect(applied('a')).toMatchObject({ x: 250 })
+    })
+
+    it('restores nothing when the wanted crop became null during the lease', async () => {
+      setMountViewportCrop('a', crop())
+      const p = requestMountSnapshot('a', 2, undefined, 'fullFrame')
+      setMountViewportCrop('a', null)
+      answer('a')
+      await p
+      expect(types('a')).toEqual(['crop:on', 'crop:off', 'host:captureSnapshot'])
+      expect(applied('a')).toBeNull()
+    })
+
+    it('a window change during the lease restores nothing and resolves the capture null', async () => {
+      setMountViewportCrop('a', crop())
+      const p = requestMountSnapshot('a', 2, undefined, 'fullFrame')
+      registerMountWindow('a', win('a2'))
+      expect(await p).toBeNull()
+      expect(posts.a2).toBeUndefined()
+      expect(applied('a')).toBeNull()
+    })
+
+    it('a same-WindowProxy reload during the lease ends it, restores nothing and resolves the capture null', async () => {
+      const same = win('a')
+      registerMountWindow('a', same)
+      setMountViewportCrop('a', crop())
+      const p = requestMountSnapshot('a', 2, undefined, 'fullFrame')
+      const before = (posts.a ?? []).length
+      registerMountWindow('a', same)
+      expect(await p).toBeNull()
+      expect((posts.a ?? []).length).toBe(before)
+      expect(applied('a')).toBeNull()
+      /* the controller is clean: a new crop is posted again after the reload */
+      expect(setMountViewportCrop('a', crop())).toBe(true)
+    })
+
+    it('resetMountForReload ends the lease the same way', async () => {
+      setMountViewportCrop('a', crop())
+      const p = requestMountSnapshot('a', 2, undefined, 'fullFrame')
+      const before = (posts.a ?? []).length
+      resetMountForReload('a')
+      expect(await p).toBeNull()
+      expect((posts.a ?? []).length).toBe(before)
+      expect(applied('a')).toBeNull()
+    })
+
+    it('runs two exports one after the other', async () => {
+      setMountViewportCrop('a', crop())
+      posts.a = []
+      const first = requestMountSnapshot('a', 2, undefined, 'fullFrame')
+      const second = requestMountSnapshot('a', 3, undefined, 'fullFrame')
+      expect(types('a')).toEqual(['crop:off', 'host:captureSnapshot'])
+      answer('a')
+      await first
+      expect(types('a')).toEqual(['crop:off', 'host:captureSnapshot', 'host:captureSnapshot'])
+      answer('a')
+      await second
+      expect(types('a')).toEqual(['crop:off', 'host:captureSnapshot', 'host:captureSnapshot', 'crop:on'])
+    })
+  })
+
+  describe('whenUncropped (keep-alive)', () => {
+    it('captures at once when uncropped', async () => {
+      const p = requestMountSnapshot('a', 1, undefined, 'whenUncropped')
+      expect(types('a')).toEqual(['host:captureSnapshot'])
+      answer('a')
+      expect((await p)?.size).toBe(1)
+    })
+
+    it('waits while cropped, then captures right after the crop clears', async () => {
+      setMountViewportCrop('a', crop())
+      posts.a = []
+      const p = requestMountSnapshot('a', 1, undefined, 'whenUncropped')
+      expect(posts.a).toEqual([])
+      setMountViewportCrop('a', null)
+      expect(types('a')).toEqual(['crop:off', 'host:captureSnapshot'])
+      answer('a')
+      expect((await p)?.size).toBe(1)
+    })
+
+    it('a newer request replaces the older one, which resolves null', async () => {
+      setMountViewportCrop('a', crop())
+      const older = requestMountSnapshot('a', 1, undefined, 'whenUncropped')
+      const newer = requestMountSnapshot('a', 1, undefined, 'whenUncropped')
+      expect(await older).toBeNull()
+      setMountViewportCrop('a', null)
+      answer('a')
+      expect((await newer)?.size).toBe(1)
+    })
+
+    it('a window change resolves the waiting capture null', async () => {
+      setMountViewportCrop('a', crop())
+      const p = requestMountSnapshot('a', 1, undefined, 'whenUncropped')
+      registerMountWindow('a', win('a2'))
+      expect(await p).toBeNull()
+      expect(posts.a2).toBeUndefined()
+    })
+  })
+
+  describe('skipIfCropped (backdrop queue)', () => {
+    it('resolves null at once while cropped, with no post', async () => {
+      setMountViewportCrop('a', crop())
+      posts.a = []
+      expect(await requestMountSnapshot('a', 2, undefined, 'skipIfCropped')).toBeNull()
+      expect(posts.a).toEqual([])
+    })
+
+    it('still captures during an export of a frame that was never cropped', async () => {
+      const exp = requestMountSnapshot('a', 2, undefined, 'fullFrame')
+      const backdrop = requestMountSnapshot('a', 2, undefined, 'skipIfCropped')
+      expect(types('a')).toEqual(['host:captureSnapshot', 'host:captureSnapshot'])
+      const asks = (posts.a ?? []).filter((m) => m.type === 'host:captureSnapshot')
+      for (const ask of asks)
+        applyMountMessage('a', {
+          type: 'mount:snapshot',
+          reqId: ask.reqId as string,
+          png: btoa('P'),
+          width: 1,
+          height: 1,
+        })
+      expect((await exp)?.size).toBe(1)
+      expect((await backdrop)?.size).toBe(1)
+    })
+
+    it('captures when uncropped', async () => {
+      const p = requestMountSnapshot('a', 2, undefined, 'skipIfCropped')
+      expect(types('a')).toEqual(['host:captureSnapshot'])
+      answer('a')
+      expect((await p)?.size).toBe(1)
+    })
+  })
+
+  it('plain mode (the default) captures whatever the crop state, as before', async () => {
+    setMountViewportCrop('a', crop())
+    posts.a = []
+    const p = requestMountSnapshot('a', 1)
+    expect(types('a')).toEqual(['host:captureSnapshot'])
+    answer('a')
+    await p
+    expect(applied('a')).toEqual(crop())
   })
 })

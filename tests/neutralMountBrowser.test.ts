@@ -13,6 +13,7 @@ declare global {
       state: () => { mount?: MountFrameState; selected: { frameId: string; selector: string } | null }
       setZoom: (zoom: number) => void
       setMounted: (mounted: boolean) => void
+      setTool: (tool: 'select' | 'hand') => void
     }
   }
 }
@@ -62,11 +63,11 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     const frame = (await el.contentFrame())!
     return frame.evaluate(fn)
   }
-  /* the frame is selected by a click on its surface: that is what shows its header toggle */
+  /* the frame and its hit node are selected by a click on its surface */
   async function selectFrame() {
     const box = await iframeBox()
     await page.mouse.click(box.x + 60, box.y + 45)
-    await page.waitForSelector('[data-testid="mount-mode-toggle"]')
+    await page.waitForSelector('[data-testid="mount-selection-box"]')
   }
   async function openFrameRow() {
     await page.waitForSelector('[data-row-key="f"]')
@@ -136,20 +137,38 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     expect(Math.abs(sel.w - 200)).toBeLessThan(1.5)
     expect(Math.abs(sel.h - 40)).toBeLessThan(1.5)
     expect(sel.badge).toBe('200 × 40')
-    /* the toggle sits above the frame, outside its surface */
-    const toggle = (await (await page.$('[data-testid="mount-mode-toggle"]'))!.boundingBox())!
-    expect(toggle.y + toggle.height).toBeLessThanOrEqual(box.y)
+    /* unified Select/Hand removes the redundant per-frame header toggle */
+    expect(await page.$('[data-testid="mount-mode-toggle"]')).toBeNull()
   })
 
-  it('shows padding and parent distances when a layer is hovered', async () => {
+  it('shows padding and parent distances for the selected layer and while holding Ctrl on hover', async () => {
     const box = await iframeBox()
-    await page.mouse.move(box.x + 60, box.y + 45)
-    await page.waitForSelector('[data-testid="mount-padding-top"]')
-    expect(await page.$eval('[data-testid="mount-padding-top"]', (el) => el.textContent)).toContain('4 dp')
-    expect(await page.$eval('[data-testid="mount-distance-top"]', (el) => el.textContent)).toContain('30 dp')
+    // Keep both moves in the same throttle window, even on a slow CI runner.
+    await page.evaluate(() => {
+      const now = Date.now()
+      Date.now = () => now
+    })
+    /* rulers stay hidden on plain hover until Ctrl/Cmd is held or a layer is selected */
+    await page.keyboard.down('Control')
+    try {
+      await page.mouse.move(box.x + 60, box.y + 45)
+      await page.waitForSelector('[data-testid="mount-padding-top"]')
+      expect(await page.$eval('[data-testid="mount-padding-top"]', (el) => el.textContent)).toContain('4 dp')
+      expect(await page.$eval('[data-testid="mount-distance-top"]', (el) => el.textContent)).toContain('30 dp')
+    } finally {
+      await page.keyboard.up('Control')
+    }
+    /* selecting the layer shows its padding/parent guides without needing Ctrl/Cmd */
     await page.mouse.click(box.x + 60, box.y + 45)
-    await page.mouse.move(box.x + 70, box.y + 130)
-    await page.waitForSelector('[data-testid="mount-distance-selection"]')
+    await page.waitForFunction(() => window.mountHarness.state().mount?.selectedId === 'title')
+    await page.waitForSelector('[data-testid="mount-padding-top"]')
+    await page.keyboard.down('Control')
+    try {
+      await page.mouse.move(box.x + 70, box.y + 130)
+      await page.waitForSelector('[data-testid="mount-distance-selection"]')
+    } finally {
+      await page.keyboard.up('Control')
+    }
   })
 
   it('dismisses the color picker without selecting the canvas underneath', async () => {
@@ -219,10 +238,10 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     expect(await page.$eval('[data-testid="mount-loading"]', (el) => el.textContent)).toContain('Loading preview')
   })
 
-  it('Interact mode lifts the shield so the live page takes the pointer', async () => {
+  it('Interact mode (Hand tool) lifts the shield so the live page takes the pointer', async () => {
     await selectFrame()
-    await page.click('[data-testid="mount-mode-interact"]')
-    expect(await page.$('[data-testid="mount-pointer-shield"]')).toBeNull()
+    await page.evaluate(() => window.mountHarness.setTool('hand'))
+    await page.waitForFunction(() => !document.querySelector('[data-testid="mount-pointer-shield"]'))
     await mountDoc(() => {
       ;(window as unknown as { clicks: number }).clicks = 0
       document
@@ -233,8 +252,8 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.mouse.click(box.x + 60, box.y + 140) // the button (20..180, 120..168)
     expect(await mountDoc(() => (window as unknown as { clicks: number }).clicks)).toBe(1)
     /* and Select mode takes it back */
-    await page.click('[data-testid="mount-mode-select"]')
-    expect(await page.$('[data-testid="mount-pointer-shield"]')).not.toBeNull()
+    await page.evaluate(() => window.mountHarness.setTool('select'))
+    await page.waitForSelector('[data-testid="mount-pointer-shield"]')
   })
 
   it('clears the hover outline when the pointer leaves the frame and when Interact is chosen (CHE-12284 review P2-1)', async () => {
@@ -244,13 +263,13 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.mouse.move(box.x + box.width + 150, box.y + box.height + 150)
     await page.waitForFunction(() => !document.querySelector('[data-testid="mount-hover-outline"]'))
     expect(await page.evaluate(() => window.mountHarness.state().mount?.hoverId)).toBeNull()
-    /* hover again, then switch to Interact via the toggle */
+    /* hover again, then switch to Interact via unified Hand tool */
     await page.mouse.move(box.x + 60, box.y + 45)
     await page.waitForSelector('[data-testid="mount-hover-outline"]')
     await selectFrame()
     await page.mouse.move(box.x + 60, box.y + 140) // the title is now the pick, so hover the button
     await page.waitForSelector('[data-testid="mount-hover-outline"]')
-    await page.click('[data-testid="mount-mode-interact"]')
+    await page.evaluate(() => window.mountHarness.setTool('hand'))
     await page.waitForFunction(() => !document.querySelector('[data-testid="mount-hover-outline"]'))
     expect(await page.evaluate(() => window.mountHarness.state().mount?.hoverId)).toBeNull()
   })
@@ -338,21 +357,20 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     expect(await hex()).not.toBe('#12')
   })
 
-  it('(CHE-12503) shows the mode toggle only on the selected frame, in the floating glass bar above it', async () => {
+  it('(CHE-12843) unified Select/Hand hides inspection chrome in Hand mode and restores it without reloading', async () => {
     expect(await page.$('[data-testid="mount-mode-toggle"]')).toBeNull()
     await selectFrame()
-    const box = await iframeBox()
-    const toggle = (await (await page.$('[data-testid="mount-mode-toggle"]'))!.boundingBox())!
-    const bar = (await (await page.$('[data-testid="mount-control-bar"]'))!.boundingBox())!
-    /* the toggle is the first cluster of the bar, which floats above the frame's surface */
-    expect(toggle.y + toggle.height).toBeLessThanOrEqual(box.y)
-    expect(toggle.x).toBeGreaterThanOrEqual(bar.x)
-    expect(toggle.x + toggle.width).toBeLessThanOrEqual(bar.x + bar.width)
-    expect(toggle.height).toBeLessThan(28)
-    expect(await page.$('[data-frame-title] [data-testid="mount-mode-toggle"]')).toBeNull()
-    /* deselecting the frame removes it */
+    expect(await page.$('[data-testid="mount-mode-toggle"]')).toBeNull()
+    expect(await page.$('[data-testid="mount-selection-box"]')).not.toBeNull()
+    await page.evaluate(() => window.mountHarness.setTool('hand'))
+    await page.waitForFunction(() => !document.querySelector('[data-testid="mount-selection-box"]'))
+    expect(await page.$('[data-testid="mount-pointer-shield"]')).toBeNull()
+    await page.evaluate(() => window.mountHarness.setTool('select'))
+    await page.waitForSelector('[data-testid="mount-selection-box"]')
+    expect(await page.$('[data-testid="mount-pointer-shield"]')).not.toBeNull()
+    /* deselecting the frame clears the selection box */
     await page.evaluate(() => (window as never as { mountHarness: { deselect: () => void } }).mountHarness.deselect())
-    await page.waitForFunction(() => !document.querySelector('[data-testid="mount-mode-toggle"]'))
+    await page.waitForFunction(() => !document.querySelector('[data-testid="mount-selection-box"]'))
   })
 
   it('(CHE-12503) leads the frame title and the Layers row with the Compose cube, no trailing badge', async () => {
@@ -487,16 +505,38 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     )
     await page.click('[data-testid="mount-source-reset"]')
     await page.click('[data-testid="mount-source-reset-confirm"]')
+    /* the reloaded build's editor is there, and holds exactly the original text: no editor at all is a failure */
     await page.waitForFunction(
       () =>
-        !(document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value.includes(
-          ' unsent',
-        ),
+        (document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value ===
+        'line one\nTitle line\nButton line\n',
     )
     expect(await mountDoc(() => JSON.parse(sessionStorage.getItem('lastSourceReset')!))).toMatchObject({
       type: 'host:reset',
       filePath: 'src/Title.txt',
     })
+  })
+
+  it('shows the new build’s source in the open Code tab after the mount reloads', async () => {
+    await selectFrame()
+    await page.click('[data-testid="mount-tab-code"]')
+    await page.waitForFunction(
+      () =>
+        (document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value ===
+        'line one\nTitle line\nButton line\n',
+    )
+    /* the next build says something else; a reset reloads the page as a new build would */
+    await page.click('[data-testid="mount-source-editor"]')
+    await page.keyboard.type(' unsent')
+    await mountDoc(() => sessionStorage.setItem('nextSourceText', 'new build\nTitle line v2\nButton line v2\n'))
+    await page.click('[data-testid="mount-source-reset"]')
+    await page.click('[data-testid="mount-source-reset-confirm"]')
+    await page.waitForFunction(
+      () =>
+        (document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value ===
+        'new build\nTitle line v2\nButton line v2\n',
+    )
+    await mountDoc(() => sessionStorage.removeItem('nextSourceText'))
   })
 
   it('widens the code inspector and gives the editor room', async () => {
@@ -602,5 +642,115 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
         'INLINE_LITERAL',
     )
     expect(await padding()).not.toBe(30)
+  })
+})
+
+/* A mount URL that is not a `.html` file: the shape of a real Compose mount (`/api/mounts/<app>/?screen=<key>`), which
+   is what `isHtmlVectorMount` and `parseStaticMountTarget` take for a screen with a server backdrop and deep-zoom
+   tiles. The Chromium rig serves only files, so the page intercepts that route: the document is the built mount
+   fixture, and the tile and snapshot requests get a counted 1x1 PNG. */
+describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mount/v1)', { timeout: 60_000 }, () => {
+  const MOUNT_ROUTE = '/api/mounts/fixture/'
+  const MOUNT_URL = `${MOUNT_ROUTE}?screen=Home`
+  const PNG_1X1 = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+    'base64',
+  )
+  const pages = pagePerTest()
+  let page: Page
+  /** every request the route answered, by what it was for */
+  let served: { tiles: string[]; snapshots: string[] }
+  let mountHtml: string
+
+  /** `caps` is the mount's advertised capabilities (the fixture reads `?caps=`) */
+  const mountPath = (caps?: string) => (caps ? `${MOUNT_URL}&caps=${caps}` : MOUNT_URL)
+
+  async function openMount(caps?: string) {
+    const frame: Frame = {
+      id: 'f',
+      canvasId: 'c',
+      name: 'Mounted',
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 300,
+      html: `<!doctype html><html><head><meta name="doop-extension-mount" content="${mountPath(caps)}"></head><body></body></html>`,
+      createdAt: 0,
+      updatedAt: 0,
+      updatedBy: 'u',
+    }
+    await page.evaluate((f) => window.mountHarness.seed(f), frame as never)
+    await page.waitForSelector('[data-testid="neutral-extension-mount"]')
+    await page.waitForFunction(() => window.mountHarness.state().mount?.ready === true)
+  }
+  async function mountDoc<T>(fn: () => T): Promise<T> {
+    const el = (await page.$('[data-testid="neutral-extension-mount"]')) as ElementHandle<HTMLIFrameElement>
+    return (await el.contentFrame())!.evaluate(fn)
+  }
+  async function box(testId: string) {
+    return (await (await page.$(`[data-testid="${testId}"]`))!.boundingBox())!
+  }
+
+  beforeEach(async () => {
+    served = { tiles: [], snapshots: [] }
+    /* the built fixture page, read once from the shared fixture server (its own scripts are inline or absolute) */
+    mountHtml ||= await (await fetch(fixtureUrl('neutralMountPage.html'))).text()
+    page = await pages.open()
+    page.setDefaultTimeout(10_000)
+    await page.setViewport({ width: 1400, height: 900 })
+    await page.setRequestInterception(true)
+    page.on('request', (request) => {
+      const url = new URL(request.url())
+      if (!url.pathname.startsWith(MOUNT_ROUTE)) return void request.continue()
+      const rest = url.pathname.slice(MOUNT_ROUTE.length)
+      if (rest === 'tile') {
+        served.tiles.push(url.search)
+        return void request.respond({ status: 200, contentType: 'image/png', body: PNG_1X1 })
+      }
+      if (rest === 'snapshots/Home.png') {
+        served.snapshots.push(url.search)
+        return void request.respond({ status: 200, contentType: 'image/png', body: PNG_1X1 })
+      }
+      if (rest === '') return void request.respond({ status: 200, contentType: 'text/html', body: mountHtml })
+      return void request.respond({ status: 404, body: 'not found' })
+    })
+    await page.goto(fixtureUrl('neutralMount.html'))
+    await page.waitForFunction(() => typeof window.mountHarness === 'object')
+  })
+
+  it('serves the fixture as a real mount: the document comes from the route and the backdrop is asked for', async () => {
+    await openMount()
+    expect(
+      await page.$eval(
+        '[data-testid="neutral-extension-mount"]',
+        (el) => new URL((el as HTMLIFrameElement).src).pathname,
+      ),
+    ).toBe(MOUNT_ROUTE)
+    expect(await mountDoc(() => window.location.search)).toBe('?screen=Home')
+    await page.waitForSelector('[data-testid="mount-backdrop"]')
+    expect(served.snapshots.length).toBeGreaterThan(0)
+  })
+
+  it('without viewportCrop, 334% falls back to server tiles and posts no crop (today)', async () => {
+    await openMount()
+    await page.evaluate(() => window.mountHarness.setZoom(3.34))
+    /* the 100% load already asked for a scale=4 tile; only the zoomed one (scale=12 from 250% to 400%) proves the
+       fallback ran at 334% */
+    const zoomedTile = () =>
+      served.tiles.find((search) => search.includes('screen=Home') && search.includes('scale=12'))
+    const deadline = Date.now() + 10_000
+    while (!zoomedTile() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50))
+    expect(zoomedTile(), `tiles asked for: ${served.tiles.join(' | ')}`).toBeDefined()
+    expect(await mountDoc(() => (window as unknown as { cropLog: unknown[] }).cropLog)).toEqual([])
+  })
+
+  it('at 100% the viewport and the iframe are the frame size and no crop is posted', async () => {
+    await openMount()
+    await new Promise((r) => setTimeout(r, 300))
+    const viewport = await box('neutral-mount-viewport')
+    const iframe = await box('neutral-extension-mount')
+    expect({ w: viewport.width, h: viewport.height }).toEqual({ w: 400, h: 300 })
+    expect(iframe).toEqual(viewport)
+    expect(await mountDoc(() => (window as unknown as { cropLog: unknown[] }).cropLog)).toEqual([])
   })
 })

@@ -25,7 +25,7 @@ const key = import.meta.env.VITE_POSTHOG_KEY
 /* Default to the same-origin relay (server/index.ts); VITE_POSTHOG_HOST is an
    escape hatch for pointing elsewhere, e.g. straight at PostHog in a dev
    setup without the API server. */
-const host = import.meta.env.VITE_POSTHOG_HOST || `${location.origin}/relay`
+const host = import.meta.env.VITE_POSTHOG_HOST || (typeof location === 'undefined' ? '' : `${location.origin}/relay`)
 
 /* Both keys are inlined at build time, so a build that never saw them ships an
    app with analytics silently off. Warn rather than throw: a missing key must
