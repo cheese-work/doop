@@ -12,7 +12,7 @@
  *     when still. Set S4_BLANK_COLOR=#rrggbb to name the colour; the default is the frame viewport's own
  *     computed background, else white. */
 import { blankCells, parseColor, planPan, summarize, type Rgb } from './lib.ts'
-import { DSF, FRAME, runItem, sleep, VIDEO_RECT, type App } from './rig.ts'
+import { DSF, FRAME, runItem, sleep, type App } from './rig.ts'
 
 const ZOOMS = [4, 8, 16]
 const SECONDS = 2
@@ -108,7 +108,6 @@ void runItem({
       await app.zoomTo(1)
       await app.focusFrame()
     }
-    values.videoRect = VIDEO_RECT
     return { values, failures }
   },
 })

@@ -19,7 +19,6 @@ void runItem({
     const values: Record<string, unknown> = {}
     const constrained = await app.page.evaluate(() => navigator.userAgent)
     values.userAgent = constrained
-    await app.page.evaluate(() => 0)
     await app.focusFrame()
     for (const zoom of ZOOMS) {
       const key = `${Math.round(zoom * 100)}%`
