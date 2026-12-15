@@ -229,8 +229,9 @@ describe.skipIf(!findBrowserPath())('hidden mount frames stay alive', { timeout:
     )
   })
   it('switching to a page of mounts boots its visible frames within 3 s although the old page never said ready', async () => {
-    /* page 1: three mounts that never say ready (apps that crashed while booting): one holds the only boot slot, two queue */
-    const stuck = ['stuck0', 'stuck1', 'stuck2'].map((id, i): Frame => ({
+    /* page 1: three mounts that never say ready (apps that crashed while booting): one holds the only boot slot, two queue.
+       Their ids sort between page 2's (s1 < s1a < s2), so the creation order of the two pages is interleaved */
+    const stuck = ['s1a', 's3a', 's5a'].map((id, i): Frame => ({
       ...frame(fixtureUrl('neutralMountPage.html') + '?neverReady=1'),
       id,
       x: i * 420,
@@ -251,8 +252,7 @@ describe.skipIf(!findBrowserPath())('hidden mount frames stay alive', { timeout:
     await page.evaluate(() => (window as unknown as HarnessWindow).mountHarness.setPage('p2'))
     /* one window of 3 s from the switch, for all eight */
     await page.waitForFunction(
-      () =>
-        (window as unknown as HarnessWindow).mountHarness.readyIds().filter((id) => id.startsWith('s')).length === 8,
+      () => (window as unknown as HarnessWindow).mountHarness.readyIds().filter((id) => /^s\d$/.test(id)).length === 8,
       { timeout: 3000 },
     )
   })

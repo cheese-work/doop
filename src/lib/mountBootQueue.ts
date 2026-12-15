@@ -58,7 +58,7 @@ function pump() {
 export function requestMountBoot(frameId: string, distance: number): void {
   if (granted.has(frameId)) return
   waiting.set(frameId, distance)
-  pump()
+  pumpSoon()
 }
 
 /**
@@ -71,15 +71,19 @@ export function setMountBootHidden(frameId: string, hidden: boolean, distance = 
   if (hidden) {
     if (waiting.has(frameId)) waiting.set(frameId, HIDDEN_DISTANCE)
     else if (booting.has(frameId)) finishMountBoot(frameId, false, false)
-    /* the frames of a page hide one after another in one commit: hand the slot on only after the last has
-       been marked, or an outgoing frame not yet marked would take it from the incoming page */
     pumpSoon()
     return
   }
   if (waiting.has(frameId)) waiting.set(frameId, distance)
-  pump()
+  pumpSoon()
 }
 
+/*
+ * Slots are only ever granted in a microtask. A page switch updates both pages in one commit, and the
+ * effects of its frames run one after another, in creation order across the two pages: a grant made
+ * between two of them would go to an outgoing frame not yet marked hidden, or to an incoming frame
+ * ahead of one still to be shown. After the microtask every request and every hide has been applied.
+ */
 let pumpQueued = false
 function pumpSoon() {
   if (pumpQueued) return
@@ -97,7 +101,7 @@ export function finishMountBoot(frameId: string, ready = false, thenPump = true)
   if (timer !== undefined) clearTimeout(timer)
   booting.delete(frameId)
   if (ready) anyReady = true
-  if (thenPump) pump()
+  if (thenPump) pumpSoon()
 }
 
 /** The frame no longer wants an iframe (culled, evicted, deleted): forget it entirely. */
@@ -106,7 +110,7 @@ export function forgetMountBoot(frameId: string): void {
   const timer = booting.get(frameId)
   if (timer !== undefined) clearTimeout(timer)
   booting.delete(frameId)
-  pump()
+  pumpSoon()
   if (had) notify()
 }
 
