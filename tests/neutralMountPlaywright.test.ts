@@ -133,11 +133,11 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
   })
 
   it('3: Floating glass toolbar shows env and playback only when advertised and drives host:setEnv / host:setPlayback', async () => {
-    /* Unadvertised capabilities -> the bar carries the mode toggle and presets, but no env or playback controls */
+    /* Unadvertised capabilities -> the bar carries the width presets, but no env or playback controls */
     await seedMount()
     const box1 = (await page.locator('[data-testid="neutral-extension-mount"]').boundingBox())!
     await page.mouse.click(box1.x + 60, box1.y + 45)
-    await page.locator('[data-testid="mount-mode-toggle"]').waitFor()
+    await page.locator('[data-testid="mount-control-bar"]').waitFor()
     expect(await page.locator('[data-testid="mount-control-bar"]').count()).toBe(1)
     expect(await page.locator('[data-testid="mount-preset-trigger"]').count()).toBe(1)
     expect(await page.locator('[data-testid="mount-env-theme"]').count()).toBe(0)
@@ -273,8 +273,8 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
       expect(await page.locator('[data-testid="mount-size-readout"]').textContent()).toBe(`${width}×300 dp`)
     }
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 'che-12503-glass-toolbar.png') })
-    /* three clusters, split by hairlines, floating above the frame */
-    expect(await page.locator('[data-testid="mount-bar-divider"]').count()).toBe(2)
+    /* two clusters, split by a hairline, floating above the frame */
+    expect(await page.locator('[data-testid="mount-bar-divider"]').count()).toBe(1)
     const bar = (await page.locator('[data-testid="mount-control-bar"]').boundingBox())!
     const now = (await iframe.boundingBox())!
     expect(bar.y + bar.height).toBeLessThanOrEqual(now.y)
