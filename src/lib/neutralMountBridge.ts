@@ -222,6 +222,12 @@ export interface MountFrameState {
   buildId?: string | null
   /** bumped by the toolbar's Refresh: the mount reloads even when its build has not moved */
   reloadNonce?: number
+  /**
+   * The live document holds an edit (an applied prop, or a non-default theme or font scale) that a server tile
+   * cannot show. Set by `mount:propApplied` and a non-default `mount:env`; cleared by `mount:ready`, because a new
+   * document has no overrides. While set, the frame shows its live iframe, never the server zoom tile.
+   */
+  liveEdited: boolean
 }
 
 export type MountToHost =
@@ -856,6 +862,7 @@ export function emptyMountState(url: string): MountFrameState {
     components: [],
     highlightComponentId: null,
     componentId: null,
+    liveEdited: false,
   }
 }
 
@@ -1521,6 +1528,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       const keepUserEnv = st.env.theme !== 'light' || Math.abs(st.env.fontScale - 1) > 0.001
       store.patchMountFrame(frameId, {
         ready: true,
+        liveEdited: false,
         badge: msg.badge ?? null,
         capabilities: msg.capabilities ?? [],
         stackCatalog: msg.stackCatalog ?? null,
@@ -1581,7 +1589,10 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       store.patchMountFrame(frameId, { sourceStatus: 'error', sourceMessage: msg.message })
       return
     case 'mount:env':
-      store.patchMountFrame(frameId, { env: { theme: msg.theme, fontScale: msg.fontScale } })
+      store.patchMountFrame(frameId, {
+        env: { theme: msg.theme, fontScale: msg.fontScale },
+        ...(msg.theme !== 'light' || msg.fontScale !== 1 ? { liveEdited: true } : {}),
+      })
       return
     case 'mount:playback':
       store.patchMountFrame(frameId, {
@@ -1645,6 +1656,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         nodes,
         selectedNode: findMountNode(nodes, st.selectedId) ?? st.selectedNode,
         refusal: null,
+        liveEdited: true,
       })
       return
     }

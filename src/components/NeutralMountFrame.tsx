@@ -906,6 +906,8 @@ export function NeutralMountFrame({
   const interact = useStore((s) => s.tool === 'hand' && !s.panMode)
   const selectedNodeId = useStore((s) => s.mountFrames[frameId]?.selectedId ?? null)
   const hasNodes = useStore((s) => (s.mountFrames[frameId]?.nodes.length ?? 0) > 0)
+  /* a live edit (applied prop, non-default env) is in the live document; a server tile cannot show it */
+  const liveEdited = useStore((s) => s.mountFrames[frameId]?.liveEdited ?? false)
   const hasPlayback = useStore((s) => s.mountFrames[frameId]?.capabilities.includes('playback') ?? false)
   const isPaused = useStore((s) => s.mountFrames[frameId]?.playback.paused ?? false)
   const revision = useStore((s) => s.mountFrames[frameId]?.revision ?? 0)
@@ -1121,7 +1123,13 @@ export function NeutralMountFrame({
       : STATIC_TILE_FROM_ZOOM
   const showBackdropCover = Boolean(backdropUrl) && (!keepLiveIframe || !ready)
   const allowZoomTile =
-    register && cropEnabled && !isHidden && !interact && !isHtmlVectorMount && (showBackdropCover || !constrainedWebKit)
+    register &&
+    cropEnabled &&
+    !isHidden &&
+    !interact &&
+    !isHtmlVectorMount &&
+    !liveEdited &&
+    (showBackdropCover || !constrainedWebKit)
   const staticZoomTile = useStaticZoomTile(url, surface, x, y, width, height, allowZoomTile, minStaticTileZoom, rev)
   const portalTileActive = Boolean(staticZoomTile && allowZoomTile && rawPortalTileActive)
   const showInlineBackdrop = showBackdropCover && !portalTileActive
