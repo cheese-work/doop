@@ -814,6 +814,7 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
       updatedAt: 0,
       updatedBy: 'u',
     }))
+    const seededAt = Date.now()
     await page.evaluate((fs) => window.mountHarness.seedMany(fs), many as never)
     /* no mount ever says ready, so the queue's one slot is held for its 8 s timeout: the other seven have no iframe */
     await page.waitForFunction(() => document.querySelectorAll('[data-testid="mount-surface"]').length === 8)
@@ -825,7 +826,15 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
           shimmer: surface.querySelector('[data-testid="mount-loading"]') !== null,
         })),
       )
-    /* "after 5 s": the time the issue asks every visible frame to be painted by */
+    /* the issue asks every visible frame to be painted within 3 s of boot, with a warm cache */
+    await page.waitForFunction(
+      () =>
+        [...document.querySelectorAll('[data-testid="mount-surface"]')].every(
+          (s) => s.querySelector('img') && !s.querySelector('[data-testid="mount-loading"]'),
+        ),
+      { timeout: 3_000 },
+    )
+    console.info(`CHE-13184 all 8 frames painted ${Date.now() - seededAt} ms after seeding`)
     await new Promise((r) => setTimeout(r, 3_000))
     const frames = await painted()
     expect(
