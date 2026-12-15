@@ -18,7 +18,12 @@ const ZOOMS = [4, 8, 16]
 const SECONDS = 2
 const CELL_CSS_PX = 32
 /** a screenshot of the frame costs 0.3 to 0.8 s at 1600% and DSF 2, so a 2 s pan holds only a few; fewer than this is not a measure */
-const MIN_BURST = 2
+const MIN_BURST = 10
+const SAMPLE_MS = 100
+const MAX_MEDIAN_GAP_MS = 200
+const MIN_TRAVEL = 0.9
+/* frameBox is in css px of the window; planned travel is design px at zoom: same px, so no factor */
+const DSF_FREE = 1
 /** screenshots at a quarter of DSF 2 (cells of 16 px for 32 css px): cheap enough to sample a pan several times */
 const SHOT_SCALE = 0.25
 
@@ -72,27 +77,43 @@ void runItem({
       app.clearTiles()
       await app.watchLoads()
       const burst: number[] = []
+      const stamps: number[] = []
+      const boxTop0 = (await app.frameBox()).y
       const t0 = Date.now()
-      let nextBurst = t0
       let travelled = 0
       await app.page.mouse.move(size.width / 2, size.height / 2)
-      while (Date.now() - t0 < SECONDS * 1000) {
-        const want = ((Date.now() - t0) / 1000) * plan.speed
-        const dy = want - travelled
-        if (dy >= 1) {
-          await app.page.mouse.wheel({ deltaY: dy })
-          travelled += dy
+      /* wheel input and the 100 ms sampler run side by side, so a slow screenshot never throttles the camera motion */
+      const wheel = async () => {
+        while (Date.now() - t0 < SECONDS * 1000) {
+          const dy = ((Date.now() - t0) / 1000) * plan.speed - travelled
+          if (dy >= 1) {
+            await app.page.mouse.wheel({ deltaY: dy })
+            travelled += dy
+          }
+          await sleep(16)
         }
-        if (Date.now() >= nextBurst) {
-          burst.push(await cells())
-          nextBurst = Date.now() + 100
-        }
-        await sleep(16)
       }
+      const sampler = async () => {
+        let next = t0
+        while (Date.now() - t0 < SECONDS * 1000) {
+          const wait = next - Date.now()
+          if (wait > 0) await sleep(wait)
+          stamps.push(Date.now() - t0)
+          burst.push(await cells())
+          next = Math.max(next + SAMPLE_MS, Date.now())
+        }
+      }
+      await Promise.all([wheel(), sampler()])
+      const boxTop1 = (await app.frameBox()).y
       await sleep(1500)
       const atEnd = await cells()
       const loads = await app.loads()
       const rest = Math.max(atStart, atEnd)
+      const gaps = stamps.slice(1).map((t, i) => t - (stamps[i] ?? 0))
+      const medianGap = gaps.length ? [...gaps].sort((x, y) => x - y)[Math.floor(gaps.length / 2)] : Infinity
+      const maxGap = gaps.length ? Math.max(...gaps) : Infinity
+      const planned = plan.speed * SECONDS
+      const cameraMoved = Math.round(boxTop0 - boxTop1)
       const max = Math.max(...burst, 0)
       values[key] = {
         panSpeedCssPxPerSecond: Math.round(plan.speed),
@@ -100,6 +121,9 @@ void runItem({
         loads,
         tileRequests: app.tiles.length,
         burstFrames: burst.length,
+        sampleGapMs: { median: medianGap, max: maxGap },
+        plannedTravelCssPx: Math.round(planned),
+        cameraMovedPx: cameraMoved,
         blankCellsMax: max,
         blankCellsAtRest: { start: atStart, end: atEnd },
         blankCells: summarize(burst),
@@ -108,6 +132,14 @@ void runItem({
       if (loads !== 0) failures.push(`${key}: iframe loaded ${loads} time(s) during the pan`)
       if (app.tiles.length !== 0) failures.push(`${key}: ${app.tiles.length} /tile? request(s) during the pan`)
       if (burst.length < MIN_BURST) failures.push(`${key}: only ${burst.length} burst screenshots in ${SECONDS} s`)
+      if (medianGap > MAX_MEDIAN_GAP_MS)
+        failures.push(
+          `${key}: sample cadence median ${medianGap} ms (max ${maxGap}), wanted <= ${MAX_MEDIAN_GAP_MS} ms`,
+        )
+      if (travelled < planned * MIN_TRAVEL)
+        failures.push(`${key}: wheel travel ${Math.round(travelled)} of ${Math.round(planned)} planned`)
+      if (cameraMoved < planned * MIN_TRAVEL * DSF_FREE)
+        failures.push(`${key}: camera moved ${cameraMoved} px, planned ${Math.round(planned)}`)
       if (max > rest) failures.push(`${key}: blank cells ${max} in a burst frame, ${rest} at rest`)
       /* bring the frame back for the next zoom */
       await app.zoomTo(1)

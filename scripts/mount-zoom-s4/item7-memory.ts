@@ -43,8 +43,18 @@ async function measureAt(app: App, zoom: number) {
   const attrs = await app.cropAttrs()
   const totalMp = totalCropMegapixels(attrs, DSF)
   const lost = await app.page.evaluate(() => (window as unknown as { __lost?: number }).__lost ?? 0)
-  const shot = await app.shot({ x: 0, y: 0, width, height })
-  step('stage shot')
+  /* the mount-content region only (the frame's box inside the window): UI chrome around it cannot hide a blank mount */
+  const box = await app.frameBox()
+  const x0 = Math.max(0, Math.floor(box.x))
+  const y0 = Math.max(0, Math.floor(box.y))
+  const clip = {
+    x: x0,
+    y: y0,
+    width: Math.max(1, Math.min(width, Math.ceil(box.x + box.width)) - x0),
+    height: Math.max(1, Math.min(height, Math.ceil(box.y + box.height)) - y0),
+  }
+  const shot = await app.shot(clip)
+  step('mount region shot')
   const dominant = dominantShare(shot)
   const growthMb = base === null ? null : (peak - base) / 1024
   if (base === null) failures.push(`${key}: no GPU process found under the browser pid (is /proc readable?)`)
@@ -52,7 +62,8 @@ async function measureAt(app: App, zoom: number) {
     failures.push(`${key}: GPU RSS grew ${growthMb!.toFixed(0)} MB (limit ${GROWTH_LIMIT_MB})`)
   if (totalMp > CROP_BUDGET_MP) failures.push(`${key}: crops total ${totalMp.toFixed(1)} MP (limit ${CROP_BUDGET_MP})`)
   if (lost > 0) failures.push(`${key}: ${lost} webglcontextlost event(s)`)
-  if (dominant >= 0.999) failures.push(`${key}: the stage is one colour (${dominant.toFixed(4)}): a blank frame`)
+  if (dominant >= 0.999)
+    failures.push(`${key}: the mount region is one colour (${dominant.toFixed(4)}): a blank mount region`)
   return {
     failures,
     values: {
@@ -63,7 +74,8 @@ async function measureAt(app: App, zoom: number) {
       gpuRssGrowthMb: growthMb === null ? null : Math.round(growthMb),
       controllerTotalMp: Number(totalMp.toFixed(2)),
       webglContextLost: lost,
-      stageDominantColourShare: Number(dominant.toFixed(4)),
+      mountRegionClip: clip,
+      mountRegionDominantColourShare: Number(dominant.toFixed(4)),
     },
   }
 }

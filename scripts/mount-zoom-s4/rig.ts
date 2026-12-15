@@ -213,8 +213,16 @@ export async function withMountApp<T>(opts: RigOptions, fn: (app: App) => Promis
           } catch {
             /* no storage: the default scale stands and the item reports the size it got */
           }
-          const w = window as unknown as { __lost?: number }
-          w.__lost = 0
+          /* every document counts, the mounts' own too: a same-origin iframe adds to the top window's counter */
+          const top = (() => {
+            try {
+              return window.top ?? window
+            } catch {
+              return window
+            }
+          })()
+          const w = top as unknown as { __lost?: number }
+          if (window === top) w.__lost = 0
           window.addEventListener(
             'webglcontextlost',
             () => {
@@ -247,10 +255,30 @@ export async function withMountApp<T>(opts: RigOptions, fn: (app: App) => Promis
           clearTiles: () => void (tiles.length = 0),
           async watchLoads() {
             await page.evaluate(() => {
-              const w = window as unknown as { __loads?: number }
-              const el = document.querySelector('[data-testid="neutral-extension-mount"]')
+              const w = window as unknown as { __loads?: number; __loadObserver?: MutationObserver }
               w.__loads = 0
-              el?.addEventListener('load', () => (w.__loads = (w.__loads ?? 0) + 1))
+              w.__loadObserver?.disconnect()
+              const sel = '[data-testid="neutral-extension-mount"]'
+              const watch = (el: Element) => {
+                const tagged = el as Element & { __s4?: boolean }
+                if (tagged.__s4) return
+                tagged.__s4 = true
+                el.addEventListener('load', () => (w.__loads = (w.__loads ?? 0) + 1))
+              }
+              document.querySelectorAll(sel).forEach(watch)
+              /* an iframe that React replaces is a new element, a reload the load listener of the old one never sees */
+              w.__loadObserver = new MutationObserver((records) => {
+                for (const r of records)
+                  r.addedNodes.forEach((n) => {
+                    if (!(n instanceof Element)) return
+                    const found = n.matches(sel) ? [n] : [...n.querySelectorAll(sel)]
+                    found.forEach((el) => {
+                      w.__loads = (w.__loads ?? 0) + 1
+                      watch(el)
+                    })
+                  })
+              })
+              w.__loadObserver.observe(document.documentElement, { childList: true, subtree: true })
             })
           },
           loads: () => page.evaluate(() => (window as unknown as { __loads?: number }).__loads ?? 0),
@@ -434,8 +462,7 @@ export async function waitMountsReady(app: App, frames: number, constrainedWebKi
   await page
     .waitForFunction(
       (n: number, constrained: boolean) =>
-        (constrained ||
-          document.querySelectorAll('[data-testid="neutral-extension-mount"]').length >= Math.min(n, 1)) &&
+        (constrained || document.querySelectorAll('[data-testid="neutral-extension-mount"]').length >= n) &&
         document.querySelectorAll('[data-testid="mount-loading"]').length === 0,
       { timeout: timeoutMs },
       frames,

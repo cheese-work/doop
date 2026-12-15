@@ -100,26 +100,44 @@ void runItem({
       boxAfter,
     }
 
-    /* Part B */
+    /* Part B: the first mount of the session is still booting while the camera is already at 334% */
     await app.page.reload({ waitUntil: 'domcontentloaded' })
-    await app.page.waitForSelector('[data-testid="neutral-extension-mount"]', { timeout: 120_000 })
+    await app.page.waitForSelector('[data-frame-title]', { timeout: 120_000 })
+    const readyAtZoom = await app.page.evaluate(
+      () => document.querySelectorAll('[data-testid="neutral-extension-mount"]').length,
+    )
     await app.focusFrame()
     await app.zoomTo(ZOOM)
-    const cropB = await app.waitCrop(ZOOM, 120_000)
+    const cropB = await app.waitCrop(ZOOM, 180_000)
     await sleep(1000)
     await app.zoomTo(1)
     await app.waitNoCrop().catch(() => undefined)
-    await sleep(1500)
-    const backdrop = await app.page.evaluate(() => {
-      const img = document.querySelector('[data-testid="mount-backdrop"]')
-      return img ? (img.getAttribute('src') ?? '') : null
-    })
+    /* a keep-alive picture is a captured one (blob: or data: url); the static /snapshots fallback is not */
+    const pictures = () =>
+      app.page.evaluate(() =>
+        Array.from(document.querySelectorAll('[data-testid="mount-backdrop"], [data-testid="mount-snapshot"]')).map(
+          (el) => ({ testid: el.getAttribute('data-testid'), src: (el.getAttribute('src') ?? '').slice(0, 60) }),
+        ),
+      )
+    let found: { testid: string | null; src: string } | undefined
+    let all: Awaited<ReturnType<typeof pictures>> = []
+    const deadline = Date.now() + 15_000
+    do {
+      all = await pictures()
+      found = all.find((p) => p.src.startsWith('blob:') || p.src.startsWith('data:'))
+      if (found) break
+      await sleep(500)
+    } while (Date.now() < deadline)
     values.firstLoadWhileZoomed = {
+      mountElementsWhenZoomStarted: readyAtZoom,
       cropAt334: cropB,
-      backdropPresent: backdrop !== null,
-      backdropSrcPrefix: backdrop?.slice(0, 40) ?? null,
+      pictures: all,
+      capturedPicture: found ?? null,
     }
-    if (!backdrop) failures.push('no keep-alive picture (mount-backdrop with a src) after a first load while zoomed')
+    if (!found)
+      failures.push(
+        `no captured keep-alive picture (blob:/data:) within 15 s of zoom-out; found ${JSON.stringify(all)} (static fallback is not a capture; needs host captureSnapshot, CHE-13211)`,
+      )
     return { values, failures }
   },
 })
