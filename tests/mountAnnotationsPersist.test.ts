@@ -181,6 +181,47 @@ describe('mount annotations: REST → PGlite → MCP', () => {
     }
   }, 60_000)
 
+  it('gives a layer, a box and an arrow on one layer the same sourceRef and selector, in Vietnamese too (CHE-13187)', async () => {
+    const text = 'Màu nút này quá nhạt'
+    const frame = { width: 400, height: 800 }
+    const gestures = [
+      { kind: 'layer', at: { x: 30, y: 110 } },
+      { kind: 'rect', rect: { x: 18, y: 98, width: 206, height: 52 } },
+      { kind: 'arrow', from: { x: 300, y: 400 }, to: { x: 30, y: 110 } },
+    ] as const
+    const ids: string[] = []
+    for (const gesture of gestures) {
+      const draft = resolveAnnotation(gesture, [BUTTON_NODE], frame)
+      const payload = commentPayload(
+        {
+          selector: FRAME_COMMENT_SELECTOR,
+          pinSelector: draft.selector,
+          snippet: draft.snippet,
+          rect: { x: draft.point.x, y: draft.point.y },
+          point: draft.point,
+          sourceRef: draft.sourceRef,
+          annotation: draft.annotation,
+        },
+        text,
+      )
+      expect(payload.selector).toBe('mount:n-button')
+      const res = await owner.post(`/api/frames/${frameId}/comments`, payload)
+      expect(res.status).toBe(200)
+      ids.push(((await res.json()) as ElementComment).id)
+    }
+    const read = await mcp(server.base, key, { canvas_id: canvasId, frame_id: frameId })
+    for (const id of ids) {
+      const c = read.find((r) => r.id === id)
+      expect(c?.text).toBe(text)
+      expect(c?.sourceRef).toMatchObject({
+        file: 'ui/Buttons.kt',
+        line: 42,
+        nodeId: 'n-button',
+        selector: 'mount:n-button',
+      })
+    }
+  }, 60_000)
+
   it('keeps the last sourceRef of a box over 150 layers from REST to MCP', async () => {
     const overlappingNodes = Array.from({ length: 150 }, (_, i) => ({
       nodeId: `n-${i}`,

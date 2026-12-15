@@ -3,6 +3,8 @@ import type { CommentAnnotation, SourceRef } from '../../shared/types'
 /** What a Comment-tool click pinned to: the probe's answer (an HTML element, a rendered preview or a mount layer). */
 export interface CommentAnchorHit {
   selector: string
+  /** the layer selector a mount annotation is sent with, where `selector` is the frame's `body` */
+  pinSelector?: string
   elementId?: string
   snippet: string
   point?: { x: number; y: number }
@@ -32,7 +34,7 @@ export interface CommentPayload {
  */
 export function commentPayload(anchor: CommentAnchorHit, text: string): CommentPayload {
   return {
-    ...(anchor.sourceRef ? {} : { selector: anchor.selector }),
+    selector: anchor.pinSelector ?? anchor.sourceRef?.selector ?? anchor.selector,
     ...(anchor.elementId ? { elementId: anchor.elementId } : {}),
     ...(anchor.sourceRef ? { sourceRef: anchor.sourceRef } : {}),
     ...(anchor.annotation ? { annotation: anchor.annotation } : {}),

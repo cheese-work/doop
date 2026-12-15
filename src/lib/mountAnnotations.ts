@@ -4,7 +4,7 @@
    what it points at. Pure geometry — the gestures live in FrameView and
    MountAnnotations.tsx. Coordinates are the frame's design px. */
 
-import { MAX_OVERLAPPING_NODES } from '../../shared/comments'
+import { FRAME_COMMENT_SELECTOR, MAX_OVERLAPPING_NODES } from '../../shared/comments'
 import { unrotatePoint } from '../../shared/frameRotation'
 import type { AnnotatedNode, CommentAnnotation, Frame, SourceRef } from '../../shared/types'
 import { findMountNode, mountSelector, type MountBounds, type MountNode } from './neutralMountBridge'
@@ -28,6 +28,13 @@ export interface AnnotationDraft {
   point: Pt
   /** the composer's badge: what the comment is about */
   label: string
+  /** the layer the comment is pinned to: the clicked layer, the arrow's target, or the box's best match;
+   *  absent when no layer is involved (a plain frame pin) */
+  node?: MountNode
+  /** the comment's selector: `mount:<nodeId>` of `node`, else the frame-wide `body` */
+  selector: string
+  /** `node`'s Kotlin source (`File.kt:line`), when the mount named one */
+  sourceRef?: SourceRef
   /** the snippet the comment is stored with: the layer's `File.kt:line`, else its name (as a plain
    *  layer comment does), so an agent can find it */
   snippet: string
@@ -165,6 +172,39 @@ function layerAnnotation(node: MountNode, frame: Pick<Frame, 'width' | 'height'>
   }
 }
 
+function area(box: MountBounds): number {
+  return box.width * box.height
+}
+
+/** How much of two boxes is shared: intersection over union, 0 when they do not touch. */
+function overlapRatio(a: MountBounds, b: MountBounds): number {
+  const w = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)
+  const h = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)
+  if (w <= 0 || h <= 0) return 0
+  const shared = w * h
+  return shared / (area(a) + area(b) - shared)
+}
+
+/** The layer a box is about: the one it covers best (a deeper layer winning a tie), so a box drawn around a
+ *  button names the button and not the screen behind it. A layer with a Kotlin source beats one without. */
+export function bestMatchingMountNode(nodes: readonly MountNode[], rect: MountBounds): MountNode | null {
+  let best: MountNode | null = null
+  let bestKey: [number, number] = [-1, -1]
+  const visit = (list: readonly MountNode[]) => {
+    for (const node of list) {
+      if (!touches(node.bounds, rect)) continue
+      const key: [number, number] = [parseMountSourceRef(node.sourceRef) ? 1 : 0, overlapRatio(node.bounds, rect)]
+      if (key[0] > bestKey[0] || (key[0] === bestKey[0] && key[1] >= bestKey[1])) {
+        best = node
+        bestKey = key
+      }
+      visit(node.children)
+    }
+  }
+  visit(nodes)
+  return best
+}
+
 /** The annotation a gesture makes on a frame's current layers, and where its pin goes.
  *  A click on bare frame (no layer under it) makes a plain frame pin: no annotation. */
 export function resolveAnnotation(
@@ -172,12 +212,24 @@ export function resolveAnnotation(
   nodes: readonly MountNode[],
   frame: Pick<Frame, 'width' | 'height'>,
 ): AnnotationDraft {
+  /* the comment's own pin: the layer it is about, found again by `mount:<nodeId>`, and that layer's Kotlin */
+  const pinned = (node: MountNode | null | undefined) => ({
+    ...(node ? { node } : {}),
+    selector: node ? mountSelector(node.id) : FRAME_COMMENT_SELECTOR,
+    ...(node && mountNodeSourceRef(node, frame) ? { sourceRef: mountNodeSourceRef(node, frame) } : {}),
+  })
   if (gesture.kind === 'layer') {
     const node = (gesture.nodeId ? findMountNode(nodes, gesture.nodeId) : null) ?? deepestMountNodeAt(nodes, gesture.at)
     const point = { x: round(gesture.at.x), y: round(gesture.at.y) }
     return node
-      ? { annotation: layerAnnotation(node, frame), point, label: node.name, snippet: node.sourceRef || node.name }
-      : { point, label: '', snippet: '' }
+      ? {
+          annotation: layerAnnotation(node, frame),
+          point,
+          label: node.name,
+          snippet: node.sourceRef || node.name,
+          ...pinned(node),
+        }
+      : { point, label: '', snippet: '', ...pinned(null) }
   }
   if (gesture.kind === 'rect') {
     const rect = {
@@ -187,11 +239,14 @@ export function resolveAnnotation(
       height: round(gesture.rect.height),
     }
     const overlappingNodes = overlappingMountNodes(nodes, rect, frame)
+    const label = overlappingNodes.length === 1 ? overlappingNodes[0]!.name : `${overlappingNodes.length} layers`
+    const best = bestMatchingMountNode(nodes, rect)
     return {
       annotation: { kind: 'rect', rect, overlappingNodes },
       point: { x: rect.x, y: rect.y },
-      label: overlappingNodes.length === 1 ? overlappingNodes[0]!.name : `${overlappingNodes.length} layers`,
-      snippet: overlappingNodes.length === 1 ? overlappingNodes[0]!.name : `${overlappingNodes.length} layers`,
+      label,
+      snippet: best?.sourceRef || label,
+      ...pinned(best),
     }
   }
   const from = { x: round(gesture.from.x), y: round(gesture.from.y) }
@@ -202,6 +257,7 @@ export function resolveAnnotation(
     point: from,
     label: target?.name ?? '',
     snippet: target ? target.sourceRef || target.name : '',
+    ...pinned(target),
   }
 }
 
