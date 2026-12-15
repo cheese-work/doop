@@ -22,6 +22,9 @@ void runItem({
     await app.focusFrame()
     for (const zoom of ZOOMS) {
       const key = `${Math.round(zoom * 100)}%`
+      /* the frame is fitted on focus, which may already have loaded this zoom's tile: start each zoom from 100% */
+      await app.zoomTo(1)
+      await sleep(1500)
       app.clearTiles()
       await app.zoomTo(zoom)
       await sleep(4000)

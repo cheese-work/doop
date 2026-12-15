@@ -32,8 +32,15 @@ function freePort(): Promise<number> {
   })
 }
 
+/** MEASURE_HEALTH_TIMEOUT_MS raises the 90 s start wait on a loaded host (X99 took 115 s at load 30) */
+const HEALTH_TIMEOUT_MS = Number(process.env.MEASURE_HEALTH_TIMEOUT_MS) || 90_000
+
 async function waitHealthy(base: string, isDead: () => boolean) {
-  for (const deadline = Date.now() + 90_000; Date.now() < deadline; await new Promise((r) => setTimeout(r, 100))) {
+  for (
+    const deadline = Date.now() + HEALTH_TIMEOUT_MS;
+    Date.now() < deadline;
+    await new Promise((r) => setTimeout(r, 100))
+  ) {
     if (isDead()) throw new Error('the local doop server exited before it answered /healthz')
     try {
       if ((await fetch(`${base}/healthz`)).ok) return
@@ -41,7 +48,7 @@ async function waitHealthy(base: string, isDead: () => boolean) {
       /* not up yet */
     }
   }
-  throw new Error('the local doop server did not answer /healthz within 90 s')
+  throw new Error(`the local doop server did not answer /healthz within ${HEALTH_TIMEOUT_MS / 1000} s`)
 }
 
 /** `name=value; name2=value2` from a sign-up response */

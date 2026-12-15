@@ -15,14 +15,20 @@ const ZOOMS = [16, 3.34]
 const GROWTH_LIMIT_MB = 512
 
 async function measureAt(app: App, zoom: number) {
+  const t0 = Date.now()
+  const step = (what: string) =>
+    console.error(`[item7 ${Math.round(zoom * 100)}%] ${what} at ${Math.round((Date.now() - t0) / 1000)} s`)
   const failures: string[] = []
   const key = `${Math.round(zoom * 100)}%`
   const { width, height } = app.options.window
   await app.zoomTo(1)
+  step('at 100%')
   await sleep(3000)
   const base = await app.gpuRssKb()
   await app.focusFrame()
+  step('focused')
   await app.zoomTo(zoom)
+  step('zoomed')
   await sleep(1000)
   let peak = base ?? 0
   for (let i = 0; i < 20; i++) {
@@ -30,10 +36,12 @@ async function measureAt(app: App, zoom: number) {
     if (rss !== null && rss > peak) peak = rss
     await sleep(250)
   }
+  step('rss sampled')
   const attrs = await app.cropAttrs()
   const totalMp = totalCropMegapixels(attrs, DSF)
   const lost = await app.page.evaluate(() => (window as unknown as { __lost?: number }).__lost ?? 0)
   const shot = await app.shot({ x: 0, y: 0, width, height })
+  step('stage shot')
   const dominant = dominantShare(shot)
   const growthMb = base === null ? null : (peak - base) / 1024
   if (base === null) failures.push(`${key}: no GPU process found under the browser pid (is /proc readable?)`)
@@ -65,12 +73,16 @@ void runItem({
   async measure(app, size) {
     const failures: string[] = []
     const values: Record<string, unknown> = {}
-    for (const zoom of ZOOMS) {
-      const r = await measureAt(app, zoom)
-      values[`plain ${Math.round(zoom * 100)}%`] = r.values
-      failures.push(...r.failures.map((f) => `plain: ${f}`))
-    }
+    /* S4_ITEM7_ONLY=plain|capped runs one half (each takes 2 to 6 minutes on X99); default both */
+    const only = process.env.S4_ITEM7_ONLY
+    if (only !== 'capped')
+      for (const zoom of ZOOMS) {
+        const r = await measureAt(app, zoom)
+        values[`plain ${Math.round(zoom * 100)}%`] = r.values
+        failures.push(...r.failures.map((f) => `plain: ${f}`))
+      }
     /* the constrained GPU run needs its own browser: the flag is a launch flag */
+    if (only === 'plain') return { values, failures }
     const constrained = await withMountApp(
       { window: size, frames: 12, stacked: true, chromeArgs: ['--force-gpu-mem-available-mb=1024'] },
       async (capped) => {

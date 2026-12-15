@@ -228,7 +228,13 @@ export async function withMountApp<T>(opts: RigOptions, fn: (app: App) => Promis
           if (/\/tile\?/.test(req.url())) tiles.push(req.url())
         })
         await page.goto(`${base}/c/${canvasId}`, { waitUntil: 'domcontentloaded' })
-        await page.waitForSelector('[data-testid="neutral-extension-mount"]', { timeout: 120_000 })
+        /* constrained WebKit draws static tiles, not the live mount element: wait for the frame itself */
+        await page.waitForSelector(
+          opts.constrainedWebKit ? '[data-frame-title]' : '[data-testid="neutral-extension-mount"]',
+          {
+            timeout: 120_000,
+          },
+        )
 
         const app: App = {
           page,
@@ -266,7 +272,7 @@ export async function withMountApp<T>(opts: RigOptions, fn: (app: App) => Promis
             await page.keyboard.press('Enter')
             await page.waitForFunction(
               (t: string) => document.querySelector('button[aria-label="Zoom level"]')?.textContent?.trim() === t,
-              { timeout: 10_000 },
+              { timeout: 60_000 },
               wantText,
             )
             await sleep(300)
@@ -411,7 +417,7 @@ export async function withMountApp<T>(opts: RigOptions, fn: (app: App) => Promis
             return pid ? gpuRssOf(pid) : null
           },
         }
-        await waitMountsReady(app, frames)
+        await waitMountsReady(app, frames, Boolean(opts.constrainedWebKit))
         return await fn(app)
       } finally {
         await browser.close().catch(() => undefined)
@@ -423,15 +429,17 @@ export async function withMountApp<T>(opts: RigOptions, fn: (app: App) => Promis
 }
 
 /** The mounts have booted when none shows its loading cover; a mount that never boots is the first finding. */
-export async function waitMountsReady(app: App, frames: number, timeoutMs = 120_000) {
+export async function waitMountsReady(app: App, frames: number, constrainedWebKit = false, timeoutMs = 120_000) {
   const { page } = app
   await page
     .waitForFunction(
-      (n: number) =>
-        document.querySelectorAll('[data-testid="neutral-extension-mount"]').length >= Math.min(n, 1) &&
+      (n: number, constrained: boolean) =>
+        (constrained ||
+          document.querySelectorAll('[data-testid="neutral-extension-mount"]').length >= Math.min(n, 1)) &&
         document.querySelectorAll('[data-testid="mount-loading"]').length === 0,
       { timeout: timeoutMs },
       frames,
+      constrainedWebKit,
     )
     .catch((e: unknown) => {
       throw new Error(

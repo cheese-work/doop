@@ -36,6 +36,10 @@ void runItem({
     await app.pause()
     await sleep(500)
     const before = await frameShot(app)
+    /* control: a second shot with nothing in between; a score under 0.98 here means the frame is still moving, not the zoom */
+    await sleep(1000)
+    const control = await frameShot(app)
+    const controlScore = ssim(before, control)
     await app.zoomTo(ZOOM)
     const crop = await app.waitCrop(ZOOM)
     await sleep(1000)
@@ -56,7 +60,13 @@ void runItem({
       failures.push(`SSIM not computed: ${e instanceof Error ? e.message : String(e)}`)
     }
     if (!cleared) failures.push('data-mount-crop is still set at 100%')
-    values.back = { cropAt334: crop, cropClearedAt100: cleared, ssim: score, frameSizeDp: FRAME }
+    values.back = {
+      cropAt334: crop,
+      cropClearedAt100: cleared,
+      ssim: score,
+      controlSsimNoZoom: controlScore,
+      frameSizeDp: FRAME,
+    }
 
     /* Part B */
     await app.page.reload({ waitUntil: 'domcontentloaded' })
