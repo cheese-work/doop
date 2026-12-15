@@ -644,3 +644,110 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     expect(await padding()).not.toBe(30)
   })
 })
+
+/* A mount URL that is not a `.html` file: the shape of a real Compose mount (`/api/mounts/<app>/?screen=<key>`), which
+   is what `isHtmlVectorMount` and `parseStaticMountTarget` take for a screen with a server backdrop and deep-zoom
+   tiles. The Chromium rig serves only files, so the page intercepts that route: the document is the built mount
+   fixture, and the tile and snapshot requests get a counted 1x1 PNG. */
+describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mount/v1)', { timeout: 60_000 }, () => {
+  const MOUNT_ROUTE = '/api/mounts/fixture/'
+  const MOUNT_URL = `${MOUNT_ROUTE}?screen=Home`
+  const PNG_1X1 = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+    'base64',
+  )
+  const pages = pagePerTest()
+  let page: Page
+  /** every request the route answered, by what it was for */
+  let served: { tiles: string[]; snapshots: string[] }
+  let mountHtml: string
+
+  /** `caps` is the mount's advertised capabilities (the fixture reads `?caps=`) */
+  const mountPath = (caps?: string) => (caps ? `${MOUNT_URL}&caps=${caps}` : MOUNT_URL)
+
+  async function openMount(caps?: string) {
+    const frame: Frame = {
+      id: 'f',
+      canvasId: 'c',
+      name: 'Mounted',
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 300,
+      html: `<!doctype html><html><head><meta name="doop-extension-mount" content="${mountPath(caps)}"></head><body></body></html>`,
+      createdAt: 0,
+      updatedAt: 0,
+      updatedBy: 'u',
+    }
+    await page.evaluate((f) => window.mountHarness.seed(f), frame as never)
+    await page.waitForSelector('[data-testid="neutral-extension-mount"]')
+    await page.waitForFunction(() => window.mountHarness.state().mount?.ready === true)
+  }
+  async function mountDoc<T>(fn: () => T): Promise<T> {
+    const el = (await page.$('[data-testid="neutral-extension-mount"]')) as ElementHandle<HTMLIFrameElement>
+    return (await el.contentFrame())!.evaluate(fn)
+  }
+  async function box(testId: string) {
+    return (await (await page.$(`[data-testid="${testId}"]`))!.boundingBox())!
+  }
+
+  beforeEach(async () => {
+    served = { tiles: [], snapshots: [] }
+    /* the built fixture page, read once from the shared fixture server (its own scripts are inline or absolute) */
+    mountHtml ||= await (await fetch(fixtureUrl('neutralMountPage.html'))).text()
+    page = await pages.open()
+    page.setDefaultTimeout(10_000)
+    await page.setViewport({ width: 1400, height: 900 })
+    await page.setRequestInterception(true)
+    page.on('request', (request) => {
+      const url = new URL(request.url())
+      if (!url.pathname.startsWith(MOUNT_ROUTE)) return void request.continue()
+      const rest = url.pathname.slice(MOUNT_ROUTE.length)
+      if (rest === 'tile') {
+        served.tiles.push(url.search)
+        return void request.respond({ status: 200, contentType: 'image/png', body: PNG_1X1 })
+      }
+      if (rest === 'snapshots/Home.png') {
+        served.snapshots.push(url.search)
+        return void request.respond({ status: 200, contentType: 'image/png', body: PNG_1X1 })
+      }
+      if (rest === '') return void request.respond({ status: 200, contentType: 'text/html', body: mountHtml })
+      return void request.respond({ status: 404, body: 'not found' })
+    })
+    await page.goto(fixtureUrl('neutralMount.html'))
+    await page.waitForFunction(() => typeof window.mountHarness === 'object')
+  })
+
+  it('serves the fixture as a real mount: the document comes from the route and the backdrop is asked for', async () => {
+    await openMount()
+    expect(
+      await page.$eval(
+        '[data-testid="neutral-extension-mount"]',
+        (el) => new URL((el as HTMLIFrameElement).src).pathname,
+      ),
+    ).toBe(MOUNT_ROUTE)
+    expect(await mountDoc(() => window.location.search)).toBe('?screen=Home')
+    await page.waitForSelector('[data-testid="mount-backdrop"]')
+    expect(served.snapshots.length).toBeGreaterThan(0)
+  })
+
+  it('without viewportCrop, 334% falls back to server tiles and posts no crop (today)', async () => {
+    await openMount()
+    await page.evaluate(() => window.mountHarness.setZoom(3.34))
+    const deadline = Date.now() + 10_000
+    while (served.tiles.length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50))
+    expect(served.tiles.length).toBeGreaterThanOrEqual(1)
+    expect(served.tiles[0]).toContain('screen=Home')
+    expect(await mountDoc(() => (window as unknown as { cropLog: unknown[] }).cropLog)).toEqual([])
+  })
+
+  it('at 100% the viewport and the iframe are the frame size and no crop is posted', async () => {
+    await openMount()
+    await new Promise((r) => setTimeout(r, 300))
+    const viewport = await box('neutral-mount-viewport')
+    const iframe = await box('neutral-extension-mount')
+    expect({ w: viewport.width, h: viewport.height }).toEqual({ w: 400, h: 300 })
+    expect(iframe).toEqual(viewport)
+    expect(await mountDoc(() => (window as unknown as { cropLog: unknown[] }).cropLog)).toEqual([])
+  })
+})
