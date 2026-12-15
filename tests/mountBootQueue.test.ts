@@ -7,6 +7,7 @@ import {
   hasMountBootSlot,
   requestMountBoot,
   resetMountBootForTests,
+  setMountBootHidden,
 } from '../src/lib/mountBootQueue'
 
 const ids = Array.from({ length: 8 }, (_, i) => `m${i}`)
@@ -60,5 +61,43 @@ describe('mount boot queue', () => {
     forgetMountBoot('m0')
     expect(hasMountBootSlot('m0')).toBe(false)
     expect(hasMountBootSlot('m1')).toBe(true)
+  })
+})
+
+describe('mount boot queue: a page switch', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => {
+    resetMountBootForTests()
+    vi.useRealTimers()
+  })
+
+  it('a hidden frame still booting gives its slot to the visible page, and keeps its right to render', () => {
+    requestMountBoot('old', 1)
+    requestMountBoot('new', 2)
+    expect(hasMountBootSlot('new')).toBe(false)
+    setMountBootHidden('old', true)
+    expect(hasMountBootSlot('new')).toBe(true)
+    expect(hasMountBootSlot('old')).toBe(true)
+  })
+
+  it('a hidden frame still waiting queues behind every visible one, however near it is', () => {
+    requestMountBoot('old', 1)
+    requestMountBoot('hiddenWaiting', 2)
+    requestMountBoot('visibleFar', 5000)
+    setMountBootHidden('hiddenWaiting', true)
+    setMountBootHidden('old', true)
+    expect(hasMountBootSlot('visibleFar')).toBe(true)
+    expect(hasMountBootSlot('hiddenWaiting')).toBe(false)
+  })
+
+  it('a frame shown again waits by its own distance once more', () => {
+    requestMountBoot('old', 1)
+    requestMountBoot('a', 2)
+    requestMountBoot('b', 5000)
+    setMountBootHidden('a', true)
+    setMountBootHidden('a', false, 2)
+    setMountBootHidden('old', true)
+    expect(hasMountBootSlot('a')).toBe(true)
+    expect(hasMountBootSlot('b')).toBe(false)
   })
 })

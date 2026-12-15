@@ -14,6 +14,9 @@ export const MOUNT_BOOT_CONCURRENCY = 3
 /** The longest a booting mount holds its slot without saying ready. */
 export const MOUNT_BOOT_TIMEOUT_MS = 8_000
 
+/** a hidden frame's distance: after every visible frame */
+const HIDDEN_DISTANCE = Number.POSITIVE_INFINITY
+
 /** frames waiting for a slot, with their distance from the stage centre (0 = the selection) */
 const waiting = new Map<string, number>()
 /** frames holding a slot: they may render their iframe, and keep it until they stop wanting it */
@@ -52,6 +55,22 @@ function pump() {
 export function requestMountBoot(frameId: string, distance: number): void {
   if (granted.has(frameId)) return
   waiting.set(frameId, distance)
+  pump()
+}
+
+/**
+ * A frame left the visible page (page switch, or hidden). It keeps any iframe it already has, but it must
+ * not starve the page now in view: a booting frame gives its slot back at once, and a waiting one drops
+ * behind every visible frame. Shown again, a waiting frame returns to its own `distance`.
+ */
+export function setMountBootHidden(frameId: string, hidden: boolean, distance = 0): void {
+  if (hidden) {
+    if (waiting.has(frameId)) waiting.set(frameId, HIDDEN_DISTANCE)
+    else if (booting.has(frameId)) finishMountBoot(frameId)
+    pump()
+    return
+  }
+  if (waiting.has(frameId)) waiting.set(frameId, distance)
   pump()
 }
 
