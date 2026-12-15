@@ -11,6 +11,7 @@
  *     blankCellsMax <= max(blankCellsAtRest): a pan never shows more empty frame than the mount shows
  *     when still. Set S4_BLANK_COLOR=#rrggbb to name the colour; the default is the frame viewport's own
  *     computed background, else white. */
+import sharp from 'sharp'
 import { blankCells, parseColor, planPan, summarize, type Rgb } from './lib.ts'
 import { DSF, FRAME, runItem, sleep, type App } from './rig.ts'
 
@@ -78,6 +79,8 @@ void runItem({
       await app.watchLoads()
       const burst: number[] = []
       const stamps: number[] = []
+      /* the frame stays taller than the window and starts at its top, so its on-screen clip holds for the whole pan */
+      const box = await clipOf()
       const boxTop0 = (await app.frameBox()).y
       const t0 = Date.now()
       let travelled = 0
@@ -93,17 +96,40 @@ void runItem({
           await sleep(16)
         }
       }
-      const sampler = async () => {
-        let next = t0
-        while (Date.now() - t0 < SECONDS * 1000) {
-          const wait = next - Date.now()
-          if (wait > 0) await sleep(wait)
-          stamps.push(Date.now() - t0)
-          burst.push(await cells())
-          next = Math.max(next + SAMPLE_MS, Date.now())
-        }
+      /* the compositor's own frames (Page.startScreencast), kept as PNG and read after the pan: a CDP screenshot costs
+       * 0.8 to 1.3 s under load and could not sample at 100 ms, a screencast frame is delivered as it is drawn */
+      const cdp = await app.page.createCDPSession()
+      const frames: { at: number; png: Buffer }[] = []
+      cdp.on('Page.screencastFrame', (f: { data: string; sessionId: number }) => {
+        frames.push({ at: Date.now() - t0, png: Buffer.from(f.data, 'base64') })
+        void cdp.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => undefined)
+      })
+      await cdp.send('Page.startScreencast', {
+        format: 'png',
+        maxWidth: size.width,
+        maxHeight: size.height,
+        everyNthFrame: 1,
+      })
+      await wheel()
+      await cdp.send('Page.stopScreencast').catch(() => undefined)
+      await cdp.detach().catch(() => undefined)
+      /* sample every SAMPLE_MS: the first delivered frame at or after each mark */
+      let mark = 0
+      for (const f of frames) {
+        if (f.at < mark) continue
+        const { data, info } = await sharp(f.png).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+        const k = info.width / size.width
+        const x = Math.round(box.x * k)
+        const y = Math.round(box.y * k)
+        const w = Math.min(Math.round(box.width * k), info.width - x)
+        const h = Math.min(Math.round(box.height * k), info.height - y)
+        const region = Buffer.alloc(w * h * 4)
+        for (let row = 0; row < h; row++)
+          data.copy(region, row * w * 4, ((y + row) * info.width + x) * 4, ((y + row) * info.width + x + w) * 4)
+        burst.push(blankCells({ data: region, width: w, height: h, channels: 4 }, bg.color, CELL_CSS_PX * k))
+        stamps.push(f.at)
+        mark = f.at + SAMPLE_MS
       }
-      await Promise.all([wheel(), sampler()])
       const boxTop1 = (await app.frameBox()).y
       await sleep(1500)
       const atEnd = await cells()

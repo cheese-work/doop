@@ -259,13 +259,13 @@ export async function withMountApp<T>(opts: RigOptions, fn: (app: App) => Promis
               w.__loads = 0
               w.__loadObserver?.disconnect()
               const sel = '[data-testid="neutral-extension-mount"]'
-              const watch = (el: Element) => {
+              /* no named helpers in here: tsx wraps them in __name(), which the page does not have */
+              document.querySelectorAll(sel).forEach((el) => {
                 const tagged = el as Element & { __s4?: boolean }
                 if (tagged.__s4) return
                 tagged.__s4 = true
                 el.addEventListener('load', () => (w.__loads = (w.__loads ?? 0) + 1))
-              }
-              document.querySelectorAll(sel).forEach(watch)
+              })
               /* an iframe that React replaces is a new element, a reload the load listener of the old one never sees */
               w.__loadObserver = new MutationObserver((records) => {
                 for (const r of records)
@@ -273,8 +273,8 @@ export async function withMountApp<T>(opts: RigOptions, fn: (app: App) => Promis
                     if (!(n instanceof Element)) return
                     const found = n.matches(sel) ? [n] : [...n.querySelectorAll(sel)]
                     found.forEach((el) => {
+                      ;(el as Element & { __s4?: boolean }).__s4 = true
                       w.__loads = (w.__loads ?? 0) + 1
-                      watch(el)
                     })
                   })
               })
