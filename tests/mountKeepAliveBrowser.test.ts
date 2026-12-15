@@ -9,6 +9,8 @@ interface Harness {
   seedPages: (a: Frame, b: Frame) => void
   setPage: (id: string) => void
   seedMany: (frames: Frame[]) => void
+  seedTwoPages: (p1: Frame[], p2: Frame[]) => void
+  readyIds: () => string[]
   setHidden: (hidden: boolean) => void
   setMounted: (mounted: boolean) => void
   snapshotSize: (frameId: string, scale: number) => Promise<number | null>
@@ -224,6 +226,34 @@ describe.skipIf(!findBrowserPath())('hidden mount frames stay alive', { timeout:
     expect(boot.framesAtFirstReady).toBe(1)
     expect(await page.evaluate(() => document.querySelectorAll('[data-testid="neutral-extension-mount"]').length)).toBe(
       8,
+    )
+  })
+  it('switching to a page of mounts boots its visible frames within 3 s although the old page never said ready', async () => {
+    /* page 1: three mounts that never say ready (apps that crashed while booting): one holds the only boot slot, two queue.
+       Their ids sort between page 2's (s1 < s1a < s2), so the creation order of the two pages is interleaved */
+    const stuck = ['s1a', 's3a', 's5a'].map((id, i): Frame => ({
+      ...frame(fixtureUrl('neutralMountPage.html') + '?neverReady=1'),
+      id,
+      x: i * 420,
+    }))
+    const showcase = Array.from({ length: 8 }, (_, i) => ({
+      ...frame(fixtureUrl('neutralMountPage.html')),
+      id: `s${i}`,
+      x: i * 420,
+    }))
+    await page.goto(fixtureUrl('neutralMount.html'))
+    await page.waitForFunction(() => typeof (window as unknown as HarnessWindow).mountHarness === 'object')
+    await page.evaluate(
+      (a, b) => (window as unknown as HarnessWindow).mountHarness.seedTwoPages(a, b),
+      stuck as never,
+      showcase as never,
+    )
+    await page.waitForSelector('[data-testid="neutral-extension-mount"]')
+    await page.evaluate(() => (window as unknown as HarnessWindow).mountHarness.setPage('p2'))
+    /* one window of 3 s from the switch, for all eight */
+    await page.waitForFunction(
+      () => (window as unknown as HarnessWindow).mountHarness.readyIds().filter((id) => /^s\d$/.test(id)).length === 8,
+      { timeout: 3000 },
     )
   })
 })

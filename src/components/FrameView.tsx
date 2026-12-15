@@ -400,7 +400,7 @@ export const FrameView = memo(function FrameView({
   if (!hidden && lastVisibleMount !== (mounted || selected)) setLastVisibleMount(mounted || selected)
   const keepMount = mounted || selected || (hidden && lastVisibleMount)
   /* eight Wasm mounts must not all boot at once: a frame renders its iframe when it has a boot slot */
-  const mountSlot = useMountBootSlot(frame, !!mountUrl && keepMount, selected)
+  const mountSlot = useMountBootSlot(frame, !!mountUrl && keepMount, selected, hidden)
   /* a frame released from the keep-alive pool shows its last snapshot until its page has loaded again */
   const [mountLoaded, setMountLoaded] = useState(false)
   const [released] = useState(() => ({ url: getMountSnapshotUrl(frame.id), key: mountSnapshotKey(frame.id) }))
