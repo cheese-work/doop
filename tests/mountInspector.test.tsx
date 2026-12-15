@@ -13,7 +13,7 @@ import {
   resetDesktopLiveSlotsForTests,
   useDesktopLiveSlot,
 } from '../src/components/NeutralMountFrame'
-import { useMountDrafts } from '../src/lib/mountDrafts'
+import { mountSourceKey, useMountDrafts } from '../src/lib/mountDrafts'
 import {
   MOUNT_PROTOCOL,
   applyMountMessage,
@@ -21,6 +21,7 @@ import {
   parseMountMessage,
   registerMountWindow,
   resetMountBridgeForTests,
+  resetMountForReload,
   startMountInlineTextEdit,
   type MountStackCatalog,
   type MountNode,
@@ -477,5 +478,115 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     expect(desktopLiveSlotCount()).toBe(0)
     expect(container.querySelector('[data-testid="mount-crop-tile"]')).toBeNull()
     expect(container.querySelector('[data-testid="screen-space-zoom-tile"]')).toBeNull()
+  })
+})
+
+describe('CHE-12843 Refresh keeps the open component file and its unsent draft in the Code tab', () => {
+  let root: Root
+  let container: HTMLDivElement
+  const post = vi.fn()
+  const CARD = {
+    id: 'card',
+    name: 'Card',
+    sourceFile: 'src/ui/Card.src',
+    line: 12,
+    shared: true,
+    instanceCount: 2,
+    instanceNodeIds: ['card-1', 'card-2'],
+    internalNodeIds: ['card-title'],
+    editableProps: [],
+  }
+  /* the page answers a source request the way a real one does: by node it says the node's own file */
+  const FILES: Record<string, string> = { 'src/ui/Card.src': 'card build 2', 'src/Title.txt': 'title build 2' }
+  const answer = () => {
+    const ask = post.mock.calls
+      .map((c) => c[0] as { type: string; nodeId?: string; filePath?: string })
+      .filter((m) => m.type === 'host:requestSource')
+      .at(-1)!
+    const filePath = ask.filePath ?? 'src/Title.txt'
+    applyMountMessage('f1', {
+      type: 'mount:source',
+      filePath,
+      language: 'text',
+      highlightLine: 1,
+      content: FILES[filePath]!,
+      sha256: 'sha-2',
+      readOnly: false,
+    })
+  }
+  const editor = () => container.querySelector<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')
+  const path = () => container.querySelector('[data-testid="mount-source-path"]')?.textContent ?? ''
+
+  beforeEach(() => {
+    resetMountBridgeForTests()
+    useMountDrafts.getState().reset()
+    post.mockReset()
+    registerMountWindow('f1', { postMessage: post } as unknown as Window)
+    const node = makeNode({ id: 'card-title', name: 'Card title' })
+    useStore.setState({
+      mountFrames: {
+        f1: {
+          ...emptyMountState('https://x.test'),
+          ready: true,
+          revision: 1,
+          nodes: [node],
+          selectedId: 'card-title',
+          selectedNode: node,
+          components: [CARD] as never,
+          componentId: 'card',
+          source: {
+            filePath: 'src/ui/Card.src',
+            language: 'text',
+            content: 'card build 1',
+            highlightLine: 1,
+            sha256: 'sha-1',
+            readOnly: false,
+          },
+        },
+      },
+    })
+    container = document.createElement('div')
+    document.body.append(container)
+    root = createRoot(container)
+  })
+
+  afterEach(() => {
+    act(() => root.unmount())
+    container.remove()
+    useMountDrafts.getState().reset()
+  })
+
+  it('shows the component path and the exact unsent text after the reloaded page answers', async () => {
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <MountInspector frameId="f1" nodeId="card-title" onClose={() => {}} tab="code" onTabChange={() => {}} />
+        </TooltipProvider>,
+      ),
+    )
+    const unsent = 'card build 1\n  an unsent edit, kept exactly'
+    await act(async () => {
+      useMountDrafts.getState().setSourceDraft('f1', 'src/ui/Card.src', unsent)
+    })
+    expect(editor()!.value).toBe(unsent)
+
+    /* Refresh: the page reloads and reports ready again with the new build's component list */
+    await act(async () => {
+      resetMountForReload('f1')
+      applyMountMessage(
+        'f1',
+        parseMountMessage({ protocol: MOUNT_PROTOCOL, type: 'mount:ready', preview: 'p', components: [CARD] })!,
+      )
+    })
+    const asked = post.mock.calls.map((c) => c[0] as { type: string }).filter((m) => m.type === 'host:requestSource')
+    expect(asked.at(-1)).toMatchObject({ filePath: 'src/ui/Card.src' })
+    expect(asked.at(-1)).not.toHaveProperty('nodeId')
+    await act(async () => answer())
+
+    /* the editor stays on the component's file, shows the unsent text and still counts it as unsent */
+    expect(path()).toContain('src/ui/Card.src')
+    expect(editor()!.value).toBe(unsent)
+    expect(useMountDrafts.getState().sources[mountSourceKey('f1', 'src/ui/Card.src')]).toBe(unsent)
+    expect(container.querySelector('[data-testid="mount-tab-code-dirty"]')).not.toBeNull()
   })
 })
