@@ -1,0 +1,189 @@
+import { describe, expect, it } from 'vitest'
+import { computeMountViewportCrop, sameMountViewportCrop, type MountCropInput } from '../src/lib/mountViewportCrop'
+
+/* A frame far bigger than any stage below, so the clamp to the frame never hides the cap rules. */
+const FRAME = { x: 0, y: 0, width: 6000, height: 4000 }
+
+const input = (over: {
+  stage?: { width: number; height: number }
+  dpr?: number
+  zoom: number
+  vx?: number
+  vy?: number
+  frameRect?: MountCropInput['frameRect']
+}): MountCropInput => ({
+  frameRect: over.frameRect ?? FRAME,
+  viewport: { x: over.vx ?? -over.zoom * 700, y: over.vy ?? -over.zoom * 300, zoom: over.zoom },
+  stage: over.stage ?? { width: 1920, height: 1080 },
+  dpr: over.dpr ?? 2,
+})
+
+const capPx = (stage: { width: number; height: number }, dpr: number) =>
+  Math.min(8192, Math.max(3840, Math.ceil(Math.max(stage.width, stage.height) * dpr * 1.3)))
+
+const onGrid = (v: number) => Math.abs(v * 1e4 - Math.round(v * 1e4)) < 1e-6
+
+describe('computeMountViewportCrop geometry table (CHE-13044 S1)', () => {
+  it.each([1.0, 1.001])('sends no crop at zoom %s', (zoom) => {
+    expect(computeMountViewportCrop(input({ zoom }))).toBeNull()
+  })
+
+  it.each([1.01, 1.02])('crops at zoom %s with scale 1.05', (zoom) => {
+    const r = computeMountViewportCrop(input({ zoom }))
+    expect(r).not.toBeNull()
+    expect(r!.scale).toBe(1.05)
+    expect(r!.soft).toBe(false)
+  })
+
+  it('1920 x 1080 at 2 dpr, zoom 16: scale 16, about 140 dp wide, under the 4992 px cap', () => {
+    const r = computeMountViewportCrop(input({ zoom: 16 }))!
+    expect(r.scale).toBe(16)
+    expect(r.width).toBeCloseTo(139.2, 1)
+    expect(r.width * 16 * 2).toBeLessThanOrEqual(4992)
+    expect(r.soft).toBe(false)
+  })
+
+  it('2560 x 1440 at 2 dpr, zoom 1.25: scale 1.25, about 2540 dp, under the 6656 px cap', () => {
+    const stage = { width: 2560, height: 1440 }
+    const r = computeMountViewportCrop(input({ stage, zoom: 1.25 }))!
+    expect(r.scale).toBe(1.25)
+    expect(r.width).toBeGreaterThan(2530)
+    expect(r.width).toBeLessThan(2550)
+    expect(r.width * 1.25 * 2).toBeLessThanOrEqual(capPx(stage, 2))
+    expect(capPx(stage, 2)).toBe(6656)
+  })
+
+  it('2560 x 1440 at 2 dpr, zoom 1.01: scale 1.05 with the full 12% overhang', () => {
+    const stage = { width: 2560, height: 1440 }
+    const r = computeMountViewportCrop(input({ stage, zoom: 1.01 }))!
+    expect(r.scale).toBe(1.05)
+    expect(r.width).toBeCloseTo((2560 / 1.01) * 1.24, 0)
+    expect(r.width * 1.05 * 2).toBeLessThanOrEqual(6656)
+  })
+
+  it('3500 x 2000 at 2 dpr, zoom 1.01: cap 8192, the overhang shrinks first and the scale stays 1.05', () => {
+    const stage = { width: 3500, height: 2000 }
+    const r = computeMountViewportCrop(input({ stage, zoom: 1.01 }))!
+    expect(capPx(stage, 2)).toBe(8192)
+    expect(r.scale).toBe(1.05)
+    expect(r.soft).toBe(false)
+    expect(r.width).toBeGreaterThan(3465.3)
+    expect(r.width).toBeLessThan(3910)
+    expect(r.width * 1.05 * 2).toBeLessThanOrEqual(8192 + 1e-6)
+  })
+
+  it('4400 x 2400 at 2 dpr, zoom 1.2: overhang 0 and a soft scale about 1.12', () => {
+    const stage = { width: 4400, height: 2400 }
+    const r = computeMountViewportCrop(input({ stage, zoom: 1.2 }))!
+    expect(r.soft).toBe(true)
+    expect(r.scale).toBeGreaterThan(1.11)
+    expect(r.scale).toBeLessThan(1.13)
+    expect(r.scale).toBeLessThan(1.2)
+    expect(r.width).toBeCloseTo(4400 / 1.2, 0)
+    expect(r.width * r.scale * 2).toBeLessThanOrEqual(8192 + 1e-6)
+  })
+
+  it('4400 x 2400 at 2 dpr, zoom 1.01: null, the visible part at scale 1 exceeds 8192 px', () => {
+    expect(computeMountViewportCrop(input({ stage: { width: 4400, height: 2400 }, zoom: 1.01 }))).toBeNull()
+  })
+
+  it('returns null when the frame is off the stage', () => {
+    expect(computeMountViewportCrop(input({ zoom: 4, vx: -100000 }))).toBeNull()
+    expect(computeMountViewportCrop(input({ zoom: 4, vy: 100000 }))).toBeNull()
+  })
+
+  it('returns null for non-finite or empty input', () => {
+    expect(computeMountViewportCrop(input({ zoom: Number.NaN }))).toBeNull()
+    expect(computeMountViewportCrop(input({ zoom: 4, frameRect: { x: 0, y: 0, width: 0, height: 10 } }))).toBeNull()
+    expect(computeMountViewportCrop(input({ zoom: 4, stage: { width: 0, height: 10 } }))).toBeNull()
+  })
+
+  it('keeps the invariants over a sweep of zooms, stages and densities', () => {
+    for (const stage of [
+      { width: 1920, height: 1080 },
+      { width: 2560, height: 1440 },
+      { width: 3500, height: 2000 },
+      { width: 4400, height: 2400 },
+    ])
+      for (const dpr of [1, 2, 3])
+        for (const zoom of [1.01, 1.1, 1.5, 2, 3.34, 4, 8, 12.5, 16, 40]) {
+          const r = computeMountViewportCrop(input({ stage, dpr, zoom, vx: -zoom * 700, vy: -zoom * 300 }))
+          if (!r) continue
+          if (!r.soft) expect(r.scale).toBeGreaterThanOrEqual(Math.min(zoom, 16) - 1e-9)
+          expect(r.scale).toBeLessThanOrEqual(16)
+          expect(r.scale).toBeGreaterThanOrEqual(1)
+          expect(Math.max(r.width, r.height) * r.scale * dpr).toBeLessThanOrEqual(capPx(stage, dpr) + 1e-6)
+        }
+  })
+})
+
+describe('computeMountViewportCrop overhang, grid and clamp', () => {
+  const stage = { width: 1000, height: 1000 }
+
+  it('adds 12% of the visible size on each side below 4x', () => {
+    /* zoom 2: the stage shows 500 dp, from frame x 500 */
+    const r = computeMountViewportCrop(input({ stage, dpr: 1, zoom: 2, vx: -1000, vy: -1000 }))!
+    expect(r.x).toBeCloseTo(440, 3)
+    expect(r.y).toBeCloseTo(440, 3)
+    expect(r.width).toBeCloseTo(620, 3)
+    expect(r.height).toBeCloseTo(620, 3)
+  })
+
+  it('adds 8% of the visible size on each side from 4x', () => {
+    /* zoom 4: the stage shows 250 dp, from frame x 500 */
+    const r = computeMountViewportCrop(input({ stage, dpr: 1, zoom: 4, vx: -2000, vy: -2000 }))!
+    expect(r.x).toBeCloseTo(480, 3)
+    expect(r.width).toBeCloseTo(290, 3)
+  })
+
+  it('puts every edge on a 4 dp grid and keeps the visible part inside the crop', () => {
+    const vx = -1234.567
+    const vy = -777.77
+    const zoom = 3.34
+    const r = computeMountViewportCrop(input({ stage, dpr: 1, zoom, vx, vy }))!
+    for (const v of [r.x, r.y, r.width, r.height, r.x + r.width, r.y + r.height]) expect(onGrid(v)).toBe(true)
+    expect(r.x).toBeLessThanOrEqual(-vx / zoom)
+    expect(r.x + r.width).toBeGreaterThanOrEqual((1000 - vx) / zoom)
+  })
+
+  it('clamps the crop to the frame', () => {
+    const r = computeMountViewportCrop(input({ stage, dpr: 1, zoom: 4, vx: 0, vy: 0 }))!
+    expect(r.x).toBe(0)
+    expect(r.y).toBe(0)
+    expect(r.width).toBeCloseTo(270, 3)
+    const small = { x: 0, y: 0, width: 300, height: 200 }
+    const c = computeMountViewportCrop(input({ stage, dpr: 1, zoom: 2, vx: 0, vy: 0, frameRect: small }))!
+    expect(c.x + c.width).toBeLessThanOrEqual(300)
+    expect(c.y + c.height).toBeLessThanOrEqual(200)
+  })
+
+  it('reports the frame size as baseWidth and baseHeight', () => {
+    const frameRect = { x: 40, y: 50, width: 1234, height: 987 }
+    const r = computeMountViewportCrop(input({ stage, dpr: 1, zoom: 3, vx: -150, vy: -150, frameRect }))!
+    expect(r.baseWidth).toBe(1234)
+    expect(r.baseHeight).toBe(987)
+  })
+
+  it('does not put the soft flag on anything but a reduced scale', () => {
+    const r = computeMountViewportCrop(input({ stage, dpr: 1, zoom: 2 }))!
+    expect(r.soft).toBe(false)
+  })
+})
+
+describe('sameMountViewportCrop', () => {
+  const a = { x: 1, y: 2, width: 3, height: 4, scale: 2, baseWidth: 100, baseHeight: 50 }
+
+  it('compares every field including the base size', () => {
+    expect(sameMountViewportCrop(a, { ...a })).toBe(true)
+    expect(sameMountViewportCrop(a, { ...a, baseWidth: 101 })).toBe(false)
+    expect(sameMountViewportCrop(a, { ...a, baseHeight: 51 })).toBe(false)
+    expect(sameMountViewportCrop(a, { ...a, scale: 2.05 })).toBe(false)
+    expect(sameMountViewportCrop(a, { x: 1, y: 2, width: 3, height: 4, scale: 2 })).toBe(false)
+  })
+
+  it('treats two nulls as equal and a null against a crop as different', () => {
+    expect(sameMountViewportCrop(null, null)).toBe(true)
+    expect(sameMountViewportCrop(a, null)).toBe(false)
+    expect(sameMountViewportCrop(null, a)).toBe(false)
+  })
+})

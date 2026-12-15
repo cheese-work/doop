@@ -90,7 +90,7 @@ describe('a live mount frame', () => {
   it('downloads the live PNG from the mount at the chosen scale, never the server or a static render', async () => {
     vi.mocked(requestMountSnapshot).mockResolvedValue(png())
     await downloadFrameExport(mountFrame, 'png', 3)
-    expect(requestMountSnapshot).toHaveBeenCalledWith('mf', 3)
+    expect(requestMountSnapshot).toHaveBeenCalledWith('mf', 3, undefined, 'fullFrame')
     expect(fetch).not.toHaveBeenCalled()
     expect(rasterizeFrame).not.toHaveBeenCalled()
     expect(clicked.map((a) => a.download)).toEqual(['Live screen@3x.png'])
@@ -114,7 +114,7 @@ describe('a live mount frame', () => {
     vi.mocked(requestMountSnapshot).mockResolvedValue(png())
     const { written } = clipboard()
     await copyFramePng(mountFrame)
-    expect(requestMountSnapshot).toHaveBeenCalledWith('mf', 2)
+    expect(requestMountSnapshot).toHaveBeenCalledWith('mf', 2, undefined, 'fullFrame')
     expect(written).toHaveLength(1)
     expect(written[0]!.type).toBe('image/png')
     expect(await written[0]!.text()).toBe('live-png')

@@ -10,6 +10,7 @@ import { MOUNT_META_NAME } from '../../shared/mountApps'
 import type { LayerNode } from './layers'
 import { useStore } from './store'
 import { mountDraftKey, useMountDrafts } from './mountDrafts'
+import { sameMountViewportCrop } from './mountViewportCrop'
 
 export const MOUNT_PROTOCOL = 'doop-mount/v1'
 export const MOUNT_SELECTOR_PREFIX = 'mount:'
@@ -49,14 +50,17 @@ export interface MountStackItem {
   editable: boolean
 }
 
-/** The part of a frame a deep-zoomed mount draws: frame-local design px, whole numbers, inside the frame. */
+/** The part of a frame a zoomed mount draws: frame-local design px on a 4 dp grid, inside the frame. */
 export interface MountViewportCrop {
   x: number
   y: number
   width: number
   height: number
-  /** the settled camera zoom, 4..16 */
+  /** the density to draw at, 1..16 (the settled camera zoom, rounded up to 1/20) */
   scale: number
+  /** the full frame size the rect refers to; both or neither */
+  baseWidth?: number
+  baseHeight?: number
 }
 
 export interface MountEnvState {
@@ -222,6 +226,8 @@ export interface MountFrameState {
   buildId?: string | null
   /** bumped by the toolbar's Refresh: the mount reloads even when its build has not moved */
   reloadNonce?: number
+  /** the crop last posted to the mount; written only by the crop controller, so layout follows what the mount was told */
+  appliedCrop: MountViewportCrop | null
 }
 
 export type MountToHost =
@@ -281,7 +287,7 @@ export type HostToMount =
   | { type: 'host:captureSnapshot'; reqId: string; scale: number }
   /** ask the mount to supersample its backing surface at `scale` (1..4) while keeping 1x CSS layout */
   | { type: 'host:setRenderScale'; scale: number }
-  /** only to a mount that advertises `viewportCrop`: draw just this frame-local rect at `scale` (4..16), or the whole frame on `null` */
+  /** only to a mount that advertises `viewportCrop`: draw just this frame-local rect at `scale` (1..16), or the whole frame on `null` */
   | { type: 'host:setViewportCrop'; crop: MountViewportCrop | null }
 
 const OWNERSHIPS: readonly string[] = ['LOCAL', 'SHARED_COMPONENT', 'REPEATED_INSTANCE', 'SHARED_TOKEN', 'COMPUTED']
@@ -856,6 +862,7 @@ export function emptyMountState(url: string): MountFrameState {
     components: [],
     highlightComponentId: null,
     componentId: null,
+    appliedCrop: null,
   }
 }
 
@@ -1056,17 +1063,21 @@ function base64ToBlob(base64: string, type: string): Blob | null {
   }
 }
 
-/**
- * Ask the live mount for a PNG of what it is showing, at `scale`. Resolves null when the frame has no
- * registered window, the mount reports an error, or it does not answer within `timeoutMs` — the caller
- * decides what to fall back to.
- */
-export function requestMountSnapshot(
-  frameId: string,
-  scale = 1,
-  timeoutMs = MOUNT_SNAPSHOT_TIMEOUT_MS,
-): Promise<Blob | null> {
-  return new Promise((resolve) => {
+/** How a capture treats the frame's live crop (see the crop controller below). */
+export type MountSnapshotMode =
+  /** today's capture: whatever the mount draws now */
+  | 'plain'
+  /** export: take the crop off, capture the whole frame, put the latest wanted crop back */
+  | 'fullFrame'
+  /** keep-alive: wait until the crop clears, then capture */
+  | 'whenUncropped'
+  /** backdrop queue: answer null at once while cropped */
+  | 'skipIfCropped'
+
+/** One capture, asked of the mount now. `cancel` settles it null. */
+function startSnapshot(frameId: string, scale: number, timeoutMs: number) {
+  let cancel: () => void = () => {}
+  const promise = new Promise<Blob | null>((resolve) => {
     const reqId = `snap-${++reqCounter}`
     const timer = setTimeout(() => settle(null), timeoutMs)
     function settle(png: Blob | null) {
@@ -1074,14 +1085,212 @@ export function requestMountSnapshot(
       pendingSnapshots.delete(reqId)
       resolve(png)
     }
+    cancel = () => settle(null)
     pendingSnapshots.set(reqId, { frameId, settle })
     if (!sendToMount(frameId, { type: 'host:captureSnapshot', reqId, scale })) settle(null)
   })
+  return { promise, cancel }
 }
 
+/**
+ * Ask the live mount for a PNG of what it is showing, at `scale`. Resolves null when the frame has no
+ * registered window, the mount reports an error, or it does not answer within `timeoutMs` — the caller
+ * decides what to fall back to. `mode` says what to do while the frame is cropped (default `plain`: nothing).
+ */
+export function requestMountSnapshot(
+  frameId: string,
+  scale = 1,
+  timeoutMs = MOUNT_SNAPSHOT_TIMEOUT_MS,
+  mode: MountSnapshotMode = 'plain',
+): Promise<Blob | null> {
+  if (mode === 'plain') return startSnapshot(frameId, scale, timeoutMs).promise
+  const rec = cropRecord(frameId)
+  if (mode === 'skipIfCropped') {
+    return rec.sent || rec.lease ? Promise.resolve(null) : startSnapshot(frameId, scale, timeoutMs).promise
+  }
+  if (mode === 'whenUncropped') {
+    if (!rec.sent) return startSnapshot(frameId, scale, timeoutMs).promise
+    return new Promise((resolve) => {
+      rec.deferred?.resolve(null)
+      rec.deferred = { scale, timeoutMs, resolve }
+    })
+  }
+  return new Promise((resolve) => {
+    const lease = { scale, timeoutMs, resolve }
+    if (rec.lease) rec.queue.push(lease)
+    else runLease(frameId, rec, lease)
+  })
+}
+
+/* ---- crop controller: one record per frame, the only writer of `appliedCrop` and of `host:setViewportCrop` ---- */
+
+interface CropLease {
+  scale: number
+  timeoutMs: number
+  resolve: (png: Blob | null) => void
+}
+
+interface CropRecord {
+  /** the latest crop the hook asked for */
+  wanted: MountViewportCrop | null
+  /** the last crop posted to the mount */
+  sent: MountViewportCrop | null
+  /** an export capture is in flight: the crop is off on the wire and `wanted` is not posted */
+  lease: { cancel: () => void } | null
+  /** exports waiting for the lease */
+  queue: CropLease[]
+  /** one background capture waiting for the crop to clear */
+  deferred: { scale: number; timeoutMs: number; resolve: (png: Blob | null) => void } | null
+  /** bumped on every reset, so work started before it cannot touch the new state */
+  gen: number
+}
+
+/** Sum of `w x h x scale^2 x dpr^2` over every sent crop stays at or below this (about 192 MB of RGBA). */
+export const MOUNT_CROP_BUDGET_PX = 48_000_000
+
+const cropRecords = new Map<string, CropRecord>()
+
+function cropRecord(frameId: string): CropRecord {
+  let rec = cropRecords.get(frameId)
+  if (!rec) {
+    rec = { wanted: null, sent: null, lease: null, queue: [], deferred: null, gen: 0 }
+    cropRecords.set(frameId, rec)
+  }
+  return rec
+}
+
+const cropDpr = () => {
+  const dpr = (globalThis as { devicePixelRatio?: number }).devicePixelRatio
+  return typeof dpr === 'number' && Number.isFinite(dpr) && dpr > 0 ? dpr : 1
+}
+
+const cropCost = (c: MountViewportCrop) => c.width * c.height * c.scale * c.scale * cropDpr() * cropDpr()
+
+/** A copy with only the wire fields (a geometry result's `soft` flag stays on this side). */
+function wireCrop(c: MountViewportCrop): MountViewportCrop {
+  const out: MountViewportCrop = { x: c.x, y: c.y, width: c.width, height: c.height, scale: c.scale }
+  if (c.baseWidth !== undefined && c.baseHeight !== undefined) {
+    out.baseWidth = c.baseWidth
+    out.baseHeight = c.baseHeight
+  }
+  return out
+}
+
+/** Post a crop (or null) and record it as the sent one. False when the mount has no window. */
+function postCrop(frameId: string, rec: CropRecord, crop: MountViewportCrop | null): boolean {
+  if (!sendToMount(frameId, { type: 'host:setViewportCrop', crop })) return false
+  rec.sent = crop
+  useStore.getState().patchMountFrame(frameId, { appliedCrop: crop })
+  return true
+}
+
+/** A capture waiting for the crop to clear goes out as soon as `sent` is null. */
+function flushDeferred(frameId: string, rec: CropRecord) {
+  const waiting = rec.deferred
+  if (!waiting || rec.sent) return
+  rec.deferred = null
+  void startSnapshot(frameId, waiting.scale, waiting.timeoutMs).promise.then(waiting.resolve)
+}
+
+let reconciling = false
+
+/** Room freed: give frames that still want a crop their turn, the selected one first. */
+function reconcileCrops() {
+  if (reconciling) return
+  reconciling = true
+  try {
+    const selected = useStore.getState().selectedId
+    const ids = [...cropRecords.keys()].sort((a, b) => Number(b === selected) - Number(a === selected))
+    for (const id of ids) applyWantedCrop(id)
+  } finally {
+    reconciling = false
+  }
+}
+
+/** Post the wanted crop if it differs from the sent one. True only when a crop message was posted. */
+function applyWantedCrop(frameId: string): boolean {
+  const rec = cropRecords.get(frameId)
+  if (!rec || rec.lease) return false
+  const st = useStore.getState().mountFrames[frameId]
+  if (!st || !st.capabilities.includes('viewportCrop')) return false
+  const target = rec.wanted
+  if (sameMountViewportCrop(target, rec.sent)) return false
+  if (!target) {
+    if (!postCrop(frameId, rec, null)) return false
+    flushDeferred(frameId, rec)
+    reconcileCrops()
+    return true
+  }
+  const others = [...cropRecords.entries()].filter(([id, r]) => id !== frameId && r.sent)
+  const used = others.reduce((sum, [, r]) => sum + cropCost(r.sent!), 0)
+  const cost = cropCost(target)
+  if (cost > MOUNT_CROP_BUDGET_PX) return false
+  if (used + cost > MOUNT_CROP_BUDGET_PX) {
+    if (useStore.getState().selectedId !== frameId) return false
+    /* the selected frame goes first: others lose their crop (they keep wanting it) until it fits */
+    let total = used
+    for (const [id, r] of others) {
+      if (total + cost <= MOUNT_CROP_BUDGET_PX) break
+      const freed = cropCost(r.sent!)
+      if (postCrop(id, r, null)) {
+        total -= freed
+        flushDeferred(id, r)
+      }
+    }
+    if (total + cost > MOUNT_CROP_BUDGET_PX) return false
+  }
+  return postCrop(frameId, rec, wireCrop(target))
+}
+
+/** Forget a frame's crop state: its window changed or reloaded. Nothing is posted, nothing restored. */
+function resetCropController(frameId: string) {
+  const rec = cropRecords.get(frameId)
+  if (!rec) return
+  const hadCrop = rec.sent !== null
+  rec.gen++
+  rec.wanted = null
+  rec.sent = null
+  const lease = rec.lease
+  rec.lease = null
+  const queued = rec.queue.splice(0)
+  const waiting = rec.deferred
+  rec.deferred = null
+  lease?.cancel()
+  for (const q of queued) q.resolve(null)
+  waiting?.resolve(null)
+  if (hadCrop) {
+    useStore.getState().patchMountFrame(frameId, { appliedCrop: null })
+    reconcileCrops()
+  }
+}
+
+/** Export capture: crop off, capture the whole frame, then put the LATEST wanted crop back. */
+function runLease(frameId: string, rec: CropRecord, lease: CropLease) {
+  const gen = rec.gen
+  rec.lease = { cancel: () => {} }
+  if (rec.sent) postCrop(frameId, rec, null)
+  flushDeferred(frameId, rec)
+  reconcileCrops()
+  const snap = startSnapshot(frameId, lease.scale, lease.timeoutMs)
+  rec.lease.cancel = snap.cancel
+  void snap.promise.then((png) => {
+    if (rec.gen !== gen) {
+      lease.resolve(png)
+      return
+    }
+    rec.lease = null
+    const next = rec.queue.shift()
+    if (next) runLease(frameId, rec, next)
+    else applyWantedCrop(frameId)
+    lease.resolve(png)
+  })
+}
+
+/** The frame's window changed or reloaded (also for the same `WindowProxy`): the crop state starts over. */
 export function registerMountWindow(frameId: string, win: Window | null): void {
   if (win) windows.set(frameId, win)
   else windows.delete(frameId)
+  resetCropController(frameId)
 }
 
 export function sendToMount(frameId: string, msg: HostToMount): boolean {
@@ -1191,19 +1400,39 @@ export function setMountEnv(frameId: string, patch: { theme?: MountTheme; fontSc
   })
 }
 
+const CROP_EDGE_SLACK = 1e-6
+
+const validBase = (c: MountViewportCrop) => {
+  if (c.baseWidth === undefined && c.baseHeight === undefined) return true
+  return (
+    num(c.baseWidth) &&
+    num(c.baseHeight) &&
+    c.baseWidth > 0 &&
+    c.baseHeight > 0 &&
+    c.x + c.width <= c.baseWidth + CROP_EDGE_SLACK &&
+    c.y + c.height <= c.baseHeight + CROP_EDGE_SLACK
+  )
+}
+
 const validCrop = (c: MountViewportCrop) =>
   [c.x, c.y].every((v) => num(v) && v >= 0) &&
   [c.width, c.height].every((v) => num(v) && v > 0) &&
   num(c.scale) &&
   c.scale >= 1 &&
-  c.scale <= 16
+  c.scale <= 16 &&
+  validBase(c)
 
-/** Ask a mount for a deep-zoom crop (or the whole frame on `null`). Fails closed: a mount without `viewportCrop` never gets it. */
+/**
+ * Ask a mount for a crop of the frame (or the whole frame on `null`). Fails closed: a mount without `viewportCrop`
+ * never gets it. The controller keeps the latest ask as `wanted` and posts it unless an export holds the frame or the
+ * 48 MP budget has no room; true only when a message was posted.
+ */
 export function setMountViewportCrop(frameId: string, crop: MountViewportCrop | null): boolean {
   const st = useStore.getState().mountFrames[frameId]
   if (!st || !st.capabilities.includes('viewportCrop')) return false
   if (crop && !validCrop(crop)) return false
-  return sendToMount(frameId, { type: 'host:setViewportCrop', crop })
+  cropRecord(frameId).wanted = crop ? wireCrop(crop) : null
+  return applyWantedCrop(frameId)
 }
 
 /** Control live animation playback when the mount advertises `"playback"`. */
@@ -1447,8 +1676,10 @@ function reloadSourceTarget(
 export function resetMountForReload(frameId: string, patch: Partial<MountFrameState> = {}): void {
   const store = useStore.getState()
   if (!store.mountFrames[frameId]) return
+  resetCropController(frameId)
   store.patchMountFrame(frameId, {
     ...patch,
+    appliedCrop: null,
     ready: false,
     revision: -1,
     nodes: [],
@@ -1699,6 +1930,8 @@ export function resetMountBridgeForTests(): void {
   pendingSource.clear()
   for (const { settle } of [...pendingSnapshots.values()]) settle(null)
   pendingSnapshots.clear()
+  for (const id of [...cropRecords.keys()]) resetCropController(id)
+  cropRecords.clear()
   reqCounter = 0
   useMountDrafts.getState().reset()
 }

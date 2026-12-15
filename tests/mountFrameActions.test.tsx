@@ -114,13 +114,13 @@ const menuItem = (label: string) =>
 
 it('Inspector: Copy as PNG, Export, Copy image URL and Pin as reference all act on the live mount', async () => {
   await act(async () => button('Copy as PNG').click())
-  expect(requestMountSnapshot).toHaveBeenCalledWith('mf', 2)
+  expect(requestMountSnapshot).toHaveBeenCalledWith('mf', 2, undefined, 'fullFrame')
   await vi.waitFor(() => expect(written).toHaveLength(1))
   expect(written[0]!.type).toBe('image/png')
 
   vi.mocked(requestMountSnapshot).mockClear()
   await act(async () => button('Export').click())
-  expect(requestMountSnapshot).toHaveBeenCalledWith('mf', 2)
+  expect(requestMountSnapshot).toHaveBeenCalledWith('mf', 2, undefined, 'fullFrame')
 
   await act(async () => button('Copy image URL').click())
   await vi.waitFor(() => expect(texts).toEqual(['https://doop.test/a/snap.png']))
