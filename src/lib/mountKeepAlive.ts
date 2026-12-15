@@ -1,7 +1,7 @@
 /**
  * Keep-alive for hidden mount frames.
  *
- * Hiding a frame must not unmount a live mount's iframe: that destroys the page's state and makes the
+ * Hiding a frame, or switching to another page, must not unmount a live mount's iframe: that destroys the page's state and makes the
  * next Show reload it from scratch (with its loading shimmer). Instead a hidden mount frame stays
  * mounted, hidden by CSS and paused, for as long as it is among the `MOUNT_KEEP_ALIVE_MAX` most
  * recently hidden. Past that cap the oldest is released, and the last snapshot taken when it was
@@ -11,7 +11,7 @@ import { sendToMount, requestMountSnapshot, setMountPlayback } from './neutralMo
 import { useStore } from './store'
 
 /** The most hidden mount frames that keep a live iframe at once. */
-export const MOUNT_KEEP_ALIVE_MAX = 6
+export const MOUNT_KEEP_ALIVE_MAX = 12
 
 export interface KeepAlivePool {
   /** mount frames that have been on screen this session, so there is a live page to keep */
@@ -66,22 +66,52 @@ export function reduceKeepAlive(
 
 /* ---- snapshots: what stands in for a released frame ---- */
 
-const snapshotUrls = new Map<string, string>()
-
-/** The object URL of the last snapshot taken of this frame, or null. */
-export function getMountSnapshotUrl(frameId: string): string | null {
-  return snapshotUrls.get(frameId) ?? null
+/**
+ * The build revision of a mount frame: its `buildId` and how many times Refresh was pressed. Empty until either
+ * moves, so the first load keeps its plain URLs. Every cached picture of the page (backdrop, snapshot, tile) is
+ * keyed by it, so a new build or a Refresh can never show the old build's picture.
+ */
+export function mountRevOf(frameId: string): string {
+  const st = useStore.getState().mountFrames[frameId]
+  return st && (st.buildId || st.reloadNonce) ? `${st.buildId ?? ''}.${st.reloadNonce ?? 0}` : ''
 }
 
-export function setMountSnapshot(frameId: string, png: Blob): void {
-  const old = snapshotUrls.get(frameId)
-  if (old) URL.revokeObjectURL(old)
-  snapshotUrls.set(frameId, URL.createObjectURL(png))
+/** What a snapshot is a picture of: the page's URL and its build revision. Equal keys mean the same page. */
+export function mountSnapshotKey(frameId: string): string {
+  return `${useStore.getState().mountFrames[frameId]?.url ?? ''}|${mountRevOf(frameId)}`
+}
+
+const snapshots = new Map<string, { key: string; url: string }>()
+
+/** The object URL of the last snapshot taken of this frame's current page and revision, or null. */
+export function getMountSnapshotUrl(frameId: string): string | null {
+  const snap = snapshots.get(frameId)
+  return snap && snap.key === mountSnapshotKey(frameId) ? snap.url : null
+}
+
+/** Keep a snapshot of `key`'s page. A picture of a page that is no longer the frame's current one is dropped. */
+export function setMountSnapshot(frameId: string, png: Blob, key = mountSnapshotKey(frameId)): void {
+  if (key !== mountSnapshotKey(frameId)) return
+  const old = snapshots.get(frameId)
+  if (old) URL.revokeObjectURL(old.url)
+  snapshots.set(frameId, { key, url: URL.createObjectURL(png) })
 }
 
 export function clearMountSnapshots(): void {
-  for (const url of snapshotUrls.values()) URL.revokeObjectURL(url)
-  snapshotUrls.clear()
+  for (const snap of snapshots.values()) URL.revokeObjectURL(snap.url)
+  snapshots.clear()
+}
+
+/**
+ * Take a snapshot of a page that has just said `mount:ready`, so a culled or released frame shows a picture, never a
+ * shimmer. The answer is kept only for the page and revision it was asked of: a build or Refresh that lands while
+ * the capture is in flight makes it late, and it is ignored.
+ */
+export function captureMountSnapshot(frameId: string): void {
+  const key = mountSnapshotKey(frameId)
+  void requestMountSnapshot(frameId, 1).then((png) => {
+    if (png) setMountSnapshot(frameId, png, key)
+  })
 }
 
 /* ---- hide / show ---- */
@@ -96,9 +126,7 @@ export function suspendMountFrame(frameId: string): void {
   if (!st.playback.paused) resumeOnShow.add(frameId)
   if (st.capabilities.includes('playback')) setMountPlayback(frameId, { paused: true })
   else sendToMount(frameId, { type: 'host:setPlayback', paused: true })
-  void requestMountSnapshot(frameId, 1).then((png) => {
-    if (png) setMountSnapshot(frameId, png)
-  })
+  captureMountSnapshot(frameId)
 }
 
 /** The frame is shown again: resume what was playing. Nothing reloads. */

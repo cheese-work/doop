@@ -408,3 +408,52 @@ describe('CHE-12418 framework neutrality', () => {
     expect(bridge.match(forbidden)).toBeNull()
   })
 })
+
+describe('CHE-12843 a reloaded page is asked for the source the Code tab was on', () => {
+  const post = vi.fn()
+  const sourceAsks = () =>
+    post.mock.calls.map((c) => c[0] as Record<string, unknown>).filter((m) => m.type === 'host:requestSource')
+  const ready = (components: unknown) =>
+    parseMountMessage({ protocol: MOUNT_PROTOCOL, type: 'mount:ready', preview: 'p', components })!
+  const seed = (over: Record<string, unknown>) =>
+    useStore.setState({
+      mountFrames: {
+        f1: {
+          ...emptyMountState('https://m.test/app'),
+          ready: true,
+          components: RAW_COMPONENTS.map((c) => ({ ...c })) as MountComponent[],
+          ...over,
+        },
+      },
+    })
+
+  beforeEach(() => {
+    resetMountBridgeForTests()
+    post.mockReset()
+    registerMountWindow('f1', { postMessage: post } as unknown as Window)
+  })
+
+  it('keeps a selection inside the open component on that component’s file, judged by the new list', () => {
+    seed({ selectedId: 'card-title', componentId: 'card', source: { filePath: 'src/ui/Card.src' } })
+    applyMountMessage('f1', ready(RAW_COMPONENTS))
+    expect(sourceAsks()).toEqual([expect.objectContaining({ filePath: 'src/ui/Card.src' })])
+    expect(sourceAsks()[0]).not.toHaveProperty('nodeId')
+  })
+
+  it('follows the component to its new file when the new build moved it', () => {
+    seed({ selectedId: 'card-title', componentId: 'card' })
+    applyMountMessage('f1', ready([{ ...RAW_COMPONENTS[0], sourceFile: 'src/ui/Card2.src' }]))
+    expect(sourceAsks()).toEqual([expect.objectContaining({ filePath: 'src/ui/Card2.src' })])
+  })
+
+  it('asks for the node when the selection is outside any open component, and for the open file with no selection', () => {
+    seed({ selectedId: 'x' })
+    applyMountMessage('f1', ready(RAW_COMPONENTS))
+    expect(sourceAsks().at(-1)).toMatchObject({ nodeId: 'x' })
+    post.mockReset()
+    seed({ selectedId: null, source: { filePath: 'src/Title.txt' } })
+    applyMountMessage('f1', ready(RAW_COMPONENTS))
+    expect(sourceAsks().at(-1)).toMatchObject({ filePath: 'src/Title.txt' })
+    expect(sourceAsks().at(-1)).not.toHaveProperty('nodeId')
+  })
+})

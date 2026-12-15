@@ -450,7 +450,8 @@
         }
       })
       window.pageLoadId = Math.random()
-      var sourceText = 'line one\nTitle line\nButton line\n'
+      /* a test can stage what the next build's source says (the page reloads on a source reset) */
+      var sourceText = sessionStorage.getItem('nextSourceText') || 'line one\nTitle line\nButton line\n'
       var envState = { theme: 'light', fontScale: 1 }
       var playbackState = { paused: false, rate: 1, frameTimeMs: 0 }
       var capsParam = new URLSearchParams(location.search).get('caps')

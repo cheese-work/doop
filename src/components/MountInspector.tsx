@@ -30,6 +30,7 @@ import {
 import { cn } from '@/lib/utils'
 import { LayerKindIcon } from './LayerKindIcon'
 import { MountComponentDrillIn } from './MountComponents'
+import { popOutMountComponent } from '../lib/mountComponents'
 import { PanelBody, PanelClose, PanelHeader, PanelTab, PanelTabPanel, PanelTabs, PanelTabsRoot } from './ui/panel'
 import { Input } from './ui/input'
 import { NumberField, SelectField } from './ui/property-field'
@@ -109,8 +110,9 @@ function ColorPicker({
           className="z-[100] w-56 rounded-control border border-line-soft bg-surface p-3 shadow-float"
         >
           <div
+            data-testid="mount-color-area"
             aria-hidden="true"
-            className="h-28 touch-none rounded-control"
+            className="relative h-28 cursor-crosshair touch-none rounded-control"
             style={{
               background: `linear-gradient(to top, black, transparent), linear-gradient(to right, white, hsl(${h} 100% 50%))`,
             }}
@@ -121,7 +123,17 @@ function ColorPicker({
             onPointerMove={(e) => {
               if (e.buttons) pick(e)
             }}
-          />
+          >
+            <span
+              data-testid="mount-color-indicator"
+              className="pointer-events-none absolute size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1px_rgba(0,0,0,0.55)]"
+              style={{
+                left: `${Math.max(0, Math.min(100, s))}%`,
+                top: `${Math.max(0, Math.min(100, 100 - v))}%`,
+                backgroundColor: HEX.test(value) ? value : '#000000',
+              }}
+            />
+          </div>
           {(
             [
               ['Hue', h, 360],
@@ -169,18 +181,28 @@ function ColorPicker({
 }
 
 function RefusalBadge({
+  frameId,
+  nodeId,
   ownership,
   usedInCount,
   reason,
   unlocked,
   onToggle,
 }: {
+  frameId: string
+  nodeId: string
   ownership: string
   usedInCount: number
   reason: string
   unlocked: boolean
   onToggle: () => void
 }) {
+  const [popping, setPopping] = useState(false)
+  const matchingComponentId = useStore((s) => {
+    const comps = s.mountFrames[frameId]?.components ?? []
+    const hit = comps.find((c) => c.instanceNodeIds.includes(nodeId) || c.internalNodeIds.includes(nodeId))
+    return hit?.id ?? null
+  })
   return (
     <div
       data-testid="mount-refusal-badge"
@@ -194,9 +216,26 @@ function RefusalBadge({
       </div>
       <div className="mt-0.5 text-ink-soft">{reason}</div>
       {ownership === 'SHARED_COMPONENT' && (
-        <Button variant="bare" size="inline" onClick={onToggle}>
-          {unlocked ? 'Lock again' : `Edit shared (updates ${usedInCount} places)`}
-        </Button>
+        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          <Button variant="bare" size="inline" onClick={onToggle}>
+            {unlocked ? 'Lock again' : `Edit shared (updates ${usedInCount} places)`}
+          </Button>
+          {matchingComponentId && (
+            <Button
+              data-testid="mount-refusal-popout"
+              variant="bare"
+              size="inline"
+              disabled={popping}
+              className="text-brand hover:underline"
+              onClick={() => {
+                setPopping(true)
+                void popOutMountComponent(frameId, matchingComponentId).finally(() => setPopping(false))
+              }}
+            >
+              {popping ? 'Popping out…' : 'Pop out to canvas'}
+            </Button>
+          )}
+        </div>
       )}
     </div>
   )
@@ -280,8 +319,11 @@ function PropControl({
 }) {
   const shown = draft ?? String(prop.value)
   /* Esc is the explicit discard: the field goes back to the mount's value */
-  const discardOnEscape = (e: { key: string }) => {
-    if (e.key === 'Escape') onDraft(undefined)
+  const discardOnEscape = (e: { key: string; stopPropagation: () => void }) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation()
+      onDraft(undefined)
+    }
   }
   const testid = `mount-prop-${id}`
   if (prop.kind === 'select' && isSizingMode(id, prop)) {
@@ -535,7 +577,10 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
             onKeyUp={(e) => syncCursor(e.currentTarget)}
             onSelect={(e) => syncCursor(e.currentTarget)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape') useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
+              if (e.key === 'Escape') {
+                e.stopPropagation()
+                useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
+              }
             }}
             onScroll={(e) => {
               const shift = `translateY(${-e.currentTarget.scrollTop}px)`
@@ -684,6 +729,7 @@ function StackSection({
     `${item.name} ${item.summary ?? ''} ${item.sourceRef ?? ''}`.toLowerCase().includes(query.trim().toLowerCase()),
   )
   const ordered = (from: number, to: number) => {
+    if (from < 0 || to < 0 || from === to || from >= items.length || to >= items.length) return
     const next = [...items]
     const [item] = next.splice(from, 1)
     if (!item) return
@@ -1094,6 +1140,8 @@ function Body({
       )}
       {shownRefusal && (
         <RefusalBadge
+          frameId={frameId}
+          nodeId={node.id}
           ownership={shownRefusal.ownership}
           usedInCount={shownRefusal.usedInCount}
           reason={shownRefusal.reason}
@@ -1268,7 +1316,11 @@ export function MountInspector({
 
   return (
     <div data-testid="mount-inspector" className="flex min-h-0 flex-1 flex-col">
-      <PanelTabsRoot value={tab} onValueChange={(v) => onTabChange(v === 'code' ? 'code' : 'design')}>
+      <PanelTabsRoot
+        value={tab}
+        onValueChange={(v) => onTabChange(v === 'code' ? 'code' : 'design')}
+        className="flex min-h-0 flex-1 flex-col"
+      >
         <PanelHeader className="pl-2">
           <PanelTabs>
             <PanelTab value="design" data-testid="mount-tab-design">

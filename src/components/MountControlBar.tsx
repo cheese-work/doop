@@ -18,66 +18,6 @@ function scaleLabel(scale: number): string {
   return `${Number.isInteger(scale) ? scale.toFixed(1) : scale}×`
 }
 
-/**
- * Select / Interact, a compact segmented control: the first cluster of the floating bar above the selected
- * frame. An unselected frame shows nothing (its bar is not drawn).
- */
-export function MountModeToggle({ frameId }: { frameId: string }) {
-  const interact = useStore((s) => s.mountFrames[frameId]?.interact ?? false)
-  const set = (next: boolean) =>
-    useStore
-      .getState()
-      .patchMountFrame(
-        frameId,
-        next ? { interact: true, hoverId: null, hoverBounds: null, inlineEdit: null } : { interact: false },
-      )
-  const seg = (active: boolean) =>
-    cn(
-      'h-5 gap-1 rounded-pill px-2 py-0 text-micro leading-none',
-      active ? 'bg-surface text-ink shadow-ring' : 'text-ink-faint hover:text-ink-soft',
-    )
-  return (
-    <div
-      data-testid="mount-mode-toggle"
-      role="group"
-      aria-label="Canvas mode"
-      className="pointer-events-auto flex h-6 shrink-0 items-center rounded-pill bg-paper-deep/70 p-0.5"
-      onPointerDown={(e) => e.stopPropagation()}
-      onClick={(e) => e.stopPropagation()}
-    >
-      <Button
-        variant="bare"
-        size="inline"
-        data-testid="mount-mode-select"
-        aria-pressed={!interact}
-        className={seg(!interact)}
-        onClick={() => set(false)}
-      >
-        <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
-          <path d="M1 1l5.5 2.2-2.2.9-.9 2.2z" fill="currentColor" />
-        </svg>
-        Select
-      </Button>
-      <Button
-        variant="bare"
-        size="inline"
-        data-testid="mount-mode-interact"
-        aria-pressed={interact}
-        className={seg(interact)}
-        onClick={() => set(true)}
-      >
-        <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true">
-          <path
-            d="M2 4.5V1.5a.8.8 0 011.6 0V4l.4-.1a.7.7 0 011 .5l.1-.1a.7.7 0 011 .6V6a1.5 1.5 0 01-1.5 1.5H4A1.5 1.5 0 012.9 7L1.4 5.3a.6.6 0 01.9-.8z"
-            fill="currentColor"
-          />
-        </svg>
-        Interact
-      </Button>
-    </div>
-  )
-}
-
 /** A hairline between two clusters of the bar. */
 function Divider() {
   return <span data-testid="mount-bar-divider" aria-hidden="true" className="h-4 w-px shrink-0 bg-line-soft" />
@@ -185,8 +125,6 @@ export function MountControlBar({ frameId }: { frameId: string }) {
       onClick={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
     >
-      <MountModeToggle frameId={frameId} />
-      <Divider />
       <BarPopover
         testId="mount-preset-menu"
         label="Width presets"
@@ -378,6 +316,26 @@ export function MountControlBar({ frameId }: { frameId: string }) {
           </BarPopover>
         </>
       )}
+      <Button
+        variant="bare"
+        size="inline"
+        data-testid="mount-refresh"
+        aria-label="Refresh preview"
+        title="Refresh preview"
+        className={iconBtn()}
+        onClick={() => useStore.getState().patchMountFrame(frameId, { reloadNonce: (st.reloadNonce ?? 0) + 1 })}
+      >
+        <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+          <path
+            d="M10 6a4 4 0 11-1.2-2.85M10 1.6v2.2H7.8"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </Button>
       <Button
         variant="bare"
         size="inline"

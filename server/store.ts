@@ -166,6 +166,26 @@ function recordWriter(ctx: WriteContext, canvasId: string, frameId: string, page
   }
 }
 
+/**
+ * Where a new frame's content comes from (CHE-7064 D1.5). Every `createFrame` caller declares it, so typecheck
+ * finds a caller that forgot. `copy` names the pages the content was copied from: the destination page then
+ * inherits their ledger rows, so a copy never launders its authors.
+ */
+export type FrameOrigin = { kind: 'new' } | { kind: 'copy'; sourcePages: persist.PageRef[] }
+
+/** The copier's own row for a page that a copy created (no frame is written yet, so no frame id). */
+function copierRow(ctx: WriteContext, canvasId: string, pageId: string, frameId?: string): PageAuthorInput {
+  return { ...pageAuthorOf(ctx), canvasId, pageId, frameId, source: 'write' }
+}
+
+/** Queue a `copy` row on `dest` for every row of the source pages, after the commit: a rolled-back write leaves
+ *  nothing. Queue it before `recordWriter`, so the source rows are read before the writer joins them. */
+function inheritRows(sources: persist.PageRef[], dest: persist.PageRef, frameId: string) {
+  afterCommit(() => {
+    for (const row of persist.inheritedAuthors(sources, dest, frameId)) persist.appendPageAuthor(row)
+  })
+}
+
 const names = (pages: CanvasPageInfo[]) => pages.map((page) => page.name)
 
 /** A frame as it stands, to put back if the write about to change it is undone. Its html
@@ -577,6 +597,7 @@ class Store {
    * not the welcome tour that happened to sit next to it); `workspaceId`
    * files the copy in a workspace (the caller checks membership). */
   async duplicateCanvas(
+    ctx: WriteContext,
     id: string,
     ownerId: string,
     by: string,
@@ -640,7 +661,12 @@ class Store {
       ...(source.tokenThemes?.length ? { tokenThemes: [...source.tokenThemes] } : {}),
       ...(references?.length ? { references } : {}),
     }
-    await persist.saveCanvasCopy(canvas)
+    /* each page of the copy inherits the rows of the page it came from (page ids carry over), and the copier joins */
+    const authors = canvas.pages!.flatMap((page) => [
+      ...persist.inheritedAuthors([{ canvasId: source.id, pageId: page.id }], { canvasId, pageId: page.id }),
+      copierRow(ctx, canvasId, page.id),
+    ])
+    await persist.saveCanvasCopy(canvas, authors)
     this.canvases.set(canvas.id, canvas)
     this.loaded.set(canvas.id, Date.now())
     for (const frame of frames) this.frameIndex.set(frame.id, canvas.id)
@@ -720,6 +746,10 @@ class Store {
       () => {
         if (this.canvases.get(canvasId) === canvas) assertWritable(ctx, 'copy_page', { canvas, pageIds: [pageId] })
       },
+      () => [
+        ...persist.inheritedAuthors([{ canvasId, pageId }], { canvasId, pageId: page.id }),
+        copierRow(ctx, canvasId, page.id),
+      ],
     )
     if (this.canvases.get(canvasId) !== canvas) return undefined
     /* a page save may have landed during the write: slot the copy after the
@@ -1636,6 +1666,7 @@ class Store {
       rotation?: number
     },
     by: string,
+    origin: FrameOrigin,
   ): Frame | undefined {
     const c = this.canvases.get(canvasId)
     if (!c) return undefined
@@ -1644,6 +1675,7 @@ class Store {
     if (!canvasPages(c).some((page) => page.id === pageId)) return undefined
     assertWritable(ctx, 'create_frame', { canvas: c, pageIds: [pageId], html: input.html })
     const frameId = nanoid(10)
+    if (origin.kind === 'copy') inheritRows(origin.sourcePages, { canvasId, pageId }, frameId)
     recordWriter(ctx, canvasId, frameId, [pageId])
     const frames = pageFrames(c, pageId)
     const now = Date.now()
@@ -1771,14 +1803,15 @@ class Store {
     const designChanged =
       !opts.annotation && DESIGN_KEYS.some((key) => patch[key] !== undefined && patch[key] !== frame[key])
     requireBoundary('store.updateFrame')
-    recordWriter(
-      ctx,
-      frame.canvasId,
-      frame.id,
-      patch.pageId !== undefined
-        ? [framePageId(this.canvases.get(frame.canvasId)!, frame), patch.pageId]
-        : [framePageId(this.canvases.get(frame.canvasId)!, frame)],
-    )
+    const fromPage = framePageId(this.canvases.get(frame.canvasId)!, frame)
+    /* a move carries the source page's history into the destination: read it before the mover joins the source */
+    if (patch.pageId !== undefined && patch.pageId !== fromPage)
+      inheritRows(
+        [{ canvasId: frame.canvasId, pageId: fromPage }],
+        { canvasId: frame.canvasId, pageId: patch.pageId },
+        frame.id,
+      )
+    recordWriter(ctx, frame.canvasId, frame.id, patch.pageId !== undefined ? [fromPage, patch.pageId] : [fromPage])
     const before = inTransaction() ? frameState(frame) : undefined
     /* a frame moved to another page lands in front there, as Figma does */
     if (patch.pageId !== undefined && patch.pageId !== frame.pageId && patch.z === undefined)
@@ -2035,7 +2068,7 @@ class Store {
 
   /** Bring a deleted frame back to its page (an open page, else the ledger, when that page is gone;
    *  NoOpenPageError when neither exists). Undefined when it is not in the trash. */
-  restoreFrame(frameId: string): Frame | undefined {
+  restoreFrame(ctx: WriteContext, frameId: string): Frame | undefined {
     const canvasId = this.deletedIndex.get(frameId)
     const c = canvasId ? this.canvases.get(canvasId) : undefined
     const entry = canvasId ? this.trash.get(canvasId) : undefined
@@ -2049,6 +2082,8 @@ class Store {
     if (!pageId) throw new NoOpenPageError()
     assertPagesOpen(c, [pageId], 'restore_frame')
     requireBoundary('store.restoreFrame')
+    /* the restorer joins the page it returns to; earlier rows stay */
+    recordWriter(ctx, canvasId, frameId, [pageId])
     const before = { pageId: frame.pageId, updatedAt: frame.updatedAt, deletedAt: frame.deletedAt }
     entry.frames = entry.frames.filter((f) => f !== frame)
     this.deletedIndex.delete(frameId)
@@ -2075,6 +2110,7 @@ class Store {
   /** Bring a deleted page back (before Archive) with every deleted frame that
    *  was on it. Undefined when the page is not in the trash. */
   restorePage(
+    ctx: WriteContext,
     canvasId: string,
     pageId: string,
   ): { pages: CanvasPageInfo[]; page: CanvasPageInfo; frames: Frame[] } | undefined {
@@ -2099,8 +2135,10 @@ class Store {
     this.saveCanvasLater(c)
     const frames = entry.frames
       .filter((f) => f.pageId === pageId)
-      .map((f) => this.restoreFrame(f.id))
+      .map((f) => this.restoreFrame(ctx, f.id))
       .filter((f): f is Frame => !!f)
+    /* a restored frame carries the restorer's row; a page with none has no frame to carry it */
+    if (!frames.length) afterCommit(() => persist.savePageAuthors([copierRow(ctx, canvasId, pageId)]))
     return { pages: c.pages, page: restoredPage, frames }
   }
 

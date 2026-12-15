@@ -117,6 +117,7 @@ export const stage = {
   retry: 'Retry',
   replyAskAgent: 'Reply… (@doop to ask the agent)',
   replyEllipsis: 'Reply…',
+  commentFailed: 'That comment did not go through. Your text is kept — try again.',
   replyFailed: 'That reply did not go through — it may be resolved already. Try again.',
   resolve: 'Resolve',
   posting: 'Posting…',

@@ -13,6 +13,7 @@ declare global {
       state: () => { mount?: MountFrameState; selected: { frameId: string; selector: string } | null }
       setZoom: (zoom: number) => void
       setMounted: (mounted: boolean) => void
+      setTool: (tool: 'select' | 'hand') => void
     }
   }
 }
@@ -65,11 +66,11 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     const frame = (await el.contentFrame())!
     return frame.evaluate(fn)
   }
-  /* the frame is selected by a click on its surface: that is what shows its header toggle */
+  /* the frame and its hit node are selected by a click on its surface */
   async function selectFrame() {
     const box = await iframeBox()
     await page.mouse.click(box.x + 60, box.y + 45)
-    await page.waitForSelector('[data-testid="mount-mode-toggle"]')
+    await page.waitForSelector('[data-testid="mount-selection-box"]')
   }
   async function openFrameRow() {
     await page.waitForSelector('[data-row-key="f"]')
@@ -139,26 +140,38 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     expect(Math.abs(sel.w - 200)).toBeLessThan(1.5)
     expect(Math.abs(sel.h - 40)).toBeLessThan(1.5)
     expect(sel.badge).toBe('200 × 40')
-    /* the toggle sits above the frame, outside its surface */
-    const toggle = (await (await page.$('[data-testid="mount-mode-toggle"]'))!.boundingBox())!
-    expect(toggle.y + toggle.height).toBeLessThanOrEqual(box.y)
+    /* unified Select/Hand removes the redundant per-frame header toggle */
+    expect(await page.$('[data-testid="mount-mode-toggle"]')).toBeNull()
   })
 
-  it('shows padding and parent distances when a layer is hovered', async () => {
+  it('shows padding and parent distances for the selected layer and while holding Ctrl on hover', async () => {
     const box = await iframeBox()
     // Keep both moves in the same throttle window, even on a slow CI runner.
     await page.evaluate(() => {
       const now = Date.now()
       Date.now = () => now
     })
-    await page.mouse.move(box.x + 60, box.y + 45)
-    await page.waitForSelector('[data-testid="mount-padding-top"]')
-    expect(await page.$eval('[data-testid="mount-padding-top"]', (el) => el.textContent)).toContain('4 dp')
-    expect(await page.$eval('[data-testid="mount-distance-top"]', (el) => el.textContent)).toContain('30 dp')
+    /* rulers stay hidden on plain hover until Ctrl/Cmd is held or a layer is selected */
+    await page.keyboard.down('Control')
+    try {
+      await page.mouse.move(box.x + 60, box.y + 45)
+      await page.waitForSelector('[data-testid="mount-padding-top"]')
+      expect(await page.$eval('[data-testid="mount-padding-top"]', (el) => el.textContent)).toContain('4 dp')
+      expect(await page.$eval('[data-testid="mount-distance-top"]', (el) => el.textContent)).toContain('30 dp')
+    } finally {
+      await page.keyboard.up('Control')
+    }
+    /* selecting the layer shows its padding/parent guides without needing Ctrl/Cmd */
     await page.mouse.click(box.x + 60, box.y + 45)
     await page.waitForFunction(() => window.mountHarness.state().mount?.selectedId === 'title')
-    await page.mouse.move(box.x + 70, box.y + 130)
-    await page.waitForSelector('[data-testid="mount-distance-selection"]')
+    await page.waitForSelector('[data-testid="mount-padding-top"]')
+    await page.keyboard.down('Control')
+    try {
+      await page.mouse.move(box.x + 70, box.y + 130)
+      await page.waitForSelector('[data-testid="mount-distance-selection"]')
+    } finally {
+      await page.keyboard.up('Control')
+    }
   })
 
   it('dismisses the color picker without selecting the canvas underneath', async () => {
@@ -228,10 +241,10 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     expect(await page.$eval('[data-testid="mount-loading"]', (el) => el.textContent)).toContain('Loading preview')
   })
 
-  it('Interact mode lifts the shield so the live page takes the pointer', async () => {
+  it('Interact mode (Hand tool) lifts the shield so the live page takes the pointer', async () => {
     await selectFrame()
-    await page.click('[data-testid="mount-mode-interact"]')
-    expect(await page.$('[data-testid="mount-pointer-shield"]')).toBeNull()
+    await page.evaluate(() => window.mountHarness.setTool('hand'))
+    await page.waitForFunction(() => !document.querySelector('[data-testid="mount-pointer-shield"]'))
     await mountDoc(() => {
       ;(window as unknown as { clicks: number }).clicks = 0
       document
@@ -242,8 +255,8 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.mouse.click(box.x + 60, box.y + 140) // the button (20..180, 120..168)
     expect(await mountDoc(() => (window as unknown as { clicks: number }).clicks)).toBe(1)
     /* and Select mode takes it back */
-    await page.click('[data-testid="mount-mode-select"]')
-    expect(await page.$('[data-testid="mount-pointer-shield"]')).not.toBeNull()
+    await page.evaluate(() => window.mountHarness.setTool('select'))
+    await page.waitForSelector('[data-testid="mount-pointer-shield"]')
   })
 
   it('clears the hover outline when the pointer leaves the frame and when Interact is chosen (CHE-12284 review P2-1)', async () => {
@@ -253,13 +266,13 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.mouse.move(box.x + box.width + 150, box.y + box.height + 150)
     await page.waitForFunction(() => !document.querySelector('[data-testid="mount-hover-outline"]'))
     expect(await page.evaluate(() => window.mountHarness.state().mount?.hoverId)).toBeNull()
-    /* hover again, then switch to Interact via the toggle */
+    /* hover again, then switch to Interact via unified Hand tool */
     await page.mouse.move(box.x + 60, box.y + 45)
     await page.waitForSelector('[data-testid="mount-hover-outline"]')
     await selectFrame()
     await page.mouse.move(box.x + 60, box.y + 140) // the title is now the pick, so hover the button
     await page.waitForSelector('[data-testid="mount-hover-outline"]')
-    await page.click('[data-testid="mount-mode-interact"]')
+    await page.evaluate(() => window.mountHarness.setTool('hand'))
     await page.waitForFunction(() => !document.querySelector('[data-testid="mount-hover-outline"]'))
     expect(await page.evaluate(() => window.mountHarness.state().mount?.hoverId)).toBeNull()
   })
@@ -347,21 +360,20 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     expect(await hex()).not.toBe('#12')
   })
 
-  it('(CHE-12503) shows the mode toggle only on the selected frame, in the floating glass bar above it', async () => {
+  it('(CHE-12843) unified Select/Hand hides inspection chrome in Hand mode and restores it without reloading', async () => {
     expect(await page.$('[data-testid="mount-mode-toggle"]')).toBeNull()
     await selectFrame()
-    const box = await iframeBox()
-    const toggle = (await (await page.$('[data-testid="mount-mode-toggle"]'))!.boundingBox())!
-    const bar = (await (await page.$('[data-testid="mount-control-bar"]'))!.boundingBox())!
-    /* the toggle is the first cluster of the bar, which floats above the frame's surface */
-    expect(toggle.y + toggle.height).toBeLessThanOrEqual(box.y)
-    expect(toggle.x).toBeGreaterThanOrEqual(bar.x)
-    expect(toggle.x + toggle.width).toBeLessThanOrEqual(bar.x + bar.width)
-    expect(toggle.height).toBeLessThan(28)
-    expect(await page.$('[data-frame-title] [data-testid="mount-mode-toggle"]')).toBeNull()
-    /* deselecting the frame removes it */
+    expect(await page.$('[data-testid="mount-mode-toggle"]')).toBeNull()
+    expect(await page.$('[data-testid="mount-selection-box"]')).not.toBeNull()
+    await page.evaluate(() => window.mountHarness.setTool('hand'))
+    await page.waitForFunction(() => !document.querySelector('[data-testid="mount-selection-box"]'))
+    expect(await page.$('[data-testid="mount-pointer-shield"]')).toBeNull()
+    await page.evaluate(() => window.mountHarness.setTool('select'))
+    await page.waitForSelector('[data-testid="mount-selection-box"]')
+    expect(await page.$('[data-testid="mount-pointer-shield"]')).not.toBeNull()
+    /* deselecting the frame clears the selection box */
     await page.evaluate(() => (window as never as { mountHarness: { deselect: () => void } }).mountHarness.deselect())
-    await page.waitForFunction(() => !document.querySelector('[data-testid="mount-mode-toggle"]'))
+    await page.waitForFunction(() => !document.querySelector('[data-testid="mount-selection-box"]'))
   })
 
   it('(CHE-12503) leads the frame title and the Layers row with the Compose cube, no trailing badge', async () => {
@@ -498,17 +510,38 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     )
     await page.click('[data-testid="mount-source-reset"]')
     await page.click('[data-testid="mount-source-reset-confirm"]')
+    /* the reloaded build's editor is there, and holds exactly the original text: no editor at all is a failure */
     await page.waitForFunction(
-      (expected: string) =>
+      () =>
         (document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value ===
-        expected,
-      { timeout: 20_000 },
-      baseline,
+        'line one\nTitle line\nButton line\n',
     )
     expect(await mountDoc(() => JSON.parse(sessionStorage.getItem('lastSourceReset')!))).toMatchObject({
       type: 'host:reset',
       filePath: 'src/Title.txt',
     })
+  })
+
+  it('shows the new build’s source in the open Code tab after the mount reloads', async () => {
+    await selectFrame()
+    await page.click('[data-testid="mount-tab-code"]')
+    await page.waitForFunction(
+      () =>
+        (document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value ===
+        'line one\nTitle line\nButton line\n',
+    )
+    /* the next build says something else; a reset reloads the page as a new build would */
+    await page.click('[data-testid="mount-source-editor"]')
+    await page.keyboard.type(' unsent')
+    await mountDoc(() => sessionStorage.setItem('nextSourceText', 'new build\nTitle line v2\nButton line v2\n'))
+    await page.click('[data-testid="mount-source-reset"]')
+    await page.click('[data-testid="mount-source-reset-confirm"]')
+    await page.waitForFunction(
+      () =>
+        (document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value ===
+        'new build\nTitle line v2\nButton line v2\n',
+    )
+    await mountDoc(() => sessionStorage.removeItem('nextSourceText'))
   })
 
   it('widens the code inspector and gives the editor room', async () => {

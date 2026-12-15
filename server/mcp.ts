@@ -2,6 +2,8 @@ import { env } from './env.ts'
 import { resolveAgentBrand } from '../shared/agentBrand.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
 import { SourceRefSchema } from '../shared/comments.ts'
+import { DEFAULT_COMPILE_TOOL_NAME, extraCompileToolNames, registerMountCompileTool } from './mountCompile.ts'
+import { fetchMountedApps, MOUNT_FRAME_DEFAULT_SIZE, mountFrameFromInput } from './mountFrames.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
@@ -1255,7 +1257,7 @@ export function buildMcpServer(
     {
       title: 'Read comments',
       description:
-        'Read comments and replies on a canvas, newest first, including author, text, parentId thread links, optional sourceRef native source location, and claim/failure/resolution metadata. An element comment carries its frameId, its elementId (the data-doop-id attribute of the element in the frame HTML) and an HTML snippet from when it was left; a comment on a frame as a whole has no elementId and x, y (design px from the frame top-left) where it was left; a canvas comment is pinned to a point on the canvas instead and carries pageId, x and y (world coordinates) with no frame. Includes resolved comments by default so complete conversations remain readable; set include_resolved to false for unresolved comments only. Returns the retained comment history (up to 100 entries per canvas), not an archive. Reading does not claim feedback or comments, or mark them resolved.',
+        'Read comments and replies on a canvas, newest first, including author, text, parentId thread links, optional sourceRef native source location, optional annotation (how a designer drew the comment onto a mount frame, in frame design px, see below), and claim/failure/resolution metadata. An element comment carries its frameId, its elementId (the data-doop-id attribute of the element in the frame HTML) and an HTML snippet from when it was left; a comment on a frame as a whole has no elementId and x, y (design px from the frame top-left) where it was left; a canvas comment is pinned to a point on the canvas instead and carries pageId, x and y (world coordinates) with no frame. An annotation has kind "layer" (the designer selected one layer: nodeId, label, bounds, sourceRef = its Kotlin file:line), "rect" (a box drawn over a region: rect {x,y,width,height} plus overlappingNodes, every layer the box touches, each with nodeId, name and sourceRef) or "arrow" (an arrow from `from` to `to`: targetNode is the deepest layer at the tip, with nodeId, name and sourceRef). Read overlappingNodes / targetNode.sourceRef to find the Kotlin the designer means; the coordinates are exact. Includes resolved comments by default so complete conversations remain readable; set include_resolved to false for unresolved comments only. Returns the retained comment history (up to 100 entries per canvas), not an archive. Reading does not claim feedback or comments, or mark them resolved.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -1936,7 +1938,9 @@ export function buildMcpServer(
       const targetPageId = pageId ?? defaultWritePageId(target)
       if (!targetPageId) return err(NO_OPEN_PAGE)
       await warmReconEvidence(target, targetPageId, writeContextFor(actor))
-      const frame = actions.createFrame(canvas_id, { name, pageId: targetPageId, html, x, y, width, height }, actor)
+      const frame = actions.createFrame(canvas_id, { name, pageId: targetPageId, html, x, y, width, height }, actor, {
+        kind: 'new',
+      })
       if (!frame) return noCanvas(canvas_id)
       const canvas = store.getCanvas(canvas_id)
       const summary = {
@@ -2494,6 +2498,118 @@ export function buildMcpServer(
       } catch (e) {
         return err(e instanceof Error ? e.message : 'background search failed')
       }
+    },
+  )
+
+  /* the gate under its neutral name, and under any name the deployment configures for an integration's skills */
+  for (const name of [DEFAULT_COMPILE_TOOL_NAME, ...extraCompileToolNames(env.MOUNT_COMPILE_TOOL_NAMES)])
+    registerMountCompileTool(server, { err, text }, { name })
+
+  server.registerTool(
+    'list_mounted_apps',
+    {
+      title: 'List mounted apps',
+      description:
+        "List the app branches published on this server's mount host, as { app, branch, mountUrl, updatedAt }. Pass a mountUrl to upsert_mount_frame to put that screen on a canvas. Fails closed: with no mount host configured (MOUNT_UPSTREAM_URL), or one that cannot be reached, this is an error, not an empty list.",
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      inputSchema: {},
+    },
+    async () => {
+      const result = await fetchMountedApps({
+        upstreamUrl: env.MOUNT_UPSTREAM_URL,
+        timeoutMs: env.MOUNT_UPSTREAM_TIMEOUT_MS,
+      })
+      if (result.kind === 'unavailable') return err(result.message)
+      return text({
+        ok: true,
+        apps: result.apps,
+        ...(result.apps.length === 0
+          ? { note: 'Nothing is published on the mount host yet: push a design branch and wait for it to build.' }
+          : {}),
+      })
+    },
+  )
+
+  server.registerTool(
+    'upsert_mount_frame',
+    {
+      title: 'Put a mounted screen on a canvas',
+      _meta: previewToolMeta('Mounting the screen…', 'Screen mounted'),
+      description:
+        'Create, or update, a frame that shows a hosted app screen live. mountUrl is a same-origin path under /api/mounts/ (take it from list_mounted_apps); anything else is refused. Without frameId a new frame is created each call (default 390x844, auto-placed unless x/y are given), so do not retry a call that succeeded; with frameId that frame is retitled, repointed, moved and resized in place, and its HTML is replaced. screen picks the screen inside the app (adds ?screen=).',
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+      inputSchema: {
+        canvasId: z.string(),
+        pageId: z.string().optional().describe('Target page from get_canvas; defaults to the first open page'),
+        frameId: z.string().optional().describe('Update this mount frame instead of creating one'),
+        title: z.string().trim().min(1).max(200).describe('Frame title, e.g. "Cart"'),
+        mountUrl: z.string().describe('A same-origin /api/mounts/… path, e.g. /api/mounts/apps/<app>/<branch>/'),
+        screen: z.string().max(200).optional().describe('Screen inside the app, sent as ?screen='),
+        width: z.number().positive().optional().describe('Default 390'),
+        height: z.number().positive().optional().describe('Default 844'),
+        x: z.number().optional(),
+        y: z.number().optional(),
+        agent_name: agentName.optional(),
+      },
+    },
+    async ({ canvasId, pageId, frameId, title, mountUrl, screen, width, height, x, y, agent_name }) => {
+      const canvas = canvasFor(canvasId, 'edit')
+      if (!canvas) return noCanvas(canvasId)
+      const built = mountFrameFromInput({ mountUrl, screen })
+      if (!built.ok) return err(built.error)
+      const actor = actorFrom(agent_name)
+      let frame: Frame | undefined
+      if (frameId === undefined) {
+        const targetPageId = pageId ?? defaultWritePageId(canvas)
+        if (!targetPageId) return err(NO_OPEN_PAGE)
+        try {
+          frame = actions.createFrame(
+            canvasId,
+            {
+              name: title,
+              pageId: targetPageId,
+              html: built.html,
+              x,
+              y,
+              width: width ?? MOUNT_FRAME_DEFAULT_SIZE.width,
+              height: height ?? MOUNT_FRAME_DEFAULT_SIZE.height,
+            },
+            actor,
+            { kind: 'new' },
+          )
+        } catch (e) {
+          return refusalOf(e)
+        }
+        if (!frame) return noCanvas(canvasId)
+      } else {
+        const current = store.getFrame(frameId)
+        if (!current || current.canvasId !== canvasId) return err(`no frame ${frameId} on canvas ${canvasId}`)
+        try {
+          const moved = updateFrameMeta(canvas, frameId, { name: title, pageId, x, y, width, height }, actor)
+          if (!moved.ok) return err(moved.error)
+          frame = actions.updateFrame(frameId, { html: built.html }, actor, { replace: true })
+        } catch (e) {
+          return refusalOf(e)
+        }
+        if (!frame) return noFrame(frameId)
+      }
+      return withPreview(
+        withFeedback(
+          text({
+            ok: true,
+            created: frameId === undefined,
+            mountUrl: built.mountUrl,
+            frame: frameSummary(frame),
+            ...(frameId === undefined && actions.wasRelocated(frame)
+              ? { placement: `the requested position would overlap another frame; placed at ${frame.x},${frame.y}` }
+              : {}),
+          }),
+          frame.canvasId,
+          actor,
+        ),
+        frame.canvasId,
+        [frame],
+      )
     },
   )
 

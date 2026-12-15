@@ -682,13 +682,19 @@ export const api = {
       pages: import('../../shared/types').CanvasPageInfo[]
       frames: Frame[]
     }>(`/api/canvases/${canvasId}/pages/${pageId}/duplicate`, { method: 'POST' }),
-  createFrame: (canvasId: string, input: Partial<Frame> & { name: string }) =>
+  /** `copiedFrom` names the pages the content was copied from (a paste or a duplicate), so the server can carry their authors over */
+  createFrame: (
+    canvasId: string,
+    input: Partial<Frame> & { name: string },
+    copiedFrom?: { canvasId: string; pageId: string }[],
+  ) =>
     req<Frame>(`/api/canvases/${canvasId}/frames`, {
       method: 'POST',
       body: JSON.stringify({
         pageId:
           useStore.getState().canvas?.id === canvasId ? (useStore.getState().activePageId ?? undefined) : undefined,
         ...input,
+        ...(copiedFrom?.length ? { copiedFrom } : {}),
         actor: actor(),
       }),
     }),
@@ -950,6 +956,8 @@ export const api = {
       y: number
       elementOrigin?: { x: number; y: number }
       sourceRef?: import('../../shared/types').SourceRef
+      /** how it was drawn onto a mount frame: a layer, a rectangle or an arrow */
+      annotation?: import('../../shared/types').CommentAnnotation
     },
   ) => req<ElementComment>(`/api/frames/${frameId}/comments`, { method: 'POST', body: JSON.stringify(input) }),
   /** the stable id of the element a positional selector names, stamped into the frame if needed */

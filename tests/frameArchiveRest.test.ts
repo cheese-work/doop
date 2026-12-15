@@ -13,7 +13,7 @@ import { Client, startServer, type Server } from './harness.ts'
 
 vi.mock('../server/db/persist.ts', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
-  return Object.fromEntries(Object.keys(actual).map((key) => [key, () => {}]))
+  return { ...Object.fromEntries(Object.keys(actual).map((key) => [key, () => {}])), inheritedAuthors: () => [] }
 })
 vi.mock('../server/resident.ts', () => ({ onFeedback: () => {} }))
 vi.mock('../server/distill.ts', () => ({ onDecision: () => {} }))
@@ -182,7 +182,13 @@ describe('archive_frames over MCP', () => {
       frames: [],
     }
     store.init([canvas])
-    const frame = store.createFrame(systemContext(), 'mcp-c1', { name: 'Hero', html: '<h1>a</h1>', pageId: 'p1' }, 'T')!
+    const frame = store.createFrame(
+      systemContext(),
+      'mcp-c1',
+      { name: 'Hero', html: '<h1>a</h1>', pageId: 'p1' },
+      'T',
+      { kind: 'new' },
+    )!
 
     const mcp = buildMcpServer('Owner', 'owner-1')
     const client = new McpClient({ name: 'archive-test', version: '1.0.0' })

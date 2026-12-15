@@ -29,6 +29,7 @@ import { readViewOptions, writeViewOptions, type ViewOption, type ViewOptions } 
 import type { ThemeMode, TokenPayload } from './externalRendererContract'
 import type { ExternalRendererFrameState } from './externalRendererUi'
 import type { MountFrameState } from './neutralMountBridge'
+import type { AnnotationGesture } from './mountAnnotations'
 
 export type ExternalRendererStatus =
   'idle' | 'loading_catalog' | 'connecting' | 'connected' | 'stale' | 'error' | 'unavailable'
@@ -109,6 +110,11 @@ interface State {
    *  holds it, in world px — CanvasComments draws the ghost there, above
    *  every frame, while the pin itself hides */
   commentDrag: { id: string; x: number; y: number } | null
+  /** a rectangle drawn over a mount frame (CanvasDrawing) asking that frame to open its annotation composer */
+  mountAnnotationRequest: { frameId: string; gesture: AnnotationGesture } | null
+  /** the mount frame holding an unsent annotation note (active, or set aside behind a thread or a
+   *  deselect). One note at a time: a gesture on any other frame brings this one back instead. */
+  heldDraftFrameId: string | null
   /** the element properties panel is showing — opened by a pick (a click on
    *  the frame surface or a Layers row), it then follows whatever element is
    *  selected until it is closed */
@@ -136,6 +142,8 @@ interface State {
   selectedGuideId: string | null
   /** ⌘Y — frames drawn as outlines, fills off; nothing is saved */
   outlines: boolean
+  /** the Insert Mounted Screen picker (CHE-12926) is open */
+  mountPickerOpen: boolean
   /** ⌥L asks the Layers panel to fold every row; it watches the stamp */
   layersCollapseAt: number
   connected: boolean
@@ -283,6 +291,15 @@ interface State {
   setSelectedElement(el: { frameId: string; selector: string } | null): void
   setHoveredLayer(el: { frameId: string; selector: string } | null): void
   setCommentDrag(drag: { id: string; x: number; y: number } | null): void
+  requestMountAnnotation(request: { frameId: string; gesture: AnnotationGesture } | null): void
+  /** a frame reports that it holds (or no longer holds) an unsent annotation note */
+  setHeldDraft(frameId: string, held: boolean): void
+  /** true when another frame holds an unsent note; that frame is selected again so the note is in
+   *  front of the designer, and the caller drops its gesture */
+  refocusHeldDraft(forFrameId: string): boolean
+  /** true while any frame, this one included, holds an unsent note: a way to start another note
+   *  (a frame title) is closed. Another holder is selected again so its note is in front. */
+  draftHeldFor(forFrameId: string): boolean
   /** an element picked by the user — on the frame surface or in the Layers
    *  rail: selects it and opens its properties panel; picking nothing clears
    *  the selection and closes the panel */
@@ -304,6 +321,7 @@ interface State {
   toggleRulers(): void
   toggleViewOption(name: ViewOption): void
   toggleOutlines(): void
+  setMountPickerOpen(open: boolean): void
   requestCollapseLayers(): void
   selectGuide(id: string | null): void
   /** add or move (guide set) or remove (null) a ruler guide on the open canvas */
@@ -383,6 +401,8 @@ export const useStore = create<State>((set, get) => ({
   selectedElements: [],
   hoveredLayer: null,
   commentDrag: null,
+  mountAnnotationRequest: null,
+  heldDraftFrameId: null,
   elementPanelOpen: false,
   layersOpen: readLayersOpen(),
   /** the person hid the Inspector: selecting something does not bring it back (kept across reloads) */
@@ -396,6 +416,7 @@ export const useStore = create<State>((set, get) => ({
   viewOptions: readViewOptions(),
   selectedGuideId: null,
   outlines: false,
+  mountPickerOpen: false,
   layersCollapseAt: 0,
   connected: false,
   canvasNotFound: false,
@@ -762,6 +783,29 @@ export const useStore = create<State>((set, get) => ({
   openCtxMenu: (ctxMenu) => set({ ctxMenu }),
   closeCtxMenu: () => set({ ctxMenu: null }),
   setCommentDrag: (commentDrag) => set({ commentDrag }),
+  requestMountAnnotation: (mountAnnotationRequest) => set({ mountAnnotationRequest }),
+  setHeldDraft: (frameId, held) =>
+    set((s) =>
+      held
+        ? s.heldDraftFrameId === frameId
+          ? s
+          : { heldDraftFrameId: frameId }
+        : s.heldDraftFrameId === frameId
+          ? { heldDraftFrameId: null }
+          : s,
+    ),
+  refocusHeldDraft: (forFrameId) => {
+    const holder = get().heldDraftFrameId
+    if (!holder || holder === forFrameId) return false
+    get().select(holder)
+    return true
+  },
+  draftHeldFor: (forFrameId) => {
+    const holder = get().heldDraftFrameId
+    if (!holder) return false
+    if (holder !== forFrameId) get().select(holder)
+    return true
+  },
   setHoveredLayer: (hoveredLayer) =>
     set((s) =>
       s.hoveredLayer?.frameId === hoveredLayer?.frameId && s.hoveredLayer?.selector === hoveredLayer?.selector
@@ -847,6 +891,7 @@ export const useStore = create<State>((set, get) => ({
       setOutlines(!s.outlines)
       return { outlines: !s.outlines }
     }),
+  setMountPickerOpen: (mountPickerOpen) => set({ mountPickerOpen }),
   requestCollapseLayers: () => set({ layersCollapseAt: Date.now() }),
   toggleViewOption: (name) =>
     set((s) => {
@@ -973,6 +1018,6 @@ export function canCommentOpenCanvas(s: Pick<State, 'canvas'>): boolean {
 /** Select, Hand and the Comment tool for commenters; every tool for editors. */
 export function toolAllowed(tool: Tool, role: CanvasRole): boolean {
   if (isDrawingTool(tool)) return roleAllows(role, 'edit')
-  if (tool === 'comment') return roleAllows(role, 'comment')
+  if (tool === 'comment' || tool === 'arrow') return roleAllows(role, 'comment')
   return true
 }

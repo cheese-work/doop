@@ -620,7 +620,9 @@ function writeNewMain(
      for it) does not stay behind */
   return transaction(() => {
     const pageId = componentsPageId(canvasId, actor)
-    const frame = actions.createFrame(canvasId, { name: def.name, pageId, width, height, html: '' }, actor)
+    const frame = actions.createFrame(canvasId, { name: def.name, pageId, width, height, html: '' }, actor, {
+      kind: 'new',
+    })
     if (!frame) fail('canvas not found')
     actions.updateFrame(frame.id, { html: mainFrameDoc(def, root, rawCss) }, actor)
     return store.getFrame(frame.id) ?? frame
