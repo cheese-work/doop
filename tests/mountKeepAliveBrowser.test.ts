@@ -229,8 +229,12 @@ describe.skipIf(!findBrowserPath())('hidden mount frames stay alive', { timeout:
     )
   })
   it('switching to a page of mounts boots its visible frames within 3 s although the old page never said ready', async () => {
-    /* page 1: a mount that never says ready (an app that crashed while booting), so it holds the only boot slot */
-    const stuck: Frame = { ...frame(fixtureUrl('neutralMountPage.html') + '?neverReady=1'), id: 'stuck' }
+    /* page 1: three mounts that never say ready (apps that crashed while booting): one holds the only boot slot, two queue */
+    const stuck = ['stuck0', 'stuck1', 'stuck2'].map((id, i): Frame => ({
+      ...frame(fixtureUrl('neutralMountPage.html') + '?neverReady=1'),
+      id,
+      x: i * 420,
+    }))
     const showcase = Array.from({ length: 8 }, (_, i) => ({
       ...frame(fixtureUrl('neutralMountPage.html')),
       id: `s${i}`,
@@ -240,18 +244,12 @@ describe.skipIf(!findBrowserPath())('hidden mount frames stay alive', { timeout:
     await page.waitForFunction(() => typeof (window as unknown as HarnessWindow).mountHarness === 'object')
     await page.evaluate(
       (a, b) => (window as unknown as HarnessWindow).mountHarness.seedTwoPages(a, b),
-      [stuck] as never,
+      stuck as never,
       showcase as never,
     )
     await page.waitForSelector('[data-testid="neutral-extension-mount"]')
     await page.evaluate(() => (window as unknown as HarnessWindow).mountHarness.setPage('p2'))
-    await page.waitForFunction(
-      () => {
-        const ready = (window as unknown as HarnessWindow).mountHarness.readyIds()
-        return ready.filter((id) => id.startsWith('s')).length >= 1
-      },
-      { timeout: 3000 },
-    )
+    /* one window of 3 s from the switch, for all eight */
     await page.waitForFunction(
       () =>
         (window as unknown as HarnessWindow).mountHarness.readyIds().filter((id) => id.startsWith('s')).length === 8,

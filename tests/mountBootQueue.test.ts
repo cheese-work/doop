@@ -7,10 +7,13 @@ import {
   hasMountBootSlot,
   requestMountBoot,
   resetMountBootForTests,
+  HIDDEN_DISTANCE,
   setMountBootHidden,
 } from '../src/lib/mountBootQueue'
 
 const ids = Array.from({ length: 8 }, (_, i) => `m${i}`)
+/** the queue hands a hidden frame's slot on in a microtask */
+const flush = () => Promise.resolve()
 const granted = () => ids.filter(hasMountBootSlot)
 
 describe('mount boot queue', () => {
@@ -71,33 +74,56 @@ describe('mount boot queue: a page switch', () => {
     vi.useRealTimers()
   })
 
-  it('a hidden frame still booting gives its slot to the visible page, and keeps its right to render', () => {
+  it('a hidden frame still booting gives its slot to the visible page, and keeps its right to render', async () => {
     requestMountBoot('old', 1)
     requestMountBoot('new', 2)
     expect(hasMountBootSlot('new')).toBe(false)
     setMountBootHidden('old', true)
+    await flush()
     expect(hasMountBootSlot('new')).toBe(true)
     expect(hasMountBootSlot('old')).toBe(true)
   })
 
-  it('a hidden frame still waiting queues behind every visible one, however near it is', () => {
+  it('a hidden frame still waiting queues behind every visible one, however near it is', async () => {
     requestMountBoot('old', 1)
     requestMountBoot('hiddenWaiting', 2)
     requestMountBoot('visibleFar', 5000)
     setMountBootHidden('hiddenWaiting', true)
     setMountBootHidden('old', true)
+    await flush()
     expect(hasMountBootSlot('visibleFar')).toBe(true)
     expect(hasMountBootSlot('hiddenWaiting')).toBe(false)
   })
 
-  it('a frame shown again waits by its own distance once more', () => {
+  it('a frame shown again waits by its own distance once more', async () => {
     requestMountBoot('old', 1)
     requestMountBoot('a', 2)
     requestMountBoot('b', 5000)
     setMountBootHidden('a', true)
     setMountBootHidden('a', false, 2)
     setMountBootHidden('old', true)
+    await flush()
     expect(hasMountBootSlot('a')).toBe(true)
     expect(hasMountBootSlot('b')).toBe(false)
+  })
+
+  it('a hidden waiter is never granted the free slot, so the incoming page gets it at once', async () => {
+    /* page 1: three never-ready mounts, created in this order; page 2 enqueues after the switch has hidden them */
+    ;['o0', 'o1', 'o2'].forEach((id, i) => requestMountBoot(id, 1 + i))
+    ;['o0', 'o1', 'o2'].forEach((id) => setMountBootHidden(id, true))
+    await flush()
+    expect(hasMountBootSlot('o1')).toBe(false)
+    expect(hasMountBootSlot('o2')).toBe(false)
+    requestMountBoot('in0', 1)
+    expect(hasMountBootSlot('in0')).toBe(true)
+    vi.advanceTimersByTime(MOUNT_BOOT_TIMEOUT_MS)
+    expect(hasMountBootSlot('o1')).toBe(false)
+  })
+
+  it('a frame requested while hidden waits until it is shown', () => {
+    requestMountBoot('h', HIDDEN_DISTANCE)
+    expect(hasMountBootSlot('h')).toBe(false)
+    setMountBootHidden('h', false, 3)
+    expect(hasMountBootSlot('h')).toBe(true)
   })
 })

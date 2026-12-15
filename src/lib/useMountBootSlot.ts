@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import type { Frame } from '../../shared/types'
 import {
+  HIDDEN_DISTANCE,
   finishMountBoot,
   forgetMountBoot,
   hasMountBootSlot,
@@ -24,14 +25,14 @@ function distanceFromCentre(frame: Frame, selected: boolean): number {
  * Whether this mount frame may render its iframe yet (see mountBootQueue). `want` is false for a frame
  * that holds no iframe (culled, hidden past the pool): it gives its place back. The slot is freed once
  * the page says `mount:ready`. A `hidden` frame (hidden, or on another page) never holds one up: it gives
- * a slot it has back and queues behind the visible frames, so a page switch boots the page in view.
+ * a slot it has back and waits for no slot until it is shown again, so a page switch boots the page in view.
  */
 export function useMountBootSlot(frame: Frame, want: boolean, selected: boolean, hidden: boolean): boolean {
   useSyncExternalStore(subscribeMountBoot, mountBootVersion)
   const ready = useStore((s) => s.mountFrames[frame.id]?.ready ?? false)
   useEffect(() => {
     if (!want) return
-    requestMountBoot(frame.id, distanceFromCentre(frame, selected))
+    requestMountBoot(frame.id, hidden ? HIDDEN_DISTANCE : distanceFromCentre(frame, selected))
     return () => forgetMountBoot(frame.id)
     // the frame's box only orders the queue: a move must not re-queue a booted frame
     // eslint-disable-next-line react-hooks/exhaustive-deps

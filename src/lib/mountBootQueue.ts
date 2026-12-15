@@ -14,8 +14,8 @@ export const MOUNT_BOOT_CONCURRENCY = 3
 /** The longest a booting mount holds its slot without saying ready. */
 export const MOUNT_BOOT_TIMEOUT_MS = 8_000
 
-/** a hidden frame's distance: after every visible frame */
-const HIDDEN_DISTANCE = Number.POSITIVE_INFINITY
+/** a hidden frame's distance: it is never granted a slot until it is shown again */
+export const HIDDEN_DISTANCE = Number.POSITIVE_INFINITY
 
 /** frames waiting for a slot, with their distance from the stage centre (0 = the selection) */
 const waiting = new Map<string, number>()
@@ -37,7 +37,10 @@ function pump() {
   let moved = false
   while (booting.size < limit && waiting.size) {
     let best: string | null = null
-    for (const [id, dist] of waiting) if (best === null || dist < waiting.get(best)!) best = id
+    for (const [id, dist] of waiting) {
+      if (dist === HIDDEN_DISTANCE) continue
+      if (best === null || dist < waiting.get(best)!) best = id
+    }
     if (best === null) break
     waiting.delete(best)
     granted.add(best)
@@ -60,28 +63,41 @@ export function requestMountBoot(frameId: string, distance: number): void {
 
 /**
  * A frame left the visible page (page switch, or hidden). It keeps any iframe it already has, but it must
- * not starve the page now in view: a booting frame gives its slot back at once, and a waiting one drops
- * behind every visible frame. Shown again, a waiting frame returns to its own `distance`.
+ * not starve the page now in view: a booting frame gives its slot back at once, and a waiting one is
+ * never granted a slot while hidden, even when it is the only one waiting. Shown again, a waiting
+ * frame returns to its own `distance`.
  */
 export function setMountBootHidden(frameId: string, hidden: boolean, distance = 0): void {
   if (hidden) {
     if (waiting.has(frameId)) waiting.set(frameId, HIDDEN_DISTANCE)
-    else if (booting.has(frameId)) finishMountBoot(frameId)
-    pump()
+    else if (booting.has(frameId)) finishMountBoot(frameId, false, false)
+    /* the frames of a page hide one after another in one commit: hand the slot on only after the last has
+       been marked, or an outgoing frame not yet marked would take it from the incoming page */
+    pumpSoon()
     return
   }
   if (waiting.has(frameId)) waiting.set(frameId, distance)
   pump()
 }
 
+let pumpQueued = false
+function pumpSoon() {
+  if (pumpQueued) return
+  pumpQueued = true
+  queueMicrotask(() => {
+    pumpQueued = false
+    pump()
+  })
+}
+
 /** The frame booted (or gave up): its slot goes to the next in line. It keeps its right to render. */
-export function finishMountBoot(frameId: string, ready = false): void {
+export function finishMountBoot(frameId: string, ready = false, thenPump = true): void {
   const timer = booting.get(frameId)
   if (timer === undefined && !ready) return
   if (timer !== undefined) clearTimeout(timer)
   booting.delete(frameId)
   if (ready) anyReady = true
-  pump()
+  if (thenPump) pump()
 }
 
 /** The frame no longer wants an iframe (culled, evicted, deleted): forget it entirely. */
