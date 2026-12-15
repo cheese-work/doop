@@ -14,7 +14,7 @@ import { env } from './env.ts'
  *   configured origin, so a request can never choose the host.
  * - Bodies stream both ways with node:http, which (unlike fetch) never decodes, so
  *   Content-Encoding, Content-Range and 206 reach the browser byte for byte.
- * - POST /compile-check alone carries `Authorization: Bearer MOUNT_COMPILE_TOKEN` when it is set.
+ * - POST /compile-check (that exact path, not a trailing-slash variant) alone carries `Authorization: Bearer MOUNT_COMPILE_TOKEN` when it is set.
  * - Headers are allowlisted both ways: the session cookie never leaves Doop, and an upstream
  *   Set-Cookie or Location never reaches the browser.
  */
@@ -128,7 +128,7 @@ mountProxy.use((req, res) => {
   const headers = headersFrom(req.headers, REQUEST_HEADERS)
   /* the upstream's compile gate wants its own bearer token; only that route gets it, and never the caller's own
      Authorization (not in REQUEST_HEADERS), so a Doop credential cannot leak upstream and the token cannot leak to a mount */
-  if (env.MOUNT_COMPILE_TOKEN && isCompileCheck(req.method, target)) {
+  if (env.MOUNT_COMPILE_TOKEN && req.method === 'POST' && target.split('?')[0] === '/compile-check') {
     headers.authorization = `Bearer ${env.MOUNT_COMPILE_TOKEN}`
   }
   /* express.json already consumed a JSON body; send it again. Any other body is still a stream. */

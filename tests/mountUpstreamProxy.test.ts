@@ -297,6 +297,18 @@ describe('/api/mounts upstream proxy', () => {
       await withAuth('/api/mounts/apps/demo/main/meta.json', { method: 'GET' })
       expect(seen.find((s) => s.method === 'POST')?.headers.authorization).toBe('Bearer compile-secret')
       expect(seen.find((s) => s.method === 'GET')?.headers.authorization).toBeUndefined()
+
+      // only the exact /compile-check path carries the token, not a trailing-slash or nested variant
+      seen = []
+      await client.post('/api/mounts/compile-check/', { branch: 'main' })
+      await client.post('/api/mounts/compile-check/extra', { branch: 'main' })
+      expect(seen.map((s) => s.url)).toEqual(['/compile-check/', '/compile-check/extra'])
+      expect(seen.map((s) => s.headers.authorization)).toEqual([undefined, undefined])
+
+      // the query is stripped before the comparison
+      seen = []
+      await client.post('/api/mounts/compile-check?x=1', { branch: 'main' })
+      expect(seen[0]?.headers.authorization).toBe('Bearer compile-secret')
     } finally {
       authed.stop()
     }

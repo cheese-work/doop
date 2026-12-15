@@ -85,7 +85,7 @@ async function call(client: Client, name: string, args: Record<string, unknown>)
 let upstream: Server | undefined
 let received: Array<{ method?: string; url?: string; body: unknown }> = []
 let receivedAuth: Array<string | undefined> = []
-let answer: { status: number; body: unknown } = { status: 200, body: { ok: true } }
+let answer: { status: number; body: unknown; headers?: Record<string, string> } = { status: 200, body: { ok: true } }
 async function startUpstream(): Promise<string> {
   received = []
   receivedAuth = []
@@ -95,7 +95,7 @@ async function startUpstream(): Promise<string> {
     req.on('end', () => {
       received.push({ method: req.method, url: req.url, body: raw ? JSON.parse(raw) : null })
       receivedAuth.push(req.headers.authorization)
-      res.writeHead(answer.status, { 'Content-Type': 'application/json' })
+      res.writeHead(answer.status, { 'Content-Type': 'application/json', ...answer.headers })
       res.end(typeof answer.body === 'string' ? answer.body : JSON.stringify(answer.body))
     })
   })
@@ -216,6 +216,15 @@ describe('verifyMountCompile', () => {
       ok: false,
       errors,
     })
+  })
+
+  it('does not follow a redirect: a 302 is unavailable, and the bearer goes to no other URL', async () => {
+    const base = await startUpstream()
+    answer = { status: 302, body: { ok: true }, headers: { Location: `${base}/health` } }
+    const r = await verifyMountCompile({ app: 'a', files: FILES }, { upstreamUrl: base, token: 'tok' })
+    expect(r).toMatchObject({ kind: 'unavailable', message: expect.stringContaining('HTTP 302') })
+    expect(received.map((x) => x.url)).toEqual(['/compile-check'])
+    expect(receivedAuth).toEqual(['Bearer tok'])
   })
 
   it('treats an unreachable upstream as unverified', async () => {

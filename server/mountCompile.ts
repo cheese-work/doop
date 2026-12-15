@@ -64,6 +64,8 @@ export async function verifyMountCompile(
   try {
     const res = await fetchImpl(compileCheckUrl(upstream), {
       method: 'POST',
+      /* never follow: a redirect would replay the bearer to another URL and could land on a page that answers { ok: true } */
+      redirect: 'manual',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
