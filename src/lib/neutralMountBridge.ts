@@ -50,7 +50,7 @@ export interface MountStackItem {
   editable: boolean
 }
 
-/** The part of a frame a zoomed mount draws: frame-local design px on a 4 dp grid, inside the frame. */
+/** The part of a frame a zoomed mount draws: frame-local design px (dp), edges on multiples of 4 dp, inside the frame. */
 export interface MountViewportCrop {
   x: number
   y: number
@@ -1106,7 +1106,7 @@ export function requestMountSnapshot(
   if (mode === 'plain') return startSnapshot(frameId, scale, timeoutMs).promise
   const rec = cropRecord(frameId)
   if (mode === 'skipIfCropped') {
-    return rec.sent || rec.lease ? Promise.resolve(null) : startSnapshot(frameId, scale, timeoutMs).promise
+    return rec.sent ? Promise.resolve(null) : startSnapshot(frameId, scale, timeoutMs).promise
   }
   if (mode === 'whenUncropped') {
     if (!rec.sent) return startSnapshot(frameId, scale, timeoutMs).promise
@@ -1207,7 +1207,11 @@ function reconcileCrops() {
   }
 }
 
-/** Post the wanted crop if it differs from the sent one. True only when a crop message was posted. */
+/**
+ * Post the wanted crop if it differs from the sent one. True only when the wanted crop itself was posted. A crop the
+ * budget refuses clears whatever older crop the mount still holds (the layout never keeps a stale rect) and stays
+ * `wanted`, so it is posted when room frees.
+ */
 function applyWantedCrop(frameId: string): boolean {
   const rec = cropRecords.get(frameId)
   if (!rec || rec.lease) return false
@@ -1215,18 +1219,18 @@ function applyWantedCrop(frameId: string): boolean {
   if (!st || !st.capabilities.includes('viewportCrop')) return false
   const target = rec.wanted
   if (sameMountViewportCrop(target, rec.sent)) return false
-  if (!target) {
-    if (!postCrop(frameId, rec, null)) return false
+  const clear = () => {
+    if (!rec.sent || !postCrop(frameId, rec, null)) return false
     flushDeferred(frameId, rec)
     reconcileCrops()
     return true
   }
+  if (!target) return clear()
   const others = [...cropRecords.entries()].filter(([id, r]) => id !== frameId && r.sent)
   const used = others.reduce((sum, [, r]) => sum + cropCost(r.sent!), 0)
   const cost = cropCost(target)
-  if (cost > MOUNT_CROP_BUDGET_PX) return false
-  if (used + cost > MOUNT_CROP_BUDGET_PX) {
-    if (useStore.getState().selectedId !== frameId) return false
+  let fits = cost <= MOUNT_CROP_BUDGET_PX && used + cost <= MOUNT_CROP_BUDGET_PX
+  if (!fits && cost <= MOUNT_CROP_BUDGET_PX && useStore.getState().selectedId === frameId) {
     /* the selected frame goes first: others lose their crop (they keep wanting it) until it fits */
     let total = used
     for (const [id, r] of others) {
@@ -1237,9 +1241,16 @@ function applyWantedCrop(frameId: string): boolean {
         flushDeferred(id, r)
       }
     }
-    if (total + cost > MOUNT_CROP_BUDGET_PX) return false
+    fits = total + cost <= MOUNT_CROP_BUDGET_PX
   }
-  return postCrop(frameId, rec, wireCrop(target))
+  if (!fits) {
+    clear()
+    return false
+  }
+  if (!postCrop(frameId, rec, wireCrop(target))) return false
+  /* a replacement that is smaller than the old crop frees room for frames still waiting */
+  reconcileCrops()
+  return true
 }
 
 /** Forget a frame's crop state: its window changed or reloaded. Nothing is posted, nothing restored. */

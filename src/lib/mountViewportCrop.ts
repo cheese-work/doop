@@ -21,7 +21,10 @@ const CAP_MAX_PX = 8192
 const CAP_STAGE_FACTOR = 1.3
 /** Float noise guard for the grid and the scale step. */
 const NOISE = 1e-9
-const GRID = 1e4
+/** Crop edges sit on multiples of this many design px (dp), rounded outward. */
+const EDGE_GRID_DP = 4
+/** The soft scale is cut to this precision, never rounded up. */
+const SCALE_PRECISION = 1e4
 
 export interface MountCropInput {
   /** the frame's box in canvas design px */
@@ -43,8 +46,8 @@ export type MountCropResult = MountViewportCrop & {
 }
 
 const finite = (...values: number[]) => values.every((v) => Number.isFinite(v))
-const floorGrid = (v: number) => Math.floor(v * GRID + NOISE) / GRID
-const ceilGrid = (v: number) => Math.ceil(v * GRID - NOISE) / GRID
+const floorGrid = (v: number) => Math.floor(v / EDGE_GRID_DP + NOISE) * EDGE_GRID_DP
+const ceilGrid = (v: number) => Math.ceil(v / EDGE_GRID_DP - NOISE) * EDGE_GRID_DP
 
 interface Rect {
   x: number
@@ -113,7 +116,7 @@ export function computeMountViewportCrop({
   }
 
   /* the visible part alone is over the cap: draw it softer, never below 1x */
-  const soft = Math.floor((capPx / (Math.max(bare.width, bare.height) * dpr)) * GRID) / GRID
+  const soft = Math.floor((capPx / (Math.max(bare.width, bare.height) * dpr)) * SCALE_PRECISION) / SCALE_PRECISION
   if (soft < 1) return null
   return result(bare, Math.min(soft, scale), true)
 }

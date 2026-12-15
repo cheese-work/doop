@@ -1047,6 +1047,36 @@ describe('CHE-13065 per-frame crop controller and capture modes', () => {
       expect(applied('b')).toEqual(big())
     })
 
+    it('clears a stale crop when a bigger one is refused, and posts the wanted one when room frees', () => {
+      const small = () => crop({ width: 500, height: 500, scale: 4, baseWidth: 6000, baseHeight: 6000 }) /* 4 MP */
+      const wide = () => crop({ width: 1000, height: 1000, scale: 4, baseWidth: 6000, baseHeight: 6000 }) /* 16 MP */
+      expect(setMountViewportCrop('b', small())).toBe(true)
+      expect(setMountViewportCrop('a', big())).toBe(true)
+      /* b asks for more than the budget leaves: refused, and its old 500-wide crop must not stay on the wire */
+      expect(setMountViewportCrop('b', wide())).toBe(false)
+      expect(types('b')).toEqual(['crop:on', 'crop:off'])
+      expect(applied('b')).toBeNull()
+      /* a shrinks to 4 MP: b gets its wanted 1000-wide crop without asking again */
+      expect(setMountViewportCrop('a', small())).toBe(true)
+      expect(applied('b')).toEqual(wide())
+      expect(types('b')).toEqual(['crop:on', 'crop:off', 'crop:on'])
+    })
+
+    it('retries waiting frames selected-first when a replacement frees room', () => {
+      const small = () => crop({ width: 500, height: 500, scale: 4, baseWidth: 6000, baseHeight: 6000 })
+      useStore.setState({
+        mountFrames: { a: mountFrame(), b: mountFrame(), c: mountFrame() },
+      })
+      registerMountWindow('c', win('c'))
+      expect(setMountViewportCrop('a', big())).toBe(true)
+      expect(setMountViewportCrop('b', big())).toBe(false)
+      expect(setMountViewportCrop('c', big())).toBe(false)
+      useStore.setState({ selectedId: 'c' })
+      expect(setMountViewportCrop('a', small())).toBe(true)
+      expect(applied('c')).toEqual(big())
+      expect(applied('b')).toBeNull()
+    })
+
     it('counts device pixels: the same crop at 2 dpr costs four times as much', () => {
       vi.stubGlobal('devicePixelRatio', 2)
       expect(
@@ -1226,6 +1256,23 @@ describe('CHE-13065 per-frame crop controller and capture modes', () => {
       posts.a = []
       expect(await requestMountSnapshot('a', 2, undefined, 'skipIfCropped')).toBeNull()
       expect(posts.a).toEqual([])
+    })
+
+    it('still captures during an export of a frame that was never cropped', async () => {
+      const exp = requestMountSnapshot('a', 2, undefined, 'fullFrame')
+      const backdrop = requestMountSnapshot('a', 2, undefined, 'skipIfCropped')
+      expect(types('a')).toEqual(['host:captureSnapshot', 'host:captureSnapshot'])
+      const asks = (posts.a ?? []).filter((m) => m.type === 'host:captureSnapshot')
+      for (const ask of asks)
+        applyMountMessage('a', {
+          type: 'mount:snapshot',
+          reqId: ask.reqId as string,
+          png: btoa('P'),
+          width: 1,
+          height: 1,
+        })
+      expect((await exp)?.size).toBe(1)
+      expect((await backdrop)?.size).toBe(1)
     })
 
     it('captures when uncropped', async () => {

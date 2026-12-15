@@ -21,7 +21,7 @@ const input = (over: {
 const capPx = (stage: { width: number; height: number }, dpr: number) =>
   Math.min(8192, Math.max(3840, Math.ceil(Math.max(stage.width, stage.height) * dpr * 1.3)))
 
-const onGrid = (v: number) => Math.abs(v * 1e4 - Math.round(v * 1e4)) < 1e-6
+const onGrid = (v: number) => v % 4 === 0
 
 describe('computeMountViewportCrop geometry table (CHE-13044 S1)', () => {
   it.each([1.0, 1.001])('sends no crop at zoom %s', (zoom) => {
@@ -38,7 +38,8 @@ describe('computeMountViewportCrop geometry table (CHE-13044 S1)', () => {
   it('1920 x 1080 at 2 dpr, zoom 16: scale 16, about 140 dp wide, under the 4992 px cap', () => {
     const r = computeMountViewportCrop(input({ zoom: 16 }))!
     expect(r.scale).toBe(16)
-    expect(r.width).toBeCloseTo(139.2, 1)
+    expect(r.width).toBeGreaterThanOrEqual(139.2)
+    expect(r.width).toBeLessThanOrEqual(144)
     expect(r.width * 16 * 2).toBeLessThanOrEqual(4992)
     expect(r.soft).toBe(false)
   })
@@ -57,7 +58,8 @@ describe('computeMountViewportCrop geometry table (CHE-13044 S1)', () => {
     const stage = { width: 2560, height: 1440 }
     const r = computeMountViewportCrop(input({ stage, zoom: 1.01 }))!
     expect(r.scale).toBe(1.05)
-    expect(r.width).toBeCloseTo((2560 / 1.01) * 1.24, 0)
+    expect(r.width).toBeGreaterThanOrEqual((2560 / 1.01) * 1.24)
+    expect(r.width).toBeLessThanOrEqual((2560 / 1.01) * 1.24 + 8)
     expect(r.width * 1.05 * 2).toBeLessThanOrEqual(6656)
   })
 
@@ -79,7 +81,8 @@ describe('computeMountViewportCrop geometry table (CHE-13044 S1)', () => {
     expect(r.scale).toBeGreaterThan(1.11)
     expect(r.scale).toBeLessThan(1.13)
     expect(r.scale).toBeLessThan(1.2)
-    expect(r.width).toBeCloseTo(4400 / 1.2, 0)
+    expect(r.width).toBeGreaterThanOrEqual(4400 / 1.2)
+    expect(r.width).toBeLessThanOrEqual(4400 / 1.2 + 8)
     expect(r.width * r.scale * 2).toBeLessThanOrEqual(8192 + 1e-6)
   })
 
@@ -132,16 +135,28 @@ describe('computeMountViewportCrop overhang, grid and clamp', () => {
   it('adds 8% of the visible size on each side from 4x', () => {
     /* zoom 4: the stage shows 250 dp, from frame x 500 */
     const r = computeMountViewportCrop(input({ stage, dpr: 1, zoom: 4, vx: -2000, vy: -2000 }))!
-    expect(r.x).toBeCloseTo(480, 3)
-    expect(r.width).toBeCloseTo(290, 3)
+    /* 480 to 770 rounded outward to multiples of 4 */
+    expect(r.x).toBe(480)
+    expect(r.width).toBe(292)
   })
 
-  it('puts every edge on a 4 dp grid and keeps the visible part inside the crop', () => {
+  it('rounds the edges outward to multiples of 4 dp: 690.4 to 829.6 becomes 688 to 832', () => {
+    const r = computeMountViewportCrop(input({ zoom: 16 }))!
+    expect(r.x).toBe(688)
+    expect(r.x + r.width).toBe(832)
+    expect(r.y).toBe(292)
+    expect(r.y + r.height).toBe(376)
+    expect(r.scale).toBe(16)
+  })
+
+  it('puts every edge on a multiple of 4 dp and keeps the visible part inside the crop', () => {
     const vx = -1234.567
     const vy = -777.77
     const zoom = 3.34
     const r = computeMountViewportCrop(input({ stage, dpr: 1, zoom, vx, vy }))!
     for (const v of [r.x, r.y, r.width, r.height, r.x + r.width, r.y + r.height]) expect(onGrid(v)).toBe(true)
+    expect(r.y).toBeLessThanOrEqual(-vy / zoom)
+    expect(r.y + r.height).toBeGreaterThanOrEqual((1000 - vy) / zoom)
     expect(r.x).toBeLessThanOrEqual(-vx / zoom)
     expect(r.x + r.width).toBeGreaterThanOrEqual((1000 - vx) / zoom)
   })
@@ -150,7 +165,8 @@ describe('computeMountViewportCrop overhang, grid and clamp', () => {
     const r = computeMountViewportCrop(input({ stage, dpr: 1, zoom: 4, vx: 0, vy: 0 }))!
     expect(r.x).toBe(0)
     expect(r.y).toBe(0)
-    expect(r.width).toBeCloseTo(270, 3)
+    /* 0 to 270 rounded outward */
+    expect(r.width).toBe(272)
     const small = { x: 0, y: 0, width: 300, height: 200 }
     const c = computeMountViewportCrop(input({ stage, dpr: 1, zoom: 2, vx: 0, vy: 0, frameRect: small }))!
     expect(c.x + c.width).toBeLessThanOrEqual(300)
