@@ -340,7 +340,16 @@ describe('app REST when configured', () => {
     /* the pass names the canvas and a nonce; the grants stay in the server */
     const pass = back.searchParams.get('ghInstall')!
     expect(pass.split('.').slice(0, 2)).toEqual(['gh-pass', canvasId])
-    expect(pass).not.toContain('555')
+    /* Assert the exact token shape, not a substring: the nonce and MAC are random
+       base64url, so a digit run like the installation id appears in them by chance.
+       Any installation id added to the token changes the field count or breaks a
+       field's shape, and no field may equal the id. */
+    const [, , nonce, expiresAt, mac, ...extra] = pass.split('.')
+    expect(extra).toEqual([])
+    expect(nonce).toMatch(/^[A-Za-z0-9_-]{22}$/)
+    expect(expiresAt).toMatch(/^\d{13}$/)
+    expect(mac).toMatch(/^[A-Za-z0-9_-]+$/)
+    expect(pass.split('.')).not.toContain('555')
 
     /* the picker and the bind see what GitHub shows the user, not the
        installation's wider list (org/secret) */

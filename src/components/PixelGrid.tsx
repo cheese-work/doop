@@ -39,6 +39,9 @@ export function pixelGridLines(width: number): CSSProperties {
  *  culled frames show immediately) and stays synced on zoom/toggle via Stage. */
 export function PixelGrid({ layoutZoom }: { layoutZoom: number }) {
   const ref = useRef<HTMLDivElement>(null)
+  // At layoutZoom ~1 (iOS WebKit keeps `world.style.zoom` at 1) a 1px line in a
+  // 1px tile would fill the frame solid; Stage's screen-space grid takes over.
+  const suppressed = layoutZoom <= 1.01
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
@@ -48,12 +51,13 @@ export function PixelGrid({ layoutZoom }: { layoutZoom: number }) {
     return () => {
       activeFramePixelGrids.delete(el)
     }
-  }, [])
+  }, [suppressed])
+  if (suppressed) return null
   return (
     <div
       ref={ref}
       data-pixel-grid="frame"
-      className="pointer-events-none absolute inset-0 will-change-[opacity]"
+      className="pointer-events-none absolute inset-0 z-[3] will-change-[opacity]"
       style={{ ...pixelGridLines(1 / layoutZoom), backgroundSize: '1px 1px', opacity: 0, visibility: 'hidden' }}
     />
   )

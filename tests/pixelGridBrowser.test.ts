@@ -96,6 +96,8 @@ describe.skipIf(!findBrowserPath())('pixel grid', { timeout: 30_000 }, () => {
     await page.waitForSelector('[aria-label="Canvas tools"]')
     await page.evaluate((vp) => window.rulersHarness.viewport(vp), CAMERA)
     await page.waitForSelector('[data-pixel-grid="paper"]:not([hidden])')
+    /* a frame's grid mounts once the camera settles and the world is laid out above 1× */
+    await page.waitForSelector('[data-pixel-grid="frame"]')
     /* the pins pop in; their resting box is the one to hit */
     await page.evaluate(() =>
       Promise.all(
