@@ -81,6 +81,37 @@ export function getMountBackdropUrl(frameId: string, mountUrl: string): string |
   return staticUrl && staticBackdropProbe.get(staticUrl) === 'ok' ? staticUrl : null
 }
 
+/**
+ * The server's pre-rendered snapshot of a mount frame's screen, for a frame that has no `NeutralMountFrame` yet (it waits
+ * for a boot slot, or is culled): `null` until the PNG has loaded, and for a mount with no such picture. The answer is
+ * shared with `NeutralMountFrame` through `staticBackdropProbe`, so the frame's own backdrop starts from it.
+ */
+export function useMountServerSnapshot(frameId: string, mountUrl: string | null): string | null {
+  const buildId = useStore((s) => s.mountFrames[frameId]?.buildId ?? null)
+  const reloadNonce = useStore((s) => s.mountFrames[frameId]?.reloadNonce ?? 0)
+  const rev = buildId || reloadNonce ? `${buildId ?? ''}.${reloadNonce}` : ''
+  const staticUrl = mountUrl ? staticBackdropUrlFor(mountUrl, rev) : null
+  const [, setProbed] = useState(0)
+  useEffect(() => {
+    if (!staticUrl || staticBackdropProbe.get(staticUrl) !== undefined) return
+    let alive = true
+    const img = new Image()
+    img.onload = () => {
+      staticBackdropProbe.set(staticUrl, 'ok')
+      if (alive) setProbed((n) => n + 1)
+    }
+    img.onerror = () => {
+      staticBackdropProbe.set(staticUrl, 'missing')
+      if (alive) setProbed((n) => n + 1)
+    }
+    img.src = staticUrl
+    return () => {
+      alive = false
+    }
+  }, [staticUrl])
+  return staticUrl && staticBackdropProbe.get(staticUrl) === 'ok' ? staticUrl : null
+}
+
 function staticBackdropUrlFor(mountUrl: string, rev = ''): string | null {
   const target = parseStaticMountTarget(mountUrl)
   if (!target) return null
