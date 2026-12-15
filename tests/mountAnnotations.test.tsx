@@ -153,19 +153,19 @@ describe('mount annotation geometry', () => {
     ]
     const at = { x: 30, y: 110 }
     expect(pin(resolveAnnotation({ kind: 'layer', at }, [ROOT], FRAME))).toEqual([
-      'mount:n-button',
+      'mount:n-root > n-card > n-button',
       'ui/Buttons.kt',
       42,
     ])
     expect(pin(resolveAnnotation({ kind: 'arrow', from: { x: 300, y: 400 }, to: at }, [ROOT], FRAME))).toEqual([
-      'mount:n-button',
+      'mount:n-root > n-card > n-button',
       'ui/Buttons.kt',
       42,
     ])
     /* a box names the layer it covers best, not the screen behind it, nor a layer it merely grazes */
     const around = { x: 18, y: 98, width: 206, height: 52 }
     expect(pin(resolveAnnotation({ kind: 'rect', rect: around }, [ROOT], FRAME))).toEqual([
-      'mount:n-button',
+      'mount:n-root > n-card > n-button',
       'ui/Buttons.kt',
       42,
     ])
@@ -328,7 +328,7 @@ describe('annotating a mount frame', () => {
       /* the native anchor a plain layer comment sends: the source line as the snippet, the layer
          selector inside the sourceRef (top level and nested in the annotation), and as the comment's own
          selector (CHE-13187), never the frame-wide `body` */
-      selector: 'mount:n-button',
+      selector: 'mount:n-root > n-card > n-button',
       snippet: 'ui/Buttons.kt:42',
       sourceRef: { file: 'ui/Buttons.kt', line: 42, selector: 'mount:n-button' },
       annotation: {
@@ -355,7 +355,7 @@ describe('annotating a mount frame', () => {
     expect(input.annotation.overlappingNodes[2]!.sourceRef?.line).toBe(42)
     /* the box is about the layer it covers best: its sourceRef and selector ride on the comment (CHE-13187) */
     expect(input).toMatchObject({
-      selector: 'mount:n-button',
+      selector: 'mount:n-root > n-card > n-button',
       snippet: 'ui/Buttons.kt:42',
       sourceRef: { file: 'ui/Buttons.kt', line: 42, nodeId: 'n-button', selector: 'mount:n-button' },
     })
@@ -392,7 +392,7 @@ describe('annotating a mount frame', () => {
     })
     expect(input).toMatchObject({
       snippet: 'ui/Buttons.kt:42',
-      selector: 'mount:n-button',
+      selector: 'mount:n-root > n-card > n-button',
       sourceRef: { file: 'ui/Buttons.kt', line: 42, nodeId: 'n-button', selector: 'mount:n-button' },
     })
     /* the composer is anchored at the arrow's tail */
@@ -417,6 +417,7 @@ describe('annotating a mount frame', () => {
         nodeId: 'n-card',
         sourceRef: { file: 'ui/Card.kt', line: 9, selector: 'mount:n-card' },
       },
+      selector: 'mount:n-root > n-card',
       sourceRef: { file: 'ui/Card.kt', selector: 'mount:n-card' },
     })
   })

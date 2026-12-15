@@ -29,12 +29,13 @@ export interface CommentPayload {
 /**
  * The body `POST /api/frames/:id/comments` gets for a pinned click. A native anchor (a `sourceRef`) is not
  * an HTML element: it sends no positional selector or element origin, and carries its own layer selector
- * (`sourceRef.selector`, `mount:<nodeId>`), its snippet and the point. An HTML element sends its selector
- * and origin so the server can stamp its `data-doop-id`.
+ * (`sourceRef.selector`, `mount:<nodeId>`), its snippet and the point. A mount annotation also sends its layer's
+ * id path (`pinSelector`, `mount:<rootId> > … > <nodeId>`) as the comment's selector. An HTML element sends its
+ * selector and origin so the server can stamp its `data-doop-id`.
  */
 export function commentPayload(anchor: CommentAnchorHit, text: string): CommentPayload {
   return {
-    selector: anchor.pinSelector ?? anchor.sourceRef?.selector ?? anchor.selector,
+    ...(anchor.pinSelector ? { selector: anchor.pinSelector } : anchor.sourceRef ? {} : { selector: anchor.selector }),
     ...(anchor.elementId ? { elementId: anchor.elementId } : {}),
     ...(anchor.sourceRef ? { sourceRef: anchor.sourceRef } : {}),
     ...(anchor.annotation ? { annotation: anchor.annotation } : {}),

@@ -7,7 +7,7 @@
 import { FRAME_COMMENT_SELECTOR, MAX_OVERLAPPING_NODES } from '../../shared/comments'
 import { unrotatePoint } from '../../shared/frameRotation'
 import type { AnnotatedNode, CommentAnnotation, Frame, SourceRef } from '../../shared/types'
-import { findMountNode, mountSelector, type MountBounds, type MountNode } from './neutralMountBridge'
+import { findMountNode, mountPathSelector, mountSelector, type MountBounds, type MountNode } from './neutralMountBridge'
 
 export interface Pt {
   x: number
@@ -31,7 +31,7 @@ export interface AnnotationDraft {
   /** the layer the comment is pinned to: the clicked layer, the arrow's target, or the box's best match;
    *  absent when no layer is involved (a plain frame pin) */
   node?: MountNode
-  /** the comment's selector: `mount:<nodeId>` of `node`, else the frame-wide `body` */
+  /** the comment's selector: `node`'s id path from the root (`mount:<rootId> > … > <nodeId>`), else the frame-wide `body` */
   selector: string
   /** `node`'s Kotlin source (`File.kt:line`), when the mount named one */
   sourceRef?: SourceRef
@@ -212,10 +212,10 @@ export function resolveAnnotation(
   nodes: readonly MountNode[],
   frame: Pick<Frame, 'width' | 'height'>,
 ): AnnotationDraft {
-  /* the comment's own pin: the layer it is about, found again by `mount:<nodeId>`, and that layer's Kotlin */
+  /* the comment's own pin: the layer it is about, by its id path from the root, and that layer's Kotlin */
   const pinned = (node: MountNode | null | undefined) => ({
     ...(node ? { node } : {}),
-    selector: node ? mountSelector(node.id) : FRAME_COMMENT_SELECTOR,
+    selector: node ? mountPathSelector(nodes, node.id) : FRAME_COMMENT_SELECTOR,
     ...(node && mountNodeSourceRef(node, frame) ? { sourceRef: mountNodeSourceRef(node, frame) } : {}),
   })
   if (gesture.kind === 'layer') {
