@@ -17,7 +17,7 @@
       import { TooltipProvider } from '/src/components/ui/tooltip.tsx'
       import { useStore } from '/src/lib/store.ts'
       import { usePageCanvas } from '/src/lib/pages.ts'
-      import { requestMountSnapshot } from '/src/lib/neutralMountBridge.ts'
+      import { requestMountSnapshot, setMountPlayback } from '/src/lib/neutralMountBridge.ts'
       import '/src/styles.css'
       window.mountHarness = {
         seed: (frame) =>
@@ -89,6 +89,8 @@
           useStore.getState().setViewport({ x, y, zoom })
           document.documentElement.style.setProperty('--zoom', String(zoom))
         },
+        /* pause or resume the frame's animation and video, the way the control bar does */
+        setPlayback: (frameId, paused) => setMountPlayback(frameId, { paused }),
         /* an export of the frame, the way frameExport.ts asks for it */
         exportSnapshot: async (frameId, scale) =>
           (await requestMountSnapshot(frameId, scale, undefined, 'fullFrame'))?.size ?? null,

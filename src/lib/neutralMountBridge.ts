@@ -228,6 +228,8 @@ export interface MountFrameState {
   reloadNonce?: number
   /** the crop last posted to the mount; written only by the crop controller, so layout follows what the mount was told */
   appliedCrop: MountViewportCrop | null
+  /** the controller wants this frame cropped but the 48 MP budget has no room: the frame falls back to server tiles */
+  cropDenied: boolean
 }
 
 export type MountToHost =
@@ -863,6 +865,7 @@ export function emptyMountState(url: string): MountFrameState {
     highlightComponentId: null,
     componentId: null,
     appliedCrop: null,
+    cropDenied: false,
   }
 }
 
@@ -1184,6 +1187,12 @@ function postCrop(frameId: string, rec: CropRecord, crop: MountViewportCrop | nu
   return true
 }
 
+/** Record whether the budget is what keeps a wanted crop off (the frame then shows tiles again). */
+function markCropDenied(frameId: string, denied: boolean) {
+  const st = useStore.getState().mountFrames[frameId]
+  if (st && st.cropDenied !== denied) useStore.getState().patchMountFrame(frameId, { cropDenied: denied })
+}
+
 /** A capture waiting for the crop to clear goes out as soon as `sent` is null. */
 function flushDeferred(frameId: string, rec: CropRecord) {
   const waiting = rec.deferred
@@ -1218,6 +1227,7 @@ function applyWantedCrop(frameId: string): boolean {
   const st = useStore.getState().mountFrames[frameId]
   if (!st || !st.capabilities.includes('viewportCrop')) return false
   const target = rec.wanted
+  if (!target) markCropDenied(frameId, false)
   if (sameMountViewportCrop(target, rec.sent)) return false
   const clear = () => {
     if (!rec.sent || !postCrop(frameId, rec, null)) return false
@@ -1237,6 +1247,7 @@ function applyWantedCrop(frameId: string): boolean {
       if (total + cost <= MOUNT_CROP_BUDGET_PX) break
       const freed = cropCost(r.sent!)
       if (postCrop(id, r, null)) {
+        markCropDenied(id, true)
         total -= freed
         flushDeferred(id, r)
       }
@@ -1244,10 +1255,12 @@ function applyWantedCrop(frameId: string): boolean {
     fits = total + cost <= MOUNT_CROP_BUDGET_PX
   }
   if (!fits) {
+    markCropDenied(frameId, true)
     clear()
     return false
   }
   if (!postCrop(frameId, rec, wireCrop(target))) return false
+  markCropDenied(frameId, false)
   /* a replacement that is smaller than the old crop frees room for frames still waiting */
   reconcileCrops()
   return true
@@ -1269,6 +1282,7 @@ function resetCropController(frameId: string) {
   lease?.cancel()
   for (const q of queued) q.resolve(null)
   waiting?.resolve(null)
+  markCropDenied(frameId, false)
   if (hadCrop) {
     useStore.getState().patchMountFrame(frameId, { appliedCrop: null })
     reconcileCrops()
@@ -1691,6 +1705,7 @@ export function resetMountForReload(frameId: string, patch: Partial<MountFrameSt
   store.patchMountFrame(frameId, {
     ...patch,
     appliedCrop: null,
+    cropDenied: false,
     ready: false,
     revision: -1,
     nodes: [],

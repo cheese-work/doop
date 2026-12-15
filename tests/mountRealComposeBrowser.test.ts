@@ -10,6 +10,7 @@ const REAL_UPSTREAM = process.env.DOOP_REAL_MOUNT_UPSTREAM_URL?.trim()
 
 interface Harness {
   setViewport: (x: number, y: number, zoom: number) => void
+  setPlayback: (frameId: string, paused: boolean) => void
   seedPages: (a: Frame, b: Frame) => void
   setPage: (id: string) => void
   seedMany: (frames: Frame[]) => void
@@ -216,30 +217,54 @@ describe.skipIf(!REAL_UPSTREAM || !findBrowserPath())(
     })
     /* CHE-13044 S3 (S4 items 1 and 2 as assertions, so the X99 run is one command). The crop cases use a mount URL that
        is not a `.html` file: `/api/mounts/` is a Compose screen route, the shape `isHtmlVectorMount` and the tile
-       path treat as a real mount, and the shape the mount runtime serves. NOT run in CI (no upstream there). */
-    describe('live client crop at deep zoom', () => {
+       path treat as a real mount, and the shape the mount runtime serves. Motion is measured on two known regions of
+       the screen under test, each by its own pixel difference, so the run names them: DOOP_REAL_MOUNT_ANIMATION_RECT
+       and DOOP_REAL_MOUNT_VIDEO_RECT, each `x,y,width,height` in the frame's own dp. Without both the cases are
+       skipped, never weakened to a whole-frame measure. NOT run in CI (no upstream there). */
+    const regionEnv = (name: string) => {
+      const n = (process.env[name] ?? '').split(',').map((v) => Number(v.trim()))
+      return n.length === 4 && n.every(Number.isFinite) && n[2]! > 0 && n[3]! > 0
+        ? { x: n[0]!, y: n[1]!, width: n[2]!, height: n[3]! }
+        : null
+    }
+    const REGIONS = {
+      animation: regionEnv('DOOP_REAL_MOUNT_ANIMATION_RECT'),
+      video: regionEnv('DOOP_REAL_MOUNT_VIDEO_RECT'),
+    }
+    describe.skipIf(!REGIONS.animation || !REGIONS.video)('live client crop at deep zoom', () => {
+      const WINDOW = { width: 1400, height: 900 }
       const composeFrame = (): Frame => ({
         ...mountFrame('c'),
         html: `<!doctype html><html><head><meta name="doop-extension-mount" content="/api/mounts/"></head><body></body></html>`,
       })
-      /** the camera at `zoom` with the frame's top-left 100 px in from the stage's left and 50 px down */
-      const zoomTo = (zoom: number) =>
+      /** the camera at `zoom` with the middle of `rect` (frame dp) in the middle of the window */
+      const centerOn = (rect: { x: number; y: number; width: number; height: number }, zoom: number) =>
         page.evaluate(
-          (z) => (window as unknown as HarnessWindow).mountHarness.setViewport(100 - 300 * z, 50 - 80 * z, z),
+          (cx, cy, z) =>
+            (window as unknown as HarnessWindow).mountHarness.setViewport(
+              700 - 300 * z - cx * z,
+              450 - 80 * z - cy * z,
+              z,
+            ),
+          rect.x + rect.width / 2,
+          rect.y + rect.height / 2,
           zoom,
         )
-      const iframeBox = async () => (await (await page.$('[data-testid="neutral-extension-mount"]'))!.boundingBox())!
-      /** the share of pixels in the iframe's on-screen box that differ between two screenshots taken 500 ms apart */
-      async function changedShare() {
-        const clip = await iframeBox()
-        const visible = {
-          x: Math.max(0, clip.x),
-          y: Math.max(0, clip.y),
-          width: Math.min(1400, clip.x + clip.width) - Math.max(0, clip.x),
-          height: Math.min(900, clip.y + clip.height) - Math.max(0, clip.y),
-        }
+      const setPaused = (paused: boolean) =>
+        page.evaluate((p) => (window as unknown as HarnessWindow).mountHarness.setPlayback('c', p), paused)
+      /** the region's on-screen box now, cut to the window */
+      async function regionClip(rect: { x: number; y: number; width: number; height: number }, zoom: number) {
+        const frame = (await (await page.$('[data-testid="neutral-mount-viewport"]'))!.boundingBox())!
+        const x0 = Math.max(0, frame.x + rect.x * zoom)
+        const y0 = Math.max(0, frame.y + rect.y * zoom)
+        const x1 = Math.min(WINDOW.width, frame.x + (rect.x + rect.width) * zoom)
+        const y1 = Math.min(WINDOW.height, frame.y + (rect.y + rect.height) * zoom)
+        return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
+      }
+      /** the share of pixels in `clip` that differ between two screenshots taken 500 ms apart */
+      async function changedShare(clip: { x: number; y: number; width: number; height: number }) {
         const shot = async () =>
-          sharp(Buffer.from(await page.screenshot({ clip: visible })))
+          sharp(Buffer.from(await page.screenshot({ clip })))
             .ensureAlpha()
             .raw()
             .toBuffer()
@@ -253,8 +278,8 @@ describe.skipIf(!REAL_UPSTREAM || !findBrowserPath())(
         return changed / (a.length / 4)
       }
 
-      it.each([1.5, 3.34, 16])(
-        'at %s x: no tile request, a crop whose scale is at least the zoom, and the picture keeps moving',
+      it.each([1.5, 3.34, 4, 8, 16])(
+        'at %s x: no tile request, a crop at least as sharp as the zoom, animation and video moving, paused control still',
         async (zoom) => {
           const tiles: string[] = []
           page.on('request', (req) => {
@@ -268,22 +293,29 @@ describe.skipIf(!REAL_UPSTREAM || !findBrowserPath())(
           await page.waitForFunction(
             () => (window as unknown as HarnessWindow).mountHarness.state().mount?.ready === true,
           )
-          expect(
-            await page.evaluate(() =>
-              (window as unknown as HarnessWindow).mountHarness.state().mount?.capabilities?.includes('viewportCrop'),
-            ),
-          ).toBe(true)
+          const caps = await page.evaluate(
+            () => (window as unknown as HarnessWindow).mountHarness.state().mount?.capabilities ?? [],
+          )
+          expect(caps).toEqual(expect.arrayContaining(['viewportCrop', 'playback']))
           await new Promise((r) => setTimeout(r, 500))
           tiles.length = 0
-          await zoomTo(zoom)
-          await page.waitForSelector('[data-testid="neutral-extension-mount"][data-mount-crop]')
-          const attr = await page.$eval('[data-testid="neutral-extension-mount"]', (el) =>
-            el.getAttribute('data-mount-crop'),
-          )
-          expect(Number(attr!.split('@')[1])).toBeGreaterThanOrEqual(zoom)
-          await new Promise((r) => setTimeout(r, 800))
+          for (const [name, rect] of Object.entries(REGIONS) as [string, NonNullable<(typeof REGIONS)['video']>][]) {
+            await centerOn(rect, zoom)
+            await page.waitForSelector('[data-testid="neutral-extension-mount"][data-mount-crop]')
+            await new Promise((r) => setTimeout(r, 1000))
+            const attr = await page.$eval('[data-testid="neutral-extension-mount"]', (el) =>
+              el.getAttribute('data-mount-crop'),
+            )
+            expect(Number(attr!.split('@')[1]), `${name}: crop ${attr}`).toBeGreaterThanOrEqual(zoom)
+            const clip = await regionClip(rect, zoom)
+            expect(clip.width, `${name} region is on screen`).toBeGreaterThan(0)
+            expect(await changedShare(clip), `${name} changed share while playing`).toBeGreaterThanOrEqual(0.005)
+            await setPaused(true)
+            await new Promise((r) => setTimeout(r, 300))
+            expect(await changedShare(clip), `${name} changed share while paused`).toBeLessThanOrEqual(0.0005)
+            await setPaused(false)
+          }
           expect(tiles, `tile requests: ${tiles.join(' | ')}`).toEqual([])
-          expect(await changedShare()).toBeGreaterThanOrEqual(0.005)
         },
       )
     })

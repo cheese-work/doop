@@ -78,7 +78,7 @@ export function mountVisiblePart({ frameRect, viewport, stage, dpr = 1 }: MountC
 
 /** A re-send happens when the visible part comes within this share of the overhang from a crop edge... */
 const RESEND_EDGE_SHARE = 0.25
-/** ...or when the scale moves by this share or more. */
+/** ...or when the scale moves by this share or more, or the zoom rises past the scale in force. */
 const RESEND_SCALE_SHARE = 0.06
 
 /**
@@ -94,6 +94,8 @@ export function mountCropNeedsResend(
 ): boolean {
   if (prev.baseWidth !== next.baseWidth || prev.baseHeight !== next.baseHeight) return true
   if (Math.abs(next.scale - prev.scale) / prev.scale >= RESEND_SCALE_SHARE) return true
+  /* a crop drawn below the camera's zoom is soft: ask again as soon as a new one would be sharper */
+  if (prev.scale < zoom - NOISE && next.scale > prev.scale) return true
   const overhang = zoom < OVERHANG_HIGH_FROM_ZOOM ? OVERHANG_LOW : OVERHANG_HIGH
   const reserveX = visible.width * overhang * RESEND_EDGE_SHARE
   const reserveY = visible.height * overhang * RESEND_EDGE_SHARE

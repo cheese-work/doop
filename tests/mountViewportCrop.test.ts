@@ -250,8 +250,35 @@ describe('mountCropNeedsResend (CHE-13044 S3)', () => {
 
   it('re-sends when the scale moves 6% or more, not before', () => {
     const prev = next(4, 700)
-    expect(mountCropNeedsResend(prev, next(4.1, 700), part(4.1, 700), 4.1)).toBe(false)
-    expect(mountCropNeedsResend(prev, next(4.3, 700), part(4.3, 700), 4.3)).toBe(true)
+    /* a zoom out of 2.5% keeps the sharper crop; 7.5% out asks for a new one */
+    expect(mountCropNeedsResend(prev, next(3.9, 700), part(3.9, 700), 3.9)).toBe(false)
+    expect(mountCropNeedsResend(prev, next(3.7, 700), part(3.7, 700), 3.7)).toBe(true)
+  })
+
+  it('re-sends when the zoom rises past the crop scale and the new crop can meet it', () => {
+    /* 334% settles at scale 3.35; a pinch on to 350% is 4.5% more, under the 6% step, yet 3.35 is now below the zoom */
+    const prev = next(3.34, 700)
+    expect(prev.scale).toBeCloseTo(3.35)
+    expect(mountCropNeedsResend(prev, next(3.34, 700), part(3.34, 700), 3.34)).toBe(false)
+    expect(mountCropNeedsResend(prev, next(3.5, 700), part(3.5, 700), 3.5)).toBe(true)
+    /* and step by step, each rise past the scale in force asks again */
+    let held = next(3.34, 700)
+    const sent: number[] = []
+    for (let zoom = 3.36; zoom <= 3.6; zoom += 0.02) {
+      const want = next(zoom, 700)
+      if (mountCropNeedsResend(held, want, part(zoom, 700), zoom)) {
+        held = want
+        sent.push(held.scale)
+      }
+      expect(held.scale).toBeGreaterThanOrEqual(zoom - 1e-9)
+    }
+    expect(sent.length).toBeGreaterThan(0)
+  })
+
+  it('keeps a crop that is below the zoom when the new crop cannot be sharper', () => {
+    const prev = { ...next(4, 700), scale: 3.2 }
+    const soft = { ...next(4, 700), scale: 3.2 }
+    expect(mountCropNeedsResend(prev, soft, part(4, 700), 4)).toBe(false)
   })
 
   it('ignores an edge that sits on the frame edge: there is nothing more to draw there', () => {

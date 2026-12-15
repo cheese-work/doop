@@ -6,7 +6,9 @@ import {
   applyMountMessage,
   emptyMountState,
   registerMountWindow,
+  requestMountSnapshot,
   resetMountBridgeForTests,
+  setMountViewportCrop,
   type MountViewportCrop,
 } from '../src/lib/neutralMountBridge'
 import { counterZoom } from '../src/lib/layoutZoom'
@@ -299,5 +301,51 @@ describe('CHE-13044 S3 useLiveClientCrop', () => {
     await setCamera(1, 0, 0)
     await settle()
     expect(host.querySelector('[data-testid="mount-crop-underlay"]')).toBeNull()
+  })
+  it('goes back to a server tile when the crop budget refuses it, and to the crop when room frees', async () => {
+    /* another frame holds nearly all of the 48 MP budget */
+    useStore.setState((st) => ({ mountFrames: { ...st.mountFrames, hog: emptyMountState(URL_) } }))
+    useStore.getState().patchMountFrame('hog', { capabilities: ['viewportCrop'] })
+    registerMountWindow('hog', { postMessage: () => {} } as unknown as Window)
+    expect(
+      setMountViewportCrop('hog', {
+        x: 0,
+        y: 0,
+        width: 4000,
+        height: 3000,
+        scale: 1.99,
+        baseWidth: 4000,
+        baseHeight: 3000,
+      }),
+    ).toBe(true)
+    await open()
+    expect(crops()).toEqual([])
+    expect(iframe().hasAttribute('data-mount-crop')).toBe(false)
+    await settle(600)
+    /* the tile path is back for this frame */
+    expect(requested.some((u) => u.includes('tile?'))).toBe(true)
+
+    act(() => {
+      setMountViewportCrop('hog', null)
+    })
+    await settle()
+    expect(crops().at(-1)?.crop).not.toBeNull()
+    expect(iframe().hasAttribute('data-mount-crop')).toBe(true)
+    expect(host.querySelector('[data-testid="mount-crop-tile"], [data-testid="screen-space-zoom-tile"]')).toBeNull()
+  })
+
+  it('keeps tiles off while an export holds the crop off the wire', async () => {
+    await open()
+    requested.length = 0
+    let png: Blob | null | undefined
+    const exporting = requestMountSnapshot('f1', 1, 8000, 'fullFrame').then((b) => (png = b))
+    await settle(50)
+    expect(png).toBeUndefined()
+    expect(requested.filter((u) => u.includes('tile?'))).toEqual([])
+    expect(host.querySelector('[data-testid="mount-crop-tile"], [data-testid="screen-space-zoom-tile"]')).toBeNull()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(8100)
+    })
+    await exporting
   })
 })

@@ -1047,6 +1047,27 @@ describe('CHE-13065 per-frame crop controller and capture modes', () => {
       expect(applied('b')).toEqual(big())
     })
 
+    it('marks a frame the budget refused as cropDenied, and clears it when the crop is posted, dropped or reset', () => {
+      const denied = (id: string) => useStore.getState().mountFrames[id]!.cropDenied
+      expect(setMountViewportCrop('a', big())).toBe(true)
+      expect(denied('a')).toBe(false)
+      expect(setMountViewportCrop('b', big())).toBe(false)
+      expect(denied('b')).toBe(true)
+      /* room frees: b is posted and no longer denied */
+      expect(setMountViewportCrop('a', null)).toBe(true)
+      expect(denied('b')).toBe(false)
+      /* denied again, then the hook drops its ask (zoom back to 100%) */
+      expect(setMountViewportCrop('a', big())).toBe(false)
+      expect(denied('a')).toBe(true)
+      expect(setMountViewportCrop('a', null)).toBe(false)
+      expect(denied('a')).toBe(false)
+      /* denied, then the frame reloads */
+      expect(setMountViewportCrop('a', big())).toBe(false)
+      expect(denied('a')).toBe(true)
+      registerMountWindow('a', win('a'))
+      expect(denied('a')).toBe(false)
+    })
+
     it('clears a stale crop when a bigger one is refused, and posts the wanted one when room frees', () => {
       const small = () => crop({ width: 500, height: 500, scale: 4, baseWidth: 6000, baseHeight: 6000 }) /* 4 MP */
       const wide = () => crop({ width: 1000, height: 1000, scale: 4, baseWidth: 6000, baseHeight: 6000 }) /* 16 MP */

@@ -1030,6 +1030,8 @@ export function NeutralMountFrame({
   const hasViewportCrop = useStore((s) => s.mountFrames[frameId]?.capabilities.includes('viewportCrop') ?? false)
   /* the crop the mount was last told to draw (written only by the bridge's crop controller) */
   const appliedCrop = useStore((s) => s.mountFrames[frameId]?.appliedCrop ?? null)
+  /* the crop budget has no room for this frame: it shows server tiles again until room frees */
+  const cropDenied = useStore((s) => s.mountFrames[frameId]?.cropDenied ?? false)
   const isPaused = useStore((s) => s.mountFrames[frameId]?.playback.paused ?? false)
   const revision = useStore((s) => s.mountFrames[frameId]?.revision ?? 0)
   /* the frame's identity (live and cold slots keep it across builds) and the key of its pictures, which moves with
@@ -1260,7 +1262,7 @@ export function NeutralMountFrame({
     !isHidden &&
     !interact &&
     !isHtmlVectorMount &&
-    !useLiveClientCropActive &&
+    !(useLiveClientCropActive && !cropDenied) &&
     (showBackdropCover || !constrainedWebKit)
   const staticZoomTile = useStaticZoomTile(url, surface, x, y, width, height, allowZoomTile, minStaticTileZoom, rev)
   const portalTileActive = Boolean(staticZoomTile && allowZoomTile && rawPortalTileActive)
