@@ -18,6 +18,7 @@ declare global {
       setLoadLimits: (slowMs: number, failMs: number) => void
       setTool: (tool: 'select' | 'hand') => void
       setFollowing: (clientId: string | null) => void
+      seedMany: (frames: Frame[]) => void
     }
   }
 }
@@ -773,7 +774,7 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
         served.tiles.push(url.search)
         return void request.respond({ status: 200, contentType: 'image/png', body: PNG_1X1 })
       }
-      if (rest === 'snapshots/Home.png') {
+      if (/^snapshots\/(Home|Screen\d)\.png$/.test(rest)) {
         served.snapshots.push(url.search)
         return void request.respond({ status: 200, contentType: 'image/png', body: PNG_1X1 })
       }
@@ -794,6 +795,44 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
     ).toBe(MOUNT_ROUTE)
     expect(await mountDoc(() => window.location.search)).toBe('?screen=Home')
     await page.waitForSelector('[data-testid="mount-backdrop"]')
+    expect(served.snapshots.length).toBeGreaterThan(0)
+  })
+
+  /* CHE-13184: eight mounts of eight different screens boot one after another, so most frames sit without an iframe for
+     seconds. Each of them shows the server snapshot of its own screen in that time, never the grey shimmer. */
+  it('(CHE-13184) every frame shows the server snapshot while it waits for its boot slot', async () => {
+    const many: Frame[] = Array.from({ length: 8 }, (_, i) => ({
+      id: `m${i}`,
+      canvasId: 'c',
+      name: `Mounted ${i}`,
+      x: i * 420,
+      y: 0,
+      width: 400,
+      height: 300,
+      html: `<!doctype html><html><head><meta name="doop-extension-mount" content="${MOUNT_ROUTE}?screen=Screen${i}&neverReady"></head><body></body></html>`,
+      createdAt: 0,
+      updatedAt: 0,
+      updatedBy: 'u',
+    }))
+    await page.evaluate((fs) => window.mountHarness.seedMany(fs), many as never)
+    /* no mount ever says ready, so the queue's one slot is held for its 8 s timeout: the other seven have no iframe */
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid="mount-surface"]').length === 8)
+    const painted = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll('[data-testid="mount-surface"]')].map((surface) => ({
+          iframe: surface.querySelector('[data-testid="neutral-extension-mount"]') !== null,
+          picture: [...surface.querySelectorAll('img')].some((img) => /\/snapshots\/Screen\d\.png/.test(img.src)),
+          shimmer: surface.querySelector('[data-testid="mount-loading"]') !== null,
+        })),
+      )
+    /* "after 5 s": the time the issue asks every visible frame to be painted by */
+    await new Promise((r) => setTimeout(r, 3_000))
+    const frames = await painted()
+    expect(
+      frames.some((f) => !f.iframe),
+      'some frame still waits for its boot slot',
+    ).toBe(true)
+    expect(frames.filter((f) => !f.picture || f.shimmer)).toEqual([])
     expect(served.snapshots.length).toBeGreaterThan(0)
   })
 

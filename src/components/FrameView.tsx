@@ -55,6 +55,7 @@ import {
   MountControlBar,
   MountOverlay,
   NeutralMountFrame,
+  useMountServerSnapshot,
   getMountBackdropUrl,
   useMountDetection,
 } from './NeutralMountFrame'
@@ -413,7 +414,10 @@ export const FrameView = memo(function FrameView({
   const [released] = useState(() => ({ url: getMountSnapshotUrl(frame.id), key: mountSnapshotKey(frame.id) }))
   /* a build or a Refresh makes that picture the old page's: it goes, and the new page shows its own loading */
   const releasedSnapshot = released.key === mountSnapshotKey(frame.id) ? released.url : null
-  const snapshotUrl = getMountSnapshotUrl(frame.id)
+  const clientSnapshotUrl = getMountSnapshotUrl(frame.id)
+  /* the server's picture of the screen, for a frame that has no iframe yet: never a blank grey box */
+  const serverSnapshotUrl = useMountServerSnapshot(frame.id, mountUrl ?? null)
+  const snapshotUrl = clientSnapshotUrl ?? serverSnapshotUrl
   /* a picture of the page once it is up, for the day it is culled or released */
   const mountReady = useStore((s) => s.mountFrames[frame.id]?.ready ?? false)
   useEffect(() => {
