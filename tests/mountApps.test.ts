@@ -34,6 +34,31 @@ describe('parseMountIndex', () => {
     expect(parseMountIndex({ apps: { a: { b: { updatedAt: '2026-01-01T00:00:00Z' } } } })).toEqual(expected)
   })
 
+  it('reads the live upstream index shape { generatedAt, mounts: [{ id, app, branch, mountUrl, updatedAt, meta }] }', () => {
+    expect(
+      parseMountIndex({
+        generatedAt: '2026-12-15T00:00:00Z',
+        mounts: [
+          {
+            id: 'shop--design-cart',
+            app: 'shop',
+            branch: 'design-cart',
+            mountUrl: '/api/mounts/apps/shop/design-cart/',
+            updatedAt: '2026-12-15T00:00:00Z',
+            meta: { buildId: 'abc' },
+          },
+        ],
+      }),
+    ).toEqual([
+      {
+        app: 'shop',
+        branch: 'design-cart',
+        mountUrl: '/api/mounts/apps/shop/design-cart/',
+        updatedAt: '2026-12-15T00:00:00Z',
+      },
+    ])
+  })
+
   it('keeps an upstream mountUrl only when it is a safe mount path, otherwise builds one', () => {
     const [ok, bad] = parseMountIndex([
       { app: 'a', branch: 'b', mountUrl: '/api/mounts/apps/a/b/?x=1' },
