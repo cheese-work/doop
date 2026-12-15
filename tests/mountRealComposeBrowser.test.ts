@@ -7,6 +7,9 @@ import { startServer, type Server } from './harness'
 import type { Frame } from '../shared/types'
 
 const REAL_UPSTREAM = process.env.DOOP_REAL_MOUNT_UPSTREAM_URL?.trim()
+/** The mount screen the crop cases load: a real path under `/api/mounts/` (a bare `/api/mounts/` is not a mount). */
+const REAL_MOUNT_URL =
+  process.env.DOOP_REAL_MOUNT_URL?.trim() || '/api/mounts/apps/showcase/main/?preview=MediaPlaybackShowcase'
 
 interface Harness {
   setViewport: (x: number, y: number, zoom: number) => void
@@ -216,8 +219,8 @@ describe.skipIf(!REAL_UPSTREAM || !findBrowserPath())(
       ).toBe(8)
     })
     /* CHE-13044 S3 (S4 items 1 and 2 as assertions, so the X99 run is one command). The crop cases use a mount URL that
-       is not a `.html` file: `/api/mounts/` is a Compose screen route, the shape `isHtmlVectorMount` and the tile
-       path treat as a real mount, and the shape the mount runtime serves. They run at both S4 window sizes, 1920 x 1080
+       is not a `.html` file: `DOOP_REAL_MOUNT_URL` (default the showcase media screen) is a Compose screen route, the
+       shape `isHtmlVectorMount` and the tile path treat as a real mount, and the shape the mount runtime serves. They run at both S4 window sizes, 1920 x 1080
        and 2560 x 1440, at device scale factor 2. Motion is measured on two known regions of the screen under test,
        each by its own pixel difference, so the run names them: DOOP_REAL_MOUNT_ANIMATION_RECT and
        DOOP_REAL_MOUNT_VIDEO_RECT, each `x,y,width,height` in the frame's own dp. With an upstream set and a region
@@ -234,6 +237,10 @@ describe.skipIf(!REAL_UPSTREAM || !findBrowserPath())(
       }
       return { x: n[0]!, y: n[1]!, width: n[2]!, height: n[3]! }
     }
+    /** a paused control needs this long to settle on a real mount (300 ms left video frames in flight) */
+    const PAUSE_SETTLE_MS = 1200
+    /** a case at 2560 x 1440 and device scale 2 takes longer than the file's 60 s */
+    const CROP_CASE_TIMEOUT_MS = 180_000
     const S4_WINDOWS = [
       { width: 1920, height: 1080 },
       { width: 2560, height: 1440 },
@@ -241,7 +248,7 @@ describe.skipIf(!REAL_UPSTREAM || !findBrowserPath())(
     describe('live client crop at deep zoom', () => {
       const composeFrame = (): Frame => ({
         ...mountFrame('c'),
-        html: `<!doctype html><html><head><meta name="doop-extension-mount" content="/api/mounts/"></head><body></body></html>`,
+        html: `<!doctype html><html><head><meta name="doop-extension-mount" content="${REAL_MOUNT_URL}"></head><body></body></html>`,
       })
       /** the page's live window, in CSS px */
       const windowSize = () => {
@@ -328,25 +335,35 @@ describe.skipIf(!REAL_UPSTREAM || !findBrowserPath())(
             expect(await page.evaluate(() => window.devicePixelRatio)).toBe(2)
             await new Promise((r) => setTimeout(r, 500))
             tiles.length = 0
-            for (const [name, rect] of Object.entries(regions)) {
-              await centerOn(rect, zoom)
-              await page.waitForSelector('[data-testid="neutral-extension-mount"][data-mount-crop]')
-              await new Promise((r) => setTimeout(r, 1000))
-              const attr = await page.$eval('[data-testid="neutral-extension-mount"]', (el) =>
-                el.getAttribute('data-mount-crop'),
+            const crops: string[] = []
+            try {
+              for (const [name, rect] of Object.entries(regions)) {
+                await centerOn(rect, zoom)
+                await page.waitForSelector('[data-testid="neutral-extension-mount"][data-mount-crop]')
+                await new Promise((r) => setTimeout(r, 1000))
+                const attr = await page.$eval('[data-testid="neutral-extension-mount"]', (el) =>
+                  el.getAttribute('data-mount-crop'),
+                )
+                crops.push(`${name}=${attr}`)
+                expect(Number(attr!.split('@')[1]), `${name}: crop ${attr}`).toBeGreaterThanOrEqual(zoom)
+                const clip = await regionClip(rect, zoom)
+                expect(clip.width, `${name} region is on screen`).toBeGreaterThan(0)
+                expect(clip.height, `${name} region is on screen`).toBeGreaterThan(0)
+                expect(await changedShare(clip), `${name} changed share while playing`).toBeGreaterThanOrEqual(0.005)
+                await setPaused(true)
+                await new Promise((r) => setTimeout(r, PAUSE_SETTLE_MS))
+                expect(await changedShare(clip), `${name} changed share while paused`).toBeLessThanOrEqual(0.0005)
+                await setPaused(false)
+              }
+            } finally {
+              /* the values S4 records per case, printed whether or not an assertion below fails */
+              process.stdout.write(
+                `[real-compose-crop] window=${size.width}x${size.height} zoom=${zoom} tileRequests=${tiles.length} crops=${crops.join(' ')}\n`,
               )
-              expect(Number(attr!.split('@')[1]), `${name}: crop ${attr}`).toBeGreaterThanOrEqual(zoom)
-              const clip = await regionClip(rect, zoom)
-              expect(clip.width, `${name} region is on screen`).toBeGreaterThan(0)
-              expect(clip.height, `${name} region is on screen`).toBeGreaterThan(0)
-              expect(await changedShare(clip), `${name} changed share while playing`).toBeGreaterThanOrEqual(0.005)
-              await setPaused(true)
-              await new Promise((r) => setTimeout(r, 300))
-              expect(await changedShare(clip), `${name} changed share while paused`).toBeLessThanOrEqual(0.0005)
-              await setPaused(false)
             }
             expect(tiles, `tile requests: ${tiles.join(' | ')}`).toEqual([])
           },
+          CROP_CASE_TIMEOUT_MS,
         )
       })
     })
