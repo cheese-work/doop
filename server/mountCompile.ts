@@ -44,11 +44,13 @@ export function compileCheckUrl(upstream: string): string {
 
 /**
  * Ask the upstream. Its verdict (`{ ok, errors }`) is passed on as it came; anything that is not a verdict (no
- * upstream, a network error, a non-2xx status, a body without a boolean `ok`) is `unavailable`, never "ok".
+ * upstream, a network error, a non-2xx status other than the 422 compile failure, a body without a boolean `ok`, or
+ * an `{ ok: false, error }` without diagnostics) is `unavailable`, never "ok" and never an empty compile failure.
+ * `token` is sent as `Authorization: Bearer` (the upstream's `MOUNT_COMPILE_TOKEN`); it is never put in a message.
  */
 export async function verifyMountCompile(
   input: { app: string; files: CompileFile[] },
-  options: { upstreamUrl: string | undefined; fetchImpl?: typeof fetch; timeoutMs?: number },
+  options: { upstreamUrl: string | undefined; fetchImpl?: typeof fetch; timeoutMs?: number; token?: string },
 ): Promise<CompileCheckResult> {
   const upstream = options.upstreamUrl?.trim()
   if (!upstream) {
@@ -58,21 +60,36 @@ export async function verifyMountCompile(
     }
   }
   const fetchImpl = options.fetchImpl ?? fetch
+  const token = options.token?.trim()
   try {
     const res = await fetchImpl(compileCheckUrl(upstream), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      /* never follow: a redirect would replay the bearer to another URL and could land on a page that answers { ok: true } */
+      redirect: 'manual',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
       body: JSON.stringify({ app: input.app, files: input.files }),
       signal: AbortSignal.timeout(options.timeoutMs ?? COMPILE_CHECK_TIMEOUT_MS),
     })
     const body: unknown = await res.json().catch(() => null)
-    const verdict = body as { ok?: unknown; errors?: unknown } | null
+    const verdict = body as { ok?: unknown; errors?: unknown; error?: unknown } | null
+    const code = typeof verdict?.error === 'string' && verdict.error.trim() ? verdict.error.trim().slice(0, 100) : null
+    /* only 2xx and the 422 compile failure can carry a verdict; 401, 403, 404, 413, 5xx... are auth or infra failures */
+    if (!res.ok && res.status !== 422) {
+      return {
+        kind: 'unavailable',
+        message: `compile-check answered HTTP ${res.status}${code ? ` (${code})` : ''}; the code was not verified.`,
+      }
+    }
     if (typeof verdict?.ok !== 'boolean') {
       return {
         kind: 'unavailable',
         message: res.ok
           ? 'compile-check answered without an ok flag; the code was not verified.'
-          : `compile-check answered HTTP ${res.status}; the code was not verified.`,
+          : `compile-check answered HTTP ${res.status}${code ? ` (${code})` : ''}; the code was not verified.`,
       }
     }
     /* a pass needs a 2xx: a failing status with ok:true is a broken upstream, never a green light.
@@ -85,6 +102,12 @@ export async function verifyMountCompile(
         }
       }
       return { kind: 'verdict', ok: true }
+    }
+    if (!Array.isArray(verdict.errors) && code) {
+      return {
+        kind: 'unavailable',
+        message: `compile-check answered HTTP ${res.status} (${code}) without diagnostics; the code was not verified.`,
+      }
     }
     return { kind: 'verdict', ok: false, errors: Array.isArray(verdict.errors) ? verdict.errors : [] }
   } catch (e) {
@@ -101,15 +124,21 @@ export const DEFAULT_COMPILE_TOOL_NAME = 'verify_mount_compile'
  * Register the pre-push compile gate on an MCP server under `name`. The core registers it as
  * `verify_mount_compile`; an integration that must expose the gate under another name (an extension in
  * `server/extensions.ts`, handed `server` and `helpers` by `registerMcpTools`) calls this with its own, so the name
- * lives with that integration and the handler stays here. `upstreamUrl` is read per call, so a restart is not needed
- * to pick up a changed `MOUNT_UPSTREAM_URL`.
+ * lives with that integration and the handler stays here. `upstreamUrl` and `token` are read per call, so a restart is not needed
+ * to pick up a changed `MOUNT_UPSTREAM_URL` or `MOUNT_COMPILE_TOKEN`.
  */
 export function registerMountCompileTool(
   server: McpServer,
   helpers: Pick<McpToolHelpers, 'err' | 'text'>,
-  options: { name?: string; upstreamUrl?: () => string | undefined; fetchImpl?: typeof fetch } = {},
+  options: {
+    name?: string
+    upstreamUrl?: () => string | undefined
+    token?: () => string | undefined
+    fetchImpl?: typeof fetch
+  } = {},
 ): void {
   const upstreamUrl = options.upstreamUrl ?? (() => env.MOUNT_UPSTREAM_URL)
+  const token = options.token ?? (() => env.MOUNT_COMPILE_TOKEN)
   server.registerTool(
     options.name ?? DEFAULT_COMPILE_TOOL_NAME,
     {
@@ -125,7 +154,12 @@ export function registerMountCompileTool(
     async ({ app, files }) => {
       const result = await verifyMountCompile(
         { app, files },
-        { upstreamUrl: upstreamUrl(), fetchImpl: options.fetchImpl, timeoutMs: env.MOUNT_COMPILE_TIMEOUT_MS },
+        {
+          upstreamUrl: upstreamUrl(),
+          token: token(),
+          fetchImpl: options.fetchImpl,
+          timeoutMs: env.MOUNT_COMPILE_TIMEOUT_MS,
+        },
       )
       if (result.kind === 'unavailable') return helpers.err(result.message)
       return helpers.text(result.ok ? { ok: true } : { ok: false, errors: result.errors })

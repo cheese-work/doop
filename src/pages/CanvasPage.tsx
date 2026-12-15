@@ -70,6 +70,7 @@ import { ShortcutsSheet } from '../components/ShortcutsSheet'
 import { FindBar } from '../components/FindBar'
 import { LinkDialog } from '../components/LinkDialog'
 import { FrameHistoryModal } from '../components/FrameHistoryModal'
+import { MountedScreenPicker } from '../components/MountedScreenPicker'
 import { getIdentity, setName } from '../lib/identity'
 import {
   copyFrames,
@@ -193,6 +194,7 @@ function chromeLayout({
   agentsOpen,
   layersWidth,
   agentsWidth,
+  propertiesWidth = INSPECTOR_W,
   docked,
 }: {
   layersOpen: boolean
@@ -200,17 +202,18 @@ function chromeLayout({
   agentsOpen: boolean
   layersWidth: number
   agentsWidth: number
+  propertiesWidth?: number
   docked: boolean
 }) {
   if (docked) {
     const toolRail = layersOpen ? layersWidth : RAIL_W
     const properties = agentsOpen ? agentsWidth : 0
-    const island = propertiesShown ? properties + INSPECTOR_W : properties
+    const island = propertiesShown ? properties + propertiesWidth : properties
     return { toolRail, properties, island, left: toolRail + RAIL_W, right: island + RAIL_W }
   }
   const toolRail = layersOpen ? EDGE + layersWidth + 12 : EDGE + RAIL_W + 10
   const properties = agentsOpen ? EDGE + agentsWidth + 8 : EDGE
-  const island = propertiesShown ? properties + INSPECTOR_W + 10 : agentsOpen ? EDGE + agentsWidth + 10 : EDGE
+  const island = propertiesShown ? properties + propertiesWidth + 10 : agentsOpen ? EDGE + agentsWidth + 10 : EDGE
   return { toolRail, properties, island, left: toolRail + RAIL_W + 16, right: island + RAIL_W + 10 }
 }
 
@@ -263,6 +266,8 @@ export function CanvasPage({
   /* a guest is read-only from the first paint; anyone else until their role
      arrives with the canvas (roleOf reads a missing canvas as edit) */
   const readOnly = useStore((s) => guest || !canEditOpenCanvas(s))
+  const mountPickerOpen = useStore((s) => s.mountPickerOpen)
+  const setMountPickerOpen = useStore((s) => s.setMountPickerOpen)
   const editorReady = useStore((s) => !guest && s.canvas?.id === canvasId && canEditOpenCanvas(s))
   const isMobile = useIsMobile()
   const prototypeMode = useStore((s) => s.prototypeMode)
@@ -764,6 +769,16 @@ export function CanvasPage({
   /* docked, the rulers sit on the stage's own edges inside the columns, so
      nothing steps in past them */
   const rulerInset = rulersShown && !docked ? RULER_PX : 0
+  const [elementPanelWidth, setElementPanelWidth] = useState(INSPECTOR_W)
+  const [frameInspectorWidth, setFrameInspectorWidth] = useState(INSPECTOR_W)
+  const activePropertiesWidth =
+    hasSelectedFrame && !deferPanel
+      ? hasPanelElement
+        ? elementPanelWidth
+        : inspectorOpen
+          ? frameInspectorWidth
+          : INSPECTOR_W
+      : INSPECTOR_W
 
   const fixedChrome = chromeLayout({
     layersOpen,
@@ -771,6 +786,7 @@ export function CanvasPage({
     agentsOpen: showActivity,
     layersWidth: 0,
     agentsWidth: 0,
+    propertiesWidth: activePropertiesWidth,
     docked,
   })
   const panels = fitPanelWidths({
@@ -789,6 +805,7 @@ export function CanvasPage({
     agentsOpen: showActivity,
     layersWidth,
     agentsWidth,
+    propertiesWidth: activePropertiesWidth,
     docked,
   })
 
@@ -1141,6 +1158,8 @@ export function CanvasPage({
               inspectorOpen={inspectorOpen}
               pageShown={pageShown}
               deferPanel={deferPanel}
+              onElementWidthChange={setElementPanelWidth}
+              onInspectorWidthChange={setFrameInspectorWidth}
             />
           )}
           {!isMobile && showActivity && (
@@ -1351,6 +1370,7 @@ export function CanvasPage({
       {shortcutsOpen && <ShortcutsSheet onClose={() => setShortcutsOpen(false)} />}
       {linkOpen && <LinkDialog onClose={() => setLinkOpen(false)} />}
       {historyFrame && <FrameHistoryModal frame={historyFrame} onClose={() => setHistoryFrame(null)} />}
+      {mountPickerOpen && !readOnly && <MountedScreenPicker onClose={() => setMountPickerOpen(false)} />}
       <Input
         ref={placeImageRef}
         type="file"
@@ -2525,12 +2545,16 @@ function SelectionPropertySlot({
   inspectorOpen,
   pageShown,
   deferPanel,
+  onElementWidthChange,
+  onInspectorWidthChange,
 }: {
   panelSurface: 'floating' | 'docked'
   right: number
   inspectorOpen: boolean
   pageShown: boolean
   deferPanel: boolean
+  onElementWidthChange: (width: number) => void
+  onInspectorWidthChange: (width: number) => void
 }) {
   const selectedFrame = useStore((s) =>
     s.selectedId ? (s.canvas?.frames.find((f) => f.id === s.selectedId) ?? null) : null,
@@ -2547,11 +2571,19 @@ function SelectionPropertySlot({
         selector={panelElement.selector}
         surface={panelSurface}
         style={{ right }}
+        onWidthChange={onElementWidthChange}
       />
     )
   }
   if (selectedFrame && inspectorOpen && !panelElement && !deferPanel) {
-    return <Inspector frame={selectedFrame} surface={panelSurface} style={{ right }} />
+    return (
+      <Inspector
+        frame={selectedFrame}
+        surface={panelSurface}
+        style={{ right }}
+        onWidthChange={onInspectorWidthChange}
+      />
+    )
   }
   if (pageShown) return <PagePanel surface={panelSurface} style={{ right }} />
   return null

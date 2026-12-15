@@ -1,23 +1,24 @@
 /**
  * Neutral extension-mount bridge: the host side of the `doop-mount/v1` postMessage contract.
  *
- * A frame whose HTML carries `<meta name="doop-extension-mount" content="https://…">` is rendered
+ * A frame whose HTML carries `<meta name="doop-extension-mount" content="https://…">` (or a same-origin `/api/mounts/…` path) is rendered
  * as a live iframe pointing at that URL. The mounted page reports a node tree, selection, hover and
  * property results; the host asks for a tree, hit tests, selection and property edits. The host knows
  * nothing about what is mounted.
  */
+import { MOUNT_META_NAME } from '../../shared/mountApps'
 import type { LayerNode } from './layers'
 import { useStore } from './store'
 import { mountDraftKey, useMountDrafts } from './mountDrafts'
 
 export const MOUNT_PROTOCOL = 'doop-mount/v1'
 export const MOUNT_SELECTOR_PREFIX = 'mount:'
-export const MOUNT_META_NAME = 'doop-extension-mount'
+export { MOUNT_META_NAME }
 
 export type MountOwnership = 'LOCAL' | 'SHARED_COMPONENT' | 'REPEATED_INSTANCE' | 'SHARED_TOKEN' | 'COMPUTED'
 export type MountPropGroup = 'size_space' | 'visual' | 'typography' | 'text_layout'
 export type MountPropKind = 'text' | 'number' | 'color' | 'select'
-export type MountCapability = 'env' | 'playback'
+export type MountCapability = 'env' | 'playback' | 'viewportCrop'
 export type MountTheme = 'light' | 'dark'
 export type MountStackCategory = 'standard' | 'custom'
 export type MountStackArg = string | number | boolean | null
@@ -46,6 +47,16 @@ export interface MountStackItem {
   enabled: boolean
   sourceRef?: string
   editable: boolean
+}
+
+/** The part of a frame a deep-zoomed mount draws: frame-local design px, whole numbers, inside the frame. */
+export interface MountViewportCrop {
+  x: number
+  y: number
+  width: number
+  height: number
+  /** the settled camera zoom, 4..16 */
+  scale: number
 }
 
 export interface MountEnvState {
@@ -268,11 +279,15 @@ export type HostToMount =
   | { type: 'host:removeStackItem'; nodeId: string; itemId: string }
   /** ask for the mount's rendered surface as a PNG at `scale` (answered by `mount:snapshot`) */
   | { type: 'host:captureSnapshot'; reqId: string; scale: number }
+  /** ask the mount to supersample its backing surface at `scale` (1..4) while keeping 1x CSS layout */
+  | { type: 'host:setRenderScale'; scale: number }
+  /** only to a mount that advertises `viewportCrop`: draw just this frame-local rect at `scale` (4..16), or the whole frame on `null` */
+  | { type: 'host:setViewportCrop'; crop: MountViewportCrop | null }
 
 const OWNERSHIPS: readonly string[] = ['LOCAL', 'SHARED_COMPONENT', 'REPEATED_INSTANCE', 'SHARED_TOKEN', 'COMPUTED']
 const GROUPS: readonly string[] = ['size_space', 'visual', 'typography', 'text_layout']
 const KINDS: readonly string[] = ['text', 'number', 'color', 'select']
-const CAPABILITIES: readonly MountCapability[] = ['env', 'playback']
+const CAPABILITIES: readonly MountCapability[] = ['env', 'playback', 'viewportCrop']
 const MAX_NODES = 5000
 const MAX_DEPTH = 64
 const MAX_SOURCE_CHARS = 1_000_000
@@ -322,12 +337,15 @@ export function sanitizeBadge(v: unknown): MountBadge | null {
 
 /* ---- detection ---- */
 
+/** The generated name plus the one the upstream's publisher snippet uses; both are read with the same validation. */
+const MOUNT_META_NAMES = [MOUNT_META_NAME, 'doop-mount']
+
 /** The mount URL a frame's HTML declares, or null. Only http(s) URLs and Doop's own same-origin `/api/mounts/` proxy count. */
 export function detectMountUrl(html: string | undefined | null): string | null {
-  if (!html || !html.includes(MOUNT_META_NAME)) return null
+  if (!html || !MOUNT_META_NAMES.some((n) => html.includes(n))) return null
   for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
     const name = /\bname\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag)
-    if ((name?.[1] ?? name?.[2]) !== MOUNT_META_NAME) continue
+    if (!MOUNT_META_NAMES.includes(name?.[1] ?? name?.[2] ?? '')) continue
     const content = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag)
     const url = (content?.[1] ?? content?.[2] ?? '').trim()
     if (/^https?:\/\/[^\s"'<>]+$/i.test(url)) return url
@@ -682,10 +700,18 @@ export function parseMountMessage(data: unknown): MountToHost | null {
           message: data.error || 'the snapshot could not be captured',
         }
       }
-      const rawPng = typeof data.png === 'string' ? data.png : data.dataUrl
-      if (typeof rawPng !== 'string') return null
+      const errObj = data.error && typeof data.error === 'object' ? (data.error as Record<string, unknown>) : null
+      if (errObj) {
+        return {
+          type: 'mount:snapshotError',
+          reqId: data.reqId,
+          message: typeof errObj.message === 'string' ? errObj.message : 'the snapshot could not be captured',
+        }
+      }
+      const raw = typeof data.png === 'string' ? data.png : typeof data.dataUrl === 'string' ? data.dataUrl : null
+      if (!raw) return null
       /* a data URL is accepted as well as bare base64 */
-      const png = rawPng.replace(/^data:image\/png;base64,/i, '')
+      const png = raw.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '')
       if (!png || png.length > MAX_SNAPSHOT_CHARS) return null
       return {
         type: 'mount:snapshot',
@@ -966,10 +992,24 @@ export function mountLayerNodes(nodes: readonly MountNode[]): LayerNode[] {
   }))
 }
 
-/** The editable text prop of a node, if it has one: what a double-click on a text node goes to. */
+const NON_INLINE_TEXT_KEY =
+  /(?:url|uri|src|href|path|file|video|audio|image|img|icon|asset|shader|endpoint|mime|type|id)$/i
+const NON_INLINE_TEXT_VAL =
+  /^(?:https?:\/\/|\/|data:)|\.(?:mp4|webm|mov|m3u8|png|jpe?g|webp|svg|gif|kt|tsx?|json)(?:\?|$)/i
+
+/** The editable display-text prop of a node, if it has one: what a double-click on a text node goes to.
+ *  Excludes asset URLs / file paths (e.g. `videoUrl: ".../sample-reel.mp4"`) and full-frame non-text containers. */
 export function mountTextPropKey(node: MountNode | null): string | null {
   if (!node || node.ownership !== 'LOCAL') return null
-  for (const [key, prop] of Object.entries(node.props)) if (prop.kind === 'text' && prop.editable) return key
+  const isFullFrameContainer =
+    node.bounds.width >= 300 && node.bounds.height >= 240 && !/text|label|title|heading|button/i.test(node.kind)
+  if (isFullFrameContainer) return null
+  for (const [key, prop] of Object.entries(node.props)) {
+    if (prop.kind !== 'text' || !prop.editable) continue
+    if (NON_INLINE_TEXT_KEY.test(key)) continue
+    if (NON_INLINE_TEXT_VAL.test(String(prop.value ?? '').trim())) continue
+    return key
+  }
   return null
 }
 
@@ -1151,6 +1191,21 @@ export function setMountEnv(frameId: string, patch: { theme?: MountTheme; fontSc
   })
 }
 
+const validCrop = (c: MountViewportCrop) =>
+  [c.x, c.y].every((v) => num(v) && v >= 0) &&
+  [c.width, c.height].every((v) => num(v) && v > 0) &&
+  num(c.scale) &&
+  c.scale >= 1 &&
+  c.scale <= 16
+
+/** Ask a mount for a deep-zoom crop (or the whole frame on `null`). Fails closed: a mount without `viewportCrop` never gets it. */
+export function setMountViewportCrop(frameId: string, crop: MountViewportCrop | null): boolean {
+  const st = useStore.getState().mountFrames[frameId]
+  if (!st || !st.capabilities.includes('viewportCrop')) return false
+  if (crop && !validCrop(crop)) return false
+  return sendToMount(frameId, { type: 'host:setViewportCrop', crop })
+}
+
 /** Control live animation playback when the mount advertises `"playback"`. */
 export function setMountPlayback(
   frameId: string,
@@ -1174,12 +1229,63 @@ export function setMountPlayback(
   })
 }
 
-/** Send a complete order only when it names every current stack item once. */
+const optimisticStacks = new Map<string, { baseRevision: number; stack: MountStackItem[] }>()
+
+function patchNodeStack(
+  nodes: readonly MountNode[],
+  nodeId: string,
+  updater: (stack: MountStackItem[]) => MountStackItem[],
+): MountNode[] {
+  return nodes.map((node) => {
+    const children = node.children.length ? patchNodeStack(node.children, nodeId, updater) : node.children
+    if (node.id === nodeId) {
+      return { ...node, stack: updater([...(node.stack ?? [])]), children }
+    }
+    return children === node.children ? node : { ...node, children }
+  })
+}
+
+function applyOptimisticOverrides(frameId: string, revision: number, nodes: MountNode[]): MountNode[] {
+  let out = nodes
+  const prefix = `${frameId}:`
+  for (const [key, entry] of optimisticStacks) {
+    if (!key.startsWith(prefix)) continue
+    if (revision > entry.baseRevision) {
+      optimisticStacks.delete(key)
+      continue
+    }
+    const nodeId = key.slice(prefix.length)
+    out = patchNodeStack(out, nodeId, () => entry.stack)
+  }
+  return out
+}
+
+function applyOptimisticStack(
+  frameId: string,
+  nodeId: string,
+  updater: (stack: MountStackItem[]) => MountStackItem[],
+): void {
+  const store = useStore.getState()
+  const st = store.mountFrames[frameId]
+  if (!st) return
+  let nextStack: MountStackItem[] = []
+  const nodes = patchNodeStack(st.nodes, nodeId, (cur) => {
+    nextStack = updater(cur)
+    return nextStack
+  })
+  optimisticStacks.set(`${frameId}:${nodeId}`, { baseRevision: st.revision, stack: nextStack })
+  const selectedNode = st.selectedId ? (findMountNode(nodes, st.selectedId) ?? st.selectedNode) : null
+  store.patchMountFrame(frameId, { nodes, selectedNode })
+}
+
+/** Send a complete order only when it names every current stack item once. Optimistically updates the UI immediately. */
 export function reorderMountStack(frameId: string, nodeId: string, itemIds: string[]): boolean {
   const node = findMountNode(useStore.getState().mountFrames[frameId]?.nodes ?? [], nodeId)
   const current = node?.stack ?? []
   if (!node || itemIds.length !== current.length || new Set(itemIds).size !== current.length) return false
   if (current.some((item) => !itemIds.includes(item.id))) return false
+  const byId = new Map(current.map((item) => [item.id, item]))
+  applyOptimisticStack(frameId, nodeId, () => itemIds.map((id) => byId.get(id)!).filter(Boolean))
   return sendToMount(frameId, { type: 'host:reorderStack', nodeId, itemIds })
 }
 
@@ -1187,13 +1293,29 @@ export function toggleMountStackItem(frameId: string, nodeId: string, itemId: st
   const node = findMountNode(useStore.getState().mountFrames[frameId]?.nodes ?? [], nodeId)
   const item = node?.stack?.find((candidate) => candidate.id === itemId)
   if (!item || !item.editable) return false
+  applyOptimisticStack(frameId, nodeId, (stack) =>
+    stack.map((entry) => (entry.id === itemId ? { ...entry, enabled } : entry)),
+  )
   return sendToMount(frameId, { type: 'host:toggleStackItem', nodeId, itemId, enabled })
 }
 
 export function addMountStackItem(frameId: string, nodeId: string, catalogId: string): boolean {
   const state = useStore.getState().mountFrames[frameId]
-  if (!state || !findMountNode(state.nodes, nodeId) || !state.stackCatalog?.items.some((item) => item.id === catalogId))
-    return false
+  const spec = state?.stackCatalog?.items.find((item) => item.id === catalogId)
+  if (!state || !findMountNode(state.nodes, nodeId) || !spec) return false
+  applyOptimisticStack(frameId, nodeId, (stack) => [
+    ...stack,
+    {
+      id: `opt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      catalogId: spec.id,
+      name: spec.name,
+      category: spec.category,
+      args: { ...(spec.defaultArgs ?? {}) },
+      enabled: true,
+      ...(spec.sourceRef ? { sourceRef: spec.sourceRef } : {}),
+      editable: true,
+    },
+  ])
   return sendToMount(frameId, { type: 'host:addStackItem', nodeId, catalogId })
 }
 
@@ -1201,6 +1323,7 @@ export function removeMountStackItem(frameId: string, nodeId: string, itemId: st
   const node = findMountNode(useStore.getState().mountFrames[frameId]?.nodes ?? [], nodeId)
   const item = node?.stack?.find((candidate) => candidate.id === itemId)
   if (!item || !item.editable) return false
+  applyOptimisticStack(frameId, nodeId, (stack) => stack.filter((entry) => entry.id !== itemId))
   return sendToMount(frameId, { type: 'host:removeStackItem', nodeId, itemId })
 }
 
@@ -1300,6 +1423,23 @@ function withComponents(st: MountFrameState, components: MountComponent[]): Part
 }
 
 /**
+ * What to ask a freshly reloaded page for, so the Code tab stays where it was. A selection inside the drilled-in
+ * component stays on that component's own file (the same rule `mount:selection` applies), judged against the new
+ * page's component list; any other selection asks for its node; with none, the open file is asked for again.
+ */
+function reloadSourceTarget(
+  st: MountFrameState,
+  components: readonly MountComponent[],
+): { nodeId: string } | { filePath: string } | Record<string, never> {
+  if (st.selectedId) {
+    const drilled = findMountComponent(components, st.componentId)
+    if (drilled?.sourceFile && drilled.internalNodeIds.includes(st.selectedId)) return { filePath: drilled.sourceFile }
+    return { nodeId: st.selectedId }
+  }
+  return st.source ? { filePath: st.source.filePath } : {}
+}
+
+/**
  * The mount page is about to reload (a new build, or the toolbar's Refresh): its tree counter starts over, so the
  * old tree and revision go and the new page's first `mount:tree` (revision 1) is accepted rather than dropped as
  * older than the last one. The pick (`selectedId`, the canvas selection) stays and is matched to a node of the new tree; `selectedNode` goes until it is.
@@ -1322,6 +1462,40 @@ export function resetMountForReload(frameId: string, patch: Partial<MountFrameSt
 }
 
 /** Apply one validated mount message to the store. */
+function deriveSharedComponents(nodes: readonly MountNode[]): MountComponent[] {
+  const byKey = new Map<string, MountComponent>()
+  const walk = (list: readonly MountNode[]) => {
+    for (const n of list) {
+      if (n.ownership === 'SHARED_COMPONENT') {
+        const cleanFile = (n.sourceRef ?? '').replace(/:\d+$/, '')
+        const key = cleanFile ? `shared:${cleanFile}:${n.kind}` : `shared:${n.kind}:${n.name}`
+        const existing = byKey.get(key)
+        if (existing) {
+          if (!existing.instanceNodeIds.includes(n.id)) existing.instanceNodeIds.push(n.id)
+          if (!existing.internalNodeIds.includes(n.id)) existing.internalNodeIds.push(n.id)
+          existing.instanceCount = Math.max(existing.instanceCount, existing.instanceNodeIds.length, n.usedInCount)
+        } else {
+          const lineMatch = (n.sourceRef ?? '').match(/:(\d+)$/)
+          byKey.set(key, {
+            id: key,
+            name: n.kind || n.name,
+            sourceFile: cleanFile,
+            line: lineMatch ? Number(lineMatch[1]) : 1,
+            shared: true,
+            instanceCount: Math.max(1, n.usedInCount),
+            instanceNodeIds: [n.id],
+            internalNodeIds: [n.id],
+            editableProps: Object.keys(n.props).filter((k) => n.props[k]?.editable),
+          })
+        }
+      }
+      if (n.children.length) walk(n.children)
+    }
+  }
+  walk(nodes)
+  return [...byKey.values()]
+}
+
 export function applyMountMessage(frameId: string, msg: MountToHost): void {
   if (msg.type === 'mount:snapshot' || msg.type === 'mount:snapshotError') {
     const asked = pendingSnapshots.get(msg.reqId)
@@ -1331,21 +1505,42 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
     return
   }
   const store = useStore.getState()
-  const st = store.mountFrames[frameId]
-  if (!st) return
+  let st = store.mountFrames[frameId]
+  if (!st) {
+    /* Fast cached iframes (e.g. after switching canvas/file in the same tab) can post mount:ready/mount:tree
+       before React's useMountDetection effect commits — seed mountFrames[frameId] instead of dropping the message! */
+    const frame = store.canvas?.frames.find((f) => f.id === frameId)
+    const detected = frame ? detectMountUrl(frame.html) : null
+    if (!detected) return
+    st = emptyMountState(detected)
+    store.setMountFrame(frameId, st)
+  }
   switch (msg.type) {
-    case 'mount:ready':
+    case 'mount:ready': {
+      const keepUserPlayback = st.playback.paused || Math.abs(st.playback.rate - 1) > 0.001
+      const keepUserEnv = st.env.theme !== 'light' || Math.abs(st.env.fontScale - 1) > 0.001
       store.patchMountFrame(frameId, {
         ready: true,
         badge: msg.badge ?? null,
         capabilities: msg.capabilities ?? [],
         stackCatalog: msg.stackCatalog ?? null,
-        ...(msg.env ? { env: msg.env } : {}),
-        ...(msg.playback ? { playback: msg.playback } : {}),
+        ...(msg.env && !keepUserEnv ? { env: msg.env } : {}),
+        ...(msg.playback && !keepUserPlayback ? { playback: msg.playback } : {}),
         ...(msg.components ? withComponents(st, msg.components) : {}),
       })
+      if (keepUserPlayback && msg.capabilities?.includes('playback')) {
+        sendToMount(frameId, { type: 'host:setPlayback', paused: st.playback.paused, rate: st.playback.rate })
+      }
+      if (keepUserEnv && msg.capabilities?.includes('env')) {
+        sendToMount(frameId, { type: 'host:setEnv', theme: st.env.theme, fontScale: st.env.fontScale })
+      }
       sendToMount(frameId, { type: 'host:requestTree' })
+      /* A reload or a new build brings a new document, and the source held here is the old build's. Ask the
+         ready document for the current selection's source (or the file already open when nothing is selected);
+         the answer replaces the text, and an unsent draft is kept in the draft store, keyed by file. */
+      sendToMount(frameId, { type: 'host:requestSource', ...reloadSourceTarget(st, msg.components ?? st.components) })
       return
+    }
     case 'mount:state':
       if (msg.components) store.patchMountFrame(frameId, withComponents(st, msg.components))
       return
@@ -1395,8 +1590,19 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       return
     case 'mount:tree': {
       if (msg.revision < st.revision) return
-      const selectedNode = findMountNode(msg.nodes, st.selectedId) ?? st.selectedNode
-      store.patchMountFrame(frameId, { revision: msg.revision, nodes: msg.nodes, selectedNode })
+      const mergedNodes = applyOptimisticOverrides(frameId, msg.revision, msg.nodes)
+      const selectedNode = st.selectedId ? (findMountNode(mergedNodes, st.selectedId) ?? st.selectedNode) : null
+      const hoverBounds = st.hoverId
+        ? (findMountNode(mergedNodes, st.hoverId)?.bounds ?? st.hoverBounds)
+        : st.hoverBounds
+      const derivedComponents = st.components.length === 0 ? deriveSharedComponents(mergedNodes) : null
+      store.patchMountFrame(frameId, {
+        revision: msg.revision,
+        nodes: mergedNodes,
+        selectedNode,
+        hoverBounds,
+        ...(derivedComponents && derivedComponents.length > 0 ? withComponents(st, derivedComponents) : {}),
+      })
       return
     }
     case 'mount:selection': {

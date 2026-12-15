@@ -14,6 +14,7 @@ import { env } from './env.ts'
  *   configured origin, so a request can never choose the host.
  * - Bodies stream both ways with node:http, which (unlike fetch) never decodes, so
  *   Content-Encoding, Content-Range and 206 reach the browser byte for byte.
+ * - POST /compile-check (that exact path, not a trailing-slash variant) alone carries `Authorization: Bearer MOUNT_COMPILE_TOKEN` when it is set.
  * - Headers are allowlisted both ways: the session cookie never leaves Doop, and an upstream
  *   Set-Cookie or Location never reaches the browser.
  */
@@ -96,12 +97,14 @@ function headersFrom(source: IncomingHttpHeaders, allowed: readonly string[]) {
   return out
 }
 
-/** 90s for a compile check (Gradle stays silent while it works), 30s for everything else. */
-function idleTimeout(method: string, target: string) {
+function isCompileCheck(method: string, target: string) {
   const path = target.split('?')[0]
   return method === 'POST' && (path === '/compile-check' || path === '/compile-check/')
-    ? env.MOUNT_COMPILE_TIMEOUT_MS
-    : env.MOUNT_UPSTREAM_TIMEOUT_MS
+}
+
+/** 90s for a compile check (Gradle stays silent while it works), 30s for everything else. */
+function idleTimeout(method: string, target: string) {
+  return isCompileCheck(method, target) ? env.MOUNT_COMPILE_TIMEOUT_MS : env.MOUNT_UPSTREAM_TIMEOUT_MS
 }
 
 export const mountProxy = express.Router()
@@ -123,6 +126,11 @@ mountProxy.use((req, res) => {
   const upstream = new URL(base + target)
   const send = upstream.protocol === 'https:' ? httpsRequest : httpRequest
   const headers = headersFrom(req.headers, REQUEST_HEADERS)
+  /* the upstream's compile gate wants its own bearer token; only that route gets it, and never the caller's own
+     Authorization (not in REQUEST_HEADERS), so a Doop credential cannot leak upstream and the token cannot leak to a mount */
+  if (env.MOUNT_COMPILE_TOKEN && req.method === 'POST' && target.split('?')[0] === '/compile-check') {
+    headers.authorization = `Bearer ${env.MOUNT_COMPILE_TOKEN}`
+  }
   /* express.json already consumed a JSON body; send it again. Any other body is still a stream. */
   let body: Buffer | undefined
   if (req.method === 'POST' && (req as { _body?: boolean })._body) {

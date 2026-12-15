@@ -26,6 +26,7 @@ import { useT } from '../lib/i18n'
 export function ZoomControls({
   labelRef,
   hidden,
+  mobileLeading,
   onZoomIn,
   onZoomOut,
   onZoomTo,
@@ -35,6 +36,8 @@ export function ZoomControls({
   labelRef: RefObject<HTMLSpanElement>
   /** ⌘. has hidden the chrome: display:none, so the label ref stays mounted */
   hidden: boolean
+  /** Mobile-only control (e.g. Select|Interact) placed beside the zoom pill above the bottom toolbar. */
+  mobileLeading?: React.ReactNode
   onZoomIn: () => void
   onZoomOut: () => void
   onZoomTo: (zoom: number) => void
@@ -66,16 +69,13 @@ export function ZoomControls({
   const hint = (keys: string) => !isMobile && <MenuHint>{keys}</MenuHint>
   const stepBtn = 'min-h-0'
 
-  return (
+  const toolbar = (
     <Toolbar
       className={cn(
-        'absolute bottom-[calc(64px+env(safe-area-inset-bottom))] z-[35] h-9 gap-0.5 px-1 py-0 transition-[right] duration-150 ease-[ease] md:bottom-3.5',
-        /* on phones the tool strip runs along the bottom, with its drawing hint above it */
-        drawing && 'max-md:bottom-[calc(124px+env(safe-area-inset-bottom))]',
-        /* beside the account island and whatever panels are open — the page
-           sets --chrome-right as they come and go */
-        isMobile ? 'left-1/2 -translate-x-1/2' : 'right-[var(--chrome-right,12px)]',
-        hidden && 'hidden',
+        'h-9 gap-0.5 px-1 py-0',
+        !isMobile &&
+          'absolute bottom-3.5 right-[var(--chrome-right,12px)] z-[35] transition-[right] duration-150 ease-[ease]',
+        !isMobile && hidden && 'hidden',
       )}
     >
       <ToolbarButton aria-label={t('canvas.zoomOut')} className={stepBtn} onClick={onZoomOut}>
@@ -167,5 +167,21 @@ export function ZoomControls({
         <PlusIcon />
       </ToolbarButton>
     </Toolbar>
+  )
+
+  if (!isMobile) return toolbar
+
+  return (
+    <div
+      data-testid="mobile-canvas-bar"
+      className={cn(
+        'pointer-events-none absolute bottom-[calc(64px+env(safe-area-inset-bottom))] left-1/2 z-[35] flex -translate-x-1/2 items-center gap-2',
+        drawing && 'bottom-[calc(124px+env(safe-area-inset-bottom))]',
+        hidden && 'hidden',
+      )}
+    >
+      {mobileLeading}
+      <div className="pointer-events-auto">{toolbar}</div>
+    </div>
   )
 }

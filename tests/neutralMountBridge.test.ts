@@ -81,6 +81,20 @@ describe('detectMountUrl', () => {
     ])
       expect(detectMountUrl(meta(bad))).toBeNull()
   })
+  it('accepts the published-snippet name doop-mount with the same strict validation', () => {
+    const meta = (u: string) => `<meta name="doop-mount" content="${u}">`
+    expect(detectMountUrl(meta('/api/mounts/apps/shop/main/'))).toBe('/api/mounts/apps/shop/main/')
+    expect(detectMountUrl("<meta content='https://x.test/m' name='doop-mount'>")).toBe('https://x.test/m')
+    for (const bad of [
+      '/api/mounts/../canvases',
+      '/api/mounts/%2e%2e/canvases',
+      '/api/other/x',
+      '//evil.test/api/mounts/x',
+      'javascript:alert(1)',
+      'file:///etc/passwd',
+    ])
+      expect(detectMountUrl(meta(bad))).toBeNull()
+  })
   it('ignores other meta tags, non-http schemes and empty html', () => {
     expect(detectMountUrl('<meta name="viewport" content="https://x.test">')).toBeNull()
     expect(detectMountUrl('<meta name="doop-extension-mount" content="javascript:alert(1)">')).toBeNull()

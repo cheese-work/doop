@@ -84,15 +84,18 @@ async function call(client: Client, name: string, args: Record<string, unknown>)
 /* a stand-in for the mount upstream: records what /compile-check receives and answers as scripted */
 let upstream: Server | undefined
 let received: Array<{ method?: string; url?: string; body: unknown }> = []
-let answer: { status: number; body: unknown } = { status: 200, body: { ok: true } }
+let receivedAuth: Array<string | undefined> = []
+let answer: { status: number; body: unknown; headers?: Record<string, string> } = { status: 200, body: { ok: true } }
 async function startUpstream(): Promise<string> {
   received = []
+  receivedAuth = []
   upstream = createServer((req: IncomingMessage, res) => {
     let raw = ''
     req.on('data', (c) => (raw += c))
     req.on('end', () => {
       received.push({ method: req.method, url: req.url, body: raw ? JSON.parse(raw) : null })
-      res.writeHead(answer.status, { 'Content-Type': 'application/json' })
+      receivedAuth.push(req.headers.authorization)
+      res.writeHead(answer.status, { 'Content-Type': 'application/json', ...answer.headers })
       res.end(typeof answer.body === 'string' ? answer.body : JSON.stringify(answer.body))
     })
   })
@@ -165,6 +168,65 @@ describe('verifyMountCompile', () => {
     })
   })
 
+  it('sends Authorization: Bearer <token> on /compile-check when a token is given, and none otherwise', async () => {
+    const base = await startUpstream()
+    await verifyMountCompile({ app: 'demo', files: FILES }, { upstreamUrl: base, token: 'tok-123' })
+    await verifyMountCompile({ app: 'demo', files: FILES }, { upstreamUrl: base })
+    await verifyMountCompile({ app: 'demo', files: FILES }, { upstreamUrl: base, token: '   ' })
+    expect(receivedAuth).toEqual(['Bearer tok-123', undefined, undefined])
+  })
+
+  it('reports 401/403/404/413/500/502/503/504 with an upstream error code as unavailable, never an empty verdict', async () => {
+    const base = await startUpstream()
+    for (const [status, error] of [
+      [401, 'unauthorized'],
+      [403, 'compile_disabled'],
+      [404, 'not_found'],
+      [413, 'too_large'],
+      [500, 'internal'],
+      [502, 'bad_gateway'],
+      [503, 'compile_unavailable'],
+      [504, 'timeout'],
+    ] as const) {
+      answer = { status, body: { ok: false, error } }
+      const r = await verifyMountCompile({ app: 'a', files: FILES }, { upstreamUrl: base, token: 't' })
+      expect(r.kind).toBe('unavailable')
+      expect(r).toMatchObject({ message: expect.stringContaining(`HTTP ${status}`) })
+      expect(r).toMatchObject({ message: expect.stringContaining(error) })
+    }
+  })
+
+  it('treats a 200 { ok: false, error } without an errors array as unavailable, but keeps real diagnostics', async () => {
+    const base = await startUpstream()
+    answer = { status: 200, body: { ok: false, error: 'unauthorized' } }
+    expect(await verifyMountCompile({ app: 'a', files: FILES }, { upstreamUrl: base })).toMatchObject({
+      kind: 'unavailable',
+      message: expect.stringContaining('unauthorized'),
+    })
+    const errors = [{ file: 'Screen.kt', line: 3, message: 'Unresolved reference: Foo', fixHint: 'import Foo' }]
+    answer = { status: 200, body: { ok: false, errors } }
+    expect(await verifyMountCompile({ app: 'a', files: FILES }, { upstreamUrl: base })).toEqual({
+      kind: 'verdict',
+      ok: false,
+      errors,
+    })
+    answer = { status: 422, body: { ok: false, errors } }
+    expect(await verifyMountCompile({ app: 'a', files: FILES }, { upstreamUrl: base })).toEqual({
+      kind: 'verdict',
+      ok: false,
+      errors,
+    })
+  })
+
+  it('does not follow a redirect: a 302 is unavailable, and the bearer goes to no other URL', async () => {
+    const base = await startUpstream()
+    answer = { status: 302, body: { ok: true }, headers: { Location: `${base}/health` } }
+    const r = await verifyMountCompile({ app: 'a', files: FILES }, { upstreamUrl: base, token: 'tok' })
+    expect(r).toMatchObject({ kind: 'unavailable', message: expect.stringContaining('HTTP 302') })
+    expect(received.map((x) => x.url)).toEqual(['/compile-check'])
+    expect(receivedAuth).toEqual(['Bearer tok'])
+  })
+
   it('treats an unreachable upstream as unverified', async () => {
     const r = await verifyMountCompile(
       { app: 'a', files: FILES },
@@ -198,6 +260,28 @@ describe('MCP verify_mount_compile', () => {
       expect(timeout).not.toHaveBeenCalledWith(120_000)
     } finally {
       timeout.mockRestore()
+      await close()
+    }
+  })
+
+  it('sends MOUNT_COMPILE_TOKEN as a Bearer header, and turns an upstream 401 into a tool error', async () => {
+    const base = await startUpstream()
+    vi.stubEnv('MOUNT_UPSTREAM_URL', base)
+    vi.stubEnv('MOUNT_COMPILE_TOKEN', '  secret-token  ')
+    reloadEnv()
+    const { client, close } = await connect()
+    try {
+      const pass = await call(client, 'verify_mount_compile', { app: 'demo', files: FILES })
+      expect(pass.parsed).toEqual({ ok: true })
+      expect(receivedAuth).toEqual(['Bearer secret-token'])
+
+      answer = { status: 401, body: { ok: false, error: 'unauthorized' } }
+      const denied = await call(client, 'verify_mount_compile', { app: 'demo', files: FILES })
+      expect(denied.isError).toBe(true)
+      expect(denied.raw).toContain('HTTP 401')
+      expect(denied.raw).toContain('unauthorized')
+      expect(denied.raw).not.toContain('secret-token')
+    } finally {
       await close()
     }
   })
