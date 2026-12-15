@@ -22,8 +22,8 @@ const CELL_CSS_PX = 32
 const MIN_BURST = 10
 const SAMPLE_MS = 100
 const MAX_MEDIAN_GAP_MS = 200
-const MIN_COVERAGE = 0.6
-const MAX_SPAN_MS = 400
+const MIN_COVERAGE = 1
+const MAX_SPAN_MS = 2 * SAMPLE_MS
 const MIN_TRAVEL = 0.9
 /* frameBox is in css px of the window; planned travel is design px at zoom: same px, so no factor */
 const DSF_FREE = 1
@@ -142,6 +142,9 @@ void runItem({
       const arrivals = frames.map((f) => f.at).filter((t) => t >= 0 && t <= SECONDS * 1000)
       const slots = (SECONDS * 1000) / SAMPLE_MS
       const covered = new Set(arrivals.map((t) => Math.min(slots - 1, Math.floor(t / SAMPLE_MS)))).size
+      const emptySlots = Array.from({ length: slots }, (_, i) => i).filter(
+        (i) => !arrivals.some((t) => Math.min(slots - 1, Math.floor(t / SAMPLE_MS)) === i),
+      )
       const edges = [0, ...arrivals, SECONDS * 1000]
       const longestSpan = Math.max(...edges.slice(1).map((t, i) => t - (edges[i] ?? 0)))
       const gaps = stamps.slice(1).map((t, i) => t - (stamps[i] ?? 0))
@@ -158,6 +161,7 @@ void runItem({
         burstFrames: burst.length,
         sampleGapMs: { median: medianGap, max: maxGap },
         slotsCovered: `${covered}/${slots}`,
+        emptySlots,
         longestFrameFreeSpanMs: longestSpan,
         compositorFrames: arrivals.length,
         plannedTravelCssPx: Math.round(planned),
@@ -172,7 +176,7 @@ void runItem({
       if (burst.length < MIN_BURST) failures.push(`${key}: only ${burst.length} burst screenshots in ${SECONDS} s`)
       if (covered < slots * MIN_COVERAGE)
         failures.push(
-          `${key}: ${covered} of ${slots} ${SAMPLE_MS} ms slots had a compositor frame, wanted ${MIN_COVERAGE * 100}%`,
+          `${key}: ${covered} of ${slots} ${SAMPLE_MS} ms slots had a compositor frame, wanted ${MIN_COVERAGE * 100}% (empty slots ${emptySlots.join(',')}: incomplete coverage)`,
         )
       if (longestSpan > MAX_SPAN_MS)
         failures.push(`${key}: ${longestSpan} ms without a compositor frame, wanted <= ${MAX_SPAN_MS} ms`)

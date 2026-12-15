@@ -42,7 +42,18 @@ async function measureAt(app: App, zoom: number) {
   step('rss sampled')
   const attrs = await app.cropAttrs()
   const msgs = (await app.mountMessages()).events
-  const readyMounts = new Set(msgs.filter((e) => e.type === 'mount:ready' && e.crop).map((e) => e.from)).size
+  /* senders that are still a live iframe now: a replaced iframe's earlier ready no longer counts */
+  const live = await app.page.evaluate(() => {
+    const rec = (window as unknown as { __mountMsgs?: { sources: unknown[] } }).__mountMsgs
+    const wins = new Set(
+      Array.from(document.querySelectorAll('iframe')).flatMap((f) => (f.contentWindow ? [f.contentWindow] : [])),
+    )
+    return (rec?.sources ?? []).map((s, i) => (wins.has(s as Window) ? i : -1)).filter((i) => i >= 0)
+  })
+  const liveSet = new Set(live)
+  const readyMounts = new Set(
+    msgs.filter((e) => e.type === 'mount:ready' && e.crop && liveSet.has(e.from)).map((e) => e.from),
+  ).size
   if (readyMounts < app.options.frames)
     failures.push(
       `${key}: ${readyMounts} of ${app.options.frames} mounts ready and crop capable at the measurement point`,

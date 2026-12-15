@@ -101,6 +101,13 @@ void runItem({
     }
 
     /* Part B: the first mount of the session is still booting while the camera is already at 334% */
+    /* hold every mount-host request until 334% is set, so the first ready always comes after the zoom (the race of rounds 5 and 6) */
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((r) => (release = r))
+    await app.page.route(/\/api\/mounts\//, async (route) => {
+      await gate
+      await route.continue().catch(() => undefined)
+    })
     await app.page.reload({ waitUntil: 'domcontentloaded' })
     await app.page.waitForSelector('[data-frame-title]', { timeout: 120_000 })
     const readyAtZoom = await app.page.evaluate(
@@ -109,6 +116,8 @@ void runItem({
     await app.focusFrame()
     await app.zoomTo(ZOOM)
     const zoomedAt = (await app.mountMessages()).now
+    release()
+    await app.page.unroute(/\/api\/mounts\//).catch(() => undefined)
     const cropB = await app.waitCrop(ZOOM, 180_000)
     await sleep(1000)
     await app.zoomTo(1)
@@ -132,7 +141,10 @@ void runItem({
     } while (Date.now() < deadline)
     const msgs = (await app.mountMessages()).events
     const firstReady = msgs.find((e) => e.type === 'mount:ready')
-    const answersAfterZoomOut = msgs.filter((e) => e.type === 'mount:snapshot' && e.t >= zoomedOutAt)
+    /* only the answer of the mount that was zoomed (the first to speak), not any other mount or backdrop */
+    const answersAfterZoomOut = msgs.filter(
+      (e) => e.type === 'mount:snapshot' && e.t >= zoomedOutAt && e.from === firstReady?.from,
+    )
     values.firstLoadWhileZoomed = {
       firstReadyAtMs: firstReady?.t ?? null,
       zoomedTo334AtMs: zoomedAt,
