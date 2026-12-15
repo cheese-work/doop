@@ -9,7 +9,7 @@
  *   - `webglcontextlost` events seen on the page (the rig listens in capture phase on every document): 0
  *   - blank frame: the screenshot of the stage must not be one colour (dominant share under 0.999) */
 import { CROP_BUDGET_MP, dominantShare, totalCropMegapixels } from './lib.ts'
-import { DSF, withMountApp, runItem, sleep, type App } from './rig.ts'
+import { DSF, withMountApp, runItem, sleep, waitMountsReady, type App } from './rig.ts'
 
 const ZOOMS = [16, 3.34]
 const GROWTH_LIMIT_MB = 512
@@ -21,9 +21,12 @@ async function measureAt(app: App, zoom: number) {
   const failures: string[] = []
   const key = `${Math.round(zoom * 100)}%`
   const { width, height } = app.options.window
+  /* a fresh page per case, so the previous case's GPU memory is not in this case's baseline */
+  await app.page.reload({ waitUntil: 'domcontentloaded' })
+  await waitMountsReady(app, app.options.frames, false, 180_000)
   await app.zoomTo(1)
   step('at 100%')
-  await sleep(3000)
+  await sleep(8000)
   const base = await app.gpuRssKb()
   await app.focusFrame()
   step('focused')

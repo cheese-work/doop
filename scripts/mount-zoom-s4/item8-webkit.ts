@@ -5,7 +5,7 @@
  * Chrome is given an iPhone Safari user agent and touch points before the page loads, so doop's own
  * isConstrainedWebKit() is true (no test hook). At 150%, 334% and 1600% (all above the 80% tile threshold)
  * it prints `/tile?` requests since the zoom, the tile layer elements in the DOM, and `data-mount-crop`.
- * Pass: at least one `/tile?` request per zoom, a tile element in the DOM, and no live crop. */
+ * Pass: a `/tile?` request per zoom (or a tile image whose src is a `/tile?` URL, when the browser had it cached), a tile element in the DOM, and no live crop. */
 import { runItem, sleep } from './rig.ts'
 
 const ZOOMS = [1.5, 3.34, 16]
@@ -33,10 +33,13 @@ void runItem({
         tileLayers: document.querySelectorAll('[data-testid="mount-crop-tile-layer"]').length,
         screenTileHost: document.querySelectorAll('[data-testid="screen-tile-host"] *').length,
         backdrop: document.querySelectorAll('[data-testid="mount-backdrop"]').length,
+        tileSrc: document.querySelector('[data-testid="mount-crop-tile"]')?.getAttribute('src') ?? null,
       }))
       const crop = await app.crop()
       values[key] = { tileRequests: app.tiles.length, firstTile: app.tiles[0] ?? null, dom, crop }
-      if (app.tiles.length === 0) failures.push(`${key}: no /tile? request`)
+      /* a tile the browser already holds for the same URL makes no new request: the tile image's own src counts too */
+      if (app.tiles.length === 0 && !dom.tileSrc?.includes('/tile?'))
+        failures.push(`${key}: no /tile? request and no /tile? image`)
       if (dom.cropTileImages + dom.tileLayers + dom.screenTileHost === 0)
         failures.push(`${key}: no tile element in the DOM`)
       if (crop) failures.push(`${key}: a live crop ${JSON.stringify(crop)} on constrained WebKit`)

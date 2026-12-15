@@ -8,7 +8,9 @@
  * Part B, a fresh page load: zoom to 334% at once, so the mount's first load happens while zoomed; wait for the
  *   crop; back to 100%. Pass: the keep-alive picture exists, which is the frame's `mount-backdrop` image with a
  *   non-empty src (the store's getMountSnapshotUrl is not null). */
-import { ssim } from './lib.ts'
+import { writeFileSync } from 'node:fs'
+import sharp from 'sharp'
+import { ssim, type Raw } from './lib.ts'
 import { FRAME, runItem, sleep, type App } from './rig.ts'
 
 const ZOOM = 3.34
@@ -23,6 +25,16 @@ async function frameShot(app: App) {
   })
 }
 
+/** the same frame with the video surface (dp x 12-378, y 48-640 of the 390x844 frame) painted flat, to tell the video apart from the rest of the UI */
+function maskVideo(raw: Raw): Raw {
+  const k = raw.width / FRAME.width
+  const data = Uint8Array.from(raw.data)
+  for (let y = Math.round(48 * k); y < Math.round(640 * k); y++)
+    for (let x = Math.round(12 * k); x < Math.round(378 * k); x++)
+      data.fill(0, (y * raw.width + x) * raw.channels, (y * raw.width + x + 1) * raw.channels)
+  return { ...raw, data }
+}
+
 void runItem({
   item: 6,
   title: 'back to 100%: crop null, SSIM 0.98 or more vs before, keep-alive picture after a first load while zoomed',
@@ -35,6 +47,7 @@ void runItem({
     await app.zoomTo(1)
     await app.pause()
     await sleep(500)
+    const boxBefore = await app.frameBox()
     const before = await frameShot(app)
     /* control: a second shot with nothing in between; a score under 0.98 here means the frame is still moving, not the zoom */
     await sleep(1000)
@@ -51,7 +64,23 @@ void runItem({
       cleared = false
     }
     await sleep(2000)
+    const boxAfter = await app.frameBox()
     const after = await frameShot(app)
+    if (process.env.S4_DUMP) {
+      const tag = `${app.options.window.width}`
+      writeFileSync(
+        `${process.env.S4_DUMP}/i6-${tag}-before.png`,
+        await sharp(Buffer.from(before.data), { raw: { width: before.width, height: before.height, channels: 4 } })
+          .png()
+          .toBuffer(),
+      )
+      writeFileSync(
+        `${process.env.S4_DUMP}/i6-${tag}-after.png`,
+        await sharp(Buffer.from(after.data), { raw: { width: after.width, height: after.height, channels: 4 } })
+          .png()
+          .toBuffer(),
+      )
+    }
     let score: number | null = null
     try {
       score = ssim(before, after)
@@ -64,8 +93,11 @@ void runItem({
       cropAt334: crop,
       cropClearedAt100: cleared,
       ssim: score,
+      ssimOutsideVideo: ssim(maskVideo(before), maskVideo(after)),
       controlSsimNoZoom: controlScore,
       frameSizeDp: FRAME,
+      boxBefore,
+      boxAfter,
     }
 
     /* Part B */
