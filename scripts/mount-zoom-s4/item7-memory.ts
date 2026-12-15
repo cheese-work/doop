@@ -41,6 +41,12 @@ async function measureAt(app: App, zoom: number) {
   }
   step('rss sampled')
   const attrs = await app.cropAttrs()
+  const msgs = (await app.mountMessages()).events
+  const readyMounts = new Set(msgs.filter((e) => e.type === 'mount:ready' && e.crop).map((e) => e.from)).size
+  if (readyMounts < app.options.frames)
+    failures.push(
+      `${key}: ${readyMounts} of ${app.options.frames} mounts ready and crop capable at the measurement point`,
+    )
   const totalMp = totalCropMegapixels(attrs, DSF)
   const lost = await app.page.evaluate(() => (window as unknown as { __lost?: number }).__lost ?? 0)
   /* the mount-content region only (the frame's box inside the window): UI chrome around it cannot hide a blank mount */
@@ -68,6 +74,7 @@ async function measureAt(app: App, zoom: number) {
     failures,
     values: {
       mountIframes: attrs.length,
+      readyCropCapableMounts: readyMounts,
       mountsWithCrop: attrs.filter(Boolean).length,
       gpuRssBaselineMb: base === null ? null : Math.round(base / 1024),
       gpuRssPeakMb: Math.round(peak / 1024),

@@ -82,6 +82,8 @@ export interface App {
   /** loads of the first mount iframe since `watchLoads()` */
   loads(): Promise<number>
   watchLoads(): Promise<void>
+  /** mount messages seen so far (performance.now() ms of the page) and the page clock now */
+  mountMessages(): Promise<{ now: number; events: { t: number; type: string; from: number; crop?: boolean }[] }>
   /** the zoom of the camera, from the frame's own box */
   zoom(): Promise<number>
   /** type a percent in the zoom pill and wait for its label to show it */
@@ -223,6 +225,28 @@ export async function withMountApp<T>(opts: RigOptions, fn: (app: App) => Promis
           })()
           const w = top as unknown as { __lost?: number }
           if (window === top) w.__lost = 0
+          /* the mounts' own messages to the host: when each became ready, with which capabilities, and every snapshot answer.
+           * The recorder sits on the top window only; `from` is the order in which a mount window first spoke. */
+          if (window === top) {
+            const rec = {
+              events: [] as { t: number; type: string; from: number; crop?: boolean }[],
+              sources: [] as unknown[],
+            }
+            ;(window as unknown as { __mountMsgs?: typeof rec }).__mountMsgs = rec
+            window.addEventListener('message', (e: MessageEvent) => {
+              const d = e.data as { type?: unknown; capabilities?: unknown } | null
+              if (!d || typeof d.type !== 'string') return
+              if (d.type !== 'mount:ready' && d.type !== 'mount:snapshot' && d.type !== 'mount:snapshotError') return
+              let from = rec.sources.indexOf(e.source)
+              if (from < 0) from = rec.sources.push(e.source) - 1
+              rec.events.push({
+                t: Math.round(performance.now()),
+                type: d.type,
+                from,
+                crop: Array.isArray(d.capabilities) ? d.capabilities.includes('viewportCrop') : undefined,
+              })
+            })
+          }
           window.addEventListener(
             'webglcontextlost',
             () => {
@@ -281,6 +305,16 @@ export async function withMountApp<T>(opts: RigOptions, fn: (app: App) => Promis
               w.__loadObserver.observe(document.documentElement, { childList: true, subtree: true })
             })
           },
+          mountMessages: () =>
+            page.evaluate(() => ({
+              now: Math.round(performance.now()),
+              events:
+                (
+                  window as unknown as {
+                    __mountMsgs?: { events: { t: number; type: string; from: number; crop?: boolean }[] }
+                  }
+                ).__mountMsgs?.events ?? [],
+            })),
           loads: () => page.evaluate(() => (window as unknown as { __loads?: number }).__loads ?? 0),
           async frameBox() {
             const el = await page.$('[data-testid="neutral-mount-viewport"]')
@@ -473,6 +507,20 @@ export async function waitMountsReady(app: App, frames: number, constrainedWebKi
         `the mount did not become ready within ${timeoutMs} ms (upstream ${UPSTREAM}, path ${MOUNT_URL}): ${String(e)}`,
       )
     })
+  if (!constrainedWebKit) {
+    /* the DOM can look ready behind a static backdrop: count the mounts that said mount:ready, crop capable */
+    const deadline = Date.now() + timeoutMs
+    for (;;) {
+      const m = await app.mountMessages()
+      const ready = new Set(m.events.filter((e) => e.type === 'mount:ready' && e.crop).map((e) => e.from))
+      if (ready.size >= frames) break
+      if (Date.now() > deadline)
+        throw new Error(
+          `only ${ready.size} of ${frames} mounts sent mount:ready with viewportCrop within ${timeoutMs} ms`,
+        )
+      await sleep(500)
+    }
+  }
   await sleep(2000)
 }
 

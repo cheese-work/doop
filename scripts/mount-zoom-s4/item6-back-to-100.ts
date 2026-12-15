@@ -108,10 +108,12 @@ void runItem({
     )
     await app.focusFrame()
     await app.zoomTo(ZOOM)
+    const zoomedAt = (await app.mountMessages()).now
     const cropB = await app.waitCrop(ZOOM, 180_000)
     await sleep(1000)
     await app.zoomTo(1)
     await app.waitNoCrop().catch(() => undefined)
+    const zoomedOutAt = (await app.mountMessages()).now
     /* a keep-alive picture is a captured one (blob: or data: url); the static /snapshots fallback is not */
     const pictures = () =>
       app.page.evaluate(() =>
@@ -128,12 +130,24 @@ void runItem({
       if (found) break
       await sleep(500)
     } while (Date.now() < deadline)
+    const msgs = (await app.mountMessages()).events
+    const firstReady = msgs.find((e) => e.type === 'mount:ready')
+    const answersAfterZoomOut = msgs.filter((e) => e.type === 'mount:snapshot' && e.t >= zoomedOutAt)
     values.firstLoadWhileZoomed = {
+      firstReadyAtMs: firstReady?.t ?? null,
+      zoomedTo334AtMs: zoomedAt,
+      zoomedOutAtMs: zoomedOutAt,
+      snapshotAnswersAfterZoomOut: answersAfterZoomOut.length,
       mountElementsWhenZoomStarted: readyAtZoom,
       cropAt334: cropB,
       pictures: all,
       capturedPicture: found ?? null,
     }
+    if (!firstReady) failures.push('no mount:ready seen after the reload')
+    else if (firstReady.t < zoomedAt)
+      failures.push(`the first mount was ready at ${firstReady.t} ms, before 334% was set at ${zoomedAt} ms`)
+    if (answersAfterZoomOut.length === 0)
+      failures.push('no mount:snapshot answer after zoom-out: no keep-alive capture was made')
     if (!found)
       failures.push(
         `no captured keep-alive picture (blob:/data:) within 15 s of zoom-out; found ${JSON.stringify(all)} (static fallback is not a capture; needs host captureSnapshot, CHE-13211)`,

@@ -22,6 +22,8 @@ const CELL_CSS_PX = 32
 const MIN_BURST = 10
 const SAMPLE_MS = 100
 const MAX_MEDIAN_GAP_MS = 200
+const MIN_COVERAGE = 0.6
+const MAX_SPAN_MS = 400
 const MIN_TRAVEL = 0.9
 /* frameBox is in css px of the window; planned travel is design px at zoom: same px, so no factor */
 const DSF_FREE = 1
@@ -135,6 +137,13 @@ void runItem({
       const atEnd = await cells()
       const loads = await app.loads()
       const rest = Math.max(atStart, atEnd)
+      /* coverage over the whole pan: fixed SAMPLE_MS slots from the first wheel to the last, and the longest span
+       * with no compositor frame at all (the start and the end of the pan count as edges) */
+      const arrivals = frames.map((f) => f.at).filter((t) => t >= 0 && t <= SECONDS * 1000)
+      const slots = (SECONDS * 1000) / SAMPLE_MS
+      const covered = new Set(arrivals.map((t) => Math.min(slots - 1, Math.floor(t / SAMPLE_MS)))).size
+      const edges = [0, ...arrivals, SECONDS * 1000]
+      const longestSpan = Math.max(...edges.slice(1).map((t, i) => t - (edges[i] ?? 0)))
       const gaps = stamps.slice(1).map((t, i) => t - (stamps[i] ?? 0))
       const medianGap = gaps.length ? [...gaps].sort((x, y) => x - y)[Math.floor(gaps.length / 2)] : Infinity
       const maxGap = gaps.length ? Math.max(...gaps) : Infinity
@@ -148,6 +157,9 @@ void runItem({
         tileRequests: app.tiles.length,
         burstFrames: burst.length,
         sampleGapMs: { median: medianGap, max: maxGap },
+        slotsCovered: `${covered}/${slots}`,
+        longestFrameFreeSpanMs: longestSpan,
+        compositorFrames: arrivals.length,
         plannedTravelCssPx: Math.round(planned),
         cameraMovedPx: cameraMoved,
         blankCellsMax: max,
@@ -158,6 +170,12 @@ void runItem({
       if (loads !== 0) failures.push(`${key}: iframe loaded ${loads} time(s) during the pan`)
       if (app.tiles.length !== 0) failures.push(`${key}: ${app.tiles.length} /tile? request(s) during the pan`)
       if (burst.length < MIN_BURST) failures.push(`${key}: only ${burst.length} burst screenshots in ${SECONDS} s`)
+      if (covered < slots * MIN_COVERAGE)
+        failures.push(
+          `${key}: ${covered} of ${slots} ${SAMPLE_MS} ms slots had a compositor frame, wanted ${MIN_COVERAGE * 100}%`,
+        )
+      if (longestSpan > MAX_SPAN_MS)
+        failures.push(`${key}: ${longestSpan} ms without a compositor frame, wanted <= ${MAX_SPAN_MS} ms`)
       if (medianGap > MAX_MEDIAN_GAP_MS)
         failures.push(
           `${key}: sample cadence median ${medianGap} ms (max ${maxGap}), wanted <= ${MAX_MEDIAN_GAP_MS} ms`,
