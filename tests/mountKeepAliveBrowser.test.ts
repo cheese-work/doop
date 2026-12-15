@@ -229,7 +229,7 @@ describe.skipIf(!findBrowserPath())('hidden mount frames stay alive', { timeout:
     )
   })
   it('switching to a page of mounts boots its visible frames within 3 s although the old page never said ready', async () => {
-    /* page 1: a mount that never says ready (the crashed cooper-sandbox), so it holds the only boot slot */
+    /* page 1: a mount that never says ready (an app that crashed while booting), so it holds the only boot slot */
     const stuck: Frame = { ...frame(fixtureUrl('neutralMountPage.html') + '?neverReady=1'), id: 'stuck' }
     const showcase = Array.from({ length: 8 }, (_, i) => ({
       ...frame(fixtureUrl('neutralMountPage.html')),
