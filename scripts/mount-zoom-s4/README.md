@@ -35,3 +35,10 @@ The pure parts (SSIM, pixel difference, blank cells, crop cost, `/proc` parsing,
 `tests/mountZoomS4Lib.test.ts`. The browser parts need a Chrome and the mount host and are not part of CI.
 
 Cleanup: the rig removes its temp database and download directory. Record `df -B1` before and after a run.
+
+## Environment knobs
+
+- `S4_ONLY_WINDOW=1920x1080|2560x1440` runs one window; `S4_ITEM7_ONLY=plain|capped` runs one half of item 7.
+- `S4_CHROME_ARGS` replaces the default GPU flags; `S4_DUMP=<dir>` makes item 6 write its before and after PNGs.
+- `MEASURE_HEALTH_TIMEOUT_MS` raises the server health wait (default 90 s) on a loaded host.
+- Item 3 samples the compositor with `Page.startScreencast` and fails on a median gap above 200 ms or under 90% of the planned travel. Item 6 part B fails until the mount host answers `host:captureSnapshot` (CHE-13211).
