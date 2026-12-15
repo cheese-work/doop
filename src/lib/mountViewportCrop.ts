@@ -62,6 +62,59 @@ export function mountCropCapPx(stage: { width: number; height: number }, dpr: nu
   return Math.min(CAP_MAX_PX, Math.max(CAP_MIN_PX, wanted))
 }
 
+/** The part of the stage the frame covers, in frame px; null when the frame is not zoomed, off stage or unreadable. */
+export function mountVisiblePart({ frameRect, viewport, stage, dpr = 1 }: MountCropInput): Rect | null {
+  const { x: fx, y: fy, width: fw, height: fh } = frameRect
+  const { x: vx, y: vy, zoom } = viewport
+  if (!finite(fx, fy, fw, fh, vx, vy, zoom, stage.width, stage.height, dpr)) return null
+  if (zoom <= CROP_FROM_ZOOM || fw <= 0 || fh <= 0 || stage.width <= 0 || stage.height <= 0 || dpr <= 0) return null
+  const x0 = Math.max(0, (0 - (fx * zoom + vx)) / zoom)
+  const y0 = Math.max(0, (0 - (fy * zoom + vy)) / zoom)
+  const x1 = Math.min(fw, (stage.width - (fx * zoom + vx)) / zoom)
+  const y1 = Math.min(fh, (stage.height - (fy * zoom + vy)) / zoom)
+  if (x1 <= x0 || y1 <= y0) return null
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
+}
+
+/** A re-send happens when the visible part comes within this share of the overhang from a crop edge... */
+const RESEND_EDGE_SHARE = 0.25
+/** ...or when the scale moves by this share or more. */
+const RESEND_SCALE_SHARE = 0.06
+
+/**
+ * Whether the crop last asked for (`prev`) no longer fits the camera, so `next` should be sent: the frame size
+ * changed, the scale moved 6% or more, or the visible part is within 25% of the overhang from an edge of `prev`
+ * (an edge on the frame's own border needs nothing more drawn, so it never counts).
+ */
+export function mountCropNeedsResend(
+  prev: MountViewportCrop,
+  next: MountViewportCrop,
+  visible: { x: number; y: number; width: number; height: number },
+  zoom: number,
+): boolean {
+  if (prev.baseWidth !== next.baseWidth || prev.baseHeight !== next.baseHeight) return true
+  if (Math.abs(next.scale - prev.scale) / prev.scale >= RESEND_SCALE_SHARE) return true
+  const overhang = zoom < OVERHANG_HIGH_FROM_ZOOM ? OVERHANG_LOW : OVERHANG_HIGH
+  const reserveX = visible.width * overhang * RESEND_EDGE_SHARE
+  const reserveY = visible.height * overhang * RESEND_EDGE_SHARE
+  const baseW = prev.baseWidth ?? Infinity
+  const baseH = prev.baseHeight ?? Infinity
+  const left = visible.x - prev.x
+  const top = visible.y - prev.y
+  const right = prev.x + prev.width - (visible.x + visible.width)
+  const bottom = prev.y + prev.height - (visible.y + visible.height)
+  return (
+    (prev.x > 0 && left < reserveX) ||
+    (prev.y > 0 && top < reserveY) ||
+    (prev.x + prev.width < baseW && right < reserveX) ||
+    (prev.y + prev.height < baseH && bottom < reserveY) ||
+    left < 0 ||
+    top < 0 ||
+    right < 0 ||
+    bottom < 0
+  )
+}
+
 /** The crop for a settled camera, or null when the frame should be drawn whole. */
 export function computeMountViewportCrop({
   frameRect,
@@ -74,12 +127,12 @@ export function computeMountViewportCrop({
   if (!finite(fx, fy, fw, fh, vx, vy, zoom, stage.width, stage.height, dpr)) return null
   if (zoom <= CROP_FROM_ZOOM || fw <= 0 || fh <= 0 || stage.width <= 0 || stage.height <= 0 || dpr <= 0) return null
 
-  /* the part of the stage the frame covers, in frame px */
-  const visX0 = Math.max(0, (0 - (fx * zoom + vx)) / zoom)
-  const visY0 = Math.max(0, (0 - (fy * zoom + vy)) / zoom)
-  const visX1 = Math.min(fw, (stage.width - (fx * zoom + vx)) / zoom)
-  const visY1 = Math.min(fh, (stage.height - (fy * zoom + vy)) / zoom)
-  if (visX1 <= visX0 || visY1 <= visY0) return null
+  const part = mountVisiblePart({ frameRect, viewport, stage, dpr })
+  if (!part) return null
+  const visX0 = part.x
+  const visY0 = part.y
+  const visX1 = part.x + part.width
+  const visY1 = part.y + part.height
 
   const scale = Math.min(CROP_MAX_SCALE, Math.ceil(zoom * SCALE_STEPS_PER_UNIT - NOISE) / SCALE_STEPS_PER_UNIT)
   const capPx = mountCropCapPx(stage, dpr)

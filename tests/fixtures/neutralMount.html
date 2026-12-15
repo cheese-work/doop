@@ -84,6 +84,14 @@
           useStore.getState().setViewport({ x: 0, y: 0, zoom })
           document.documentElement.style.setProperty('--zoom', String(zoom))
         },
+        /* the camera, panned: the world moves by (x, y) screen px like the stage's own transform */
+        setViewport: (x, y, zoom) => {
+          useStore.getState().setViewport({ x, y, zoom })
+          document.documentElement.style.setProperty('--zoom', String(zoom))
+        },
+        /* an export of the frame, the way frameExport.ts asks for it */
+        exportSnapshot: async (frameId, scale) =>
+          (await requestMountSnapshot(frameId, scale, undefined, 'fullFrame'))?.size ?? null,
         setMounted: (mounted) => window.dispatchEvent(new CustomEvent('fixture-mounted', { detail: mounted })),
       }
       function Fixture() {
@@ -93,6 +101,8 @@
         const selected = useStore((s) => s.selectedElement)
         const panelOpen = useStore((s) => s.elementPanelOpen)
         const zoom = useStore((s) => s.viewport.zoom)
+        const panX = useStore((s) => s.viewport.x)
+        const panY = useStore((s) => s.viewport.y)
         const [labelLayer, setLabelLayer] = React.useState(null)
         const [mounted, setMounted] = React.useState(true)
         React.useEffect(() => {
@@ -115,7 +125,7 @@
               className: 'world',
               style: {
                 zoom: k,
-                transform: `scale(${zoom / k})`,
+                transform: `translate(${panX / k}px, ${panY / k}px) scale(${zoom / k})`,
                 transformOrigin: '0 0',
                 position: 'absolute',
                 left: 300,

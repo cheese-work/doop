@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
+import sharp from 'sharp'
 import { findBrowserPath } from '../server/screenshot'
 import { openBrowser, serveBuilt, type BuiltServer, type TestBrowser } from './browser'
 import { startServer, type Server } from './harness'
@@ -8,10 +9,11 @@ import type { Frame } from '../shared/types'
 const REAL_UPSTREAM = process.env.DOOP_REAL_MOUNT_UPSTREAM_URL?.trim()
 
 interface Harness {
+  setViewport: (x: number, y: number, zoom: number) => void
   seedPages: (a: Frame, b: Frame) => void
   setPage: (id: string) => void
   seedMany: (frames: Frame[]) => void
-  state: () => { mount?: { ready?: boolean; preview?: string } }
+  state: () => { mount?: { ready?: boolean; preview?: string; capabilities?: string[] } }
 }
 
 type HarnessWindow = Window & {
@@ -211,6 +213,79 @@ describe.skipIf(!REAL_UPSTREAM || !findBrowserPath())(
       expect(
         await page.evaluate(() => document.querySelectorAll('[data-testid="neutral-extension-mount"]').length),
       ).toBe(8)
+    })
+    /* CHE-13044 S3 (S4 items 1 and 2 as assertions, so the X99 run is one command). The crop cases use a mount URL that
+       is not a `.html` file: `/api/mounts/` is a Compose screen route, the shape `isHtmlVectorMount` and the tile
+       path treat as a real mount, and the shape the mount runtime serves. NOT run in CI (no upstream there). */
+    describe('live client crop at deep zoom', () => {
+      const composeFrame = (): Frame => ({
+        ...mountFrame('c'),
+        html: `<!doctype html><html><head><meta name="doop-extension-mount" content="/api/mounts/"></head><body></body></html>`,
+      })
+      /** the camera at `zoom` with the frame's top-left 100 px in from the stage's left and 50 px down */
+      const zoomTo = (zoom: number) =>
+        page.evaluate(
+          (z) => (window as unknown as HarnessWindow).mountHarness.setViewport(100 - 300 * z, 50 - 80 * z, z),
+          zoom,
+        )
+      const iframeBox = async () => (await (await page.$('[data-testid="neutral-extension-mount"]'))!.boundingBox())!
+      /** the share of pixels in the iframe's on-screen box that differ between two screenshots taken 500 ms apart */
+      async function changedShare() {
+        const clip = await iframeBox()
+        const visible = {
+          x: Math.max(0, clip.x),
+          y: Math.max(0, clip.y),
+          width: Math.min(1400, clip.x + clip.width) - Math.max(0, clip.x),
+          height: Math.min(900, clip.y + clip.height) - Math.max(0, clip.y),
+        }
+        const shot = async () =>
+          sharp(Buffer.from(await page.screenshot({ clip: visible })))
+            .ensureAlpha()
+            .raw()
+            .toBuffer()
+        const a = await shot()
+        await new Promise((r) => setTimeout(r, 500))
+        const b = await shot()
+        let changed = 0
+        for (let i = 0; i < a.length; i += 4) {
+          if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) changed++
+        }
+        return changed / (a.length / 4)
+      }
+
+      it.each([1.5, 3.34, 16])(
+        'at %s x: no tile request, a crop whose scale is at least the zoom, and the picture keeps moving',
+        async (zoom) => {
+          const tiles: string[] = []
+          page.on('request', (req) => {
+            if (/\/tile\?/.test(req.url())) tiles.push(req.url())
+          })
+          await page.evaluate(
+            (a, b) => (window as unknown as HarnessWindow).mountHarness.seedPages(a, b),
+            composeFrame() as never,
+            { ...mountFrame('g'), html: '<div>plain</div>' } as never,
+          )
+          await page.waitForFunction(
+            () => (window as unknown as HarnessWindow).mountHarness.state().mount?.ready === true,
+          )
+          expect(
+            await page.evaluate(() =>
+              (window as unknown as HarnessWindow).mountHarness.state().mount?.capabilities?.includes('viewportCrop'),
+            ),
+          ).toBe(true)
+          await new Promise((r) => setTimeout(r, 500))
+          tiles.length = 0
+          await zoomTo(zoom)
+          await page.waitForSelector('[data-testid="neutral-extension-mount"][data-mount-crop]')
+          const attr = await page.$eval('[data-testid="neutral-extension-mount"]', (el) =>
+            el.getAttribute('data-mount-crop'),
+          )
+          expect(Number(attr!.split('@')[1])).toBeGreaterThanOrEqual(zoom)
+          await new Promise((r) => setTimeout(r, 800))
+          expect(tiles, `tile requests: ${tiles.join(' | ')}`).toEqual([])
+          expect(await changedShare()).toBeGreaterThanOrEqual(0.005)
+        },
+      )
     })
   },
 )

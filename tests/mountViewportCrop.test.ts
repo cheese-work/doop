@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { computeMountViewportCrop, sameMountViewportCrop, type MountCropInput } from '../src/lib/mountViewportCrop'
+import {
+  computeMountViewportCrop,
+  mountCropNeedsResend,
+  mountVisiblePart,
+  sameMountViewportCrop,
+  type MountCropInput,
+} from '../src/lib/mountViewportCrop'
 
 /* A frame far bigger than any stage below, so the clamp to the frame never hides the cap rules. */
 const FRAME = { x: 0, y: 0, width: 6000, height: 4000 }
@@ -201,5 +207,62 @@ describe('sameMountViewportCrop', () => {
     expect(sameMountViewportCrop(null, null)).toBe(true)
     expect(sameMountViewportCrop(a, null)).toBe(false)
     expect(sameMountViewportCrop(null, a)).toBe(false)
+  })
+})
+
+describe('mountVisiblePart (CHE-13044 S3)', () => {
+  it('is the part of the frame on the stage, in frame px', () => {
+    const part = mountVisiblePart(input({ zoom: 4, vx: -4 * 700, vy: -4 * 300, stage: { width: 1920, height: 1080 } }))
+    expect(part).toEqual({ x: 700, y: 300, width: 480, height: 270 })
+  })
+
+  it('is clamped to the frame and null when the frame is off stage or not zoomed', () => {
+    const part = mountVisiblePart(
+      input({ zoom: 2, vx: 100, vy: 100, frameRect: { x: 0, y: 0, width: 400, height: 300 } }),
+    )
+    expect(part).toEqual({ x: 0, y: 0, width: 400, height: 300 })
+    expect(mountVisiblePart(input({ zoom: 2, vx: 5000, vy: 0 }))).toBeNull()
+    expect(mountVisiblePart(input({ zoom: 1 }))).toBeNull()
+  })
+})
+
+describe('mountCropNeedsResend (CHE-13044 S3)', () => {
+  const frame = { x: 0, y: 0, width: 6000, height: 4000 }
+  const at = (zoom: number, panX: number) => input({ zoom, vx: -zoom * panX, vy: -zoom * 300, frameRect: frame })
+  const next = (zoom: number, panX: number) => computeMountViewportCrop(at(zoom, panX))!
+  const part = (zoom: number, panX: number) => mountVisiblePart(at(zoom, panX))!
+
+  it('keeps the crop while the visible part stays well inside it', () => {
+    const prev = next(4, 700)
+    expect(mountCropNeedsResend(prev, next(4, 705), part(4, 705), 4)).toBe(false)
+  })
+
+  it('re-sends once the visible part is within 25% of the overhang from a crop edge', () => {
+    const prev = next(4, 700)
+    /* the overhang is 8% of the 480 dp visible width = 38.4 dp; a quarter of it is 9.6 dp */
+    const visibleLeft = 700
+    const slack = visibleLeft - prev.x
+    expect(slack).toBeGreaterThan(30)
+    expect(mountCropNeedsResend(prev, next(4, 700 - (slack - 12)), part(4, 700 - (slack - 12)), 4)).toBe(false)
+    expect(mountCropNeedsResend(prev, next(4, 700 - (slack - 8)), part(4, 700 - (slack - 8)), 4)).toBe(true)
+    expect(mountCropNeedsResend(prev, next(4, 700 + 400), part(4, 700 + 400), 4)).toBe(true)
+  })
+
+  it('re-sends when the scale moves 6% or more, not before', () => {
+    const prev = next(4, 700)
+    expect(mountCropNeedsResend(prev, next(4.1, 700), part(4.1, 700), 4.1)).toBe(false)
+    expect(mountCropNeedsResend(prev, next(4.3, 700), part(4.3, 700), 4.3)).toBe(true)
+  })
+
+  it('ignores an edge that sits on the frame edge: there is nothing more to draw there', () => {
+    const near = input({ zoom: 4, vx: 0, vy: -4 * 300, frameRect: frame })
+    const prev = computeMountViewportCrop(near)!
+    expect(prev.x).toBe(0)
+    expect(mountCropNeedsResend(prev, prev, mountVisiblePart(near)!, 4)).toBe(false)
+  })
+
+  it('re-sends when the frame size changed', () => {
+    const prev = next(4, 700)
+    expect(mountCropNeedsResend({ ...prev, baseWidth: 5000 }, prev, part(4, 700), 4)).toBe(true)
   })
 })

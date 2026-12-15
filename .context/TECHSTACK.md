@@ -579,6 +579,17 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   fly-tos fit into the stage area the top bar and floating panels leave open: `CanvasPage` passes
   `Stage` the `insets` its chrome covers and `fitBox` (`src/lib/viewFit.ts`) centres there.
   Tests: `viewFit.test.ts`, `fitSelectionBrowser.test.ts`.
+- Live crop of a mounted frame (CHE-13040, `src/lib/mountViewportCrop.ts`, `useLiveClientCrop` in
+  `NeutralMountFrame.tsx`, crop controller in `neutralMountBridge.ts`): a Compose mount that advertises `viewportCrop`
+  is told, above 100.1%, to draw only the part of its frame on the stage plus an overhang (`host:setViewportCrop`, scale
+  never below the zoom up to 16, `baseWidth`/`baseHeight` = the frame), so it stays sharp and keeps playing with no server
+  tile (`allowZoomTile` is off while the live crop is on). The hook settles 30 ms after the last camera change (100 ms
+  at most during a pan, and a crop within 25% of the overhang from an edge goes out at once, 50 ms apart) and re-sends
+  only past that guard or on a 6% scale move; the layout follows `appliedCrop`, which only the controller writes: the
+  viewport clips, the wrapper carries `left`/`top`, the iframe `zoom` and `transform` (never `left`/`top` beside `zoom`),
+  and the full-frame backdrop stays under the wrapper. Constrained WebKit, a mount without `viewportCrop`, HTML vector
+  mounts and a refused crop keep the static tiles. Tests: `mountViewportCrop.test.ts`, `mountLiveCrop.test.tsx`, the
+  mounts-route cases in `neutralMountBrowser.test.ts`, `mountRealComposeBrowser.test.ts` (needs an upstream).
 - View options (`src/lib/viewOptions.ts`, per browser under `doop:view-options`): the zoom pill's
   menu opens on a field for a typed level (`150`, `150%`; `parseZoomPercent`) and switches the
   pixel grid (⇧'), other people's cursors (⌘⌥\ / Ctrl+Alt+\) and the comment pins (⇧C), each read
