@@ -55,6 +55,9 @@ const secret = (minimum: number) =>
     return input
   })
 
+/** A string with surrounding whitespace removed (a token pasted with a trailing newline must still match). */
+const trimmed = makeExactValidator<string>((input) => input.trim())
+
 /** Comma-separated values, trimmed, empties dropped. */
 const list = makeExactValidator<string[]>((input) =>
   input
@@ -275,6 +278,9 @@ const schema = {
   /* the same bound for POST /api/mounts/compile-check, where a Gradle compile can stay silent for over a minute;
      MCP `verify_mount_compile` waits this long for its verdict */
   MOUNT_COMPILE_TIMEOUT_MS: int(1)({ default: 90_000 }),
+  /* the upstream's bearer token for POST /compile-check (its MOUNT_COMPILE_TOKEN): sent by MCP `verify_mount_compile`
+     and injected by the mount proxy on that route only. A secret: never logged, never forwarded to the browser */
+  MOUNT_COMPILE_TOKEN: trimmed({ default: undefined }),
   /* CHE-12866: extra MCP tool names (comma-separated) the compile gate is also registered under, set by the deployment
      that exposes it to an integration's skills; none by default, so the repo carries no integration-specific name */
   MOUNT_COMPILE_TOOL_NAMES: str({ default: '' }),
