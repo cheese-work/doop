@@ -52,6 +52,8 @@ export const ANIMATION_RECT: Rect = parseRect(
 )
 export const WINDOWS = (process.env.S4_WINDOWS ?? '1920x1080,2560x1440').split(',').map(parseWindow)
 export const DSF = 2
+/** Headless Chrome without these renders the mount in software: a 1560 x 1080 shot took 3.5 s, with them 0.5 s (X99, RTX 3060). S4_CHROME_ARGS replaces them. */
+const DEFAULT_GPU_ARGS = '--ignore-gpu-blocklist --use-angle=gl-egl --enable-gpu-rasterization'
 
 export interface RigOptions {
   window: { width: number; height: number }
@@ -101,7 +103,7 @@ export interface App {
   waitCrop(zoom: number, timeoutMs?: number): Promise<CropAttr>
   waitNoCrop(timeoutMs?: number): Promise<void>
   /** a screenshot of a screen rect, as raw RGBA */
-  shot(clip: Rect): Promise<Raw>
+  shot(clip: Rect, scale?: number): Promise<Raw>
   /** the Pause button of the selected mount, when it reads Pause */
   pause(): Promise<void>
   /** the Inspector's Export button, and the PNG it downloads */
@@ -127,6 +129,7 @@ async function launch(opts: RigOptions): Promise<Browser> {
       `--force-device-scale-factor=${DSF}`,
       `--window-size=${opts.window.width},${opts.window.height}`,
       ...(process.env.CHROME_NO_SANDBOX ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
+      ...(process.env.S4_CHROME_ARGS ?? DEFAULT_GPU_ARGS).split(/\s+/).filter(Boolean),
       ...(opts.chromeArgs ?? []),
     ],
   })
@@ -269,7 +272,14 @@ export async function withMountApp<T>(opts: RigOptions, fn: (app: App) => Promis
             await sleep(300)
           },
           async focusFrame() {
-            await page.click('[data-frame-title]')
+            /* after a deep zoom back to 100% the title can sit outside the window: Shift+1 fits the whole canvas first */
+            await page.click('[data-frame-title]').catch(async () => {
+              await page.keyboard.down('Shift')
+              await page.keyboard.press('Digit1')
+              await page.keyboard.up('Shift')
+              await sleep(800)
+              await page.click('[data-frame-title]')
+            })
             await page.keyboard.down('Shift')
             await page.keyboard.press('Digit2')
             await page.keyboard.up('Shift')
@@ -343,8 +353,10 @@ export async function withMountApp<T>(opts: RigOptions, fn: (app: App) => Promis
               await sleep(100)
             }
           },
-          async shot(clip) {
-            const png = Buffer.from(await page.screenshot({ clip }))
+          async shot(clip, scale = 1) {
+            const png = Buffer.from(
+              await page.screenshot({ clip: scale === 1 ? clip : { ...clip, scale }, optimizeForSpeed: true }),
+            )
             const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
             return { data, width: info.width, height: info.height, channels: 4 }
           },
@@ -366,7 +378,10 @@ export async function withMountApp<T>(opts: RigOptions, fn: (app: App) => Promis
           async exportPng(label) {
             const before = new Set(readdirSync(downloads))
             const clicked = await page.evaluate(() => {
-              const b = [...document.querySelectorAll('button')].find((x) => x.textContent?.trim() === 'Export')
+              /* three buttons read "Export" (PDF, image, HTML): the image one is titled "Download the frame at the scale and format picked above" */
+              const b = [...document.querySelectorAll('button')].find(
+                (x) => x.textContent?.trim() === 'Export' && /download the frame/i.test(x.title),
+              )
               if (!b) return false
               b.click()
               return true
@@ -467,6 +482,7 @@ export async function runItem(spec: ItemSpec): Promise<void> {
       })
       results.push({ window: name, pass: r.failures.length === 0, values: r.values, failures: r.failures })
     } catch (e) {
+      console.error(e instanceof Error ? e.stack : e)
       results.push({
         window: name,
         pass: false,

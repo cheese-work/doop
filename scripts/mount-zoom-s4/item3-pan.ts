@@ -17,6 +17,10 @@ import { DSF, FRAME, runItem, sleep, type App } from './rig.ts'
 const ZOOMS = [4, 8, 16]
 const SECONDS = 2
 const CELL_CSS_PX = 32
+/** a screenshot of the frame costs 0.3 to 0.8 s at 1600% and DSF 2, so a 2 s pan holds only a few; fewer than this is not a measure */
+const MIN_BURST = 2
+/** screenshots at a quarter of DSF 2 (cells of 16 px for 32 css px): cheap enough to sample a pan several times */
+const SHOT_SCALE = 0.25
 
 async function backgroundColor(app: App): Promise<{ color: Rgb; source: string }> {
   const fromEnv = process.env.S4_BLANK_COLOR ? parseColor(process.env.S4_BLANK_COLOR) : null
@@ -62,7 +66,8 @@ void runItem({
         const y1 = Math.min(size.height, box.y + box.height)
         return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
       }
-      const cells = async () => blankCells(await app.shot(await clipOf()), bg.color, CELL_CSS_PX * DSF)
+      const cells = async () =>
+        blankCells(await app.shot(await clipOf(), SHOT_SCALE), bg.color, CELL_CSS_PX * DSF * SHOT_SCALE)
       const atStart = await cells()
       app.clearTiles()
       await app.watchLoads()
@@ -80,7 +85,7 @@ void runItem({
         }
         if (Date.now() >= nextBurst) {
           burst.push(await cells())
-          nextBurst += 100
+          nextBurst = Date.now() + 100
         }
         await sleep(16)
       }
@@ -102,7 +107,7 @@ void runItem({
       if (plan.speed <= 0) failures.push(`${key}: the frame is not taller than the window, nothing to pan`)
       if (loads !== 0) failures.push(`${key}: iframe loaded ${loads} time(s) during the pan`)
       if (app.tiles.length !== 0) failures.push(`${key}: ${app.tiles.length} /tile? request(s) during the pan`)
-      if (burst.length < 10) failures.push(`${key}: only ${burst.length} burst screenshots in ${SECONDS} s`)
+      if (burst.length < MIN_BURST) failures.push(`${key}: only ${burst.length} burst screenshots in ${SECONDS} s`)
       if (max > rest) failures.push(`${key}: blank cells ${max} in a burst frame, ${rest} at rest`)
       /* bring the frame back for the next zoom */
       await app.zoomTo(1)

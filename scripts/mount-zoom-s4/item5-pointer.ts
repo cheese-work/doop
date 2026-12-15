@@ -125,24 +125,23 @@ void runItem({
     await sleep(500)
     const down = await app.page.evaluate(() => (window as unknown as { __pd?: { x: number; y: number }[] }).__pd ?? [])
     const crop = await app.crop()
-    const asIs = down[0] ? Math.max(Math.abs(down[0].x - p.x), Math.abs(down[0].y - p.y)) : null
-    const lessCrop =
-      down[0] && crop ? Math.max(Math.abs(down[0].x - (p.x - crop.x)), Math.abs(down[0].y - (p.y - crop.y))) : null
+    /* the mount's document is the iframe's viewport: its CSS px are frame dp x crop scale, from the crop's origin */
+    const scale = crop?.scale ?? 1
+    const toDp = down[0] && crop ? { x: down[0].x / scale + crop.x, y: down[0].y / scale + crop.y } : null
+    const delta = toDp ? Math.max(Math.abs(toDp.x - p.x), Math.abs(toDp.y - p.y)) : null
     values.hand = {
       hitElement: hit,
       pointerdownInMount: down[0] ?? null,
       clickedDp: p,
       crop,
-      deltaDpAsIs: asIs,
-      deltaDpLessCropOrigin: lessCrop,
+      reachedDp: toDp,
+      deltaDp: delta,
     }
     if (!hit.isMount) failures.push(`the Hand click lands on ${hit.tag}, not the mount iframe`)
     if (!down[0])
       failures.push('the mount document saw no pointerdown from the Hand click (or its document is not readable)')
-    else if (Math.min(asIs ?? Infinity, lessCrop ?? Infinity) > TOLERANCE_PX)
-      failures.push(
-        `the Hand click reached the mount ${Math.min(asIs ?? Infinity, lessCrop ?? Infinity).toFixed(2)} dp off (limit ${TOLERANCE_PX})`,
-      )
+    else if ((delta ?? Infinity) > TOLERANCE_PX)
+      failures.push(`the Hand click reached the mount ${(delta ?? Infinity).toFixed(2)} dp off (limit ${TOLERANCE_PX})`)
     return { values, failures }
   },
 })
