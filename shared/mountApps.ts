@@ -100,7 +100,8 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 
 /**
  * The published `{ app, branch, mountUrl, updatedAt }` entries of the upstream's `apps/index.json`. The index is read
- * tolerantly: a flat list of `{ app, branch }`, `{ apps: [{ app, branches: [...] }] }` or `{ apps: { app: { branch } } }`.
+ * tolerantly: a flat list of `{ app, branch }`, `{ apps: [{ app, branches: [...] }] }`, `{ apps: { app: { branch } } }` or the live
+ * server's `{ generatedAt, mounts: [{ id, app, branch, mountUrl, updatedAt, meta }] }`.
  * Malformed entries are skipped; anything that is not an index is an empty list. A `mountUrl` the index carries is
  * kept only when it is a safe mount path.
  */
@@ -122,7 +123,7 @@ export function parseMountIndex(raw: unknown): MountedApp[] {
   }
   if (Array.isArray(raw)) flat(raw)
   else if (isObj(raw)) {
-    const apps = raw.apps ?? raw.entries
+    const apps = raw.apps ?? raw.entries ?? raw.mounts
     if (Array.isArray(apps)) flat(apps)
     else if (isObj(apps)) {
       for (const [app, branches] of Object.entries(apps)) {

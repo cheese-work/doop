@@ -265,6 +265,61 @@ describe('/api/mounts upstream proxy', () => {
     }
   }, 70_000)
 
+  it('injects MOUNT_COMPILE_TOKEN on POST /api/mounts/compile-check only, never the caller credentials', async () => {
+    const authed = await startServer({ MOUNT_UPSTREAM_URL: upstreamBase, MOUNT_COMPILE_TOKEN: 'compile-secret' })
+    try {
+      const client = await new Client(authed).signUp('mounts-token@test.dev', 'Token')
+      seen = []
+      expect((await client.post('/api/mounts/compile-check', { branch: 'main' })).status).toBe(200)
+      expect((await client.get('/api/mounts/apps/demo/main/meta.json')).status).toBe(200)
+      const post = seen.find((s) => s.method === 'POST' && s.url === '/compile-check')
+      const get = seen.find((s) => s.method === 'GET')
+      expect(post?.headers.authorization).toBe('Bearer compile-secret')
+      expect(get?.headers.authorization).toBeUndefined()
+      expect(JSON.stringify(get?.headers)).not.toContain('compile-secret')
+
+      // a caller-supplied Authorization never reaches the upstream, on either route
+      seen = []
+      const withAuth = (path: string, init: RequestInit) =>
+        fetch(`${authed.base}${path}`, {
+          ...init,
+          headers: {
+            ...(init.headers as Record<string, string>),
+            Cookie: client.header(),
+            Authorization: 'Bearer caller',
+          },
+        })
+      await withAuth('/api/mounts/compile-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      })
+      await withAuth('/api/mounts/apps/demo/main/meta.json', { method: 'GET' })
+      expect(seen.find((s) => s.method === 'POST')?.headers.authorization).toBe('Bearer compile-secret')
+      expect(seen.find((s) => s.method === 'GET')?.headers.authorization).toBeUndefined()
+
+      // only the exact /compile-check path carries the token, not a trailing-slash or nested variant
+      seen = []
+      await client.post('/api/mounts/compile-check/', { branch: 'main' })
+      await client.post('/api/mounts/compile-check/extra', { branch: 'main' })
+      expect(seen.map((s) => s.url)).toEqual(['/compile-check/', '/compile-check/extra'])
+      expect(seen.map((s) => s.headers.authorization)).toEqual([undefined, undefined])
+
+      // the query is stripped before the comparison
+      seen = []
+      await client.post('/api/mounts/compile-check?x=1', { branch: 'main' })
+      expect(seen[0]?.headers.authorization).toBe('Bearer compile-secret')
+    } finally {
+      authed.stop()
+    }
+  }, 70_000)
+
+  it('sends no Authorization on compile-check when MOUNT_COMPILE_TOKEN is unset', async () => {
+    seen = []
+    expect((await user.post('/api/mounts/compile-check', { branch: 'main' })).status).toBe(200)
+    expect(seen.find((s) => s.url === '/compile-check')?.headers.authorization).toBeUndefined()
+  }, 70_000)
+
   it('times out a silent upstream with 502', async () => {
     const quick = await startServer({ MOUNT_UPSTREAM_URL: upstreamBase, MOUNT_UPSTREAM_TIMEOUT_MS: '500' })
     try {

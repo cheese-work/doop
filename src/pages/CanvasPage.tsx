@@ -195,6 +195,7 @@ function chromeLayout({
   agentsOpen,
   layersWidth,
   agentsWidth,
+  propertiesWidth = INSPECTOR_W,
   docked,
 }: {
   layersOpen: boolean
@@ -202,17 +203,18 @@ function chromeLayout({
   agentsOpen: boolean
   layersWidth: number
   agentsWidth: number
+  propertiesWidth?: number
   docked: boolean
 }) {
   if (docked) {
     const toolRail = layersOpen ? layersWidth : RAIL_W
     const properties = agentsOpen ? agentsWidth : 0
-    const island = propertiesShown ? properties + INSPECTOR_W : properties
+    const island = propertiesShown ? properties + propertiesWidth : properties
     return { toolRail, properties, island, left: toolRail + RAIL_W, right: island + RAIL_W }
   }
   const toolRail = layersOpen ? EDGE + layersWidth + 12 : EDGE + RAIL_W + 10
   const properties = agentsOpen ? EDGE + agentsWidth + 8 : EDGE
-  const island = propertiesShown ? properties + INSPECTOR_W + 10 : agentsOpen ? EDGE + agentsWidth + 10 : EDGE
+  const island = propertiesShown ? properties + propertiesWidth + 10 : agentsOpen ? EDGE + agentsWidth + 10 : EDGE
   return { toolRail, properties, island, left: toolRail + RAIL_W + 16, right: island + RAIL_W + 10 }
 }
 
@@ -770,6 +772,14 @@ export function CanvasPage({
      nothing steps in past them */
   const rulerInset = rulersShown && !docked ? RULER_PX : 0
   const hasSelection = useStore((s) => s.selectedIds.length > 0)
+  const [elementPanelWidth, setElementPanelWidth] = useState(INSPECTOR_W)
+  const [frameInspectorWidth, setFrameInspectorWidth] = useState(INSPECTOR_W)
+  const activePropertiesWidth =
+    selectedFrame && panelElement && !deferPanel
+      ? elementPanelWidth
+      : selectedFrame && inspectorOpen && !panelElement && !deferPanel
+        ? frameInspectorWidth
+        : INSPECTOR_W
 
   const fixedChrome = chromeLayout({
     layersOpen,
@@ -777,6 +787,7 @@ export function CanvasPage({
     agentsOpen: showActivity,
     layersWidth: 0,
     agentsWidth: 0,
+    propertiesWidth: activePropertiesWidth,
     docked,
   })
   const panels = fitPanelWidths({
@@ -795,6 +806,7 @@ export function CanvasPage({
     agentsOpen: showActivity,
     layersWidth,
     agentsWidth,
+    propertiesWidth: activePropertiesWidth,
     docked,
   })
 
@@ -1158,10 +1170,16 @@ export function CanvasPage({
               selector={panelElement.selector}
               surface={panelSurface}
               style={{ right: chrome.properties }}
+              onWidthChange={setElementPanelWidth}
             />
           )}
           {!isMobile && pageEditable && selectedFrame && inspectorOpen && !panelElement && !deferPanel && (
-            <Inspector frame={selectedFrame} surface={panelSurface} style={{ right: chrome.properties }} />
+            <Inspector
+              frame={selectedFrame}
+              surface={panelSurface}
+              style={{ right: chrome.properties }}
+              onWidthChange={setFrameInspectorWidth}
+            />
           )}
           {!isMobile && pageShown && <PagePanel surface={panelSurface} style={{ right: chrome.properties }} />}
           {!isMobile && showActivity && (

@@ -188,4 +188,58 @@ describe('snapshots and pause on hide', () => {
     resumeMountFrame('m')
     expect(posted.filter((x) => x.type === 'host:setPlayback').map((x) => x.paused)).toEqual([true])
   })
+  const answer = (asked: Record<string, unknown>, text: string) =>
+    applyMountMessage('m', {
+      type: 'mount:snapshot',
+      reqId: asked.reqId as string,
+      png: btoa(text),
+      width: 1,
+      height: 1,
+    })
+
+  it('drops a snapshot when a build or a Refresh moves, each on its own', async () => {
+    for (const [patch, label] of [
+      [{ buildId: 'b2' }, 'new build'],
+      [{ reloadNonce: 1 }, 'Refresh'],
+    ] as const) {
+      resetMountKeepAliveForTests()
+      posted.length = 0
+      useStore.getState().setMountFrame('m', emptyMountState('https://x.test/'))
+      suspendMountFrame('m')
+      answer(
+        posted.find((x) => x.type === 'host:captureSnapshot')!,
+        'old',
+      )
+      await vi.waitFor(() => expect(getMountSnapshotUrl('m'), label).toBe('blob:snap'))
+      useStore.getState().patchMountFrame('m', patch)
+      expect(getMountSnapshotUrl('m'), label).toBeNull()
+    }
+  })
+
+  it('ignores a capture that answers after the build or Refresh moved on', async () => {
+    for (const patch of [{ buildId: 'b2' }, { reloadNonce: 1 }]) {
+      resetMountKeepAliveForTests()
+      posted.length = 0
+      useStore.getState().setMountFrame('m', emptyMountState('https://x.test/'))
+      suspendMountFrame('m')
+      const ask = posted.find((x) => x.type === 'host:captureSnapshot')!
+      useStore.getState().patchMountFrame('m', patch)
+      answer(ask, 'late')
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(getMountSnapshotUrl('m')).toBeNull()
+      expect(URL.createObjectURL).not.toHaveBeenCalled()
+      vi.mocked(URL.createObjectURL).mockClear()
+    }
+  })
+
+  it('ignores a capture that answers after the frame points at another page', async () => {
+    suspendMountFrame('m')
+    const ask = posted.find((x) => x.type === 'host:captureSnapshot')!
+    useStore.getState().patchMountFrame('m', { url: 'https://y.test/' })
+    answer(ask, 'late')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(getMountSnapshotUrl('m')).toBeNull()
+  })
 })
