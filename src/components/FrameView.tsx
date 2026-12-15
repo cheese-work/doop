@@ -58,7 +58,13 @@ import {
   useMountDetection,
 } from './NeutralMountFrame'
 import { isTypingTarget } from '../lib/keys'
-import { captureMountSnapshot, getMountSnapshotUrl, resumeMountFrame, suspendMountFrame } from '../lib/mountKeepAlive'
+import {
+  captureMountSnapshot,
+  getMountSnapshotUrl,
+  mountSnapshotKey,
+  resumeMountFrame,
+  suspendMountFrame,
+} from '../lib/mountKeepAlive'
 import { useMountBootSlot } from '../lib/useMountBootSlot'
 import { frameHitPoint, mountSelector, sendToMount, startMountInlineTextEdit } from '../lib/neutralMountBridge'
 import { FRAME_COMMENT_SELECTOR, isElementComment, isFrameComment, elementCommentPosition } from '../../shared/comments'
@@ -397,7 +403,9 @@ export const FrameView = memo(function FrameView({
   const mountSlot = useMountBootSlot(frame, !!mountUrl && keepMount, selected)
   /* a frame released from the keep-alive pool shows its last snapshot until its page has loaded again */
   const [mountLoaded, setMountLoaded] = useState(false)
-  const [releasedSnapshot] = useState(() => getMountSnapshotUrl(frame.id))
+  const [released] = useState(() => ({ url: getMountSnapshotUrl(frame.id), key: mountSnapshotKey(frame.id) }))
+  /* a build or a Refresh makes that picture the old page's: it goes, and the new page shows its own loading */
+  const releasedSnapshot = released.key === mountSnapshotKey(frame.id) ? released.url : null
   const snapshotUrl = getMountSnapshotUrl(frame.id)
   /* a picture of the page once it is up, for the day it is culled or released */
   const mountReady = useStore((s) => s.mountFrames[frame.id]?.ready ?? false)

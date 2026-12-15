@@ -1420,6 +1420,23 @@ function withComponents(st: MountFrameState, components: MountComponent[]): Part
 }
 
 /**
+ * What to ask a freshly reloaded page for, so the Code tab stays where it was. A selection inside the drilled-in
+ * component stays on that component's own file (the same rule `mount:selection` applies), judged against the new
+ * page's component list; any other selection asks for its node; with none, the open file is asked for again.
+ */
+function reloadSourceTarget(
+  st: MountFrameState,
+  components: readonly MountComponent[],
+): { nodeId: string } | { filePath: string } | Record<string, never> {
+  if (st.selectedId) {
+    const drilled = findMountComponent(components, st.componentId)
+    if (drilled?.sourceFile && drilled.internalNodeIds.includes(st.selectedId)) return { filePath: drilled.sourceFile }
+    return { nodeId: st.selectedId }
+  }
+  return st.source ? { filePath: st.source.filePath } : {}
+}
+
+/**
  * The mount page is about to reload (a new build, or the toolbar's Refresh): its tree counter starts over, so the
  * old tree and revision go and the new page's first `mount:tree` (revision 1) is accepted rather than dropped as
  * older than the last one. The pick (`selectedId`, the canvas selection) stays and is matched to a node of the new tree; `selectedNode` goes until it is.
@@ -1518,10 +1535,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       /* A reload or a new build brings a new document, and the source held here is the old build's. Ask the
          ready document for the current selection's source (or the file already open when nothing is selected);
          the answer replaces the text, and an unsent draft is kept in the draft store, keyed by file. */
-      sendToMount(frameId, {
-        type: 'host:requestSource',
-        ...(st.selectedId ? { nodeId: st.selectedId } : st.source ? { filePath: st.source.filePath } : {}),
-      })
+      sendToMount(frameId, { type: 'host:requestSource', ...reloadSourceTarget(st, msg.components ?? st.components) })
       return
     }
     case 'mount:state':

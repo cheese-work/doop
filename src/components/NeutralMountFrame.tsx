@@ -30,6 +30,7 @@ import {
 } from '../lib/neutralMountBridge'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom, isConstrainedWebKit } from '../lib/layoutZoom'
 import { fetchBuildId, mountMetaUrl, withBuildId } from '../lib/mountBuild'
+import { mountRevOf } from '../lib/mountKeepAlive'
 import { cn } from '@/lib/utils'
 import { Input } from './ui/input'
 
@@ -66,14 +67,6 @@ export function parseStaticMountTarget(mountUrl: string): { dir: string; key: st
   } catch {
     return null
   }
-}
-
-/** The build revision of a mount frame: its `buildId` and how many times Refresh was pressed. Empty until either
- *  moves, so the first load keeps its plain URLs. Every cached picture of the page (backdrop, snapshot, tile) is
- *  keyed by it, so a new build or a Refresh can never show the old build's picture. */
-export function mountRevOf(frameId: string): string {
-  const st = useStore.getState().mountFrames[frameId]
-  return st && (st.buildId || st.reloadNonce) ? `${st.buildId ?? ''}.${st.reloadNonce ?? 0}` : ''
 }
 
 function backdropKeyFor(frameId: string, mountUrl: string, rev: string): string {

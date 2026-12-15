@@ -8,8 +8,8 @@ vi.mock('../src/lib/api', () => ({ api: { updateFrame: vi.fn(async () => ({})) }
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const { useStaticZoomTile, mountRevOf, getMountBackdropUrl, staticTileUrlFor } =
-  await import('../src/components/NeutralMountFrame')
+const { useStaticZoomTile, getMountBackdropUrl, staticTileUrlFor } = await import('../src/components/NeutralMountFrame')
+const { mountRevOf } = await import('../src/lib/mountKeepAlive')
 const { useStore } = await import('../src/lib/store')
 
 const URL_ = '/api/mounts/apps/demo/main/index.html?screen=Home'
