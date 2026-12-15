@@ -582,7 +582,7 @@ function pumpBackdropQueue() {
   }
   backdropBusy = true
   const captureScale = isConstrainedWebKit() ? 1.5 : 2
-  void requestMountSnapshot(next.frameId, captureScale)
+  void requestMountSnapshot(next.frameId, captureScale, undefined, 'skipIfCropped')
     .then((blob) => {
       if (!blob) return
       const prev = backdropCache.get(next.key)
