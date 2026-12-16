@@ -1293,3 +1293,54 @@ describe('CHE-13065 per-frame crop controller and capture modes', () => {
     expect(applied('a')).toEqual(crop())
   })
 })
+
+describe('liveEdited: a frame that holds a live edit', () => {
+  const frame = () => useStore.getState().mountFrames.f1!
+  const ready = () =>
+    applyMountMessage('f1', {
+      type: 'mount:ready',
+      preview: 'p',
+      viewport: { width: 1, height: 1 },
+    } as never)
+  beforeEach(() => {
+    resetMountBridgeForTests()
+    registerMountWindow('f1', { postMessage: vi.fn() } as unknown as Window)
+    useStore.setState({ mountFrames: { f1: emptyMountState('https://x.test') } })
+  })
+
+  it('starts false', () => {
+    expect(emptyMountState('https://x.test').liveEdited).toBe(false)
+  })
+
+  it('is set by mount:propApplied', () => {
+    applyMountMessage('f1', { type: 'mount:propApplied', reqId: 'r', nodeId: 'n1', key: 'k', value: 'v', elapsedMs: 1 })
+    expect(frame().liveEdited).toBe(true)
+  })
+
+  it('is set by a non-default env', () => {
+    applyMountMessage('f1', { type: 'mount:env', theme: 'dark', fontScale: 1 })
+    expect(frame().liveEdited).toBe(true)
+    useStore.setState({ mountFrames: { f1: emptyMountState('https://x.test') } })
+    applyMountMessage('f1', { type: 'mount:env', theme: 'light', fontScale: 1.5 })
+    expect(frame().liveEdited).toBe(true)
+  })
+
+  it('is not set by the default env, and a default env does not clear it', () => {
+    applyMountMessage('f1', { type: 'mount:env', theme: 'light', fontScale: 1 })
+    expect(frame().liveEdited).toBe(false)
+    applyMountMessage('f1', { type: 'mount:env', theme: 'dark', fontScale: 1 })
+    applyMountMessage('f1', { type: 'mount:env', theme: 'light', fontScale: 1 })
+    expect(frame().liveEdited).toBe(true)
+  })
+
+  it('is cleared by mount:ready, and a user env re-sent through the reply sets it again', () => {
+    applyMountMessage('f1', { type: 'mount:propApplied', reqId: 'r', nodeId: 'n1', key: 'k', value: 'v', elapsedMs: 1 })
+    ready()
+    expect(frame().liveEdited).toBe(false)
+    applyMountMessage('f1', { type: 'mount:env', theme: 'dark', fontScale: 1 })
+    ready()
+    expect(frame().liveEdited).toBe(false)
+    applyMountMessage('f1', { type: 'mount:env', theme: 'dark', fontScale: 1 })
+    expect(frame().liveEdited).toBe(true)
+  })
+})
