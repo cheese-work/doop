@@ -12,7 +12,7 @@ vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
 const { NeutralMountFrame, MOUNT_BUILD_POLL_MS } = await import('../src/components/NeutralMountFrame')
 const { useStore } = await import('../src/lib/store')
 
-const URL_ = '/api/mounts/apps/cooper-sandbox/design-daily-checkin/?screen=DailyCheckin'
+const URL_ = '/api/mounts/apps/demo-app/design-daily/?screen=DailyCheckin'
 
 const res = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status })
 
@@ -54,7 +54,7 @@ describe('probeMountPublished (CHE-13350)', () => {
 
 describe('describeMount', () => {
   it('names <app>/<branch> of a hosted app mount, decoded, and falls back to the path', () => {
-    expect(describeMount(URL_)).toBe('cooper-sandbox/design-daily-checkin')
+    expect(describeMount(URL_)).toBe('demo-app/design-daily')
     expect(describeMount('/api/mounts/apps/demo/feat%2Fx/')).toBe('demo/feat/x')
     expect(describeMount('/api/mounts/shop/?screen=Cart')).toBe('/api/mounts/shop/')
   })
@@ -118,7 +118,7 @@ describe('NeutralMountFrame on a mount that is not published (CHE-13350)', () =>
   it('shows an actionable card, not the iframe with raw JSON, when the build is not published', async () => {
     await mount()
     expect(card()).not.toBeNull()
-    expect(card()!.textContent).toContain('Preview not published yet for cooper-sandbox/design-daily-checkin')
+    expect(card()!.textContent).toContain('Preview not published yet for demo-app/design-daily')
     expect(card()!.textContent).toMatch(/check the CI build|choose another published screen/i)
     expect(iframe()).toBeNull()
     expect(container.textContent).not.toContain('not_found')

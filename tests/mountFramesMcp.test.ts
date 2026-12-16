@@ -457,7 +457,7 @@ describe('upsert_mount_frame', () => {
       const r = await call(client, 'upsert_mount_frame', {
         canvasId: 'c1',
         title: 'Daily',
-        mountUrl: '/api/mounts/apps/cooper-sandbox/design-daily-checkin/',
+        mountUrl: '/api/mounts/apps/demo-app/design-daily/',
         screen: 'DailyCheckin',
       })
       expect(r.isError).toBe(true)
