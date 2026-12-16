@@ -20,13 +20,23 @@ describe.skipIf(!findBrowserPath())('zoom anchoring on the real canvas', () => {
     ])
   })
 
-  /* the frames render in canvas order: Near, then Far */
-  const FRAMES = ['Near', 'Far']
-  const frameRect = (name: string) =>
-    page.evaluate((i) => {
-      const r = document.querySelectorAll('[data-frame-surface]')[i]!.getBoundingClientRect()
-      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
-    }, FRAMES.indexOf(name))
+  /* a frame's surface and title are found by its name: the DOM order is the stacking order, not the canvas's */
+  const framePart = (name: string, part: 'title' | 'surface') =>
+    page.evaluate(
+      (n, which) => {
+        const title = [...document.querySelectorAll('[data-frame-title]')].find((t) => t.textContent?.includes(n))
+        if (!title) throw new Error(`no frame named ${n}`)
+        let frame: Element | null = title
+        while (frame && !frame.querySelector('[data-frame-surface]')) frame = frame.parentElement
+        const el = which === 'title' ? title : frame?.querySelector('[data-frame-surface]')
+        if (!el) throw new Error(`no ${which} for ${n}`)
+        const r = el.getBoundingClientRect()
+        return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
+      },
+      name,
+      part,
+    )
+  const frameRect = (name: string) => framePart(name, 'surface')
   const stageRect = () =>
     page.$eval('.stage', (el) => {
       const r = el.getBoundingClientRect()
@@ -36,10 +46,15 @@ describe.skipIf(!findBrowserPath())('zoom anchoring on the real canvas', () => {
 
   /* a real pointer press on the frame's name, as a person selects it */
   async function selectFrame(name: string) {
-    const box = await page.evaluate((i) => {
-      const r = document.querySelectorAll('[data-frame-title]')[i]!.getBoundingClientRect()
-      return { x: r.left + r.width * 0.7, y: r.top + r.height / 2 }
-    }, FRAMES.indexOf(name))
+    const title = await framePart(name, 'title')
+    const box = { x: title.left + (title.right - title.left) * 0.7, y: (title.top + title.bottom) / 2 }
+    /* the press must land on the name itself, not on the toolbar or another frame */
+    const hit = await page.evaluate(
+      (pt, n) => document.elementFromPoint(pt.x, pt.y)?.closest('[data-frame-title]')?.textContent?.includes(n),
+      box,
+      name,
+    )
+    expect(hit).toBe(true)
     await page.mouse.click(box.x, box.y)
     /* the selection ring is drawn on the selected frame alone: assert it is this one */
     await page.waitForFunction(() => document.querySelectorAll('[data-frame-selection]').length === 1)
