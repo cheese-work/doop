@@ -72,7 +72,7 @@ describe.skipIf(!findBrowserPath())(
         }
         req.pipe(
           httpRequest(
-            { host: 'localhost', port, path: req.url, method: req.method, headers: req.headers },
+            { host: '127.0.0.1', port, path: req.url, method: req.method, headers: req.headers },
             (upstream) => {
               res.writeHead(upstream.statusCode ?? 502, upstream.headers)
               upstream.pipe(res)
@@ -82,15 +82,21 @@ describe.skipIf(!findBrowserPath())(
       })
       await new Promise<void>((resolve) => gate.listen(0, '127.0.0.1', resolve))
       const gatePort = (gate.address() as AddressInfo).port
-      web = await serveBuilt({
-        '/api': { target: `http://localhost:${port}` },
-        '/ws': { target: `ws://localhost:${port}`, ws: true },
-        '^/a/': { target: `http://127.0.0.1:${gatePort}` },
-      })
-      origin = web.origin
+      /* the page is served on `localhost` and the server names itself `127.0.0.1`, which must answer too: the preview
+         listens on both loopback families (`localhost` alone may be only ::1 on a CI host) */
+      web = await serveBuilt(
+        {
+          '/api': { target: `http://127.0.0.1:${port}` },
+          '/ws': { target: `ws://127.0.0.1:${port}`, ws: true },
+          '^/a/': { target: `http://127.0.0.1:${gatePort}` },
+        },
+        undefined,
+        '0.0.0.0',
+      )
+      const previewPort = new URL(web.origin).port
+      origin = `http://localhost:${previewPort}`
       /* the server names itself by another host than the one the page is on, as C00 does behind its tailnet name */
-      const named = origin.replace('localhost', '127.0.0.1')
-      expect(named).not.toBe(origin)
+      const named = `http://127.0.0.1:${previewPort}`
       server = await startServer({ PORT: String(port), BETTER_AUTH_URL: named, TRUSTED_ORIGINS: origin })
 
       browser = await openBrowser()
