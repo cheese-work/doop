@@ -427,6 +427,17 @@ describe('app REST when configured', () => {
     expect(back.searchParams.get('ghError')).toMatch(/cancelled/)
   })
 
+  it('points a credentialless connect at the Connect GitHub button when the app is on', async () => {
+    const owner = await new Client(configured).signUp('gh-app-cred@test.dev', 'Owner')
+    const canvasId = (await (await owner.post('/api/canvases', { name: 'App' })).json()).id
+    const res = await owner.post(`/api/canvases/${canvasId}/github`, { repo: 'acme/app' })
+    expect(res.status).toBe(400)
+    const body = await res.json()
+    expect(body.code).toBe('github_credentials_required')
+    expect(body.appConfigured).toBe(true)
+    expect(body.error).toMatch(/Connect GitHub/)
+  })
+
   it('links the picker to the install screen with a state for the canvas', async () => {
     const owner = await new Client(configured).signUp('gh-add@test.dev', 'Owner')
     const canvasId = (await (await owner.post('/api/canvases', { name: 'Add' })).json()).id
