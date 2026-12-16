@@ -245,6 +245,9 @@ interface ProbeHit {
   locked?: boolean
   /** Compose source location when the hit came from a Compose PNG overlay */
   sourceRef?: SourceRef
+  /** the layer selector (`mount:<nodeId>`) a mount annotation's comment is sent with, while the probe itself
+   *  stays the frame's `body` so no layer is selected by drawing one */
+  pinSelector?: string
   /** how a mount annotation (layer, rectangle, arrow) was drawn; it travels with the anchor it made */
   annotation?: CommentAnnotation
   /** which annotation draft this is: a new one gets a fresh composer, never the last one's text */
@@ -1407,11 +1410,12 @@ export const FrameView = memo(function FrameView({
     if (!mountUrl || !canComment) return
     const draft = resolveAnnotation(gesture, useStore.getState().mountFrames[frame.id]?.nodes ?? [], frame)
     const a = draft.annotation
-    const sourceRef = a?.kind === 'layer' ? a.sourceRef : a?.kind === 'arrow' ? a.targetNode?.sourceRef : undefined
+    const sourceRef = draft.sourceRef
     closeElementPopovers()
     composeText.current = ''
     setProbe({
       selector: FRAME_COMMENT_SELECTOR,
+      pinSelector: draft.selector,
       tag: draft.label || 'frame',
       text: '',
       snippet: draft.snippet,

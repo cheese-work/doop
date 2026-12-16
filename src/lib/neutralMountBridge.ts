@@ -876,6 +876,26 @@ export function findMountNode(nodes: readonly MountNode[], id: string | null): M
   return null
 }
 
+/** The layers from the root down to `id`, itself last; empty when the tree has no such layer. */
+export function mountNodePath(nodes: readonly MountNode[], id: string): MountNode[] {
+  for (const node of nodes) {
+    if (node.id === id) return [node]
+    const below = mountNodePath(node.children, id)
+    if (below.length) return [node, ...below]
+  }
+  return []
+}
+
+/** The separator of a layer's id path: ids hold `/`, `:` and `#`, never a spaced `>`. */
+export const MOUNT_PATH_SEPARATOR = ' > '
+
+/** A layer by where it sits, `mount:<rootId> > … > <nodeId>`: what a designer's comment is pinned by, so an agent
+ *  reads the layer's ancestry as well as its id. A layer the tree does not hold is its bare `mount:<nodeId>`. */
+export function mountPathSelector(nodes: readonly MountNode[], id: string): string {
+  const path = mountNodePath(nodes, id)
+  return `${MOUNT_SELECTOR_PREFIX}${(path.length ? path.map((n) => n.id) : [id]).join(MOUNT_PATH_SEPARATOR)}`
+}
+
 /** Replace one prop's value in a tree, sharing everything else. */
 export function withPropValue(nodes: MountNode[], nodeId: string, key: string, value: string | number): MountNode[] {
   return nodes.map((node) => {
