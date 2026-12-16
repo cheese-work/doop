@@ -80,10 +80,25 @@ describe.skipIf(!findBrowserPath())('zoom anchoring on the real canvas', () => {
     if (dir) await page.screenshot({ path: `${dir}/zoom-${level}.png` })
   }
 
+  const FIELD = 'input[aria-label="Zoom level"]'
+
+  /* the menu opens on pointer-down; a press that lands while the last menu is still closing is dropped, so
+     press again until the field is there */
+  async function openZoomMenu() {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await page.click('button[aria-label="Zoom level"]')
+      try {
+        return (await page.waitForSelector(FIELD, { timeout: 2_500 }))!
+      } catch {
+        /* closed again or never opened: press once more */
+      }
+    }
+    return (await page.waitForSelector(FIELD))!
+  }
+
   async function zoomByMenu(percent: string) {
-    await page.click('button[aria-label="Zoom level"]')
-    const input = await page.waitForSelector('input[aria-label="Zoom level"]')
-    await input!.focus()
+    const input = await openZoomMenu()
+    await input.focus()
     await page.keyboard.type(percent)
     await page.keyboard.press('Enter')
     await page.waitForFunction(
@@ -91,6 +106,8 @@ describe.skipIf(!findBrowserPath())('zoom anchoring on the real canvas', () => {
       {},
       `${percent}%`,
     )
+    /* applying a level closes the menu: wait for that before the next one opens */
+    await page.waitForSelector(FIELD, { hidden: true })
     await new Promise((r) => setTimeout(r, 200))
   }
 
