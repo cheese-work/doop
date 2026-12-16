@@ -1,6 +1,7 @@
 import { env } from './env.ts'
 import { readRevision } from './revision.ts'
 import packageJson from '../package.json' with { type: 'json' }
+import { sameInstanceOrigins } from '../shared/assetOrigins.ts'
 import { buildInfo } from '../shared/buildInfo.ts'
 import { resolveBuildStamp } from './buildStamp.ts'
 import {
@@ -880,6 +881,12 @@ const build = buildInfo({
   ...resolveBuildStamp(env.DOOP_REVISION, env.DOOP_COMMIT_TIME),
 })
 app.get('/api/version', (_req, res) => res.json(build))
+
+/* Public (CHE-13222): every origin that serves this instance's /a/ assets, so a page (a member's or a share-link guest's)
+   can fetch a frame's assets through its own origin when the frame names another. The origins are the ones the
+   frames themselves name. */
+const assetOrigins = sameInstanceOrigins(env.BETTER_AUTH_URL, env.TRUSTED_ORIGINS)
+app.get('/api/asset-origins', (_req, res) => res.json({ assetOrigins }))
 
 /* Public: the interface language for visitors who have not picked one. The
    client asks before its first render, so sign-in already speaks it. */

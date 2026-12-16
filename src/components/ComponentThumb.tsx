@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '../lib/store'
+import { AssetPreviewFrame } from './AssetPreviewFrame'
 
 /** A short fingerprint of a string, to key a refetch on content rather than identity. */
 function stamp(text: string): string {
@@ -77,9 +78,8 @@ export function ComponentThumb({
       data-component-thumb={ready ? 'ready' : 'loading'}
     >
       {ready && (
-        <iframe
+        <AssetPreviewFrame
           title={title}
-          sandbox=""
           srcDoc={sheet.html}
           tabIndex={-1}
           className="pointer-events-none absolute top-1/2 left-1/2 origin-center border-0 bg-surface"

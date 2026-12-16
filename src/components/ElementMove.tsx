@@ -40,6 +40,7 @@ import {
 } from '../lib/layerEdits'
 import { currentPageCanvas } from '../lib/pages'
 import { pickedSelectors, useStore } from '../lib/store'
+import { AssetPreviewFrame } from './AssetPreviewFrame'
 
 interface Preview {
   rect: DrawingRect
@@ -720,9 +721,8 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
                 {/* treats the world's layout zoom as FrameView's iframe does (pixel
                     density in Chromium, undone elsewhere), so the drawing lays out
                     at the width it has in its frame and stays as sharp */}
-                <iframe
+                <AssetPreviewFrame
                   title={t('stage.movingDrawing')}
-                  sandbox=""
                   srcDoc={preview.html}
                   onLoad={() => hideDrawing(preview.owner, preview.selector)}
                   className="block border-0 bg-transparent"

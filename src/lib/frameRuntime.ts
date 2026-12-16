@@ -2,6 +2,7 @@ import { FRAME_REPLAY_RUNTIME } from './frameReplayRuntime'
 import { FRAME_DROP_RUNTIME } from './frameDropRuntime'
 import { FRAME_PROTO_RUNTIME } from './frameProtoRuntime'
 import { FRAME_TEXT_RUNTIME } from './frameTextRuntime'
+import { FRAME_ASSET_RUNTIME } from './frameAssetRuntime'
 import { CANVAS_MOD_CHORDS } from './keys'
 
 /**
@@ -13,6 +14,7 @@ import { CANVAS_MOD_CHORDS } from './keys'
 export const FRAME_BOOTSTRAP = `<!doctype html>
 <html><head></head><body><script data-v-boot>
 (function () {
+  ${FRAME_ASSET_RUNTIME}
   ${FRAME_REPLAY_RUNTIME}
   ${FRAME_DROP_RUNTIME}
   ${FRAME_PROTO_RUNTIME}
@@ -120,7 +122,8 @@ export const FRAME_BOOTSTRAP = `<!doctype html>
     }
     for (var j = 0; j < to.attributes.length; j++) {
       var a = to.attributes[j]
-      if (from.getAttribute(a.name) !== a.value) from.setAttribute(a.name, a.value)
+      /* an object URL of ours stands for the canonical URL the design names: not a change */
+      if (canon(from.getAttribute(a.name)) !== a.value) from.setAttribute(a.name, a.value)
     }
   }
 
@@ -155,7 +158,7 @@ export const FRAME_BOOTSTRAP = `<!doctype html>
             f.removeAttribute('data-v-ran') // changed script: re-execute
           }
         } else if (isOpaque(f)) {
-          if (f.innerHTML !== t.innerHTML) f.innerHTML = t.innerHTML
+          if (canon(f.innerHTML) !== t.innerHTML) f.innerHTML = t.innerHTML
         } else {
           morphChildren(f, t)
         }
@@ -180,6 +183,7 @@ export const FRAME_BOOTSTRAP = `<!doctype html>
 
   function render(html) {
     var doc
+    renewAssetRequests()
     try {
       doc = new DOMParser().parseFromString(html, 'text/html')
       syncAttrs(document.documentElement, doc.documentElement)
@@ -350,7 +354,7 @@ export const FRAME_BOOTSTRAP = `<!doctype html>
   }
 
   /* strip the runtime's own marks from a clone of the document */
-  function cleanClone(root) {
+  function cleanClone(root, keepAssets) {
     serializeText(root)
     // Remove only our pending loader's clone, preserving design-owned attributes.
     if (replayScript && replayScript.parentNode === document.documentElement) {
@@ -371,6 +375,8 @@ export const FRAME_BOOTSTRAP = `<!doctype html>
     }
     root.querySelectorAll('[data-v-path-hidden]').forEach(function (el) { el.removeAttribute('data-v-path-hidden') })
     root.querySelectorAll('[data-v-proto-flash]').forEach(function (el) { el.removeAttribute('data-v-proto-flash') })
+    /* a saved or exported document names the asset, never this document's object URL for it */
+    if (!keepAssets) restoreAssets(root)
     root.style.removeProperty('zoom') // crisp-render zoom is ours, not the design's
     if (!root.getAttribute('style')) root.removeAttribute('style')
     return root
@@ -456,7 +462,8 @@ export const FRAME_BOOTSTRAP = `<!doctype html>
     /* cleaned now, while live and clone still match (a replay retry could
        add its loader to the live document during the reads); the reads only
        set src on image clones the cleaning leaves alone */
-    cleanClone(root)
+    cleanClone(root, true)
+    reads.push(inlineAssets(root))
     return Promise.all(reads).then(
       function () { return '<!doctype html>\\n' + root.outerHTML },
       function () { return null },
@@ -771,7 +778,7 @@ export const FRAME_BOOTSTRAP = `<!doctype html>
   }
 
   function hitInfo(el) {
-    var snippet = el.outerHTML || ''
+    var snippet = canon(el.outerHTML || '')
     if (snippet.length > 400) snippet = snippet.slice(0, 397) + '...'
     var canSize = sizable(el)
     return {
@@ -1247,10 +1254,10 @@ export const FRAME_BOOTSTRAP = `<!doctype html>
   }
 
   function imageFill(el, cs) {
-    if (el.tagName === 'IMG') return { kind: 'img', src: el.currentSrc || el.src || '', size: cs.objectFit, repeat: 'no-repeat' }
+    if (el.tagName === 'IMG') return { kind: 'img', src: canon(el.currentSrc || el.src || ''), size: cs.objectFit, repeat: 'no-repeat' }
     // A single CSS image fill; leave gradients and layered backgrounds intact.
     var match = cs.backgroundImage.match(/^url\\("([^"]*)"\\)$/)
-    return match ? { kind: 'background', src: match[1], size: cs.backgroundSize, repeat: cs.backgroundRepeat } : null
+    return match ? { kind: 'background', src: canon(match[1]), size: cs.backgroundSize, repeat: cs.backgroundRepeat } : null
   }
 
   function preserveImageSize(el, cs) {
@@ -1315,7 +1322,7 @@ export const FRAME_BOOTSTRAP = `<!doctype html>
     var inline = {}
     for (var j = 0; j < el.style.length; j++) {
       var name = el.style[j]
-      inline[name] = el.style.getPropertyValue(name)
+      inline[name] = canon(el.style.getPropertyValue(name))
     }
     // The list enumerates longhands, so a shorthand holding a var() (a design
     // token on border-radius) is only visible through the shorthand itself.
@@ -1755,7 +1762,7 @@ export const FRAME_BOOTSTRAP = `<!doctype html>
         var cs = getComputedStyle(run)
         values = {}
         d.properties.forEach(function (name) {
-          values[name] = name === 'text-decoration-line' && run !== computedEl ? runDecoration(run, computedEl) : cs.getPropertyValue(name)
+          values[name] = name === 'text-decoration-line' && run !== computedEl ? runDecoration(run, computedEl) : canon(cs.getPropertyValue(name))
         })
       }
       parent.postMessage({ type: 'doop:computed-result', reqId: d.reqId, values: values }, '*')
