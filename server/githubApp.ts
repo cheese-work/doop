@@ -55,13 +55,29 @@ function privateKey(): string | undefined {
 }
 
 export function appEnabled(): boolean {
-  return !!(
-    env.GITHUB_APP_ID &&
-    env.GITHUB_APP_SLUG &&
-    env.GITHUB_APP_CLIENT_ID &&
-    env.GITHUB_APP_CLIENT_SECRET &&
-    privateKey()
-  )
+  const { missing, invalid } = appConfigGaps()
+  return !missing.length && !invalid.length
+}
+
+/** The env vars the app is lacking, for an actionable diagnostic. Names only,
+ *  never values: `missing` are unset, `invalid` are set but unusable (a
+ *  private key that is neither a PEM nor a base64-encoded one). */
+export interface AppConfigGaps {
+  missing: string[]
+  invalid: string[]
+}
+
+export function appConfigGaps(): AppConfigGaps {
+  const required = [
+    ['GITHUB_APP_ID', env.GITHUB_APP_ID],
+    ['GITHUB_APP_SLUG', env.GITHUB_APP_SLUG],
+    ['GITHUB_APP_CLIENT_ID', env.GITHUB_APP_CLIENT_ID],
+    ['GITHUB_APP_CLIENT_SECRET', env.GITHUB_APP_CLIENT_SECRET],
+    ['GITHUB_APP_PRIVATE_KEY', env.GITHUB_APP_PRIVATE_KEY],
+  ] as const
+  const missing = required.filter(([, value]) => !value).map(([name]) => name)
+  const invalid = env.GITHUB_APP_PRIVATE_KEY && !privateKey() ? ['GITHUB_APP_PRIVATE_KEY'] : []
+  return { missing, invalid }
 }
 
 export function appSlug(): string {

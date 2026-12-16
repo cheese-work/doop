@@ -2230,6 +2230,8 @@ function GithubSection({
   const t = useT()
   const [connections, setConnections] = useState<GithubConnectionInfo[] | null>(null)
   const [appEnabled, setAppEnabled] = useState(false)
+  /* env vars the server lacks when the App is off — said out loud, so the token form reads as the way forward */
+  const [appGaps, setAppGaps] = useState<string[]>([])
   const [showTokenForm, setShowTokenForm] = useState(false)
   const [pickerRepos, setPickerRepos] = useState<InstallationRepo[] | null>(null)
   const [repo, setRepo] = useState('')
@@ -2248,7 +2250,10 @@ function GithubSection({
       })
     api
       .githubAppInfo()
-      .then((info) => setAppEnabled(info.enabled))
+      .then((info) => {
+        setAppEnabled(info.enabled)
+        setAppGaps(info.enabled ? [] : [...(info.missing ?? []), ...(info.invalid ?? [])])
+      })
       .catch(() => setAppEnabled(false))
   }, [canvasId])
 
@@ -2434,6 +2439,11 @@ function GithubSection({
           >
             {t('canvas.pasteToken')}
           </Button>
+        )}
+        {!appEnabled && appGaps.length > 0 && (
+          <p className="text-[13px] text-ink-faint" data-testid="github-app-unavailable">
+            {t('canvas.githubAppUnavailable', { vars: appGaps.join(', ') })}
+          </p>
         )}
         {(!appEnabled || showTokenForm) && (
           <div className="flex flex-col gap-2">

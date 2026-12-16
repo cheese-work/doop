@@ -1899,6 +1899,16 @@ app.post('/api/canvases/:id/github', async (req, res) => {
       grants = githubApp.redeemInstallPass(req.body.pass, c.id)
       if (!grants) return res.status(400).json({ error: 'the GitHub install handoff expired — connect again' })
     }
+    if (!grants && !(typeof req.body?.token === 'string' && req.body.token.trim())) {
+      const appConfigured = githubApp.appEnabled()
+      return res.status(400).json({
+        error: appConfigured
+          ? 'connect with GitHub (the Connect GitHub button) or paste a fine-grained personal access token'
+          : 'the GitHub App is not configured on this server — paste a fine-grained personal access token',
+        code: 'github_credentials_required',
+        appConfigured,
+      })
+    }
     const conn = await github.createConnection({
       canvasId: c.id,
       repo: String(req.body?.repo ?? ''),
@@ -1919,13 +1929,28 @@ app.post('/api/canvases/:id/github', async (req, res) => {
    to canvases that never started an install (server/githubApp.ts). */
 
 app.get('/api/github/app', (req, res) => {
-  res.json({ enabled: githubApp.appEnabled(), slug: githubApp.appSlug() })
+  res.json({ enabled: githubApp.appEnabled(), slug: githubApp.appSlug(), ...githubApp.appConfigGaps() })
 })
+
+/* The app is off on this server: say which env vars are lacking and that the
+   token form still works. A server-side setup gap, not a bad request — 503,
+   with a machine-readable code so clients (and agents) need not parse prose. */
+function appNotConfigured(res: express.Response) {
+  const { missing, invalid } = githubApp.appConfigGaps()
+  const lacking = [...missing, ...invalid.map((name) => `${name} (set, but not a PEM private key)`)]
+  res.status(503).json({
+    error: `the GitHub App is not configured on this server (set ${lacking.join(', ')}) — paste a fine-grained personal access token instead`,
+    code: 'github_app_not_configured',
+    missing,
+    invalid,
+    fallback: 'token',
+  })
+}
 
 app.post('/api/canvases/:id/github/app/start', (req, res) => {
   const c = requireDurableCanvas(req, res, req.params.id)
   if (!c) return
-  if (!githubApp.appEnabled()) return res.status(400).json({ error: 'the GitHub App is not configured' })
+  if (!githubApp.appEnabled()) return appNotConfigured(res)
   /* authorize first: it finds installations the user already has, so a new
      canvas skips the install screen (see the setup callback) */
   res.json({ url: githubApp.oauthBounceUrl(githubApp.signFindState(c.id, req.user!.id)) })
@@ -1937,7 +1962,7 @@ app.post('/api/canvases/:id/github/app/start', (req, res) => {
 app.get('/api/canvases/:id/github/app/install', (req, res) => {
   const c = requireDurableCanvas(req, res, req.params.id)
   if (!c) return
-  if (!githubApp.appEnabled()) return res.status(400).json({ error: 'the GitHub App is not configured' })
+  if (!githubApp.appEnabled()) return appNotConfigured(res)
   res.redirect(githubApp.installUrl(githubApp.signInstallState(c.id, req.user!.id)))
 })
 
