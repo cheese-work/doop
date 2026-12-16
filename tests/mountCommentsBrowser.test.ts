@@ -15,7 +15,8 @@ interface Harness {
   setTool: (tool: string) => void
   state: () => { mount?: { nodes?: unknown[] } }
 }
-const harness = () => (window as unknown as { mountHarness: Harness }).mountHarness
+/* Page callbacks run in the browser, so they reach the harness through `window`; a Node-side helper is not defined there. */
+type HarnessWindow = { mountHarness: Harness }
 
 const COMMENTS_PATH = /\/api\/frames\/[^/]+\/comments$/
 
@@ -101,13 +102,16 @@ describe.skipIf(!findBrowserPath())('comments on a mount layer', { timeout: 90_0
         posts.push({ body: JSON.parse(request.postData() ?? '{}') as Record<string, unknown> })
     })
 
-    await page.evaluate((frame) => harness().seed(frame), setup.frame as never)
+    await page.evaluate((frame) => (window as unknown as HarnessWindow).mountHarness.seed(frame), setup.frame as never)
     await page.waitForSelector('[data-testid="neutral-extension-mount"]')
     /* the mount reported its tree */
-    await page.waitForFunction(() => (harness().state().mount?.nodes?.length ?? 0) > 0)
+    await page.waitForFunction(
+      () => ((window as unknown as HarnessWindow).mountHarness.state().mount?.nodes?.length ?? 0) > 0,
+    )
 
     const text = 'Màu nút này quá nhạt'
-    const setTool = (tool: 'comment' | 'arrow') => page.evaluate((t) => harness().setTool(t), tool)
+    const setTool = (tool: 'comment' | 'arrow') =>
+      page.evaluate((t) => (window as unknown as HarnessWindow).mountHarness.setTool(t), tool)
     /* a gesture on the frame's annotation surface, in the frame's design px */
     async function gesture(from: [number, number], to: [number, number]) {
       const surface = await page.waitForSelector('[data-testid="mount-annotation-surface"]')
