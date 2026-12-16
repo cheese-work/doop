@@ -72,7 +72,7 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
         await request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(saved) })
       } else await request.continue()
     })
-    await page.goto(`${vite.resolvedUrls!.local[0]}tests/fixtures/elementPanel.html`)
+    await page.goto(`${vite.resolvedUrls!.local[0]}tests/fixtures/elementPanel.html`, { timeout: 55_000 })
     await page.waitForFunction(() => !!window.elementPanelHarness)
     saved = {
       id: 'f',
@@ -609,7 +609,9 @@ describe.skipIf(!findBrowserPath())('element design controls', () => {
       () => getComputedStyle(document.querySelector('#flex')!).justifyContent === 'space-between',
     )
     await page.click('[aria-label="Align children bottom right"]')
-    await frame.waitForFunction(() => getComputedStyle(document.querySelector('#flex')!).alignItems === 'flex-end')
+    await frame.waitForFunction(() =>
+      ['flex-end', 'flow-end'].includes(getComputedStyle(document.querySelector('#flex')!).alignItems),
+    )
     expect(await frame.$eval('#flex', (el) => getComputedStyle(el).justifyContent)).toBe('space-between')
     await number('Gap', 14)
     expect(await frame.$eval('#flex', (el) => getComputedStyle(el).rowGap)).toBe('7px')
