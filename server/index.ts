@@ -882,6 +882,12 @@ const build = buildInfo({
 })
 app.get('/api/version', (_req, res) => res.json(build))
 
+/* Public (CHE-13222): every origin that serves this instance's /a/ assets, so a page (a member's or a share-link guest's)
+   can fetch a frame's assets through its own origin when the frame names another. The origins are the ones the
+   frames themselves name. */
+const assetOrigins = sameInstanceOrigins(env.BETTER_AUTH_URL, env.TRUSTED_ORIGINS)
+app.get('/api/asset-origins', (_req, res) => res.json({ assetOrigins }))
+
 /* Public: the interface language for visitors who have not picked one. The
    client asks before its first render, so sign-in already speaks it. */
 app.get('/api/locale-config', (_req, res) => {
@@ -1020,9 +1026,6 @@ app.get('/api/me', async (req, res) => {
     plan: workspaces.planFor(id),
     /* whether this server sells plans at all: no Upgrade anywhere without it */
     billing: billing.billingEnabled(),
-    /* every origin that serves this instance's /a/ assets, so the page can fetch a frame's assets through its own
-       origin when the frame names another (CHE-13222) */
-    assetOrigins: sameInstanceOrigins(env.BETTER_AUTH_URL, env.TRUSTED_ORIGINS),
     /* the SPA cannot infer this: impersonation swaps the session cookie
        outright, so everything else on this response describes the person
        being viewed, not the admin doing the viewing */

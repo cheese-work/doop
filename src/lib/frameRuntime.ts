@@ -354,7 +354,7 @@ export const FRAME_BOOTSTRAP = `<!doctype html>
   }
 
   /* strip the runtime's own marks from a clone of the document */
-  function cleanClone(root) {
+  function cleanClone(root, keepAssets) {
     serializeText(root)
     // Remove only our pending loader's clone, preserving design-owned attributes.
     if (replayScript && replayScript.parentNode === document.documentElement) {
@@ -376,7 +376,7 @@ export const FRAME_BOOTSTRAP = `<!doctype html>
     root.querySelectorAll('[data-v-path-hidden]').forEach(function (el) { el.removeAttribute('data-v-path-hidden') })
     root.querySelectorAll('[data-v-proto-flash]').forEach(function (el) { el.removeAttribute('data-v-proto-flash') })
     /* a saved or exported document names the asset, never this document's object URL for it */
-    restoreAssets(root)
+    if (!keepAssets) restoreAssets(root)
     root.style.removeProperty('zoom') // crisp-render zoom is ours, not the design's
     if (!root.getAttribute('style')) root.removeAttribute('style')
     return root
@@ -462,7 +462,8 @@ export const FRAME_BOOTSTRAP = `<!doctype html>
     /* cleaned now, while live and clone still match (a replay retry could
        add its loader to the live document during the reads); the reads only
        set src on image clones the cleaning leaves alone */
-    cleanClone(root)
+    cleanClone(root, true)
+    reads.push(inlineAssets(root))
     return Promise.all(reads).then(
       function () { return '<!doctype html>\\n' + root.outerHTML },
       function () { return null },

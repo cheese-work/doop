@@ -384,19 +384,25 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   has an opaque origin, so its own requests carry no session cookie, and behind an access proxy (Cloudflare Access) an
   `/a/`, `/bg/`, `/icons/iconify/` or `/photos/pexels/` image fails to load; a frame stored with the URL of another origin of the
   instance (`BETTER_AUTH_URL` vs the origin the page is on) cannot reach it either. The page fetches those assets itself
-  through its own origin (`fetch('/a/…', { credentials: 'same-origin' })`, one fetch per path, 48 MB LRU) and the frame
-  never sees a different URL in the saved HTML. `/api/me` carries `assetOrigins` (`shared/assetOrigins.ts`: `BETTER_AUTH_URL` and
-  `TRUSTED_ORIGINS`); only a root-relative path, this page's origin or one of those is matched (`toSameOriginAssetPath`),
-  so a third party's image is never fetched or rewritten. Live frames (`sandbox="allow-scripts"`, `FrameView`,
-  `PrototypePlayer`): the runtime asks (`doop:assets-request`) for the asset URLs in `img`/`source`/`image` attributes, `style`
-  attributes and `<style>` rules, the page answers with Blobs (`doop:assets`), and the runtime points the elements at
-  iframe-local `blob:` URLs (watched by a MutationObserver; unused ones revoked). Nothing leaves the frame carrying
-  one: `cleanClone` (so `doop:edited` and the export snapshot), the inspector's `inline` styles, `image` info, computed
-  values and hit snippets all go through `canon()`, and the morph treats an object URL as equal to its canonical URL.
-  Display-only previews (`sandbox=""`: history, memory references, component sheets, the moving drawing) use
-  `AssetPreviewFrame`, which swaps the URLs for `data:` URLs in the `srcDoc` only. `ImageFill` thumbnails use the
-  same-origin path. Tests: `frameAssets.test.ts`, `frameAssetsBrowser.test.ts` (a played access proxy that refuses
-  `/a/` requests from any frame but the page's own).
+  through its own origin (`fetch('/a/…', { credentials: 'same-origin' })`, one fetch per path) and the saved HTML keeps the
+  canonical URL. The public `GET /api/asset-origins` (`shared/assetOrigins.ts`: `BETTER_AUTH_URL` and `TRUSTED_ORIGINS`) tells
+  a member and a share-link guest alike which origins are this instance's (read once, retried after a failure). Only a whole
+  URL is an asset (`ASSET_URL_PATTERN`, tested against an attribute value, a `srcset` entry or a CSS `url()` token, never
+  searched for inside a longer string) on a root-relative path, this page's origin or one of those origins, so a third
+  party's image, even one with `?fallback=/a/x.png`, is never fetched or rewritten. The cache keeps at most 48 MB (blobs and
+  the data: URLs made from them, least recently used out, settled entries only, an asset over the budget not kept).
+  Live frames (`sandbox="allow-scripts"`, `FrameView`, `PrototypePlayer`): the runtime asks (`doop:assets-request`) for the
+  asset URLs in `img`/`source`/`video poster`/SVG `image` attributes, `style` attributes and `<style>` rules, the page answers
+  with Blobs (`doop:assets`), and the runtime points the elements at iframe-local `blob:` URLs (watched by a
+  MutationObserver; unused ones revoked). Nothing leaves the frame carrying one: `cleanClone` (so `doop:edited`), the
+  inspector's `inline` styles, `image` info, computed values and hit snippets go through `canon()`, and the morph treats an
+  object URL as equal to its canonical URL. The image export snapshot keeps the bytes instead: every object URL it still
+  names becomes a `data:` URL (`inlineAssets`), so the page's rasterizer needs no network; a failed read sends the export to
+  the server as before. Display-only previews (`sandbox=""`: history, memory references, component sheets, the moving drawing)
+  use `AssetPreviewFrame`, which swaps the URLs for `data:` URLs in the `srcDoc` only. `ImageFill` thumbnails use the
+  same-origin path. Tests: `frameAssets.test.ts`, `assetOriginsHttp.test.ts`, `frameAssetsBrowser.test.ts` (a played access
+  proxy), `frameAssetsServerBrowser.test.ts` (a real server whose `BETTER_AUTH_URL` is another host, `/a/*` behind a
+  cookie gate: the canvas page, an edit read back from the server, and the prototype player).
 - Frame image export (`src/lib/frameRaster.ts`, `src/lib/frameExport.ts`): the PNG / JPG download
   and Copy as PNG are drawn by the browser showing the frame, not by the server's Chromium. The
   runtime answers `doop:snapshot` with its live document (`exportSnapshot`: what an HTML copy

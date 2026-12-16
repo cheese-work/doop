@@ -20,36 +20,54 @@
 const ASSET_PATH = /^\/(?:a|bg|icons\/iconify|photos\/pexels)\/[^\s"'()<>,\\]+$/
 
 /**
- * Where an asset URL starts inside a string (an attribute, a stylesheet, a
- * page of HTML): after whitespace, a quote, `(`, `,`, `=`, `;` or `>`, an
- * optional http(s) origin, then one of the asset paths. The lookbehind keeps
- * `https://cdn.example/x/a/y.png` from matching at its `/a/`. Shared with the
- * frame runtime, which builds its own RegExp from this source.
+ * What a whole URL looks like when it names one of this instance's assets: an optional http(s) origin, then one of
+ * the asset paths, and nothing after it but the asset's own path and query. It is tested against a whole attribute
+ * value, `srcset` entry or CSS `url()` token, never searched for inside a longer string, so a third party's
+ * `https://cdn.example/x.png?fallback=/a/photo.png` is not one. Shared with the frame runtime, which builds its own
+ * RegExp from this source.
  */
 export const ASSET_URL_PATTERN =
-  '(?<![^\\s"\'(,=;>])(?:https?:\\/\\/[^\\s"\'()<>,\\/\\\\]+)?\\/(?:a|bg|icons\\/iconify|photos\\/pexels)\\/[^\\s"\'()<>,\\\\]+'
+  '^(?:https?:\\/\\/[^\\s"\'()<>,\\/\\\\]+)?\\/(?:a|bg|icons\\/iconify|photos\\/pexels)\\/[^\\s"\'()<>,\\\\]+$'
+const ASSET_URL = new RegExp(ASSET_URL_PATTERN)
 
-/** the most bytes of fetched assets kept; the least recently used go first */
+/** the most bytes of fetched assets kept (blobs and the data: URLs made from them); the least recently used go first */
 const MAX_CACHE_BYTES = 48 * 1024 * 1024
 /** the most assets one request from a frame is served */
 const MAX_REQUEST_URLS = 200
-/** how long a request waits for the instance's origins before assuming there are none */
-const ORIGINS_WAIT_MS = 3000
 
 let origins: readonly string[] = []
-let originsKnown: Promise<void>
-let announceOrigins: () => void
-function resetOriginsGate(): void {
-  originsKnown = new Promise<void>((resolve) => {
-    announceOrigins = resolve
-  })
-}
-resetOriginsGate()
+let originsLoaded: Promise<void> | null = null
 
-/** The origins `/api/me` reports for this instance (`shared/assetOrigins.ts`). */
+/** The origins the server reports for this instance (`shared/assetOrigins.ts`, `GET /api/asset-origins`). */
 export function setAssetOrigins(next: readonly string[]): void {
   origins = next
-  announceOrigins()
+  originsLoaded = Promise.resolve()
+}
+
+/**
+ * Learn the instance's origins once: from the public `/api/asset-origins`, which a signed-in member, a share-link guest and
+ * a page behind an access proxy all reach. A failure is not remembered, so the next ask tries again; until it
+ * answers, the page's own origin and root-relative paths still match.
+ */
+function ensureOrigins(): Promise<void> {
+  if (originsLoaded) return originsLoaded
+  const loading: Promise<void> = fetchOrigins().then((learned) => {
+    if (!learned && originsLoaded === loading) originsLoaded = null
+  })
+  originsLoaded = loading
+  return loading
+}
+
+async function fetchOrigins(): Promise<boolean> {
+  try {
+    const res = await fetch('/api/asset-origins', { credentials: 'same-origin' })
+    const body = res.ok ? ((await res.json()) as { assetOrigins?: unknown }) : null
+    if (!Array.isArray(body?.assetOrigins)) return false
+    origins = body.assetOrigins.filter((origin): origin is string => typeof origin === 'string')
+    return true
+  } catch {
+    return false
+  }
 }
 
 function pageOrigin(): string | null {
@@ -67,61 +85,121 @@ export function toSameOriginAssetPath(
   instanceOrigins: readonly string[] = origins,
   page: string | null = pageOrigin(),
 ): string | null {
-  if (!page) return null
+  const whole = url.trim()
+  if (!page || !ASSET_URL.test(whole)) return null
   let parsed: URL
   try {
-    parsed = new URL(decodeEntities(url), page)
+    parsed = new URL(whole, page)
   } catch {
     return null
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
   if (parsed.origin !== page && !instanceOrigins.includes(parsed.origin)) return null
   const path = parsed.pathname + parsed.search
   return ASSET_PATH.test(path) ? path : null
 }
 
-function decodeEntities(text: string): string {
-  return text.replace(/&amp;/g, '&')
+/* ---- where a document names an asset ---- */
+
+/** gives the replacement for an asset URL, or null to leave it as it is */
+type Replace = (url: string) => string | null
+
+function replaceWhole(value: string, replace: Replace): string {
+  const url = value.trim()
+  if (!url || !ASSET_URL.test(url)) return value
+  const next = replace(url)
+  return next === null ? value : value.replace(url, () => next)
 }
 
-/* the end of a URL inside escaped HTML: a closing quote or tag bracket written as an entity */
-const ENTITY_END = /&(?:quot|apos|lt|gt|#34|#39|#x22|#x27|#60|#62);/i
+function replaceInSrcset(value: string, replace: Replace): string {
+  return value
+    .split(',')
+    .map((candidate) => {
+      const parts = /^(\s*)(\S+)([\s\S]*)$/.exec(candidate)
+      return parts ? `${parts[1]}${replaceWhole(parts[2] ?? '', replace)}${parts[3]}` : candidate
+    })
+    .join(',')
+}
 
-/** Every asset URL candidate in a page of HTML or CSS, as written (entities and all). */
-function candidates(text: string): string[] {
-  const found = new Set<string>()
-  for (const match of text.matchAll(new RegExp(ASSET_URL_PATTERN, 'g'))) {
-    found.add(match[0].split(ENTITY_END)[0] ?? match[0])
+const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s][^)]*?))\s*\)/gi
+
+function replaceInCss(css: string, replace: Replace): string {
+  return css.replace(CSS_URL, (token, double?: string, single?: string, bare?: string) => {
+    const url = double ?? single ?? bare ?? ''
+    const next = ASSET_URL.test(url) ? replace(url) : null
+    if (next === null) return token
+    const quote = double !== undefined ? '"' : single !== undefined ? "'" : ''
+    return `url(${quote}${next}${quote})`
+  })
+}
+
+/**
+ * Rewrite the asset URLs a document really loads, and only those: an `img` or `source` `src` and `srcset`, a
+ * `video` `poster`, an SVG `image` `href`, `url()` tokens in a `style` attribute or a `<style>` rule. A URL that
+ * is merely inside another one (a query string, a link's target, text) is never matched.
+ */
+export function rewriteAssetUrls(root: Element, replace: Replace): void {
+  const edit = (el: Element, name: string, rewrite: (value: string, replace: Replace) => string) => {
+    const value = el.getAttribute(name)
+    if (value === null) return
+    const next = rewrite(value, replace)
+    if (next !== value) el.setAttribute(name, next)
   }
-  return [...found]
+  for (const el of [root, ...root.querySelectorAll('*')]) {
+    const tag = el.nodeName.toUpperCase()
+    if (tag === 'IMG' || tag === 'SOURCE') {
+      edit(el, 'src', replaceWhole)
+      edit(el, 'srcset', replaceInSrcset)
+    } else if (tag === 'VIDEO') edit(el, 'poster', replaceWhole)
+    else if (tag === 'IMAGE') {
+      edit(el, 'href', replaceWhole)
+      edit(el, 'xlink:href', replaceWhole)
+    } else if (tag === 'STYLE') {
+      const css = el.textContent ?? ''
+      const next = replaceInCss(css, replace)
+      if (next !== css) el.textContent = next
+    }
+    edit(el, 'style', replaceInCss)
+  }
 }
 
-/** The distinct same-instance asset URLs in `text`, as written. */
-export function extractAssetUrls(text: string, instanceOrigins: readonly string[] = origins): string[] {
-  return candidates(text).filter((url) => toSameOriginAssetPath(url, instanceOrigins) !== null)
+/** The distinct same-instance asset URLs a page of HTML loads, as written. */
+export function extractAssetUrls(html: string, instanceOrigins: readonly string[] = origins): string[] {
+  const found = new Set<string>()
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  rewriteAssetUrls(doc.documentElement, (url) => {
+    if (toSameOriginAssetPath(url, instanceOrigins) !== null) found.add(url)
+    return null
+  })
+  return [...found]
 }
 
 /* ---- the page's own fetches ---- */
 
-/* the bytes by path, oldest first: a Map keeps insertion order, and a hit moves its entry to the end */
+/* The bytes by path. A Map keeps insertion order, and an entry moves to the end when it settles or is used, so the
+   front is the least recently used. `sizes` holds what each settled entry costs (its blob, and the data: URL made
+   from it); only settled entries count, and the total never stays above MAX_CACHE_BYTES. */
 const blobs = new Map<string, Promise<Blob | null>>()
-const blobSizes = new Map<string, number>()
 const dataUrls = new Map<string, Promise<string | null>>()
+const sizes = new Map<string, number>()
 let cachedBytes = 0
 
 function evict(path: string): void {
   blobs.delete(path)
   dataUrls.delete(path)
-  cachedBytes -= blobSizes.get(path) ?? 0
-  blobSizes.delete(path)
+  cachedBytes -= sizes.get(path) ?? 0
+  sizes.delete(path)
 }
 
-function remember(path: string, blob: Blob): void {
-  blobSizes.set(path, blob.size)
-  cachedBytes += blob.size
-  for (const oldest of blobs.keys()) {
-    if (cachedBytes <= MAX_CACHE_BYTES || oldest === path) break
-    evict(oldest)
+/** Charge `bytes` more to a settled path and drop the least recently used others until the budget holds again;
+ *  a path that alone is over it is not kept. */
+function charge(path: string, bytes: number): void {
+  const total = (sizes.get(path) ?? 0) + bytes
+  sizes.set(path, total)
+  cachedBytes += bytes
+  if (total > MAX_CACHE_BYTES) return evict(path)
+  for (const other of blobs.keys()) {
+    if (cachedBytes <= MAX_CACHE_BYTES) break
+    if (other !== path && sizes.has(other)) evict(other)
   }
 }
 
@@ -144,8 +222,14 @@ export function fetchAssetBlob(path: string): Promise<Blob | null> {
   const pending = download(path).then(
     (blob) => {
       if (blobs.get(path) !== pending) return blob
-      if (blob) remember(path, blob)
-      else blobs.delete(path) // a failure is tried again on the next ask
+      if (!blob)
+        blobs.delete(path) // a failure is tried again on the next ask
+      else {
+        /* it settled now: it is the most recently used, whenever it was asked for */
+        blobs.delete(path)
+        blobs.set(path, pending)
+        charge(path, blob.size)
+      }
       return blob
     },
     () => {
@@ -172,7 +256,9 @@ async function assetDataUrl(path: string): Promise<string | null> {
   const made = fetchAssetBlob(path).then((blob) => (blob ? toDataUrl(blob) : null))
   dataUrls.set(path, made)
   const url = await made
-  if (!url && dataUrls.get(path) === made) dataUrls.delete(path)
+  if (dataUrls.get(path) !== made) return url // evicted meanwhile
+  if (!url || !sizes.has(path)) dataUrls.delete(path)
+  else charge(path, url.length)
   return url
 }
 
@@ -185,7 +271,7 @@ async function assetDataUrl(path: string): Promise<string | null> {
  */
 export async function serveAssetRequest(target: Window, urls: unknown): Promise<void> {
   if (!Array.isArray(urls)) return
-  await Promise.race([originsKnown, new Promise((resolve) => setTimeout(resolve, ORIGINS_WAIT_MS))])
+  await ensureOrigins()
   const wanted = [...new Set(urls.filter((url): url is string => typeof url === 'string'))].slice(0, MAX_REQUEST_URLS)
   const answered = await Promise.all(
     wanted.map(async (url) => {
@@ -211,7 +297,7 @@ export async function serveAssetRequest(target: Window, urls: unknown): Promise<
  * when there is nothing to replace; an asset that cannot be read keeps its URL.
  */
 export async function resolveAssetsToDataUrls(html: string): Promise<string> {
-  await Promise.race([originsKnown, new Promise((resolve) => setTimeout(resolve, ORIGINS_WAIT_MS))])
+  await ensureOrigins()
   const urls = extractAssetUrls(html)
   if (!urls.length) return html
   const replacement = new Map<string, string>()
@@ -223,11 +309,9 @@ export async function resolveAssetsToDataUrls(html: string): Promise<string> {
     }),
   )
   if (!replacement.size) return html
-  return html.replace(new RegExp(ASSET_URL_PATTERN, 'g'), (match) => {
-    const url = match.split(ENTITY_END)[0] ?? match
-    const data = replacement.get(url)
-    return data ? data + match.slice(url.length) : match
-  })
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  rewriteAssetUrls(doc.documentElement, (url) => replacement.get(url) ?? null)
+  return (/^\s*<!doctype/i.test(html) ? '<!doctype html>' : '') + doc.documentElement.outerHTML
 }
 
 /** Whether `html` names an asset a preview would have to resolve (cheap: no fetch). */
@@ -241,11 +325,16 @@ export function hasAssetUrls(html: string): boolean {
 }
 
 /** Test seam: forget what the module learned. */
+/** Bytes the cache holds (a test seam). */
+export function cachedAssetBytes(): number {
+  return cachedBytes
+}
+
 export function resetFrameAssets(): void {
   origins = []
-  resetOriginsGate()
+  originsLoaded = null
   blobs.clear()
-  blobSizes.clear()
   dataUrls.clear()
+  sizes.clear()
   cachedBytes = 0
 }

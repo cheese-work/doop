@@ -20,6 +20,8 @@ const OTHER_ORIGIN = PAGE_ORIGIN.includes('localhost')
   ? PAGE_ORIGIN.replace('localhost', '127.0.0.1')
   : PAGE_ORIGIN.replace('127.0.0.1', 'localhost')
 const THIRD_PARTY = 'http://third-party.example/a/third.png'
+/* a third party's URL that merely carries an asset path in its query */
+const THIRD_PARTY_FALLBACK = 'http://third-party.example/x.png?fallback=/a/photo.png'
 
 interface Seen {
   url: string
@@ -61,16 +63,8 @@ describe.skipIf(!findBrowserPath())('instance assets in sandboxed frames', { tim
       const body =
         url.pathname === '/api/auth/get-session'
           ? { user: { id: 'u', name: 'Tester', email: 'tester@test.dev' }, session: { id: 's', userId: 'u' } }
-          : url.pathname === '/api/me'
-            ? {
-                id: 'u',
-                name: 'Tester',
-                email: 'tester@test.dev',
-                admin: false,
-                plan: 'free',
-                billing: false,
-                assetOrigins: [OTHER_ORIGIN],
-              }
+          : url.pathname === '/api/asset-origins'
+            ? { assetOrigins: [OTHER_ORIGIN] }
             : url.pathname === '/api/canvases/c/fonts'
               ? []
               : url.pathname === '/api/canvases/c/bridge'
@@ -87,7 +81,6 @@ describe.skipIf(!findBrowserPath())('instance assets in sandboxed frames', { tim
   async function open(frameHtml: string): Promise<PuppeteerFrame> {
     await page.goto(fixtureUrl('canvasPage.html'))
     await page.waitForFunction(() => !!window.canvasPageHarness && !!document.querySelector('.stage'))
-    await page.evaluate(() => window.canvasPageHarness.loadMe())
     await page.evaluate((frame) => window.canvasPageHarness.seed([frame]), {
       ...canvasFrame({ id: 'f1', name: 'Pasted', x: 0, y: 0, width: 300, height: 200 }),
       html: frameHtml,
@@ -112,7 +105,9 @@ describe.skipIf(!findBrowserPath())('instance assets in sandboxed frames', { tim
         `<img id="pic" src="${OTHER_ORIGIN}/a/pic.png" width="40" height="40">
          <div id="bg" class="bg"></div>
          <div id="box" style="width:40px;height:40px;background-image:url('${OTHER_ORIGIN}/a/box.png')"></div>
-         <img id="third" src="${THIRD_PARTY}" width="10" height="10">`,
+         <img id="third" src="${THIRD_PARTY}" width="10" height="10">
+         <img id="fallback" src="${THIRD_PARTY_FALLBACK}" width="10" height="10">
+         <div id="fallbackbg" style="width:10px;height:10px;background-image:url('${THIRD_PARTY_FALLBACK}')"></div>`,
         `.bg{width:40px;height:40px;background:url(${OTHER_ORIGIN}/a/bg.png)}`,
       ),
     )
@@ -149,6 +144,15 @@ describe.skipIf(!findBrowserPath())('instance assets in sandboxed frames', { tim
         .sort(),
     ).toEqual(['/a/bg.png', '/a/box.png', '/a/pic.png'])
     expect(seen.some((request) => request.fromPage && request.url.includes('third-party'))).toBe(false)
+    /* ... nor is a third party's URL that only carries an asset path in its query */
+    await frame.waitForFunction(() => (document.getElementById('fallback') as HTMLImageElement).naturalWidth > 0)
+    expect(await frame.evaluate(() => (document.getElementById('fallback') as HTMLImageElement).src)).toBe(
+      THIRD_PARTY_FALLBACK,
+    )
+    expect(await frame.evaluate(() => document.getElementById('fallbackbg')!.getAttribute('style'))).toContain(
+      THIRD_PARTY_FALLBACK,
+    )
+    expect(seen.filter((request) => request.fromPage).some((request) => request.url.includes('photo.png'))).toBe(false)
   })
 
   it('saves the canonical URLs after an edit, never an object URL', async () => {
@@ -192,6 +196,65 @@ describe.skipIf(!findBrowserPath())('instance assets in sandboxed frames', { tim
     expect(
       await frame.evaluate(() => (document.getElementById('pic') as HTMLImageElement).naturalWidth),
     ).toBeGreaterThan(0)
+  })
+
+  it('exports a frame with its backgrounds as bytes, while the saved HTML keeps the canonical URL', async () => {
+    const frame = await open(
+      html(
+        `<div id="bg" class="bg"></div>
+         <div id="box" style="width:40px;height:40px;background-image:url('${OTHER_ORIGIN}/a/box.png')"></div>`,
+        `.bg{width:40px;height:40px;background:url(${OTHER_ORIGIN}/a/bg.png)}`,
+      ),
+    )
+    await frame.waitForFunction(() => /blob:/.test(document.getElementById('box')!.getAttribute('style') ?? ''))
+    await frame.waitForFunction(() => /blob:/.test(document.styleSheets[0]?.cssRules[1]?.cssText ?? ''))
+
+    const exported = await page.evaluate(
+      () =>
+        new Promise<string | null>((resolve) => {
+          const iframe = document.querySelector('iframe[data-doop-frame]') as HTMLIFrameElement
+          window.addEventListener('message', function onMessage(ev) {
+            if (ev.source !== iframe.contentWindow || ev.data?.type !== 'doop:snapshot-result') return
+            window.removeEventListener('message', onMessage)
+            resolve(ev.data.html)
+          })
+          iframe.contentWindow!.postMessage({ type: 'doop:snapshot', reqId: 'x' }, '*')
+        }),
+    )
+    expect(exported).not.toBeNull()
+    expect(exported).not.toContain('blob:')
+    expect(exported).not.toContain(OTHER_ORIGIN)
+    expect(exported!.match(/data:image\/png;base64/g)?.length).toBeGreaterThanOrEqual(2)
+
+    /* the exported document draws its backgrounds with no network at all */
+    const drawn = await page.evaluate(
+      (doc) =>
+        new Promise<boolean[]>((resolve) => {
+          const holder = document.createElement('iframe')
+          holder.sandbox.add('allow-same-origin')
+          holder.srcdoc = doc
+          holder.onload = async () => {
+            const view = holder.contentDocument!
+            const loads = ['bg', 'box'].map(
+              (id) =>
+                new Promise<boolean>((done) => {
+                  const url = /url\("?(data:[^")]+)"?\)/.exec(
+                    holder.contentWindow!.getComputedStyle(view.getElementById(id)!).backgroundImage,
+                  )?.[1]
+                  if (!url) return done(false)
+                  const probe = new Image()
+                  probe.onload = () => done(probe.naturalWidth > 0)
+                  probe.onerror = () => done(false)
+                  probe.src = url
+                }),
+            )
+            resolve(await Promise.all(loads))
+          }
+          document.body.append(holder)
+        }),
+      exported!,
+    )
+    expect(drawn).toEqual([true, true])
   })
 
   it('keeps rendering the frame when an asset cannot be fetched', async () => {

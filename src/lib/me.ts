@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { setAssetOrigins } from './frameAssets'
 
 /** /api/me — the session as the server sees it. */
 export interface Me {
@@ -14,8 +13,6 @@ export interface Me {
   plan: 'free' | 'team'
   /** whether this server sells plans; without it nothing offers an upgrade */
   billing: boolean
-  /** every origin that serves this instance's assets (CHE-13222), see frameAssets.ts */
-  assetOrigins?: string[]
   /** set when this session is an admin viewing as someone else. The rest of
    *  this object then describes the person being viewed, not the admin —
    *  impersonation replaces the session cookie outright — so this flag is the
@@ -53,7 +50,6 @@ export function loadMe(key: string): Promise<Me> {
     promise.then(
       (me) => {
         if (cache?.promise === promise) latest = me
-        setAssetOrigins(me.assetOrigins ?? [])
       },
       () => {
         if (cache?.promise === promise) cache = null // retry on the next call

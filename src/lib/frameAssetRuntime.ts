@@ -13,7 +13,7 @@ import { ASSET_URL_PATTERN } from './frameAssets'
  * through it. The HTML the page stores keeps the URL it was written with.
  */
 export const FRAME_ASSET_RUNTIME = `
-  var assetRe = new RegExp(${JSON.stringify(ASSET_URL_PATTERN)}, 'g')
+  var assetRe = new RegExp(${JSON.stringify(ASSET_URL_PATTERN)})
   var assetBlobs = {}   /* canonical URL -> object URL made in this document */
   var assetCanon = {}   /* object URL -> canonical URL */
   var assetAsked = {}   /* canonical URLs the page was asked for since the last render */
@@ -30,20 +30,16 @@ export const FRAME_ASSET_RUNTIME = `
     return text
   }
 
-  /* a string as this document shows it: canonical asset URLs we hold bytes for become object URLs;
-     the ones we do not are queued to ask the page for */
-  function showAssets(text) {
-    if (typeof text !== 'string' || text.indexOf('/') === -1) return text
-    return text.replace(assetRe, function (url) {
-      var shown = assetBlobs[url]
-      if (shown) return shown
-      if (!assetAsked[url]) {
-        assetAsked[url] = true
-        assetWanted.push(url)
-        if (!assetFlush) assetFlush = setTimeout(flushAssetRequests, 0)
-      }
-      return url
-    })
+  /* the object URL this document shows for a canonical asset URL; one not held yet is asked of the page */
+  function showAssetUrl(url) {
+    var shown = assetBlobs[url]
+    if (shown) return shown
+    if (!assetAsked[url]) {
+      assetAsked[url] = true
+      assetWanted.push(url)
+      if (!assetFlush) assetFlush = setTimeout(flushAssetRequests, 0)
+    }
+    return url
   }
 
   function flushAssetRequests() {
@@ -54,23 +50,49 @@ export const FRAME_ASSET_RUNTIME = `
     parent.postMessage({ type: 'doop:assets-request', urls: urls }, '*')
   }
 
-  function showAssetAttr(el, name) {
+  /* Only a whole URL is an asset: an attribute value, a srcset entry, a CSS url() token. A URL merely inside
+     another (a query string) or a link's target is not touched. Mirrors rewriteAssetUrls in frameAssets.ts. */
+  function assetWhole(value) {
+    var url = value.trim()
+    if (!url || !assetRe.test(url)) return value
+    var shown = showAssetUrl(url)
+    return shown === url ? value : value.replace(url, function () { return shown })
+  }
+  function assetSrcset(value) {
+    return value.split(',').map(function (candidate) {
+      var parts = /^(\\s*)(\\S+)([\\s\\S]*)$/.exec(candidate)
+      return parts ? parts[1] + assetWhole(parts[2]) + parts[3] : candidate
+    }).join(',')
+  }
+  function assetCss(css) {
+    return css.replace(/url\\(\\s*(?:"([^"]*)"|'([^']*)'|([^)"'\\s][^)]*?))\\s*\\)/gi, function (token, dq, sq, bare) {
+      var url = dq !== undefined ? dq : sq !== undefined ? sq : bare
+      if (!assetRe.test(url)) return token
+      var shown = showAssetUrl(url)
+      if (shown === url) return token
+      var quote = dq !== undefined ? '"' : sq !== undefined ? "'" : ''
+      return 'url(' + quote + shown + quote + ')'
+    })
+  }
+
+  function showAssetAttr(el, name, rewrite) {
     var value = el.getAttribute(name)
     if (value === null) return
-    var shown = showAssets(value)
+    var shown = rewrite(value)
     if (shown !== value) el.setAttribute(name, shown)
   }
 
-  var ASSET_ATTRS = { IMG: ['src', 'srcset'], SOURCE: ['src', 'srcset'], VIDEO: ['poster'], IMAGE: ['href', 'xlink:href'], image: ['href', 'xlink:href'] }
   function showAssetsOn(el) {
-    var attrs = ASSET_ATTRS[el.nodeName]
-    if (attrs) for (var i = 0; i < attrs.length; i++) showAssetAttr(el, attrs[i])
-    if (el.hasAttribute('style')) showAssetAttr(el, 'style')
-    if (el.nodeName === 'STYLE' || el.nodeName === 'style') {
+    var tag = el.nodeName.toUpperCase()
+    if (tag === 'IMG' || tag === 'SOURCE') { showAssetAttr(el, 'src', assetWhole); showAssetAttr(el, 'srcset', assetSrcset) }
+    else if (tag === 'VIDEO') showAssetAttr(el, 'poster', assetWhole)
+    else if (tag === 'IMAGE') { showAssetAttr(el, 'href', assetWhole); showAssetAttr(el, 'xlink:href', assetWhole) }
+    else if (tag === 'STYLE') {
       var css = el.textContent
-      var shownCss = showAssets(css)
+      var shownCss = assetCss(css)
       if (shownCss !== css) el.textContent = shownCss
     }
+    if (el.hasAttribute('style')) showAssetAttr(el, 'style', assetCss)
   }
   function showAssetsIn(root) {
     if (root.nodeType !== 1) return
@@ -141,18 +163,53 @@ export const FRAME_ASSET_RUNTIME = `
     if (fresh) { showAssetsIn(document.documentElement); scheduleAssetPrune() }
   })
 
-  /* a clone of the document with every object URL of ours put back to the canonical URL it stands for */
-  function restoreAssets(root) {
-    if (!Object.keys(assetCanon).length) return
+  /* every attribute value and <style> text of a clone, passed through visit() */
+  function eachAssetText(root, visit) {
     var all = root.querySelectorAll('*')
     for (var i = -1; i < all.length; i++) {
       var el = i < 0 ? root : all[i]
       for (var a = 0; a < el.attributes.length; a++) {
         var attr = el.attributes[a]
-        var restored = canon(attr.value)
-        if (restored !== attr.value) el.setAttribute(attr.name, restored)
+        var next = visit(attr.value)
+        if (next !== attr.value) el.setAttribute(attr.name, next)
       }
-      if ((el.nodeName === 'STYLE' || el.nodeName === 'style') && el.textContent.indexOf('blob:') !== -1) el.textContent = canon(el.textContent)
+      if ((el.nodeName === 'STYLE' || el.nodeName === 'style') && el.textContent.indexOf('blob:') !== -1) {
+        var css = visit(el.textContent)
+        if (css !== el.textContent) el.textContent = css
+      }
     }
+  }
+
+  /* a clone of the document with every object URL of ours put back to the canonical URL it stands for */
+  function restoreAssets(root) {
+    if (!Object.keys(assetCanon).length) return
+    eachAssetText(root, canon)
+  }
+
+  /* An image export is drawn by the page, which cannot reach an object URL of this document and may not reach the
+     canonical host either: the bytes of each object URL the clone still names go in as data: URLs. A read that
+     fails rejects, and the export falls back to the server's render. */
+  function inlineAssets(root) {
+    var used = {}
+    eachAssetText(root, function (text) {
+      if (text.indexOf('blob:') !== -1) for (var held in assetCanon) if (text.indexOf(held) !== -1) used[held] = true
+      return text
+    })
+    var urls = Object.keys(used)
+    return Promise.all(urls.map(function (url) {
+      return fetch(url).then(function (res) { return res.blob() }).then(function (blob) {
+        return new Promise(function (resolve, reject) {
+          var reader = new FileReader()
+          reader.onload = function () { resolve(reader.result) }
+          reader.onerror = function () { reject(reader.error) }
+          reader.readAsDataURL(blob)
+        })
+      })
+    })).then(function (data) {
+      eachAssetText(root, function (text) {
+        for (var i = 0; i < urls.length; i++) if (text.indexOf(urls[i]) !== -1) text = text.split(urls[i]).join(data[i])
+        return text
+      })
+    })
   }
 `

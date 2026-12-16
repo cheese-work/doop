@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ASSET_URL_PATTERN,
+  cachedAssetBytes,
   extractAssetUrls,
   fetchAssetBlob,
   resetFrameAssets,
@@ -40,7 +41,7 @@ describe('toSameOriginAssetPath', () => {
     expect(toSameOriginAssetPath('/icons/iconify/mdi/home.svg?color=%23fff', [], PAGE)).toBe(
       '/icons/iconify/mdi/home.svg?color=%23fff',
     )
-    expect(toSameOriginAssetPath(`${TAILNET}/photos/pexels/1.jpeg?w=10&amp;h=20`, [TAILNET], PAGE)).toBe(
+    expect(toSameOriginAssetPath(`${TAILNET}/photos/pexels/1.jpeg?w=10&h=20`, [TAILNET], PAGE)).toBe(
       '/photos/pexels/1.jpeg?w=10&h=20',
     )
   })
@@ -61,22 +62,34 @@ describe('extractAssetUrls', () => {
     const html = `<img src="${TAILNET}/a/one.png">
       <img srcset="/a/two.png 1x, ${TAILNET}/a/three.png 2x" src="https://cdn.example/a/no.png">
       <div style="background:url(&quot;${TAILNET}/bg/b.webp&quot;)"></div>
-      <style>@font-face{src:url('${PAGE}/a/f.woff2')} .x{background-image:url(/photos/pexels/9.jpeg?w=1&amp;h=2)}</style>
-      <a href="https://cdn.example/x/a/nope.png">x</a>`
-    expect(extractAssetUrls(html).sort()).toEqual(
+      <style>@font-face{src:url('${PAGE}/a/f.woff2')} .x{background-image:url(/photos/pexels/9.jpeg?w=1&h=2)}</style>
+      <a href="${TAILNET}/a/link-not-an-image.png">x</a>`
+    expect(extractAssetUrls(html, [TAILNET, PAGE]).sort()).toEqual(
       [
         `${TAILNET}/a/one.png`,
         '/a/two.png',
         `${TAILNET}/a/three.png`,
         `${TAILNET}/bg/b.webp`,
         `${PAGE}/a/f.woff2`,
-        '/photos/pexels/9.jpeg?w=1&amp;h=2',
+        '/photos/pexels/9.jpeg?w=1&h=2',
       ].sort(),
     )
   })
 
-  it('shares one pattern with the frame runtime', () => {
-    expect('url(/a/x.png)'.match(new RegExp(ASSET_URL_PATTERN))?.[0]).toBe('/a/x.png')
+  it('does not take an asset path out of the middle of a third party’s URL', () => {
+    const html = `<img src="https://cdn.example/x.png?fallback=/a/photo.png">
+      <img srcset="https://cdn.example/y.png?u=${TAILNET}/a/p.png 2x">
+      <div style="background:url('https://cdn.example/z.png?next=/bg/q.webp')"></div>
+      <style>.x{background:url(https://cdn.example/w.png?to=/a/r.png)}</style>`
+    expect(extractAssetUrls(html, [TAILNET, PAGE])).toEqual([])
+  })
+
+  it('shares one anchored pattern with the frame runtime', () => {
+    const whole = new RegExp(ASSET_URL_PATTERN)
+    expect(whole.test('/a/x.png')).toBe(true)
+    expect(whole.test(`${TAILNET}/icons/iconify/mdi/home.svg?color=%23fff`)).toBe(true)
+    expect(whole.test('https://cdn.example/x.png?fallback=/a/photo.png')).toBe(false)
+    expect(whole.test('/api/me')).toBe(false)
   })
 })
 
@@ -106,6 +119,62 @@ describe('fetchAssetBlob', () => {
     expect(await fetchAssetBlob('/a/x.png')).toBeNull()
     expect(await fetchAssetBlob('/a/x.png')).toBeNull()
     expect((await fetchAssetBlob('/a/x.png'))?.size).toBe(4)
+  })
+})
+
+describe('the asset cache budget', () => {
+  const MIB = 1024 * 1024
+  const big = (mib: number) => new Blob([new Uint8Array(mib * MIB)], { type: 'image/png' })
+
+  it('stays within 48 MiB however the downloads finish: two 25 MiB assets, the newer first', async () => {
+    const release: Record<string, () => void> = {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (path: string) =>
+          new Promise<Response>((resolve) => {
+            release[path] = () => resolve(new Response(big(25)))
+          }),
+      ),
+    )
+    const first = fetchAssetBlob('/a/first.png')
+    const second = fetchAssetBlob('/a/second.png')
+    release['/a/second.png']!()
+    await second
+    release['/a/first.png']!()
+    await first
+    expect(cachedAssetBytes()).toBeLessThanOrEqual(48 * MIB)
+    expect(cachedAssetBytes()).toBe(25 * MIB)
+  })
+
+  it('does not keep an asset that alone is over the budget, but still returns it', async () => {
+    const fetchMock = vi.fn(async () => new Response(big(49)))
+    vi.stubGlobal('fetch', fetchMock)
+    expect((await fetchAssetBlob('/a/huge.png'))?.size).toBe(49 * MIB)
+    expect(cachedAssetBytes()).toBe(0)
+    await fetchAssetBlob('/a/huge.png')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('the instance origins', () => {
+  it('are read from /api/asset-origins once, and retried after a failure', async () => {
+    resetFrameAssets()
+    const answers = [
+      () => Promise.reject(new TypeError('Failed to fetch')),
+      () => new Response(JSON.stringify({ assetOrigins: [TAILNET] })),
+    ]
+    const fetchMock = vi.fn(async (path: string) =>
+      path === '/api/asset-origins' ? answers.shift()!() : new Response(png()),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const postMessage = vi.fn()
+    await serveAssetRequest({ postMessage } as unknown as Window, [`${TAILNET}/a/x.png`])
+    expect(postMessage).not.toHaveBeenCalled() // origins unknown: the alternate origin is not this page's
+    await serveAssetRequest({ postMessage } as unknown as Window, [`${TAILNET}/a/x.png`])
+    expect(postMessage).toHaveBeenCalledTimes(1)
+    await serveAssetRequest({ postMessage } as unknown as Window, [`${TAILNET}/a/x.png`])
+    expect(fetchMock.mock.calls.filter(([path]) => path === '/api/asset-origins')).toHaveLength(2)
   })
 })
 
@@ -151,6 +220,7 @@ describe('resolveAssetsToDataUrls', () => {
     expect(out).toContain('<img src="data:image/png;base64,')
     expect(out).toContain('<img src="https://cdn.example/a/t.png">')
     expect(out).toContain('url(&quot;data:')
+    expect(out).toContain('background:url(')
     expect(out).not.toContain(TAILNET)
   })
 
