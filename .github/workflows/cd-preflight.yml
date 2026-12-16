@@ -12,8 +12,9 @@ name: CD preflight
 #           `report` reads the c00 job's status itself and, if the job has not started 10 minutes in, fails "C00 runner
 #           offline" instead of waiting (FP-01).
 #
-# SECURITY — `pull_request_target`, the same boundary as ci-policy.yml. Every job checks out the BASE sha and only FETCHES
-# head objects, which scripts read with `git show` as data. Do not add a head checkout, a head `run:`, a secret, or
+# SECURITY — `pull_request_target`, the same boundary as ci-policy.yml. Every job checks out `github.sha`, the trusted
+# default-branch commit this workflow file runs from (not the PR base: a PR to an older branch has a base without
+# these scripts), and only FETCHES head objects, which scripts read with `git show` as data. Do not add a head checkout, a head `run:`, a secret, or
 # `persist-credentials: true`. Event data reaches scripts through `env:`, never inside a `run:` body. The c00 job holds
 # the read-only token, takes no deploy group and writes nothing on the host.
 # No `merge_group` trigger: GitHub merge queue is retired.
@@ -47,7 +48,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - id: scope
         name: Which files does the PR touch
@@ -67,7 +68,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 1
           persist-credentials: false
       - name: Fetch the head objects without checking them out
@@ -110,7 +111,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          ref: ${{ github.sha }}
           fetch-depth: 1
           persist-credentials: false
       - uses: actions/setup-node@v4
@@ -143,7 +144,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Report
         env:
