@@ -47,15 +47,22 @@ describe.skipIf(!findBrowserPath())('zoom anchoring on the real canvas', () => {
   /* a real pointer press on the frame's name, as a person selects it */
   async function selectFrame(name: string) {
     const title = await framePart(name, 'title')
-    const box = { x: title.left + (title.right - title.left) * 0.7, y: (title.top + title.bottom) / 2 }
-    /* the press must land on the name itself, not on the toolbar or another frame */
-    const hit = await page.evaluate(
-      (pt, n) => document.elementFromPoint(pt.x, pt.y)?.closest('[data-frame-title]')?.textContent?.includes(n),
-      box,
+    /* the press must land on the name itself, not on a panel or another frame: take the first point along the
+       title that is the title (the Agents panel can cover part of it) */
+    const box = await page.evaluate(
+      (t, n) => {
+        const y = (t.top + t.bottom) / 2
+        for (let f = 0.05; f < 1; f += 0.05) {
+          const x = t.left + (t.right - t.left) * f
+          if (document.elementFromPoint(x, y)?.closest('[data-frame-title]')?.textContent?.includes(n)) return { x, y }
+        }
+        return null
+      },
+      title,
       name,
     )
-    expect(hit).toBe(true)
-    await page.mouse.click(box.x, box.y)
+    expect(box).not.toBeNull()
+    await page.mouse.click(box!.x, box!.y)
     /* the selection ring is drawn on the selected frame alone: assert it is this one */
     await page.waitForFunction(() => document.querySelectorAll('[data-frame-selection]').length === 1)
     const ring = await page.$eval('[data-frame-selection]', (el) => {
