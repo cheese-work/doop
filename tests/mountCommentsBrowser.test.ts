@@ -102,7 +102,10 @@ describe.skipIf(!findBrowserPath())('comments on a mount layer', { timeout: 90_0
         posts.push({ body: JSON.parse(request.postData() ?? '{}') as Record<string, unknown> })
     })
 
-    await page.evaluate((frame) => (window as unknown as HarnessWindow).mountHarness.seed(frame), setup.frame as never)
+    /* The harness seeds its own one-page canvas, so the server's page id would put the frame on a page that is not
+       shown: seed the frame without it, like the other mount browser tests do. */
+    const seeded: Frame = { ...setup.frame, pageId: undefined }
+    await page.evaluate((frame) => (window as unknown as HarnessWindow).mountHarness.seed(frame), seeded as never)
     await page.waitForSelector('[data-testid="neutral-extension-mount"]')
     /* the mount reported its tree */
     await page.waitForFunction(
