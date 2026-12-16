@@ -52,21 +52,23 @@ export async function fetchBuildId(
 }
 
 /**
- * Whether the preview url answers a page (CHE-13350): a 2xx that is not a JSON or plain-text error body. Offline, a
- * timeout or any other failure is `false`, so the caller keeps whatever it is showing.
+ * What the preview url itself answers (CHE-13350): `serves` for a 2xx page, `missing` for a 404/410 of any content type
+ * or a 2xx that is a JSON or plain-text error body, `unknown` for anything else (5xx, offline, a timeout) so the
+ * caller keeps whatever it is showing.
  */
-export async function previewServesPage(
+export async function probePreview(
   previewUrl: string,
   fetchImpl: typeof fetch = fetch,
   signal?: AbortSignal,
-): Promise<boolean> {
+): Promise<'serves' | 'missing' | 'unknown'> {
   try {
     const res = await fetchImpl(previewUrl, { cache: 'no-store', signal })
-    if (!res.ok) return false
+    if (res.status === 404 || res.status === 410) return 'missing'
+    if (!res.ok) return 'unknown'
     const type = res.headers.get('content-type')?.toLowerCase() ?? ''
-    return !type.startsWith('application/json') && !type.startsWith('text/plain')
+    return type.startsWith('application/json') || type.startsWith('text/plain') ? 'missing' : 'serves'
   } catch {
-    return false
+    return 'unknown'
   }
 }
 

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { describeMount, mountDocumentIsError, previewServesPage } from '../src/lib/mountBuild'
+import { describeMount, mountDocumentIsError, probePreview } from '../src/lib/mountBuild'
 import { emptyMountState } from '../src/lib/neutralMountBridge'
 
 vi.mock('../src/lib/api', () => ({ api: { updateFrame: vi.fn(async () => ({})) } }))
@@ -16,40 +16,52 @@ const URL_ = '/api/mounts/apps/demo-app/design-daily/?screen=DailyCheckin'
 
 const res = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status })
 
-describe('previewServesPage (CHE-13350)', () => {
+describe('probePreview (CHE-13350)', () => {
   const f = (r: () => Promise<Response>) => vi.fn(r) as unknown as typeof fetch
   const page = (status: number, type: string) => new Response('x', { status, headers: { 'Content-Type': type } })
-  it('is true only for a 2xx that is not a JSON or plain-text error body', async () => {
+  it('is serves for a 2xx page, missing for a 404/410 of any type or a JSON/plain-text body, unknown otherwise', async () => {
     expect(
-      await previewServesPage(
+      await probePreview(
         '/m',
         f(async () => page(200, 'text/html; charset=utf-8')),
       ),
-    ).toBe(true)
+    ).toBe('serves')
     expect(
-      await previewServesPage(
+      await probePreview(
         '/m',
         f(async () => page(200, 'application/json')),
       ),
-    ).toBe(false)
+    ).toBe('missing')
     expect(
-      await previewServesPage(
+      await probePreview(
         '/m',
         f(async () => page(404, 'application/json')),
       ),
-    ).toBe(false)
+    ).toBe('missing')
     expect(
-      await previewServesPage(
+      await probePreview(
         '/m',
         f(async () => page(404, 'text/html')),
       ),
-    ).toBe(false)
+    ).toBe('missing')
     expect(
-      await previewServesPage(
+      await probePreview(
+        '/m',
+        f(async () => page(410, 'text/html')),
+      ),
+    ).toBe('missing')
+    expect(
+      await probePreview(
+        '/m',
+        f(async () => page(502, 'text/html')),
+      ),
+    ).toBe('unknown')
+    expect(
+      await probePreview(
         '/m',
         f(async () => Promise.reject(new Error('offline'))),
       ),
-    ).toBe(false)
+    ).toBe('unknown')
   })
 })
 
@@ -83,6 +95,7 @@ describe('NeutralMountFrame on a mount that is not published (CHE-13350)', () =>
   const card = () => container.querySelector('[data-testid="mount-not-published"]')
   const errorDoc = { contentType: 'application/json', body: { textContent: '{"error":"not_found"}' } }
   const htmlDoc = { contentType: 'text/html', body: { textContent: '' } }
+  const jsonPreview = { status: 200, type: 'application/json' }
   const load = async (doc: object) => {
     const el = iframe()!
     Object.defineProperty(el, 'contentDocument', { value: doc, configurable: true })
@@ -133,12 +146,40 @@ describe('NeutralMountFrame on a mount that is not published (CHE-13350)', () =>
     metaStatus = 200
     await mount()
     expect(iframe()).not.toBeNull()
+    preview = jsonPreview
     await load(errorDoc)
     expect(card()).not.toBeNull()
     expect(card()!.textContent).toContain('Preview not published yet for demo-app/design-daily')
     expect(card()!.textContent).toMatch(/check the CI build|choose another published screen/i)
     expect(iframe()).toBeNull()
     expect(container.textContent).not.toContain('not_found')
+  })
+
+  it('shows the card for a preview that answers 404 text/html even though meta.json is 200 and the iframe loaded HTML', async () => {
+    metaStatus = 200
+    preview = { status: 404, type: 'text/html' }
+    await mount()
+    expect(card()).not.toBeNull()
+    expect(iframe()).toBeNull()
+    expect(card()!.textContent).toContain('Preview not published yet for demo-app/design-daily')
+  })
+
+  it('shows the card for a preview that answers a JSON error with status 200 before the iframe ever loads', async () => {
+    preview = { status: 200, type: 'application/json' }
+    await mount()
+    expect(card()).not.toBeNull()
+  })
+
+  it('restores a 404 text/html preview at the same URL once it answers a page', async () => {
+    preview = { status: 404, type: 'text/html' }
+    await mount()
+    expect(card()).not.toBeNull()
+    preview = { status: 200, type: 'text/html' }
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(MOUNT_BUILD_POLL_MS)
+    })
+    expect(card()).toBeNull()
+    expect(iframe()!.getAttribute('src')).toBe(URL_)
   })
 
   it('keeps a working HTML-only preview whose meta.json is 404 (legacy mounts have no metadata)', async () => {
@@ -154,6 +195,7 @@ describe('NeutralMountFrame on a mount that is not published (CHE-13350)', () =>
   it('swaps the card for the live frame at the same URL once the preview answers a page again', async () => {
     metaStatus = 200
     await mount()
+    preview = jsonPreview
     await load(errorDoc)
     expect(card()).not.toBeNull()
     preview = { status: 200, type: 'text/html' }
@@ -166,6 +208,7 @@ describe('NeutralMountFrame on a mount that is not published (CHE-13350)', () =>
 
   it('keeps the card while the preview still answers an error', async () => {
     await mount()
+    preview = jsonPreview
     await load(errorDoc)
     preview = { status: 404, type: 'application/json' }
     await act(async () => {
@@ -177,8 +220,9 @@ describe('NeutralMountFrame on a mount that is not published (CHE-13350)', () =>
 
   it('tries the frame again on a manual refresh', async () => {
     await mount()
+    preview = jsonPreview
     await load(errorDoc)
-    preview = { status: 404, type: 'application/json' } // the poll cannot clear it
+    preview = { status: 200, type: 'text/html' } // republished, but the poll has not run yet
     expect(card()).not.toBeNull()
     await act(async () => {
       useStore.getState().patchMountFrame('f1', { reloadNonce: 1 })

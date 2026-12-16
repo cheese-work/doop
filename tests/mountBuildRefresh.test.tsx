@@ -57,7 +57,7 @@ describe('CHE-12866 mount auto-refresh on a new build', () => {
       vi.fn(async (url: string) =>
         String(url).endsWith('/meta.json')
           ? new Response(JSON.stringify({ buildId }), { status: 200 })
-          : new Response('', { status: 404 }),
+          : new Response('<html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } }),
       ),
     )
     useStore.getState().setCanvas({

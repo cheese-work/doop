@@ -36,7 +36,7 @@ import {
   fetchBuildId,
   mountDocumentIsError,
   mountMetaUrl,
-  previewServesPage,
+  probePreview,
   withBuildId,
 } from '../lib/mountBuild'
 import { mountRevOf } from '../lib/mountKeepAlive'
@@ -677,28 +677,32 @@ function MountNotPublished({ url }: { url: string }) {
 }
 
 /**
- * Whether the preview itself answered with an error document (CHE-13350). The iframe's load reports it (`latch`); the
- * latch is keyed by the frame's url and build revision, so a manual refresh or a new build tries the frame again. While
- * it holds, the preview url is asked every poll interval and the latch clears once it answers a page. `meta.json` plays no
- * part: a legacy HTML-only mount has none and still works.
+ * Whether the preview itself is an error (CHE-13350): its url is asked once per frame url and build revision (a 404/410
+ * of any type, or a JSON/plain-text body), and the iframe's load reports a JSON/plain-text document too (`latch`). The
+ * latch is keyed by url and revision, so a manual refresh or a new build tries the frame again; while it holds the
+ * preview is asked every poll interval and the latch clears once it answers a page. `meta.json` plays no part: a legacy
+ * HTML-only mount has none and still works. An unreachable host never latches.
  */
-function usePreviewError(url: string, rev: string, buildId: string | null) {
+function usePreviewError(url: string, rev: string, buildId: string | null, enabled: boolean) {
   const key = `${url}|${rev}`
   const [latched, setLatched] = useState<string | null>(null)
   const failed = latched === key
   useEffect(() => {
-    if (!failed) return
+    if (!enabled) return
     const ctl = new AbortController()
-    const timer = window.setInterval(() => {
-      void previewServesPage(withBuildId(url, buildId), fetch, ctl.signal).then((ok) => {
-        if (ok && !ctl.signal.aborted) setLatched(null)
+    const ask = () =>
+      void probePreview(withBuildId(url, buildId), fetch, ctl.signal).then((state) => {
+        if (ctl.signal.aborted) return
+        if (state === 'missing') setLatched(key)
+        else if (state === 'serves') setLatched((cur) => (cur === key ? null : cur))
       })
-    }, MOUNT_BUILD_POLL_MS)
+    ask()
+    const timer = failed ? window.setInterval(ask, MOUNT_BUILD_POLL_MS) : 0
     return () => {
       ctl.abort()
       window.clearInterval(timer)
     }
-  }, [failed, url, buildId])
+  }, [enabled, key, url, buildId, failed])
   return { failed, latch: () => setLatched(key) }
 }
 
@@ -1271,7 +1275,12 @@ export function NeutralMountFrame({
   const iframeElRef = useRef<HTMLIFrameElement | null>(null)
   useMountBuildRefresh(frameId, url, register, iframeElRef)
   /* the iframe loaded a JSON/plain-text error body instead of a page: show the card, never that body */
-  const { failed: notPublished, latch: latchPreviewError } = usePreviewError(url, rev, buildId)
+  const { failed: notPublished, latch: latchPreviewError } = usePreviewError(
+    url,
+    rev,
+    buildId,
+    register && (url.startsWith('/') || mountMetaUrl(url) !== null),
+  )
   const ref = useCallback(
     (el: HTMLIFrameElement | null) => {
       if (iframeElRef.current && iframeElRef.current !== el) {
