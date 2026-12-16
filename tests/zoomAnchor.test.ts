@@ -37,8 +37,22 @@ describe('menuZoomPivot', () => {
     expect(menuZoomPivot({ x: -100, y: 50, zoom: 1 }, frame, stage)).toEqual({ x: 700, y: 600 })
   })
 
-  it('falls back to the view centre when the selection centre is off the stage', () => {
-    expect(menuZoomPivot({ x: -5000, y: 0, zoom: 1 }, frame, stage)).toEqual(centre)
+  it('keeps the selection centre even when it is off the stage', () => {
+    /* the frame spans x 1100-1700: its left part is on a 1200px stage, its centre (x 1400) is not */
+    const wide = { x: 1100, y: 500, width: 600, height: 100 }
+    const vp = { x: 0, y: 0, zoom: 1 }
+    expect(menuZoomPivot(vp, wide, stage)).toEqual({ x: 1400, y: 550 })
+  })
+
+  it('keeps a partly visible selection partly visible when zooming in', () => {
+    const wide = { x: 900, y: 300, width: 800, height: 200 }
+    const vp = { x: 0, y: 0, zoom: 1 }
+    const next = zoomOnPivot(vp, menuZoomPivot(vp, wide, stage), 4, limits)
+    const left = screen(next, { x: wide.x, y: wide.y }).x
+    const right = screen(next, { x: wide.x + wide.width, y: wide.y }).x
+    /* some of the frame still overlaps the stage */
+    expect(left).toBeLessThan(stage.width)
+    expect(right).toBeGreaterThan(0)
   })
 })
 

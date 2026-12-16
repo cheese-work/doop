@@ -18,8 +18,6 @@ describe.skipIf(!findBrowserPath())('zoom anchoring on the real canvas', () => {
       canvasFrame({ id: 'near', name: 'Near', x: 0, y: 0, width: 300, height: 200 }),
       canvasFrame({ id: 'far', name: 'Far', x: 900, y: 500, width: 300, height: 200 }),
     ])
-    await page.click('[data-frame-title]')
-    await page.waitForFunction(() => document.querySelectorAll('[aria-label^="Resize"]').length >= 2)
   })
 
   /* the frames render in canvas order: Near, then Far */
@@ -36,12 +34,28 @@ describe.skipIf(!findBrowserPath())('zoom anchoring on the real canvas', () => {
     })
   const zoomLabel = () => page.$eval('[aria-label="Zoom level"] span', (el) => el.textContent)
 
+  /* a real pointer press on the frame's name, as a person selects it */
   async function selectFrame(name: string) {
-    await page.evaluate(
-      (i) => (document.querySelectorAll('[data-frame-title]')[i] as HTMLElement).click(),
-      FRAMES.indexOf(name),
-    )
-    await new Promise((r) => setTimeout(r, 200))
+    const box = await page.evaluate((i) => {
+      const r = document.querySelectorAll('[data-frame-title]')[i]!.getBoundingClientRect()
+      return { x: r.left + r.width * 0.7, y: r.top + r.height / 2 }
+    }, FRAMES.indexOf(name))
+    await page.mouse.click(box.x, box.y)
+    /* the selection ring is drawn on the selected frame alone: assert it is this one */
+    await page.waitForFunction(() => document.querySelectorAll('[data-frame-selection]').length === 1)
+    const ring = await page.$eval('[data-frame-selection]', (el) => {
+      const r = el.getBoundingClientRect()
+      return { left: r.left, top: r.top }
+    })
+    const surface = await frameRect(name)
+    expect(Math.abs(ring.left - surface.left)).toBeLessThan(3)
+    expect(Math.abs(ring.top - surface.top)).toBeLessThan(3)
+  }
+
+  /* with ZOOM_SHOTS_DIR set, each level's picture is kept as evidence */
+  async function shot(level: string) {
+    const dir = process.env.ZOOM_SHOTS_DIR
+    if (dir) await page.screenshot({ path: `${dir}/zoom-${level}.png` })
   }
 
   async function zoomByMenu(percent: string) {
@@ -59,12 +73,22 @@ describe.skipIf(!findBrowserPath())('zoom anchoring on the real canvas', () => {
   }
 
   it('keeps the selected frame centre where it was when zooming by the menu to 400% and 1600%', async () => {
+    /* start from 100% with nothing selected, and check Far is on the stage there */
+    await zoomByMenu('100')
+    expect(await zoomLabel()).toBe('100%')
     await selectFrame('Far')
     const before = await frameRect('Far')
+    const open = await stageRect()
+    expect((before.left + before.right) / 2).toBeGreaterThan(open.left)
+    expect((before.left + before.right) / 2).toBeLessThan(open.right)
+    expect((before.top + before.bottom) / 2).toBeGreaterThan(open.top)
+    expect((before.top + before.bottom) / 2).toBeLessThan(open.bottom)
+    await shot('100')
     const centre = { x: (before.left + before.right) / 2, y: (before.top + before.bottom) / 2 }
     for (const level of ['400', '1600']) {
       await zoomByMenu(level)
       expect(await zoomLabel()).toBe(`${level}%`)
+      await shot(level)
       const stage = await stageRect()
       const now = await frameRect('Far')
       const cx = (now.left + now.right) / 2

@@ -8,19 +8,19 @@ import type { Camera, ZoomLimits } from './zoomTool'
 import type { WorldBox } from './viewFit'
 
 /** the stage px the menu zoom pivots on: the selection's centre where it now
- *  sits, or the view centre when nothing is selected or that centre is off the
- *  stage (a pivot nobody can see would zoom the selection further away) */
+ *  sits, or the view centre with nothing selected. The centre is kept even when
+ *  it is off the stage: a selection only partly in view stays partly in view,
+ *  where a fall-back to the view centre could push all of it out. */
 export function menuZoomPivot(
   vp: Camera,
   selection: WorldBox | null,
   stage: { width: number; height: number },
 ): { x: number; y: number } {
-  const viewCentre = { x: stage.width / 2, y: stage.height / 2 }
-  if (!selection) return viewCentre
-  const x = vp.x + (selection.x + selection.width / 2) * vp.zoom
-  const y = vp.y + (selection.y + selection.height / 2) * vp.zoom
-  const onStage = x >= 0 && x <= stage.width && y >= 0 && y <= stage.height
-  return onStage ? { x, y } : viewCentre
+  if (!selection) return { x: stage.width / 2, y: stage.height / 2 }
+  return {
+    x: vp.x + (selection.x + selection.width / 2) * vp.zoom,
+    y: vp.y + (selection.y + selection.height / 2) * vp.zoom,
+  }
 }
 
 /** the camera at the absolute `zoom` (clamped), the world point under `pivot` staying put */
