@@ -21,6 +21,7 @@ import {
   requestMountSnapshot,
   resetMountForReload,
   sendToMount,
+  setMountViewportCrop,
   updateMountInlineTextEdit,
   type MountBadge,
   type MountBounds,
@@ -28,6 +29,7 @@ import {
   type MountNode,
   type MountViewportCrop,
 } from '../lib/neutralMountBridge'
+import { computeMountViewportCrop, mountCropNeedsResend, mountVisiblePart } from '../lib/mountViewportCrop'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom, isConstrainedWebKit } from '../lib/layoutZoom'
 import { fetchBuildId, mountMetaUrl, withBuildId } from '../lib/mountBuild'
 import { mountRevOf } from '../lib/mountKeepAlive'
@@ -859,6 +861,124 @@ function useMountBuildRefresh(
   }, [enabled, reloadNonce, check, frameId, iframe, url])
 }
 
+/** After the last camera change the crop is worked out this long later... */
+const CROP_SETTLE_MS = 30
+/** ...but never later than this after the first change nobody has acted on yet, so a long pan keeps up. */
+const CROP_MAX_WAIT_MS = 100
+/** A crop sent because the camera reached the guard near an edge follows the last one by at least this long. */
+const CROP_MIN_GAP_MS = 50
+
+/**
+ * Live client crop (`host:setViewportCrop`) for a mount that advertises `viewportCrop`: above 100% the mount draws only
+ * the part of the frame on the stage, plus an overhang, at a scale that is never below the camera's zoom, so it stays
+ * sharp and keeps playing with no server round trip. The hook only says which crop it wants; the bridge's crop
+ * controller posts it and records `appliedCrop`, which is what the frame lays itself out from.
+ */
+function useLiveClientCrop(
+  frameId: string,
+  surface: HTMLElement | null,
+  frameX: number | undefined,
+  frameY: number | undefined,
+  width: number,
+  height: number,
+  enabled: boolean,
+) {
+  const active = enabled && surface !== null && width > 0 && height > 0
+  useEffect(() => {
+    if (!active) return
+    const frameEl = surface.parentElement
+    if (!frameEl) return
+    let alive = true
+    let timer = 0
+    let firstPending = 0
+    /* the crop last asked for: the next one is sent only when the camera has moved enough to need it */
+    let wanted: MountViewportCrop | null = null
+    let lastSentAt = 0
+
+    /** what the camera wants right now: the crop, the part of the frame on stage, and the zoom */
+    const measure = () => {
+      const stageEl = frameEl.closest('.stage') as HTMLElement | null
+      const vp = useStore.getState().viewport
+      const dpr = typeof window !== 'undefined' ? Math.max(1, window.devicePixelRatio || 1) : 1
+      let input: Parameters<typeof computeMountViewportCrop>[0]
+      if (stageEl && typeof frameX === 'number' && typeof frameY === 'number') {
+        input = {
+          frameRect: { x: frameX, y: frameY, width, height },
+          viewport: vp,
+          stage: { width: stageEl.clientWidth, height: stageEl.clientHeight },
+          dpr,
+        }
+      } else {
+        const rect = frameEl.getBoundingClientRect()
+        if (rect.width <= 0 || rect.height <= 0) return null
+        const stageRect = stageEl
+          ? stageEl.getBoundingClientRect()
+          : { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight }
+        input = {
+          frameRect: { x: 0, y: 0, width, height },
+          viewport: { x: rect.left - stageRect.left, y: rect.top - stageRect.top, zoom: rect.width / width },
+          stage: { width: stageRect.width, height: stageRect.height },
+          dpr,
+        }
+      }
+      return { next: computeMountViewportCrop(input), visible: mountVisiblePart(input), zoom: input.viewport.zoom }
+    }
+    const needsSend = (m: NonNullable<ReturnType<typeof measure>>) =>
+      !wanted || !m.next || !m.visible || mountCropNeedsResend(wanted, m.next, m.visible, m.zoom)
+
+    const settle = () => {
+      firstPending = 0
+      if (!alive) return
+      const m = measure()
+      if (!m) return
+      if (!m.next || !m.visible) {
+        if (wanted) {
+          wanted = null
+          lastSentAt = Date.now()
+          setMountViewportCrop(frameId, null)
+        }
+        return
+      }
+      if (!needsSend(m)) return
+      wanted = m.next
+      lastSentAt = Date.now()
+      setMountViewportCrop(frameId, m.next)
+    }
+
+    const schedule = () => {
+      const now = Date.now()
+      if (!firstPending) firstPending = now
+      /* the settle delay, cut short at the max wait; and when the visible part has reached the guard near a crop
+         edge the new crop should not wait for the pan to pause, only for the minimum gap since the last one */
+      let delay = Math.min(CROP_SETTLE_MS, firstPending + CROP_MAX_WAIT_MS - now)
+      const m = wanted ? measure() : null
+      if (m && m.next && m.visible && needsSend(m)) delay = Math.min(delay, lastSentAt + CROP_MIN_GAP_MS - now)
+      window.clearTimeout(timer)
+      timer = window.setTimeout(settle, Math.max(0, delay))
+    }
+    schedule()
+    const unsub = useStore.subscribe((s, prev) => {
+      if (s.viewport !== prev.viewport) schedule()
+    })
+    return () => {
+      alive = false
+      unsub()
+      window.clearTimeout(timer)
+    }
+  }, [frameId, surface, active, frameX, frameY, width, height])
+
+  /* the gate closing (hidden, off stage, no live iframe, reload) or the frame going away takes the crop back */
+  useEffect(() => {
+    if (!enabled) setMountViewportCrop(frameId, null)
+  }, [frameId, enabled])
+  useEffect(
+    () => () => {
+      setMountViewportCrop(frameId, null)
+    },
+    [frameId],
+  )
+}
+
 /**
  * The live mount: a sandboxed iframe on the declared URL. `register` ties its window to the frame so the
  * bridge can accept its messages (matched on `event.source`) and send to it.
@@ -909,6 +1029,11 @@ export function NeutralMountFrame({
   /* a live edit (applied prop, non-default env) is in the live document; a server tile cannot show it */
   const liveEdited = useStore((s) => s.mountFrames[frameId]?.liveEdited ?? false)
   const hasPlayback = useStore((s) => s.mountFrames[frameId]?.capabilities.includes('playback') ?? false)
+  const hasViewportCrop = useStore((s) => s.mountFrames[frameId]?.capabilities.includes('viewportCrop') ?? false)
+  /* the crop the mount was last told to draw (written only by the bridge's crop controller) */
+  const appliedCrop = useStore((s) => s.mountFrames[frameId]?.appliedCrop ?? null)
+  /* the crop budget has no room for this frame: it shows server tiles again until room frees */
+  const cropDenied = useStore((s) => s.mountFrames[frameId]?.cropDenied ?? false)
   const isPaused = useStore((s) => s.mountFrames[frameId]?.playback.paused ?? false)
   const revision = useStore((s) => s.mountFrames[frameId]?.revision ?? 0)
   /* the frame's identity (live and cold slots keep it across builds) and the key of its pictures, which moves with
@@ -973,10 +1098,6 @@ export function NeutralMountFrame({
 
   const constrainedWebKit = isConstrainedWebKit()
   const allowSelectedIframe = !constrainedWebKit || !backdropUrl
-  /* Keep client viewportCrop disabled when high-DPI server zoom tiles handle >80%..1600%,
-     so live iframes never resize/reflow/flicker WebGL surfaces when zooming past 400%. */
-  const crop = null as MountViewportCrop | null
-
   /* Track stage intersection on settled moves without masking live frames behind a static PNG during pan/zoom,
      so Compose animations (shaders, videos, transitions) keep running smoothly while panning and zooming. */
   useEffect(() => {
@@ -1000,7 +1121,7 @@ export function NeutralMountFrame({
      On constrained WebKit (iPhone Safari), never overwrite a crisp server snapshot with a client WebGL capture. */
   const capturedRevision = useRef<number>(-1)
   useEffect(() => {
-    if (!register || !ready || crop !== null) return
+    if (!register || !ready || appliedCrop !== null) return
     if (constrainedWebKit && staticUrl && staticBackdropProbe.get(staticUrl) !== 'missing') return
     const needsRefresh = capturedRevision.current !== -1 && capturedRevision.current !== revision
     if (backdropUrl && !needsRefresh) {
@@ -1027,14 +1148,15 @@ export function NeutralMountFrame({
       alive = false
       window.clearTimeout(timer)
     }
-  }, [register, ready, crop, backdropUrl, frameId, backdropKey, revision, constrainedWebKit, staticUrl])
+  }, [register, ready, appliedCrop, backdropUrl, frameId, backdropKey, revision, constrainedWebKit, staticUrl])
 
   /* Keep live Compose/mount iframes at constant 1x renderScale (= native DPR) across all zoom levels so
      Skia/Compose Density NEVER mutates on zoom (prevents text re-wrapping and font size jumps on zoom in/out).
-     Deep zoom (>200%..1600%) crispness is delivered by high-DPI server crop tiles (`useStaticZoomTile`). */
+     Deep zoom (>100%..1600%) crispness is delivered live by the client viewport crop (`useLiveClientCrop`) when the
+     mount supports it, else by high-DPI server crop tiles (`useStaticZoomTile`). */
 
   /* Acquire a serialized cold-mount slot only when no static server snapshot is available. */
-  const needsColdSlot = register && !staticPending && !backdropUrl && !selected && !interact && crop === null
+  const needsColdSlot = register && !staticPending && !backdropUrl && !selected && !interact
   const [coldSlotKey, setColdSlotKey] = useState<string | null>(null)
   useEffect(() => {
     if (!needsColdSlot) return
@@ -1116,6 +1238,20 @@ export function NeutralMountFrame({
   )
   const [rawPortalTileActive, setPortalTileActive] = useState(false)
   const isHtmlVectorMount = /\.html(?:$|\?)/i.test(url) && FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY
+  /* Prefer the live client crop whenever this desktop iframe can take it: sharp from 100% to 1600% with animation and
+     video still playing, and no server tile. Anything else (constrained WebKit, a mount without `viewportCrop`, an
+     HTML vector mount) keeps today's path. */
+  const useLiveClientCropActive =
+    register &&
+    cropEnabled &&
+    !isHidden &&
+    !constrainedWebKit &&
+    keepLiveIframe &&
+    ready &&
+    hasViewportCrop &&
+    !isHtmlVectorMount
+  useLiveClientCrop(frameId, surface, x, y, width, height, useLiveClientCropActive)
+  const crop = useLiveClientCropActive ? appliedCrop : null
   const minStaticTileZoom = constrainedWebKit
     ? STATIC_TILE_FROM_ZOOM_CONSTRAINED
     : hasPlayback && !isPaused
@@ -1128,6 +1264,7 @@ export function NeutralMountFrame({
     !isHidden &&
     !interact &&
     !isHtmlVectorMount &&
+    !(useLiveClientCropActive && !cropDenied) &&
     !liveEdited &&
     (showBackdropCover || !constrainedWebKit)
   const staticZoomTile = useStaticZoomTile(url, surface, x, y, width, height, allowZoomTile, minStaticTileZoom, rev)
@@ -1139,53 +1276,90 @@ export function NeutralMountFrame({
   const stageEl =
     typeof x === 'number' && typeof y === 'number' ? (surface?.closest('.stage') as HTMLElement | null) : null
   const tileHostEl = (stageEl?.querySelector('[data-testid="screen-tile-host"]') as HTMLElement | null) ?? stageEl
+  /* The frame keeps its design size; the iframe draws `crop` at `crop.scale`, and the camera's own scale on top
+     brings it back to the frame's box. CSS `zoom` scales `left`/`top` too, so the position sits on the wrapper and
+     `zoom` on the iframe, never both on one element. */
+  const counter = layoutZoom && !isHtmlVectorMount ? counterZoom(layoutZoom) : null
+  const iframeStyle: CSSProperties = crop
+    ? {
+        width: Math.round(crop.width * crop.scale),
+        height: Math.round(crop.height * crop.scale),
+        ...(counter !== null ? { zoom: counter } : null),
+        transform: `scale(${(layoutZoom && !isHtmlVectorMount ? layoutZoom : 1) / crop.scale})`,
+        transformOrigin: '0 0',
+        ...style,
+      }
+    : {
+        width,
+        height,
+        ...(counter !== null ? { zoom: counter, transform: `scale(${layoutZoom})` } : null),
+        transformOrigin: '0 0',
+        ...style,
+      }
   return (
     <>
       {/* always the iframe's parent, so the iframe never moves or reloads across selection or V/H tool switches.
           When portalTileActive is true, hide visually (never unmount) so the native-Retina ScreenSpaceZoomTile
-          behind .world shines through at 100% physical screen sharpness while all .world overlays stay on top. */}
+          behind .world shines through at 100% physical screen sharpness while all .world overlays stay on top.
+          While a crop is live the wrapper is placed at the crop's rect inside this clipped viewport, over the
+          full-frame picture (when there is one), so a part the mount has not drawn yet is soft, never blank. */}
       <div
         ref={setSurface}
         data-testid="neutral-mount-viewport"
         style={{
-          ...(crop
-            ? { position: 'absolute', left: crop.x, top: crop.y, width: crop.width, height: crop.height }
-            : { width, height }),
+          position: 'relative',
+          width,
+          height,
+          overflow: 'hidden',
           ...(keepLiveIframe ? null : { pointerEvents: 'none' as const }),
           ...(portalTileActive ? { visibility: 'hidden' as const } : null),
         }}
       >
-        {keepLiveIframe && (
-          <iframe
-            ref={ref}
-            data-testid="neutral-extension-mount"
-            data-mount-frame={frameId}
-            data-mount-crop={crop ? `${crop.x},${crop.y},${crop.width},${crop.height}@${crop.scale}` : undefined}
-            title={title}
-            src={withBuildId(url, buildId)}
-            sandbox="allow-scripts allow-same-origin allow-forms"
-            className={cn('block border-none bg-white', className)}
-            onLoad={(e) => {
-              if (register) {
-                registerMountWindow(frameId, e.currentTarget.contentWindow)
-                sendToMount(frameId, { type: 'host:requestTree' })
-              }
-              onLoad?.()
-            }}
-            style={{
-              width: crop ? crop.width : width,
-              height: crop ? crop.height : height,
-              /* Compose Wasm iframes MUST always counter-zoom so .world CSS zoom never mutates Skiko
-                 window.devicePixelRatio / text wrapping on zoom (sharpness >115%..1600% comes from high-DPI
-                 server tiles). Pure HTML vector mounts in Chromium inherit CSS zoom cleanly for infinitely
-                 crisp 60fps animated vector text at every zoom level. */
-              ...(layoutZoom && !isHtmlVectorMount
-                ? { zoom: counterZoom(layoutZoom), transform: `scale(${layoutZoom})` }
-                : null),
-              transformOrigin: '0 0',
-              ...style,
-            }}
+        {crop && backdropUrl && (
+          <img
+            data-testid="mount-crop-underlay"
+            src={backdropUrl}
+            alt=""
+            draggable={false}
+            className="pointer-events-none absolute inset-0 select-none object-fill"
+            style={{ width, height }}
           />
+        )}
+        {keepLiveIframe && (
+          <div
+            data-testid="mount-crop-wrapper"
+            style={
+              crop
+                ? {
+                    position: 'absolute',
+                    left: crop.x,
+                    top: crop.y,
+                    width: crop.width,
+                    height: crop.height,
+                    overflow: 'hidden',
+                  }
+                : { width, height }
+            }
+          >
+            <iframe
+              ref={ref}
+              data-testid="neutral-extension-mount"
+              data-mount-frame={frameId}
+              data-mount-crop={crop ? `${crop.x},${crop.y},${crop.width},${crop.height}@${crop.scale}` : undefined}
+              title={title}
+              src={withBuildId(url, buildId)}
+              sandbox="allow-scripts allow-same-origin allow-forms"
+              className={cn('block border-none bg-white', className)}
+              onLoad={(e) => {
+                if (register) {
+                  registerMountWindow(frameId, e.currentTarget.contentWindow)
+                  sendToMount(frameId, { type: 'host:requestTree' })
+                }
+                onLoad?.()
+              }}
+              style={iframeStyle}
+            />
+          </div>
         )}
       </div>
       {/* Crisp 2x PNG backdrop sits above the iframe (opacity 1 when idle/unmounted/loading, 0 when live iframe is settled). */}

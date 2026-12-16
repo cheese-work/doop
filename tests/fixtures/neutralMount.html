@@ -17,7 +17,7 @@
       import { TooltipProvider } from '/src/components/ui/tooltip.tsx'
       import { useStore } from '/src/lib/store.ts'
       import { usePageCanvas } from '/src/lib/pages.ts'
-      import { requestMountSnapshot } from '/src/lib/neutralMountBridge.ts'
+      import { requestMountSnapshot, setMountPlayback } from '/src/lib/neutralMountBridge.ts'
       import '/src/styles.css'
       window.mountHarness = {
         seed: (frame) =>
@@ -104,6 +104,16 @@
           useStore.getState().setViewport({ x: 0, y: 0, zoom })
           document.documentElement.style.setProperty('--zoom', String(zoom))
         },
+        /* the camera, panned: the world moves by (x, y) screen px like the stage's own transform */
+        setViewport: (x, y, zoom) => {
+          useStore.getState().setViewport({ x, y, zoom })
+          document.documentElement.style.setProperty('--zoom', String(zoom))
+        },
+        /* pause or resume the frame's animation and video, the way the control bar does */
+        setPlayback: (frameId, paused) => setMountPlayback(frameId, { paused }),
+        /* an export of the frame, the way frameExport.ts asks for it */
+        exportSnapshot: async (frameId, scale) =>
+          (await requestMountSnapshot(frameId, scale, undefined, 'fullFrame'))?.size ?? null,
         setMounted: (mounted) => window.dispatchEvent(new CustomEvent('fixture-mounted', { detail: mounted })),
       }
       function Fixture() {
@@ -113,6 +123,8 @@
         const selected = useStore((s) => s.selectedElement)
         const panelOpen = useStore((s) => s.elementPanelOpen)
         const zoom = useStore((s) => s.viewport.zoom)
+        const panX = useStore((s) => s.viewport.x)
+        const panY = useStore((s) => s.viewport.y)
         const [labelLayer, setLabelLayer] = React.useState(null)
         const [mounted, setMounted] = React.useState(true)
         React.useEffect(() => {
@@ -135,7 +147,7 @@
               className: 'world',
               style: {
                 zoom: k,
-                transform: `scale(${zoom / k})`,
+                transform: `translate(${panX / k}px, ${panY / k}px) scale(${zoom / k})`,
                 transformOrigin: '0 0',
                 position: 'absolute',
                 left: 300,
