@@ -237,8 +237,11 @@ describe.skipIf(!REAL_UPSTREAM || !findBrowserPath())(
       }
       return { x: n[0]!, y: n[1]!, width: n[2]!, height: n[3]! }
     }
-    /** a paused control needs this long to settle on a real mount (300 ms left video frames in flight) */
-    const PAUSE_SETTLE_MS = 1200
+    /** a paused control is still when two reads in a row show at most this share of changed pixels */
+    const PAUSED_SHARE_MAX = 0.0005
+    /** the gap between two paused reads, and the longest a paused control may take to settle */
+    const PAUSE_POLL_GAP_MS = 1500
+    const PAUSE_SETTLE_DEADLINE_MS = 10_000
     /** a case at 2560 x 1440 and device scale 2 takes longer than the file's 60 s */
     const CROP_CASE_TIMEOUT_MS = 180_000
     const S4_WINDOWS = [
@@ -302,6 +305,24 @@ describe.skipIf(!REAL_UPSTREAM || !findBrowserPath())(
         return changed / (a.length / 4)
       }
 
+      /**
+       * a paused control repaints for a while (the pause seeks to frame 0 at 800% and 1600%): read until two
+       * reads in a row are still, 1.5 s apart, and fail only when the deadline passes first
+       */
+      async function pausedSettle(clip: Rect) {
+        const shares: number[] = []
+        const deadline = Date.now() + PAUSE_SETTLE_DEADLINE_MS
+        for (;;) {
+          shares.push(await changedShare(clip))
+          const n = shares.length
+          if (n >= 2 && shares[n - 1]! <= PAUSED_SHARE_MAX && shares[n - 2]! <= PAUSED_SHARE_MAX) {
+            return { settled: true, shares }
+          }
+          if (Date.now() >= deadline) return { settled: false, shares }
+          await new Promise((r) => setTimeout(r, PAUSE_POLL_GAP_MS))
+        }
+      }
+
       it('has both motion regions named in the environment', () => {
         regionFromEnv('DOOP_REAL_MOUNT_ANIMATION_RECT')
         regionFromEnv('DOOP_REAL_MOUNT_VIDEO_RECT')
@@ -351,8 +372,8 @@ describe.skipIf(!REAL_UPSTREAM || !findBrowserPath())(
                 expect(clip.height, `${name} region is on screen`).toBeGreaterThan(0)
                 expect(await changedShare(clip), `${name} changed share while playing`).toBeGreaterThanOrEqual(0.005)
                 await setPaused(true)
-                await new Promise((r) => setTimeout(r, PAUSE_SETTLE_MS))
-                expect(await changedShare(clip), `${name} changed share while paused`).toBeLessThanOrEqual(0.0005)
+                const settle = await pausedSettle(clip)
+                expect(settle.settled, `${name} paused shares ${settle.shares.join(', ')}`).toBe(true)
                 await setPaused(false)
               }
             } finally {
