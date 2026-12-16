@@ -1,6 +1,7 @@
 import { env } from './env.ts'
 import { readRevision } from './revision.ts'
 import packageJson from '../package.json' with { type: 'json' }
+import { sameInstanceOrigins } from '../shared/assetOrigins.ts'
 import { buildInfo } from '../shared/buildInfo.ts'
 import { resolveBuildStamp } from './buildStamp.ts'
 import {
@@ -1019,6 +1020,9 @@ app.get('/api/me', async (req, res) => {
     plan: workspaces.planFor(id),
     /* whether this server sells plans at all: no Upgrade anywhere without it */
     billing: billing.billingEnabled(),
+    /* every origin that serves this instance's /a/ assets, so the page can fetch a frame's assets through its own
+       origin when the frame names another (CHE-13222) */
+    assetOrigins: sameInstanceOrigins(env.BETTER_AUTH_URL, env.TRUSTED_ORIGINS),
     /* the SPA cannot infer this: impersonation swaps the session cookie
        outright, so everything else on this response describes the person
        being viewed, not the admin doing the viewing */

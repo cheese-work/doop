@@ -8,6 +8,8 @@ declare global {
       seed: (frames: Frame[], canvas?: Partial<Canvas>) => void
       /** the page list as the room would send it after someone's edit */
       setPages: (pages: CanvasPageInfo[]) => void
+      /** App's own call to /api/me, which the fixture does not mount */
+      loadMe: () => Promise<void>
     }
   }
 }

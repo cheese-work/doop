@@ -30,6 +30,7 @@ import { sendWs } from '../lib/ws'
 import { throttle } from '../lib/throttle'
 import { getIdentity } from '../lib/identity'
 import { FRAME_BOOTSTRAP } from '../lib/frameRuntime'
+import { serveAssetRequest } from '../lib/frameAssets'
 import { FramePreview } from './FramePreview'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom } from '../lib/layoutZoom'
 import { dropEntry, recordCreate, recordUpdate, recordUpdates, trackSave, type HistoryEntry } from '../lib/history'
@@ -1008,6 +1009,10 @@ export const FrameView = memo(function FrameView({
           win.postMessage({ type: 'doop:key-port' }, '*', [channel.port2])
         }
         setRuntimeReady(true)
+      }
+      /* the runtime cannot load this instance's assets itself behind an access proxy: this page fetches them (CHE-13222) */
+      if (ev.data?.type === 'doop:assets-request' && win && ev.source === win) {
+        void serveAssetRequest(win, (ev.data as { urls?: unknown }).urls)
       }
       if (ev.data?.type === 'doop:bleed-want' && win && ev.source === win) {
         const px = Number((ev.data as { px?: unknown }).px)
