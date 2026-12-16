@@ -84,6 +84,15 @@ describe('extractAssetUrls', () => {
     expect(extractAssetUrls(html, [TAILNET, PAGE])).toEqual([])
   })
 
+  it('reads srcset as a browser does: a comma inside a URL stays in it', () => {
+    const html = `<img srcset="https://cdn.example/x.png?f=1,/a/photo.png 2x">
+      <img srcset="https://cdn.example/y.png?f=1,/bg/q.webp, /a/real.png 1x,/a/also.png 2x">
+      <picture><source srcset="/a/src-one.png 1x,  ${TAILNET}/a/src-two.png 2x"></picture>`
+    expect(extractAssetUrls(html, [TAILNET, PAGE]).sort()).toEqual(
+      ['/a/real.png', '/a/also.png', '/a/src-one.png', `${TAILNET}/a/src-two.png`].sort(),
+    )
+  })
+
   it('shares one anchored pattern with the frame runtime', () => {
     const whole = new RegExp(ASSET_URL_PATTERN)
     expect(whole.test('/a/x.png')).toBe(true)
@@ -210,6 +219,14 @@ describe('serveAssetRequest', () => {
 })
 
 describe('resolveAssetsToDataUrls', () => {
+  it('fetches nothing for a CDN srcset URL that has an asset path after a comma', async () => {
+    const fetchMock = vi.fn(async () => new Response(png()))
+    vi.stubGlobal('fetch', fetchMock)
+    const html = '<img srcset="https://cdn.example/x.png?f=1,/a/photo.png 2x">'
+    expect(await resolveAssetsToDataUrls(html)).toBe(html)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('swaps same-instance URLs for data: URLs and leaves the rest of the HTML as written', async () => {
     vi.stubGlobal(
       'fetch',

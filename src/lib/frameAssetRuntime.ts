@@ -58,11 +58,33 @@ export const FRAME_ASSET_RUNTIME = `
     var shown = showAssetUrl(url)
     return shown === url ? value : value.replace(url, function () { return shown })
   }
+  /* srcset as a browser reads it (see replaceInSrcset in frameAssets.ts): a comma inside a URL stays in it */
+  function assetSpace(char) { return ' \\t\\n\\r\\f'.indexOf(char) !== -1 }
   function assetSrcset(value) {
-    return value.split(',').map(function (candidate) {
-      var parts = /^(\\s*)(\\S+)([\\s\\S]*)$/.exec(candidate)
-      return parts ? parts[1] + assetWhole(parts[2]) + parts[3] : candidate
-    }).join(',')
+    var out = '', at = 0
+    while (at < value.length) {
+      var end = at
+      while (end < value.length && (assetSpace(value.charAt(end)) || value.charAt(end) === ',')) end++
+      out += value.slice(at, end)
+      at = end
+      if (at >= value.length) break
+      while (end < value.length && !assetSpace(value.charAt(end))) end++
+      var run = value.slice(at, end)
+      var commas = /,+$/.exec(run)
+      var closing = commas ? commas[0] : ''
+      out += assetWhole(run.slice(0, run.length - closing.length)) + closing
+      at = end
+      if (closing) continue
+      var depth = 0
+      while (end < value.length && !(value.charAt(end) === ',' && depth === 0)) {
+        if (value.charAt(end) === '(') depth++
+        else if (value.charAt(end) === ')') depth = Math.max(0, depth - 1)
+        end++
+      }
+      out += value.slice(at, end)
+      at = end
+    }
+    return out
   }
   function assetCss(css) {
     return css.replace(/url\\(\\s*(?:"([^"]*)"|'([^']*)'|([^)"'\\s][^)]*?))\\s*\\)/gi, function (token, dq, sq, bare) {

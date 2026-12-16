@@ -388,7 +388,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   canonical URL. The public `GET /api/asset-origins` (`shared/assetOrigins.ts`: `BETTER_AUTH_URL` and `TRUSTED_ORIGINS`) tells
   a member and a share-link guest alike which origins are this instance's (read once, retried after a failure). Only a whole
   URL is an asset (`ASSET_URL_PATTERN`, tested against an attribute value, a `srcset` entry or a CSS `url()` token, never
-  searched for inside a longer string) on a root-relative path, this page's origin or one of those origins, so a third
+  searched for inside a longer string; `srcset` is read as a browser reads it, so a comma inside a URL stays in it) on a root-relative path, this page's origin or one of those origins, so a third
   party's image, even one with `?fallback=/a/x.png`, is never fetched or rewritten. The cache keeps at most 48 MB (blobs and
   the data: URLs made from them, least recently used out, settled entries only, an asset over the budget not kept).
   Live frames (`sandbox="allow-scripts"`, `FrameView`, `PrototypePlayer`): the runtime asks (`doop:assets-request`) for the
@@ -402,7 +402,8 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   use `AssetPreviewFrame`, which swaps the URLs for `data:` URLs in the `srcDoc` only. `ImageFill` thumbnails use the
   same-origin path. Tests: `frameAssets.test.ts`, `assetOriginsHttp.test.ts`, `frameAssetsBrowser.test.ts` (a played access
   proxy), `frameAssetsServerBrowser.test.ts` (a real server whose `BETTER_AUTH_URL` is another host, `/a/*` behind a
-  cookie gate: the canvas page, an edit read back from the server, and the prototype player).
+  cookie gate: a PNG pasted into the canvas page, an edit read back from the server, the prototype player and a
+  signed-out share-link guest).
 - Frame image export (`src/lib/frameRaster.ts`, `src/lib/frameExport.ts`): the PNG / JPG download
   and Copy as PNG are drawn by the browser showing the frame, not by the server's Chromium. The
   runtime answers `doop:snapshot` with its live document (`exportSnapshot`: what an HTML copy

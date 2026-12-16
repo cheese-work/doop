@@ -22,6 +22,8 @@ const OTHER_ORIGIN = PAGE_ORIGIN.includes('localhost')
 const THIRD_PARTY = 'http://third-party.example/a/third.png'
 /* a third party's URL that merely carries an asset path in its query */
 const THIRD_PARTY_FALLBACK = 'http://third-party.example/x.png?fallback=/a/photo.png'
+/* ... and one whose query holds a comma before the asset path, which srcset must not split on */
+const THIRD_PARTY_COMMA = 'http://third-party.example/y.png?f=1,/a/comma.png'
 
 interface Seen {
   url: string
@@ -107,6 +109,8 @@ describe.skipIf(!findBrowserPath())('instance assets in sandboxed frames', { tim
          <div id="box" style="width:40px;height:40px;background-image:url('${OTHER_ORIGIN}/a/box.png')"></div>
          <img id="third" src="${THIRD_PARTY}" width="10" height="10">
          <img id="fallback" src="${THIRD_PARTY_FALLBACK}" width="10" height="10">
+         <img id="comma" srcset="${THIRD_PARTY_COMMA} 2x" width="10" height="10">
+         <img id="sibling" srcset="${THIRD_PARTY_COMMA}, ${OTHER_ORIGIN}/a/sibling.png 1x" width="10" height="10">
          <div id="fallbackbg" style="width:10px;height:10px;background-image:url('${THIRD_PARTY_FALLBACK}')"></div>`,
         `.bg{width:40px;height:40px;background:url(${OTHER_ORIGIN}/a/bg.png)}`,
       ),
@@ -142,7 +146,7 @@ describe.skipIf(!findBrowserPath())('instance assets in sandboxed frames', { tim
         .filter((request) => request.fromPage)
         .map((request) => new URL(request.url).pathname)
         .sort(),
-    ).toEqual(['/a/bg.png', '/a/box.png', '/a/pic.png'])
+    ).toEqual(['/a/bg.png', '/a/box.png', '/a/pic.png', '/a/sibling.png'])
     expect(seen.some((request) => request.fromPage && request.url.includes('third-party'))).toBe(false)
     /* ... nor is a third party's URL that only carries an asset path in its query */
     await frame.waitForFunction(() => (document.getElementById('fallback') as HTMLImageElement).naturalWidth > 0)
@@ -153,6 +157,16 @@ describe.skipIf(!findBrowserPath())('instance assets in sandboxed frames', { tim
       THIRD_PARTY_FALLBACK,
     )
     expect(seen.filter((request) => request.fromPage).some((request) => request.url.includes('photo.png'))).toBe(false)
+    /* a comma inside a srcset URL does not start a new candidate: nothing of it is rewritten or fetched */
+    expect(await frame.evaluate(() => document.getElementById('comma')!.getAttribute('srcset'))).toBe(
+      `${THIRD_PARTY_COMMA} 2x`,
+    )
+    expect(seen.filter((request) => request.fromPage).some((request) => request.url.includes('comma.png'))).toBe(false)
+    /* ... while a real asset candidate beside it is */
+    await frame.waitForFunction(() => /blob:/.test(document.getElementById('sibling')!.getAttribute('srcset') ?? ''))
+    expect(await frame.evaluate(() => document.getElementById('sibling')!.getAttribute('srcset'))).toContain(
+      `${THIRD_PARTY_COMMA},`,
+    )
   })
 
   it('saves the canonical URLs after an edit, never an object URL', async () => {

@@ -110,14 +110,38 @@ function replaceWhole(value: string, replace: Replace): string {
   return next === null ? value : value.replace(url, () => next)
 }
 
+const isSpace = (char: string) => ' \t\n\r\f'.includes(char)
+
+/**
+ * `srcset` as a browser reads it: a candidate is a URL (a run of non-space characters, so a comma inside it stays
+ * part of it; only commas at its end close the candidate) and, when none closed it, descriptors up to the next comma
+ * outside parentheses.
+ */
 function replaceInSrcset(value: string, replace: Replace): string {
-  return value
-    .split(',')
-    .map((candidate) => {
-      const parts = /^(\s*)(\S+)([\s\S]*)$/.exec(candidate)
-      return parts ? `${parts[1]}${replaceWhole(parts[2] ?? '', replace)}${parts[3]}` : candidate
-    })
-    .join(',')
+  let out = ''
+  let at = 0
+  while (at < value.length) {
+    let end = at
+    while (end < value.length && (isSpace(value.charAt(end)) || value.charAt(end) === ',')) end++
+    out += value.slice(at, end)
+    at = end
+    if (at >= value.length) break
+    while (end < value.length && !isSpace(value.charAt(end))) end++
+    const run = value.slice(at, end)
+    const closing = /,+$/.exec(run)?.[0] ?? ''
+    out += replaceWhole(run.slice(0, run.length - closing.length), replace) + closing
+    at = end
+    if (closing) continue
+    let depth = 0
+    while (end < value.length && !(value.charAt(end) === ',' && depth === 0)) {
+      if (value.charAt(end) === '(') depth++
+      else if (value.charAt(end) === ')') depth = Math.max(0, depth - 1)
+      end++
+    }
+    out += value.slice(at, end)
+    at = end
+  }
+  return out
 }
 
 const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s][^)]*?))\s*\)/gi

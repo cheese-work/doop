@@ -7,14 +7,16 @@ import { openBrowser, serveBuilt, type BuiltServer, type TestBrowser } from './b
 import { freePort, startServer, type Server } from './harness'
 
 /* CHE-13222, the acceptance path: a real Doop server whose BETTER_AUTH_URL is not the origin the page is on, with
-   `/a/*` behind a gate that answers 403 to a request that carries no session cookie (what Cloudflare Access does to
-   a request from an opaque-origin iframe). A PNG is uploaded through the paste endpoint, a frame stores the
-   canonical URL the server returned, and the real canvas page and the real prototype player must show it. */
+   `/a/*` behind a gate that answers 403 to a request without the access cookie (what Cloudflare Access does to a
+   request from an opaque-origin iframe, which carries no cookies). A PNG is pasted into the canvas page in Chromium,
+   and the real canvas page, the real prototype player and a signed-out share-link guest must show it, while the
+   server keeps storing the canonical URL it returned. */
 
 const PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
   'base64',
 )
+const ACCESS = { name: 'CF_Authorization', value: 'passed' }
 
 describe.skipIf(!findBrowserPath())(
   'instance assets behind an access gate, against a real server',
@@ -23,34 +25,51 @@ describe.skipIf(!findBrowserPath())(
     let web: BuiltServer
     let server: Server
     let gate: HttpServer
-    const gated = { allowed: 0, refused: 0 }
     let browser: TestBrowser
     let page: Page
     let origin: string
-    let canonical: string
-    let canvasId: string
-    let frameId: string
+    let canonical = ''
+    let canvasId = ''
+    let frameId = ''
 
-    const frameHtml = () =>
+    const stored = () =>
       page.evaluate(
-        async (id, frame) =>
-          (
-            (await (await fetch(`/api/canvases/${id}`)).json()) as { frames: { id: string; html: string }[] }
-          ).frames.find((candidate) => candidate.id === frame)!.html,
+        async (id) => (await (await fetch(`/api/canvases/${id}`)).json()) as { frames: { id: string; html: string }[] },
         canvasId,
-        frameId,
       )
+
+    /* a page that already holds the access cookie, as someone past Cloudflare Access does */
+    async function pastAccess(target: Page) {
+      target.setDefaultTimeout(15_000)
+      await target.setViewport({ width: 1400, height: 900 })
+      await target.setCookie({ ...ACCESS, url: origin })
+    }
+
+    /* the frame's document once its first image has loaded (an iframe may be replaced while a canvas settles) */
+    async function shown(target: Page, selector: string) {
+      const deadline = Date.now() + 25_000
+      for (;;) {
+        const frame = await (await target.$(selector))?.contentFrame()
+        const loaded = await frame
+          ?.evaluate(() => {
+            const img = document.querySelector('img')
+            return !!img && img.naturalWidth > 0
+          })
+          .catch(() => false)
+        if (frame && loaded) return frame
+        if (Date.now() > deadline) throw new Error(`no loaded image in ${selector}`)
+        await new Promise((resolve) => setTimeout(resolve, 150))
+      }
+    }
 
     beforeAll(async () => {
       const port = await freePort()
-      /* the access gate: `/a/*` is served only to a request that carries the session cookie */
+      /* the access gate: `/a/*` is served only to a request that carries the access cookie */
       gate = createServer((req, res) => {
-        if (!/session_token/.test(req.headers.cookie ?? '')) {
-          gated.refused++
+        if (!/CF_Authorization=passed/.test(req.headers.cookie ?? '')) {
           res.writeHead(403, { 'Content-Type': 'text/plain' }).end('Forbidden')
           return
         }
-        gated.allowed++
         req.pipe(
           httpRequest(
             { host: 'localhost', port, path: req.url, method: req.method, headers: req.headers },
@@ -76,53 +95,24 @@ describe.skipIf(!findBrowserPath())(
 
       browser = await openBrowser()
       page = await browser.newPage()
-      page.setDefaultTimeout(15_000)
-      await page.setViewport({ width: 1400, height: 900 })
+      await pastAccess(page)
       await page.goto(origin)
-      const made = await page.evaluate(
-        async (bytes) => {
-          const signup = await fetch('/api/auth/sign-up/email', {
+      canvasId = await page.evaluate(async () => {
+        const signup = await fetch('/api/auth/sign-up/email', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: 'Designer', email: 'assets@test.dev', password: 'password12345' }),
+        })
+        if (!signup.ok) throw new Error(await signup.text())
+        const canvas = await (
+          await fetch('/api/canvases', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: 'Designer', email: 'assets@test.dev', password: 'password12345' }),
+            body: JSON.stringify({ name: 'Assets' }),
           })
-          if (!signup.ok) throw new Error(await signup.text())
-          const canvas = await (
-            await fetch('/api/canvases', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ name: 'Assets' }),
-            })
-          ).json()
-          /* what pasting a picture does: raw bytes in, the canonical URL out */
-          const uploaded = await (
-            await fetch(`/api/canvases/${canvas.id}/assets`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'image/png' },
-              body: new Uint8Array(bytes),
-            })
-          ).json()
-          const frame = await (
-            await fetch(`/api/canvases/${canvas.id}/frames`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                name: 'Pasted',
-                x: 100,
-                y: 100,
-                width: 300,
-                height: 200,
-                html: `<!doctype html><html><head><style>body{margin:0}</style></head><body><img id="pic" src="${uploaded.url}" width="60" height="60"></body></html>`,
-              }),
-            })
-          ).json()
-          return { canvasId: canvas.id as string, frameId: frame.id as string, url: uploaded.url as string }
-        },
-        [...PNG],
-      )
-      canvasId = made.canvasId
-      frameId = made.frameId
-      canonical = made.url
+        ).json()
+        return canvas.id as string
+      })
     }, 120_000)
 
     afterAll(async () => {
@@ -133,44 +123,88 @@ describe.skipIf(!findBrowserPath())(
       await new Promise((resolve) => gate?.close(resolve))
     })
 
-    it('stores a URL on the server’s own origin, which the gate refuses an iframe without the cookie', async () => {
+    it('pastes a PNG into the canvas page, which shows it in the frame although the iframe itself is refused', async () => {
+      await page.goto(`${origin}/c/${canvasId}`)
+      await page.waitForFunction(() => !!document.querySelector('.stage'))
+      /* the paste handler listens once the canvas has opened: wait for a frame-less canvas to be ready */
+      await page.waitForSelector('[data-slot="frame-section-heading"]').catch(() => undefined)
+      await page.evaluate(
+        (bytes) => {
+          const data = new DataTransfer()
+          data.items.add(new File([new Uint8Array(bytes)], 'pasted.png', { type: 'image/png' }))
+          window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+        },
+        [...PNG],
+      )
+
+      const frame = await shown(page, 'iframe[data-doop-frame]')
+      expect(await frame.evaluate(() => document.querySelector('img')!.src)).toMatch(/^blob:/)
+
+      /* what the server stored is the canonical URL it returned: its own origin, not this page's */
+      const frames = (await stored()).frames
+      expect(frames).toHaveLength(1)
+      frameId = frames[0]!.id
+      canonical = /src="([^"]+\/a\/[^"]+)"/.exec(frames[0]!.html)?.[1] ?? ''
       expect(canonical).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/a\/[^/]+\.png$/)
       expect(new URL(canonical).origin).not.toBe(origin)
+
+      /* the gate's denial is real: the same URL without the cookie is refused, with it the picture comes */
+      expect((await fetch(canonical)).status).toBe(403)
+      const through = await fetch(canonical, { headers: { Cookie: `${ACCESS.name}=${ACCESS.value}` } })
+      expect(through.status).toBe(200)
+      expect(through.headers.get('content-type')).toBe('image/png')
     })
 
-    it('shows the picture in the canvas frame, and an edit saves the canonical URL back', async () => {
-      await page.goto(`${origin}/c/${canvasId}`)
-      const handle = await page.waitForSelector('iframe[data-doop-frame]')
-      const frame = await handle!.contentFrame()
-      await frame!.waitForFunction(() => (document.getElementById('pic') as HTMLImageElement)?.naturalWidth > 0)
-      expect(await frame!.evaluate(() => (document.getElementById('pic') as HTMLImageElement).src)).toMatch(/^blob:/)
-      expect(gated.allowed).toBeGreaterThan(0)
-
+    it('saves the canonical URL back after an edit', async () => {
       await page.evaluate(() => {
         const iframe = document.querySelector('iframe[data-doop-frame]') as HTMLIFrameElement
         iframe.contentWindow!.postMessage(
-          { type: 'doop:style', reqId: 'r', selector: '#pic', styles: { opacity: '0.5' } },
+          { type: 'doop:style', reqId: 'r', selector: 'img', styles: { opacity: '0.5' } },
           '*',
         )
       })
       const deadline = Date.now() + 10_000
-      let saved = await frameHtml()
-      while (!saved.includes('opacity') && Date.now() < deadline) {
+      let html = ''
+      while (!html.includes('opacity') && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 150))
-        saved = await frameHtml()
+        html = (await stored()).frames.find((frame) => frame.id === frameId)!.html
       }
-      expect(saved).toContain('opacity')
-      expect(saved).toContain(canonical)
-      expect(saved).not.toContain('blob:')
-      expect(saved).not.toContain('data:image')
+      expect(html).toContain('opacity')
+      expect(html).toContain(canonical)
+      expect(html).not.toContain('blob:')
+      expect(html).not.toContain('data:image')
     })
 
     it('shows the picture in the prototype player', async () => {
       await page.goto(`${origin}/c/${canvasId}/proto`)
-      const handle = await page.waitForSelector('iframe[sandbox="allow-scripts"]')
-      const frame = await handle!.contentFrame()
-      await frame!.waitForFunction(() => (document.getElementById('pic') as HTMLImageElement)?.naturalWidth > 0)
-      expect(await frame!.evaluate(() => (document.getElementById('pic') as HTMLImageElement).src)).toMatch(/^blob:/)
+      const frame = await shown(page, 'iframe[sandbox="allow-scripts"]')
+      expect(await frame.evaluate(() => document.querySelector('img')!.src)).toMatch(/^blob:/)
+    })
+
+    it('shows the picture to a signed-out share-link guest who is past the gate', async () => {
+      const linked = await page.evaluate(async (id) => {
+        const res = await fetch(`/api/canvases/${id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ linkAccess: 'view' }),
+        })
+        return res.status
+      }, canvasId)
+      expect(linked).toBe(200)
+
+      /* a browser context of its own: no Doop session, only the access cookie */
+      const guestBrowser = await openBrowser()
+      const guest = await guestBrowser.newPage()
+      try {
+        await pastAccess(guest)
+        await guest.goto(`${origin}/c/${canvasId}?frame=${frameId}`)
+        const frame = await shown(guest, 'iframe[data-doop-frame]')
+        expect(await frame.evaluate(() => document.querySelector('img')!.src)).toMatch(/^blob:/)
+        expect(await guest.evaluate(() => document.cookie.includes('session_token'))).toBe(false)
+      } finally {
+        await guest.close()
+        await guestBrowser.close()
+      }
     })
   },
 )
