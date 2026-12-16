@@ -230,6 +230,12 @@ export interface MountFrameState {
   appliedCrop: MountViewportCrop | null
   /** the controller wants this frame cropped but the 48 MP budget has no room: the frame falls back to server tiles */
   cropDenied: boolean
+  /**
+   * The live document holds an edit (an applied prop, or a non-default theme or font scale) that a server tile
+   * cannot show. Set by `mount:propApplied` and a non-default `mount:env`; cleared by `mount:ready`, because a new
+   * document has no overrides. While set, the frame shows its live iframe, never the server zoom tile.
+   */
+  liveEdited: boolean
 }
 
 export type MountToHost =
@@ -866,6 +872,7 @@ export function emptyMountState(url: string): MountFrameState {
     componentId: null,
     appliedCrop: null,
     cropDenied: false,
+    liveEdited: false,
   }
 }
 
@@ -877,6 +884,26 @@ export function findMountNode(nodes: readonly MountNode[], id: string | null): M
     if (hit) return hit
   }
   return null
+}
+
+/** The layers from the root down to `id`, itself last; empty when the tree has no such layer. */
+export function mountNodePath(nodes: readonly MountNode[], id: string): MountNode[] {
+  for (const node of nodes) {
+    if (node.id === id) return [node]
+    const below = mountNodePath(node.children, id)
+    if (below.length) return [node, ...below]
+  }
+  return []
+}
+
+/** The separator of a layer's id path: ids hold `/`, `:` and `#`, never a spaced `>`. */
+export const MOUNT_PATH_SEPARATOR = ' > '
+
+/** A layer by where it sits, `mount:<rootId> > … > <nodeId>`: what a designer's comment is pinned by, so an agent
+ *  reads the layer's ancestry as well as its id. A layer the tree does not hold is its bare `mount:<nodeId>`. */
+export function mountPathSelector(nodes: readonly MountNode[], id: string): string {
+  const path = mountNodePath(nodes, id)
+  return `${MOUNT_SELECTOR_PREFIX}${(path.length ? path.map((n) => n.id) : [id]).join(MOUNT_PATH_SEPARATOR)}`
 }
 
 /** Replace one prop's value in a tree, sharing everything else. */
@@ -1778,6 +1805,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       const keepUserEnv = st.env.theme !== 'light' || Math.abs(st.env.fontScale - 1) > 0.001
       store.patchMountFrame(frameId, {
         ready: true,
+        liveEdited: false,
         badge: msg.badge ?? null,
         capabilities: msg.capabilities ?? [],
         stackCatalog: msg.stackCatalog ?? null,
@@ -1838,7 +1866,10 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       store.patchMountFrame(frameId, { sourceStatus: 'error', sourceMessage: msg.message })
       return
     case 'mount:env':
-      store.patchMountFrame(frameId, { env: { theme: msg.theme, fontScale: msg.fontScale } })
+      store.patchMountFrame(frameId, {
+        env: { theme: msg.theme, fontScale: msg.fontScale },
+        ...(msg.theme !== 'light' || msg.fontScale !== 1 ? { liveEdited: true } : {}),
+      })
       return
     case 'mount:playback':
       store.patchMountFrame(frameId, {
@@ -1902,6 +1933,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         nodes,
         selectedNode: findMountNode(nodes, st.selectedId) ?? st.selectedNode,
         refusal: null,
+        liveEdited: true,
       })
       return
     }

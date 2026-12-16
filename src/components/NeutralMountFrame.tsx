@@ -1026,6 +1026,8 @@ export function NeutralMountFrame({
   const interact = useStore((s) => s.tool === 'hand' && !s.panMode)
   const selectedNodeId = useStore((s) => s.mountFrames[frameId]?.selectedId ?? null)
   const hasNodes = useStore((s) => (s.mountFrames[frameId]?.nodes.length ?? 0) > 0)
+  /* a live edit (applied prop, non-default env) is in the live document; a server tile cannot show it */
+  const liveEdited = useStore((s) => s.mountFrames[frameId]?.liveEdited ?? false)
   const hasPlayback = useStore((s) => s.mountFrames[frameId]?.capabilities.includes('playback') ?? false)
   const hasViewportCrop = useStore((s) => s.mountFrames[frameId]?.capabilities.includes('viewportCrop') ?? false)
   /* the crop the mount was last told to draw (written only by the bridge's crop controller) */
@@ -1263,6 +1265,7 @@ export function NeutralMountFrame({
     !interact &&
     !isHtmlVectorMount &&
     !(useLiveClientCropActive && !cropDenied) &&
+    !liveEdited &&
     (showBackdropCover || !constrainedWebKit)
   const staticZoomTile = useStaticZoomTile(url, surface, x, y, width, height, allowZoomTile, minStaticTileZoom, rev)
   const portalTileActive = Boolean(staticZoomTile && allowZoomTile && rawPortalTileActive)

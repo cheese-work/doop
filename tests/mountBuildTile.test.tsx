@@ -190,3 +190,99 @@ describe('CHE-12843 a visible backdrop is never shown for another build', () => 
     expect(getMountBackdropUrl('f1', FRAME_URL)).toBe(backdrop()!.getAttribute('src'))
   })
 })
+
+describe('a frame with a live edit shows its live iframe, not the server tile', () => {
+  let root: Root
+  let container: HTMLDivElement
+  let stage: HTMLDivElement
+  const viewport = () => container.querySelector<HTMLElement>('[data-testid="neutral-mount-viewport"]')!
+  const tileRequests = () => requested.filter((src) => src.includes('tile?'))
+  const flush = async () => {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300)
+    })
+  }
+  const mountFrame = () =>
+    act(async () =>
+      root.render(
+        <NeutralMountFrame frameId="f1" url={FRAME_URL} title="Compose" x={0} y={0} width={390} height={844} />,
+      ),
+    )
+  const seed = (patch: Record<string, unknown> = {}) =>
+    useStore.setState({
+      viewport: { x: 0, y: 0, zoom: 1 },
+      mountFrames: { f1: { ...emptyMountState(FRAME_URL), ready: true, ...patch } },
+    })
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    requested.length = 0
+    holdImages = false
+    vi.stubGlobal('Image', FakeImage)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('', { status: 404 })),
+    )
+    stage = document.createElement('div')
+    stage.className = 'stage'
+    Object.defineProperty(stage, 'clientWidth', { value: 800 })
+    Object.defineProperty(stage, 'clientHeight', { value: 900 })
+    container = document.createElement('div')
+    stage.append(container)
+    document.body.append(stage)
+    root = createRoot(container)
+    seed()
+  })
+
+  afterEach(() => {
+    act(() => root.unmount())
+    stage.remove()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  })
+
+  it('baseline: at zoom 1.0 in Select a loaded tile hides the live viewport', async () => {
+    await mountFrame()
+    await flush()
+    expect(tileRequests().length).toBeGreaterThan(0)
+    expect(viewport().style.visibility).toBe('hidden')
+  })
+
+  it.each([
+    ['a prop edit', { type: 'mount:propApplied', reqId: 'r1', nodeId: 'n1', key: 'label', value: 'x', elapsedMs: 1 }],
+    ['a dark theme', { type: 'mount:env', theme: 'dark', fontScale: 1 }],
+    ['a larger font scale', { type: 'mount:env', theme: 'light', fontScale: 1.25 }],
+  ])('after %s the live viewport shows and no new tile is asked for', async (_name, message) => {
+    await mountFrame()
+    await flush()
+    expect(viewport().style.visibility).toBe('hidden')
+    const before = tileRequests().length
+    await act(async () => {
+      applyMountMessage('f1', message as never)
+    })
+    await flush()
+    expect(viewport().style.visibility).not.toBe('hidden')
+    expect(tileRequests().length).toBe(before)
+  })
+
+  it('shows tiles again on the ready of a new document', async () => {
+    await mountFrame()
+    await flush()
+    await act(async () => {
+      applyMountMessage('f1', { type: 'mount:env', theme: 'dark', fontScale: 1 } as never)
+    })
+    await flush()
+    expect(viewport().style.visibility).not.toBe('hidden')
+    const before = tileRequests().length
+    await act(async () => {
+      applyMountMessage('f1', {
+        type: 'mount:ready',
+        preview: 'p',
+        viewport: { width: 390, height: 844 },
+      } as never)
+    })
+    await flush()
+    expect(tileRequests().length).toBeGreaterThan(before)
+    expect(viewport().style.visibility).toBe('hidden')
+  })
+})

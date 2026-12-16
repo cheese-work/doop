@@ -41,6 +41,26 @@
           })
           s.setActivePage('p1')
         },
+        /* a page switch between whole pages of mounts: p1 and p2 hold the given frames; records when each page-2 frame's iframe says ready */
+        seedTwoPages: (p1, p2) => {
+          const s = useStore.getState()
+          s.setCanvas({
+            id: 'c',
+            name: 'Mount',
+            pages: [
+              { id: 'p1', name: 'Page 1' },
+              { id: 'p2', name: 'Page 2' },
+            ],
+            frames: [...p1.map((f) => ({ ...f, pageId: 'p1' })), ...p2.map((f) => ({ ...f, pageId: 'p2' }))],
+            createdAt: 0,
+            updatedAt: 0,
+          })
+          s.setActivePage('p1')
+        },
+        readyIds: () =>
+          Object.entries(useStore.getState().mountFrames)
+            .filter(([, m]) => m.ready)
+            .map(([id]) => id),
         /* eight mounts on one page: how many iframes exist when the first says ready, and when */
         seedMany: (frames) => {
           const t0 = performance.now()
