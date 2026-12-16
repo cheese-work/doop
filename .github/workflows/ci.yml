@@ -140,7 +140,10 @@ jobs:
   # never silently drops a protection.
   tests:
     needs: test
-    if: always()
+    # Not always(): a run replaced by a newer push is cancelled, and a
+    # failed "tests" check left on that SHA blocks `pr ready` after the
+    # replacement run passes (CHE-13176). Failed or skipped shards still run it.
+    if: ${{ !cancelled() && needs.test.result != 'cancelled' }}
     runs-on: ubuntu-latest
     steps:
       - run: test "${{ needs.test.result }}" = success
