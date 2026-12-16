@@ -14,9 +14,9 @@ name: CD preflight
 #
 # SECURITY — `pull_request_target`, the same boundary as ci-policy.yml. Every job checks out `github.sha`, the trusted
 # default-branch commit this workflow file runs from (not the PR base: a PR to an older branch has a base without
-# these scripts), and only FETCHES head objects, which scripts read with `git show` as data. Do not add a head checkout, a head `run:`, a secret, or
-# `persist-credentials: true`. Event data reaches scripts through `env:`, never inside a `run:` body. The c00 job holds
-# the read-only token, takes no deploy group and writes nothing on the host.
+# these scripts), and only FETCHES head objects, which scripts read with `git show` as data. Do not add a head
+# checkout, a head `run:`, a secret, or `persist-credentials: true`. Event data reaches scripts through `env:`, never
+# inside a `run:` body. The c00 job holds the read-only token, takes no deploy group and writes nothing on the host.
 # No `merge_group` trigger: GitHub merge queue is retired.
 on:
   pull_request_target:
