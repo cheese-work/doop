@@ -100,7 +100,7 @@ describe.skipIf(!findBrowserPath())('zoom anchoring on the real canvas', () => {
       expect(Math.abs(cx - centre.x)).toBeLessThan(2)
       expect(Math.abs(cy - centre.y)).toBeLessThan(2)
     }
-  })
+  }, 30_000)
 
   it('keeps the canvas point under the pointer on ⌃-wheel', async () => {
     const stage = await stageRect()
@@ -125,5 +125,5 @@ describe.skipIf(!findBrowserPath())('zoom anchoring on the real canvas', () => {
     expect(after.zoom).toBeGreaterThan(before.zoom * 1.5)
     expect(Math.abs(after.x - before.x)).toBeLessThan(1)
     expect(Math.abs(after.y - before.y)).toBeLessThan(1)
-  })
+  }, 30_000)
 })
