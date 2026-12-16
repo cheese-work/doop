@@ -52,20 +52,21 @@ export async function fetchBuildId(
 }
 
 /**
- * Whether the mount's build is published (CHE-13350): `meta.json` answering 200 means yes, 404/410 means the host
- * has no such build, and anything else (offline, 5xx, a timeout) is `unknown`, which is never treated as missing.
+ * Whether the preview url answers a page (CHE-13350): a 2xx that is not a JSON or plain-text error body. Offline, a
+ * timeout or any other failure is `false`, so the caller keeps whatever it is showing.
  */
-export async function probeMountPublished(
-  metaUrl: string,
+export async function previewServesPage(
+  previewUrl: string,
   fetchImpl: typeof fetch = fetch,
   signal?: AbortSignal,
-): Promise<'published' | 'missing' | 'unknown'> {
+): Promise<boolean> {
   try {
-    const res = await fetchImpl(metaUrl, { cache: 'no-store', signal })
-    if (res.ok) return 'published'
-    return res.status === 404 || res.status === 410 ? 'missing' : 'unknown'
+    const res = await fetchImpl(previewUrl, { cache: 'no-store', signal })
+    if (!res.ok) return false
+    const type = res.headers.get('content-type')?.toLowerCase() ?? ''
+    return !type.startsWith('application/json') && !type.startsWith('text/plain')
   } catch {
-    return 'unknown'
+    return false
   }
 }
 

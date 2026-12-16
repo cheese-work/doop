@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { describeMount, mountDocumentIsError, probeMountPublished } from '../src/lib/mountBuild'
+import { describeMount, mountDocumentIsError, previewServesPage } from '../src/lib/mountBuild'
 import { emptyMountState } from '../src/lib/neutralMountBridge'
 
 vi.mock('../src/lib/api', () => ({ api: { updateFrame: vi.fn(async () => ({})) } }))
@@ -16,39 +16,40 @@ const URL_ = '/api/mounts/apps/demo-app/design-daily/?screen=DailyCheckin'
 
 const res = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status })
 
-describe('probeMountPublished (CHE-13350)', () => {
-  it('is published on 200, missing on 404/410, unknown for anything else', async () => {
-    const f = (r: () => Promise<Response>) => vi.fn(r) as unknown as typeof fetch
+describe('previewServesPage (CHE-13350)', () => {
+  const f = (r: () => Promise<Response>) => vi.fn(r) as unknown as typeof fetch
+  const page = (status: number, type: string) => new Response('x', { status, headers: { 'Content-Type': type } })
+  it('is true only for a 2xx that is not a JSON or plain-text error body', async () => {
     expect(
-      await probeMountPublished(
+      await previewServesPage(
         '/m',
-        f(async () => res(200)),
+        f(async () => page(200, 'text/html; charset=utf-8')),
       ),
-    ).toBe('published')
+    ).toBe(true)
     expect(
-      await probeMountPublished(
+      await previewServesPage(
         '/m',
-        f(async () => res(404, { error: 'not_found' })),
+        f(async () => page(200, 'application/json')),
       ),
-    ).toBe('missing')
+    ).toBe(false)
     expect(
-      await probeMountPublished(
+      await previewServesPage(
         '/m',
-        f(async () => res(410)),
+        f(async () => page(404, 'application/json')),
       ),
-    ).toBe('missing')
+    ).toBe(false)
     expect(
-      await probeMountPublished(
+      await previewServesPage(
         '/m',
-        f(async () => res(502)),
+        f(async () => page(404, 'text/html')),
       ),
-    ).toBe('unknown')
+    ).toBe(false)
     expect(
-      await probeMountPublished(
+      await previewServesPage(
         '/m',
         f(async () => Promise.reject(new Error('offline'))),
       ),
-    ).toBe('unknown')
+    ).toBe(false)
   })
 })
 
@@ -74,19 +75,32 @@ describe('mountDocumentIsError', () => {
 describe('NeutralMountFrame on a mount that is not published (CHE-13350)', () => {
   let root: Root
   let container: HTMLDivElement
+  /** what the preview URL itself answers; meta.json is separate */
+  let preview: { status: number; type: string }
   let metaStatus: number
-  const iframe = () => container.querySelector('iframe[data-testid="neutral-extension-mount"]')
+  const iframe = () =>
+    container.querySelector('iframe[data-testid="neutral-extension-mount"]') as HTMLIFrameElement | null
   const card = () => container.querySelector('[data-testid="mount-not-published"]')
+  const errorDoc = { contentType: 'application/json', body: { textContent: '{"error":"not_found"}' } }
+  const htmlDoc = { contentType: 'text/html', body: { textContent: '' } }
+  const load = async (doc: object) => {
+    const el = iframe()!
+    Object.defineProperty(el, 'contentDocument', { value: doc, configurable: true })
+    await act(async () => {
+      el.dispatchEvent(new Event('load'))
+    })
+  }
 
   beforeEach(() => {
     vi.useFakeTimers()
+    preview = { status: 200, type: 'text/html' }
     metaStatus = 404
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) =>
-        String(url).endsWith('/meta.json')
+        String(url).includes('/meta.json')
           ? res(metaStatus, metaStatus === 200 ? { buildId: 'b1' } : { error: 'not_found' })
-          : res(404),
+          : new Response('x', { status: preview.status, headers: { 'Content-Type': preview.type } }),
       ),
     )
     useStore.getState().setCanvas({
@@ -115,8 +129,11 @@ describe('NeutralMountFrame on a mount that is not published (CHE-13350)', () =>
     })
   }
 
-  it('shows an actionable card, not the iframe with raw JSON, when the build is not published', async () => {
+  it('shows an actionable card, not raw JSON, when the preview itself answers with an error document', async () => {
+    metaStatus = 200
     await mount()
+    expect(iframe()).not.toBeNull()
+    await load(errorDoc)
     expect(card()).not.toBeNull()
     expect(card()!.textContent).toContain('Preview not published yet for demo-app/design-daily')
     expect(card()!.textContent).toMatch(/check the CI build|choose another published screen/i)
@@ -124,11 +141,47 @@ describe('NeutralMountFrame on a mount that is not published (CHE-13350)', () =>
     expect(container.textContent).not.toContain('not_found')
   })
 
-  it('swaps the card for the live frame once the build is published', async () => {
+  it('keeps a working HTML-only preview whose meta.json is 404 (legacy mounts have no metadata)', async () => {
     await mount()
+    await load(htmlDoc)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(MOUNT_BUILD_POLL_MS * 2)
+    })
+    expect(card()).toBeNull()
+    expect(iframe()).not.toBeNull()
+  })
+
+  it('swaps the card for the live frame at the same URL once the preview answers a page again', async () => {
     metaStatus = 200
+    await mount()
+    await load(errorDoc)
+    expect(card()).not.toBeNull()
+    preview = { status: 200, type: 'text/html' }
     await act(async () => {
       await vi.advanceTimersByTimeAsync(MOUNT_BUILD_POLL_MS)
+    })
+    expect(card()).toBeNull()
+    expect(iframe()!.getAttribute('src')).toBe(URL_)
+  })
+
+  it('keeps the card while the preview still answers an error', async () => {
+    await mount()
+    await load(errorDoc)
+    preview = { status: 404, type: 'application/json' }
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(MOUNT_BUILD_POLL_MS * 2)
+    })
+    expect(card()).not.toBeNull()
+    expect(iframe()).toBeNull()
+  })
+
+  it('tries the frame again on a manual refresh', async () => {
+    await mount()
+    await load(errorDoc)
+    preview = { status: 404, type: 'application/json' } // the poll cannot clear it
+    expect(card()).not.toBeNull()
+    await act(async () => {
+      useStore.getState().patchMountFrame('f1', { reloadNonce: 1 })
     })
     expect(card()).toBeNull()
     expect(iframe()).not.toBeNull()
@@ -142,19 +195,5 @@ describe('NeutralMountFrame on a mount that is not published (CHE-13350)', () =>
     await mount()
     expect(card()).toBeNull()
     expect(iframe()).not.toBeNull()
-  })
-
-  it('shows the card when the loaded frame turns out to be a JSON error document', async () => {
-    metaStatus = 200
-    await mount()
-    const el = iframe() as HTMLIFrameElement
-    Object.defineProperty(el, 'contentDocument', {
-      value: { contentType: 'application/json', body: { textContent: '{"error":"not_found"}' } },
-    })
-    await act(async () => {
-      el.dispatchEvent(new Event('load'))
-    })
-    expect(card()).not.toBeNull()
-    expect(iframe()).toBeNull()
   })
 })

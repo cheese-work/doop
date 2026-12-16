@@ -36,7 +36,7 @@ import {
   fetchBuildId,
   mountDocumentIsError,
   mountMetaUrl,
-  probeMountPublished,
+  previewServesPage,
   withBuildId,
 } from '../lib/mountBuild'
 import { mountRevOf } from '../lib/mountKeepAlive'
@@ -677,31 +677,29 @@ function MountNotPublished({ url }: { url: string }) {
 }
 
 /**
- * Whether a hosted app mount has no published build (CHE-13350): `meta.json` is asked once on mount, on a manual
- * refresh, and every poll interval while it is missing, so the card gives way to the frame once CI publishes.
- * Only a 404/410 counts; an unreachable host leaves the frame as it is.
+ * Whether the preview itself answered with an error document (CHE-13350). The iframe's load reports it (`latch`); the
+ * latch is keyed by the frame's url and build revision, so a manual refresh or a new build tries the frame again. While
+ * it holds, the preview url is asked every poll interval and the latch clears once it answers a page. `meta.json` plays no
+ * part: a legacy HTML-only mount has none and still works.
  */
-function useMountMissing(frameId: string, url: string, enabled: boolean): boolean {
-  const metaUrl = mountMetaUrl(url)
-  const reloadNonce = useStore((s) => s.mountFrames[frameId]?.reloadNonce ?? 0)
-  const [missingFor, setMissingFor] = useState<string | null>(null)
-  const missing = missingFor === metaUrl && metaUrl !== null
+function usePreviewError(url: string, rev: string, buildId: string | null) {
+  const key = `${url}|${rev}`
+  const [latched, setLatched] = useState<string | null>(null)
+  const failed = latched === key
   useEffect(() => {
-    if (!enabled || !metaUrl) return
+    if (!failed) return
     const ctl = new AbortController()
-    const check = () =>
-      void probeMountPublished(metaUrl, fetch, ctl.signal).then((state) => {
-        if (ctl.signal.aborted || state === 'unknown') return
-        setMissingFor(state === 'missing' ? metaUrl : null)
+    const timer = window.setInterval(() => {
+      void previewServesPage(withBuildId(url, buildId), fetch, ctl.signal).then((ok) => {
+        if (ok && !ctl.signal.aborted) setLatched(null)
       })
-    check()
-    const timer = missing ? window.setInterval(check, MOUNT_BUILD_POLL_MS) : 0
+    }, MOUNT_BUILD_POLL_MS)
     return () => {
       ctl.abort()
       window.clearInterval(timer)
     }
-  }, [enabled, metaUrl, reloadNonce, missing])
-  return missing
+  }, [failed, url, buildId])
+  return { failed, latch: () => setLatched(key) }
 }
 
 /** Keep the store's mount entry in step with the frame's HTML: created synchronously in layout so fast cached iframes never drop mount:ready/mount:tree on canvas switch. */
@@ -1272,10 +1270,8 @@ export function NeutralMountFrame({
   }, [register, selected, selectedNodeId, keepLiveIframe, ready, interact, frameId])
   const iframeElRef = useRef<HTMLIFrameElement | null>(null)
   useMountBuildRefresh(frameId, url, register, iframeElRef)
-  const metaMissing = useMountMissing(frameId, url, register)
-  /* the iframe loaded a JSON/plain error body (a mount with no meta.json to ask), keyed by url so a new url retries */
-  const [errorDocFor, setErrorDocFor] = useState<string | null>(null)
-  const notPublished = metaMissing || errorDocFor === url
+  /* the iframe loaded a JSON/plain-text error body instead of a page: show the card, never that body */
+  const { failed: notPublished, latch: latchPreviewError } = usePreviewError(url, rev, buildId)
   const ref = useCallback(
     (el: HTMLIFrameElement | null) => {
       if (iframeElRef.current && iframeElRef.current !== el) {
@@ -1405,7 +1401,7 @@ export function NeutralMountFrame({
               className={cn('block border-none bg-white', className)}
               onLoad={(e) => {
                 if (mountDocumentIsError(e.currentTarget.contentDocument)) {
-                  setErrorDocFor(url)
+                  latchPreviewError()
                   return
                 }
                 if (register) {

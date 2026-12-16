@@ -103,7 +103,8 @@ type ProbeOptions = { upstreamUrl: string | undefined; fetchImpl?: typeof fetch;
 /** Which mounts (and their screens) are published, as a line an agent can act on. */
 async function publishedSummary(options: ProbeOptions): Promise<string> {
   const listed = await fetchMountedApps(options)
-  if (listed.kind === 'unavailable') return `Published mounts could not be listed (${listed.message})`
+  if (listed.kind === 'unavailable')
+    return `Published mounts could not be listed (${listed.message}) Call list_mounted_apps to retry.`
   if (listed.apps.length === 0) return 'Nothing is published on the mount host yet.'
   const shown = listed.apps.slice(0, LIST_LIMIT).map((a) => {
     const screens = a.screens.length ? ` screens: ${a.screens.join(', ')}` : ''
@@ -147,7 +148,7 @@ export async function verifyMountPublished(
   } catch (e) {
     return {
       ok: false,
-      error: `${path} could not be checked: the mount host could not be reached (${e instanceof Error ? e.message : String(e)}). No frame was written.`,
+      error: `${path} could not be checked: the mount host could not be reached (${e instanceof Error ? e.message : String(e)}). No frame was written. ${await publishedSummary(options)}`,
     }
   }
   if (status !== 200) {
@@ -162,7 +163,7 @@ export async function verifyMountPublished(
     const near = screens.find((s) => s.toLowerCase() === screen.toLowerCase())
     return {
       ok: false,
-      error: `${path} has no screen "${screen}"${near ? ` (did you mean "${near}"?)` : ''}, so no frame was written. Its screens: ${screens.join(', ')}.`,
+      error: `${path} has no screen "${screen}"${near ? ` (did you mean "${near}"?)` : ''}, so no frame was written. Its screens: ${screens.join(', ')}. ${await publishedSummary(options)}`,
     }
   }
   return { ok: true }

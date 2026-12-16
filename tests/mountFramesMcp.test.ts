@@ -233,6 +233,13 @@ describe('upsert_mount_frame', () => {
   beforeEach(async () => {
     const base = await startUpstream()
     routes = {
+      '/apps/index.json': {
+        status: 200,
+        body: [
+          { app: 'shop', branch: 'design-cart', screens: ['Cart', 'Cart Page', 'ShortDrama'] },
+          { app: 'shop', branch: 'main' },
+        ],
+      },
       '/apps/shop/design-cart/meta.json': {
         status: 200,
         body: { screens: ['Cart', 'Cart Page', 'ShortDrama', '"><script>alert(1)</script>'] },
@@ -504,6 +511,39 @@ describe('upsert_mount_frame', () => {
     }
   })
 
+  it('fails closed when meta.json cannot be read but the index can: the error still lists what is published', async () => {
+    routes['/apps/shop/design-cart/meta.json'] = { status: 500, body: { error: 'boom' } }
+    routes['/apps/index.json'] = {
+      status: 200,
+      body: [{ app: 'shop', branch: 'main', screens: ['Home'] }],
+    }
+    const { client, close } = await connect()
+    try {
+      const r = await call(client, 'upsert_mount_frame', { canvasId: 'c1', title: 'Cart', mountUrl: MOUNT })
+      expect(r.isError).toBe(true)
+      expect(r.raw).toContain('HTTP 500')
+      expect(r.raw).toContain('/api/mounts/apps/shop/main/')
+      expect(r.raw).toContain('Home')
+      expect(store.getCanvas('c1')!.frames).toHaveLength(0)
+    } finally {
+      await close()
+    }
+  })
+
+  it('tells the caller to retry list_mounted_apps when neither the mount nor the index can be read', async () => {
+    await configure('http://127.0.0.1:1')
+    const { client, close } = await connect()
+    try {
+      const r = await call(client, 'upsert_mount_frame', { canvasId: 'c1', title: 'Cart', mountUrl: MOUNT })
+      expect(r.isError).toBe(true)
+      expect(r.raw).toMatch(/could not be reached/)
+      expect(r.raw).toContain('list_mounted_apps')
+      expect(store.getCanvas('c1')!.frames).toHaveLength(0)
+    } finally {
+      await close()
+    }
+  })
+
   it('fails closed when MOUNT_UPSTREAM_URL is unset, with zero upstream calls', async () => {
     hits = []
     vi.stubEnv('MOUNT_UPSTREAM_URL', '')
@@ -533,6 +573,8 @@ describe('upsert_mount_frame', () => {
       expect(r.raw).toContain('no screen "shortdrama"')
       expect(r.raw).toContain('did you mean "ShortDrama"')
       expect(r.raw).toContain('Cart, Cart Page, ShortDrama')
+      expect(r.raw).toContain('Published mounts:')
+      expect(r.raw).toContain('/api/mounts/apps/shop/main/')
       expect(store.getCanvas('c1')!.frames).toHaveLength(0)
     } finally {
       await close()
