@@ -19,6 +19,8 @@ export interface MountedApp {
   mountUrl: string
   /** when the branch was last published, as the index reported it; null when it did not say */
   updatedAt: string | null
+  /** the screen names registered in the published build (CHE-13350); [] when the index did not say */
+  screens: string[]
 }
 
 const SAFE_CHARS = /^[A-Za-z0-9\-._~!$&()*+,;=:@%/?#]+$/
@@ -83,6 +85,17 @@ function nonEmpty(v: unknown): string | null {
   return typeof v === 'string' && v.trim() ? v.trim() : null
 }
 
+/** The distinct, non-empty screen names of a `screens` array; anything else is none. */
+export function parseScreens(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  for (const s of raw) {
+    const name = nonEmpty(s)
+    if (name && !out.includes(name)) out.push(name)
+  }
+  return out
+}
+
 function entry(app: unknown, branch: unknown, raw: Record<string, unknown>): MountedApp | null {
   const a = nonEmpty(app)
   const b = nonEmpty(branch)
@@ -93,6 +106,7 @@ function entry(app: unknown, branch: unknown, raw: Record<string, unknown>): Mou
     branch: b,
     mountUrl: isSafeMountPath(given) ? given : mountAppUrl(a, b),
     updatedAt: nonEmpty(raw.updatedAt),
+    screens: parseScreens(raw.screens ?? (isObj(raw.meta) ? raw.meta.screens : undefined)),
   }
 }
 

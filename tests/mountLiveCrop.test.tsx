@@ -100,7 +100,8 @@ describe('CHE-13044 S3 useLiveClientCrop', () => {
     vi.stubGlobal('Image', FakeImage)
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response('', { status: 404 })),
+      /* the mount's meta.json answers (it is published); every picture request is 404 */
+      vi.fn(async (url: string) => new Response('{}', { status: String(url).endsWith('/meta.json') ? 200 : 404 })),
     )
     stage = document.createElement('div')
     stage.className = 'stage'

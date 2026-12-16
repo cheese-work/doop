@@ -3,7 +3,7 @@ import { resolveAgentBrand } from '../shared/agentBrand.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
 import { SourceRefSchema } from '../shared/comments.ts'
 import { DEFAULT_COMPILE_TOOL_NAME, extraCompileToolNames, registerMountCompileTool } from './mountCompile.ts'
-import { fetchMountedApps, MOUNT_FRAME_DEFAULT_SIZE, mountFrameFromInput } from './mountFrames.ts'
+import { fetchMountedApps, MOUNT_FRAME_DEFAULT_SIZE, mountFrameFromInput, verifyMountPublished } from './mountFrames.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
@@ -2510,7 +2510,7 @@ export function buildMcpServer(
     {
       title: 'List mounted apps',
       description:
-        "List the app branches published on this server's mount host, as { app, branch, mountUrl, updatedAt }. Pass a mountUrl to upsert_mount_frame to put that screen on a canvas. Fails closed: with no mount host configured (MOUNT_UPSTREAM_URL), or one that cannot be reached, this is an error, not an empty list.",
+        "List the app branches published on this server's mount host, as { app, branch, mountUrl, updatedAt, screens }, where screens are the screen names registered in that build (pass one as `screen` to upsert_mount_frame; [] when the host did not say). Pass a mountUrl to upsert_mount_frame to put that screen on a canvas. Fails closed: with no mount host configured (MOUNT_UPSTREAM_URL), or one that cannot be reached, this is an error, not an empty list.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       inputSchema: {},
     },
@@ -2536,7 +2536,7 @@ export function buildMcpServer(
       title: 'Put a mounted screen on a canvas',
       _meta: previewToolMeta('Mounting the screen…', 'Screen mounted'),
       description:
-        'Create, or update, a frame that shows a hosted app screen live. mountUrl is a same-origin path under /api/mounts/ (take it from list_mounted_apps); anything else is refused. Without frameId a new frame is created each call (default 390x844, auto-placed unless x/y are given), so do not retry a call that succeeded; with frameId that frame is retitled, repointed, moved and resized in place, and its HTML is replaced. screen picks the screen inside the app (adds ?screen=).',
+        'Create, or update, a frame that shows a hosted app screen live. mountUrl is a same-origin path under /api/mounts/ (take it from list_mounted_apps); anything else is refused. Without frameId a new frame is created each call (default 390x844, auto-placed unless x/y are given), so do not retry a call that succeeded; with frameId that frame is retitled, repointed, moved and resized in place, and its HTML is replaced. screen picks the screen inside the app (adds ?screen=). Fails closed: a mount that is not published (the host answers 404 for its meta.json), a mount host that cannot be reached, or a screen the mount does not list is an error that names the published mounts and screens, and no frame is written.',
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         canvasId: z.string(),
@@ -2557,6 +2557,12 @@ export function buildMcpServer(
       if (!canvas) return noCanvas(canvasId)
       const built = mountFrameFromInput({ mountUrl, screen })
       if (!built.ok) return err(built.error)
+      /* fail closed (CHE-13350): a mount that is not published, or a screen it does not have, writes nothing */
+      const published = await verifyMountPublished(
+        { upstreamUrl: env.MOUNT_UPSTREAM_URL, timeoutMs: env.MOUNT_UPSTREAM_TIMEOUT_MS },
+        built.mountUrl,
+      )
+      if (!published.ok) return err(published.error)
       const actor = actorFrom(agent_name)
       let frame: Frame | undefined
       if (frameId === undefined) {

@@ -31,7 +31,14 @@ import {
 } from '../lib/neutralMountBridge'
 import { computeMountViewportCrop, mountCropNeedsResend, mountVisiblePart } from '../lib/mountViewportCrop'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom, isConstrainedWebKit } from '../lib/layoutZoom'
-import { fetchBuildId, mountMetaUrl, withBuildId } from '../lib/mountBuild'
+import {
+  describeMount,
+  fetchBuildId,
+  mountDocumentIsError,
+  mountMetaUrl,
+  probeMountPublished,
+  withBuildId,
+} from '../lib/mountBuild'
 import { mountRevOf } from '../lib/mountKeepAlive'
 import { cn } from '@/lib/utils'
 import { Input } from './ui/input'
@@ -655,6 +662,48 @@ function MountLoading({ ready }: { ready: boolean }) {
   )
 }
 
+/** Shown in place of the iframe when the host has no build for the mount, so the canvas never shows raw `{"error":"not_found"}`. */
+function MountNotPublished({ url }: { url: string }) {
+  return (
+    <div
+      data-testid="mount-not-published"
+      role="alert"
+      className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-sub p-4 text-center text-caption text-ink-soft"
+    >
+      <p className="font-medium text-ink">Preview not published yet for {describeMount(url)}</p>
+      <p>Check the CI build, or choose another published screen.</p>
+    </div>
+  )
+}
+
+/**
+ * Whether a hosted app mount has no published build (CHE-13350): `meta.json` is asked once on mount, on a manual
+ * refresh, and every poll interval while it is missing, so the card gives way to the frame once CI publishes.
+ * Only a 404/410 counts; an unreachable host leaves the frame as it is.
+ */
+function useMountMissing(frameId: string, url: string, enabled: boolean): boolean {
+  const metaUrl = mountMetaUrl(url)
+  const reloadNonce = useStore((s) => s.mountFrames[frameId]?.reloadNonce ?? 0)
+  const [missingFor, setMissingFor] = useState<string | null>(null)
+  const missing = missingFor === metaUrl && metaUrl !== null
+  useEffect(() => {
+    if (!enabled || !metaUrl) return
+    const ctl = new AbortController()
+    const check = () =>
+      void probeMountPublished(metaUrl, fetch, ctl.signal).then((state) => {
+        if (ctl.signal.aborted || state === 'unknown') return
+        setMissingFor(state === 'missing' ? metaUrl : null)
+      })
+    check()
+    const timer = missing ? window.setInterval(check, MOUNT_BUILD_POLL_MS) : 0
+    return () => {
+      ctl.abort()
+      window.clearInterval(timer)
+    }
+  }, [enabled, metaUrl, reloadNonce, missing])
+  return missing
+}
+
 /** Keep the store's mount entry in step with the frame's HTML: created synchronously in layout so fast cached iframes never drop mount:ready/mount:tree on canvas switch. */
 export function useMountDetection(frameId: string, html: string): string | null {
   const url = detectMountUrl(html)
@@ -1223,6 +1272,10 @@ export function NeutralMountFrame({
   }, [register, selected, selectedNodeId, keepLiveIframe, ready, interact, frameId])
   const iframeElRef = useRef<HTMLIFrameElement | null>(null)
   useMountBuildRefresh(frameId, url, register, iframeElRef)
+  const metaMissing = useMountMissing(frameId, url, register)
+  /* the iframe loaded a JSON/plain error body (a mount with no meta.json to ask), keyed by url so a new url retries */
+  const [errorDocFor, setErrorDocFor] = useState<string | null>(null)
+  const notPublished = metaMissing || errorDocFor === url
   const ref = useCallback(
     (el: HTMLIFrameElement | null) => {
       if (iframeElRef.current && iframeElRef.current !== el) {
@@ -1325,7 +1378,7 @@ export function NeutralMountFrame({
             style={{ width, height }}
           />
         )}
-        {keepLiveIframe && (
+        {keepLiveIframe && !notPublished && (
           <div
             data-testid="mount-crop-wrapper"
             style={
@@ -1351,6 +1404,10 @@ export function NeutralMountFrame({
               sandbox="allow-scripts allow-same-origin allow-forms"
               className={cn('block border-none bg-white', className)}
               onLoad={(e) => {
+                if (mountDocumentIsError(e.currentTarget.contentDocument)) {
+                  setErrorDocFor(url)
+                  return
+                }
                 if (register) {
                   registerMountWindow(frameId, e.currentTarget.contentWindow)
                   sendToMount(frameId, { type: 'host:requestTree' })
@@ -1404,7 +1461,8 @@ export function NeutralMountFrame({
             }}
           />
         ))}
-      {register && !backdropUrl && <MountLoading ready={ready} />}
+      {notPublished && <MountNotPublished url={url} />}
+      {register && !backdropUrl && !notPublished && <MountLoading ready={ready} />}
     </>
   )
 }

@@ -60,12 +60,15 @@ beforeEach(() => {
 let upstream: Server | undefined
 let answer: { status: number; body: unknown; headers?: Record<string, string> } = { status: 200, body: [] }
 let hits: string[] = []
+/** per-path answers, checked before `answer`; the mount's `meta.json` lives here (CHE-13350) */
+let routes: Record<string, { status: number; body: unknown }> = {}
 async function startUpstream(): Promise<string> {
   hits = []
   upstream = createServer((req, res) => {
     hits.push(`${req.method} ${req.url}`)
-    res.writeHead(answer.status, { 'Content-Type': 'application/json', ...answer.headers })
-    res.end(typeof answer.body === 'string' ? answer.body : JSON.stringify(answer.body))
+    const hit = routes[req.url ?? ''] ?? answer
+    res.writeHead(hit.status, { 'Content-Type': 'application/json', ...(hit === answer ? answer.headers : {}) })
+    res.end(typeof hit.body === 'string' ? hit.body : JSON.stringify(hit.body))
   })
   await new Promise<void>((r) => upstream!.listen(0, '127.0.0.1', r))
   return `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`
@@ -82,6 +85,7 @@ afterEach(async () => {
   await new Promise<void>((r) => (upstream ? upstream.close(() => r()) : r()))
   upstream = undefined
   answer = { status: 200, body: [] }
+  routes = {}
 })
 
 async function connect() {
@@ -131,12 +135,12 @@ describe('list_mounted_apps', () => {
     }
   })
 
-  it('returns the published { app, branch, mountUrl, updatedAt } entries from the upstream index', async () => {
+  it('returns the published { app, branch, mountUrl, updatedAt, screens } entries from the upstream index', async () => {
     const base = await startUpstream()
     answer = {
       status: 200,
       body: [
-        { app: 'shop', branch: 'design-cart', updatedAt: '2026-12-15T01:00:00Z' },
+        { app: 'shop', branch: 'design-cart', updatedAt: '2026-12-15T01:00:00Z', screens: ['Cart', 'ShortDrama'] },
         { app: 'shop', branch: 'main' },
       ],
     }
@@ -148,8 +152,14 @@ describe('list_mounted_apps', () => {
       expect(r.parsed).toEqual({
         ok: true,
         apps: [
-          { app: 'shop', branch: 'design-cart', mountUrl: MOUNT, updatedAt: '2026-12-15T01:00:00Z' },
-          { app: 'shop', branch: 'main', mountUrl: '/api/mounts/apps/shop/main/', updatedAt: null },
+          {
+            app: 'shop',
+            branch: 'design-cart',
+            mountUrl: MOUNT,
+            updatedAt: '2026-12-15T01:00:00Z',
+            screens: ['Cart', 'ShortDrama'],
+          },
+          { app: 'shop', branch: 'main', mountUrl: '/api/mounts/apps/shop/main/', updatedAt: null, screens: [] },
         ],
       })
       expect(hits).toEqual(['GET /apps/index.json'])
@@ -220,6 +230,20 @@ describe('list_mounted_apps', () => {
 })
 
 describe('upsert_mount_frame', () => {
+  beforeEach(async () => {
+    const base = await startUpstream()
+    routes = {
+      '/apps/shop/design-cart/meta.json': {
+        status: 200,
+        body: { screens: ['Cart', 'Cart Page', 'ShortDrama', '"><script>alert(1)</script>'] },
+      },
+      '/apps/shop/main/meta.json': { status: 200, body: {} },
+      '/shop/meta.json': { status: 200, body: {} },
+    }
+    answer = { status: 404, body: { error: 'not_found' } }
+    await configure(base)
+  })
+
   it('is not idempotent and says it replaces a frame’s HTML; agent_name is optional', async () => {
     const { client, close } = await connect()
     try {
@@ -408,13 +432,131 @@ describe('upsert_mount_frame', () => {
     }
   })
 
-  it('neither fetches the upstream nor needs MOUNT_UPSTREAM_URL', async () => {
+  it('probes the mount’s meta.json on the upstream before writing the frame', async () => {
+    const { client, close } = await connect()
+    try {
+      const r = await call(client, 'upsert_mount_frame', { canvasId: 'c1', title: 'Cart', mountUrl: MOUNT })
+      expect(r.isError).toBe(false)
+      expect(hits).toEqual(['GET /apps/shop/design-cart/meta.json'])
+    } finally {
+      await close()
+    }
+  })
+
+  it('fails closed on a mount the host answers 404 for: no frame, and the error lists the published mounts and screens', async () => {
+    answer = {
+      status: 404,
+      body: { error: 'not_found' },
+    }
+    routes['/apps/index.json'] = {
+      status: 200,
+      body: [{ app: 'shop', branch: 'design-cart', screens: ['Cart', 'ShortDrama'] }],
+    }
+    const { client, close } = await connect()
+    try {
+      const r = await call(client, 'upsert_mount_frame', {
+        canvasId: 'c1',
+        title: 'Daily',
+        mountUrl: '/api/mounts/apps/cooper-sandbox/design-daily-checkin/',
+        screen: 'DailyCheckin',
+      })
+      expect(r.isError).toBe(true)
+      expect(r.raw).toMatch(/not published/)
+      expect(r.raw).toContain('HTTP 404')
+      expect(r.raw).toContain(MOUNT)
+      expect(r.raw).toContain('ShortDrama')
+      expect(store.getCanvas('c1')!.frames).toHaveLength(0)
+    } finally {
+      await close()
+    }
+  })
+
+  it('fails closed, without touching the frame, when the update points at a mount that is not published', async () => {
+    const { client, close } = await connect()
+    try {
+      const created = await call(client, 'upsert_mount_frame', { canvasId: 'c1', title: 'Cart', mountUrl: MOUNT })
+      const id = (created.parsed.frame as { id: string }).id
+      const r = await call(client, 'upsert_mount_frame', {
+        canvasId: 'c1',
+        frameId: id,
+        title: 'Gone',
+        mountUrl: '/api/mounts/apps/shop/deleted/',
+      })
+      expect(r.isError).toBe(true)
+      const frame = store.getCanvas('c1')!.frames[0]!
+      expect(frame.name).toBe('Cart')
+      expect(detectMountUrl(frame.html)).toBe(MOUNT)
+    } finally {
+      await close()
+    }
+  })
+
+  it('fails closed when the mount host cannot be reached', async () => {
+    await configure('http://127.0.0.1:1')
+    const { client, close } = await connect()
+    try {
+      const r = await call(client, 'upsert_mount_frame', { canvasId: 'c1', title: 'Cart', mountUrl: MOUNT })
+      expect(r.isError).toBe(true)
+      expect(r.raw).toMatch(/could not be reached/)
+      expect(store.getCanvas('c1')!.frames).toHaveLength(0)
+    } finally {
+      await close()
+    }
+  })
+
+  it('fails closed when MOUNT_UPSTREAM_URL is unset, with zero upstream calls', async () => {
+    hits = []
     vi.stubEnv('MOUNT_UPSTREAM_URL', '')
     reloadEnv()
     const { client, close } = await connect()
     try {
       const r = await call(client, 'upsert_mount_frame', { canvasId: 'c1', title: 'Cart', mountUrl: MOUNT })
-      expect(r.isError).toBe(false)
+      expect(r.isError).toBe(true)
+      expect(r.raw).toContain('MOUNT_UPSTREAM_URL')
+      expect(hits).toEqual([])
+      expect(store.getCanvas('c1')!.frames).toHaveLength(0)
+    } finally {
+      await close()
+    }
+  })
+
+  it('refuses a screen the mount does not list, naming its screens, and writes nothing', async () => {
+    const { client, close } = await connect()
+    try {
+      const r = await call(client, 'upsert_mount_frame', {
+        canvasId: 'c1',
+        title: 'Drama',
+        mountUrl: MOUNT,
+        screen: 'shortdrama',
+      })
+      expect(r.isError).toBe(true)
+      expect(r.raw).toContain('no screen "shortdrama"')
+      expect(r.raw).toContain('did you mean "ShortDrama"')
+      expect(r.raw).toContain('Cart, Cart Page, ShortDrama')
+      expect(store.getCanvas('c1')!.frames).toHaveLength(0)
+    } finally {
+      await close()
+    }
+  })
+
+  it('accepts a listed screen, and any screen when the mount lists none', async () => {
+    const { client, close } = await connect()
+    try {
+      const listed = await call(client, 'upsert_mount_frame', {
+        canvasId: 'c1',
+        title: 'Drama',
+        mountUrl: MOUNT,
+        screen: 'ShortDrama',
+      })
+      expect(listed.isError).toBe(false)
+      const unlisted = await call(client, 'upsert_mount_frame', {
+        canvasId: 'c1',
+        title: 'Main',
+        mountUrl: '/api/mounts/apps/shop/main/',
+        screen: 'Anything',
+      })
+      expect(unlisted.isError).toBe(false)
+      expect(store.getCanvas('c1')!.frames).toHaveLength(2)
     } finally {
       await close()
     }

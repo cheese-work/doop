@@ -50,3 +50,43 @@ export async function fetchBuildId(
     return null
   }
 }
+
+/**
+ * Whether the mount's build is published (CHE-13350): `meta.json` answering 200 means yes, 404/410 means the host
+ * has no such build, and anything else (offline, 5xx, a timeout) is `unknown`, which is never treated as missing.
+ */
+export async function probeMountPublished(
+  metaUrl: string,
+  fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal,
+): Promise<'published' | 'missing' | 'unknown'> {
+  try {
+    const res = await fetchImpl(metaUrl, { cache: 'no-store', signal })
+    if (res.ok) return 'published'
+    return res.status === 404 || res.status === 410 ? 'missing' : 'unknown'
+  } catch {
+    return 'unknown'
+  }
+}
+
+/** `<app>/<branch>` of a hosted app mount, decoded, for a message; the path itself for any other mount. */
+export function describeMount(mountUrl: string): string {
+  try {
+    const u = new URL(mountUrl, 'http://doop.invalid')
+    const m = APP_MOUNT_PATH.exec(u.pathname)
+    if (m) return `${decodeURIComponent(m[1]!)}/${decodeURIComponent(m[2]!)}`
+    return u.pathname
+  } catch {
+    return mountUrl
+  }
+}
+
+/** True when a loaded mount frame's document is a JSON or plain-text answer (an error body), not an HTML page. */
+export function mountDocumentIsError(doc: Document | null | undefined): boolean {
+  try {
+    const type = doc?.contentType?.toLowerCase() ?? ''
+    return type.startsWith('application/json') || type.startsWith('text/plain')
+  } catch {
+    return false
+  }
+}
