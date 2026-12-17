@@ -98,6 +98,8 @@
         snapshotSize: async (frameId, scale) => (await requestMountSnapshot(frameId, scale))?.size ?? null,
         deselect: () => useStore.getState().select(null),
         setTool: (tool) => useStore.getState().setTool(tool),
+        /* RC-14: following a peer (no presence needed for the shield; the store's own follow flag is what FrameView reads) */
+        setFollowing: (clientId) => useStore.setState({ following: clientId }),
         layersOpen: () => useStore.getState().layersOpen,
         hideLayers: () => useStore.getState().setLayersOpen(false),
         setZoom: (zoom) => {

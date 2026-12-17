@@ -16,6 +16,7 @@ declare global {
       exportSnapshot: (frameId: string, scale: number) => Promise<number | null>
       setMounted: (mounted: boolean) => void
       setTool: (tool: 'select' | 'hand') => void
+      setFollowing: (clientId: string | null) => void
     }
   }
 }
@@ -357,6 +358,29 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.click('[data-testid="mount-prop-color"]')
     await page.keyboard.press('Escape')
     expect(await hex()).not.toBe('#12')
+  })
+
+  it('(RC-14) while following a peer, Hand keeps the shield: the follower watches the mount, never plays it', async () => {
+    await selectFrame()
+    await page.evaluate(() => window.mountHarness.setFollowing('peer'))
+    await page.evaluate(() => window.mountHarness.setTool('hand'))
+    await new Promise((r) => setTimeout(r, 200))
+    expect(await page.$('[data-testid="mount-pointer-shield"]')).not.toBeNull()
+    await mountDoc(() => {
+      ;(window as unknown as { clicks: number }).clicks = 0
+      document
+        .getElementById('cta')!
+        .addEventListener('click', () => ((window as unknown as { clicks: number }).clicks += 1))
+    })
+    const box = await iframeBox()
+    await page.mouse.click(box.x + 60, box.y + 140)
+    expect(await mountDoc(() => (window as unknown as { clicks: number }).clicks)).toBe(0)
+    /* stopping the follow hands the pointer back */
+    await page.evaluate(() => window.mountHarness.setFollowing(null))
+    await page.waitForFunction(() => !document.querySelector('[data-testid="mount-pointer-shield"]'))
+    await page.mouse.click(box.x + 60, box.y + 140)
+    expect(await mountDoc(() => (window as unknown as { clicks: number }).clicks)).toBe(1)
+    await page.evaluate(() => window.mountHarness.setTool('select'))
   })
 
   it('(CHE-12843) unified Select/Hand hides inspection chrome in Hand mode and restores it without reloading', async () => {

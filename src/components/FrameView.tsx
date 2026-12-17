@@ -383,7 +383,9 @@ export const FrameView = memo(function FrameView({
      While in Hand (H) mode, hide all Select-mode inspection chrome (bounding boxes, rulers, popups, control bar)
      without clearing selection state, so pressing V restores the exact previous inspection instantly. */
   const hideSelectInspection = tool === 'hand' && !panMode
-  const mountInteract = Boolean(mountUrl && hideSelectInspection)
+  /* following a peer, a mount shows their session (mountFollow.ts): it is watched, so the shield stays up */
+  const following = useStore((s) => s.following !== null)
+  const mountInteract = Boolean(mountUrl && hideSelectInspection && !following)
   const liveMountSelectedBounds = useStore((s) => {
     if (!mountUrl) return null
     const st = s.mountFrames[frame.id]
