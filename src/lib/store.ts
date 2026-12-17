@@ -30,6 +30,7 @@ import type { ThemeMode, TokenPayload } from './externalRendererContract'
 import type { ExternalRendererFrameState } from './externalRendererUi'
 import type { MountFrameState } from './neutralMountBridge'
 import type { AnnotationGesture } from './mountAnnotations'
+import { withMountSession } from '../../shared/mountSession'
 
 export type ExternalRendererStatus =
   'idle' | 'loading_catalog' | 'connecting' | 'connected' | 'stale' | 'error' | 'unavailable'
@@ -217,6 +218,8 @@ interface State {
   setCursor(clientId: string, x: number, y: number): void
   setEditing(clientId: string, frameId: string | null): void
   setPeerViewport(clientId: string, viewport: PeerViewport): void
+  /** a peer's mount frame reported a new interaction session (shared/mountSession.ts); `null` drops it */
+  setPeerMountSession(clientId: string, frameId: string, session: string | null): void
   /** start (clientId) or stop (null) following a peer's camera */
   setFollowing(clientId: string | null): void
   /** camera write that keeps the follow alive — only the follow loop uses it */
@@ -546,6 +549,17 @@ export const useStore = create<State>((set, get) => ({
     }),
   setPeerViewport: (clientId, viewport) =>
     set((s) => (s.presences[clientId] ? { peerViewports: { ...s.peerViewports, [clientId]: viewport } } : {})),
+  setPeerMountSession: (clientId, frameId, session) =>
+    set((s) => {
+      const p = s.presences[clientId]
+      if (!p) return {}
+      return {
+        presences: {
+          ...s.presences,
+          [clientId]: { ...p, mountSessions: withMountSession(p.mountSessions, frameId, session) },
+        },
+      }
+    }),
   setFollowing: (following) => {
     const pageId = following ? get().peerViewports[following]?.pageId : undefined
     if (pageId) get().setActivePage(pageId)

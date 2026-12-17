@@ -1,5 +1,6 @@
 import type { ClientMessage, ServerMessage } from '../../shared/types'
 import { isPeerViewport } from '../../shared/viewport'
+import { isMountSession, isMountSessionFrameId } from '../../shared/mountSession'
 import { roleAllows } from '../../shared/canvasRole'
 import { getIdentity } from './identity'
 import { useStore } from './store'
@@ -148,6 +149,10 @@ function handle(msg: ServerMessage) {
       break
     case 'viewport':
       if (isPeerViewport(msg.viewport)) s.setPeerViewport(msg.clientId, msg.viewport)
+      break
+    case 'mountSession':
+      if (isMountSessionFrameId(msg.frameId) && isMountSession(msg.session))
+        s.setPeerMountSession(msg.clientId, msg.frameId, msg.session)
       break
     case 'editing':
       s.setEditing(msg.clientId, msg.frameId)

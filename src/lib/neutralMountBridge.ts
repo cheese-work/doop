@@ -7,6 +7,7 @@
  * nothing about what is mounted.
  */
 import { MOUNT_META_NAME } from '../../shared/mountApps'
+import { MAX_MOUNT_SESSION_CHARS } from '../../shared/mountSession'
 import type { LayerNode } from './layers'
 import { useStore } from './store'
 import { mountDraftKey, useMountDrafts } from './mountDrafts'
@@ -19,7 +20,7 @@ export { MOUNT_META_NAME }
 export type MountOwnership = 'LOCAL' | 'SHARED_COMPONENT' | 'REPEATED_INSTANCE' | 'SHARED_TOKEN' | 'COMPUTED'
 export type MountPropGroup = 'size_space' | 'visual' | 'typography' | 'text_layout'
 export type MountPropKind = 'text' | 'number' | 'color' | 'select'
-export type MountCapability = 'env' | 'playback' | 'viewportCrop'
+export type MountCapability = 'env' | 'playback' | 'viewportCrop' | 'session'
 export type MountTheme = 'light' | 'dark'
 export type MountStackCategory = 'standard' | 'custom'
 export type MountStackArg = string | number | boolean | null
@@ -236,6 +237,8 @@ export interface MountFrameState {
    * document has no overrides. While set, the frame shows its live iframe, never the server zoom tile.
    */
   liveEdited: boolean
+  /** the interaction session the mount last reported (capability `session`, shared/mountSession.ts); null until it reports, and again after a reload */
+  session: string | null
 }
 
 export type MountToHost =
@@ -251,6 +254,8 @@ export type MountToHost =
       components?: MountComponent[]
     }
   | { type: 'mount:state'; components?: MountComponent[] }
+  /** capability `session`: what the screen shows in this client right now, opaque to the host */
+  | { type: 'mount:session'; session: string }
   | ({ type: 'mount:source' } & MountSource)
   | { type: 'mount:sourceApplied'; reqId: string; filePath: string; sha256: string; diff?: string }
   | { type: 'mount:sourceError'; reqId: string; filePath: string; message: string }
@@ -297,11 +302,13 @@ export type HostToMount =
   | { type: 'host:setRenderScale'; scale: number }
   /** only to a mount that advertises `viewportCrop`: draw just this frame-local rect at `scale` (1..16), or the whole frame on `null` */
   | { type: 'host:setViewportCrop'; crop: MountViewportCrop | null }
+  /** only to a mount that advertises `session`: show this session (a peer's, while following), or its initial state on `null` */
+  | { type: 'host:setSession'; session: string | null }
 
 const OWNERSHIPS: readonly string[] = ['LOCAL', 'SHARED_COMPONENT', 'REPEATED_INSTANCE', 'SHARED_TOKEN', 'COMPUTED']
 const GROUPS: readonly string[] = ['size_space', 'visual', 'typography', 'text_layout']
 const KINDS: readonly string[] = ['text', 'number', 'color', 'select']
-const CAPABILITIES: readonly MountCapability[] = ['env', 'playback', 'viewportCrop']
+const CAPABILITIES: readonly MountCapability[] = ['env', 'playback', 'viewportCrop', 'session']
 const MAX_NODES = 5000
 const MAX_DEPTH = 64
 const MAX_SOURCE_CHARS = 1_000_000
@@ -747,6 +754,10 @@ export function parseMountMessage(data: unknown): MountToHost | null {
       const components = parseMountComponents(data.components)
       return { type: 'mount:state', ...(components ? { components } : {}) }
     }
+    case 'mount:session': {
+      if (typeof data.session !== 'string' || data.session.length > MAX_MOUNT_SESSION_CHARS) return null
+      return { type: 'mount:session', session: data.session }
+    }
     case 'mount:source': {
       if (typeof data.filePath !== 'string' || !data.filePath || typeof data.content !== 'string') return null
       if (data.content.length > MAX_SOURCE_CHARS || typeof data.sha256 !== 'string') return null
@@ -868,6 +879,7 @@ export function emptyMountState(url: string): MountFrameState {
     stackCatalog: null,
     inlineEdit: null,
     components: [],
+    session: null,
     highlightComponentId: null,
     componentId: null,
     appliedCrop: null,
@@ -1806,6 +1818,8 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       store.patchMountFrame(frameId, {
         ready: true,
         liveEdited: false,
+        /* a new document starts from its initial session; it reports that next */
+        session: null,
         badge: msg.badge ?? null,
         capabilities: msg.capabilities ?? [],
         stackCatalog: msg.stackCatalog ?? null,
@@ -1828,6 +1842,10 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
     }
     case 'mount:state':
       if (msg.components) store.patchMountFrame(frameId, withComponents(st, msg.components))
+      return
+    case 'mount:session':
+      if (st.capabilities.includes('session') && st.session !== msg.session)
+        store.patchMountFrame(frameId, { session: msg.session })
       return
     case 'mount:source': {
       const sameFile = st.source?.filePath === msg.filePath

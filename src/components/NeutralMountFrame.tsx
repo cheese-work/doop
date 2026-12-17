@@ -29,6 +29,7 @@ import {
   type MountNode,
   type MountViewportCrop,
 } from '../lib/neutralMountBridge'
+import { installMountFollow } from '../lib/mountFollow'
 import { computeMountViewportCrop, mountCropNeedsResend, mountVisiblePart } from '../lib/mountViewportCrop'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom, isConstrainedWebKit } from '../lib/layoutZoom'
 import { fetchBuildId, mountMetaUrl, withBuildId } from '../lib/mountBuild'
@@ -660,6 +661,7 @@ export function useMountDetection(frameId: string, html: string): string | null 
   const url = detectMountUrl(html)
   useLayoutEffect(() => {
     installMountBridge()
+    installMountFollow()
     const store = useStore.getState()
     const current = store.mountFrames[frameId]
     if (!url) {
@@ -1022,8 +1024,9 @@ export function NeutralMountFrame({
   const storeHidden = useStore((s) => Boolean(s.canvas?.frames.find((f) => f.id === frameId)?.hidden))
   const isHidden = hidden || storeHidden
   const ready = useStore((s) => s.mountFrames[frameId]?.ready ?? false)
-  /* Unified canvas tools: Select (V) = inspect/select, Hand (H) = live interact (unless holding Space to pan). */
-  const interact = useStore((s) => s.tool === 'hand' && !s.panMode)
+  /* Unified canvas tools: Select (V) = inspect/select, Hand (H) = live interact (unless holding Space to pan). While following a
+     peer the mount shows their session (mountFollow.ts), so it is watched, not played: Hand pans as it does elsewhere. */
+  const interact = useStore((s) => s.tool === 'hand' && !s.panMode && !s.following)
   const selectedNodeId = useStore((s) => s.mountFrames[frameId]?.selectedId ?? null)
   const hasNodes = useStore((s) => (s.mountFrames[frameId]?.nodes.length ?? 0) > 0)
   /* a live edit (applied prop, non-default env) is in the live document; a server tile cannot show it */
@@ -1613,7 +1616,7 @@ function MountInlineTextInput({
 export function MountOverlay({ frameId }: { frameId: string }) {
   const st = useStore((s) => s.mountFrames[frameId])
   const frameSelected = useStore((s) => s.selectedIds.includes(frameId))
-  const interact = useStore((s) => s.tool === 'hand' && !s.panMode)
+  const interact = useStore((s) => s.tool === 'hand' && !s.panMode && !s.following)
   const layerHover = useStore((s) => (s.hoveredLayer?.frameId === frameId ? s.hoveredLayer.selector : null))
   const modHeld = useModKeyHeld()
   if (!st || interact) return null
