@@ -256,8 +256,8 @@ export function Inspector({
           /* where this screen's pixels come from: the built-in Compose mount, or an external renderer someone
              connects; the bar's External Renderer button gives way to this on a page that has a mounted screen */
           <InspectorGroup title={t('inspector.renderSource')}>
-            <div data-render-source className="flex items-center justify-between gap-2">
-              <span className="min-w-0 truncate text-[12px] text-ink-soft">
+            <div data-render-source className="flex flex-col items-start gap-1.5">
+              <span className="text-[12px] text-ink-soft">
                 {externalRendererStatus === 'connected'
                   ? t('inspector.renderSourceExternalLive')
                   : externalRendererStatus === 'stale'
@@ -267,7 +267,7 @@ export function Inspector({
               <Button
                 variant="bare"
                 data-testid="render-source-external"
-                className="h-6 flex-none rounded-[6px] bg-sub px-2 text-[11px] text-ink-soft hover:text-ink"
+                className="h-6 rounded-[6px] bg-sub px-2 text-[11px] text-ink-soft hover:text-ink"
                 onClick={() => setExternalRendererOpen(true)}
               >
                 {t('inspector.renderSourceExternal')}
