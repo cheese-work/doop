@@ -1079,6 +1079,7 @@ export function NeutralMountFrame({
   const hasViewportCrop = useStore((s) => s.mountFrames[frameId]?.capabilities.includes('viewportCrop') ?? false)
   /* the crop the mount was last told to draw (written only by the bridge's crop controller) */
   const appliedCrop = useStore((s) => s.mountFrames[frameId]?.appliedCrop ?? null)
+  const pendingCrop = useStore((s) => s.mountFrames[frameId]?.pendingCrop ?? null)
   /* the crop budget has no room for this frame: it shows server tiles again until room frees */
   const cropDenied = useStore((s) => s.mountFrames[frameId]?.cropDenied ?? false)
   const isPaused = useStore((s) => s.mountFrames[frameId]?.playback.paused ?? false)
@@ -1299,6 +1300,9 @@ export function NeutralMountFrame({
     !isHtmlVectorMount
   useLiveClientCrop(frameId, surface, x, y, width, height, useLiveClientCropActive)
   const crop = useLiveClientCropActive ? appliedCrop : null
+  /* the crop on its way to the mount (RC-52): the iframe grows to fit it too, outside the wrapper's clip, so the frame
+     in which the mount draws it already has a canvas that size */
+  const nextCrop = useLiveClientCropActive && crop ? pendingCrop : null
   const minStaticTileZoom = constrainedWebKit
     ? STATIC_TILE_FROM_ZOOM_CONSTRAINED
     : hasPlayback && !isPaused
@@ -1329,8 +1333,14 @@ export function NeutralMountFrame({
   const counter = layoutZoom && !isHtmlVectorMount ? counterZoom(layoutZoom) : null
   const iframeStyle: CSSProperties = crop
     ? {
-        width: Math.round(crop.width * crop.scale),
-        height: Math.round(crop.height * crop.scale),
+        width: Math.max(
+          Math.round(crop.width * crop.scale),
+          nextCrop ? Math.round(nextCrop.width * nextCrop.scale) : 0,
+        ),
+        height: Math.max(
+          Math.round(crop.height * crop.scale),
+          nextCrop ? Math.round(nextCrop.height * nextCrop.scale) : 0,
+        ),
         ...(counter !== null ? { zoom: counter } : null),
         transform: `scale(${(layoutZoom && !isHtmlVectorMount ? layoutZoom : 1) / crop.scale})`,
         transformOrigin: '0 0',

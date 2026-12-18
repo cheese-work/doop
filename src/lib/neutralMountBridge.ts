@@ -256,8 +256,13 @@ export interface MountFrameState {
   buildId?: string | null
   /** bumped by the toolbar's Refresh: the mount reloads even when its build has not moved */
   reloadNonce?: number
-  /** the crop last posted to the mount; written only by the crop controller, so layout follows what the mount was told */
+  /**
+   * the crop the layout uses: the one the mount has drawn (RC-52), moved in the mount's own animation frame that draws
+   * it; for a mount window that cannot be watched, the one last posted. Written only by the crop controller.
+   */
   appliedCrop: MountViewportCrop | null
+  /** a crop posted to the mount and not drawn yet: the iframe already has room for it, outside the wrapper's clip */
+  pendingCrop: MountViewportCrop | null
   /** the controller wants this frame cropped but the 48 MP budget has no room: the frame falls back to server tiles */
   cropDenied: boolean
   /**
@@ -937,6 +942,7 @@ export function emptyMountState(url: string): MountFrameState {
     highlightComponentId: null,
     componentId: null,
     appliedCrop: null,
+    pendingCrop: null,
     cropDenied: false,
     liveEdited: false,
   }
@@ -1272,12 +1278,126 @@ function wireCrop(c: MountViewportCrop): MountViewportCrop {
   return out
 }
 
-/** Post a crop (or null) and record it as the sent one. False when the mount has no window. */
+/**
+ * Post a crop (or null) and record it as the sent one. False when the mount has no window. The layout moves to it when
+ * the mount draws it (`handOverCrop`), or at once when the mount's frames cannot be watched.
+ */
 function postCrop(frameId: string, rec: CropRecord, crop: MountViewportCrop | null): boolean {
+  const watched = watchMountFrames(frameId)
   if (!sendToMount(frameId, { type: 'host:setViewportCrop', crop })) return false
   rec.sent = crop
-  useStore.getState().patchMountFrame(frameId, { appliedCrop: crop })
+  if (watched) handOverCrop(frameId, crop)
+  else {
+    dropHandover(frameId)
+    useStore.getState().patchMountFrame(frameId, { appliedCrop: crop, pendingCrop: null })
+  }
   return true
+}
+
+/* ---- crop hand-over (RC-52): the layout moves to a crop in the mount's own animation frame that draws it ----
+   The mount reads a posted crop a task later and draws it in an animation frame of its own (Compose recomposes and
+   paints in requestAnimationFrame), while the host used to move the layout at once: for a frame or more the old picture
+   sat at the new crop's place and scale, which is the jump while zooming. A same-origin mount window is watched
+   instead: its message listener notes the crop it received, and right after the first frame callback of the mount that
+   runs once it has it, in that same frame, the layout takes that crop. */
+
+/** The layout moves anyway this long after a post with no mount frame (a stalled, hidden or throttled mount). */
+export const CROP_HANDOVER_MAX_MS = 1000
+
+interface CropHandover {
+  /** the crop last posted */
+  posted: MountViewportCrop | null
+  /** the crop the mount last received that the layout does not show yet; undefined when there is none */
+  received: MountViewportCrop | null | undefined
+  timer: ReturnType<typeof setTimeout>
+}
+
+const handovers = new Map<string, CropHandover>()
+/** set on a watched mount window (its current document): the frame it belongs to */
+const WATCH = Symbol('doop-crop-watch')
+type WatchedWindow = Window & { [WATCH]?: { frameId: string } }
+
+/**
+ * Watch the frame's mount window (once per document, the hooks go with a reload): its message listener and its
+ * requestAnimationFrame, which runs the hand-over after the mount's own callback. False for a window this page cannot
+ * reach (another origin) or one without those (a test double): its layout moves at post time, as before RC-52.
+ */
+function watchMountFrames(frameId: string): boolean {
+  const win = windows.get(frameId) as WatchedWindow | undefined
+  if (!win) return false
+  try {
+    const known = win[WATCH]
+    if (known) {
+      known.frameId = frameId
+      return true
+    }
+    const raf = win.requestAnimationFrame
+    if (typeof raf !== 'function' || typeof win.addEventListener !== 'function') return false
+    const entry = { frameId }
+    win.addEventListener('message', (event: MessageEvent) => {
+      const d = event.data as { protocol?: unknown; type?: unknown; crop?: MountViewportCrop | null } | null
+      if (!d || d.protocol !== MOUNT_PROTOCOL || d.type !== 'host:setViewportCrop') return
+      const h = handovers.get(entry.frameId)
+      if (h) h.received = d.crop ?? null
+    })
+    /* a mount frame that runs once the crop has arrived draws it (Compose reads the crop when the frame composes,
+       whenever the frame was asked for), so the layout follows right after the callback, in the same frame */
+    win.requestAnimationFrame = (callback: FrameRequestCallback) =>
+      raf.call(win, (time: number) => {
+        try {
+          callback(time)
+        } finally {
+          settleHandover(entry.frameId)
+        }
+      })
+    win[WATCH] = entry
+    return true
+  } catch {
+    return false
+  }
+}
+
+function handOverCrop(frameId: string, crop: MountViewportCrop | null) {
+  const st = useStore.getState().mountFrames[frameId]
+  const prev = handovers.get(frameId)
+  if (prev) clearTimeout(prev.timer)
+  /* back to the crop the layout shows, with nothing else on its way: nothing to hand over */
+  if (!st || (!prev && sameMountViewportCrop(st.appliedCrop, crop))) {
+    handovers.delete(frameId)
+    if (st?.pendingCrop) useStore.getState().patchMountFrame(frameId, { pendingCrop: null })
+    return
+  }
+  const h: CropHandover = {
+    posted: crop,
+    received: prev?.received,
+    timer: setTimeout(() => {
+      if (handovers.get(frameId) !== h) return
+      handovers.delete(frameId)
+      useStore.getState().patchMountFrame(frameId, { appliedCrop: h.posted, pendingCrop: null })
+    }, CROP_HANDOVER_MAX_MS),
+  }
+  handovers.set(frameId, h)
+  useStore.getState().patchMountFrame(frameId, { pendingCrop: crop })
+}
+
+/** Right after a mount frame callback: the layout takes the crop the mount has drawn in it. */
+function settleHandover(frameId: string) {
+  const h = handovers.get(frameId)
+  if (!h || h.received === undefined) return
+  const drawn = h.received
+  h.received = undefined
+  if (sameMountViewportCrop(drawn, h.posted)) {
+    clearTimeout(h.timer)
+    handovers.delete(frameId)
+    useStore.getState().patchMountFrame(frameId, { appliedCrop: drawn, pendingCrop: null })
+  } else useStore.getState().patchMountFrame(frameId, { appliedCrop: drawn })
+}
+
+function dropHandover(frameId: string) {
+  const h = handovers.get(frameId)
+  if (!h) return
+  clearTimeout(h.timer)
+  handovers.delete(frameId)
 }
 
 /** Record whether the budget is what keeps a wanted crop off (the frame then shows tiles again). */
@@ -1376,9 +1496,11 @@ function resetCropController(frameId: string) {
   for (const q of queued) q.resolve(null)
   waiting?.resolve(null)
   markCropDenied(frameId, false)
-  if (hadCrop) {
-    useStore.getState().patchMountFrame(frameId, { appliedCrop: null })
-    reconcileCrops()
+  const hadHandover = handovers.has(frameId)
+  dropHandover(frameId)
+  if (hadCrop || hadHandover) {
+    useStore.getState().patchMountFrame(frameId, { appliedCrop: null, pendingCrop: null })
+    if (hadCrop) reconcileCrops()
   }
 }
 
@@ -1798,6 +1920,7 @@ export function resetMountForReload(frameId: string, patch: Partial<MountFrameSt
   store.patchMountFrame(frameId, {
     ...patch,
     appliedCrop: null,
+    pendingCrop: null,
     cropDenied: false,
     ready: false,
     revision: -1,
@@ -2067,6 +2190,8 @@ export function resetMountBridgeForTests(): void {
   pendingSnapshots.clear()
   for (const id of [...cropRecords.keys()]) resetCropController(id)
   cropRecords.clear()
+  for (const h of handovers.values()) clearTimeout(h.timer)
+  handovers.clear()
   reqCounter = 0
   useMountDrafts.getState().reset()
 }

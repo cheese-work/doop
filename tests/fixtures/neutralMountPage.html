@@ -253,8 +253,20 @@
         selectedId = id
         post({ type: 'mount:selection', nodeId: id, node: id ? describe(id) : undefined })
       }
+      /* the crop this page has drawn and the host's frame count when it drew it: like Compose, a crop is drawn in an
+         animation frame the page asks for after a dispatcher hop, never in the message task itself */
+      window.drawnCrop = null
+      window.drawnAtFrame = -1
       window.addEventListener('message', function (ev) {
         var m = ev.data
+        if (m && m.fixtureHop === 'crop') {
+          var want = window.wantCrop
+          requestAnimationFrame(function () {
+            window.drawnCrop = want
+            window.drawnAtFrame = window.parent.frameCount === undefined ? -1 : window.parent.frameCount
+          })
+          return
+        }
         if (!m || m.protocol !== P) return
         if (m.type === 'host:requestTree') post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
         else if (m.type === 'host:reorderStack' && m.nodeId === 'title') {
@@ -424,6 +436,8 @@
           /* what the host asked this mount to draw, in order: a test reads it from the iframe's window */
           window.cropLog.push(m)
           window.wireLog.push({ type: 'setViewportCrop', crop: m.crop })
+          window.wantCrop = m.crop
+          window.postMessage({ fixtureHop: 'crop' }, '*')
         } else if (m.type === 'host:setPlayback') {
           window.lastPlayback = m
           window.playbackLog = (window.playbackLog || []).concat([m])

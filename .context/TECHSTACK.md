@@ -608,8 +608,8 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   is told, above 100.1%, to draw only the part of its frame on the stage plus an overhang (`host:setViewportCrop`, scale
   never below the zoom up to 16, `baseWidth`/`baseHeight` = the frame), so it stays sharp and keeps playing with no server
   tile (`allowZoomTile` is off while the live crop is on). The hook settles 30 ms after the last camera change (100 ms
-  at most during a pan, and a crop within 25% of the overhang from an edge goes out at once, 50 ms apart) and re-sends
-  only past that guard or on a 6% scale move; the layout follows `appliedCrop`, which only the controller writes: the
+  at most during a pan, and a crop within 40% of the overhang from an edge goes out at once, 50 ms apart) and re-sends
+  only past that guard or on a 6% scale move; the layout follows `appliedCrop`, which only the controller writes, and on a same-origin mount only in the mount animation frame that draws the posted crop (RC-52 hand-over: a message listener and a wrapped `requestAnimationFrame` on the mount window; `pendingCrop` sizes the iframe for both crops meanwhile; `CROP_HANDOVER_MAX_MS` fallback), so the old picture never shows at the new crop's place: the
   viewport clips, the wrapper carries `left`/`top`, the iframe `zoom` and `transform` (never `left`/`top` beside `zoom`),
   and the full-frame backdrop stays under the wrapper. Constrained WebKit, a mount without `viewportCrop`, HTML vector
   mounts and a refused crop keep the static tiles. Tests: `mountViewportCrop.test.ts`, `mountLiveCrop.test.tsx`, the

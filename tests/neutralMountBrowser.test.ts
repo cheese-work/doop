@@ -877,6 +877,62 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
     expect(wire[2]!.crop).not.toBeNull()
   })
 
+  /* RC-52: the frame jumped while zooming because the layout moved to a crop before the mount had drawn it, so for a
+     frame the old picture sat at the new crop's place and scale. Every change of the layout's crop must land in the
+     animation frame in which the mount draws that crop (the fixture draws like Compose: a dispatcher hop, then a frame). */
+  it('moves the frame to a crop only in the animation frame where the mount draws it', async () => {
+    await openMount('viewportCrop')
+    await new Promise((r) => setTimeout(r, 300))
+    const iframe = (await page.$('[data-testid="neutral-extension-mount"]')) as ElementHandle<HTMLIFrameElement>
+    await page.evaluate((el) => {
+      const w = window as unknown as { frameCount: number; layoutLog: unknown[] }
+      w.frameCount = 0
+      w.layoutLog = []
+      const tick = () => {
+        w.frameCount++
+        requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+      const mountWin = (el as HTMLIFrameElement).contentWindow as unknown as {
+        drawnCrop: { x: number; y: number; width: number; height: number; scale: number } | null
+        drawnAtFrame: number
+      }
+      const key = (c: typeof mountWin.drawnCrop) => (c ? `${c.x},${c.y},${c.width},${c.height}@${c.scale}` : null)
+      new MutationObserver(() =>
+        w.layoutLog.push({
+          layout: el.getAttribute('data-mount-crop'),
+          frame: w.frameCount,
+          drawn: key(mountWin.drawnCrop),
+          drawnAtFrame: mountWin.drawnAtFrame,
+        }),
+      ).observe(el, { attributes: true, attributeFilter: ['data-mount-crop'] })
+    }, iframe)
+    for (const zoom of [1.5, 3.34, 16, 12, 2.2, 1]) {
+      await zoomTo(zoom)
+      await new Promise((r) => setTimeout(r, 250))
+    }
+    /* a quick pinch: one camera step per 16 ms, so crops go out while the camera still moves */
+    await page.evaluate(async () => {
+      for (let i = 0; i <= 40; i++) {
+        const z = 1.2 * Math.pow(10 / 1.2, i / 40)
+        window.mountHarness.setViewport(100 - 300 * z, 50 - 80 * z, z)
+        await new Promise((r) => setTimeout(r, 16))
+      }
+    })
+    await new Promise((r) => setTimeout(r, 500))
+    const log = await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            layoutLog: { layout: string | null; frame: number; drawn: string | null; drawnAtFrame: number }[]
+          }
+        ).layoutLog,
+    )
+    expect(log.length).toBeGreaterThan(4)
+    const early = log.filter((e) => e.layout !== e.drawn || e.frame !== e.drawnAtFrame)
+    expect(early, JSON.stringify(log)).toEqual([])
+  })
+
   it('a pan keeps the visible part covered: no uncovered run over 150 ms, covered in 90% of samples', async () => {
     await openMount('viewportCrop', { width: 4000, height: 3000 })
     await zoomTo(3.34)

@@ -21,6 +21,7 @@ import {
   resetMountBridgeForTests,
   resetMountForReload,
   setMountViewportCrop,
+  CROP_HANDOVER_MAX_MS,
   addMountStackItem,
   removeMountStackItem,
   reorderMountStack,
@@ -1363,5 +1364,105 @@ describe('liveEdited: a frame that holds a live edit', () => {
     expect(frame().liveEdited).toBe(false)
     applyMountMessage('f1', { type: 'mount:env', theme: 'dark', fontScale: 1 })
     expect(frame().liveEdited).toBe(true)
+  })
+})
+
+describe('RC-52 crop hand-over: the layout moves in the mount frame that draws the crop', () => {
+  type Listener = (event: { data: unknown }) => void
+  /** a same-origin mount window: messages wait for `deliver`, animation frames for `frame` */
+  const mountWindow = () => {
+    const listeners: Listener[] = []
+    const inbox: unknown[] = []
+    let callbacks: FrameRequestCallback[] = []
+    const w = {
+      postMessage: (m: unknown) => inbox.push(structuredClone(m)),
+      addEventListener: (type: string, fn: Listener) => {
+        if (type === 'message') listeners.push(fn)
+      },
+      requestAnimationFrame: (cb: FrameRequestCallback) => callbacks.push(cb),
+    }
+    return {
+      win: w as unknown as Window,
+      /** the mount asks for a frame, as Compose does once it has work */
+      ask: () => (w as unknown as Window).requestAnimationFrame(() => {}),
+      deliver: () => {
+        for (const data of inbox.splice(0)) for (const fn of listeners) fn({ data })
+      },
+      frame: () => {
+        const run = callbacks
+        callbacks = []
+        for (const cb of run) cb(0)
+      },
+    }
+  }
+  const crop = { x: 100, y: 50, width: 400, height: 300, scale: 4, baseWidth: 2000, baseHeight: 1500 }
+  const state = () => useStore.getState().mountFrames.m!
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.stubGlobal('devicePixelRatio', 1)
+    resetMountBridgeForTests()
+    useStore.setState({
+      mountFrames: { m: { ...emptyMountState('https://x.test/m'), capabilities: ['viewportCrop'] } },
+      selectedId: null,
+    })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps the old layout until a mount frame runs with the crop delivered, then moves right after it', () => {
+    const mount = mountWindow()
+    registerMountWindow('m', mount.win)
+    expect(setMountViewportCrop('m', crop)).toBe(true)
+    expect(state().appliedCrop).toBeNull()
+    expect(state().pendingCrop).toEqual(crop)
+    /* a frame that runs before the crop reaches the mount draws the old one */
+    mount.ask()
+    mount.frame()
+    expect(state().appliedCrop).toBeNull()
+    /* asked for before delivery, run after it: Compose composes the crop it holds when the frame runs */
+    mount.ask()
+    mount.deliver()
+    mount.frame()
+    expect(state().appliedCrop).toEqual(crop)
+    expect(state().pendingCrop).toBeNull()
+  })
+
+  it('moves the layout after CROP_HANDOVER_MAX_MS when the mount never draws', () => {
+    const mount = mountWindow()
+    registerMountWindow('m', mount.win)
+    setMountViewportCrop('m', crop)
+    vi.advanceTimersByTime(CROP_HANDOVER_MAX_MS - 1)
+    expect(state().appliedCrop).toBeNull()
+    vi.advanceTimersByTime(1)
+    expect(state().appliedCrop).toEqual(crop)
+    expect(state().pendingCrop).toBeNull()
+  })
+
+  it('shows the crop the mount drew while a newer one is still on its way', () => {
+    const mount = mountWindow()
+    registerMountWindow('m', mount.win)
+    setMountViewportCrop('m', crop)
+    mount.deliver()
+    const next = { ...crop, scale: 5 }
+    setMountViewportCrop('m', next)
+    mount.ask()
+    mount.frame()
+    expect(state().appliedCrop).toEqual(crop)
+    expect(state().pendingCrop).toEqual(next)
+    mount.deliver()
+    mount.ask()
+    mount.frame()
+    expect(state().appliedCrop).toEqual(next)
+    expect(state().pendingCrop).toBeNull()
+  })
+
+  it('moves at post time for a window it cannot watch (no requestAnimationFrame)', () => {
+    registerMountWindow('m', { postMessage: () => {} } as unknown as Window)
+    setMountViewportCrop('m', crop)
+    expect(state().appliedCrop).toEqual(crop)
+    expect(state().pendingCrop).toBeNull()
   })
 })
