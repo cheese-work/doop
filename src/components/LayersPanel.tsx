@@ -1217,7 +1217,6 @@ function Row({
     return () => observer.disconnect()
   }, [])
   const fullName = typeof label === 'string' && clippedAt !== null ? label : null
-  const toggles = !!(onToggleHidden || onToggleLocked)
   return (
     <div
       {...rest}
@@ -1276,16 +1275,16 @@ function Row({
         {label}
       </span>
       {fullName !== null && (
-        /* the whole name, wrapped over the rows below rather than widening the panel; it takes no pointer, so the
-           row under it still clicks, drags and opens its menu */
+        /* the whole name, just under the row and as wide as it, wrapped rather than widening the panel; it leaves the
+           row itself (its eye and lock) uncovered and takes no pointer, so the rows under it still click and drag */
         <span
           data-row-fullname
           aria-hidden
           className={cn(
-            'pointer-events-none absolute top-0 z-[2] hidden whitespace-normal break-words rounded-[7px] bg-surface px-1 py-[5.5px] leading-[17px] shadow-pop',
+            'pointer-events-none absolute top-[calc(100%+2px)] z-[2] hidden whitespace-normal break-words rounded-[7px] bg-surface px-1 py-[5.5px] leading-[17px] shadow-pop',
             pointerOver ? 'block' : '[[role=tree]:focus-visible_[aria-selected=true]>&]:block',
           )}
-          style={{ left: (clippedAt ?? 0) - 4, right: toggles ? 56 : 2 }}
+          style={{ left: (clippedAt ?? 0) - 4, right: 2 }}
         >
           {fullName}
         </span>
