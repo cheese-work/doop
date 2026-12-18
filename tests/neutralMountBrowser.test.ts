@@ -360,7 +360,7 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     expect(await hex()).not.toBe('#12')
   })
 
-  it('(RC-14) while following a peer, Hand keeps the shield: the follower watches the mount, never plays it', async () => {
+  it('while following a peer, Hand keeps the shield: the follower watches the mount, never plays it', async () => {
     await selectFrame()
     await page.evaluate(() => window.mountHarness.setFollowing('peer'))
     await page.evaluate(() => window.mountHarness.setTool('hand'))
