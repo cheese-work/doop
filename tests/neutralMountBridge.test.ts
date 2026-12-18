@@ -22,6 +22,9 @@ import {
   resetMountForReload,
   setMountViewportCrop,
   CROP_HANDOVER_MAX_MS,
+  CROP_RESIZE_WAIT_MS,
+  computeCanvasScaleCompensation,
+  registerMountCanvasSync,
   addMountStackItem,
   removeMountStackItem,
   reorderMountStack,
@@ -1464,5 +1467,75 @@ describe('RC-52 crop hand-over: the layout moves in the mount frame that draws t
     setMountViewportCrop('m', crop)
     expect(state().appliedCrop).toEqual(crop)
     expect(state().pendingCrop).toBeNull()
+  })
+
+  it('computes backing-buffer scale compensation including shadow-root canvases and DPR', () => {
+    expect(computeCanvasScaleCompensation(null)).toEqual({ x: 1, y: 1, canvas: null, bufW: 0, bufH: 0 })
+    const canvas = { isConnected: true, width: 800, height: 600, clientWidth: 600, clientHeight: 450 }
+    const shadow = { querySelector: (sel: string) => (sel === 'canvas' ? canvas : null), querySelectorAll: () => [] }
+    const doc = { querySelector: () => null, querySelectorAll: () => [{ shadowRoot: shadow }] }
+    const win = { document: doc, devicePixelRatio: 2 } as unknown as Window
+    /* 800/2 = 400 bufW vs 600 cssW => 400/600 = 2/3; 600/2 = 300 bufH vs 450 cssH => 2/3 */
+    const comp = computeCanvasScaleCompensation(win)
+    expect(comp.canvas).toBe(canvas)
+    expect(comp.bufW).toBe(400)
+    expect(comp.bufH).toBe(300)
+    expect(comp.x).toBeCloseTo(400 / 600, 6)
+    expect(comp.y).toBeCloseTo(300 / 450, 6)
+    /* matched within 1px returns 1 */
+    canvas.clientWidth = 401
+    canvas.clientHeight = 299
+    expect(computeCanvasScaleCompensation(win)).toMatchObject({ x: 1, y: 1 })
+  })
+
+  it('waits for canvas backing-buffer growth before posting a larger crop, with CROP_RESIZE_WAIT_MS fallback', () => {
+    const canvas = { isConnected: true, width: 375, height: 810, clientWidth: 375, clientHeight: 810 }
+    const doc = { querySelector: (sel: string) => (sel === 'canvas' ? canvas : null), querySelectorAll: () => [] }
+    const listeners: Listener[] = []
+    const posted: unknown[] = []
+    const callbacks: FrameRequestCallback[] = []
+    const w = {
+      document: doc,
+      devicePixelRatio: 1,
+      postMessage: (m: unknown) => posted.push(structuredClone(m)),
+      addEventListener: (type: string, fn: Listener) => {
+        if (type === 'message') listeners.push(fn)
+      },
+      requestAnimationFrame: (cb: FrameRequestCallback) => callbacks.push(cb),
+    } as unknown as Window
+    const syncSpy = vi.fn()
+    registerMountCanvasSync('m', syncSpy)
+    registerMountWindow('m', w)
+    const big = { x: 0, y: 100, width: 375, height: 600, scale: 2, baseWidth: 375, baseHeight: 810 }
+    expect(setMountViewportCrop('m', big)).toBe(true)
+    /* pendingCrop grows the iframe immediately, while host:setViewportCrop waits for the canvas buffer */
+    expect(state().pendingCrop).toEqual(big)
+    expect(posted).toEqual([])
+    /* once the canvas backing buffer grows on the resize rAF, host:setViewportCrop is posted */
+    canvas.width = 750
+    canvas.height = 1200
+    w.requestAnimationFrame(() => {})
+    for (const cb of callbacks.splice(0)) cb(0)
+    expect(syncSpy).toHaveBeenCalled()
+    expect(posted).toHaveLength(1)
+    /* deliver + next mount draw settles appliedCrop */
+    for (const data of posted.splice(0)) for (const fn of listeners) fn({ data })
+    w.requestAnimationFrame(() => {})
+    for (const cb of callbacks.splice(0)) cb(0)
+    expect(state().appliedCrop).toEqual(big)
+    expect(state().pendingCrop).toBeNull()
+
+    /* if a newer larger crop's canvas never resizes, CROP_RESIZE_WAIT_MS posts it anyway */
+    const bigger = { x: 0, y: 150, width: 375, height: 500, scale: 3, baseWidth: 375, baseHeight: 810 }
+    setMountViewportCrop('m', bigger)
+    expect(posted).toEqual([])
+    vi.advanceTimersByTime(CROP_RESIZE_WAIT_MS - 1)
+    expect(posted).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(posted).toHaveLength(1)
+    /* shrinking or clearing to null posts immediately without waiting for canvas resize */
+    posted.length = 0
+    setMountViewportCrop('m', null)
+    expect(posted).toHaveLength(1)
   })
 })

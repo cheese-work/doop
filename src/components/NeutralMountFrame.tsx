@@ -13,10 +13,12 @@ import { useStore } from '../lib/store'
 import {
   cancelMountInlineTextEdit,
   commitMountInlineTextEdit,
+  computeCanvasScaleCompensation,
   detectMountUrl,
   emptyMountState,
   findMountNode,
   installMountBridge,
+  registerMountCanvasSync,
   registerMountWindow,
   requestMountSnapshot,
   resetMountForReload,
@@ -1300,9 +1302,9 @@ export function NeutralMountFrame({
     !isHtmlVectorMount
   useLiveClientCrop(frameId, surface, x, y, width, height, useLiveClientCropActive)
   const crop = useLiveClientCropActive ? appliedCrop : null
-  /* the crop on its way to the mount (RC-52): the iframe grows to fit it too, outside the wrapper's clip, so the frame
-     in which the mount draws it already has a canvas that size */
-  const nextCrop = useLiveClientCropActive && crop ? pendingCrop : null
+  /* the crop on its way to the mount (RC-52): the iframe grows to fit it too (including across the 100% crossing),
+     outside the wrapper/viewport clip, while canvas scale compensation keeps the active bitmap unstretched */
+  const nextCrop = useLiveClientCropActive ? pendingCrop : null
   const minStaticTileZoom = constrainedWebKit
     ? STATIC_TILE_FROM_ZOOM_CONSTRAINED
     : hasPlayback && !isPaused
@@ -1331,28 +1333,42 @@ export function NeutralMountFrame({
      brings it back to the frame's box. CSS `zoom` scales `left`/`top` too, so the position sits on the wrapper and
      `zoom` on the iframe, never both on one element. */
   const counter = layoutZoom && !isHtmlVectorMount ? counterZoom(layoutZoom) : null
-  const iframeStyle: CSSProperties = crop
-    ? {
-        width: Math.max(
-          Math.round(crop.width * crop.scale),
-          nextCrop ? Math.round(nextCrop.width * nextCrop.scale) : 0,
-        ),
-        height: Math.max(
-          Math.round(crop.height * crop.scale),
-          nextCrop ? Math.round(nextCrop.height * nextCrop.scale) : 0,
-        ),
-        ...(counter !== null ? { zoom: counter } : null),
-        transform: `scale(${(layoutZoom && !isHtmlVectorMount ? layoutZoom : 1) / crop.scale})`,
-        transformOrigin: '0 0',
-        ...style,
-      }
-    : {
-        width,
-        height,
-        ...(counter !== null ? { zoom: counter, transform: `scale(${layoutZoom})` } : null),
-        transformOrigin: '0 0',
-        ...style,
-      }
+  const baseW = crop ? Math.round(crop.width * crop.scale) : width
+  const baseH = crop ? Math.round(crop.height * crop.scale) : height
+  const iframeW = nextCrop ? Math.max(baseW, Math.round(nextCrop.width * nextCrop.scale)) : baseW
+  const iframeH = nextCrop ? Math.max(baseH, Math.round(nextCrop.height * nextCrop.scale)) : baseH
+  const baseScale = crop
+    ? (layoutZoom && !isHtmlVectorMount ? layoutZoom : 1) / crop.scale
+    : counter !== null
+      ? (layoutZoom ?? 1)
+      : 1
+  const hasBaseTransform = Boolean(crop || counter !== null)
+  useLayoutEffect(() => {
+    if (!register) return
+    const sync = () => {
+      const el = iframeElRef.current
+      if (!el) return
+      const comp = computeCanvasScaleCompensation(el.contentWindow)
+      const cx = crop ? comp.x : comp.canvas && Math.abs(width - iframeW) > 1 ? width / iframeW : 1
+      const cy = crop ? comp.y : comp.canvas && Math.abs(height - iframeH) > 1 ? height / iframeH : 1
+      const want =
+        cx === 1 && cy === 1
+          ? (style?.transform ?? (hasBaseTransform ? `scale(${baseScale})` : ''))
+          : `scale(${baseScale * cx}, ${baseScale * cy})`
+      if (el.style.transform !== want) el.style.transform = want
+    }
+    registerMountCanvasSync(frameId, sync)
+    sync()
+    return () => registerMountCanvasSync(frameId, null)
+  }, [register, frameId, baseScale, crop, hasBaseTransform, height, iframeH, iframeW, style?.transform, width])
+  const iframeStyle: CSSProperties = {
+    width: iframeW,
+    height: iframeH,
+    ...(counter !== null ? { zoom: counter } : null),
+    ...(hasBaseTransform ? { transform: `scale(${baseScale})` } : null),
+    transformOrigin: '0 0',
+    ...style,
+  }
   return (
     <>
       {/* always the iframe's parent, so the iframe never moves or reloads across selection or V/H tool switches.

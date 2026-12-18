@@ -256,12 +256,9 @@ export interface MountFrameState {
   buildId?: string | null
   /** bumped by the toolbar's Refresh: the mount reloads even when its build has not moved */
   reloadNonce?: number
-  /**
-   * the crop the layout uses: the one the mount has drawn (RC-52), moved in the mount's own animation frame that draws
-   * it; for a mount window that cannot be watched, the one last posted. Written only by the crop controller.
-   */
+  /** layout crop: the one the mount has drawn (RC-52), or last posted if unwatched. Written only by the crop controller. */
   appliedCrop: MountViewportCrop | null
-  /** a crop posted to the mount and not drawn yet: the iframe already has room for it, outside the wrapper's clip */
+  /** crop posted and not drawn yet: iframe already has room for it outside the wrapper clip */
   pendingCrop: MountViewportCrop | null
   /** the controller wants this frame cropped but the 48 MP budget has no room: the frame falls back to server tiles */
   cropDenied: boolean
@@ -1278,15 +1275,17 @@ function wireCrop(c: MountViewportCrop): MountViewportCrop {
   return out
 }
 
-/**
- * Post a crop (or null) and record it as the sent one. False when the mount has no window. The layout moves to it when
- * the mount draws it (`handOverCrop`), or at once when the mount's frames cannot be watched.
- */
+/** Post a crop (or null) and record it as sent; layout moves when the mount draws it, or at once if unwatched. */
 function postCrop(frameId: string, rec: CropRecord, crop: MountViewportCrop | null): boolean {
   const watched = watchMountFrames(frameId)
+  if (watched && needsCanvasGrowthWait(frameId, crop)) {
+    rec.sent = crop
+    handOverCrop(frameId, crop, true)
+    return true
+  }
   if (!sendToMount(frameId, { type: 'host:setViewportCrop', crop })) return false
   rec.sent = crop
-  if (watched) handOverCrop(frameId, crop)
+  if (watched) handOverCrop(frameId, crop, false)
   else {
     dropHandover(frameId)
     useStore.getState().patchMountFrame(frameId, { appliedCrop: crop, pendingCrop: null })
@@ -1294,34 +1293,103 @@ function postCrop(frameId: string, rec: CropRecord, crop: MountViewportCrop | nu
   return true
 }
 
-/* ---- crop hand-over (RC-52): the layout moves to a crop in the mount's own animation frame that draws it ----
-   The mount reads a posted crop a task later and draws it in an animation frame of its own (Compose recomposes and
-   paints in requestAnimationFrame), while the host used to move the layout at once: for a frame or more the old picture
-   sat at the new crop's place and scale, which is the jump while zooming. A same-origin mount window is watched
-   instead: its message listener notes the crop it received, and right after the first frame callback of the mount that
-   runs once it has it, in that same frame, the layout takes that crop. */
+/* ---- crop hand-over (RC-52): align layout, crop draw and canvas backing-store resize ---- */
 
-/** The layout moves anyway this long after a post with no mount frame (a stalled, hidden or throttled mount). */
+/** Fallback timeout when a watched mount never draws (stalled, hidden or throttled). */
 export const CROP_HANDOVER_MAX_MS = 1000
+/** Max time a growing crop waits for a canvas backing buffer to resize before posting anyway. */
+export const CROP_RESIZE_WAIT_MS = 150
 
-interface CropHandover {
-  /** the crop last posted */
+type CropHandover = {
   posted: MountViewportCrop | null
-  /** the crop the mount last received that the layout does not show yet; undefined when there is none */
   received: MountViewportCrop | null | undefined
+  awaitResize: boolean
+  resizeTimer: ReturnType<typeof setTimeout> | null
   timer: ReturnType<typeof setTimeout>
 }
+type WatchEntry = { frameId: string; canvas: HTMLCanvasElement | null; observer: MutationObserver | null }
 
 const handovers = new Map<string, CropHandover>()
-/** set on a watched mount window (its current document): the frame it belongs to */
+const canvasSyncCallbacks = new Map<string, () => void>()
 const WATCH = Symbol('doop-crop-watch')
-type WatchedWindow = Window & { [WATCH]?: { frameId: string } }
+type WatchedWindow = Window & { [WATCH]?: WatchEntry }
 
-/**
- * Watch the frame's mount window (once per document, the hooks go with a reload): its message listener and its
- * requestAnimationFrame, which runs the hand-over after the mount's own callback. False for a window this page cannot
- * reach (another origin) or one without those (a test double): its layout moves at post time, as before RC-52.
- */
+const clearHandoverTimers = (h: CropHandover) => {
+  clearTimeout(h.timer)
+  if (h.resizeTimer) clearTimeout(h.resizeTimer)
+}
+
+function findMountCanvas(root: Document | ShadowRoot | null | undefined): HTMLCanvasElement | null {
+  if (!root) return null
+  try {
+    const hit = root.querySelector('canvas')
+    if (hit) return hit
+    for (const el of root.querySelectorAll('*')) {
+      const nested = el.shadowRoot ? findMountCanvas(el.shadowRoot) : null
+      if (nested) return nested
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+/** Ratio between a mount `<canvas>` backing buffer (CSS px) and its CSS box, or `{ x: 1, y: 1 }` when matched. */
+export function computeCanvasScaleCompensation(
+  win: Window | null | undefined,
+  cached?: HTMLCanvasElement | null,
+): { x: number; y: number; canvas: HTMLCanvasElement | null; bufW: number; bufH: number } {
+  const none = { x: 1, y: 1, canvas: null, bufW: 0, bufH: 0 }
+  try {
+    const canvas = cached?.isConnected ? cached : findMountCanvas(win?.document)
+    if (!win || !canvas || canvas.width <= 0 || canvas.height <= 0) return { ...none, canvas: canvas ?? null }
+    const dpr = typeof win.devicePixelRatio === 'number' && win.devicePixelRatio > 0 ? win.devicePixelRatio : 1
+    const [bufW, bufH, cssW, cssH] = [canvas.width / dpr, canvas.height / dpr, canvas.clientWidth, canvas.clientHeight]
+    if (cssW <= 0 || cssH <= 0) return { x: 1, y: 1, canvas, bufW, bufH }
+    const x = Math.abs(bufW - cssW) <= 1 ? 1 : bufW / cssW
+    const y = Math.abs(bufH - cssH) <= 1 ? 1 : bufH / cssH
+    return { x, y, canvas, bufW, bufH }
+  } catch {
+    return none
+  }
+}
+
+export function registerMountCanvasSync(frameId: string, sync: (() => void) | null) {
+  if (sync) canvasSyncCallbacks.set(frameId, sync)
+  else canvasSyncCallbacks.delete(frameId)
+}
+
+const canvasFitsCrop = (bufW: number, bufH: number, c: MountViewportCrop) =>
+  bufW >= Math.round(c.width * c.scale) - 1 && bufH >= Math.round(c.height * c.scale) - 1
+
+function observeMountCanvas(win: WatchedWindow, entry: WatchEntry) {
+  if (entry.canvas?.isConnected) return
+  const canvas = findMountCanvas(win.document)
+  if (!canvas || canvas === entry.canvas) return
+  entry.observer?.disconnect()
+  entry.canvas = canvas
+  entry.observer =
+    typeof MutationObserver === 'function' ? new MutationObserver(() => onMountCanvasChange(entry.frameId)) : null
+  entry.observer?.observe(canvas, { attributes: true, attributeFilter: ['width', 'height'] })
+}
+
+function flushResizedCrop(frameId: string, h: CropHandover) {
+  if (handovers.get(frameId) !== h || !h.awaitResize) return
+  h.awaitResize = false
+  if (h.resizeTimer) clearTimeout(h.resizeTimer)
+  h.resizeTimer = null
+  sendToMount(frameId, { type: 'host:setViewportCrop', crop: h.posted })
+}
+
+function onMountCanvasChange(frameId: string) {
+  canvasSyncCallbacks.get(frameId)?.()
+  const h = handovers.get(frameId)
+  if (!h?.awaitResize || !h.posted) return
+  const win = windows.get(frameId) as WatchedWindow | undefined
+  const { bufW, bufH } = computeCanvasScaleCompensation(win, win?.[WATCH]?.canvas)
+  if (canvasFitsCrop(bufW, bufH, h.posted)) flushResizedCrop(frameId, h)
+}
+
 function watchMountFrames(frameId: string): boolean {
   const win = windows.get(frameId) as WatchedWindow | undefined
   if (!win) return false
@@ -1329,39 +1397,47 @@ function watchMountFrames(frameId: string): boolean {
     const known = win[WATCH]
     if (known) {
       known.frameId = frameId
+      observeMountCanvas(win, known)
       return true
     }
     const raf = win.requestAnimationFrame
     if (typeof raf !== 'function' || typeof win.addEventListener !== 'function') return false
-    const entry = { frameId }
+    const entry: WatchEntry = { frameId, canvas: null, observer: null }
     win.addEventListener('message', (event: MessageEvent) => {
       const d = event.data as { protocol?: unknown; type?: unknown; crop?: MountViewportCrop | null } | null
-      if (!d || d.protocol !== MOUNT_PROTOCOL || d.type !== 'host:setViewportCrop') return
-      const h = handovers.get(entry.frameId)
-      if (h) h.received = d.crop ?? null
+      const h =
+        d?.protocol === MOUNT_PROTOCOL && d.type === 'host:setViewportCrop' ? handovers.get(entry.frameId) : null
+      if (h) h.received = d!.crop ?? null
     })
-    /* a mount frame that runs once the crop has arrived draws it (Compose reads the crop when the frame composes,
-       whenever the frame was asked for), so the layout follows right after the callback, in the same frame */
     win.requestAnimationFrame = (callback: FrameRequestCallback) =>
       raf.call(win, (time: number) => {
         try {
           callback(time)
         } finally {
+          observeMountCanvas(win, entry)
           settleHandover(entry.frameId)
+          onMountCanvasChange(entry.frameId)
         }
       })
     win[WATCH] = entry
+    observeMountCanvas(win, entry)
     return true
   } catch {
     return false
   }
 }
 
-function handOverCrop(frameId: string, crop: MountViewportCrop | null) {
+function needsCanvasGrowthWait(frameId: string, crop: MountViewportCrop | null): boolean {
+  if (!crop || !useStore.getState().mountFrames[frameId]) return false
+  const win = windows.get(frameId) as WatchedWindow | undefined
+  const { canvas, bufW, bufH } = computeCanvasScaleCompensation(win, win?.[WATCH]?.canvas)
+  return Boolean(canvas && bufW > 0 && bufH > 0 && !canvasFitsCrop(bufW, bufH, crop))
+}
+
+function handOverCrop(frameId: string, crop: MountViewportCrop | null, awaitResize = false) {
   const st = useStore.getState().mountFrames[frameId]
   const prev = handovers.get(frameId)
-  if (prev) clearTimeout(prev.timer)
-  /* back to the crop the layout shows, with nothing else on its way: nothing to hand over */
+  if (prev) clearHandoverTimers(prev)
   if (!st || (!prev && sameMountViewportCrop(st.appliedCrop, crop))) {
     handovers.delete(frameId)
     if (st?.pendingCrop) useStore.getState().patchMountFrame(frameId, { pendingCrop: null })
@@ -1370,25 +1446,26 @@ function handOverCrop(frameId: string, crop: MountViewportCrop | null) {
   const h: CropHandover = {
     posted: crop,
     received: prev?.received,
+    awaitResize,
+    resizeTimer: null,
     timer: setTimeout(() => {
       if (handovers.get(frameId) !== h) return
-      handovers.delete(frameId)
+      dropHandover(frameId)
       useStore.getState().patchMountFrame(frameId, { appliedCrop: h.posted, pendingCrop: null })
     }, CROP_HANDOVER_MAX_MS),
   }
+  if (awaitResize) h.resizeTimer = setTimeout(() => flushResizedCrop(frameId, h), CROP_RESIZE_WAIT_MS)
   handovers.set(frameId, h)
   useStore.getState().patchMountFrame(frameId, { pendingCrop: crop })
 }
 
-/** Right after a mount frame callback: the layout takes the crop the mount has drawn in it. */
 function settleHandover(frameId: string) {
   const h = handovers.get(frameId)
   if (!h || h.received === undefined) return
   const drawn = h.received
   h.received = undefined
-  if (sameMountViewportCrop(drawn, h.posted)) {
-    clearTimeout(h.timer)
-    handovers.delete(frameId)
+  if (!h.awaitResize && sameMountViewportCrop(drawn, h.posted)) {
+    dropHandover(frameId)
     useStore.getState().patchMountFrame(frameId, { appliedCrop: drawn, pendingCrop: null })
   } else useStore.getState().patchMountFrame(frameId, { appliedCrop: drawn })
 }
@@ -1396,7 +1473,7 @@ function settleHandover(frameId: string) {
 function dropHandover(frameId: string) {
   const h = handovers.get(frameId)
   if (!h) return
-  clearTimeout(h.timer)
+  clearHandoverTimers(h)
   handovers.delete(frameId)
 }
 
@@ -1528,6 +1605,15 @@ function runLease(frameId: string, rec: CropRecord, lease: CropLease) {
 
 /** The frame's window changed or reloaded (also for the same `WindowProxy`): the crop state starts over. */
 export function registerMountWindow(frameId: string, win: Window | null): void {
+  const prev = windows.get(frameId) as WatchedWindow | undefined
+  if (prev && prev !== win) {
+    try {
+      prev[WATCH]?.observer?.disconnect()
+      if (prev[WATCH]) prev[WATCH] = { frameId, canvas: null, observer: null }
+    } catch {
+      /* cross-origin or detached */
+    }
+  }
   if (win) windows.set(frameId, win)
   else windows.delete(frameId)
   resetCropController(frameId)
@@ -2190,8 +2276,9 @@ export function resetMountBridgeForTests(): void {
   pendingSnapshots.clear()
   for (const id of [...cropRecords.keys()]) resetCropController(id)
   cropRecords.clear()
-  for (const h of handovers.values()) clearTimeout(h.timer)
+  for (const h of handovers.values()) clearHandoverTimers(h)
   handovers.clear()
+  canvasSyncCallbacks.clear()
   reqCounter = 0
   useMountDrafts.getState().reset()
 }
