@@ -1,0 +1,50 @@
+name: SDTD Gate Pack
+description: Model-free cross-lab PASS verification (xlab-verify) and production LOC budget (loc-budget <= 300)
+
+inputs:
+  base-sha:
+    description: PR base commit SHA (trusted checker source and merge-base anchor)
+    required: true
+  head-sha:
+    description: PR head commit SHA
+    required: true
+  repo:
+    description: GitHub repository (owner/name)
+    required: true
+  pr-number:
+    description: Pull request number
+    required: true
+  max-loc:
+    description: Maximum production additions + deletions allowed
+    required: false
+    default: '300'
+  proof-file:
+    description: Path to trusted cross-lab PASS attestation JSON (empty fails closed)
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Run loc-budget and xlab-verify
+      shell: bash
+      env:
+        BASE_SHA: ${{ inputs.base-sha }}
+        HEAD_SHA: ${{ inputs.head-sha }}
+        REPO: ${{ inputs.repo }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+        MAX_LOC: ${{ inputs.max-loc }}
+        PROOF_FILE: ${{ inputs.proof-file }}
+      run: |
+        set -euo pipefail
+        work="$(mktemp -d "${RUNNER_TEMP:-/tmp}/sdtd-gate-XXXXXX")"
+        trap 'rm -rf "$work"' EXIT
+        for name in loc-budget.mjs xlab-verify.mjs; do
+          if git cat-file -e "$BASE_SHA:scripts/ci/$name" 2>/dev/null; then
+            git show "$BASE_SHA:scripts/ci/$name" > "$work/$name"
+          else
+            cp "scripts/ci/$name" "$work/$name"
+          fi
+        done
+        node "$work/loc-budget.mjs" --base "$BASE_SHA" --head "$HEAD_SHA" --max-loc "$MAX_LOC"
+        node "$work/xlab-verify.mjs" "$PROOF_FILE" "$REPO" "$PR_NUMBER" "$HEAD_SHA"
