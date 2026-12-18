@@ -790,7 +790,10 @@ function ProtoScreen({
             first = false
             latest.current.onReady(key)
           }
-        } else if (data.type === 'doop:proto-action' || data.type === 'doop:proto-release' || data.type === 'doop:esc')
+        } else if (
+          !first &&
+          (data.type === 'doop:proto-action' || data.type === 'doop:proto-release' || data.type === 'doop:esc')
+        )
           latest.current.onMessage(data)
         return
       }
@@ -841,12 +844,16 @@ function ProtoScreen({
     iframe.contentWindow?.postMessage({ type: 'doop:proto', on: interactive, reqId }, '*')
   }, [shown, interactive])
 
+  const isReady = !!mountSrc && mountEntry?.src === mountSrc && mountEntry.state === 'ready'
+  useLayoutEffect(() => {
+    if (mountIframeRef.current) mountIframeRef.current.inert = !isReady
+  }, [isReady, mountSrc])
+
   if (!frame || !layout) return <div className="text-body text-code-ink/70">{t('panels.protoDeleted')}</div>
 
   const { width, height, scale } = layout
   const box: CSSProperties = { width: Math.round(width * scale), height: Math.round(height * scale) }
   if (mountSrc) {
-    const isReady = mountEntry?.src === mountSrc && mountEntry.state === 'ready'
     return (
       <div className={`relative overflow-hidden ${isReady ? 'bg-white' : 'bg-sub'}`} style={box}>
         <iframe
@@ -856,7 +863,9 @@ function ProtoScreen({
           title={frame.name}
           src={mountSrc}
           sandbox="allow-scripts allow-same-origin allow-forms"
-          className={`block border-none ${isReady ? 'bg-white opacity-100' : 'bg-sub opacity-0'}`}
+          tabIndex={isReady ? undefined : -1}
+          aria-hidden={!isReady || undefined}
+          className={`block border-none ${isReady ? 'bg-white opacity-100' : 'pointer-events-none bg-sub opacity-0'}`}
           onLoad={(e) => {
             try {
               if (mountDocumentIsError(e.currentTarget.contentDocument))

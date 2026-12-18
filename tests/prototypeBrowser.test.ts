@@ -569,25 +569,55 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
   })
 
   const mountSel = '[data-prototype-player] iframe[data-testid="neutral-extension-mount"]'
-  const startDailyMount = async (query = '', extraFrames: Frame[] = []) => {
-    const daily: Frame = {
-      ...frame('daily', ''),
-      name: 'Daily Check-in',
-      width: 375,
-      height: 810,
-      html: `<!doctype html><html><head><meta name="doop-extension-mount" content="${fixtureUrl('neutralMountPage.html')}${query}"></head><body></body></html>`,
-    }
-    await page.setViewport({ width: 1440, height: 813, deviceScaleFactor: 2 })
+  const navDetail = {
+    type: 'doop:proto-action',
+    interaction: { action: 'navigate', target: 'detail', transition: 'instant', duration: 0 },
+  }
+  const deskVp = { width: 1440, height: 813, deviceScaleFactor: 2 }
+  const startDailyMount = async (query = '') => {
+    const html = `<!doctype html><html><head><meta name="doop-extension-mount" content="${fixtureUrl('neutralMountPage.html')}${query}"></head><body></body></html>`
+    const detailHtml =
+      '<div style="height:100vh;background:#1d3557"><button id="back" data-doop-on="click" data-doop-action="back">Back</button></div>'
+    const canvas = {
+      ...CANVAS,
+      frames: [
+        { ...frame('daily', ''), name: 'Daily Check-in', width: 375, height: 810, html },
+        { ...frame('detail', detailHtml, 500), width: 375, height: 810 },
+      ],
+    } as never
+    await page.setViewport(deskVp)
+    await page.evaluate((c) => {
+      localStorage.setItem('doop:proto-scaling', 'fit')
+      ;(window as unknown as Fixture).seed(c)
+      ;(window as unknown as Fixture).play('daily')
+    }, canvas)
+  }
+  const reopenDaily = async () => {
+    await page.waitForFunction(() => (window as unknown as Fixture).playerClosed)
     await page.evaluate(
-      (c) => {
-        ;(window as unknown as Fixture).seed(c)
-        localStorage.setItem('doop:proto-scaling', 'fit')
-        ;(window as unknown as Fixture).play('daily')
-      },
-      { ...CANVAS, frames: [daily, ...extraFrames] } as never,
+      () => (((window as unknown as Fixture).playerClosed = false), (window as unknown as Fixture).play('daily')),
     )
   }
-
+  const wireMount = async (styled: boolean) => {
+    const mount = (await (await page.waitForSelector(mountSel))!.contentFrame())!
+    await mount.waitForSelector('#cta')
+    await mount.evaluate(
+      (msg, paint) => {
+        if (paint) {
+          document.documentElement.style.cssText = document.body.style.cssText =
+            'margin:0;width:100%;height:100%;overflow:hidden;background:#1e3a5f'
+          document.getElementById('root')!.style.cssText =
+            'position:relative;width:100%;height:100%;background:linear-gradient(#2b2448,#1d3557,#264653);box-sizing:border-box;border:6px solid #e63946'
+          document.getElementById('cta')!.style.cssText =
+            'position:absolute;left:16px;right:16px;bottom:20px;top:auto;width:auto;height:52px;background:#f4a261;border:0'
+        }
+        document.getElementById('cta')!.onclick = () => window.parent.postMessage(msg, '*')
+      },
+      navDetail,
+      styled,
+    )
+    return mount
+  }
   async function pickScaling(label: string) {
     await page.click('[aria-label="Scaling"]')
     await page.waitForSelector('[data-proto-menu]')
@@ -601,76 +631,36 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
   }
 
   it('renders a 375×810 mounted screen without blank clipping across 3 full cycles of modes, navigation, resize and reopen (RC-53)', async () => {
-    const detailFrame: Frame = {
-      ...frame(
-        'detail',
-        `<div style="height:100vh;background:#1d3557"><button id="back" data-doop-on="click" data-doop-action="back">Back</button></div>`,
-        500,
-      ),
-      width: 375,
-      height: 810,
-    }
-    const decorateMount = async () => {
-      const mount = (await (await page.waitForSelector(mountSel))!.contentFrame())!
-      await mount.waitForSelector('#cta')
-      await mount.evaluate(() => {
-        document.documentElement.style.cssText = document.body.style.cssText =
-          'margin:0;width:100%;height:100%;overflow:hidden;background:#1e3a5f'
-        document.getElementById('root')!.style.cssText =
-          'position:relative;width:100%;height:100%;background:linear-gradient(#2b2448,#1d3557,#264653);box-sizing:border-box;border:6px solid #e63946'
-        const cta = document.getElementById('cta')!
-        cta.style.cssText =
-          'position:absolute;left:16px;right:16px;bottom:20px;top:auto;width:auto;height:52px;background:#f4a261;border:0'
-        const msg = {
-          type: 'doop:proto-action',
-          interaction: { action: 'navigate', target: 'detail', transition: 'instant', duration: 0 },
-        }
-        cta.onclick = () => window.parent.postMessage(msg, '*')
-      })
-    }
     const expectPainted = async (frameId = 'daily') => {
       const clip = await page.$eval(`[data-proto-screen="${frameId}"]`, (s) => {
         const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
         const r = s.firstElementChild!.getBoundingClientRect()
         const x = Math.max(0, Math.round(Math.max(p.left, r.left)))
         const y = Math.max(0, Math.round(Math.max(p.top, r.top)))
-        return {
-          x,
-          y,
-          width: Math.round(Math.min(p.right, r.right)) - x,
-          height: Math.round(Math.min(p.bottom, r.bottom)) - y,
-        }
+        const width = Math.round(Math.min(p.right, r.right)) - x
+        const height = Math.round(Math.min(p.bottom, r.bottom)) - y
+        return { x, y, width, height }
       })
-      const raw = await sharp(await page.screenshot({ clip }))
-        .ensureAlpha()
-        .raw()
-        .toBuffer()
+      const png = await page.screenshot({ clip })
+      const raw = await sharp(png).ensureAlpha().raw().toBuffer()
       let white = 0
       for (let i = 0; i < raw.length; i += 36) if (raw[i]! >= 250 && raw[i + 1]! >= 250 && raw[i + 2]! >= 250) white++
       expect(raw.length ? white / Math.ceil(raw.length / 36) : 1).toBeLessThan(0.05)
     }
 
     try {
-      await startDailyMount('', [detailFrame])
-      await decorateMount()
-      /* 3 full cycles: all 5 scaling modes, click navigation to Detail & back, portrait↔landscape resize, reopen */
+      await startDailyMount()
+      await wireMount(true)
       for (let cycle = 0; cycle < 3; cycle++) {
         await pickScaling('Fit width and height')
-        expect(
-          await page.$eval('[data-proto-screen="daily"]', (s) => {
-            const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
-            const b = s.firstElementChild!.getBoundingClientRect()
-            const f = s.querySelector('iframe')!.getBoundingClientRect()
-            return (
-              b.left >= p.left &&
-              b.top >= p.top &&
-              b.right <= p.right + 1 &&
-              b.bottom <= p.bottom + 1 &&
-              Math.abs(f.width - b.width) <= 2 &&
-              Math.abs(f.height - b.height) <= 2
-            )
-          }),
-        ).toBe(true)
+        const fit = await page.$eval('[data-proto-screen="daily"]', (s) => {
+          const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
+          const b = s.firstElementChild!.getBoundingClientRect()
+          const f = s.querySelector('iframe')!.getBoundingClientRect()
+          const inside = b.left >= p.left && b.top >= p.top && b.right <= p.right + 1 && b.bottom <= p.bottom + 1
+          return inside && Math.abs(f.width - b.width) <= 2 && Math.abs(f.height - b.height) <= 2
+        })
+        expect(fit).toBe(true)
         await expectPainted()
 
         await pickScaling('Fit width')
@@ -679,13 +669,10 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
           s.scrollTo(0, s.scrollHeight)
           const b = s.firstElementChild!.getBoundingClientRect()
           const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
-          return {
-            scrolled: s.scrollTop > 0 && Math.abs(b.bottom - p.bottom) <= 2,
-            x: b.left + b.width / 2,
-            y: b.top + b.height * ((810 - 46) / 810),
-          }
+          const ok = s.scrollTop > 0 && Math.abs(b.bottom - p.bottom) <= 2
+          return { ok, x: b.left + b.width / 2, y: b.top + b.height * ((810 - 46) / 810) }
         })
-        expect(cta.scrolled).toBe(true)
+        expect(cta.ok).toBe(true)
         await sleep(50)
         await expectPainted()
 
@@ -694,49 +681,40 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
         const detail = await screen('detail')
         await expectPainted('detail')
         await clickUntil(detail, '#back', async () => (await current()) === 'Daily Check-in')
-        await decorateMount()
+        await wireMount(true)
         await sleep(50)
         await expectPainted()
 
         await pickScaling('Fill screen')
-        expect(
-          await page.$eval('[data-proto-screen="daily"]', (s) => {
-            const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
-            const b = s.firstElementChild!.getBoundingClientRect()
-            return b.width >= p.width && b.height >= p.height && b.top < p.top
-          }),
-        ).toBe(true)
+        const fill = await page.$eval('[data-proto-screen="daily"]', (s) => {
+          const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
+          const b = s.firstElementChild!.getBoundingClientRect()
+          return b.width >= p.width && b.height >= p.height && b.top < p.top
+        })
+        expect(fill).toBe(true)
         await expectPainted()
-        for (const [mode, box] of [
+        const fixed = [
           ['Actual size (100%)', [375, 810]],
           ['Responsive', [1440, 813]],
-        ] as const) {
+        ] as const
+        for (const [mode, box] of fixed) {
           await pickScaling(mode)
-          expect(
-            await page.$eval('[data-proto-screen="daily"] > div', (el) => {
-              const r = el.getBoundingClientRect()
-              return [Math.round(r.width), Math.round(r.height)]
-            }),
-          ).toEqual(box)
+          const got = await page.$eval('[data-proto-screen="daily"] > div', (el) => {
+            const r = el.getBoundingClientRect()
+            return [Math.round(r.width), Math.round(r.height)]
+          })
+          expect(got).toEqual(box)
           await expectPainted()
         }
         await pickScaling('Fill screen')
-        for (const vp of [
-          { width: 375, height: 810, deviceScaleFactor: 2 },
-          { width: 1440, height: 813, deviceScaleFactor: 2 },
-        ]) {
+        for (const vp of [{ width: 375, height: 810, deviceScaleFactor: 2 }, deskVp]) {
           await page.setViewport(vp)
           await sleep(60)
           await expectPainted()
         }
         await page.click('[aria-label="Exit prototype"]')
-        await page.waitForFunction(() => (window as unknown as Fixture).playerClosed)
-        await page.evaluate(() => {
-          const w = window as unknown as Fixture
-          w.playerClosed = false
-          w.play('daily')
-        })
-        await decorateMount()
+        await reopenDaily()
+        await wireMount(true)
         await sleep(50)
         await expectPainted()
       }
@@ -745,37 +723,50 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     }
   })
 
-  it('keeps viewport-centered loading feedback visible across Fit to Fit width while a mount boots (RC-53)', async () => {
+  it('keeps hidden booting mounts inert and loading feedback centered until mount:ready (RC-53)', async () => {
     try {
       await startDailyMount('?neverReady=1')
-      const mount = (await (await page.waitForSelector(mountSel))!.contentFrame())!
-      await mount.waitForSelector('#root')
-      for (const mode of [null, 'Fit width', 'Fill screen'] as const) {
+      const firstMount = await wireMount(false)
+      const ctaPt = await page.$eval('[data-proto-screen="daily"] > div', (el) => {
+        const r = el.getBoundingClientRect()
+        return { x: r.left + r.width * (100 / 375), y: r.top + r.height * (144 / 810) }
+      })
+      /* hidden control clicks and premature mount actions must not navigate before mount:ready */
+      expect(await page.$eval(mountSel, (el) => (el as HTMLIFrameElement).inert)).toBe(true)
+      await page.mouse.click(ctaPt.x, ctaPt.y)
+      await firstMount.evaluate((msg) => window.parent.postMessage(msg, '*'), navDetail)
+      await sleep(80)
+      expect(await current()).toBe('Daily Check-in')
+      for (const mode of [null, 'Fit width', 'Fill screen', 'Fit width and height'] as const) {
         if (mode) await pickScaling(mode)
-        expect(
-          await page.$eval('[data-testid="proto-mount-loading"]', (el) => {
-            const l = (el.firstElementChild ?? el).getBoundingClientRect()
-            const vp = el.closest('[data-prototype-player]')!.getBoundingClientRect()
-            return (
-              (el.textContent ?? '').includes('Loading') &&
-              l.width > 0 &&
-              l.left >= vp.left &&
-              l.top >= vp.top &&
-              l.right <= vp.right &&
-              l.bottom <= vp.bottom &&
-              Math.abs(l.top + l.height / 2 - (vp.top + vp.height / 2)) < 20
-            )
-          }),
-        ).toBe(true)
+        const centered = await page.$eval('[data-testid="proto-mount-loading"]', (el) => {
+          const l = (el.firstElementChild ?? el).getBoundingClientRect()
+          const vp = el.closest('[data-prototype-player]')!.getBoundingClientRect()
+          const ok = l.width > 0 && l.left >= vp.left && l.top >= vp.top && l.right <= vp.right && l.bottom <= vp.bottom
+          return (
+            ok &&
+            (el.textContent ?? '').includes('Loading') &&
+            Math.abs(l.top + l.height / 2 - (vp.top + vp.height / 2)) < 20
+          )
+        })
+        expect(centered).toBe(true)
       }
-      await mount.evaluate(() =>
-        window.parent.postMessage(
-          { protocol: 'doop-mount/v1', type: 'mount:ready', preview: 'fixture', viewport: { width: 375, height: 810 } },
-          '*',
-        ),
-      )
+      /* Escape still closes the player while a mount is loading; reopening stays inert until mount:ready */
+      await page.keyboard.press('Escape')
+      await reopenDaily()
+      const mount = await wireMount(false)
+      const readyMsg = {
+        protocol: 'doop-mount/v1',
+        type: 'mount:ready',
+        preview: 'fixture',
+        viewport: { width: 375, height: 810 },
+      }
+      await mount.evaluate((m) => window.parent.postMessage(m, '*'), readyMsg)
       await page.waitForFunction(() => !document.querySelector('[data-testid="proto-mount-loading"]'))
-      expect(await page.$eval(mountSel, (el) => getComputedStyle(el).opacity)).toBe('1')
+      const ready = await page.$eval(mountSel, (el) => [(el as HTMLIFrameElement).inert, getComputedStyle(el).opacity])
+      expect(ready).toEqual([false, '1'])
+      await page.mouse.click(ctaPt.x, ctaPt.y)
+      await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'DETAIL')
     } finally {
       await page.evaluate(() => localStorage.removeItem('doop:proto-scaling'))
     }
