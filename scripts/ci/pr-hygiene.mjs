@@ -14,6 +14,15 @@ const TEST_PATH_RE =
   /(^|\/)(tests?|__tests__)\/|(^|\/)src\/(test|androidTest|androidHostTest|commonTest|jvmTest|wasmJsTest)\/|\.(test|spec)\.[a-z0-9]+$|Test\.(kt|java)$|_test\.(go|py)$|(^|\/)test_[^/]+\.py$/
 const CODE_EXT_RE = /\.(ts|tsx|js|jsx|mjs|cjs|kt|kts|java|py|go|rs|sh)$/
 const NON_PROD_RE = /^(\.claude\/|\.github\/|docs\/)|(^|\/)(settings|build)\.gradle\.kts$/
+const VALUE_FLAGS = {
+  '--pr': 'prFile',
+  '--title': 'title',
+  '--body': 'body',
+  '--body-file': 'bodyFile',
+  '--stats': 'statsFile',
+  '--base': 'base',
+  '--head': 'head',
+}
 
 function liveLines(body) {
   const text = String(body ?? '')
@@ -42,11 +51,49 @@ export function isCodeFile(p) {
   return !isTestFile(norm) && !isLockfile(norm) && !NON_PROD_RE.test(norm) && CODE_EXT_RE.test(norm)
 }
 
-export function parseIssueRefs(body) {
-  const clean = liveLines(body).join('\n')
+export function parseIssueRefs(body, title = '') {
+  const clean = [String(title ?? ''), ...liveLines(body)].join('\n')
   const partOf = [...new Set([...clean.matchAll(PART_OF_RE)].map((m) => m[1].toUpperCase()))]
   const closes = [...clean.matchAll(CLOSES_RE)].map((m) => ({ verb: m[1], key: m[2].toUpperCase() }))
   return { partOf, closes }
+}
+
+export function parseStatsJson(raw) {
+  const text = String(raw ?? '').trim()
+  if (!text) return []
+  try {
+    const parsed = JSON.parse(text)
+    return Array.isArray(parsed) ? parsed : [parsed]
+  } catch {
+    const out = []
+    let [depth, inStr, esc, start, lastEnd, chunks] = [0, false, false, -1, 0, 0]
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i]
+      if (inStr) {
+        if (esc) esc = false
+        else if (ch === '\\') esc = true
+        else if (ch === '"') inStr = false
+      } else if (ch === '"') inStr = true
+      else if (ch === '[' || ch === '{') {
+        if (depth === 0) {
+          if (text.slice(lastEnd, i).trim()) throw new Error('Invalid stats JSON')
+          start = i
+        }
+        depth++
+      } else if (ch === ']' || ch === '}') {
+        if (--depth < 0) throw new Error('Invalid stats JSON')
+        if (depth === 0 && start !== -1) {
+          const item = JSON.parse(text.slice(start, i + 1))
+          out.push(...(Array.isArray(item) ? item : [item]))
+          lastEnd = i + 1
+          start = -1
+          chunks++
+        }
+      }
+    }
+    if (depth !== 0 || chunks === 0 || text.slice(lastEnd).trim()) throw new Error('Invalid stats JSON')
+    return out
+  }
 }
 
 export function parseNumstat(raw) {
@@ -66,11 +113,8 @@ export function parseNumstat(raw) {
 }
 
 export function gitDiffStats(base, head = 'HEAD', cwd = process.cwd()) {
-  const out = execFileSync('git', ['diff', '--numstat', '--no-renames', `${base}...${head}`], {
-    cwd,
-    encoding: 'utf8',
-  })
-  return parseNumstat(out)
+  const args = ['diff', '--numstat', '--no-renames', `${base}...${head}`]
+  return parseNumstat(execFileSync('git', args, { cwd, encoding: 'utf8' }))
 }
 
 export function evaluatePrHygiene({
@@ -84,34 +128,24 @@ export function evaluatePrHygiene({
 } = {}) {
   const errors = []
   const warnings = []
+  const pushErr = (code, message) => errors.push({ code, message })
   const protectedSet = new Set(protectedRoots.map((k) => String(k).trim().toUpperCase()).filter(Boolean))
-  const refs = parseIssueRefs(body)
+  const refs = parseIssueRefs(body, title)
   const cleanBody = liveLines(body).join('\n')
   const isStacked = multiPr || STACK_MULTI_RE.test(cleanBody) || STACK_MULTI_RE.test(title)
 
-  const keyMatches = [...String(title).matchAll(ISSUE_KEY_RE), ...cleanBody.matchAll(ISSUE_KEY_RE)]
-  if (keyMatches.length === 0) {
+  if ([...String(title).matchAll(ISSUE_KEY_RE), ...cleanBody.matchAll(ISSUE_KEY_RE)].length === 0) {
     warnings.push({ code: 'missing-issue-link', message: 'PR title/body has no issue key (e.g. RC-44).' })
   }
-
   for (const { verb, key } of refs.closes) {
     if (protectedSet.has(key)) {
-      errors.push({
-        code: 'closes-protected-root',
-        message: `Do not use "${verb} ${key}" on protected multi-PR root ${key}; use "Part of ${key}".`,
-      })
+      pushErr('closes-protected-root', `Do not use "${verb} ${key}" on protected root ${key}; use "Part of ${key}".`)
     }
     if (refs.partOf.includes(key)) {
-      errors.push({
-        code: 'closes-and-part-of-conflict',
-        message: `Conflicting refs for ${key}: both "Part of ${key}" and "${verb} ${key}" appear in PR body.`,
-      })
+      pushErr('closes-and-part-of-conflict', `Conflicting refs for ${key}: both "Part of" and "${verb}" appear.`)
     }
     if (isStacked) {
-      errors.push({
-        code: 'closes-multi-pr-slice',
-        message: `Stacked/multi-PR slice uses "${verb} ${key}"; use "Part of ${key}" instead.`,
-      })
+      pushErr('closes-multi-pr-slice', `Stacked/multi-PR slice uses "${verb} ${key}"; use "Part of ${key}".`)
     }
   }
 
@@ -122,10 +156,7 @@ export function evaluatePrHygiene({
   }))
   const logicalLoc = norm.filter((s) => !isLockfile(s.path)).reduce((sum, s) => sum + s.additions + s.deletions, 0)
   if (logicalLoc > maxLoc) {
-    const entry = {
-      code: 'diff-size',
-      message: `Logical diff is ${logicalLoc} LOC (exceeds <=${maxLoc} LOC Pstack target; split into stacked PRs).`,
-    }
+    const entry = { code: 'diff-size', message: `Logical diff is ${logicalLoc} LOC (exceeds <=${maxLoc} LOC target).` }
     if (strictSize) errors.push(entry)
     else warnings.push(entry)
   }
@@ -133,21 +164,15 @@ export function evaluatePrHygiene({
   const codeFiles = norm.filter((s) => isCodeFile(s.path)).map((s) => s.path)
   const testFiles = norm.filter((s) => isTestFile(s.path)).map((s) => s.path)
   if (codeFiles.length > 0 && testFiles.length === 0) {
-    errors.push({
-      code: 'missing-tests',
-      message: `Production code changed (${codeFiles.slice(0, 3).join(', ')}) without any accompanying test file.`,
-    })
+    pushErr('missing-tests', `Production code changed (${codeFiles.slice(0, 3).join(', ')}) without any test file.`)
   }
-
   return { ok: errors.length === 0, logicalLoc, maxLoc, codeFiles, testFiles, refs, errors, warnings }
 }
 
 export function formatReport(res) {
-  const status = res.ok ? 'PASS' : 'FAIL'
   const meta = `loc=${res.logicalLoc}/${res.maxLoc}, code=${res.codeFiles.length}, tests=${res.testFiles.length}`
-  const head = `pr-hygiene: ${status} (${meta})`
   return [
-    head,
+    `pr-hygiene: ${res.ok ? 'PASS' : 'FAIL'} (${meta})`,
     ...res.errors.map((e) => `  ERROR [${e.code}] ${e.message}`),
     ...res.warnings.map((w) => `  WARN  [${w.code}] ${w.message}`),
   ].join('\n')
@@ -161,22 +186,15 @@ const splitCsv = (v) =>
 
 function parseArgs(argv) {
   const opts = { head: 'HEAD', maxLoc: 400, strictSize: false, multiPr: false, json: false, protectedRoots: [] }
-  if (process.env.PR_HYGIENE_PROTECTED_ROOTS) {
-    opts.protectedRoots.push(...splitCsv(process.env.PR_HYGIENE_PROTECTED_ROOTS))
-  }
+  const envRoots = process.env.PR_HYGIENE_PROTECTED_ROOTS
+  if (envRoots) opts.protectedRoots.push(...splitCsv(envRoots))
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     const next = () => {
       if (i + 1 >= argv.length) throw new Error(`Missing value for ${arg}`)
       return argv[++i]
     }
-    if (arg === '--pr') opts.prFile = next()
-    else if (arg === '--title') opts.title = next()
-    else if (arg === '--body') opts.body = next()
-    else if (arg === '--body-file') opts.bodyFile = next()
-    else if (arg === '--stats') opts.statsFile = next()
-    else if (arg === '--base') opts.base = next()
-    else if (arg === '--head') opts.head = next()
+    if (arg in VALUE_FLAGS) opts[VALUE_FLAGS[arg]] = next()
     else if (arg === '--protected-roots') opts.protectedRoots.push(...splitCsv(next()))
     else if (arg === '--max-loc') {
       const n = Number.parseInt(next(), 10)
@@ -204,19 +222,11 @@ export function main(argv = process.argv.slice(2)) {
   if (opts.bodyFile) body = readFileSync(opts.bodyFile, 'utf8')
   if (opts.body !== undefined) body = opts.body
   const stats = opts.statsFile
-    ? JSON.parse(readFileSync(opts.statsFile, 'utf8'))
+    ? parseStatsJson(readFileSync(opts.statsFile, 'utf8'))
     : opts.base
       ? gitDiffStats(opts.base, opts.head)
       : []
-  const res = evaluatePrHygiene({
-    title,
-    body,
-    stats,
-    protectedRoots: opts.protectedRoots,
-    maxLoc: opts.maxLoc,
-    strictSize: opts.strictSize,
-    multiPr: opts.multiPr,
-  })
+  const res = evaluatePrHygiene({ title, body, stats, ...opts })
   const report = formatReport(res)
   console.log(opts.json ? JSON.stringify(res, null, 2) : report)
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${report}\n`)
