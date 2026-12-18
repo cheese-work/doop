@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
+import { generateKeyPairSync, sign } from 'node:crypto'
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -12,6 +13,10 @@ const LOC = join(ROOT, 'scripts', 'ci', 'loc-budget.mjs')
 const ACTION = join(ROOT, '.github', 'actions', 'sdtd-gate', 'action.yml')
 const [REPO, PR, SHA_A, SHA_B] = ['cheese-work/doop', '264', 'a'.repeat(40), 'b'.repeat(40)]
 
+const KEYS = generateKeyPairSync('ed25519')
+const OTHER_KEYS = generateKeyPairSync('ed25519')
+const PUB_PEM = KEYS.publicKey.export({ type: 'spki', format: 'pem' }).toString()
+
 const runNode = (script, args, cwd = ROOT) => spawnSync(process.execPath, [script, ...args], { cwd, encoding: 'utf8' })
 const withTemp = (fn) => {
   const dir = mkdtempSync(join(tmpdir(), 'sdtd-gate-'))
@@ -21,23 +26,39 @@ const withTemp = (fn) => {
     rmSync(dir, { recursive: true, force: true })
   }
 }
-const proof = (over = {}) => ({
-  source: 'multica-signed-attestation',
-  signed: true,
-  signature: 'ed25519:valid-fixture-sig',
-  repo: REPO,
-  pr: 264,
-  sha: SHA_A,
-  verdict: 'PASS',
-  authors: [{ actor: 'devpool-neon-high', lab: 'google', trusted: true }],
-  reviewer: { actor: 'producto', lab: 'openai', trusted: true },
-  ...over,
-})
-const runXlab = (p, target = [REPO, PR, SHA_A]) =>
+const norm = (s) => (typeof s === 'string' ? s.trim().toLowerCase() : '')
+const signProof = (p, privKey = KEYS.privateKey) => {
+  const payload = JSON.stringify([
+    p.source,
+    p.repo,
+    `${p.pr}`,
+    p.sha,
+    p.verdict,
+    (p.authors ?? []).map((a) => [norm(a.actor), a.lab]),
+    [norm(p.reviewer?.actor), p.reviewer?.lab],
+  ])
+  return { ...p, signature: sign(null, Buffer.from(payload), privKey).toString('base64') }
+}
+const proof = (over = {}, privKey = KEYS.privateKey) => {
+  const base = {
+    source: 'multica-signed-attestation',
+    repo: REPO,
+    pr: 264,
+    sha: SHA_A,
+    verdict: 'PASS',
+    authors: [{ actor: 'devpool-neon-high', lab: 'google', trusted: true }],
+    reviewer: { actor: 'producto', lab: 'openai', trusted: true },
+    ...over,
+  }
+  return 'signature' in over ? base : signProof(base, privKey)
+}
+const runXlab = (p, target = [REPO, PR, SHA_A], pubPem = PUB_PEM) =>
   withTemp((d) => {
     const f = join(d, 'p.json')
+    const k = join(d, 'pub.pem')
     writeFileSync(f, typeof p === 'string' ? p : JSON.stringify(p))
-    return runNode(XLAB, [f, ...target])
+    if (pubPem !== null) writeFileSync(k, pubPem)
+    return runNode(XLAB, pubPem === null ? [f, ...target] : [f, ...target, k])
   })
 const initRepo = (dir) => {
   const git = (...a) =>
@@ -67,7 +88,7 @@ const extractActionScript = () => {
 
 export const sdtdGateCases = [
   {
-    name: 'xlab-verify is <= 30 lines and passes valid signed cross-lab PASS',
+    name: 'xlab-verify is <= 30 lines and passes valid Ed25519-signed cross-lab PASS',
     run() {
       assert.ok(readFileSync(XLAB, 'utf8').trimEnd().split('\n').length <= 30)
       const ok = runXlab(proof())
@@ -85,9 +106,17 @@ export const sdtdGateCases = [
     },
   },
   {
-    name: 'xlab-verify rejects same-actor cross-lab, same-lab, unsigned, stale SHA, bot, and invalid proof',
+    name: 'xlab-verify rejects invalid/tampered/wrong-key signatures, same-actor, same-lab, stale SHA, and bots',
     run() {
+      const signed = proof()
+      const tampered = { ...signed, reviewer: { actor: 'other', lab: 'openai', trusted: true } }
       const bad = [
+        runXlab(proof({ signature: 'invalid' })),
+        runXlab(proof({ signature: '' })),
+        runXlab(proof({}, OTHER_KEYS.privateKey)),
+        runXlab(tampered),
+        runXlab(signed, [REPO, PR, SHA_A], null),
+        runXlab(signed, [REPO, PR, SHA_A], 'not-a-pem-key'),
         runXlab(
           proof({
             authors: [{ actor: 'Example', lab: 'google', trusted: true }],
@@ -104,8 +133,6 @@ export const sdtdGateCases = [
             reviewer: { actor: 'captain-lead', lab: 'anthropic', trusted: true },
           }),
         ),
-        runXlab(proof({ signed: false })),
-        runXlab(proof({ signature: '' })),
         runXlab(proof({ source: 'multica-attestation' })),
         runXlab(proof({ source: 'pr-body' })),
         runXlab(proof({ sha: SHA_B })),
@@ -118,7 +145,7 @@ export const sdtdGateCases = [
         runXlab(proof({ authors: [] })),
         runXlab('{bad'),
         runNode(XLAB, []),
-        runNode(XLAB, ['/nonexistent/p.json', REPO, PR, SHA_A]),
+        runNode(XLAB, ['/nonexistent/p.json', REPO, PR, SHA_A, '/nonexistent/k.pem']),
         runXlab(proof(), [REPO, PR, 'bad-sha']),
       ]
       for (const r of bad) {
@@ -163,7 +190,6 @@ export const sdtdGateCases = [
         git('commit', '-qm', '301')
         assert.equal(runNode(LOC, ['--base', 'base', '--head', 'HEAD']).status, 1)
 
-        // P1 regression: package named build under android/app/src/main/java must count as prod
         git('reset', '--hard', 'HEAD~1')
         write('android/app/src/main/java/design/doop/android/build/Release.kt', 301)
         git('add', '-A')
@@ -223,7 +249,7 @@ export const sdtdGateCases = [
     },
   },
   {
-    name: 'action.yml runs only trusted base checkers, rejects workspace proof fixtures, and cleans temp dir',
+    name: 'action.yml uses trusted base checkers, rejects invalid sigs and workspace proof/key, cleans temp dir',
     run() {
       assert.equal(existsSync(ACTION), true)
       const yml = readFileSync(ACTION, 'utf8')
@@ -238,7 +264,6 @@ export const sdtdGateCases = [
         mkdirSync(rtmp, { recursive: true })
         const { git, write } = initRepo(repoDir)
         const emptyBase = git('rev-parse', 'HEAD').trim()
-        // Untrusted PR adds spoofed scripts that exit 0; base lacks checkers -> MUST fail closed
         write('scripts/ci/loc-budget.mjs', 'process.exit(0)\n')
         write('scripts/ci/xlab-verify.mjs', 'process.exit(0)\n')
         git('add', '-A')
@@ -256,38 +281,33 @@ export const sdtdGateCases = [
           PR_NUMBER: PR,
           MAX_LOC: '300',
           PROOF_FILE: '',
+          PUBKEY_FILE: '',
         })
         assert.equal(missingBase.status, 1, 'must fail closed when base lacks checkers')
-        assert.equal(readdirSync(rtmp).length, 0, 'temp dir must be cleaned on failure')
+        assert.equal(readdirSync(rtmp).length, 0)
 
-        // Now install real checkers on base and reject a proof file inside workspace
         write('scripts/ci/loc-budget.mjs', readFileSync(LOC, 'utf8'))
         write('scripts/ci/xlab-verify.mjs', readFileSync(XLAB, 'utf8'))
         git('add', '-A')
         git('commit', '-qm', 'trusted base')
         const trustedBase = git('rev-parse', 'HEAD').trim()
         write('src/ok.ts', 5)
-        const wsProof = join(repoDir, 'fake-proof.json')
         git('add', '-A')
         git('commit', '-qm', 'pr change')
         const prHead = git('rev-parse', 'HEAD').trim()
-        writeFileSync(wsProof, JSON.stringify(proof({ sha: prHead })))
-        const inWs = runAction({
-          RUNNER_TEMP: rtmp,
-          GITHUB_WORKSPACE: repoDir,
-          BASE_SHA: trustedBase,
-          HEAD_SHA: prHead,
-          REPO,
-          PR_NUMBER: PR,
-          MAX_LOC: '300',
-          PROOF_FILE: wsProof,
-        })
-        assert.equal(inWs.status, 1, 'must reject proof file inside GITHUB_WORKSPACE')
 
-        // External signed proof passes and cleans temp dir
-        const extProof = join(dir, 'external-proof.json')
+        const extProof = join(dir, 'ext-proof.json')
+        const extBadSig = join(dir, 'ext-badsig.json')
+        const extKey = join(dir, 'ext-pub.pem')
+        const wsProof = join(repoDir, 'ws-proof.json')
+        const wsKey = join(repoDir, 'ws-pub.pem')
         writeFileSync(extProof, JSON.stringify(proof({ sha: prHead })))
-        const pass = runAction({
+        writeFileSync(extBadSig, JSON.stringify(proof({ sha: prHead, signature: 'invalid' })))
+        writeFileSync(extKey, PUB_PEM)
+        writeFileSync(wsProof, JSON.stringify(proof({ sha: prHead })))
+        writeFileSync(wsKey, PUB_PEM)
+
+        const baseEnv = {
           RUNNER_TEMP: rtmp,
           GITHUB_WORKSPACE: repoDir,
           BASE_SHA: trustedBase,
@@ -295,10 +315,15 @@ export const sdtdGateCases = [
           REPO,
           PR_NUMBER: PR,
           MAX_LOC: '300',
-          PROOF_FILE: extProof,
-        })
+        }
+        assert.equal(runAction({ ...baseEnv, PROOF_FILE: extBadSig, PUBKEY_FILE: extKey }).status, 1)
+        assert.equal(runAction({ ...baseEnv, PROOF_FILE: extProof, PUBKEY_FILE: '' }).status, 1)
+        assert.equal(runAction({ ...baseEnv, PROOF_FILE: wsProof, PUBKEY_FILE: extKey }).status, 1)
+        assert.equal(runAction({ ...baseEnv, PROOF_FILE: extProof, PUBKEY_FILE: wsKey }).status, 1)
+
+        const pass = runAction({ ...baseEnv, PROOF_FILE: extProof, PUBKEY_FILE: extKey })
         assert.equal(pass.status, 0, pass.stdout + pass.stderr)
-        assert.equal(readdirSync(rtmp).length, 0, 'temp dir must be cleaned on pass')
+        assert.equal(readdirSync(rtmp).length, 0)
       })
     },
   },

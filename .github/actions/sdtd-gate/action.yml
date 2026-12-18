@@ -1,5 +1,5 @@
 name: SDTD Gate Pack
-description: Model-free cross-lab PASS verification (xlab-verify) and production LOC budget (loc-budget <= 300)
+description: Model-free Ed25519 cross-lab PASS verification (xlab-verify) and production LOC budget (loc-budget <= 300)
 
 inputs:
   base-sha:
@@ -19,7 +19,11 @@ inputs:
     required: false
     default: '300'
   proof-file:
-    description: External path to signed cross-lab PASS attestation JSON (empty or workspace path fails closed)
+    description: External path to Ed25519-signed cross-lab PASS JSON (empty or workspace path fails closed)
+    required: false
+    default: ''
+  trusted-pubkey-file:
+    description: External path to trusted issuer Ed25519 public key PEM (empty or workspace path fails closed)
     required: false
     default: ''
 
@@ -35,6 +39,7 @@ runs:
         PR_NUMBER: ${{ inputs.pr-number }}
         MAX_LOC: ${{ inputs.max-loc }}
         PROOF_FILE: ${{ inputs.proof-file }}
+        PUBKEY_FILE: ${{ inputs.trusted-pubkey-file }}
       run: |
         set -euo pipefail
         work="$(mktemp -d "${RUNNER_TEMP:-/tmp}/sdtd-gate-XXXXXX")"
@@ -46,15 +51,19 @@ runs:
           fi
           git show "$BASE_SHA:scripts/ci/$name" > "$work/$name"
         done
-        if [ -n "$PROOF_FILE" ]; then
-          ws_real="$(realpath -m "${GITHUB_WORKSPACE:-$(pwd)}")"
-          pf_real="$(realpath -m "$PROOF_FILE")"
-          case "$pf_real" in
+        node "$work/loc-budget.mjs" --base "$BASE_SHA" --head "$HEAD_SHA" --max-loc "$MAX_LOC"
+        ws_real="$(realpath -m "${GITHUB_WORKSPACE:-$(pwd)}")"
+        for ext_path in "$PROOF_FILE" "$PUBKEY_FILE"; do
+          if [ -z "$ext_path" ]; then
+            echo "FAIL: missing external proof-file or trusted-pubkey-file" >&2
+            exit 1
+          fi
+          p_real="$(realpath -m "$ext_path")"
+          case "$p_real" in
             "$ws_real"|"$ws_real"/*)
-              echo "FAIL: proof-file inside workspace is untrusted" >&2
+              echo "FAIL: proof or public key inside workspace is untrusted" >&2
               exit 1
               ;;
           esac
-        fi
-        node "$work/loc-budget.mjs" --base "$BASE_SHA" --head "$HEAD_SHA" --max-loc "$MAX_LOC"
-        node "$work/xlab-verify.mjs" "$PROOF_FILE" "$REPO" "$PR_NUMBER" "$HEAD_SHA"
+        done
+        node "$work/xlab-verify.mjs" "$PROOF_FILE" "$REPO" "$PR_NUMBER" "$HEAD_SHA" "$PUBKEY_FILE"
