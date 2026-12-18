@@ -560,7 +560,9 @@ export function assembleLintResult(
     if (row.page_rules === 'ok') coverage.page_rules_ok++
     else if (row.page_rules === 'skipped') coverage.page_rules_skipped++
     else coverage.page_rules_not_run++
-    const worthRetry = (row.status === 'NOT-RUN' || row.page_rules === 'NOT-RUN') && frames[i]!.createdAt !== null
+    const unsupported = row.status === 'NOT-RUN' && (row.reason?.startsWith('unsupported:') ?? false)
+    const worthRetry =
+      ((row.status === 'NOT-RUN' && !unsupported) || row.page_rules === 'NOT-RUN') && frames[i]!.createdAt !== null
     if (worthRetry && retry.length < MAX_RETRY_IDS) retry.push(row.frame_id)
   }
 

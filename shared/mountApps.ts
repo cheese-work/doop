@@ -7,6 +7,28 @@
 /** The `<meta name>` a frame's HTML uses to declare its mount; `detectMountUrl` reads it back. */
 export const MOUNT_META_NAME = 'doop-extension-mount'
 
+/** The generated name plus the one the upstream's publisher snippet uses; both are read with the same validation. */
+const MOUNT_META_NAMES = [MOUNT_META_NAME, 'doop-mount']
+
+/** The mount URL a frame's HTML declares, or null. Only http(s) URLs and Doop's own same-origin `/api/mounts/` proxy count. */
+export function detectMountUrl(html: string | undefined | null): string | null {
+  if (!html || !MOUNT_META_NAMES.some((n) => html.includes(n))) return null
+  for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
+    const name = /\bname\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag)
+    if (!MOUNT_META_NAMES.includes(name?.[1] ?? name?.[2] ?? '')) continue
+    const content = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag)
+    const url = (content?.[1] ?? content?.[2] ?? '').trim()
+    if (/^https?:\/\/[^\s"'<>]+$/i.test(url)) return url
+    /* the same-origin proxy: no dot segments, so it cannot climb out of /api/mounts/ onto Doop's own API */
+    if (
+      /^\/api\/mounts\/[^\s"'<>\\]+$/i.test(url) &&
+      !/(?:^|[/=?&#])(?:\.|%2e){1,2}(?:[/?#]|$)/i.test(url.split('?')[0]!)
+    )
+      return url
+  }
+  return null
+}
+
 export const MOUNT_PATH_PREFIX = '/api/mounts/'
 
 /** Where the proxied upstream lists what it has published. */
