@@ -804,7 +804,8 @@ export function CanvasPage({
     if (s.selectedElement?.frameId === selectedFrame.id) s.setElementPanelOpen(true)
     focusInspectorPanel()
   }, [selectedFrame, propertiesShown])
-  const showDesktopInspector = !isMobile && !readOnly && pageEditable && !!selectedFrame && !deferPanel && !inspectorHidden
+  const showDesktopInspector =
+    !isMobile && !readOnly && pageEditable && !!selectedFrame && !deferPanel && !inspectorHidden
   const activePropertiesWidth =
     selectedFrame && panelElement && !deferPanel
       ? elementPanelWidth
