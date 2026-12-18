@@ -56,6 +56,8 @@ import { isConstrainedWebKit, layoutZoomFor } from '../lib/layoutZoom'
 import { useT, type PlainMessageKey } from '../lib/i18n'
 import { NO_INSETS, fitBox, focusBox, springEase, type StageInsets } from '../lib/viewFit'
 import { spaceWouldScroll } from '../lib/spaceScroll'
+import { menuZoomPivot, wheelZoom, zoomOnPivot } from '../lib/zoomAnchor'
+import { boundsOf } from '../lib/rulers'
 import { ZOOM_DRAG_MIN, ZOOM_TOOL_STEP, zoomAtPoint, zoomToBox } from '../lib/zoomTool'
 
 const MIN_ZOOM = 0.08
@@ -134,19 +136,14 @@ function lockTextSelection(): () => void {
   }
 }
 
-/* zoom to an absolute level pivoting on the view center — the world point in
-   the middle of the stage stays in the middle */
-function zoomCentered(el: HTMLElement, next: number) {
-  const cx = el.clientWidth / 2
-  const cy = el.clientHeight / 2
-  const vp = useStore.getState().viewport
-  const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next))
-  const scale = zoom / vp.zoom
-  useStore.getState().setViewport({
-    x: cx - (cx - vp.x) * scale,
-    y: cy - (cy - vp.y) * scale,
-    zoom,
-  })
+/* zoom to an absolute level pivoting on the centre of the selected frames
+   (the view centre with nothing selected), so the frame being worked on stays
+   in view instead of sliding off at high zoom */
+function zoomOnSelection(el: HTMLElement, next: number) {
+  const state = useStore.getState()
+  const frames = currentPageCanvas()?.frames.filter((f) => state.selectedIds.includes(f.id)) ?? []
+  const pivot = menuZoomPivot(state.viewport, boundsOf(frames), { width: el.clientWidth, height: el.clientHeight })
+  state.setViewport(zoomOnPivot(state.viewport, pivot, next, { min: MIN_ZOOM, max: MAX_ZOOM }))
 }
 
 const TOOL_ICONS: Record<Tool, React.ReactNode> = {
@@ -671,15 +668,12 @@ export function Stage({
       const vp = useStore.getState().viewport
       let { x, y, zoom } = vp
       if (zoomDelta !== 0) {
-        /* exp(-deltaY/100) is the browser's own pinch↔wheel mapping, so the
-           zoom tracks the finger spread 1:1 like Figma; per-event clamping
-           (below) keeps discrete mouse-wheel notches from over-jumping */
-        const factor = Math.exp(-zoomDelta * 0.01)
-        const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom * factor))
-        const scale = next / zoom
-        x = pivotX - (pivotX - x) * scale
-        y = pivotY - (pivotY - y) * scale
-        zoom = next
+        /* the per-event clamp on zoomDelta keeps discrete mouse-wheel notches
+           from over-jumping; the pivot is the pointer */
+        const next = wheelZoom(vp, { x: pivotX, y: pivotY }, zoomDelta, { min: MIN_ZOOM, max: MAX_ZOOM })
+        x = next.x
+        y = next.y
+        zoom = next.zoom
         zoomDelta = 0
       }
       x -= panX
@@ -888,9 +882,9 @@ export function Stage({
         const el = ref.current
         if (!el) return
         const zoom = useStore.getState().viewport.zoom
-        if (command === 'zoom-in') zoomCentered(el, zoom * 1.25)
-        else if (command === 'zoom-out') zoomCentered(el, zoom / 1.25)
-        else if (command === 'zoom-reset') zoomCentered(el, 1)
+        if (command === 'zoom-in') zoomOnSelection(el, zoom * 1.25)
+        else if (command === 'zoom-out') zoomOnSelection(el, zoom / 1.25)
+        else if (command === 'zoom-reset') zoomOnSelection(el, 1)
         else if (command === 'zoom-fit') fit()
         else if (command === 'zoom-selection') fitSelection()
       }),
@@ -1444,9 +1438,9 @@ export function Stage({
         <ZoomControls
           labelRef={zoomLabelRef}
           hidden={uiHidden}
-          onZoomIn={() => ref.current && zoomCentered(ref.current, useStore.getState().viewport.zoom * 1.25)}
-          onZoomOut={() => ref.current && zoomCentered(ref.current, useStore.getState().viewport.zoom / 1.25)}
-          onZoomTo={(zoom) => ref.current && zoomCentered(ref.current, zoom)}
+          onZoomIn={() => ref.current && zoomOnSelection(ref.current, useStore.getState().viewport.zoom * 1.25)}
+          onZoomOut={() => ref.current && zoomOnSelection(ref.current, useStore.getState().viewport.zoom / 1.25)}
+          onZoomTo={(zoom) => ref.current && zoomOnSelection(ref.current, zoom)}
           onFit={fit}
           onFitSelection={fitSelection}
         />
