@@ -267,6 +267,8 @@ const schema = {
   MULTICA_API_TOKEN: str({ default: undefined }),
   MULTICA_WORKSPACE_ID: str({ default: undefined }),
   MULTICA_WEB_URL: str({ default: undefined }),
+  /* The Multica agent id the design watcher posts as; landing reads only its records. Unset = landing refuses (CHE-9448 S3a). */
+  DOOP_LANDING_WATCHER_ID: str({ default: undefined }),
   /* G4: the bearer token Multica sends to GET /api/service/design-attestations/:id; unset = route answers 503 */
   DOOP_ATTESTATION_READ_TOKEN: secret(32)({ default: undefined }),
   /* CHE-12850: origin of the mount host (e.g. http://x99:18900) that /api/mounts/* proxies to;
