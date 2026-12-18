@@ -191,6 +191,18 @@ describe('freshness (C-7.1)', () => {
     })
   })
 
+  // CHE-10559: the 15:17 UTC D2 ran at 17:29, `59c2604` merged at 18:55; every 15 min from 20:16 the watch alarmed for it.
+  it('a candidate that qualified after the newest D2 run since the slot is not overdue until the next slot', () => {
+    const late = { ...base, nowMs: SLOT + 155 * MIN, d2RunsSinceSlot: 1, newestD2AtMs: SLOT + 60 * MIN }
+    expect(freshness({ ...late, candidateAtMs: SLOT + 100 * MIN })).toMatchObject({ action: 'none', alarm: false })
+    expect(freshness({ ...late, candidateAtMs: SLOT + 30 * MIN })).toMatchObject({ action: 'alarm', alarm: true })
+    // The interval the P1 review named: D1 ended after the D2 run was created but before it finished (`newestD2AtMs` is
+    // the run's last activity), so D2's resolve may have picked it. A due alarm must not be suppressed.
+    expect(freshness({ ...late, candidateAtMs: SLOT + 59 * MIN })).toMatchObject({ action: 'alarm', alarm: true })
+    expect(freshness({ ...late, candidateAtMs: SLOT + 60 * MIN })).toMatchObject({ action: 'alarm', alarm: true })
+    expect(freshness({ ...late, candidateAtMs: NaN })).toMatchObject({ action: 'alarm', alarm: true })
+  })
+
   // CHE-10558: a merge at 21:14 UTC, after the 15:17 slot's D2 had run, alarmed every 15 min until the 23:17 slot.
   it('does not alarm on a candidate built after the slot once that slot has a D2 run', () => {
     const late = {
