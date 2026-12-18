@@ -30,6 +30,7 @@ import {
   previewReducer,
   previewStatus,
   shortBuildId,
+  sameSession,
   sourceExcerpt,
 } from '../lib/mountPreview'
 import { useT, type PlainMessageKey } from '@/lib/i18n'
@@ -120,7 +121,8 @@ export function MountPreview({
   const [hover, setHover] = useState<MountBounds | null>(null)
   const [source, setSource] = useState<MountSource | null>(null)
   const [sourcePending, setSourcePending] = useState(false)
-  const [sample, setSample] = useState<string | null>(null)
+  /* what the live screen last said it shows: the sample picker names it when it is one of the samples */
+  const [liveSession, setLiveSession] = useState<string | null>(null)
   /** the live screen's last session: carried to a new build so a swap never loses what is being tried */
   const session = useRef<string | null>(null)
   /** a new build that is ready but still taking the carried session */
@@ -175,7 +177,10 @@ export function MountPreview({
       }
       if (msg.type === 'mount:session') {
         if (carrying.current?.key === key && msg.session === carrying.current.session) finishCarry(key)
-        if (live || carrying.current?.key === key) session.current = msg.session
+        if (live || carrying.current?.key === key) {
+          session.current = msg.session
+          setLiveSession(msg.session)
+        }
         return
       }
       if (!live) return
@@ -289,6 +294,7 @@ export function MountPreview({
   const pins = previewPins(comments, frameId, nodes, scale, box)
   const shownSelection = selected ? (findMountNode(nodes, selected.id) ?? selected) : null
   const root = nodes[0]
+  const sampleLabel = info?.presets.find((p) => sameSession(p.session, liveSession))?.label ?? null
 
   function designPoint(e: { clientX: number; clientY: number; currentTarget: HTMLElement }) {
     const r = e.currentTarget.getBoundingClientRect()
@@ -426,7 +432,7 @@ export function MountPreview({
                 build: state.live?.id ?? t('preview.buildUnknown'),
                 status: statusLabel,
               })}
-              className="flex max-w-[320px] items-center gap-1.5 truncate px-2 text-caption text-code-ink/85"
+              className="flex max-w-[420px] min-w-0 items-center gap-1.5 px-2 text-caption text-code-ink/85"
               title={`${info?.screen ?? frameName} · ${state.live?.id ?? t('preview.buildUnknown')}`}
               data-preview-statusline=""
             >
@@ -436,10 +442,17 @@ export function MountPreview({
                   status.state === 'ready' ? 'bg-success' : status.state === 'error' ? 'bg-accent-ink' : 'bg-warning',
                 )}
               />
-              <span className="truncate">
-                {frameName} · {buildLabel} · {statusLabel}
-                {status.updating && ` · ${t('preview.updating', { build: shortBuildId(state.staged?.id ?? null) })}`}
+              {/* the state first and the build after it, so a long screen name is what gets cut */}
+              <span className="shrink-0 font-medium text-code-ink">{statusLabel}</span>
+              <span className="min-w-0 truncate">{info?.screen || frameName}</span>
+              <span className="shrink-0 font-mono text-micro text-code-ink/70" data-preview-build-label="">
+                {buildLabel}
               </span>
+              {status.updating && (
+                <span className="shrink-0 text-code-ink/70">
+                  {t('preview.updating', { build: shortBuildId(state.staged?.id ?? null) })}
+                </span>
+              )}
             </span>
             {(status.oldBuild || status.state === 'error') && (
               <span className="flex items-center gap-1" data-preview-failure="">
@@ -488,16 +501,15 @@ export function MountPreview({
                         title={t('preview.sampleTitle')}
                         disabled={status.state !== 'ready'}
                       >
-                        {sample ?? t('preview.sample')}
+                        {sampleLabel ?? t('preview.sample')}
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent width="md" className="z-[90]" data-proto-menu="">
                       <DropdownMenuRadioGroup
-                        value={sample ?? ''}
+                        value={sampleLabel ?? ''}
                         onValueChange={(label) => {
                           const preset = info.presets.find((p) => p.label === label)
                           if (!preset) return
-                          setSample(preset.label)
                           post(liveKey, { type: 'host:setSession', session: preset.session })
                         }}
                       >
@@ -516,7 +528,6 @@ export function MountPreview({
                   title={t('preview.resetTitle')}
                   disabled={status.state !== 'ready'}
                   onClick={() => {
-                    setSample(info.presets[0]?.label ?? null)
                     post(liveKey, { type: 'host:setSession', session: null })
                   }}
                 >

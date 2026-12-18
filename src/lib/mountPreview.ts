@@ -121,6 +121,27 @@ export function previewStatus(s: PreviewState): PreviewStatus {
   return { state: s.live ? s.liveStatus : 'loading', updating: s.staged !== null, oldBuild: s.failed !== null }
 }
 
+/** Whether two sessions are the same state: equal JSON objects whatever their key order, else equal text. */
+export function sameSession(a: string | null, b: string | null): boolean {
+  if (a === null || b === null) return a === b
+  if (a === b) return true
+  try {
+    return canonical(JSON.parse(a)) === canonical(JSON.parse(b))
+  } catch {
+    return false
+  }
+}
+
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`
+  if (v && typeof v === 'object')
+    return `{${Object.keys(v)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`)
+      .join(',')}}`
+  return JSON.stringify(v)
+}
+
 /** A short form of a build id for the status line (the full id goes in its title). */
 export function shortBuildId(id: string | null): string {
   if (!id) return '—'

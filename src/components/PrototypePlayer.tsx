@@ -422,7 +422,8 @@ export function PrototypePlayer({
   const sideOpen = commentsOpen || (shownMount && mountMode === 'inspect')
   /* the screen fits the room the bars and the side column leave it */
   const insets = {
-    top: shownMount || sideOpen ? CHROME_TOP : 0,
+    /* the top pill sits in a corner: a centred screen only steps below it when the side column is open */
+    top: sideOpen ? CHROME_TOP : shownMount ? 16 : 0,
     bottom: shownMount ? CHROME_BOTTOM : 0,
     right: sideOpen ? SIDE_WIDTH + 24 : 0,
   }

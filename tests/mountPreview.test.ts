@@ -225,3 +225,15 @@ describe('form factors and source excerpts', () => {
     expect(sourceExcerpt(content, null, 1).map((l) => l.number)).toEqual([1, 2])
   })
 })
+
+describe('sample states', () => {
+  it('names the sample the screen shows, whatever the key order', async () => {
+    const { sameSession } = await import('../src/lib/mountPreview')
+    expect(sameSession('{"open":true,"claimed":false}', '{"claimed":false,"open":true}')).toBe(true)
+    expect(sameSession('{"open":true,"claimed":false}', '{"open":true,"claimed":true}')).toBe(false)
+    expect(sameSession('x', 'x')).toBe(true)
+    expect(sameSession('x', 'y')).toBe(false)
+    expect(sameSession(null, null)).toBe(true)
+    expect(sameSession('{}', null)).toBe(false)
+  })
+})
