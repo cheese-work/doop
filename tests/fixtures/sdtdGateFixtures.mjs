@@ -72,7 +72,7 @@ export const sdtdGateCases = [
     },
   },
   {
-    name: 'xlab-verify rejects same-lab, overlap, stale SHA, wrong repo/PR, shared bot, self-declared and invalid proof',
+    name: 'xlab-verify rejects same-lab, overlap, stale SHA, wrong repo/PR, bot, self-declared, invalid proof',
     run() {
       const bad = [
         runXlab(proof({ reviewer: { actor: 'reviewman', lab: 'google', trusted: true } })),
@@ -124,7 +124,8 @@ export const sdtdGateCases = [
         write('src/a.ts', '')
         write('src/b.ts', 178)
         git('mv', 'src/movable.ts', 'src/renamed.ts')
-        writeFileSync(join(dir, 'src/renamed.ts'), readFileSync(join(dir, 'src/renamed.ts'), 'utf8').replace('l0', 'x0'))
+        const renamed = readFileSync(join(dir, 'src/renamed.ts'), 'utf8').replace('l0', 'x0')
+        writeFileSync(join(dir, 'src/renamed.ts'), renamed)
         write('tests/b.test.ts', 500)
         write('bun.lock', 900)
         write('dist/bundle.js', 400)
@@ -184,8 +185,8 @@ export const sdtdGateCases = [
           writeFileSync(f, bad)
           assert.equal(runNode(LOC, ['--numstat-z-file', f]).status, 1)
         }
-        for (const args of [[], ['--base', '--all'], ['--base', 'missing-ref'], ['--numstat-z-file', f, '--max-loc', '0']])
-          assert.equal(runNode(LOC, args).status, 1)
+        const badArgs = [[], ['--base', '--all'], ['--base', 'missing-ref'], ['--numstat-z-file', f, '--max-loc', '0']]
+        for (const args of badArgs) assert.equal(runNode(LOC, args).status, 1)
       })
     },
   },
