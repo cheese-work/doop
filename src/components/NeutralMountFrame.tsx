@@ -1286,6 +1286,14 @@ export function NeutralMountFrame({
     },
     [frameId, register],
   )
+  /* RC-52: under a live crop the viewport paints the mount page's background (same-origin; else white), so an edge a
+     zoom out exposes before any backdrop exists shows that colour, never the bare canvas */
+  const [mountPaper, setMountPaper] = useState('white')
+  useEffect(() => {
+    const doc = ready ? iframeElRef.current?.contentDocument : null
+    const bg = doc?.body ? doc.defaultView?.getComputedStyle(doc.body).backgroundColor : undefined
+    if (bg && bg !== 'rgba(0, 0, 0, 0)') setMountPaper(bg)
+  }, [ready])
   const [rawPortalTileActive, setPortalTileActive] = useState(false)
   const isHtmlVectorMount = /\.html(?:$|\?)/i.test(url) && FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY
   /* Prefer the live client crop whenever this desktop iframe can take it: sharp from 100% to 1600% with animation and
@@ -1384,6 +1392,7 @@ export function NeutralMountFrame({
           width,
           height,
           overflow: 'hidden',
+          ...(crop ? { background: mountPaper } : null),
           ...(keepLiveIframe ? null : { pointerEvents: 'none' as const }),
           ...(portalTileActive ? { visibility: 'hidden' as const } : null),
         }}

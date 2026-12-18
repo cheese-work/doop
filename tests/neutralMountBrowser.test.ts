@@ -708,11 +708,20 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
     'base64',
   )
+  /** an opaque one-colour PNG of `w` x `h`, a stand-in for a real picture of the whole frame */
+  const opaquePng = (w: number, h: number) =>
+    sharp({ create: { width: w, height: h, channels: 3, background: '#606060' } })
+      .png()
+      .toBuffer()
   const pages = pagePerTest()
   let page: Page
   /** every request the route answered, by what it was for */
   let served: { tiles: string[]; snapshots: string[] }
   let mountHtml: string
+  /** RC-52: answer the server snapshot with a 404, as while a screen has none yet (the backdrop is still loading) */
+  let snapshotMissing = false
+  /** what the server snapshot answers with: the 1x1 PNG, or a real full-frame picture */
+  let snapshotPng: Buffer = PNG_1X1
 
   /** `caps` is the mount's advertised capabilities (the fixture reads `?caps=`) */
   const mountPath = (caps?: string, extra = '') => (caps ? `${MOUNT_URL}&caps=${caps}${extra}` : `${MOUNT_URL}${extra}`)
@@ -744,6 +753,8 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
 
   beforeEach(async () => {
     served = { tiles: [], snapshots: [] }
+    snapshotMissing = false
+    snapshotPng = PNG_1X1
     /* the built fixture page, read once from the shared fixture server (its own scripts are inline or absolute) */
     mountHtml ||= await (await fetch(fixtureUrl('neutralMountPage.html'))).text()
     page = await pages.open()
@@ -760,7 +771,8 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
       }
       if (rest === 'snapshots/Home.png') {
         served.snapshots.push(url.search)
-        return void request.respond({ status: 200, contentType: 'image/png', body: PNG_1X1 })
+        if (snapshotMissing) return void request.respond({ status: 404, body: 'not found' })
+        return void request.respond({ status: 200, contentType: 'image/png', body: snapshotPng })
       }
       if (rest === '') return void request.respond({ status: 200, contentType: 'text/html', body: mountHtml })
       return void request.respond({ status: 404, body: 'not found' })
@@ -1154,6 +1166,72 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
       expect(check.bgGapPixels, JSON.stringify(check)).toBe(0)
       expect(Math.abs(check.redWidthPx - check.expectedRedW), JSON.stringify(check)).toBeLessThanOrEqual(6)
     }
+  })
+
+  it.each([
+    ['with the server backdrop', false],
+    ['while the backdrop is still loading', true],
+  ])('RC-52: zooming back out keeps all four visible edges of the frame covered, %s', async (_label, loading) => {
+    const frameW = 375
+    const frameH = 810
+    /* a real, opaque picture of the whole frame; or none at all: no server snapshot and a capture that never answers */
+    snapshotMissing = loading
+    snapshotPng = await opaquePng(frameW, frameH)
+    await openMount('viewportCrop', { width: frameW, height: frameH }, loading ? '&canvas=1&nosnap=1' : '&canvas=1')
+    /* zoom about the frame's centre, held at the middle of the page */
+    const zoomAbout = (z: number) =>
+      page.evaluate(
+        (zz, fw, fh) => window.mountHarness.setViewport(700 - (fw / 2) * zz, 450 - (fh / 2) * zz, zz),
+        z,
+        frameW,
+        frameH,
+      )
+    await page.evaluate(() => {
+      const w = window as unknown as { edgeSamples: { edges: string; covered: boolean; crop: string }[] }
+      w.edgeSamples = []
+      const vp = document.querySelector('[data-testid="neutral-mount-viewport"]')!
+      const iframe = document.querySelector('[data-testid="neutral-extension-mount"]')!
+      const painted = (el: Element | null) =>
+        el instanceof HTMLImageElement
+          ? el.complete && el.naturalWidth > 1
+          : el instanceof HTMLElement && getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)'
+      const sample = () => {
+        const crop = iframe.getAttribute('data-mount-crop')
+        const wrapper = document.querySelector('[data-testid="mount-crop-wrapper"]')
+        if (crop && wrapper) {
+          const v = vp.getBoundingClientRect()
+          const r = wrapper.getBoundingClientRect()
+          const x0 = Math.max(v.left, 0)
+          const y0 = Math.max(v.top, 0)
+          const x1 = Math.min(v.right, window.innerWidth)
+          const y1 = Math.min(v.bottom, window.innerHeight)
+          let edges = ''
+          if (r.left > x0 + 1) edges += 'L'
+          if (r.top > y0 + 1) edges += 'T'
+          if (r.right < x1 - 1) edges += 'R'
+          if (r.bottom < y1 - 1) edges += 'B'
+          const underlays = [vp, ...vp.querySelectorAll('[data-testid="mount-crop-underlay"]')]
+          w.edgeSamples.push({ edges, covered: edges === '' || underlays.some(painted), crop })
+        }
+        requestAnimationFrame(sample)
+      }
+      requestAnimationFrame(sample)
+    })
+    /* in at once (the loading case starts before the 900 ms backdrop capture), then back out fast */
+    await zoomAbout(16)
+    await new Promise((r) => setTimeout(r, 400))
+    for (let i = 1; i <= 30; i++) {
+      await zoomAbout(16 * Math.pow(1.3 / 16, i / 30))
+      await new Promise((r) => setTimeout(r, 16))
+    }
+    await new Promise((r) => setTimeout(r, 400))
+    const samples = await page.evaluate(
+      () => (window as unknown as { edgeSamples: { edges: string; covered: boolean; crop: string }[] }).edgeSamples,
+    )
+    /* the reversal does expose edges outside the crop the mount still draws... */
+    expect(samples.filter((s) => s.edges !== '').length).toBeGreaterThan(0)
+    /* ...and every one of them sits over a painted underlay, never the bare canvas */
+    expect(samples.filter((s) => !s.covered)).toEqual([])
   })
 
   it('a pan keeps the visible part covered: no uncovered run over 150 ms, covered in 90% of samples', async () => {

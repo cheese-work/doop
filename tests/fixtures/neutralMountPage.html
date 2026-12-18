@@ -508,6 +508,8 @@
         } else if (m.type === 'host:captureSnapshot') {
           window.captures = (window.captures || 0) + 1
           window.wireLog.push({ type: 'captureSnapshot' })
+          /* `nosnap`: the capture never answers, as while a heavy screen is still loading (RC-52) */
+          if (new URLSearchParams(location.search).has('nosnap')) return
           /* a 1x1 PNG */
           post({
             type: 'mount:snapshot',
