@@ -6,7 +6,7 @@
  * property results; the host asks for a tree, hit tests, selection and property edits. The host knows
  * nothing about what is mounted.
  */
-import { MOUNT_META_NAME } from '../../shared/mountApps'
+import { MOUNT_META_NAME, detectMountUrl } from '../../shared/mountApps'
 import type { LayerNode } from './layers'
 import { useStore } from './store'
 import { mountDraftKey, useMountDrafts } from './mountDrafts'
@@ -14,7 +14,7 @@ import { sameMountViewportCrop } from './mountViewportCrop'
 
 export const MOUNT_PROTOCOL = 'doop-mount/v1'
 export const MOUNT_SELECTOR_PREFIX = 'mount:'
-export { MOUNT_META_NAME }
+export { MOUNT_META_NAME, detectMountUrl }
 
 export type MountOwnership = 'LOCAL' | 'SHARED_COMPONENT' | 'REPEATED_INSTANCE' | 'SHARED_TOKEN' | 'COMPUTED'
 export type MountPropGroup = 'size_space' | 'visual' | 'typography' | 'text_layout'
@@ -351,27 +351,7 @@ export function sanitizeBadge(v: unknown): MountBadge | null {
 
 /* ---- detection ---- */
 
-/** The generated name plus the one the upstream's publisher snippet uses; both are read with the same validation. */
-const MOUNT_META_NAMES = [MOUNT_META_NAME, 'doop-mount']
-
-/** The mount URL a frame's HTML declares, or null. Only http(s) URLs and Doop's own same-origin `/api/mounts/` proxy count. */
-export function detectMountUrl(html: string | undefined | null): string | null {
-  if (!html || !MOUNT_META_NAMES.some((n) => html.includes(n))) return null
-  for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
-    const name = /\bname\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag)
-    if (!MOUNT_META_NAMES.includes(name?.[1] ?? name?.[2] ?? '')) continue
-    const content = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag)
-    const url = (content?.[1] ?? content?.[2] ?? '').trim()
-    if (/^https?:\/\/[^\s"'<>]+$/i.test(url)) return url
-    /* the same-origin proxy: no dot segments, so it cannot climb out of /api/mounts/ onto Doop's own API */
-    if (
-      /^\/api\/mounts\/[^\s"'<>\\]+$/i.test(url) &&
-      !/(?:^|[/=?&#])(?:\.|%2e){1,2}(?:[/?#]|$)/i.test(url.split('?')[0]!)
-    )
-      return url
-  }
-  return null
-}
+// `detectMountUrl` lives in `shared/mountApps` so both the canvas and server-side MCP tools share one parser.
 
 /* ---- selectors ---- */
 
