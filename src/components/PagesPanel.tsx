@@ -18,6 +18,7 @@ import { ArchiveIcon, BookOpenIcon, ChevronDownIcon, ChevronRightIcon, PageIcon,
 import { cn } from '../lib/utils'
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from './ui/context-menu'
 import { PanelState } from './PanelState'
+import { Note } from './ui/note'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import { useT } from '@/lib/i18n'
 
@@ -44,6 +45,12 @@ export function PagesPanel({ fill = false }: { fill?: boolean }) {
   const connected = useStore((s) => s.connected)
   const [busy, setBusy] = useState(false)
   const [finishedOpen, setFinishedOpen] = useState(false)
+  /* someone reviewing a frame (opened from a frame link, or with a frame picked since) came for the frame, not to
+     set the canvas up: the no-ledger notice folds to one line until they open it */
+  const selectedId = useStore((s) => s.selectedId)
+  const [reviewing, setReviewing] = useState(() => new URLSearchParams(window.location.search).has('frame'))
+  if (!reviewing && selectedId) setReviewing(true)
+  const [ledgerOpen, setLedgerOpen] = useState<boolean | null>(null)
   const [failure, setFailure] = useState<StateFailure | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [name, setName] = useState('')
@@ -515,6 +522,7 @@ export function PagesPanel({ fill = false }: { fill?: boolean }) {
           : t('panels.pagesLostUnknown', { action: failure.action })
     : undefined
   const reloads = failure?.outcome.kind === 'changed' || failure?.outcome.kind === 'unknown'
+  const ledgerShown = ledgerOpen ?? !reviewing
 
   return (
     <div className={cn('flex flex-none flex-col', fill && 'min-h-0 flex-1')}>
@@ -524,27 +532,40 @@ export function PagesPanel({ fill = false }: { fill?: boolean }) {
         </span>
         {!readOnly && addPage}
       </div>
-      {(stateStatus !== 'ready' || !connected) && (
+      {(stateStatus === 'error' || !connected) && (
         <div className="px-3.5 pb-2">
           <PanelState
-            status={stateStatus}
+            status={stateStatus === 'error' ? 'error' : 'ready'}
             offline={t('panels.pagesOffline')}
             error={failureText}
             onRetry={failure ? (reloads ? () => void reload() : () => void failure.retry()) : undefined}
             retryLabel={reloads ? t('panels.pagesReload') : undefined}
-            empty={
-              ledgerCandidate
-                ? {
-                    title: t('panels.pagesNoLedger'),
-                    hint: t('panels.pagesNoLedgerHint'),
-                    action: {
-                      label: t('panels.pagesMarkLedger', { name: ledgerCandidate.name }),
-                      onClick: () => void changeState('ledger', ledgerCandidate),
-                    },
-                  }
-                : undefined
-            }
           />
+        </div>
+      )}
+      {stateStatus === 'empty' && ledgerCandidate && (
+        <div className="px-2 pb-1">
+          <button
+            data-ledger-toggle
+            className="flex h-[27px] w-full items-center gap-1 rounded-[7px] px-2.5 text-left text-[12px] font-medium text-ink hover:bg-sub"
+            aria-expanded={ledgerShown}
+            onClick={() => setLedgerOpen(!ledgerShown)}
+          >
+            {ledgerShown ? <ChevronDownIcon className="size-3.5" /> : <ChevronRightIcon className="size-3.5" />}
+            <span className="min-w-0 flex-1 truncate">{t('panels.pagesNoLedger')}</span>
+          </button>
+          {ledgerShown && (
+            <div data-ledger-notice className="flex flex-col gap-1.5 px-2.5 pt-0.5 pb-1">
+              <Note size="sm">{t('panels.pagesNoLedgerHint')}</Note>
+              <Button
+                className="mt-1 self-start"
+                disabled={!connected}
+                onClick={() => void changeState('ledger', ledgerCandidate)}
+              >
+                {t('panels.pagesMarkLedger', { name: ledgerCandidate.name })}
+              </Button>
+            </div>
+          )}
         </div>
       )}
       <div className={cn('overflow-y-auto px-2 pb-1', fill ? 'min-h-0 flex-1' : 'max-h-[30vh]')}>{list}</div>

@@ -145,6 +145,9 @@ interface State {
   outlines: boolean
   /** the Insert Mounted Screen picker (CHE-12926) is open */
   mountPickerOpen: boolean
+  /** the External Renderer dialog is open: asked for from the bar, the phone's actions sheet or a mounted frame's
+   *  render source */
+  externalRendererOpen: boolean
   /** ⌥L asks the Layers panel to fold every row; it watches the stamp */
   layersCollapseAt: number
   connected: boolean
@@ -330,6 +333,7 @@ interface State {
   toggleViewOption(name: ViewOption): void
   toggleOutlines(): void
   setMountPickerOpen(open: boolean): void
+  setExternalRendererOpen(open: boolean): void
   requestCollapseLayers(): void
   selectGuide(id: string | null): void
   /** add or move (guide set) or remove (null) a ruler guide on the open canvas */
@@ -425,6 +429,7 @@ export const useStore = create<State>((set, get) => ({
   selectedGuideId: null,
   outlines: false,
   mountPickerOpen: false,
+  externalRendererOpen: false,
   layersCollapseAt: 0,
   connected: false,
   roomJoin: 0,
@@ -459,6 +464,7 @@ export const useStore = create<State>((set, get) => ({
         externalRendererThemeModeValue: sameCanvas ? s.externalRendererThemeModeValue : 'light',
         mountFrames: sameCanvas ? s.mountFrames : {},
         externalRendererStatus: sameCanvas ? s.externalRendererStatus : 'idle',
+        externalRendererOpen: sameCanvas ? s.externalRendererOpen : false,
         externalRendererMessage: sameCanvas ? s.externalRendererMessage : null,
         externalRendererFrameId: sameCanvas ? s.externalRendererFrameId : null,
         externalRendererFrameIds: sameCanvas ? s.externalRendererFrameIds : [],
@@ -913,6 +919,7 @@ export const useStore = create<State>((set, get) => ({
       return { outlines: !s.outlines }
     }),
   setMountPickerOpen: (mountPickerOpen) => set({ mountPickerOpen }),
+  setExternalRendererOpen: (externalRendererOpen) => set({ externalRendererOpen }),
   requestCollapseLayers: () => set({ layersCollapseAt: Date.now() }),
   toggleViewOption: (name) =>
     set((s) => {

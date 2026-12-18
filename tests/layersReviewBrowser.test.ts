@@ -1,0 +1,125 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import type { Page } from 'puppeteer-core'
+import { findBrowserPath } from '../server/screenshot'
+import { fixtureUrl, pagePerTest } from './browser'
+import { canvasFrame, prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
+
+/* What a reviewer opening one frame from a link met in the Layers panel and the bar: the search under everything, a
+   long frame name cut short, a setup notice above the tree, and a renderer button taking room beside a screen that
+   already renders. */
+describe.skipIf(!findBrowserPath())('the Layers panel and the bar while reviewing a frame', () => {
+  const pages = pagePerTest()
+  let page: Page
+  const LONG = 'cooper-sandbox / design-daily-checkin / Daily Check-in, after the review round'
+  const PAGES = { pages: [{ id: 'first', name: 'Main' }] }
+  const plain = (id: string, name: string, x = 0) => canvasFrame({ id, name, x, y: 0, width: 360, height: 780 })
+  const mount = (id: string, x = 0) => ({
+    ...plain(id, id, x),
+    html: `<!doctype html><html><head><meta name="doop-extension-mount" content="${fixtureUrl('neutralMountPage.html')}"></head><body></body></html>`,
+  })
+  const visible = (selector: string) =>
+    page.evaluate((s) => {
+      const el = document.querySelector(s)
+      if (!el) return false
+      const box = el.getBoundingClientRect()
+      return box.width > 0 && box.height > 0 && getComputedStyle(el).visibility !== 'hidden'
+    }, selector)
+
+  beforeEach(async () => {
+    page = await pages.open()
+    page.setDefaultTimeout(10_000)
+    await page.setViewport({ width: 1440, height: 900 })
+    /* a desk with a mouse: headless Chromium reports no hover, which hides every hover-only control */
+    const cdp = await page.createCDPSession()
+    await cdp.send('Emulation.setEmulatedMedia', {
+      features: [
+        { name: 'hover', value: 'hover' },
+        { name: 'pointer', value: 'fine' },
+      ],
+    })
+    await prepareCanvasPage(page)
+  })
+
+  it('puts the search at the top of the tree', async () => {
+    await showCanvasPage(page, [plain('a', 'Alpha'), plain('b', 'Beta', 420)], '', PAGES)
+    await page.waitForSelector('[role="tree"] [role="treeitem"]')
+    const tops = await page.evaluate(() => ({
+      search: document.querySelector('[data-slot="panel-search"]')!.getBoundingClientRect().top,
+      heading: document.querySelector('[data-slot="frame-section-heading"]')!.getBoundingClientRect().top,
+      firstRow: document.querySelector('[role="tree"] [role="treeitem"]')!.getBoundingClientRect().top,
+    }))
+    expect(tops.search).toBeGreaterThan(tops.heading)
+    expect(tops.search).toBeLessThan(tops.firstRow)
+  })
+
+  it('shows a cut-short frame name in full on hover and on the focused row, and leaves a short one alone', async () => {
+    await showCanvasPage(page, [plain('long', LONG), plain('short', 'Home', 420)], '', PAGES)
+    const longRow = '[data-row-key="long"]'
+    await page.waitForSelector(longRow)
+    expect(await visible(`${longRow} [data-row-fullname]`)).toBe(false)
+
+    await page.hover(longRow)
+    await page.waitForFunction(
+      (s) => {
+        const el = document.querySelector(s) as HTMLElement | null
+        return !!el && el.getBoundingClientRect().height > 0
+      },
+      {},
+      `${longRow} [data-row-fullname]`,
+    )
+    expect(await page.$eval(`${longRow} [data-row-fullname]`, (el) => (el as HTMLElement).innerText)).toBe(LONG)
+
+    await page.hover('[data-row-key="short"]')
+    expect(await visible('[data-row-key="short"] [data-row-fullname]')).toBe(false)
+
+    /* the keyboard: the tree has focus and the long row is the current one */
+    await page.mouse.move(900, 600)
+    await page.click(longRow)
+    await page.mouse.move(900, 600)
+    await page.focus('[role="tree"]')
+    /* the tree lists front first, so the short frame is above: up to it and back down */
+    await page.keyboard.press('ArrowUp')
+    await page.keyboard.press('ArrowDown')
+    await page.waitForFunction(
+      (s) => (document.querySelector(s)?.getBoundingClientRect().height ?? 0) > 0,
+      {},
+      `${longRow} [data-row-fullname]`,
+    )
+  }, 20_000)
+
+  it('folds the no-ledger notice to one line while a frame is under review, and opens it on request', async () => {
+    await showCanvasPage(page, [plain('a', 'Alpha')], '?frame=a', PAGES)
+    await page.waitForSelector('[data-ledger-toggle]')
+    expect(await page.$('[data-ledger-notice]')).toBeNull()
+    expect(await page.$eval('[data-ledger-toggle]', (el) => el.getAttribute('aria-expanded'))).toBe('false')
+    expect(await page.$eval('[data-ledger-toggle]', (el) => (el as HTMLElement).innerText)).toContain('No ledger page')
+
+    await page.click('[data-ledger-toggle]')
+    await page.waitForSelector('[data-ledger-notice]')
+    expect(await page.$eval('[data-ledger-toggle]', (el) => el.getAttribute('aria-expanded'))).toBe('true')
+  })
+
+  it('keeps the no-ledger notice open when nothing is under review', async () => {
+    await showCanvasPage(page, [plain('a', 'Alpha')], '', PAGES)
+    await page.waitForSelector('[data-ledger-notice]')
+  })
+
+  it('moves External Renderer off the bar beside a mounted screen, into the frame’s render source', async () => {
+    await showCanvasPage(page, [mount('home')], '?frame=home', PAGES)
+    await page.waitForSelector('[data-testid="mount-preset-trigger"]')
+    expect(await page.$('[data-testid="external-renderer-trigger"]')).toBeNull()
+
+    await page.waitForSelector('[data-testid="render-source-external"]')
+    const row = await page.$eval('[data-render-source]', (el) => (el as HTMLElement).innerText)
+    expect(row).toContain('Built-in')
+    await page.click('[data-testid="render-source-external"]')
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('[role="dialog"]')].some((d) => /external renderer/i.test(d.textContent ?? '')),
+    )
+  })
+
+  it('keeps External Renderer on the bar on a page with no mounted screen', async () => {
+    await showCanvasPage(page, [plain('a', 'Alpha')], '', PAGES)
+    await page.waitForSelector('[data-testid="external-renderer-trigger"]')
+  })
+})

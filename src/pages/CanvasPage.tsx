@@ -313,7 +313,15 @@ export function CanvasPage({
     history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`)
   }, [])
   const [showShare, setShowShare] = useState(false)
-  const [showExternalRenderer, setShowExternalRenderer] = useState(false)
+  const showExternalRenderer = useStore((s) => s.externalRendererOpen)
+  const setShowExternalRenderer = useStore((s) => s.setExternalRendererOpen)
+  /* a page with a mounted screen already renders it: its renderer choice lives in the frame's render source, and
+     the bar keeps the button only while an external renderer is connected or stale, for its badge */
+  const pageHasMount = useStore((s) => {
+    if (!s.canvas) return false
+    const frames = s.activePageId ? pageFrames(s.canvas, s.activePageId) : s.canvas.frames
+    return frames.some((f) => !!s.mountFrames[f.id])
+  })
   const externalRendererController = useMemo(() => new ExternalRendererController(), [])
   const externalRendererStatus = useStore((s) => s.externalRendererStatus)
   useEffect(() => () => externalRendererController.disconnect(), [externalRendererController, canvasId])
@@ -991,24 +999,28 @@ export function CanvasPage({
                     <ImportIcon className="size-3.5" />
                     {t('canvas.import')}
                   </Button>
-                  <BarDivider className="mx-0.5" />
-                  <Button
-                    variant="bare"
-                    className={barPillBtn}
-                    data-testid="external-renderer-trigger"
-                    onClick={() => setShowExternalRenderer(true)}
-                    title={t('canvas.externalRendererTitle')}
-                  >
-                    <SyncIcon className="size-3.5" />
-                    {t('canvas.externalRenderer')}
-                    {(externalRendererStatus === 'connected' || externalRendererStatus === 'stale') && (
-                      <Badge tone={externalRendererStatus === 'connected' ? 'success' : 'banned'}>
-                        {externalRendererStatus === 'connected'
-                          ? t('canvas.externalRendererLive')
-                          : t('canvas.externalRendererStale')}
-                      </Badge>
-                    )}
-                  </Button>
+                  {(!pageHasMount || externalRendererStatus === 'connected' || externalRendererStatus === 'stale') && (
+                    <>
+                      <BarDivider className="mx-0.5" />
+                      <Button
+                        variant="bare"
+                        className={barPillBtn}
+                        data-testid="external-renderer-trigger"
+                        onClick={() => setShowExternalRenderer(true)}
+                        title={t('canvas.externalRendererTitle')}
+                      >
+                        <SyncIcon className="size-3.5" />
+                        {t('canvas.externalRenderer')}
+                        {(externalRendererStatus === 'connected' || externalRendererStatus === 'stale') && (
+                          <Badge tone={externalRendererStatus === 'connected' ? 'success' : 'banned'}>
+                            {externalRendererStatus === 'connected'
+                              ? t('canvas.externalRendererLive')
+                              : t('canvas.externalRendererStale')}
+                          </Badge>
+                        )}
+                      </Button>
+                    </>
+                  )}
                   <BarDivider className="mx-0.5" />
                 </>
               )}
