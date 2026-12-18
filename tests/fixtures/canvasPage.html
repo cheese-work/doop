@@ -21,6 +21,8 @@
             .getState()
             .setCanvas({ id: 'c', name: 'Canvas', frames, role: 'edit', createdAt: 0, updatedAt: 0, ...canvas }),
         setPages: (pages) => useStore.getState().setPages(pages, 'c'),
+        /* as if the room's socket had opened: what only a connected editor sees (moving a pick to another page) */
+        connect: () => useStore.setState({ connected: true }),
         frames: () => (useStore.getState().canvas?.frames ?? []).map((f) => ({ id: f.id, x: f.x, width: f.width })),
         selectedFrameId: () => useStore.getState().selectedId ?? null,
       }

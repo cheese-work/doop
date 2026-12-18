@@ -116,6 +116,29 @@ describe.skipIf(!findBrowserPath())('the Layers panel and the bar while reviewin
     expect(await page.$('[data-ledger-notice]')).not.toBeNull()
   })
 
+  it('keeps the tree still on a canvas with several pages, where a pick can be moved to another page', async () => {
+    const twoPages = {
+      pages: [
+        { id: 'first', name: 'Main' },
+        { id: 'second', name: 'Other' },
+      ],
+    }
+    await showCanvasPage(page, [plain('a', 'Alpha'), plain('b', 'Beta', 420)], '', twoPages)
+    await page.evaluate(() =>
+      (window as unknown as { canvasPageHarness: { connect: () => void } }).canvasPageHarness.connect(),
+    )
+    const row = '[data-row-key="a"]'
+    await page.waitForSelector(row)
+    const top = () => page.$eval(row, (el) => el.getBoundingClientRect().top)
+    const before = await top()
+    await page.click(`${row} > span:nth-of-type(3)`, { count: 2 })
+    await page.waitForSelector('input[aria-label="Item name"]')
+    expect(await top()).toBe(before)
+    await page.keyboard.press('Escape')
+    /* the pick can still go to another page */
+    await page.waitForSelector('[aria-label="Move selection to page"]:not([disabled])')
+  })
+
   it('moves External Renderer off the bar beside a mounted screen, into the frame’s render source', async () => {
     await showCanvasPage(page, [mount('home')], '?frame=home', PAGES)
     await page.waitForSelector('[data-testid="mount-preset-trigger"]')

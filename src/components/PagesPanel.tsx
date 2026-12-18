@@ -568,8 +568,10 @@ export function PagesPanel({ fill = false }: { fill?: boolean }) {
         </div>
       )}
       <div className={cn('overflow-y-auto px-2 pb-1', fill ? 'min-h-0 flex-1' : 'max-h-[30vh]')}>{list}</div>
-      {canWrite && selectedIds.length > 0 && pages.length > 1 && (
-        /* the canvas shortcuts listen on window: ⌫ would delete the frames
+      {canWrite && pages.length > 1 && (
+        /* always in its place, disabled until something is picked: appearing on a pick moved the frame tree under the
+           pointer, so the second click of a double-click landed on another row.
+           The canvas shortcuts listen on window: ⌫ would delete the frames
            being moved and typed letters would switch tools, so the picker's
            keys stop here; React bubbles the portalled list's keys through this
            div too, before the native event reaches window */
