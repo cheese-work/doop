@@ -181,11 +181,23 @@ export interface MountBadge {
   paths: MountBadgePath[]
 }
 
+/** The call a selected layer comes from: 1-based lines and columns, both ends inclusive. */
+export interface MountSourceRange {
+  startLine: number
+  startColumn: number
+  endLine: number
+  endColumn: number
+}
+
 export interface MountSource {
   filePath: string
   language: string
   content: string
   highlightLine: number | null
+  /** the whole owning call when the mount proves it; drawn instead of `highlightLine` */
+  highlightRange?: MountSourceRange | null
+  /** the layer this answer is about; another layer's answer highlights nothing */
+  nodeId?: string | null
   sha256: string
   readOnly: boolean
   modified?: boolean
@@ -251,7 +263,7 @@ export type MountToHost =
       components?: MountComponent[]
     }
   | { type: 'mount:state'; components?: MountComponent[] }
-  | ({ type: 'mount:source' } & MountSource)
+  | ({ type: 'mount:source'; reqId?: string } & MountSource)
   | { type: 'mount:sourceApplied'; reqId: string; filePath: string; sha256: string; diff?: string }
   | { type: 'mount:sourceError'; reqId: string; filePath: string; message: string }
   | ({ type: 'mount:env' } & MountEnvState)
@@ -283,7 +295,7 @@ export type HostToMount =
     }
   | { type: 'host:selectComponent'; componentId: string | null }
   | { type: 'host:reset'; nodeId?: string; key?: string; filePath?: string }
-  | { type: 'host:requestSource'; nodeId?: string; filePath?: string }
+  | { type: 'host:requestSource'; reqId?: string; nodeId?: string; filePath?: string }
   | { type: 'host:applySource'; reqId: string; filePath: string; content: string; baseSha256: string }
   | { type: 'host:setEnv'; theme?: MountTheme; fontScale?: number }
   | { type: 'host:setPlayback'; paused?: boolean; rate?: number; stepMs?: number; reset?: boolean }
@@ -682,6 +694,16 @@ function parsePlaybackState(v: unknown): MountPlaybackState | null {
 }
 
 /** A mount → host envelope, or null when it is not a well-formed `doop-mount/v1` message. */
+function parseSourceRange(raw: unknown): MountSourceRange | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const [startLine, startColumn, endLine, endColumn] = [r.startLine, r.startColumn, r.endLine, r.endColumn].map((v) =>
+    Number.isInteger(v) && (v as number) >= 1 ? (v as number) : null,
+  )
+  if (!startLine || !startColumn || !endLine || !endColumn || endLine < startLine) return null
+  return { startLine, startColumn, endLine, endColumn }
+}
+
 export function parseMountMessage(data: unknown): MountToHost | null {
   if (!isObj(data) || data.protocol !== MOUNT_PROTOCOL || typeof data.type !== 'string') return null
   switch (data.type) {
@@ -756,6 +778,9 @@ export function parseMountMessage(data: unknown): MountToHost | null {
         language: typeof data.language === 'string' ? data.language : 'text',
         content: data.content,
         highlightLine: num(data.highlightLine) && data.highlightLine >= 1 ? Math.floor(data.highlightLine) : null,
+        highlightRange: parseSourceRange(data.highlightRange),
+        ...(typeof data.reqId === 'string' ? { reqId: data.reqId } : {}),
+        ...(typeof data.nodeId === 'string' || data.nodeId === null ? { nodeId: data.nodeId } : {}),
         sha256: data.sha256,
         readOnly: data.readOnly === true,
         ...(typeof data.modified === 'boolean' ? { modified: data.modified } : {}),
@@ -1072,6 +1097,15 @@ export function focusMountText(frameId: string): boolean {
 const windows = new Map<string, Window>()
 let installed = false
 let reqCounter = 0
+/** frameId → the last source request sent, so an answer to an older one is dropped */
+const latestSourceReq = new Map<string, string>()
+
+/** Asks the mount for a node's or a file's source; only the answer to the newest ask is shown. */
+export function requestMountSource(frameId: string, target: { nodeId?: string; filePath?: string } = {}): void {
+  const reqId = `src-${++reqCounter}`
+  latestSourceReq.set(frameId, reqId)
+  sendToMount(frameId, { type: 'host:requestSource', reqId, ...target })
+}
 /** reqId → what was asked, so an answer can be matched to its node */
 const pending = new Map<string, { frameId: string; nodeId: string; key: string; value: string | number }>()
 /** reqId → the source text that was sent, so `mount:sourceApplied` can confirm exactly it */
@@ -1399,7 +1433,7 @@ export function openMountComponent(frameId: string, componentId: string): boolea
   if (!component) return false
   store.patchMountFrame(frameId, { componentId, highlightComponentId: componentId, refusal: null })
   sendToMount(frameId, { type: 'host:selectComponent', componentId })
-  if (component.sourceFile) sendToMount(frameId, { type: 'host:requestSource', filePath: component.sourceFile })
+  if (component.sourceFile) requestMountSource(frameId, { filePath: component.sourceFile })
   const first = component.internalNodeIds[0] ?? null
   if (first) store.pickElement({ frameId, selector: mountSelector(first) }, true)
   return true
@@ -1823,13 +1857,15 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       /* A reload or a new build brings a new document, and the source held here is the old build's. Ask the
          ready document for the current selection's source (or the file already open when nothing is selected);
          the answer replaces the text, and an unsent draft is kept in the draft store, keyed by file. */
-      sendToMount(frameId, { type: 'host:requestSource', ...reloadSourceTarget(st, msg.components ?? st.components) })
+      requestMountSource(frameId, reloadSourceTarget(st, msg.components ?? st.components))
       return
     }
     case 'mount:state':
       if (msg.components) store.patchMountFrame(frameId, withComponents(st, msg.components))
       return
     case 'mount:source': {
+      /* an answer to an older request (the selection moved on) never replaces the newer one */
+      if (msg.reqId !== undefined && latestSourceReq.get(frameId) !== msg.reqId) return
       const sameFile = st.source?.filePath === msg.filePath
       store.patchMountFrame(frameId, {
         source: {
@@ -1837,6 +1873,8 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
           language: msg.language,
           content: msg.content,
           highlightLine: msg.highlightLine,
+          highlightRange: msg.highlightRange ?? null,
+          nodeId: msg.nodeId ?? null,
           sha256: msg.sha256,
           readOnly: msg.readOnly,
           ...(msg.modified !== undefined ? { modified: msg.modified } : {}),
@@ -1905,8 +1943,8 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         /* inside a drill-in, the Code tab stays on the component's own file */
         const drilled = findMountComponent(st.components, st.componentId)
         if (drilled?.sourceFile && drilled.internalNodeIds.includes(msg.nodeId))
-          sendToMount(frameId, { type: 'host:requestSource', filePath: drilled.sourceFile })
-        else sendToMount(frameId, { type: 'host:requestSource', nodeId: msg.nodeId })
+          requestMountSource(frameId, { filePath: drilled.sourceFile })
+        else requestMountSource(frameId, { nodeId: msg.nodeId })
       }
       /* the host's pick follows, so Layers and the Inspector open on it */
       const picked = store.selectedElement
@@ -1986,6 +2024,7 @@ export function resetMountBridgeForTests(): void {
   windows.clear()
   pending.clear()
   pendingSource.clear()
+  latestSourceReq.clear()
   for (const { settle } of [...pendingSnapshots.values()]) settle(null)
   pendingSnapshots.clear()
   for (const id of [...cropRecords.keys()]) resetCropController(id)
