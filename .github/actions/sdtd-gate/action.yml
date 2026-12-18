@@ -3,10 +3,10 @@ description: Model-free cross-lab PASS verification (xlab-verify) and production
 
 inputs:
   base-sha:
-    description: PR base commit SHA (trusted checker source and merge-base anchor)
+    description: Trusted PR base commit SHA (checker source and merge-base anchor)
     required: true
   head-sha:
-    description: PR head commit SHA
+    description: PR head commit SHA (fetched as git objects, never checked out)
     required: true
   repo:
     description: GitHub repository (owner/name)
@@ -19,14 +19,14 @@ inputs:
     required: false
     default: '300'
   proof-file:
-    description: Path to trusted cross-lab PASS attestation JSON (empty fails closed)
+    description: External path to signed cross-lab PASS attestation JSON (empty or workspace path fails closed)
     required: false
     default: ''
 
 runs:
   using: composite
   steps:
-    - name: Run loc-budget and xlab-verify
+    - name: Run trusted loc-budget and xlab-verify
       shell: bash
       env:
         BASE_SHA: ${{ inputs.base-sha }}
@@ -40,11 +40,21 @@ runs:
         work="$(mktemp -d "${RUNNER_TEMP:-/tmp}/sdtd-gate-XXXXXX")"
         trap 'rm -rf "$work"' EXIT
         for name in loc-budget.mjs xlab-verify.mjs; do
-          if git cat-file -e "$BASE_SHA:scripts/ci/$name" 2>/dev/null; then
-            git show "$BASE_SHA:scripts/ci/$name" > "$work/$name"
-          else
-            cp "scripts/ci/$name" "$work/$name"
+          if ! git cat-file -e "$BASE_SHA:scripts/ci/$name" 2>/dev/null; then
+            echo "FAIL: missing trusted checker scripts/ci/$name at base $BASE_SHA" >&2
+            exit 1
           fi
+          git show "$BASE_SHA:scripts/ci/$name" > "$work/$name"
         done
+        if [ -n "$PROOF_FILE" ]; then
+          ws_real="$(realpath -m "${GITHUB_WORKSPACE:-$(pwd)}")"
+          pf_real="$(realpath -m "$PROOF_FILE")"
+          case "$pf_real" in
+            "$ws_real"|"$ws_real"/*)
+              echo "FAIL: proof-file inside workspace is untrusted" >&2
+              exit 1
+              ;;
+          esac
+        fi
         node "$work/loc-budget.mjs" --base "$BASE_SHA" --head "$HEAD_SHA" --max-loc "$MAX_LOC"
         node "$work/xlab-verify.mjs" "$PROOF_FILE" "$REPO" "$PR_NUMBER" "$HEAD_SHA"

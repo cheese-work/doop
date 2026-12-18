@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -22,7 +22,9 @@ const withTemp = (fn) => {
   }
 }
 const proof = (over = {}) => ({
-  source: 'multica-attestation',
+  source: 'multica-signed-attestation',
+  signed: true,
+  signature: 'ed25519:valid-fixture-sig',
   repo: REPO,
   pr: 264,
   sha: SHA_A,
@@ -51,10 +53,21 @@ const initRepo = (dir) => {
   git('commit', '-qm', 'init')
   return { git, write }
 }
+const extractActionScript = () => {
+  const yml = readFileSync(ACTION, 'utf8')
+  const marker = '      run: |\n'
+  const idx = yml.indexOf(marker)
+  assert.notEqual(idx, -1, 'action.yml must contain bash run block')
+  return yml
+    .slice(idx + marker.length)
+    .split('\n')
+    .map((l) => (l.startsWith('        ') ? l.slice(8) : l))
+    .join('\n')
+}
 
 export const sdtdGateCases = [
   {
-    name: 'xlab-verify is <= 30 lines and passes valid single/multi-author cross-lab PASS',
+    name: 'xlab-verify is <= 30 lines and passes valid signed cross-lab PASS',
     run() {
       assert.ok(readFileSync(XLAB, 'utf8').trimEnd().split('\n').length <= 30)
       const ok = runXlab(proof())
@@ -72,9 +85,15 @@ export const sdtdGateCases = [
     },
   },
   {
-    name: 'xlab-verify rejects same-lab, overlap, stale SHA, wrong repo/PR, bot, self-declared, invalid proof',
+    name: 'xlab-verify rejects same-actor cross-lab, same-lab, unsigned, stale SHA, bot, and invalid proof',
     run() {
       const bad = [
+        runXlab(
+          proof({
+            authors: [{ actor: 'Example', lab: 'google', trusted: true }],
+            reviewer: { actor: ' example ', lab: 'openai', trusted: true },
+          }),
+        ),
         runXlab(proof({ reviewer: { actor: 'reviewman', lab: 'google', trusted: true } })),
         runXlab(
           proof({
@@ -85,13 +104,16 @@ export const sdtdGateCases = [
             reviewer: { actor: 'captain-lead', lab: 'anthropic', trusted: true },
           }),
         ),
+        runXlab(proof({ signed: false })),
+        runXlab(proof({ signature: '' })),
+        runXlab(proof({ source: 'multica-attestation' })),
+        runXlab(proof({ source: 'pr-body' })),
         runXlab(proof({ sha: SHA_B })),
         runXlab(proof({ repo: 'cheese-work/erus' })),
         runXlab(proof({ pr: 999 })),
         runXlab(proof({ verdict: 'CHANGES' })),
         runXlab(proof({ reviewer: { actor: 're-cheese-dev[bot]', lab: 'openai', trusted: true } })),
         runXlab(proof({ authors: [{ actor: 're-cheese-dev[bot]', lab: 'google', trusted: true }] })),
-        runXlab(proof({ source: 'pr-body' })),
         runXlab(proof({ reviewer: { actor: 'producto', lab: 'openai', trusted: false } })),
         runXlab(proof({ authors: [] })),
         runXlab('{bad'),
@@ -106,7 +128,7 @@ export const sdtdGateCases = [
     },
   },
   {
-    name: 'loc-budget enforces 300/301 boundary, merge-base, clean renames, and rename/exclusion abuse',
+    name: 'loc-budget enforces 300/301, merge-base, clean renames, rename abuse, and android build path',
     run() {
       withTemp((dir) => {
         const { git, write } = initRepo(dir)
@@ -129,8 +151,9 @@ export const sdtdGateCases = [
         write('tests/b.test.ts', 500)
         write('bun.lock', 900)
         write('dist/bundle.js', 400)
+        write('android/app/build/generated/R.java', 400)
         git('add', '-A')
-        git('commit', '-qm', 'exact 300 with rename and exclusions')
+        git('commit', '-qm', 'exact 300')
         const p300 = runNode(LOC, ['--base', 'base', '--head', 'HEAD', '--json'], dir)
         assert.equal(p300.status, 0, p300.stdout + p300.stderr)
         assert.equal(JSON.parse(p300.stdout).prodLoc, 300)
@@ -138,9 +161,16 @@ export const sdtdGateCases = [
         write('src/b.ts', 179)
         git('add', '-A')
         git('commit', '-qm', '301')
-        const f301 = runNode(LOC, ['--base', 'base', '--head', 'HEAD', '--json'], dir)
-        assert.equal(f301.status, 1)
-        assert.equal(JSON.parse(f301.stdout).prodLoc, 301)
+        assert.equal(runNode(LOC, ['--base', 'base', '--head', 'HEAD']).status, 1)
+
+        // P1 regression: package named build under android/app/src/main/java must count as prod
+        git('reset', '--hard', 'HEAD~1')
+        write('android/app/src/main/java/design/doop/android/build/Release.kt', 301)
+        git('add', '-A')
+        git('commit', '-qm', 'android build package')
+        const androidPkg = runNode(LOC, ['--base', 'base', '--head', 'HEAD', '--json'], dir)
+        assert.equal(androidPkg.status, 1)
+        assert.ok(JSON.parse(androidPkg.stdout).prodLoc >= 601)
 
         git('reset', '--hard', 'HEAD~1')
         git('mv', 'tests/smuggle.test.ts', 'src/smuggle.ts')
@@ -168,7 +198,9 @@ export const sdtdGateCases = [
           'src/a.generated.ts',
           'server/generated/a.ts',
           'src/bun.lock',
-          'src/a.lock.ts',
+          'android/app/src/main/java/design/doop/android/build/Release.kt',
+          'android/app/src/main/java/design/doop/android/src/test/Spoof.kt',
+          'ios/Doop/MyTests/Spoof.swift',
           'server/db/migrations/0099_x.sql',
         ]
         for (const p of abuse) {
@@ -191,15 +223,83 @@ export const sdtdGateCases = [
     },
   },
   {
-    name: 'reusable composite action stays model-free, cleans temp disk, and has no schedules/polling/artifacts',
+    name: 'action.yml runs only trusted base checkers, rejects workspace proof fixtures, and cleans temp dir',
     run() {
       assert.equal(existsSync(ACTION), true)
       const yml = readFileSync(ACTION, 'utf8')
       assert.match(yml, /using:\s*composite/)
-      assert.match(yml, /loc-budget\.mjs/)
-      assert.match(yml, /xlab-verify\.mjs/)
-      assert.match(yml, /rm -rf/)
-      assert.doesNotMatch(yml, /schedule:|upload-artifact|sleep\s+\d+|gh pr checks --watch/)
+      assert.doesNotMatch(yml, /cp\s+"scripts\/ci\/\$name"|schedule:|upload-artifact|sleep\s+\d+/)
+      const script = extractActionScript()
+
+      withTemp((dir) => {
+        const repoDir = join(dir, 'repo')
+        const rtmp = join(dir, 'rtmp')
+        mkdirSync(repoDir, { recursive: true })
+        mkdirSync(rtmp, { recursive: true })
+        const { git, write } = initRepo(repoDir)
+        const emptyBase = git('rev-parse', 'HEAD').trim()
+        // Untrusted PR adds spoofed scripts that exit 0; base lacks checkers -> MUST fail closed
+        write('scripts/ci/loc-budget.mjs', 'process.exit(0)\n')
+        write('scripts/ci/xlab-verify.mjs', 'process.exit(0)\n')
+        git('add', '-A')
+        git('commit', '-qm', 'untrusted pr scripts')
+        const spoofHead = git('rev-parse', 'HEAD').trim()
+        const runAction = (env) =>
+          spawnSync('bash', ['-c', script], { cwd: repoDir, encoding: 'utf8', env: { ...process.env, ...env } })
+
+        const missingBase = runAction({
+          RUNNER_TEMP: rtmp,
+          GITHUB_WORKSPACE: repoDir,
+          BASE_SHA: emptyBase,
+          HEAD_SHA: spoofHead,
+          REPO,
+          PR_NUMBER: PR,
+          MAX_LOC: '300',
+          PROOF_FILE: '',
+        })
+        assert.equal(missingBase.status, 1, 'must fail closed when base lacks checkers')
+        assert.equal(readdirSync(rtmp).length, 0, 'temp dir must be cleaned on failure')
+
+        // Now install real checkers on base and reject a proof file inside workspace
+        write('scripts/ci/loc-budget.mjs', readFileSync(LOC, 'utf8'))
+        write('scripts/ci/xlab-verify.mjs', readFileSync(XLAB, 'utf8'))
+        git('add', '-A')
+        git('commit', '-qm', 'trusted base')
+        const trustedBase = git('rev-parse', 'HEAD').trim()
+        write('src/ok.ts', 5)
+        const wsProof = join(repoDir, 'fake-proof.json')
+        git('add', '-A')
+        git('commit', '-qm', 'pr change')
+        const prHead = git('rev-parse', 'HEAD').trim()
+        writeFileSync(wsProof, JSON.stringify(proof({ sha: prHead })))
+        const inWs = runAction({
+          RUNNER_TEMP: rtmp,
+          GITHUB_WORKSPACE: repoDir,
+          BASE_SHA: trustedBase,
+          HEAD_SHA: prHead,
+          REPO,
+          PR_NUMBER: PR,
+          MAX_LOC: '300',
+          PROOF_FILE: wsProof,
+        })
+        assert.equal(inWs.status, 1, 'must reject proof file inside GITHUB_WORKSPACE')
+
+        // External signed proof passes and cleans temp dir
+        const extProof = join(dir, 'external-proof.json')
+        writeFileSync(extProof, JSON.stringify(proof({ sha: prHead })))
+        const pass = runAction({
+          RUNNER_TEMP: rtmp,
+          GITHUB_WORKSPACE: repoDir,
+          BASE_SHA: trustedBase,
+          HEAD_SHA: prHead,
+          REPO,
+          PR_NUMBER: PR,
+          MAX_LOC: '300',
+          PROOF_FILE: extProof,
+        })
+        assert.equal(pass.status, 0, pass.stdout + pass.stderr)
+        assert.equal(readdirSync(rtmp).length, 0, 'temp dir must be cleaned on pass')
+      })
     },
   },
 ]

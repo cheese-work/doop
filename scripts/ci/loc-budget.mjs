@@ -7,11 +7,11 @@ import { pathToFileURL } from 'node:url'
 const MAX_BUFFER = 64 * 1024 * 1024
 const PROD_ROOT_RE = /^(src|server|shared|workers)\//
 const TEST_RE =
-  /^(tests\/|scripts\/.+\.(test|spec)\.(mjs|cjs|js|ts)$|android\/.+\/src\/(test|androidTest|androidHostTest|commonTest|jvmTest|wasmJsTest)\/|ios\/(Tests|[^/]+Tests|BlitzKit\/rust\/tests)\/|desktop\/.+\/tests\/)/
+  /^(tests\/|scripts\/.+\.(test|spec)\.(mjs|cjs|js|ts)$|android\/app\/src\/(test|androidTest)\/|ios\/(Tests|ConnectionTests|BlitzKit\/rust\/tests)\/|desktop\/src-tauri(-chromium)?\/tests\/)/
 const LOCK_RE =
-  /(^|\/)(bun\.lockb?|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|Podfile\.lock|gradle\.lockfile)$/
+  /^(bun\.lockb?|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|desktop\/bun\.lockb?|desktop\/src-tauri(-chromium)?\/Cargo\.lock|ios\/BlitzKit\/rust\/Cargo\.lock|android\/gradle\.lockfile)$/
 const GEN_RE =
-  /^(dist|storybook-static|public\/claude-extension)\/|^desktop\/src-tauri(-chromium)?\/(gen|target)\/|^ios\/(DerivedData[^/]*|\.build|BlitzKit\/lib|BlitzKit\/rust\/target)\/|^android\/(\.gradle|\.kotlin|.+?\/build)\//
+  /^(dist|storybook-static|public\/claude-extension)\/|^desktop\/src-tauri(-chromium)?\/(gen|target)\/|^ios\/(DerivedData[^/]*|\.build|BlitzKit\/lib|BlitzKit\/rust\/target)\/|^android\/(\.gradle|\.kotlin|build|app\/build)\//
 
 export function validatePath(raw) {
   if (typeof raw !== 'string' || !raw || raw.includes('\0')) throw new Error(`Invalid path: ${JSON.stringify(raw)}`)
