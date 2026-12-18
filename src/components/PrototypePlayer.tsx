@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { NeutralMountFrame } from './NeutralMountFrame'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY } from '../lib/layoutZoom'
+import { withBuildId } from '../lib/mountBuild'
 import { detectMountUrl } from '../lib/neutralMountBridge'
 import type { Frame } from '../../shared/types'
 import type { Interaction, ProtoTransition } from '../../shared/prototype'
@@ -151,6 +151,9 @@ export function PrototypePlayer({
     saveProtoScaling(next)
     setScalingState(next)
   }
+  useLayoutEffect(() => {
+    for (const el of wrappers.current.values()) el.scrollTo(0, 0)
+  }, [scaling])
 
   function entryFor(
     frameId: string,
@@ -551,11 +554,64 @@ export function PrototypePlayer({
 
 const playerBtn = 'text-code-ink/80 hover:bg-white/10 hover:text-code-ink'
 
+/** Safe maximum backing canvas side (device px) for a zoomed WebGL2/Compose mount iframe.
+ *  Above this, Chromium clamps or distorts the drawingBuffer (8192 px / ~33M px cap). */
+const MAX_MOUNT_ZOOM_PX = 4096
+
 /** Where Chromium takes zoom as pixel density the mount is drawn at `zoom`, so the page rasterizes at the
- *  scaled density and stays crisp; a `transform: scale` would stretch a 1× bitmap. Other engines keep the transform. */
-export function mountScaleStyle(scale: number, density = FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY): CSSProperties {
+ *  scaled density and stays crisp; a `transform: scale` would stretch a 1× bitmap. When `size` is given and
+ *  scaling up would push the backing buffer past `MAX_MOUNT_ZOOM_PX`, `zoom` is capped at the safe density
+ *  and the remainder is applied via `transform: scale(...)`. Other engines keep the transform. */
+export function mountScaleStyle(
+  scale: number,
+  density = FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY,
+  size?: { width: number; height: number },
+  dpr = typeof window !== 'undefined' ? Math.max(1, window.devicePixelRatio || 1) : 1,
+): CSSProperties {
   if (scale === 1) return {}
-  return density ? { zoom: scale } : { transform: `scale(${scale})` }
+  if (!density) return { transform: `scale(${scale})` }
+  if (size && scale > 1) {
+    const maxSide = Math.max(size.width, size.height)
+    const safeDpr = Math.max(1, dpr)
+    if (maxSide > 0 && maxSide * scale * safeDpr > MAX_MOUNT_ZOOM_PX) {
+      const maxZoom = MAX_MOUNT_ZOOM_PX / (maxSide * safeDpr)
+      if (maxZoom <= 1) return { transform: `scale(${scale})` }
+      return { zoom: maxZoom, transform: `scale(${scale / maxZoom})` }
+    }
+  }
+  return { zoom: scale }
+}
+
+/** Actively drop WebGL contexts (including inside Compose Web's open shadow roots) on unmount so repeated
+ *  open/reopen cycles never exhaust the browser's WebGL context cap and paint blank. */
+function releaseMountIframe(el: HTMLIFrameElement | null) {
+  if (!el) return
+  try {
+    const doc = el.contentDocument
+    if (doc) {
+      const dropCanvases = (root: ParentNode) => {
+        for (const canvas of root.querySelectorAll('canvas')) {
+          const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl')
+          if (gl && 'getExtension' in gl) {
+            ;(gl as WebGLRenderingContext).getExtension('WEBGL_lose_context')?.loseContext()
+          }
+          canvas.width = 1
+          canvas.height = 1
+        }
+        for (const node of root.querySelectorAll('*')) {
+          if (node.shadowRoot) dropCanvases(node.shadowRoot)
+        }
+      }
+      dropCanvases(doc)
+    }
+  } catch {
+    /* cross-origin mount: skip direct canvas teardown */
+  }
+  try {
+    el.src = 'about:blank'
+  } catch {
+    /* ignore detached iframe errors */
+  }
 }
 
 /** How the player scales its screens: the two recommended choices, then
@@ -670,6 +726,14 @@ function ProtoScreen({
   onMessage: (data: { type?: string; interaction?: unknown; press?: boolean }) => void
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
+  const mountIframeRef = useRef<HTMLIFrameElement | null>(null)
+  const setMountIframe = useCallback((el: HTMLIFrameElement | null) => {
+    if (mountIframeRef.current && mountIframeRef.current !== el) {
+      releaseMountIframe(mountIframeRef.current)
+    }
+    mountIframeRef.current = el
+  }, [])
+  const buildId = useStore((s) => (frame ? (s.mountFrames[frame.id]?.buildId ?? null) : null))
   const [booted, setBooted] = useState(false)
   const [shown, setShown] = useState(false)
   const latest = useRef({ onReady, onMessage, register, takeFocus })
@@ -742,15 +806,21 @@ function ProtoScreen({
   if (mountUrl) {
     return (
       <div className="relative overflow-hidden bg-white" style={box}>
-        <NeutralMountFrame
-          frameId={frame.id}
-          url={mountUrl}
+        <iframe
+          ref={setMountIframe}
+          data-testid="neutral-extension-mount"
+          data-mount-frame={frame.id}
           title={frame.name}
-          width={width}
-          height={height}
-          register={false}
+          src={withBuildId(mountUrl, buildId)}
+          sandbox="allow-scripts allow-same-origin allow-forms"
+          className="block border-none bg-white"
           onLoad={() => latest.current.onReady(entry.key)}
-          style={mountScaleStyle(scale)}
+          style={{
+            width,
+            height,
+            transformOrigin: '0 0',
+            ...mountScaleStyle(scale, FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, { width, height }),
+          }}
         />
       </div>
     )

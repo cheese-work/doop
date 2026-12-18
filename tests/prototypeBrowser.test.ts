@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Frame as PuppeteerFrame, Page } from 'puppeteer-core'
+import sharp from 'sharp'
 import { findBrowserPath } from '../server/screenshot'
 import { fixtureUrl, pagePerTest } from './browser'
 import type { Canvas, Frame } from '../shared/types'
@@ -565,5 +566,184 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     expect(info.transform).toBe('none')
     expect(Number(info.zoom)).toBeGreaterThan(1)
     expect(Math.abs(Number(info.zoom) * 400 - info.width)).toBeLessThan(2)
+  })
+
+  it('renders a 375×810 mounted screen without blank clipping across scaling modes, resize and reopen (RC-53)', async () => {
+    const mountFrame: Frame = {
+      ...frame('daily', ''),
+      name: 'Daily Check-in',
+      width: 375,
+      height: 810,
+      html: `<!doctype html><html><head><meta name="doop-extension-mount" content="${fixtureUrl('neutralMountPage.html')}"></head><body></body></html>`,
+    }
+    const detailFrame = frame(
+      'detail',
+      `<button id="back" data-doop-on="click" data-doop-action="back">Back</button>`,
+      500,
+    )
+    const decorateMount = async () => {
+      const handle = await page.waitForSelector('[data-prototype-player] iframe[data-testid="neutral-extension-mount"]')
+      const mount = (await handle!.contentFrame())!
+      await mount.waitForSelector('#cta')
+      await mount.evaluate(() => {
+        document.documentElement.style.cssText = 'margin:0;width:100%;height:100%;overflow:hidden'
+        document.body.style.cssText = 'margin:0;width:100%;height:100%;overflow:hidden;background:#1e3a5f'
+        const root = document.getElementById('root')!
+        root.style.cssText =
+          'position:relative;width:100%;height:100%;background:linear-gradient(180deg,#2b2448,#1d3557,#264653);box-sizing:border-box;border:6px solid #e63946'
+        const cta = document.getElementById('cta')!
+        cta.style.cssText =
+          'position:absolute;left:16px;right:16px;bottom:20px;top:auto;width:auto;height:52px;background:#f4a261;color:#111;border:0;font-weight:700'
+        const w = window as unknown as { ctaClicks?: number }
+        if (w.ctaClicks === undefined) {
+          w.ctaClicks = 0
+          cta.addEventListener('click', () => {
+            w.ctaClicks = (w.ctaClicks ?? 0) + 1
+          })
+        }
+      })
+      return mount
+    }
+    const visibleWhiteShare = async () => {
+      const bounds = await page.$eval('[data-proto-screen="daily"]', (scroller) => {
+        const p = scroller.closest('[data-prototype-player]')!.getBoundingClientRect()
+        const b = scroller.firstElementChild!.getBoundingClientRect()
+        return {
+          x0: Math.max(0, Math.round(Math.max(p.left, b.left))),
+          y0: Math.max(0, Math.round(Math.max(p.top, b.top))),
+          x1: Math.round(Math.min(p.right, b.right)),
+          y1: Math.round(Math.min(p.bottom, b.bottom)),
+        }
+      })
+      const png = await page.screenshot()
+      const img = sharp(png)
+      const meta = await img.metadata()
+      const raw = await img.ensureAlpha().raw().toBuffer()
+      const dpr = await page.evaluate(() => window.devicePixelRatio || 1)
+      const x0 = Math.max(0, Math.round(bounds.x0 * dpr))
+      const y0 = Math.max(0, Math.round(bounds.y0 * dpr))
+      const x1 = Math.min(meta.width!, Math.round(bounds.x1 * dpr))
+      const y1 = Math.min(meta.height!, Math.round(bounds.y1 * dpr))
+      let total = 0
+      let white = 0
+      for (let y = y0; y < y1; y += 3) {
+        for (let x = x0; x < x1; x += 3) {
+          const i = (y * meta.width! + x) * 4
+          total++
+          if (raw[i]! >= 250 && raw[i + 1]! >= 250 && raw[i + 2]! >= 250) white++
+        }
+      }
+      return total ? white / total : 1
+    }
+    const pickMode = async (label: string) => {
+      await page.click('[aria-label="Scaling"]')
+      await page.waitForSelector('[data-proto-menu]')
+      await page.$$eval(
+        '[data-proto-menu] [role="menuitemradio"]',
+        (items, target) => (items.find((item) => item.textContent === target) as HTMLElement | undefined)?.click(),
+        label,
+      )
+      await page.waitForFunction(() => !document.querySelector('[data-proto-menu]'))
+      await sleep(80)
+    }
+
+    try {
+      await page.setViewport({ width: 1440, height: 813, deviceScaleFactor: 2 })
+      await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), {
+        ...CANVAS,
+        frames: [mountFrame, detailFrame],
+      } as never)
+      await page.evaluate(() => localStorage.setItem('doop:proto-scaling', 'fit'))
+      await page.evaluate(() => (window as unknown as Fixture).play('daily'))
+      const mount = await decorateMount()
+
+      /* 3 full cycles across Fit width and height, Fit width, Fill screen, Actual and Responsive */
+      for (let cycle = 0; cycle < 3; cycle++) {
+        if (cycle > 0) await pickMode('Fit width and height')
+        const fitRect = await page.$eval('[data-proto-screen="daily"]', (scroller) => {
+          const p = scroller.closest('[data-prototype-player]')!.getBoundingClientRect()
+          const b = scroller.firstElementChild!.getBoundingClientRect()
+          const f = scroller.querySelector('iframe')!.getBoundingClientRect()
+          return {
+            contained: b.left >= p.left && b.top >= p.top && b.right <= p.right + 1 && b.bottom <= p.bottom + 1,
+            matchesBox: Math.abs(f.width - b.width) <= 2 && Math.abs(f.height - b.height) <= 2,
+          }
+        })
+        expect(fitRect).toEqual({ contained: true, matchesBox: true })
+        expect(await visibleWhiteShare()).toBeLessThan(0.05)
+
+        await pickMode('Fit width')
+        expect(await visibleWhiteShare()).toBeLessThan(0.05)
+        /* scroll to bottom: last control is painted and clickable at its real on-screen position */
+        const ctaPoint = await page.$eval('[data-proto-screen="daily"]', (scroller) => {
+          scroller.scrollTo(0, scroller.scrollHeight)
+          const b = scroller.firstElementChild!.getBoundingClientRect()
+          const p = scroller.closest('[data-prototype-player]')!.getBoundingClientRect()
+          return {
+            scrolled: scroller.scrollTop > 0,
+            bottomAligned: Math.abs(b.bottom - p.bottom) <= 2,
+            x: b.left + b.width / 2,
+            y: b.top + b.height * ((810 - 46) / 810),
+          }
+        })
+        expect(ctaPoint.scrolled).toBe(true)
+        expect(ctaPoint.bottomAligned).toBe(true)
+        await sleep(60)
+        expect(await visibleWhiteShare()).toBeLessThan(0.05)
+        const beforeClicks = await mount.evaluate(() => (window as unknown as { ctaClicks: number }).ctaClicks)
+        await page.mouse.click(ctaPoint.x, ctaPoint.y)
+        await mount.waitForFunction(
+          (prev) => (window as unknown as { ctaClicks: number }).ctaClicks === prev + 1,
+          {},
+          beforeClicks,
+        )
+
+        await pickMode('Fill screen')
+        const fillRect = await page.$eval('[data-proto-screen="daily"]', (scroller) => {
+          const p = scroller.closest('[data-prototype-player]')!.getBoundingClientRect()
+          const b = scroller.firstElementChild!.getBoundingClientRect()
+          return { covers: b.width >= p.width && b.height >= p.height, topCropped: b.top < p.top }
+        })
+        expect(fillRect).toEqual({ covers: true, topCropped: true })
+        expect(await visibleWhiteShare()).toBeLessThan(0.05)
+
+        await pickMode('Actual size (100%)')
+        const actualBox = await page.$eval('[data-proto-screen="daily"] > div', (el) => {
+          const r = el.getBoundingClientRect()
+          return { w: Math.round(r.width), h: Math.round(r.height) }
+        })
+        expect(actualBox).toEqual({ w: 375, h: 810 })
+        expect(await visibleWhiteShare()).toBeLessThan(0.05)
+
+        await pickMode('Responsive')
+        const respBox = await page.$eval('[data-proto-screen="daily"] > div', (el) => {
+          const r = el.getBoundingClientRect()
+          return { w: Math.round(r.width), h: Math.round(r.height) }
+        })
+        expect(respBox).toEqual({ w: 1440, h: 813 })
+        expect(await visibleWhiteShare()).toBeLessThan(0.05)
+      }
+
+      /* resize portrait ↔ landscape and reopen cleanly */
+      await pickMode('Fill screen')
+      await page.setViewport({ width: 375, height: 810, deviceScaleFactor: 2 })
+      await sleep(100)
+      expect(await visibleWhiteShare()).toBeLessThan(0.05)
+      await page.setViewport({ width: 1440, height: 813, deviceScaleFactor: 2 })
+      await sleep(100)
+      expect(await visibleWhiteShare()).toBeLessThan(0.05)
+
+      await page.click('[aria-label="Exit prototype"]')
+      await page.waitForFunction(() => (window as unknown as Fixture).playerClosed)
+      await page.evaluate(() => {
+        ;(window as unknown as Fixture).playerClosed = false
+        ;(window as unknown as Fixture).play('daily')
+      })
+      await decorateMount()
+      await sleep(80)
+      expect(await visibleWhiteShare()).toBeLessThan(0.05)
+    } finally {
+      await page.evaluate(() => localStorage.removeItem('doop:proto-scaling'))
+    }
   })
 })
