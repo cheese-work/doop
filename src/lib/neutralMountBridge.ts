@@ -195,6 +195,35 @@ export interface MountSource {
 
 export type MountSourceStatus = 'idle' | 'applying' | 'applied' | 'error'
 
+/** A sample state a mount names for its screen (`mount:ready.sessionPresets`): sent back as is with `host:setSession`. */
+export interface MountSessionPreset {
+  label: string
+  session: string
+}
+
+const MAX_SESSION_PRESETS = 20
+const MAX_PRESET_LABEL = 60
+
+export function parseSessionPresets(v: unknown): MountSessionPreset[] {
+  if (!Array.isArray(v)) return []
+  const out: MountSessionPreset[] = []
+  for (const p of v.slice(0, MAX_SESSION_PRESETS)) {
+    if (!isObj(p) || typeof p.label !== 'string' || typeof p.session !== 'string') continue
+    const label = p.label.trim().slice(0, MAX_PRESET_LABEL)
+    if (!label || p.session.length > MAX_MOUNT_SESSION_CHARS) continue
+    out.push({ label, session: p.session })
+  }
+  return out
+}
+
+function parseUnavailable(v: unknown): { code: string; message: string } | null {
+  if (!isObj(v)) return null
+  const code = typeof v.code === 'string' ? v.code.slice(0, 100) : 'UNAVAILABLE'
+  const message =
+    typeof v.message === 'string' && v.message.trim() ? v.message.trim().slice(0, 500) : 'This screen cannot draw here.'
+  return { code, message }
+}
+
 export interface MountFrameState {
   url: string
   ready: boolean
@@ -252,6 +281,10 @@ export type MountToHost =
       playback?: MountPlaybackState
       stackCatalog?: MountStackCatalog
       components?: MountComponent[]
+      /** capability `session`: named sample states a preview can offer and reset to (never real data) */
+      sessionPresets?: MountSessionPreset[]
+      /** the page cannot draw (no WebGL 2, say): it answers the host but shows only why */
+      unavailable?: { code: string; message: string }
     }
   | { type: 'mount:state'; components?: MountComponent[] }
   /** capability `session`: what the screen shows in this client right now, opaque to the host */
@@ -700,6 +733,8 @@ export function parseMountMessage(data: unknown): MountToHost | null {
       const playback = data.playback === undefined ? null : parsePlaybackState(data.playback)
       const stackCatalog = data.stackCatalog === undefined ? null : parseStackCatalog(data.stackCatalog)
       const components = parseMountComponents(data.components)
+      const sessionPresets = parseSessionPresets(data.sessionPresets)
+      const unavailable = parseUnavailable(data.unavailable)
       return {
         type: 'mount:ready',
         preview: typeof data.preview === 'string' ? data.preview : '',
@@ -710,6 +745,8 @@ export function parseMountMessage(data: unknown): MountToHost | null {
         ...(playback ? { playback } : {}),
         ...(stackCatalog ? { stackCatalog } : {}),
         ...(components ? { components } : {}),
+        ...(sessionPresets.length > 0 ? { sessionPresets } : {}),
+        ...(unavailable ? { unavailable } : {}),
       }
     }
     case 'mount:snapshot': {

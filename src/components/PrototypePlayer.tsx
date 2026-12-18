@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { NeutralMountFrame } from './NeutralMountFrame'
+import { MountPreview, type PreviewMode } from './MountPreview'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY } from '../lib/layoutZoom'
 import { detectMountUrl } from '../lib/neutralMountBridge'
-import type { Frame } from '../../shared/types'
+import type { ElementComment, Frame } from '../../shared/types'
+import { formFactorSize } from '../lib/mountPreview'
 import type { Interaction, ProtoTransition } from '../../shared/prototype'
 import { useStore } from '../lib/store'
 import { posthog } from '../lib/posthog'
@@ -24,7 +25,7 @@ import {
 } from '../lib/prototypePlayer'
 import { prototypePath } from '../lib/prototype'
 import { IconButton } from './ui/icon-button'
-import { ArrowLeftIcon, ExportIcon, HistoryIcon, HotspotIcon, ScalingIcon, XIcon } from './ui/icons'
+import { ArrowLeftIcon, CommentIcon, ExportIcon, HistoryIcon, HotspotIcon, ScalingIcon, XIcon } from './ui/icons'
 import {
   DropdownMenu,
   DropdownMenuCaption,
@@ -145,6 +146,16 @@ export function PrototypePlayer({
     observer.observe(root)
     return () => observer.disconnect()
   }, [])
+
+  /* Present shows the screen and one control bar; Comments open and close from the same button */
+  const [commentsOpen, setCommentsOpen] = useState(false)
+  const commentsButton = useRef<HTMLButtonElement>(null)
+  const comments = useStore((s) => s.comments)
+  /* a mounted screen's preview: Interact or Inspect, and the size it is laid out at (this player only) */
+  const [mountMode, setMountMode] = useState<PreviewMode>('interact')
+  const [formFactor, setFormFactor] = useState<string | null>(null)
+  const [controlsEl, setControlsEl] = useState<HTMLDivElement | null>(null)
+  const [sideEl, setSideEl] = useState<HTMLDivElement | null>(null)
 
   const [scaling, setScalingState] = useState(readProtoScaling)
   const setScaling = (next: ProtoScaling) => {
@@ -400,7 +411,28 @@ export function PrototypePlayer({
   const outgoingOnTop = move ? transitionFrames(move.transition, move.back).outgoingOnTop : false
   const shownFrame = frameById((move?.to ?? current).frameId)
   const baseFrame = frameById(current.frameId)
-  const baseScale = baseFrame ? screenLayout(baseFrame, viewport, scaling).scale : 1
+  const shownMount = !!detectMountUrl(shownFrame?.html)
+  /* a new screen starts in Interact at its own size */
+  const [seenFrame, setSeenFrame] = useState(current.frameId)
+  if (seenFrame !== current.frameId) {
+    setSeenFrame(current.frameId)
+    setFormFactor(null)
+    setMountMode('interact')
+  }
+  const sideOpen = commentsOpen || (shownMount && mountMode === 'inspect')
+  /* the screen fits the room the bars and the side column leave it */
+  const insets = {
+    top: shownMount || sideOpen ? CHROME_TOP : 0,
+    bottom: shownMount ? CHROME_BOTTOM : 0,
+    right: sideOpen ? SIDE_WIDTH + 24 : 0,
+  }
+  const screenViewport = {
+    w: Math.max(1, viewport.w - insets.right - (shownMount ? 32 : 0)),
+    h: Math.max(1, viewport.h - insets.top - insets.bottom),
+  }
+  const sized = (frame: Frame) =>
+    detectMountUrl(frame.html) ? { ...frame, ...formFactorSize(frame, formFactor) } : frame
+  const baseScale = baseFrame ? screenLayout(sized(baseFrame), screenViewport, scaling).scale : 1
   /* a screen larger than the player scrolls from its top-left corner, except
      under Fill, which crops it around its centre (clipped, so nothing
      can scroll it, not even focus) */
@@ -455,6 +487,9 @@ export function PrototypePlayer({
             data-proto-screen={entry.frameId}
             data-proto-role={role}
             style={{
+              paddingTop: insets.top,
+              paddingBottom: insets.bottom,
+              paddingRight: insets.right,
               zIndex: role === 'from' ? (outgoingOnTop ? 2 : 1) : role === 'to' ? (outgoingOnTop ? 1 : 2) : 1,
               /* the incoming screen stays hidden until its document has rendered */
               visibility: role === 'to' && !move?.ready ? 'hidden' : undefined,
@@ -462,9 +497,19 @@ export function PrototypePlayer({
           >
             <ProtoScreen
               {...screenProps(entry)}
-              layout={frame ? screenLayout(frame, viewport, scaling) : undefined}
+              layout={frame ? screenLayout(sized(frame), screenViewport, scaling) : undefined}
               interactive={role !== 'from' && !overlays.length}
               onReady={onScreenReady}
+              mount={{
+                mode: mountMode,
+                onModeChange: setMountMode,
+                formFactor,
+                onFormFactorChange: setFormFactor,
+                comments,
+                /* only the screen on show draws the controls */
+                controlsEl: role === 'from' ? null : controlsEl,
+                sideEl: role === 'from' ? null : sideEl,
+              }}
             />
           </div>
         )
@@ -517,6 +562,19 @@ export function PrototypePlayer({
         <IconButton size="sm" className={playerBtn} aria-label={t('panels.protoHotspots')} onClick={flashHotspots}>
           <HotspotIcon size="rail" />
         </IconButton>
+        <IconButton
+          ref={commentsButton}
+          size="sm"
+          className={playerBtn}
+          aria-label={commentsOpen ? t('preview.commentsHide') : t('preview.commentsShow')}
+          aria-pressed={commentsOpen}
+          aria-controls="proto-comments"
+          data-proto-comments-toggle=""
+          on={commentsOpen}
+          onClick={() => setCommentsOpen((open) => !open)}
+        >
+          <CommentIcon size="rail" />
+        </IconButton>
         <ScalingMenu scaling={scaling} onChange={setScaling} />
         {onClose && canvasId && (
           <IconButton
@@ -540,6 +598,28 @@ export function PrototypePlayer({
           </IconButton>
         )}
       </div>
+      {/* the mounted screen's controls (MountPreview draws into it) */}
+      <div
+        ref={setControlsEl}
+        className="pointer-events-none absolute inset-x-3 bottom-3 z-10 flex justify-center *:pointer-events-auto"
+        data-proto-controls=""
+      />
+      <div
+        className="pointer-events-none absolute right-3 z-10 flex flex-col gap-2 *:pointer-events-auto"
+        style={{ top: CHROME_TOP, bottom: shownMount ? CHROME_BOTTOM : 12, width: SIDE_WIDTH }}
+      >
+        <div ref={setSideEl} className="flex min-h-0 flex-col gap-2 *:max-h-full" data-proto-side="" />
+        {commentsOpen && (
+          <ProtoComments
+            frameId={shownFrame?.id ?? null}
+            comments={comments}
+            onClose={() => {
+              setCommentsOpen(false)
+              commentsButton.current?.focus()
+            }}
+          />
+        )}
+      </div>
       {notice && (
         <div className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2 rounded-pill bg-black/70 px-3 py-1.5 text-body text-code-ink">
           {notice}
@@ -550,6 +630,64 @@ export function PrototypePlayer({
 }
 
 const playerBtn = 'text-code-ink/80 hover:bg-white/10 hover:text-code-ink'
+
+/* room the player's chrome takes around a screen that shows controls */
+const CHROME_TOP = 56
+const CHROME_BOTTOM = 64
+const SIDE_WIDTH = 340
+
+/** The open threads on the screen on show, beside it: opened and closed from the player's Comments button. */
+function ProtoComments({
+  frameId,
+  comments,
+  onClose,
+}: {
+  frameId: string | null
+  comments: readonly ElementComment[]
+  onClose: () => void
+}) {
+  const t = useT()
+  const roots = comments.filter((c) => c.frameId === frameId && !c.parentId && !c.resolvedAt)
+  return (
+    <section
+      id="proto-comments"
+      className="flex min-h-0 flex-col gap-2 rounded-card bg-black/65 p-3 text-code-ink backdrop-blur-[6px]"
+      aria-label={t('preview.comments')}
+      data-proto-menu-trigger=""
+      data-proto-comments=""
+    >
+      <div className="flex items-center justify-between">
+        <h2 className="text-label font-medium">{t('preview.comments')}</h2>
+        <IconButton size="sm" className={playerBtn} aria-label={t('preview.close')} onClick={onClose}>
+          <XIcon size="rail" />
+        </IconButton>
+      </div>
+      {roots.length === 0 ? (
+        <p className="text-caption text-code-ink/70">{t('preview.commentsEmpty')}</p>
+      ) : (
+        <ul className="flex min-h-0 flex-col gap-2 overflow-auto">
+          {roots.map((c) => {
+            const replies = comments.filter((r) => r.parentId === c.id).length
+            return (
+              <li key={c.id} className="rounded-row bg-white/5 p-2" data-proto-comment={c.id}>
+                <p className="text-caption text-code-ink/60">{c.from}</p>
+                <p className="text-body whitespace-pre-wrap">{c.text}</p>
+                {c.sourceRef && (
+                  <p className="font-mono text-micro text-code-ink/60">
+                    {c.sourceRef.file}:{c.sourceRef.line}
+                  </p>
+                )}
+                {replies > 0 && (
+                  <p className="text-caption text-code-ink/60">{t('preview.commentsReplies', { count: replies })}</p>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
+  )
+}
 
 /** Where Chromium takes zoom as pixel density the mount is drawn at `zoom`, so the page rasterizes at the
  *  scaled density and stays crisp; a `transform: scale` would stretch a 1× bitmap. Other engines keep the transform. */
@@ -657,6 +795,7 @@ function ProtoScreen({
   register,
   onReady,
   onMessage,
+  mount,
 }: {
   entry: Entry
   frame: Frame | undefined
@@ -668,6 +807,16 @@ function ProtoScreen({
   register: (key: number, win: Window | null) => void
   onReady: (key: number) => void
   onMessage: (data: { type?: string; interaction?: unknown; press?: boolean }) => void
+  /** a mounted screen's preview controls; an overlay has none */
+  mount?: {
+    mode: PreviewMode
+    onModeChange: (mode: PreviewMode) => void
+    formFactor: string | null
+    onFormFactorChange: (id: string | null) => void
+    comments: readonly ElementComment[]
+    controlsEl: HTMLElement | null
+    sideEl: HTMLElement | null
+  }
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const [booted, setBooted] = useState(false)
@@ -741,18 +890,22 @@ function ProtoScreen({
   const box: CSSProperties = { width: Math.round(width * scale), height: Math.round(height * scale) }
   if (mountUrl) {
     return (
-      <div className="relative overflow-hidden bg-white" style={box}>
-        <NeutralMountFrame
-          frameId={frame.id}
-          url={mountUrl}
-          title={frame.name}
-          width={width}
-          height={height}
-          register={false}
-          onLoad={() => latest.current.onReady(entry.key)}
-          style={mountScaleStyle(scale)}
-        />
-      </div>
+      <MountPreview
+        frameId={frame.id}
+        frameName={frame.name}
+        url={mountUrl}
+        frameSize={{ width: frame.width, height: frame.height }}
+        layoutSize={{ width, height }}
+        scale={scale}
+        mode={mount?.mode ?? 'interact'}
+        onModeChange={mount?.onModeChange ?? (() => {})}
+        formFactor={mount?.formFactor ?? null}
+        onFormFactorChange={mount?.onFormFactorChange ?? (() => {})}
+        comments={mount?.comments ?? []}
+        controlsEl={mount?.controlsEl ?? null}
+        sideEl={mount?.sideEl ?? null}
+        onReady={() => latest.current.onReady(entry.key)}
+      />
     )
   }
   return (
