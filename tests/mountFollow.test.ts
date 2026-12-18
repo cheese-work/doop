@@ -33,7 +33,7 @@ function harness() {
     toMount: (f, s) => toMount.push([f, s]),
     toRoom: (f, s) => toRoom.push([f, s]),
   })
-  let prev: Snap = { following: null, mountFrames: {}, presences: {}, connected: false }
+  let prev: Snap = { following: null, mountFrames: {}, presences: {}, roomJoin: 0 }
   const go = (patch: Partial<Snap>) => {
     const next = { ...prev, ...patch }
     follow.step(next, prev)
@@ -42,7 +42,7 @@ function harness() {
   return { toMount, toRoom, go, now: () => prev }
 }
 
-describe('RC-14 mount session wire', () => {
+describe('mount session wire', () => {
   it('parses mount:session and refuses anything that is not a bounded string', () => {
     const env = { protocol: 'doop-mount/v1', type: 'mount:session' }
     expect(parseMountMessage({ ...env, session: OPEN })).toEqual({ type: 'mount:session', session: OPEN })
@@ -85,27 +85,29 @@ describe('RC-14 mount session wire', () => {
   })
 })
 
-describe('RC-14 following a peer into a mount', () => {
-  it('publishes our own sessions, once per change, only while connected and not following', () => {
+describe('following a peer into a mount', () => {
+  it('publishes our own sessions, once per change, only once the room has our join and not while following', () => {
     const h = harness()
     h.go({ mountFrames: { f1: frame(OPEN) } })
     expect(h.toRoom).toEqual([])
-    h.go({ connected: true })
+    h.go({ roomJoin: 1 })
     h.go({ mountFrames: { f1: frame(OPEN) } })
     h.go({ mountFrames: { f1: frame(CLAIMED), f2: frame(OPEN, []) } })
     expect(h.toRoom).toEqual([
       ['f1', OPEN],
       ['f1', CLAIMED],
     ])
-    /* a reconnect is a new presence: publish again */
-    h.go({ connected: false })
-    h.go({ connected: true })
+    /* a reconnect (or coming back to the canvas) is a new presence: nothing until its join is answered, then publish again */
+    h.go({ roomJoin: 0 })
+    expect(h.toRoom).toHaveLength(2)
+    h.go({ roomJoin: 2 })
     expect(h.toRoom.at(-1)).toEqual(['f1', CLAIMED])
+    expect(h.toRoom).toHaveLength(3)
   })
 
   it('shows the leader its claim, close and reopen, and hands our own session back when we stop', () => {
     const h = harness()
-    h.go({ connected: true, presences: { a: peer('a', { f1: OPEN }) }, mountFrames: { f1: frame(OPEN) } })
+    h.go({ roomJoin: 1, presences: { a: peer('a', { f1: OPEN }) }, mountFrames: { f1: frame(OPEN) } })
     h.toRoom.length = 0
     h.go({ following: 'a' })
     expect(h.toMount).toEqual([]) // same session already: nothing to hand
@@ -124,7 +126,7 @@ describe('RC-14 following a peer into a mount', () => {
   it('stops syncing once we stop following', () => {
     const h = harness()
     h.go({
-      connected: true,
+      roomJoin: 1,
       presences: { a: peer('a', { f1: OPEN }) },
       mountFrames: { f1: frame(OPEN) },
       following: 'a',
@@ -137,7 +139,7 @@ describe('RC-14 following a peer into a mount', () => {
 
   it('keeps an independent session separate: following never changes what we publish, and stopping restores it', () => {
     const h = harness()
-    h.go({ connected: true, presences: { a: peer('a', { f1: CLAIMED }) }, mountFrames: { f1: frame(CLOSED) } })
+    h.go({ roomJoin: 1, presences: { a: peer('a', { f1: CLAIMED }) }, mountFrames: { f1: frame(CLOSED) } })
     expect(h.toRoom).toEqual([['f1', CLOSED]])
     h.go({ following: 'a' })
     expect(h.toMount).toEqual([['f1', CLAIMED]])
@@ -150,7 +152,7 @@ describe('RC-14 following a peer into a mount', () => {
   it('does not hand the same session twice when the mount refuses it', () => {
     const h = harness()
     h.go({
-      connected: true,
+      roomJoin: 1,
       presences: { a: peer('a', { f1: 'garbage' }) },
       mountFrames: { f1: frame(OPEN) },
       following: 'a',
@@ -162,7 +164,7 @@ describe('RC-14 following a peer into a mount', () => {
   it('re-applies the leader after our mount reloads, and restores the initial state after a reload', () => {
     const h = harness()
     h.go({
-      connected: true,
+      roomJoin: 1,
       presences: { a: peer('a', { f1: CLAIMED }) },
       mountFrames: { f1: frame(CLOSED) },
       following: 'a',
@@ -178,7 +180,7 @@ describe('RC-14 following a peer into a mount', () => {
   it('switching leaders keeps our own session aside and shows the new leader', () => {
     const h = harness()
     h.go({
-      connected: true,
+      roomJoin: 1,
       presences: { a: peer('a', { f1: CLAIMED }), c: peer('c', { f1: CLOSED }) },
       mountFrames: { f1: frame(OPEN) },
       following: 'a',
@@ -188,5 +190,51 @@ describe('RC-14 following a peer into a mount', () => {
     expect(h.toMount.at(-1)).toEqual(['f1', CLOSED])
     h.go({ mountFrames: { f1: frame(CLOSED) }, following: null })
     expect(h.toMount.at(-1)).toEqual(['f1', OPEN])
+  })
+  it('never publishes a leader session still in flight to the mount when we stop', () => {
+    const h = harness()
+    h.go({ roomJoin: 1, presences: { a: peer('a', { f1: OPEN }) }, mountFrames: { f1: frame(OPEN) } })
+    h.go({ following: 'a' })
+    h.go({ presences: { a: peer('a', { f1: CLAIMED }) } })
+    expect(h.toMount.at(-1)).toEqual(['f1', CLAIMED]) // in flight: the mount still shows OPEN
+    h.go({ following: null })
+    expect(h.toMount.at(-1)).toEqual(['f1', OPEN])
+    h.go({ mountFrames: { f1: frame(CLAIMED) } }) // the mount applies the leader's session first...
+    h.go({ mountFrames: { f1: frame(OPEN) } }) // ...then ours
+    expect(h.toRoom).toEqual([['f1', OPEN]])
+    /* back on its own: our next change is ours, even one the leader once had */
+    h.go({ mountFrames: { f1: frame(CLAIMED) } })
+    expect(h.toRoom).toEqual([
+      ['f1', OPEN],
+      ['f1', CLAIMED],
+    ])
+  })
+
+  it('publishes the fresh initial state of a mount that reloaded while we followed, when nothing was handed to it', () => {
+    const h = harness()
+    h.go({ roomJoin: 1, presences: { a: peer('a', { f1: OPEN }) }, mountFrames: { f1: frame(CLAIMED) } })
+    expect(h.toRoom).toEqual([['f1', CLAIMED]])
+    h.go({ following: 'a' })
+    h.go({ mountFrames: { f1: frame(OPEN) } })
+    h.go({ mountFrames: { f1: frame(null) } }) // reload while following
+    h.go({ mountFrames: { f1: frame(OPEN) } }) // boots at OPEN: already the leader's, nothing handed
+    const handed = h.toMount.length
+    h.go({ following: null })
+    expect(h.toMount).toHaveLength(handed) // nothing to restore: it shows its own initial state
+    expect(h.toRoom.at(-1)).toEqual(['f1', OPEN])
+  })
+
+  it('after a reload while following, hides what the leader showed but publishes the initial state once it is back', () => {
+    const h = harness()
+    h.go({ roomJoin: 1, presences: { a: peer('a', { f1: CLAIMED }) }, mountFrames: { f1: frame(CLOSED) } })
+    h.go({ following: 'a' })
+    h.go({ mountFrames: { f1: frame(null) } })
+    h.go({ mountFrames: { f1: frame(OPEN) } }) // initial state of the new document
+    h.go({ mountFrames: { f1: frame(CLAIMED) } }) // the leader's, handed after the reload
+    h.go({ following: null })
+    expect(h.toMount.at(-1)).toEqual(['f1', null])
+    expect(h.toRoom).toEqual([['f1', CLOSED]])
+    h.go({ mountFrames: { f1: frame(OPEN) } })
+    expect(h.toRoom.at(-1)).toEqual(['f1', OPEN])
   })
 })

@@ -12,6 +12,8 @@ let joinedAsGuest = false
 let retryTimer: number | null = null
 /* the server build this page first connected under; survives reconnects */
 let loadedBuild: string | null = null
+/* numbers the room joins of this page, so a rejoin is always a change */
+let joins = 0
 
 export function connect(canvasId: string, guest = false) {
   currentCanvasId = canvasId
@@ -27,6 +29,8 @@ export function disconnect() {
   if (retryTimer) window.clearTimeout(retryTimer)
   socket?.close()
   socket = null
+  /* the closed socket's onclose is ignored now (it is no longer `socket`): leave the room here */
+  useStore.getState().setRoomJoin(0)
 }
 
 export function sendWs(msg: ClientMessage) {
@@ -38,6 +42,7 @@ function open() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
   const s = new WebSocket(`${proto}://${location.host}/ws`)
   socket = s
+  useStore.getState().setRoomJoin(0)
   const canvasId = currentCanvasId
 
   s.onopen = () => {
@@ -72,6 +77,7 @@ function open() {
     /* a superseded socket must not trigger reconnects */
     if (socket !== s) return
     useStore.getState().setConnected(false)
+    useStore.getState().setRoomJoin(0)
     if (joinedAsGuest && (ev.code === 4401 || ev.code === 4403)) {
       /* a guest may not look (any more): App swaps in the sign-in form at
          this same URL, rather than reloading into the same refusal */
@@ -134,6 +140,8 @@ function handle(msg: ServerMessage) {
       s.setComments(msg.comments)
       s.setDecisions(msg.decisions)
       s.setProposals(msg.proposals)
+      /* last: the room has us now, with everything above in place */
+      s.setRoomJoin(++joins)
       break
     case 'role':
       s.setRole(msg.role)

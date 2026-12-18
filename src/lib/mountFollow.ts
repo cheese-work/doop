@@ -3,39 +3,60 @@ import { useStore } from './store'
 import { sendWs } from './ws'
 
 /**
- * Following a peer into their mounted screens (RC-14 prototype, mount capability `session`).
+ * Following a peer into their mounted screens (prototype, mount capability `session`).
  *
  * Not following: every session a mount of ours reports goes to the room (`mountSession`), where the server keeps the latest per
  * frame on our presence. Following a peer (the avatar click that already follows their camera): each mount frame that advertises
  * `session` is handed the peer's session for that frame (`host:setSession`), on start and on every change, and again after the
  * mount reloads. Our own session is put aside when following starts and handed back when it stops, so following shows the peer's
  * state without ever becoming ours, and nothing we were shown is sent to the room. One-way: the leader never sees the follower.
+ *
+ * Sessions go to the room only once the server has answered our join (`roomJoin`), and all of them again after every join: the
+ * server drops what a socket sends before its join is done, and a new join is a new presence with none of our sessions.
  */
-type Snapshot = Pick<ReturnType<typeof useStore.getState>, 'following' | 'mountFrames' | 'presences' | 'connected'>
+type Snapshot = Pick<ReturnType<typeof useStore.getState>, 'following' | 'mountFrames' | 'presences' | 'roomJoin'>
 
 export interface MountFollowPorts {
   toMount(frameId: string, session: string | null): void
   toRoom(frameId: string, session: string): void
 }
 
+/** a mount's own session, put aside while following */
+interface Own {
+  /** what to hand back when we stop: its session, or `null` (its initial state) when it reloaded while we followed */
+  handBack: string | null
+  /** the session it showed as its own: `handBack`, or the first one the reloaded document reported */
+  session: string | undefined
+}
+
 export function createMountFollow(ports: MountFollowPorts) {
-  /** our own session per frame, put aside while following (`null` = the mount's initial state, after a reload) */
-  const ownSessions = new Map<string, string | null>()
-  /** the leader's session last handed to each mount, so a refusal is not answered by sending it again */
+  const ownSessions = new Map<string, Own>()
+  /** the leader's session last handed to each mount, so a refusal is not answered by sending it again (reset per leader) */
   const handed = new Map<string, string>()
+  /** every leader session handed to each mount document since it loaded, whoever the leader was */
+  const sent = new Map<string, Set<string>>()
   /** the session last sent to the room per frame */
   const published = new Map<string, string>()
-  /** what a mount still showed of the leader when we stopped: never published as ours, even before the mount takes its own back */
-  const shown = new Map<string, string>()
+  /**
+   * After we stop: the leader's sessions a mount may still report (the one it shows, and any still in flight to it), never
+   * published as ours. Kept until the mount reports something else, which, in order after them, is its own again.
+   */
+  const shown = new Map<string, Set<string>>()
 
   function stopFollowing(frames: Snapshot['mountFrames']): void {
     for (const [frameId, own] of ownSessions) {
+      const leaders = sent.get(frameId)
+      /* nothing of a leader's reached this document: what it shows is its own (its initial state, after a reload) */
+      if (!leaders?.size) continue
       const showing = frames[frameId]?.session
-      if (showing != null && showing !== own) shown.set(frameId, showing)
-      ports.toMount(frameId, own)
+      const hide = new Set([...leaders, ...(showing != null ? [showing] : [])])
+      if (own.session !== undefined) hide.delete(own.session)
+      if (hide.size) shown.set(frameId, hide)
+      ports.toMount(frameId, own.handBack)
     }
     ownSessions.clear()
     handed.clear()
+    sent.clear()
   }
 
   function step(s: Snapshot, prev: Snapshot): void {
@@ -43,14 +64,14 @@ export function createMountFollow(ports: MountFollowPorts) {
       s.following === prev.following &&
       s.mountFrames === prev.mountFrames &&
       s.presences === prev.presences &&
-      s.connected === prev.connected
+      s.roomJoin === prev.roomJoin
     )
       return
     if (!s.following && prev.following) stopFollowing(s.mountFrames)
     if (s.following && !prev.following) shown.clear()
     if (s.following && prev.following && s.following !== prev.following) handed.clear()
-    /* a new connection is a new presence: the server has none of our sessions */
-    if (s.connected && !prev.connected) published.clear()
+    /* a new join is a new presence: the server has none of our sessions */
+    if (s.roomJoin !== prev.roomJoin) published.clear()
 
     const leaderSessions = s.following ? s.presences[s.following]?.mountSessions : undefined
     for (const [frameId, st] of Object.entries(s.mountFrames)) {
@@ -60,25 +81,33 @@ export function createMountFollow(ports: MountFollowPorts) {
           shown.delete(frameId) // a reload: the new document's session is its own
           continue
         }
-        if (shown.get(frameId) === st.session) continue
-        shown.delete(frameId)
-        if (s.connected && published.get(frameId) !== st.session) {
+        const hide = shown.get(frameId)
+        if (hide?.has(st.session)) continue
+        /* a report that is none of the leader's: the mount is back on its own */
+        if (hide && st.session !== prev.mountFrames[frameId]?.session) shown.delete(frameId)
+        if (s.roomJoin && published.get(frameId) !== st.session) {
           ports.toRoom(frameId, st.session)
           published.set(frameId, st.session)
         }
         continue
       }
       /* the mount reloaded while we follow: its own session is its initial state now */
-      if (prev.mountFrames[frameId]?.session != null && st.session === null && ownSessions.has(frameId)) {
-        ownSessions.set(frameId, null)
+      const own = ownSessions.get(frameId)
+      if (prev.mountFrames[frameId]?.session != null && st.session === null && own) {
+        ownSessions.set(frameId, { handBack: null, session: undefined })
         handed.delete(frameId)
+        sent.delete(frameId)
       }
       if (st.session === null) continue // not reported yet: wait, so our own is known before it is replaced
-      if (!ownSessions.has(frameId)) ownSessions.set(frameId, st.session)
+      const mine = ownSessions.get(frameId)
+      if (!mine) ownSessions.set(frameId, { handBack: st.session, session: st.session })
+      else if (mine.session === undefined) mine.session = st.session // nothing is handed before this first report
       const want = leaderSessions?.[frameId]
       if (want !== undefined && want !== st.session && handed.get(frameId) !== want) {
         ports.toMount(frameId, want)
         handed.set(frameId, want)
+        const toThis = sent.get(frameId) ?? new Set<string>()
+        sent.set(frameId, toThis.add(want))
       }
     }
   }

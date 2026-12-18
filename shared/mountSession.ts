@@ -1,5 +1,5 @@
 /**
- * A mounted screen's interaction session as one client sees it (RC-14 prototype, mount capability `session`).
+ * A mounted screen's interaction session as one client sees it (prototype, mount capability `session`).
  *
  * The mount reports it with `mount:session`; the client relays it to the canvas room as `mountSession`, the server keeps the
  * latest one per frame on the sender's presence (so a late follower sees it at once) and fans it out; a client that follows the

@@ -148,6 +148,10 @@ interface State {
   /** ⌥L asks the Layers panel to fold every row; it watches the stamp */
   layersCollapseAt: number
   connected: boolean
+  /** which room join this page's socket is in: 0 until the server's `init` for it, a new number on every join after.
+   *  The server drops what a socket sends before its join is done, so room state that must reach it (a mount's
+   *  session) waits for this, not for `connected` */
+  roomJoin: number
   /** the join for the current canvasId was refused: no such canvas (deleted,
    *  or the id in the URL was never one) — CanvasPage shows a not-found
    *  screen instead of an unusable, unresponsive canvas UI */
@@ -209,6 +213,7 @@ interface State {
   setPageBackgroundLocal(pageId: string, background: string | null): void
   setCanvas(c: Canvas | null): void
   setConnected(v: boolean): void
+  setRoomJoin(v: number): void
   setCanvasNotFound(v: boolean): void
   setSignInRequired(v: boolean): void
   setUpdateReady(v: boolean): void
@@ -422,6 +427,7 @@ export const useStore = create<State>((set, get) => ({
   mountPickerOpen: false,
   layersCollapseAt: 0,
   connected: false,
+  roomJoin: 0,
   canvasNotFound: false,
   signInRequired: false,
   updateReady: false,
@@ -521,6 +527,7 @@ export const useStore = create<State>((set, get) => ({
       }
     }),
   setConnected: (connected) => set({ connected }),
+  setRoomJoin: (roomJoin) => set({ roomJoin }),
   setCanvasNotFound: (canvasNotFound) => set({ canvasNotFound }),
   setSignInRequired: (signInRequired) => set({ signInRequired }),
   setUpdateReady: (updateReady) => set({ updateReady }),
