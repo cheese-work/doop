@@ -514,6 +514,33 @@ describe('the real deploy workflow environment', () => {
       expect(log()).toContain('compose.supervised.yml')
     })
 
+    // CHE-5552, terra P1: a drill runs with the switch off but changes the live schema, so it is supervised too.
+    it('a drill with the switch off takes the supervised path before the app starts', () => {
+      const r = run(
+        'apply',
+        { DEPLOY_MODE: 'drill', MARKER_EXPECT: 'suspended:n1:99:' + 'c'.repeat(40) + ':drill' },
+        { DOOP_DEPLOY_TRAIN: 'off' },
+      )
+      expect(r.status, r.stderr).toBe(0)
+      expect(log()).toContain('doop-migrate-9001-2')
+      expect(log()).toContain('compose.supervised.yml')
+      expect(idx('doop-migrate-9001-2')).toBeLessThan(idx(/up -d/))
+    })
+
+    it('a drill without a run id is refused before any change', () => {
+      const r = run('apply', { DEPLOY_MODE: 'drill', DEPLOY_RUN_ID: '' }, { DOOP_DEPLOY_TRAIN: 'off' })
+      expect(r.status).not.toBe(0)
+      expect(log()).not.toMatch(/up -d/)
+    })
+
+    it('a drill refuses while a migration session is live, and never starts the app', () => {
+      put('sessions', '1|2026-11-16 06:00:01+00\n')
+      const r = run('apply', { DEPLOY_MODE: 'drill' }, { DOOP_DEPLOY_TRAIN: 'off' })
+      expect(r.status).not.toBe(0)
+      expect(r.stderr).toMatch(/quiescence not proven/)
+      expect(log()).not.toMatch(/up -d/)
+    })
+
     it.each(['deploy', 'rollback'])('the %s job of cd-deploy.yml hands the repository variable to c00.sh', (job) => {
       expect(workflowDeployEnv({ DOOP_DEPLOY_TRAIN: 'on' }, job).DOOP_DEPLOY_TRAIN).toBe('on')
     })
