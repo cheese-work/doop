@@ -12,7 +12,7 @@ import type { Frame } from '../shared/types'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const INDEX = [
-  { app: 'shop', branch: 'design-cart', updatedAt: '2026-12-15T01:00:00Z' },
+  { app: 'shop', branch: 'design-cart', updatedAt: '2026-12-15T01:00:00Z', screens: ['Cart', 'ShortDrama'] },
   { app: 'shop', branch: 'main' },
 ]
 
@@ -55,7 +55,13 @@ describe('loadMountedApps', () => {
 })
 
 describe('mountedScreenFrameInput', () => {
-  const app = { app: 'shop', branch: 'design-cart', mountUrl: '/api/mounts/apps/shop/design-cart/', updatedAt: null }
+  const app = {
+    app: 'shop',
+    branch: 'design-cart',
+    mountUrl: '/api/mounts/apps/shop/design-cart/',
+    updatedAt: null,
+    screens: [],
+  }
 
   it('builds a mobile 390x844 frame whose html the canvas detects as a mount', () => {
     const input = mountedScreenFrameInput(app, {})
@@ -129,6 +135,29 @@ describe('MountedScreenPicker', () => {
       'shop / main',
     ])
     expect(rows[0]!.querySelector('time')!.getAttribute('datetime')).toBe('2026-12-15T01:00:00Z')
+  })
+
+  it('lists the screens each branch registers, and none for a branch that does not say (CHE-13350)', async () => {
+    await open()
+    const rows = qa('[data-testid="mounted-app-row"]')
+    expect([...rows[0]!.querySelectorAll('[data-testid="mounted-screen-chip"]')].map((c) => c.textContent)).toEqual([
+      'Cart',
+      'ShortDrama',
+    ])
+    expect(rows[1]!.querySelectorAll('[data-testid="mounted-screen-chip"]')).toHaveLength(0)
+  })
+
+  it('inserts that screen of that branch when a screen is clicked', async () => {
+    const create = vi.spyOn(api, 'createFrame').mockResolvedValue(created)
+    await open()
+    await act(async () => {
+      qa('[data-testid="mounted-screen-chip"]')[1]!.click()
+    })
+    expect(create).toHaveBeenCalledTimes(1)
+    const sent = create.mock.calls[0]![1]
+    expect(sent).toMatchObject({ name: 'shop / design-cart · ShortDrama', width: 390, height: 844 })
+    expect(detectMountUrl(sent.html!)).toBe('/api/mounts/apps/shop/design-cart/?screen=ShortDrama')
+    expect(onClose).toHaveBeenCalled()
   })
 
   it('inserts the clicked branch as a 390x844 mount frame on the canvas, selects it and closes', async () => {

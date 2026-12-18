@@ -100,7 +100,12 @@ describe('CHE-13044 S3 useLiveClientCrop', () => {
     vi.stubGlobal('Image', FakeImage)
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response('', { status: 404 })),
+      /* the preview page itself is served; every picture request is 404 */
+      vi.fn(async (url: string) =>
+        String(url) === URL_ || String(url).startsWith(`${URL_}&v=`)
+          ? new Response('<html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } })
+          : new Response('', { status: 404 }),
+      ),
     )
     stage = document.createElement('div')
     stage.className = 'stage'

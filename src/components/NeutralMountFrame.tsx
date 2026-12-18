@@ -31,7 +31,14 @@ import {
 } from '../lib/neutralMountBridge'
 import { computeMountViewportCrop, mountCropNeedsResend, mountVisiblePart } from '../lib/mountViewportCrop'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom, isConstrainedWebKit } from '../lib/layoutZoom'
-import { fetchBuildId, mountMetaUrl, withBuildId } from '../lib/mountBuild'
+import {
+  describeMount,
+  fetchBuildId,
+  mountDocumentIsError,
+  mountMetaUrl,
+  probePreview,
+  withBuildId,
+} from '../lib/mountBuild'
 import { mountRevOf } from '../lib/mountKeepAlive'
 import { cn } from '@/lib/utils'
 import { Input } from './ui/input'
@@ -655,6 +662,50 @@ function MountLoading({ ready }: { ready: boolean }) {
   )
 }
 
+/** Shown in place of the iframe when the host has no build for the mount, so the canvas never shows raw `{"error":"not_found"}`. */
+function MountNotPublished({ url }: { url: string }) {
+  return (
+    <div
+      data-testid="mount-not-published"
+      role="alert"
+      className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-sub p-4 text-center text-caption text-ink-soft"
+    >
+      <p className="font-medium text-ink">Preview not published yet for {describeMount(url)}</p>
+      <p>Check the CI build, or choose another published screen.</p>
+    </div>
+  )
+}
+
+/**
+ * Whether the preview itself is an error (CHE-13350): its url is asked once per frame url and build revision (a 404/410
+ * of any type, or a JSON/plain-text body), and the iframe's load reports a JSON/plain-text document too (`latch`). The
+ * latch is keyed by url and revision, so a manual refresh or a new build tries the frame again; while it holds the
+ * preview is asked every poll interval and the latch clears once it answers a page. `meta.json` plays no part: a legacy
+ * HTML-only mount has none and still works. An unreachable host never latches.
+ */
+function usePreviewError(url: string, rev: string, buildId: string | null, enabled: boolean) {
+  const key = `${url}|${rev}`
+  const [latched, setLatched] = useState<string | null>(null)
+  const failed = latched === key
+  useEffect(() => {
+    if (!enabled) return
+    const ctl = new AbortController()
+    const ask = () =>
+      void probePreview(withBuildId(url, buildId), fetch, ctl.signal).then((state) => {
+        if (ctl.signal.aborted) return
+        if (state === 'missing') setLatched(key)
+        else if (state === 'serves') setLatched((cur) => (cur === key ? null : cur))
+      })
+    ask()
+    const timer = failed ? window.setInterval(ask, MOUNT_BUILD_POLL_MS) : 0
+    return () => {
+      ctl.abort()
+      window.clearInterval(timer)
+    }
+  }, [enabled, key, url, buildId, failed])
+  return { failed, latch: () => setLatched(key) }
+}
+
 /** Keep the store's mount entry in step with the frame's HTML: created synchronously in layout so fast cached iframes never drop mount:ready/mount:tree on canvas switch. */
 export function useMountDetection(frameId: string, html: string): string | null {
   const url = detectMountUrl(html)
@@ -1223,6 +1274,13 @@ export function NeutralMountFrame({
   }, [register, selected, selectedNodeId, keepLiveIframe, ready, interact, frameId])
   const iframeElRef = useRef<HTMLIFrameElement | null>(null)
   useMountBuildRefresh(frameId, url, register, iframeElRef)
+  /* the iframe loaded a JSON/plain-text error body instead of a page: show the card, never that body */
+  const { failed: notPublished, latch: latchPreviewError } = usePreviewError(
+    url,
+    rev,
+    buildId,
+    register && (url.startsWith('/') || mountMetaUrl(url) !== null),
+  )
   const ref = useCallback(
     (el: HTMLIFrameElement | null) => {
       if (iframeElRef.current && iframeElRef.current !== el) {
@@ -1325,7 +1383,7 @@ export function NeutralMountFrame({
             style={{ width, height }}
           />
         )}
-        {keepLiveIframe && (
+        {keepLiveIframe && !notPublished && (
           <div
             data-testid="mount-crop-wrapper"
             style={
@@ -1351,6 +1409,10 @@ export function NeutralMountFrame({
               sandbox="allow-scripts allow-same-origin allow-forms"
               className={cn('block border-none bg-white', className)}
               onLoad={(e) => {
+                if (mountDocumentIsError(e.currentTarget.contentDocument)) {
+                  latchPreviewError()
+                  return
+                }
                 if (register) {
                   registerMountWindow(frameId, e.currentTarget.contentWindow)
                   sendToMount(frameId, { type: 'host:requestTree' })
@@ -1404,7 +1466,8 @@ export function NeutralMountFrame({
             }}
           />
         ))}
-      {register && !backdropUrl && <MountLoading ready={ready} />}
+      {notPublished && <MountNotPublished url={url} />}
+      {register && !backdropUrl && !notPublished && <MountLoading ready={ready} />}
     </>
   )
 }
