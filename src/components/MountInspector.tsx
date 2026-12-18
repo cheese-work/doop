@@ -1345,7 +1345,7 @@ export function MountInspector({
   const source = useStore((s) => s.mountFrames[frameId]?.source ?? null)
   const sourceDraft = useMountDrafts((s) => (source ? s.sources[mountSourceKey(frameId, source.filePath)] : undefined))
   const sourceDirty = !!source && sourceDraft !== undefined && sourceDraft !== source.content
-  const codeScrollKey = source ? `code:${frameId}:${nodeId}:${source.filePath}:${source.highlightLine ?? ''}` : null
+  const codeScrollKey = source ? `${frameId}:${nodeId}|code:${source.filePath}:${source.highlightLine ?? ''}` : null
 
   return (
     <div data-testid="mount-inspector" className="flex min-h-0 flex-1 flex-col">
@@ -1385,7 +1385,7 @@ export function MountInspector({
         </div>
         <MountComponentDrillIn frameId={frameId} />
         <PanelTabPanel value="design">
-          <MountScrollScope scrollKey={`design:${frameId}:${nodeId}`} targetSelector='[data-slot="panel-body"]'>
+          <MountScrollScope scrollKey={`${frameId}:${nodeId}|design`} targetSelector='[data-slot="panel-body"]'>
             <PanelBody>
               {node ? (
                 /* drafts live in the draft store by frame, node and prop, so changing selection keeps them */

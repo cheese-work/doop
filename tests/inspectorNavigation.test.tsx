@@ -233,6 +233,50 @@ describe('RC-62 inspector panel navigation', () => {
     expect(editorAfterReopen.value).toContain('// draft')
   })
 
+  it('clears stale Code scroll when switching to another layer and returning so the reselected range stays visible', async () => {
+    await act(async () => {
+      root.render(<ElementPanel frame={MOUNT_FRAME} selector="mount:d7" />)
+    })
+    click(container.querySelector('[data-testid="mount-tab-code"]'))
+    const editor = container.querySelector<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')!
+    /* scroll away from D7's highlighted line 25 (352px) up to line 5 (64px) */
+    editor.scrollTop = 64
+    act(() => {
+      editor.dispatchEvent(new Event('scroll'))
+    })
+    /* switch to another layer (D3, line 12), then return to D7 (line 25) */
+    await act(async () => {
+      const prev = useStore.getState().mountFrames[MOUNT_FRAME.id]!
+      useStore.setState({
+        mountFrames: {
+          [MOUNT_FRAME.id]: {
+            ...prev,
+            selectedId: 'd3',
+            source: { ...prev.source!, highlightLine: 12 },
+          },
+        },
+      })
+      root.render(<ElementPanel frame={MOUNT_FRAME} selector="mount:d3" />)
+    })
+    await act(async () => {
+      const prev = useStore.getState().mountFrames[MOUNT_FRAME.id]!
+      useStore.setState({
+        mountFrames: {
+          [MOUNT_FRAME.id]: {
+            ...prev,
+            selectedId: 'd7',
+            source: { ...prev.source!, highlightLine: 25 },
+          },
+        },
+      })
+      root.render(<ElementPanel frame={MOUNT_FRAME} selector="mount:d7" />)
+    })
+    /* returning to D7 jumps back to D7's highlighted line 25 ((25 - 3) * 16 = 352px), not stale 64px */
+    expect(container.querySelector<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')?.scrollTop).toBe(
+      (25 - 3) * 16,
+    )
+  })
+
   it('exposes a single Inspector control in SideRail and MobilePanelTabs while open or closed', async () => {
     const onToggle = vi.fn()
     await act(async () => {

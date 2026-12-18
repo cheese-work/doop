@@ -1,9 +1,9 @@
-/** Persisted Design | Code tab preference and in-memory scroll positions for the mount Inspector. */
+/** Persisted Design | Code tab preference and same-scope scroll memory for the mount Inspector. */
 export type MountInspectorTab = 'design' | 'code'
-
 export const MOUNT_INSPECTOR_TAB_KEY = 'doop:mount-inspector-tab'
 
 const scrollPositions = new Map<string, { top: number; left: number }>()
+let activeScope: string | null = null
 
 export function readMountInspectorTab(): MountInspectorTab {
   try {
@@ -22,24 +22,26 @@ export function writeMountInspectorTab(tab: MountInspectorTab): void {
 }
 
 export function saveMountInspectorScroll(key: string, top: number, left: number): void {
+  const sep = key.indexOf('|')
+  if (sep > 0) activeScope = key.slice(0, sep)
   scrollPositions.set(key, { top, left })
 }
 
-export function readMountInspectorScroll(key: string): { top: number; left: number } | null {
-  return scrollPositions.get(key) ?? null
-}
-
-export function resetMountInspectorScrollForTests(): void {
+export function clearMountInspectorScroll(): void {
+  activeScope = null
   scrollPositions.clear()
 }
+export const resetMountInspectorScrollForTests = clearMountInspectorScroll
 
-export function restoreMountInspectorScroll(
-  root: HTMLElement | null,
-  scrollKey: string | null,
-  targetSelector: string,
-): void {
-  const saved = scrollKey ? readMountInspectorScroll(scrollKey) : null
-  const target = saved ? root?.querySelector<HTMLElement>(targetSelector) : null
+export function restoreMountInspectorScroll(root: HTMLElement | null, key: string | null, selector: string): void {
+  if (!key) return
+  const scope = key.slice(0, key.indexOf('|'))
+  if (scope && activeScope !== scope) {
+    if (activeScope !== null) scrollPositions.clear()
+    activeScope = scope
+  }
+  const saved = scrollPositions.get(key)
+  const target = saved ? root?.querySelector<HTMLElement>(selector) : null
   if (!target || !saved) return
   target.scrollTop = saved.top
   target.scrollLeft = saved.left
@@ -49,9 +51,9 @@ export function restoreMountInspectorScroll(
 export function focusInspectorPanel(): void {
   requestAnimationFrame(() => {
     const panel = document.querySelector<HTMLElement>('[data-inspector-panel]')
-    const target =
+    ;(
       panel?.querySelector<HTMLElement>('[data-slot="panel-tab"][data-state="active"]') ??
       panel?.querySelector<HTMLElement>('button:not([disabled]), input:not([disabled])')
-    target?.focus()
+    )?.focus()
   })
 }

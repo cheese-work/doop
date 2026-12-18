@@ -42,7 +42,7 @@ import {
   dropLibraryComponent,
   parseLibraryDrag,
 } from '../lib/components'
-import { focusInspectorPanel } from '../lib/mountInspectorView'
+import { clearMountInspectorScroll, focusInspectorPanel } from '../lib/mountInspectorView'
 import { Inspector } from '../components/Inspector'
 import { PagePanel } from '../components/PagePanel'
 import { ElementPanel } from '../components/ElementPanel'
@@ -746,6 +746,7 @@ export function CanvasPage({
   /* the element panel takes the frame inspector's spot while a Layers row
      has it open; it follows the element selection until it is closed */
   const selectedElement = useStore((s) => s.selectedElement)
+  useEffect(() => clearMountInspectorScroll(), [selectedId, selectedElement?.frameId, selectedElement?.selector])
   const elementPanelOpen = useStore((s) => s.elementPanelOpen)
   const panelElement = elementPanelOpen && selectedElement?.frameId === selectedFrame?.id ? selectedElement : null
   /* with nothing selected the slot is the page's own settings, once opened

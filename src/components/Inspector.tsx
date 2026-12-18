@@ -88,7 +88,7 @@ export function Inspector({
   const sourceDirty = !!mountState?.source && sourceDraft !== undefined && sourceDraft !== mountState.source.content
   const isMountCodeView = !!mountState && mountTab === 'code'
   const codeScrollKey = mountState?.source
-    ? `code:${frame.id}:frame:${mountState.source.filePath}:${mountState.source.highlightLine ?? ''}`
+    ? `${frame.id}:frame|code:${mountState.source.filePath}:${mountState.source.highlightLine ?? ''}`
     : null
   useEffect(() => {
     onWidthChange?.(isMountCodeView ? codeWidth : 244)
@@ -590,7 +590,7 @@ export function Inspector({
             </MountScrollScope>
           </PanelTabPanel>
           <PanelTabPanel value="design" className="flex min-h-0 flex-1 flex-col">
-            <MountScrollScope scrollKey={`design:${frame.id}:frame`} targetSelector='[data-slot="panel-body"]'>
+            <MountScrollScope scrollKey={`${frame.id}:frame|design`} targetSelector='[data-slot="panel-body"]'>
               {inspectorBody}
             </MountScrollScope>
           </PanelTabPanel>

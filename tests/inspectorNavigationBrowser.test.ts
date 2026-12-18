@@ -229,6 +229,68 @@ describe.skipIf(!findBrowserPath())('RC-62 unified Inspector canvas control (bro
     expect(htmlInspector).toEqual({ hasMountTabs: false, hasCodeButton: true })
   })
 
+  it('reveals the reselected layer range in Code instead of restoring stale scroll from before another layer', async () => {
+    await page.setViewport({ width: 1440, height: 640 })
+    await showCanvasPage(page, [COMPOSE()], '?frame=compose')
+    await selectMountTitle(page)
+
+    await page.click('[data-testid="mount-tab-code"]')
+    await page.waitForSelector('[data-testid="mount-source-editor"]')
+    /* make the source tall enough to scroll line 2 completely out of view */
+    await page.evaluate((src) => {
+      const ta = document.querySelector<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')!
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+      setter.call(ta, src)
+      ta.dispatchEvent(new Event('input', { bubbles: true }))
+      ta.scrollTop = 480
+      ta.dispatchEvent(new Event('scroll'))
+    }, LONG_SOURCE)
+    const scrolledAway = await page.evaluate(() => {
+      const ta = document.querySelector<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')!
+      const hl = document.querySelector('[data-testid="mount-source-highlight"]')!
+      return {
+        scrollTop: Math.round(ta.scrollTop),
+        hlTop: hl.getBoundingClientRect().top,
+        edTop: ta.getBoundingClientRect().top,
+      }
+    })
+    expect(scrolledAway.scrollTop).toBeGreaterThan(200)
+    expect(scrolledAway.hlTop).toBeLessThan(scrolledAway.edTop)
+
+    /* select CTA (another layer), then return to Title: Title's highlighted range must be visible */
+    const box = await page.$eval('iframe[data-testid="neutral-extension-mount"]', (el) => {
+      const r = el.getBoundingClientRect()
+      return { x: r.x, y: r.y, width: r.width, height: r.height }
+    })
+    await page.mouse.click(box.x + box.width * 0.25, box.y + box.height * 0.48)
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="mount-inspector-name"]')?.textContent?.trim() === 'CTA',
+    )
+    await page.mouse.click(box.x + box.width * 0.25, box.y + box.height * 0.16)
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="mount-inspector-name"]')?.textContent?.trim() === 'Title',
+    )
+    await page.waitForFunction(() => {
+      const ta = document.querySelector<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')
+      const hl = document.querySelector('[data-testid="mount-source-highlight"]')
+      if (!ta || !hl) return false
+      const edR = ta.getBoundingClientRect()
+      const hlR = hl.getBoundingClientRect()
+      return hlR.top >= edR.top && hlR.bottom <= edR.bottom
+    })
+    const afterReturn = await page.evaluate(() => {
+      const ta = document.querySelector<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')!
+      const hl = document.querySelector('[data-testid="mount-source-highlight"]')!
+      const edR = ta.getBoundingClientRect()
+      const hlR = hl.getBoundingClientRect()
+      return {
+        scrollTop: Math.round(ta.scrollTop),
+        visible: hlR.top >= edR.top && hlR.bottom <= edR.bottom,
+      }
+    })
+    expect(afterReturn).toEqual({ scrollTop: 0, visible: true })
+  })
+
   it('opens and retains Design/Code state from one Inspector control on a 390px small screen', async () => {
     await page.setViewport({ width: 390, height: 844 })
     await showCanvasPage(page, [COMPOSE()], '?frame=compose')
