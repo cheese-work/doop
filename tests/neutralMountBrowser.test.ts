@@ -49,6 +49,16 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.setViewport({ width: 1400, height: 900 })
     await page.goto(fixtureUrl('neutralMount.html'))
     await page.waitForFunction(() => typeof window.mountHarness === 'object')
+    /* isolate persisted Design/Code preference between tests without disturbing in-test reload assertions */
+    const resetTab = await page.evaluate(() => {
+      const had = localStorage.getItem('doop:mount-inspector-tab') !== null
+      localStorage.removeItem('doop:mount-inspector-tab')
+      return had
+    })
+    if (resetTab) {
+      await page.reload()
+      await page.waitForFunction(() => typeof window.mountHarness === 'object')
+    }
     const mountUrl = fixtureUrl('neutralMountPage.html')
     await page.evaluate((frame) => window.mountHarness.seed(frame), frameFor(mountUrl) as never)
     await page.waitForSelector('[data-testid="neutral-extension-mount"]')
@@ -554,6 +564,12 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.focus('[aria-label="Resize inspector"]')
     await page.keyboard.press('End')
     expect(await page.$eval('[aria-label="Resize inspector"]', (el) => el.getAttribute('aria-valuenow'))).toBe('720')
+    await page.waitForFunction(
+      () =>
+        Math.abs(
+          (document.querySelector('[data-testid="mount-inspector"]')?.getBoundingClientRect().width ?? 0) - 720,
+        ) < 1,
+    )
     await page.click('[data-testid="mount-tab-design"]')
     await page.waitForFunction(
       () =>

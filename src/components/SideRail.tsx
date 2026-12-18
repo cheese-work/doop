@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import type { CSSProperties, Ref } from 'react'
 import { canEditOpenCanvas, useStore, type PanelTab } from '../lib/store'
 import { useOpenThreadCount } from '../lib/comments'
 import { navigate } from '../App'
@@ -31,6 +31,7 @@ export function SideRail({
   inspectorAvailable,
   inspectTarget = 'frame',
   onToggleInspector,
+  inspectorTriggerRef,
   me,
   onRenameSelf,
   docked = false,
@@ -49,6 +50,7 @@ export function SideRail({
   /** what the slot would open: the selected frame, or the page's settings */
   inspectTarget?: 'frame' | 'page'
   onToggleInspector: () => void
+  inspectorTriggerRef?: Ref<HTMLButtonElement>
   me: { name: string; image?: string; color: string }
   onRenameSelf: () => void
 }) {
@@ -59,7 +61,7 @@ export function SideRail({
     setPanelTab(tab)
     onToggleAgents()
   }
-  const showInspector = inspectorAvailable && !inspectorOpen
+  const showInspector = inspectorAvailable
 
   const islandStyle = docked ? undefined : style
   const islands = (
@@ -73,6 +75,11 @@ export function SideRail({
         >
           {showInspector && (
             <ToolbarControl
+              ref={inspectorTriggerRef}
+              data-testid="canvas-inspector-toggle"
+              aria-pressed={inspectorOpen}
+              aria-expanded={inspectorOpen}
+              className={inspectorOpen ? 'bg-paper-deep text-ink' : undefined}
               label={inspectTarget === 'frame' ? t('canvas.inspectFrame') : t('canvas.pageSettings')}
               onClick={onToggleInspector}
             >
@@ -208,11 +215,35 @@ export function PanelTabButtons({
 }
 
 /** The phone-sized island of those buttons, in the top-right corner under the bar. */
-export function MobilePanelTabs({ onOpen }: { onOpen: (tab: PanelTab) => void }) {
+export function MobilePanelTabs({
+  onOpen,
+  inspector,
+  inspectorTriggerRef,
+  showAgents = true,
+}: {
+  onOpen: (tab: PanelTab) => void
+  inspector?: { open: boolean; target: 'frame' | 'page'; onToggle: () => void }
+  inspectorTriggerRef?: Ref<HTMLButtonElement>
+  showAgents?: boolean
+}) {
   const t = useT()
   return (
     <Toolbar aria-label={t('canvas.canvasPanels')} className={cn(island, 'top-2 right-2')}>
-      <PanelTabButtons onOpen={onOpen} tooltipSide="bottom" />
+      {inspector && (
+        <ToolbarControl
+          ref={inspectorTriggerRef}
+          side="bottom"
+          data-testid="canvas-inspector-toggle"
+          aria-pressed={inspector.open}
+          aria-expanded={inspector.open}
+          className={inspector.open ? 'bg-paper-deep text-ink' : undefined}
+          label={inspector.target === 'frame' ? t('canvas.inspectFrame') : t('canvas.pageSettings')}
+          onClick={inspector.onToggle}
+        >
+          <SlidersIcon />
+        </ToolbarControl>
+      )}
+      {showAgents && <PanelTabButtons onOpen={onOpen} tooltipSide="bottom" />}
     </Toolbar>
   )
 }
