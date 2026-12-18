@@ -466,11 +466,12 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   const gutterInner = useRef<HTMLDivElement>(null)
   const highlightTrack = useRef<HTMLDivElement>(null)
   /* RC-59: the selected layer's whole owning call, and only when this answer is about that layer */
-  const own = source !== null && (source.nodeId == null || source.nodeId === selectedId)
+  const own = source !== null && (source.nodeId === undefined || source.nodeId === selectedId)
   const range = !own ? null : (source.highlightRange ?? null)
   const line = !own ? null : (range?.startLine ?? source.highlightLine ?? null)
   const lastLine = range?.endLine ?? line
-  const anchorKey = `${source?.filePath ?? ''}:${line ?? ''}`
+  /* a caret belongs to the layer it was placed for: D3 and D7 share a span but not a caret */
+  const anchorKey = `${selectedId ?? ''}|${source?.filePath ?? ''}:${line ?? ''}`
   const [cursor, setCursor] = useState<{ key: string; line: number } | null>(null)
   const [collapsedDiff, setCollapsedDiff] = useState<string | null>(null)
   const [confirmReset, setConfirmReset] = useState(false)

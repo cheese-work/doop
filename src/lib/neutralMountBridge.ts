@@ -700,7 +700,8 @@ function parseSourceRange(raw: unknown): MountSourceRange | null {
   const [startLine, startColumn, endLine, endColumn] = [r.startLine, r.startColumn, r.endLine, r.endColumn].map((v) =>
     Number.isInteger(v) && (v as number) >= 1 ? (v as number) : null,
   )
-  if (!startLine || !startColumn || !endLine || !endColumn || endLine < startLine) return null
+  if (!startLine || !startColumn || !endLine || !endColumn) return null
+  if (endLine < startLine || (endLine === startLine && endColumn < startColumn)) return null
   return { startLine, startColumn, endLine, endColumn }
 }
 
@@ -1098,11 +1099,12 @@ const windows = new Map<string, Window>()
 let installed = false
 let reqCounter = 0
 /** frameId → the last source request sent, so an answer to an older one is dropped */
+const SOURCE_REQ_PREFIX = 'src-'
 const latestSourceReq = new Map<string, string>()
 
 /** Asks the mount for a node's or a file's source; only the answer to the newest ask is shown. */
 export function requestMountSource(frameId: string, target: { nodeId?: string; filePath?: string } = {}): void {
-  const reqId = `src-${++reqCounter}`
+  const reqId = `${SOURCE_REQ_PREFIX}${++reqCounter}`
   latestSourceReq.set(frameId, reqId)
   sendToMount(frameId, { type: 'host:requestSource', reqId, ...target })
 }
@@ -1874,7 +1876,8 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
           content: msg.content,
           highlightLine: msg.highlightLine,
           highlightRange: msg.highlightRange ?? null,
-          nodeId: msg.nodeId ?? null,
+          /* left out when the mount names no node (a legacy mount); null when it answered for no layer */
+          ...(msg.nodeId !== undefined ? { nodeId: msg.nodeId } : {}),
           sha256: msg.sha256,
           readOnly: msg.readOnly,
           ...(msg.modified !== undefined ? { modified: msg.modified } : {}),
@@ -1891,7 +1894,15 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       /* the mount confirmed this text: it is now the source, and only a draft of exactly it goes */
       const cur = st.source
       store.patchMountFrame(frameId, {
-        source: cur ? { ...cur, content: asked.content, sha256: msg.sha256 } : cur,
+        /* a new digest means new lines: the range mapped on the old text no longer points at its call */
+        source: cur
+          ? {
+              ...cur,
+              content: asked.content,
+              sha256: msg.sha256,
+              ...(cur.sha256 !== msg.sha256 ? { highlightLine: null, highlightRange: null } : {}),
+            }
+          : cur,
         sourceStatus: 'applied',
         sourceMessage: null,
         sourceDiff: msg.diff && msg.diff.trim().length > 0 ? msg.diff : null,
@@ -1900,6 +1911,8 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       return
     }
     case 'mount:sourceError':
+      /* a lookup the selection has moved past cannot fail the answer now shown */
+      if (msg.reqId.startsWith(SOURCE_REQ_PREFIX) && latestSourceReq.get(frameId) !== msg.reqId) return
       pendingSource.delete(msg.reqId)
       store.patchMountFrame(frameId, { sourceStatus: 'error', sourceMessage: msg.message })
       return
