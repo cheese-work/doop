@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY } from '../lib/layoutZoom'
-import { withBuildId } from '../lib/mountBuild'
-import { detectMountUrl } from '../lib/neutralMountBridge'
+import { mountDocumentIsError, withBuildId } from '../lib/mountBuild'
+import { detectMountUrl, MOUNT_PROTOCOL } from '../lib/neutralMountBridge'
 import type { Frame } from '../../shared/types'
 import type { Interaction, ProtoTransition } from '../../shared/prototype'
 import { useStore } from '../lib/store'
@@ -101,6 +101,7 @@ export function PrototypePlayer({
   const [overlays, setOverlaysState] = useState<Entry[]>([])
   const [move, setMoveState] = useState<Move | null>(null)
   const [readyOverlays, setReadyOverlays] = useState<ReadonlySet<number>>(() => new Set())
+  const [mountStatus, setMountStatus] = useState<Record<number, { src: string; state: 'ready' | 'error' }>>({})
   const [notice, setNotice] = useState<string | null>(null)
   /* the handlers below run from message listeners: they read the latest
      state through these refs, written together with the state */
@@ -402,6 +403,12 @@ export function PrototypePlayer({
     : [{ entry: current, role: 'still' }]
   const outgoingOnTop = move ? transitionFrames(move.transition, move.back).outgoingOnTop : false
   const shownFrame = frameById((move?.to ?? current).frameId)
+  const activeEntry = overlays.at(-1) ?? move?.to ?? current
+  const activeFrame = frameById(activeEntry.frameId)
+  const activeBuildId = useStore((s) => (activeFrame ? (s.mountFrames[activeFrame.id]?.buildId ?? null) : null))
+  const activeMountUrl = detectMountUrl(activeFrame?.html)
+  const activeMountSrc = activeMountUrl ? withBuildId(activeMountUrl, activeBuildId) : null
+  const activeMount = activeMountSrc ? mountStatus[activeEntry.key] : undefined
   const baseFrame = frameById(current.frameId)
   const baseScale = baseFrame ? screenLayout(baseFrame, viewport, scaling).scale : 1
   /* a screen larger than the player scrolls from its top-left corner, except
@@ -424,6 +431,11 @@ export function PrototypePlayer({
       if (win) windows.current.set(key, win)
       else windows.current.delete(key)
     },
+    mountEntry: mountStatus[entry.key],
+    onMountState: (key: number, src: string, state: 'ready' | 'error') =>
+      setMountStatus((prev) =>
+        prev[key]?.src === src && prev[key]?.state === state ? prev : { ...prev, [key]: { src, state } },
+      ),
     onMessage: (data: { type?: string; interaction?: unknown; press?: boolean }) => {
       /* a covered screen is switched off, but an action it sent before the
          switch reached it must not act over the screen on top */
@@ -501,6 +513,13 @@ export function PrototypePlayer({
         )
       })}
 
+      {activeMountSrc && !(activeMount?.src === activeMountSrc && activeMount.state === 'ready') && (
+        <ProtoMountLoading
+          key={`${activeEntry.key}:${activeMountSrc}`}
+          failed={activeMount?.src === activeMountSrc && activeMount.state === 'error'}
+        />
+      )}
+
       <div className="absolute top-3 right-3 z-10 flex items-center gap-1 rounded-pill bg-black/55 p-1 text-code-ink opacity-70 backdrop-blur-[6px] transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100">
         <span className="max-w-[180px] truncate px-2 text-caption text-code-ink/80" data-proto-current="">
           {shownFrame?.name ?? t('panels.protoMissing')}
@@ -554,14 +573,9 @@ export function PrototypePlayer({
 
 const playerBtn = 'text-code-ink/80 hover:bg-white/10 hover:text-code-ink'
 
-/** Safe maximum backing canvas side (device px) for a zoomed WebGL2/Compose mount iframe.
- *  Above this, Chromium clamps or distorts the drawingBuffer (8192 px / ~33M px cap). */
+/** Max WebGL2/Compose backing side (device px) kept inside CSS `zoom`; overflow moves to `transform`. */
 const MAX_MOUNT_ZOOM_PX = 4096
 
-/** Where Chromium takes zoom as pixel density the mount is drawn at `zoom`, so the page rasterizes at the
- *  scaled density and stays crisp; a `transform: scale` would stretch a 1× bitmap. When `size` is given and
- *  scaling up would push the backing buffer past `MAX_MOUNT_ZOOM_PX`, `zoom` is capped at the safe density
- *  and the remainder is applied via `transform: scale(...)`. Other engines keep the transform. */
 export function mountScaleStyle(
   scale: number,
   density = FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY,
@@ -570,48 +584,61 @@ export function mountScaleStyle(
 ): CSSProperties {
   if (scale === 1) return {}
   if (!density) return { transform: `scale(${scale})` }
-  if (size && scale > 1) {
-    const maxSide = Math.max(size.width, size.height)
-    const safeDpr = Math.max(1, dpr)
-    if (maxSide > 0 && maxSide * scale * safeDpr > MAX_MOUNT_ZOOM_PX) {
-      const maxZoom = MAX_MOUNT_ZOOM_PX / (maxSide * safeDpr)
-      if (maxZoom <= 1) return { transform: `scale(${scale})` }
-      return { zoom: maxZoom, transform: `scale(${scale / maxZoom})` }
-    }
+  const maxSide = size ? Math.max(size.width, size.height) : 0
+  const safeDpr = Math.max(1, dpr)
+  if (scale > 1 && maxSide * scale * safeDpr > MAX_MOUNT_ZOOM_PX) {
+    const maxZoom = MAX_MOUNT_ZOOM_PX / (maxSide * safeDpr)
+    return maxZoom <= 1 ? { transform: `scale(${scale})` } : { zoom: maxZoom, transform: `scale(${scale / maxZoom})` }
   }
   return { zoom: scale }
 }
 
-/** Actively drop WebGL contexts (including inside Compose Web's open shadow roots) on unmount so repeated
- *  open/reopen cycles never exhaust the browser's WebGL context cap and paint blank. */
+/** Drop WebGL contexts (including inside open shadow roots) on unmount so reopen cycles never paint blank. */
 function releaseMountIframe(el: HTMLIFrameElement | null) {
   if (!el) return
   try {
-    const doc = el.contentDocument
-    if (doc) {
-      const dropCanvases = (root: ParentNode) => {
-        for (const canvas of root.querySelectorAll('canvas')) {
-          const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl')
-          if (gl && 'getExtension' in gl) {
-            ;(gl as WebGLRenderingContext).getExtension('WEBGL_lose_context')?.loseContext()
-          }
-          canvas.width = 1
-          canvas.height = 1
-        }
-        for (const node of root.querySelectorAll('*')) {
-          if (node.shadowRoot) dropCanvases(node.shadowRoot)
-        }
+    const drop = (root: ParentNode) => {
+      for (const c of root.querySelectorAll('canvas')) {
+        ;((c.getContext('webgl2') ?? c.getContext('webgl')) as WebGLRenderingContext | null)
+          ?.getExtension?.('WEBGL_lose_context')
+          ?.loseContext()
+        c.width = c.height = 1
       }
-      dropCanvases(doc)
+      for (const n of root.querySelectorAll('*')) if (n.shadowRoot) drop(n.shadowRoot)
     }
+    if (el.contentDocument) drop(el.contentDocument)
   } catch {
-    /* cross-origin mount: skip direct canvas teardown */
+    /* cross-origin */
   }
   try {
     el.src = 'about:blank'
   } catch {
-    /* ignore detached iframe errors */
+    /* detached */
   }
+}
+
+/** Viewport-anchored loading indicator for mounted screens across all scaling modes. */
+function ProtoMountLoading({ failed }: { failed: boolean }) {
+  const [timedOut, setTimedOut] = useState(false)
+  useEffect(() => {
+    if (failed) return
+    const timer = window.setTimeout(() => setTimedOut(true), 15_000)
+    return () => window.clearTimeout(timer)
+  }, [failed])
+  const isError = failed || timedOut
+  return (
+    <div
+      data-testid="proto-mount-loading"
+      role={isError ? 'alert' : 'status'}
+      aria-live="polite"
+      className="pointer-events-none absolute inset-0 z-[6] flex items-center justify-center"
+    >
+      <div className="flex items-center gap-2 rounded-pill bg-black/75 px-3.5 py-2 text-body text-code-ink shadow-pop backdrop-blur-[6px]">
+        {!isError && <span aria-hidden="true" className="h-2.5 w-2.5 animate-pulse rounded-full bg-code-ink/80" />}
+        <span>{isError ? 'Preview failed to load' : 'Loading preview…'}</span>
+      </div>
+    </div>
+  )
 }
 
 /** How the player scales its screens: the two recommended choices, then
@@ -711,6 +738,8 @@ function ProtoScreen({
   interactive,
   takeFocus,
   register,
+  mountEntry,
+  onMountState,
   onReady,
   onMessage,
 }: {
@@ -722,37 +751,51 @@ function ProtoScreen({
   /** true once when the overlay closed over this screen held the focus */
   takeFocus: () => boolean
   register: (key: number, win: Window | null) => void
+  mountEntry?: { src: string; state: 'ready' | 'error' }
+  onMountState: (key: number, src: string, state: 'ready' | 'error') => void
   onReady: (key: number) => void
   onMessage: (data: { type?: string; interaction?: unknown; press?: boolean }) => void
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const mountIframeRef = useRef<HTMLIFrameElement | null>(null)
   const setMountIframe = useCallback((el: HTMLIFrameElement | null) => {
-    if (mountIframeRef.current && mountIframeRef.current !== el) {
-      releaseMountIframe(mountIframeRef.current)
-    }
+    if (mountIframeRef.current && mountIframeRef.current !== el) releaseMountIframe(mountIframeRef.current)
     mountIframeRef.current = el
   }, [])
   const buildId = useStore((s) => (frame ? (s.mountFrames[frame.id]?.buildId ?? null) : null))
+  const mountUrl = detectMountUrl(frame?.html)
+  const mountSrc = mountUrl ? withBuildId(mountUrl, buildId) : null
   const [booted, setBooted] = useState(false)
   const [shown, setShown] = useState(false)
-  const latest = useRef({ onReady, onMessage, register, takeFocus })
+  const latest = useRef({ onReady, onMessage, register, takeFocus, onMountState })
   const t = useT()
   useLayoutEffect(() => {
-    latest.current = { onReady, onMessage, register, takeFocus }
+    latest.current = { onReady, onMessage, register, takeFocus, onMountState }
   })
 
   /* the `doop:proto` switch this screen is waiting on, when its reply is
      also the moment the screen should take the focus */
   const focusOnSwitch = useRef<string | null>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const key = entry.key
     let first = true
     function onMsg(ev: MessageEvent) {
+      const mountWin = mountIframeRef.current?.contentWindow
+      const data = ev.data as { protocol?: string; type?: string; reqId?: string } | null
+      if (!data?.type) return
+      if (mountSrc && mountWin && ev.source === mountWin) {
+        if (data.protocol === MOUNT_PROTOCOL && data.type === 'mount:ready') {
+          latest.current.onMountState(key, mountSrc, 'ready')
+          if (first) {
+            first = false
+            latest.current.onReady(key)
+          }
+        } else if (data.type === 'doop:proto-action' || data.type === 'doop:proto-release' || data.type === 'doop:esc')
+          latest.current.onMessage(data)
+        return
+      }
       const win = iframeRef.current?.contentWindow
       if (!win || ev.source !== win) return
-      const data = ev.data as { type?: string; reqId?: string } | null
-      if (!data?.type) return
       if (data.type === 'doop:frame-ready') {
         latest.current.register(key, win)
         setBooted(true)
@@ -775,7 +818,7 @@ function ProtoScreen({
       window.removeEventListener('message', onMsg)
       latest.current.register(key, null)
     }
-  }, [entry.key])
+  }, [entry.key, mountSrc])
 
   const html = frame?.html ?? ''
   useEffect(() => {
@@ -798,23 +841,30 @@ function ProtoScreen({
     iframe.contentWindow?.postMessage({ type: 'doop:proto', on: interactive, reqId }, '*')
   }, [shown, interactive])
 
-  const mountUrl = detectMountUrl(frame?.html)
   if (!frame || !layout) return <div className="text-body text-code-ink/70">{t('panels.protoDeleted')}</div>
 
   const { width, height, scale } = layout
   const box: CSSProperties = { width: Math.round(width * scale), height: Math.round(height * scale) }
-  if (mountUrl) {
+  if (mountSrc) {
+    const isReady = mountEntry?.src === mountSrc && mountEntry.state === 'ready'
     return (
-      <div className="relative overflow-hidden bg-white" style={box}>
+      <div className={`relative overflow-hidden ${isReady ? 'bg-white' : 'bg-sub'}`} style={box}>
         <iframe
           ref={setMountIframe}
           data-testid="neutral-extension-mount"
           data-mount-frame={frame.id}
           title={frame.name}
-          src={withBuildId(mountUrl, buildId)}
+          src={mountSrc}
           sandbox="allow-scripts allow-same-origin allow-forms"
-          className="block border-none bg-white"
-          onLoad={() => latest.current.onReady(entry.key)}
+          className={`block border-none ${isReady ? 'bg-white opacity-100' : 'bg-sub opacity-0'}`}
+          onLoad={(e) => {
+            try {
+              if (mountDocumentIsError(e.currentTarget.contentDocument))
+                latest.current.onMountState(entry.key, mountSrc, 'error')
+            } catch {
+              /* cross-origin mount */
+            }
+          }}
           style={{
             width,
             height,
