@@ -3,6 +3,7 @@ import type { Frame } from '../../shared/types'
 import { PRO_UPLOAD_BYTES } from '../../shared/billing'
 import { api, errorMessage } from '../lib/api'
 import { replaceElementImage, type ElementInfo, type StylePatch } from '../lib/frameBridge'
+import { toSameOriginAssetPath } from '../lib/frameAssets'
 import { isLayerLocked } from '../lib/layerEdits'
 import { useStore } from '../lib/store'
 import { Button } from './ui/button'
@@ -14,6 +15,11 @@ import { useT, type PlainMessageKey, type Translate } from '../lib/i18n'
 import { cn } from '../lib/utils'
 
 type ImageInfo = NonNullable<ElementInfo['image']>
+
+/** An image of this instance is shown through this page's own origin, where the session cookie is (CHE-13222). */
+function shownSrc(src: string): string {
+  return toSameOriginAssetPath(src) ?? src
+}
 
 const SIZES: { value: string; label: PlainMessageKey }[] = [
   { value: 'cover', label: 'inspector.imageSizeFill' },
@@ -207,7 +213,7 @@ export function ImagePicker({
             disabled={disabled}
           >
             <span className="size-5 flex-none overflow-hidden rounded-tag bg-surface">
-              {src && <img src={src} alt="" className="size-full object-cover" />}
+              {src && <img src={shownSrc(src)} alt="" className="size-full object-cover" />}
             </span>
             <span className="truncate">{t('inspector.image')}</span>
           </Button>
@@ -279,7 +285,9 @@ export function ImagePicker({
               disabled={!!busy || disabled}
               onClick={() => input.current?.click()}
             >
-              {src && <img src={src} alt={t('inspector.currentImage')} className="size-full object-contain" />}
+              {src && (
+                <img src={shownSrc(src)} alt={t('inspector.currentImage')} className="size-full object-contain" />
+              )}
               <span
                 className={`absolute inset-0 flex items-center justify-center bg-ink/15 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 [@media(hover:none)]:opacity-100 ${busy ? 'opacity-100' : 'opacity-0'}`}
               >

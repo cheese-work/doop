@@ -249,6 +249,8 @@ export const canvas: Catalog['canvas'] = {
   pasteToken: 'colar um token em vez disso',
   repoPlaceholder: 'dono/repositório',
   tokenPlaceholder: 'Token fine-grained (github_pat_…)',
+  githubAppUnavailable:
+    'A conexão pelo GitHub não está configurada neste servidor (faltando {vars}). Cole um token abaixo.',
   githubNoteApp: 'O acesso fica restrito aos repositórios que você escolher e pode ser revogado no GitHub.',
   githubNoteToken: 'Um token fine-grained, somente leitura — ele nunca sai do servidor.',
   errListRepos: 'não foi possível listar os repositórios instalados',

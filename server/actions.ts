@@ -41,6 +41,7 @@ import { normalizeRotation } from '../shared/frameRotation.ts'
 import { SnapshotError, capturePage, compareFrames, sameState, signature, stateOf } from './pageSnapshots.ts'
 import {
   FRAME_COMMENT_SELECTOR,
+  isMountLayerSelector,
   isCanvasComment,
   parseOptionalAnnotation,
   parseOptionalSourceRef,
@@ -957,7 +958,7 @@ async function frameAnchor(frame: Frame, input: FrameAnchorInput, by: string): P
   }
   const snippet = String(input.snippet ?? '').slice(0, 400)
   const selector = String(input.selector ?? '').trim()
-  const onElement = selector !== '' && selector !== FRAME_COMMENT_SELECTOR
+  const onElement = selector !== '' && selector !== FRAME_COMMENT_SELECTOR && !isMountLayerSelector(selector)
   if (
     isElementId(input.elementId) &&
     hasElementId(frame.html, input.elementId) &&

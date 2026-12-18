@@ -7,6 +7,7 @@ import type { Interaction, ProtoTransition } from '../../shared/prototype'
 import { useStore } from '../lib/store'
 import { posthog } from '../lib/posthog'
 import { FRAME_BOOTSTRAP } from '../lib/frameRuntime'
+import { serveAssetRequest } from '../lib/frameAssets'
 import {
   fitScale,
   historyStep,
@@ -691,6 +692,8 @@ function ProtoScreen({
       if (data.type === 'doop:frame-ready') {
         latest.current.register(key, win)
         setBooted(true)
+      } else if (data.type === 'doop:assets-request') {
+        void serveAssetRequest(win, (data as { urls?: unknown }).urls)
       } else if (data.type === 'doop:html-result') {
         if (!first) return
         first = false

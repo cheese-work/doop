@@ -13,6 +13,7 @@ import { MarkdownBlock, Modal, ModalActions, ModalLede, ModalSpacer, ModalTitle 
 import { ConfirmDialog } from './ui/alert-dialog'
 import { DoopMark } from './Logo'
 import { getLocale, t as translate, useT } from '@/lib/i18n'
+import { AssetPreviewFrame } from './AssetPreviewFrame'
 
 const MAX_GUIDELINE_CHARS = 24_000
 const MAX_TITLE_CHARS = 80
@@ -196,11 +197,10 @@ function RefThumb({ reference }: { reference: MemoryReference }) {
       className="block w-full overflow-hidden rounded-[8px] border border-line bg-surface"
       style={{ height: Math.min(reference.height * scale, 150) }}
     >
-      <iframe
+      <AssetPreviewFrame
         className="pointer-events-none origin-top-left border-0"
         title={reference.title}
         srcDoc={reference.html}
-        sandbox=""
         tabIndex={-1}
         style={{ width: reference.width, height: reference.height, transform: `scale(${scale})` }}
       />
@@ -254,11 +254,10 @@ function RefModal({
           className="mt-3.5 overflow-auto rounded-[12px] border border-line bg-surface"
           style={{ height: Math.min(reference.height * scale, window.innerHeight * 0.55) }}
         >
-          <iframe
+          <AssetPreviewFrame
             className="pointer-events-none origin-top-left border-0"
             title={reference.title}
             srcDoc={reference.html}
-            sandbox=""
             tabIndex={-1}
             style={{ width: reference.width, height: reference.height, transform: `scale(${scale})` }}
           />

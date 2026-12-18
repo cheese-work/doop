@@ -53,14 +53,14 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
     load()
   }
 
-  async function insert(app: MountedApp) {
+  async function insert(app: MountedApp, pickedScreen?: string) {
     const canvasId = useStore.getState().canvas?.id
     if (!canvasId || busy) return
     const preset = MOUNT_SCREEN_PRESETS.find((p) => p.id === presetId)
     setBusy(app.mountUrl)
     setInsertError(null)
     try {
-      await insertMountedScreen(canvasId, app, { screen, preset })
+      await insertMountedScreen(canvasId, app, { screen: pickedScreen ?? screen, preset })
       onClose()
     } catch {
       setInsertError(`Couldn’t insert ${app.app} / ${app.branch}. Check that you can edit this canvas, then try again.`)
@@ -82,7 +82,7 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
             inputSize="md"
             value={screen}
             maxLength={200}
-            placeholder="Defaults to the branch’s first screen"
+            placeholder="Defaults to the branch’s first screen, or click a screen below"
             onChange={(e) => setScreen(e.target.value)}
           />
         </label>
@@ -141,6 +141,23 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
                   <time dateTime={app.updatedAt} className="text-label text-ink-soft">
                     Updated {formatUpdated(app.updatedAt)}
                   </time>
+                )}
+                {app.screens.length > 0 && (
+                  <ul aria-label={`Screens in ${app.app} / ${app.branch}`} className="mt-1 flex flex-wrap gap-1">
+                    {app.screens.map((name) => (
+                      <li key={name}>
+                        <Button
+                          data-testid="mounted-screen-chip"
+                          size="sm"
+                          disabled={busy !== null}
+                          title={`Insert the ${name} screen`}
+                          onClick={() => void insert(app, name)}
+                        >
+                          {name}
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
                 )}
               </div>
               <Button

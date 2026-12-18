@@ -109,7 +109,7 @@ export function clearMountSnapshots(): void {
  */
 export function captureMountSnapshot(frameId: string): void {
   const key = mountSnapshotKey(frameId)
-  void requestMountSnapshot(frameId, 1).then((png) => {
+  void requestMountSnapshot(frameId, 1, undefined, 'whenUncropped').then((png) => {
     if (png) setMountSnapshot(frameId, png, key)
   })
 }

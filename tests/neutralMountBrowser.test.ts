@@ -12,6 +12,8 @@ declare global {
       clear: () => void
       state: () => { mount?: MountFrameState; selected: { frameId: string; selector: string } | null }
       setZoom: (zoom: number) => void
+      setViewport: (x: number, y: number, zoom: number) => void
+      exportSnapshot: (frameId: string, scale: number) => Promise<number | null>
       setMounted: (mounted: boolean) => void
       setTool: (tool: 'select' | 'hand') => void
     }
@@ -47,6 +49,16 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.setViewport({ width: 1400, height: 900 })
     await page.goto(fixtureUrl('neutralMount.html'))
     await page.waitForFunction(() => typeof window.mountHarness === 'object')
+    /* isolate persisted Design/Code preference between tests without disturbing in-test reload assertions */
+    const resetTab = await page.evaluate(() => {
+      const had = localStorage.getItem('doop:mount-inspector-tab') !== null
+      localStorage.removeItem('doop:mount-inspector-tab')
+      return had
+    })
+    if (resetTab) {
+      await page.reload()
+      await page.waitForFunction(() => typeof window.mountHarness === 'object')
+    }
     const mountUrl = fixtureUrl('neutralMountPage.html')
     await page.evaluate((frame) => window.mountHarness.seed(frame), frameFor(mountUrl) as never)
     await page.waitForSelector('[data-testid="neutral-extension-mount"]')
@@ -552,6 +564,12 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.focus('[aria-label="Resize inspector"]')
     await page.keyboard.press('End')
     expect(await page.$eval('[aria-label="Resize inspector"]', (el) => el.getAttribute('aria-valuenow'))).toBe('720')
+    await page.waitForFunction(
+      () =>
+        Math.abs(
+          (document.querySelector('[data-testid="mount-inspector"]')?.getBoundingClientRect().width ?? 0) - 720,
+        ) < 1,
+    )
     await page.click('[data-testid="mount-tab-design"]')
     await page.waitForFunction(
       () =>
@@ -642,5 +660,232 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
         'INLINE_LITERAL',
     )
     expect(await padding()).not.toBe(30)
+  })
+})
+
+/* A mount URL that is not a `.html` file: the shape of a real Compose mount (`/api/mounts/<app>/?screen=<key>`), which
+   is what `isHtmlVectorMount` and `parseStaticMountTarget` take for a screen with a server backdrop and deep-zoom
+   tiles. The Chromium rig serves only files, so the page intercepts that route: the document is the built mount
+   fixture, and the tile and snapshot requests get a counted 1x1 PNG. */
+describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mount/v1)', { timeout: 60_000 }, () => {
+  const MOUNT_ROUTE = '/api/mounts/fixture/'
+  const MOUNT_URL = `${MOUNT_ROUTE}?screen=Home`
+  const PNG_1X1 = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+    'base64',
+  )
+  const pages = pagePerTest()
+  let page: Page
+  /** every request the route answered, by what it was for */
+  let served: { tiles: string[]; snapshots: string[] }
+  let mountHtml: string
+
+  /** `caps` is the mount's advertised capabilities (the fixture reads `?caps=`) */
+  const mountPath = (caps?: string) => (caps ? `${MOUNT_URL}&caps=${caps}` : MOUNT_URL)
+
+  async function openMount(caps?: string, size = { width: 400, height: 300 }) {
+    const frame: Frame = {
+      id: 'f',
+      canvasId: 'c',
+      name: 'Mounted',
+      x: 0,
+      y: 0,
+      ...size,
+      html: `<!doctype html><html><head><meta name="doop-extension-mount" content="${mountPath(caps)}"></head><body></body></html>`,
+      createdAt: 0,
+      updatedAt: 0,
+      updatedBy: 'u',
+    }
+    await page.evaluate((f) => window.mountHarness.seed(f), frame as never)
+    await page.waitForSelector('[data-testid="neutral-extension-mount"]')
+    await page.waitForFunction(() => window.mountHarness.state().mount?.ready === true)
+  }
+  async function mountDoc<T>(fn: () => T): Promise<T> {
+    const el = (await page.$('[data-testid="neutral-extension-mount"]')) as ElementHandle<HTMLIFrameElement>
+    return (await el.contentFrame())!.evaluate(fn)
+  }
+  async function box(testId: string) {
+    return (await (await page.$(`[data-testid="${testId}"]`))!.boundingBox())!
+  }
+
+  beforeEach(async () => {
+    served = { tiles: [], snapshots: [] }
+    /* the built fixture page, read once from the shared fixture server (its own scripts are inline or absolute) */
+    mountHtml ||= await (await fetch(fixtureUrl('neutralMountPage.html'))).text()
+    page = await pages.open()
+    page.setDefaultTimeout(10_000)
+    await page.setViewport({ width: 1400, height: 900 })
+    await page.setRequestInterception(true)
+    page.on('request', (request) => {
+      const url = new URL(request.url())
+      if (!url.pathname.startsWith(MOUNT_ROUTE)) return void request.continue()
+      const rest = url.pathname.slice(MOUNT_ROUTE.length)
+      if (rest === 'tile') {
+        served.tiles.push(url.search)
+        return void request.respond({ status: 200, contentType: 'image/png', body: PNG_1X1 })
+      }
+      if (rest === 'snapshots/Home.png') {
+        served.snapshots.push(url.search)
+        return void request.respond({ status: 200, contentType: 'image/png', body: PNG_1X1 })
+      }
+      if (rest === '') return void request.respond({ status: 200, contentType: 'text/html', body: mountHtml })
+      return void request.respond({ status: 404, body: 'not found' })
+    })
+    await page.goto(fixtureUrl('neutralMount.html'))
+    await page.waitForFunction(() => typeof window.mountHarness === 'object')
+  })
+
+  it('serves the fixture as a real mount: the document comes from the route and the backdrop is asked for', async () => {
+    await openMount()
+    expect(
+      await page.$eval(
+        '[data-testid="neutral-extension-mount"]',
+        (el) => new URL((el as HTMLIFrameElement).src).pathname,
+      ),
+    ).toBe(MOUNT_ROUTE)
+    expect(await mountDoc(() => window.location.search)).toBe('?screen=Home')
+    await page.waitForSelector('[data-testid="mount-backdrop"]')
+    expect(served.snapshots.length).toBeGreaterThan(0)
+  })
+
+  it('without viewportCrop, 334% falls back to server tiles and posts no crop (today)', async () => {
+    await openMount()
+    await page.evaluate(() => window.mountHarness.setZoom(3.34))
+    /* the 100% load already asked for a scale=4 tile; only the zoomed one (scale=12 from 250% to 400%) proves the
+       fallback ran at 334% */
+    const zoomedTile = () =>
+      served.tiles.find((search) => search.includes('screen=Home') && search.includes('scale=12'))
+    const deadline = Date.now() + 10_000
+    while (!zoomedTile() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50))
+    expect(zoomedTile(), `tiles asked for: ${served.tiles.join(' | ')}`).toBeDefined()
+    expect(await mountDoc(() => (window as unknown as { cropLog: unknown[] }).cropLog)).toEqual([])
+  })
+
+  it('at 100% the viewport and the iframe are the frame size and no crop is posted', async () => {
+    await openMount()
+    await new Promise((r) => setTimeout(r, 300))
+    const viewport = await box('neutral-mount-viewport')
+    const iframe = await box('neutral-extension-mount')
+    expect({ w: viewport.width, h: viewport.height }).toEqual({ w: 400, h: 300 })
+    expect(iframe).toEqual(viewport)
+    expect(await mountDoc(() => (window as unknown as { cropLog: unknown[] }).cropLog)).toEqual([])
+  })
+  /* CHE-13044 S3: the live client crop, on the same route and the same page. */
+  const cropLog = () =>
+    mountDoc(
+      () =>
+        (window as unknown as { cropLog: { crop: { scale: number; baseWidth: number; baseHeight: number } | null }[] })
+          .cropLog,
+    )
+  const wireLog = () =>
+    mountDoc(() =>
+      (window as unknown as { wireLog: { type: string; crop?: unknown }[] }).wireLog.map((m) => ({ ...m })),
+    )
+  /** the camera at `zoom` with the frame's top-left 100 px in from the stage's left and 50 px down: the world sits at
+   *  (300, 80) in CSS px before its own zoom, so a plain `setZoom` would push the frame off stage at high zoom */
+  const zoomTo = (zoom: number) =>
+    page.evaluate((z) => window.mountHarness.setViewport(100 - 300 * z, 50 - 80 * z, z), zoom)
+  const pageLoadId = () => mountDoc(() => (window as unknown as { pageLoadId: number }).pageLoadId)
+  const until = async (what: string, ready: () => Promise<boolean>) => {
+    const deadline = Date.now() + 8_000
+    while (!(await ready())) {
+      if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+      await new Promise((r) => setTimeout(r, 40))
+    }
+  }
+
+  it.each([1.5, 3.34, 16])(
+    'at %s x the mount draws a crop with the frame as its base, asks for no tile and keeps its page',
+    async (zoom) => {
+      await openMount('viewportCrop')
+      await new Promise((r) => setTimeout(r, 400))
+      const tilesBefore = served.tiles.length
+      const loadId = await pageLoadId()
+      await zoomTo(zoom)
+      await until('a crop', async () => (await cropLog()).some((m) => m.crop !== null))
+      const sent = (await cropLog()).filter((m) => m.crop).at(-1)!.crop!
+      expect(sent).toMatchObject({ baseWidth: 400, baseHeight: 300 })
+      expect(sent.scale).toBeGreaterThanOrEqual(zoom)
+      expect(
+        await page.$eval('[data-testid="neutral-extension-mount"]', (el) => el.getAttribute('data-mount-crop')),
+      ).toMatch(/@/)
+      await new Promise((r) => setTimeout(r, 400))
+      expect(served.tiles.length, `tiles asked for: ${served.tiles.join(' | ')}`).toBe(tilesBefore)
+      expect(await pageLoadId()).toBe(loadId)
+    },
+  )
+
+  it('keeps one page load across 100%, 334%, 1600% and back, and posts crop null at the end', async () => {
+    await openMount('viewportCrop')
+    const loadId = await pageLoadId()
+    for (const zoom of [3.34, 16, 1]) {
+      await zoomTo(zoom)
+      await new Promise((r) => setTimeout(r, 300))
+      expect(await pageLoadId()).toBe(loadId)
+    }
+    expect((await cropLog()).at(-1)!.crop).toBeNull()
+    expect(
+      await page.$eval('[data-testid="neutral-extension-mount"]', (el) => el.hasAttribute('data-mount-crop')),
+    ).toBe(false)
+    const viewport = await box('neutral-mount-viewport')
+    expect({ w: viewport.width, h: viewport.height }).toEqual({ w: 400, h: 300 })
+  })
+
+  it('an export at 334% posts crop null, then captureSnapshot, then the crop again', async () => {
+    await openMount('viewportCrop')
+    await zoomTo(3.34)
+    await until('a crop', async () => (await cropLog()).some((m) => m.crop !== null))
+    await mountDoc(() => void ((window as unknown as { wireLog: unknown[] }).wireLog.length = 0))
+    expect(await page.evaluate(() => window.mountHarness.exportSnapshot('f', 1))).not.toBeNull()
+    await until('the crop to come back', async () => (await wireLog()).length >= 3)
+    const wire = await wireLog()
+    expect(wire.map((m) => m.type)).toEqual(['setViewportCrop', 'captureSnapshot', 'setViewportCrop'])
+    expect(wire[0]!.crop).toBeNull()
+    expect(wire[2]!.crop).not.toBeNull()
+  })
+
+  it('a pan keeps the visible part covered: no uncovered run over 150 ms, covered in 90% of samples', async () => {
+    await openMount('viewportCrop', { width: 4000, height: 3000 })
+    await zoomTo(3.34)
+    await until('a crop', async () => (await cropLog()).some((m) => m.crop !== null))
+    await new Promise((r) => setTimeout(r, 300))
+    /* three crop widths in 2 s, one step per 16 ms, sampling the crop the host last sent against what is visible */
+    const result = await page.evaluate(async () => {
+      const zoom = 3.34
+      const harness = window.mountHarness
+      const surface = document.querySelector('[data-testid="neutral-mount-viewport"]')!
+      const first = harness.state().mount!.appliedCrop!
+      const travelPx = 3 * first.width * zoom
+      const steps = Math.round(2000 / 16)
+      const samples: boolean[] = []
+      const t0 = performance.now()
+      for (let i = 1; i <= steps; i++) {
+        harness.setViewport(100 - 300 * zoom - (i / steps) * travelPx, 50 - 80 * zoom, zoom)
+        await new Promise((r) => setTimeout(r, 16))
+        const rect = surface.getBoundingClientRect()
+        const crop = harness.state().mount!.appliedCrop
+        const x0 = Math.max(0, -rect.left / zoom)
+        const x1 = Math.min(4000, (window.innerWidth - rect.left) / zoom)
+        const y0 = Math.max(0, -rect.top / zoom)
+        const y1 = Math.min(3000, (window.innerHeight - rect.top) / zoom)
+        samples.push(
+          Boolean(crop) &&
+            crop!.x <= x0 + 0.5 &&
+            crop!.y <= y0 + 0.5 &&
+            crop!.x + crop!.width >= x1 - 0.5 &&
+            crop!.y + crop!.height >= y1 - 0.5,
+        )
+      }
+      return { samples, perSampleMs: (performance.now() - t0) / steps }
+    })
+    const covered = result.samples.filter(Boolean).length / result.samples.length
+    let run = 0
+    let worst = 0
+    for (const ok of result.samples) {
+      run = ok ? 0 : run + 1
+      worst = Math.max(worst, run)
+    }
+    expect(covered).toBeGreaterThanOrEqual(0.9)
+    expect(worst * result.perSampleMs).toBeLessThanOrEqual(150)
   })
 })

@@ -10,6 +10,7 @@ import { Button } from './ui/button'
 import { ListMeta, ListRow, ListSummary, ListTitle } from './ui/list'
 import { Modal, ModalActions, ModalLede, ModalSpacer, ModalTitle } from './ui/modal'
 import { getLocale, t as translate, useT } from '@/lib/i18n'
+import { AssetPreviewFrame } from './AssetPreviewFrame'
 
 /* a version is shown at its own size, scaled to fit the modal */
 const PREVIEW_W = 696
@@ -182,11 +183,10 @@ function VersionPreview({ title, version }: { title: string; version: Shown }) {
       className="mt-3.5 overflow-auto rounded-[12px] border border-line bg-surface"
       style={{ height: Math.min(version.height * scale, window.innerHeight * 0.55) }}
     >
-      <iframe
+      <AssetPreviewFrame
         className="pointer-events-none origin-top-left border-0"
         title={title}
         srcDoc={version.html}
-        sandbox=""
         tabIndex={-1}
         style={{ width: version.width, height: version.height, transform: `scale(${scale})` }}
       />

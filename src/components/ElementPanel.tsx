@@ -161,21 +161,24 @@ export function ElementPanel({
   className,
   style,
   onWidthChange,
+  onClose,
 }: {
   frame: Frame
   selector: string
-  surface?: Exclude<PanelSurface, 'inline'>
+  surface?: PanelSurface
   className?: string
   /** carries `right`, so it opens beside the Agents panel at the edge */
   style?: CSSProperties
   /** reports live panel width (Design 260px vs Code 480..720px) so the SideRail never overlaps */
   onWidthChange?: (width: number) => void
+  onClose?: () => void
 }) {
   /* the tab sticks across elements and visits: walking the tree in HTML
      view must not snap back to Design on every row */
   const t = useT()
   const [tab, setTab] = useState<Tab>(readTab)
-  const [mountTab, setMountTab] = useState<'design' | 'code'>('design')
+  const mountTab = useStore((s) => s.mountInspectorTab)
+  const setMountTab = useStore((s) => s.setMountInspectorTab)
   const [mountCodeWidth, setMountCodeWidth] = useState(480)
   const prototypeMode = useStore((s) => s.prototypeMode)
   const externalFrame = useStore((s) => s.externalRendererFramesById[frame.id] ?? null)
@@ -299,7 +302,8 @@ export function ElementPanel({
   /* closing the panel is only that: the element stays picked, its outline
      and grips in place, and a second click on it opens the panel again */
   function close() {
-    useStore.getState().setElementPanelOpen(false)
+    if (onClose) onClose()
+    else useStore.getState().setElementPanelOpen(false)
   }
 
   const name = node ? layerName(node) : selector.split(' > ').at(-1)
@@ -308,9 +312,11 @@ export function ElementPanel({
   if (mountNodeId) {
     return (
       <Panel
+        data-inspector-panel=""
         surface={surface}
         className={cn(
-          surface === 'floating' ? 'top-2.5 bottom-3.5 transition-[right,width] duration-150' : 'border-l',
+          surface === 'floating' && 'top-2.5 bottom-3.5 transition-[right,width] duration-150',
+          surface === 'docked' && 'border-l',
           className,
         )}
         style={style}
@@ -337,10 +343,12 @@ export function ElementPanel({
   if (externalFrame && externalNodeId) {
     return (
       <Panel
+        data-inspector-panel=""
         surface={surface}
         className={cn(
-          'w-[244px]',
-          surface === 'floating' ? 'top-2.5 max-h-[calc(100%-24px)] transition-[right] duration-150' : 'border-l',
+          surface !== 'inline' && 'w-[244px]',
+          surface === 'floating' && 'top-2.5 max-h-[calc(100%-24px)] transition-[right] duration-150',
+          surface === 'docked' && 'border-l',
           className,
         )}
         style={style}
@@ -358,10 +366,12 @@ export function ElementPanel({
 
   return (
     <Panel
+      data-inspector-panel=""
       surface={surface}
       className={cn(
-        'w-[244px]',
-        surface === 'floating' ? 'top-2.5 max-h-[calc(100%-24px)] transition-[right] duration-150' : 'border-l',
+        surface !== 'inline' && 'w-[244px]',
+        surface === 'floating' && 'top-2.5 max-h-[calc(100%-24px)] transition-[right] duration-150',
+        surface === 'docked' && 'border-l',
         className,
       )}
       style={style}
