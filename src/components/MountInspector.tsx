@@ -470,9 +470,15 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   const range = !own ? null : (source.highlightRange ?? null)
   const line = !own ? null : (range?.startLine ?? source.highlightLine ?? null)
   const lastLine = range?.endLine ?? line
-  /* a caret belongs to the layer it was placed for: D3 and D7 share a span but not a caret */
   const anchorKey = `${selectedId ?? ''}|${source?.filePath ?? ''}:${line ?? ''}`
   const [cursor, setCursor] = useState<{ key: string; line: number } | null>(null)
+  /* a caret belongs to one layer in one file: another layer or file drops it, so coming back shows the call again */
+  const caretScope = `${selectedId ?? ''}|${source?.filePath ?? ''}`
+  const [seenScope, setSeenScope] = useState(caretScope)
+  if (seenScope !== caretScope) {
+    setSeenScope(caretScope)
+    setCursor(null)
+  }
   const [collapsedDiff, setCollapsedDiff] = useState<string | null>(null)
   const [confirmReset, setConfirmReset] = useState(false)
   const cursorLine = cursor?.key === anchorKey ? cursor.line : null
