@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { generateKeyPairSync, sign } from 'node:crypto'
+import { generateKeyPairSync, sign, verify } from 'node:crypto'
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -16,6 +16,23 @@ const [REPO, PR, SHA_A, SHA_B] = ['cheese-work/doop', '264', 'a'.repeat(40), 'b'
 const KEYS = generateKeyPairSync('ed25519')
 const OTHER_KEYS = generateKeyPairSync('ed25519')
 const PUB_PEM = KEYS.publicKey.export({ type: 'spki', format: 'pem' }).toString()
+
+// Synthetic offline vectors from RC-71 comment 01a288b8 (test-only key, never a live trust anchor).
+const V_PUB_PEM =
+  '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAN5CsP/RI1GCcbzWUUk7byS9S0/UZ1QP1nIt8zwvZBHY=\n-----END PUBLIC KEY-----\n'
+const V_TARGET = ['example/fixture-only', '17', '0123456789abcdef0123456789abcdef01234567']
+const V_SIG_CTRL = 'VMrkAP6adW9omu5MZ4grWSNV1tKQxcjZy/MuiwNFuI1LtXsMT6UbB3vrUClycAk+WgWPqLopSdG1eC5Hqt04Bg=='
+const V_SIG_A = 'nvaXa/Mo63IEnNtnkRj/aAhwoAlckehNvjvLGYMVY3Fnhht8W/V6XBMSO3RhGg/SPP3M2Y4ipFH/cnKKM0JpDA=='
+const V_SIG_R = 'X8yYqFhgg0Jt02EdCAMca/OIKVvqbV4XpM1Nfl8qnqrW8plV5uMfGlGs0qUldiF5xITXQp3VfhTbvDidOZIjBg=='
+const VECTORS = [
+  { name: 'control', aTrust: true, rTrust: true, sig: V_SIG_CTRL, sigOk: true, pass: true },
+  { name: 'author-untrusted', aTrust: false, rTrust: true, sig: V_SIG_A, sigOk: true, pass: false },
+  { name: 'author-changed', aTrust: true, rTrust: true, sig: V_SIG_A, sigOk: false, pass: false },
+  { name: 'author-missing', aTrust: undefined, rTrust: true, sig: V_SIG_CTRL, sigOk: false, pass: false },
+  { name: 'reviewer-untrusted', aTrust: true, rTrust: false, sig: V_SIG_R, sigOk: true, pass: false },
+  { name: 'reviewer-changed', aTrust: true, rTrust: true, sig: V_SIG_R, sigOk: false, pass: false },
+  { name: 'reviewer-missing', aTrust: true, rTrust: undefined, sig: V_SIG_CTRL, sigOk: false, pass: false },
+]
 
 const runNode = (script, args, cwd = ROOT) => spawnSync(process.execPath, [script, ...args], { cwd, encoding: 'utf8' })
 const withTemp = (fn) => {
@@ -34,8 +51,8 @@ const signProof = (p, privKey = KEYS.privateKey) => {
     `${p.pr}`,
     p.sha,
     p.verdict,
-    (p.authors ?? []).map((a) => [norm(a.actor), a.lab]),
-    [norm(p.reviewer?.actor), p.reviewer?.lab],
+    (p.authors ?? []).map((a) => [norm(a.actor), a.lab, a.trusted]),
+    [norm(p.reviewer?.actor), p.reviewer?.lab, p.reviewer?.trusted],
   ])
   return { ...p, signature: sign(null, Buffer.from(payload), privKey).toString('base64') }
 }
@@ -103,6 +120,53 @@ export const sdtdGateCases = [
         }),
       )
       assert.equal(multi.status, 0, multi.stdout + multi.stderr)
+    },
+  },
+  {
+    name: 'xlab-verify matches all 7 Ed25519 trust vectors (control, tamper, false, missing/null/non-bool)',
+    run() {
+      for (const v of VECTORS) {
+        const beta =
+          v.aTrust === undefined
+            ? { actor: 'fixture-beta', lab: 'anthropic' }
+            : { actor: 'fixture-beta', lab: 'anthropic', trusted: v.aTrust }
+        const rev =
+          v.rTrust === undefined
+            ? { actor: 'fixture-gamma', lab: 'openai' }
+            : { actor: 'fixture-gamma', lab: 'openai', trusted: v.rTrust }
+        const rec = {
+          source: 'multica-signed-attestation',
+          repo: V_TARGET[0],
+          pr: 17,
+          sha: V_TARGET[2],
+          verdict: 'PASS',
+          authors: [{ actor: 'fixture-alpha', lab: 'google', trusted: true }, beta],
+          reviewer: rev,
+          signature: v.sig,
+        }
+        const aTuple = v.aTrust === undefined ? ['fixture-beta', 'anthropic'] : ['fixture-beta', 'anthropic', v.aTrust]
+        const rTuple = v.rTrust === undefined ? ['fixture-gamma', 'openai'] : ['fixture-gamma', 'openai', v.rTrust]
+        const rawMsg = JSON.stringify([
+          rec.source,
+          rec.repo,
+          '17',
+          rec.sha,
+          rec.verdict,
+          [['fixture-alpha', 'google', true], aTuple],
+          rTuple,
+        ])
+        const rawOk = verify(null, Buffer.from(rawMsg), V_PUB_PEM, Buffer.from(v.sig, 'base64'))
+        assert.equal(rawOk, v.sigOk, `${v.name}: raw signature check`)
+        const res = runXlab(rec, V_TARGET, V_PUB_PEM)
+        assert.equal(res.status, v.pass ? 0 : 1, `${v.name}: ${res.stdout}${res.stderr}`)
+        assert.match(res.stdout, v.pass ? /^PASS:/ : /^FAIL:/, v.name)
+      }
+      for (const badTrust of [null, 'true', 1]) {
+        const aBad = runXlab(proof({ authors: [{ actor: 'devpool-neon-high', lab: 'google', trusted: badTrust }] }))
+        const rBad = runXlab(proof({ reviewer: { actor: 'producto', lab: 'openai', trusted: badTrust } }))
+        assert.equal(aBad.status, 1)
+        assert.equal(rBad.status, 1)
+      }
     },
   },
   {
@@ -249,7 +313,7 @@ export const sdtdGateCases = [
     },
   },
   {
-    name: 'action.yml uses trusted base checkers, rejects invalid sigs and workspace proof/key, cleans temp dir',
+    name: 'action.yml uses base checkers, rejects tampered trust/sigs and workspace proof/key, cleans temp dir',
     run() {
       assert.equal(existsSync(ACTION), true)
       const yml = readFileSync(ACTION, 'utf8')
@@ -298,11 +362,18 @@ export const sdtdGateCases = [
 
         const extProof = join(dir, 'ext-proof.json')
         const extBadSig = join(dir, 'ext-badsig.json')
+        const extTamperTrust = join(dir, 'ext-tamper-trust.json')
         const extKey = join(dir, 'ext-pub.pem')
         const wsProof = join(repoDir, 'ws-proof.json')
         const wsKey = join(repoDir, 'ws-pub.pem')
+        const untrustedSigned = proof({
+          sha: prHead,
+          reviewer: { actor: 'producto', lab: 'openai', trusted: false },
+        })
+        const flippedTrust = { ...untrustedSigned, reviewer: { actor: 'producto', lab: 'openai', trusted: true } }
         writeFileSync(extProof, JSON.stringify(proof({ sha: prHead })))
         writeFileSync(extBadSig, JSON.stringify(proof({ sha: prHead, signature: 'invalid' })))
+        writeFileSync(extTamperTrust, JSON.stringify(flippedTrust))
         writeFileSync(extKey, PUB_PEM)
         writeFileSync(wsProof, JSON.stringify(proof({ sha: prHead })))
         writeFileSync(wsKey, PUB_PEM)
@@ -317,6 +388,7 @@ export const sdtdGateCases = [
           MAX_LOC: '300',
         }
         assert.equal(runAction({ ...baseEnv, PROOF_FILE: extBadSig, PUBKEY_FILE: extKey }).status, 1)
+        assert.equal(runAction({ ...baseEnv, PROOF_FILE: extTamperTrust, PUBKEY_FILE: extKey }).status, 1)
         assert.equal(runAction({ ...baseEnv, PROOF_FILE: extProof, PUBKEY_FILE: '' }).status, 1)
         assert.equal(runAction({ ...baseEnv, PROOF_FILE: wsProof, PUBKEY_FILE: extKey }).status, 1)
         assert.equal(runAction({ ...baseEnv, PROOF_FILE: extProof, PUBKEY_FILE: wsKey }).status, 1)

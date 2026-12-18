@@ -5,7 +5,7 @@ const [L, BOT] = [new Set(['anthropic', 'google', 'openai', 'human']), /\[bot\]$
 const SOURCES = new Set(['multica-signed-attestation', 'github-verified-identity'])
 const norm = (s) => (typeof s === 'string' ? s.trim().toLowerCase() : '')
 const ok = (x) => x?.trusted === true && norm(x.actor) && !BOT.test(norm(x.actor)) && L.has(x.lab)
-const id = (x) => [norm(x.actor), x.lab]
+const id = (x) => [norm(x.actor), x.lab, x.trusted]
 export const msg = (p) => [p.source, p.repo, `${p.pr}`, p.sha, p.verdict, p.authors.map(id), id(p.reviewer)]
 export function verifyXlab(p, { repo, pr, sha, key }) {
   if (!p || typeof p !== 'object' || Array.isArray(p) || !key) return 'FAIL: missing proof or key'
