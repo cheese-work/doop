@@ -207,6 +207,8 @@ describe('comment pins on the live screen', () => {
     expect(pin!.top).toBeGreaterThanOrEqual(0)
     const [lost] = previewPins([comment({ x: 100, y: 200 })], 'f', nodes, 1, { width: 375, height: 810 })
     expect(lost).toMatchObject({ nodeId: null, left: 100, top: 182 })
+    /* no tree yet: no pin at all, rather than one at a guessed point over a control */
+    expect(previewPins([comment({ x: 100, y: 200 })], 'f', [], 1, { width: 375, height: 810 })).toEqual([])
   })
 })
 

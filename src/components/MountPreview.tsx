@@ -47,6 +47,8 @@ import { CodeIcon, HandIcon, HistoryIcon, ScalingIcon, SyncIcon } from './ui/ico
 
 export type PreviewMode = 'interact' | 'inspect'
 
+const NO_NODES: MountNode[] = []
+
 /** How long a build may take to post `mount:ready` before it counts as failed. */
 export const PREVIEW_READY_TIMEOUT_MS = 30_000
 /** How often the preview asks `meta.json` for a newer build while it is open. */
@@ -116,7 +118,7 @@ export function MountPreview({
   })
   const iframes = useRef(new Map<number, HTMLIFrameElement>())
   const [ready, setReady] = useState<Record<number, ReadyInfo>>({})
-  const [tree, setTree] = useState<{ key: number; nodes: MountNode[] } | null>(null)
+  const [trees, setTrees] = useState<Record<number, MountNode[]>>({})
   const [selected, setSelected] = useState<MountNode | null>(null)
   const [hover, setHover] = useState<MountBounds | null>(null)
   const [source, setSource] = useState<MountSource | null>(null)
@@ -176,18 +178,21 @@ export function MountPreview({
         return
       }
       if (msg.type === 'mount:session') {
-        if (carrying.current?.key === key && msg.session === carrying.current.session) finishCarry(key)
-        if (live || carrying.current?.key === key) {
+        const carried = carrying.current?.key === key
+        if (live || carried) {
           session.current = msg.session
           setLiveSession(msg.session)
         }
+        if (carried && msg.session === carrying.current?.session) finishCarry(key)
+        return
+      }
+      /* a new build's tree is kept too, so its pins are in place the moment it is swapped in */
+      if (msg.type === 'mount:tree') {
+        setTrees((t) => ({ ...t, [key]: msg.nodes }))
         return
       }
       if (!live) return
       switch (msg.type) {
-        case 'mount:tree':
-          setTree({ key, nodes: msg.nodes })
-          break
         case 'mount:selection': {
           const node = msg.node ?? null
           setSelected(node)
@@ -289,7 +294,7 @@ export function MountPreview({
 
   const status = previewStatus(state)
   const info = liveKey !== undefined ? ready[liveKey] : undefined
-  const nodes = tree && tree.key === liveKey ? tree.nodes : []
+  const nodes = (liveKey !== undefined ? trees[liveKey] : undefined) ?? NO_NODES
   const box = { width: Math.round(layoutSize.width * scale), height: Math.round(layoutSize.height * scale) }
   const pins = previewPins(comments, frameId, nodes, scale, box)
   const shownSelection = selected ? (findMountNode(nodes, selected.id) ?? selected) : null

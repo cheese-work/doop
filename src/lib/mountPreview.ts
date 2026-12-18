@@ -197,6 +197,7 @@ export const PIN_SIZE = 18
 /**
  * One pin per open thread on the frame. A pin sits just outside its layer's top-right corner, so it never covers the
  * control it is about; kept inside the screen box. A thread whose layer the tree no longer has falls back to its point.
+ * No pins before the screen has reported its tree.
  */
 export function previewPins(
   comments: readonly ElementComment[],
@@ -206,6 +207,8 @@ export function previewPins(
   box: { width: number; height: number },
 ): PreviewPin[] {
   const pins: PreviewPin[] = []
+  /* until the screen has said where its layers are, a pin could only guess (and land on a control) */
+  if (nodes.length === 0) return pins
   for (const c of comments) {
     if (c.frameId !== frameId || c.parentId || c.resolvedAt) continue
     const nodeId = commentNodeId(c)
