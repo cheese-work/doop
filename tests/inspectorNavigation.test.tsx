@@ -277,6 +277,46 @@ describe('RC-62 inspector panel navigation', () => {
     )
   })
 
+  it('clears stale Code scroll when switching to another source file and returning on the same node', async () => {
+    await act(async () => {
+      root.render(<ElementPanel frame={MOUNT_FRAME} selector="mount:d7" />)
+    })
+    click(container.querySelector('[data-testid="mount-tab-code"]'))
+    const editor = container.querySelector<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')!
+    /* scroll away from line 25 to line 5 (64px) in file A */
+    await act(async () => {
+      editor.scrollTop = 64
+      editor.dispatchEvent(new Event('scroll', { bubbles: true }))
+    })
+    /* same node D7 opens file B, then returns to file A */
+    await act(async () => {
+      const prev = useStore.getState().mountFrames[MOUNT_FRAME.id]!
+      useStore.setState({
+        mountFrames: {
+          [MOUNT_FRAME.id]: {
+            ...prev,
+            source: { ...prev.source!, filePath: 'src/Other.kt', highlightLine: 12 },
+          },
+        },
+      })
+    })
+    await act(async () => {
+      const prev = useStore.getState().mountFrames[MOUNT_FRAME.id]!
+      useStore.setState({
+        mountFrames: {
+          [MOUNT_FRAME.id]: {
+            ...prev,
+            source: { ...prev.source!, filePath: 'src/DailyCheckinClean.kt', highlightLine: 25 },
+          },
+        },
+      })
+    })
+    /* returning to file A lands at highlighted line 25 (352px), not stale 64px */
+    expect(container.querySelector<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')?.scrollTop).toBe(
+      (25 - 3) * 16,
+    )
+  })
+
   it('exposes a single Inspector control in SideRail and MobilePanelTabs while open or closed', async () => {
     const onToggle = vi.fn()
     await act(async () => {

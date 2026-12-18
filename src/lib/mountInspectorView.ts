@@ -1,10 +1,9 @@
 /** Persisted Design | Code tab preference and same-scope scroll memory for the mount Inspector. */
 export type MountInspectorTab = 'design' | 'code'
 export const MOUNT_INSPECTOR_TAB_KEY = 'doop:mount-inspector-tab'
-
-const scrollPositions = new Map<string, { top: number; left: number }>()
-let activeScope: string | null = null
-
+let scrollScope: string | null = null
+let designScroll: { top: number; left: number } | null = null
+let codeScroll: { key: string; top: number; left: number } | null = null
 export function readMountInspectorTab(): MountInspectorTab {
   try {
     return localStorage.getItem(MOUNT_INSPECTOR_TAB_KEY) === 'code' ? 'code' : 'design'
@@ -12,7 +11,6 @@ export function readMountInspectorTab(): MountInspectorTab {
     return 'design'
   }
 }
-
 export function writeMountInspectorTab(tab: MountInspectorTab): void {
   try {
     localStorage.setItem(MOUNT_INSPECTOR_TAB_KEY, tab)
@@ -20,34 +18,36 @@ export function writeMountInspectorTab(tab: MountInspectorTab): void {
     /* private mode */
   }
 }
-
 export function saveMountInspectorScroll(key: string, top: number, left: number): void {
   const sep = key.indexOf('|')
-  if (sep > 0) activeScope = key.slice(0, sep)
-  scrollPositions.set(key, { top, left })
+  if (sep > 0) scrollScope = key.slice(0, sep)
+  if (key.slice(sep + 1) === 'design') designScroll = { top, left }
+  else codeScroll = { key, top, left }
 }
-
 export function clearMountInspectorScroll(): void {
-  activeScope = null
-  scrollPositions.clear()
+  scrollScope = designScroll = codeScroll = null
 }
 export const resetMountInspectorScrollForTests = clearMountInspectorScroll
-
+export function syncCodeScroll(key: string | null): void {
+  if (key && codeScroll && codeScroll.key !== key) codeScroll = null
+}
 export function restoreMountInspectorScroll(root: HTMLElement | null, key: string | null, selector: string): void {
   if (!key) return
-  const scope = key.slice(0, key.indexOf('|'))
-  if (scope && activeScope !== scope) {
-    if (activeScope !== null) scrollPositions.clear()
-    activeScope = scope
+  const sep = key.indexOf('|')
+  const scope = sep > 0 ? key.slice(0, sep) : ''
+  if (scope && scrollScope !== scope) {
+    if (scrollScope !== null) designScroll = codeScroll = null
+    scrollScope = scope
   }
-  const saved = scrollPositions.get(key)
+  const isDesign = key.slice(sep + 1) === 'design'
+  if (!isDesign) syncCodeScroll(key)
+  const saved = isDesign ? designScroll : codeScroll
   const target = saved ? root?.querySelector<HTMLElement>(selector) : null
   if (!target || !saved) return
   target.scrollTop = saved.top
   target.scrollLeft = saved.left
   target.dispatchEvent(new Event('scroll'))
 }
-
 export function focusInspectorPanel(): void {
   requestAnimationFrame(() => {
     const panel = document.querySelector<HTMLElement>('[data-inspector-panel]')

@@ -222,11 +222,7 @@ export function MobilePanelTabs({
   showAgents = true,
 }: {
   onOpen: (tab: PanelTab) => void
-  inspector?: {
-    open: boolean
-    target: 'frame' | 'page'
-    onToggle: () => void
-  }
+  inspector?: { open: boolean; target: 'frame' | 'page'; onToggle: () => void }
   inspectorTriggerRef?: Ref<HTMLButtonElement>
   showAgents?: boolean
 }) {

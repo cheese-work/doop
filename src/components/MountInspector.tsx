@@ -1,7 +1,7 @@
 import { useStore } from '../lib/store'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { mountDraftKey, mountSourceKey, useMountDrafts } from '../lib/mountDrafts'
-import { restoreMountInspectorScroll, saveMountInspectorScroll } from '../lib/mountInspectorView'
+import { restoreMountInspectorScroll, saveMountInspectorScroll, syncCodeScroll } from '../lib/mountInspectorView'
 import {
   applyMountSource,
   findMountNode,
@@ -1346,6 +1346,7 @@ export function MountInspector({
   const sourceDraft = useMountDrafts((s) => (source ? s.sources[mountSourceKey(frameId, source.filePath)] : undefined))
   const sourceDirty = !!source && sourceDraft !== undefined && sourceDraft !== source.content
   const codeScrollKey = source ? `${frameId}:${nodeId}|code:${source.filePath}:${source.highlightLine ?? ''}` : null
+  useEffect(() => syncCodeScroll(codeScrollKey), [codeScrollKey])
 
   return (
     <div data-testid="mount-inspector" className="flex min-h-0 flex-1 flex-col">

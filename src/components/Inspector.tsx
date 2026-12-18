@@ -31,6 +31,7 @@ import {
 } from './ui/panel'
 import { MountScrollScope, MountSourceEditor } from './MountInspector'
 import { mountSourceKey, useMountDrafts } from '../lib/mountDrafts'
+import { syncCodeScroll } from '../lib/mountInspectorView'
 import { setMountEnv, setMountPlayback } from '../lib/neutralMountBridge'
 import { Collapsible, CollapsibleContent } from './ui/collapsible'
 import { CopyIcon, DownloadIcon, FrameIcon, LockIcon, RotationIcon } from './ui/icons'
@@ -90,6 +91,7 @@ export function Inspector({
   const codeScrollKey = mountState?.source
     ? `${frame.id}:frame|code:${mountState.source.filePath}:${mountState.source.highlightLine ?? ''}`
     : null
+  useEffect(() => syncCodeScroll(codeScrollKey), [codeScrollKey])
   useEffect(() => {
     onWidthChange?.(isMountCodeView ? codeWidth : 244)
   }, [isMountCodeView, codeWidth, onWidthChange])

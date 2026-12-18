@@ -291,6 +291,74 @@ describe.skipIf(!findBrowserPath())('RC-62 unified Inspector canvas control (bro
     expect(afterReturn).toEqual({ scrollTop: 0, visible: true })
   })
 
+  it('reveals the selected range in Code when switching source files A -> B -> A on the same node', async () => {
+    await page.setViewport({ width: 1440, height: 640 })
+    await showCanvasPage(page, [COMPOSE()], '?frame=compose')
+    await selectMountTitle(page)
+
+    await page.click('[data-testid="mount-tab-code"]')
+    await page.waitForSelector('[data-testid="mount-source-editor"]')
+
+    const postMountSource = async (filePath: string, highlightLine: number) => {
+      const iframe = await page.$('iframe[data-testid="neutral-extension-mount"]')
+      const frame = (await iframe?.contentFrame())!
+      await frame.evaluate((msg) => window.parent.postMessage(msg, '*'), {
+        protocol: 'doop-mount/v1',
+        type: 'mount:source',
+        filePath,
+        language: 'kotlin',
+        content: LONG_SOURCE,
+        highlightLine,
+        sha256: `sha-${filePath}-${highlightLine}`,
+        readOnly: false,
+      })
+    }
+
+    /* load file A highlighting line 55, then scroll away near line 5 (48px) */
+    await postMountSource('src/FileA.kt', 55)
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="mount-source-highlight"]')?.getAttribute('data-line') === '55',
+    )
+    await page.evaluate(() => {
+      const ta = document.querySelector<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')!
+      ta.scrollTop = 48
+      ta.dispatchEvent(new Event('scroll'))
+    })
+    const scrolledAway = await page.evaluate(() => {
+      const ta = document.querySelector<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')!
+      const hl = document.querySelector('[data-testid="mount-source-highlight"]')!
+      return {
+        scrollTop: Math.round(ta.scrollTop),
+        hlTop: hl.getBoundingClientRect().top,
+        edBottom: ta.getBoundingClientRect().bottom,
+      }
+    })
+    expect(scrolledAway.scrollTop).toBe(48)
+    expect(scrolledAway.hlTop).toBeGreaterThan(scrolledAway.edBottom)
+
+    /* same node opens file B, then returns to file A: highlighted line 55 must be back in view */
+    await postMountSource('src/Other.kt', 10)
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="mount-source-highlight"]')?.getAttribute('data-line') === '10',
+    )
+    await postMountSource('src/FileA.kt', 55)
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="mount-source-highlight"]')?.getAttribute('data-line') === '55',
+    )
+    const afterFileReturn = await page.evaluate(() => {
+      const ta = document.querySelector<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')!
+      const hl = document.querySelector('[data-testid="mount-source-highlight"]')!
+      const edR = ta.getBoundingClientRect()
+      const hlR = hl.getBoundingClientRect()
+      return {
+        scrollTop: Math.round(ta.scrollTop),
+        visible: hlR.top >= edR.top && hlR.bottom <= edR.bottom,
+      }
+    })
+    expect(afterFileReturn.scrollTop).toBeGreaterThan(500)
+    expect(afterFileReturn.visible).toBe(true)
+  })
+
   it('opens and retains Design/Code state from one Inspector control on a 390px small screen', async () => {
     await page.setViewport({ width: 390, height: 844 })
     await showCanvasPage(page, [COMPOSE()], '?frame=compose')
