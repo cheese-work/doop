@@ -48,6 +48,7 @@ import { ElementPanel } from '../components/ElementPanel'
 import { ActivityPanel } from '../components/ActivityPanel'
 import { ConnectModal } from '../components/ConnectModal'
 import { ExternalRendererDialog } from '../components/ExternalRendererDialog'
+import { ScreenFocusBack } from '../components/SameScreen'
 import { ExternalRendererController } from '../lib/externalRendererController'
 import { LimitWall, isResidentLimit } from '../components/TeamAllowance'
 import { WorkingNow } from '../components/WorkingNow'
@@ -1458,6 +1459,7 @@ export function CanvasPage({
           onClose={() => setShowExternalRenderer(false)}
         />
       )}
+      {!presenting && <ScreenFocusBack />}
       {presenting && <PresentMode frameId={presenting} onClose={() => setPresenting(null)} />}
       {paletteOpen && (
         <CommandPalette

@@ -459,6 +459,10 @@
       var capsParam = new URLSearchParams(location.search).get('caps')
       var capabilities = capsParam ? capsParam.split(',').filter(Boolean) : undefined
       window.sessionLog = []
+      /* a tap that navigates: the page now shows another screen, as a real app's router would report it */
+      window.goScreen = function (screen) {
+        post({ type: 'mount:screen', preview: screen, label: screen })
+      }
       var session = '{"claimed":false}'
       /* the page's own button changes its session, as a tap on a real screen would */
       document.getElementById('cta').addEventListener('click', function () {
@@ -470,7 +474,7 @@
       if (!new URLSearchParams(location.search).has('neverReady'))
         post({
           type: 'mount:ready',
-          preview: 'fixture',
+          preview: new URLSearchParams(location.search).get('screen') || 'fixture',
           viewport: { width: 400, height: 300 },
           badge: {
             label: 'Fixture runtime',

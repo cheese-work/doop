@@ -268,6 +268,10 @@ export interface MountFrameState {
   liveEdited: boolean
   /** the interaction session the mount last reported (capability `session`, shared/mountSession.ts); null until it reports, and again after a reload */
   session: string | null
+  /** the screen the mount starts on (`mount:ready`'s `preview`), and the one it shows now (`mount:screen`):
+   *  src/lib/mountScreens.ts matches them across frames */
+  startScreen: string | null
+  screen: string | null
 }
 
 export type MountToHost =
@@ -287,6 +291,8 @@ export type MountToHost =
       unavailable?: { code: string; message: string }
     }
   | { type: 'mount:state'; components?: MountComponent[] }
+  /** the screen the mount moved to (a tap that navigated); `label` is its human name */
+  | { type: 'mount:screen'; preview: string; label?: string }
   /** capability `session`: what the screen shows in this client right now, opaque to the host */
   | { type: 'mount:session'; session: string }
   | ({ type: 'mount:source' } & MountSource)
@@ -722,6 +728,9 @@ function parsePlaybackState(v: unknown): MountPlaybackState | null {
 }
 
 /** A mount → host envelope, or null when it is not a well-formed `doop-mount/v1` message. */
+/** a screen id or label longer than this is not one */
+const MAX_SCREEN_CHARS = 200
+
 export function parseMountMessage(data: unknown): MountToHost | null {
   if (!isObj(data) || data.protocol !== MOUNT_PROTOCOL || typeof data.type !== 'string') return null
   switch (data.type) {
@@ -790,6 +799,12 @@ export function parseMountMessage(data: unknown): MountToHost | null {
     case 'mount:state': {
       const components = parseMountComponents(data.components)
       return { type: 'mount:state', ...(components ? { components } : {}) }
+    }
+    case 'mount:screen': {
+      if (typeof data.preview !== 'string' || !data.preview || data.preview.length > MAX_SCREEN_CHARS) return null
+      const label =
+        typeof data.label === 'string' && data.label && data.label.length <= MAX_SCREEN_CHARS ? data.label : undefined
+      return { type: 'mount:screen', preview: data.preview, ...(label ? { label } : {}) }
     }
     case 'mount:session': {
       if (typeof data.session !== 'string' || data.session.length > MAX_MOUNT_SESSION_CHARS) return null
@@ -917,6 +932,8 @@ export function emptyMountState(url: string): MountFrameState {
     inlineEdit: null,
     components: [],
     session: null,
+    startScreen: null,
+    screen: null,
     highlightComponentId: null,
     componentId: null,
     appliedCrop: null,
@@ -1857,6 +1874,8 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         liveEdited: false,
         /* a new document starts from its initial session; it reports that next */
         session: null,
+        startScreen: msg.preview || null,
+        screen: msg.preview || null,
         badge: msg.badge ?? null,
         capabilities: msg.capabilities ?? [],
         stackCatalog: msg.stackCatalog ?? null,
@@ -1879,6 +1898,9 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
     }
     case 'mount:state':
       if (msg.components) store.patchMountFrame(frameId, withComponents(st, msg.components))
+      return
+    case 'mount:screen':
+      if (st.screen !== msg.preview) store.patchMountFrame(frameId, { screen: msg.preview })
       return
     case 'mount:session':
       if (st.capabilities.includes('session') && st.session !== msg.session)
