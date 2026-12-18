@@ -259,7 +259,6 @@ export function CanvasPage({
   const canvas = useStore((s) => s.canvas)
   const connected = useStore((s) => s.connected)
   const presences = useStore((s) => s.presences)
-  const selectedId = useStore((s) => s.selectedId)
   const select = useStore((s) => s.select)
   /* a view or comment share link: the canvas opens read-only — no imports,
      no property panels, no edit shortcuts. The server refuses those writes
@@ -320,12 +319,6 @@ export function CanvasPage({
   const [presenting, setPresenting] = useState<string | null>(null)
   /* ⌘. acts only over the canvas view, outside PresentMode */
   const hideUiActive = canHideUi({ view: 'canvas', presenting: !!presenting })
-  const activePageId = useStore((s) => s.activePageId)
-  /* Play starts on the selected frame, or on the page's flow start */
-  const playFrom = useMemo(
-    () => presentStartFrame(canvas, selectedId, activePageId),
-    [selectedId, canvas, activePageId],
-  )
   /* returning from a GitHub App install: the setup redirect appends a signed
      pass — pull it off the URL and open the import modal on the repo picker */
   const [ghInstallPass, setGhInstallPass] = useState<string | null>(() => {
@@ -419,10 +412,13 @@ export function CanvasPage({
     return () => document.removeEventListener('visibilitychange', refresh)
   }, [loadedCanvasId, fontScope, guest])
 
-  /* broadcast which frame I'm focused on */
+  /* broadcast which frame I'm focused on without re-rendering CanvasPage */
   useEffect(() => {
-    sendWs({ type: 'editing', frameId: selectedId })
-  }, [selectedId])
+    sendWs({ type: 'editing', frameId: useStore.getState().selectedId })
+    return useStore.subscribe((s, prev) => {
+      if (s.selectedId !== prev.selectedId) sendWs({ type: 'editing', frameId: s.selectedId })
+    })
+  }, [])
 
   /* the canvas's keyboard: every chord in the action registry (the ⌘K
      palette's commands), then the keys with rules of their own — ⌫, the
@@ -717,12 +713,12 @@ export function CanvasPage({
     }
   }, [latestDecision])
 
-  async function addFrame() {
+  const addFrame = useCallback(async () => {
     if (readOnly) return
-    const n = (canvas?.frames.length ?? 0) + 1
+    const n = (useStore.getState().canvas?.frames.length ?? 0) + 1
     const frame = await createCenteredFrame(canvasId, `Frame ${n}`, STARTER_HTML)
     select(frame.id)
-  }
+  }, [readOnly, canvasId, select])
 
   const me = getIdentity()
   /* the face's photo comes from the account, not the room: our own presence
@@ -733,7 +729,7 @@ export function CanvasPage({
     [presences, me.clientId],
   )
 
-  const selectedFrame = canvas?.frames.find((f) => f.id === selectedId) ?? null
+  const hasSelectedFrame = useStore((s) => !!s.selectedId && !!s.canvas?.frames.some((f) => f.id === s.selectedId))
   /* the panel only shows when a frame-name click (or deep link) opened it —
      selecting a frame by clicking its surface must not slide it in */
   const inspectorOpen = useStore((s) => s.inspectorOpen)
@@ -745,18 +741,37 @@ export function CanvasPage({
   const uiHidden = useStore((s) => s.uiHidden) && hideUiActive
   /* the element panel takes the frame inspector's spot while a Layers row
      has it open; it follows the element selection until it is closed */
-  const selectedElement = useStore((s) => s.selectedElement)
-  useEffect(() => clearMountInspectorScroll(), [selectedId, selectedElement?.frameId, selectedElement?.selector])
+  /* the mount Inspector's Design / Code scroll memory is per selection; watching the store keeps
+     this page from re-rendering on every pick */
+  useEffect(() => {
+    clearMountInspectorScroll()
+    return useStore.subscribe((s, prev) => {
+      if (
+        s.selectedId !== prev.selectedId ||
+        s.selectedElement?.frameId !== prev.selectedElement?.frameId ||
+        s.selectedElement?.selector !== prev.selectedElement?.selector
+      )
+        clearMountInspectorScroll()
+    })
+  }, [])
   const elementPanelOpen = useStore((s) => s.elementPanelOpen)
-  const panelElement = elementPanelOpen && selectedElement?.frameId === selectedFrame?.id ? selectedElement : null
+  const hasPanelElement = useStore(
+    (s) =>
+      s.elementPanelOpen &&
+      !!s.selectedElement &&
+      !!s.selectedId &&
+      s.selectedElement.frameId === s.selectedId &&
+      !!s.canvas?.frames.some((f) => f.id === s.selectedId),
+  )
   /* with nothing selected the slot is the page's own settings, once opened
      from the rail, until closed */
   const pagePanelOpen = useStore((s) => s.pagePanelOpen)
-  const pageShown = !readOnly && !selectedFrame && pagePanelOpen && !deferPanel
+  const pageShown = !readOnly && !hasSelectedFrame && pagePanelOpen && !deferPanel
   /* the frame Inspector, the element panel or the Page panel, whichever has the slot */
   const inspectorHidden = useStore((s) => s.inspectorHidden)
   const propertiesShown =
-    (!readOnly && !!selectedFrame && !deferPanel && !inspectorHidden && (!!panelElement || inspectorOpen)) || pageShown
+    (!readOnly && hasSelectedFrame && !deferPanel && !inspectorHidden && (hasPanelElement || inspectorOpen)) ||
+    pageShown
   /* ⇧R docks the rulers on the canvas's top and left edges; the bar and the
      floating chrome step in past them (the same test Stage draws them by) */
   const rulers = useStore((s) => s.rulers)
@@ -768,27 +783,28 @@ export function CanvasPage({
   /* docked, the rulers sit on the stage's own edges inside the columns, so
      nothing steps in past them */
   const rulerInset = rulersShown && !docked ? RULER_PX : 0
-  const hasSelection = useStore((s) => s.selectedIds.length > 0)
   const [elementPanelWidth, setElementPanelWidth] = useState(INSPECTOR_W)
   const [frameInspectorWidth, setFrameInspectorWidth] = useState(INSPECTOR_W)
   const inspectorTriggerRef = useRef<HTMLButtonElement>(null)
   const closeInspector = useCallback(() => {
     const s = useStore.getState()
-    if (selectedFrame) {
+    if (hasSelectedFrame) {
       s.setElementPanelOpen(false)
       s.setInspectorOpen(false)
     } else s.setPagePanelOpen(false)
     requestAnimationFrame(() => inspectorTriggerRef.current?.focus())
-  }, [selectedFrame])
+  }, [hasSelectedFrame])
   const toggleInspector = useCallback(() => {
     const s = useStore.getState()
-    if (!selectedFrame) {
+    if (!hasSelectedFrame) {
       const next = !s.pagePanelOpen
       s.setPagePanelOpen(next)
       if (next) focusInspectorPanel()
       return
     }
     if (propertiesShown) {
+      /* the element panel and the inspector share the slot —
+         hiding it closes whichever is showing */
       s.setElementPanelOpen(false)
       s.setInspectorOpen(false)
       s.setInspectorHidden(true)
@@ -796,16 +812,17 @@ export function CanvasPage({
     }
     s.setInspectorHidden(false)
     s.setInspectorOpen(true)
-    if (s.selectedElement?.frameId === selectedFrame.id) s.setElementPanelOpen(true)
+    if (s.selectedElement?.frameId === s.selectedId) s.setElementPanelOpen(true)
     focusInspectorPanel()
-  }, [selectedFrame, propertiesShown])
-  const showDesktopInspector = !isMobile && !readOnly && !!selectedFrame && !deferPanel && !inspectorHidden
+  }, [hasSelectedFrame, propertiesShown])
   const activePropertiesWidth =
-    selectedFrame && panelElement && !deferPanel
-      ? elementPanelWidth
-      : selectedFrame && inspectorOpen && !panelElement && !deferPanel
-        ? frameInspectorWidth
-        : INSPECTOR_W
+    hasSelectedFrame && !deferPanel
+      ? hasPanelElement
+        ? elementPanelWidth
+        : inspectorOpen
+          ? frameInspectorWidth
+          : INSPECTOR_W
+      : INSPECTOR_W
 
   const fixedChrome = chromeLayout({
     layersOpen,
@@ -850,16 +867,22 @@ export function CanvasPage({
     [hideUiActive], // eslint-disable-line react-hooks/exhaustive-deps
   )
   useEffect(() => {
-    syncViewMenu({
-      canvas: true,
-      rulers,
-      ui: !uiHidden,
-      uiToggle: hideUiActive,
-      layers: layersOpen,
-      agents: showActivity,
-      selection: hasSelection,
+    const sync = (selection: boolean) =>
+      syncViewMenu({
+        canvas: true,
+        rulers,
+        ui: !uiHidden,
+        uiToggle: hideUiActive,
+        layers: layersOpen,
+        agents: showActivity,
+        selection,
+      })
+    sync(useStore.getState().selectedIds.length > 0)
+    return useStore.subscribe((s, prev) => {
+      const has = s.selectedIds.length > 0
+      if (has !== prev.selectedIds.length > 0) sync(has)
     })
-  }, [rulers, uiHidden, hideUiActive, layersOpen, showActivity, hasSelection])
+  }, [rulers, uiHidden, hideUiActive, layersOpen, showActivity])
   useEffect(() => () => syncViewMenu(NO_CANVAS), [])
   const chromeVars = {
     '--chrome-top': isMobile ? '0px' : `${(docked ? DOCKED_BAR_H : BAR_H) + rulerInset}px`,
@@ -871,14 +894,23 @@ export function CanvasPage({
   } as CSSProperties
   /* what the bar and the floating chrome cover of the stage, which spans the
      whole window; phones open their panels as sheets over everything */
-  const stageInsets: StageInsets =
-    isMobile || uiHidden || docked
-      ? NO_INSETS
-      : { top: BAR_H + rulerInset, right: chrome.right, bottom: 0, left: chrome.left + rulerInset }
+  const stageInsetTop = BAR_H + rulerInset
+  const stageInsetLeft = chrome.left + rulerInset
+  const stageInsetRight = chrome.right
+  const useNoInsets = isMobile || uiHidden || docked
+  const stageInsets = useMemo<StageInsets>(
+    () => (useNoInsets ? NO_INSETS : { top: stageInsetTop, right: stageInsetRight, bottom: 0, left: stageInsetLeft }),
+    [useNoInsets, stageInsetTop, stageInsetRight, stageInsetLeft],
+  )
   /* docked, the stage is the gap between the bar and the columns; ⌘. gives
      it the whole window back */
-  const stageBounds: StageInsets | undefined =
-    docked && !uiHidden ? { top: DOCKED_BAR_H, right: chrome.right, bottom: 0, left: chrome.left } : undefined
+  const showDockedBounds = docked && !uiHidden
+  const boundsLeft = chrome.left
+  const boundsRight = chrome.right
+  const stageBounds = useMemo<StageInsets | undefined>(
+    () => (showDockedBounds ? { top: DOCKED_BAR_H, right: boundsRight, bottom: 0, left: boundsLeft } : undefined),
+    [showDockedBounds, boundsRight, boundsLeft],
+  )
   const meFace = {
     name: me.name,
     image: avatarUrl(session?.user.image),
@@ -1019,29 +1051,7 @@ export function CanvasPage({
                 {t('canvas.share')}
               </Button>
             )}
-            <Tooltip
-              label={
-                selectedId
-                  ? `${t('canvas.presentFromFrame')} · ${PRESENT_SHORTCUT_HINT}`
-                  : playFrom
-                    ? `${t('canvas.presentPrototype')} · ${PRESENT_SHORTCUT_HINT}`
-                    : t('canvas.addFrameToPresent')
-              }
-              side="bottom"
-            >
-              <span className="inline-flex">
-                <Button
-                  variant="bare"
-                  size="icon-sm"
-                  className={barPillIconBtn}
-                  aria-label={t('canvas.presentPrototypeLabel')}
-                  disabled={!playFrom}
-                  onClick={() => setPresenting(playFrom)}
-                >
-                  <PlayIcon className="size-3.5" />
-                </Button>
-              </span>
-            </Tooltip>
+            <PresentPlayButton onPresent={setPresenting} />
           </BarPill>
           {/* the bar's one black action — it opens the MCP connection modal;
               an agent connected through a view or comment link could not
@@ -1185,7 +1195,7 @@ export function CanvasPage({
                 !readOnly
                   ? {
                       open: propertiesShown,
-                      target: selectedFrame ? 'frame' : 'page',
+                      target: hasSelectedFrame ? 'frame' : 'page',
                       onToggle: toggleInspector,
                     }
                   : undefined
@@ -1196,29 +1206,18 @@ export function CanvasPage({
               }}
             />
           )}
-          {showDesktopInspector && panelElement && (
-            <ElementPanel
-              /* never keyed: picking the next element, in this frame or
-                 another, swaps the values in place instead of remounting */
-              frame={selectedFrame}
-              selector={panelElement.selector}
-              surface={panelSurface}
-              style={{ right: chrome.properties }}
-              onWidthChange={setElementPanelWidth}
+          {!isMobile && !readOnly && (inspectorOpen || elementPanelOpen || pageShown) && (
+            <SelectionPropertySlot
+              panelSurface={panelSurface}
+              right={chrome.properties}
+              inspectorOpen={inspectorOpen}
+              inspectorHidden={inspectorHidden}
+              pageShown={pageShown}
+              deferPanel={deferPanel}
+              onElementWidthChange={setElementPanelWidth}
+              onInspectorWidthChange={setFrameInspectorWidth}
               onClose={closeInspector}
             />
-          )}
-          {showDesktopInspector && inspectorOpen && !panelElement && (
-            <Inspector
-              frame={selectedFrame}
-              surface={panelSurface}
-              style={{ right: chrome.properties }}
-              onWidthChange={setFrameInspectorWidth}
-              onClose={closeInspector}
-            />
-          )}
-          {!isMobile && pageShown && (
-            <PagePanel surface={panelSurface} style={{ right: chrome.properties }} onClose={closeInspector} />
           )}
           {!isMobile && showActivity && (
             <ActivityPanel
@@ -1245,7 +1244,7 @@ export function CanvasPage({
               onToggleAgents={() => setAgentsPref((open) => !open)}
               inspectorOpen={propertiesShown}
               inspectorAvailable={!readOnly}
-              inspectTarget={selectedFrame ? 'frame' : 'page'}
+              inspectTarget={hasSelectedFrame ? 'frame' : 'page'}
               inspectorTriggerRef={inspectorTriggerRef}
               onToggleInspector={toggleInspector}
               me={meFace}
@@ -1368,36 +1367,7 @@ export function CanvasPage({
           {/* ⌘. closes both sheets (and their backdrops) for the moment only:
               the open state they read from is untouched, so they are back
               as they were when ⌘. restores the chrome */}
-          <Sheet
-            open={propertiesShown && !uiHidden}
-            onOpenChange={(open) => {
-              if (!open) closeInspector()
-            }}
-          >
-            <SheetContent
-              side="bottom"
-              showCloseButton={false}
-              onOpenAutoFocus={(e) => {
-                e.preventDefault()
-                focusInspectorPanel()
-              }}
-              className="max-h-[calc(100svh-56px)] gap-0 rounded-t-2xl border-line bg-surface p-0 shadow-pop data-[side=bottom]:h-[min(78svh,680px)]"
-            >
-              <SheetTitle className="sr-only">{t('canvas.frameInspector')}</SheetTitle>
-              {selectedFrame && panelElement ? (
-                <ElementPanel
-                  frame={selectedFrame}
-                  selector={panelElement.selector}
-                  surface="inline"
-                  onClose={closeInspector}
-                />
-              ) : selectedFrame ? (
-                <Inspector frame={selectedFrame} surface="inline" onClose={closeInspector} />
-              ) : (
-                pageShown && <PagePanel surface="inline" onClose={closeInspector} />
-              )}
-            </SheetContent>
-          </Sheet>
+          <MobileInspectorSheet open={propertiesShown && !uiHidden} pageShown={pageShown} onClose={closeInspector} />
           <Sheet open={showActivity && !uiHidden} onOpenChange={setShowActivity}>
             <SheetContent
               side="bottom"
@@ -2578,6 +2548,143 @@ function CanvasIdMenu({ canvasId, onCopied }: { canvasId: string; onCopied: (msg
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  )
+}
+
+function PresentPlayButton({ onPresent }: { onPresent: (frameId: string | null) => void }) {
+  const t = useT()
+  const canvas = useStore((s) => s.canvas)
+  const selectedId = useStore((s) => s.selectedId)
+  const activePageId = useStore((s) => s.activePageId)
+  const playFrom = useMemo(
+    () => presentStartFrame(canvas, selectedId, activePageId),
+    [selectedId, canvas, activePageId],
+  )
+  return (
+    <Tooltip
+      label={
+        selectedId
+          ? `${t('canvas.presentFromFrame')} · ${PRESENT_SHORTCUT_HINT}`
+          : playFrom
+            ? `${t('canvas.presentPrototype')} · ${PRESENT_SHORTCUT_HINT}`
+            : t('canvas.addFrameToPresent')
+      }
+      side="bottom"
+    >
+      <span className="inline-flex">
+        <Button
+          variant="bare"
+          size="icon-sm"
+          className={barPillIconBtn}
+          aria-label={t('canvas.presentPrototypeLabel')}
+          disabled={!playFrom}
+          onClick={() => onPresent(playFrom)}
+        >
+          <PlayIcon className="size-3.5" />
+        </Button>
+      </span>
+    </Tooltip>
+  )
+}
+
+function SelectionPropertySlot({
+  panelSurface,
+  right,
+  inspectorOpen,
+  inspectorHidden,
+  pageShown,
+  deferPanel,
+  onElementWidthChange,
+  onInspectorWidthChange,
+  onClose,
+}: {
+  panelSurface: 'floating' | 'docked'
+  right: number
+  inspectorOpen: boolean
+  inspectorHidden: boolean
+  pageShown: boolean
+  deferPanel: boolean
+  onElementWidthChange: (width: number) => void
+  onInspectorWidthChange: (width: number) => void
+  onClose: () => void
+}) {
+  const selectedFrame = useStore((s) =>
+    s.selectedId ? (s.canvas?.frames.find((f) => f.id === s.selectedId) ?? null) : null,
+  )
+  const selectedElement = useStore((s) => s.selectedElement)
+  const elementPanelOpen = useStore((s) => s.elementPanelOpen)
+  const panelElement = elementPanelOpen && selectedElement?.frameId === selectedFrame?.id ? selectedElement : null
+  if (selectedFrame && panelElement && !deferPanel && !inspectorHidden) {
+    return (
+      <ElementPanel
+        /* never keyed: picking the next element, in this frame or
+           another, swaps the values in place instead of remounting */
+        frame={selectedFrame}
+        selector={panelElement.selector}
+        surface={panelSurface}
+        style={{ right }}
+        onWidthChange={onElementWidthChange}
+        onClose={onClose}
+      />
+    )
+  }
+  if (selectedFrame && inspectorOpen && !panelElement && !deferPanel && !inspectorHidden) {
+    return (
+      <Inspector
+        frame={selectedFrame}
+        surface={panelSurface}
+        style={{ right }}
+        onWidthChange={onInspectorWidthChange}
+        onClose={onClose}
+      />
+    )
+  }
+  if (pageShown) return <PagePanel surface={panelSurface} style={{ right }} onClose={onClose} />
+  return null
+}
+
+function MobileInspectorSheet({
+  open,
+  pageShown,
+  onClose,
+}: {
+  open: boolean
+  pageShown: boolean
+  onClose: () => void
+}) {
+  const t = useT()
+  const selectedFrame = useStore((s) =>
+    s.selectedId ? (s.canvas?.frames.find((f) => f.id === s.selectedId) ?? null) : null,
+  )
+  const selectedElement = useStore((s) => s.selectedElement)
+  const elementPanelOpen = useStore((s) => s.elementPanelOpen)
+  const panelElement = elementPanelOpen && selectedElement?.frameId === selectedFrame?.id ? selectedElement : null
+  return (
+    <Sheet
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) onClose()
+      }}
+    >
+      <SheetContent
+        side="bottom"
+        showCloseButton={false}
+        onOpenAutoFocus={(e) => {
+          e.preventDefault()
+          focusInspectorPanel()
+        }}
+        className="max-h-[calc(100svh-56px)] gap-0 rounded-t-2xl border-line bg-surface p-0 shadow-pop data-[side=bottom]:h-[min(78svh,680px)]"
+      >
+        <SheetTitle className="sr-only">{t('canvas.frameInspector')}</SheetTitle>
+        {selectedFrame && panelElement ? (
+          <ElementPanel frame={selectedFrame} selector={panelElement.selector} surface="inline" onClose={onClose} />
+        ) : selectedFrame ? (
+          <Inspector frame={selectedFrame} surface="inline" onClose={onClose} />
+        ) : (
+          pageShown && <PagePanel surface="inline" onClose={onClose} />
+        )}
+      </SheetContent>
+    </Sheet>
   )
 }
 

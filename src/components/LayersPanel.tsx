@@ -1,5 +1,7 @@
 import {
   Fragment,
+  memo,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -263,6 +265,11 @@ function visibleRows(
   return rows
 }
 
+/* Window flat unexpanded frame lists above this count so dense canvases mount only visible layer rows. */
+const LAYER_ROW_H = 28
+const LAYER_WINDOW_THRESHOLD = 48
+const LAYER_OVERSCAN = 8
+
 /** The Layers rail: every frame on the canvas, opening into the element tree
  *  of its HTML. Selection runs both ways — a row selects the element in the
  *  frame, a click in the frame highlights its row. */
@@ -318,16 +325,27 @@ export function LayersPanel({
   const [drag, setDrag] = useState<VisibleRow | null>(null)
   const [drop, setDrop] = useState<Drop | null>(null)
   const rowsRef = useRef<VisibleRow[]>([])
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const [scrollTop, setScrollTop] = useState(0)
+  const [viewportH, setViewportH] = useState(960)
   const didDrag = useRef(false)
 
   /* the selected frame opens on its own, and a selection made inside a frame
-     opens every row above it — derived from the selection during render, not
-     in an effect, so the tree is right on the first paint */
+     opens every row above it — derived from the selection during render for
+     small canvases, or deferred slightly on large canvases so rapid frame
+     stepping (N / flyTo) never parses HTML trees on frame 1 */
   const [seenFrame, setSeenFrame] = useState(selectedId)
   if (seenFrame !== selectedId) {
     setSeenFrame(selectedId)
-    if (selectedId) setExpanded((prev) => new Set(prev).add(selectedId))
+    if (selectedId && frames.length <= 16) setExpanded((prev) => new Set(prev).add(selectedId))
   }
+  useEffect(() => {
+    if (!selectedId || frames.length <= 16) return
+    const timer = window.setTimeout(() => {
+      setExpanded((prev) => (prev.has(selectedId) ? prev : new Set(prev).add(selectedId)))
+    }, 1200)
+    return () => window.clearTimeout(timer)
+  }, [selectedId, frames.length])
   /* a mount's tree may arrive after its selection: its revision re-opens the path */
   const mountRevision = selectedElement ? mountFrames[selectedElement.frameId]?.revision : undefined
   const [seenElement, setSeenElement] = useState(selectedElement)
@@ -357,7 +375,7 @@ export function LayersPanel({
     setExpanded(new Set())
   }
 
-  function setOpen(key: string, open: boolean) {
+  const setOpen = useCallback((key: string, open: boolean) => {
     setExpanded((prev) => {
       if (prev.has(key) === open) return prev
       const next = new Set(prev)
@@ -365,7 +383,7 @@ export function LayersPanel({
       else next.delete(key)
       return next
     })
-  }
+  }, [])
 
   const q = query.trim().toLowerCase()
   const rows = useMemo(
@@ -375,11 +393,45 @@ export function LayersPanel({
   useEffect(() => {
     rowsRef.current = rows
   }, [rows])
+  const windowing =
+    rows.length > LAYER_WINDOW_THRESHOLD &&
+    !q &&
+    expanded.size === 0 &&
+    !drag &&
+    rows.every((r) => r.kind === 'frame' && !r.empty)
+  useEffect(() => {
+    if (!windowing) return
+    const el = bodyRef.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setViewportH(el.clientHeight || 960))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [windowing])
+  useEffect(() => {
+    if (!windowing || !selectedId) return
+    const el = bodyRef.current
+    if (!el) return
+    const idx = rows.findIndex((r) => r.kind === 'frame' && r.frame.id === selectedId)
+    if (idx < 0) return
+    const rowTop = idx * LAYER_ROW_H
+    const rowBottom = rowTop + LAYER_ROW_H
+    let nextTop = el.scrollTop
+    if (rowTop < nextTop) nextTop = rowTop
+    else if (rowBottom > nextTop + (el.clientHeight || 960)) nextTop = rowBottom - (el.clientHeight || 960)
+    if (nextTop !== el.scrollTop) el.scrollTop = nextTop
+    const raf = requestAnimationFrame(() => setScrollTop(el.scrollTop))
+    return () => cancelAnimationFrame(raf)
+  }, [windowing, selectedId, rows])
+  const startIdx = windowing ? Math.max(0, Math.floor(scrollTop / LAYER_ROW_H) - LAYER_OVERSCAN) : 0
+  const endIdx = windowing
+    ? Math.min(rows.length, Math.ceil((scrollTop + viewportH) / LAYER_ROW_H) + LAYER_OVERSCAN)
+    : rows.length
+  const visibleSlice = windowing ? rows.slice(startIdx, endIdx) : rows
   const currentKey = selectedElement ? rowKey(selectedElement.frameId, selectedElement.selector) : selectedId
 
   /* a layer row opens the element properties panel; a frame row closes it
      and leaves the frame's own inspector to the frame-name click */
-  function activate(row: VisibleRow, toggle = false, focus = false) {
+  const activate = useCallback((row: VisibleRow, toggle = false, focus = false) => {
     const s = useStore.getState()
     /* ⇧/⌘-click adds a layer to the frame's picked set, or drops it */
     if (toggle && row.kind === 'node' && s.selectedElement?.frameId === row.frame.id) {
@@ -406,7 +458,7 @@ export function LayersPanel({
           : { x: row.frame.x, y: row.frame.y, width: row.frame.width, height: row.frame.height },
       }),
     )
-  }
+  }, [])
 
   /* the root drop just past `root`: the line above the next top-level row,
      or the list's tail */
@@ -490,6 +542,11 @@ export function LayersPanel({
      collaborator may have edited one during the drag), and a cancelled
      gesture drops nothing. A drop on another frame's row carries the
      element over into that frame. */
+  const rowPointerDownRef = useRef<(e: ReactPointerEvent<HTMLDivElement>, row: VisibleRow) => void>(() => {})
+  const handleRowPointerDown = useCallback((e: ReactPointerEvent<HTMLDivElement>, row: VisibleRow) => {
+    rowPointerDownRef.current(e, row)
+  }, [])
+
   function onRowPointerDown(e: ReactPointerEvent<HTMLDivElement>, row: VisibleRow) {
     if (e.button !== 0 || readOnly) return
     /* a locked frame or shape keeps its place in the stack */
@@ -555,6 +612,9 @@ export function LayersPanel({
     window.addEventListener('pointerup', onUp)
     window.addEventListener('pointercancel', onCancel)
   }
+  useEffect(() => {
+    rowPointerDownRef.current = onRowPointerDown
+  })
 
   /* ↑↓ walk the visible rows, ⌥↑↓ move the selected layer among its
      siblings, ←→ close and open rows, ⌫ deletes what is selected, ↵ flies to
@@ -722,9 +782,11 @@ export function LayersPanel({
             </span>
           </div>
           <PanelBody
+            ref={bodyRef}
             className={cn('px-2 pb-2 outline-none', drag && 'cursor-grabbing')}
             role="tree"
             tabIndex={0}
+            onScroll={windowing ? (e) => setScrollTop(e.currentTarget.scrollTop) : undefined}
             onKeyDown={onKeyDown}
             onClickCapture={(e) => {
               if (!didDrag.current) return
@@ -740,7 +802,8 @@ export function LayersPanel({
                 {t('panels.layersNoMatch', { query: query.trim() })}
               </div>
             )}
-            {rows.map((row) =>
+            {windowing && startIdx > 0 && <div aria-hidden style={{ height: startIdx * LAYER_ROW_H }} />}
+            {visibleSlice.map((row) =>
               row.kind === 'frame' ? (
                 <Fragment key={row.key}>
                   <FrameRow
@@ -749,9 +812,9 @@ export function LayersPanel({
                     current={row.frame.id === selectedId}
                     dragging={drag?.key === row.key}
                     drop={drop?.key === row.key ? drop.place : undefined}
-                    onToggle={() => setOpen(row.key, !row.open)}
-                    onActivate={(focus) => activate(row, false, focus)}
-                    onPointerDown={(e) => onRowPointerDown(e, row)}
+                    onToggleRow={setOpen}
+                    onActivateRow={activate}
+                    onRowPointerDown={handleRowPointerDown}
                   />
                   {row.frame.id === selectedId && mountFrames[row.frame.id] && (
                     <MountComponentList frameId={row.frame.id} />
@@ -769,6 +832,9 @@ export function LayersPanel({
                   onPointerDown={(e) => onRowPointerDown(e, row)}
                 />
               ),
+            )}
+            {windowing && endIdx < rows.length && (
+              <div aria-hidden style={{ height: (rows.length - endIdx) * LAYER_ROW_H }} />
             )}
             {drop?.key === ROOT_KEY && (
               <div aria-hidden className="pointer-events-none mx-1.5 h-0.5 rounded-full bg-brand" />
@@ -900,115 +966,131 @@ function useItemRename(name: string, allowed: boolean, onCommit: (value: string)
   }
 }
 
-function FrameRow({
-  row,
-  selected,
-  current,
-  dragging,
-  drop,
-  onToggle,
-  onActivate,
-  onPointerDown,
-}: {
-  row: Extract<VisibleRow, { kind: 'frame' }>
-  selected: boolean
-  /** the frame is selected, whether or not an element inside it is */
-  current: boolean
-  dragging: boolean
-  drop?: Drop['place']
-  onToggle: () => void
-  onActivate: (focus?: boolean) => void
-  onPointerDown: (e: ReactPointerEvent<HTMLDivElement>) => void
-}) {
-  const { frame } = row
-  const readOnly = useStore((s) => !canEditOpenCanvas(s))
-  const isMounted = useStore((s) => !!s.mountFrames[frame.id])
-  const frameKind = useFrameKind(frame.id, isMounted)
-  const { label, startRename } = useItemRename(frame.name, !readOnly && !frame.locked, (value) =>
-    renameFrame(frame.id, value),
-  )
-  const stream = useStore((s) => s.streams[frame.id])
-  const presences = useStore((s) => s.presences)
-  const me = getIdentity().clientId
-  const editors = Object.values(presences).filter(
-    (p) => p.activeFrameId === frame.id && p.clientId !== me && p.name !== stream?.name,
-  )
-  /* Paste from this menu lands mid-stage rather than under the rail */
-  const pasteAt = useRef({ x: 0, y: 0 })
-  const t = useT()
-  return (
-    <>
-      <ContextMenu>
-        {/* every item in the frame menu is an edit */}
-        <ContextMenuTrigger asChild disabled={readOnly}>
-          <Row
-            data-row-key={row.key}
-            depth={0}
-            /* an open, empty frame shows the drop as the line its first
+const FrameRow = memo(
+  function FrameRow({
+    row,
+    selected,
+    current,
+    dragging,
+    drop,
+    onToggleRow,
+    onActivateRow,
+    onRowPointerDown,
+  }: {
+    row: Extract<VisibleRow, { kind: 'frame' }>
+    selected: boolean
+    /** the frame is selected, whether or not an element inside it is */
+    current: boolean
+    dragging: boolean
+    drop?: Drop['place']
+    onToggleRow: (key: string, open: boolean) => void
+    onActivateRow: (row: VisibleRow, toggle?: boolean, focus?: boolean) => void
+    onRowPointerDown: (e: ReactPointerEvent<HTMLDivElement>, row: VisibleRow) => void
+  }) {
+    const { frame } = row
+    const onToggle = () => onToggleRow(row.key, !row.open)
+    const onActivate = (focus = false) => onActivateRow(row, false, focus)
+    const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => onRowPointerDown(e, row)
+    const readOnly = useStore((s) => !canEditOpenCanvas(s))
+    const isMounted = useStore((s) => !!s.mountFrames[frame.id])
+    const frameKind = useFrameKind(frame.id, isMounted)
+    const { label, startRename } = useItemRename(frame.name, !readOnly && !frame.locked, (value) =>
+      renameFrame(frame.id, value),
+    )
+    const stream = useStore((s) => s.streams[frame.id])
+    const presences = useStore((s) => s.presences)
+    const me = getIdentity().clientId
+    const editors = Object.values(presences).filter(
+      (p) => p.activeFrameId === frame.id && p.clientId !== me && p.name !== stream?.name,
+    )
+    /* Paste from this menu lands mid-stage rather than under the rail */
+    const pasteAt = useRef({ x: 0, y: 0 })
+    const t = useT()
+    return (
+      <>
+        <ContextMenu>
+          {/* every item in the frame menu is an edit */}
+          <ContextMenuTrigger asChild disabled={readOnly}>
+            <Row
+              data-row-key={row.key}
+              depth={0}
+              /* an open, empty frame shows the drop as the line its first
                layer would sit on, under the caption, not as a box */
-            drop={row.empty && drop === 'inside' ? undefined : drop}
-            caret={<Caret open={row.open} present />}
-            onCaret={onToggle}
-            icon={<FrameKindIcon kind={frameKind} />}
-            label={label}
-            className={cn(current && !selected && 'text-ink', dragging && 'opacity-40')}
-            selected={selected}
-            hidden={!!frame.hidden}
-            dimmed={!!frame.hidden}
-            onToggleHidden={readOnly ? undefined : () => setFrameHidden(frame, !frame.hidden)}
-            locked={!!frame.locked}
-            onToggleLocked={readOnly ? undefined : () => setFramesLocked([frame], !frame.locked)}
-            onClick={(e) => onActivate(!e.shiftKey && !e.metaKey && !e.ctrlKey)}
-            onDoubleClick={startRename}
-            onContextMenu={() => {
-              pasteAt.current = { x: window.innerWidth / 2, y: window.innerHeight / 2 }
-              if (!useStore.getState().selectedIds.includes(frame.id)) onActivate()
-            }}
-            onPointerDown={onPointerDown}
-            trailing={
-              <>
-                <FrameApprovalBadge frame={frame} compact />
-                {stream && (
-                  <span className={editorChip} style={{ background: stream.color }}>
-                    <AgentIcon name={stream.name} size={8} color="#fff" />
-                    {t('panels.layersDesigning')}
-                  </span>
-                )}
-                {/* who else is in the frame right now: a colour dot each, no
+              drop={row.empty && drop === 'inside' ? undefined : drop}
+              caret={<Caret open={row.open} present />}
+              onCaret={onToggle}
+              icon={<FrameKindIcon kind={frameKind} />}
+              label={label}
+              className={cn(current && !selected && 'text-ink', dragging && 'opacity-40')}
+              selected={selected}
+              hidden={!!frame.hidden}
+              dimmed={!!frame.hidden}
+              onToggleHidden={readOnly ? undefined : () => setFrameHidden(frame, !frame.hidden)}
+              locked={!!frame.locked}
+              onToggleLocked={readOnly ? undefined : () => setFramesLocked([frame], !frame.locked)}
+              onClick={(e) => onActivate(!e.shiftKey && !e.metaKey && !e.ctrlKey)}
+              onDoubleClick={startRename}
+              onContextMenu={() => {
+                pasteAt.current = { x: window.innerWidth / 2, y: window.innerHeight / 2 }
+                if (!useStore.getState().selectedIds.includes(frame.id)) onActivate()
+              }}
+              onPointerDown={onPointerDown}
+              trailing={
+                <>
+                  <FrameApprovalBadge frame={frame} compact />
+                  {stream && (
+                    <span className={editorChip} style={{ background: stream.color }}>
+                      <AgentIcon name={stream.name} size={8} color="#fff" />
+                      {t('panels.layersDesigning')}
+                    </span>
+                  )}
+                  {/* who else is in the frame right now: a colour dot each, no
                     names — the presence pill in the bar says who is who */}
-                {editors.map((p) => (
-                  <span
-                    key={p.clientId}
-                    title={p.name}
-                    className="size-2 flex-none rounded-full"
-                    style={{ background: p.color }}
-                  />
-                ))}
-              </>
-            }
-          />
-        </ContextMenuTrigger>
-        <FrameContextMenu frame={frame} at={pasteAt} onRename={startRename} />
-      </ContextMenu>
-      {/* the caption stands in for the frame's body, so a layer dragged
+                  {editors.map((p) => (
+                    <span
+                      key={p.clientId}
+                      title={p.name}
+                      className="size-2 flex-none rounded-full"
+                      style={{ background: p.color }}
+                    />
+                  ))}
+                </>
+              }
+            />
+          </ContextMenuTrigger>
+          <FrameContextMenu frame={frame} at={pasteAt} onRename={startRename} />
+        </ContextMenu>
+        {/* the caption stands in for the frame's body, so a layer dragged
           onto it lands in the frame as a drop on the frame row would; the
           drop is drawn as one line between the row and the caption, at the
           indent the layer will take */}
-      {row.empty && (
-        <div data-row-key={row.key} className="relative rounded-[7px] py-1 pl-[46px] text-[11px] text-ink-faint">
-          {drop === 'inside' && (
-            <span
-              aria-hidden
-              className="pointer-events-none absolute -top-px right-1 z-[1] h-0.5 rounded-full bg-brand"
-              style={{ left: 6 + INDENT }}
-            />
-          )}
-          {t('panels.layersEmptyFrame')}
-        </div>
-      )}
-    </>
-  )
-}
+        {row.empty && (
+          <div data-row-key={row.key} className="relative rounded-[7px] py-1 pl-[46px] text-[11px] text-ink-faint">
+            {drop === 'inside' && (
+              <span
+                aria-hidden
+                className="pointer-events-none absolute -top-px right-1 z-[1] h-0.5 rounded-full bg-brand"
+                style={{ left: 6 + INDENT }}
+              />
+            )}
+            {t('panels.layersEmptyFrame')}
+          </div>
+        )}
+      </>
+    )
+  },
+  (a, b) =>
+    a.selected === b.selected &&
+    a.current === b.current &&
+    a.dragging === b.dragging &&
+    a.drop === b.drop &&
+    a.row.open === b.row.open &&
+    a.row.empty === b.row.empty &&
+    a.row.frame === b.row.frame &&
+    a.onToggleRow === b.onToggleRow &&
+    a.onActivateRow === b.onActivateRow &&
+    a.onRowPointerDown === b.onRowPointerDown,
+)
 
 function NodeRow({
   row,
@@ -1195,7 +1277,9 @@ function Row({
   const t = useT()
   /* a selection made in the frame may sit far down the tree — bring it into view */
   useEffect(() => {
-    if (selected) ref.current?.scrollIntoView({ block: 'nearest' })
+    if (!selected) return
+    const raf = requestAnimationFrame(() => ref.current?.scrollIntoView({ block: 'nearest' }))
+    return () => cancelAnimationFrame(raf)
   }, [selected])
   return (
     <div

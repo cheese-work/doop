@@ -55,6 +55,13 @@ function Panel({
   /* marks the panel while its edge is dragged; styles.css pauses the chrome's
      position transitions then, so neighbours follow the pointer in step */
   const [dragging, setDragging] = React.useState(false)
+  React.useEffect(() => {
+    if (!dragging) return
+    document.documentElement.setAttribute('data-panel-resizing', '')
+    return () => {
+      document.documentElement.removeAttribute('data-panel-resizing')
+    }
+  }, [dragging])
   const endDrag = () => {
     drag.current = null
     setDragging(false)
@@ -139,15 +146,19 @@ function PanelHeader({ className, ...props }: React.ComponentProps<'header'>) {
   )
 }
 
-function PanelBody({ className, ...props }: React.ComponentProps<'div'>) {
+const PanelBody = React.forwardRef<HTMLDivElement, React.ComponentProps<'div'>>(function PanelBody(
+  { className, ...props },
+  ref,
+) {
   return (
     <div
+      ref={ref}
       data-slot="panel-body"
       className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain', className)}
       {...props}
     />
   )
-}
+})
 
 /** The tab strip some panel headers carry instead of a title. Goes inside a
  *  <PanelTabsRoot> together with the PanelTabPanels it switches. */

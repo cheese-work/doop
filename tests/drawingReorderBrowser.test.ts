@@ -320,6 +320,48 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     },
   )
 
+  it('places a freeform reparent drop at the release position when style-gesture begin is delayed', async () => {
+    const source = layerFrame(
+      '<div style="position:relative;z-index:10"><div id="front" data-doop-drawing="rectangle" style="position:fixed;left:60px;top:60px;width:100px;height:100px;background:red"></div></div>' +
+        '<div id="back" data-doop-drawing="rectangle" style="position:fixed;left:60px;top:60px;width:100px;height:100px;background:blue;z-index:5"></div>',
+    )
+    await seedFrames([source])
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    const front = await visibleDrawing('Layers', '#front')
+    const iframe = (await (await page.$('iframe[title="Layers"]'))!.contentFrame())!
+    await iframe.evaluate(() => {
+      window.addEventListener(
+        'message',
+        function delay(event) {
+          if (event.data?.type !== 'doop:style-gesture' || event.data.phase !== 'begin') return
+          event.stopImmediatePropagation()
+          window.removeEventListener('message', delay, true)
+          setTimeout(() => {
+            window.dispatchEvent(new MessageEvent('message', { data: event.data, source: event.source }))
+            document.body.dataset.replied = 'true'
+          }, 250)
+        },
+        true,
+      )
+    })
+    await drag([front.x + 30, front.y + 30], [front.x + 70, front.y + 50])
+    await iframe.waitForFunction(() => document.body.dataset.replied === 'true')
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const doc = new DOMParser().parseFromString(window.drawingHarness.state().frames[0]!.html, 'text/html')
+          return ['front', 'back'].map((id) => {
+            const el = doc.getElementById(id)!
+            return [el.style.left, el.style.top]
+          })
+        }),
+      )
+      .toEqual([
+        ['100px', '80px'],
+        ['60px', '60px'],
+      ])
+  })
+
   it('waits for a pending document before picking the layer to drag', async () => {
     const box = (left: number) =>
       `<div style="position:absolute;left:${left}px;top:60px;width:100px;height:80px;background:coral"></div>`

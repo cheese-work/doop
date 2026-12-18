@@ -196,11 +196,17 @@ interface RulerView {
 /** Paint one ruler in device pixels, so every tick is one crisp device px
  *  wide at any devicePixelRatio. Labels go right of their tick on the top
  *  ruler, and read bottom-to-top above it on the left one. */
-function paintRuler(canvas: HTMLCanvasElement, side: 'top' | 'left', view: RulerView, palette: Palette) {
+function paintRuler(
+  canvas: HTMLCanvasElement,
+  side: 'top' | 'left',
+  view: RulerView,
+  palette: Palette,
+  size: { width: number; height: number },
+) {
   const dpr = window.devicePixelRatio || 1
-  const cssLength = side === 'top' ? canvas.clientWidth : canvas.clientHeight
-  const width = Math.round(canvas.clientWidth * dpr)
-  const height = Math.round(canvas.clientHeight * dpr)
+  const cssLength = side === 'top' ? size.width : size.height
+  const width = Math.round(size.width * dpr)
+  const height = Math.round(size.height * dpr)
   if (canvas.width !== width) canvas.width = width
   if (canvas.height !== height) canvas.height = height
   const ctx = canvas.getContext('2d')
@@ -281,40 +287,61 @@ export function Rulers({ stage }: { stage: RefObject<HTMLDivElement> }) {
   useEffect(() => {
     let raf = 0
     let palette: Palette | null = null
-    function paint() {
-      raf = 0
+    let metrics: {
+      topOffset: number
+      leftOffset: number
+      topSize: { width: number; height: number }
+      leftSize: { width: number; height: number }
+    } | null = null
+    function measure() {
       const el = stage.current
       const topEl = top.current
       const leftEl = left.current
       if (!el || !topEl || !leftEl) return
+      const box = el.getBoundingClientRect()
+      const topBox = topEl.getBoundingClientRect()
+      const leftBox = leftEl.getBoundingClientRect()
+      metrics = {
+        topOffset: topBox.left - box.left,
+        leftOffset: leftBox.top - box.top,
+        topSize: { width: topEl.clientWidth, height: topEl.clientHeight },
+        leftSize: { width: leftEl.clientWidth, height: leftEl.clientHeight },
+      }
+    }
+    function paint() {
+      raf = 0
+      const topEl = top.current
+      const leftEl = left.current
+      if (!topEl || !leftEl) return
+      if (!metrics) measure()
+      if (!metrics) return
       palette ??= readPalette(topEl)
       const s = useStore.getState()
       const vp = s.viewport
-      const box = el.getBoundingClientRect()
       const selection = rulerSelection()
-      const topBox = topEl.getBoundingClientRect()
-      const leftBox = leftEl.getBoundingClientRect()
       paintRuler(
         topEl,
         'top',
         {
-          worldStart: (topBox.left - box.left - vp.x) / vp.zoom,
+          worldStart: (metrics.topOffset - vp.x) / vp.zoom,
           zoom: vp.zoom,
           origin: selection?.x ?? 0,
           selection: selection ? [selection.x, selection.x + selection.width] : null,
         },
         palette,
+        metrics.topSize,
       )
       paintRuler(
         leftEl,
         'left',
         {
-          worldStart: (leftBox.top - box.top - vp.y) / vp.zoom,
+          worldStart: (metrics.leftOffset - vp.y) / vp.zoom,
           zoom: vp.zoom,
           origin: selection?.y ?? 0,
           selection: selection ? [selection.y, selection.y + selection.height] : null,
         },
         palette,
+        metrics.leftSize,
       )
     }
     const schedule = () => {
@@ -335,8 +362,13 @@ export function Rulers({ stage }: { stage: RefObject<HTMLDivElement> }) {
       )
         schedule()
     })
-    const resize = new ResizeObserver(schedule)
+    const resize = new ResizeObserver(() => {
+      metrics = null
+      schedule()
+    })
     if (stage.current) resize.observe(stage.current)
+    if (top.current) resize.observe(top.current)
+    if (left.current) resize.observe(left.current)
     const theme = new MutationObserver(repaint)
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] })
     const dpr = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
