@@ -208,6 +208,26 @@ describe('RC-59 Code highlights the selected layer’s owning call', () => {
     await act(async () => applyMountMessage('f1', reply({ nodeId: 'DailyCheckin.D3' })))
     expect([band()?.getAttribute('data-start'), band()?.getAttribute('data-end')]).toEqual(['162', '173'])
     expect(q('[data-testid="mount-source-node"]')?.textContent).toBe('D3')
+    /* round 2: going back to D7 shows D7's call, not the caret left there before */
+    await act(async () => select('DailyCheckin.D7'))
+    await act(async () => applyMountMessage('f1', reply({ nodeId: 'DailyCheckin.D7' })))
+    expect([band()?.getAttribute('data-start'), band()?.getAttribute('data-end')]).toEqual(['162', '173'])
+    expect(q('[data-testid="mount-source-node"]')?.textContent).toBe('D7')
+    expect(q('[data-testid="mount-source-path"]')?.textContent).toBe('DailyCheckinScreen.kt:162–173')
+  })
+
+  it('a caret is dropped when another file opens, so reopening the first never brings it back', async () => {
+    await render()
+    await act(async () => select('DailyCheckin.D7'))
+    await act(async () => applyMountMessage('f1', reply({ nodeId: 'DailyCheckin.D7' })))
+    const area = q<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')!
+    await act(async () => {
+      area.selectionStart = area.selectionEnd = CONTENT.indexOf('line 50\n')
+      area.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    await act(async () => applyMountMessage('f1', reply({ nodeId: 'DailyCheckin.D7', filePath: 'Other.kt' })))
+    await act(async () => applyMountMessage('f1', reply({ nodeId: 'DailyCheckin.D7' })))
+    expect([band()?.getAttribute('data-start'), band()?.getAttribute('data-end')]).toEqual(['162', '173'])
   })
 
   it('an applied edit that changes the file drops the range mapped on the old text', async () => {
