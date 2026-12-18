@@ -30,13 +30,13 @@ import {
 } from '../lib/mountInspectorLayout'
 import { cn } from '@/lib/utils'
 import { LayerKindIcon } from './LayerKindIcon'
+import { MountCodeEditor } from './MountCodeEditor'
 import { MountComponentDrillIn } from './MountComponents'
 import { popOutMountComponent } from '../lib/mountComponents'
 import { PanelBody, PanelClose, PanelHeader, PanelTab, PanelTabPanel, PanelTabs, PanelTabsRoot } from './ui/panel'
 import { Input } from './ui/input'
 import { NumberField, SelectField } from './ui/property-field'
 import { Button } from './ui/button'
-import { Textarea } from './ui/textarea'
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -450,10 +450,7 @@ function PropControl({
   )
 }
 
-const CODE_LINE_HEIGHT = 16
-const CODE_PAD = 6
-
-/** The mounted file, with synced line numbers, active line highlight, and collapsible applied diff preview. */
+/** The mounted file, with synced line numbers, active line highlight, syntax coloring, and collapsible applied diff preview. */
 export function MountSourceEditor({ frameId }: { frameId: string }) {
   const source = useStore((s) => s.mountFrames[frameId]?.source ?? null)
   const selectedId = useStore((s) => s.mountFrames[frameId]?.selectedId ?? null)
@@ -462,9 +459,6 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   const message = useStore((s) => s.mountFrames[frameId]?.sourceMessage ?? null)
   const diff = useStore((s) => s.mountFrames[frameId]?.sourceDiff ?? null)
   const draft = useMountDrafts((s) => (source ? s.sources[mountSourceKey(frameId, source.filePath)] : undefined))
-  const area = useRef<HTMLTextAreaElement>(null)
-  const gutterInner = useRef<HTMLDivElement>(null)
-  const highlightTrack = useRef<HTMLDivElement>(null)
   /* RC-59: the selected layer's whole owning call, and only when this answer is about that layer */
   const own = source !== null && (source.nodeId === undefined || source.nodeId === selectedId)
   const range = !own ? null : (source.highlightRange ?? null)
@@ -488,16 +482,6 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
     if (!source) requestMountSource(frameId, selectedId ? { nodeId: selectedId } : {})
   }, [frameId, selectedId, source])
 
-  useEffect(() => {
-    if (line && area.current) {
-      const nextTop = Math.max(0, (line - 3) * CODE_LINE_HEIGHT)
-      area.current.scrollTop = nextTop
-      const shift = `translateY(${-nextTop}px)`
-      if (gutterInner.current) gutterInner.current.style.transform = shift
-      if (highlightTrack.current) highlightTrack.current.style.transform = shift
-    }
-  }, [line, source?.filePath])
-
   if (!source) {
     return (
       <div data-testid="mount-source-empty" className="px-3 py-3 text-caption text-ink-soft">
@@ -514,11 +498,6 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   const mapped = line !== null && !dirty ? ([clamp(line), clamp(lastLine ?? line)] as const) : null
   const [activeLine, activeEnd] =
     cursorLine !== null ? [clamp(cursorLine), clamp(cursorLine)] : (mapped ?? [null, null])
-
-  const syncCursor = (el: HTMLTextAreaElement) => {
-    const pos = typeof el.selectionStart === 'number' ? el.selectionStart : 0
-    setCursor({ key: anchorKey, line: el.value.slice(0, pos).split('\n').length })
-  }
 
   return (
     <div data-testid="mount-source" className="flex h-full min-h-0 flex-col px-3 py-2.5">
@@ -538,84 +517,19 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
           {activeLine ? `:${activeLine}${activeEnd !== activeLine ? `–${activeEnd}` : ''}` : ''}
         </span>
       </div>
-      <div className="relative flex min-h-[380px] flex-1 overflow-hidden rounded-control border border-line-soft bg-sub">
-        <div
-          data-testid="mount-source-gutter"
-          aria-hidden="true"
-          className="flex-none select-none overflow-hidden border-r border-line-soft bg-paper-deep/50 text-right font-mono text-caption text-ink-faint"
-        >
-          <div
-            ref={gutterInner}
-            style={{
-              padding: `${CODE_PAD}px 6px`,
-              lineHeight: `${CODE_LINE_HEIGHT}px`,
-            }}
-          >
-            {Array.from({ length: lineCount }, (_, idx) => {
-              const num = idx + 1
-              const active = activeLine !== null && activeEnd !== null && num >= activeLine && num <= activeEnd
-              return (
-                <div
-                  key={num}
-                  data-testid="mount-source-line-number"
-                  data-line={num}
-                  data-active={active || undefined}
-                  className={active ? 'font-medium text-brand' : undefined}
-                >
-                  {num}
-                </div>
-              )
-            })}
-          </div>
-        </div>
-        <div className="relative min-w-0 flex-1 overflow-hidden">
-          <div ref={highlightTrack} className="pointer-events-none absolute inset-x-0 top-0">
-            {activeLine && activeEnd && (
-              <div
-                data-testid="mount-source-highlight"
-                data-line={activeLine}
-                data-start={activeLine}
-                data-end={activeEnd}
-                className="pointer-events-none absolute inset-x-0 bg-brand/15"
-                style={{
-                  top: CODE_PAD + (activeLine - 1) * CODE_LINE_HEIGHT,
-                  height: (activeEnd - activeLine + 1) * CODE_LINE_HEIGHT,
-                }}
-              />
-            )}
-          </div>
-          <Textarea
-            variant="bare"
-            ref={area}
-            data-testid="mount-source-editor"
-            data-language={source.language}
-            spellCheck={false}
-            wrap="off"
-            readOnly={source.readOnly}
-            value={shown}
-            onChange={(e) => {
-              useMountDrafts.getState().setSourceDraft(frameId, source.filePath, e.target.value)
-              syncCursor(e.currentTarget)
-            }}
-            onClick={(e) => syncCursor(e.currentTarget)}
-            onKeyUp={(e) => syncCursor(e.currentTarget)}
-            onSelect={(e) => syncCursor(e.currentTarget)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                e.stopPropagation()
-                useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
-              }
-            }}
-            onScroll={(e) => {
-              const shift = `translateY(${-e.currentTarget.scrollTop}px)`
-              if (gutterInner.current) gutterInner.current.style.transform = shift
-              if (highlightTrack.current) highlightTrack.current.style.transform = shift
-            }}
-            className="absolute inset-0 block h-full w-full resize-none font-mono text-caption"
-            style={{ lineHeight: `${CODE_LINE_HEIGHT}px`, padding: `${CODE_PAD}px 8px`, whiteSpace: 'pre', tabSize: 2 }}
-          />
-        </div>
-      </div>
+      <MountCodeEditor
+        value={shown}
+        language={source.language}
+        filePath={source.filePath}
+        readOnly={source.readOnly}
+        activeLine={activeLine}
+        activeEnd={activeEnd}
+        scrollToLine={line}
+        scrollKey={source.filePath}
+        onChange={(next) => useMountDrafts.getState().setSourceDraft(frameId, source.filePath, next)}
+        onCursorLine={(nextLine) => setCursor({ key: anchorKey, line: nextLine })}
+        onEscape={() => useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)}
+      />
       <div className="mt-1.5 flex items-center gap-1.5">
         <Button
           data-testid="mount-source-apply"

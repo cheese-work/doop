@@ -172,6 +172,13 @@
   /* the code well (CodeBlock, the HTML editors): dark in both themes */
   --code: #17171b;
   --code-ink: #e9e9ee;
+  /* Inspector Code syntax colors: WCAG AA on --sub (#f7f7f7) and active band */
+  --syntax-keyword: #6d28d9;
+  --syntax-string: #0c6b3c;
+  --syntax-comment: #5b616a;
+  --syntax-annotation: #92400e;
+  --syntax-number: #b43c0a;
+  --syntax-type: #035e8f;
   /* Selection blue is the one accent: selection, focus, the live-agent
      signal. Red only means "something failed", which --accent-ink carries. */
   --brand: #0177d3;
@@ -463,6 +470,13 @@
   --success-on-ink: #0f7a45;
   --warning: #ff9a66;
   --warning-ink: #ffb58c;
+  /* Inspector Code syntax colors: WCAG AA on dark --sub (#242424) and active band */
+  --syntax-keyword: #c4b5fd;
+  --syntax-string: #6fd8a0;
+  --syntax-comment: #9ca3af;
+  --syntax-annotation: #fbbf24;
+  --syntax-number: #fdba74;
+  --syntax-type: #7dd3fc;
   --glaze-ring: #6b6b70;
   --sidebar: #181818;
   /* Dark surfaces cannot lift on shadow alone: each tier keeps a light-catch
