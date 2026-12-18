@@ -134,7 +134,9 @@ import { Textarea } from '../components/ui/textarea'
 import { Modal, ModalActions, ModalEyebrow, ModalLede, ModalTitle } from '../components/ui/modal'
 import { createCenteredFrame } from '../lib/framePlacement'
 import { RULER_PX } from '../components/Rulers'
-import { NO_CANVAS, onViewCommand, syncViewMenu } from '../lib/viewMenu'
+import { NO_CANVAS, onViewCommand, runViewCommand, syncViewMenu } from '../lib/viewMenu'
+import { PanelsMenu } from '../components/PanelsMenu'
+import { detectMountUrl } from '../lib/neutralMountBridge'
 import { AGENTS_MIN, LAYERS_MIN, fitPanelWidths } from '../lib/panelWidths'
 import { loadCanvasFonts } from '../lib/customFonts'
 import { t as translate, useT } from '../lib/i18n'
@@ -805,6 +807,38 @@ export function CanvasPage({
     docked,
   })
 
+  /* the Panels menu: Inspect on or off whatever the panel's own close did; on again, it shows for the selection */
+  const setInspectShown = (on: boolean) => {
+    const s = useStore.getState()
+    if (!on) {
+      s.setElementPanelOpen(false)
+      s.setInspectorOpen(false)
+      s.setInspectorHidden(true)
+      return
+    }
+    s.setInspectorHidden(false)
+    if (!s.selectedId) return
+    if (s.selectedElement?.frameId === s.selectedId) s.setElementPanelOpen(true)
+    else s.setInspectorOpen(true)
+  }
+  /* Focus Compose: the selected Compose (mounted) frame, else the page's first, fitted with both sides hidden */
+  const composeFocusTarget =
+    (selectedFrame && detectMountUrl(selectedFrame.html) ? selectedFrame : null) ??
+    (canvas && activePageId ? pageFrames(canvas, activePageId) : (canvas?.frames ?? [])).find(
+      (f) => !f.hidden && detectMountUrl(f.html),
+    ) ??
+    null
+  const focusCompose = () => {
+    if (!composeFocusTarget) return
+    const s = useStore.getState()
+    s.setLayersOpen(false)
+    setInspectShown(false)
+    setAgentsPref(false)
+    s.select(composeFocusTarget.id)
+    /* fit once the stage has its new insets: the panels leave on the next render */
+    requestAnimationFrame(() => requestAnimationFrame(() => runViewCommand('zoom-selection')))
+  }
+
   /* the desktop shell's View menu: its toggles act here, and it mirrors
      their state; leaving the canvas disables its canvas items */
   useEffect(
@@ -982,6 +1016,25 @@ export function CanvasPage({
             </BarPill>
           )}
           <BarPill>
+            {!isMobile && (
+              <PanelsMenu
+                layers={layersOpen}
+                onLayers={(on) => useStore.getState().setLayersOpen(on)}
+                inspect={!inspectorHidden}
+                inspectAvailable={!readOnly}
+                onInspect={setInspectShown}
+                agents={showActivity}
+                agentsAvailable={!guest}
+                onAgents={(on) => setAgentsPref(on)}
+                focusAvailable={!!composeFocusTarget}
+                onFocusCompose={focusCompose}
+                onShowAll={() => {
+                  useStore.getState().setLayersOpen(true)
+                  if (!readOnly) setInspectShown(true)
+                  if (!guest) setAgentsPref(true)
+                }}
+              />
+            )}
             {!guest && (
               <Button variant="bare" className={barPillBtn} onClick={() => setShowShare(true)}>
                 <ShareUpIcon className="size-3.5" />
@@ -1154,7 +1207,7 @@ export function CanvasPage({
               }}
             />
           )}
-          {!isMobile && !readOnly && selectedFrame && panelElement && !deferPanel && (
+          {!isMobile && !readOnly && selectedFrame && panelElement && !deferPanel && !inspectorHidden && (
             <ElementPanel
               /* never keyed: picking the next element, in this frame or
                  another, swaps the values in place instead of remounting */
@@ -1165,14 +1218,20 @@ export function CanvasPage({
               onWidthChange={setElementPanelWidth}
             />
           )}
-          {!isMobile && !readOnly && selectedFrame && inspectorOpen && !panelElement && !deferPanel && (
-            <Inspector
-              frame={selectedFrame}
-              surface={panelSurface}
-              style={{ right: chrome.properties }}
-              onWidthChange={setFrameInspectorWidth}
-            />
-          )}
+          {!isMobile &&
+            !readOnly &&
+            selectedFrame &&
+            inspectorOpen &&
+            !panelElement &&
+            !deferPanel &&
+            !inspectorHidden && (
+              <Inspector
+                frame={selectedFrame}
+                surface={panelSurface}
+                style={{ right: chrome.properties }}
+                onWidthChange={setFrameInspectorWidth}
+              />
+            )}
           {!isMobile && pageShown && <PagePanel surface={panelSurface} style={{ right: chrome.properties }} />}
           {!isMobile && showActivity && (
             <ActivityPanel
