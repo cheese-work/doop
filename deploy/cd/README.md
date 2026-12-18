@@ -267,19 +267,48 @@ the Actions page (`gh run list --workflow cd-freshness-watch.yml --event schedul
 `DOOP_C00_HOST` (host name on C00's tailnet, no scheme, port allowed); when it is unset or blank it uses the default
 `c00Host` in `scripts/cd-watch.mjs` (`congvc-c00.taila6fa8a.ts.net:34443`, the doop port on C00). Set the variable only to override it.
 
+## Alarm to Cheese (S5, CHE-9959)
+
+`cd-alarm.yml` sends **one DM to Cheese per deploy incident**. It runs on a `workflow_run` of a red `CD freshness watch`
+or a red `CD preflight`, on the X99 gate runner (the Multica server is tailnet-only), in environment `cd-alarm`.
+
+| Incident        | Source                                                                                | Dedup key (kind, SHA or PR, step)                           |
+| --------------- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `slot-late`     | the 90 min alarm of `cd-watch.mjs freshness`; it writes `cd-incident.json` (artifact) | `slot-late:<candidate SHA>:<diagnosis step>`                |
+| `preflight-red` | a failed `CD preflight` run; the first failed job is the step                         | `preflight-red:pr:<number>` or `:<head SHA>`, then `:<job>` |
+| `merge-late`    | S8 (PASS to merge over 10 min); calls `deliver()` with its own incident               | S8                                                          |
+
+The card says what is behind, the failing step, the owner and the next action. It is one `POST /api/decisions/ci`
+(the fork's `notify-approval.sh` route, CHE-4879) with the scoped token. The key is hashed into the card's candidate SHA, so
+the server returns the open card for the same incident (200) or 409 when a newer card superseded it: both send nothing.
+Any other answer, a network error or a missing setting fails the job, and the red run plus GitHub's email are the
+fallback. The watcher and the preflight stay hosted and red on their own, so a dead X99 runner cannot hide an incident.
+
+Known ceiling: all cards hang off one anchor issue, and the server withdraws an older open card when a newer candidate
+arrives on the same issue. A newer incident can therefore withdraw an older unanswered one. Split the anchor per kind if it matters.
+
+Set once by Cheese (owner action): create environment `cd-alarm` limited to `cheese/main`, and store the PAT as secret
+`CD_ALARM_MULTICA_TOKEN` in it. The exact steps come in a decision request on CHE-12330.
+
 ## Prerequisites (set once; not in this repo)
 
-| Where         | Name                      | Value                                                                                                                                                                                                                                    |
-| ------------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Runner        | label `cheese-c00-deploy` | self-hosted runner on C00 with Docker and `docker compose` (node 22 comes from `actions/setup-node`; the runner needs egress to download it), in runner group `c00-deploy` (D1), limited to `cheese-work/doop` and `cheese-work/multica` |
-| Repo variable | `C00_DOOP_COMPOSE_DIR`    | optional; default `/home/congvc/.local/share/doop` (`compose.yaml`, service `app`, its `.env`)                                                                                                                                           |
-| Repo variable | `DOOP_DEPLOY_TRAIN`       | required; `on` runs the train, absent or anything else skips every scheduled run (`image.yml` passes it too)                                                                                                                             |
-| Repo variable | `C00_DOOP_PG_CONTAINER`   | optional; empty, `c00.sh` finds the compose project's `db` service                                                                                                                                                                       |
-| Repo variable | `C00_DEPLOY_AUTHORIZERS`  | extra logins, e.g. the agent-merge identity                                                                                                                                                                                              |
-| Repo variable | `DOOP_C00_HOST`           | optional override; default in `scripts/cd-watch.mjs` `c00Host`; read by `cd-live-revision.yml`                                                                                                                                           |
-| Repo variable | `MAIN_RED_PAUSED`         | empty, or a reason to pause                                                                                                                                                                                                              |
-| Environment   | `c00-readback-delay`      | on `cheese-work/doop`, with a **15 minute wait timer** and no secret. Created by hand before the C-11 drill: GitHub creates a missing environment with no timer, and `c00.sh confirm` then refuses (delay not honoured)                  |
-| Marker dir    | `/var/lib/doop-deploy`    | on C00, owned by the runner's user, mode 0700 (set by hand, once); holds `deploy-marker` and the compat guard. Override with `C00_MARKER_FILE` or `C00_STATE_DIR` in the runner's env                                                    |
+| Where         | Name                            | Value                                                                                                                                                                                                                                    |
+| ------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Runner        | label `cheese-c00-deploy`       | self-hosted runner on C00 with Docker and `docker compose` (node 22 comes from `actions/setup-node`; the runner needs egress to download it), in runner group `c00-deploy` (D1), limited to `cheese-work/doop` and `cheese-work/multica` |
+| Repo variable | `C00_DOOP_COMPOSE_DIR`          | optional; default `/home/congvc/.local/share/doop` (`compose.yaml`, service `app`, its `.env`)                                                                                                                                           |
+| Repo variable | `DOOP_DEPLOY_TRAIN`             | required; `on` runs the train, absent or anything else skips every scheduled run (`image.yml` passes it too)                                                                                                                             |
+| Repo variable | `C00_DOOP_PG_CONTAINER`         | optional; empty, `c00.sh` finds the compose project's `db` service                                                                                                                                                                       |
+| Repo variable | `C00_DEPLOY_AUTHORIZERS`        | extra logins, e.g. the agent-merge identity                                                                                                                                                                                              |
+| Repo variable | `DOOP_C00_HOST`                 | optional override; default in `scripts/cd-watch.mjs` `c00Host`; read by `cd-live-revision.yml`                                                                                                                                           |
+| Repo variable | `MAIN_RED_PAUSED`               | empty, or a reason to pause                                                                                                                                                                                                              |
+| Environment   | `cd-alarm`                      | on `cheese-work/doop`, deployment branches limited to `cheese/main`; holds the one secret `CD_ALARM_MULTICA_TOKEN` (a Multica PAT with scope `decisions:ci_request` only). Read by `cd-alarm.yml`; see "Alarm to Cheese"                 |
+| Repo variable | `CD_ALARM_MULTICA_SERVER_URL`   | optional; default the tailnet Multica server in `cd-alarm.yml`                                                                                                                                                                           |
+| Repo variable | `CD_ALARM_MULTICA_WORKSPACE_ID` | optional; default the Cheese Work workspace id in `cd-alarm.yml`                                                                                                                                                                         |
+| Repo variable | `CD_ALARM_MEMBER_ID`            | optional; default Cheese's member id in `cd-alarm.yml`                                                                                                                                                                                   |
+| Repo variable | `CD_ALARM_ISSUE`                | optional; default the anchor issue CHE-12332, on which every alarm card hangs                                                                                                                                                            |
+| Repo variable | `CD_ALARM_SOURCE_COMMENT`       | optional; default the root comment of that anchor issue                                                                                                                                                                                  |
+| Environment   | `c00-readback-delay`            | on `cheese-work/doop`, with a **15 minute wait timer** and no secret. Created by hand before the C-11 drill: GitHub creates a missing environment with no timer, and `c00.sh confirm` then refuses (delay not honoured)                  |
+| Marker dir    | `/var/lib/doop-deploy`          | on C00, owned by the runner's user, mode 0700 (set by hand, once); holds `deploy-marker` and the compat guard. Override with `C00_MARKER_FILE` or `C00_STATE_DIR` in the runner's env                                                    |
 
 Optional on the runner: `C00_COMPOSE_FILE` (default `compose.yaml`), `C00_CONTAINER` (default `doop`).
 The compose service is `app` (container name `doop`); `compose.image.yml` overrides only its image.
