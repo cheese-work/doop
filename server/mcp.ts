@@ -3,7 +3,7 @@ import { resolveAgentBrand } from '../shared/agentBrand.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
 import { SourceRefSchema } from '../shared/comments.ts'
 import { DEFAULT_COMPILE_TOOL_NAME, extraCompileToolNames, registerMountCompileTool } from './mountCompile.ts'
-import { fetchMountedApps, MOUNT_FRAME_DEFAULT_SIZE, mountFrameFromInput } from './mountFrames.ts'
+import { fetchMountedApps, MOUNT_FRAME_DEFAULT_SIZE, mountFrameFromInput, verifyMountPublished } from './mountFrames.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
@@ -1777,7 +1777,7 @@ export function buildMcpServer(
     'lint_frames',
     {
       title: 'Lint the frames of a page',
-      description: `Render the frames of one page in a browser and report layout findings in warning mode: nothing here blocks the completeness check, a publish or a lock. Today it runs the frame rules (outside-frame, the clipping and overlap rules, control names, target spacing and focus order) at the frame size and again at 320 px wide with the frame's height, so a defect that only shows on a narrow phone is found; each finding names its viewport. It also runs the page rules over the HTML of every frame on the page (repeated markup and the missing-state rules). A call lints at most ${WINDOW_SIZE} frames, two at a time, in creation order, and answers within 45 s whatever the page holds: frames the deadline cut are rows with status NOT-RUN and reason deadline, and frames it did not reach are only counted in omitted.not_reached. The reply is JSON of at most 120,000 bytes (ruleset fl-r1): rows are always a prefix of the window, long strings and finding lists are cut and counted in omitted and each row's truncated, and summary.by_rule holds the full count of every rule. To read the whole page, follow next: when next is {after}, call again with that after and the same page_id; when next is {frame_ids}, call again with those frame_ids. page_complete is true only for a first call that covered every frame. retry_frame_ids names the rows to run again: pass them as frame_ids (at most ${WINDOW_SIZE} ids). Page rules are whole page or nothing on every call, whatever after or frame_ids says: page_rules.scope is "all frames", "all frames except skipped" (frames over 1,500,000 chars, or past the per-frame fact cap, are named in page_rules.skipped) or "NOT-RUN" with a reason (the page is over 10,000,000 chars, or the scan missed its 15 s budget), and then no row has page findings. A page finding is counted in summary.by_rule at once and listed in page_findings of the row of its frame when the walk reaches it. Each row says page_rules ok, skipped or NOT-RUN: an empty page_findings list means none found only when the row says ok, and a row with page_rules NOT-RUN is in retry_frame_ids, so retry it to get its page findings. Give after or frame_ids, not both.`,
+      description: `Render the frames of one page in a browser and report layout findings in warning mode: nothing here blocks the completeness check, a publish or a lock. Today it runs the frame rules (outside-frame, the clipping and overlap rules, control names, target spacing and focus order) at the frame size and again at 320 px wide with the frame's height, so a defect that only shows on a narrow phone is found; each finding names its viewport. It also runs the page rules over the HTML of every frame on the page (repeated markup and the missing-state rules). A call lints at most ${WINDOW_SIZE} frames, two at a time, in creation order, and answers within 45 s whatever the page holds: frames the deadline cut are rows with status NOT-RUN and reason deadline, and frames it did not reach are only counted in omitted.not_reached. The reply is JSON of at most 120,000 bytes (ruleset fl-r1): rows are always a prefix of the window, long strings and finding lists are cut and counted in omitted and each row's truncated, and summary.by_rule holds the full count of every rule. To read the whole page, follow next: when next is {after}, call again with that after and the same page_id; when next is {frame_ids}, call again with those frame_ids. page_complete is true only for a first call that covered every frame. retry_frame_ids names the rows to run again: pass them as frame_ids (at most ${WINDOW_SIZE} ids). Page rules are whole page or nothing on every call, whatever after or frame_ids says: page_rules.scope is "all frames", "all frames except skipped" (frames over 1,500,000 chars, or past the per-frame fact cap, are named in page_rules.skipped) or "NOT-RUN" with a reason (the page is over 10,000,000 chars, or the scan missed its 15 s budget), and then no row has page findings. A page finding is counted in summary.by_rule at once and listed in page_findings of the row of its frame when the walk reaches it. Each row says page_rules ok, skipped or NOT-RUN: an empty page_findings list means none found only when the row says ok, and a row with page_rules NOT-RUN is in retry_frame_ids, so retry it to get its page findings. Mounted frames (HTML carrying a doop-extension-mount or doop-mount meta tag, such as Compose/Wasm previews) are not HTML DOM screens: they return status NOT-RUN with reason "unsupported: mounted frame …" and page_rules skipped, and are omitted from retry_frame_ids. Give after or frame_ids, not both.`,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -2510,7 +2510,7 @@ export function buildMcpServer(
     {
       title: 'List mounted apps',
       description:
-        "List the app branches published on this server's mount host, as { app, branch, mountUrl, updatedAt }. Pass a mountUrl to upsert_mount_frame to put that screen on a canvas. Fails closed: with no mount host configured (MOUNT_UPSTREAM_URL), or one that cannot be reached, this is an error, not an empty list.",
+        "List the app branches published on this server's mount host, as { app, branch, mountUrl, updatedAt, screens }, where screens are the screen names registered in that build (pass one as `screen` to upsert_mount_frame; [] when the host did not say). Pass a mountUrl to upsert_mount_frame to put that screen on a canvas. Fails closed: with no mount host configured (MOUNT_UPSTREAM_URL), or one that cannot be reached, this is an error, not an empty list.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       inputSchema: {},
     },
@@ -2536,7 +2536,7 @@ export function buildMcpServer(
       title: 'Put a mounted screen on a canvas',
       _meta: previewToolMeta('Mounting the screen…', 'Screen mounted'),
       description:
-        'Create, or update, a frame that shows a hosted app screen live. mountUrl is a same-origin path under /api/mounts/ (take it from list_mounted_apps); anything else is refused. Without frameId a new frame is created each call (default 390x844, auto-placed unless x/y are given), so do not retry a call that succeeded; with frameId that frame is retitled, repointed, moved and resized in place, and its HTML is replaced. screen picks the screen inside the app (adds ?screen=).',
+        'Create, or update, a frame that shows a hosted app screen live. mountUrl is a same-origin path under /api/mounts/ (take it from list_mounted_apps); anything else is refused. Without frameId a new frame is created each call (default 390x844, auto-placed unless x/y are given), so do not retry a call that succeeded; with frameId that frame is retitled, repointed, moved and resized in place, and its HTML is replaced. screen picks the screen inside the app (adds ?screen=). Fails closed: a mount that is not published (the host answers 404 for its meta.json), a mount host that cannot be reached, or a screen the mount does not list is an error that names the published mounts and screens, and no frame is written.',
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
       inputSchema: {
         canvasId: z.string(),
@@ -2557,6 +2557,12 @@ export function buildMcpServer(
       if (!canvas) return noCanvas(canvasId)
       const built = mountFrameFromInput({ mountUrl, screen })
       if (!built.ok) return err(built.error)
+      /* fail closed (CHE-13350): a mount that is not published, or a screen it does not have, writes nothing */
+      const published = await verifyMountPublished(
+        { upstreamUrl: env.MOUNT_UPSTREAM_URL, timeoutMs: env.MOUNT_UPSTREAM_TIMEOUT_MS },
+        built.mountUrl,
+      )
+      if (!published.ok) return err(published.error)
       const actor = actorFrom(agent_name)
       let frame: Frame | undefined
       if (frameId === undefined) {

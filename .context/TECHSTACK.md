@@ -65,7 +65,7 @@
   none of the old build's pictures is shown (the keep-alive snapshot is keyed by URL and revision, a capture that answers after
   the revision moved is dropped), and the ready mount is asked for its source again: the open component's own file when the
   selection is inside it, else the selected node, else the open file (the Code tab never keeps the old build's text; unsent
-  drafts stay in the draft store). Tests: `mountComment.test.tsx`, `mountCompileMcp.test.ts`, `mountBuildRefresh.test.tsx`.
+  drafts stay in the draft store). A layer, rectangle or arrow annotation (CHE-12867) is sent with its layer's id path (`mount:<rootId> > … > <nodeId>`) as the selector and the top-level `sourceRef` of the layer it is about (the clicked layer, the arrow's target, or the layer a box covers best), so `get_comments` hands an agent the Kotlin line for all three kinds; a layer the mount gave no `File.kt:line` keeps its selector and no `sourceRef`; a sourced Comment-tool hit (`mountCommentHit`) still sends no selector. Tests: `mountComment.test.tsx`, `mountCompileMcp.test.ts`, `mountBuildRefresh.test.tsx`.
 - Insert Mounted Screen (CHE-12926): the Layers header button and the stage context menu open `MountedScreenPicker`
   (`store.mountPickerOpen`), which lists `GET /api/mounts/apps/index.json` (`src/lib/mountedScreens.ts`; empty,
   not-configured and error states with Retry) and inserts a frame at the viewport centre, `390x844` or a chosen preset,
@@ -380,6 +380,30 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   on each ping and every time the stream opens, dropping a response older than one already shown.
   Inviting someone to a canvas also emails them once (`server/canvasShares.ts`, SMTP only). Tests:
   `canvasShares.test.ts`, `userEventsHttp.test.ts`.
+- Instance assets in sandboxed frames (CHE-13222, `src/lib/frameAssets.ts`, `src/lib/frameAssetRuntime.ts`): a frame's iframe
+  has an opaque origin, so its own requests carry no session cookie, and behind an access proxy (Cloudflare Access) an
+  `/a/`, `/bg/`, `/icons/iconify/` or `/photos/pexels/` image fails to load; a frame stored with the URL of another origin of the
+  instance (`BETTER_AUTH_URL` vs the origin the page is on) cannot reach it either. The page fetches those assets itself
+  through its own origin (`fetch('/a/…', { credentials: 'same-origin' })`, one fetch per path) and the saved HTML keeps the
+  canonical URL. The public `GET /api/asset-origins` (`shared/assetOrigins.ts`: `BETTER_AUTH_URL` and `TRUSTED_ORIGINS`) tells
+  a member and a share-link guest alike which origins are this instance's (read once, retried after a failure). Only a whole
+  URL is an asset (`ASSET_URL_PATTERN`, tested against an attribute value, a `srcset` entry or a CSS `url()` token, never
+  searched for inside a longer string; `srcset` is read as a browser reads it, so a comma inside a URL stays in it) on a root-relative path, this page's origin or one of those origins, so a third
+  party's image, even one with `?fallback=/a/x.png`, is never fetched or rewritten. The cache keeps at most 48 MB (blobs and
+  the data: URLs made from them, least recently used out, settled entries only, an asset over the budget not kept).
+  Live frames (`sandbox="allow-scripts"`, `FrameView`, `PrototypePlayer`): the runtime asks (`doop:assets-request`) for the
+  asset URLs in `img`/`source`/`video poster`/SVG `image` attributes, `style` attributes and `<style>` rules, the page answers
+  with Blobs (`doop:assets`), and the runtime points the elements at iframe-local `blob:` URLs (watched by a
+  MutationObserver; unused ones revoked). Nothing leaves the frame carrying one: `cleanClone` (so `doop:edited`), the
+  inspector's `inline` styles, `image` info, computed values and hit snippets go through `canon()`, and the morph treats an
+  object URL as equal to its canonical URL. The image export snapshot keeps the bytes instead: every object URL it still
+  names becomes a `data:` URL (`inlineAssets`), so the page's rasterizer needs no network; a failed read sends the export to
+  the server as before. Display-only previews (`sandbox=""`: history, memory references, component sheets, the moving drawing)
+  use `AssetPreviewFrame`, which swaps the URLs for `data:` URLs in the `srcDoc` only. `ImageFill` thumbnails use the
+  same-origin path. Tests: `frameAssets.test.ts`, `assetOriginsHttp.test.ts`, `frameAssetsBrowser.test.ts` (a played access
+  proxy), `frameAssetsServerBrowser.test.ts` (a real server whose `BETTER_AUTH_URL` is another host, `/a/*` behind a
+  cookie gate: a PNG pasted into the canvas page, an edit read back from the server, the prototype player and a
+  signed-out share-link guest).
 - Frame image export (`src/lib/frameRaster.ts`, `src/lib/frameExport.ts`): the PNG / JPG download
   and Copy as PNG are drawn by the browser showing the frame, not by the server's Chromium. The
   runtime answers `doop:snapshot` with its live document (`exportSnapshot`: what an HTML copy
@@ -579,6 +603,17 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   fly-tos fit into the stage area the top bar and floating panels leave open: `CanvasPage` passes
   `Stage` the `insets` its chrome covers and `fitBox` (`src/lib/viewFit.ts`) centres there.
   Tests: `viewFit.test.ts`, `fitSelectionBrowser.test.ts`.
+- Live crop of a mounted frame (CHE-13040, `src/lib/mountViewportCrop.ts`, `useLiveClientCrop` in
+  `NeutralMountFrame.tsx`, crop controller in `neutralMountBridge.ts`): a Compose mount that advertises `viewportCrop`
+  is told, above 100.1%, to draw only the part of its frame on the stage plus an overhang (`host:setViewportCrop`, scale
+  never below the zoom up to 16, `baseWidth`/`baseHeight` = the frame), so it stays sharp and keeps playing with no server
+  tile (`allowZoomTile` is off while the live crop is on). The hook settles 30 ms after the last camera change (100 ms
+  at most during a pan, and a crop within 25% of the overhang from an edge goes out at once, 50 ms apart) and re-sends
+  only past that guard or on a 6% scale move; the layout follows `appliedCrop`, which only the controller writes: the
+  viewport clips, the wrapper carries `left`/`top`, the iframe `zoom` and `transform` (never `left`/`top` beside `zoom`),
+  and the full-frame backdrop stays under the wrapper. Constrained WebKit, a mount without `viewportCrop`, HTML vector
+  mounts and a refused crop keep the static tiles. Tests: `mountViewportCrop.test.ts`, `mountLiveCrop.test.tsx`, the
+  mounts-route cases in `neutralMountBrowser.test.ts`, `mountRealComposeBrowser.test.ts` (needs an upstream).
 - View options (`src/lib/viewOptions.ts`, per browser under `doop:view-options`): the zoom pill's
   menu opens on a field for a typed level (`150`, `150%`; `parseZoomPercent`) and switches the
   pixel grid (⇧'), other people's cursors (⌘⌥\ / Ctrl+Alt+\) and the comment pins (⇧C), each read

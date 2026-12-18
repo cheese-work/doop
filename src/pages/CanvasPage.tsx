@@ -42,6 +42,7 @@ import {
   dropLibraryComponent,
   parseLibraryDrag,
 } from '../lib/components'
+import { clearMountInspectorScroll, focusInspectorPanel } from '../lib/mountInspectorView'
 import { Inspector } from '../components/Inspector'
 import { PagePanel } from '../components/PagePanel'
 import { ElementPanel } from '../components/ElementPanel'
@@ -740,6 +741,19 @@ export function CanvasPage({
   const uiHidden = useStore((s) => s.uiHidden) && hideUiActive
   /* the element panel takes the frame inspector's spot while a Layers row
      has it open; it follows the element selection until it is closed */
+  /* the mount Inspector's Design / Code scroll memory is per selection; watching the store keeps
+     this page from re-rendering on every pick */
+  useEffect(() => {
+    clearMountInspectorScroll()
+    return useStore.subscribe((s, prev) => {
+      if (
+        s.selectedId !== prev.selectedId ||
+        s.selectedElement?.frameId !== prev.selectedElement?.frameId ||
+        s.selectedElement?.selector !== prev.selectedElement?.selector
+      )
+        clearMountInspectorScroll()
+    })
+  }, [])
   const elementPanelOpen = useStore((s) => s.elementPanelOpen)
   const hasPanelElement = useStore(
     (s) =>
@@ -771,6 +785,36 @@ export function CanvasPage({
   const rulerInset = rulersShown && !docked ? RULER_PX : 0
   const [elementPanelWidth, setElementPanelWidth] = useState(INSPECTOR_W)
   const [frameInspectorWidth, setFrameInspectorWidth] = useState(INSPECTOR_W)
+  const inspectorTriggerRef = useRef<HTMLButtonElement>(null)
+  const closeInspector = useCallback(() => {
+    const s = useStore.getState()
+    if (hasSelectedFrame) {
+      s.setElementPanelOpen(false)
+      s.setInspectorOpen(false)
+    } else s.setPagePanelOpen(false)
+    requestAnimationFrame(() => inspectorTriggerRef.current?.focus())
+  }, [hasSelectedFrame])
+  const toggleInspector = useCallback(() => {
+    const s = useStore.getState()
+    if (!hasSelectedFrame) {
+      const next = !s.pagePanelOpen
+      s.setPagePanelOpen(next)
+      if (next) focusInspectorPanel()
+      return
+    }
+    if (propertiesShown) {
+      /* the element panel and the inspector share the slot —
+         hiding it closes whichever is showing */
+      s.setElementPanelOpen(false)
+      s.setInspectorOpen(false)
+      s.setInspectorHidden(true)
+      return
+    }
+    s.setInspectorHidden(false)
+    s.setInspectorOpen(true)
+    if (s.selectedElement?.frameId === s.selectedId) s.setElementPanelOpen(true)
+    focusInspectorPanel()
+  }, [hasSelectedFrame, propertiesShown])
   const activePropertiesWidth =
     hasSelectedFrame && !deferPanel
       ? hasPanelElement
@@ -1143,8 +1187,19 @@ export function CanvasPage({
             ) : (
               <LayersRailToggle docked={docked} />
             ))}
-          {isMobile && !showActivity && !guest && (
+          {isMobile && !showActivity && (!guest || !readOnly) && (
             <MobilePanelTabs
+              showAgents={!guest}
+              inspectorTriggerRef={inspectorTriggerRef}
+              inspector={
+                !readOnly
+                  ? {
+                      open: propertiesShown,
+                      target: hasSelectedFrame ? 'frame' : 'page',
+                      onToggle: toggleInspector,
+                    }
+                  : undefined
+              }
               onOpen={(tab) => {
                 useStore.getState().setPanelTab(tab)
                 setShowActivity(true)
@@ -1156,10 +1211,12 @@ export function CanvasPage({
               panelSurface={panelSurface}
               right={chrome.properties}
               inspectorOpen={inspectorOpen}
+              inspectorHidden={inspectorHidden}
               pageShown={pageShown}
               deferPanel={deferPanel}
               onElementWidthChange={setElementPanelWidth}
               onInspectorWidthChange={setFrameInspectorWidth}
+              onClose={closeInspector}
             />
           )}
           {!isMobile && showActivity && (
@@ -1188,24 +1245,8 @@ export function CanvasPage({
               inspectorOpen={propertiesShown}
               inspectorAvailable={!readOnly}
               inspectTarget={hasSelectedFrame ? 'frame' : 'page'}
-              onToggleInspector={() => {
-                const s = useStore.getState()
-                const hasFrame = !!s.selectedId && !!s.canvas?.frames.some((f) => f.id === s.selectedId)
-                if (!hasFrame) {
-                  s.setPagePanelOpen(!s.pagePanelOpen)
-                  return
-                }
-                if (propertiesShown) {
-                  /* the element panel and the inspector share the slot —
-                     hiding it closes whichever is showing */
-                  s.setElementPanelOpen(false)
-                  s.setInspectorOpen(false)
-                  s.setInspectorHidden(true)
-                } else {
-                  s.setInspectorHidden(false)
-                  s.setInspectorOpen(true)
-                }
-              }}
+              inspectorTriggerRef={inspectorTriggerRef}
+              onToggleInspector={toggleInspector}
               me={meFace}
               onRenameSelf={() => setRenaming(true)}
               guest={guest}
@@ -1326,10 +1367,7 @@ export function CanvasPage({
           {/* ⌘. closes both sheets (and their backdrops) for the moment only:
               the open state they read from is untouched, so they are back
               as they were when ⌘. restores the chrome */}
-          <MobileInspectorSheet
-            open={!readOnly && hasSelectedFrame && inspectorOpen && !deferPanel && !uiHidden}
-            onClose={() => select(null)}
-          />
+          <MobileInspectorSheet open={propertiesShown && !uiHidden} pageShown={pageShown} onClose={closeInspector} />
           <Sheet open={showActivity && !uiHidden} onOpenChange={setShowActivity}>
             <SheetContent
               side="bottom"
@@ -2208,6 +2246,8 @@ function GithubSection({
   const t = useT()
   const [connections, setConnections] = useState<GithubConnectionInfo[] | null>(null)
   const [appEnabled, setAppEnabled] = useState(false)
+  /* env vars the server lacks when the App is off — said out loud, so the token form reads as the way forward */
+  const [appGaps, setAppGaps] = useState<string[]>([])
   const [showTokenForm, setShowTokenForm] = useState(false)
   const [pickerRepos, setPickerRepos] = useState<InstallationRepo[] | null>(null)
   const [repo, setRepo] = useState('')
@@ -2226,7 +2266,10 @@ function GithubSection({
       })
     api
       .githubAppInfo()
-      .then((info) => setAppEnabled(info.enabled))
+      .then((info) => {
+        setAppEnabled(info.enabled)
+        setAppGaps(info.enabled ? [] : [...(info.missing ?? []), ...(info.invalid ?? [])])
+      })
       .catch(() => setAppEnabled(false))
   }, [canvasId])
 
@@ -2413,6 +2456,11 @@ function GithubSection({
             {t('canvas.pasteToken')}
           </Button>
         )}
+        {!appEnabled && appGaps.length > 0 && (
+          <p className="text-[13px] text-ink-faint" data-testid="github-app-unavailable">
+            {t('canvas.githubAppUnavailable', { vars: appGaps.join(', ') })}
+          </p>
+        )}
         {(!appEnabled || showTokenForm) && (
           <div className="flex flex-col gap-2">
             <div className="flex flex-col items-stretch gap-2 sm:flex-row">
@@ -2543,18 +2591,22 @@ function SelectionPropertySlot({
   panelSurface,
   right,
   inspectorOpen,
+  inspectorHidden,
   pageShown,
   deferPanel,
   onElementWidthChange,
   onInspectorWidthChange,
+  onClose,
 }: {
   panelSurface: 'floating' | 'docked'
   right: number
   inspectorOpen: boolean
+  inspectorHidden: boolean
   pageShown: boolean
   deferPanel: boolean
   onElementWidthChange: (width: number) => void
   onInspectorWidthChange: (width: number) => void
+  onClose: () => void
 }) {
   const selectedFrame = useStore((s) =>
     s.selectedId ? (s.canvas?.frames.find((f) => f.id === s.selectedId) ?? null) : null,
@@ -2562,7 +2614,7 @@ function SelectionPropertySlot({
   const selectedElement = useStore((s) => s.selectedElement)
   const elementPanelOpen = useStore((s) => s.elementPanelOpen)
   const panelElement = elementPanelOpen && selectedElement?.frameId === selectedFrame?.id ? selectedElement : null
-  if (selectedFrame && panelElement && !deferPanel) {
+  if (selectedFrame && panelElement && !deferPanel && !inspectorHidden) {
     return (
       <ElementPanel
         /* never keyed: picking the next element, in this frame or
@@ -2572,28 +2624,41 @@ function SelectionPropertySlot({
         surface={panelSurface}
         style={{ right }}
         onWidthChange={onElementWidthChange}
+        onClose={onClose}
       />
     )
   }
-  if (selectedFrame && inspectorOpen && !panelElement && !deferPanel) {
+  if (selectedFrame && inspectorOpen && !panelElement && !deferPanel && !inspectorHidden) {
     return (
       <Inspector
         frame={selectedFrame}
         surface={panelSurface}
         style={{ right }}
         onWidthChange={onInspectorWidthChange}
+        onClose={onClose}
       />
     )
   }
-  if (pageShown) return <PagePanel surface={panelSurface} style={{ right }} />
+  if (pageShown) return <PagePanel surface={panelSurface} style={{ right }} onClose={onClose} />
   return null
 }
 
-function MobileInspectorSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+function MobileInspectorSheet({
+  open,
+  pageShown,
+  onClose,
+}: {
+  open: boolean
+  pageShown: boolean
+  onClose: () => void
+}) {
   const t = useT()
   const selectedFrame = useStore((s) =>
     s.selectedId ? (s.canvas?.frames.find((f) => f.id === s.selectedId) ?? null) : null,
   )
+  const selectedElement = useStore((s) => s.selectedElement)
+  const elementPanelOpen = useStore((s) => s.elementPanelOpen)
+  const panelElement = elementPanelOpen && selectedElement?.frameId === selectedFrame?.id ? selectedElement : null
   return (
     <Sheet
       open={open}
@@ -2604,10 +2669,20 @@ function MobileInspectorSheet({ open, onClose }: { open: boolean; onClose: () =>
       <SheetContent
         side="bottom"
         showCloseButton={false}
+        onOpenAutoFocus={(e) => {
+          e.preventDefault()
+          focusInspectorPanel()
+        }}
         className="max-h-[calc(100svh-56px)] gap-0 rounded-t-2xl border-line bg-surface p-0 shadow-pop data-[side=bottom]:h-[min(78svh,680px)]"
       >
         <SheetTitle className="sr-only">{t('canvas.frameInspector')}</SheetTitle>
-        {selectedFrame && <Inspector frame={selectedFrame} surface="inline" />}
+        {selectedFrame && panelElement ? (
+          <ElementPanel frame={selectedFrame} selector={panelElement.selector} surface="inline" onClose={onClose} />
+        ) : selectedFrame ? (
+          <Inspector frame={selectedFrame} surface="inline" onClose={onClose} />
+        ) : (
+          pageShown && <PagePanel surface="inline" onClose={onClose} />
+        )}
       </SheetContent>
     </Sheet>
   )

@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { AssetPreviewFrame } from '/src/components/AssetPreviewFrame.tsx'
+
+      /* a display-only preview, as the history, memory and component panels draw one */
+      window.assetPreview = {
+        show: async (html) => {
+          createRoot(document.getElementById('root')).render(
+            React.createElement(AssetPreviewFrame, {
+              title: 'preview',
+              srcDoc: html,
+              style: { width: 200, height: 120 },
+            }),
+          )
+        },
+      }
+    </script>
+  </body>
+</html>

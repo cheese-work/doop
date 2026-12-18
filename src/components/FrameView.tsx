@@ -30,6 +30,7 @@ import { sendWs } from '../lib/ws'
 import { throttle } from '../lib/throttle'
 import { getIdentity } from '../lib/identity'
 import { FRAME_BOOTSTRAP } from '../lib/frameRuntime'
+import { serveAssetRequest } from '../lib/frameAssets'
 import { FramePreview } from './FramePreview'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom } from '../lib/layoutZoom'
 import { dropEntry, recordCreate, recordUpdate, recordUpdates, trackSave, type HistoryEntry } from '../lib/history'
@@ -245,6 +246,9 @@ interface ProbeHit {
   locked?: boolean
   /** Compose source location when the hit came from a Compose PNG overlay */
   sourceRef?: SourceRef
+  /** the layer selector (`mount:<nodeId>`) a mount annotation's comment is sent with, while the probe itself
+   *  stays the frame's `body` so no layer is selected by drawing one */
+  pinSelector?: string
   /** how a mount annotation (layer, rectangle, arrow) was drawn; it travels with the anchor it made */
   annotation?: CommentAnnotation
   /** which annotation draft this is: a new one gets a fresh composer, never the last one's text */
@@ -401,7 +405,7 @@ export const FrameView = memo(function FrameView({
   if (!hidden && lastVisibleMount !== (mounted || selected)) setLastVisibleMount(mounted || selected)
   const keepMount = mounted || selected || (hidden && lastVisibleMount)
   /* eight Wasm mounts must not all boot at once: a frame renders its iframe when it has a boot slot */
-  const mountSlot = useMountBootSlot(frame, !!mountUrl && keepMount, selected)
+  const mountSlot = useMountBootSlot(frame, !!mountUrl && keepMount, selected, hidden)
   /* a frame released from the keep-alive pool shows its last snapshot until its page has loaded again */
   const [mountLoaded, setMountLoaded] = useState(false)
   const [released] = useState(() => ({ url: getMountSnapshotUrl(frame.id), key: mountSnapshotKey(frame.id) }))
@@ -1008,6 +1012,10 @@ export const FrameView = memo(function FrameView({
         }
         setRuntimeReady(true)
       }
+      /* the runtime cannot load this instance's assets itself behind an access proxy: this page fetches them (CHE-13222) */
+      if (ev.data?.type === 'doop:assets-request' && win && ev.source === win) {
+        void serveAssetRequest(win, (ev.data as { urls?: unknown }).urls)
+      }
       if (ev.data?.type === 'doop:bleed-want' && win && ev.source === win) {
         const px = Number((ev.data as { px?: unknown }).px)
         setBleed(Number.isFinite(px) ? Math.min(1024, Math.max(0, px)) : 0)
@@ -1409,11 +1417,12 @@ export const FrameView = memo(function FrameView({
     if (!mountUrl || !canComment) return
     const draft = resolveAnnotation(gesture, useStore.getState().mountFrames[frame.id]?.nodes ?? [], frame)
     const a = draft.annotation
-    const sourceRef = a?.kind === 'layer' ? a.sourceRef : a?.kind === 'arrow' ? a.targetNode?.sourceRef : undefined
+    const sourceRef = draft.sourceRef
     closeElementPopovers()
     composeText.current = ''
     setProbe({
       selector: FRAME_COMMENT_SELECTOR,
+      pinSelector: draft.selector,
       tag: draft.label || 'frame',
       text: '',
       snippet: draft.snippet,

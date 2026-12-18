@@ -8,6 +8,7 @@
    - one frame per turn of the event loop, so the renders that run at the same time are not starved.
    Nothing is cached: the next call scans the whole page again. Pure server code; no browser, no store. */
 
+import { detectMountUrl } from '../shared/mountApps.ts'
 import type { PageFinding, PageFrameInput, PageRule } from '../shared/frameLint.ts'
 import type { LintFinding, PageScanInput } from '../shared/frameLintResult.ts'
 
@@ -37,12 +38,15 @@ export async function scanPage(
 ): Promise<PageScan> {
   const started = performance.now()
   const skipped: PageScanInput['skipped'] = []
-  const tooBig = new Set<ScanFrame>()
+  const preSkipped = new Set<ScanFrame>()
   let chars = 0
   for (const frame of frames) {
-    if (frame.html.length > options.maxFrameChars) {
+    if (detectMountUrl(frame.html) !== null) {
+      skipped.push({ frame_id: frame.id, reason: 'unsupported: mounted frame' })
+      preSkipped.add(frame)
+    } else if (frame.html.length > options.maxFrameChars) {
       skipped.push({ frame_id: frame.id, reason: `html over ${options.maxFrameChars} chars` })
-      tooBig.add(frame)
+      preSkipped.add(frame)
     } else {
       chars += frame.html.length
     }
@@ -64,7 +68,7 @@ export async function scanPage(
   /* collect: one frame per turn, every rule on it */
   const collected: Array<{ frame: ScanFrame; facts: unknown[] | null }> = []
   for (const frame of frames) {
-    if (tooBig.has(frame)) {
+    if (preSkipped.has(frame)) {
       collected.push({ frame, facts: null })
       continue
     }

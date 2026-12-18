@@ -5,10 +5,12 @@
  * not followed.
  */
 import {
+  MOUNT_PATH_PREFIX,
   isSafeMountPath,
   mountMarkerHtml,
   mountUrlWithScreen,
   parseMountIndex,
+  parseScreens,
   type MountedApp,
 } from '../shared/mountApps.ts'
 
@@ -72,4 +74,97 @@ export function mountFrameFromInput(input: { mountUrl: string; screen?: string }
   }
   const mountUrl = mountUrlWithScreen(input.mountUrl, input.screen)
   return { ok: true, mountUrl, html: mountMarkerHtml(mountUrl) }
+}
+
+/** The `screen` the final mount url asks for, decoded; undefined when it has none. */
+function screenOf(mountUrl: string): string | undefined {
+  const query = mountUrl.split('#', 1)[0]!.split('?')[1] ?? ''
+  for (const part of query.split('&')) {
+    if (!/^screen=/.test(part)) continue
+    try {
+      return decodeURIComponent(part.slice('screen='.length))
+    } catch {
+      return part.slice('screen='.length)
+    }
+  }
+  return undefined
+}
+
+/** `<upstream>/<mount path>/meta.json`: what the upstream publishes beside every built mount. */
+export function mountMetaUrl(upstream: string, mountUrl: string): string {
+  const path = (mountUrl.split(/[?#]/, 1)[0] ?? '').slice(MOUNT_PATH_PREFIX.length).replace(/\/+$/, '')
+  return `${upstream.trim().replace(/\/+$/, '')}/${path}/meta.json`
+}
+
+const LIST_LIMIT = 20
+
+type ProbeOptions = { upstreamUrl: string | undefined; fetchImpl?: typeof fetch; timeoutMs: number }
+
+/** Which mounts (and their screens) are published, as a line an agent can act on. */
+async function publishedSummary(options: ProbeOptions): Promise<string> {
+  const listed = await fetchMountedApps(options)
+  if (listed.kind === 'unavailable')
+    return `Published mounts could not be listed (${listed.message}) Call list_mounted_apps to retry.`
+  if (listed.apps.length === 0) return 'Nothing is published on the mount host yet.'
+  const shown = listed.apps.slice(0, LIST_LIMIT).map((a) => {
+    const screens = a.screens.length ? ` screens: ${a.screens.join(', ')}` : ''
+    return `${a.mountUrl}${screens}`
+  })
+  const more =
+    listed.apps.length > LIST_LIMIT ? ` (+${listed.apps.length - LIST_LIMIT} more; use list_mounted_apps)` : ''
+  return `Published mounts: ${shown.join(' | ')}${more}`
+}
+
+/**
+ * Fail-closed check before a mount frame is written (CHE-13350): the mount's `meta.json` must answer 200 on the
+ * upstream, and when `screen` is asked for and the mount lists its screens, it must be one of them. A mount that
+ * is not published (404), an upstream that cannot be reached or one that is not configured is an error that names
+ * what is published, so the canvas never gets a frame that shows `{"error":"not_found"}`.
+ */
+export async function verifyMountPublished(
+  options: ProbeOptions,
+  mountUrl: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const upstream = options.upstreamUrl?.trim()
+  const path = mountUrl.split(/[?#]/, 1)[0]
+  if (!upstream) {
+    return {
+      ok: false,
+      error:
+        'MOUNT_UPSTREAM_URL is not set on this server, so it cannot check that the mount is published; no frame was written.',
+    }
+  }
+  const fetchImpl = options.fetchImpl ?? fetch
+  let status: number
+  let body: unknown
+  try {
+    const res = await fetchImpl(mountMetaUrl(upstream, mountUrl), {
+      headers: { Accept: 'application/json' },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(options.timeoutMs),
+    })
+    status = res.status
+    body = res.ok ? await res.json().catch(() => undefined) : undefined
+  } catch (e) {
+    return {
+      ok: false,
+      error: `${path} could not be checked: the mount host could not be reached (${e instanceof Error ? e.message : String(e)}). No frame was written. ${await publishedSummary(options)}`,
+    }
+  }
+  if (status !== 200) {
+    return {
+      ok: false,
+      error: `${path} is not published (the mount host answered HTTP ${status}), so no frame was written: it would show an error instead of the screen. ${await publishedSummary(options)}`,
+    }
+  }
+  const screen = screenOf(mountUrl)?.trim()
+  const screens = parseScreens((body as { screens?: unknown } | undefined)?.screens)
+  if (screen && screens.length > 0 && !screens.includes(screen)) {
+    const near = screens.find((s) => s.toLowerCase() === screen.toLowerCase())
+    return {
+      ok: false,
+      error: `${path} has no screen "${screen}"${near ? ` (did you mean "${near}"?)` : ''}, so no frame was written. Its screens: ${screens.join(', ')}. ${await publishedSummary(options)}`,
+    }
+  }
+  return { ok: true }
 }
