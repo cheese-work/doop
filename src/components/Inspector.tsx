@@ -64,8 +64,11 @@ export function Inspector({
   className,
   style,
   onWidthChange,
+  onClose,
 }: {
   frame: Frame
+  /** what the header's ✕ does; by default it drops the selection (the floating panel closes with it) */
+  onClose?: () => void
   /* 'inline' when the inspector is filling a mobile Sheet */
   surface?: PanelSurface
   className?: string
@@ -531,7 +534,8 @@ export function Inspector({
       surface={surface}
       className={cn(
         surface === 'floating' && 'top-2.5 bottom-3.5 transition-[right,width] duration-150',
-        !isMountCodeView && 'w-[244px]',
+        /* a phone sheet is as wide as the screen */
+        !isMountCodeView && surface !== 'inline' && 'w-[244px]',
         surface === 'docked' && 'border-l',
         'max-md:overflow-y-auto max-md:overscroll-contain',
         className,
@@ -566,7 +570,7 @@ export function Inspector({
                 {sourceDirty && <span className="size-1.5 rounded-full bg-brand" aria-label="Unsaved code edits" />}
               </PanelTab>
             </PanelTabs>
-            <PanelClose onClick={() => select(null)} />
+            <PanelClose onClick={onClose ?? (() => select(null))} />
           </PanelHeader>
           <div className="flex flex-none items-center gap-1.5 border-b border-line-soft px-2.5 py-2">
             <FrameIcon className="size-3.5 flex-none text-ink-faint" />
@@ -592,7 +596,7 @@ export function Inspector({
                 onCommit={(v) => v.trim() && commitMeta({ name: v.trim() })}
               />
             </span>
-            <PanelClose onClick={() => select(null)} />
+            <PanelClose onClick={onClose ?? (() => select(null))} />
           </PanelHeader>
           {inspectorBody}
         </>

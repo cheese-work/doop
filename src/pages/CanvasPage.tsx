@@ -356,6 +356,9 @@ export function CanvasPage({
   const [exporting, setExporting] = useState<{ frames: Frame[]; selected: string[] } | null>(null)
   const [showMobileActions, setShowMobileActions] = useState(false)
   const [showMobileLayers, setShowMobileLayers] = useState(false)
+  /* on a phone or a portrait tablet, Design / Code opens from its button in the panel island, never by itself on a
+     pick (a sheet popping up over the canvas on every tap was the surprise); closing it keeps the selection */
+  const [showMobileInspect, setShowMobileInspect] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   /* the action registry's surfaces: ⌘K, the shortcuts sheet, the find bar,
@@ -1205,6 +1208,15 @@ export function CanvasPage({
                 useStore.getState().setPanelTab(tab)
                 setShowActivity(true)
               }}
+              inspect={
+                readOnly
+                  ? undefined
+                  : {
+                      available: !!selectedFrame,
+                      open: showMobileInspect && !!selectedFrame,
+                      onToggle: () => setShowMobileInspect((v) => !v),
+                    }
+              }
             />
           )}
           {!isMobile && !readOnly && selectedFrame && panelElement && !deferPanel && !inspectorHidden && (
@@ -1397,10 +1409,8 @@ export function CanvasPage({
               the open state they read from is untouched, so they are back
               as they were when ⌘. restores the chrome */}
           <Sheet
-            open={!readOnly && !!selectedFrame && inspectorOpen && !deferPanel && !uiHidden}
-            onOpenChange={(open) => {
-              if (!open) select(null)
-            }}
+            open={!readOnly && !!selectedFrame && showMobileInspect && !deferPanel && !uiHidden}
+            onOpenChange={setShowMobileInspect}
           >
             <SheetContent
               side="bottom"
@@ -1408,7 +1418,9 @@ export function CanvasPage({
               className="max-h-[calc(100svh-56px)] gap-0 rounded-t-2xl border-line bg-surface p-0 shadow-pop data-[side=bottom]:h-[min(78svh,680px)]"
             >
               <SheetTitle className="sr-only">{t('canvas.frameInspector')}</SheetTitle>
-              {selectedFrame && <Inspector frame={selectedFrame} surface="inline" />}
+              {selectedFrame && (
+                <Inspector frame={selectedFrame} surface="inline" onClose={() => setShowMobileInspect(false)} />
+              )}
             </SheetContent>
           </Sheet>
           <Sheet open={showActivity && !uiHidden} onOpenChange={setShowActivity}>

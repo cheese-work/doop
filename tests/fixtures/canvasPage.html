@@ -21,6 +21,8 @@
             .getState()
             .setCanvas({ id: 'c', name: 'Canvas', frames, role: 'edit', createdAt: 0, updatedAt: 0, ...canvas }),
         setPages: (pages) => useStore.getState().setPages(pages, 'c'),
+        frames: () => (useStore.getState().canvas?.frames ?? []).map((f) => ({ id: f.id, x: f.x, width: f.width })),
+        selectedFrameId: () => useStore.getState().selectedId ?? null,
       }
       createRoot(document.getElementById('root')).render(
         React.createElement(TooltipProvider, null, React.createElement(CanvasPage, { canvasId: 'c' })),

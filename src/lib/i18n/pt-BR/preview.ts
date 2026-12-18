@@ -35,4 +35,9 @@ export const preview: Catalog['preview'] = {
   commentsEmpty: 'Nenhum comentário aberto nesta tela.',
   commentsReplies: { one: '{count} resposta', other: '{count} respostas' },
   close: 'Fechar',
+  frameLoading: 'Carregando prévia…',
+  frameSlow: 'Ainda carregando — uma prévia grande numa conexão lenta',
+  frameFailed: 'A prévia não carregou',
+  frameFailedHint: 'Nada chegou da tela em {seconds} s.',
+  frameRetry: 'Tentar de novo',
 }

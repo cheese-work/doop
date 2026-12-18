@@ -85,6 +85,8 @@ export const canvas: Catalog['canvas'] = {
   canvasActivity: 'Atividade do canvas',
 
   canvasPanels: 'Painéis do canvas',
+  inspectDesignCode: 'Design / Código',
+  inspectNothing: 'Design / Código — selecione um frame primeiro',
   inspectFrame: 'Inspecionar frame',
   pageSettings: 'Configurações da página',
   help: 'Ajuda',

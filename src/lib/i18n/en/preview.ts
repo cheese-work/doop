@@ -34,4 +34,9 @@ export const preview = {
   commentsEmpty: 'No open comments on this screen.',
   commentsReplies: { one: '{count} reply', other: '{count} replies' },
   close: 'Close',
+  frameLoading: 'Loading preview…',
+  frameSlow: 'Still loading — a large preview on a slow connection',
+  frameFailed: 'Preview failed to load',
+  frameFailedHint: 'Nothing arrived from the screen in {seconds} s.',
+  frameRetry: 'Retry',
 } as const
