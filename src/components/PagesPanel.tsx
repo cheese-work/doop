@@ -45,11 +45,10 @@ export function PagesPanel({ fill = false }: { fill?: boolean }) {
   const connected = useStore((s) => s.connected)
   const [busy, setBusy] = useState(false)
   const [finishedOpen, setFinishedOpen] = useState(false)
-  /* someone reviewing a frame (opened from a frame link, or with a frame picked since) came for the frame, not to
-     set the canvas up: the no-ledger notice folds to one line until they open it */
-  const selectedId = useStore((s) => s.selectedId)
-  const [reviewing, setReviewing] = useState(() => new URLSearchParams(window.location.search).has('frame'))
-  if (!reviewing && selectedId) setReviewing(true)
+  /* someone who opened a frame link came to review the frame, not to set the canvas up: the no-ledger notice folds
+     to one line until they open it. Decided once, when the panel opens: folding it when a row is picked later would
+     move the tree under the pointer, and the second click of a double-click would land on another row */
+  const [reviewing] = useState(() => new URLSearchParams(window.location.search).has('frame'))
   const [ledgerOpen, setLedgerOpen] = useState<boolean | null>(null)
   const [failure, setFailure] = useState<StateFailure | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)

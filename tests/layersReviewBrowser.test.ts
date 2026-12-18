@@ -10,7 +10,7 @@ import { canvasFrame, prepareCanvasPage, showCanvasPage } from './canvasPageFixt
 describe.skipIf(!findBrowserPath())('the Layers panel and the bar while reviewing a frame', () => {
   const pages = pagePerTest()
   let page: Page
-  const LONG = 'cooper-sandbox / design-daily-checkin / Daily Check-in, after the review round'
+  const LONG = 'demo-sandbox / design-onboarding / Onboarding welcome, after the review rounds'
   const PAGES = { pages: [{ id: 'first', name: 'Main' }] }
   const plain = (id: string, name: string, x = 0) => canvasFrame({ id, name, x, y: 0, width: 360, height: 780 })
   const mount = (id: string, x = 0) => ({
@@ -102,6 +102,18 @@ describe.skipIf(!findBrowserPath())('the Layers panel and the bar while reviewin
   it('keeps the no-ledger notice open when nothing is under review', async () => {
     await showCanvasPage(page, [plain('a', 'Alpha')], '', PAGES)
     await page.waitForSelector('[data-ledger-notice]')
+  })
+
+  it('leaves the tree where it is when a row is picked, so a double-click renames the row it started on', async () => {
+    await showCanvasPage(page, [plain('a', 'Alpha'), plain('b', 'Beta', 420)], '', PAGES)
+    await page.waitForSelector('[data-ledger-notice]')
+    const row = '[data-row-key="a"]'
+    const top = () => page.$eval(row, (el) => el.getBoundingClientRect().top)
+    const before = await top()
+    await page.click(row)
+    await new Promise((r) => setTimeout(r, 300))
+    expect(await top()).toBe(before)
+    expect(await page.$('[data-ledger-notice]')).not.toBeNull()
   })
 
   it('moves External Renderer off the bar beside a mounted screen, into the frame’s render source', async () => {
