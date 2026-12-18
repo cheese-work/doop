@@ -215,7 +215,8 @@ describe('comment pins on the live screen', () => {
 describe('form factors and source excerpts', () => {
   it('lays the screen out at the frame size unless another size is picked', () => {
     expect(formFactorSize({ width: 375, height: 810 }, null)).toEqual({ width: 375, height: 810 })
-    expect(formFactorSize({ width: 375, height: 810 }, 'phone-large')).toEqual({ width: 412, height: 915 })
+    expect(formFactorSize({ width: 375, height: 810 }, 'phone')).toEqual({ width: 412, height: 810 })
+    expect(formFactorSize({ width: 375, height: 810 }, 'tablet')).toEqual({ width: 960, height: 810 })
     expect(formFactorSize({ width: 375, height: 810 }, 'nope')).toEqual({ width: 375, height: 810 })
   })
 

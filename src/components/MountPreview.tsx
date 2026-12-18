@@ -33,7 +33,7 @@ import {
   sameSession,
   sourceExcerpt,
 } from '../lib/mountPreview'
-import { useT, type PlainMessageKey } from '@/lib/i18n'
+import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { Button } from './ui/button'
 import {
@@ -60,12 +60,6 @@ interface ReadyInfo {
   screen: string
   sessions: boolean
   presets: MountSessionPreset[]
-}
-
-const FORM_FACTOR_LABELS: Record<string, PlainMessageKey> = {
-  'phone-small': 'preview.sizePhoneSmall',
-  'phone-large': 'preview.sizePhoneLarge',
-  tablet: 'preview.sizeTablet',
 }
 
 /**
@@ -349,6 +343,7 @@ export function MountPreview({
             className="absolute top-0 left-0 block border-none bg-white"
             data-preview-build={b.id ?? ''}
             data-preview-role={staged ? 'staged' : 'live'}
+            data-testid={staged ? undefined : 'neutral-extension-mount'}
             onLoad={() => {
               if (staged || loaded.current) return
               loaded.current = true
@@ -559,7 +554,7 @@ export function MountPreview({
                   </DropdownMenuRadioItem>
                   {FORM_FACTORS.map((f) => (
                     <DropdownMenuRadioItem key={f.id} value={f.id}>
-                      {FORM_FACTOR_LABELS[f.id] ? t(FORM_FACTOR_LABELS[f.id]!) : `${f.width}×${f.height}`}
+                      {t('preview.sizePreset', { label: f.label, width: f.width })}
                     </DropdownMenuRadioItem>
                   ))}
                 </DropdownMenuRadioGroup>

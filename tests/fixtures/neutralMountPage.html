@@ -313,7 +313,12 @@
             post({ type: 'mount:hover', nodeId: id, bounds: id ? bounds(nodes[id].el) : undefined })
           else select(id)
         } else if (m.type === 'host:select') select(m.nodeId)
-        else if (m.type === 'host:setProp') {
+        else if (m.type === 'host:setSession' && capabilities && capabilities.indexOf('session') >= 0) {
+          /* capability session: what the screen shows, set by the host (null = its first state) */
+          window.sessionLog.push(m.session)
+          session = m.session === null ? '{"claimed":false}' : m.session
+          post({ type: 'mount:session', session: session })
+        } else if (m.type === 'host:setProp') {
           var n = nodes[m.nodeId]
           if (!n || n.ownership !== 'LOCAL') {
             return post({
@@ -453,6 +458,15 @@
       var playbackState = { paused: false, rate: 1, frameTimeMs: 0 }
       var capsParam = new URLSearchParams(location.search).get('caps')
       var capabilities = capsParam ? capsParam.split(',').filter(Boolean) : undefined
+      window.sessionLog = []
+      var session = '{"claimed":false}'
+      /* the page's own button changes its session, as a tap on a real screen would */
+      document.getElementById('cta').addEventListener('click', function () {
+        window.ctaClicks = (window.ctaClicks || 0) + 1
+        if (!capabilities || capabilities.indexOf('session') < 0) return
+        session = '{"claimed":true}'
+        post({ type: 'mount:session', session: session })
+      })
       if (!new URLSearchParams(location.search).has('neverReady'))
         post({
           type: 'mount:ready',
@@ -467,7 +481,20 @@
           stackCatalog: stackCatalog,
           env: capabilities && capabilities.indexOf('env') >= 0 ? envState : undefined,
           playback: capabilities && capabilities.indexOf('playback') >= 0 ? playbackState : undefined,
+          sessionPresets:
+            capabilities && capabilities.indexOf('session') >= 0
+              ? [
+                  { label: 'Not claimed', session: '{"claimed":false}' },
+                  { label: 'Claimed', session: '{"claimed":true}' },
+                ]
+              : undefined,
         })
+      if (
+        capabilities &&
+        capabilities.indexOf('session') >= 0 &&
+        !new URLSearchParams(location.search).has('neverReady')
+      )
+        post({ type: 'mount:session', session: session })
     </script>
   </body>
 </html>

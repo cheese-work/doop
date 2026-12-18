@@ -1,4 +1,5 @@
 import type { ElementComment } from '../../shared/types'
+import { MOUNT_WIDTH_PRESETS } from './mountPresets'
 import {
   findMountNode,
   MOUNT_PATH_SEPARATOR,
@@ -150,25 +151,16 @@ export function shortBuildId(id: string | null): string {
 
 /* ---- form factors: a different size makes the screen lay itself out again, unlike zoom ---- */
 
-export interface FormFactor {
-  id: string
-  width: number
-  height: number
-}
+/** The editor's width presets (Compact, Phone, Foldable, Tablet), so the preview and the frame toolbar agree. */
+export const FORM_FACTORS = MOUNT_WIDTH_PRESETS
 
-export const FORM_FACTORS: readonly FormFactor[] = [
-  { id: 'phone-small', width: 360, height: 640 },
-  { id: 'phone-large', width: 412, height: 915 },
-  { id: 'tablet', width: 800, height: 1280 },
-]
-
-/** The size the screen is laid out at: the frame's own unless a form factor was picked. */
+/** The size the screen is laid out at: the frame's own, or a preset's width at the frame's height. */
 export function formFactorSize(
   frame: { width: number; height: number },
   id: string | null,
 ): { width: number; height: number } {
-  const picked = FORM_FACTORS.find((f) => f.id === id)
-  return picked ? { width: picked.width, height: picked.height } : { width: frame.width, height: frame.height }
+  const picked = MOUNT_WIDTH_PRESETS.find((f) => f.id === id)
+  return { width: picked?.width ?? frame.width, height: frame.height }
 }
 
 /* ---- comment pins over the live screen ---- */
