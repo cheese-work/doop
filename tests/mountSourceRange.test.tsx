@@ -8,6 +8,7 @@ import { useMountDrafts } from '../src/lib/mountDrafts'
 import {
   MOUNT_PROTOCOL,
   applyMountMessage,
+  applyMountSource,
   emptyMountState,
   parseMountMessage,
   registerMountWindow,
@@ -177,5 +178,79 @@ describe('RC-59 Code highlights the selected layer’s owning call', () => {
     await act(async () => applyMountMessage('f1', reply({ nodeId: 'DailyCheckin.D3' })))
     expect(area.scrollTop).toBe((162 - 3) * 16)
     expect(q('[data-testid="mount-source-node"]')?.textContent).toBe('D3')
+  })
+
+  /* RC-59 review round 1 (ReviewMan, erus#109 cca06ef / doop#267 49274c7) */
+  it('an answer about no layer (an unknown node falls back to line 1) lights nothing for the selection', async () => {
+    await render()
+    await act(async () => select('DailyCheckin.D7'))
+    await act(async () =>
+      applyMountMessage(
+        'f1',
+        reply({ nodeId: null, highlightLine: 1, highlightRange: null, reqId: asked().at(-1)!.reqId }),
+      ),
+    )
+    expect(band()).toBeNull()
+    expect(q('[data-testid="mount-source-node"]')).toBeNull()
+  })
+
+  it('a caret placed for one layer does not hide the next layer’s range when both share a span', async () => {
+    await render()
+    await act(async () => select('DailyCheckin.D7'))
+    await act(async () => applyMountMessage('f1', reply({ nodeId: 'DailyCheckin.D7' })))
+    const area = q<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')!
+    await act(async () => {
+      area.selectionStart = area.selectionEnd = CONTENT.indexOf('line 50\n')
+      area.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(band()?.getAttribute('data-start')).toBe('50')
+    await act(async () => select('DailyCheckin.D3'))
+    await act(async () => applyMountMessage('f1', reply({ nodeId: 'DailyCheckin.D3' })))
+    expect([band()?.getAttribute('data-start'), band()?.getAttribute('data-end')]).toEqual(['162', '173'])
+    expect(q('[data-testid="mount-source-node"]')?.textContent).toBe('D3')
+  })
+
+  it('an applied edit that changes the file drops the range mapped on the old text', async () => {
+    await render()
+    await act(async () => select('DailyCheckin.D7'))
+    await act(async () => applyMountMessage('f1', reply({ nodeId: 'DailyCheckin.D7', readOnly: false })))
+    expect(band()).not.toBeNull()
+    const edited = `inserted\n${CONTENT}`
+    await act(async () => useMountDrafts.getState().setSourceDraft('f1', 'DailyCheckinScreen.kt', edited))
+    expect(applyMountSource('f1', edited)).toBe(true)
+    const apply = post.mock.calls
+      .map((c) => c[0] as { type: string; reqId: string })
+      .find((m) => m.type === 'host:applySource')!
+    await act(async () =>
+      applyMountMessage('f1', {
+        type: 'mount:sourceApplied',
+        reqId: apply.reqId,
+        filePath: 'DailyCheckinScreen.kt',
+        sha256: 'sha-2',
+      }),
+    )
+    expect(q<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')!.value).toBe(edited)
+    expect(band()).toBeNull()
+  })
+
+  it('rejects a backwards one-line range, and a late lookup error never marks the current answer failed', async () => {
+    expect(
+      reply({ highlightRange: { startLine: 9, startColumn: 8, endLine: 9, endColumn: 3 } }).highlightRange,
+    ).toBeNull()
+    await render()
+    await act(async () => select('DailyCheckin.D3'))
+    const d3 = asked().at(-1)!
+    await act(async () => select('DailyCheckin.D7'))
+    await act(async () => applyMountMessage('f1', reply({ nodeId: 'DailyCheckin.D7', reqId: asked().at(-1)!.reqId })))
+    await act(async () =>
+      applyMountMessage('f1', {
+        type: 'mount:sourceError',
+        reqId: d3.reqId!,
+        filePath: 'DailyCheckinScreen.kt',
+        message: 'late',
+      }),
+    )
+    expect(useStore.getState().mountFrames.f1).toMatchObject({ sourceStatus: 'idle', sourceMessage: null })
+    expect(band()).not.toBeNull()
   })
 })
