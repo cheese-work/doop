@@ -1,6 +1,7 @@
 import { useStore } from '../lib/store'
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { mountDraftKey, mountSourceKey, useMountDrafts } from '../lib/mountDrafts'
+import { restoreMountInspectorScroll, saveMountInspectorScroll } from '../lib/mountInspectorView'
 import {
   applyMountSource,
   findMountNode,
@@ -1288,6 +1289,39 @@ function Body({
   )
 }
 
+/** Preserves vertical + horizontal scroll for an active Inspector tab pane across switches and reopen. */
+export function MountScrollScope({
+  scrollKey,
+  targetSelector,
+  children,
+}: {
+  scrollKey: string | null
+  targetSelector: string
+  children: ReactNode
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(
+    () => restoreMountInspectorScroll(ref.current, scrollKey, targetSelector),
+    [scrollKey, targetSelector],
+  )
+  useEffect(() => {
+    const root = ref.current
+    if (!root || !scrollKey) return
+    restoreMountInspectorScroll(root, scrollKey, targetSelector)
+    const onScroll = (event: Event) => {
+      const el = event.target as HTMLElement | null
+      if (el?.matches?.(targetSelector)) saveMountInspectorScroll(scrollKey, el.scrollTop, el.scrollLeft)
+    }
+    root.addEventListener('scroll', onScroll, true)
+    return () => root.removeEventListener('scroll', onScroll, true)
+  }, [scrollKey, targetSelector])
+  return (
+    <div ref={ref} className="flex min-h-0 flex-1 flex-col">
+      {children}
+    </div>
+  )
+}
+
 /** The Inspector for a selected node of a neutral extension mount: Design | Code tabs, preserving unsent drafts. */
 export function MountInspector({
   frameId,
@@ -1311,6 +1345,7 @@ export function MountInspector({
   const source = useStore((s) => s.mountFrames[frameId]?.source ?? null)
   const sourceDraft = useMountDrafts((s) => (source ? s.sources[mountSourceKey(frameId, source.filePath)] : undefined))
   const sourceDirty = !!source && sourceDraft !== undefined && sourceDraft !== source.content
+  const codeScrollKey = source ? `code:${frameId}:${nodeId}:${source.filePath}:${source.highlightLine ?? ''}` : null
 
   return (
     <div data-testid="mount-inspector" className="flex min-h-0 flex-1 flex-col">
@@ -1320,7 +1355,7 @@ export function MountInspector({
         className="flex min-h-0 flex-1 flex-col"
       >
         <PanelHeader className="pl-2">
-          <PanelTabs>
+          <PanelTabs aria-label="Inspector view">
             <PanelTab value="design" data-testid="mount-tab-design">
               Design
             </PanelTab>
@@ -1350,25 +1385,29 @@ export function MountInspector({
         </div>
         <MountComponentDrillIn frameId={frameId} />
         <PanelTabPanel value="design">
-          <PanelBody>
-            {node ? (
-              /* drafts live in the draft store by frame, node and prop, so changing selection keeps them */
-              <Body
-                key={`${frameId}:${node.id}:${node.ownership}`}
-                frameId={frameId}
-                node={node}
-                refusal={refusal}
-                stackCatalog={stackCatalog}
-              />
-            ) : (
-              <div className="px-3 py-3 text-caption text-ink-soft">This node is no longer in the mounted page.</div>
-            )}
-          </PanelBody>
+          <MountScrollScope scrollKey={`design:${frameId}:${nodeId}`} targetSelector='[data-slot="panel-body"]'>
+            <PanelBody>
+              {node ? (
+                /* drafts live in the draft store by frame, node and prop, so changing selection keeps them */
+                <Body
+                  key={`${frameId}:${node.id}:${node.ownership}`}
+                  frameId={frameId}
+                  node={node}
+                  refusal={refusal}
+                  stackCatalog={stackCatalog}
+                />
+              ) : (
+                <div className="px-3 py-3 text-caption text-ink-soft">This node is no longer in the mounted page.</div>
+              )}
+            </PanelBody>
+          </MountScrollScope>
         </PanelTabPanel>
         <PanelTabPanel value="code">
-          <PanelBody>
-            <MountSourceEditor frameId={frameId} />
-          </PanelBody>
+          <MountScrollScope scrollKey={codeScrollKey} targetSelector='[data-testid="mount-source-editor"]'>
+            <PanelBody>
+              <MountSourceEditor frameId={frameId} />
+            </PanelBody>
+          </MountScrollScope>
         </PanelTabPanel>
       </PanelTabsRoot>
     </div>
