@@ -8,7 +8,14 @@ import { handleMcpRequest } from '../server/mcp.ts'
 import { findBrowserPath } from '../server/screenshot.ts'
 import { store } from '../server/store.ts'
 import { UNSUPPORTED_MOUNT_REASON, runLintFrames } from '../server/lintFramesTool.ts'
-import type { LintResult } from '../shared/frameLintResult.ts'
+import {
+  assembleLintResult,
+  resolveWindow,
+  walkOrder,
+  type LintResult,
+  type LintRowInput,
+  type PageScanInput,
+} from '../shared/frameLintResult.ts'
 import { mountMarkerHtml } from '../shared/mountApps.ts'
 import type { Frame } from '../shared/types.ts'
 
@@ -81,7 +88,7 @@ const FLEXIBLE_CONTROL_HTML = `<!doctype html><html><head><style>
   </div>
 </body></html>`
 
-const MOUNTED_COMPOSE_HTML = mountMarkerHtml('/api/mounts/apps/cooper/rc64/?screen=DailyCheckinClean')
+const MOUNTED_COMPOSE_HTML = mountMarkerHtml('/api/mounts/apps/demo-app/main/?screen=DailyCheckinClean')
 
 let http: Server
 let client: Client
@@ -200,4 +207,96 @@ describe('MCP tool discovery and mounted-frame honesty in lint_frames (RC-64)', 
       })
     },
   )
+
+  it('keeps mounted frames skipped and non-retryable when page scan fails, while transient HTML failures still retry', async () => {
+    // 1. Direct assembler test: page scan NOT-RUN (e.g. page over 10M chars or deadline)
+    // alongside an unsupported mount and two HTML frames (one render ok + page NOT-RUN, one render deadline).
+    const keys = [
+      { id: 'mount', createdAt: 1 },
+      { id: 'html-page-failed', createdAt: 2 },
+      { id: 'html-deadline', createdAt: 3 },
+    ]
+    const win = resolveWindow(walkOrder(keys), {})
+    const rows: LintRowInput[] = [
+      {
+        frame_id: 'mount',
+        frame_name: 'Mounted App',
+        created_at: 1,
+        updated_at: 1,
+        status: 'NOT-RUN',
+        reason: UNSUPPORTED_MOUNT_REASON,
+        viewports: [],
+        findings: [],
+        page_findings: [],
+      },
+      {
+        frame_id: 'html-page-failed',
+        frame_name: 'HTML OK render',
+        created_at: 2,
+        updated_at: 2,
+        status: 'ok',
+        viewports: [{ width: 375, height: 810, status: 'ok', ms: 10 }],
+        findings: [],
+        page_findings: [],
+      },
+      {
+        frame_id: 'html-deadline',
+        frame_name: 'HTML Timed Out',
+        created_at: 3,
+        updated_at: 3,
+        status: 'NOT-RUN',
+        reason: 'deadline',
+        viewports: [],
+        findings: [],
+        page_findings: [],
+      },
+    ]
+    const failedScan: PageScanInput = {
+      scope: 'NOT-RUN',
+      reason: 'page over 10000000 chars',
+      frames_scanned: 0,
+      chars_scanned: 0,
+      ms: 2,
+      skipped: [{ frame_id: 'mount', reason: 'unsupported: mounted frame' }],
+      by_rule: {},
+    }
+    const assembled = assembleLintResult(win, rows, failedScan)
+    const byId = Object.fromEntries(assembled.result.frames.map((f) => [f.frame_id, f]))
+
+    expect(byId.mount?.status).toBe('NOT-RUN')
+    expect(byId.mount?.page_rules).toBe('skipped')
+    expect(byId['html-page-failed']?.page_rules).toBe('NOT-RUN')
+    expect(byId['html-deadline']?.page_rules).toBe('NOT-RUN')
+    expect(assembled.result.retry_frame_ids).toEqual(['html-page-failed', 'html-deadline'])
+    expect(assembled.result.page_complete).toBe(false)
+    expect(assembled.result.summary.coverage).toEqual({
+      render_ok: 1,
+      render_not_run: 2,
+      page_rules_ok: 0,
+      page_rules_skipped: 1,
+      page_rules_not_run: 2,
+    })
+
+    // 2. Real runLintFrames with 1 mount + 8 x 1.3M HTML frames (> 10M page cap) targeting the mount frame
+    const bigHtml = `<!doctype html><html><body>${'x'.repeat(1_300_000)}</body></html>`
+    const canvasId = 'rc64-mount-over-page-cap'
+    seedCanvas(canvasId, [
+      { id: 'mount', name: 'Mounted App', html: MOUNTED_COMPOSE_HTML },
+      ...Array.from({ length: 8 }, (_, i) => ({ id: `big${i + 1}`, name: `Big ${i + 1}`, html: bigHtml })),
+    ])
+    const live = await runLintFrames({
+      canvas: store.canvases.get(canvasId)!,
+      pageId: 'p1',
+      frame_ids: ['mount'],
+    })
+    expect(live.result.page_rules.scope).toBe('NOT-RUN')
+    expect(live.result.page_rules.reason).toContain('10000000')
+    expect(live.result.frames[0]).toMatchObject({
+      frame_id: 'mount',
+      status: 'NOT-RUN',
+      page_rules: 'skipped',
+      reason: UNSUPPORTED_MOUNT_REASON,
+    })
+    expect(live.result.retry_frame_ids).toEqual([])
+  })
 })

@@ -519,8 +519,12 @@ export function assembleLintResult(
   const considered = Math.min(inputs.length, limits.max_rows)
   const scanRan = pageScan.scope !== 'NOT-RUN'
   const skipped = new Set(pageScan.skipped.map((s) => s.frame_id))
+  const isUnsupported = (r: Pick<LintRowInput, 'status' | 'reason'>): boolean =>
+    r.status === 'NOT-RUN' && (r.reason?.startsWith('unsupported:') ?? false)
   const pageRulesAt = (i: number): RowPageRules => {
-    if (frames[i]!.createdAt === null || !scanRan) return 'NOT-RUN'
+    if (frames[i]!.createdAt === null) return 'NOT-RUN'
+    if (isUnsupported(inputs[i]!)) return 'skipped'
+    if (!scanRan) return 'NOT-RUN'
     return skipped.has(inputs[i]!.frame_id) ? 'skipped' : 'ok'
   }
 
@@ -560,9 +564,8 @@ export function assembleLintResult(
     if (row.page_rules === 'ok') coverage.page_rules_ok++
     else if (row.page_rules === 'skipped') coverage.page_rules_skipped++
     else coverage.page_rules_not_run++
-    const unsupported = row.status === 'NOT-RUN' && (row.reason?.startsWith('unsupported:') ?? false)
     const worthRetry =
-      ((row.status === 'NOT-RUN' && !unsupported) || row.page_rules === 'NOT-RUN') && frames[i]!.createdAt !== null
+      !isUnsupported(row) && (row.status === 'NOT-RUN' || row.page_rules === 'NOT-RUN') && frames[i]!.createdAt !== null
     if (worthRetry && retry.length < MAX_RETRY_IDS) retry.push(row.frame_id)
   }
 
