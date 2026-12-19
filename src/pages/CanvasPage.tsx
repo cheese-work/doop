@@ -785,8 +785,12 @@ export function CanvasPage({
   const [elementPanelWidth, setElementPanelWidth] = useState(INSPECTOR_W)
   const [frameInspectorWidth, setFrameInspectorWidth] = useState(INSPECTOR_W)
   const inspectorTriggerRef = useRef<HTMLButtonElement>(null)
+  /* on a phone or portrait screen the sheet covers the canvas: only the Inspector button opens it, a pick never does */
+  const [sheetRequested, setSheetRequested] = useState(false)
+  const sheetShown = propertiesShown && (!isMobile || sheetRequested)
   const closeInspector = useCallback(() => {
     const s = useStore.getState()
+    setSheetRequested(false)
     if (selectedFrame) {
       s.setElementPanelOpen(false)
       s.setInspectorOpen(false)
@@ -796,22 +800,25 @@ export function CanvasPage({
   const toggleInspector = useCallback(() => {
     const s = useStore.getState()
     if (!selectedFrame) {
-      const next = !s.pagePanelOpen
+      const next = isMobile ? !sheetShown : !s.pagePanelOpen
       s.setPagePanelOpen(next)
+      setSheetRequested(next)
       if (next) focusInspectorPanel()
       return
     }
-    if (propertiesShown) {
+    if (sheetShown) {
       s.setElementPanelOpen(false)
       s.setInspectorOpen(false)
       s.setInspectorHidden(true)
+      setSheetRequested(false)
       return
     }
     s.setInspectorHidden(false)
     s.setInspectorOpen(true)
     if (s.selectedElement?.frameId === selectedFrame.id) s.setElementPanelOpen(true)
+    setSheetRequested(true)
     focusInspectorPanel()
-  }, [selectedFrame, propertiesShown])
+  }, [selectedFrame, sheetShown, isMobile])
   const showDesktopInspector = !isMobile && !readOnly && !!selectedFrame && !deferPanel && !inspectorHidden
   const activePropertiesWidth =
     selectedFrame && panelElement && !deferPanel
@@ -1252,7 +1259,7 @@ export function CanvasPage({
               inspector={
                 !readOnly
                   ? {
-                      open: propertiesShown,
+                      open: sheetShown,
                       target: selectedFrame ? 'frame' : 'page',
                       onToggle: toggleInspector,
                     }
@@ -1437,7 +1444,7 @@ export function CanvasPage({
               the open state they read from is untouched, so they are back
               as they were when ⌘. restores the chrome */}
           <Sheet
-            open={propertiesShown && !uiHidden}
+            open={sheetShown && !uiHidden}
             onOpenChange={(open) => {
               if (!open) closeInspector()
             }}

@@ -61,7 +61,7 @@ describe.skipIf(!findBrowserPath())('mounted frames on the canvas page', () => {
     expect(await xs()).toMatchObject({ home: [0, 360], private: [420, 360], before: [840, 360] })
   })
 
-  it('on a portrait screen the Inspector has its own button, opens full width from it, and closing keeps the pick', async () => {
+  it('on a portrait screen the Inspector has its own button, opens only from it, and closing keeps the pick', async () => {
     await page.setViewport({ width: 820, height: 1180 })
     await showCanvasPage(page, [canvasFrame({ id: 'plain', name: 'Plain', x: 0, y: 0, width: 360, height: 780 })])
     /* one canvas control (RC-62): page settings before a pick, the frame's Design / Code after */
@@ -69,17 +69,22 @@ describe.skipIf(!findBrowserPath())('mounted frames on the canvas page', () => {
     await page.waitForSelector(button)
     const before = await page.$eval(button, (el) => el.getAttribute('aria-label'))
 
-    /* a press on the frame's name opens its details, as on a desktop; closing them keeps the pick */
+    /* a tap on the frame's name picks it; it does not throw a sheet over the canvas */
     await page.click('[data-frame-title]')
-    await page.waitForSelector('[role="dialog"]')
-    expect(await page.$eval(button, (el) => el.getAttribute('aria-label'))).not.toBe(before)
-    await page.click('[role="dialog"] [aria-label="Close"]')
-    await page.waitForFunction(() => !document.querySelector('[role="dialog"]'))
-    expect(await page.evaluate(() => window.canvasPageHarness.selectedFrameId())).toBe('plain')
+    await page.waitForFunction(() => window.canvasPageHarness.selectedFrameId() === 'plain')
+    await page.waitForFunction(
+      (b, label) => document.querySelector(b)?.getAttribute('aria-label') !== label,
+      {},
+      button,
+      before,
+    )
+    await new Promise((r) => setTimeout(r, 300))
+    expect(await page.$('[role="dialog"]')).toBeNull()
     expect(await page.$eval(button, (el) => el.getAttribute('aria-pressed'))).toBe('false')
 
     await page.click(button)
     await page.waitForSelector('[role="dialog"]')
+    expect(await page.$eval(button, (el) => el.getAttribute('aria-pressed'))).toBe('true')
     const sheet = await page.$eval('[role="dialog"]', (el) => ({
       text: (el as HTMLElement).innerText,
       panel: el.querySelector('[data-slot="panel"]')?.getBoundingClientRect().width ?? 0,
@@ -92,5 +97,10 @@ describe.skipIf(!findBrowserPath())('mounted frames on the canvas page', () => {
     await page.waitForFunction(() => !document.querySelector('[role="dialog"]'))
     expect(await page.evaluate(() => window.canvasPageHarness.selectedFrameId())).toBe('plain')
     expect(await page.$eval(button, (el) => el.getAttribute('aria-pressed'))).toBe('false')
+
+    /* a second tap on the picked frame's name still leaves the canvas uncovered */
+    await page.click('[data-frame-title]')
+    await new Promise((r) => setTimeout(r, 300))
+    expect(await page.$('[role="dialog"]')).toBeNull()
   })
 })
