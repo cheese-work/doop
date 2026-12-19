@@ -3,7 +3,8 @@ import type { Frame } from '../../shared/types'
 import { api } from '../lib/api'
 import { trackPngCopy } from '../lib/exportEvents'
 import { copyFramePng } from '../lib/frameExport'
-import { recordUpdate, trackSave } from '../lib/history'
+import { recordUpdates, trackSave } from '../lib/history'
+import { PUSH_DURATION_MS, pushApart, pushEase } from '../lib/framePush'
 import { MOUNT_WIDTH_PRESETS, breakpointFor, presetForWidth, type MountWidthPreset } from '../lib/mountPresets'
 import { setMountEnv, setMountPlayback } from '../lib/neutralMountBridge'
 import { canEditOpenCanvas, useStore } from '../lib/store'
@@ -79,14 +80,70 @@ const menuItem = (active: boolean) =>
   )
 
 /** Resize a mounted frame to a preset width, as an undoable edit like the Inspector's W field. */
+/**
+ * Lay a mounted frame out at another width. Frames beside it on its row move away to keep the room they had (as like
+ * magnetic poles push apart), sliding there on this screen; widening and the moves are one undo step.
+ */
 export function applyMountWidth(frame: Frame, width: number) {
   if (frame.width === width) return
-  const patch = { width }
-  recordUpdate(frame.id, { width: frame.width }, patch)
-  useStore.getState().patchFrameLocal(frame.id, patch)
-  const save = api.updateFrame(frame.id, patch)
+  const store = useStore.getState()
+  const others = (store.canvas?.frames ?? [])
+    .filter((f) => f.id !== frame.id && (f.pageId ?? null) === (frame.pageId ?? null) && !f.hidden)
+    .map((f) => ({
+      id: f.id,
+      x: f.x,
+      y: f.y,
+      width: f.width,
+      height: f.height,
+      fixed: !!f.locked || !!f.rotation,
+    }))
+  const pushes = pushApart(frame, { ...frame, id: frame.id, width }, others)
+  const moved = others.filter((o) => pushes.has(o.id)).map((o) => ({ id: o.id, from: o.x, to: pushes.get(o.id)! }))
+  recordUpdates([
+    { frameId: frame.id, before: { width: frame.width }, after: { width } },
+    ...moved.map((m) => ({ frameId: m.id, before: { x: m.from }, after: { x: m.to } })),
+  ])
+  store.patchFrameLocal(frame.id, { width })
+  const save = Promise.all([
+    api.updateFrame(frame.id, { width }),
+    ...moved.map((m) => api.updateFrame(m.id, { x: m.to })),
+  ])
   trackSave(save)
   save.catch(console.error)
+  slideFrames(moved)
+}
+
+/** Slide frames to their new x on this screen only (the saves already carry the end), unless motion is reduced. */
+function slideFrames(moves: { id: string; from: number; to: number }[]) {
+  if (!moves.length) return
+  const { patchFrameLocal } = useStore.getState()
+  if (typeof window === 'undefined' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    for (const m of moves) patchFrameLocal(m.id, { x: m.to })
+    return
+  }
+  const start = performance.now()
+  /* the x each frame was last set to here: a frame someone else moves meanwhile is left alone */
+  const last = new Map(moves.map((m) => [m.id, m.from]))
+  const step = (now: number) => {
+    const t = Math.min(1, (now - start) / PUSH_DURATION_MS)
+    const frames = useStore.getState().canvas?.frames ?? []
+    for (const m of moves) {
+      const at = last.get(m.id)
+      if (at === undefined) continue
+      const f = frames.find((x) => x.id === m.id)
+      /* the room's echo of our own save lands on m.to; anything else is someone else's move */
+      if (!f || (f.x !== at && f.x !== m.to)) {
+        last.delete(m.id)
+        continue
+      }
+      const x = t >= 1 ? m.to : Math.round((m.from + (m.to - m.from) * pushEase(t)) * 100) / 100
+      useStore.getState().patchFrameLocal(m.id, { x })
+      last.set(m.id, x)
+    }
+    if (t < 1 && last.size) requestAnimationFrame(step)
+  }
+  for (const m of moves) patchFrameLocal(m.id, { x: m.from })
+  requestAnimationFrame(step)
 }
 
 /**

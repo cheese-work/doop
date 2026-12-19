@@ -18,6 +18,7 @@ import { ArchiveIcon, BookOpenIcon, ChevronDownIcon, ChevronRightIcon, PageIcon,
 import { cn } from '../lib/utils'
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from './ui/context-menu'
 import { PanelState } from './PanelState'
+import { Note } from './ui/note'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import { useT } from '@/lib/i18n'
 
@@ -44,6 +45,11 @@ export function PagesPanel({ fill = false }: { fill?: boolean }) {
   const connected = useStore((s) => s.connected)
   const [busy, setBusy] = useState(false)
   const [finishedOpen, setFinishedOpen] = useState(false)
+  /* someone who opened a frame link came to review the frame, not to set the canvas up: the no-ledger notice folds
+     to one line until they open it. Decided once, when the panel opens: folding it when a row is picked later would
+     move the tree under the pointer, and the second click of a double-click would land on another row */
+  const [reviewing] = useState(() => new URLSearchParams(window.location.search).has('frame'))
+  const [ledgerOpen, setLedgerOpen] = useState<boolean | null>(null)
   const [failure, setFailure] = useState<StateFailure | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [name, setName] = useState('')
@@ -515,6 +521,7 @@ export function PagesPanel({ fill = false }: { fill?: boolean }) {
           : t('panels.pagesLostUnknown', { action: failure.action })
     : undefined
   const reloads = failure?.outcome.kind === 'changed' || failure?.outcome.kind === 'unknown'
+  const ledgerShown = ledgerOpen ?? !reviewing
 
   return (
     <div className={cn('flex flex-none flex-col', fill && 'min-h-0 flex-1')}>
@@ -524,32 +531,47 @@ export function PagesPanel({ fill = false }: { fill?: boolean }) {
         </span>
         {!readOnly && addPage}
       </div>
-      {(stateStatus !== 'ready' || !connected) && (
+      {(stateStatus === 'error' || !connected) && (
         <div className="px-3.5 pb-2">
           <PanelState
-            status={stateStatus}
+            status={stateStatus === 'error' ? 'error' : 'ready'}
             offline={t('panels.pagesOffline')}
             error={failureText}
             onRetry={failure ? (reloads ? () => void reload() : () => void failure.retry()) : undefined}
             retryLabel={reloads ? t('panels.pagesReload') : undefined}
-            empty={
-              ledgerCandidate
-                ? {
-                    title: t('panels.pagesNoLedger'),
-                    hint: t('panels.pagesNoLedgerHint'),
-                    action: {
-                      label: t('panels.pagesMarkLedger', { name: ledgerCandidate.name }),
-                      onClick: () => void changeState('ledger', ledgerCandidate),
-                    },
-                  }
-                : undefined
-            }
           />
         </div>
       )}
+      {stateStatus === 'empty' && ledgerCandidate && (
+        <div className="px-2 pb-1">
+          <button
+            data-ledger-toggle
+            className="flex h-[27px] w-full items-center gap-1 rounded-[7px] px-2.5 text-left text-[12px] font-medium text-ink hover:bg-sub"
+            aria-expanded={ledgerShown}
+            onClick={() => setLedgerOpen(!ledgerShown)}
+          >
+            {ledgerShown ? <ChevronDownIcon className="size-3.5" /> : <ChevronRightIcon className="size-3.5" />}
+            <span className="min-w-0 flex-1 truncate">{t('panels.pagesNoLedger')}</span>
+          </button>
+          {ledgerShown && (
+            <div data-ledger-notice className="flex flex-col gap-1.5 px-2.5 pt-0.5 pb-1">
+              <Note size="sm">{t('panels.pagesNoLedgerHint')}</Note>
+              <Button
+                className="mt-1 self-start"
+                disabled={!connected}
+                onClick={() => void changeState('ledger', ledgerCandidate)}
+              >
+                {t('panels.pagesMarkLedger', { name: ledgerCandidate.name })}
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
       <div className={cn('overflow-y-auto px-2 pb-1', fill ? 'min-h-0 flex-1' : 'max-h-[30vh]')}>{list}</div>
-      {canWrite && selectedIds.length > 0 && pages.length > 1 && (
-        /* the canvas shortcuts listen on window: ⌫ would delete the frames
+      {canWrite && pages.length > 1 && (
+        /* always in its place, disabled until something is picked: appearing on a pick moved the frame tree under the
+           pointer, so the second click of a double-click landed on another row.
+           The canvas shortcuts listen on window: ⌫ would delete the frames
            being moved and typed letters would switch tools, so the picker's
            keys stop here; React bubbles the portalled list's keys through this
            div too, before the native event reaches window */

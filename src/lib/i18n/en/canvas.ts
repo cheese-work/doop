@@ -85,6 +85,8 @@ export const canvas = {
 
   /* side rail */
   canvasPanels: 'Canvas panels',
+  inspectDesignCode: 'Design / Code',
+  inspectNothing: 'Design / Code — select a frame first',
   inspectFrame: 'Inspect frame',
   pageSettings: 'Page settings',
   help: 'Help',
@@ -266,4 +268,13 @@ export const canvas = {
   errStartInstall: 'could not start the GitHub install',
   errConnectRepo: 'could not connect the repository',
   errAnalysis: 'repository analysis failed',
+  panelsMenu: 'Panels',
+  panelsMenuLabel: 'Panels: show or hide Layers, Inspect and Agents',
+  panelsCaption: 'Show beside the canvas',
+  panelsLayers: 'Layers',
+  panelsInspect: 'Inspect (Design / Code)',
+  panelsAgents: 'Agents & Comments',
+  panelsFocusCompose: 'Focus Compose',
+  panelsFocusComposeHint: 'Hide both sides and fit the Compose frame',
+  panelsShowAll: 'Show all panels',
 } as const

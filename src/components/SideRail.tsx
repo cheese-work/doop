@@ -208,10 +208,30 @@ export function PanelTabButtons({
 }
 
 /** The phone-sized island of those buttons, in the top-right corner under the bar. */
-export function MobilePanelTabs({ onOpen }: { onOpen: (tab: PanelTab) => void }) {
+export function MobilePanelTabs({
+  onOpen,
+  inspect,
+}: {
+  onOpen: (tab: PanelTab) => void
+  /** Design / Code for the selected frame: always shown, so the way to it is visible before anything is picked */
+  inspect?: { available: boolean; open: boolean; onToggle: () => void }
+}) {
   const t = useT()
   return (
     <Toolbar aria-label={t('canvas.canvasPanels')} className={cn(island, 'top-2 right-2')}>
+      {inspect && (
+        <ToolbarControl
+          side="bottom"
+          data-mobile-inspect=""
+          label={inspect.available ? t('canvas.inspectDesignCode') : t('canvas.inspectNothing')}
+          aria-pressed={inspect.open}
+          disabled={!inspect.available}
+          onClick={inspect.onToggle}
+        >
+          <SlidersIcon />
+          {inspect.available && !inspect.open && <ToolbarDot className="bg-brand" />}
+        </ToolbarControl>
+      )}
       <PanelTabButtons onOpen={onOpen} tooltipSide="bottom" />
     </Toolbar>
   )

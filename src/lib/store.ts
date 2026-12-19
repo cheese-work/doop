@@ -51,7 +51,7 @@ export type ComposerSend =
   | { canvasId: string; status: 'sent'; at: number }
   | { canvasId: string; status: 'error'; message: string; at: number }
 
-interface State {
+export interface State {
   canvas: Canvas | null
   presences: Record<string, Presence>
   cursors: Record<string, { x: number; y: number }>
@@ -145,6 +145,9 @@ interface State {
   outlines: boolean
   /** the Insert Mounted Screen picker (CHE-12926) is open */
   mountPickerOpen: boolean
+  /** the External Renderer dialog is open: asked for from the bar, the phone's actions sheet or a mounted frame's
+   *  render source */
+  externalRendererOpen: boolean
   /** ⌥L asks the Layers panel to fold every row; it watches the stamp */
   layersCollapseAt: number
   connected: boolean
@@ -190,7 +193,14 @@ interface State {
   allowanceVersion: number
   /** a request for the Stage to glide the camera to a frame — the prompt bar
    *  raises it so a first deliverable streams in on-screen, never off-canvas */
-  flyTo: { frameId: string; at: number; focus?: boolean } | { point: { x: number; y: number }; at: number } | null
+  flyTo:
+    | { frameId: string; at: number; focus?: boolean }
+    | { point: { x: number; y: number }; at: number }
+    | { view: Viewport; at: number }
+    | null
+  /** a Focus onto the frame showing the same screen (src/lib/mountScreens.ts) left the camera somewhere else:
+   *  where it was, for the Back chip */
+  screenBack: { view: Viewport; fromFrameId: string; toFrameId: string } | null
   /** a request for the frame holding this comment thread to open its pin —
    *  the Comments panel raises it; the FrameView that owns the root consumes it */
   threadRequest: { id: string; at: number } | null
@@ -271,6 +281,10 @@ interface State {
   requestFocusFrame(frameId: string): void
   /** glide the camera to a world point at the current zoom (a peer's cursor) */
   requestFlyToPoint(x: number, y: number): void
+  /** glide to the frame `toFrameId` shows the same screen as `fromFrameId`, keeping the camera for Back */
+  focusSameScreen(fromFrameId: string, toFrameId: string): void
+  /** glide back to where the camera was before that Focus, or just drop the chip */
+  screenFocusBack(glide: boolean): void
   /** open the pin of this comment thread on its frame (the Comments panel) */
   requestOpenThread(commentId: string): void
   /** the owning frame has opened the thread */
@@ -330,6 +344,7 @@ interface State {
   toggleViewOption(name: ViewOption): void
   toggleOutlines(): void
   setMountPickerOpen(open: boolean): void
+  setExternalRendererOpen(open: boolean): void
   requestCollapseLayers(): void
   selectGuide(id: string | null): void
   /** add or move (guide set) or remove (null) a ruler guide on the open canvas */
@@ -392,6 +407,7 @@ export const useStore = create<State>((set, get) => ({
   limitWall: false,
   allowanceVersion: 0,
   flyTo: null,
+  screenBack: null,
   threadRequest: null,
   composerFocusAt: 0,
   composerDrafts: {},
@@ -425,6 +441,7 @@ export const useStore = create<State>((set, get) => ({
   selectedGuideId: null,
   outlines: false,
   mountPickerOpen: false,
+  externalRendererOpen: false,
   layersCollapseAt: 0,
   connected: false,
   roomJoin: 0,
@@ -459,6 +476,8 @@ export const useStore = create<State>((set, get) => ({
         externalRendererThemeModeValue: sameCanvas ? s.externalRendererThemeModeValue : 'light',
         mountFrames: sameCanvas ? s.mountFrames : {},
         externalRendererStatus: sameCanvas ? s.externalRendererStatus : 'idle',
+        externalRendererOpen: sameCanvas ? s.externalRendererOpen : false,
+        screenBack: sameCanvas ? s.screenBack : null,
         externalRendererMessage: sameCanvas ? s.externalRendererMessage : null,
         externalRendererFrameId: sameCanvas ? s.externalRendererFrameId : null,
         externalRendererFrameIds: sameCanvas ? s.externalRendererFrameIds : [],
@@ -740,6 +759,17 @@ export const useStore = create<State>((set, get) => ({
     set({ flyTo: { frameId, at: Date.now(), focus: true } })
   },
   requestFlyToPoint: (x, y) => set({ flyTo: { point: { x, y }, at: Date.now() } }),
+  focusSameScreen: (fromFrameId, toFrameId) => {
+    const s = get()
+    /* a second Focus before Back keeps the first place to come back to */
+    const view = s.screenBack?.view ?? s.viewport
+    set({ screenBack: { view, fromFrameId, toFrameId }, flyTo: { frameId: toFrameId, at: Date.now(), focus: true } })
+  },
+  screenFocusBack: (glide) => {
+    const back = get().screenBack
+    if (!back) return
+    set(glide ? { screenBack: null, flyTo: { view: back.view, at: Date.now() } } : { screenBack: null })
+  },
   requestOpenThread: (id) => set({ threadRequest: { id, at: Date.now() } }),
   clearThreadRequest: () => set({ threadRequest: null }),
   requestComposerFocus: () => set({ composerFocusAt: Date.now() }),
@@ -913,6 +943,7 @@ export const useStore = create<State>((set, get) => ({
       return { outlines: !s.outlines }
     }),
   setMountPickerOpen: (mountPickerOpen) => set({ mountPickerOpen }),
+  setExternalRendererOpen: (externalRendererOpen) => set({ externalRendererOpen }),
   requestCollapseLayers: () => set({ layersCollapseAt: Date.now() }),
   toggleViewOption: (name) =>
     set((s) => {

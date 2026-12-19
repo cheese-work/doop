@@ -85,6 +85,8 @@ export const canvas: Catalog['canvas'] = {
   canvasActivity: 'Atividade do canvas',
 
   canvasPanels: 'Painéis do canvas',
+  inspectDesignCode: 'Design / Código',
+  inspectNothing: 'Design / Código — selecione um frame primeiro',
   inspectFrame: 'Inspecionar frame',
   pageSettings: 'Configurações da página',
   help: 'Ajuda',
@@ -257,4 +259,13 @@ export const canvas: Catalog['canvas'] = {
   errStartInstall: 'não foi possível iniciar a instalação do GitHub',
   errConnectRepo: 'não foi possível conectar o repositório',
   errAnalysis: 'a análise do repositório falhou',
+  panelsMenu: 'Painéis',
+  panelsMenuLabel: 'Painéis: mostrar ou ocultar Camadas, Inspecionar e Agentes',
+  panelsCaption: 'Mostrar ao lado do canvas',
+  panelsLayers: 'Camadas',
+  panelsInspect: 'Inspecionar (Design / Código)',
+  panelsAgents: 'Agentes e comentários',
+  panelsFocusCompose: 'Foco no Compose',
+  panelsFocusComposeHint: 'Ocultar os dois lados e enquadrar o frame Compose',
+  panelsShowAll: 'Mostrar todos os painéis',
 }

@@ -195,6 +195,35 @@ export interface MountSource {
 
 export type MountSourceStatus = 'idle' | 'applying' | 'applied' | 'error'
 
+/** A sample state a mount names for its screen (`mount:ready.sessionPresets`): sent back as is with `host:setSession`. */
+export interface MountSessionPreset {
+  label: string
+  session: string
+}
+
+const MAX_SESSION_PRESETS = 20
+const MAX_PRESET_LABEL = 60
+
+export function parseSessionPresets(v: unknown): MountSessionPreset[] {
+  if (!Array.isArray(v)) return []
+  const out: MountSessionPreset[] = []
+  for (const p of v.slice(0, MAX_SESSION_PRESETS)) {
+    if (!isObj(p) || typeof p.label !== 'string' || typeof p.session !== 'string') continue
+    const label = p.label.trim().slice(0, MAX_PRESET_LABEL)
+    if (!label || p.session.length > MAX_MOUNT_SESSION_CHARS) continue
+    out.push({ label, session: p.session })
+  }
+  return out
+}
+
+function parseUnavailable(v: unknown): { code: string; message: string } | null {
+  if (!isObj(v)) return null
+  const code = typeof v.code === 'string' ? v.code.slice(0, 100) : 'UNAVAILABLE'
+  const message =
+    typeof v.message === 'string' && v.message.trim() ? v.message.trim().slice(0, 500) : 'This screen cannot draw here.'
+  return { code, message }
+}
+
 export interface MountFrameState {
   url: string
   ready: boolean
@@ -239,6 +268,10 @@ export interface MountFrameState {
   liveEdited: boolean
   /** the interaction session the mount last reported (capability `session`, shared/mountSession.ts); null until it reports, and again after a reload */
   session: string | null
+  /** the screen the mount starts on (`mount:ready`'s `preview`), and the one it shows now (`mount:screen`):
+   *  src/lib/mountScreens.ts matches them across frames */
+  startScreen: string | null
+  screen: string | null
 }
 
 export type MountToHost =
@@ -252,8 +285,14 @@ export type MountToHost =
       playback?: MountPlaybackState
       stackCatalog?: MountStackCatalog
       components?: MountComponent[]
+      /** capability `session`: named sample states a preview can offer and reset to (never real data) */
+      sessionPresets?: MountSessionPreset[]
+      /** the page cannot draw (no WebGL 2, say): it answers the host but shows only why */
+      unavailable?: { code: string; message: string }
     }
   | { type: 'mount:state'; components?: MountComponent[] }
+  /** the screen the mount moved to (a tap that navigated); `label` is its human name */
+  | { type: 'mount:screen'; preview: string; label?: string }
   /** capability `session`: what the screen shows in this client right now, opaque to the host */
   | { type: 'mount:session'; session: string }
   | ({ type: 'mount:source' } & MountSource)
@@ -689,6 +728,9 @@ function parsePlaybackState(v: unknown): MountPlaybackState | null {
 }
 
 /** A mount → host envelope, or null when it is not a well-formed `doop-mount/v1` message. */
+/** a screen id or label longer than this is not one */
+const MAX_SCREEN_CHARS = 200
+
 export function parseMountMessage(data: unknown): MountToHost | null {
   if (!isObj(data) || data.protocol !== MOUNT_PROTOCOL || typeof data.type !== 'string') return null
   switch (data.type) {
@@ -700,6 +742,8 @@ export function parseMountMessage(data: unknown): MountToHost | null {
       const playback = data.playback === undefined ? null : parsePlaybackState(data.playback)
       const stackCatalog = data.stackCatalog === undefined ? null : parseStackCatalog(data.stackCatalog)
       const components = parseMountComponents(data.components)
+      const sessionPresets = parseSessionPresets(data.sessionPresets)
+      const unavailable = parseUnavailable(data.unavailable)
       return {
         type: 'mount:ready',
         preview: typeof data.preview === 'string' ? data.preview : '',
@@ -710,6 +754,8 @@ export function parseMountMessage(data: unknown): MountToHost | null {
         ...(playback ? { playback } : {}),
         ...(stackCatalog ? { stackCatalog } : {}),
         ...(components ? { components } : {}),
+        ...(sessionPresets.length > 0 ? { sessionPresets } : {}),
+        ...(unavailable ? { unavailable } : {}),
       }
     }
     case 'mount:snapshot': {
@@ -753,6 +799,12 @@ export function parseMountMessage(data: unknown): MountToHost | null {
     case 'mount:state': {
       const components = parseMountComponents(data.components)
       return { type: 'mount:state', ...(components ? { components } : {}) }
+    }
+    case 'mount:screen': {
+      if (typeof data.preview !== 'string' || !data.preview || data.preview.length > MAX_SCREEN_CHARS) return null
+      const label =
+        typeof data.label === 'string' && data.label && data.label.length <= MAX_SCREEN_CHARS ? data.label : undefined
+      return { type: 'mount:screen', preview: data.preview, ...(label ? { label } : {}) }
     }
     case 'mount:session': {
       if (typeof data.session !== 'string' || data.session.length > MAX_MOUNT_SESSION_CHARS) return null
@@ -880,6 +932,8 @@ export function emptyMountState(url: string): MountFrameState {
     inlineEdit: null,
     components: [],
     session: null,
+    startScreen: null,
+    screen: null,
     highlightComponentId: null,
     componentId: null,
     appliedCrop: null,
@@ -1820,6 +1874,8 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         liveEdited: false,
         /* a new document starts from its initial session; it reports that next */
         session: null,
+        startScreen: msg.preview || null,
+        screen: msg.preview || null,
         badge: msg.badge ?? null,
         capabilities: msg.capabilities ?? [],
         stackCatalog: msg.stackCatalog ?? null,
@@ -1842,6 +1898,9 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
     }
     case 'mount:state':
       if (msg.components) store.patchMountFrame(frameId, withComponents(st, msg.components))
+      return
+    case 'mount:screen':
+      if (st.screen !== msg.preview) store.patchMountFrame(frameId, { screen: msg.preview })
       return
     case 'mount:session':
       if (st.capabilities.includes('session') && st.session !== msg.session)
