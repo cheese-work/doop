@@ -189,6 +189,7 @@ import { customAgentsRouter } from './customAgentRoutes.ts'
 import { activeAgentTasks } from '../shared/agentActivity.ts'
 import { colorFor } from '../shared/types.ts'
 import { isPeerViewport } from '../shared/viewport.ts'
+import { isMountSession, isMountSessionFrameId, withMountSession } from '../shared/mountSession.ts'
 import { exportScaleSuffix, fitExportScale, parseExportScale } from '../shared/exportScale.ts'
 import { emailShare } from './canvasShares.ts'
 import * as userEvents from './userEvents.ts'
@@ -4145,6 +4146,15 @@ wss.on('connection', (ws, upgradeReq) => {
         broadcast(
           canvasId,
           { type: 'viewport', clientId: presence.clientId, viewport: msg.viewport },
+          presence.clientId,
+        )
+        break
+      case 'mountSession':
+        if (!isMountSessionFrameId(msg.frameId) || !isMountSession(msg.session)) break
+        presence.mountSessions = withMountSession(presence.mountSessions, msg.frameId, msg.session)
+        broadcast(
+          canvasId,
+          { type: 'mountSession', clientId: presence.clientId, frameId: msg.frameId, session: msg.session },
           presence.clientId,
         )
         break
