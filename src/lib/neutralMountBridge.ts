@@ -121,6 +121,7 @@ export interface MountProp {
   max?: number
   options?: string[]
   editable: boolean
+  unavailable?: boolean
   refuseReason?: string
   /** the span of a slider track; a typed value may go past it */
   sliderMin?: number
@@ -462,6 +463,7 @@ function parseProp(v: unknown): MountProp | null {
     value: v.value,
     editable: v.editable === true,
   }
+  if (v.unavailable === true) prop.unavailable = true
   if (typeof v.unit === 'string') prop.unit = v.unit
   if (num(v.min)) prop.min = v.min
   if (num(v.max)) prop.max = v.max
@@ -1580,7 +1582,7 @@ export function reorderMountStack(frameId: string, nodeId: string, itemIds: stri
   const node = findMountNode(useStore.getState().mountFrames[frameId]?.nodes ?? [], nodeId)
   const current = node?.stack ?? []
   if (!node || itemIds.length !== current.length || new Set(itemIds).size !== current.length) return false
-  if (current.some((item) => !itemIds.includes(item.id))) return false
+  if (current.some((item) => !item.editable || !itemIds.includes(item.id))) return false
   const byId = new Map(current.map((item) => [item.id, item]))
   applyOptimisticStack(frameId, nodeId, () => itemIds.map((id) => byId.get(id)!).filter(Boolean))
   return sendToMount(frameId, { type: 'host:reorderStack', nodeId, itemIds })

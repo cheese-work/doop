@@ -328,6 +328,18 @@ function PropControl({
     }
   }
   const testid = `mount-prop-${id}`
+  if (prop.unavailable) {
+    return (
+      <span
+        data-testid={testid}
+        data-unavailable="true"
+        title={shown}
+        className="flex h-6 min-w-0 flex-1 items-center truncate rounded-control border border-dashed border-line bg-sub/60 px-2 text-caption italic text-ink-faint"
+      >
+        {shown}
+      </span>
+    )
+  }
   if (prop.kind === 'select' && isSizingMode(id, prop)) {
     return (
       <div
@@ -730,6 +742,18 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   )
 }
 
+const UNKEYED_SINGLE_STACK_ARGS = new Set(['value', 'all', 'size', 'shape', 'alignment', 'color', 'brush'])
+
+function formatStackArgs(name: string, args: Record<string, unknown>): string {
+  const entries = Object.entries(args)
+  if (entries.length === 0) return ''
+  if (entries.length === 1) {
+    const [k, v] = entries[0]!
+    if (k === name || UNKEYED_SINGLE_STACK_ARGS.has(k)) return `(${String(v)})`
+  }
+  return `(${entries.map(([k, v]) => `${k}=${String(v)}`).join(', ')})`
+}
+
 function StackSection({
   frameId,
   node,
@@ -749,6 +773,7 @@ function StackSection({
   const picker = useRef<HTMLDivElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const items = node.stack ?? []
+  const canReorder = items.length > 1 && items.every((entry) => entry.editable)
   const catalogItems = catalog?.items ?? []
   const filtered = catalogItems.filter((item) =>
     `${item.name} ${item.summary ?? ''} ${item.sourceRef ?? ''}`.toLowerCase().includes(query.trim().toLowerCase()),
@@ -820,17 +845,19 @@ function StackSection({
               <div
                 key={item.id}
                 data-testid={`mount-stack-item-${item.id}`}
-                draggable={items.length > 1}
+                draggable={canReorder}
                 onDragStart={(event) => {
+                  if (!canReorder) return
                   setDraggedId(item.id)
                   event.dataTransfer.effectAllowed = 'move'
                   event.dataTransfer.setData('text/plain', item.id)
                 }}
                 onDragEnd={() => setDraggedId(null)}
                 onDragOver={(event) => {
-                  if (draggedId && draggedId !== item.id) event.preventDefault()
+                  if (canReorder && draggedId && draggedId !== item.id) event.preventDefault()
                 }}
                 onDrop={(event) => {
+                  if (!canReorder) return
                   event.preventDefault()
                   const sourceId = draggedId || event.dataTransfer.getData('text/plain')
                   const from = items.findIndex((candidate) => candidate.id === sourceId)
@@ -839,16 +866,23 @@ function StackSection({
                 }}
                 className={`flex min-w-0 items-center gap-1 rounded-control border border-line-soft bg-sub px-1.5 py-1 ${draggedId === item.id ? 'opacity-50' : ''}`}
               >
-                <span aria-hidden="true" className="cursor-grab select-none px-1 text-ink-faint">
-                  ⠿
+                <span
+                  aria-hidden="true"
+                  className={
+                    canReorder
+                      ? 'cursor-grab select-none px-1 text-ink-faint'
+                      : 'select-none px-1 text-micro tabular-nums text-ink-faint'
+                  }
+                >
+                  {canReorder ? '⠿' : `${index + 1}.`}
                 </span>
                 <span
                   data-testid={`mount-stack-chip-${item.id}`}
                   className={`min-w-0 flex-1 truncate text-caption ${item.enabled ? 'text-ink' : 'text-ink-faint line-through'}`}
-                  title={item.sourceRef ?? undefined}
+                  title={item.sourceRef ?? `${item.name}${formatStackArgs(item.name, item.args)}`}
                 >
                   {item.name}
-                  {Object.values(item.args).length ? `(${Object.values(item.args).join(', ')})` : ''}
+                  {formatStackArgs(item.name, item.args)}
                 </span>
                 {item.category === 'custom' && (
                   <span
@@ -865,7 +899,7 @@ function StackSection({
                   size="icon-sm"
                   aria-label={`Move ${item.name} up`}
                   title="Move up"
-                  disabled={index === 0}
+                  disabled={!canReorder || index === 0}
                   onClick={() => ordered(index, index - 1)}
                 >
                   <ArrowUpIcon size={12} />
@@ -876,7 +910,7 @@ function StackSection({
                   size="icon-sm"
                   aria-label={`Move ${item.name} down`}
                   title="Move down"
-                  disabled={index === items.length - 1}
+                  disabled={!canReorder || index === items.length - 1}
                   onClick={() => ordered(index, index + 1)}
                 >
                   <ArrowDownIcon size={12} />
