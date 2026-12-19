@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { MountInspector } from '../src/components/MountInspector'
 import { useMountDrafts } from '../src/lib/mountDrafts'
+import { resetMountInspectorScrollForTests, type MountInspectorTab } from '../src/lib/mountInspectorView'
 import {
   MOUNT_PROTOCOL,
   applyMountMessage,
@@ -99,6 +100,7 @@ describe('RC-61 Code highlights Kotlin syntax safely while preserving editor sem
     act(() => root.unmount())
     container.remove()
     useMountDrafts.getState().reset()
+    resetMountInspectorScrollForTests()
   })
 
   const renderCode = async (sourceOver: Record<string, unknown> = {}) => {
@@ -214,5 +216,196 @@ describe('RC-61 Code highlights Kotlin syntax safely while preserving editor sem
     await renderCode({ content: hugeKotlin, highlightRange: null, highlightLine: 1 })
     expect(q('[data-testid="mount-source-code"]')).toBeNull()
     expect(q<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')!.value).toBe(hugeKotlin)
+  })
+
+  it('preserves Kotlin syntax, D7->line 50->D3->D7, RC-60 Design props, scroll sync, drafts and file switch in unified Inspector', async () => {
+    const longKotlin = [
+      ...KOTLIN_SAMPLE.split('\n'),
+      ...Array.from({ length: 42 }, (_, i) => `  val row${i + 19} = "line-${i + 19}-${'z'.repeat(80)}" // r${i + 19}`),
+    ].join('\n')
+    const d7Node: MountNode = {
+      ...makeNode('DailyCheckin.D7'),
+      props: {
+        fill: {
+          kind: 'text',
+          group: 'visual',
+          label: 'Fill',
+          value: 'Unavailable (LinearGradient)',
+          editable: false,
+          unavailable: true,
+        },
+      },
+      stack: [
+        {
+          id: 'm1',
+          catalogId: 'padding',
+          name: 'padding',
+          category: 'standard',
+          args: { all: '12.dp' },
+          enabled: true,
+          editable: false,
+        },
+        {
+          id: 'm2',
+          catalogId: 'background',
+          name: 'background',
+          category: 'standard',
+          args: { color: '#FFF' },
+          enabled: true,
+          editable: false,
+        },
+      ],
+    }
+    const d3Node = makeNode('DailyCheckin.D3')
+    useStore.setState({
+      mountFrames: {
+        f1: {
+          ...emptyMountState('https://x.test'),
+          ready: true,
+          revision: 1,
+          nodes: [d3Node, d7Node],
+          selectedId: d7Node.id,
+          selectedNode: d7Node,
+        },
+      },
+    })
+
+    let currentTab: MountInspectorTab = 'design'
+    let currentNodeId = d7Node.id
+    const rerender = async () => {
+      await act(async () =>
+        root.render(
+          <TooltipProvider>
+            <MountInspector
+              frameId="f1"
+              nodeId={currentNodeId}
+              onClose={() => {}}
+              tab={currentTab}
+              onTabChange={(next) => {
+                currentTab = next
+              }}
+            />
+          </TooltipProvider>,
+        ),
+      )
+    }
+
+    await rerender()
+    /* RC-60 Design tab: unavailable prop + numbered read-only modifier stack remain intact */
+    expect(q('[data-testid="mount-prop-fill"]')?.getAttribute('data-unavailable')).toBe('true')
+    expect(q('[data-testid="mount-stack-item-m1"]')?.textContent).toContain('1.')
+    expect(q('[data-testid="mount-stack-item-m2"]')?.textContent).toContain('2.')
+
+    /* Switch to Code tab with Kotlin source & RC-59 range on D7 */
+    currentTab = 'code'
+    await rerender()
+    await act(async () =>
+      applyMountMessage(
+        'f1',
+        reply({
+          content: longKotlin,
+          readOnly: false,
+          nodeId: d7Node.id,
+          highlightLine: 4,
+          highlightRange: { startLine: 4, startColumn: 1, endLine: 17, endColumn: 1 },
+        }),
+      ),
+    )
+    expect(q('[data-testid="mount-source-code"]')?.getAttribute('data-highlighted')).toBe('kotlin')
+    expect(q('[data-testid="mount-source-highlight"]')?.getAttribute('data-start')).toBe('4')
+    expect(q('[data-testid="mount-source-highlight"]')?.getAttribute('data-end')).toBe('17')
+
+    /* RC-59 caret sequence: D7 -> line 50 -> D3 -> D7 restores D7's owning range, not line 50 */
+    const area1 = q<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')!
+    const line50Offset = longKotlin.indexOf('val row50')
+    await act(async () => {
+      area1.selectionStart = line50Offset
+      area1.selectionEnd = line50Offset
+      area1.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+    expect(q('[data-testid="mount-source-highlight"]')?.getAttribute('data-start')).toBe('50')
+    expect(q('[data-testid="mount-source-highlight"]')?.getAttribute('data-end')).toBe('50')
+
+    currentNodeId = d3Node.id
+    useStore.getState().patchMountFrame('f1', { selectedId: d3Node.id, selectedNode: d3Node })
+    await rerender()
+    await act(async () =>
+      applyMountMessage(
+        'f1',
+        reply({
+          content: longKotlin,
+          readOnly: false,
+          nodeId: d3Node.id,
+          highlightLine: 25,
+          highlightRange: { startLine: 25, startColumn: 1, endLine: 31, endColumn: 1 },
+        }),
+      ),
+    )
+    expect(q('[data-testid="mount-source-highlight"]')?.getAttribute('data-start')).toBe('25')
+    expect(q('[data-testid="mount-source-highlight"]')?.getAttribute('data-end')).toBe('31')
+
+    currentNodeId = d7Node.id
+    useStore.getState().patchMountFrame('f1', { selectedId: d7Node.id, selectedNode: d7Node })
+    await rerender()
+    await act(async () =>
+      applyMountMessage(
+        'f1',
+        reply({
+          content: longKotlin,
+          readOnly: false,
+          nodeId: d7Node.id,
+          highlightLine: 4,
+          highlightRange: { startLine: 4, startColumn: 1, endLine: 17, endColumn: 1 },
+        }),
+      ),
+    )
+    expect(q('[data-testid="mount-source-highlight"]')?.getAttribute('data-start')).toBe('4')
+    expect(q('[data-testid="mount-source-highlight"]')?.getAttribute('data-end')).toBe('17')
+
+    /* RC-62 unified Inspector: scroll + unsent Kotlin draft survive Code -> Design -> Code with synced backdrop */
+    const draftText = `// unified-draft\n${longKotlin}`
+    await act(async () => useMountDrafts.getState().setSourceDraft('f1', 'DailyCheckinClean.kt', draftText))
+    const area2 = q<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')!
+    await act(async () => {
+      area2.scrollTop = 96
+      area2.scrollLeft = 120
+      area2.dispatchEvent(new Event('scroll'))
+    })
+    currentTab = 'design'
+    await rerender()
+    expect(q('[data-testid="mount-source-editor"]')).toBeNull()
+    expect(q('[data-testid="mount-tab-code-dirty"]')).not.toBeNull()
+
+    currentTab = 'code'
+    await rerender()
+    const restoredArea = q<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')!
+    const restoredCode = q<HTMLElement>('[data-testid="mount-source-code"]')!
+    const restoredGutter = q<HTMLElement>('[data-testid="mount-source-gutter"] > div')!
+    expect(restoredArea.value).toBe(draftText)
+    expect(restoredCode.getAttribute('data-highlighted')).toBe('kotlin')
+    expect(restoredCode.textContent).toBe(draftText)
+    expect(restoredArea.scrollTop).toBe(96)
+    expect(restoredArea.scrollLeft).toBe(120)
+    expect(restoredCode.style.transform).toBe('translate(-120px, -96px)')
+    expect(restoredGutter.style.transform).toBe('translateY(-96px)')
+
+    /* File change clears stale scroll and updates highlighting cleanly */
+    await act(async () =>
+      applyMountMessage(
+        'f1',
+        reply({
+          filePath: 'SecondScreen.kt',
+          content: 'package demo.second\n@Composable\nfun SecondScreen() = Unit\n',
+          sha256: 'sha-k2',
+          readOnly: true,
+          nodeId: d7Node.id,
+          highlightLine: 2,
+          highlightRange: { startLine: 2, startColumn: 1, endLine: 3, endColumn: 1 },
+        }),
+      ),
+    )
+    expect(q('[data-testid="mount-source-path"]')?.textContent).toBe('SecondScreen.kt:2–3')
+    expect(q('[data-testid="mount-source-code"]')?.textContent).toContain('fun SecondScreen()')
+    expect(q<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')!.scrollTop).toBe(0)
   })
 })
