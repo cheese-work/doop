@@ -13,10 +13,12 @@ import { useStore } from '../lib/store'
 import {
   cancelMountInlineTextEdit,
   commitMountInlineTextEdit,
+  computeCanvasScaleCompensation,
   detectMountUrl,
   emptyMountState,
   findMountNode,
   installMountBridge,
+  registerMountCanvasSync,
   registerMountWindow,
   requestMountSnapshot,
   resetMountForReload,
@@ -1130,6 +1132,7 @@ export function NeutralMountFrame({
   const hasViewportCrop = useStore((s) => s.mountFrames[frameId]?.capabilities.includes('viewportCrop') ?? false)
   /* the crop the mount was last told to draw (written only by the bridge's crop controller) */
   const appliedCrop = useStore((s) => s.mountFrames[frameId]?.appliedCrop ?? null)
+  const pendingCrop = useStore((s) => s.mountFrames[frameId]?.pendingCrop ?? null)
   /* the crop budget has no room for this frame: it shows server tiles again until room frees */
   const cropDenied = useStore((s) => s.mountFrames[frameId]?.cropDenied ?? false)
   const isPaused = useStore((s) => s.mountFrames[frameId]?.playback.paused ?? false)
@@ -1341,6 +1344,14 @@ export function NeutralMountFrame({
     },
     [frameId, register],
   )
+  /* RC-52: under a live crop the viewport paints the mount page's background (same-origin; else white), so an edge a
+     zoom out exposes before any backdrop exists shows that colour, never the bare canvas */
+  const [mountPaper, setMountPaper] = useState('white')
+  useEffect(() => {
+    const doc = ready ? iframeElRef.current?.contentDocument : null
+    const bg = doc?.body ? doc.defaultView?.getComputedStyle(doc.body).backgroundColor : undefined
+    if (bg && bg !== 'rgba(0, 0, 0, 0)') setMountPaper(bg)
+  }, [ready])
   const [rawPortalTileActive, setPortalTileActive] = useState(false)
   const isHtmlVectorMount = /\.html(?:$|\?)/i.test(url) && FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY
   /* Prefer the live client crop whenever this desktop iframe can take it: sharp from 100% to 1600% with animation and
@@ -1357,6 +1368,10 @@ export function NeutralMountFrame({
     !isHtmlVectorMount
   useLiveClientCrop(frameId, surface, x, y, width, height, useLiveClientCropActive)
   const crop = useLiveClientCropActive ? appliedCrop : null
+  /* the crop on its way to the mount (RC-52): the iframe grows to fit it too, outside the wrapper/viewport clip, while
+     canvas scale compensation keeps the active bitmap unstretched. Never from 100%: uncropped, the mount lays out at its
+     window size (RC-93) */
+  const nextCrop = crop ? pendingCrop : null
   const minStaticTileZoom = constrainedWebKit
     ? STATIC_TILE_FROM_ZOOM_CONSTRAINED
     : hasPlayback && !isPaused
@@ -1385,22 +1400,40 @@ export function NeutralMountFrame({
      brings it back to the frame's box. CSS `zoom` scales `left`/`top` too, so the position sits on the wrapper and
      `zoom` on the iframe, never both on one element. */
   const counter = layoutZoom && !isHtmlVectorMount ? counterZoom(layoutZoom) : null
-  const iframeStyle: CSSProperties = crop
-    ? {
-        width: Math.round(crop.width * crop.scale),
-        height: Math.round(crop.height * crop.scale),
-        ...(counter !== null ? { zoom: counter } : null),
-        transform: `scale(${(layoutZoom && !isHtmlVectorMount ? layoutZoom : 1) / crop.scale})`,
-        transformOrigin: '0 0',
-        ...style,
-      }
-    : {
-        width,
-        height,
-        ...(counter !== null ? { zoom: counter, transform: `scale(${layoutZoom})` } : null),
-        transformOrigin: '0 0',
-        ...style,
-      }
+  const baseW = crop ? Math.round(crop.width * crop.scale) : width
+  const baseH = crop ? Math.round(crop.height * crop.scale) : height
+  const iframeW = nextCrop ? Math.max(baseW, Math.round(nextCrop.width * nextCrop.scale)) : baseW
+  const iframeH = nextCrop ? Math.max(baseH, Math.round(nextCrop.height * nextCrop.scale)) : baseH
+  const baseScale = crop
+    ? (layoutZoom && !isHtmlVectorMount ? layoutZoom : 1) / crop.scale
+    : counter !== null
+      ? (layoutZoom ?? 1)
+      : 1
+  const hasBaseTransform = Boolean(crop || counter !== null)
+  useLayoutEffect(() => {
+    if (!register) return
+    const sync = () => {
+      const el = iframeElRef.current
+      if (!el) return
+      const { x: cx, y: cy } = crop ? computeCanvasScaleCompensation(el.contentWindow) : { x: 1, y: 1 }
+      const want =
+        cx === 1 && cy === 1
+          ? (style?.transform ?? (hasBaseTransform ? `scale(${baseScale})` : ''))
+          : `scale(${baseScale * cx}, ${baseScale * cy})`
+      if (el.style.transform !== want) el.style.transform = want
+    }
+    registerMountCanvasSync(frameId, sync)
+    sync()
+    return () => registerMountCanvasSync(frameId, null)
+  }, [register, frameId, baseScale, crop, hasBaseTransform, iframeH, iframeW, style?.transform])
+  const iframeStyle: CSSProperties = {
+    width: iframeW,
+    height: iframeH,
+    ...(counter !== null ? { zoom: counter } : null),
+    ...(hasBaseTransform ? { transform: `scale(${baseScale})` } : null),
+    transformOrigin: '0 0',
+    ...style,
+  }
   return (
     <>
       {/* always the iframe's parent, so the iframe never moves or reloads across selection or V/H tool switches.
@@ -1416,6 +1449,7 @@ export function NeutralMountFrame({
           width,
           height,
           overflow: 'hidden',
+          ...(crop ? { background: mountPaper } : null),
           ...(keepLiveIframe ? null : { pointerEvents: 'none' as const }),
           ...(portalTileActive ? { visibility: 'hidden' as const } : null),
         }}
