@@ -1,5 +1,14 @@
 import { useStore } from '../lib/store'
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import { mountDraftKey, mountSourceKey, useMountDrafts } from '../lib/mountDrafts'
 import { restoreMountInspectorScroll, saveMountInspectorScroll, syncCodeScroll } from '../lib/mountInspectorView'
 import {
@@ -30,14 +39,15 @@ import {
   shortFieldLabel,
 } from '../lib/mountInspectorLayout'
 import { cn } from '@/lib/utils'
+import { MAX_HIGHLIGHT_CHARS, isKotlinLanguage, tokenizeKotlin } from '../lib/codeSyntax'
 import { LayerKindIcon } from './LayerKindIcon'
-import { MountCodeEditor } from './MountCodeEditor'
 import { MountComponentDrillIn } from './MountComponents'
 import { popOutMountComponent } from '../lib/mountComponents'
 import { PanelBody, PanelClose, PanelHeader, PanelTab, PanelTabPanel, PanelTabs, PanelTabsRoot } from './ui/panel'
 import { Input } from './ui/input'
 import { NumberField, SelectField } from './ui/property-field'
 import { Button } from './ui/button'
+import { Textarea } from './ui/textarea'
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -463,6 +473,31 @@ function PropControl({
   )
 }
 
+const CODE_LINE_HEIGHT = 16
+const CODE_PAD = 6
+/* the textarea and the syntax layer under it must lay text out identically */
+const CODE_TEXT: CSSProperties = {
+  fontSize: 11,
+  lineHeight: `${CODE_LINE_HEIGHT}px`,
+  padding: `${CODE_PAD}px 8px`,
+  whiteSpace: 'pre',
+  tabSize: 2,
+  fontVariantLigatures: 'none',
+}
+
+/** Moves the gutter, the range band and the syntax layer with the textarea's scroll. */
+function syncCodeLayers(
+  el: HTMLTextAreaElement,
+  gutter: HTMLElement | null,
+  band: HTMLElement | null,
+  code: HTMLElement | null,
+) {
+  const shift = `translateY(${-el.scrollTop}px)`
+  if (gutter) gutter.style.transform = shift
+  if (band) band.style.transform = shift
+  if (code) code.style.transform = `translate(${-el.scrollLeft}px, ${-el.scrollTop}px)`
+}
+
 /** The mounted file, with synced line numbers, active line highlight, syntax coloring, and collapsible applied diff preview. */
 export function MountSourceEditor({ frameId }: { frameId: string }) {
   const source = useStore((s) => s.mountFrames[frameId]?.source ?? null)
@@ -472,6 +507,19 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   const message = useStore((s) => s.mountFrames[frameId]?.sourceMessage ?? null)
   const diff = useStore((s) => s.mountFrames[frameId]?.sourceDiff ?? null)
   const draft = useMountDrafts((s) => (source ? s.sources[mountSourceKey(frameId, source.filePath)] : undefined))
+  const area = useRef<HTMLTextAreaElement>(null)
+  const gutterInner = useRef<HTMLDivElement>(null)
+  const highlightTrack = useRef<HTMLDivElement>(null)
+  const codeLayer = useRef<HTMLPreElement>(null)
+  const shown = draft ?? source?.content ?? ''
+  const language = source?.language
+  const filePath = source?.filePath
+  /* RC-61: Kotlin only, and plain text past the size cap so huge files stay responsive */
+  const tokens = useMemo(
+    () => (isKotlinLanguage(language, filePath) && shown.length <= MAX_HIGHLIGHT_CHARS ? tokenizeKotlin(shown) : null),
+    [language, filePath, shown],
+  )
+  const highlighted = tokens !== null
   /* RC-59: the selected layer's whole owning call, and only when this answer is about that layer */
   const own = source !== null && (source.nodeId === undefined || source.nodeId === selectedId)
   const range = !own ? null : (source.highlightRange ?? null)
@@ -495,6 +543,19 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
     if (!source) requestMountSource(frameId, selectedId ? { nodeId: selectedId } : {})
   }, [frameId, selectedId, source])
 
+  useEffect(() => {
+    if (line && area.current) {
+      area.current.scrollTop = Math.max(0, (line - 3) * CODE_LINE_HEIGHT)
+      syncCodeLayers(area.current, gutterInner.current, highlightTrack.current, codeLayer.current)
+    }
+  }, [line, source?.filePath])
+
+  /* a syntax layer that mounts after a scroll starts where the textarea already is */
+  useEffect(() => {
+    if (highlighted && area.current)
+      syncCodeLayers(area.current, gutterInner.current, highlightTrack.current, codeLayer.current)
+  }, [highlighted])
+
   if (!source) {
     return (
       <div data-testid="mount-source-empty" className="px-3 py-3 text-caption text-ink-soft">
@@ -503,7 +564,6 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
     )
   }
 
-  const shown = draft ?? source.content
   const dirty = draft !== undefined && draft !== source.content
   const lineCount = Math.max(1, shown.split('\n').length)
   const clamp = (n: number) => Math.min(Math.max(1, n), lineCount)
@@ -511,6 +571,11 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   const mapped = line !== null && !dirty ? ([clamp(line), clamp(lastLine ?? line)] as const) : null
   const [activeLine, activeEnd] =
     cursorLine !== null ? [clamp(cursorLine), clamp(cursorLine)] : (mapped ?? [null, null])
+
+  const syncCursor = (el: HTMLTextAreaElement) => {
+    const pos = typeof el.selectionStart === 'number' ? el.selectionStart : 0
+    setCursor({ key: anchorKey, line: el.value.slice(0, pos).split('\n').length })
+  }
 
   return (
     <div data-testid="mount-source" className="flex h-full min-h-0 flex-col px-3 py-2.5">
@@ -530,19 +595,106 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
           {activeLine ? `:${activeLine}${activeEnd !== activeLine ? `–${activeEnd}` : ''}` : ''}
         </span>
       </div>
-      <MountCodeEditor
-        value={shown}
-        language={source.language}
-        filePath={source.filePath}
-        readOnly={source.readOnly}
-        activeLine={activeLine}
-        activeEnd={activeEnd}
-        scrollToLine={line}
-        scrollKey={source.filePath}
-        onChange={(next) => useMountDrafts.getState().setSourceDraft(frameId, source.filePath, next)}
-        onCursorLine={(nextLine) => setCursor({ key: anchorKey, line: nextLine })}
-        onEscape={() => useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)}
-      />
+      <div className="relative flex min-h-[380px] flex-1 overflow-hidden rounded-control border border-line-soft bg-sub">
+        <div
+          data-testid="mount-source-gutter"
+          aria-hidden="true"
+          className="flex-none select-none overflow-hidden border-r border-line-soft bg-paper-deep/50 text-right font-mono text-caption text-ink-faint"
+        >
+          <div
+            ref={gutterInner}
+            style={{
+              padding: `${CODE_PAD}px 6px`,
+              lineHeight: `${CODE_LINE_HEIGHT}px`,
+            }}
+          >
+            {Array.from({ length: lineCount }, (_, idx) => {
+              const num = idx + 1
+              const active = activeLine !== null && activeEnd !== null && num >= activeLine && num <= activeEnd
+              return (
+                <div
+                  key={num}
+                  data-testid="mount-source-line-number"
+                  data-line={num}
+                  data-active={active || undefined}
+                  className={active ? 'font-medium text-brand' : undefined}
+                >
+                  {num}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+        <div className="relative min-w-0 flex-1 overflow-hidden">
+          <div ref={highlightTrack} className="pointer-events-none absolute inset-x-0 top-0">
+            {activeLine && activeEnd && (
+              <div
+                data-testid="mount-source-highlight"
+                data-line={activeLine}
+                data-start={activeLine}
+                data-end={activeEnd}
+                className="pointer-events-none absolute inset-x-0 bg-brand/15"
+                style={{
+                  top: CODE_PAD + (activeLine - 1) * CODE_LINE_HEIGHT,
+                  height: (activeEnd - activeLine + 1) * CODE_LINE_HEIGHT,
+                }}
+              />
+            )}
+          </div>
+          {tokens && (
+            <pre
+              ref={codeLayer}
+              data-testid="mount-source-code"
+              data-highlighted="kotlin"
+              aria-hidden="true"
+              className="pointer-events-none absolute left-0 top-0 m-0 min-h-full min-w-full select-none font-mono text-ink"
+              style={CODE_TEXT}
+            >
+              {tokens.map((tok, idx) =>
+                tok.kind === 'plain' ? (
+                  tok.text
+                ) : (
+                  <span key={idx} data-token={tok.kind} style={{ color: `var(--syntax-${tok.kind})` }}>
+                    {tok.text}
+                  </span>
+                ),
+              )}
+            </pre>
+          )}
+          <Textarea
+            variant="bare"
+            ref={area}
+            data-testid="mount-source-editor"
+            data-language={source.language}
+            data-syntax={tokens ? 'kotlin' : 'plain'}
+            spellCheck={false}
+            wrap="off"
+            readOnly={source.readOnly}
+            value={shown}
+            onChange={(e) => {
+              useMountDrafts.getState().setSourceDraft(frameId, source.filePath, e.target.value)
+              syncCursor(e.currentTarget)
+            }}
+            onClick={(e) => syncCursor(e.currentTarget)}
+            onKeyUp={(e) => syncCursor(e.currentTarget)}
+            onSelect={(e) => syncCursor(e.currentTarget)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation()
+                useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
+              }
+            }}
+            onScroll={(e) =>
+              syncCodeLayers(e.currentTarget, gutterInner.current, highlightTrack.current, codeLayer.current)
+            }
+            className={cn(
+              'absolute inset-0 block h-full w-full resize-none font-mono text-caption md:text-caption',
+              tokens && 'selection:bg-brand/25 selection:text-transparent',
+            )}
+            style={tokens ? { ...CODE_TEXT, color: 'transparent', caretColor: 'var(--ink)' } : CODE_TEXT}
+          />
+        </div>
+      </div>
       <div className="mt-1.5 flex items-center gap-1.5">
         <Button
           data-testid="mount-source-apply"
