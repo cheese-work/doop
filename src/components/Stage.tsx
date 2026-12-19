@@ -492,6 +492,7 @@ export function Stage({
     el: HTMLDivElement,
     from: { x: number; y: number; zoom: number },
   ): { x: number; y: number; zoom: number } | undefined {
+    if ('view' in req) return req.view
     if ('point' in req) {
       return {
         x: el.clientWidth / 2 - req.point.x * from.zoom,
@@ -523,7 +524,7 @@ export function Stage({
     if (!target) return
     const start = performance.now()
     /* a focus settles like a spring; the prompt bar's fly-to keeps its slow ease; reduced motion jumps */
-    const focus = 'frameId' in flyTo && !!flyTo.focus
+    const focus = ('frameId' in flyTo && !!flyTo.focus) || 'view' in flyTo
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
     const DURATION = reduced ? 1 : focus ? 560 : 700
     const ease = focus ? springEase : (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)

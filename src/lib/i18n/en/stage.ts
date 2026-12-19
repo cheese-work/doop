@@ -1,6 +1,12 @@
 /** The canvas stage: tools, frames on the canvas, their menus, comments and
  *  the drawing, path and resize furniture. */
 export const stage = {
+  /* a mounted screen that reached another frame's screen (src/components/SameScreen.tsx) */
+  sameScreen: 'Same as {screen}',
+  sameScreenFocus: 'Focus',
+  sameScreenFocusTitle: 'Glide to {name}, which shows this screen',
+  sameScreenBack: 'Back to {name}',
+  sameScreenDismiss: 'Dismiss',
   /* the tool rail */
   canvasTools: 'Canvas tools',
   toolTooltip: '{label} ({key})',

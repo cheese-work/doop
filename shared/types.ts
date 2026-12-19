@@ -474,6 +474,8 @@ export interface Presence {
    *  stage size, so a follower can fit the same world rect on its own screen */
   viewport?: PeerViewport
   activeFrameId?: string | null
+  /** the latest interaction session each mount frame reported in this client (shared/mountSession.ts), for followers */
+  mountSessions?: Record<string, string>
   /** one-line "what I'm working on right now" (agents set this via set_status) */
   status?: string
   /** for agents: whose token they connected with */
@@ -738,6 +740,8 @@ export type ClientMessage =
   | { type: 'join'; canvasId: string; clientId: string; name: string; kind: ActorKind }
   | { type: 'cursor'; x: number; y: number }
   | { type: 'viewport'; viewport: PeerViewport }
+  /** this client's mount frame reported a new interaction session (shared/mountSession.ts) */
+  | { type: 'mountSession'; frameId: string; session: string | null }
   | { type: 'editing'; frameId: string | null }
   | { type: 'frame:drag'; frameId: string; x: number; y: number; width: number; height: number; rotation?: number }
 
@@ -762,6 +766,7 @@ export type ServerMessage =
   | { type: 'presence:leave'; clientId: string }
   | { type: 'cursor'; clientId: string; x: number; y: number }
   | { type: 'viewport'; clientId: string; viewport: PeerViewport }
+  | { type: 'mountSession'; clientId: string; frameId: string; session: string | null }
   | { type: 'editing'; clientId: string; frameId: string | null }
   | { type: 'status'; clientId: string; status: string | null }
   | { type: 'task'; task: AgentTask }
