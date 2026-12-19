@@ -9,6 +9,7 @@
 import { MOUNT_META_NAME, detectMountUrl } from '../../shared/mountApps'
 import { MAX_MOUNT_SESSION_CHARS } from '../../shared/mountSession'
 import type { LayerNode } from './layers'
+import { flushSync } from 'react-dom'
 import { useStore } from './store'
 import { mountDraftKey, useMountDrafts } from './mountDrafts'
 import { sameMountViewportCrop } from './mountViewportCrop'
@@ -1426,6 +1427,8 @@ function watchMountFrames(frameId: string): boolean {
       const h =
         d?.protocol === MOUNT_PROTOCOL && d.type === 'host:setViewportCrop' ? handovers.get(entry.frameId) : null
       if (h) h.received = d!.crop ?? null
+      /* a clear lays the mount out at its window size: the frame takes its own size now, before the mount's next frame */
+      if (h?.posted === null) settleHandover(entry.frameId)
     })
     win.requestAnimationFrame = (callback: FrameRequestCallback) =>
       raf.call(win, (time: number) => {
@@ -1446,7 +1449,7 @@ function watchMountFrames(frameId: string): boolean {
 }
 
 function needsCanvasGrowthWait(frameId: string, crop: MountViewportCrop | null): boolean {
-  if (!crop || !useStore.getState().mountFrames[frameId]) return false
+  if (!crop || !useStore.getState().mountFrames[frameId]?.appliedCrop) return false
   const win = windows.get(frameId) as WatchedWindow | undefined
   const { canvas, bufW, bufH } = computeCanvasScaleCompensation(win, win?.[WATCH]?.canvas)
   return Boolean(canvas && bufW > 0 && bufH > 0 && !canvasFitsCrop(bufW, bufH, crop))
@@ -1482,10 +1485,11 @@ function settleHandover(frameId: string) {
   if (!h || h.received === undefined) return
   const drawn = h.received
   h.received = undefined
-  if (!h.awaitResize && sameMountViewportCrop(drawn, h.posted)) {
-    dropHandover(frameId)
-    useStore.getState().patchMountFrame(frameId, { appliedCrop: drawn, pendingCrop: null })
-  } else useStore.getState().patchMountFrame(frameId, { appliedCrop: drawn })
+  const done = !h.awaitResize && sameMountViewportCrop(drawn, h.posted)
+  if (done) dropHandover(frameId)
+  const patch = done ? { appliedCrop: drawn, pendingCrop: null } : { appliedCrop: drawn }
+  /* committed in this task, so the layout and the mount's picture reach the screen together */
+  flushSync(() => useStore.getState().patchMountFrame(frameId, patch))
 }
 
 function dropHandover(frameId: string) {

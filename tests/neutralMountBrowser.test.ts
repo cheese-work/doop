@@ -908,7 +908,8 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
 
   /* RC-52: the frame jumped while zooming because the layout moved to a crop before the mount had drawn it, so for a
      frame the old picture sat at the new crop's place and scale. Every change of the layout's crop must land in the
-     animation frame in which the mount draws that crop (the fixture draws like Compose: a dispatcher hop, then a frame). */
+     animation frame in which the mount draws that crop (the fixture draws like Compose: a dispatcher hop, then a frame).
+     RC-93: a clear lands as soon as the mount has it, before its next frame lays the screen out at the window size. */
   it('moves the frame to a crop only in the animation frame where the mount draws it', async () => {
     await openMount('viewportCrop')
     await new Promise((r) => setTimeout(r, 300))
@@ -927,12 +928,14 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
         drawnAtFrame: number
       }
       const key = (c: typeof mountWin.drawnCrop) => (c ? `${c.x},${c.y},${c.width},${c.height}@${c.scale}` : null)
+      const wanted = mountWin as unknown as { wantCrop?: typeof mountWin.drawnCrop }
       new MutationObserver(() =>
         w.layoutLog.push({
           layout: el.getAttribute('data-mount-crop'),
           frame: w.frameCount,
           drawn: key(mountWin.drawnCrop),
           drawnAtFrame: mountWin.drawnAtFrame,
+          received: wanted.wantCrop === undefined ? 'none' : key(wanted.wantCrop),
         }),
       ).observe(el, { attributes: true, attributeFilter: ['data-mount-crop'] })
     }, iframe)
@@ -953,12 +956,21 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
       () =>
         (
           window as unknown as {
-            layoutLog: { layout: string | null; frame: number; drawn: string | null; drawnAtFrame: number }[]
+            layoutLog: {
+              layout: string | null
+              frame: number
+              drawn: string | null
+              drawnAtFrame: number
+              received: string | null
+            }[]
           }
         ).layoutLog,
     )
     expect(log.length).toBeGreaterThan(4)
-    const early = log.filter((e) => e.layout !== e.drawn || e.frame !== e.drawnAtFrame)
+    const early = log.filter((e) =>
+      e.layout === null ? e.received !== null : e.layout !== e.drawn || e.frame !== e.drawnAtFrame,
+    )
+    expect(log.some((e) => e.layout === null)).toBe(true)
     expect(early, JSON.stringify(log)).toEqual([])
   })
 
@@ -1168,20 +1180,92 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
       return w.visualSamples
     })
     expect(samples.length).toBeGreaterThan(20)
+    /* RC-93: the first crop from 100% is drawn before the iframe may grow (growing first would relayout the uncropped
+       screen bigger), so in that one frame the far edges may show the backdrop; never stretched or moved */
+    const crossing = (i: number) => i > 0 && samples[i - 1]!.crop === null && samples[i]!.crop !== null
     const bad = samples.filter(
-      (s) =>
+      (s, i) =>
         Math.abs(s.scaleX - 1) > 0.03 ||
         Math.abs(s.scaleY - 1) > 0.03 ||
         s.driftX > 4 ||
         s.driftY > 4 ||
-        s.gapRightPx > 3 ||
-        s.gapBottomPx > 3,
+        ((s.gapRightPx > 3 || s.gapBottomPx > 3) && !crossing(i)),
+    )
+    expect(samples.filter((s, i) => crossing(i) && (s.gapRightPx > 3 || s.gapBottomPx > 3)).length).toBeLessThanOrEqual(
+      1,
     )
     expect(bad, JSON.stringify(bad.slice(0, 6))).toEqual([])
     for (const check of pixelChecks) {
       expect(check.bgGapPixels, JSON.stringify(check)).toBe(0)
       expect(Math.abs(check.redWidthPx - check.expectedRedW), JSON.stringify(check)).toBeLessThanOrEqual(6)
     }
+  })
+
+  /* RC-93: uncropped, a Compose mount lays its screen out at its window size. The picture jumped when the iframe took a
+     crop's size before the mount had the crop (on the way in from 100%), or kept the crop's size after the mount had
+     dropped it (on the way back to 100%). The fixture holds the mount's draws, so the screen is checked between mount
+     frames: the landmark may be missing for a frame, but never anywhere it does not belong. */
+  it.each([
+    ['in from 100%', 1, 2.25, 450],
+    ['back to 100%', 1.1, 1, 785],
+  ])('RC-93: the picture never moves under the frame on the way %s', async (_label, from, to, atY) => {
+    snapshotPng = await opaquePng(375, 810)
+    await openMount('viewportCrop', { width: 375, height: 810 }, '&canvas=1&responsive=1')
+    /* the landmark's centre (frame at 300, 80; landmark centre at 275, 710 inside it) held at page (700, atY) */
+    const zoom = (z: number) =>
+      page.evaluate((zz, y) => window.mountHarness.setViewport(700 - 575 * zz, y - 790 * zz, zz), z, atY)
+    await zoom(from)
+    await new Promise((r) => setTimeout(r, 600))
+    const mount = (await (
+      (await page.$('[data-testid="neutral-extension-mount"]')) as ElementHandle<HTMLIFrameElement>
+    ).contentFrame())!
+    /* on the way back the mount's resize redraw is slow too (as on a GPU-less host), so hold it as well */
+    await mount.evaluate(
+      (all) => (window as unknown as { holdDraws: (all: boolean) => void }).holdDraws(all),
+      to < from,
+    )
+    /** on a full screenshot: the red landmark's pixels in and outside its place (3 px slack), and its largest edge offset */
+    const check = async (step: number) => {
+      const vr = await page.$eval('[data-testid="neutral-mount-viewport"]', (e) => e.getBoundingClientRect().toJSON())
+      const z = vr.width / 375
+      const box = { l: vr.left + 225 * z, t: vr.top + 660 * z, r: vr.left + 325 * z, b: vr.top + 760 * z }
+      const shot = (await page.screenshot({ type: 'png' })) as Uint8Array
+      const { data, info } = await sharp(shot).raw().toBuffer({ resolveWithObject: true })
+      let [outside, inside, l, t, r, b] = [0, 0, Infinity, Infinity, -Infinity, -Infinity]
+      for (let y = Math.max(0, Math.ceil(vr.top)); y < Math.min(info.height, vr.bottom); y++)
+        for (let x = Math.max(0, Math.ceil(vr.left)); x < Math.min(info.width, vr.right); x++) {
+          const i = (y * info.width + x) * info.channels
+          if (!(data[i]! > 200 && data[i + 1]! < 80 && data[i + 2]! < 80)) continue
+          if (x >= box.l - 3 && x <= box.r + 3 && y >= box.t - 3 && y <= box.b + 3) inside++
+          else outside++
+          ;[l, t, r, b] = [Math.min(l, x), Math.min(t, y), Math.max(r, x + 1), Math.max(b, y + 1)]
+        }
+      /* the landmark is either not drawn yet (the backdrop shows) or drawn exactly at its place: never moved or resized */
+      const off = inside + outside ? Math.max(...[l - box.l, t - box.t, r - box.r, b - box.b].map(Math.abs)) : 0
+      return {
+        step,
+        zoom: +z.toFixed(3),
+        off: +off.toFixed(1),
+        outside,
+        inside,
+        area: Math.round((box.r - box.l) * (box.b - box.t)),
+      }
+    }
+    await zoom(to)
+    const seen: Awaited<ReturnType<typeof check>>[] = []
+    for (let step = 0; step < 4; step++) {
+      await new Promise((r) => setTimeout(r, 200))
+      seen.push(await check(step))
+      await mount.evaluate(() => (window as unknown as { stepDraws: () => number }).stepDraws())
+    }
+    await new Promise((r) => setTimeout(r, 200))
+    const last = await check(4)
+    expect(
+      seen.filter((s) => s.off > 3),
+      JSON.stringify(seen),
+    ).toEqual([])
+    expect(last.off).toBeLessThanOrEqual(3)
+    expect(last.inside).toBeGreaterThan(last.area * 0.9)
   })
 
   it.each([

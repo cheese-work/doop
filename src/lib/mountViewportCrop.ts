@@ -76,10 +76,7 @@ export function mountVisiblePart({ frameRect, viewport, stage, dpr = 1 }: MountC
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
 }
 
-/**
- * A re-send happens when the visible part comes within this share of the overhang from a crop edge (40%, up from 25%
- * in RC-52: the layout now moves only when the mount draws the crop, so the request needs one mount frame more lead)...
- */
+/** A re-send happens when the visible part comes within this share of the overhang from a crop edge (RC-52: 25%→40%)... */
 const RESEND_EDGE_SHARE = 0.4
 /** ...or when the scale moves by this share or more, or the zoom rises past the scale in force. */
 const RESEND_SCALE_SHARE = 0.06

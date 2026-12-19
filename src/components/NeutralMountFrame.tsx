@@ -1368,9 +1368,10 @@ export function NeutralMountFrame({
     !isHtmlVectorMount
   useLiveClientCrop(frameId, surface, x, y, width, height, useLiveClientCropActive)
   const crop = useLiveClientCropActive ? appliedCrop : null
-  /* the crop on its way to the mount (RC-52): the iframe grows to fit it too (including across the 100% crossing),
-     outside the wrapper/viewport clip, while canvas scale compensation keeps the active bitmap unstretched */
-  const nextCrop = useLiveClientCropActive ? pendingCrop : null
+  /* the crop on its way to the mount (RC-52): the iframe grows to fit it too, outside the wrapper/viewport clip, while
+     canvas scale compensation keeps the active bitmap unstretched. Never from 100%: uncropped, the mount lays out at its
+     window size (RC-93) */
+  const nextCrop = crop ? pendingCrop : null
   const minStaticTileZoom = constrainedWebKit
     ? STATIC_TILE_FROM_ZOOM_CONSTRAINED
     : hasPlayback && !isPaused
@@ -1414,9 +1415,7 @@ export function NeutralMountFrame({
     const sync = () => {
       const el = iframeElRef.current
       if (!el) return
-      const comp = computeCanvasScaleCompensation(el.contentWindow)
-      const cx = crop ? comp.x : comp.canvas && Math.abs(width - iframeW) > 1 ? width / iframeW : 1
-      const cy = crop ? comp.y : comp.canvas && Math.abs(height - iframeH) > 1 ? height / iframeH : 1
+      const { x: cx, y: cy } = crop ? computeCanvasScaleCompensation(el.contentWindow) : { x: 1, y: 1 }
       const want =
         cx === 1 && cy === 1
           ? (style?.transform ?? (hasBaseTransform ? `scale(${baseScale})` : ''))
@@ -1426,7 +1425,7 @@ export function NeutralMountFrame({
     registerMountCanvasSync(frameId, sync)
     sync()
     return () => registerMountCanvasSync(frameId, null)
-  }, [register, frameId, baseScale, crop, hasBaseTransform, height, iframeH, iframeW, style?.transform, width])
+  }, [register, frameId, baseScale, crop, hasBaseTransform, iframeH, iframeW, style?.transform])
   const iframeStyle: CSSProperties = {
     width: iframeW,
     height: iframeH,

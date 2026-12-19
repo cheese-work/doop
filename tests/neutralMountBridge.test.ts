@@ -1598,6 +1598,16 @@ describe('RC-52 crop hand-over: the layout moves in the mount frame that draws t
     const syncSpy = vi.fn()
     registerMountCanvasSync('m', syncSpy)
     registerMountWindow('m', w)
+    /* RC-93: from 100% a crop goes out at once and the iframe does not grow first: uncropped, the mount lays its
+       screen out at its window size, so a grown iframe would relayout (and show) the uncropped screen bigger */
+    const near = { x: 0, y: 0, width: 375, height: 810, scale: 1, baseWidth: 375, baseHeight: 810 }
+    expect(setMountViewportCrop('m', near)).toBe(true)
+    expect(state().pendingCrop).toEqual(near)
+    expect(posted).toHaveLength(1)
+    for (const data of posted.splice(0)) for (const fn of listeners) fn({ data })
+    w.requestAnimationFrame(() => {})
+    for (const cb of callbacks.splice(0)) cb(0)
+    expect(state().appliedCrop).toEqual(near)
     const big = { x: 0, y: 100, width: 375, height: 600, scale: 2, baseWidth: 375, baseHeight: 810 }
     expect(setMountViewportCrop('m', big)).toBe(true)
     /* pendingCrop grows the iframe immediately, while host:setViewportCrop waits for the canvas buffer */
@@ -1629,5 +1639,9 @@ describe('RC-52 crop hand-over: the layout moves in the mount frame that draws t
     posted.length = 0
     setMountViewportCrop('m', null)
     expect(posted).toHaveLength(1)
+    /* RC-93: a clear moves the layout when the mount receives it, before the mount's next frame lays out uncropped */
+    for (const data of posted.splice(0)) for (const fn of listeners) fn({ data })
+    expect(state().appliedCrop).toBeNull()
+    expect(state().pendingCrop).toBeNull()
   })
 })
