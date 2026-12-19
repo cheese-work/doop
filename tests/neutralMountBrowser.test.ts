@@ -48,6 +48,9 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     page.on('pageerror', (e) => errors.push(String(e)))
     await page.setViewport({ width: 1400, height: 900 })
     await page.goto(fixtureUrl('neutralMount.html'))
+    // Pages in this file share a browser context; start each test without another test's drafts.
+    await page.evaluate(() => localStorage.clear())
+    await page.reload()
     await page.waitForFunction(() => typeof window.mountHarness === 'object')
     /* isolate persisted Design/Code preference between tests without disturbing in-test reload assertions */
     const resetTab = await page.evaluate(() => {
@@ -504,6 +507,8 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await selectFrame()
     await page.click('[data-testid="mount-tab-code"]')
     await page.waitForSelector('[data-testid="mount-source-editor"]')
+    const baseline = await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value)
+    expect(baseline).toBe('line one\nTitle line\nButton line\n')
     await page.click('[data-testid="mount-source-editor"]')
     await page.keyboard.type(' unsent')
     const edited = await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value)
