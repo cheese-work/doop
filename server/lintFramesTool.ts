@@ -2,6 +2,7 @@
    time, in the background lane of the renderer, under ONE absolute deadline. The result is built only by the S3a
    assembler, so its size does not depend on the page. Warning mode: nothing here blocks a gate, a publish or a lock. */
 
+import { detectMountUrl } from '../shared/mountApps.ts'
 import { pageFrames } from '../shared/pages.ts'
 import type { Canvas } from '../shared/types.ts'
 import { PAGE_RULES, type FrameViewportResult } from '../shared/frameLint.ts'
@@ -112,7 +113,14 @@ function merge(frame: WindowFrame, source: FrameSource, outs: FrameViewportResul
   })
 }
 
+/** Reason reported when a frame mounts an external/Compose app instead of HTML DOM markup. */
+export const UNSUPPORTED_MOUNT_REASON =
+  'unsupported: mounted frame (HTML DOM lint does not inspect Compose/Wasm canvas; verify responsive layout in the mounted preview)'
+
 async function lintOne(frame: WindowFrame, source: FrameSource, signal: AbortSignal): Promise<LintRowInput> {
+  if (detectMountUrl(source.html) !== null) {
+    return row(frame, source, { status: 'NOT-RUN', reason: UNSUPPORTED_MOUNT_REASON, viewports: [], findings: [] })
+  }
   const sizes = [{ width: source.width, height: source.height }]
   if (Math.round(source.width) !== NARROW_VIEWPORT_WIDTH) {
     sizes.push({ width: NARROW_VIEWPORT_WIDTH, height: source.height })

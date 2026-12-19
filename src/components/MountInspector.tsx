@@ -1,6 +1,7 @@
 import { useStore } from '../lib/store'
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { mountDraftKey, mountSourceKey, useMountDrafts } from '../lib/mountDrafts'
+import { restoreMountInspectorScroll, saveMountInspectorScroll, syncCodeScroll } from '../lib/mountInspectorView'
 import {
   applyMountSource,
   findMountNode,
@@ -327,6 +328,18 @@ function PropControl({
     }
   }
   const testid = `mount-prop-${id}`
+  if (prop.unavailable) {
+    return (
+      <span
+        data-testid={testid}
+        data-unavailable="true"
+        title={shown}
+        className="flex h-6 min-w-0 flex-1 items-center truncate rounded-control border border-dashed border-line bg-sub/60 px-2 text-caption italic text-ink-faint"
+      >
+        {shown}
+      </span>
+    )
+  }
   if (prop.kind === 'select' && isSizingMode(id, prop)) {
     return (
       <div
@@ -643,6 +656,18 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   )
 }
 
+const UNKEYED_SINGLE_STACK_ARGS = new Set(['value', 'all', 'size', 'shape', 'alignment', 'color', 'brush'])
+
+function formatStackArgs(name: string, args: Record<string, unknown>): string {
+  const entries = Object.entries(args)
+  if (entries.length === 0) return ''
+  if (entries.length === 1) {
+    const [k, v] = entries[0]!
+    if (k === name || UNKEYED_SINGLE_STACK_ARGS.has(k)) return `(${String(v)})`
+  }
+  return `(${entries.map(([k, v]) => `${k}=${String(v)}`).join(', ')})`
+}
+
 function StackSection({
   frameId,
   node,
@@ -662,6 +687,7 @@ function StackSection({
   const picker = useRef<HTMLDivElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const items = node.stack ?? []
+  const canReorder = items.length > 1 && items.every((entry) => entry.editable)
   const catalogItems = catalog?.items ?? []
   const filtered = catalogItems.filter((item) =>
     `${item.name} ${item.summary ?? ''} ${item.sourceRef ?? ''}`.toLowerCase().includes(query.trim().toLowerCase()),
@@ -733,17 +759,19 @@ function StackSection({
               <div
                 key={item.id}
                 data-testid={`mount-stack-item-${item.id}`}
-                draggable={items.length > 1}
+                draggable={canReorder}
                 onDragStart={(event) => {
+                  if (!canReorder) return
                   setDraggedId(item.id)
                   event.dataTransfer.effectAllowed = 'move'
                   event.dataTransfer.setData('text/plain', item.id)
                 }}
                 onDragEnd={() => setDraggedId(null)}
                 onDragOver={(event) => {
-                  if (draggedId && draggedId !== item.id) event.preventDefault()
+                  if (canReorder && draggedId && draggedId !== item.id) event.preventDefault()
                 }}
                 onDrop={(event) => {
+                  if (!canReorder) return
                   event.preventDefault()
                   const sourceId = draggedId || event.dataTransfer.getData('text/plain')
                   const from = items.findIndex((candidate) => candidate.id === sourceId)
@@ -752,16 +780,23 @@ function StackSection({
                 }}
                 className={`flex min-w-0 items-center gap-1 rounded-control border border-line-soft bg-sub px-1.5 py-1 ${draggedId === item.id ? 'opacity-50' : ''}`}
               >
-                <span aria-hidden="true" className="cursor-grab select-none px-1 text-ink-faint">
-                  ⠿
+                <span
+                  aria-hidden="true"
+                  className={
+                    canReorder
+                      ? 'cursor-grab select-none px-1 text-ink-faint'
+                      : 'select-none px-1 text-micro tabular-nums text-ink-faint'
+                  }
+                >
+                  {canReorder ? '⠿' : `${index + 1}.`}
                 </span>
                 <span
                   data-testid={`mount-stack-chip-${item.id}`}
                   className={`min-w-0 flex-1 truncate text-caption ${item.enabled ? 'text-ink' : 'text-ink-faint line-through'}`}
-                  title={item.sourceRef ?? undefined}
+                  title={item.sourceRef ?? `${item.name}${formatStackArgs(item.name, item.args)}`}
                 >
                   {item.name}
-                  {Object.values(item.args).length ? `(${Object.values(item.args).join(', ')})` : ''}
+                  {formatStackArgs(item.name, item.args)}
                 </span>
                 {item.category === 'custom' && (
                   <span
@@ -778,7 +813,7 @@ function StackSection({
                   size="icon-sm"
                   aria-label={`Move ${item.name} up`}
                   title="Move up"
-                  disabled={index === 0}
+                  disabled={!canReorder || index === 0}
                   onClick={() => ordered(index, index - 1)}
                 >
                   <ArrowUpIcon size={12} />
@@ -789,7 +824,7 @@ function StackSection({
                   size="icon-sm"
                   aria-label={`Move ${item.name} down`}
                   title="Move down"
-                  disabled={index === items.length - 1}
+                  disabled={!canReorder || index === items.length - 1}
                   onClick={() => ordered(index, index + 1)}
                 >
                   <ArrowDownIcon size={12} />
@@ -1228,6 +1263,39 @@ function Body({
   )
 }
 
+/** Preserves vertical + horizontal scroll for an active Inspector tab pane across switches and reopen. */
+export function MountScrollScope({
+  scrollKey,
+  targetSelector,
+  children,
+}: {
+  scrollKey: string | null
+  targetSelector: string
+  children: ReactNode
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(
+    () => restoreMountInspectorScroll(ref.current, scrollKey, targetSelector),
+    [scrollKey, targetSelector],
+  )
+  useEffect(() => {
+    const root = ref.current
+    if (!root || !scrollKey) return
+    restoreMountInspectorScroll(root, scrollKey, targetSelector)
+    const onScroll = (event: Event) => {
+      const el = event.target as HTMLElement | null
+      if (el?.matches?.(targetSelector)) saveMountInspectorScroll(scrollKey, el.scrollTop, el.scrollLeft)
+    }
+    root.addEventListener('scroll', onScroll, true)
+    return () => root.removeEventListener('scroll', onScroll, true)
+  }, [scrollKey, targetSelector])
+  return (
+    <div ref={ref} className="flex min-h-0 flex-1 flex-col">
+      {children}
+    </div>
+  )
+}
+
 /** The Inspector for a selected node of a neutral extension mount: Design | Code tabs, preserving unsent drafts. */
 export function MountInspector({
   frameId,
@@ -1251,6 +1319,8 @@ export function MountInspector({
   const source = useStore((s) => s.mountFrames[frameId]?.source ?? null)
   const sourceDraft = useMountDrafts((s) => (source ? s.sources[mountSourceKey(frameId, source.filePath)] : undefined))
   const sourceDirty = !!source && sourceDraft !== undefined && sourceDraft !== source.content
+  const codeScrollKey = source ? `${frameId}:${nodeId}|code:${source.filePath}:${source.highlightLine ?? ''}` : null
+  useEffect(() => syncCodeScroll(codeScrollKey), [codeScrollKey])
 
   return (
     <div data-testid="mount-inspector" className="flex min-h-0 flex-1 flex-col">
@@ -1260,7 +1330,7 @@ export function MountInspector({
         className="flex min-h-0 flex-1 flex-col"
       >
         <PanelHeader className="pl-2">
-          <PanelTabs>
+          <PanelTabs aria-label="Inspector view">
             <PanelTab value="design" data-testid="mount-tab-design">
               Design
             </PanelTab>
@@ -1290,25 +1360,29 @@ export function MountInspector({
         </div>
         <MountComponentDrillIn frameId={frameId} />
         <PanelTabPanel value="design">
-          <PanelBody>
-            {node ? (
-              /* drafts live in the draft store by frame, node and prop, so changing selection keeps them */
-              <Body
-                key={`${frameId}:${node.id}:${node.ownership}`}
-                frameId={frameId}
-                node={node}
-                refusal={refusal}
-                stackCatalog={stackCatalog}
-              />
-            ) : (
-              <div className="px-3 py-3 text-caption text-ink-soft">This node is no longer in the mounted page.</div>
-            )}
-          </PanelBody>
+          <MountScrollScope scrollKey={`${frameId}:${nodeId}|design`} targetSelector='[data-slot="panel-body"]'>
+            <PanelBody>
+              {node ? (
+                /* drafts live in the draft store by frame, node and prop, so changing selection keeps them */
+                <Body
+                  key={`${frameId}:${node.id}:${node.ownership}`}
+                  frameId={frameId}
+                  node={node}
+                  refusal={refusal}
+                  stackCatalog={stackCatalog}
+                />
+              ) : (
+                <div className="px-3 py-3 text-caption text-ink-soft">This node is no longer in the mounted page.</div>
+              )}
+            </PanelBody>
+          </MountScrollScope>
         </PanelTabPanel>
         <PanelTabPanel value="code">
-          <PanelBody>
-            <MountSourceEditor frameId={frameId} />
-          </PanelBody>
+          <MountScrollScope scrollKey={codeScrollKey} targetSelector='[data-testid="mount-source-editor"]'>
+            <PanelBody>
+              <MountSourceEditor frameId={frameId} />
+            </PanelBody>
+          </MountScrollScope>
         </PanelTabPanel>
       </PanelTabsRoot>
     </div>

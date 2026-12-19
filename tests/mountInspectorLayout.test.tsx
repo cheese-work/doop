@@ -204,4 +204,123 @@ describe('CHE-12503 ergonomic Inspector', () => {
     click(q('mount-prop-origin-fill'))
     expect(q('mount-prop-trace-fill')).not.toBeNull()
   })
+
+  it('RC-60: renders unavailable props explicitly without fake colors, keeps read-only modifier stack non-reorderable, and formats multi-arg chips', async () => {
+    const ctaNode = makeNode({
+      id: 'DailyCheckin.cta',
+      name: 'Check In button',
+      padding: undefined,
+      props: {
+        widthMode: {
+          label: 'Width mode',
+          group: 'size_space',
+          kind: 'select',
+          value: 'matchParent',
+          options: modeOptions,
+          editable: false,
+        },
+        heightDp: num('Height', 52, { editable: false }),
+        cornerRadius: {
+          label: 'Corner radius',
+          group: 'visual',
+          kind: 'number',
+          value: 16,
+          unit: 'dp',
+          editable: false,
+        },
+        fill: {
+          label: 'Fill',
+          group: 'visual',
+          kind: 'text',
+          value: 'Unavailable (LinearGradient)',
+          editable: false,
+          unavailable: true,
+        },
+        clickable: {
+          label: 'Clickable',
+          group: 'visual',
+          kind: 'text',
+          value: 'Enabled',
+          editable: false,
+        },
+        text: {
+          label: 'Text',
+          group: 'typography',
+          kind: 'text',
+          value: 'Check In · +20',
+          editable: false,
+        },
+        fontSize: {
+          label: 'Font size',
+          group: 'typography',
+          kind: 'number',
+          value: 16,
+          unit: 'sp',
+          editable: false,
+        },
+      },
+      stack: [
+        {
+          id: 'm0',
+          catalogId: 'compose.fillMaxWidth',
+          name: 'fillMaxWidth',
+          category: 'standard',
+          args: {},
+          enabled: true,
+          editable: false,
+        },
+        {
+          id: 'm1',
+          catalogId: 'compose.padding',
+          name: 'padding',
+          category: 'standard',
+          args: { top: '6 dp', bottom: '4 dp' },
+          enabled: true,
+          editable: false,
+        },
+        {
+          id: 'm2',
+          catalogId: 'compose.clickable',
+          name: 'clickable',
+          category: 'standard',
+          args: { enabled: true },
+          enabled: true,
+          editable: false,
+        },
+      ],
+    })
+    await render(ctaNode)
+    /* omitted padding must not show a fake zero box model */
+    expect(q('mount-box-model')).toBeNull()
+    /* unavailable gradient fill is marked unavailable and never rendered as a color picker */
+    const fill = q('mount-prop-fill')!
+    expect(fill.getAttribute('data-unavailable')).toBe('true')
+    expect(fill.textContent).toContain('Unavailable (LinearGradient)')
+    expect(q('mount-prop-fill-swatch')).toBeNull()
+    /* read-only modifier stack preserves exact order and disables drag/move controls */
+    expect(['m0', 'm1', 'm2'].map((id) => q(`mount-stack-chip-${id}`)!.textContent)).toEqual([
+      'fillMaxWidth',
+      'padding(top=6 dp, bottom=4 dp)',
+      'clickable(enabled=true)',
+    ])
+    expect(q('mount-stack-item-m1')!.getAttribute('draggable')).toBe('false')
+    expect((q('mount-stack-move-up-m1') as HTMLButtonElement).disabled).toBe(true)
+    expect((q('mount-stack-move-down-m1') as HTMLButtonElement).disabled).toBe(true)
+    click(q('mount-stack-move-up-m1'))
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('RC-60: renders legacy mount with no properties or padding cleanly without fake zeroes', async () => {
+    const legacy = makeNode({
+      id: 'legacy-root',
+      name: 'LegacyRoot',
+      padding: undefined,
+      props: {},
+      stack: undefined,
+    })
+    await render(legacy)
+    expect(q('mount-box-model')).toBeNull()
+    expect(q('mount-stack-section')).toBeNull()
+    expect(container.textContent).toContain('This node reports no properties.')
+  })
 })
