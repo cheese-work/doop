@@ -210,6 +210,23 @@ describe('following a peer into a mount', () => {
     ])
   })
 
+  it('publishes our own close after we stop, though the leader once had it, so whoever follows us sees it (RC-90)', () => {
+    const h = harness()
+    h.go({ roomJoin: 1, presences: { a: peer('a', { f1: OPEN }) }, mountFrames: { f1: frame(OPEN) } })
+    h.go({ following: 'a' })
+    for (const s of [CLOSED, OPEN]) {
+      h.go({ presences: { a: peer('a', { f1: s }) } }) // the leader closes, then reopens without claiming
+      h.go({ mountFrames: { f1: frame(s) } })
+    }
+    h.go({ following: null })
+    expect(h.toMount.at(-1)).toEqual(['f1', OPEN]) // our own is what the mount shows already: it reports nothing
+    h.go({ mountFrames: { f1: frame(CLOSED) } }) // we close it ourselves
+    expect(h.toRoom).toEqual([
+      ['f1', OPEN],
+      ['f1', CLOSED],
+    ])
+  })
+
   it('publishes the fresh initial state of a mount that reloaded while we followed, when nothing was handed to it', () => {
     const h = harness()
     h.go({ roomJoin: 1, presences: { a: peer('a', { f1: OPEN }) }, mountFrames: { f1: frame(CLAIMED) } })

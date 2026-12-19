@@ -93,6 +93,8 @@ describe.skipIf(!findBrowserPath())('mounted frames on the canvas page', () => {
     /* the panel fills the sheet, not a 244px desktop column */
     expect(sheet.panel).toBeGreaterThan(700)
 
+    /* the sheet slides up as it opens: a click measured mid-slide lands beside its Close */
+    await page.waitForFunction(() => document.querySelector('[role="dialog"]')?.getAnimations().length === 0)
     await page.click('[role="dialog"] [aria-label="Close"]')
     await page.waitForFunction(() => !document.querySelector('[role="dialog"]'))
     expect(await page.evaluate(() => window.canvasPageHarness.selectedFrameId())).toBe('plain')
@@ -102,5 +104,6 @@ describe.skipIf(!findBrowserPath())('mounted frames on the canvas page', () => {
     await page.click('[data-frame-title]')
     await new Promise((r) => setTimeout(r, 300))
     expect(await page.$('[role="dialog"]')).toBeNull()
-  })
+    /* two loads, two settle waits and a sheet's open and close: past vitest's 5 s once the suite loads the host (RC-90) */
+  }, 20_000)
 })
