@@ -11,7 +11,7 @@ import {
 import { createPortal } from 'react-dom'
 import type { ElementComment } from '../../shared/types'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY } from '../lib/layoutZoom'
-import { fetchBuildId, mountMetaUrl, withBuildId } from '../lib/mountBuild'
+import { fetchBuildId, mountDocumentIsError, mountMetaUrl, withBuildId } from '../lib/mountBuild'
 import {
   findMountNode,
   MOUNT_PROTOCOL,
@@ -30,6 +30,7 @@ import {
   previewReducer,
   previewStatus,
   shortBuildId,
+  type PreviewLiveStatus,
   sameSession,
   sourceExcerpt,
 } from '../lib/mountPreview'
@@ -46,6 +47,59 @@ import {
 import { CodeIcon, HandIcon, HistoryIcon, ScalingIcon, SyncIcon } from './ui/icons'
 
 export type PreviewMode = 'interact' | 'inspect'
+export type MountLiveState = PreviewLiveStatus
+
+/** Max WebGL2/Compose backing side (device px) kept inside CSS `zoom`; overflow moves to `transform`. */
+const MAX_MOUNT_ZOOM_PX = 4096
+
+/** Where Chromium takes zoom as pixel density the mount is drawn at `zoom`, so the page rasterizes at the scaled
+ *  density and stays crisp; a `transform: scale` would stretch a 1× bitmap. Other engines keep the transform. */
+export function mountScaleStyle(
+  scale: number,
+  density = FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY,
+  size?: { width: number; height: number },
+  dpr = typeof window !== 'undefined' ? Math.max(1, window.devicePixelRatio || 1) : 1,
+): CSSProperties {
+  if (scale === 1) return {}
+  if (!density) return { transform: `scale(${scale})` }
+  const maxSide = size ? Math.max(size.width, size.height) : 0
+  const safeDpr = Math.max(1, dpr)
+  if (scale > 1 && maxSide * scale * safeDpr > MAX_MOUNT_ZOOM_PX) {
+    const maxZoom = MAX_MOUNT_ZOOM_PX / (maxSide * safeDpr)
+    return maxZoom <= 1 ? { transform: `scale(${scale})` } : { zoom: maxZoom, transform: `scale(${scale / maxZoom})` }
+  }
+  return { zoom: scale }
+}
+
+/** Drop WebGL contexts (including inside open shadow roots) on unmount so reopen cycles never paint blank. */
+function releaseMountIframe(el: HTMLIFrameElement) {
+  try {
+    const drop = (root: ParentNode) => {
+      for (const c of root.querySelectorAll('canvas')) {
+        ;((c.getContext('webgl2') ?? c.getContext('webgl')) as WebGLRenderingContext | null)
+          ?.getExtension?.('WEBGL_lose_context')
+          ?.loseContext()
+        c.width = c.height = 1
+      }
+      for (const n of root.querySelectorAll('*')) if (n.shadowRoot) drop(n.shadowRoot)
+    }
+    if (el.contentDocument) drop(el.contentDocument)
+  } catch {
+    /* cross-origin */
+  }
+  try {
+    el.src = 'about:blank'
+  } catch {
+    /* detached */
+  }
+}
+
+/** What a ready screen may send the player besides the mount protocol: its prototype actions. */
+export interface ScreenMessage {
+  type?: string
+  interaction?: unknown
+  press?: boolean
+}
 
 const NO_NODES: MountNode[] = []
 
@@ -84,6 +138,8 @@ export function MountPreview({
   sideEl,
   readyTimeoutMs = PREVIEW_READY_TIMEOUT_MS,
   onReady,
+  onLiveState,
+  onScreenMessage,
 }: {
   frameId: string
   frameName: string
@@ -102,7 +158,12 @@ export function MountPreview({
   /** where the Inspect card goes (the player's side column) */
   sideEl: HTMLElement | null
   readyTimeoutMs?: number
+  /** once, when the first build says `mount:ready` (the player holds a transition until then) */
   onReady?: () => void
+  /** the screen on show: loading, ready or failed */
+  onLiveState?: (state: MountLiveState) => void
+  /** a message from the ready live screen that is not the mount protocol */
+  onScreenMessage?: (data: ScreenMessage) => void
 }) {
   const t = useT()
   const [state, dispatch] = useReducer(previewReducer, initialPreviewState)
@@ -111,6 +172,8 @@ export function MountPreview({
     stateRef.current = state
   })
   const iframes = useRef(new Map<number, HTMLIFrameElement>())
+  /* every build's iframe this preview drew, so one that goes (a swap, a dropped build, closing) lets go of its GL */
+  const drawn = useRef(new Map<number, HTMLIFrameElement>())
   const [ready, setReady] = useState<Record<number, ReadyInfo>>({})
   const [trees, setTrees] = useState<Record<number, MountNode[]>>({})
   const [selected, setSelected] = useState<MountNode | null>(null)
@@ -123,12 +186,12 @@ export function MountPreview({
   const session = useRef<string | null>(null)
   /** a new build that is ready but still taking the carried session */
   const carrying = useRef<{ key: number; session: string; timer: number } | null>(null)
-  const latest = useRef({ onReady })
+  const latest = useRef({ onReady, onLiveState, onScreenMessage })
   useLayoutEffect(() => {
-    latest.current = { onReady }
+    latest.current = { onReady, onLiveState, onScreenMessage }
   })
-  /* the player hears once that the screen has a document (it holds a transition until then) */
-  const loaded = useRef(false)
+  /* the player hears once that the screen is ready (it holds a transition until then) */
+  const announced = useRef(false)
 
   const post = useCallback((key: number | undefined, msg: HostToMount) => {
     if (key === undefined) return
@@ -149,10 +212,16 @@ export function MountPreview({
       let key: number | null = null
       for (const [k, el] of iframes.current) if (el.contentWindow && el.contentWindow === ev.source) key = k
       if (key === null) return
-      const msg = parseMountMessage(ev.data)
-      if (!msg) return
       const st = stateRef.current
       const live = key === st.live?.key
+      const msg = parseMountMessage(ev.data)
+      if (!msg) {
+        /* a booting screen's taps and actions never reach the prototype */
+        const data = ev.data as ScreenMessage | null
+        if (live && st.liveStatus === 'ready' && data && typeof data.type === 'string')
+          latest.current.onScreenMessage?.(data)
+        return
+      }
       if (msg.type === 'mount:ready') {
         const info: ReadyInfo = {
           screen: msg.preview,
@@ -287,6 +356,31 @@ export function MountPreview({
   }, [metaUrl])
 
   const status = previewStatus(state)
+  const liveReady = status.state === 'ready'
+  useEffect(() => {
+    latest.current.onLiveState?.(status.state)
+    if (status.state !== 'ready' || announced.current) return
+    announced.current = true
+    latest.current.onReady?.()
+  }, [status.state])
+  /* a screen not ready yet is out of reach: no taps, no focus, nothing for assistive tech */
+  useLayoutEffect(() => {
+    for (const [k, el] of iframes.current) el.toggleAttribute('inert', !(k === liveKey && liveReady))
+  })
+  useLayoutEffect(() => {
+    for (const [k, el] of drawn.current)
+      if (k !== liveKey && k !== stagedKey) {
+        releaseMountIframe(el)
+        drawn.current.delete(k)
+      }
+  })
+  useEffect(() => {
+    const all = drawn.current
+    return () => {
+      for (const el of all.values()) releaseMountIframe(el)
+      all.clear()
+    }
+  }, [])
   const info = liveKey !== undefined ? ready[liveKey] : undefined
   const nodes = (liveKey !== undefined ? trees[liveKey] : undefined) ?? NO_NODES
   const box = { width: Math.round(layoutSize.width * scale), height: Math.round(layoutSize.height * scale) }
@@ -304,12 +398,8 @@ export function MountPreview({
   const iframeStyle: CSSProperties = {
     width: layoutSize.width,
     height: layoutSize.height,
-    /* Chromium takes zoom as pixel density, so the screen stays crisp; elsewhere a transform */
-    ...(scale === 1
-      ? {}
-      : FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY
-        ? { zoom: scale }
-        : { transform: `scale(${scale})`, transformOrigin: '0 0' }),
+    transformOrigin: '0 0',
+    ...mountScaleStyle(scale, FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, layoutSize),
   }
   const statusLabel =
     status.state === 'ready'
@@ -321,7 +411,7 @@ export function MountPreview({
 
   return (
     <div
-      className="relative overflow-hidden bg-white"
+      className={cn('relative overflow-hidden', liveReady ? 'bg-white' : 'bg-sub')}
       style={box}
       data-mount-preview={frameId}
       data-preview-status={status.state}
@@ -330,27 +420,38 @@ export function MountPreview({
     >
       {builds.map((b) => {
         const staged = b.key === state.staged?.key
+        const shown = !staged && liveReady
         return (
           <iframe
             key={b.key}
             ref={(el) => {
-              if (el) iframes.current.set(b.key, el)
-              else iframes.current.delete(b.key)
+              if (el) {
+                iframes.current.set(b.key, el)
+                drawn.current.set(b.key, el)
+              } else iframes.current.delete(b.key)
             }}
             title={frameName}
             src={withBuildId(url, b.id)}
             sandbox="allow-scripts allow-same-origin allow-forms"
-            className="absolute top-0 left-0 block border-none bg-white"
+            className={cn(
+              'absolute top-0 left-0 block border-none',
+              shown ? 'bg-white opacity-100' : 'pointer-events-none bg-sub opacity-0',
+            )}
             data-preview-build={b.id ?? ''}
             data-preview-role={staged ? 'staged' : 'live'}
             data-testid={staged ? undefined : 'neutral-extension-mount'}
-            onLoad={() => {
-              if (staged || loaded.current) return
-              loaded.current = true
-              latest.current.onReady?.()
+            onLoad={(e) => {
+              /* the mount route answered with an error body instead of a screen: it will never say ready */
+              let failed = false
+              try {
+                failed = mountDocumentIsError(e.currentTarget.contentDocument)
+              } catch {
+                /* cross-origin mount */
+              }
+              if (failed) dispatch({ type: 'timeout', key: b.key, reason: t('preview.frameFailed') })
             }}
-            aria-hidden={staged || undefined}
-            tabIndex={staged ? -1 : undefined}
+            aria-hidden={!shown || undefined}
+            tabIndex={shown ? undefined : -1}
             style={{ ...iframeStyle, visibility: staged ? 'hidden' : undefined }}
           />
         )

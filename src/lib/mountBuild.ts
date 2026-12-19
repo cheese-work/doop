@@ -50,3 +50,46 @@ export async function fetchBuildId(
     return null
   }
 }
+
+/**
+ * What the preview url itself answers (CHE-13350): `serves` for a 2xx page, `missing` for a 404/410 of any content type
+ * or a 2xx that is a JSON or plain-text error body, `unknown` for anything else (5xx, offline, a timeout) so the
+ * caller keeps whatever it is showing.
+ */
+export async function probePreview(
+  previewUrl: string,
+  fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal,
+): Promise<'serves' | 'missing' | 'unknown'> {
+  try {
+    const res = await fetchImpl(previewUrl, { cache: 'no-store', signal })
+    if (res.status === 404 || res.status === 410) return 'missing'
+    if (!res.ok) return 'unknown'
+    const type = res.headers.get('content-type')?.toLowerCase() ?? ''
+    return type.startsWith('application/json') || type.startsWith('text/plain') ? 'missing' : 'serves'
+  } catch {
+    return 'unknown'
+  }
+}
+
+/** `<app>/<branch>` of a hosted app mount, decoded, for a message; the path itself for any other mount. */
+export function describeMount(mountUrl: string): string {
+  try {
+    const u = new URL(mountUrl, 'http://doop.invalid')
+    const m = APP_MOUNT_PATH.exec(u.pathname)
+    if (m) return `${decodeURIComponent(m[1]!)}/${decodeURIComponent(m[2]!)}`
+    return u.pathname
+  } catch {
+    return mountUrl
+  }
+}
+
+/** True when a loaded mount frame's document is a JSON or plain-text answer (an error body), not an HTML page. */
+export function mountDocumentIsError(doc: Document | null | undefined): boolean {
+  try {
+    const type = doc?.contentType?.toLowerCase() ?? ''
+    return type.startsWith('application/json') || type.startsWith('text/plain')
+  } catch {
+    return false
+  }
+}

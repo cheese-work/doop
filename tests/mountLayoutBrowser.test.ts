@@ -5,7 +5,7 @@ import { fixtureUrl, pagePerTest } from './browser'
 import { canvasFrame, prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
 
 /* Two things a reviewer of mounted screens met on the canvas page: widening a phone frame to a tablet laid it over
-   its neighbour, and on a portrait screen Design / Code had no way in. */
+   its neighbour, and on a portrait screen the Inspector had no way in. */
 describe.skipIf(!findBrowserPath())('mounted frames on the canvas page', () => {
   const pages = pagePerTest()
   let page: Page
@@ -61,20 +61,22 @@ describe.skipIf(!findBrowserPath())('mounted frames on the canvas page', () => {
     expect(await xs()).toMatchObject({ home: [0, 360], private: [420, 360], before: [840, 360] })
   })
 
-  it('on a portrait screen Design / Code has its own button, opens only from it, and closing keeps the pick', async () => {
+  it('on a portrait screen the Inspector has its own button, opens full width from it, and closing keeps the pick', async () => {
     await page.setViewport({ width: 820, height: 1180 })
     await showCanvasPage(page, [canvasFrame({ id: 'plain', name: 'Plain', x: 0, y: 0, width: 360, height: 780 })])
-    const button = '[data-mobile-inspect]'
+    /* one canvas control (RC-62): page settings before a pick, the frame's Design / Code after */
+    const button = '[data-testid="canvas-inspector-toggle"]'
     await page.waitForSelector(button)
-    /* visible before anything is picked, and says what it needs */
-    expect(await page.$eval(button, (el) => (el as HTMLButtonElement).disabled)).toBe(true)
-    expect(await page.$eval(button, (el) => el.getAttribute('aria-label'))).toContain('select a frame')
+    const before = await page.$eval(button, (el) => el.getAttribute('aria-label'))
 
+    /* a press on the frame's name opens its details, as on a desktop; closing them keeps the pick */
     await page.click('[data-frame-title]')
-    await page.waitForFunction((b) => !(document.querySelector(b) as HTMLButtonElement).disabled, {}, button)
-    /* picking does not throw a sheet over the canvas */
-    await new Promise((r) => setTimeout(r, 300))
-    expect(await page.$('[role="dialog"]')).toBeNull()
+    await page.waitForSelector('[role="dialog"]')
+    expect(await page.$eval(button, (el) => el.getAttribute('aria-label'))).not.toBe(before)
+    await page.click('[role="dialog"] [aria-label="Close"]')
+    await page.waitForFunction(() => !document.querySelector('[role="dialog"]'))
+    expect(await page.evaluate(() => window.canvasPageHarness.selectedFrameId())).toBe('plain')
+    expect(await page.$eval(button, (el) => el.getAttribute('aria-pressed'))).toBe('false')
 
     await page.click(button)
     await page.waitForSelector('[role="dialog"]')

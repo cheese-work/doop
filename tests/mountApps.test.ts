@@ -21,13 +21,16 @@ describe('parseMountIndex', () => {
         branch: 'design-cart',
         mountUrl: '/api/mounts/apps/shop/design-cart/',
         updatedAt: '2026-12-15T01:00:00Z',
+        screens: [],
       },
-      { app: 'shop', branch: 'main', mountUrl: '/api/mounts/apps/shop/main/', updatedAt: null },
+      { app: 'shop', branch: 'main', mountUrl: '/api/mounts/apps/shop/main/', updatedAt: null, screens: [] },
     ])
   })
 
   it('reads { apps: [{ app, branches: [...] }] } and { apps: { app: { branch: {...} } } }', () => {
-    const expected = [{ app: 'a', branch: 'b', mountUrl: '/api/mounts/apps/a/b/', updatedAt: '2026-01-01T00:00:00Z' }]
+    const expected = [
+      { app: 'a', branch: 'b', mountUrl: '/api/mounts/apps/a/b/', updatedAt: '2026-01-01T00:00:00Z', screens: [] },
+    ]
     expect(
       parseMountIndex({ apps: [{ app: 'a', branches: [{ branch: 'b', updatedAt: '2026-01-01T00:00:00Z' }] }] }),
     ).toEqual(expected)
@@ -55,8 +58,24 @@ describe('parseMountIndex', () => {
         branch: 'design-cart',
         mountUrl: '/api/mounts/apps/shop/design-cart/',
         updatedAt: '2026-12-15T00:00:00Z',
+        screens: [],
       },
     ])
+  })
+
+  it('reads the registered screen names from `screens` or `meta.screens`, trimmed and de-duplicated (CHE-13350)', () => {
+    const [direct, viaMeta, junk, none] = parseMountIndex({
+      mounts: [
+        { app: 'a', branch: 'direct', screens: ['Home', ' ShortDrama ', 'Home', '', 7, null] },
+        { app: 'a', branch: 'meta', meta: { screens: ['Checkout'] } },
+        { app: 'a', branch: 'junk', screens: 'Home' },
+        { app: 'a', branch: 'none' },
+      ],
+    })
+    expect(direct?.screens).toEqual(['Home', 'ShortDrama'])
+    expect(viaMeta?.screens).toEqual(['Checkout'])
+    expect(junk?.screens).toEqual([])
+    expect(none?.screens).toEqual([])
   })
 
   it('keeps an upstream mountUrl only when it is a safe mount path, otherwise builds one', () => {
