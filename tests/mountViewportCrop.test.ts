@@ -237,14 +237,14 @@ describe('mountCropNeedsResend (CHE-13044 S3)', () => {
     expect(mountCropNeedsResend(prev, next(4, 705), part(4, 705), 4)).toBe(false)
   })
 
-  it('re-sends once the visible part is within 25% of the overhang from a crop edge', () => {
+  it('re-sends once the visible part is within 40% of the overhang from a crop edge', () => {
     const prev = next(4, 700)
-    /* the overhang is 8% of the 480 dp visible width = 38.4 dp; a quarter of it is 9.6 dp */
+    /* the overhang is 8% of the 480 dp visible width = 38.4 dp; 40% of it is 15.36 dp (RC-52: one mount frame of lead) */
     const visibleLeft = 700
     const slack = visibleLeft - prev.x
     expect(slack).toBeGreaterThan(30)
-    expect(mountCropNeedsResend(prev, next(4, 700 - (slack - 12)), part(4, 700 - (slack - 12)), 4)).toBe(false)
-    expect(mountCropNeedsResend(prev, next(4, 700 - (slack - 8)), part(4, 700 - (slack - 8)), 4)).toBe(true)
+    expect(mountCropNeedsResend(prev, next(4, 700 - (slack - 20)), part(4, 700 - (slack - 20)), 4)).toBe(false)
+    expect(mountCropNeedsResend(prev, next(4, 700 - (slack - 12)), part(4, 700 - (slack - 12)), 4)).toBe(true)
     expect(mountCropNeedsResend(prev, next(4, 700 + 400), part(4, 700 + 400), 4)).toBe(true)
   })
 
