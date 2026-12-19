@@ -12,6 +12,7 @@ import {
   reorderMountStack,
   resetMountProp,
   sharedEditComponent,
+  requestMountSource,
   sendToMount,
   setMountProp,
   toggleMountStackItem,
@@ -457,6 +458,7 @@ const CODE_PAD = 6
 export function MountSourceEditor({ frameId }: { frameId: string }) {
   const source = useStore((s) => s.mountFrames[frameId]?.source ?? null)
   const selectedId = useStore((s) => s.mountFrames[frameId]?.selectedId ?? null)
+  const selectedName = useStore((s) => s.mountFrames[frameId]?.selectedNode?.name ?? null)
   const status = useStore((s) => s.mountFrames[frameId]?.sourceStatus ?? 'idle')
   const message = useStore((s) => s.mountFrames[frameId]?.sourceMessage ?? null)
   const diff = useStore((s) => s.mountFrames[frameId]?.sourceDiff ?? null)
@@ -464,16 +466,27 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   const area = useRef<HTMLTextAreaElement>(null)
   const gutterInner = useRef<HTMLDivElement>(null)
   const highlightTrack = useRef<HTMLDivElement>(null)
-  const line = source?.highlightLine ?? null
-  const anchorKey = `${source?.filePath ?? ''}:${line ?? ''}`
+  /* RC-59: the selected layer's whole owning call, and only when this answer is about that layer */
+  const own = source !== null && (source.nodeId === undefined || source.nodeId === selectedId)
+  const range = !own ? null : (source.highlightRange ?? null)
+  const line = !own ? null : (range?.startLine ?? source.highlightLine ?? null)
+  const lastLine = range?.endLine ?? line
+  const anchorKey = `${selectedId ?? ''}|${source?.filePath ?? ''}:${line ?? ''}`
   const [cursor, setCursor] = useState<{ key: string; line: number } | null>(null)
+  /* a caret belongs to one layer in one file: another layer or file drops it, so coming back shows the call again */
+  const caretScope = `${selectedId ?? ''}|${source?.filePath ?? ''}`
+  const [seenScope, setSeenScope] = useState(caretScope)
+  if (seenScope !== caretScope) {
+    setSeenScope(caretScope)
+    setCursor(null)
+  }
   const [collapsedDiff, setCollapsedDiff] = useState<string | null>(null)
   const [confirmReset, setConfirmReset] = useState(false)
   const cursorLine = cursor?.key === anchorKey ? cursor.line : null
   const diffOpen = diff !== null && collapsedDiff !== diff
 
   useEffect(() => {
-    if (!source) sendToMount(frameId, { type: 'host:requestSource', ...(selectedId ? { nodeId: selectedId } : {}) })
+    if (!source) requestMountSource(frameId, selectedId ? { nodeId: selectedId } : {})
   }, [frameId, selectedId, source])
 
   useEffect(() => {
@@ -497,8 +510,11 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   const shown = draft ?? source.content
   const dirty = draft !== undefined && draft !== source.content
   const lineCount = Math.max(1, shown.split('\n').length)
-  const rawActive = cursorLine ?? line
-  const activeLine = rawActive !== null ? Math.min(Math.max(1, rawActive), lineCount) : null
+  const clamp = (n: number) => Math.min(Math.max(1, n), lineCount)
+  /* an unsent edit moves lines, so the mapped call would point at other text: show the caret's line only */
+  const mapped = line !== null && !dirty ? ([clamp(line), clamp(lastLine ?? line)] as const) : null
+  const [activeLine, activeEnd] =
+    cursorLine !== null ? [clamp(cursorLine), clamp(cursorLine)] : (mapped ?? [null, null])
 
   const syncCursor = (el: HTMLTextAreaElement) => {
     const pos = typeof el.selectionStart === 'number' ? el.selectionStart : 0
@@ -509,13 +525,18 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
     <div data-testid="mount-source" className="flex h-full min-h-0 flex-col px-3 py-2.5">
       <div className="mb-1.5 flex items-center gap-1.5">
         <span className="text-caption font-medium uppercase tracking-wide text-ink-faint">Source</span>
+        {mapped && cursorLine === null && selectedName && (
+          <span data-testid="mount-source-node" className="truncate text-caption text-ink-soft">
+            {selectedName}
+          </span>
+        )}
         <span
           data-testid="mount-source-path"
           className="min-w-0 flex-1 truncate text-right font-mono text-caption text-ink-faint"
           title={source.filePath}
         >
           {source.filePath}
-          {activeLine ? `:${activeLine}` : ''}
+          {activeLine ? `:${activeLine}${activeEnd !== activeLine ? `–${activeEnd}` : ''}` : ''}
         </span>
       </div>
       <div className="relative flex min-h-[380px] flex-1 overflow-hidden rounded-control border border-line-soft bg-sub">
@@ -533,7 +554,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
           >
             {Array.from({ length: lineCount }, (_, idx) => {
               const num = idx + 1
-              const active = activeLine === num
+              const active = activeLine !== null && activeEnd !== null && num >= activeLine && num <= activeEnd
               return (
                 <div
                   key={num}
@@ -550,12 +571,17 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
         </div>
         <div className="relative min-w-0 flex-1 overflow-hidden">
           <div ref={highlightTrack} className="pointer-events-none absolute inset-x-0 top-0">
-            {activeLine && (
+            {activeLine && activeEnd && (
               <div
                 data-testid="mount-source-highlight"
                 data-line={activeLine}
+                data-start={activeLine}
+                data-end={activeEnd}
                 className="pointer-events-none absolute inset-x-0 bg-brand/15"
-                style={{ top: CODE_PAD + (activeLine - 1) * CODE_LINE_HEIGHT, height: CODE_LINE_HEIGHT }}
+                style={{
+                  top: CODE_PAD + (activeLine - 1) * CODE_LINE_HEIGHT,
+                  height: (activeEnd - activeLine + 1) * CODE_LINE_HEIGHT,
+                }}
               />
             )}
           </div>
