@@ -412,27 +412,53 @@ export function deploymentRecord(evidence) {
 
 // ---------------------------------------------------------------------------------------------
 // CLI: node scripts/cd-watch.mjs freshness | live | record <deploy-evidence.json>. Inputs come from env. Any error fails the run.
+// RC-147: gh's answer is read whole, and Node's spawnSync default buffer is 1 MiB. One page of 100 D2 runs is about
+// 1.06 MB, so gh was killed (ENOBUFS) with no stderr and the run failed with an empty reason. The buffer is now an
+// explicit bound, the D2 history list asks gh for the five fields the scan reads, and a failure names the limit, exit
+// code or signal that ended gh, with its stderr redacted and cut to its tail.
+export const GH_MAX_BUFFER = 64 * 1024 * 1024
+const STDERR_TAIL = 600
+// What a D2 history scan reads of a run (lastDeployed): projected by gh, so a page stays a few KB.
+const RUN_FIELDS = '{workflow_runs: [.workflow_runs[] | {id, status, conclusion, created_at, updated_at}]}'
+export const redact = (text) =>
+  String(text ?? '')
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g, '[redacted]')
+    .replace(/(authorization:\s*(?:bearer|token|basic)\s+)\S+/gi, '$1[redacted]')
+    .replace(/(https?:\/\/)[^/\s:@]+:[^/\s@]+@/g, '$1[redacted]@')
+// Why a gh call failed, for the run log: the command (without its --jq program), what ended it, and its stderr.
+export function ghFailure(args, r, maxBuffer = GH_MAX_BUFFER) {
+  const shown = args.filter((a, i) => a !== '--jq' && args[i - 1] !== '--jq').join(' ')
+  const why =
+    r.error?.code === 'ENOBUFS'
+      ? `output over the ${maxBuffer} byte limit`
+      : r.error
+        ? `could not run (${r.error.code ?? r.error.message})`
+        : r.signal
+          ? `killed by ${r.signal}`
+          : `exit ${r.status}`
+  const stderr = redact(r.stderr).trim()
+  const tail = stderr.length > STDERR_TAIL ? `…${stderr.slice(-STDERR_TAIL)}` : stderr
+  return `gh ${redact(shown)} failed: ${why}; ${tail ? `stderr: ${tail}` : 'no stderr'}`
+}
+const runGh = (args, input) =>
+  spawnSync('gh', args, { encoding: 'utf8', env: process.env, input, maxBuffer: GH_MAX_BUFFER })
 const gh = (args, input) => {
-  const r = spawnSync('gh', args, { encoding: 'utf8', env: process.env, input })
-  if (r.status !== 0) throw Object.assign(new Error(`gh ${args.join(' ')} failed: ${r.stderr.trim()}`), { r })
+  const r = runGh(args, input)
+  if (r.error || r.status !== 0) throw Object.assign(new Error(ghFailure(args, r)), { r })
   return r.stdout
 }
-const api = (repo, route) => JSON.parse(gh(['api', `repos/${repo}/${route}`]))
+const api = (repo, route, extra = []) => JSON.parse(gh(['api', `repos/${repo}/${route}`, ...extra]))
 
 // deploy-evidence.json of one D2 run, or null when the run has no such artifact.
 function evidenceOf(repo, id) {
   const dir = mkdtempSync(path.join(tmpdir(), 'cd-watch-'))
   try {
-    const r = spawnSync(
-      'gh',
-      ['run', 'download', String(id), '--repo', repo, '--name', 'deploy-evidence', '--dir', dir],
-      {
-        encoding: 'utf8',
-      },
-    )
-    if (r.status !== 0) {
-      if (/no artifact|not found|expired|no valid artifacts/i.test(r.stderr)) return null
-      throw new Error(`gh run download ${id} failed: ${r.stderr.trim()}`)
+    const args = ['run', 'download', String(id), '--repo', repo, '--name', 'deploy-evidence', '--dir', dir]
+    const r = runGh(args)
+    if (r.error || r.status !== 0) {
+      if (!r.error && r.status !== null && /no artifact|not found|expired|no valid artifacts/i.test(r.stderr))
+        return null
+      throw new Error(ghFailure(args, r))
     }
     return JSON.parse(readFileSync(path.join(dir, 'deploy-evidence.json'), 'utf8'))
   } finally {
@@ -452,16 +478,12 @@ export function deployJobsAllSkipped(jobs) {
 function liveEvidenceOf(repo, id) {
   const dir = mkdtempSync(path.join(tmpdir(), 'cd-watch-live-'))
   try {
-    const r = spawnSync(
-      'gh',
-      ['run', 'download', String(id), '--repo', repo, '--name', 'live-evidence', '--dir', dir],
-      {
-        encoding: 'utf8',
-      },
-    )
-    if (r.status !== 0) {
-      if (/no artifact|not found|expired|no valid artifacts/i.test(r.stderr)) return null
-      throw new Error(`gh run download ${id} (live-evidence) failed: ${r.stderr.trim()}`)
+    const args = ['run', 'download', String(id), '--repo', repo, '--name', 'live-evidence', '--dir', dir]
+    const r = runGh(args)
+    if (r.error || r.status !== 0) {
+      if (!r.error && r.status !== null && /no artifact|not found|expired|no valid artifacts/i.test(r.stderr))
+        return null
+      throw new Error(ghFailure(args, r))
     }
     return JSON.parse(readFileSync(path.join(dir, 'live-evidence.json'), 'utf8'))
   } finally {
@@ -492,7 +514,8 @@ function recordedSha(repo) {
 const deployedSha = (repo) =>
   lastDeployed({
     recorded: recordedSha(repo),
-    listRuns: async (page) => api(repo, `actions/workflows/cd-deploy.yml/runs?per_page=100&page=${page}`).workflow_runs,
+    listRuns: async (page) =>
+      api(repo, `actions/workflows/cd-deploy.yml/runs?per_page=100&page=${page}`, ['--jq', RUN_FIELDS]).workflow_runs,
     read: async (id) => evidenceOf(repo, id),
     deploySkipped: async (id) => deployJobSkipped(repo, id),
   })
