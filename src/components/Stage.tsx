@@ -662,31 +662,33 @@ export const Stage = memo(function Stage({
       if (!el) return
       const from = useStore.getState().viewport
       const target =
-        'point' in req
-          ? {
-              x:
-                (stageSizeRef.current.width > 0 ? stageSizeRef.current.width : el.clientWidth) / 2 -
-                req.point.x * from.zoom,
-              y:
-                (stageSizeRef.current.height > 0 ? stageSizeRef.current.height : el.clientHeight) / 2 -
-                req.point.y * from.zoom,
-              zoom: from.zoom,
-            }
-          : (() => {
-              const f = currentPageCanvas()?.frames.find((x) => x.id === req.frameId)
-              if (!f) return undefined
-              if (req.focus) {
-                return focusBox(f, { width: el.clientWidth, height: el.clientHeight }, insetsRef.current, {
-                  min: MIN_ZOOM,
-                  max: MAX_ZOOM,
-                })
+        'view' in req
+          ? req.view
+          : 'point' in req
+            ? {
+                x:
+                  (stageSizeRef.current.width > 0 ? stageSizeRef.current.width : el.clientWidth) / 2 -
+                  req.point.x * from.zoom,
+                y:
+                  (stageSizeRef.current.height > 0 ? stageSizeRef.current.height : el.clientHeight) / 2 -
+                  req.point.y * from.zoom,
+                zoom: from.zoom,
               }
-              return fitView(el, f, 1)
-            })()
+            : (() => {
+                const f = currentPageCanvas()?.frames.find((x) => x.id === req.frameId)
+                if (!f) return undefined
+                if (req.focus) {
+                  return focusBox(f, { width: el.clientWidth, height: el.clientHeight }, insetsRef.current, {
+                    min: MIN_ZOOM,
+                    max: MAX_ZOOM,
+                  })
+                }
+                return fitView(el, f, 1)
+              })()
       if (!target) return
       const start = performance.now()
       /* a focus settles like a spring; the prompt bar's fly-to keeps its slow ease; reduced motion jumps */
-      const focus = 'frameId' in req && !!req.focus
+      const focus = ('frameId' in req && !!req.focus) || 'view' in req
       const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
       const DURATION = reduced ? 1 : focus ? 560 : 700
       const ease = focus ? springEase : (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)

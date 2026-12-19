@@ -58,6 +58,7 @@ import {
   getMountBackdropUrl,
   useMountDetection,
 } from './NeutralMountFrame'
+import { SameScreenChip, SameScreenOutline } from './SameScreen'
 import { isTypingTarget } from '../lib/keys'
 import {
   captureMountSnapshot,
@@ -384,7 +385,9 @@ export const FrameView = memo(function FrameView({
      While in Hand (H) mode, hide all Select-mode inspection chrome (bounding boxes, rulers, popups, control bar)
      without clearing selection state, so pressing V restores the exact previous inspection instantly. */
   const hideSelectInspection = tool === 'hand' && !panMode
-  const mountInteract = Boolean(mountUrl && hideSelectInspection)
+  /* following a peer, a mount shows their session (mountFollow.ts): it is watched, so the shield stays up */
+  const following = useStore((s) => s.following !== null)
+  const mountInteract = Boolean(mountUrl && hideSelectInspection && !following)
   const liveMountSelectedBounds = useStore((s) => {
     if (!mountUrl) return null
     const st = s.mountFrames[frame.id]
@@ -2605,6 +2608,8 @@ export const FrameView = memo(function FrameView({
             style={{ zIndex: lifted ? SELECTION_CHROME_Z : undefined }}
           >
             {mountUrl && selected && !stream && <MountControlBar frameId={frame.id} />}
+            {mountUrl && !hidden && <SameScreenOutline frameId={frame.id} />}
+            {mountUrl && !hidden && !stream && <SameScreenChip frameId={frame.id} />}
             {/* the frame's selection ring (not over an agent's stream, which has
               its own): two screen pixels straddling its edge, so on the pixel
               grid it runs down the middle of the edge's line */}

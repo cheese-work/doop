@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Frame as PuppeteerFrame, Page } from 'puppeteer-core'
+import sharp from 'sharp'
 import { findBrowserPath } from '../server/screenshot'
 import { fixtureUrl, pagePerTest } from './browser'
 import type { Canvas, Frame } from '../shared/types'
@@ -565,5 +566,318 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     expect(info.transform).toBe('none')
     expect(Number(info.zoom)).toBeGreaterThan(1)
     expect(Math.abs(Number(info.zoom) * 400 - info.width)).toBeLessThan(2)
+  })
+
+  it('previews a mounted screen: Ready on mount:ready, taps reach it in Interact, Inspect picks a layer and its line, samples and Reset drive its session', async () => {
+    const mountFrame: Frame = {
+      ...frame('live', ''),
+      html: `<!doctype html><html><head><meta name="doop-extension-mount" content="${fixtureUrl('neutralMountPage.html')}?caps=session"></head><body></body></html>`,
+    }
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), {
+      ...CANVAS,
+      frames: [mountFrame],
+    } as never)
+    await page.evaluate(() => (window as unknown as Fixture).play('live'))
+    await page.waitForSelector('[data-mount-preview][data-preview-status="ready"]')
+    const handle = await page.waitForSelector('[data-preview-role="live"]')
+    const mount = (await handle!.contentFrame())!
+    const status = () => page.$eval('[data-preview-statusline]', (el) => el.getAttribute('aria-label') ?? '')
+    const buttons = () =>
+      page.$$eval('[data-preview-controls] button', (els) => els.map((el) => el.textContent?.trim() ?? ''))
+    const press = (label: string) =>
+      page.$$eval(
+        '[data-preview-controls] button',
+        (els, l) => (els.find((el) => el.textContent?.trim() === l) as HTMLElement).click(),
+        label,
+      )
+    /* the centre of the page's button, in the player's coordinates */
+    const cta = async () => {
+      const box = (await handle!.boundingBox())!
+      const r = await mount.$eval('#cta', (el) => el.getBoundingClientRect().toJSON() as DOMRect)
+      const scale = box.width / 400
+      return { x: box.x + (r.x + r.width / 2) * scale, y: box.y + (r.y + r.height / 2) * scale }
+    }
+    const clicks = () => mount.evaluate(() => (window as unknown as { ctaClicks?: number }).ctaClicks ?? 0)
+    const sessions = () => mount.evaluate(() => (window as unknown as { sessionLog: (string | null)[] }).sessionLog)
+
+    expect(await status()).toContain('Ready')
+    expect(await page.$eval('[data-mount-preview]', (el) => (el as HTMLElement).dataset.previewMode)).toBe('interact')
+    expect(await page.$('[data-preview-shield]')).toBeNull()
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('[data-preview-controls] button')].some((b) => b.textContent === 'Not claimed'),
+    )
+
+    /* Interact: nothing over the screen, the tap is the page's own, and the sample picker follows its session */
+    let at = await cta()
+    await page.mouse.click(at.x, at.y)
+    await mount.waitForFunction(() => (window as unknown as { ctaClicks?: number }).ctaClicks === 1)
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('[data-preview-controls] button')].some((b) => b.textContent === 'Claimed'),
+    )
+
+    /* Reset: the first state, through the session channel */
+    await press('Reset')
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('[data-preview-controls] button')].some((b) => b.textContent === 'Not claimed'),
+    )
+    expect(await sessions()).toEqual([null])
+
+    /* a sample: the menu names the screen's own states and sends the one picked */
+    /* a Radix menu opens on a real pointer press */
+    const trigger = (await page.$$('[data-preview-controls] button')).at(2)!
+    expect(await trigger.evaluate((el) => el.textContent)).toBe('Not claimed')
+    await trigger.click()
+    const claimed = await page.waitForSelector('[role="menuitemradio"]::-p-text(Claimed)')
+    await claimed!.click()
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('[data-preview-controls] button')].some((b) => b.textContent === 'Claimed'),
+    )
+    expect(await sessions()).toEqual([null, '{"claimed":true}'])
+
+    /* Inspect: a shield takes the click, picks the layer under it and shows its line; the screen gets no tap */
+    await press('Inspect')
+    await page.waitForSelector('[data-preview-shield]')
+    at = await cta()
+    await page.mouse.click(at.x, at.y)
+    await page.waitForSelector('[data-preview-selected="cta"]')
+    await page.waitForSelector('[data-preview-hit]')
+    expect(await page.$eval('[data-preview-hit]', (el) => el.textContent)).toContain('Button line')
+    expect(await clicks()).toBe(1)
+
+    /* back to Interact: the shield is gone and the screen takes taps again */
+    await press('Interact')
+    expect(await page.$('[data-preview-shield]')).toBeNull()
+    await page.mouse.click(at.x, at.y)
+    await mount.waitForFunction(() => (window as unknown as { ctaClicks?: number }).ctaClicks === 2)
+    expect(await buttons()).toContain('Reset')
+  })
+
+  it('opens and closes Comments from one button, and hands the focus back to it', async () => {
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), CANVAS as never)
+    await page.evaluate(() => (window as unknown as Fixture).play('a'))
+    const toggle = (await page.waitForSelector('[data-proto-comments-toggle]'))!
+    expect(await page.$('[data-proto-comments]')).toBeNull()
+    await toggle.click()
+    await page.waitForSelector('[data-proto-comments]')
+    expect(await toggle.evaluate((el) => el.getAttribute('aria-pressed'))).toBe('true')
+    await toggle.click()
+    expect(await page.$('[data-proto-comments]')).toBeNull()
+    await toggle.click()
+    const close = (await page.waitForSelector('[data-proto-comments] button'))!
+    await close.click()
+    expect(await page.$('[data-proto-comments]')).toBeNull()
+    expect(await page.evaluate(() => document.activeElement?.hasAttribute('data-proto-comments-toggle'))).toBe(true)
+  })
+
+  const mountSel = '[data-prototype-player] iframe[data-testid="neutral-extension-mount"]'
+  const navDetail = {
+    type: 'doop:proto-action',
+    interaction: { action: 'navigate', target: 'detail', transition: 'instant', duration: 0 },
+  }
+  const deskVp = { width: 1440, height: 813, deviceScaleFactor: 2 }
+  /* the room a mounted screen gets at deskVp: its control bar below (64), the corner pill above (16), 16 a side */
+  const deskRoom = { width: 1440 - 32, height: 813 - 16 - 64 }
+  const startDailyMount = async (query = '') => {
+    const html = `<!doctype html><html><head><meta name="doop-extension-mount" content="${fixtureUrl('neutralMountPage.html')}${query}"></head><body></body></html>`
+    const detailHtml =
+      '<div style="height:100vh;background:#1d3557"><button id="back" data-doop-on="click" data-doop-action="back">Back</button></div>'
+    const canvas = {
+      ...CANVAS,
+      frames: [
+        { ...frame('daily', ''), name: 'Daily Check-in', width: 375, height: 810, html },
+        { ...frame('detail', detailHtml, 500), width: 375, height: 810 },
+      ],
+    } as never
+    await page.setViewport(deskVp)
+    await page.evaluate((c) => {
+      localStorage.setItem('doop:proto-scaling', 'fit')
+      ;(window as unknown as Fixture).seed(c)
+      ;(window as unknown as Fixture).play('daily')
+    }, canvas)
+  }
+  const reopenDaily = async () => {
+    await page.waitForFunction(() => (window as unknown as Fixture).playerClosed)
+    await page.evaluate(
+      () => (((window as unknown as Fixture).playerClosed = false), (window as unknown as Fixture).play('daily')),
+    )
+  }
+  const wireMount = async (styled: boolean) => {
+    const mount = (await (await page.waitForSelector(mountSel))!.contentFrame())!
+    await mount.waitForSelector('#cta')
+    await mount.evaluate(
+      (msg, paint) => {
+        if (paint) {
+          document.documentElement.style.cssText = document.body.style.cssText =
+            'margin:0;width:100%;height:100%;overflow:hidden;background:#1e3a5f'
+          document.getElementById('root')!.style.cssText =
+            'position:relative;width:100%;height:100%;background:linear-gradient(#2b2448,#1d3557,#264653);box-sizing:border-box;border:6px solid #e63946'
+          document.getElementById('cta')!.style.cssText =
+            'position:absolute;left:16px;right:16px;bottom:20px;top:auto;width:auto;height:52px;background:#f4a261;border:0'
+        }
+        document.getElementById('cta')!.onclick = () => window.parent.postMessage(msg, '*')
+      },
+      navDetail,
+      styled,
+    )
+    return mount
+  }
+  async function pickScaling(label: string) {
+    await page.click('[aria-label="Scaling"]')
+    await page.waitForSelector('[data-proto-menu]')
+    await page.$$eval(
+      '[data-proto-menu] [role="menuitemradio"]',
+      (items, target) => (items.find((item) => item.textContent === target) as HTMLElement | undefined)?.click(),
+      label,
+    )
+    await page.waitForFunction(() => !document.querySelector('[data-proto-menu]'))
+    await sleep(60)
+  }
+
+  it('renders a 375×810 mounted screen without blank clipping across 3 full cycles of modes, navigation, resize and reopen (RC-53)', async () => {
+    const expectPainted = async (frameId = 'daily') => {
+      const clip = await page.$eval(`[data-proto-screen="${frameId}"]`, (s) => {
+        const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
+        const r = s.firstElementChild!.getBoundingClientRect()
+        const x = Math.max(0, Math.round(Math.max(p.left, r.left)))
+        const y = Math.max(0, Math.round(Math.max(p.top, r.top)))
+        const width = Math.round(Math.min(p.right, r.right)) - x
+        const height = Math.round(Math.min(p.bottom, r.bottom)) - y
+        return { x, y, width, height }
+      })
+      const png = await page.screenshot({ clip })
+      const raw = await sharp(png).ensureAlpha().raw().toBuffer()
+      let white = 0
+      for (let i = 0; i < raw.length; i += 36) if (raw[i]! >= 250 && raw[i + 1]! >= 250 && raw[i + 2]! >= 250) white++
+      expect(raw.length ? white / Math.ceil(raw.length / 36) : 1).toBeLessThan(0.05)
+    }
+
+    try {
+      await startDailyMount()
+      await wireMount(true)
+      for (let cycle = 0; cycle < 3; cycle++) {
+        await pickScaling('Fit width and height')
+        const fit = await page.$eval('[data-proto-screen="daily"]', (s) => {
+          const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
+          const b = s.firstElementChild!.getBoundingClientRect()
+          const f = s.querySelector('iframe')!.getBoundingClientRect()
+          const inside = b.left >= p.left && b.top >= p.top && b.right <= p.right + 1 && b.bottom <= p.bottom + 1
+          return inside && Math.abs(f.width - b.width) <= 2 && Math.abs(f.height - b.height) <= 2
+        })
+        expect(fit).toBe(true)
+        await expectPainted()
+
+        await pickScaling('Fit width')
+        await expectPainted()
+        const cta = await page.$eval('[data-proto-screen="daily"]', (s) => {
+          s.scrollTo(0, s.scrollHeight)
+          const b = s.firstElementChild!.getBoundingClientRect()
+          const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
+          /* scrolled to its end, the screen's bottom sits on the control bar's room, not under the bar */
+          const roomBottom = p.bottom - parseFloat(getComputedStyle(s).paddingBottom)
+          const ok = s.scrollTop > 0 && Math.abs(b.bottom - roomBottom) <= 2
+          return { ok, x: b.left + b.width / 2, y: b.top + b.height * ((810 - 46) / 810) }
+        })
+        expect(cta.ok).toBe(true)
+        await sleep(50)
+        await expectPainted()
+
+        await page.mouse.click(cta.x, cta.y)
+        await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'DETAIL')
+        const detail = await screen('detail')
+        await expectPainted('detail')
+        await clickUntil(detail, '#back', async () => (await current()) === 'Daily Check-in')
+        await wireMount(true)
+        await sleep(50)
+        await expectPainted()
+
+        await pickScaling('Fill screen')
+        const fill = await page.$eval(
+          '[data-proto-screen="daily"]',
+          (s, room) => {
+            const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
+            const b = s.firstElementChild!.getBoundingClientRect()
+            return b.width >= room.width && b.height >= room.height && b.top < p.top
+          },
+          deskRoom,
+        )
+        expect(fill).toBe(true)
+        await expectPainted()
+        const fixed = [
+          ['Actual size (100%)', [375, 810]],
+          ['Responsive', [deskRoom.width, deskRoom.height]],
+        ] as const
+        for (const [mode, box] of fixed) {
+          await pickScaling(mode)
+          const got = await page.$eval('[data-proto-screen="daily"] > div', (el) => {
+            const r = el.getBoundingClientRect()
+            return [Math.round(r.width), Math.round(r.height)]
+          })
+          expect(got).toEqual(box)
+          await expectPainted()
+        }
+        await pickScaling('Fill screen')
+        for (const vp of [{ width: 375, height: 810, deviceScaleFactor: 2 }, deskVp]) {
+          await page.setViewport(vp)
+          await sleep(60)
+          await expectPainted()
+        }
+        await page.click('[aria-label="Exit prototype"]')
+        await reopenDaily()
+        await wireMount(true)
+        await sleep(50)
+        await expectPainted()
+      }
+    } finally {
+      await page.evaluate(() => localStorage.removeItem('doop:proto-scaling'))
+    }
+  })
+
+  it('keeps hidden booting mounts inert and loading feedback centered until mount:ready (RC-53)', async () => {
+    try {
+      await startDailyMount('?neverReady=1')
+      const firstMount = await wireMount(false)
+      const ctaPt = await page.$eval('[data-proto-screen="daily"] > div', (el) => {
+        const r = el.getBoundingClientRect()
+        return { x: r.left + r.width * (100 / 375), y: r.top + r.height * (144 / 810) }
+      })
+      /* hidden control clicks and premature mount actions must not navigate before mount:ready */
+      expect(await page.$eval(mountSel, (el) => (el as HTMLIFrameElement).inert)).toBe(true)
+      await page.mouse.click(ctaPt.x, ctaPt.y)
+      await firstMount.evaluate((msg) => window.parent.postMessage(msg, '*'), navDetail)
+      await sleep(80)
+      expect(await current()).toBe('Daily Check-in')
+      for (const mode of [null, 'Fit width', 'Fill screen', 'Fit width and height'] as const) {
+        if (mode) await pickScaling(mode)
+        const centered = await page.$eval('[data-testid="proto-mount-loading"]', (el) => {
+          const l = (el.firstElementChild ?? el).getBoundingClientRect()
+          const vp = el.closest('[data-prototype-player]')!.getBoundingClientRect()
+          const ok = l.width > 0 && l.left >= vp.left && l.top >= vp.top && l.right <= vp.right && l.bottom <= vp.bottom
+          return (
+            ok &&
+            (el.textContent ?? '').includes('Loading') &&
+            Math.abs(l.top + l.height / 2 - (vp.top + vp.height / 2)) < 20
+          )
+        })
+        expect(centered).toBe(true)
+      }
+      /* Escape still closes the player while a mount is loading; reopening stays inert until mount:ready */
+      await page.keyboard.press('Escape')
+      await reopenDaily()
+      const mount = await wireMount(false)
+      const readyMsg = {
+        protocol: 'doop-mount/v1',
+        type: 'mount:ready',
+        preview: 'fixture',
+        viewport: { width: 375, height: 810 },
+      }
+      await mount.evaluate((m) => window.parent.postMessage(m, '*'), readyMsg)
+      await page.waitForFunction(() => !document.querySelector('[data-testid="proto-mount-loading"]'))
+      const ready = await page.$eval(mountSel, (el) => [(el as HTMLIFrameElement).inert, getComputedStyle(el).opacity])
+      expect(ready).toEqual([false, '1'])
+      await page.mouse.click(ctaPt.x, ctaPt.y)
+      await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'DETAIL')
+    } finally {
+      await page.evaluate(() => localStorage.removeItem('doop:proto-scaling'))
+    }
   })
 })

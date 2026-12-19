@@ -1,6 +1,12 @@
 import type { Catalog } from '..'
 
 export const stage: Catalog['stage'] = {
+  /* a mounted screen that reached another frame's screen (src/components/SameScreen.tsx) */
+  sameScreen: 'Igual a {screen}',
+  sameScreenFocus: 'Focar',
+  sameScreenFocusTitle: 'Ir até {name}, que mostra esta tela',
+  sameScreenBack: 'Voltar para {name}',
+  sameScreenDismiss: 'Dispensar',
   /* the tool rail */
   canvasTools: 'Ferramentas do canvas',
   toolTooltip: '{label} ({key})',

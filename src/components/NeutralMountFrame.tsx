@@ -29,6 +29,7 @@ import {
   type MountNode,
   type MountViewportCrop,
 } from '../lib/neutralMountBridge'
+import { installMountFollow } from '../lib/mountFollow'
 import { computeMountViewportCrop, mountCropNeedsResend, mountVisiblePart } from '../lib/mountViewportCrop'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom, isConstrainedWebKit } from '../lib/layoutZoom'
 import {
@@ -41,6 +42,9 @@ import {
 } from '../lib/mountBuild'
 import { mountRevOf } from '../lib/mountKeepAlive'
 import { cn } from '@/lib/utils'
+import { useT } from '../lib/i18n'
+import { MOUNT_LOADING, mountLoadPhase, type MountLoadPhase } from '../lib/mountLoading'
+import { Button } from './ui/button'
 import { Input } from './ui/input'
 
 /* the canvas's selection blue, shared with the frame's own hover and selection outlines */
@@ -637,27 +641,68 @@ function isSurfaceOnStage(surface: HTMLElement | null): boolean {
   )
 }
 
-function MountLoadingMessage() {
-  const [timedOut, setTimedOut] = useState(false)
+/** The frame's loading line: loading, then still loading, then (only past a long ceiling) failed with Retry. The clock
+    starts when the page starts loading (`running`) and restarts with every new load (`loadKey`). */
+function MountLoadingMessage({ running, onRetry }: { running: boolean; onRetry: () => void }) {
+  const t = useT()
+  const [phase, setPhase] = useState<MountLoadPhase>('loading')
   useEffect(() => {
-    const timer = window.setTimeout(() => setTimedOut(true), 15000)
-    return () => window.clearTimeout(timer)
-  }, [])
-  return timedOut ? 'Preview failed to load' : 'Loading preview…'
+    if (!running) return
+    const started = Date.now()
+    const tick = () => setPhase(mountLoadPhase(Date.now() - started))
+    const timers = [MOUNT_LOADING.slowMs, MOUNT_LOADING.failMs].map((ms) => window.setTimeout(tick, ms))
+    return () => {
+      for (const id of timers) window.clearTimeout(id)
+    }
+  }, [running])
+  if (!running || phase === 'loading') return <span>{t('preview.frameLoading')}</span>
+  if (phase === 'slow') return <span data-mount-loading-slow="">{t('preview.frameSlow')}</span>
+  return (
+    <span className="flex flex-col items-center gap-2 text-center" data-mount-loading-failed="">
+      <span>{t('preview.frameFailed')}</span>
+      <span className="text-ink-faint">
+        {t('preview.frameFailedHint', { seconds: Math.round(MOUNT_LOADING.failMs / 1000) })}
+      </span>
+      <Button
+        size="sm"
+        data-testid="mount-loading-retry"
+        className="pointer-events-auto"
+        /* a press on Retry is not a press on the frame: it neither selects nor starts a drag */
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation()
+          onRetry()
+        }}
+      >
+        {t('preview.frameRetry')}
+      </Button>
+    </span>
+  )
 }
 
-function MountLoading({ ready }: { ready: boolean }) {
+function MountLoading({
+  ready,
+  running,
+  loadKey,
+  onRetry,
+}: {
+  ready: boolean
+  running: boolean
+  loadKey: string
+  onRetry: () => void
+}) {
   return (
     <div
       data-testid="mount-loading"
       role="status"
       aria-hidden={ready}
       className={cn(
-        'pointer-events-none absolute inset-0 flex items-center justify-center bg-sub text-caption text-ink-soft transition-[opacity,visibility] duration-150 motion-reduce:transition-none',
-        ready ? 'invisible opacity-0' : 'animate-pulse opacity-100',
+        /* above the frame's pointer shield, so Retry can be pressed; the rest of it lets the pointer through */
+        'pointer-events-none absolute inset-0 z-[3] flex items-center justify-center bg-sub px-4 text-caption text-ink-soft transition-[opacity,visibility] duration-150 motion-reduce:transition-none',
+        ready ? 'invisible opacity-0' : 'opacity-100',
       )}
     >
-      {!ready && <MountLoadingMessage />}
+      {!ready && <MountLoadingMessage key={loadKey} running={running} onRetry={onRetry} />}
     </div>
   )
 }
@@ -711,6 +756,7 @@ export function useMountDetection(frameId: string, html: string): string | null 
   const url = detectMountUrl(html)
   useLayoutEffect(() => {
     installMountBridge()
+    installMountFollow()
     const store = useStore.getState()
     const current = store.mountFrames[frameId]
     if (!url) {
@@ -1073,8 +1119,9 @@ export function NeutralMountFrame({
   const storeHidden = useStore((s) => Boolean(s.canvas?.frames.find((f) => f.id === frameId)?.hidden))
   const isHidden = hidden || storeHidden
   const ready = useStore((s) => s.mountFrames[frameId]?.ready ?? false)
-  /* Unified canvas tools: Select (V) = inspect/select, Hand (H) = live interact (unless holding Space to pan). */
-  const interact = useStore((s) => s.tool === 'hand' && !s.panMode)
+  /* Unified canvas tools: Select (V) = inspect/select, Hand (H) = live interact (unless holding Space to pan). While following a
+     peer the mount shows their session (mountFollow.ts), so it is watched, not played: Hand pans as it does elsewhere. */
+  const interact = useStore((s) => s.tool === 'hand' && !s.panMode && !s.following)
   const selectedNodeId = useStore((s) => s.mountFrames[frameId]?.selectedId ?? null)
   const hasNodes = useStore((s) => (s.mountFrames[frameId]?.nodes.length ?? 0) > 0)
   /* a live edit (applied prop, non-default env) is in the live document; a server tile cannot show it */
@@ -1467,7 +1514,18 @@ export function NeutralMountFrame({
           />
         ))}
       {notPublished && <MountNotPublished url={url} />}
-      {register && !backdropUrl && !notPublished && <MountLoading ready={ready} />}
+      {register && !backdropUrl && !notPublished && (
+        <MountLoading
+          ready={ready}
+          running={keepLiveIframe}
+          loadKey={`${url}|${rev}`}
+          onRetry={() =>
+            useStore.getState().patchMountFrame(frameId, {
+              reloadNonce: (useStore.getState().mountFrames[frameId]?.reloadNonce ?? 0) + 1,
+            })
+          }
+        />
+      )}
     </>
   )
 }
@@ -1676,7 +1734,7 @@ function MountInlineTextInput({
 export function MountOverlay({ frameId }: { frameId: string }) {
   const st = useStore((s) => s.mountFrames[frameId])
   const frameSelected = useStore((s) => s.selectedIds.includes(frameId))
-  const interact = useStore((s) => s.tool === 'hand' && !s.panMode)
+  const interact = useStore((s) => s.tool === 'hand' && !s.panMode && !s.following)
   const layerHover = useStore((s) => (s.hoveredLayer?.frameId === frameId ? s.hoveredLayer.selector : null))
   const modHeld = useModKeyHeld()
   if (!st || interact) return null

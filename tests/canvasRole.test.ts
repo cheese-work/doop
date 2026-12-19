@@ -86,6 +86,7 @@ describe('room messages', () => {
   it('lets every reader share cursors and viewports but keeps frame edits to editors', () => {
     expect(roomMessageNeeds({ type: 'cursor', x: 1, y: 2 })).toBe('view')
     expect(roomMessageNeeds({ type: 'viewport', viewport: { x: 0, y: 0, zoom: 1, width: 1, height: 1 } })).toBe('view')
+    expect(roomMessageNeeds({ type: 'mountSession', frameId: 'f1', session: '{}' })).toBe('view')
     expect(roomMessageNeeds({ type: 'editing', frameId: 'f1' })).toBe('edit')
     expect(roomMessageNeeds({ type: 'frame:drag', frameId: 'f1', x: 0, y: 0, width: 1, height: 1 })).toBe('edit')
   })

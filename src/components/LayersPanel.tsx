@@ -733,8 +733,9 @@ export function LayersPanel({
       )}
       {tab === 'layers' && (
         <>
-          {/* Figma's order: the pages at the top, the frames of the active page
-          under them, the search at the bottom within thumb's reach */}
+          {/* the pages at the top, then the frames of the active page with
+          their search at the head of the tree, where someone looking for the
+          frame under review starts reading */}
           <PagesPanel />
           <div className={cn('mt-1.5 flex h-6 flex-none items-center justify-between pr-2.5 pl-3.5', sectionHeading)}>
             <span data-slot="frame-section-heading" className={sectionHeading}>
@@ -781,6 +782,7 @@ export function LayersPanel({
               )}
             </span>
           </div>
+          <PanelSearch value={query} placeholder={t('panels.layersSearch')} onChange={setQuery} placement="top" />
           <PanelBody
             ref={bodyRef}
             className={cn('px-2 pb-2 outline-none', drag && 'cursor-grabbing')}
@@ -841,7 +843,6 @@ export function LayersPanel({
             )}
           </PanelBody>
           <ArchiveTrashPanel />
-          <PanelSearch value={query} placeholder={t('panels.layersSearch')} onChange={setQuery} />
         </>
       )}
     </Panel>
@@ -1274,6 +1275,7 @@ function Row({
   ...rest
 }: RowProps) {
   const ref = useRef<HTMLDivElement>(null)
+  const labelRef = useRef<HTMLSpanElement>(null)
   const t = useT()
   /* a selection made in the frame may sit far down the tree — bring it into view */
   useEffect(() => {
@@ -1281,6 +1283,24 @@ function Row({
     const raf = requestAnimationFrame(() => ref.current?.scrollIntoView({ block: 'nearest' }))
     return () => cancelAnimationFrame(raf)
   }, [selected])
+  /* where a name cut short by the panel's width starts, or null when it fits: the full name is then shown over the
+     row on hover and on the row the keyboard is on */
+  const [clippedAt, setClippedAt] = useState<number | null>(null)
+  const [pointerOver, setPointerOver] = useState(false)
+  const measureLabel = () => {
+    const el = labelRef.current
+    setClippedAt(el && el.scrollWidth > el.clientWidth + 1 ? el.offsetLeft : null)
+  }
+  useEffect(() => {
+    const el = labelRef.current
+    if (!el) return
+    const observer = new ResizeObserver(() => {
+      setClippedAt(el.scrollWidth > el.clientWidth + 1 ? el.offsetLeft : null)
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+  const fullName = typeof label === 'string' && clippedAt !== null ? label : null
   return (
     <div
       {...rest}
@@ -1300,6 +1320,15 @@ function Row({
       )}
       style={{ ...rest.style, paddingLeft: 6 + depth * INDENT }}
       onClick={onClick}
+      onPointerEnter={(e) => {
+        rest.onPointerEnter?.(e)
+        measureLabel()
+        if (e.pointerType === 'mouse') setPointerOver(true)
+      }}
+      onPointerLeave={(e) => {
+        rest.onPointerLeave?.(e)
+        setPointerOver(false)
+      }}
     >
       {(drop === 'before' || drop === 'after' || drop === 'root') && (
         <span
@@ -1326,7 +1355,24 @@ function Row({
       <span data-icon className={cn('grid size-4 flex-none place-items-center text-ink-faint', dimmed && 'opacity-50')}>
         {icon}
       </span>
-      <span className={cn('min-w-0 flex-1 overflow-hidden text-ellipsis', dimmed && 'opacity-50')}>{label}</span>
+      <span ref={labelRef} className={cn('min-w-0 flex-1 overflow-hidden text-ellipsis', dimmed && 'opacity-50')}>
+        {label}
+      </span>
+      {fullName !== null && (
+        /* the whole name, just under the row and as wide as it, wrapped rather than widening the panel; it leaves the
+           row itself (its eye and lock) uncovered and takes no pointer, so the rows under it still click and drag */
+        <span
+          data-row-fullname
+          aria-hidden
+          className={cn(
+            'pointer-events-none absolute top-[calc(100%+2px)] z-[2] hidden whitespace-normal break-words rounded-[7px] bg-surface px-1 py-[5.5px] leading-[17px] shadow-pop',
+            pointerOver ? 'block' : '[[role=tree]:focus-visible_[aria-selected=true]>&]:block',
+          )}
+          style={{ left: (clippedAt ?? 0) - 4, right: 2 }}
+        >
+          {fullName}
+        </span>
+      )}
       {/* the class or id that names the element, as a quiet right-hand tag */}
       {detail && (
         <span className="min-w-0 max-w-[45%] flex-none truncate text-[11px] font-normal text-ink-faint group-hover:hidden">

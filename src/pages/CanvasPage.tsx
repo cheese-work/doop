@@ -49,6 +49,7 @@ import { ElementPanel } from '../components/ElementPanel'
 import { ActivityPanel } from '../components/ActivityPanel'
 import { ConnectModal } from '../components/ConnectModal'
 import { ExternalRendererDialog } from '../components/ExternalRendererDialog'
+import { ScreenFocusBack } from '../components/SameScreen'
 import { ExternalRendererController } from '../lib/externalRendererController'
 import { LimitWall, isResidentLimit } from '../components/TeamAllowance'
 import { WorkingNow } from '../components/WorkingNow'
@@ -135,7 +136,9 @@ import { Textarea } from '../components/ui/textarea'
 import { Modal, ModalActions, ModalEyebrow, ModalLede, ModalTitle } from '../components/ui/modal'
 import { createCenteredFrame } from '../lib/framePlacement'
 import { RULER_PX } from '../components/Rulers'
-import { NO_CANVAS, onViewCommand, syncViewMenu } from '../lib/viewMenu'
+import { NO_CANVAS, onViewCommand, runViewCommand, syncViewMenu } from '../lib/viewMenu'
+import { PanelsMenu } from '../components/PanelsMenu'
+import { detectMountUrl } from '../lib/neutralMountBridge'
 import { AGENTS_MIN, LAYERS_MIN, fitPanelWidths } from '../lib/panelWidths'
 import { loadCanvasFonts } from '../lib/customFonts'
 import { t as translate, useT } from '../lib/i18n'
@@ -311,7 +314,15 @@ export function CanvasPage({
     history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`)
   }, [])
   const [showShare, setShowShare] = useState(false)
-  const [showExternalRenderer, setShowExternalRenderer] = useState(false)
+  const showExternalRenderer = useStore((s) => s.externalRendererOpen)
+  const setShowExternalRenderer = useStore((s) => s.setExternalRendererOpen)
+  /* a page with a mounted screen already renders it: its renderer choice lives in the frame's render source, and
+     the bar keeps the button only while an external renderer is connected or stale, for its badge */
+  const pageHasMount = useStore((s) => {
+    if (!s.canvas) return false
+    const frames = s.activePageId ? pageFrames(s.canvas, s.activePageId) : s.canvas.frames
+    return frames.some((f) => !!s.mountFrames[f.id])
+  })
   const externalRendererController = useMemo(() => new ExternalRendererController(), [])
   const externalRendererStatus = useStore((s) => s.externalRendererStatus)
   useEffect(() => () => externalRendererController.disconnect(), [externalRendererController, canvasId])
@@ -348,6 +359,8 @@ export function CanvasPage({
   const [exporting, setExporting] = useState<{ frames: Frame[]; selected: string[] } | null>(null)
   const [showMobileActions, setShowMobileActions] = useState(false)
   const [showMobileLayers, setShowMobileLayers] = useState(false)
+  /* on a phone or a portrait tablet, Design / Code opens from its button in the panel island, never by itself on a
+     pick (a sheet popping up over the canvas on every tap was the surprise); closing it keeps the selection */
   const [renaming, setRenaming] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   /* the action registry's surfaces: ⌘K, the shortcuts sheet, the find bar,
@@ -786,8 +799,12 @@ export function CanvasPage({
   const [elementPanelWidth, setElementPanelWidth] = useState(INSPECTOR_W)
   const [frameInspectorWidth, setFrameInspectorWidth] = useState(INSPECTOR_W)
   const inspectorTriggerRef = useRef<HTMLButtonElement>(null)
+  /* on a phone or portrait screen the sheet covers the canvas: only the Inspector button opens it, a pick never does */
+  const [sheetRequested, setSheetRequested] = useState(false)
+  const sheetShown = propertiesShown && (!isMobile || sheetRequested)
   const closeInspector = useCallback(() => {
     const s = useStore.getState()
+    setSheetRequested(false)
     if (hasSelectedFrame) {
       s.setElementPanelOpen(false)
       s.setInspectorOpen(false)
@@ -797,24 +814,27 @@ export function CanvasPage({
   const toggleInspector = useCallback(() => {
     const s = useStore.getState()
     if (!hasSelectedFrame) {
-      const next = !s.pagePanelOpen
+      const next = isMobile ? !sheetShown : !s.pagePanelOpen
       s.setPagePanelOpen(next)
+      setSheetRequested(next)
       if (next) focusInspectorPanel()
       return
     }
-    if (propertiesShown) {
+    if (sheetShown) {
       /* the element panel and the inspector share the slot —
          hiding it closes whichever is showing */
       s.setElementPanelOpen(false)
       s.setInspectorOpen(false)
       s.setInspectorHidden(true)
+      setSheetRequested(false)
       return
     }
     s.setInspectorHidden(false)
     s.setInspectorOpen(true)
     if (s.selectedElement?.frameId === s.selectedId) s.setElementPanelOpen(true)
+    setSheetRequested(true)
     focusInspectorPanel()
-  }, [hasSelectedFrame, propertiesShown])
+  }, [hasSelectedFrame, sheetShown, isMobile])
   const activePropertiesWidth =
     hasSelectedFrame && !deferPanel
       ? hasPanelElement
@@ -852,6 +872,47 @@ export function CanvasPage({
     propertiesWidth: activePropertiesWidth,
     docked,
   })
+
+  /* the Panels menu: Inspect on or off whatever the panel's own close did; on again, it shows for the selection */
+  const setInspectShown = (on: boolean) => {
+    const s = useStore.getState()
+    if (!on) {
+      s.setElementPanelOpen(false)
+      s.setInspectorOpen(false)
+      s.setInspectorHidden(true)
+      return
+    }
+    s.setInspectorHidden(false)
+    if (!s.selectedId) return
+    if (s.selectedElement?.frameId === s.selectedId) s.setElementPanelOpen(true)
+    else s.setInspectorOpen(true)
+  }
+  /* Focus Compose: the selected Compose (mounted) frame, else the page's first, fitted with both sides hidden.
+     The selection is read as the frame's html (a string compare), so a pick does not re-render the page. */
+  const activePageId = useStore((s) => s.activePageId)
+  const selectedHtml = useStore((s) =>
+    s.selectedId ? s.canvas?.frames.find((f) => f.id === s.selectedId)?.html : undefined,
+  )
+  const selectedIsMount = useMemo(() => !!selectedHtml && !!detectMountUrl(selectedHtml), [selectedHtml])
+  const pageMountFrame = useMemo(
+    () =>
+      (canvas && activePageId ? pageFrames(canvas, activePageId) : (canvas?.frames ?? [])).find(
+        (f) => !f.hidden && detectMountUrl(f.html),
+      ) ?? null,
+    [canvas, activePageId],
+  )
+  const focusCompose = () => {
+    const s = useStore.getState()
+    const picked = s.selectedId ? s.canvas?.frames.find((f) => f.id === s.selectedId) : undefined
+    const target = (picked && detectMountUrl(picked.html) ? picked : null) ?? pageMountFrame
+    if (!target) return
+    s.setLayersOpen(false)
+    setInspectShown(false)
+    setAgentsPref(false)
+    s.select(target.id)
+    /* fit once the stage has its new insets: the panels leave on the next render */
+    requestAnimationFrame(() => requestAnimationFrame(() => runViewCommand('zoom-selection')))
+  }
 
   /* the desktop shell's View menu: its toggles act here, and it mirrors
      their state; leaving the canvas disables its canvas items */
@@ -1017,24 +1078,28 @@ export function CanvasPage({
                     <ImportIcon className="size-3.5" />
                     {t('canvas.import')}
                   </Button>
-                  <BarDivider className="mx-0.5" />
-                  <Button
-                    variant="bare"
-                    className={barPillBtn}
-                    data-testid="external-renderer-trigger"
-                    onClick={() => setShowExternalRenderer(true)}
-                    title={t('canvas.externalRendererTitle')}
-                  >
-                    <SyncIcon className="size-3.5" />
-                    {t('canvas.externalRenderer')}
-                    {(externalRendererStatus === 'connected' || externalRendererStatus === 'stale') && (
-                      <Badge tone={externalRendererStatus === 'connected' ? 'success' : 'banned'}>
-                        {externalRendererStatus === 'connected'
-                          ? t('canvas.externalRendererLive')
-                          : t('canvas.externalRendererStale')}
-                      </Badge>
-                    )}
-                  </Button>
+                  {(!pageHasMount || externalRendererStatus === 'connected' || externalRendererStatus === 'stale') && (
+                    <>
+                      <BarDivider className="mx-0.5" />
+                      <Button
+                        variant="bare"
+                        className={barPillBtn}
+                        data-testid="external-renderer-trigger"
+                        onClick={() => setShowExternalRenderer(true)}
+                        title={t('canvas.externalRendererTitle')}
+                      >
+                        <SyncIcon className="size-3.5" />
+                        {t('canvas.externalRenderer')}
+                        {(externalRendererStatus === 'connected' || externalRendererStatus === 'stale') && (
+                          <Badge tone={externalRendererStatus === 'connected' ? 'success' : 'banned'}>
+                            {externalRendererStatus === 'connected'
+                              ? t('canvas.externalRendererLive')
+                              : t('canvas.externalRendererStale')}
+                          </Badge>
+                        )}
+                      </Button>
+                    </>
+                  )}
                   <BarDivider className="mx-0.5" />
                 </>
               )}
@@ -1045,6 +1110,25 @@ export function CanvasPage({
             </BarPill>
           )}
           <BarPill>
+            {!isMobile && (
+              <PanelsMenu
+                layers={layersOpen}
+                onLayers={(on) => useStore.getState().setLayersOpen(on)}
+                inspect={!inspectorHidden}
+                inspectAvailable={!readOnly}
+                onInspect={setInspectShown}
+                agents={showActivity}
+                agentsAvailable={!guest}
+                onAgents={(on) => setAgentsPref(on)}
+                focusAvailable={selectedIsMount || !!pageMountFrame}
+                onFocusCompose={focusCompose}
+                onShowAll={() => {
+                  useStore.getState().setLayersOpen(true)
+                  if (!readOnly) setInspectShown(true)
+                  if (!guest) setAgentsPref(true)
+                }}
+              />
+            )}
             {!guest && (
               <Button variant="bare" className={barPillBtn} onClick={() => setShowShare(true)}>
                 <ShareUpIcon className="size-3.5" />
@@ -1194,7 +1278,7 @@ export function CanvasPage({
               inspector={
                 !readOnly
                   ? {
-                      open: propertiesShown,
+                      open: sheetShown,
                       target: hasSelectedFrame ? 'frame' : 'page',
                       onToggle: toggleInspector,
                     }
@@ -1367,7 +1451,7 @@ export function CanvasPage({
           {/* ⌘. closes both sheets (and their backdrops) for the moment only:
               the open state they read from is untouched, so they are back
               as they were when ⌘. restores the chrome */}
-          <MobileInspectorSheet open={propertiesShown && !uiHidden} pageShown={pageShown} onClose={closeInspector} />
+          <MobileInspectorSheet open={sheetShown && !uiHidden} pageShown={pageShown} onClose={closeInspector} />
           <Sheet open={showActivity && !uiHidden} onOpenChange={setShowActivity}>
             <SheetContent
               side="bottom"
@@ -1391,6 +1475,7 @@ export function CanvasPage({
           onClose={() => setShowExternalRenderer(false)}
         />
       )}
+      {!presenting && <ScreenFocusBack />}
       {presenting && <PresentMode frameId={presenting} onClose={() => setPresenting(null)} />}
       {paletteOpen && (
         <CommandPalette

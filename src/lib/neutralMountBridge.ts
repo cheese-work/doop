@@ -7,6 +7,7 @@
  * nothing about what is mounted.
  */
 import { MOUNT_META_NAME, detectMountUrl } from '../../shared/mountApps'
+import { MAX_MOUNT_SESSION_CHARS } from '../../shared/mountSession'
 import type { LayerNode } from './layers'
 import { useStore } from './store'
 import { mountDraftKey, useMountDrafts } from './mountDrafts'
@@ -19,7 +20,7 @@ export { MOUNT_META_NAME, detectMountUrl }
 export type MountOwnership = 'LOCAL' | 'SHARED_COMPONENT' | 'REPEATED_INSTANCE' | 'SHARED_TOKEN' | 'COMPUTED'
 export type MountPropGroup = 'size_space' | 'visual' | 'typography' | 'text_layout'
 export type MountPropKind = 'text' | 'number' | 'color' | 'select'
-export type MountCapability = 'env' | 'playback' | 'viewportCrop'
+export type MountCapability = 'env' | 'playback' | 'viewportCrop' | 'session'
 export type MountTheme = 'light' | 'dark'
 export type MountStackCategory = 'standard' | 'custom'
 export type MountStackArg = string | number | boolean | null
@@ -121,6 +122,7 @@ export interface MountProp {
   max?: number
   options?: string[]
   editable: boolean
+  unavailable?: boolean
   refuseReason?: string
   /** the span of a slider track; a typed value may go past it */
   sliderMin?: number
@@ -181,11 +183,23 @@ export interface MountBadge {
   paths: MountBadgePath[]
 }
 
+/** The call a selected layer comes from: 1-based lines and columns, both ends inclusive. */
+export interface MountSourceRange {
+  startLine: number
+  startColumn: number
+  endLine: number
+  endColumn: number
+}
+
 export interface MountSource {
   filePath: string
   language: string
   content: string
   highlightLine: number | null
+  /** the whole owning call when the mount proves it; drawn instead of `highlightLine` */
+  highlightRange?: MountSourceRange | null
+  /** the layer this answer is about; another layer's answer highlights nothing */
+  nodeId?: string | null
   sha256: string
   readOnly: boolean
   modified?: boolean
@@ -193,6 +207,35 @@ export interface MountSource {
 }
 
 export type MountSourceStatus = 'idle' | 'applying' | 'applied' | 'error'
+
+/** A sample state a mount names for its screen (`mount:ready.sessionPresets`): sent back as is with `host:setSession`. */
+export interface MountSessionPreset {
+  label: string
+  session: string
+}
+
+const MAX_SESSION_PRESETS = 20
+const MAX_PRESET_LABEL = 60
+
+export function parseSessionPresets(v: unknown): MountSessionPreset[] {
+  if (!Array.isArray(v)) return []
+  const out: MountSessionPreset[] = []
+  for (const p of v.slice(0, MAX_SESSION_PRESETS)) {
+    if (!isObj(p) || typeof p.label !== 'string' || typeof p.session !== 'string') continue
+    const label = p.label.trim().slice(0, MAX_PRESET_LABEL)
+    if (!label || p.session.length > MAX_MOUNT_SESSION_CHARS) continue
+    out.push({ label, session: p.session })
+  }
+  return out
+}
+
+function parseUnavailable(v: unknown): { code: string; message: string } | null {
+  if (!isObj(v)) return null
+  const code = typeof v.code === 'string' ? v.code.slice(0, 100) : 'UNAVAILABLE'
+  const message =
+    typeof v.message === 'string' && v.message.trim() ? v.message.trim().slice(0, 500) : 'This screen cannot draw here.'
+  return { code, message }
+}
 
 export interface MountFrameState {
   url: string
@@ -236,6 +279,12 @@ export interface MountFrameState {
    * document has no overrides. While set, the frame shows its live iframe, never the server zoom tile.
    */
   liveEdited: boolean
+  /** the interaction session the mount last reported (capability `session`, shared/mountSession.ts); null until it reports, and again after a reload */
+  session: string | null
+  /** the screen the mount starts on (`mount:ready`'s `preview`), and the one it shows now (`mount:screen`):
+   *  src/lib/mountScreens.ts matches them across frames */
+  startScreen: string | null
+  screen: string | null
 }
 
 export type MountToHost =
@@ -249,9 +298,17 @@ export type MountToHost =
       playback?: MountPlaybackState
       stackCatalog?: MountStackCatalog
       components?: MountComponent[]
+      /** capability `session`: named sample states a preview can offer and reset to (never real data) */
+      sessionPresets?: MountSessionPreset[]
+      /** the page cannot draw (no WebGL 2, say): it answers the host but shows only why */
+      unavailable?: { code: string; message: string }
     }
   | { type: 'mount:state'; components?: MountComponent[] }
-  | ({ type: 'mount:source' } & MountSource)
+  /** the screen the mount moved to (a tap that navigated); `label` is its human name */
+  | { type: 'mount:screen'; preview: string; label?: string }
+  /** capability `session`: what the screen shows in this client right now, opaque to the host */
+  | { type: 'mount:session'; session: string }
+  | ({ type: 'mount:source'; reqId?: string } & MountSource)
   | { type: 'mount:sourceApplied'; reqId: string; filePath: string; sha256: string; diff?: string }
   | { type: 'mount:sourceError'; reqId: string; filePath: string; message: string }
   | ({ type: 'mount:env' } & MountEnvState)
@@ -283,7 +340,7 @@ export type HostToMount =
     }
   | { type: 'host:selectComponent'; componentId: string | null }
   | { type: 'host:reset'; nodeId?: string; key?: string; filePath?: string }
-  | { type: 'host:requestSource'; nodeId?: string; filePath?: string }
+  | { type: 'host:requestSource'; reqId?: string; nodeId?: string; filePath?: string }
   | { type: 'host:applySource'; reqId: string; filePath: string; content: string; baseSha256: string }
   | { type: 'host:setEnv'; theme?: MountTheme; fontScale?: number }
   | { type: 'host:setPlayback'; paused?: boolean; rate?: number; stepMs?: number; reset?: boolean }
@@ -297,11 +354,13 @@ export type HostToMount =
   | { type: 'host:setRenderScale'; scale: number }
   /** only to a mount that advertises `viewportCrop`: draw just this frame-local rect at `scale` (1..16), or the whole frame on `null` */
   | { type: 'host:setViewportCrop'; crop: MountViewportCrop | null }
+  /** only to a mount that advertises `session`: show this session (a peer's, while following), or its initial state on `null` */
+  | { type: 'host:setSession'; session: string | null }
 
 const OWNERSHIPS: readonly string[] = ['LOCAL', 'SHARED_COMPONENT', 'REPEATED_INSTANCE', 'SHARED_TOKEN', 'COMPUTED']
 const GROUPS: readonly string[] = ['size_space', 'visual', 'typography', 'text_layout']
 const KINDS: readonly string[] = ['text', 'number', 'color', 'select']
-const CAPABILITIES: readonly MountCapability[] = ['env', 'playback', 'viewportCrop']
+const CAPABILITIES: readonly MountCapability[] = ['env', 'playback', 'viewportCrop', 'session']
 const MAX_NODES = 5000
 const MAX_DEPTH = 64
 const MAX_SOURCE_CHARS = 1_000_000
@@ -450,6 +509,7 @@ function parseProp(v: unknown): MountProp | null {
     value: v.value,
     editable: v.editable === true,
   }
+  if (v.unavailable === true) prop.unavailable = true
   if (typeof v.unit === 'string') prop.unit = v.unit
   if (num(v.min)) prop.min = v.min
   if (num(v.max)) prop.max = v.max
@@ -661,6 +721,20 @@ function parsePlaybackState(v: unknown): MountPlaybackState | null {
   return { paused: v.paused, rate: v.rate, frameTimeMs }
 }
 
+/** a screen id or label longer than this is not one */
+const MAX_SCREEN_CHARS = 200
+
+function parseSourceRange(raw: unknown): MountSourceRange | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  const [startLine, startColumn, endLine, endColumn] = [r.startLine, r.startColumn, r.endLine, r.endColumn].map((v) =>
+    Number.isInteger(v) && (v as number) >= 1 ? (v as number) : null,
+  )
+  if (!startLine || !startColumn || !endLine || !endColumn) return null
+  if (endLine < startLine || (endLine === startLine && endColumn < startColumn)) return null
+  return { startLine, startColumn, endLine, endColumn }
+}
+
 /** A mount → host envelope, or null when it is not a well-formed `doop-mount/v1` message. */
 export function parseMountMessage(data: unknown): MountToHost | null {
   if (!isObj(data) || data.protocol !== MOUNT_PROTOCOL || typeof data.type !== 'string') return null
@@ -673,6 +747,8 @@ export function parseMountMessage(data: unknown): MountToHost | null {
       const playback = data.playback === undefined ? null : parsePlaybackState(data.playback)
       const stackCatalog = data.stackCatalog === undefined ? null : parseStackCatalog(data.stackCatalog)
       const components = parseMountComponents(data.components)
+      const sessionPresets = parseSessionPresets(data.sessionPresets)
+      const unavailable = parseUnavailable(data.unavailable)
       return {
         type: 'mount:ready',
         preview: typeof data.preview === 'string' ? data.preview : '',
@@ -683,6 +759,8 @@ export function parseMountMessage(data: unknown): MountToHost | null {
         ...(playback ? { playback } : {}),
         ...(stackCatalog ? { stackCatalog } : {}),
         ...(components ? { components } : {}),
+        ...(sessionPresets.length > 0 ? { sessionPresets } : {}),
+        ...(unavailable ? { unavailable } : {}),
       }
     }
     case 'mount:snapshot': {
@@ -727,6 +805,16 @@ export function parseMountMessage(data: unknown): MountToHost | null {
       const components = parseMountComponents(data.components)
       return { type: 'mount:state', ...(components ? { components } : {}) }
     }
+    case 'mount:screen': {
+      if (typeof data.preview !== 'string' || !data.preview || data.preview.length > MAX_SCREEN_CHARS) return null
+      const label =
+        typeof data.label === 'string' && data.label && data.label.length <= MAX_SCREEN_CHARS ? data.label : undefined
+      return { type: 'mount:screen', preview: data.preview, ...(label ? { label } : {}) }
+    }
+    case 'mount:session': {
+      if (typeof data.session !== 'string' || data.session.length > MAX_MOUNT_SESSION_CHARS) return null
+      return { type: 'mount:session', session: data.session }
+    }
     case 'mount:source': {
       if (typeof data.filePath !== 'string' || !data.filePath || typeof data.content !== 'string') return null
       if (data.content.length > MAX_SOURCE_CHARS || typeof data.sha256 !== 'string') return null
@@ -736,6 +824,9 @@ export function parseMountMessage(data: unknown): MountToHost | null {
         language: typeof data.language === 'string' ? data.language : 'text',
         content: data.content,
         highlightLine: num(data.highlightLine) && data.highlightLine >= 1 ? Math.floor(data.highlightLine) : null,
+        highlightRange: parseSourceRange(data.highlightRange),
+        ...(typeof data.reqId === 'string' ? { reqId: data.reqId } : {}),
+        ...(typeof data.nodeId === 'string' || data.nodeId === null ? { nodeId: data.nodeId } : {}),
         sha256: data.sha256,
         readOnly: data.readOnly === true,
         ...(typeof data.modified === 'boolean' ? { modified: data.modified } : {}),
@@ -848,6 +939,9 @@ export function emptyMountState(url: string): MountFrameState {
     stackCatalog: null,
     inlineEdit: null,
     components: [],
+    session: null,
+    startScreen: null,
+    screen: null,
     highlightComponentId: null,
     componentId: null,
     appliedCrop: null,
@@ -1052,6 +1146,16 @@ export function focusMountText(frameId: string): boolean {
 const windows = new Map<string, Window>()
 let installed = false
 let reqCounter = 0
+/** frameId → the last source request sent, so an answer to an older one is dropped */
+const SOURCE_REQ_PREFIX = 'src-'
+const latestSourceReq = new Map<string, string>()
+
+/** Asks the mount for a node's or a file's source; only the answer to the newest ask is shown. */
+export function requestMountSource(frameId: string, target: { nodeId?: string; filePath?: string } = {}): void {
+  const reqId = `${SOURCE_REQ_PREFIX}${++reqCounter}`
+  latestSourceReq.set(frameId, reqId)
+  sendToMount(frameId, { type: 'host:requestSource', reqId, ...target })
+}
 /** reqId → what was asked, so an answer can be matched to its node */
 const pending = new Map<string, { frameId: string; nodeId: string; key: string; value: string | number }>()
 /** reqId → the source text that was sent, so `mount:sourceApplied` can confirm exactly it */
@@ -1379,7 +1483,7 @@ export function openMountComponent(frameId: string, componentId: string): boolea
   if (!component) return false
   store.patchMountFrame(frameId, { componentId, highlightComponentId: componentId, refusal: null })
   sendToMount(frameId, { type: 'host:selectComponent', componentId })
-  if (component.sourceFile) sendToMount(frameId, { type: 'host:requestSource', filePath: component.sourceFile })
+  if (component.sourceFile) requestMountSource(frameId, { filePath: component.sourceFile })
   const first = component.internalNodeIds[0] ?? null
   if (first) store.pickElement({ frameId, selector: mountSelector(first) }, true)
   return true
@@ -1544,7 +1648,7 @@ export function reorderMountStack(frameId: string, nodeId: string, itemIds: stri
   const node = findMountNode(useStore.getState().mountFrames[frameId]?.nodes ?? [], nodeId)
   const current = node?.stack ?? []
   if (!node || itemIds.length !== current.length || new Set(itemIds).size !== current.length) return false
-  if (current.some((item) => !itemIds.includes(item.id))) return false
+  if (current.some((item) => !item.editable || !itemIds.includes(item.id))) return false
   const byId = new Map(current.map((item) => [item.id, item]))
   applyOptimisticStack(frameId, nodeId, () => itemIds.map((id) => byId.get(id)!).filter(Boolean))
   return sendToMount(frameId, { type: 'host:reorderStack', nodeId, itemIds })
@@ -1786,6 +1890,10 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       store.patchMountFrame(frameId, {
         ready: true,
         liveEdited: false,
+        /* a new document starts from its initial session; it reports that next */
+        session: null,
+        startScreen: msg.preview || null,
+        screen: msg.preview || null,
         badge: msg.badge ?? null,
         capabilities: msg.capabilities ?? [],
         stackCatalog: msg.stackCatalog ?? null,
@@ -1803,13 +1911,22 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       /* A reload or a new build brings a new document, and the source held here is the old build's. Ask the
          ready document for the current selection's source (or the file already open when nothing is selected);
          the answer replaces the text, and an unsent draft is kept in the draft store, keyed by file. */
-      sendToMount(frameId, { type: 'host:requestSource', ...reloadSourceTarget(st, msg.components ?? st.components) })
+      requestMountSource(frameId, reloadSourceTarget(st, msg.components ?? st.components))
       return
     }
     case 'mount:state':
       if (msg.components) store.patchMountFrame(frameId, withComponents(st, msg.components))
       return
+    case 'mount:screen':
+      if (st.screen !== msg.preview) store.patchMountFrame(frameId, { screen: msg.preview })
+      return
+    case 'mount:session':
+      if (st.capabilities.includes('session') && st.session !== msg.session)
+        store.patchMountFrame(frameId, { session: msg.session })
+      return
     case 'mount:source': {
+      /* an answer to an older request (the selection moved on) never replaces the newer one */
+      if (msg.reqId !== undefined && latestSourceReq.get(frameId) !== msg.reqId) return
       const sameFile = st.source?.filePath === msg.filePath
       store.patchMountFrame(frameId, {
         source: {
@@ -1817,6 +1934,9 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
           language: msg.language,
           content: msg.content,
           highlightLine: msg.highlightLine,
+          highlightRange: msg.highlightRange ?? null,
+          /* left out when the mount names no node (a legacy mount); null when it answered for no layer */
+          ...(msg.nodeId !== undefined ? { nodeId: msg.nodeId } : {}),
           sha256: msg.sha256,
           readOnly: msg.readOnly,
           ...(msg.modified !== undefined ? { modified: msg.modified } : {}),
@@ -1833,7 +1953,15 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       /* the mount confirmed this text: it is now the source, and only a draft of exactly it goes */
       const cur = st.source
       store.patchMountFrame(frameId, {
-        source: cur ? { ...cur, content: asked.content, sha256: msg.sha256 } : cur,
+        /* a new digest means new lines: the range mapped on the old text no longer points at its call */
+        source: cur
+          ? {
+              ...cur,
+              content: asked.content,
+              sha256: msg.sha256,
+              ...(cur.sha256 !== msg.sha256 ? { highlightLine: null, highlightRange: null } : {}),
+            }
+          : cur,
         sourceStatus: 'applied',
         sourceMessage: null,
         sourceDiff: msg.diff && msg.diff.trim().length > 0 ? msg.diff : null,
@@ -1842,6 +1970,8 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       return
     }
     case 'mount:sourceError':
+      /* a lookup the selection has moved past cannot fail the answer now shown */
+      if (msg.reqId.startsWith(SOURCE_REQ_PREFIX) && latestSourceReq.get(frameId) !== msg.reqId) return
       pendingSource.delete(msg.reqId)
       store.patchMountFrame(frameId, { sourceStatus: 'error', sourceMessage: msg.message })
       return
@@ -1885,8 +2015,8 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         /* inside a drill-in, the Code tab stays on the component's own file */
         const drilled = findMountComponent(st.components, st.componentId)
         if (drilled?.sourceFile && drilled.internalNodeIds.includes(msg.nodeId))
-          sendToMount(frameId, { type: 'host:requestSource', filePath: drilled.sourceFile })
-        else sendToMount(frameId, { type: 'host:requestSource', nodeId: msg.nodeId })
+          requestMountSource(frameId, { filePath: drilled.sourceFile })
+        else requestMountSource(frameId, { nodeId: msg.nodeId })
       }
       /* the host's pick follows, so Layers and the Inspector open on it */
       const picked = store.selectedElement
@@ -1966,6 +2096,7 @@ export function resetMountBridgeForTests(): void {
   windows.clear()
   pending.clear()
   pendingSource.clear()
+  latestSourceReq.clear()
   for (const { settle } of [...pendingSnapshots.values()]) settle(null)
   pendingSnapshots.clear()
   for (const id of [...cropRecords.keys()]) resetCropController(id)

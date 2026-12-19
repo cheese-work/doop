@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import type { ElementHandle, Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
 import { fixtureUrl, pagePerTest } from './browser'
@@ -15,7 +15,9 @@ declare global {
       setViewport: (x: number, y: number, zoom: number) => void
       exportSnapshot: (frameId: string, scale: number) => Promise<number | null>
       setMounted: (mounted: boolean) => void
+      setLoadLimits: (slowMs: number, failMs: number) => void
       setTool: (tool: 'select' | 'hand') => void
+      setFollowing: (clientId: string | null) => void
     }
   }
 }
@@ -219,7 +221,9 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.waitForFunction(() => window.mountHarness.state().mount?.ready === true)
   })
 
-  it('shows a timeout when the preview never becomes ready', async () => {
+  it('says loading, then still loading, and only past the ceiling that it failed, with a Retry that reloads it', async () => {
+    await page.evaluate(() => window.mountHarness.setLoadLimits(1500, 4000))
+    onTestFinished(() => page.evaluate(() => window.mountHarness.setLoadLimits(12_000, 90_000)).catch(() => undefined))
     await page.evaluate(() => window.mountHarness.clear())
     await page.waitForFunction(() => !document.querySelector('[data-testid="neutral-extension-mount"]'))
     await page.evaluate(
@@ -232,16 +236,38 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     ).toContain('neverReady')
     await page.waitForFunction(() => window.mountHarness.state().mount?.url.includes('neverReady'))
     expect(await page.evaluate(() => window.mountHarness.state().mount?.ready)).toBe(false)
-    await page.waitForFunction(
-      () => document.querySelector('[data-testid="mount-loading"]')?.textContent?.includes('failed'),
-      { timeout: 25_000 },
+    expect(await page.$eval('[data-testid="mount-loading"]', (el) => el.textContent)).toContain('Loading preview')
+    /* slow is not failed: a big build on a slow link is still on its way */
+    await page.waitForSelector('[data-mount-loading-slow]', { timeout: 5_000 })
+    expect(await page.$eval('[data-testid="mount-loading"]', (el) => el.textContent)).not.toContain('failed')
+    await page.waitForSelector('[data-mount-loading-failed]', { timeout: 6_000 })
+    expect(await page.$eval('[data-testid="mount-loading"]', (el) => el.textContent)).toContain('failed')
+
+    /* Retry loads the page again and starts the clock again */
+    const loads = await page.evaluate(
+      () => performance.getEntriesByType('resource').filter((e) => e.name.includes('neverReady')).length,
     )
-    await mountDoc(() => {
-      window.parent.postMessage(
-        { protocol: 'doop-mount/v1', type: 'mount:ready', preview: 'test', viewport: { width: 400, height: 300 } },
-        '*',
-      )
-    })
+    await page.click('[data-testid="mount-loading-retry"]')
+    await page.waitForFunction(() => !document.querySelector('[data-mount-loading-failed]'))
+    /* pressing Retry does not pick the frame */
+    expect(await page.evaluate(() => window.mountHarness.state().selected)).toBeNull()
+    expect(await page.$eval('[data-testid="mount-loading"]', (el) => el.textContent)).toContain('Loading preview')
+    await page.waitForFunction(
+      (n) => performance.getEntriesByType('resource').filter((e) => e.name.includes('neverReady')).length > n,
+      {},
+      loads,
+    )
+
+    /* the reloaded page says it is ready (once its new document is the one the bridge listens to) */
+    for (let i = 0; i < 20 && !(await page.evaluate(() => window.mountHarness.state().mount?.ready)); i++) {
+      await mountDoc(() => {
+        window.parent.postMessage(
+          { protocol: 'doop-mount/v1', type: 'mount:ready', preview: 'test', viewport: { width: 400, height: 300 } },
+          '*',
+        )
+      }).catch(() => undefined)
+      await new Promise((r) => setTimeout(r, 200))
+    }
     await page.waitForFunction(() => window.mountHarness.state().mount?.ready === true)
     await page.evaluate(() => window.mountHarness.setMounted(false))
     await page.waitForFunction(() => !document.querySelector('[data-testid="neutral-extension-mount"]'))
@@ -367,6 +393,29 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.click('[data-testid="mount-prop-color"]')
     await page.keyboard.press('Escape')
     expect(await hex()).not.toBe('#12')
+  })
+
+  it('while following a peer, Hand keeps the shield: the follower watches the mount, never plays it', async () => {
+    await selectFrame()
+    await page.evaluate(() => window.mountHarness.setFollowing('peer'))
+    await page.evaluate(() => window.mountHarness.setTool('hand'))
+    await new Promise((r) => setTimeout(r, 200))
+    expect(await page.$('[data-testid="mount-pointer-shield"]')).not.toBeNull()
+    await mountDoc(() => {
+      ;(window as unknown as { clicks: number }).clicks = 0
+      document
+        .getElementById('cta')!
+        .addEventListener('click', () => ((window as unknown as { clicks: number }).clicks += 1))
+    })
+    const box = await iframeBox()
+    await page.mouse.click(box.x + 60, box.y + 140)
+    expect(await mountDoc(() => (window as unknown as { clicks: number }).clicks)).toBe(0)
+    /* stopping the follow hands the pointer back */
+    await page.evaluate(() => window.mountHarness.setFollowing(null))
+    await page.waitForFunction(() => !document.querySelector('[data-testid="mount-pointer-shield"]'))
+    await page.mouse.click(box.x + 60, box.y + 140)
+    expect(await mountDoc(() => (window as unknown as { clicks: number }).clicks)).toBe(1)
+    await page.evaluate(() => window.mountHarness.setTool('select'))
   })
 
   it('(CHE-12843) unified Select/Hand hides inspection chrome in Hand mode and restores it without reloading', async () => {

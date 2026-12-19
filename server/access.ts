@@ -84,14 +84,17 @@ export function canManageCanvas(userId: string | undefined, canvas: Canvas): boo
   return !!canvas.workspaceId && hasRole(canvas.workspaceId, userId, 'admin')
 }
 
-/** The role an inbound room (WebSocket) message needs: cursors and viewports
- *  for anyone who can read, anything that marks or moves a frame for editors
+/** The role an inbound room (WebSocket) message needs: cursors, viewports and
+ *  mount sessions (what a mounted screen shows in this client, for whoever
+ *  follows it; like a camera, it changes no design) for anyone who can read,
+ *  anything that marks or moves a frame for editors
  *  only. Unknown messages need edit, so a new type is closed until placed. */
 export function roomMessageNeeds(msg: ClientMessage): CanvasRole {
   switch (msg.type) {
     case 'join':
     case 'cursor':
     case 'viewport':
+    case 'mountSession':
       return 'view'
     case 'editing':
     case 'frame:drag':

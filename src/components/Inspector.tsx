@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { Frame } from '../../shared/types'
-import { useStore } from '../lib/store'
+import { canEditOpenCanvas, useStore } from '../lib/store'
 import { api, errorMessage } from '../lib/api'
 import { beginFrameSave } from '../lib/frameSaves'
 import {
@@ -80,6 +80,9 @@ export function Inspector({
   const t = useT()
   const select = useStore((s) => s.select)
   const mountState = useStore((s) => s.mountFrames[frame.id] ?? null)
+  const canEdit = useStore(canEditOpenCanvas)
+  const externalRendererStatus = useStore((s) => s.externalRendererStatus)
+  const setExternalRendererOpen = useStore((s) => s.setExternalRendererOpen)
   const mountTab = useStore((s) => s.mountInspectorTab)
   const setMountTab = useStore((s) => s.setMountInspectorTab)
   const [codeWidth, setCodeWidth] = useState(480)
@@ -255,6 +258,29 @@ export function Inspector({
         </div>
       )}
       <div data-slot="panel-body" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        {mountState && canEdit && (
+          /* where this screen's pixels come from: the built-in Compose mount, or an external renderer someone
+             connects; the bar's External Renderer button gives way to this on a page that has a mounted screen */
+          <InspectorGroup title={t('inspector.renderSource')}>
+            <div data-render-source className="flex flex-col items-start gap-1.5">
+              <span className="text-[12px] text-ink-soft">
+                {externalRendererStatus === 'connected'
+                  ? t('inspector.renderSourceExternalLive')
+                  : externalRendererStatus === 'stale'
+                    ? t('inspector.renderSourceExternalStale')
+                    : t('inspector.renderSourceBuiltIn')}
+              </span>
+              <Button
+                variant="bare"
+                data-testid="render-source-external"
+                className="h-6 rounded-[6px] bg-sub px-2 text-[11px] text-ink-soft hover:text-ink"
+                onClick={() => setExternalRendererOpen(true)}
+              >
+                {t('inspector.renderSourceExternal')}
+              </Button>
+            </div>
+          </InspectorGroup>
+        )}
         {mountState && (mountState.capabilities.includes('env') || mountState.capabilities.includes('playback')) && (
           <InspectorGroup title="Preview">
             <div className="flex flex-col gap-2">
@@ -543,6 +569,7 @@ export function Inspector({
       surface={surface}
       className={cn(
         surface === 'floating' && 'top-2.5 bottom-3.5 transition-[right,width] duration-150',
+        /* a phone sheet is as wide as the screen */
         !isMountCodeView && surface !== 'inline' && 'w-[244px]',
         surface === 'docked' && 'border-l',
         'max-md:overflow-y-auto max-md:overscroll-contain',
