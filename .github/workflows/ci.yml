@@ -63,6 +63,34 @@ jobs:
           fi
           node "$work/changelog-line.mjs" --pr "$work/pr.json" --files "$work/files.txt" --branch "$DOOP_DEPLOY_BRANCH"
 
+  # RC-168: production additions + deletions from the merge base stay <= 300 (tests, lockfiles and generated
+  # paths excluded). The checker comes from the PR's base SHA and the head is read only as git objects: nothing
+  # from the PR is installed or run. A base without the checker fails closed.
+  loc-budget:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Production line budget
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/loc-budget"
+          mkdir -p "$work"
+          git fetch --no-tags --quiet origin "$BASE_SHA" "$HEAD_SHA"
+          if ! git cat-file -e "$BASE_SHA:scripts/ci/loc-budget.mjs" 2>/dev/null; then
+            echo "FAIL: base $BASE_SHA has no trusted scripts/ci/loc-budget.mjs" >&2
+            exit 1
+          fi
+          git show "$BASE_SHA:scripts/ci/loc-budget.mjs" > "$work/loc-budget.mjs"
+          node "$work/loc-budget.mjs" --base "$BASE_SHA" --head "$HEAD_SHA" --max-loc 300 | tee -a "$GITHUB_STEP_SUMMARY"
+
   # The checks run as parallel jobs so wall-clock is the slowest one, not the
   # sum. Install is ~5s per job (setup-bun restores ~/.bun/install/cache keyed
   # on bun.lock), so the duplication is cheap.
@@ -133,7 +161,18 @@ jobs:
           echo 0 | sudo tee /proc/sys/kernel/apparmor_restrict_unprivileged_userns >/dev/null
       # `bun run test`, not `bun test`: the suite is vitest, and `bun test`
       # would run Bun's own runner against the same files
-      - run: bun run test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      # The JSON report feeds the required browser regressions check in "tests" (RC-168).
+      - run: >-
+          bun run test -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+          --reporter=default --reporter=github-actions --reporter=json
+          --outputFile.json="$RUNNER_TEMP/vitest-${{ matrix.shard }}.json"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: vitest-report-${{ matrix.shard }}
+          path: ${{ runner.temp }}/vitest-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+          retention-days: 1
 
   # One status that stands for every shard, so a required check or a merge
   # queue names "tests" rather than each "test (N)"; renumbering the matrix
@@ -145,5 +184,35 @@ jobs:
     # replacement run passes (CHE-13176). Failed or skipped shards still run it.
     if: ${{ !cancelled() && needs.test.result != 'cancelled' }}
     runs-on: ubuntu-latest
+    env:
+      # The length of test's shard matrix: a shard that left no report fails the check below.
+      SHARDS: '4'
     steps:
       - run: test "${{ needs.test.result }}" = success
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: vitest-report-*
+          path: ${{ runner.temp }}/vitest
+          merge-multiple: true
+      # RC-168: the RC-53 browser regressions must run in full on every PR. Missing Chrome makes vitest skip
+      # them silently (describe.skipIf), so "tests" fails on a skipped, missing or failed required test or a
+      # missing shard report. On a PR the checker and its list come from the base, as the Changelog line does,
+      # so a PR cannot drop its own requirement; a base without one uses the PR's copy and says so.
+      - name: Required browser regressions
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          checker=scripts/ci/required-suites.mjs
+          if [ -n "${BASE_SHA:-}" ]; then
+            git fetch --no-tags --depth=1 --quiet origin "$BASE_SHA"
+            if git cat-file -e "$BASE_SHA:$checker" 2>/dev/null; then
+              git show "$BASE_SHA:$checker" > "$RUNNER_TEMP/required-suites.mjs"
+              checker="$RUNNER_TEMP/required-suites.mjs"
+            else
+              echo "Checker: this PR's own $checker, because the base $BASE_SHA has none yet." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          shopt -s nullglob
+          node "$checker" --shards "$SHARDS" "$RUNNER_TEMP"/vitest/*.json | tee -a "$GITHUB_STEP_SUMMARY"
