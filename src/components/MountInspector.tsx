@@ -1,6 +1,7 @@
 import { useStore } from '../lib/store'
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { mountDraftKey, mountSourceKey, useMountDrafts } from '../lib/mountDrafts'
+import { restoreMountInspectorScroll, saveMountInspectorScroll, syncCodeScroll } from '../lib/mountInspectorView'
 import {
   applyMountSource,
   findMountNode,
@@ -11,6 +12,7 @@ import {
   reorderMountStack,
   resetMountProp,
   sharedEditComponent,
+  requestMountSource,
   sendToMount,
   setMountProp,
   toggleMountStackItem,
@@ -326,6 +328,18 @@ function PropControl({
     }
   }
   const testid = `mount-prop-${id}`
+  if (prop.unavailable) {
+    return (
+      <span
+        data-testid={testid}
+        data-unavailable="true"
+        title={shown}
+        className="flex h-6 min-w-0 flex-1 items-center truncate rounded-control border border-dashed border-line bg-sub/60 px-2 text-caption italic text-ink-faint"
+      >
+        {shown}
+      </span>
+    )
+  }
   if (prop.kind === 'select' && isSizingMode(id, prop)) {
     return (
       <div
@@ -457,6 +471,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   const source = useStore((s) => s.mountFrames[frameId]?.source ?? null)
   const ready = useStore((s) => s.mountFrames[frameId]?.ready ?? false)
   const selectedId = useStore((s) => s.mountFrames[frameId]?.selectedId ?? null)
+  const selectedName = useStore((s) => s.mountFrames[frameId]?.selectedNode?.name ?? null)
   const status = useStore((s) => s.mountFrames[frameId]?.sourceStatus ?? 'idle')
   const message = useStore((s) => s.mountFrames[frameId]?.sourceMessage ?? null)
   const diff = useStore((s) => s.mountFrames[frameId]?.sourceDiff ?? null)
@@ -464,17 +479,27 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   const area = useRef<HTMLTextAreaElement>(null)
   const gutterInner = useRef<HTMLDivElement>(null)
   const highlightTrack = useRef<HTMLDivElement>(null)
-  const line = source?.highlightLine ?? null
-  const anchorKey = `${source?.filePath ?? ''}:${line ?? ''}`
+  /* RC-59: the selected layer's whole owning call, and only when this answer is about that layer */
+  const own = source !== null && (source.nodeId === undefined || source.nodeId === selectedId)
+  const range = !own ? null : (source.highlightRange ?? null)
+  const line = !own ? null : (range?.startLine ?? source.highlightLine ?? null)
+  const lastLine = range?.endLine ?? line
+  const anchorKey = `${selectedId ?? ''}|${source?.filePath ?? ''}:${line ?? ''}`
   const [cursor, setCursor] = useState<{ key: string; line: number } | null>(null)
+  /* a caret belongs to one layer in one file: another layer or file drops it, so coming back shows the call again */
+  const caretScope = `${selectedId ?? ''}|${source?.filePath ?? ''}`
+  const [seenScope, setSeenScope] = useState(caretScope)
+  if (seenScope !== caretScope) {
+    setSeenScope(caretScope)
+    setCursor(null)
+  }
   const [collapsedDiff, setCollapsedDiff] = useState<string | null>(null)
   const [confirmReset, setConfirmReset] = useState(false)
   const cursorLine = cursor?.key === anchorKey ? cursor.line : null
   const diffOpen = diff !== null && collapsedDiff !== diff
 
   useEffect(() => {
-    if (ready && !source)
-      sendToMount(frameId, { type: 'host:requestSource', ...(selectedId ? { nodeId: selectedId } : {}) })
+    if (ready && !source) requestMountSource(frameId, selectedId ? { nodeId: selectedId } : {})
   }, [frameId, ready, selectedId, source])
 
   useEffect(() => {
@@ -498,8 +523,11 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   const shown = draft ?? source.content
   const dirty = draft !== undefined && draft !== source.content
   const lineCount = Math.max(1, shown.split('\n').length)
-  const rawActive = cursorLine ?? line
-  const activeLine = rawActive !== null ? Math.min(Math.max(1, rawActive), lineCount) : null
+  const clamp = (n: number) => Math.min(Math.max(1, n), lineCount)
+  /* an unsent edit moves lines, so the mapped call would point at other text: show the caret's line only */
+  const mapped = line !== null && !dirty ? ([clamp(line), clamp(lastLine ?? line)] as const) : null
+  const [activeLine, activeEnd] =
+    cursorLine !== null ? [clamp(cursorLine), clamp(cursorLine)] : (mapped ?? [null, null])
 
   const syncCursor = (el: HTMLTextAreaElement) => {
     const pos = typeof el.selectionStart === 'number' ? el.selectionStart : 0
@@ -510,13 +538,18 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
     <div data-testid="mount-source" className="flex h-full min-h-0 flex-col px-3 py-2.5">
       <div className="mb-1.5 flex items-center gap-1.5">
         <span className="text-caption font-medium uppercase tracking-wide text-ink-faint">Source</span>
+        {mapped && cursorLine === null && selectedName && (
+          <span data-testid="mount-source-node" className="truncate text-caption text-ink-soft">
+            {selectedName}
+          </span>
+        )}
         <span
           data-testid="mount-source-path"
           className="min-w-0 flex-1 truncate text-right font-mono text-caption text-ink-faint"
           title={source.filePath}
         >
           {source.filePath}
-          {activeLine ? `:${activeLine}` : ''}
+          {activeLine ? `:${activeLine}${activeEnd !== activeLine ? `–${activeEnd}` : ''}` : ''}
         </span>
       </div>
       <div className="relative flex min-h-[380px] flex-1 overflow-hidden rounded-control border border-line-soft bg-sub">
@@ -534,7 +567,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
           >
             {Array.from({ length: lineCount }, (_, idx) => {
               const num = idx + 1
-              const active = activeLine === num
+              const active = activeLine !== null && activeEnd !== null && num >= activeLine && num <= activeEnd
               return (
                 <div
                   key={num}
@@ -551,12 +584,17 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
         </div>
         <div className="relative min-w-0 flex-1 overflow-hidden">
           <div ref={highlightTrack} className="pointer-events-none absolute inset-x-0 top-0">
-            {activeLine && (
+            {activeLine && activeEnd && (
               <div
                 data-testid="mount-source-highlight"
                 data-line={activeLine}
+                data-start={activeLine}
+                data-end={activeEnd}
                 className="pointer-events-none absolute inset-x-0 bg-brand/15"
-                style={{ top: CODE_PAD + (activeLine - 1) * CODE_LINE_HEIGHT, height: CODE_LINE_HEIGHT }}
+                style={{
+                  top: CODE_PAD + (activeLine - 1) * CODE_LINE_HEIGHT,
+                  height: (activeEnd - activeLine + 1) * CODE_LINE_HEIGHT,
+                }}
               />
             )}
           </div>
@@ -705,6 +743,18 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   )
 }
 
+const UNKEYED_SINGLE_STACK_ARGS = new Set(['value', 'all', 'size', 'shape', 'alignment', 'color', 'brush'])
+
+function formatStackArgs(name: string, args: Record<string, unknown>): string {
+  const entries = Object.entries(args)
+  if (entries.length === 0) return ''
+  if (entries.length === 1) {
+    const [k, v] = entries[0]!
+    if (k === name || UNKEYED_SINGLE_STACK_ARGS.has(k)) return `(${String(v)})`
+  }
+  return `(${entries.map(([k, v]) => `${k}=${String(v)}`).join(', ')})`
+}
+
 function StackSection({
   frameId,
   node,
@@ -724,6 +774,7 @@ function StackSection({
   const picker = useRef<HTMLDivElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const items = node.stack ?? []
+  const canReorder = items.length > 1 && items.every((entry) => entry.editable)
   const catalogItems = catalog?.items ?? []
   const filtered = catalogItems.filter((item) =>
     `${item.name} ${item.summary ?? ''} ${item.sourceRef ?? ''}`.toLowerCase().includes(query.trim().toLowerCase()),
@@ -795,17 +846,19 @@ function StackSection({
               <div
                 key={item.id}
                 data-testid={`mount-stack-item-${item.id}`}
-                draggable={items.length > 1}
+                draggable={canReorder}
                 onDragStart={(event) => {
+                  if (!canReorder) return
                   setDraggedId(item.id)
                   event.dataTransfer.effectAllowed = 'move'
                   event.dataTransfer.setData('text/plain', item.id)
                 }}
                 onDragEnd={() => setDraggedId(null)}
                 onDragOver={(event) => {
-                  if (draggedId && draggedId !== item.id) event.preventDefault()
+                  if (canReorder && draggedId && draggedId !== item.id) event.preventDefault()
                 }}
                 onDrop={(event) => {
+                  if (!canReorder) return
                   event.preventDefault()
                   const sourceId = draggedId || event.dataTransfer.getData('text/plain')
                   const from = items.findIndex((candidate) => candidate.id === sourceId)
@@ -814,16 +867,23 @@ function StackSection({
                 }}
                 className={`flex min-w-0 items-center gap-1 rounded-control border border-line-soft bg-sub px-1.5 py-1 ${draggedId === item.id ? 'opacity-50' : ''}`}
               >
-                <span aria-hidden="true" className="cursor-grab select-none px-1 text-ink-faint">
-                  ⠿
+                <span
+                  aria-hidden="true"
+                  className={
+                    canReorder
+                      ? 'cursor-grab select-none px-1 text-ink-faint'
+                      : 'select-none px-1 text-micro tabular-nums text-ink-faint'
+                  }
+                >
+                  {canReorder ? '⠿' : `${index + 1}.`}
                 </span>
                 <span
                   data-testid={`mount-stack-chip-${item.id}`}
                   className={`min-w-0 flex-1 truncate text-caption ${item.enabled ? 'text-ink' : 'text-ink-faint line-through'}`}
-                  title={item.sourceRef ?? undefined}
+                  title={item.sourceRef ?? `${item.name}${formatStackArgs(item.name, item.args)}`}
                 >
                   {item.name}
-                  {Object.values(item.args).length ? `(${Object.values(item.args).join(', ')})` : ''}
+                  {formatStackArgs(item.name, item.args)}
                 </span>
                 {item.category === 'custom' && (
                   <span
@@ -840,7 +900,7 @@ function StackSection({
                   size="icon-sm"
                   aria-label={`Move ${item.name} up`}
                   title="Move up"
-                  disabled={index === 0}
+                  disabled={!canReorder || index === 0}
                   onClick={() => ordered(index, index - 1)}
                 >
                   <ArrowUpIcon size={12} />
@@ -851,7 +911,7 @@ function StackSection({
                   size="icon-sm"
                   aria-label={`Move ${item.name} down`}
                   title="Move down"
-                  disabled={index === items.length - 1}
+                  disabled={!canReorder || index === items.length - 1}
                   onClick={() => ordered(index, index + 1)}
                 >
                   <ArrowDownIcon size={12} />
@@ -1290,6 +1350,39 @@ function Body({
   )
 }
 
+/** Preserves vertical + horizontal scroll for an active Inspector tab pane across switches and reopen. */
+export function MountScrollScope({
+  scrollKey,
+  targetSelector,
+  children,
+}: {
+  scrollKey: string | null
+  targetSelector: string
+  children: ReactNode
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(
+    () => restoreMountInspectorScroll(ref.current, scrollKey, targetSelector),
+    [scrollKey, targetSelector],
+  )
+  useEffect(() => {
+    const root = ref.current
+    if (!root || !scrollKey) return
+    restoreMountInspectorScroll(root, scrollKey, targetSelector)
+    const onScroll = (event: Event) => {
+      const el = event.target as HTMLElement | null
+      if (el?.matches?.(targetSelector)) saveMountInspectorScroll(scrollKey, el.scrollTop, el.scrollLeft)
+    }
+    root.addEventListener('scroll', onScroll, true)
+    return () => root.removeEventListener('scroll', onScroll, true)
+  }, [scrollKey, targetSelector])
+  return (
+    <div ref={ref} className="flex min-h-0 flex-1 flex-col">
+      {children}
+    </div>
+  )
+}
+
 /** The Inspector for a selected node of a neutral extension mount: Design | Code tabs, preserving unsent drafts. */
 export function MountInspector({
   frameId,
@@ -1313,6 +1406,8 @@ export function MountInspector({
   const source = useStore((s) => s.mountFrames[frameId]?.source ?? null)
   const sourceDraft = useMountDrafts((s) => (source ? s.sources[mountSourceKey(frameId, source.filePath)] : undefined))
   const sourceDirty = !!source && sourceDraft !== undefined && sourceDraft !== source.content
+  const codeScrollKey = source ? `${frameId}:${nodeId}|code:${source.filePath}:${source.highlightLine ?? ''}` : null
+  useEffect(() => syncCodeScroll(codeScrollKey), [codeScrollKey])
 
   return (
     <div data-testid="mount-inspector" className="flex min-h-0 flex-1 flex-col">
@@ -1322,7 +1417,7 @@ export function MountInspector({
         className="flex min-h-0 flex-1 flex-col"
       >
         <PanelHeader className="pl-2">
-          <PanelTabs>
+          <PanelTabs aria-label="Inspector view">
             <PanelTab value="design" data-testid="mount-tab-design">
               Design
             </PanelTab>
@@ -1352,25 +1447,29 @@ export function MountInspector({
         </div>
         <MountComponentDrillIn frameId={frameId} />
         <PanelTabPanel value="design">
-          <PanelBody>
-            {node ? (
-              /* drafts live in the draft store by frame, node and prop, so changing selection keeps them */
-              <Body
-                key={`${frameId}:${node.id}:${node.ownership}`}
-                frameId={frameId}
-                node={node}
-                refusal={refusal}
-                stackCatalog={stackCatalog}
-              />
-            ) : (
-              <div className="px-3 py-3 text-caption text-ink-soft">This node is no longer in the mounted page.</div>
-            )}
-          </PanelBody>
+          <MountScrollScope scrollKey={`${frameId}:${nodeId}|design`} targetSelector='[data-slot="panel-body"]'>
+            <PanelBody>
+              {node ? (
+                /* drafts live in the draft store by frame, node and prop, so changing selection keeps them */
+                <Body
+                  key={`${frameId}:${node.id}:${node.ownership}`}
+                  frameId={frameId}
+                  node={node}
+                  refusal={refusal}
+                  stackCatalog={stackCatalog}
+                />
+              ) : (
+                <div className="px-3 py-3 text-caption text-ink-soft">This node is no longer in the mounted page.</div>
+              )}
+            </PanelBody>
+          </MountScrollScope>
         </PanelTabPanel>
         <PanelTabPanel value="code">
-          <PanelBody>
-            <MountSourceEditor frameId={frameId} />
-          </PanelBody>
+          <MountScrollScope scrollKey={codeScrollKey} targetSelector='[data-testid="mount-source-editor"]'>
+            <PanelBody>
+              <MountSourceEditor frameId={frameId} />
+            </PanelBody>
+          </MountScrollScope>
         </PanelTabPanel>
       </PanelTabsRoot>
     </div>

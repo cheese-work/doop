@@ -120,6 +120,12 @@ export function trimComments(list: ElementComment[], keepRootId?: string) {
  *  empty selector, as "no element": the comment goes on the frame at the point. */
 export const FRAME_COMMENT_SELECTOR = 'body'
 
+/** The selector of a comment pinned to a layer of a live mount (`mount:<nodeId>`, `MOUNT_SELECTOR_PREFIX` in the
+ *  client): a native anchor, so there is no HTML element for the server to stamp. */
+export function isMountLayerSelector(selector: string): boolean {
+  return selector.startsWith('mount:')
+}
+
 /** A comment on one element inside a frame, found again by its `data-doop-id`. */
 export type ElementAnchoredComment = ElementComment & { frameId: string; elementId: string }
 

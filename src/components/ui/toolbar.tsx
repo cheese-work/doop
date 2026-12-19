@@ -51,25 +51,23 @@ const ToolbarButton = React.forwardRef<HTMLButtonElement, React.ComponentProps<'
 
 /** An icon-only toolbar button named by its tooltip: `label` is both the
  *  tooltip and the accessible name. Children may include a `ToolbarDot`. */
-function ToolbarControl({
-  label,
-  side = 'left',
-  className,
-  ...props
-}: Omit<React.ComponentProps<typeof ToolbarButton>, 'aria-label'> & {
-  label: string
-  side?: 'left' | 'right' | 'top' | 'bottom'
-}) {
+const ToolbarControl = React.forwardRef<
+  HTMLButtonElement,
+  Omit<React.ComponentProps<typeof ToolbarButton>, 'aria-label'> & {
+    label: string
+    side?: 'left' | 'right' | 'top' | 'bottom'
+  }
+>(function ToolbarControl({ label, side = 'left', className, ...props }, ref) {
   return (
     <Tooltip label={label} side={side}>
       {/* a disabled button swallows pointer events — the span keeps the tooltip */}
       <span className="inline-flex">
         {/* relative: the corner for a ToolbarDot */}
-        <ToolbarButton aria-label={label} className={cn('relative', className)} {...props} />
+        <ToolbarButton ref={ref} aria-label={label} className={cn('relative', className)} {...props} />
       </span>
     </Tooltip>
   )
-}
+})
 
 /** The small live dot on a toolbar button's corner: an agent at work, a
  *  message waiting, a failed run. The colour comes in through `className`. */

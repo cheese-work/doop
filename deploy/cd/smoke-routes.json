@@ -188,6 +188,18 @@
       ]
     },
     {
+      "group": "/api/asset-origins",
+      "calls": [
+        {
+          "kind": "read",
+          "method": "GET",
+          "path": "/api/asset-origins",
+          "auth": false
+        }
+      ],
+      "noWrite": "read-only list of the origins the page may fetch assets from; there is nothing to write"
+    },
+    {
       "group": "/api/auth",
       "calls": [
         {

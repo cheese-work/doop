@@ -22,7 +22,8 @@ export function canvasFrame(frame: Pick<Frame, 'id' | 'name' | 'x' | 'y' | 'widt
  * whose subject is what the browser does with the page: the room's socket
  * never opens, the session is a signed-in person, and every other API call is
  * answered with an empty object. `search` is the page URL's query, as a deep
- * link carries it. `canvas` is anything else the room's canvas would carry:
+ * link carries it. `answers` replaces the empty object for the API paths it
+ * names. `canvas` is anything else the room's canvas would carry:
  * its pages, or the `landingPageId` the server sends for a library canvas.
  */
 export async function openCanvasPage(
@@ -30,13 +31,14 @@ export async function openCanvasPage(
   frames: Frame[],
   search = '',
   canvas: Partial<Canvas> = {},
+  answers: Record<string, unknown> = {},
 ): Promise<void> {
-  await prepareCanvasPage(page)
+  await prepareCanvasPage(page, answers)
   await showCanvasPage(page, frames, search, canvas)
 }
 
 /** The stubs alone, for a test that has something to do before the page loads. */
-export async function prepareCanvasPage(page: Page): Promise<void> {
+export async function prepareCanvasPage(page: Page, answers: Record<string, unknown> = {}): Promise<void> {
   await page.evaluateOnNewDocument(() => {
     Object.defineProperty(window, 'WebSocket', {
       value: class {
@@ -51,14 +53,16 @@ export async function prepareCanvasPage(page: Page): Promise<void> {
     const path = new URL(request.url()).pathname
     if (!path.startsWith('/api/')) return void request.continue()
     const body =
-      path === '/api/auth/get-session'
-        ? { user: { id: 'u', name: 'Tester', email: 'tester@test.dev' }, session: { id: 's', userId: 'u' } }
-        : path === '/api/canvases/c/fonts'
-          ? []
-          : /* the fork's chat bridge reads `agents` off its answer */
-            path === '/api/canvases/c/bridge'
-            ? { agentRef: null, agentName: null, agents: [], watcherSeenAt: null, status: 'no_agent_selected' }
-            : {}
+      path in answers
+        ? answers[path]
+        : path === '/api/auth/get-session'
+          ? { user: { id: 'u', name: 'Tester', email: 'tester@test.dev' }, session: { id: 's', userId: 'u' } }
+          : path === '/api/canvases/c/fonts'
+            ? []
+            : /* the fork's chat bridge reads `agents` off its answer */
+              path === '/api/canvases/c/bridge'
+              ? { agentRef: null, agentName: null, agents: [], watcherSeenAt: null, status: 'no_agent_selected' }
+              : {}
     void request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
   })
 }

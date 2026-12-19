@@ -557,7 +557,8 @@ export const api = {
   listGithubConnections: (canvasId: string) => req<GithubConnectionInfo[]>(`/api/canvases/${canvasId}/github`),
   connectGithub: (canvasId: string, input: { repo: string; token?: string; pass?: string; branch?: string }) =>
     req<GithubConnectionInfo>(`/api/canvases/${canvasId}/github`, { method: 'POST', body: JSON.stringify(input) }),
-  githubAppInfo: () => req<{ enabled: boolean; slug: string }>('/api/github/app'),
+  githubAppInfo: () =>
+    req<{ enabled: boolean; slug: string; missing?: string[]; invalid?: string[] }>('/api/github/app'),
   startGithubInstall: (canvasId: string) =>
     req<{ url: string }>(`/api/canvases/${canvasId}/github/app/start`, { method: 'POST' }),
   listInstallationRepos: (canvasId: string, pass: string) =>

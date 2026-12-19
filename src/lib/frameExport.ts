@@ -145,7 +145,7 @@ export function isMountFrame(frame: Pick<Frame, 'html'>): boolean {
 
 /** The PNG of what the mount shows right now, or null when it did not answer in time. */
 async function mountPng(frame: Frame, scale: number): Promise<Blob | null> {
-  return requestMountSnapshot(frame.id, scale)
+  return requestMountSnapshot(frame.id, scale, undefined, 'fullFrame')
 }
 
 /** A PNG re-encoded as JPEG, on white (JPEG has no alpha). */
