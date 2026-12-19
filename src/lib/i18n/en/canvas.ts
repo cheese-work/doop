@@ -85,8 +85,6 @@ export const canvas = {
 
   /* side rail */
   canvasPanels: 'Canvas panels',
-  inspectDesignCode: 'Design / Code',
-  inspectNothing: 'Design / Code — select a frame first',
   inspectFrame: 'Inspect frame',
   pageSettings: 'Page settings',
   help: 'Help',

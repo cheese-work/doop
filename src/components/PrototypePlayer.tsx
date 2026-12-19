@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { MountPreview, type PreviewMode } from './MountPreview'
-import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY } from '../lib/layoutZoom'
+import { MountPreview, type MountLiveState, type PreviewMode } from './MountPreview'
 import { detectMountUrl } from '../lib/neutralMountBridge'
 import type { ElementComment, Frame } from '../../shared/types'
 import { formFactorSize } from '../lib/mountPreview'
@@ -102,6 +101,7 @@ export function PrototypePlayer({
   const [overlays, setOverlaysState] = useState<Entry[]>([])
   const [move, setMoveState] = useState<Move | null>(null)
   const [readyOverlays, setReadyOverlays] = useState<ReadonlySet<number>>(() => new Set())
+  const [mountStatus, setMountStatus] = useState<Record<number, { src: string; state: MountLiveState }>>({})
   const [notice, setNotice] = useState<string | null>(null)
   /* the handlers below run from message listeners: they read the latest
      state through these refs, written together with the state */
@@ -162,6 +162,9 @@ export function PrototypePlayer({
     saveProtoScaling(next)
     setScalingState(next)
   }
+  useLayoutEffect(() => {
+    for (const el of wrappers.current.values()) el.scrollTo(0, 0)
+  }, [scaling])
 
   function entryFor(
     frameId: string,
@@ -410,6 +413,10 @@ export function PrototypePlayer({
     : [{ entry: current, role: 'still' }]
   const outgoingOnTop = move ? transitionFrames(move.transition, move.back).outgoingOnTop : false
   const shownFrame = frameById((move?.to ?? current).frameId)
+  const activeEntry = overlays.at(-1) ?? move?.to ?? current
+  const activeFrame = frameById(activeEntry.frameId)
+  const activeMountSrc = detectMountUrl(activeFrame?.html)
+  const activeMount = activeMountSrc ? mountStatus[activeEntry.key] : undefined
   const baseFrame = frameById(current.frameId)
   const shownMount = !!detectMountUrl(shownFrame?.html)
   /* a new screen starts in Interact at its own size */
@@ -454,6 +461,10 @@ export function PrototypePlayer({
       if (win) windows.current.set(key, win)
       else windows.current.delete(key)
     },
+    onMountState: (key: number, src: string, state: MountLiveState) =>
+      setMountStatus((prev) =>
+        prev[key]?.src === src && prev[key]?.state === state ? prev : { ...prev, [key]: { src, state } },
+      ),
     onMessage: (data: { type?: string; interaction?: unknown; press?: boolean }) => {
       /* a covered screen is switched off, but an action it sent before the
          switch reached it must not act over the screen on top */
@@ -543,6 +554,13 @@ export function PrototypePlayer({
           </div>
         )
       })}
+
+      {activeMountSrc && !(activeMount?.src === activeMountSrc && activeMount.state === 'ready') && (
+        <ProtoMountLoading
+          key={`${activeEntry.key}:${activeMountSrc}`}
+          failed={activeMount?.src === activeMountSrc && activeMount.state === 'error'}
+        />
+      )}
 
       <div className="absolute top-3 right-3 z-10 flex items-center gap-1 rounded-pill bg-black/55 p-1 text-code-ink opacity-70 backdrop-blur-[6px] transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100">
         <span className="max-w-[180px] truncate px-2 text-caption text-code-ink/80" data-proto-current="">
@@ -690,11 +708,31 @@ function ProtoComments({
   )
 }
 
-/** Where Chromium takes zoom as pixel density the mount is drawn at `zoom`, so the page rasterizes at the
- *  scaled density and stays crisp; a `transform: scale` would stretch a 1× bitmap. Other engines keep the transform. */
-export function mountScaleStyle(scale: number, density = FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY): CSSProperties {
-  if (scale === 1) return {}
-  return density ? { zoom: scale } : { transform: `scale(${scale})` }
+/* the mount's scale lives with the mounted preview; kept importable from here */
+export { mountScaleStyle } from './MountPreview'
+
+/** Viewport-anchored loading indicator for mounted screens across all scaling modes. */
+function ProtoMountLoading({ failed }: { failed: boolean }) {
+  const [timedOut, setTimedOut] = useState(false)
+  useEffect(() => {
+    if (failed) return
+    const timer = window.setTimeout(() => setTimedOut(true), 15_000)
+    return () => window.clearTimeout(timer)
+  }, [failed])
+  const isError = failed || timedOut
+  return (
+    <div
+      data-testid="proto-mount-loading"
+      role={isError ? 'alert' : 'status'}
+      aria-live="polite"
+      className="pointer-events-none absolute inset-0 z-[6] flex items-center justify-center"
+    >
+      <div className="flex items-center gap-2 rounded-pill bg-black/75 px-3.5 py-2 text-body text-code-ink shadow-pop backdrop-blur-[6px]">
+        {!isError && <span aria-hidden="true" className="h-2.5 w-2.5 animate-pulse rounded-full bg-code-ink/80" />}
+        <span>{isError ? 'Preview failed to load' : 'Loading preview…'}</span>
+      </div>
+    </div>
+  )
 }
 
 /** How the player scales its screens: the two recommended choices, then
@@ -794,6 +832,7 @@ function ProtoScreen({
   interactive,
   takeFocus,
   register,
+  onMountState,
   onReady,
   onMessage,
   mount,
@@ -806,6 +845,7 @@ function ProtoScreen({
   /** true once when the overlay closed over this screen held the focus */
   takeFocus: () => boolean
   register: (key: number, win: Window | null) => void
+  onMountState: (key: number, src: string, state: MountLiveState) => void
   onReady: (key: number) => void
   onMessage: (data: { type?: string; interaction?: unknown; press?: boolean }) => void
   /** a mounted screen's preview controls; an overlay has none */
@@ -820,18 +860,19 @@ function ProtoScreen({
   }
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
+  const mountUrl = detectMountUrl(frame?.html)
   const [booted, setBooted] = useState(false)
   const [shown, setShown] = useState(false)
-  const latest = useRef({ onReady, onMessage, register, takeFocus })
+  const latest = useRef({ onReady, onMessage, register, takeFocus, onMountState })
   const t = useT()
   useLayoutEffect(() => {
-    latest.current = { onReady, onMessage, register, takeFocus }
+    latest.current = { onReady, onMessage, register, takeFocus, onMountState }
   })
 
   /* the `doop:proto` switch this screen is waiting on, when its reply is
      also the moment the screen should take the focus */
   const focusOnSwitch = useRef<string | null>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const key = entry.key
     let first = true
     function onMsg(ev: MessageEvent) {
@@ -884,7 +925,6 @@ function ProtoScreen({
     iframe.contentWindow?.postMessage({ type: 'doop:proto', on: interactive, reqId }, '*')
   }, [shown, interactive])
 
-  const mountUrl = detectMountUrl(frame?.html)
   if (!frame || !layout) return <div className="text-body text-code-ink/70">{t('panels.protoDeleted')}</div>
 
   const { width, height, scale } = layout
@@ -906,6 +946,12 @@ function ProtoScreen({
         controlsEl={mount?.controlsEl ?? null}
         sideEl={mount?.sideEl ?? null}
         onReady={() => latest.current.onReady(entry.key)}
+        onLiveState={(state) => latest.current.onMountState(entry.key, mountUrl, state)}
+        onScreenMessage={(data) => {
+          /* the live screen's own prototype actions, once it is ready */
+          if (data.type === 'doop:proto-action' || data.type === 'doop:proto-release' || data.type === 'doop:esc')
+            latest.current.onMessage(data)
+        }}
       />
     )
   }

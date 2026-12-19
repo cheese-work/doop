@@ -1370,6 +1370,98 @@ describe('liveEdited: a frame that holds a live edit', () => {
   })
 })
 
+describe('RC-60 unavailable props and read-only modifier stack guard', () => {
+  const post = vi.fn()
+  beforeEach(() => {
+    resetMountBridgeForTests()
+    post.mockReset()
+    registerMountWindow('f1', { postMessage: post } as unknown as Window)
+    useStore.setState({ mountFrames: { f1: emptyMountState('https://x.test') } })
+  })
+
+  it('preserves unavailable flag on parsed props and omits absent padding', () => {
+    const node = parseMountNode({
+      id: 'n1',
+      name: 'CTA',
+      kind: 'box',
+      bounds: { x: 0, y: 0, width: 311, height: 52 },
+      ownership: 'LOCAL',
+      usedInCount: 1,
+      props: {
+        fill: {
+          label: 'Fill',
+          group: 'visual',
+          kind: 'text',
+          value: 'Unavailable (LinearGradient)',
+          editable: false,
+          unavailable: true,
+        },
+      },
+      stack: [
+        {
+          id: 'm0',
+          catalogId: 'compose.height',
+          name: 'height',
+          category: 'standard',
+          args: { value: '52 dp' },
+          enabled: true,
+          editable: false,
+        },
+        {
+          id: 'm1',
+          catalogId: 'compose.clip',
+          name: 'clip',
+          category: 'standard',
+          args: { shape: 'RoundedCornerShape(16 dp)' },
+          enabled: true,
+          editable: false,
+        },
+      ],
+      children: [],
+    })
+    expect(node).not.toBeNull()
+    expect(node!.padding).toBeUndefined()
+    expect(node!.props.fill?.unavailable).toBe(true)
+    expect(node!.stack?.map((s) => s.name)).toEqual(['height', 'clip'])
+  })
+
+  it('refuses reorderMountStack when stack items are read-only (editable: false)', () => {
+    const node = parseMountNode({
+      id: 'n1',
+      name: 'CTA',
+      kind: 'box',
+      bounds: { x: 0, y: 0, width: 311, height: 52 },
+      ownership: 'LOCAL',
+      usedInCount: 1,
+      props: {},
+      stack: [
+        {
+          id: 'm0',
+          catalogId: 'compose.height',
+          name: 'height',
+          category: 'standard',
+          args: {},
+          enabled: true,
+          editable: false,
+        },
+        {
+          id: 'm1',
+          catalogId: 'compose.clip',
+          name: 'clip',
+          category: 'standard',
+          args: {},
+          enabled: true,
+          editable: false,
+        },
+      ],
+      children: [],
+    })!
+    applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [node] })
+    expect(reorderMountStack('f1', 'n1', ['m1', 'm0'])).toBe(false)
+    expect(post).not.toHaveBeenCalled()
+  })
+})
+
 describe('RC-52 crop hand-over: the layout moves in the mount frame that draws the crop', () => {
   type Listener = (event: { data: unknown }) => void
   /** a same-origin mount window: messages wait for `deliver`, animation frames for `frame` */

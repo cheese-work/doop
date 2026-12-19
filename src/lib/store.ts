@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { readPanelPrefs, writePanelPref } from './panelPrefs'
+import { readMountInspectorTab, writeMountInspectorTab, type MountInspectorTab } from './mountInspectorView'
 import { trimComments } from '../../shared/comments'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { openingPageId } from './pageLink'
@@ -123,6 +124,8 @@ export interface State {
   /** the Layers rail is showing (desktop); the choice sticks across visits */
   layersOpen: boolean
   inspectorHidden: boolean
+  /** active Design | Code tab for mounted frame & node inspectors, persisted across reopen */
+  mountInspectorTab: MountInspectorTab
   /** which face the Layers panel shows: the layer tree, or the design tokens */
   layersTab: 'layers' | 'components' | 'tokens'
   /** ⌘. — every panel and toolbar is off screen, leaving only the canvas.
@@ -335,6 +338,7 @@ export interface State {
   setElementPanelOpen(v: boolean): void
   setLayersOpen(v: boolean): void
   setInspectorHidden(v: boolean): void
+  setMountInspectorTab(tab: MountInspectorTab): void
   setLayersTab(tab: 'layers' | 'components' | 'tokens'): void
   toggleUiHidden(): void
   setPrototypeMode(on: boolean): void
@@ -431,6 +435,7 @@ export const useStore = create<State>((set, get) => ({
   layersOpen: readLayersOpen(),
   /** the person hid the Inspector: selecting something does not bring it back (kept across reloads) */
   inspectorHidden: readPanelPrefs().inspector === false,
+  mountInspectorTab: readMountInspectorTab(),
   layersTab: 'layers',
   uiHidden: false,
   prototypeMode: false,
@@ -917,6 +922,10 @@ export const useStore = create<State>((set, get) => ({
   setInspectorHidden: (inspectorHidden) => {
     writePanelPref('inspector', !inspectorHidden)
     set({ inspectorHidden })
+  },
+  setMountInspectorTab: (mountInspectorTab) => {
+    writeMountInspectorTab(mountInspectorTab)
+    set({ mountInspectorTab })
   },
   setLayersTab: (layersTab) => set({ layersTab }),
   /* hidden guides cannot stay selected: Delete would remove one unseen */

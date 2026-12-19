@@ -42,6 +42,7 @@ import {
   dropLibraryComponent,
   parseLibraryDrag,
 } from '../lib/components'
+import { clearMountInspectorScroll, focusInspectorPanel } from '../lib/mountInspectorView'
 import { Inspector } from '../components/Inspector'
 import { PagePanel } from '../components/PagePanel'
 import { ElementPanel } from '../components/ElementPanel'
@@ -367,7 +368,6 @@ export function CanvasPage({
   const [showMobileLayers, setShowMobileLayers] = useState(false)
   /* on a phone or a portrait tablet, Design / Code opens from its button in the panel island, never by itself on a
      pick (a sheet popping up over the canvas on every tap was the surprise); closing it keeps the selection */
-  const [showMobileInspect, setShowMobileInspect] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   /* the action registry's surfaces: ⌘K, the shortcuts sheet, the find bar,
@@ -759,6 +759,7 @@ export function CanvasPage({
   /* the element panel takes the frame inspector's spot while a Layers row
      has it open; it follows the element selection until it is closed */
   const selectedElement = useStore((s) => s.selectedElement)
+  useEffect(() => clearMountInspectorScroll(), [selectedId, selectedElement?.frameId, selectedElement?.selector])
   const elementPanelOpen = useStore((s) => s.elementPanelOpen)
   const panelElement = elementPanelOpen && selectedElement?.frameId === selectedFrame?.id ? selectedElement : null
   /* with nothing selected the slot is the page's own settings, once opened
@@ -783,6 +784,42 @@ export function CanvasPage({
   const hasSelection = useStore((s) => s.selectedIds.length > 0)
   const [elementPanelWidth, setElementPanelWidth] = useState(INSPECTOR_W)
   const [frameInspectorWidth, setFrameInspectorWidth] = useState(INSPECTOR_W)
+  const inspectorTriggerRef = useRef<HTMLButtonElement>(null)
+  /* on a phone or portrait screen the sheet covers the canvas: only the Inspector button opens it, a pick never does */
+  const [sheetRequested, setSheetRequested] = useState(false)
+  const sheetShown = propertiesShown && (!isMobile || sheetRequested)
+  const closeInspector = useCallback(() => {
+    const s = useStore.getState()
+    setSheetRequested(false)
+    if (selectedFrame) {
+      s.setElementPanelOpen(false)
+      s.setInspectorOpen(false)
+    } else s.setPagePanelOpen(false)
+    requestAnimationFrame(() => inspectorTriggerRef.current?.focus())
+  }, [selectedFrame])
+  const toggleInspector = useCallback(() => {
+    const s = useStore.getState()
+    if (!selectedFrame) {
+      const next = isMobile ? !sheetShown : !s.pagePanelOpen
+      s.setPagePanelOpen(next)
+      setSheetRequested(next)
+      if (next) focusInspectorPanel()
+      return
+    }
+    if (sheetShown) {
+      s.setElementPanelOpen(false)
+      s.setInspectorOpen(false)
+      s.setInspectorHidden(true)
+      setSheetRequested(false)
+      return
+    }
+    s.setInspectorHidden(false)
+    s.setInspectorOpen(true)
+    if (s.selectedElement?.frameId === selectedFrame.id) s.setElementPanelOpen(true)
+    setSheetRequested(true)
+    focusInspectorPanel()
+  }, [selectedFrame, sheetShown, isMobile])
+  const showDesktopInspector = !isMobile && !readOnly && !!selectedFrame && !deferPanel && !inspectorHidden
   const activePropertiesWidth =
     selectedFrame && panelElement && !deferPanel
       ? elementPanelWidth
@@ -1215,24 +1252,26 @@ export function CanvasPage({
             ) : (
               <LayersRailToggle docked={docked} />
             ))}
-          {isMobile && !showActivity && !guest && (
+          {isMobile && !showActivity && (!guest || !readOnly) && (
             <MobilePanelTabs
+              showAgents={!guest}
+              inspectorTriggerRef={inspectorTriggerRef}
+              inspector={
+                !readOnly
+                  ? {
+                      open: sheetShown,
+                      target: selectedFrame ? 'frame' : 'page',
+                      onToggle: toggleInspector,
+                    }
+                  : undefined
+              }
               onOpen={(tab) => {
                 useStore.getState().setPanelTab(tab)
                 setShowActivity(true)
               }}
-              inspect={
-                readOnly
-                  ? undefined
-                  : {
-                      available: !!selectedFrame,
-                      open: showMobileInspect && !!selectedFrame,
-                      onToggle: () => setShowMobileInspect((v) => !v),
-                    }
-              }
             />
           )}
-          {!isMobile && !readOnly && selectedFrame && panelElement && !deferPanel && !inspectorHidden && (
+          {showDesktopInspector && panelElement && (
             <ElementPanel
               /* never keyed: picking the next element, in this frame or
                  another, swaps the values in place instead of remounting */
@@ -1241,23 +1280,21 @@ export function CanvasPage({
               surface={panelSurface}
               style={{ right: chrome.properties }}
               onWidthChange={setElementPanelWidth}
+              onClose={closeInspector}
             />
           )}
-          {!isMobile &&
-            !readOnly &&
-            selectedFrame &&
-            inspectorOpen &&
-            !panelElement &&
-            !deferPanel &&
-            !inspectorHidden && (
-              <Inspector
-                frame={selectedFrame}
-                surface={panelSurface}
-                style={{ right: chrome.properties }}
-                onWidthChange={setFrameInspectorWidth}
-              />
-            )}
-          {!isMobile && pageShown && <PagePanel surface={panelSurface} style={{ right: chrome.properties }} />}
+          {showDesktopInspector && inspectorOpen && !panelElement && (
+            <Inspector
+              frame={selectedFrame}
+              surface={panelSurface}
+              style={{ right: chrome.properties }}
+              onWidthChange={setFrameInspectorWidth}
+              onClose={closeInspector}
+            />
+          )}
+          {!isMobile && pageShown && (
+            <PagePanel surface={panelSurface} style={{ right: chrome.properties }} onClose={closeInspector} />
+          )}
           {!isMobile && showActivity && (
             <ActivityPanel
               canvasId={canvasId}
@@ -1284,23 +1321,8 @@ export function CanvasPage({
               inspectorOpen={propertiesShown}
               inspectorAvailable={!readOnly}
               inspectTarget={selectedFrame ? 'frame' : 'page'}
-              onToggleInspector={() => {
-                const s = useStore.getState()
-                if (!selectedFrame) {
-                  s.setPagePanelOpen(!s.pagePanelOpen)
-                  return
-                }
-                if (propertiesShown) {
-                  /* the element panel and the inspector share the slot —
-                     hiding it closes whichever is showing */
-                  s.setElementPanelOpen(false)
-                  s.setInspectorOpen(false)
-                  s.setInspectorHidden(true)
-                } else {
-                  s.setInspectorHidden(false)
-                  s.setInspectorOpen(true)
-                }
-              }}
+              inspectorTriggerRef={inspectorTriggerRef}
+              onToggleInspector={toggleInspector}
               me={meFace}
               onRenameSelf={() => setRenaming(true)}
               guest={guest}
@@ -1422,17 +1444,32 @@ export function CanvasPage({
               the open state they read from is untouched, so they are back
               as they were when ⌘. restores the chrome */}
           <Sheet
-            open={!readOnly && !!selectedFrame && showMobileInspect && !deferPanel && !uiHidden}
-            onOpenChange={setShowMobileInspect}
+            open={sheetShown && !uiHidden}
+            onOpenChange={(open) => {
+              if (!open) closeInspector()
+            }}
           >
             <SheetContent
               side="bottom"
               showCloseButton={false}
+              onOpenAutoFocus={(e) => {
+                e.preventDefault()
+                focusInspectorPanel()
+              }}
               className="max-h-[calc(100svh-56px)] gap-0 rounded-t-2xl border-line bg-surface p-0 shadow-pop data-[side=bottom]:h-[min(78svh,680px)]"
             >
               <SheetTitle className="sr-only">{t('canvas.frameInspector')}</SheetTitle>
-              {selectedFrame && (
-                <Inspector frame={selectedFrame} surface="inline" onClose={() => setShowMobileInspect(false)} />
+              {selectedFrame && panelElement ? (
+                <ElementPanel
+                  frame={selectedFrame}
+                  selector={panelElement.selector}
+                  surface="inline"
+                  onClose={closeInspector}
+                />
+              ) : selectedFrame ? (
+                <Inspector frame={selectedFrame} surface="inline" onClose={closeInspector} />
+              ) : (
+                pageShown && <PagePanel surface="inline" onClose={closeInspector} />
               )}
             </SheetContent>
           </Sheet>
