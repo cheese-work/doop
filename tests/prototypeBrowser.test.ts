@@ -568,12 +568,115 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     expect(Math.abs(Number(info.zoom) * 400 - info.width)).toBeLessThan(2)
   })
 
+  it('previews a mounted screen: Ready on mount:ready, taps reach it in Interact, Inspect picks a layer and its line, samples and Reset drive its session', async () => {
+    const mountFrame: Frame = {
+      ...frame('live', ''),
+      html: `<!doctype html><html><head><meta name="doop-extension-mount" content="${fixtureUrl('neutralMountPage.html')}?caps=session"></head><body></body></html>`,
+    }
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), {
+      ...CANVAS,
+      frames: [mountFrame],
+    } as never)
+    await page.evaluate(() => (window as unknown as Fixture).play('live'))
+    await page.waitForSelector('[data-mount-preview][data-preview-status="ready"]')
+    const handle = await page.waitForSelector('[data-preview-role="live"]')
+    const mount = (await handle!.contentFrame())!
+    const status = () => page.$eval('[data-preview-statusline]', (el) => el.getAttribute('aria-label') ?? '')
+    const buttons = () =>
+      page.$$eval('[data-preview-controls] button', (els) => els.map((el) => el.textContent?.trim() ?? ''))
+    const press = (label: string) =>
+      page.$$eval(
+        '[data-preview-controls] button',
+        (els, l) => (els.find((el) => el.textContent?.trim() === l) as HTMLElement).click(),
+        label,
+      )
+    /* the centre of the page's button, in the player's coordinates */
+    const cta = async () => {
+      const box = (await handle!.boundingBox())!
+      const r = await mount.$eval('#cta', (el) => el.getBoundingClientRect().toJSON() as DOMRect)
+      const scale = box.width / 400
+      return { x: box.x + (r.x + r.width / 2) * scale, y: box.y + (r.y + r.height / 2) * scale }
+    }
+    const clicks = () => mount.evaluate(() => (window as unknown as { ctaClicks?: number }).ctaClicks ?? 0)
+    const sessions = () => mount.evaluate(() => (window as unknown as { sessionLog: (string | null)[] }).sessionLog)
+
+    expect(await status()).toContain('Ready')
+    expect(await page.$eval('[data-mount-preview]', (el) => (el as HTMLElement).dataset.previewMode)).toBe('interact')
+    expect(await page.$('[data-preview-shield]')).toBeNull()
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('[data-preview-controls] button')].some((b) => b.textContent === 'Not claimed'),
+    )
+
+    /* Interact: nothing over the screen, the tap is the page's own, and the sample picker follows its session */
+    let at = await cta()
+    await page.mouse.click(at.x, at.y)
+    await mount.waitForFunction(() => (window as unknown as { ctaClicks?: number }).ctaClicks === 1)
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('[data-preview-controls] button')].some((b) => b.textContent === 'Claimed'),
+    )
+
+    /* Reset: the first state, through the session channel */
+    await press('Reset')
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('[data-preview-controls] button')].some((b) => b.textContent === 'Not claimed'),
+    )
+    expect(await sessions()).toEqual([null])
+
+    /* a sample: the menu names the screen's own states and sends the one picked */
+    /* a Radix menu opens on a real pointer press */
+    const trigger = (await page.$$('[data-preview-controls] button')).at(2)!
+    expect(await trigger.evaluate((el) => el.textContent)).toBe('Not claimed')
+    await trigger.click()
+    const claimed = await page.waitForSelector('[role="menuitemradio"]::-p-text(Claimed)')
+    await claimed!.click()
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('[data-preview-controls] button')].some((b) => b.textContent === 'Claimed'),
+    )
+    expect(await sessions()).toEqual([null, '{"claimed":true}'])
+
+    /* Inspect: a shield takes the click, picks the layer under it and shows its line; the screen gets no tap */
+    await press('Inspect')
+    await page.waitForSelector('[data-preview-shield]')
+    at = await cta()
+    await page.mouse.click(at.x, at.y)
+    await page.waitForSelector('[data-preview-selected="cta"]')
+    await page.waitForSelector('[data-preview-hit]')
+    expect(await page.$eval('[data-preview-hit]', (el) => el.textContent)).toContain('Button line')
+    expect(await clicks()).toBe(1)
+
+    /* back to Interact: the shield is gone and the screen takes taps again */
+    await press('Interact')
+    expect(await page.$('[data-preview-shield]')).toBeNull()
+    await page.mouse.click(at.x, at.y)
+    await mount.waitForFunction(() => (window as unknown as { ctaClicks?: number }).ctaClicks === 2)
+    expect(await buttons()).toContain('Reset')
+  })
+
+  it('opens and closes Comments from one button, and hands the focus back to it', async () => {
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), CANVAS as never)
+    await page.evaluate(() => (window as unknown as Fixture).play('a'))
+    const toggle = (await page.waitForSelector('[data-proto-comments-toggle]'))!
+    expect(await page.$('[data-proto-comments]')).toBeNull()
+    await toggle.click()
+    await page.waitForSelector('[data-proto-comments]')
+    expect(await toggle.evaluate((el) => el.getAttribute('aria-pressed'))).toBe('true')
+    await toggle.click()
+    expect(await page.$('[data-proto-comments]')).toBeNull()
+    await toggle.click()
+    const close = (await page.waitForSelector('[data-proto-comments] button'))!
+    await close.click()
+    expect(await page.$('[data-proto-comments]')).toBeNull()
+    expect(await page.evaluate(() => document.activeElement?.hasAttribute('data-proto-comments-toggle'))).toBe(true)
+  })
+
   const mountSel = '[data-prototype-player] iframe[data-testid="neutral-extension-mount"]'
   const navDetail = {
     type: 'doop:proto-action',
     interaction: { action: 'navigate', target: 'detail', transition: 'instant', duration: 0 },
   }
   const deskVp = { width: 1440, height: 813, deviceScaleFactor: 2 }
+  /* the room a mounted screen gets at deskVp: its control bar below (64), the corner pill above (16), 16 a side */
+  const deskRoom = { width: 1440 - 32, height: 813 - 16 - 64 }
   const startDailyMount = async (query = '') => {
     const html = `<!doctype html><html><head><meta name="doop-extension-mount" content="${fixtureUrl('neutralMountPage.html')}${query}"></head><body></body></html>`
     const detailHtml =
@@ -669,7 +772,9 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
           s.scrollTo(0, s.scrollHeight)
           const b = s.firstElementChild!.getBoundingClientRect()
           const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
-          const ok = s.scrollTop > 0 && Math.abs(b.bottom - p.bottom) <= 2
+          /* scrolled to its end, the screen's bottom sits on the control bar's room, not under the bar */
+          const roomBottom = p.bottom - parseFloat(getComputedStyle(s).paddingBottom)
+          const ok = s.scrollTop > 0 && Math.abs(b.bottom - roomBottom) <= 2
           return { ok, x: b.left + b.width / 2, y: b.top + b.height * ((810 - 46) / 810) }
         })
         expect(cta.ok).toBe(true)
@@ -686,16 +791,20 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
         await expectPainted()
 
         await pickScaling('Fill screen')
-        const fill = await page.$eval('[data-proto-screen="daily"]', (s) => {
-          const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
-          const b = s.firstElementChild!.getBoundingClientRect()
-          return b.width >= p.width && b.height >= p.height && b.top < p.top
-        })
+        const fill = await page.$eval(
+          '[data-proto-screen="daily"]',
+          (s, room) => {
+            const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
+            const b = s.firstElementChild!.getBoundingClientRect()
+            return b.width >= room.width && b.height >= room.height && b.top < p.top
+          },
+          deskRoom,
+        )
         expect(fill).toBe(true)
         await expectPainted()
         const fixed = [
           ['Actual size (100%)', [375, 810]],
-          ['Responsive', [1440, 813]],
+          ['Responsive', [deskRoom.width, deskRoom.height]],
         ] as const
         for (const [mode, box] of fixed) {
           await pickScaling(mode)

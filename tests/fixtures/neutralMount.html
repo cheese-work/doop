@@ -18,6 +18,7 @@
       import { useStore } from '/src/lib/store.ts'
       import { usePageCanvas } from '/src/lib/pages.ts'
       import { requestMountSnapshot, setMountPlayback } from '/src/lib/neutralMountBridge.ts'
+      import { MOUNT_LOADING } from '/src/lib/mountLoading.ts'
       import '/src/styles.css'
       window.mountHarness = {
         seed: (frame) =>
@@ -98,6 +99,8 @@
         snapshotSize: async (frameId, scale) => (await requestMountSnapshot(frameId, scale))?.size ?? null,
         deselect: () => useStore.getState().select(null),
         setTool: (tool) => useStore.getState().setTool(tool),
+        /* following a peer (no presence needed for the shield; the store's own follow flag is what FrameView reads) */
+        setFollowing: (clientId) => useStore.setState({ following: clientId }),
         layersOpen: () => useStore.getState().layersOpen,
         hideLayers: () => useStore.getState().setLayersOpen(false),
         setZoom: (zoom) => {
@@ -114,6 +117,8 @@
         /* an export of the frame, the way frameExport.ts asks for it */
         exportSnapshot: async (frameId, scale) =>
           (await requestMountSnapshot(frameId, scale, undefined, 'fullFrame'))?.size ?? null,
+        /* shorten the loading line's thresholds, so a test sees every phase in seconds */
+        setLoadLimits: (slowMs, failMs) => Object.assign(MOUNT_LOADING, { slowMs, failMs }),
         setMounted: (mounted) => window.dispatchEvent(new CustomEvent('fixture-mounted', { detail: mounted })),
       }
       function Fixture() {
