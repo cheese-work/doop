@@ -484,6 +484,55 @@ describe('store + bridge', () => {
     expect(useStore.getState().mountFrames.f1!.refusal).toMatchObject({ nodeId: 'shared' })
   })
 
+  it('RC-197: moves only added modifiers among themselves, keeps authored ones in place, and refuses view-only or shared stack edits', () => {
+    const item = (id: string, editable: boolean, preview = false) => ({
+      id,
+      catalogId: `compose.${id}`,
+      name: id,
+      category: 'standard' as const,
+      args: {},
+      enabled: true,
+      editable,
+      ...(preview ? { preview } : {}),
+    })
+    const parsed = parseMountMessage(
+      msg('mount:tree', { revision: 1, nodes: [{ ...node(), stack: [item('m0', false), item('p1', true, true)] }] }),
+    )
+    expect(parsed).toMatchObject({ nodes: [{ stack: [{ id: 'm0' }, { id: 'p1', preview: true }] }] })
+    expect((parsed as { nodes: MountNode[] }).nodes[0]!.stack![0]!.preview).toBeUndefined()
+    applyMountMessage('f1', {
+      type: 'mount:ready',
+      preview: 'p',
+      viewport: { width: 400, height: 300 },
+      stackCatalog: { label: 'Modifiers', items: [{ id: 'compose.padding', name: 'padding', category: 'standard' }] },
+    })
+    const stack = [item('m0', false), item('m1', false), item('p1', true, true), item('p2', true, true)]
+    applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [node({ stack })] })
+    post.mockClear()
+    expect(reorderMountStack('f1', 'n1', ['m1', 'm0', 'p1', 'p2'])).toBe(false)
+    expect(reorderMountStack('f1', 'n1', ['p1', 'm0', 'm1', 'p2'])).toBe(false)
+    expect(post).not.toHaveBeenCalled()
+    expect(reorderMountStack('f1', 'n1', ['m0', 'm1', 'p2', 'p1'])).toBe(true)
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:reorderStack', itemIds: ['m0', 'm1', 'p2', 'p1'] })
+    post.mockClear()
+
+    const canvas = useStore.getState().canvas
+    useStore.setState({ canvas: { ...canvas!, role: 'view' } } as never)
+    expect(addMountStackItem('f1', 'n1', 'compose.padding')).toBe(false)
+    expect(toggleMountStackItem('f1', 'n1', 'p1', false)).toBe(false)
+    expect(removeMountStackItem('f1', 'n1', 'p1')).toBe(false)
+    expect(reorderMountStack('f1', 'n1', ['m0', 'm1', 'p1', 'p2'])).toBe(false)
+    useStore.setState({ canvas })
+    applyMountMessage('f1', {
+      type: 'mount:tree',
+      revision: 5,
+      nodes: [node({ stack, ownership: 'SHARED_COMPONENT', usedInCount: 7 })],
+    })
+    expect(addMountStackItem('f1', 'n1', 'compose.padding')).toBe(false)
+    expect(toggleMountStackItem('f1', 'n1', 'p1', false)).toBe(false)
+    expect(post).not.toHaveBeenCalled()
+  })
+
   it('refuses a Design edit or reset from a view-only visitor without reaching the mount (RC-195)', () => {
     applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [node()] })
     const canvas = useStore.getState().canvas

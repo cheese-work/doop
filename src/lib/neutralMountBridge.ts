@@ -50,6 +50,8 @@ export interface MountStackItem {
   enabled: boolean
   sourceRef?: string
   editable: boolean
+  /** added in the preview from Design, not in the source (RC-197) */
+  preview?: boolean
 }
 
 /** The part of a frame a zoomed mount draws: frame-local design px (dp), edges on multiples of 4 dp, inside the frame. */
@@ -697,6 +699,7 @@ function parseStackItem(v: unknown): MountStackItem | null {
   }
   const sourceRef = clip(v.sourceRef)
   if (sourceRef) item.sourceRef = sourceRef
+  if (v.preview === true) item.preview = true
   return item
 }
 
@@ -1861,19 +1864,34 @@ function applyOptimisticStack(
   store.patchMountFrame(frameId, { nodes, selectedNode })
 }
 
-/** Send a complete order only when it names every current stack item once. Optimistically updates the UI immediately. */
+/**
+ * The node a stack edit may change, or null: fails closed for a view-only visitor and for a node that is not LOCAL (a shared or
+ * repeated one, drill-in included), since one change would reach every instance (RC-197).
+ */
+function stackEditTarget(frameId: string, nodeId: string): MountNode | null {
+  const store = useStore.getState()
+  const st = store.mountFrames[frameId]
+  const node = st ? findMountNode(st.nodes, nodeId) : null
+  if (!node || !canEditOpenCanvas(store) || node.ownership !== 'LOCAL') return null
+  return node
+}
+
+/**
+ * Send a complete order only when it names every current stack item once and every read-only (authored) item keeps its place.
+ * Optimistically updates the UI immediately.
+ */
 export function reorderMountStack(frameId: string, nodeId: string, itemIds: string[]): boolean {
-  const node = findMountNode(useStore.getState().mountFrames[frameId]?.nodes ?? [], nodeId)
+  const node = stackEditTarget(frameId, nodeId)
   const current = node?.stack ?? []
   if (!node || itemIds.length !== current.length || new Set(itemIds).size !== current.length) return false
-  if (current.some((item) => !item.editable || !itemIds.includes(item.id))) return false
+  if (current.some((item, i) => !itemIds.includes(item.id) || (!item.editable && itemIds[i] !== item.id))) return false
   const byId = new Map(current.map((item) => [item.id, item]))
   applyOptimisticStack(frameId, nodeId, () => itemIds.map((id) => byId.get(id)!).filter(Boolean))
   return sendToMount(frameId, { type: 'host:reorderStack', nodeId, itemIds })
 }
 
 export function toggleMountStackItem(frameId: string, nodeId: string, itemId: string, enabled: boolean): boolean {
-  const node = findMountNode(useStore.getState().mountFrames[frameId]?.nodes ?? [], nodeId)
+  const node = stackEditTarget(frameId, nodeId)
   const item = node?.stack?.find((candidate) => candidate.id === itemId)
   if (!item || !item.editable) return false
   applyOptimisticStack(frameId, nodeId, (stack) =>
@@ -1885,7 +1903,7 @@ export function toggleMountStackItem(frameId: string, nodeId: string, itemId: st
 export function addMountStackItem(frameId: string, nodeId: string, catalogId: string): boolean {
   const state = useStore.getState().mountFrames[frameId]
   const spec = state?.stackCatalog?.items.find((item) => item.id === catalogId)
-  if (!state || !findMountNode(state.nodes, nodeId) || !spec) return false
+  if (!state || !stackEditTarget(frameId, nodeId) || !spec) return false
   applyOptimisticStack(frameId, nodeId, (stack) => [
     ...stack,
     {
@@ -1903,7 +1921,7 @@ export function addMountStackItem(frameId: string, nodeId: string, catalogId: st
 }
 
 export function removeMountStackItem(frameId: string, nodeId: string, itemId: string): boolean {
-  const node = findMountNode(useStore.getState().mountFrames[frameId]?.nodes ?? [], nodeId)
+  const node = stackEditTarget(frameId, nodeId)
   const item = node?.stack?.find((candidate) => candidate.id === itemId)
   if (!item || !item.editable) return false
   applyOptimisticStack(frameId, nodeId, (stack) => stack.filter((entry) => entry.id !== itemId))

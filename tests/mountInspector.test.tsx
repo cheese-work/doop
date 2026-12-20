@@ -333,6 +333,72 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:removeStackItem', itemId: 'stack-1' })
   })
 
+  it('RC-197: tags added modifiers as Preview, moves them among themselves only, shows a stack refusal, and locks a view-only visitor', async () => {
+    const item = (id: string, editable: boolean) => ({
+      id,
+      catalogId: `compose.${id}`,
+      name: id,
+      category: 'standard' as const,
+      args: {},
+      enabled: true,
+      editable,
+      ...(editable ? { preview: true } : {}),
+    })
+    const withStack = makeNode({ stack: [item('m0', false), item('p1', true), item('p2', true)] })
+    const paint = async () => {
+      await act(async () => {
+        root.render(
+          <TooltipProvider>
+            <MountInspector frameId="f1" nodeId="title" tab="design" onTabChange={() => {}} onClose={() => {}} />
+          </TooltipProvider>,
+        )
+      })
+    }
+    useStore.setState({
+      mountFrames: {
+        f1: {
+          ...emptyMountState('https://x.test'),
+          ready: true,
+          nodes: [withStack],
+          selectedId: 'title',
+          selectedNode: withStack,
+          stackCatalog: {
+            label: 'Modifiers',
+            items: [{ id: 'compose.padding', name: 'padding', category: 'standard' }],
+          },
+          refusal: {
+            nodeId: 'title',
+            key: 'stack',
+            ownership: 'LOCAL',
+            usedInCount: 1,
+            reason: 'padding is set in Kotlin',
+          },
+        },
+      },
+    })
+    await paint()
+    const el = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)
+    expect(el('mount-stack-preview-p1')?.textContent).toBe('Preview')
+    expect(el('mount-stack-preview-m0')).toBeNull()
+    expect(el('mount-stack-refusal')?.textContent).toContain('padding is set in Kotlin')
+    expect(el('mount-stack-move-down-m0')!.disabled).toBe(true)
+    expect(el('mount-stack-move-up-p1')!.disabled).toBe(true)
+    expect(el('mount-stack-toggle-m0')!.disabled).toBe(true)
+    click(el('mount-stack-move-down-p1'))
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:reorderStack', itemIds: ['m0', 'p2', 'p1'] })
+
+    const canvas = useStore.getState().canvas
+    useStore.setState({ canvas: { ...canvas!, role: 'view' } } as never)
+    try {
+      await paint()
+      expect(el('mount-stack-add')!.disabled).toBe(true)
+      for (const id of ['toggle-p1', 'remove-p1', 'move-down-p1', 'move-up-p2'])
+        expect(el(`mount-stack-${id}`)!.disabled).toBe(true)
+    } finally {
+      useStore.setState({ canvas })
+    }
+  })
+
   it('closes the stack picker on an outside pointer without clearing the canvas selection', async () => {
     const selection = { frameId: 'f1', selector: '#hero' }
     useStore.setState((state) => ({

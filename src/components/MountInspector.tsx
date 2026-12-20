@@ -826,12 +826,18 @@ function StackSection({
   catalog,
   folded,
   onToggle,
+  readOnly,
+  refusal,
 }: {
   frameId: string
   node: MountNode
   catalog: MountStackCatalog | null
   folded: boolean
   onToggle: () => void
+  /* a view-only visitor, or a node whose change would reach other places: every control is off (RC-197) */
+  readOnly: boolean
+  /* why the mount refused the last stack change on this node */
+  refusal: string | null
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -839,13 +845,16 @@ function StackSection({
   const picker = useRef<HTMLDivElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
   const items = node.stack ?? []
-  const canReorder = items.length > 1 && items.every((entry) => entry.editable)
+  /* an item moves only past an editable neighbour, so authored (read-only) items keep their places */
+  const movable = (from: number, to: number) => !readOnly && !!items[from]?.editable && !!items[to]?.editable
+  const canReorder = !readOnly && items.filter((entry) => entry.editable).length > 1
   const catalogItems = catalog?.items ?? []
   const filtered = catalogItems.filter((item) =>
     `${item.name} ${item.summary ?? ''} ${item.sourceRef ?? ''}`.toLowerCase().includes(query.trim().toLowerCase()),
   )
   const ordered = (from: number, to: number) => {
     if (from < 0 || to < 0 || from === to || from >= items.length || to >= items.length) return
+    if (items.slice(Math.min(from, to), Math.max(from, to) + 1).some((entry) => !entry.editable)) return
     const next = [...items]
     const [item] = next.splice(from, 1)
     if (!item) return
@@ -893,6 +902,7 @@ function StackSection({
               size="inline"
               aria-expanded={open}
               aria-label={`Add ${catalog?.label || 'stack item'}`}
+              disabled={readOnly}
               onClick={() => {
                 setQuery('')
                 setOpen((value) => !value)
@@ -911,7 +921,7 @@ function StackSection({
               <div
                 key={item.id}
                 data-testid={`mount-stack-item-${item.id}`}
-                draggable={canReorder}
+                draggable={canReorder && item.editable}
                 onDragStart={(event) => {
                   if (!canReorder) return
                   setDraggedId(item.id)
@@ -920,7 +930,7 @@ function StackSection({
                 }}
                 onDragEnd={() => setDraggedId(null)}
                 onDragOver={(event) => {
-                  if (canReorder && draggedId && draggedId !== item.id) event.preventDefault()
+                  if (canReorder && item.editable && draggedId && draggedId !== item.id) event.preventDefault()
                 }}
                 onDrop={(event) => {
                   if (!canReorder) return
@@ -935,12 +945,12 @@ function StackSection({
                 <span
                   aria-hidden="true"
                   className={
-                    canReorder
+                    canReorder && item.editable
                       ? 'cursor-grab select-none px-1 text-ink-faint'
                       : 'select-none px-1 text-micro tabular-nums text-ink-faint'
                   }
                 >
-                  {canReorder ? '⠿' : `${index + 1}.`}
+                  {canReorder && item.editable ? '⠿' : `${index + 1}.`}
                 </span>
                 <span
                   data-testid={`mount-stack-chip-${item.id}`}
@@ -959,13 +969,22 @@ function StackSection({
                     Custom
                   </span>
                 )}
+                {item.preview && (
+                  <span
+                    data-testid={`mount-stack-preview-${item.id}`}
+                    title="Added in the preview only: the Kotlin source is unchanged"
+                    className="flex-none rounded-tag bg-brand/10 px-1 py-0.5 text-micro leading-none text-brand"
+                  >
+                    Preview
+                  </span>
+                )}
                 <Button
                   data-testid={`mount-stack-move-up-${item.id}`}
                   variant="bare"
                   size="icon-sm"
                   aria-label={`Move ${item.name} up`}
                   title="Move up"
-                  disabled={!canReorder || index === 0}
+                  disabled={!movable(index, index - 1)}
                   onClick={() => ordered(index, index - 1)}
                 >
                   <ArrowUpIcon size={12} />
@@ -976,7 +995,7 @@ function StackSection({
                   size="icon-sm"
                   aria-label={`Move ${item.name} down`}
                   title="Move down"
-                  disabled={!canReorder || index === items.length - 1}
+                  disabled={!movable(index, index + 1)}
                   onClick={() => ordered(index, index + 1)}
                 >
                   <ArrowDownIcon size={12} />
@@ -988,7 +1007,7 @@ function StackSection({
                   aria-label={`${item.enabled ? 'Disable' : 'Enable'} ${item.name}`}
                   aria-pressed={item.enabled}
                   title={item.enabled ? 'Disable' : 'Enable'}
-                  disabled={!item.editable}
+                  disabled={readOnly || !item.editable}
                   onClick={() => toggleMountStackItem(frameId, node.id, item.id, !item.enabled)}
                 >
                   {item.enabled ? <EyeIcon size={12} /> : <EyeClosedIcon size={12} />}
@@ -999,7 +1018,7 @@ function StackSection({
                   size="icon-sm"
                   aria-label={`Remove ${item.name}`}
                   title="Remove"
-                  disabled={!item.editable}
+                  disabled={readOnly || !item.editable}
                   onClick={() => removeMountStackItem(frameId, node.id, item.id)}
                 >
                   <XIcon size={12} />
@@ -1008,6 +1027,15 @@ function StackSection({
             ))}
             {items.length === 0 && <div className="py-1 text-caption text-ink-faint">No items</div>}
           </div>
+          {refusal && (
+            <div
+              data-testid="mount-stack-refusal"
+              role="alert"
+              className="mt-1.5 text-caption break-words text-accent-ink"
+            >
+              {refusal}
+            </div>
+          )}
           {open && (
             <div
               ref={picker}
@@ -1263,6 +1291,8 @@ function Body({
           catalog={stackCatalog}
           folded={!!collapsed.modifiers}
           onToggle={() => toggleSection('modifiers')}
+          readOnly={readOnly || node.ownership !== 'LOCAL'}
+          refusal={refusal?.nodeId === node.id && refusal.key === 'stack' ? refusal.reason : null}
         />
       )}
       {shownRefusal && (
