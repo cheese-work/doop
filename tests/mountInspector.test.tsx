@@ -13,7 +13,7 @@ import {
   resetDesktopLiveSlotsForTests,
   useDesktopLiveSlot,
 } from '../src/components/NeutralMountFrame'
-import { mountSourceKey, useMountDrafts } from '../src/lib/mountDrafts'
+import { mountDraftKey, mountSourceKey, useMountDrafts } from '../src/lib/mountDrafts'
 import {
   MOUNT_PROTOCOL,
   applyMountMessage,
@@ -457,6 +457,78 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     } finally {
       useStore.setState({ canvas })
     }
+  })
+
+  it('RC-197 review r2: one slider drag sends one gesture id, a typed commit none, and Escape sends the start value back in the same gesture', async () => {
+    const pad = makeNode({
+      props: {
+        'stack.p1.all': {
+          label: 'Padding',
+          group: 'size_space',
+          kind: 'number',
+          value: 8,
+          unit: 'dp',
+          min: 0,
+          max: 200,
+          sliderMin: 0,
+          sliderMax: 64,
+          editable: true,
+        },
+      },
+    })
+    useStore.getState().patchMountFrame('f1', { nodes: [pad], selectedNode: pad })
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <TestInspector />
+        </TooltipProvider>,
+      )
+    })
+    const input = container.querySelector<HTMLInputElement>('input[data-testid="mount-prop-stack.p1.all"]')!
+    const label = input.closest('label')!
+    Object.assign(label, {
+      setPointerCapture: () => {},
+      releasePointerCapture: () => {},
+      hasPointerCapture: () => false,
+      getBoundingClientRect: () => ({ left: 100, width: 200, top: 0, height: 26, right: 300, bottom: 26 }),
+    })
+    const pointer = (type: string, clientX: number) =>
+      new PointerEvent(type, { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, clientX, bubbles: true })
+    const sets = () => post.mock.calls.map((c) => c[0]).filter((m) => m.type === 'host:setProp')
+    const drag = (end: 'pointerup' | 'Escape') => {
+      act(() => label.dispatchEvent(pointer('pointerdown', 150)))
+      for (const x of [170, 190, 210]) act(() => label.dispatchEvent(pointer('pointermove', x)))
+      if (end === 'pointerup') act(() => label.dispatchEvent(pointer('pointerup', 210)))
+      else act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    }
+    post.mockClear()
+    drag('pointerup')
+    const first = sets()
+    expect(first.length).toBeGreaterThan(1)
+    const gesture = first[0].gesture as string
+    expect(gesture).toMatch(/.+/)
+    expect(first.every((m) => m.gesture === gesture)).toBe(true)
+
+    post.mockClear()
+    drag('pointerup')
+    expect(sets()[0].gesture).not.toBe(gesture) // the next drag is a new step
+
+    post.mockClear()
+    act(() => {
+      input.focus()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '12')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    act(() => input.blur())
+    expect(sets().length).toBeGreaterThan(0)
+    expect(sets().every((m) => m.gesture === undefined)).toBe(true)
+
+    post.mockClear()
+    drag('Escape')
+    const cancelled = sets()
+    expect(cancelled.at(-1)).toMatchObject({ key: 'stack.p1.all', value: 8, gesture: cancelled[0].gesture })
+    expect(useMountDrafts.getState().drafts[mountDraftKey('f1', 'title', 'stack.p1.all')]).toBe('8') // the field shows the start value again
   })
 
   it('closes the stack picker on an outside pointer without clearing the canvas selection', async () => {

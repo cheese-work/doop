@@ -643,6 +643,72 @@ describe('store + bridge', () => {
     useStore.setState({ canvas })
   })
 
+  describe('RC-197 review r2: acknowledgements', () => {
+    const key = 'stack.p1.all'
+    const draft = () => useMountDrafts.getState().drafts[mountDraftKey('f1', 'n1', key)]
+    const value = () => useStore.getState().mountFrames.f1!.nodes[0]!.props[key]?.value
+    const tree = (revision: number, v: number) =>
+      applyMountMessage('f1', {
+        type: 'mount:tree',
+        revision,
+        nodes: [
+          node({
+            props: {
+              [key]: { label: 'Padding', group: 'size_space', kind: 'number', value: v, unit: 'dp', editable: true },
+            },
+          }),
+        ],
+      })
+    const ask = (v: number, gesture?: string) => {
+      useMountDrafts.getState().setDraft('f1', 'n1', key, String(v))
+      expect(setMountProp('f1', 'n1', key, v, false, gesture)).toBeNull()
+      return post.mock.calls.at(-1)![0].reqId as string
+    }
+    const ack = (reqId: string, v: number) =>
+      applyMountMessage('f1', { type: 'mount:propApplied', reqId, nodeId: 'n1', key, value: v, elapsedMs: 5 })
+
+    it('P1: a late acknowledgement never overrides a newer tree, and clears only the draft it answers', () => {
+      tree(4, 4)
+      useStore.getState().patchMountFrame('f1', { selectedId: 'n1' })
+      const r16 = ask(16)
+      tree(5, 16) // the mount applied 16
+      tree(6, 4) // then Undo put back 4
+      ack(r16, 16) // and only now the acknowledgement of 16 arrives
+      expect(value()).toBe(4)
+      expect(useStore.getState().mountFrames.f1!.selectedNode?.props[key]?.value).toBe(4)
+      expect(draft()).toBeUndefined()
+
+      const again = ask(16)
+      const newer = ask(18)
+      tree(7, 16)
+      ack(again, 16)
+      expect(draft()).toBe('18') // a newer draft outlives an older acknowledgement
+      expect(value()).toBe(16)
+      tree(8, 18)
+      ack(newer, 18)
+      expect(draft()).toBeUndefined()
+      // control: with no tree since the request, the acknowledgement shows the value at once
+      const r20 = ask(20)
+      ack(r20, 20)
+      expect(value()).toBe(20)
+    })
+
+    it('P2: shows the value the mount stored and clears the draft that asked for it', () => {
+      tree(1, 4)
+      ack(ask(4.49), 4.5)
+      expect(value()).toBe(4.5)
+      expect(draft()).toBeUndefined()
+    })
+
+    it('P2: sends a gesture id only for edits of one gesture', () => {
+      tree(1, 4)
+      ask(5, 'g1')
+      expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:setProp', key, value: 5, gesture: 'g1' })
+      ask(6)
+      expect(post.mock.calls.at(-1)![0]).not.toHaveProperty('gesture')
+    })
+  })
+
   it('refuses a Design edit or reset from a view-only visitor without reaching the mount (RC-195)', () => {
     applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [node()] })
     const canvas = useStore.getState().canvas

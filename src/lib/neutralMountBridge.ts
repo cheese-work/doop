@@ -346,6 +346,8 @@ export type HostToMount =
       /** set when the edit lands in a component's shared definition and updates every instance */
       componentId?: string
       shared?: true
+      /** one id for every edit of one slider drag, so the mount can take them back as one step */
+      gesture?: string
     }
   | { type: 'host:selectComponent'; componentId: string | null }
   | { type: 'host:reset'; nodeId?: string; key?: string; filePath?: string }
@@ -1170,8 +1172,11 @@ export function requestMountSource(frameId: string, target: { nodeId?: string; f
   latestSourceReq.set(frameId, reqId)
   sendToMount(frameId, { type: 'host:requestSource', reqId, ...target })
 }
-/** reqId → what was asked, so an answer can be matched to its node */
-const pending = new Map<string, { frameId: string; nodeId: string; key: string; value: string | number }>()
+/** reqId → what was asked, and the tree revision it was asked at, so an answer can be matched to its node */
+const pending = new Map<
+  string,
+  { frameId: string; nodeId: string; key: string; value: string | number; revision: number }
+>()
 /** reqId → the source text that was sent, so `mount:sourceApplied` can confirm exactly it */
 const pendingSource = new Map<string, { frameId: string; filePath: string; content: string }>()
 /** reqId → who is waiting for a snapshot of which frame */
@@ -1668,6 +1673,7 @@ export function setMountProp(
   key: string,
   value: string | number,
   allowShared = false,
+  gesture?: string,
 ): MountRefusal | null {
   const st = useStore.getState().mountFrames[frameId]
   const node = st ? findMountNode(st.nodes, nodeId) : null
@@ -1681,7 +1687,7 @@ export function setMountProp(
     return refusal
   }
   const reqId = `req-${++reqCounter}`
-  pending.set(reqId, { frameId, nodeId, key, value })
+  pending.set(reqId, { frameId, nodeId, key, value, revision: st?.revision ?? 0 })
   sendToMount(frameId, {
     type: 'host:setProp',
     reqId,
@@ -1690,6 +1696,7 @@ export function setMountProp(
     value,
     ...(allowShared && node.ownership === 'SHARED_COMPONENT' ? { allowShared: true } : {}),
     ...(shared ? { componentId: shared.id, shared: true as const } : {}),
+    ...(gesture ? { gesture } : {}),
   })
   return null
 }
@@ -2296,7 +2303,9 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
     case 'mount:propApplied': {
       const asked = pending.get(msg.reqId)
       pending.delete(msg.reqId)
-      const nodes = withPropValue(st.nodes, msg.nodeId, msg.key, asked?.value ?? msg.value)
+      /* the value the mount stored; a tree that came after the request already shows it or something newer (an Undo), so it wins */
+      const nodes =
+        asked && st.revision > asked.revision ? st.nodes : withPropValue(st.nodes, msg.nodeId, msg.key, msg.value)
       /* the mount confirmed this value: only now may a draft of exactly it go */
       useMountDrafts.getState().clearDraft(frameId, msg.nodeId, msg.key, String(asked?.value ?? msg.value))
       store.patchMountFrame(frameId, {

@@ -46,7 +46,7 @@ import { MountComponentDrillIn } from './MountComponents'
 import { popOutMountComponent } from '../lib/mountComponents'
 import { PanelBody, PanelClose, PanelHeader, PanelTab, PanelTabPanel, PanelTabs, PanelTabsRoot } from './ui/panel'
 import { Input } from './ui/input'
-import { NumberField, SelectField } from './ui/property-field'
+import { NumberField, PropertyScrubContext, SelectField } from './ui/property-field'
 import { Button } from './ui/button'
 import { Textarea } from './ui/textarea'
 import {
@@ -1278,6 +1278,11 @@ function BoxModel({ node }: { node: MountNode }) {
   )
 }
 
+/* a slider gesture's id: unique per page load, so a mount never merges a new drag into one from before a reload */
+const GESTURE_PREFIX = Math.random().toString(36).slice(2, 8)
+let gestureSeq = 0
+const nextGestureId = () => `g${GESTURE_PREFIX}-${++gestureSeq}`
+
 function Body({
   frameId,
   node,
@@ -1293,6 +1298,29 @@ function Body({
   const drafts = useMountDrafts((s) => s.drafts)
   const [traceOpen, setTraceOpen] = useState<Record<string, boolean>>({})
   const [unlocked, setUnlocked] = useState(false)
+  /* one slider drag is one gesture: its edits carry one id so the mount takes them back as one step (RC-197); with a gesture
+     lifecycle the field no longer restores on Escape, so a cancelled drag sends each start value back within the same gesture */
+  const gesture = useRef<{ id: string; start: Map<string, string | number> } | null>(null)
+  const commit = (key: string, value: string | number) => {
+    const g = gesture.current
+    const was = node.props[key]?.value
+    if (g && !g.start.has(key) && (typeof was === 'number' || typeof was === 'string')) g.start.set(key, was)
+    setMountProp(frameId, node.id, key, value, unlocked, g?.id)
+  }
+  const scrub = {
+    onStart: () => {
+      gesture.current = { id: nextGestureId(), start: new Map() }
+    },
+    onEnd: (cancel: boolean) => {
+      const g = gesture.current
+      if (cancel && g)
+        for (const [key, value] of g.start) {
+          useMountDrafts.getState().setDraft(frameId, node.id, key, String(value))
+          setMountProp(frameId, node.id, key, value, unlocked, g.id)
+        }
+      gesture.current = null
+    },
+  }
   const sections = inspectorSections(node)
   const [collapsed, toggleSection] = useCollapsedSections()
   /* inside a component drill-in its own internals take edits for every instance */
@@ -1312,7 +1340,7 @@ function Body({
           }
         : null
   return (
-    <>
+    <PropertyScrubContext.Provider value={scrub}>
       {(node.stack !== undefined || stackCatalog !== null) && (
         <StackSection
           frameId={frameId}
@@ -1362,7 +1390,7 @@ function Body({
                 if (v === undefined) clearDraft(frameId, node.id, key)
                 else setDraft(frameId, node.id, key, v)
               }}
-              onCommit={(value) => setMountProp(frameId, node.id, key, value, unlocked)}
+              onCommit={(value) => commit(key, value)}
             />
           )
         }
@@ -1472,7 +1500,7 @@ function Body({
           </div>
         )
       })}
-    </>
+    </PropertyScrubContext.Provider>
   )
 }
 
