@@ -188,15 +188,22 @@ export function CommentComposer({
     setText(next)
     onChange?.(next)
   }
+  /* a second press in the same task comes before `sending` is drawn: this answers it at once */
+  const inFlight = useRef(false)
   const send = () => {
-    if (!text.trim() || sending) return
+    if (!text.trim() || inFlight.current) return
     const result = onSubmit(text, () => latest.current)
     if (!(result instanceof Promise)) return
+    inFlight.current = true
     setSending(true)
     setFailed(false)
     result.then(
-      () => setSending(false),
       () => {
+        inFlight.current = false
+        setSending(false)
+      },
+      () => {
+        inFlight.current = false
         setSending(false)
         setFailed(true)
       },

@@ -13,6 +13,8 @@ import type { ElementComment } from '../../shared/types'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY } from '../lib/layoutZoom'
 import { fetchBuildId, mountDocumentIsError, mountMetaUrl, withBuildId } from '../lib/mountBuild'
 import { useStore } from '../lib/store'
+import { mountCommentHit } from '../lib/mountComment'
+import { frameCommentAnchor, type CommentAnchorHit } from '../lib/commentPayload'
 import { sameMountViewportCrop } from '../lib/mountViewportCrop'
 import {
   findMountNode,
@@ -177,6 +179,7 @@ export function MountPreview({
   onReady,
   onLiveState,
   onScreenMessage,
+  onCommentPick,
 }: {
   frameId: string
   frameName: string
@@ -201,6 +204,8 @@ export function MountPreview({
   onLiveState?: (state: MountLiveState) => void
   /** a message from the ready live screen that is not the mount protocol */
   onScreenMessage?: (data: ScreenMessage) => void
+  /** set while a comment is being placed: the next click picks the layer under it and never reaches the screen */
+  onCommentPick?: (hit: CommentAnchorHit) => void
 }) {
   const t = useT()
   const [state, dispatch] = useReducer(previewReducer, initialPreviewState)
@@ -610,6 +615,16 @@ export function MountPreview({
           onClick={(e) => {
             const p = designPoint(e)
             post(liveKey, { type: 'host:hitTest', x: p.x, y: p.y, mode: 'select' })
+          }}
+        />
+      )}
+      {onCommentPick && status.state === 'ready' && (
+        <div
+          className="absolute inset-0 z-[1] cursor-crosshair"
+          data-proto-comment-shield=""
+          onClick={(e) => {
+            const p = designPoint(e)
+            onCommentPick(mountCommentHit(nodes, p, frameSize.width, frameSize.height) ?? frameCommentAnchor(p))
           }}
         />
       )}
