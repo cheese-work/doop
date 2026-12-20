@@ -554,7 +554,8 @@ export function PrototypePlayer({
               onReady={onScreenReady}
               onCommentPick={
                 newComment === 'place' && role === 'still' && !overlays.length
-                  ? (hit) => setNewComment({ frameId: entry.frameId, hit })
+                  ? (hit) =>
+                      setNewComment((pending) => (pending === 'place' ? { frameId: entry.frameId, hit } : pending))
                   : undefined
               }
               mount={{
@@ -992,6 +993,7 @@ function ProtoScreen({
   })
   /* the click a comment is being placed at, while the runtime is asked what lies under it */
   const commentProbe = useRef<{ reqId: string; point: { x: number; y: number } } | null>(null)
+  const picking = !!onCommentPick
   /* an HTML screen's pins: each open thread's element found again by its id (a scroll inside the screen moves it,
      so it is looked up again while pins show); a thread on the frame keeps its point, a lost element has none */
   const allComments = mount?.comments ?? NO_COMMENTS
@@ -1024,12 +1026,16 @@ function ProtoScreen({
         const id = data.reqId.slice(PIN_REQ.length)
         const rect = (data as { rect?: Rect | null }).rect ?? null
         setPinRects((prev) => (sameRect(prev[id], rect) && id in prev ? prev : { ...prev, [id]: rect }))
-      } else if (data.type === 'doop:probe-result') {
-        const asked = commentProbe.current
-        if (!asked || data.reqId !== asked.reqId) return
+      } else if (data.type === 'doop:probe-result' || data.type === 'doop:proto-pick') {
+        /* the shield's click, answered; or a click the screen got past the shield, picked inside it */
+        const picked = data as { hit?: Omit<CommentAnchorHit, 'point'> | null; x?: number; y?: number }
+        const asked =
+          data.type === 'doop:proto-pick' ? { point: { x: picked.x ?? 0, y: picked.y ?? 0 } } : commentProbe.current
+        if (!asked || (data.type === 'doop:probe-result' && data.reqId !== commentProbe.current?.reqId)) return
         commentProbe.current = null
-        const hit = (data as { hit?: Omit<CommentAnchorHit, 'point'> | null }).hit
-        latest.current.onCommentPick?.(hit ? { ...hit, point: asked.point } : frameCommentAnchor(asked.point))
+        latest.current.onCommentPick?.(
+          picked.hit ? { ...picked.hit, point: asked.point } : frameCommentAnchor(asked.point),
+        )
       } else if (data.type === 'doop:proto-result') {
         if (data.reqId === focusOnSwitch.current) {
           focusOnSwitch.current = null
@@ -1077,8 +1083,8 @@ function ProtoScreen({
     const focused = document.activeElement
     const takesFocus = interactive && ((screenHasFocus() && focused !== iframe) || latest.current.takeFocus())
     focusOnSwitch.current = takesFocus ? reqId : null
-    iframe.contentWindow?.postMessage({ type: 'doop:proto', on: interactive, reqId }, '*')
-  }, [shown, interactive])
+    iframe.contentWindow?.postMessage({ type: 'doop:proto', on: interactive, pick: picking, reqId }, '*')
+  }, [shown, interactive, picking])
 
   if (!frame || !layout) return <div className="text-body text-code-ink/70">{t('panels.protoDeleted')}</div>
 
