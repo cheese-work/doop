@@ -1,5 +1,5 @@
-import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -127,5 +127,78 @@ describe('pr-title-strategy CLI', () => {
     const file = join(tempDir(), 'pr.json')
     writeFileSync(file, raw)
     expect(cli(['--pr', file]).status).toBe(2)
+  })
+})
+
+/* The step runs the way CI runs it: its own `run:` text from ci.yml, a stub `gh` answering the live PR, and a real
+   git remote whose base commit holds the checker. */
+describe('ci.yml merge strategy step', () => {
+  const ci = readFileSync('.github/workflows/ci.yml', 'utf8')
+  const job = /^ {2}commit-message:\n([\s\S]*?)(?=^ {2}[a-z][a-z0-9-]*:\n)/m.exec(ci)?.[1] ?? ''
+  const step = /- name: PR title merge strategy\n([\s\S]*?)(?=\n {6}- |\n*$)/.exec(job)?.[1] ?? ''
+  const run = (/ {8}run: \|\n([\s\S]*)$/.exec(step)?.[1] ?? '').replace(/^ {10}/gm, '')
+
+  it('runs on every event that can change the title, inside the required commit-message job', () => {
+    expect(ci).toMatch(/pull_request:\n(?: {4}#.*\n)* {4}types: \[opened, synchronize, reopened, edited\]/)
+    expect(job).toMatch(/^ {4}if: github\.event_name == 'pull_request'$/m)
+    expect(step).not.toBe('')
+    expect(step).not.toMatch(/\$\{\{[^}]*title/)
+    expect(run).toContain('set -euo pipefail')
+  })
+
+  const replay = (liveTitle: string, baseHasChecker: boolean) => {
+    const dir = tempDir()
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' })
+    const origin = join(dir, 'origin')
+    mkdirSync(join(origin, 'scripts/ci'), { recursive: true })
+    git(origin, 'init', '-q')
+    if (baseHasChecker) copyFileSync(SCRIPT, join(origin, 'scripts/ci/pr-title-strategy.mjs'))
+    writeFileSync(join(origin, 'README'), 'base')
+    git(origin, 'add', '-A')
+    git(origin, 'commit', '-qm', 'base')
+    const baseSha = git(origin, 'rev-parse', 'HEAD').trim()
+    const work = join(dir, 'work')
+    git(dir, 'clone', '-q', origin, work)
+    // The checkout's own copy differs from the base: it always passes, so a base read is visible in the verdict.
+    mkdirSync(join(work, 'scripts/ci'), { recursive: true })
+    writeFileSync(join(work, 'scripts/ci/pr-title-strategy.mjs'), "console.log('head copy');process.exitCode=0\n")
+    const bin = join(dir, 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify({ title: liveTitle })}'\n`)
+    chmodSync(join(bin, 'gh'), 0o755)
+    const runner = join(dir, 'runner')
+    mkdirSync(runner)
+    const res = spawnSync('bash', ['-c', run], {
+      cwd: work,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH ?? ''}`,
+        RUNNER_TEMP: runner,
+        GITHUB_STEP_SUMMARY: join(runner, 'summary.md'),
+        GH_TOKEN: 'x',
+        REPO: 'cheese-work/doop',
+        PR_NUMBER: '1',
+        BASE_SHA: baseSha,
+      },
+    })
+    return { ...res, runner }
+  }
+
+  it('judges the live title with the base checker: RC-147 red, marked title green', () => {
+    const red = replay(RC147_TITLE, true)
+    expect(red.status).toBe(1)
+    expect(red.stdout).toContain('ERROR [missing-strategy]')
+    const green = replay(`${RC147_TITLE} [squash]`, true)
+    expect(green.status).toBe(0)
+    expect(green.stdout).toContain('pr-title-strategy: PASS (squash)')
+  })
+
+  it("uses the PR's own copy only while the base has no checker, and says so", () => {
+    const res = replay(RC147_TITLE, false)
+    expect(res.status).toBe(0)
+    expect(res.stdout).toContain('head copy')
+    expect(readFileSync(join(res.runner, 'summary.md'), 'utf8')).toContain("this PR's own copy")
   })
 })

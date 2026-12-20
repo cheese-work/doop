@@ -26,6 +26,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # RC-179: the title ends with exactly one ` [squash]` or ` [merge]`, so the merger never guesses the strategy.
+      # Same trust shape as the Changelog line below: the base SHA's checker, the live title read as data (an edit
+      # or a re-run is judged on the title that will merge), and the PR's own copy only while the base has none.
+      - name: PR title merge strategy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/title-strategy"
+          mkdir -p "$work"
+          gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '{title}' > "$work/pr.json"
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          if git cat-file -e "$BASE_SHA:scripts/ci/pr-title-strategy.mjs" 2>/dev/null; then
+            git show "$BASE_SHA:scripts/ci/pr-title-strategy.mjs" > "$work/pr-title-strategy.mjs"
+          else
+            cp scripts/ci/pr-title-strategy.mjs "$work/pr-title-strategy.mjs"
+            echo "Checker: this PR's own copy, because the base $BASE_SHA has no checker yet." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          node "$work/pr-title-strategy.mjs" --pr "$work/pr.json"
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       # Via env, never inlined into the script: a PR title is attacker-controlled text.
