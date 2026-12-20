@@ -10,7 +10,7 @@ import { MOUNT_META_NAME, detectMountUrl } from '../../shared/mountApps'
 import { MAX_MOUNT_SESSION_CHARS } from '../../shared/mountSession'
 import type { LayerNode } from './layers'
 import { flushSync } from 'react-dom'
-import { useStore } from './store'
+import { canEditOpenCanvas, useStore } from './store'
 import { mountDraftKey, useMountDrafts } from './mountDrafts'
 import { sameMountViewportCrop } from './mountViewportCrop'
 
@@ -1648,7 +1648,10 @@ export function sendToMount(frameId: string, msg: HostToMount): boolean {
   return true
 }
 
-/** Edit one property. Fails closed: a node that is not LOCAL or a read-only prop never reaches the mount. */
+/** Why a visitor without edit access cannot preview a change (RC-195): a field hint, not the shared-node banner. */
+export const VIEW_ONLY_REASON = 'View only: ask for edit access to preview changes here'
+
+/** Edit one property. Fails closed: a view-only visitor, a node that is not LOCAL or a read-only prop never reaches the mount. */
 export function setMountProp(
   frameId: string,
   nodeId: string,
@@ -1660,7 +1663,9 @@ export function setMountProp(
   const node = st ? findMountNode(st.nodes, nodeId) : null
   if (!node) return null
   const shared = sharedEditComponent(st, node)
-  const refusal = mountEditRefusal(node, key, shared ?? allowShared)
+  const refusal = canEditOpenCanvas(useStore.getState())
+    ? mountEditRefusal(node, key, shared ?? allowShared)
+    : { nodeId, key, ownership: node.ownership, usedInCount: node.usedInCount, reason: VIEW_ONLY_REASON }
   if (refusal) {
     useStore.getState().patchMountFrame(frameId, { refusal })
     return refusal
@@ -1726,8 +1731,9 @@ export function mountFrameHtml(url: string): string {
   return `<!doctype html><html><head><meta name="${MOUNT_META_NAME}" content="${url}"></head><body></body></html>`
 }
 
-/** Drop a live override of one prop (or of the whole node). */
+/** Drop a live override of one prop (or of the whole node). A view-only visitor has none to drop. */
 export function resetMountProp(frameId: string, nodeId: string, key?: string): boolean {
+  if (!canEditOpenCanvas(useStore.getState())) return false
   return sendToMount(frameId, { type: 'host:reset', nodeId, ...(key ? { key } : {}) })
 }
 
