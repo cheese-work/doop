@@ -12,6 +12,8 @@ import { createPortal } from 'react-dom'
 import type { ElementComment } from '../../shared/types'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY } from '../lib/layoutZoom'
 import { fetchBuildId, mountDocumentIsError, mountMetaUrl, withBuildId } from '../lib/mountBuild'
+import { useStore } from '../lib/store'
+import { sameMountViewportCrop } from '../lib/mountViewportCrop'
 import {
   findMountNode,
   MOUNT_PROTOCOL,
@@ -21,16 +23,23 @@ import {
   type MountNode,
   type MountSessionPreset,
   type MountSource,
+  type MountViewportCrop,
 } from '../lib/neutralMountBridge'
 import {
+  computePreviewSlice,
   FORM_FACTORS,
   initialPreviewState,
   PIN_SIZE,
+  previewBoxSize,
   previewPins,
   previewReducer,
+  previewSliceCovers,
   previewStatus,
+  samePreviewSlice,
   shortBuildId,
   type PreviewLiveStatus,
+  type PreviewRect,
+  type PreviewSlice,
   sameSession,
   sourceExcerpt,
 } from '../lib/mountPreview'
@@ -113,7 +122,35 @@ const SESSION_CARRY_MS = 3_000
 interface ReadyInfo {
   screen: string
   sessions: boolean
+  viewportCrop: boolean
   presets: MountSessionPreset[]
+}
+
+function measureVisibleInBox(boxEl: HTMLElement | null): PreviewRect | null {
+  const scroller = boxEl?.parentElement
+  if (!boxEl || !scroller) return null
+  const [b, s] = [boxEl.getBoundingClientRect(), scroller.getBoundingClientRect()]
+  if (b.width <= 0 || b.height <= 0 || s.width <= 0 || s.height <= 0) return null
+  return {
+    left: Math.max(0, s.left - b.left),
+    top: Math.max(0, s.top - b.top),
+    right: Math.min(b.width, s.right - b.left),
+    bottom: Math.min(b.height, s.bottom - b.top),
+  }
+}
+
+/** Run `fn` after two animation frames in `win` (Compose `ViewportCrop` settle), with a 400 ms fallback. */
+function afterTwoFrames(win: Window | null | undefined, fn: () => void): () => void {
+  let done = false
+  const finish = () => !done && ((done = true), window.clearTimeout(timer), fn())
+  const timer = window.setTimeout(finish, 400)
+  try {
+    if (win?.requestAnimationFrame) win.requestAnimationFrame(() => win.requestAnimationFrame(finish))
+    else finish()
+  } catch {
+    finish()
+  }
+  return () => ((done = true), window.clearTimeout(timer))
 }
 
 /**
@@ -171,6 +208,15 @@ export function MountPreview({
   useLayoutEffect(() => {
     stateRef.current = state
   })
+  const boxRef = useRef<HTMLDivElement>(null)
+  const storeHasCrop = useStore((s) => s.mountFrames[frameId]?.capabilities.includes('viewportCrop') ?? false)
+  const likelyCrop = storeHasCrop || mountMetaUrl(url) !== null || !/\.html(?:$|\?)/i.test(url)
+  const [cropCapable, setCropCapable] = useState<boolean | null>(null)
+  const [cropReload, setCropReload] = useState(0)
+  const activeCropMode = cropCapable ?? likelyCrop
+  const bootedZoomed = useRef(new Set<number>())
+  const lastPostedCrop = useRef(new Map<number, MountViewportCrop | null>())
+  const cropReadyCancel = useRef(new Map<number, () => void>())
   const iframes = useRef(new Map<number, HTMLIFrameElement>())
   /* every build's iframe this preview drew, so one that goes (a swap, a dropped build, closing) lets go of its GL */
   const drawn = useRef(new Map<number, HTMLIFrameElement>())
@@ -192,11 +238,31 @@ export function MountPreview({
   })
   /* the player hears once that the screen is ready (it holds a transition until then) */
   const announced = useRef(false)
+  const box = previewBoxSize(layoutSize, scale)
+  const dpr = typeof window !== 'undefined' ? Math.max(1, window.devicePixelRatio || 1) : 1
+  const [slice, setSlice] = useState<PreviewSlice>(() =>
+    computePreviewSlice({ layoutSize, box, scale, visibleInBox: null, dpr }),
+  )
+  const sliceRef = useRef(slice)
+  useLayoutEffect(() => {
+    sliceRef.current = slice
+  })
 
   const post = useCallback((key: number | undefined, msg: HostToMount) => {
     if (key === undefined) return
     iframes.current.get(key)?.contentWindow?.postMessage({ protocol: MOUNT_PROTOCOL, ...msg }, '*')
   }, [])
+
+  const syncCrop = useCallback(
+    (key: number, crop: MountViewportCrop | null) => {
+      const had = lastPostedCrop.current.has(key)
+      const prev = lastPostedCrop.current.get(key) ?? null
+      if (had ? sameMountViewportCrop(prev, crop) : crop === null) return
+      lastPostedCrop.current.set(key, crop)
+      post(key, { type: 'host:setViewportCrop', crop })
+    },
+    [post],
+  )
 
   const finishCarry = useCallback((key: number) => {
     const c = carrying.current
@@ -226,18 +292,44 @@ export function MountPreview({
         const info: ReadyInfo = {
           screen: msg.preview,
           sessions: !!msg.capabilities?.includes('session'),
+          viewportCrop: !!msg.capabilities?.includes('viewportCrop'),
           presets: msg.sessionPresets ?? [],
         }
-        setReady((r) => ({ ...r, [key]: info }))
-        post(key, { type: 'host:requestTree' })
-        const carry = session.current
-        if (!live && key === st.staged?.key && !msg.unavailable && info.sessions && carry !== null) {
-          post(key, { type: 'host:setSession', session: carry })
-          const timer = window.setTimeout(() => finishCarry(key), SESSION_CARRY_MS)
-          carrying.current = { key, session: carry, timer }
+        if (info.viewportCrop && bootedZoomed.current.has(key)) {
+          /* Skiko caches devicePixelRatio at boot: if a .html viewportCrop mount booted under CSS zoom,
+             reload once cleanly at zoom=1 before revealing so backing pixels match native DPR. */
+          bootedZoomed.current.delete(key)
+          lastPostedCrop.current.delete(key)
+          setCropCapable(true)
+          setCropReload((n) => n + 1)
           return
         }
-        dispatch({ type: 'ready', key, unavailable: msg.unavailable?.message })
+        setCropCapable(info.viewportCrop)
+        setReady((r) => ({ ...r, [key]: info }))
+        post(key, { type: 'host:requestTree' })
+        const finishReady = () => {
+          const carry = session.current
+          if (!live && key === st.staged?.key && !msg.unavailable && info.sessions && carry !== null) {
+            post(key, { type: 'host:setSession', session: carry })
+            const timer = window.setTimeout(() => finishCarry(key), SESSION_CARRY_MS)
+            carrying.current = { key, session: carry, timer }
+            return
+          }
+          dispatch({ type: 'ready', key, unavailable: msg.unavailable?.message })
+        }
+        if (info.viewportCrop && !msg.unavailable && sliceRef.current.crop !== null) {
+          syncCrop(key, sliceRef.current.crop)
+          cropReadyCancel.current.get(key)?.()
+          cropReadyCancel.current.set(
+            key,
+            afterTwoFrames(iframes.current.get(key)?.contentWindow, () => {
+              cropReadyCancel.current.delete(key)
+              finishReady()
+            }),
+          )
+          return
+        }
+        finishReady()
         return
       }
       if (msg.type === 'mount:session') {
@@ -277,11 +369,13 @@ export function MountPreview({
     }
     window.addEventListener('message', onMsg)
     return () => window.removeEventListener('message', onMsg)
-  }, [post, finishCarry])
+  }, [post, finishCarry, syncCrop])
 
   useEffect(
     () => () => {
       if (carrying.current) window.clearTimeout(carrying.current.timer)
+      for (const cancel of cropReadyCancel.current.values()) cancel()
+      cropReadyCancel.current.clear()
     },
     [],
   )
@@ -383,11 +477,49 @@ export function MountPreview({
   }, [])
   const info = liveKey !== undefined ? ready[liveKey] : undefined
   const nodes = (liveKey !== undefined ? trees[liveKey] : undefined) ?? NO_NODES
-  const box = { width: Math.round(layoutSize.width * scale), height: Math.round(layoutSize.height * scale) }
   const pins = previewPins(comments, frameId, nodes, scale, box)
   const shownSelection = selected ? (findMountNode(nodes, selected.id) ?? selected) : null
   const root = nodes[0]
   const sampleLabel = info?.presets.find((p) => sameSession(p.session, liveSession))?.label ?? null
+
+  /* Keep the viewportCrop slice aligned across scaling switches, alignment changes (Fit width <-> Fill), resizes and scroll. */
+  const { width: layoutW, height: layoutH } = layoutSize
+  const { width: boxW, height: boxH } = box
+  const refreshSlice = useCallback(
+    (force: boolean) => {
+      if (!activeCropMode) return
+      const curBox = { width: boxW, height: boxH }
+      const vis = measureVisibleInBox(boxRef.current)
+      if (!force && vis && previewSliceCovers(sliceRef.current, vis, curBox)) return
+      const curDpr = typeof window !== 'undefined' ? Math.max(1, window.devicePixelRatio || 1) : 1
+      const next = computePreviewSlice({
+        layoutSize: { width: layoutW, height: layoutH },
+        box: curBox,
+        scale,
+        visibleInBox: vis,
+        dpr: curDpr,
+      })
+      if (!samePreviewSlice(sliceRef.current, next)) setSlice((sliceRef.current = next))
+    },
+    [activeCropMode, layoutW, layoutH, boxW, boxH, scale],
+  )
+  useLayoutEffect(() => refreshSlice(false))
+  useLayoutEffect(() => {
+    if (!activeCropMode) return
+    refreshSlice(true)
+    const scroller = boxRef.current?.parentElement
+    if (!scroller) return
+    const onScroll = () => refreshSlice(false)
+    const observer = new ResizeObserver(() => refreshSlice(true))
+    scroller.addEventListener('scroll', onScroll, { passive: true })
+    observer.observe(scroller)
+    return () => (scroller.removeEventListener('scroll', onScroll), observer.disconnect())
+  }, [activeCropMode, refreshSlice])
+
+  useLayoutEffect(() => {
+    if (liveKey !== undefined && ready[liveKey]?.viewportCrop) syncCrop(liveKey, slice.crop)
+    if (stagedKey !== undefined && ready[stagedKey]?.viewportCrop) syncCrop(stagedKey, slice.crop)
+  }, [liveKey, stagedKey, ready, slice.crop, syncCrop])
 
   function designPoint(e: { clientX: number; clientY: number; currentTarget: HTMLElement }) {
     const r = e.currentTarget.getBoundingClientRect()
@@ -396,10 +528,16 @@ export function MountPreview({
 
   const builds = [state.live, state.staged].filter((b) => b !== null).sort((a, b) => a.key - b.key)
   const iframeStyle: CSSProperties = {
-    width: layoutSize.width,
-    height: layoutSize.height,
+    left: activeCropMode ? slice.left : 0,
+    top: activeCropMode ? slice.top : 0,
+    width: activeCropMode ? slice.width : layoutSize.width,
+    height: activeCropMode ? slice.height : layoutSize.height,
     transformOrigin: '0 0',
-    ...mountScaleStyle(scale, FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, layoutSize),
+    ...(activeCropMode
+      ? slice.softScale > 1
+        ? { transform: `scale(${slice.softScale})` }
+        : undefined
+      : mountScaleStyle(scale, FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, layoutSize)),
   }
   const statusLabel =
     status.state === 'ready'
@@ -411,6 +549,7 @@ export function MountPreview({
 
   return (
     <div
+      ref={boxRef}
       className={cn('relative overflow-hidden', liveReady ? 'bg-white' : 'bg-sub')}
       style={box}
       data-mount-preview={frameId}
@@ -423,18 +562,19 @@ export function MountPreview({
         const shown = !staged && liveReady
         return (
           <iframe
-            key={b.key}
+            key={`${b.key}:${cropReload}`}
             ref={(el) => {
               if (el) {
                 iframes.current.set(b.key, el)
                 drawn.current.set(b.key, el)
+                if (!activeCropMode && scale !== 1 && !ready[b.key]) bootedZoomed.current.add(b.key)
               } else iframes.current.delete(b.key)
             }}
             title={frameName}
             src={withBuildId(url, b.id)}
             sandbox="allow-scripts allow-same-origin allow-forms"
             className={cn(
-              'absolute top-0 left-0 block border-none',
+              'absolute block border-none',
               shown ? 'bg-white opacity-100' : 'pointer-events-none bg-sub opacity-0',
             )}
             data-preview-build={b.id ?? ''}
