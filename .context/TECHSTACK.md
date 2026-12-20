@@ -70,7 +70,9 @@
   `stack` is its ordered modifier chain; items the mount marks `preview: true` were added from Design and wear the live dot (labelled Preview)
   (the source is unchanged). Add, toggle, remove and move fail closed for a view-only visitor and a node that is not LOCAL; an
   item moves only past an editable neighbour, so read-only (authored) items keep their places. A mount answers a refused change
-  with `mount:propRefused { key: 'stack' }`, shown under the stack. Item arguments are ordinary editable props
+  with `mount:propRefused { key: 'stack' }`, shown under the stack until the next stack attempt on that node. Undo sends
+  `host:undoStack` only while the node reports `stackUndo` steps; `stackCode` (the mount's read-only code for its preview items) shows
+  under the stack. Item arguments are ordinary editable props
   (`stack.<itemId>.<arg>` in the Compose mount). Tests: the RC-197 cases in `neutralMountBridge.test.ts` and `mountInspector.test.tsx`.
 - Insert Mounted Screen (CHE-12926): the Layers header button and the stage context menu open `MountedScreenPicker`
   (`store.mountPickerOpen`), which lists `GET /api/mounts/apps/index.json` (`src/lib/mountedScreens.ts`; empty,

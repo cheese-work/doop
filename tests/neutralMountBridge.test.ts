@@ -34,6 +34,7 @@ import {
   resetMountProp,
   startMountInlineTextEdit,
   toggleMountStackItem,
+  undoMountStack,
   updateMountInlineTextEdit,
   commitMountInlineTextEdit,
   cancelMountInlineTextEdit,
@@ -531,6 +532,115 @@ describe('store + bridge', () => {
     expect(addMountStackItem('f1', 'n1', 'compose.padding')).toBe(false)
     expect(toggleMountStackItem('f1', 'n1', 'p1', false)).toBe(false)
     expect(post).not.toHaveBeenCalled()
+  })
+
+  it('RC-197 review P2: a new stack attempt clears the last stack refusal of that node, and only that one', () => {
+    const item = (id: string) => ({
+      id,
+      catalogId: 'compose.padding',
+      name: 'padding',
+      category: 'standard' as const,
+      args: {},
+      enabled: true,
+      editable: true,
+      preview: true,
+    })
+    applyMountMessage('f1', {
+      type: 'mount:ready',
+      preview: 'p',
+      viewport: { width: 400, height: 300 },
+      stackCatalog: { label: 'Modifiers', items: [{ id: 'compose.offset', name: 'offset', category: 'standard' }] },
+    })
+    const limit = {
+      type: 'mount:propRefused',
+      reqId: '',
+      nodeId: 'n1',
+      key: 'stack',
+      code: 'VALIDATION_ERROR',
+      ownership: 'LOCAL',
+      usedInCount: 1,
+      reason: 'at most 8 preview modifiers per layer',
+    } as const
+    const retries = [
+      () => removeMountStackItem('f1', 'n1', 'p1'),
+      () => addMountStackItem('f1', 'n1', 'compose.offset'),
+      () => toggleMountStackItem('f1', 'n1', 'p2', false),
+      () => reorderMountStack('f1', 'n1', ['p2', 'p1']),
+    ]
+    let revision = 1
+    for (const retry of retries) {
+      applyMountMessage('f1', {
+        type: 'mount:tree',
+        revision: revision++,
+        nodes: [node({ stack: [item('p1'), item('p2')] })],
+      })
+      applyMountMessage('f1', limit)
+      expect(useStore.getState().mountFrames.f1!.refusal).toMatchObject({ key: 'stack', nodeId: 'n1' })
+      expect(retry()).toBe(true)
+      expect(useStore.getState().mountFrames.f1!.refusal).toBeNull()
+    }
+    // control: a refusal of another node, or of a value, stays until its own retry
+    for (const other of [
+      { ...limit, nodeId: 'n2' },
+      { ...limit, key: 'padding' },
+    ]) {
+      applyMountMessage('f1', {
+        type: 'mount:tree',
+        revision: revision++,
+        nodes: [node({ stack: [item('p1'), item('p2')] })],
+      })
+      applyMountMessage('f1', other)
+      expect(removeMountStackItem('f1', 'n1', 'p1')).toBe(true)
+      expect(useStore.getState().mountFrames.f1!.refusal).toMatchObject({ nodeId: other.nodeId, key: other.key })
+    }
+  })
+
+  it('RC-197 review: parses Undo depth and preview code from the mount and sends Undo only when there is a step', () => {
+    const item = (id: string) => ({
+      id,
+      catalogId: 'compose.padding',
+      name: 'padding',
+      category: 'standard' as const,
+      args: {},
+      enabled: true,
+      editable: true,
+      preview: true,
+    })
+    const parsed = parseMountMessage(
+      msg('mount:tree', {
+        revision: 1,
+        nodes: [{ ...node(), stack: [item('p1')], stackCode: 'Modifier.padding(8.dp)', stackUndo: 2 }],
+      }),
+    )
+    expect(parsed).toMatchObject({ nodes: [{ stackCode: 'Modifier.padding(8.dp)', stackUndo: 2 }] })
+    const junk = parseMountMessage(
+      msg('mount:tree', { revision: 1, nodes: [{ ...node(), stackCode: 7, stackUndo: -1 }] }),
+    )
+    expect((junk as { nodes: MountNode[] }).nodes[0]).not.toHaveProperty('stackCode')
+    expect((junk as { nodes: MountNode[] }).nodes[0]).not.toHaveProperty('stackUndo')
+    applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [node({ stack: [item('p1')] })] })
+    post.mockClear()
+    expect(undoMountStack('f1', 'n1')).toBe(false)
+    applyMountMessage('f1', { type: 'mount:tree', revision: 2, nodes: [node({ stack: [item('p1')], stackUndo: 1 })] })
+    applyMountMessage('f1', {
+      type: 'mount:propRefused',
+      reqId: '',
+      nodeId: 'n1',
+      key: 'stack',
+      code: 'VALIDATION_ERROR',
+      ownership: 'LOCAL',
+      usedInCount: 1,
+      reason: 'x',
+    })
+    expect(undoMountStack('f1', 'n1')).toBe(true)
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:undoStack', nodeId: 'n1' })
+    expect(useStore.getState().mountFrames.f1!.refusal).toBeNull()
+    const canvas = useStore.getState().canvas
+    useStore.setState({ canvas: { ...canvas!, role: 'view' } } as never)
+    post.mockClear()
+    expect(undoMountStack('f1', 'n1')).toBe(false)
+    expect(post).not.toHaveBeenCalled()
+    useStore.setState({ canvas })
   })
 
   it('refuses a Design edit or reset from a view-only visitor without reaching the mount (RC-195)', () => {

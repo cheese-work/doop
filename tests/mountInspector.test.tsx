@@ -399,6 +399,66 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     }
   })
 
+  it('RC-197 review: shows the preview chain as read-only code and steps back with Undo only when the mount has a step', async () => {
+    const p1 = {
+      id: 'p1',
+      catalogId: 'compose.padding',
+      name: 'padding',
+      category: 'standard' as const,
+      args: { all: '16.dp' },
+      enabled: true,
+      editable: true,
+      preview: true,
+    }
+    const paint = async (node: MountNode) => {
+      useStore.setState({
+        mountFrames: {
+          f1: {
+            ...emptyMountState('https://x.test'),
+            ready: true,
+            nodes: [node],
+            selectedId: 'title',
+            selectedNode: node,
+            stackCatalog: {
+              label: 'Modifiers',
+              items: [{ id: 'compose.padding', name: 'padding', category: 'standard' }],
+            },
+          },
+        },
+      })
+      await act(async () => {
+        root.render(
+          <TooltipProvider>
+            <MountInspector frameId="f1" nodeId="title" tab="design" onTabChange={() => {}} onClose={() => {}} />
+          </TooltipProvider>,
+        )
+      })
+    }
+    const el = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)
+    await paint(makeNode({ stack: [p1], stackCode: 'Modifier.padding(16.dp)', stackUndo: 2 }))
+    expect(el('mount-stack-chip-p1')?.textContent).toBe('padding(16.dp)')
+    const code = el('mount-stack-code')!
+    expect(code.textContent).toBe('Modifier.padding(16.dp)')
+    expect(code.tagName).toBe('PRE')
+    expect(code.getAttribute('aria-label')).toMatch(/read-only/i)
+    expect(el('mount-stack-undo')!.disabled).toBe(false)
+    click(el('mount-stack-undo'))
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:undoStack', nodeId: 'title' })
+
+    await paint(makeNode({ stack: [p1], stackCode: 'Modifier.padding(16.dp)' }))
+    expect(el('mount-stack-undo')!.disabled).toBe(true)
+    await paint(makeNode({ stack: [] }))
+    expect(el('mount-stack-code')).toBeNull()
+    const canvas = useStore.getState().canvas
+    useStore.setState({ canvas: { ...canvas!, role: 'view' } } as never)
+    try {
+      await paint(makeNode({ stack: [p1], stackCode: 'Modifier.padding(16.dp)', stackUndo: 2 }))
+      expect(el('mount-stack-undo')!.disabled).toBe(true)
+    } finally {
+      useStore.setState({ canvas })
+    }
+  })
+
   it('closes the stack picker on an outside pointer without clearing the canvas selection', async () => {
     const selection = { frameId: 'f1', selector: '#hero' }
     useStore.setState((state) => ({

@@ -25,6 +25,7 @@ import {
   sendToMount,
   setMountProp,
   toggleMountStackItem,
+  undoMountStack,
   type MountNode,
   type MountProp,
   type MountPropLayer,
@@ -55,6 +56,7 @@ import {
   ChevronRightIcon,
   EyeClosedIcon,
   EyeIcon,
+  HistoryIcon,
   LockIcon,
   PlusIcon,
   XIcon,
@@ -895,22 +897,36 @@ function StackSection({
         trailing={
           !folded &&
           catalogItems.length > 0 && (
-            <Button
-              ref={addButton}
-              data-testid="mount-stack-add"
-              variant="bare"
-              size="inline"
-              aria-expanded={open}
-              aria-label={`Add ${catalog?.label || 'stack item'}`}
-              disabled={readOnly}
-              onClick={() => {
-                setQuery('')
-                setOpen((value) => !value)
-              }}
-              className="gap-1 text-caption"
-            >
-              <PlusIcon size={12} /> Add
-            </Button>
+            <span className="flex items-center gap-2">
+              <Button
+                data-testid="mount-stack-undo"
+                variant="bare"
+                size="inline"
+                aria-label={`Undo the last ${catalog?.label || 'stack'} change`}
+                title="Undo the last change"
+                disabled={readOnly || !node.stackUndo}
+                onClick={() => undoMountStack(frameId, node.id)}
+                className="gap-1 text-caption"
+              >
+                <HistoryIcon size={12} /> Undo
+              </Button>
+              <Button
+                ref={addButton}
+                data-testid="mount-stack-add"
+                variant="bare"
+                size="inline"
+                aria-expanded={open}
+                aria-label={`Add ${catalog?.label || 'stack item'}`}
+                disabled={readOnly}
+                onClick={() => {
+                  setQuery('')
+                  setOpen((value) => !value)
+                }}
+                className="gap-1 text-caption"
+              >
+                <PlusIcon size={12} /> Add
+              </Button>
+            </span>
           )
         }
       />
@@ -1029,6 +1045,17 @@ function StackSection({
             ))}
             {items.length === 0 && <div className="py-1 text-caption text-ink-faint">No items</div>}
           </div>
+          {node.stackCode && (
+            /* what the mount previews, as its own code: read-only, the source is unchanged */
+            <pre
+              data-testid="mount-stack-code"
+              aria-label="Preview code, read-only"
+              title="Preview only: the source is unchanged"
+              className="mt-1.5 whitespace-pre-wrap break-all rounded-control bg-sub px-1.5 py-1 font-mono text-micro text-ink-faint"
+            >
+              {node.stackCode}
+            </pre>
+          )}
           {refusal && (
             <div
               data-testid="mount-stack-refusal"

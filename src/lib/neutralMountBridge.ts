@@ -159,6 +159,10 @@ export interface MountNode {
   props: Record<string, MountProp>
   children: MountNode[]
   stack?: MountStackItem[]
+  /** the mount's own code for the stack items it previews, read-only */
+  stackCode?: string
+  /** how many stack changes the mount can step back with `host:undoStack` */
+  stackUndo?: number
 }
 
 /** `OWNERSHIP_LOCKED`: the node is shared or computed. `VALIDATION_ERROR`: the value is not acceptable for a LOCAL prop. */
@@ -353,6 +357,7 @@ export type HostToMount =
   | { type: 'host:toggleStackItem'; nodeId: string; itemId: string; enabled: boolean }
   | { type: 'host:addStackItem'; nodeId: string; catalogId: string }
   | { type: 'host:removeStackItem'; nodeId: string; itemId: string }
+  | { type: 'host:undoStack'; nodeId: string }
   /** ask for the mount's rendered surface as a PNG at `scale` (answered by `mount:snapshot`) */
   | { type: 'host:captureSnapshot'; reqId: string; scale: number }
   /** ask the mount to supersample its backing surface at `scale` (1..4) while keeping 1x CSS layout */
@@ -562,6 +567,8 @@ export function parseMountNode(v: unknown, budget = { left: MAX_NODES }, depth =
   if (typeof v.sourceRef === 'string') node.sourceRef = v.sourceRef
   const stack = parseStack(v.stack)
   if (stack) node.stack = stack
+  if (typeof v.stackCode === 'string') node.stackCode = v.stackCode
+  if (num(v.stackUndo) && Number.isInteger(v.stackUndo) && v.stackUndo > 0) node.stackUndo = v.stackUndo
   const p = v.padding
   if (
     isObj(p) &&
@@ -1876,6 +1883,22 @@ function stackEditTarget(frameId: string, nodeId: string): MountNode | null {
   return node
 }
 
+/** Send a stack change; a new attempt drops the last stack refusal of this node, so an old error never outlives a retry. */
+function sendStackEdit(frameId: string, msg: Extract<HostToMount, { type: `host:${string}Stack${string}` }>): boolean {
+  const store = useStore.getState()
+  const refusal = store.mountFrames[frameId]?.refusal
+  if (refusal?.key === 'stack' && refusal.nodeId === msg.nodeId) store.patchMountFrame(frameId, { refusal: null })
+  return sendToMount(frameId, msg)
+}
+
+/** Step the node's stack back one change; sent only when the mount reports a step to undo. */
+export function undoMountStack(frameId: string, nodeId: string): boolean {
+  const node = stackEditTarget(frameId, nodeId)
+  if (!node?.stackUndo) return false
+  optimisticStacks.delete(`${frameId}:${nodeId}`)
+  return sendStackEdit(frameId, { type: 'host:undoStack', nodeId })
+}
+
 /**
  * Send a complete order only when it names every current stack item once and every read-only (authored) item keeps its place.
  * Optimistically updates the UI immediately.
@@ -1887,7 +1910,7 @@ export function reorderMountStack(frameId: string, nodeId: string, itemIds: stri
   if (current.some((item, i) => !itemIds.includes(item.id) || (!item.editable && itemIds[i] !== item.id))) return false
   const byId = new Map(current.map((item) => [item.id, item]))
   applyOptimisticStack(frameId, nodeId, () => itemIds.map((id) => byId.get(id)!).filter(Boolean))
-  return sendToMount(frameId, { type: 'host:reorderStack', nodeId, itemIds })
+  return sendStackEdit(frameId, { type: 'host:reorderStack', nodeId, itemIds })
 }
 
 export function toggleMountStackItem(frameId: string, nodeId: string, itemId: string, enabled: boolean): boolean {
@@ -1897,7 +1920,7 @@ export function toggleMountStackItem(frameId: string, nodeId: string, itemId: st
   applyOptimisticStack(frameId, nodeId, (stack) =>
     stack.map((entry) => (entry.id === itemId ? { ...entry, enabled } : entry)),
   )
-  return sendToMount(frameId, { type: 'host:toggleStackItem', nodeId, itemId, enabled })
+  return sendStackEdit(frameId, { type: 'host:toggleStackItem', nodeId, itemId, enabled })
 }
 
 export function addMountStackItem(frameId: string, nodeId: string, catalogId: string): boolean {
@@ -1917,7 +1940,7 @@ export function addMountStackItem(frameId: string, nodeId: string, catalogId: st
       editable: true,
     },
   ])
-  return sendToMount(frameId, { type: 'host:addStackItem', nodeId, catalogId })
+  return sendStackEdit(frameId, { type: 'host:addStackItem', nodeId, catalogId })
 }
 
 export function removeMountStackItem(frameId: string, nodeId: string, itemId: string): boolean {
@@ -1925,7 +1948,7 @@ export function removeMountStackItem(frameId: string, nodeId: string, itemId: st
   const item = node?.stack?.find((candidate) => candidate.id === itemId)
   if (!item || !item.editable) return false
   applyOptimisticStack(frameId, nodeId, (stack) => stack.filter((entry) => entry.id !== itemId))
-  return sendToMount(frameId, { type: 'host:removeStackItem', nodeId, itemId })
+  return sendStackEdit(frameId, { type: 'host:removeStackItem', nodeId, itemId })
 }
 
 /** Begin direct canvas inline text editing on the selected LOCAL text node. */
