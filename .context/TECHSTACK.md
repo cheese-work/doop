@@ -71,7 +71,7 @@
   (the source is unchanged). Add, toggle, remove and move fail closed for a view-only visitor and a node that is not LOCAL; an
   item moves only past an editable neighbour, so read-only (authored) items keep their places. A mount answers a refused change
   with `mount:propRefused { key: 'stack' }`, shown under the stack. Item arguments are ordinary editable props
-  (`stack.<itemId>.<arg>` in Cooper). Tests: the RC-197 cases in `neutralMountBridge.test.ts` and `mountInspector.test.tsx`.
+  (`stack.<itemId>.<arg>` in the Compose mount). Tests: the RC-197 cases in `neutralMountBridge.test.ts` and `mountInspector.test.tsx`.
 - Insert Mounted Screen (CHE-12926): the Layers header button and the stage context menu open `MountedScreenPicker`
   (`store.mountPickerOpen`), which lists `GET /api/mounts/apps/index.json` (`src/lib/mountedScreens.ts`; empty,
   not-configured and error states with Retry) and inserts a frame at the viewport centre, `390x844` or a chosen preset,
