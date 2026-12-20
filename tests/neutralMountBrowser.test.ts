@@ -1208,6 +1208,9 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
   it.each([
     ['in from 100%', 1, 2.25, 450],
     ['back to 100%', 1.1, 1, 785],
+    /* RC-52 P1: the last crop starts 248 px down the frame (its top is off the stage), so a stale cropped picture shown at
+       the uncropped layout is 248 px off */
+    ['back to 100% from a crop off the frame top', 1.25, 1, 600],
   ])('RC-93: the picture never moves under the frame on the way %s', async (_label, from, to, atY) => {
     snapshotPng = await opaquePng(375, 810)
     await openMount('viewportCrop', { width: 375, height: 810 }, '&canvas=1&responsive=1')
