@@ -1257,7 +1257,12 @@ if (args[0] === 'api' && !args.includes('-X')) {
   const route = args[1]
   const hit = fx.routes.find(([needle]) => route.includes(needle))
   if (!hit) { console.error('fake gh: no route for ' + route); process.exit(1) }
-  process.stdout.write(JSON.stringify(hit[1]))
+  const fail = hit[1] && hit[1].$fail
+  if (fail) {
+    if (fail.stderr) process.stderr.write(fail.stderr)
+    if (fail.signal) process.kill(process.pid, fail.signal)
+    else process.exit(fail.code ?? 1)
+  } else process.stdout.write(JSON.stringify(hit[1]))
 } else if (args[0] === 'run' && args[1] === 'download') {
   const key = args[2] + ':' + args[args.indexOf('--name') + 1]
   const file = fx.artifacts[key]
@@ -1561,5 +1566,186 @@ globalThis.fetch = async () => ({ json: async () => JSON.parse(process.env.FAKE_
     const r = deployScenario([{ id: 50, evidence: current }], SLOT + 100 * MIN)
     expect(r.status).toBe(1)
     expect(r.stdout).toContain('no fresh live evidence')
+  })
+
+  /* RC-147: run 50514663154 failed with `gh api …/cd-deploy.yml/runs?per_page=100&page=1 failed:` and nothing after it.
+     A page of 100 real D2 runs is about 1.06 MB, over Node's 1 MiB spawnSync default, so gh was killed (ENOBUFS) with
+     no stderr. `history` serves the D2 run list page by page; `record` is the newest deployment record. */
+  const RECORD_AT = SLOT - 5 * 60 * MIN
+  const oldRun = (id: number) => ({
+    id,
+    status: 'completed',
+    conclusion: 'success',
+    created_at: iso(RECORD_AT - 3 * 60 * MIN),
+    updated_at: iso(RECORD_AT - 2 * 60 * MIN),
+    // The real API returns about 10 KB per run (head_commit, repository, actor…): 100 of these pass 1 MiB.
+    pad: 'x'.repeat(11_000),
+  })
+  function historyBox(history: Array<[string, unknown]>, artifacts: Record<string, { from: string; as: string }> = {}) {
+    const dir = box()
+    const d1 = { id: 1, head_sha: A, event: 'push', conclusion: 'success', created_at: iso(SLOT - 6 * 60 * MIN) }
+    const record = { id: 5, sha: A, description: `D2 run 1, confirmed ${iso(RECORD_AT)}` }
+    const fx = {
+      log: path.join(dir, 'gh.log'),
+      routes: [
+        ['workflows/image.yml/runs', { workflow_runs: [d1] }],
+        ['workflows/cd-deploy.yml/runs?created', { total_count: 0, workflow_runs: [] }],
+        ...history,
+        ['deployments/5/statuses', [{ state: 'success' }]],
+        ['deployments?environment', [record]],
+        ['workflows/cd-live-revision.yml/runs', { workflow_runs: [] }],
+      ],
+      artifacts,
+    }
+    writeFileSync(path.join(dir, 'fixture.json'), JSON.stringify(fx))
+    return dir
+  }
+  const live = (dir: string) =>
+    run(dir, ['live'], { FAKE_NOW: String(SLOT + 30 * MIN), FAKE_HEALTHZ: JSON.stringify({ ok: true, revision: A }) })
+  const fullPage = Array.from({ length: 100 }, (_, i) => oldRun(1000 - i))
+  const PAGE = 'workflows/cd-deploy.yml/runs?per_page=100&page='
+
+  it(
+    'RC-147 reads a D2 history page over 1 MiB to the end (live check)',
+    () => {
+      expect(JSON.stringify({ workflow_runs: fullPage }).length).toBeGreaterThan(1024 * 1024)
+      const r = live(
+        historyBox([
+          [`${PAGE}1`, { workflow_runs: fullPage }],
+          [`${PAGE}2`, { workflow_runs: [] }],
+        ]),
+      )
+      expect(r.status, r.stdout + r.stderr).toBe(0)
+      expect(r.stdout).toContain(`cd-watch live: ok: live ${A.slice(0, 7)} is the last successful D2`)
+    },
+    CLI_TIMEOUT,
+  )
+
+  it(
+    'RC-147 reads a D2 history page over 1 MiB through the freshness watcher, and sends no dispatch for a deployed slot',
+    () => {
+      const dir = historyBox([
+        [`${PAGE}1`, { workflow_runs: fullPage }],
+        [`${PAGE}2`, { workflow_runs: [] }],
+      ])
+      const r = run(dir, ['freshness'], { FAKE_NOW: String(SLOT + 30 * MIN), FAKE_HEALTHZ: '{}' })
+      expect(r.status, r.stdout + r.stderr).toBe(0)
+      expect(r.stdout).toContain(`candidate ${A.slice(0, 7)} is already deployed`)
+      expect(r.stdout).not.toContain('cd-watch failed')
+    },
+    CLI_TIMEOUT,
+  )
+
+  it(
+    'RC-147 keeps paginating: a confirmed deploy on page 2, behind a full page 1, is still found',
+    () => {
+      const late = path.join(box(), 'late.json')
+      writeFileSync(
+        late,
+        JSON.stringify({
+          schema: 1,
+          outcome: 'confirmed',
+          candidate_sha: B,
+          times: { confirmed: { utc: iso(RECORD_AT + 10 * MIN) } },
+        }),
+      )
+      const page1 = fullPage.map((x) => ({ ...x, updated_at: iso(RECORD_AT + 60 * MIN) }))
+      // Page 1's runs ended after the record, so each one's evidence is read (99 reads, under the 100-read scan limit).
+      const skipped = path.join(path.dirname(late), 'skipped.json')
+      writeFileSync(skipped, JSON.stringify({ schema: 1, outcome: 'not_deployed', skip_reason: 'current' }))
+      const artifacts: Record<string, { from: string; as: string }> = {}
+      for (const x of page1.slice(0, 99))
+        artifacts[`${x.id}:deploy-evidence`] = { from: skipped, as: 'deploy-evidence.json' }
+      artifacts['7:deploy-evidence'] = { from: late, as: 'deploy-evidence.json' }
+      const lateRun = { ...oldRun(7), created_at: iso(RECORD_AT - 60 * MIN), updated_at: iso(RECORD_AT + 15 * MIN) }
+      const r = live(
+        historyBox(
+          [
+            [`${PAGE}1`, { workflow_runs: page1.slice(0, 99) }],
+            [`${PAGE}2`, { workflow_runs: [lateRun] }],
+            [`${PAGE}3`, { workflow_runs: [] }],
+          ],
+          artifacts,
+        ),
+      )
+      // The late confirmation of B has no record: the history is unknown and the live check fails visibly.
+      expect(r.status).toBe(1)
+      expect(r.stdout).toContain(`D2 run 7 confirmed ${B.slice(0, 7)}`)
+      expect(r.stdout).toContain('its record write failed')
+    },
+    CLI_TIMEOUT,
+  )
+
+  it.each([
+    ['empty stderr', { code: 1 }, /failed: exit 1; no stderr/],
+    ['a signal', { signal: 'SIGTERM' }, /failed: killed by SIGTERM; no stderr/],
+    [
+      'HTTP 403',
+      { code: 1, stderr: 'gh: Resource not accessible by integration (HTTP 403)\n' },
+      /exit 1; stderr: gh: Resource not accessible by integration \(HTTP 403\)/,
+    ],
+  ])(
+    'RC-147 an unreadable D2 history (%s) fails the freshness run with an actionable reason and sends no dispatch',
+    (_name, fail, reason) => {
+      const dir = historyBox([[PAGE, { $fail: fail }]])
+      const r = run(dir, ['freshness'], { FAKE_NOW: String(SLOT + 100 * MIN), FAKE_HEALTHZ: '{}' })
+      expect(r.status).toBe(1)
+      expect(r.stdout).toContain(`::error::cd-watch failed: gh api repos/o/r/actions/${PAGE}1`)
+      expect(r.stdout).toMatch(reason)
+      expect(() => readFileSync(path.join(dir, 'gh.log'), 'utf8')).toThrow() // no write of any kind went out
+    },
+    CLI_TIMEOUT,
+  )
+
+  it(
+    'RC-147 redacts credentials gh echoes in its stderr',
+    () => {
+      const token = `ghp_${'Z'.repeat(36)}`
+      const stderr = `Authorization: Bearer ${token}\ngithub_pat_${'Y'.repeat(30)} https://u:${token}@api.github.com (HTTP 401)`
+      const r = live(historyBox([[PAGE, { $fail: { code: 1, stderr } }]]))
+      expect(r.status).toBe(1)
+      expect(r.stdout).toContain('(HTTP 401)')
+      expect(r.stdout).not.toContain('ZZZZ')
+      expect(r.stdout).not.toContain('YYYY')
+      expect(r.stdout).toContain('[redacted]')
+    },
+    CLI_TIMEOUT,
+  )
+})
+
+describe('ghFailure: why a gh call failed, for the run log (RC-147)', () => {
+  const { ghFailure, GH_MAX_BUFFER } = watch as {
+    ghFailure: (args: string[], r: Record<string, unknown>, maxBuffer?: number) => string
+    GH_MAX_BUFFER: number
+  }
+  const args = ['api', 'repos/o/r/actions/workflows/cd-deploy.yml/runs?per_page=100&page=1', '--jq', '{x: 1}']
+
+  it('names an output over the bound (ENOBUFS kills gh with a signal and no stderr), not an empty reason', () => {
+    const r = {
+      error: Object.assign(new Error('spawnSync gh ENOBUFS'), { code: 'ENOBUFS' }),
+      status: null,
+      signal: 'SIGTERM',
+      stderr: '',
+    }
+    expect(ghFailure(args, r)).toBe(
+      `gh api repos/o/r/actions/workflows/cd-deploy.yml/runs?per_page=100&page=1 failed: output over the ${GH_MAX_BUFFER} byte limit; no stderr`,
+    )
+  })
+  it('bounds the buffer explicitly, well above one page of 100 unprojected runs', () => {
+    expect(GH_MAX_BUFFER).toBeGreaterThan(16 * 1024 * 1024)
+  })
+  it('names a gh that could not start', () => {
+    const r = {
+      error: Object.assign(new Error('spawnSync gh ENOENT'), { code: 'ENOENT' }),
+      status: null,
+      signal: null,
+      stderr: undefined,
+    }
+    expect(ghFailure(['api', 'x'], r)).toBe('gh api x failed: could not run (ENOENT); no stderr')
+  })
+  it('keeps only the tail of a long stderr', () => {
+    const msg = ghFailure(['api', 'x'], { status: 1, signal: null, stderr: `${'a'.repeat(5000)}HTTP 502` })
+    expect(msg.endsWith('HTTP 502')).toBe(true)
+    expect(msg.length).toBeLessThan(700)
   })
 })
