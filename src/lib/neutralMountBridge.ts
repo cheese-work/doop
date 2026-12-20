@@ -1406,6 +1406,9 @@ function flushResizedCrop(frameId: string, h: CropHandover) {
 function onMountCanvasChange(frameId: string) {
   canvasSyncCallbacks.get(frameId)?.()
   const h = handovers.get(frameId)
+  /* a Compose mount resizes its canvas and redraws in its resize callback, with no animation frame after it
+     (RC-52 P1): its clear is on screen once the canvas has the window's size */
+  if (h?.received === null) settleHandover(frameId)
   if (!h?.awaitResize || !h.posted) return
   const win = windows.get(frameId) as WatchedWindow | undefined
   const { bufW, bufH } = computeCanvasScaleCompensation(win, win?.[WATCH]?.canvas)
