@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import type { HTTPRequest, Page } from 'puppeteer-core'
+import type { Frame as PuppeteerFrame, HTTPRequest, Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
 import { fixtureUrl, pagePerTest } from './browser'
 import type { Canvas, ElementComment, Frame } from '../shared/types'
@@ -41,6 +41,16 @@ const canvasWith = (frames: Frame[], role?: Canvas['role']): Canvas => ({
 
 const HOME = htmlFrame('home', `<button id="go" data-doop-on="click" data-doop-action="navigate:detail">Open</button>`)
 const DETAIL = htmlFrame('detail', `<p>Detail</p>`, 500)
+const SHOP = htmlFrame(
+  'shop',
+  `<button id="buy" data-doop-on="click" data-doop-action="navigate:detail">Buy</button>
+   <button id="help" data-doop-on="click" data-doop-action="overlay:sheet">Help</button>`,
+)
+const SHEET = htmlFrame(
+  'sheet',
+  `<button id="pay" data-doop-on="click" data-doop-action="navigate:detail">Pay</button>`,
+  1000,
+)
 const LIVE: Frame = {
   ...htmlFrame('live', ''),
   html: `<!doctype html><html><head><meta name="doop-extension-mount" content="${fixtureUrl('neutralMountPage.html')}"></head><body></body></html>`,
@@ -89,6 +99,21 @@ describe.skipIf(!findBrowserPath())('prototype player comments', { timeout: 30_0
     await (await page.waitForSelector('[data-proto-comments-toggle]'))!.click()
     await page.waitForSelector('[data-proto-comments]')
   }
+
+  /* the screen's own runtime may take a click a moment before the player's hit test sees the shield */
+  async function clickUntil(frame: PuppeteerFrame, selector: string, done: () => Promise<boolean>) {
+    for (let attempt = 0; attempt < 20; attempt++) {
+      await frame.$eval(selector, (el) => (el as HTMLElement).click())
+      for (let wait = 0; wait < 5; wait++) {
+        if (await done()) return
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+    }
+    throw new Error(`clicking ${selector} never took effect`)
+  }
+  const current = () => page.$eval('[data-proto-current]', (el) => el.textContent)
+  const screen = async (id: string) =>
+    (await (await page.waitForSelector(`iframe[data-doop-proto-frame="${id}"]`))!.contentFrame())!
 
   const composer = () => page.waitForSelector('[data-proto-comments] textarea')
   const post = () => page.waitForSelector('[data-proto-comments] button::-p-text(Post)')
@@ -244,6 +269,79 @@ describe.skipIf(!findBrowserPath())('prototype player comments', { timeout: 30_0
     const shield = (await (await page.waitForSelector('[data-proto-comment-shield]'))!.boundingBox())!
     await page.mouse.click(shield.x + shield.width / 2, shield.y + shield.height - 10)
     await composer()
+  })
+
+  it('ignores a click the screen itself takes while a comment is placed, and plays again once it is cancelled', async () => {
+    await play(canvasWith([HOME, DETAIL]), 'home')
+    const home = await screen('home')
+    await home.waitForSelector('#go')
+    await (await page.waitForSelector('[data-proto-comment-add]'))!.click()
+    await page.waitForSelector('[data-proto-comment-shield]')
+    /* a fast click routed to the screen under the shield */
+    for (let i = 0; i < 5; i++) await home.$eval('#go', (el) => (el as HTMLElement).click())
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(await current()).toBe('HOME')
+    expect(await page.$('[data-proto-comment-shield]')).not.toBeNull()
+    await page.keyboard.press('Escape')
+    await clickUntil(home, '#go', async () => (await current()) === 'DETAIL')
+  })
+
+  it('offers no Add comment over an overlay, so a tap there stays the overlay’s', async () => {
+    await play(canvasWith([SHOP, DETAIL, SHEET]), 'shop')
+    const shop = await screen('shop')
+    await page.waitForSelector('[data-proto-comment-add]')
+    await clickUntil(shop, '#help', async () => !!(await page.$('[data-proto-overlay="sheet"]')))
+    expect(await page.$('[data-proto-comment-add]')).toBeNull()
+    expect(await page.$('[data-proto-comment-shield]')).toBeNull()
+    /* the overlay still plays */
+    await clickUntil(await screen('sheet'), '#pay', async () => (await current()) === 'DETAIL')
+  })
+
+  it('keeps a newer draft when an earlier post finishes late', async () => {
+    await play(canvasWith([HOME, DETAIL]), 'home')
+    await page.waitForSelector('iframe[data-doop-proto-frame="home"]')
+    const place = async () => {
+      await (await page.waitForSelector('[data-proto-comment-add]'))!.click()
+      const box = (await (await page.waitForSelector('[data-proto-comment-shield]'))!.boundingBox())!
+      await page.mouse.click(box.x + 300, box.y + 200)
+    }
+    answer = 'hold'
+    await place()
+    await (await composer())!.type('Draft A')
+    await (await post())!.click()
+    await page.waitForFunction(() => document.querySelector('[data-proto-comments] button[disabled]'))
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.querySelector('[data-proto-comments] textarea'))
+    await place()
+    await (await composer())!.type('Draft B')
+    await held[0]!.respond({ status: 200, contentType: 'application/json', body: '{"id":"c1"}' })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(await page.$eval('[data-proto-comments] textarea', (el) => (el as HTMLTextAreaElement).value)).toBe(
+      'Draft B',
+    )
+    expect(posted).toHaveLength(1)
+  })
+
+  it('leaves a whole phone-sized screen clickable while a comment is placed on a phone-width player', async () => {
+    const phone = { ...htmlFrame('phone', `<button id="top">Top</button>`), width: 390, height: 844 }
+    await page.setViewport({ width: 390, height: 844 })
+    await play(canvasWith([phone]), 'phone')
+    await page.waitForSelector('iframe[data-doop-proto-frame="phone"]')
+    await (await page.waitForSelector('[data-proto-comment-add]'))!.click()
+    const shield = (await (await page.waitForSelector('[data-proto-comment-shield]'))!.boundingBox())!
+    const covered = await page.evaluate((b) => {
+      const misses: string[] = []
+      for (const fy of [0.02, 0.1, 0.25, 0.5, 0.75, 0.98])
+        for (const fx of [0.05, 0.5, 0.95]) {
+          const [x, y] = [b.x + b.width * fx, b.y + b.height * fy]
+          if (!document.elementFromPoint(x, y)?.closest('[data-proto-comment-shield]')) misses.push(`${fx},${fy}`)
+        }
+      return misses
+    }, shield)
+    expect(covered).toEqual([])
+    /* Cancel stays in reach */
+    await (await page.waitForSelector('[data-proto-comment-placing] button'))!.click()
+    await page.waitForFunction(() => !document.querySelector('[data-proto-comment-shield]'))
   })
 
   it('offers no Add comment to a view-only visitor', async () => {
