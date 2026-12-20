@@ -378,7 +378,7 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     })
     await paint()
     const el = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)
-    expect(el('mount-stack-preview-p1')?.textContent).toBe('Preview')
+    expect(el('mount-stack-preview-p1')?.getAttribute('aria-label')).toBe('Preview')
     expect(el('mount-stack-preview-m0')).toBeNull()
     expect(el('mount-stack-refusal')?.textContent).toContain('padding is set in Kotlin')
     expect(el('mount-stack-move-down-m0')!.disabled).toBe(true)

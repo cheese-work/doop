@@ -952,9 +952,19 @@ function StackSection({
                 >
                   {canReorder && item.editable ? '⠿' : `${index + 1}.`}
                 </span>
+                {item.preview && (
+                  /* the live dot the Design values wear for a preview override: the chip keeps its width for the call */
+                  <span
+                    data-testid={`mount-stack-preview-${item.id}`}
+                    role="img"
+                    aria-label="Preview"
+                    title="Added in the preview only: the Kotlin source is unchanged"
+                    className="size-1.5 flex-none rounded-full bg-brand"
+                  />
+                )}
                 <span
                   data-testid={`mount-stack-chip-${item.id}`}
-                  className={`min-w-0 flex-1 truncate text-caption ${item.enabled ? 'text-ink' : 'text-ink-faint line-through'}`}
+                  className={`min-w-0 flex-1 break-words text-caption ${item.enabled ? 'text-ink' : 'text-ink-faint line-through'}`}
                   title={item.sourceRef ?? `${item.name}${formatStackArgs(item.name, item.args)}`}
                 >
                   {item.name}
@@ -969,15 +979,7 @@ function StackSection({
                     Custom
                   </span>
                 )}
-                {item.preview && (
-                  <span
-                    data-testid={`mount-stack-preview-${item.id}`}
-                    title="Added in the preview only: the Kotlin source is unchanged"
-                    className="flex-none rounded-tag bg-brand/10 px-1 py-0.5 text-micro leading-none text-brand"
-                  >
-                    Preview
-                  </span>
-                )}
+
                 <Button
                   data-testid={`mount-stack-move-up-${item.id}`}
                   variant="bare"
