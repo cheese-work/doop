@@ -775,13 +775,20 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
           /* scrolled to its end, the screen's bottom sits on the control bar's room, not under the bar */
           const roomBottom = p.bottom - parseFloat(getComputedStyle(s).paddingBottom)
           const ok = s.scrollTop > 0 && Math.abs(b.bottom - roomBottom) <= 2
-          return { ok, x: b.left + b.width / 2, y: b.top + b.height * ((810 - 46) / 810) }
+          return ok
         })
-        expect(cta.ok).toBe(true)
+        expect(cta).toBe(true)
         await sleep(50)
         await expectPainted()
 
-        await page.mouse.click(cta.x, cta.y)
+        /* aim where the CTA is now: on a loaded runner the screen's scroll can move while the screenshot is taken,
+           and a click at the old point lands off the CTA */
+        const at = await page.$eval('[data-proto-screen="daily"]', (s) => {
+          s.scrollTo(0, s.scrollHeight)
+          const b = s.firstElementChild!.getBoundingClientRect()
+          return { x: b.left + b.width / 2, y: b.top + b.height * ((810 - 46) / 810) }
+        })
+        await page.mouse.click(at.x, at.y)
         await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'DETAIL')
         const detail = await screen('detail')
         await expectPainted('detail')

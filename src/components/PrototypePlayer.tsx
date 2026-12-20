@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type Dispatch,
+  type SetStateAction,
+} from 'react'
 import { MountPreview, type MountLiveState, type PreviewMode } from './MountPreview'
 import { detectMountUrl } from '../lib/neutralMountBridge'
 import type { ElementComment, Frame } from '../../shared/types'
@@ -158,7 +167,7 @@ export function PrototypePlayer({
   const canComment = useStore(canCommentOpenCanvas)
   /* a new comment: 'place' while the next click on the screen picks its anchor (that click never reaches the
      prototype), then the anchor it was given while it is written */
-  const [newComment, setNewComment] = useState<'place' | { frameId: string; hit: CommentAnchorHit } | null>(null)
+  const [newComment, setNewComment] = useState<NewComment>(null)
   /* a mounted screen's preview: Interact or Inspect, and the size it is laid out at (this player only) */
   const [mountMode, setMountMode] = useState<PreviewMode>('interact')
   const [formFactor, setFormFactor] = useState<string | null>(null)
@@ -253,6 +262,8 @@ export function PrototypePlayer({
 
   function openOverlay(frameId: string, transition: ProtoTransition, duration: number) {
     if (!frameById(frameId)) return flash(translate('panels.protoOverlayGone'))
+    /* a comment is placed on the screen under the overlay, never on it */
+    setNewComment((pending) => (pending === 'place' ? null : pending))
     setOverlays([...overlaysRef.current, entryFor(frameId, nextKey(), transition, duration)])
   }
 
@@ -446,17 +457,21 @@ export function PrototypePlayer({
     setNewComment(null)
   }
   const sideOpen = commentsOpen || (shownMount && mountMode === 'inspect')
+  /* a phone-width player has no room beside the screen: the side column floats over it instead, and while a comment
+     is placed the panel shrinks to a bar under the screen, so it covers none of it */
+  const sideFloats = viewport.w < SIDE_WIDTH * 2
+  const placeBar = commentsOpen && sideFloats && newComment === 'place'
   const mountBottomInset = Math.max(
     CHROME_BOTTOM,
     controlsEl && controlsHeight > 0 ? Math.ceil(controlsHeight) + 20 : 0,
   )
+  const bottomInset = shownMount ? mountBottomInset : 0
   /* the screen fits the room the bars and the side column leave it */
   const insets = {
     /* the top pill sits in a corner: a centred screen only steps below it when the side column is open */
     top: sideOpen ? CHROME_TOP : shownMount ? 16 : 0,
-    bottom: shownMount ? mountBottomInset : 0,
-    /* a phone-width player has no room beside the screen: the side column floats over it instead */
-    right: sideOpen && viewport.w >= SIDE_WIDTH * 2 ? SIDE_WIDTH + 24 : 0,
+    bottom: bottomInset + (placeBar ? PLACE_BAR : 0),
+    right: sideOpen && !sideFloats ? SIDE_WIDTH + 24 : 0,
   }
   const screenViewport = {
     w: Math.max(1, viewport.w - insets.right - (shownMount ? 32 : 0)),
@@ -493,7 +508,8 @@ export function PrototypePlayer({
       /* a covered screen is switched off, but an action it sent before the
          switch reached it must not act over the screen on top */
       if (data.type === 'doop:proto-action') {
-        if (topEntry()?.key === entry.key) run(data.interaction, !!data.press)
+        /* while a comment is placed the screen is switched off; a tap it took before it heard so is dropped */
+        if (topEntry()?.key === entry.key && newComment !== 'place') run(data.interaction, !!data.press)
       } else if (data.type === 'doop:proto-release') release()
       /* Escape with the focus in a screen: the same overlay-first path as a
          key pressed on the player itself */
@@ -534,7 +550,7 @@ export function PrototypePlayer({
             <ProtoScreen
               {...screenProps(entry)}
               layout={frame ? screenLayout(sized(frame), screenViewport, scaling) : undefined}
-              interactive={role !== 'from' && !overlays.length}
+              interactive={role !== 'from' && !overlays.length && newComment !== 'place'}
               onReady={onScreenReady}
               onCommentPick={
                 newComment === 'place' && role === 'still' && !overlays.length
@@ -657,14 +673,20 @@ export function PrototypePlayer({
       />
       <div
         className="pointer-events-none absolute right-3 z-10 flex flex-col gap-2 *:pointer-events-auto"
-        style={{ top: CHROME_TOP, bottom: shownMount ? CHROME_BOTTOM : 12, width: SIDE_WIDTH }}
+        style={
+          placeBar
+            ? { bottom: bottomInset + 12, width: SIDE_WIDTH }
+            : { top: CHROME_TOP, bottom: shownMount ? CHROME_BOTTOM : 12, width: SIDE_WIDTH }
+        }
       >
         <div ref={setSideEl} className="flex min-h-0 flex-col gap-2 *:max-h-full" data-proto-side="" />
         {commentsOpen && (
           <ProtoComments
             frameId={shownFrame?.id ?? null}
             comments={comments}
-            newComment={canComment ? newComment : undefined}
+            canAdd={canComment && !overlays.length}
+            compact={placeBar}
+            newComment={newComment}
             onNewComment={setNewComment}
             onClose={() => {
               setCommentsOpen(false)
@@ -691,21 +713,31 @@ const protoTextBtn = 'self-start text-code-ink hover:bg-white/10'
 const CHROME_TOP = 56
 const CHROME_BOTTOM = 64
 const SIDE_WIDTH = 340
+/* the room the placing bar takes under the screen on a phone-width player */
+const PLACE_BAR = 64
+
+/** a new comment: 'place' while the next click on the screen picks its anchor, then the anchor it is written at */
+type NewComment = 'place' | { frameId: string; hit: CommentAnchorHit } | null
 
 /** The open threads on the screen on show, beside it: opened and closed from the player's Comments button.
  *  A commenter adds one here: Add comment, a click on the screen for its anchor, then the composer. */
 function ProtoComments({
   frameId,
   comments,
+  canAdd,
+  compact,
   newComment,
   onNewComment,
   onClose,
 }: {
   frameId: string | null
   comments: readonly ElementComment[]
-  /** undefined when the visitor may not comment */
-  newComment?: 'place' | { frameId: string; hit: CommentAnchorHit } | null
-  onNewComment: (next: 'place' | null) => void
+  /** false for a visitor who may not comment, and over an overlay */
+  canAdd: boolean
+  /** only the placing hint and its Cancel */
+  compact: boolean
+  newComment: NewComment
+  onNewComment: Dispatch<SetStateAction<NewComment>>
   onClose: () => void
 }) {
   const t = useT()
@@ -718,13 +750,15 @@ function ProtoComments({
       data-proto-menu-trigger=""
       data-proto-comments=""
     >
-      <div className="flex items-center justify-between">
-        <h2 className="text-label font-medium">{t('preview.comments')}</h2>
-        <IconButton size="sm" className={playerBtn} aria-label={t('preview.close')} onClick={onClose}>
-          <XIcon size="rail" />
-        </IconButton>
-      </div>
-      {newComment === null && frameId && (
+      {!compact && (
+        <div className="flex items-center justify-between">
+          <h2 className="text-label font-medium">{t('preview.comments')}</h2>
+          <IconButton size="sm" className={playerBtn} aria-label={t('preview.close')} onClick={onClose}>
+            <XIcon size="rail" />
+          </IconButton>
+        </div>
+      )}
+      {newComment === null && canAdd && frameId && (
         <Button
           variant="inverse"
           size="sm"
@@ -746,16 +780,18 @@ function ProtoComments({
       {newComment && newComment !== 'place' && (
         <CommentComposer
           sourceRef={newComment.hit.sourceRef}
-          onSubmit={(text) =>
-            api.addComment(newComment.frameId, commentPayload(newComment.hit, text)).then(() => {
+          onSubmit={(text) => {
+            const sent = newComment
+            return api.addComment(sent.frameId, commentPayload(sent.hit, text)).then(() => {
               posthog.capture('element_comment_created', { via: 'prototype' })
-              onNewComment(null)
+              /* only the draft sent: one started while it was on its way stays */
+              onNewComment((pending) => (pending === sent ? null : pending))
             })
-          }
+          }}
           onCancel={() => onNewComment(null)}
         />
       )}
-      {roots.length === 0 ? (
+      {compact ? null : roots.length === 0 ? (
         <p className="text-caption text-code-ink/70">{t('preview.commentsEmpty')}</p>
       ) : (
         <ul className="flex min-h-0 flex-col gap-2 overflow-auto">
