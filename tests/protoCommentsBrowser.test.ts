@@ -271,19 +271,79 @@ describe.skipIf(!findBrowserPath())('prototype player comments', { timeout: 30_0
     await composer()
   })
 
-  it('ignores a click the screen itself takes while a comment is placed, and plays again once it is cancelled', async () => {
+  it('takes a click the screen itself gets while a comment is placed as the anchor, and plays again after', async () => {
     await play(canvasWith([HOME, DETAIL]), 'home')
     const home = await screen('home')
     await home.waitForSelector('#go')
     await (await page.waitForSelector('[data-proto-comment-add]'))!.click()
     await page.waitForSelector('[data-proto-comment-shield]')
     /* a fast click routed to the screen under the shield */
-    for (let i = 0; i < 5; i++) await home.$eval('#go', (el) => (el as HTMLElement).click())
+    await home.$eval('#go', (el) => (el as HTMLElement).click())
+    await composer()
     await new Promise((resolve) => setTimeout(resolve, 300))
     expect(await current()).toBe('HOME')
-    expect(await page.$('[data-proto-comment-shield]')).not.toBeNull()
+    expect(await page.$('[data-proto-comment-shield]')).toBeNull()
     await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.querySelector('[data-proto-comments] textarea'))
     await clickUntil(home, '#go', async () => (await current()) === 'DETAIL')
+  })
+
+  it('places on a native control the screen gets past the shield: no toggle, no action, exactly one composer', async () => {
+    const form = htmlFrame(
+      'form',
+      `<button id="go" data-doop-on="click" data-doop-action="navigate:detail">Pay</button>
+       <input id="agree" type="checkbox" style="position:absolute;left:200px;top:100px;width:40px;height:40px;margin:0">`,
+    )
+    await play(canvasWith([form, DETAIL]), 'form')
+    const content = await screen('form')
+    await content.waitForSelector('#agree')
+    const box = (await (await page.$('iframe[data-doop-proto-frame="form"]'))!.boundingBox())!
+    const scale = box.width / 400
+    const at = (x: number, y: number) => [box.x + x * scale, box.y + y * scale] as const
+    const agree = at(220, 120)
+    const pay = at(80, 30)
+    const checked = () => content.$eval('#agree', (el) => (el as HTMLInputElement).checked)
+    const composers = () => page.$$eval('[data-proto-comments] textarea', (els) => els.length)
+    /* a real pointer click that Chrome routes to the screen before the shield wins the hit test */
+    const pastShield = async ([x, y]: readonly [number, number]) => {
+      await (await page.waitForSelector('[data-proto-comment-add]'))!.click()
+      await page.$eval('[data-proto-comment-shield]', (el) => ((el as HTMLElement).style.pointerEvents = 'none'))
+      await page.mouse.click(x, y)
+    }
+
+    await pastShield(agree)
+    await composer()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(await checked()).toBe(false)
+    expect(await composers()).toBe(1)
+    expect(await page.$('[data-proto-comment-shield]')).toBeNull()
+    await (await composer())!.type('Agree box')
+    await (await post())!.click()
+    await page.waitForFunction(() => !document.querySelector('[data-proto-comments] textarea'))
+    expect(posted.map((p) => p.body.selector)).toEqual(['#agree'])
+
+    await pastShield(pay)
+    await composer()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(await current()).toBe('FORM')
+    expect(await composers()).toBe(1)
+
+    /* Esc on the draft, Cancel and Esc while placing: each hands the controls back */
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.querySelector('[data-proto-comments] textarea'))
+    await (await page.waitForSelector('[data-proto-comment-add]'))!.click()
+    await (await page.waitForSelector('[data-proto-comment-placing] button'))!.click()
+    await (await page.waitForSelector('[data-proto-comment-add]'))!.click()
+    await page.waitForSelector('[data-proto-comment-shield]')
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.querySelector('[data-proto-comment-shield]'))
+    for (let i = 0; i < 20 && !(await checked()); i++) {
+      await page.mouse.click(...agree)
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    expect(await checked()).toBe(true)
+    await page.mouse.click(...pay)
+    await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'DETAIL')
   })
 
   it('offers no Add comment over an overlay, so a tap there stays the overlay’s', async () => {

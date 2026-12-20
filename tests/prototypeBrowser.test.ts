@@ -733,6 +733,67 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     await sleep(60)
   }
 
+  /* Fit width: the screen's layout settles (no size or scroll room change for 10 frames), it is scrolled to its end
+     once, and later read back without scrolling again, so a scroll reset in between fails the check instead of being
+     scrolled away (RC-53, RC-196) */
+  const daily = '[data-proto-screen="daily"]'
+  const settleScreen = () =>
+    page.$eval(
+      daily,
+      (s) =>
+        new Promise<void>((resolve) => {
+          const size = () =>
+            `${s.scrollHeight} ${s.clientHeight} ${s.firstElementChild!.getBoundingClientRect().height}`
+          let last = ''
+          let still = 0
+          const tick = () => {
+            const now = size()
+            still = now === last ? still + 1 : 0
+            last = now
+            if (still >= 10) resolve()
+            else requestAnimationFrame(tick)
+          }
+          tick()
+        }),
+    )
+  const scrollToEndOnce = () => page.$eval(daily, (s) => (s.scrollTo(0, s.scrollHeight), s.scrollTop))
+  const ctaAtEnd = () =>
+    page.$eval(daily, (s) => {
+      const b = s.firstElementChild!.getBoundingClientRect()
+      const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
+      /* scrolled to its end, the screen's bottom sits on the control bar's room, not under the bar */
+      const roomBottom = p.bottom - parseFloat(getComputedStyle(s).paddingBottom)
+      const y = b.top + b.height * ((810 - 46) / 810)
+      const atEnd = s.scrollTop > 0 && Math.abs(b.bottom - roomBottom) <= 2
+      return { ok: atEnd && y > p.top && y < roomBottom, top: s.scrollTop, x: b.left + b.width / 2, y }
+    })
+
+  it('catches a Fit width scroll reset after the one scroll: the RC-53 check fails (negative control)', async () => {
+    try {
+      await startDailyMount()
+      await wireMount(true)
+      await pickScaling('Fit width')
+      await settleScreen()
+      /* the first scroll to the end is thrown back to the top, as a reset would */
+      await page.$eval(daily, (s) => {
+        const reset = () => {
+          if (s.scrollTop === 0) return
+          s.removeEventListener('scroll', reset)
+          requestAnimationFrame(() => (s.scrollTop = 0))
+        }
+        s.addEventListener('scroll', reset)
+      })
+      expect(await scrollToEndOnce()).toBeGreaterThan(0)
+      await sleep(50)
+      await page.screenshot()
+      const cta = await ctaAtEnd()
+      expect(cta.top).toBe(0)
+      expect(cta.ok).toBe(false)
+    } finally {
+      await page.evaluate(() => localStorage.removeItem('doop:proto-scaling'))
+    }
+  })
+
   it('renders a 375×810 mounted screen without blank clipping across 3 full cycles of modes, navigation, resize and reopen (RC-53)', async () => {
     const expectPainted = async (frameId = 'daily') => {
       const clip = await page.$eval(`[data-proto-screen="${frameId}"]`, (s) => {
@@ -744,7 +805,9 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
         const height = Math.round(Math.min(p.bottom, r.bottom)) - y
         return { x, y, width, height }
       })
-      const png = await page.screenshot({ clip })
+      /* inside the viewport: capturing beyond it resizes the page for the shot, which re-lays out the player and can
+         throw a scrolled screen back to its top (RC-196) */
+      const png = await page.screenshot({ clip, captureBeyondViewport: false })
       const raw = await sharp(png).ensureAlpha().raw().toBuffer()
       let white = 0
       for (let i = 0; i < raw.length; i += 36) if (raw[i]! >= 250 && raw[i + 1]! >= 250 && raw[i + 2]! >= 250) white++
@@ -768,27 +831,15 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
 
         await pickScaling('Fit width')
         await expectPainted()
-        const cta = await page.$eval('[data-proto-screen="daily"]', (s) => {
-          s.scrollTo(0, s.scrollHeight)
-          const b = s.firstElementChild!.getBoundingClientRect()
-          const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
-          /* scrolled to its end, the screen's bottom sits on the control bar's room, not under the bar */
-          const roomBottom = p.bottom - parseFloat(getComputedStyle(s).paddingBottom)
-          const ok = s.scrollTop > 0 && Math.abs(b.bottom - roomBottom) <= 2
-          return ok
-        })
-        expect(cta).toBe(true)
+        await settleScreen()
+        expect(await scrollToEndOnce()).toBeGreaterThan(0)
         await sleep(50)
         await expectPainted()
+        /* still at its end after the screenshot, CTA in view: click it where it is, without scrolling again */
+        const cta = await ctaAtEnd()
+        expect(cta).toMatchObject({ ok: true })
 
-        /* aim where the CTA is now: on a loaded runner the screen's scroll can move while the screenshot is taken,
-           and a click at the old point lands off the CTA */
-        const at = await page.$eval('[data-proto-screen="daily"]', (s) => {
-          s.scrollTo(0, s.scrollHeight)
-          const b = s.firstElementChild!.getBoundingClientRect()
-          return { x: b.left + b.width / 2, y: b.top + b.height * ((810 - 46) / 810) }
-        })
-        await page.mouse.click(at.x, at.y)
+        await page.mouse.click(cta.x, cta.y)
         await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'DETAIL')
         const detail = await screen('detail')
         await expectPainted('detail')
