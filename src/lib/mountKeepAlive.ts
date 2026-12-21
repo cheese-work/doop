@@ -97,6 +97,23 @@ export function setMountSnapshot(frameId: string, png: Blob, key = mountSnapshot
   snapshots.set(frameId, { key, url: URL.createObjectURL(png) })
 }
 
+/**
+ * Every frame's current snapshot URL (`getMountSnapshotUrl`), for the real-path harness (CHE-13190 S4 item 6B): the
+ * cache is module-private, and a live frame shows no keep-alive picture, so the page offers a read-only view of it.
+ */
+export function mountSnapshotUrls(): Record<string, string> {
+  const urls: Record<string, string> = {}
+  for (const id of snapshots.keys()) {
+    const url = getMountSnapshotUrl(id)
+    if (url) urls[id] = url
+  }
+  return urls
+}
+if (typeof window !== 'undefined') {
+  ;(window as unknown as { __doopMountSnapshotUrls?: typeof mountSnapshotUrls }).__doopMountSnapshotUrls =
+    mountSnapshotUrls
+}
+
 export function clearMountSnapshots(): void {
   for (const snap of snapshots.values()) URL.revokeObjectURL(snap.url)
   snapshots.clear()

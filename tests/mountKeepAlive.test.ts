@@ -4,6 +4,7 @@ import {
   EMPTY_KEEP_ALIVE,
   MOUNT_KEEP_ALIVE_MAX,
   getMountSnapshotUrl,
+  mountSnapshotUrls,
   reduceKeepAlive,
   resetMountKeepAliveForTests,
   resumeMountFrame,
@@ -177,6 +178,9 @@ describe('snapshots and pause on hide', () => {
     const ask = posted.find((x) => x.type === 'host:captureSnapshot')!
     applyMountMessage('m', { type: 'mount:snapshot', reqId: ask.reqId as string, png: btoa('P'), width: 1, height: 1 })
     await vi.waitFor(() => expect(getMountSnapshotUrl('m')).toBe('blob:snap'))
+    /* the harness reads the same cache through the page */
+    expect(mountSnapshotUrls()).toEqual({ m: 'blob:snap' })
+    expect((window as unknown as { __doopMountSnapshotUrls?: unknown }).__doopMountSnapshotUrls).toBe(mountSnapshotUrls)
 
     resumeMountFrame('m')
     expect(posted.filter((x) => x.type === 'host:setPlayback').at(-1)).toMatchObject({ paused: false })

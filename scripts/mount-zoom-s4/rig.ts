@@ -83,8 +83,8 @@ export interface App {
   loads(): Promise<number>
   watchLoads(): Promise<void>
   /** mount messages seen so far (performance.now() ms of the page) and the page clock now */
-  /** every image blob the page made with URL.createObjectURL: page clock and decoded size */
-  createdBlobs(): Promise<{ t: number; type: string; width: number; height: number }[]>
+  /** the app's keep-alive snapshot cache, `{ frameId: object url }` (mountSnapshotUrls in mountKeepAlive.ts) */
+  keepAliveUrls(): Promise<Record<string, string>>
   mountMessages(): Promise<{ now: number; events: { t: number; type: string; from: number; crop?: boolean }[] }>
   /** the zoom of the camera, from the frame's own box */
   zoom(): Promise<number>
@@ -230,26 +230,6 @@ export async function withMountApp<T>(opts: RigOptions, fn: (app: App) => Promis
           /* the mounts' own messages to the host: when each became ready, with which capabilities, and every snapshot answer.
            * The recorder sits on the top window only; `from` is the order in which a mount window first spoke. */
           if (window === top) {
-            const made: { t: number; type: string; width: number; height: number }[] = []
-            ;(window as unknown as { __blobs?: typeof made }).__blobs = made
-            const orig = URL.createObjectURL.bind(URL)
-            URL.createObjectURL = (obj: Blob | MediaSource) => {
-              if (obj instanceof Blob && obj.type.startsWith('image/')) {
-                const rec = { t: Math.round(performance.now()), type: obj.type, width: 0, height: 0 }
-                made.push(rec)
-                void createImageBitmap(obj).then(
-                  (bmp) => {
-                    rec.width = bmp.width
-                    rec.height = bmp.height
-                    bmp.close()
-                  },
-                  () => undefined,
-                )
-              }
-              return orig(obj)
-            }
-          }
-          if (window === top) {
             const rec = {
               events: [] as { t: number; type: string; from: number; crop?: boolean }[],
               sources: [] as unknown[],
@@ -327,11 +307,12 @@ export async function withMountApp<T>(opts: RigOptions, fn: (app: App) => Promis
               w.__loadObserver.observe(document.documentElement, { childList: true, subtree: true })
             })
           },
-          createdBlobs: () =>
+          keepAliveUrls: () =>
             page.evaluate(
               () =>
-                (window as unknown as { __blobs?: { t: number; type: string; width: number; height: number }[] })
-                  .__blobs ?? [],
+                (
+                  window as unknown as { __doopMountSnapshotUrls?: () => Record<string, string> }
+                ).__doopMountSnapshotUrls?.() ?? {},
             ),
           mountMessages: () =>
             page.evaluate(() => ({

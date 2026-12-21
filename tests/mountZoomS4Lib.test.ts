@@ -6,7 +6,7 @@ import {
   descendants,
   dominantShare,
   isGpuProcess,
-  keepAliveEntries,
+  newKeepAliveEntries,
   parseColor,
   pickSlotFrames,
   parseCropAttr,
@@ -192,28 +192,14 @@ describe('pan slot coverage', () => {
 })
 
 describe('keep-alive cache entry after zoom-out', () => {
-  const frameW = 780
-  const keep = { t: 5200, type: 'image/png', width: 780, height: 1688 }
-  const backdrop = { t: 5300, type: 'image/png', width: 1560, height: 3376 }
-  it('finds the scale-1 capture made after the zoom-out', () => {
-    expect(keepAliveEntries([backdrop, keep], 5000, frameW)).toEqual([keep])
+  it('finds a frame whose cached url is new', () => {
+    expect(newKeepAliveEntries({}, { f1: 'blob:a' })).toEqual(['f1'])
   })
-  it('rejects a backdrop-only answer (scale 2), however new', () => {
-    expect(keepAliveEntries([backdrop], 5000, frameW)).toEqual([])
+  it('finds a frame whose cached url changed', () => {
+    expect(newKeepAliveEntries({ f1: 'blob:a' }, { f1: 'blob:b' })).toEqual(['f1'])
   })
-  it('rejects a capture made before the zoom-out was armed', () => {
-    expect(keepAliveEntries([{ ...keep, t: 4999 }], 5000, frameW)).toEqual([])
-  })
-  it('rejects a non-image blob and a blob not decoded yet', () => {
-    expect(
-      keepAliveEntries(
-        [
-          { ...keep, type: 'text/plain' },
-          { ...keep, width: 0 },
-        ],
-        5000,
-        frameW,
-      ),
-    ).toEqual([])
+  it('finds nothing when only a backdrop answered: the cache is the same', () => {
+    expect(newKeepAliveEntries({ f1: 'blob:a' }, { f1: 'blob:a' })).toEqual([])
+    expect(newKeepAliveEntries({}, {})).toEqual([])
   })
 })

@@ -6,14 +6,13 @@
  *   to 100%. Pass: `data-mount-crop` gone (crop: null posted), and SSIM of the frame at 100% after against
  *   before is 0.98 or more.
  * Part B, a fresh page load: zoom to 334% at once, so the mount's first load happens while zoomed; wait for the
- *   crop; back to 100%. Pass: armed before the zoom-out, the frame stays live and the keep-alive cache gets a new
- *   entry: a mount:snapshot answer from the tested frame after the arm, and a new scale-1 image blob (the cache's
- *   setMountSnapshot; a scale-2 mount-backdrop blob does not count). The cache is private to the page, so the rig
- *   records URL.createObjectURL calls instead of reading getMountSnapshotUrl. */
+ *   crop; back to 100%. Pass: armed before the zoom-out, the frame stays live, the tested frame answers
+ *   mount:snapshot, and the app's keep-alive cache (`getMountSnapshotUrl`, read from the page through
+ *   `mountSnapshotUrls`) holds a new or changed URL for it. A mount-backdrop never writes that cache. */
 import { writeFileSync } from 'node:fs'
 import sharp from 'sharp'
-import { keepAliveEntries, ssim, type Raw } from './lib.ts'
-import { DSF, FRAME, runItem, sleep, type App } from './rig.ts'
+import { newKeepAliveEntries, ssim, type Raw } from './lib.ts'
+import { FRAME, runItem, sleep, type App } from './rig.ts'
 
 const ZOOM = 3.34
 
@@ -124,18 +123,20 @@ void runItem({
     await sleep(1000)
     /* armed before the zoom-out, so every reply during zoomTo's own settle is seen; the mount stays live throughout */
     const armedAt = (await app.mountMessages()).now
+    const cacheBefore = await app.keepAliveUrls()
     await app.zoomTo(1)
     await app.waitNoCrop().catch(() => undefined)
     const mountLiveAfterZoomOut = await app.page.evaluate(
       () => document.querySelectorAll('[data-testid="neutral-extension-mount"]').length,
     )
-    /* the cache entry is private to the page: a new scale-1 image blob after the zoom-out is its setMountSnapshot */
-    let entries: Awaited<ReturnType<typeof app.createdBlobs>> = []
-    let allBlobs: typeof entries = []
+    /* the app's own keep-alive cache (getMountSnapshotUrl per frame), read before and after: a new or changed URL is a
+     * capture stored while the frame stayed live. The backdrop pump never writes it. */
+    let cacheAfter: Record<string, string> = {}
+    let entries: string[] = []
     const deadline = Date.now() + 15_000
     do {
-      allBlobs = await app.createdBlobs()
-      entries = keepAliveEntries(allBlobs, armedAt, FRAME.width * DSF)
+      cacheAfter = await app.keepAliveUrls()
+      entries = newKeepAliveEntries(cacheBefore, cacheAfter)
       if (entries.length) break
       await sleep(500)
     } while (Date.now() < deadline)
@@ -154,9 +155,9 @@ void runItem({
       cropAt334: cropB,
       armedAt,
       mountLiveAfterZoomOut,
-      expectedCaptureWidth: FRAME.width * DSF,
-      blobsMade: allBlobs,
-      keepAliveEntries: entries,
+      keepAliveCacheBefore: cacheBefore,
+      keepAliveCacheAfter: cacheAfter,
+      newKeepAliveEntries: entries,
     }
     if (!firstReady) failures.push('no mount:ready seen after the reload')
     else if (firstReady.t < zoomedAt)
@@ -167,7 +168,7 @@ void runItem({
       failures.push('the mount was not live after zoom-out: a capture from a live frame was not tested')
     if (entries.length === 0)
       failures.push(
-        `no new keep-alive cache entry within 15 s of zoom-out: no scale-1 image blob of about ${FRAME.width * DSF} px wide was made after ${armedAt} ms; blobs seen ${JSON.stringify(allBlobs)} (a mount-backdrop is scale 2 and does not count; needs host captureSnapshot, CHE-13211)`,
+        `getMountSnapshotUrl gave no new or changed URL within 15 s of zoom-out; cache before ${JSON.stringify(cacheBefore)}, after ${JSON.stringify(cacheAfter)} (a mount-backdrop does not write it; needs host captureSnapshot, CHE-13211)`,
       )
     return { values, failures }
   },

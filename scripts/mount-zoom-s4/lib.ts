@@ -298,29 +298,11 @@ export function pickSlotFrames(arrivals: number[], slots: number, slotMs: number
   return picked
 }
 
-export interface CreatedBlob {
-  /** page clock (performance.now ms) when URL.createObjectURL was called */
-  t: number
-  type: string
-  width: number
-  height: number
-}
-
 /**
- * The keep-alive cache (`setMountSnapshot`, behind `getMountSnapshotUrl`) is module-private, so the page cannot read
- * it. Its entry is made by one `URL.createObjectURL(png)` of a scale-1 capture (`captureMountSnapshot`); the
- * backdrop path (`NeutralMountFrame`) also makes object URLs, at scale 2. So a new cache entry after `armedAt` is an
- * image blob made at or after it whose width is `expectedWidth` (the frame at scale 1) within `tolerance`, and a
- * scale-2 backdrop blob never matches.
+ * The keep-alive cache (`getMountSnapshotUrl`, one object URL per frame) read from the page as `{ frameId: url }`.
+ * A capture made while the frame stays live is a frame whose URL is new or changed since `before`. The backdrop
+ * pump never writes this cache, so a backdrop-only reply leaves it equal to `before`.
  */
-export function keepAliveEntries(
-  blobs: CreatedBlob[],
-  armedAt: number,
-  expectedWidth: number,
-  tolerance = 0.1,
-): CreatedBlob[] {
-  return blobs.filter(
-    (b) =>
-      b.t >= armedAt && b.type.startsWith('image/') && Math.abs(b.width - expectedWidth) <= expectedWidth * tolerance,
-  )
+export function newKeepAliveEntries(before: Record<string, string>, after: Record<string, string>): string[] {
+  return Object.keys(after).filter((id) => after[id] !== before[id])
 }
