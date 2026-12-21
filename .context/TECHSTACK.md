@@ -608,10 +608,10 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   is told, above 100.1%, to draw only the part of its frame on the stage plus an overhang (`host:setViewportCrop`, scale
   never below the zoom up to 16, `baseWidth`/`baseHeight` = the frame), so it stays sharp and keeps playing with no server
   tile (`allowZoomTile` is off while the live crop is on). The hook settles 30 ms after the last camera change (100 ms
-  at most during a pan, and a crop within 25% of the overhang from an edge goes out at once, 50 ms apart) and re-sends
-  only past that guard or on a 6% scale move; the layout follows `appliedCrop`, which only the controller writes: the
+  at most during a pan, and a crop within 40% of the overhang from an edge goes out at once, 50 ms apart) and re-sends
+  only past that guard or on a 6% scale move; the layout follows `appliedCrop`, which only the controller writes, and on a same-origin mount only in the mount animation frame that draws the posted crop (RC-52 hand-over: a message listener, a wrapped `requestAnimationFrame`, and canvas backing-store scale compensation + growth resize wait via `MutationObserver` on `<canvas>` so iframe CSS resizes never stretch or squish a mismatched backing buffer; `pendingCrop` sizes the iframe across both crops; a clear (`pendingClear`) gives the iframe the frame's size at once but keeps the old crop's place until a mount frame draws it on a canvas at the window size (or, for a mount that resizes and redraws in its resize callback as Compose does, until that canvas resize); `CROP_HANDOVER_MAX_MS` / `CROP_RESIZE_WAIT_MS` fallbacks), so the old picture never shows at the new crop's place or scale: the
   viewport clips, the wrapper carries `left`/`top`, the iframe `zoom` and `transform` (never `left`/`top` beside `zoom`),
-  and the full-frame backdrop stays under the wrapper. Constrained WebKit, a mount without `viewportCrop`, HTML vector
+  and under the wrapper sit the mount page's own background colour and the full-frame backdrop, so an edge a zoom out exposes before the mount draws shows the backdrop, or the page colour while none is loaded, never the bare canvas (RC-52). Constrained WebKit, a mount without `viewportCrop`, HTML vector
   mounts and a refused crop keep the static tiles. Tests: `mountViewportCrop.test.ts`, `mountLiveCrop.test.tsx`, the
   mounts-route cases in `neutralMountBrowser.test.ts`, `mountRealComposeBrowser.test.ts` (needs an upstream).
 - View options (`src/lib/viewOptions.ts`, per browser under `doop:view-options`): the zoom pill's

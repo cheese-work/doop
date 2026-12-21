@@ -21,12 +21,17 @@ import {
   resetMountBridgeForTests,
   resetMountForReload,
   setMountViewportCrop,
+  CROP_HANDOVER_MAX_MS,
+  CROP_RESIZE_WAIT_MS,
+  computeCanvasScaleCompensation,
+  registerMountCanvasSync,
   addMountStackItem,
   removeMountStackItem,
   reorderMountStack,
   setMountEnv,
   setMountPlayback,
   setMountProp,
+  resetMountProp,
   startMountInlineTextEdit,
   toggleMountStackItem,
   updateMountInlineTextEdit,
@@ -477,6 +482,22 @@ describe('store + bridge', () => {
     expect(refusal).toMatchObject({ ownership: 'SHARED_TOKEN', usedInCount: 9 })
     expect(post).toHaveBeenCalledTimes(1)
     expect(useStore.getState().mountFrames.f1!.refusal).toMatchObject({ nodeId: 'shared' })
+  })
+
+  it('refuses a Design edit or reset from a view-only visitor without reaching the mount (RC-195)', () => {
+    applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [node()] })
+    const canvas = useStore.getState().canvas
+    useStore.setState({ canvas: { ...canvas!, role: 'view' } } as never)
+    const refusal = setMountProp('f1', 'n1', 'padding', 12)
+    expect(refusal).toMatchObject({ nodeId: 'n1', key: 'padding', reason: expect.stringMatching(/view only/i) })
+    expect(isOwnershipRefusal(refusal!)).toBe(false)
+    expect(resetMountProp('f1', 'n1', 'padding')).toBe(false)
+    expect(post).not.toHaveBeenCalled()
+    expect(useStore.getState().mountFrames.f1!.refusal).toMatchObject({ nodeId: 'n1', key: 'padding' })
+    useStore.setState({ canvas })
+    expect(setMountProp('f1', 'n1', 'padding', 12)).toBeNull()
+    expect(resetMountProp('f1', 'n1', 'padding')).toBe(true)
+    expect(post).toHaveBeenCalledTimes(2)
   })
 
   it('allows only an explicitly unlocked shared component, while keeping read-only props locked', () => {
@@ -1455,5 +1476,201 @@ describe('RC-60 unavailable props and read-only modifier stack guard', () => {
     applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [node] })
     expect(reorderMountStack('f1', 'n1', ['m1', 'm0'])).toBe(false)
     expect(post).not.toHaveBeenCalled()
+  })
+})
+
+describe('RC-52 crop hand-over: the layout moves in the mount frame that draws the crop', () => {
+  type Listener = (event: { data: unknown }) => void
+  /** a same-origin mount window: messages wait for `deliver`, animation frames for `frame` */
+  const mountWindow = () => {
+    const listeners: Listener[] = []
+    const inbox: unknown[] = []
+    let callbacks: FrameRequestCallback[] = []
+    const w = {
+      postMessage: (m: unknown) => inbox.push(structuredClone(m)),
+      addEventListener: (type: string, fn: Listener) => {
+        if (type === 'message') listeners.push(fn)
+      },
+      requestAnimationFrame: (cb: FrameRequestCallback) => callbacks.push(cb),
+    }
+    return {
+      win: w as unknown as Window,
+      /** the mount asks for a frame, as Compose does once it has work */
+      ask: () => (w as unknown as Window).requestAnimationFrame(() => {}),
+      deliver: () => {
+        for (const data of inbox.splice(0)) for (const fn of listeners) fn({ data })
+      },
+      frame: () => {
+        const run = callbacks
+        callbacks = []
+        for (const cb of run) cb(0)
+      },
+    }
+  }
+  const crop = { x: 100, y: 50, width: 400, height: 300, scale: 4, baseWidth: 2000, baseHeight: 1500 }
+  const state = () => useStore.getState().mountFrames.m!
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.stubGlobal('devicePixelRatio', 1)
+    resetMountBridgeForTests()
+    useStore.setState({
+      mountFrames: { m: { ...emptyMountState('https://x.test/m'), capabilities: ['viewportCrop'] } },
+      selectedId: null,
+    })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps the old layout until a mount frame runs with the crop delivered, then moves right after it', () => {
+    const mount = mountWindow()
+    registerMountWindow('m', mount.win)
+    expect(setMountViewportCrop('m', crop)).toBe(true)
+    expect(state().appliedCrop).toBeNull()
+    expect(state().pendingCrop).toEqual(crop)
+    /* a frame that runs before the crop reaches the mount draws the old one */
+    mount.ask()
+    mount.frame()
+    expect(state().appliedCrop).toBeNull()
+    /* asked for before delivery, run after it: Compose composes the crop it holds when the frame runs */
+    mount.ask()
+    mount.deliver()
+    mount.frame()
+    expect(state().appliedCrop).toEqual(crop)
+    expect(state().pendingCrop).toBeNull()
+  })
+
+  it('moves the layout after CROP_HANDOVER_MAX_MS when the mount never draws', () => {
+    const mount = mountWindow()
+    registerMountWindow('m', mount.win)
+    setMountViewportCrop('m', crop)
+    vi.advanceTimersByTime(CROP_HANDOVER_MAX_MS - 1)
+    expect(state().appliedCrop).toBeNull()
+    vi.advanceTimersByTime(1)
+    expect(state().appliedCrop).toEqual(crop)
+    expect(state().pendingCrop).toBeNull()
+  })
+
+  it('shows the crop the mount drew while a newer one is still on its way', () => {
+    const mount = mountWindow()
+    registerMountWindow('m', mount.win)
+    setMountViewportCrop('m', crop)
+    mount.deliver()
+    const next = { ...crop, scale: 5 }
+    setMountViewportCrop('m', next)
+    mount.ask()
+    mount.frame()
+    expect(state().appliedCrop).toEqual(crop)
+    expect(state().pendingCrop).toEqual(next)
+    mount.deliver()
+    mount.ask()
+    mount.frame()
+    expect(state().appliedCrop).toEqual(next)
+    expect(state().pendingCrop).toBeNull()
+  })
+
+  it('moves at post time for a window it cannot watch (no requestAnimationFrame)', () => {
+    registerMountWindow('m', { postMessage: () => {} } as unknown as Window)
+    setMountViewportCrop('m', crop)
+    expect(state().appliedCrop).toEqual(crop)
+    expect(state().pendingCrop).toBeNull()
+  })
+
+  it('computes backing-buffer scale compensation including shadow-root canvases and DPR', () => {
+    expect(computeCanvasScaleCompensation(null)).toEqual({ x: 1, y: 1, canvas: null, bufW: 0, bufH: 0 })
+    const canvas = { isConnected: true, width: 800, height: 600, clientWidth: 600, clientHeight: 450 }
+    const shadow = { querySelector: (sel: string) => (sel === 'canvas' ? canvas : null), querySelectorAll: () => [] }
+    const doc = { querySelector: () => null, querySelectorAll: () => [{ shadowRoot: shadow }] }
+    const win = { document: doc, devicePixelRatio: 2 } as unknown as Window
+    /* 800/2 = 400 bufW vs 600 cssW => 400/600 = 2/3; 600/2 = 300 bufH vs 450 cssH => 2/3 */
+    const comp = computeCanvasScaleCompensation(win)
+    expect(comp.canvas).toBe(canvas)
+    expect(comp.bufW).toBe(400)
+    expect(comp.bufH).toBe(300)
+    expect(comp.x).toBeCloseTo(400 / 600, 6)
+    expect(comp.y).toBeCloseTo(300 / 450, 6)
+    /* matched within 1px returns 1 */
+    canvas.clientWidth = 401
+    canvas.clientHeight = 299
+    expect(computeCanvasScaleCompensation(win)).toMatchObject({ x: 1, y: 1 })
+  })
+
+  it('waits for canvas backing-buffer growth before posting a larger crop, with CROP_RESIZE_WAIT_MS fallback', () => {
+    const canvas = { isConnected: true, width: 375, height: 810, clientWidth: 375, clientHeight: 810 }
+    const doc = { querySelector: (sel: string) => (sel === 'canvas' ? canvas : null), querySelectorAll: () => [] }
+    const listeners: Listener[] = []
+    const posted: unknown[] = []
+    const callbacks: FrameRequestCallback[] = []
+    const w = {
+      document: doc,
+      devicePixelRatio: 1,
+      postMessage: (m: unknown) => posted.push(structuredClone(m)),
+      addEventListener: (type: string, fn: Listener) => {
+        if (type === 'message') listeners.push(fn)
+      },
+      requestAnimationFrame: (cb: FrameRequestCallback) => callbacks.push(cb),
+    } as unknown as Window
+    const syncSpy = vi.fn()
+    registerMountCanvasSync('m', syncSpy)
+    registerMountWindow('m', w)
+    /* RC-93: from 100% a crop goes out at once and the iframe does not grow first: uncropped, the mount lays its
+       screen out at its window size, so a grown iframe would relayout (and show) the uncropped screen bigger */
+    const near = { x: 0, y: 0, width: 375, height: 810, scale: 1, baseWidth: 375, baseHeight: 810 }
+    expect(setMountViewportCrop('m', near)).toBe(true)
+    expect(state().pendingCrop).toEqual(near)
+    expect(posted).toHaveLength(1)
+    for (const data of posted.splice(0)) for (const fn of listeners) fn({ data })
+    w.requestAnimationFrame(() => {})
+    for (const cb of callbacks.splice(0)) cb(0)
+    expect(state().appliedCrop).toEqual(near)
+    const big = { x: 0, y: 100, width: 375, height: 600, scale: 2, baseWidth: 375, baseHeight: 810 }
+    expect(setMountViewportCrop('m', big)).toBe(true)
+    /* pendingCrop grows the iframe immediately, while host:setViewportCrop waits for the canvas buffer */
+    expect(state().pendingCrop).toEqual(big)
+    expect(posted).toEqual([])
+    /* once the canvas backing buffer grows on the resize rAF, host:setViewportCrop is posted */
+    canvas.width = 750
+    canvas.height = 1200
+    w.requestAnimationFrame(() => {})
+    for (const cb of callbacks.splice(0)) cb(0)
+    expect(syncSpy).toHaveBeenCalled()
+    expect(posted).toHaveLength(1)
+    /* deliver + next mount draw settles appliedCrop */
+    for (const data of posted.splice(0)) for (const fn of listeners) fn({ data })
+    w.requestAnimationFrame(() => {})
+    for (const cb of callbacks.splice(0)) cb(0)
+    expect(state().appliedCrop).toEqual(big)
+    expect(state().pendingCrop).toBeNull()
+
+    /* if a newer larger crop's canvas never resizes, CROP_RESIZE_WAIT_MS posts it anyway */
+    const bigger = { x: 0, y: 150, width: 375, height: 500, scale: 3, baseWidth: 375, baseHeight: 810 }
+    setMountViewportCrop('m', bigger)
+    expect(posted).toEqual([])
+    vi.advanceTimersByTime(CROP_RESIZE_WAIT_MS - 1)
+    expect(posted).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(posted).toHaveLength(1)
+    /* shrinking or clearing to null posts immediately without waiting for canvas resize */
+    posted.length = 0
+    setMountViewportCrop('m', null)
+    expect(posted).toHaveLength(1)
+    /* RC-52 P1: a clear sizes the iframe to the frame at once (pendingClear), but the layout keeps the old crop's place
+       until a mount frame draws the clear on a canvas at its window size: the old picture never shows uncropped */
+    expect(state().pendingClear).toBe(true)
+    for (const data of posted.splice(0)) for (const fn of listeners) fn({ data })
+    expect(state().appliedCrop).not.toBeNull()
+    Object.assign(w, { innerWidth: 375, innerHeight: 810 })
+    w.requestAnimationFrame(() => {})
+    for (const cb of callbacks.splice(0)) cb(0)
+    expect(state().appliedCrop).not.toBeNull()
+    canvas.width = 375
+    canvas.height = 810
+    w.requestAnimationFrame(() => {})
+    for (const cb of callbacks.splice(0)) cb(0)
+    expect(state().appliedCrop).toBeNull()
+    expect(state().pendingCrop).toBeNull()
+    expect(state().pendingClear).toBe(false)
   })
 })

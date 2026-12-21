@@ -253,8 +253,146 @@
         selectedId = id
         post({ type: 'mount:selection', nodeId: id, node: id ? describe(id) : undefined })
       }
+      /* the crop this page has drawn and the host's frame count when it drew it: like a real async mount, a crop is
+         drawn in an animation frame the page asks for after a dispatcher hop, never in the message task itself.
+         With `?canvas=1`, the fixture also mounts a shadow-root `<canvas>` styled 100% x 100% whose backing buffer
+         resizes on the animation frame after `ResizeObserver`, reproducing the real canvas-vs-iframe resize timing. */
+      var canvasMode = new URLSearchParams(location.search).get('canvas') === '1'
+      /* RC-93: `&responsive=1` lays the uncropped screen out at the canvas size, like Compose (a 100 px landmark centred
+         pinned 50 px in from the bottom-right corner). After `holdDraws(all)` a crop draw (and with `all` a resize draw
+         too) waits until the test calls `stepDraws()`, which runs the held draws in one animation frame, so a test can
+         look at the screen between two mount frames. */
+      var responsive = new URLSearchParams(location.search).get('responsive') === '1'
+      /* RC-52 P1: `&syncresize=1` resizes the canvas and redraws in the resize callback itself, with no animation frame
+         after it, as the real Compose mount does */
+      var syncResize = new URLSearchParams(location.search).get('syncresize') === '1'
+      var held = null
+      var holdResize = false
+      window.holdDraws = function (all) {
+        held = []
+        holdResize = !!all
+      }
+      function nextDraw(fn, resize) {
+        if (held && (!resize || holdResize)) held.push(fn)
+        else requestAnimationFrame(fn)
+      }
+      window.stepDraws = function () {
+        var run = held.splice(0)
+        if (run.length)
+          requestAnimationFrame(function (t) {
+            run.forEach(function (fn) {
+              fn(t)
+            })
+          })
+        return run.length
+      }
+      var mountCanvas = null
+      var canvasNeedsResize = false
+      var canvasResizeQueued = false
+      var canvasPendingW = 0
+      var canvasPendingH = 0
+      function drawCanvas(crop) {
+        if (!mountCanvas) return
+        var dpr = Math.max(1, window.devicePixelRatio || 1)
+        if (canvasNeedsResize && canvasPendingW > 0 && canvasPendingH > 0) {
+          canvasNeedsResize = false
+          var bw = Math.max(1, Math.round(canvasPendingW * dpr))
+          var bh = Math.max(1, Math.round(canvasPendingH * dpr))
+          if (mountCanvas.width !== bw || mountCanvas.height !== bh) {
+            mountCanvas.width = bw
+            mountCanvas.height = bh
+          }
+        }
+        var ctx = mountCanvas.getContext('2d')
+        if (!ctx) return
+        var cw = mountCanvas.width
+        var ch = mountCanvas.height
+        if (responsive) {
+          var k = crop ? crop.scale * dpr : dpr
+          ctx.fillStyle = '#181a20'
+          ctx.fillRect(0, 0, cw, ch)
+          ctx.fillStyle = '#ff2222'
+          if (crop) {
+            var bw = crop.baseWidth || window.innerWidth
+            var bh = crop.baseHeight || window.innerHeight
+            ctx.fillRect((bw - 150 - crop.x) * k, (bh - 150 - crop.y) * k, 100 * k, 100 * k)
+          } else ctx.fillRect(cw - 150 * k, ch - 150 * k, 100 * k, 100 * k)
+          return
+        }
+        ctx.fillStyle = '#f6f5f8'
+        ctx.fillRect(0, 0, cw, ch)
+        if (crop) {
+          var s = crop.scale * dpr
+          var bx = -crop.x * s
+          var by = -crop.y * s
+          var fw = (crop.baseWidth || window.innerWidth) * s
+          var fh = (crop.baseHeight || window.innerHeight) * s
+          ctx.fillStyle = '#181a20'
+          ctx.fillRect(bx, by, fw, fh)
+          ctx.fillStyle = '#ff2222'
+          ctx.fillRect(bx + fw * 0.25, by + fh * 0.25, fw * 0.5, fh * 0.5)
+        } else {
+          ctx.fillStyle = '#181a20'
+          ctx.fillRect(0, 0, cw, ch)
+          ctx.fillStyle = '#ff2222'
+          ctx.fillRect(cw * 0.25, ch * 0.25, cw * 0.5, ch * 0.5)
+        }
+      }
+      if (canvasMode) {
+        document.documentElement.style.width = '100%'
+        document.documentElement.style.height = '100%'
+        document.body.style.width = '100%'
+        document.body.style.height = '100%'
+        document.body.style.overflow = 'hidden'
+        document.body.style.background = '#f6f5f8'
+        document.getElementById('root').style.display = 'none'
+        var vpHost = document.createElement('div')
+        vpHost.id = 'viewport'
+        vpHost.style.cssText = 'position:fixed;inset:0;width:100%;height:100%'
+        document.body.appendChild(vpHost)
+        var shadow = vpHost.attachShadow({ mode: 'open' })
+        mountCanvas = document.createElement('canvas')
+        mountCanvas.style.cssText = 'display:block;width:100%;height:100%'
+        var initDpr = Math.max(1, window.devicePixelRatio || 1)
+        mountCanvas.width = Math.max(1, Math.round((window.innerWidth || 400) * initDpr))
+        mountCanvas.height = Math.max(1, Math.round((window.innerHeight || 300) * initDpr))
+        shadow.appendChild(mountCanvas)
+        window.__fixtureCanvas = mountCanvas
+        drawCanvas(null)
+        if (typeof ResizeObserver === 'function') {
+          new ResizeObserver(function (entries) {
+            var r = entries[0] && entries[0].contentRect
+            if (!r || r.width <= 0 || r.height <= 0) return
+            canvasPendingW = r.width
+            canvasPendingH = r.height
+            canvasNeedsResize = true
+            var resizeDraw = function () {
+              canvasResizeQueued = false
+              var active = window.wantCrop !== undefined ? window.wantCrop : window.drawnCrop
+              window.drawnCrop = active
+              window.drawnAtFrame = window.parent.frameCount === undefined ? -1 : window.parent.frameCount
+              drawCanvas(active)
+            }
+            if (syncResize) return resizeDraw()
+            if (canvasResizeQueued) return
+            canvasResizeQueued = true
+            nextDraw(resizeDraw, true)
+          }).observe(vpHost)
+        }
+      }
+      window.drawnCrop = null
+      window.drawnAtFrame = -1
       window.addEventListener('message', function (ev) {
         var m = ev.data
+        if (m && m.fixtureHop === 'crop') {
+          var want = window.wantCrop
+          nextDraw(function () {
+            window.drawnCrop = want
+            window.drawnAtFrame = window.parent.frameCount === undefined ? -1 : window.parent.frameCount
+            drawCanvas(want)
+          })
+          return
+        }
         if (!m || m.protocol !== P) return
         if (m.type === 'host:requestTree') post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
         else if (m.type === 'host:reorderStack' && m.nodeId === 'title') {
@@ -412,6 +550,8 @@
         } else if (m.type === 'host:captureSnapshot') {
           window.captures = (window.captures || 0) + 1
           window.wireLog.push({ type: 'captureSnapshot' })
+          /* `nosnap`: the capture never answers, as while a heavy screen is still loading (RC-52) */
+          if (new URLSearchParams(location.search).has('nosnap')) return
           /* a 1x1 PNG */
           post({
             type: 'mount:snapshot',
@@ -424,6 +564,8 @@
           /* what the host asked this mount to draw, in order: a test reads it from the iframe's window */
           window.cropLog.push(m)
           window.wireLog.push({ type: 'setViewportCrop', crop: m.crop })
+          window.wantCrop = m.crop
+          window.postMessage({ fixtureHop: 'crop' }, '*')
         } else if (m.type === 'host:setPlayback') {
           window.lastPlayback = m
           window.playbackLog = (window.playbackLog || []).concat([m])

@@ -155,7 +155,16 @@ export function PrototypePlayer({
   const [mountMode, setMountMode] = useState<PreviewMode>('interact')
   const [formFactor, setFormFactor] = useState<string | null>(null)
   const [controlsEl, setControlsEl] = useState<HTMLDivElement | null>(null)
+  const [controlsHeight, setControlsHeight] = useState(0)
   const [sideEl, setSideEl] = useState<HTMLDivElement | null>(null)
+  useLayoutEffect(() => {
+    if (!controlsEl) return
+    const measure = () => setControlsHeight(controlsEl.offsetHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(controlsEl)
+    return () => observer.disconnect()
+  }, [controlsEl])
 
   const [scaling, setScalingState] = useState(readProtoScaling)
   const setScaling = (next: ProtoScaling) => {
@@ -427,11 +436,15 @@ export function PrototypePlayer({
     setMountMode('interact')
   }
   const sideOpen = commentsOpen || (shownMount && mountMode === 'inspect')
+  const mountBottomInset = Math.max(
+    CHROME_BOTTOM,
+    controlsEl && controlsHeight > 0 ? Math.ceil(controlsHeight) + 20 : 0,
+  )
   /* the screen fits the room the bars and the side column leave it */
   const insets = {
     /* the top pill sits in a corner: a centred screen only steps below it when the side column is open */
     top: sideOpen ? CHROME_TOP : shownMount ? 16 : 0,
-    bottom: shownMount ? CHROME_BOTTOM : 0,
+    bottom: shownMount ? mountBottomInset : 0,
     right: sideOpen ? SIDE_WIDTH + 24 : 0,
   }
   const screenViewport = {
