@@ -320,6 +320,116 @@ describe.skipIf(!findBrowserPath())('prototype player comments', { timeout: 30_0
   /* Add comment pressed the way Safari presses a button: the focus stays where it was, here inside the screen */
   const placeKeepingFocus = () => page.$eval('[data-proto-comment-add]', (el) => (el as HTMLElement).click())
 
+  /* A click the browser routes to the screen itself, as an out-of-process screen gets one when the browser hit-tests
+     by the placement it last drew: the whole pointer sequence at the control, run by the screen as soon as it gets
+     there after what the player has already sent it, with no wait for the screen to act on any of it. (DevTools'
+     own calls into the screen jump ahead of those messages, which no input does.) */
+  const routeClicks = (frame: PuppeteerFrame) =>
+    frame.evaluate(() =>
+      window.addEventListener('message', (ev) => {
+        const selector = (ev.data as { clickAt?: string } | null)?.clickAt
+        const el = selector && document.querySelector(selector)
+        if (!el) return
+        const r = el.getBoundingClientRect()
+        const at = { bubbles: true, cancelable: true, composed: true, detail: 1, clientX: r.x + 10, clientY: r.y + 10 }
+        for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup'])
+          el.dispatchEvent(type.startsWith('pointer') ? new PointerEvent(type, at) : new MouseEvent(type, at))
+        el.dispatchEvent(new MouseEvent('click', at))
+      }),
+    )
+  const clickInScreen = (selector: string) =>
+    page.$eval(
+      'iframe[data-doop-proto-frame="form"]',
+      (el, clickAt) => (el as HTMLIFrameElement).contentWindow!.postMessage({ clickAt }, '*'),
+      selector,
+    )
+  const writeAndPost = async (text: string) => {
+    await (await composer())!.type(text)
+    await (await post())!.click()
+    await page.waitForFunction(() => !document.querySelector('[data-proto-comments] textarea'))
+  }
+
+  it('places from a click the screen itself gets as placement starts: one composer at the control, no activation', async () => {
+    const { content, checked, composers } = await playForm()
+    await routeClicks(content)
+    for (const selector of ['#agree', '#go']) {
+      await (await page.waitForSelector('[data-proto-comment-add]'))!.click()
+      /* at once: no wait for the screen to hear that a comment is placed */
+      await clickInScreen(selector)
+      await composer()
+      await settle()
+      expect(await checked()).toBe(false)
+      expect(await current()).toBe('FORM')
+      expect(await composers()).toBe(1)
+      await writeAndPost(selector)
+    }
+    expect(posted.map((p) => p.body.selector)).toEqual(['#agree', '#go'])
+  })
+
+  it('places from a click past the shield on a late screen: one composer at the control, no activation', async () => {
+    const { content, agree, pay, checked, composers } = await playForm()
+    await recordSwitches(content)
+    for (const at of [agree, pay]) {
+      await (await page.waitForSelector('[data-proto-comment-add]'))!.click()
+      await page.waitForSelector('[data-proto-comment-shield]')
+      await unhear(content)
+      await page.$eval('[data-proto-comment-shield]', (el) => ((el as HTMLElement).style.pointerEvents = 'none'))
+      await page.mouse.click(...at)
+      await composer()
+      await settle()
+      expect(await checked()).toBe(false)
+      expect(await current()).toBe('FORM')
+      expect(await composers()).toBe(1)
+      await writeAndPost('past the shield')
+    }
+    expect(posted.map((p) => p.body.selector)).toEqual(['#agree', '#go'])
+  })
+
+  it('hands the first click after Cancel or Escape to the screen, even one the browser routes by the old placement', async () => {
+    const { content, agree, pay, checked } = await playForm()
+    const frameSel = 'iframe[data-doop-proto-frame="form"]'
+    const exits = [() => page.click('[data-proto-comment-placing] button'), () => page.keyboard.press('Escape')]
+    await routeClicks(content)
+    let want = false
+    for (const exit of exits) {
+      await (await page.waitForSelector('[data-proto-comment-add]'))!.click()
+      await page.waitForSelector('[data-proto-comment-shield]')
+      await exit()
+      await page.waitForFunction(() => !document.querySelector('[data-proto-comment-shield]'))
+      /* the screen still inert as the browser saw it: the click meets the box around it */
+      await page.$eval(frameSel, (el) => ((el as HTMLIFrameElement).inert = true))
+      await page.mouse.click(...agree)
+      await page.$eval(frameSel, (el) => ((el as HTMLIFrameElement).inert = false))
+      want = !want
+      await content.waitForFunction(
+        (w) => (document.querySelector('#agree') as HTMLInputElement).checked === w,
+        {},
+        want,
+      )
+      /* the screen not yet told placement ended: the click it gets goes back to its control */
+      await content.evaluate(() =>
+        window.dispatchEvent(
+          new MessageEvent('message', { data: { type: 'doop:proto', on: false, pick: true }, source: parent }),
+        ),
+      )
+      await clickInScreen('#agree')
+      want = !want
+      await content.waitForFunction(
+        (w) => (document.querySelector('#agree') as HTMLInputElement).checked === w,
+        {},
+        want,
+      )
+      /* and then it hears */
+      await content.evaluate(() =>
+        window.dispatchEvent(new MessageEvent('message', { data: { type: 'doop:proto', on: true }, source: parent })),
+      )
+    }
+    expect(await checked()).toBe(want)
+    await page.$eval(frameSel, (el) => ((el as HTMLIFrameElement).inert = true))
+    await page.mouse.click(...pay)
+    await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'DETAIL')
+  })
+
   it('keeps Space and Enter on a control focused in the screen from acting while a comment is placed', async () => {
     const { content, checked, composers } = await playForm()
     await recordSwitches(content)

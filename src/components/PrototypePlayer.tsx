@@ -1,13 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type Dispatch,
-  type SetStateAction,
-} from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { MountPreview, type MountLiveState, type PreviewMode } from './MountPreview'
 import { detectMountUrl } from '../lib/neutralMountBridge'
 import type { ElementComment, Frame } from '../../shared/types'
@@ -165,8 +156,6 @@ export function PrototypePlayer({
   const commentsButton = useRef<HTMLButtonElement>(null)
   const comments = useStore((s) => s.comments)
   const canComment = useStore(canCommentOpenCanvas)
-  /* a new comment: 'place' while the next click on the screen picks its anchor (that click never reaches the
-     prototype), then the anchor it was given while it is written */
   const [newComment, setNewComment] = useState<NewComment>(null)
   /* a mounted screen's preview: Interact or Inspect, and the size it is laid out at (this player only) */
   const [mountMode, setMountMode] = useState<PreviewMode>('interact')
@@ -457,8 +446,7 @@ export function PrototypePlayer({
     setNewComment(null)
   }
   const sideOpen = commentsOpen || (shownMount && mountMode === 'inspect')
-  /* a phone-width player has no room beside the screen: the side column floats over it instead, and while a comment
-     is placed the panel shrinks to a bar under the screen, so it covers none of it */
+  /* a phone-width player: the side column floats over the screen, and is a bar under it while a comment is placed */
   const sideFloats = viewport.w < SIDE_WIDTH * 2
   const placeBar = commentsOpen && sideFloats && newComment === 'place'
   const mountBottomInset = Math.max(
@@ -720,8 +708,7 @@ const PLACE_BAR = 64
 /** a new comment: 'place' while the next click on the screen picks its anchor, then the anchor it is written at */
 type NewComment = 'place' | { frameId: string; hit: CommentAnchorHit } | null
 
-/** The open threads on the screen on show, beside it: opened and closed from the player's Comments button.
- *  A commenter adds one here: Add comment, a click on the screen for its anchor, then the composer. */
+/** The open threads on the screen on show, beside it: opened and closed from the player's Comments button. */
 function ProtoComments({
   frameId,
   comments,
@@ -738,7 +725,7 @@ function ProtoComments({
   /** only the placing hint and its Cancel */
   compact: boolean
   newComment: NewComment
-  onNewComment: Dispatch<SetStateAction<NewComment>>
+  onNewComment: (next: NewComment | ((pending: NewComment) => NewComment)) => void
   onClose: () => void
 }) {
   const t = useT()
@@ -994,8 +981,7 @@ function ProtoScreen({
   /* the click a comment is being placed at, while the runtime is asked what lies under it */
   const commentProbe = useRef<{ reqId: string; point: { x: number; y: number } } | null>(null)
   const picking = !!onCommentPick
-  /* an HTML screen's pins: each open thread's element found again by its id (a scroll inside the screen moves it,
-     so it is looked up again while pins show); a thread on the frame keeps its point, a lost element has none */
+  /* an HTML screen's pins: elements looked up by id again while shown (a scroll moves them); frame threads keep x, y */
   const allComments = mount?.comments ?? NO_COMMENTS
   const pinned = allComments.filter((c) => c.frameId === frame?.id && !c.parentId && !c.resolvedAt)
   const [pinRects, setPinRects] = useState<Record<string, Rect | null>>({})
@@ -1035,6 +1021,12 @@ function ProtoScreen({
         latest.current.onCommentPick?.(
           picked.hit ? { ...picked.hit, point: asked.point } : frameCommentAnchor(asked.point),
         )
+      } else if (data.type === 'doop:proto-pick') {
+        /* a click the screen got itself: placed while a comment is, else handed back to the screen */
+        const { x = 0, y = 0, hit } = data as { x?: number; y?: number; hit?: Omit<CommentAnchorHit, 'point'> | null }
+        const pick = latest.current.onCommentPick
+        if (!pick) win.postMessage({ type: 'doop:proto-replay', x, y }, '*')
+        else pick(hit ? { ...hit, point: { x, y } } : frameCommentAnchor({ x, y }))
       } else if (data.type === 'doop:proto-result') {
         if (data.reqId === focusOnSwitch.current) {
           focusOnSwitch.current = null
@@ -1069,7 +1061,7 @@ function ProtoScreen({
     return () => window.clearInterval(timer)
   }, [shown, pinTargets, html])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const iframe = iframeRef.current
     if (!shown || !iframe) return
     const reqId = `proto-switch-${++switchRequests}`
@@ -1082,13 +1074,11 @@ function ProtoScreen({
     const focused = document.activeElement
     const takesFocus = interactive && ((screenHasFocus() && focused !== iframe) || latest.current.takeFocus())
     focusOnSwitch.current = takesFocus ? reqId : null
-    iframe.contentWindow?.postMessage({ type: 'doop:proto', on: interactive, reqId }, '*')
-  }, [shown, interactive])
+    iframe.contentWindow?.postMessage({ type: 'doop:proto', on: interactive, pick: picking, reqId }, '*')
+  }, [shown, interactive, picking])
 
-  /* While a comment is placed the shield takes every pointer; the screen takes no keys either. A screen hears that it
-     is switched off a moment late, and its native controls never ask: Space on a checkbox it still holds the focus
-     of (Safari leaves the focus there when Add comment is pressed) would toggle it, and Tab would walk into it. So
-     it goes inert and the focus moves to the shield, in the commit that shows the shield, and both end with it. */
+  /* While a comment is placed the screen takes no keys (Space on a checkbox it kept the focus of would toggle it): it
+     goes inert and the focus moves to the shield, in the commit that shows the shield, and both end with it. */
   const shieldRef = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const iframe = iframeRef.current
@@ -1132,7 +1122,20 @@ function ProtoScreen({
     )
   }
   return (
-    <div className="relative overflow-hidden bg-white" style={box}>
+    <div
+      className="relative overflow-hidden bg-white"
+      style={box}
+      /* the shield's click, or one a browser gave the box of an inert screen: probed while placing, else replayed */
+      onClick={(e) => {
+        const r = e.currentTarget.getBoundingClientRect()
+        const point = { x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale }
+        const win = iframeRef.current?.contentWindow
+        if (!latest.current.onCommentPick) return win?.postMessage({ type: 'doop:proto-replay', ...point }, '*')
+        const reqId = `proto-comment-${++probeRequests}`
+        commentProbe.current = { reqId, point }
+        win?.postMessage({ type: 'doop:probe', ...point, reqId }, '*')
+      }}
+    >
       <iframe
         ref={iframeRef}
         className="block border-none bg-white"
@@ -1171,13 +1174,6 @@ function ProtoScreen({
           tabIndex={-1}
           className="absolute inset-0 cursor-crosshair outline-none"
           data-proto-comment-shield=""
-          onClick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect()
-            const point = { x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale }
-            const reqId = `proto-comment-${++probeRequests}`
-            commentProbe.current = { reqId, point }
-            iframeRef.current?.contentWindow?.postMessage({ type: 'doop:probe', ...point, reqId }, '*')
-          }}
         />
       )}
     </div>
