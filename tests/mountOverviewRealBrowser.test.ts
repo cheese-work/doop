@@ -35,6 +35,9 @@ describe.skipIf(!UPSTREAM || !findBrowserPath())('RC-290 real SA004 Compose jour
       const opening = await page.evaluate(() => window.canvasPageHarness.viewport())
       const pictures = await settled(page, 120_000)
       const report: Record<string, unknown> = { count, openingZoom: opening.zoom, allPicturesMs: Date.now() - t0 }
+      /* DOOP_RC290_CAPTURE names a directory for what the person sees: the opening overview, then the live 40% view */
+      const capture = process.env.DOOP_RC290_CAPTURE
+      if (capture) await page.screenshot({ path: `${capture}/rc290-${count}-opening.png` })
       /* control: the same pan over pictures only, so the live numbers below can be read against this machine */
       const control = [
         ...(await page.evaluate(() => window.canvasPageHarness.pan(-4, 60))),
@@ -54,6 +57,7 @@ describe.skipIf(!UPSTREAM || !findBrowserPath())('RC-290 real SA004 Compose jour
         if ((await surfaces(page)).every((x) => !x.iframe || x.state === 'live')) allLiveMs = Date.now() - t40
         else await new Promise((r) => setTimeout(r, 100))
       }
+      if (capture) await page.screenshot({ path: `${capture}/rc290-${count}-40.png` })
       /* first tap on the focused live screen: the frame and a layer inside it are picked */
       const b = (await (await page.$('[data-mount-surface="Home"]'))!.boundingBox())!
       const tapAt = Date.now()
