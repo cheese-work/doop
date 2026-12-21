@@ -726,6 +726,52 @@ describe('store + bridge', () => {
     })
   })
 
+  it('P1 r4: Undo overtakes a stack change with no tree after it: the mount is asked for one and the chip comes back', () => {
+    const d3 = {
+      id: 'd3',
+      catalogId: 'compose.padding',
+      name: 'padding',
+      category: 'standard' as const,
+      args: {},
+      enabled: true,
+      editable: true,
+      preview: true,
+    }
+    const stack = () => useStore.getState().mountFrames.f1!.nodes[0]!.stack
+    const asked = () => post.mock.calls.map(([m]) => (m as { type: string }).type)
+    const added = (revision: number) =>
+      applyMountMessage('f1', { type: 'mount:tree', revision, nodes: [node({ stack: [d3], stackUndo: 1 })] })
+    useStore.getState().patchMountFrame('f1', { selectedId: 'n1' })
+    for (const [edit, shown] of [
+      [() => toggleMountStackItem('f1', 'n1', 'd3', false), [{ ...d3, enabled: false }]],
+      [() => removeMountStackItem('f1', 'n1', 'd3'), []],
+    ] as const) {
+      added(1)
+      expect(edit()).toBe(true)
+      expect(stack()).toEqual(shown)
+      post.mockClear()
+      /* Undo before the mount's next frame: it applies the change and takes it back, so the frame ends as it was and no tree comes */
+      expect(undoMountStack('f1', 'n1')).toBe(true)
+      expect(asked()).toEqual(['host:undoStack', 'host:requestTree'])
+      added(1) // the answer to that request: the same revision, unchanged
+      expect(stack()).toEqual([d3])
+      expect(useStore.getState().mountFrames.f1!.selectedNode?.stack).toEqual([d3])
+    }
+    // control: an ordinary Undo after the change's tree arrived asks for nothing more, since the mount sends its own tree
+    added(2)
+    expect(toggleMountStackItem('f1', 'n1', 'd3', false)).toBe(true)
+    applyMountMessage('f1', {
+      type: 'mount:tree',
+      revision: 3,
+      nodes: [node({ stack: [{ ...d3, enabled: false }], stackUndo: 2 })],
+    })
+    post.mockClear()
+    expect(undoMountStack('f1', 'n1')).toBe(true)
+    expect(asked()).toEqual(['host:undoStack'])
+    added(4)
+    expect(stack()).toEqual([d3])
+  })
+
   it('refuses a Design edit or reset from a view-only visitor without reaching the mount (RC-195)', () => {
     applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [node()] })
     const canvas = useStore.getState().canvas
