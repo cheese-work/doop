@@ -7,14 +7,15 @@ import { pagePerTest, serveBuilt, type BuiltServer } from './browser'
 import { freePort, startServer, type Server } from './harness'
 
 /**
- * RC-199 real path: the real canvas page, server and Inspector against a live Cooper sandbox mount (Erus cooper-sandbox with
- * Code drafts). From D7's Code tab an editor changes its Day(...) entry and Applies: the mount's pixels and D7's Design height
- * change and the status reads Applied; an edit that needs a build is refused with the mount's reason; Reset brings the original
- * pixels back. Runs when `DOOP_CODE_DRAFT_UPSTREAM_URL` points at that mount upstream (skipped in CI, like
- * `mountRealComposeBrowser.test.ts`); `DOOP_CODE_DRAFT_OUT` keeps the 1440 and 390 captures.
+ * RC-199 real path: the real canvas page, server and Inspector against a live Compose sandbox mount that serves Code drafts.
+ * From D7's Code tab an editor changes its Day(...) entry and Applies: the mount's pixels and D7's Design height change and
+ * the status reads Applied; an edit that needs a build is refused with the mount's reason; Reset brings the original pixels
+ * back; then the same Apply and Reset from the phone's Inspector sheet. Runs when `DOOP_CODE_DRAFT_UPSTREAM_URL` points at
+ * that mount upstream (skipped in CI, like `mountRealComposeBrowser.test.ts`); `DOOP_CODE_DRAFT_MOUNT` names its mount path
+ * and `DOOP_CODE_DRAFT_OUT` keeps the 1440 and 390 captures.
  */
 const UPSTREAM = process.env.DOOP_CODE_DRAFT_UPSTREAM_URL?.trim()
-const MOUNT = '/api/mounts/apps/cooper-sandbox/rc199-proof/?screen=DailyCheckin'
+const MOUNT = process.env.DOOP_CODE_DRAFT_MOUNT?.trim() || '/api/mounts/apps/sandbox/rc199-proof/?screen=DailyCheckin'
 const OUT = process.env.DOOP_CODE_DRAFT_OUT?.trim()
 const D7 = 'DailyCheckin.D7'
 const D7_ARGS = 'badge = "x7", gold = true, ring = true'
