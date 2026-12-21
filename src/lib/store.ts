@@ -1,4 +1,6 @@
 import { create } from 'zustand'
+import { readPanelPrefs, writePanelPref } from './panelPrefs'
+import { readMountInspectorTab, writeMountInspectorTab, type MountInspectorTab } from './mountInspectorView'
 import { trimComments } from '../../shared/comments'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { openingPageId } from './pageLink'
@@ -27,6 +29,9 @@ import { setOutlines } from './frameBridge'
 import { readViewOptions, writeViewOptions, type ViewOption, type ViewOptions } from './viewOptions'
 import type { ThemeMode, TokenPayload } from './externalRendererContract'
 import type { ExternalRendererFrameState } from './externalRendererUi'
+import type { MountFrameState } from './neutralMountBridge'
+import type { AnnotationGesture } from './mountAnnotations'
+import { withMountSession } from '../../shared/mountSession'
 
 export type ExternalRendererStatus =
   'idle' | 'loading_catalog' | 'connecting' | 'connected' | 'stale' | 'error' | 'unavailable'
@@ -47,7 +52,7 @@ export type ComposerSend =
   | { canvasId: string; status: 'sent'; at: number }
   | { canvasId: string; status: 'error'; message: string; at: number }
 
-interface State {
+export interface State {
   canvas: Canvas | null
   presences: Record<string, Presence>
   cursors: Record<string, { x: number; y: number }>
@@ -107,12 +112,20 @@ interface State {
    *  holds it, in world px — CanvasComments draws the ghost there, above
    *  every frame, while the pin itself hides */
   commentDrag: { id: string; x: number; y: number } | null
+  /** a rectangle drawn over a mount frame (CanvasDrawing) asking that frame to open its annotation composer */
+  mountAnnotationRequest: { frameId: string; gesture: AnnotationGesture } | null
+  /** the mount frame holding an unsent annotation note (active, or set aside behind a thread or a
+   *  deselect). One note at a time: a gesture on any other frame brings this one back instead. */
+  heldDraftFrameId: string | null
   /** the element properties panel is showing — opened by a pick (a click on
    *  the frame surface or a Layers row), it then follows whatever element is
    *  selected until it is closed */
   elementPanelOpen: boolean
   /** the Layers rail is showing (desktop); the choice sticks across visits */
   layersOpen: boolean
+  inspectorHidden: boolean
+  /** active Design | Code tab for mounted frame & node inspectors, persisted across reopen */
+  mountInspectorTab: MountInspectorTab
   /** which face the Layers panel shows: the layer tree, or the design tokens */
   layersTab: 'layers' | 'components' | 'tokens'
   /** ⌘. — every panel and toolbar is off screen, leaving only the canvas.
@@ -133,9 +146,18 @@ interface State {
   selectedGuideId: string | null
   /** ⌘Y — frames drawn as outlines, fills off; nothing is saved */
   outlines: boolean
+  /** the Insert Mounted Screen picker (CHE-12926) is open */
+  mountPickerOpen: boolean
+  /** the External Renderer dialog is open: asked for from the bar, the phone's actions sheet or a mounted frame's
+   *  render source */
+  externalRendererOpen: boolean
   /** ⌥L asks the Layers panel to fold every row; it watches the stamp */
   layersCollapseAt: number
   connected: boolean
+  /** which room join this page's socket is in: 0 until the server's `init` for it, a new number on every join after.
+   *  The server drops what a socket sends before its join is done, so room state that must reach it (a mount's
+   *  session) waits for this, not for `connected` */
+  roomJoin: number
   /** the join for the current canvasId was refused: no such canvas (deleted,
    *  or the id in the URL was never one) — CanvasPage shows a not-found
    *  screen instead of an unusable, unresponsive canvas UI */
@@ -155,6 +177,8 @@ interface State {
   externalRendererTokens: TokenPayload | null
   /** Active Android UI night mode for external renderer previews and tokens. */
   externalRendererThemeModeValue: ThemeMode
+  /** per-frame state of a neutral extension mount, keyed by frame id */
+  mountFrames: Record<string, MountFrameState>
   externalRendererStatus: ExternalRendererStatus
   externalRendererMessage: string | null
   externalRendererFrameId: string | null
@@ -172,7 +196,14 @@ interface State {
   allowanceVersion: number
   /** a request for the Stage to glide the camera to a frame — the prompt bar
    *  raises it so a first deliverable streams in on-screen, never off-canvas */
-  flyTo: { frameId: string; at: number } | { point: { x: number; y: number }; at: number } | null
+  flyTo:
+    | { frameId: string; at: number; focus?: boolean }
+    | { point: { x: number; y: number }; at: number }
+    | { view: Viewport; at: number }
+    | null
+  /** a Focus onto the frame showing the same screen (src/lib/mountScreens.ts) left the camera somewhere else:
+   *  where it was, for the Back chip */
+  screenBack: { view: Viewport; fromFrameId: string; toFrameId: string } | null
   /** a request for the frame holding this comment thread to open its pin —
    *  the Comments panel raises it; the FrameView that owns the root consumes it */
   threadRequest: { id: string; at: number } | null
@@ -195,6 +226,7 @@ interface State {
   setPageBackgroundLocal(pageId: string, background: string | null): void
   setCanvas(c: Canvas | null): void
   setConnected(v: boolean): void
+  setRoomJoin(v: number): void
   setCanvasNotFound(v: boolean): void
   setSignInRequired(v: boolean): void
   setUpdateReady(v: boolean): void
@@ -204,6 +236,8 @@ interface State {
   setCursor(clientId: string, x: number, y: number): void
   setEditing(clientId: string, frameId: string | null): void
   setPeerViewport(clientId: string, viewport: PeerViewport): void
+  /** a peer's mount frame reported a new interaction session (shared/mountSession.ts); `null` drops it */
+  setPeerMountSession(clientId: string, frameId: string, session: string | null): void
   /** start (clientId) or stop (null) following a peer's camera */
   setFollowing(clientId: string | null): void
   /** camera write that keeps the follow alive — only the follow loop uses it */
@@ -246,8 +280,14 @@ interface State {
   setLimitWall(v: boolean): void
   allowanceChanged(): void
   requestFlyTo(frameId: string): void
+  /** glide and zoom to frame one frame at ~78% of the open height (Layers click, frame-header double-click) */
+  requestFocusFrame(frameId: string): void
   /** glide the camera to a world point at the current zoom (a peer's cursor) */
   requestFlyToPoint(x: number, y: number): void
+  /** glide to the frame `toFrameId` shows the same screen as `fromFrameId`, keeping the camera for Back */
+  focusSameScreen(fromFrameId: string, toFrameId: string): void
+  /** glide back to where the camera was before that Focus, or just drop the chip */
+  screenFocusBack(glide: boolean): void
   /** open the pin of this comment thread on its frame (the Comments panel) */
   requestOpenThread(commentId: string): void
   /** the owning frame has opened the thread */
@@ -276,6 +316,15 @@ interface State {
   setSelectedElement(el: { frameId: string; selector: string } | null): void
   setHoveredLayer(el: { frameId: string; selector: string } | null): void
   setCommentDrag(drag: { id: string; x: number; y: number } | null): void
+  requestMountAnnotation(request: { frameId: string; gesture: AnnotationGesture } | null): void
+  /** a frame reports that it holds (or no longer holds) an unsent annotation note */
+  setHeldDraft(frameId: string, held: boolean): void
+  /** true when another frame holds an unsent note; that frame is selected again so the note is in
+   *  front of the designer, and the caller drops its gesture */
+  refocusHeldDraft(forFrameId: string): boolean
+  /** true while any frame, this one included, holds an unsent note: a way to start another note
+   *  (a frame title) is closed. Another holder is selected again so its note is in front. */
+  draftHeldFor(forFrameId: string): boolean
   /** an element picked by the user — on the frame surface or in the Layers
    *  rail: selects it and opens its properties panel; picking nothing clears
    *  the selection and closes the panel */
@@ -288,6 +337,8 @@ interface State {
   pickElements(frameId: string, selectors: string[]): void
   setElementPanelOpen(v: boolean): void
   setLayersOpen(v: boolean): void
+  setInspectorHidden(v: boolean): void
+  setMountInspectorTab(tab: MountInspectorTab): void
   setLayersTab(tab: 'layers' | 'components' | 'tokens'): void
   toggleUiHidden(): void
   setPrototypeMode(on: boolean): void
@@ -296,12 +347,16 @@ interface State {
   toggleRulers(): void
   toggleViewOption(name: ViewOption): void
   toggleOutlines(): void
+  setMountPickerOpen(open: boolean): void
+  setExternalRendererOpen(open: boolean): void
   requestCollapseLayers(): void
   selectGuide(id: string | null): void
   /** add or move (guide set) or remove (null) a ruler guide on the open canvas */
   setGuideLocal(id: string, guide: CanvasGuide | null): void
   flash(frameId: string, color: string): void
   setStream(frameId: string, actor: { name: string; color: string } | null): void
+  setMountFrame(frameId: string, state: MountFrameState | null): void
+  patchMountFrame(frameId: string, patch: Partial<MountFrameState>): void
   externalRendererFrames(): Record<string, ExternalRendererFrameState>
   externalRendererThemeMode(): ThemeMode
   setExternalRendererConnectionState(
@@ -323,6 +378,8 @@ const RULERS_KEY = 'doop:rulers'
 const BUSY_NOTICE_MAX_MS = 5 * 60_000
 
 function readLayersOpen(): boolean {
+  const pref = readPanelPrefs().layers
+  if (pref !== undefined) return pref
   try {
     return localStorage.getItem(LAYERS_OPEN_KEY) !== '0'
   } catch {
@@ -354,6 +411,7 @@ export const useStore = create<State>((set, get) => ({
   limitWall: false,
   allowanceVersion: 0,
   flyTo: null,
+  screenBack: null,
   threadRequest: null,
   composerFocusAt: 0,
   composerDrafts: {},
@@ -371,8 +429,13 @@ export const useStore = create<State>((set, get) => ({
   selectedElements: [],
   hoveredLayer: null,
   commentDrag: null,
+  mountAnnotationRequest: null,
+  heldDraftFrameId: null,
   elementPanelOpen: false,
   layersOpen: readLayersOpen(),
+  /** the person hid the Inspector: selecting something does not bring it back (kept across reloads) */
+  inspectorHidden: readPanelPrefs().inspector === false,
+  mountInspectorTab: readMountInspectorTab(),
   layersTab: 'layers',
   uiHidden: false,
   prototypeMode: false,
@@ -382,8 +445,11 @@ export const useStore = create<State>((set, get) => ({
   viewOptions: readViewOptions(),
   selectedGuideId: null,
   outlines: false,
+  mountPickerOpen: false,
+  externalRendererOpen: false,
   layersCollapseAt: 0,
   connected: false,
+  roomJoin: 0,
   canvasNotFound: false,
   signInRequired: false,
   updateReady: false,
@@ -393,6 +459,7 @@ export const useStore = create<State>((set, get) => ({
   externalRendererFramesById: {},
   externalRendererTokens: null,
   externalRendererThemeModeValue: 'light',
+  mountFrames: {},
   externalRendererStatus: 'idle',
   externalRendererMessage: null,
   externalRendererFrameId: null,
@@ -412,7 +479,10 @@ export const useStore = create<State>((set, get) => ({
         externalRendererFramesById: sameCanvas ? s.externalRendererFramesById : {},
         externalRendererTokens: sameCanvas ? s.externalRendererTokens : null,
         externalRendererThemeModeValue: sameCanvas ? s.externalRendererThemeModeValue : 'light',
+        mountFrames: sameCanvas ? s.mountFrames : {},
         externalRendererStatus: sameCanvas ? s.externalRendererStatus : 'idle',
+        externalRendererOpen: sameCanvas ? s.externalRendererOpen : false,
+        screenBack: sameCanvas ? s.screenBack : null,
         externalRendererMessage: sameCanvas ? s.externalRendererMessage : null,
         externalRendererFrameId: sameCanvas ? s.externalRendererFrameId : null,
         externalRendererFrameIds: sameCanvas ? s.externalRendererFrameIds : [],
@@ -481,6 +551,7 @@ export const useStore = create<State>((set, get) => ({
       }
     }),
   setConnected: (connected) => set({ connected }),
+  setRoomJoin: (roomJoin) => set({ roomJoin }),
   setCanvasNotFound: (canvasNotFound) => set({ canvasNotFound }),
   setSignInRequired: (signInRequired) => set({ signInRequired }),
   setUpdateReady: (updateReady) => set({ updateReady }),
@@ -509,6 +580,17 @@ export const useStore = create<State>((set, get) => ({
     }),
   setPeerViewport: (clientId, viewport) =>
     set((s) => (s.presences[clientId] ? { peerViewports: { ...s.peerViewports, [clientId]: viewport } } : {})),
+  setPeerMountSession: (clientId, frameId, session) =>
+    set((s) => {
+      const p = s.presences[clientId]
+      if (!p) return {}
+      return {
+        presences: {
+          ...s.presences,
+          [clientId]: { ...p, mountSessions: withMountSession(p.mountSessions, frameId, session) },
+        },
+      }
+    }),
   setFollowing: (following) => {
     const pageId = following ? get().peerViewports[following]?.pageId : undefined
     if (pageId) get().setActivePage(pageId)
@@ -674,7 +756,25 @@ export const useStore = create<State>((set, get) => ({
     if (frame && s.canvas) s.setActivePage(framePageId(s.canvas, frame))
     set({ flyTo: { frameId, at: Date.now() } })
   },
+  requestFocusFrame: (frameId) => {
+    const s = get()
+    const frame = s.canvas?.frames.find((f) => f.id === frameId)
+    if (!frame || !s.canvas) return
+    s.setActivePage(framePageId(s.canvas, frame))
+    set({ flyTo: { frameId, at: Date.now(), focus: true } })
+  },
   requestFlyToPoint: (x, y) => set({ flyTo: { point: { x, y }, at: Date.now() } }),
+  focusSameScreen: (fromFrameId, toFrameId) => {
+    const s = get()
+    /* a second Focus before Back keeps the first place to come back to */
+    const view = s.screenBack?.view ?? s.viewport
+    set({ screenBack: { view, fromFrameId, toFrameId }, flyTo: { frameId: toFrameId, at: Date.now(), focus: true } })
+  },
+  screenFocusBack: (glide) => {
+    const back = get().screenBack
+    if (!back) return
+    set(glide ? { screenBack: null, flyTo: { view: back.view, at: Date.now() } } : { screenBack: null })
+  },
   requestOpenThread: (id) => set({ threadRequest: { id, at: Date.now() } }),
   clearThreadRequest: () => set({ threadRequest: null }),
   requestComposerFocus: () => set({ composerFocusAt: Date.now() }),
@@ -739,6 +839,29 @@ export const useStore = create<State>((set, get) => ({
   openCtxMenu: (ctxMenu) => set({ ctxMenu }),
   closeCtxMenu: () => set({ ctxMenu: null }),
   setCommentDrag: (commentDrag) => set({ commentDrag }),
+  requestMountAnnotation: (mountAnnotationRequest) => set({ mountAnnotationRequest }),
+  setHeldDraft: (frameId, held) =>
+    set((s) =>
+      held
+        ? s.heldDraftFrameId === frameId
+          ? s
+          : { heldDraftFrameId: frameId }
+        : s.heldDraftFrameId === frameId
+          ? { heldDraftFrameId: null }
+          : s,
+    ),
+  refocusHeldDraft: (forFrameId) => {
+    const holder = get().heldDraftFrameId
+    if (!holder || holder === forFrameId) return false
+    get().select(holder)
+    return true
+  },
+  draftHeldFor: (forFrameId) => {
+    const holder = get().heldDraftFrameId
+    if (!holder) return false
+    if (holder !== forFrameId) get().select(holder)
+    return true
+  },
   setHoveredLayer: (hoveredLayer) =>
     set((s) =>
       s.hoveredLayer?.frameId === hoveredLayer?.frameId && s.hoveredLayer?.selector === hoveredLayer?.selector
@@ -793,7 +916,16 @@ export const useStore = create<State>((set, get) => ({
     } catch {
       /* private mode: the choice just doesn't stick */
     }
+    writePanelPref('layers', layersOpen)
     set({ layersOpen })
+  },
+  setInspectorHidden: (inspectorHidden) => {
+    writePanelPref('inspector', !inspectorHidden)
+    set({ inspectorHidden })
+  },
+  setMountInspectorTab: (mountInspectorTab) => {
+    writeMountInspectorTab(mountInspectorTab)
+    set({ mountInspectorTab })
   },
   setLayersTab: (layersTab) => set({ layersTab }),
   /* hidden guides cannot stay selected: Delete would remove one unseen */
@@ -819,6 +951,8 @@ export const useStore = create<State>((set, get) => ({
       setOutlines(!s.outlines)
       return { outlines: !s.outlines }
     }),
+  setMountPickerOpen: (mountPickerOpen) => set({ mountPickerOpen }),
+  setExternalRendererOpen: (externalRendererOpen) => set({ externalRendererOpen }),
   requestCollapseLayers: () => set({ layersCollapseAt: Date.now() }),
   toggleViewOption: (name) =>
     set((s) => {
@@ -847,6 +981,19 @@ export const useStore = create<State>((set, get) => ({
       if (actor) streams[frameId] = actor
       else delete streams[frameId]
       return { streams }
+    }),
+  setMountFrame: (frameId, state) =>
+    set((s) => {
+      const mountFrames = { ...s.mountFrames }
+      if (state) mountFrames[frameId] = state
+      else delete mountFrames[frameId]
+      return { mountFrames }
+    }),
+  patchMountFrame: (frameId, patch) =>
+    set((s) => {
+      const current = s.mountFrames[frameId]
+      if (!current) return s
+      return { mountFrames: { ...s.mountFrames, [frameId]: { ...current, ...patch } } }
     }),
   externalRendererFrames: () => get().externalRendererFramesById,
   externalRendererThemeMode: () => get().externalRendererThemeModeValue,
@@ -932,6 +1079,6 @@ export function canCommentOpenCanvas(s: Pick<State, 'canvas'>): boolean {
 /** Select, Hand and the Comment tool for commenters; every tool for editors. */
 export function toolAllowed(tool: Tool, role: CanvasRole): boolean {
   if (isDrawingTool(tool)) return roleAllows(role, 'edit')
-  if (tool === 'comment') return roleAllows(role, 'comment')
+  if (tool === 'comment' || tool === 'arrow') return roleAllows(role, 'comment')
   return true
 }

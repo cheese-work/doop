@@ -18,11 +18,11 @@ import { dedupeIssues, prepareChunk, prepareFrameHtml, referencesComponent, rede
 import { COMPONENT_ATTR, isDeleted, isHollow, type ComponentDef, type ComponentIssue } from '../shared/components.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
 import { FrameLockedError, MAX_PAGES, PageLimitError, PurgeInProgressError, store } from './store.ts'
-import type { PurgeLease } from './store.ts'
+import type { FrameOrigin, PurgeLease } from './store.ts'
 import type { PurgeReceipt } from './db/purge.ts'
 import * as persist from './db/persist.ts'
 import * as thumbs from './thumbs.ts'
-import { colorFor, type SourceRef } from '../shared/types.ts'
+import { colorFor, type CommentAnnotation, type SourceRef } from '../shared/types.ts'
 import type { AgentBrand } from '../shared/agentBrand.ts'
 import type { StackWrite } from '../shared/frameStack.ts'
 import {
@@ -41,7 +41,9 @@ import { normalizeRotation } from '../shared/frameRotation.ts'
 import { SnapshotError, capturePage, compareFrames, sameState, signature, stateOf } from './pageSnapshots.ts'
 import {
   FRAME_COMMENT_SELECTOR,
+  isMountLayerSelector,
   isCanvasComment,
+  parseOptionalAnnotation,
   parseOptionalSourceRef,
   trimComments,
   type CommentAnchorInput,
@@ -812,6 +814,7 @@ type CommentAnchor =
       point?: { x: number; y: number }
       elementOrigin?: { x: number; y: number }
       sourceRef?: SourceRef
+      annotation?: CommentAnnotation
     }
   | { pageId: string; x: number; y: number }
 
@@ -826,6 +829,8 @@ export interface FrameAnchorInput {
   y?: unknown
   elementOrigin?: unknown
   sourceRef?: unknown
+  /** how the comment was drawn onto a mount frame; validated, dropped when malformed */
+  annotation?: unknown
 }
 
 export const MAX_ELEMENT_SELECTOR_CHARS = 1_000
@@ -943,14 +948,17 @@ async function frameAnchor(frame: Frame, input: FrameAnchorInput, by: string): P
       : undefined
   const parsedSourceRef = parseOptionalSourceRef(input.sourceRef)
   const sourceRef = parsedSourceRef.ok ? parsedSourceRef.value : undefined
+  const parsedAnnotation = parseOptionalAnnotation(input.annotation)
+  const annotation = parsedAnnotation.ok ? parsedAnnotation.value : undefined
   const placement = {
     ...(point ? { point } : {}),
     ...(elementOrigin ? { elementOrigin } : {}),
     ...(sourceRef ? { sourceRef } : {}),
+    ...(annotation ? { annotation } : {}),
   }
   const snippet = String(input.snippet ?? '').slice(0, 400)
   const selector = String(input.selector ?? '').trim()
-  const onElement = selector !== '' && selector !== FRAME_COMMENT_SELECTOR
+  const onElement = selector !== '' && selector !== FRAME_COMMENT_SELECTOR && !isMountLayerSelector(selector)
   if (
     isElementId(input.elementId) &&
     hasElementId(frame.html, input.elementId) &&
@@ -962,7 +970,15 @@ async function frameAnchor(frame: Frame, input: FrameAnchorInput, by: string): P
     const stamped = await ensureElementId(frame.id, selector, by, snippet || undefined)
     if (stamped) return { frame: stamped.frame, elementId: stamped.id, snippet, ...placement }
   }
-  return { frame, snippet: '', ...(point ? { point } : {}), ...(sourceRef ? { sourceRef } : {}) }
+  /* a native anchor (a mount layer, a rendered preview) has no HTML to stamp, but its snippet (`File.kt:line`) is what
+     an agent reads, so it stays; an element that could not be found keeps none */
+  return {
+    frame,
+    snippet: sourceRef ? snippet : '',
+    ...(point ? { point } : {}),
+    ...(sourceRef ? { sourceRef } : {}),
+    ...(annotation ? { annotation } : {}),
+  }
 }
 
 export async function addElementComment(
@@ -984,7 +1000,10 @@ export async function addElementComment(
  *  carry is absent, so a moved comment sheds its old frame, element or page. */
 function anchorFields(
   anchor: CommentAnchor,
-): Pick<ElementComment, 'frameId' | 'elementId' | 'snippet' | 'pageId' | 'x' | 'y' | 'elementOrigin' | 'sourceRef'> {
+): Pick<
+  ElementComment,
+  'frameId' | 'elementId' | 'snippet' | 'pageId' | 'x' | 'y' | 'elementOrigin' | 'sourceRef' | 'annotation'
+> {
   if ('frame' in anchor) {
     return {
       frameId: anchor.frame.id,
@@ -993,6 +1012,7 @@ function anchorFields(
       ...anchor.point,
       ...(anchor.elementOrigin ? { elementOrigin: anchor.elementOrigin } : {}),
       ...(anchor.sourceRef ? { sourceRef: anchor.sourceRef } : {}),
+      ...(anchor.annotation ? { annotation: anchor.annotation } : {}),
     }
   }
   return { snippet: '', pageId: anchor.pageId, x: anchor.x, y: anchor.y }
@@ -1163,6 +1183,8 @@ async function moveThread(
       elementId: _elementId,
       elementOrigin: _elementOrigin,
       sourceRef: _sourceRef,
+      /* a moved pin leaves the shape it was drawn with behind */
+      annotation: _annotation,
       pageId: _pageId,
       x: _x,
       y: _y,
@@ -3011,8 +3033,8 @@ export function deleteGuide(canvasId: string, guideId: string, actor: Actor) {
 }
 
 /** Copy a page with its frames; peers get the page list and each new frame. */
-export async function duplicatePage(canvasId: string, pageId: string, actor: Actor) {
-  const copy = await store.duplicatePage(writeContextFor(actor), canvasId, pageId, actor.name)
+export async function duplicatePage(canvasId: string, pageId: string, actor: Actor, userId?: string) {
+  const copy = await store.duplicatePage(writeContextFor(actor, userId), canvasId, pageId, actor.name)
   if (!copy) return undefined
   broadcast(canvasId, { type: 'canvas:pages', pages: copy.pages, actor })
   for (const guide of copy.guides) broadcast(canvasId, { type: 'guide', id: guide.id, guide, actor })
@@ -3073,6 +3095,10 @@ export const createFrame = atomic(function createFrame(
     rotation?: number
   },
   actor: Actor,
+  /** where the content comes from: a copy hands its source pages' authors to the new frame's page (D1.5) */
+  origin: FrameOrigin,
+  /** the signed-in user, so the ledger names them and not "a user" */
+  userId?: string,
 ): Frame | undefined {
   if (input.html !== undefined) {
     /* no id yet: a main marker arriving in a new frame is a copy of that main */
@@ -3081,7 +3107,7 @@ export const createFrame = atomic(function createFrame(
   }
   let moved = false
   if (actor.kind === 'agent') ({ input, moved } = clearOfOverlap(canvasId, input))
-  const frame = store.createFrame(writeContextFor(actor), canvasId, input, actor.name)
+  const frame = store.createFrame(writeContextFor(actor, userId), canvasId, input, actor.name, origin)
   if (!frame) return undefined
   if (moved) relocated.add(frame)
   const createIssues = takeComponentIssues('')
@@ -3410,14 +3436,18 @@ export function finishCommitted(
 
 /** Bring a deleted frame back with its version history; peers get the frame. Its canvas is
  *  loaded first: a trashed frame's html is read from the database like a live one's. */
-export async function restoreFrame(frameId: string, actor: Actor): Promise<Frame | undefined> {
+export async function restoreFrame(frameId: string, actor: Actor, userId?: string): Promise<Frame | undefined> {
   const canvasId = store.getDeletedFrame(frameId)?.canvasId
   if (canvasId) await store.load(canvasId)
-  return restoreLoadedFrame(frameId, actor)
+  return restoreLoadedFrame(frameId, actor, userId)
 }
 
-const restoreLoadedFrame = atomic(function restoreLoadedFrame(frameId: string, actor: Actor): Frame | undefined {
-  const frame = store.restoreFrame(frameId)
+const restoreLoadedFrame = atomic(function restoreLoadedFrame(
+  frameId: string,
+  actor: Actor,
+  userId?: string,
+): Frame | undefined {
+  const frame = store.restoreFrame(writeContextFor(actor, userId), frameId)
   if (!frame) return undefined
   broadcast(frame.canvasId, { type: 'frame:created', frame, actor })
   logActivity(frame.canvasId, actor, `restored frame “${frame.name}”`, frame.id)
@@ -3426,13 +3456,18 @@ const restoreLoadedFrame = atomic(function restoreLoadedFrame(frameId: string, a
 })
 
 /** Bring a deleted page back with its deleted frames. */
-export async function restorePage(canvasId: string, pageId: string, actor: Actor) {
+export async function restorePage(canvasId: string, pageId: string, actor: Actor, userId?: string) {
   await store.load(canvasId)
-  return restoreLoadedPage(canvasId, pageId, actor)
+  return restoreLoadedPage(canvasId, pageId, actor, userId)
 }
 
-const restoreLoadedPage = atomic(function restoreLoadedPage(canvasId: string, pageId: string, actor: Actor) {
-  const restored = store.restorePage(canvasId, pageId)
+const restoreLoadedPage = atomic(function restoreLoadedPage(
+  canvasId: string,
+  pageId: string,
+  actor: Actor,
+  userId?: string,
+) {
+  const restored = store.restorePage(writeContextFor(actor, userId), canvasId, pageId)
   if (!restored) return undefined
   broadcast(canvasId, { type: 'canvas:pages', pages: restored.pages, actor })
   for (const frame of restored.frames) broadcast(canvasId, { type: 'frame:created', frame, actor })
@@ -4132,18 +4167,41 @@ export function recordChatDecision(canvasId: string, text: string, actor: Actor)
   })
 }
 
+/** The document a mount frame's pinned reference holds: its captured snapshot, which is what the person saw.
+ *  Only an `/a/` upload of this server counts (the origin is dropped), so a pin never names another address. */
+export function snapshotReferenceHtml(frame: Pick<Frame, 'width' | 'height'>, snapshotUrl: string): string {
+  let path: string
+  try {
+    path = new URL(snapshotUrl, 'http://doop.invalid').pathname
+  } catch {
+    throw new Error('the snapshot is not a valid address')
+  }
+  if (!/^\/a\/[A-Za-z0-9_-]+\.(png|jpe?g|webp)$/.test(path)) throw new Error('the snapshot must be an uploaded image')
+  const w = Math.max(1, Math.round(frame.width))
+  const h = Math.max(1, Math.round(frame.height))
+  return `<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0"><img src="${path}" width="${w}" height="${h}" style="display:block;width:100%;height:auto"></body></html>`
+}
+
 /** Pin a frame to Memory as a style reference. Throws with a caller-facing
- *  message on limits; returns undefined when canvas/frame are missing. */
-export function pinReference(canvasId: string, frameId: string, actor: Actor): MemoryReference | undefined {
+ *  message on limits; returns undefined when canvas/frame are missing.
+ *  A live mount has no document of its own to remember, so its pin may carry `snapshotUrl`:
+ *  the uploaded image of what it showed, which is what agents then read. */
+export function pinReference(
+  canvasId: string,
+  frameId: string,
+  actor: Actor,
+  snapshotUrl?: string,
+): MemoryReference | undefined {
   const frame = store.getFrame(frameId)
   if (!frame || frame.canvasId !== canvasId) return undefined
+  const pinned = snapshotUrl ? { ...frame, html: snapshotReferenceHtml(frame, snapshotUrl) } : frame
   const existing = store.getReferences(canvasId)
-  if (existing.some((r) => r.frameId === frameId && r.html === frame.html)) {
+  if (existing.some((r) => r.frameId === frameId && r.html === pinned.html)) {
     throw new Error('this frame is already pinned to Memory in its current state')
   }
   if (existing.length >= MAX_REFERENCES)
     throw new Error(`Memory already holds ${MAX_REFERENCES} references — unpin one first`)
-  const ref = store.addReference(canvasId, frame, actor.name)
+  const ref = store.addReference(canvasId, pinned, actor.name)
   if (!ref) return undefined
   broadcast(canvasId, { type: 'reference', id: ref.id, reference: ref, actor })
   logActivity(canvasId, actor, `pinned “${frame.name}” to Memory as a style reference`, frameId)

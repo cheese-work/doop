@@ -269,18 +269,26 @@ function PanelClose({
   )
 }
 
-/** A rail's search, pinned under its list within thumb's reach, as Figma keeps it. */
+/** A rail's search: pinned under its list within thumb's reach, as Figma keeps it, or `top`, at the head of a list
+ *  someone reads from the top (the Layers tree, where the frame being reviewed is found by name). */
 function PanelSearch({
   value,
   placeholder,
   onChange,
+  placement = 'bottom',
 }: {
   value: string
   placeholder: string
   onChange: (value: string) => void
+  placement?: 'top' | 'bottom'
 }) {
+  const Box = placement === 'top' ? 'div' : 'footer'
   return (
-    <footer data-slot="panel-search" className="flex-none px-2.5 pt-1 pb-2.5">
+    <Box
+      data-slot="panel-search"
+      data-placement={placement}
+      className={cn('flex-none px-2.5', placement === 'top' ? 'pt-0.5 pb-1.5' : 'pt-1 pb-2.5')}
+    >
       <label className="flex h-[30px] items-center gap-2 rounded-[8px] px-2.5 text-ink-faint shadow-ring focus-within:shadow-elevation-1-focus">
         <SearchIcon className="size-3.5 flex-none" />
         <Input
@@ -292,7 +300,7 @@ function PanelSearch({
           onChange={(e) => onChange(e.target.value)}
         />
       </label>
-    </footer>
+    </Box>
   )
 }
 

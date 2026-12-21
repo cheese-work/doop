@@ -9,6 +9,7 @@ export const canvas = {
   toolPath: 'Vector path',
   toolText: 'Text',
   toolComment: 'Comment',
+  toolArrow: 'Point with arrow',
   toolZoom: 'Zoom',
 
   /* top bar */
@@ -257,10 +258,21 @@ export const canvas = {
   pasteToken: 'paste a token instead',
   repoPlaceholder: 'owner/repository',
   tokenPlaceholder: 'Fine-grained token (github_pat_…)',
+  githubAppUnavailable:
+    'Connecting through GitHub isn’t set up on this server (missing {vars}). Paste a token below instead.',
   githubNoteApp: 'Access is scoped to the repos you pick and revocable on GitHub.',
   githubNoteToken: 'A fine-grained, read-only token — it never leaves the server.',
   errListRepos: 'could not list the installed repositories',
   errStartInstall: 'could not start the GitHub install',
   errConnectRepo: 'could not connect the repository',
   errAnalysis: 'repository analysis failed',
+  panelsMenu: 'Panels',
+  panelsMenuLabel: 'Panels: show or hide Layers, Inspect and Agents',
+  panelsCaption: 'Show beside the canvas',
+  panelsLayers: 'Layers',
+  panelsInspect: 'Inspect (Design / Code)',
+  panelsAgents: 'Agents & Comments',
+  panelsFocusCompose: 'Focus Compose',
+  panelsFocusComposeHint: 'Hide both sides and fit the Compose frame',
+  panelsShowAll: 'Show all panels',
 } as const

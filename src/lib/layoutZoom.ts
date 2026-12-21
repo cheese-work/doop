@@ -16,6 +16,17 @@ const MAX_ULP_STEPS = 4
 export const FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY =
   typeof navigator !== 'undefined' && /(Chrome|Chromium|Edg)\//.test(navigator.userAgent)
 
+/** Detect iOS/iPadOS Safari or touch WebKit where strict CoreAnimation tile limits and Jetsam RAM caps
+ *  cause CSS `zoom` snaps (> 1) and multi-Wasm iframes to flash white, clip, or evict layers. */
+export function isConstrainedWebKit(): boolean {
+  if (typeof navigator === 'undefined') return false
+  const ua = navigator.userAgent || ''
+  const isIOS = /iP(hone|ad|od)/i.test(ua) || (/Macintosh/i.test(ua) && (navigator.maxTouchPoints ?? 0) > 1)
+  return (
+    isIOS || (/Safari/i.test(ua) && !/Chrome|Chromium|CriOS|FxiOS|Edg/i.test(ua) && (navigator.maxTouchPoints ?? 0) > 0)
+  )
+}
+
 /** Step a float32 by whole ulps. */
 function float32Neighbour(value: number, steps: number): number {
   const bits = new Float32Array([value])

@@ -94,13 +94,14 @@ export interface BuiltServer {
 export async function serveBuilt(
   proxy?: Record<string, ProxyOptions>,
   builtDir = rig().builtDir,
+  host?: string,
 ): Promise<BuiltServer> {
   const server = await preview({
     configFile: false,
     logLevel: 'error',
     appType: proxy ? 'spa' : 'mpa',
     build: { outDir: builtDir },
-    preview: { port: 0, proxy },
+    preview: { port: 0, proxy, ...(host ? { host } : {}) },
   })
   return {
     origin: server.resolvedUrls!.local[0]!.replace(/\/$/, ''),

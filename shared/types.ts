@@ -474,6 +474,8 @@ export interface Presence {
    *  stage size, so a follower can fit the same world rect on its own screen */
   viewport?: PeerViewport
   activeFrameId?: string | null
+  /** the latest interaction session each mount frame reported in this client (shared/mountSession.ts), for followers */
+  mountSessions?: Record<string, string>
   /** one-line "what I'm working on right now" (agents set this via set_status) */
   status?: string
   /** for agents: whose token they connected with */
@@ -616,7 +618,40 @@ export interface SourceRef {
   boundsPx: BoundsPx
   imageWidthPx: number
   imageHeightPx: number
+  /** the layer selector the comment was pinned with (`mount:<nodeId>` on a live mount); absent for a rendered preview */
+  selector?: string
 }
+
+/** A mounted layer a designer annotated or pointed at (a `MountNode`). */
+export interface AnnotatedNode {
+  nodeId: string
+  name: string
+  sourceRef?: SourceRef
+}
+
+/** How a comment was drawn onto a mount frame, in frame design px. Additive:
+ *  a comment without one is a plain pin. `kind: 'layer'` selects one layer;
+ *  `'rect'` boxes a region (`overlappingNodes`: every layer the box touches);
+ *  `'arrow'` points from `from` to `to` (`targetNode`: the deepest layer at `to`). */
+export type CommentAnnotation =
+  | {
+      kind: 'layer'
+      nodeId: string
+      label: string
+      bounds?: { x: number; y: number; width: number; height: number }
+      sourceRef?: SourceRef
+    }
+  | {
+      kind: 'rect'
+      rect: { x: number; y: number; width: number; height: number }
+      overlappingNodes: AnnotatedNode[]
+    }
+  | {
+      kind: 'arrow'
+      from: { x: number; y: number }
+      to: { x: number; y: number }
+      targetNode?: AnnotatedNode
+    }
 
 /** A comment pinned to a specific element inside a frame, to a frame as a
  *  whole, or to a point on the canvas itself. Comments that mention @Doop are
@@ -637,6 +672,8 @@ export interface ElementComment {
   elementId?: string
   /** optional native source mapping for rendered preview comments */
   sourceRef?: SourceRef
+  /** how it was drawn onto a mount frame (layer, rectangle or arrow); set on a thread's root only */
+  annotation?: CommentAnnotation
   /** outerHTML excerpt of the element, for agent context and dead-anchor display ('' off an element) */
   snippet: string
   /** canvas comment: the page it sits on … */
@@ -703,6 +740,8 @@ export type ClientMessage =
   | { type: 'join'; canvasId: string; clientId: string; name: string; kind: ActorKind }
   | { type: 'cursor'; x: number; y: number }
   | { type: 'viewport'; viewport: PeerViewport }
+  /** this client's mount frame reported a new interaction session (shared/mountSession.ts) */
+  | { type: 'mountSession'; frameId: string; session: string | null }
   | { type: 'editing'; frameId: string | null }
   | { type: 'frame:drag'; frameId: string; x: number; y: number; width: number; height: number; rotation?: number }
 
@@ -727,6 +766,7 @@ export type ServerMessage =
   | { type: 'presence:leave'; clientId: string }
   | { type: 'cursor'; clientId: string; x: number; y: number }
   | { type: 'viewport'; clientId: string; viewport: PeerViewport }
+  | { type: 'mountSession'; clientId: string; frameId: string; session: string | null }
   | { type: 'editing'; clientId: string; frameId: string | null }
   | { type: 'status'; clientId: string; status: string | null }
   | { type: 'task'; task: AgentTask }

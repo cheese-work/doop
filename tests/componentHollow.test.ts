@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveCanvas: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},
@@ -34,7 +36,7 @@ function setup() {
   const canvas = store.createCanvas('hollow', 'owner-hollow')
   const def = blankComponent({ name: 'Button', by: 'Tester' })
   store.saveComponent(canvas.id, def)
-  const main = actions.createFrame(canvas.id, { name: 'Button main', html: '' }, actor)!
+  const main = actions.createFrame(canvas.id, { name: 'Button main', html: '' }, actor, { kind: 'new' })!
   actions.updateFrame(
     main.id,
     {
@@ -45,7 +47,7 @@ function setup() {
     },
     actor,
   )
-  const page = actions.createFrame(canvas.id, { name: 'Page', html: '' }, actor)!
+  const page = actions.createFrame(canvas.id, { name: 'Page', html: '' }, actor, { kind: 'new' })!
   actions.updateFrame(page.id, { html: doc('<doop-use component="Button" label="Go"></doop-use><p>text</p>') }, actor)
   const filled = store.getComponents(canvas.id).find((d) => d.id === def.id)!
   /* the row a boot loads after the blank write landed last */
@@ -134,7 +136,7 @@ function nested() {
   actions.updateFrame(buttonMain.id, { html: `${html(buttonMain.id)} ` }, actor)
   const card = blankComponent({ name: 'Card', by: 'Tester' })
   store.saveComponent(canvas.id, card)
-  const cardMain = actions.createFrame(canvas.id, { name: 'Card main', html: '' }, actor)!
+  const cardMain = actions.createFrame(canvas.id, { name: 'Card main', html: '' }, actor, { kind: 'new' })!
   actions.updateFrame(
     cardMain.id,
     {
@@ -147,7 +149,7 @@ function nested() {
   )
   const badge = blankComponent({ name: 'Badge', by: 'Tester' })
   store.saveComponent(canvas.id, badge)
-  const mixed = actions.createFrame(canvas.id, { name: 'Mixed', html: '' }, actor)!
+  const mixed = actions.createFrame(canvas.id, { name: 'Mixed', html: '' }, actor, { kind: 'new' })!
   actions.updateFrame(
     mixed.id,
     {

@@ -20,6 +20,8 @@ const mocks = vi.hoisted(() => ({
   duringVersionRead: undefined as (() => void) | undefined,
 }))
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},

@@ -1,6 +1,12 @@
 /** The canvas stage: tools, frames on the canvas, their menus, comments and
  *  the drawing, path and resize furniture. */
 export const stage = {
+  /* a mounted screen that reached another frame's screen (src/components/SameScreen.tsx) */
+  sameScreen: 'Same as {screen}',
+  sameScreenFocus: 'Focus',
+  sameScreenFocusTitle: 'Glide to {name}, which shows this screen',
+  sameScreenBack: 'Back to {name}',
+  sameScreenDismiss: 'Dismiss',
   /* the tool rail */
   canvasTools: 'Canvas tools',
   toolTooltip: '{label} ({key})',
@@ -117,6 +123,7 @@ export const stage = {
   retry: 'Retry',
   replyAskAgent: 'Reply… (@doop to ask the agent)',
   replyEllipsis: 'Reply…',
+  commentFailed: 'That comment did not go through. Your text is kept — try again.',
   replyFailed: 'That reply did not go through — it may be resolved already. Try again.',
   resolve: 'Resolve',
   posting: 'Posting…',

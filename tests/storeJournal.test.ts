@@ -5,6 +5,8 @@ import type { Canvas, Frame } from '../shared/types.ts'
 const writes = vi.hoisted(() => [] as string[])
 
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveCanvas: (c: Canvas) => void writes.push(`canvas:${c.id}`),
   deleteCanvas: (id: string) => void writes.push(`delete-canvas:${id}`),
   saveFrame: (f: Frame, now?: boolean) => void writes.push(`frame:${f.id}${now ? ':now' : ''}`),
@@ -34,7 +36,7 @@ let frame: Frame
 
 beforeEach(() => {
   canvas = store.createCanvas('journal')
-  frame = store.createFrame(sys, canvas.id, { name: 'One', html: '<p>one</p>' }, 'Ada')!
+  frame = store.createFrame(sys, canvas.id, { name: 'One', html: '<p>one</p>' }, 'Ada', { kind: 'new' })!
   writes.length = 0
 })
 
@@ -62,7 +64,7 @@ describe('a store write inside a transaction', () => {
 
   it('writes a row once however often the transaction changed it', () => {
     transaction(() => {
-      const made = store.createFrame(sys, canvas.id, { name: 'Two' }, 'Ada')!
+      const made = store.createFrame(sys, canvas.id, { name: 'Two' }, 'Ada', { kind: 'new' })!
       store.updateFrame(sys, made.id, { html: '<p>a</p>' }, 'Ada')
       store.updateFrame(sys, made.id, { html: '<p>b</p>' }, 'Ada')
       store.updateFrame(sys, frame.id, { x: 5 }, 'Ada')
@@ -74,7 +76,7 @@ describe('a store write inside a transaction', () => {
   it('writes a frame the same transaction went on to delete once, as trashed, and never hard-deletes it', () => {
     let id = ''
     transaction(() => {
-      id = store.createFrame(sys, canvas.id, { name: 'Gone' }, 'Ada')!.id
+      id = store.createFrame(sys, canvas.id, { name: 'Gone' }, 'Ada', { kind: 'new' })!.id
       store.deleteFrame(sys, id)
     })
     /* the fork's delete is soft: one row write carrying deletedAt, not the live write and not a DELETE */
@@ -106,10 +108,10 @@ describe('a transaction that is refused', () => {
   })
 
   it('takes a created frame away again and brings a deleted one back in its place', () => {
-    const second = store.createFrame(sys, canvas.id, { name: 'Two' }, 'Ada')!
+    const second = store.createFrame(sys, canvas.id, { name: 'Two' }, 'Ada', { kind: 'new' })!
     const order = canvas.frames.map((entry) => entry.id)
     refuse(() => {
-      store.createFrame(sys, canvas.id, { name: 'Three' }, 'Ada')
+      store.createFrame(sys, canvas.id, { name: 'Three' }, 'Ada', { kind: 'new' })
       store.deleteFrame(sys, frame.id)
     })
     expect(canvas.frames.map((entry) => entry.id)).toEqual(order)
@@ -166,7 +168,7 @@ describe('a transaction that is refused', () => {
     let made = ''
     await expect(
       transaction(async () => {
-        made = store.createFrame(sys, canvas.id, { name: 'New', html: '<p>a</p>' }, 'Ada')!.id
+        made = store.createFrame(sys, canvas.id, { name: 'New', html: '<p>a</p>' }, 'Ada', { kind: 'new' })!.id
         await Promise.resolve()
         store.updateFrame(sys, made, { html: '<p>b</p>' }, 'Ada')
         throw new Error('refused')
@@ -249,7 +251,7 @@ describe('a savepoint', () => {
       store.updateFrame(sys, frame.id, { name: 'Kept' }, 'Ada')
       const before = savepoint()
       store.updateFrame(sys, frame.id, { name: 'Undone' }, 'Ada')
-      store.createFrame(sys, canvas.id, { name: 'Undone too' }, 'Ada')
+      store.createFrame(sys, canvas.id, { name: 'Undone too' }, 'Ada', { kind: 'new' })
       before.undo()
     })
     expect(store.getFrame(frame.id)!.name).toBe('Kept')

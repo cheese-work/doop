@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
 import {
+  appConfigGaps,
   appEnabled,
   appJwt,
   installationForRepo,
@@ -223,6 +224,34 @@ describe('app jwt', () => {
     expect(() => appJwt()).toThrow(/not configured/)
   })
 
+  it('names every env var a half-configured app still lacks', () => {
+    expect(appConfigGaps()).toEqual({
+      missing: [
+        'GITHUB_APP_ID',
+        'GITHUB_APP_SLUG',
+        'GITHUB_APP_CLIENT_ID',
+        'GITHUB_APP_CLIENT_SECRET',
+        'GITHUB_APP_PRIVATE_KEY',
+      ],
+      invalid: [],
+    })
+    stubEnv('GITHUB_APP_ID', '123')
+    stubEnv('GITHUB_APP_SLUG', 'doop-import')
+    expect(appConfigGaps().missing).toEqual([
+      'GITHUB_APP_CLIENT_ID',
+      'GITHUB_APP_CLIENT_SECRET',
+      'GITHUB_APP_PRIVATE_KEY',
+    ])
+  })
+
+  it('flags a private key that is set but is not a PEM, without echoing it', () => {
+    stubEnv('GITHUB_APP_PRIVATE_KEY', 'not-a-key')
+    const gaps = appConfigGaps()
+    expect(gaps.invalid).toEqual(['GITHUB_APP_PRIVATE_KEY'])
+    expect(gaps.missing).not.toContain('GITHUB_APP_PRIVATE_KEY')
+    expect(JSON.stringify(gaps)).not.toContain('not-a-key')
+  })
+
   it('signs a verifiable RS256 token when configured', () => {
     stubEnv('GITHUB_APP_ID', '123')
     stubEnv('GITHUB_APP_SLUG', 'doop-import')
@@ -340,7 +369,16 @@ describe('app REST when configured', () => {
     /* the pass names the canvas and a nonce; the grants stay in the server */
     const pass = back.searchParams.get('ghInstall')!
     expect(pass.split('.').slice(0, 2)).toEqual(['gh-pass', canvasId])
-    expect(pass).not.toContain('555')
+    /* Assert the exact token shape, not a substring: the nonce and MAC are random
+       base64url, so a digit run like the installation id appears in them by chance.
+       Any installation id added to the token changes the field count or breaks a
+       field's shape, and no field may equal the id. */
+    const [, , nonce, expiresAt, mac, ...extra] = pass.split('.')
+    expect(extra).toEqual([])
+    expect(nonce).toMatch(/^[A-Za-z0-9_-]{22}$/)
+    expect(expiresAt).toMatch(/^\d{13}$/)
+    expect(mac).toMatch(/^[A-Za-z0-9_-]+$/)
+    expect(pass.split('.')).not.toContain('555')
 
     /* the picker and the bind see what GitHub shows the user, not the
        installation's wider list (org/secret) */
@@ -389,6 +427,17 @@ describe('app REST when configured', () => {
     expect(back.searchParams.get('ghError')).toMatch(/cancelled/)
   })
 
+  it('points a credentialless connect at the Connect GitHub button when the app is on', async () => {
+    const owner = await new Client(configured).signUp('gh-app-cred@test.dev', 'Owner')
+    const canvasId = (await (await owner.post('/api/canvases', { name: 'App' })).json()).id
+    const res = await owner.post(`/api/canvases/${canvasId}/github`, { repo: 'acme/app' })
+    expect(res.status).toBe(400)
+    const body = await res.json()
+    expect(body.code).toBe('github_credentials_required')
+    expect(body.appConfigured).toBe(true)
+    expect(body.error).toMatch(/Connect GitHub/)
+  })
+
   it('links the picker to the install screen with a state for the canvas', async () => {
     const owner = await new Client(configured).signUp('gh-add@test.dev', 'Owner')
     const canvasId = (await (await owner.post('/api/canvases', { name: 'Add' })).json()).id
@@ -401,15 +450,54 @@ describe('app REST when configured', () => {
 })
 
 describe('app REST in disabled mode', () => {
-  it('reports disabled and refuses to start installs', async () => {
-    const owner = await new Client(server).signUp('gh-app@test.dev', 'Owner')
-    const canvasId = (await (await owner.post('/api/canvases', { name: 'App' })).json()).id
+  const ENV_VARS = [
+    'GITHUB_APP_ID',
+    'GITHUB_APP_SLUG',
+    'GITHUB_APP_CLIENT_ID',
+    'GITHUB_APP_CLIENT_SECRET',
+    'GITHUB_APP_PRIVATE_KEY',
+  ]
 
+  it('reports disabled, and which env vars are missing', async () => {
+    const owner = await new Client(server).signUp('gh-app@test.dev', 'Owner')
     const info = await (await owner.get('/api/github/app')).json()
     expect(info.enabled).toBe(false)
+    expect(info.missing).toEqual(ENV_VARS)
+    expect(info.invalid).toEqual([])
+  })
+
+  it('answers start and install with a structured unconfigured diagnostic, not an opaque 400', async () => {
+    const owner = await new Client(server).signUp('gh-app-diag@test.dev', 'Owner')
+    const canvasId = (await (await owner.post('/api/canvases', { name: 'App' })).json()).id
 
     const start = await owner.post(`/api/canvases/${canvasId}/github/app/start`)
-    expect(start.status).toBe(400)
+    expect(start.status).toBe(503)
+    const body = await start.json()
+    expect(body.code).toBe('github_app_not_configured')
+    expect(body.missing).toEqual(ENV_VARS)
+    expect(body.fallback).toBe('token')
+    expect(body.error).toMatch(/GITHUB_APP_ID/)
+    expect(body.error).toMatch(/personal access token/)
+
+    const install = await owner.req(`/api/canvases/${canvasId}/github/app/install`)
+    expect(install.status).toBe(503)
+    expect((await install.json()).code).toBe('github_app_not_configured')
+  })
+
+  it('tells a pass-less, token-less connect how to proceed', async () => {
+    const owner = await new Client(server).signUp('gh-app-tok@test.dev', 'Owner')
+    const canvasId = (await (await owner.post('/api/canvases', { name: 'App' })).json()).id
+    const res = await owner.post(`/api/canvases/${canvasId}/github`, { repo: 'acme/app' })
+    expect(res.status).toBe(400)
+    const body = await res.json()
+    expect(body.code).toBe('github_credentials_required')
+    expect(body.appConfigured).toBe(false)
+    expect(body.error).toMatch(/GitHub App is not configured/)
+  })
+
+  it('keeps stray callbacks and forged passes harmless', async () => {
+    const owner = await new Client(server).signUp('gh-app-forged@test.dev', 'Owner')
+    const canvasId = (await (await owner.post('/api/canvases', { name: 'App' })).json()).id
 
     /* setup redirect with garbage state goes home, never errors */
     const setup = await owner.req('/api/github/app/setup?installation_id=1&state=junk')

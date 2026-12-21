@@ -1,0 +1,646 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <title>mount fixture</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: sans-serif;
+        background: #fff;
+      }
+      #root {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 400px;
+        height: 300px;
+        background: #f5f5f5;
+      }
+      #title {
+        position: absolute;
+        left: 20px;
+        top: 30px;
+        width: 200px;
+        height: 40px;
+        color: #112233;
+        font-size: 24px;
+        padding: 8px;
+        box-sizing: border-box;
+      }
+      #cta {
+        position: absolute;
+        left: 20px;
+        top: 120px;
+        width: 160px;
+        height: 48px;
+        background: #3366ff;
+        color: #fff;
+        border: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div id="title">Hello mount</div>
+      <button id="cta">Buy now</button>
+    </div>
+    <script>
+      /* a neutral page speaking doop-mount/v1: three nodes, a LOCAL title and a SHARED_COMPONENT button */
+      var P = 'doop-mount/v1'
+      var revision = 1
+      var selectedId = null
+      var stackItems = [
+        {
+          id: 'stack-spacing',
+          catalogId: 'spacing',
+          name: 'Spacing',
+          category: 'standard',
+          args: { value: 8 },
+          enabled: true,
+          editable: true,
+        },
+        {
+          id: 'stack-shadow',
+          catalogId: 'custom-shadow',
+          name: 'Project Shadow',
+          category: 'custom',
+          args: { blur: 12 },
+          enabled: true,
+          sourceRef: 'src/Theme.txt:12',
+          editable: true,
+        },
+      ]
+      var addedStackCounter = 0
+      var stackCatalog = {
+        label: 'Modifiers',
+        items: [
+          { id: 'spacing', name: 'Spacing', category: 'standard', summary: 'Adds space', defaultArgs: { value: 8 } },
+          {
+            id: 'custom-shadow',
+            name: 'Project Shadow',
+            category: 'custom',
+            summary: 'Project shadow style',
+            sourceRef: 'src/Theme.txt:12',
+            defaultArgs: { blur: 12 },
+          },
+          { id: 'opacity', name: 'Opacity', category: 'standard', defaultArgs: { value: 80 } },
+        ],
+      }
+      var nodes = {
+        root: {
+          el: document.getElementById('root'),
+          name: 'Root',
+          kind: 'box',
+          ownership: 'LOCAL',
+          used: 1,
+          parent: null,
+        },
+        title: {
+          el: document.getElementById('title'),
+          name: 'Title',
+          kind: 'text',
+          ownership: 'LOCAL',
+          used: 1,
+          parent: 'root',
+        },
+        cta: {
+          el: document.getElementById('cta'),
+          name: 'CTA',
+          kind: 'button',
+          ownership: 'SHARED_COMPONENT',
+          used: 12,
+          parent: 'root',
+        },
+      }
+      function bounds(el) {
+        var r = el.getBoundingClientRect()
+        return { x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) }
+      }
+      function props(id) {
+        var n = nodes[id],
+          cs = getComputedStyle(n.el),
+          editable = n.ownership === 'LOCAL'
+        var out = {
+          heightMode: {
+            label: 'Height mode',
+            group: 'size_space',
+            kind: 'select',
+            value: window.fixtureHeightMode || 'wrapContent',
+            options: ['wrapContent', 'matchParent', 'fixed'],
+            editable: editable,
+          },
+          heightDp: { label: 'Height', group: 'size_space', kind: 'number', value: 40, unit: 'dp', editable: editable },
+          width: {
+            label: 'Width',
+            group: 'size_space',
+            kind: 'number',
+            value: Math.round(n.el.getBoundingClientRect().width),
+            unit: 'px',
+            min: 0,
+            max: 600,
+            editable: editable,
+          },
+          padding: {
+            label: 'Padding',
+            group: 'size_space',
+            kind: 'number',
+            value: parseInt(cs.paddingLeft, 10) || 0,
+            unit: 'px',
+            min: 0,
+            max: 48,
+            sliderMax: 48,
+            editable: editable,
+            provenance: provenance(id),
+          },
+          background: {
+            label: 'Fill',
+            group: 'visual',
+            kind: 'color',
+            value: rgbHex(cs.backgroundColor),
+            editable: editable,
+          },
+          color: { label: 'Color', group: 'typography', kind: 'color', value: rgbHex(cs.color), editable: editable },
+          align: {
+            label: 'Align',
+            group: 'text_layout',
+            kind: 'select',
+            value: cs.textAlign === 'start' ? 'left' : cs.textAlign,
+            options: ['left', 'center', 'right'],
+            editable: editable,
+          },
+        }
+        if (id === 'title')
+          out.text = { label: 'Text', group: 'text_layout', kind: 'text', value: n.el.textContent, editable: true }
+        return out
+      }
+      var overrides = {}
+      var originals = {}
+      function provenance(id) {
+        var base = {
+          origin: 'INLINE_LITERAL',
+          label: 'Inline value',
+          value: originals[id] === undefined ? 0 : originals[id],
+          sourceRef: 'src/Title.txt:2',
+          expression: 'padding = 8',
+          active: true,
+        }
+        if (!overrides[id])
+          return {
+            origin: 'INLINE_LITERAL',
+            summary: 'Set inline in the source',
+            sourceRef: 'src/Title.txt:2',
+            chain: [base],
+          }
+        base.active = false
+        base.reason = 'a live override is applied'
+        return {
+          origin: 'LIVE_OVERRIDE',
+          summary: 'Edited live in the Inspector',
+          overriddenFrom: base.value,
+          chain: [{ origin: 'LIVE_OVERRIDE', label: 'Live edit', value: overrides[id], active: true }, base],
+        }
+      }
+      function rgbHex(c) {
+        var m = /rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)/.exec(c)
+        if (!m || m[4] === '0') return '#ffffff'
+        return (
+          '#' +
+          [1, 2, 3]
+            .map(function (i) {
+              return ('0' + (+m[i]).toString(16)).slice(-2)
+            })
+            .join('')
+        )
+      }
+      function describe(id) {
+        var n = nodes[id]
+        return {
+          id: id,
+          name: n.name,
+          kind: n.kind,
+          bounds: bounds(n.el),
+          padding: id === 'title' ? { top: 4, right: 8, bottom: 4, left: 8 } : { top: 0, right: 0, bottom: 0, left: 0 },
+          ownership: n.ownership,
+          usedInCount: n.used,
+          props: props(id),
+          stack:
+            id === 'title'
+              ? stackItems.map(function (item) {
+                  return Object.assign({}, item, { args: Object.assign({}, item.args) })
+                })
+              : undefined,
+          children: Object.keys(nodes)
+            .filter(function (k) {
+              return nodes[k].parent === id
+            })
+            .map(describe),
+        }
+      }
+      function post(m) {
+        m.protocol = P
+        window.parent.postMessage(m, '*')
+      }
+      function hit(x, y) {
+        var el = document.elementFromPoint(x, y)
+        while (el) {
+          for (var k in nodes) if (nodes[k].el === el) return k
+          el = el.parentElement
+        }
+        return null
+      }
+      function select(id) {
+        selectedId = id
+        post({ type: 'mount:selection', nodeId: id, node: id ? describe(id) : undefined })
+      }
+      /* the crop this page has drawn and the host's frame count when it drew it: like a real async mount, a crop is
+         drawn in an animation frame the page asks for after a dispatcher hop, never in the message task itself.
+         With `?canvas=1`, the fixture also mounts a shadow-root `<canvas>` styled 100% x 100% whose backing buffer
+         resizes on the animation frame after `ResizeObserver`, reproducing the real canvas-vs-iframe resize timing. */
+      var canvasMode = new URLSearchParams(location.search).get('canvas') === '1'
+      /* RC-93: `&responsive=1` lays the uncropped screen out at the canvas size, like Compose (a 100 px landmark centred
+         pinned 50 px in from the bottom-right corner). After `holdDraws(all)` a crop draw (and with `all` a resize draw
+         too) waits until the test calls `stepDraws()`, which runs the held draws in one animation frame, so a test can
+         look at the screen between two mount frames. */
+      var responsive = new URLSearchParams(location.search).get('responsive') === '1'
+      /* RC-52 P1: `&syncresize=1` resizes the canvas and redraws in the resize callback itself, with no animation frame
+         after it, as the real Compose mount does */
+      var syncResize = new URLSearchParams(location.search).get('syncresize') === '1'
+      var held = null
+      var holdResize = false
+      window.holdDraws = function (all) {
+        held = []
+        holdResize = !!all
+      }
+      function nextDraw(fn, resize) {
+        if (held && (!resize || holdResize)) held.push(fn)
+        else requestAnimationFrame(fn)
+      }
+      window.stepDraws = function () {
+        var run = held.splice(0)
+        if (run.length)
+          requestAnimationFrame(function (t) {
+            run.forEach(function (fn) {
+              fn(t)
+            })
+          })
+        return run.length
+      }
+      var mountCanvas = null
+      var canvasNeedsResize = false
+      var canvasResizeQueued = false
+      var canvasPendingW = 0
+      var canvasPendingH = 0
+      function drawCanvas(crop) {
+        if (!mountCanvas) return
+        var dpr = Math.max(1, window.devicePixelRatio || 1)
+        if (canvasNeedsResize && canvasPendingW > 0 && canvasPendingH > 0) {
+          canvasNeedsResize = false
+          var bw = Math.max(1, Math.round(canvasPendingW * dpr))
+          var bh = Math.max(1, Math.round(canvasPendingH * dpr))
+          if (mountCanvas.width !== bw || mountCanvas.height !== bh) {
+            mountCanvas.width = bw
+            mountCanvas.height = bh
+          }
+        }
+        var ctx = mountCanvas.getContext('2d')
+        if (!ctx) return
+        var cw = mountCanvas.width
+        var ch = mountCanvas.height
+        if (responsive) {
+          var k = crop ? crop.scale * dpr : dpr
+          ctx.fillStyle = '#181a20'
+          ctx.fillRect(0, 0, cw, ch)
+          ctx.fillStyle = '#ff2222'
+          if (crop) {
+            var bw = crop.baseWidth || window.innerWidth
+            var bh = crop.baseHeight || window.innerHeight
+            ctx.fillRect((bw - 150 - crop.x) * k, (bh - 150 - crop.y) * k, 100 * k, 100 * k)
+          } else ctx.fillRect(cw - 150 * k, ch - 150 * k, 100 * k, 100 * k)
+          return
+        }
+        ctx.fillStyle = '#f6f5f8'
+        ctx.fillRect(0, 0, cw, ch)
+        if (crop) {
+          var s = crop.scale * dpr
+          var bx = -crop.x * s
+          var by = -crop.y * s
+          var fw = (crop.baseWidth || window.innerWidth) * s
+          var fh = (crop.baseHeight || window.innerHeight) * s
+          ctx.fillStyle = '#181a20'
+          ctx.fillRect(bx, by, fw, fh)
+          ctx.fillStyle = '#ff2222'
+          ctx.fillRect(bx + fw * 0.25, by + fh * 0.25, fw * 0.5, fh * 0.5)
+        } else {
+          ctx.fillStyle = '#181a20'
+          ctx.fillRect(0, 0, cw, ch)
+          ctx.fillStyle = '#ff2222'
+          ctx.fillRect(cw * 0.25, ch * 0.25, cw * 0.5, ch * 0.5)
+        }
+      }
+      if (canvasMode) {
+        document.documentElement.style.width = '100%'
+        document.documentElement.style.height = '100%'
+        document.body.style.width = '100%'
+        document.body.style.height = '100%'
+        document.body.style.overflow = 'hidden'
+        document.body.style.background = '#f6f5f8'
+        document.getElementById('root').style.display = 'none'
+        var vpHost = document.createElement('div')
+        vpHost.id = 'viewport'
+        vpHost.style.cssText = 'position:fixed;inset:0;width:100%;height:100%'
+        document.body.appendChild(vpHost)
+        var shadow = vpHost.attachShadow({ mode: 'open' })
+        mountCanvas = document.createElement('canvas')
+        mountCanvas.style.cssText = 'display:block;width:100%;height:100%'
+        var initDpr = Math.max(1, window.devicePixelRatio || 1)
+        mountCanvas.width = Math.max(1, Math.round((window.innerWidth || 400) * initDpr))
+        mountCanvas.height = Math.max(1, Math.round((window.innerHeight || 300) * initDpr))
+        shadow.appendChild(mountCanvas)
+        window.__fixtureCanvas = mountCanvas
+        drawCanvas(null)
+        if (typeof ResizeObserver === 'function') {
+          new ResizeObserver(function (entries) {
+            var r = entries[0] && entries[0].contentRect
+            if (!r || r.width <= 0 || r.height <= 0) return
+            canvasPendingW = r.width
+            canvasPendingH = r.height
+            canvasNeedsResize = true
+            var resizeDraw = function () {
+              canvasResizeQueued = false
+              var active = window.wantCrop !== undefined ? window.wantCrop : window.drawnCrop
+              window.drawnCrop = active
+              window.drawnAtFrame = window.parent.frameCount === undefined ? -1 : window.parent.frameCount
+              drawCanvas(active)
+            }
+            if (syncResize) return resizeDraw()
+            if (canvasResizeQueued) return
+            canvasResizeQueued = true
+            nextDraw(resizeDraw, true)
+          }).observe(vpHost)
+        }
+      }
+      window.drawnCrop = null
+      window.drawnAtFrame = -1
+      window.addEventListener('message', function (ev) {
+        var m = ev.data
+        if (m && m.fixtureHop === 'crop') {
+          var want = window.wantCrop
+          nextDraw(function () {
+            window.drawnCrop = want
+            window.drawnAtFrame = window.parent.frameCount === undefined ? -1 : window.parent.frameCount
+            drawCanvas(want)
+          })
+          return
+        }
+        if (!m || m.protocol !== P) return
+        if (m.type === 'host:requestTree') post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
+        else if (m.type === 'host:reorderStack' && m.nodeId === 'title') {
+          window.lastStackMessage = m
+          var byId = {}
+          stackItems.forEach(function (item) {
+            byId[item.id] = item
+          })
+          stackItems = m.itemIds
+            .map(function (id) {
+              return byId[id]
+            })
+            .filter(Boolean)
+          revision++
+          post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
+          if (selectedId === 'title') post({ type: 'mount:selection', nodeId: selectedId, node: describe(selectedId) })
+        } else if (m.type === 'host:toggleStackItem' && m.nodeId === 'title') {
+          window.lastStackMessage = m
+          var toggleItem = stackItems.find(function (item) {
+            return item.id === m.itemId
+          })
+          if (toggleItem && toggleItem.editable) toggleItem.enabled = m.enabled
+          revision++
+          post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
+          if (selectedId === 'title') post({ type: 'mount:selection', nodeId: selectedId, node: describe(selectedId) })
+        } else if (m.type === 'host:addStackItem' && m.nodeId === 'title') {
+          window.lastStackMessage = m
+          var catalogItem = stackCatalog.items.find(function (item) {
+            return item.id === m.catalogId
+          })
+          if (catalogItem)
+            stackItems.push({
+              id: 'stack-added-' + ++addedStackCounter,
+              catalogId: catalogItem.id,
+              name: catalogItem.name,
+              category: catalogItem.category,
+              args: Object.assign({}, catalogItem.defaultArgs || {}),
+              enabled: true,
+              sourceRef: catalogItem.sourceRef,
+              editable: true,
+            })
+          revision++
+          post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
+          if (selectedId === 'title') post({ type: 'mount:selection', nodeId: selectedId, node: describe(selectedId) })
+        } else if (m.type === 'host:removeStackItem' && m.nodeId === 'title') {
+          window.lastStackMessage = m
+          stackItems = stackItems.filter(function (item) {
+            return item.id !== m.itemId || !item.editable
+          })
+          revision++
+          post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
+          if (selectedId === 'title') post({ type: 'mount:selection', nodeId: selectedId, node: describe(selectedId) })
+        } else if (m.type === 'host:hitTest') {
+          var id = hit(m.x, m.y)
+          if (m.mode === 'hover')
+            post({ type: 'mount:hover', nodeId: id, bounds: id ? bounds(nodes[id].el) : undefined })
+          else select(id)
+        } else if (m.type === 'host:select') select(m.nodeId)
+        else if (m.type === 'host:setSession' && capabilities && capabilities.indexOf('session') >= 0) {
+          /* capability session: what the screen shows, set by the host (null = its first state) */
+          window.sessionLog.push(m.session)
+          session = m.session === null ? '{"claimed":false}' : m.session
+          post({ type: 'mount:session', session: session })
+        } else if (m.type === 'host:setProp') {
+          var n = nodes[m.nodeId]
+          if (!n || n.ownership !== 'LOCAL') {
+            return post({
+              type: 'mount:propRefused',
+              reqId: m.reqId,
+              nodeId: m.nodeId,
+              key: m.key,
+              ownership: n ? n.ownership : 'UNKNOWN',
+              usedInCount: n ? n.used : 0,
+              reason: 'shared: refused',
+            })
+          }
+          if (m.key === 'padding' && (m.value < 0 || m.value > 48))
+            return post({
+              type: 'mount:propRefused',
+              reqId: m.reqId,
+              nodeId: m.nodeId,
+              key: m.key,
+              code: 'VALIDATION_ERROR',
+              ownership: 'LOCAL',
+              usedInCount: 1,
+              reason: 'out of range [0.0, 48.0]: ' + m.value,
+            })
+          var t0 = performance.now()
+          if (m.key === 'padding') {
+            if (originals[m.nodeId] === undefined)
+              originals[m.nodeId] = parseInt(getComputedStyle(n.el).paddingLeft, 10) || 0
+            overrides[m.nodeId] = m.value
+            n.el.style.padding = m.value + 'px'
+          } else if (m.key === 'heightMode') window.fixtureHeightMode = m.value
+          else if (m.key === 'width') n.el.style.width = m.value + 'px'
+          else if (m.key === 'background') n.el.style.background = m.value
+          else if (m.key === 'color') n.el.style.color = m.value
+          else if (m.key === 'align') n.el.style.textAlign = m.value
+          else if (m.key === 'text') n.el.textContent = m.value
+          post({
+            type: 'mount:propApplied',
+            reqId: m.reqId,
+            nodeId: m.nodeId,
+            key: m.key,
+            value: m.value,
+            elapsedMs: performance.now() - t0,
+          })
+          revision++
+          post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
+          if (selectedId === m.nodeId) post({ type: 'mount:selection', nodeId: selectedId, node: describe(selectedId) })
+        } else if (m.type === 'host:requestSource') {
+          post({
+            type: 'mount:source',
+            filePath: 'src/Title.txt',
+            language: 'text',
+            content: sourceText,
+            highlightLine: m.nodeId === 'cta' ? 3 : 2,
+            sha256: 'sha-' + sourceText.length,
+            readOnly: false,
+          })
+        } else if (m.type === 'host:applySource') {
+          window.lastApply = m
+          if (m.content.indexOf('FAIL') >= 0)
+            return post({ type: 'mount:sourceError', reqId: m.reqId, filePath: m.filePath, message: 'syntax error' })
+          var oldLines = sourceText.split('\n')
+          var newLines = m.content.split('\n')
+          var diffLines = ['@@ -1,' + oldLines.length + ' +1,' + newLines.length + ' @@']
+          var maxLen = Math.max(oldLines.length, newLines.length)
+          for (var li = 0; li < maxLen; li++) {
+            if (oldLines[li] === newLines[li]) {
+              if (oldLines[li] !== undefined) diffLines.push(' ' + oldLines[li])
+            } else {
+              if (oldLines[li] !== undefined) diffLines.push('-' + oldLines[li])
+              if (newLines[li] !== undefined) diffLines.push('+' + newLines[li])
+            }
+          }
+          sourceText = m.content
+          post({
+            type: 'mount:sourceApplied',
+            reqId: m.reqId,
+            filePath: m.filePath,
+            sha256: 'sha-' + sourceText.length,
+            diff: diffLines.join('\n'),
+          })
+        } else if (m.type === 'host:setEnv') {
+          window.lastEnv = m
+          if (m.theme === 'dark' || m.theme === 'light') envState.theme = m.theme
+          if (typeof m.fontScale === 'number' && m.fontScale > 0) envState.fontScale = m.fontScale
+          nodes.root.el.style.background = envState.theme === 'dark' ? '#121316' : '#f5f5f5'
+          nodes.title.el.style.color = envState.theme === 'dark' ? '#f5f7fa' : '#112233'
+          nodes.title.el.style.fontSize = Math.round(24 * envState.fontScale) + 'px'
+          post({ type: 'mount:env', theme: envState.theme, fontScale: envState.fontScale })
+          revision++
+          post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
+        } else if (m.type === 'host:captureSnapshot') {
+          window.captures = (window.captures || 0) + 1
+          window.wireLog.push({ type: 'captureSnapshot' })
+          /* `nosnap`: the capture never answers, as while a heavy screen is still loading (RC-52) */
+          if (new URLSearchParams(location.search).has('nosnap')) return
+          /* a 1x1 PNG */
+          post({
+            type: 'mount:snapshot',
+            reqId: m.reqId,
+            png: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+            width: 1,
+            height: 1,
+          })
+        } else if (m.type === 'host:setViewportCrop') {
+          /* what the host asked this mount to draw, in order: a test reads it from the iframe's window */
+          window.cropLog.push(m)
+          window.wireLog.push({ type: 'setViewportCrop', crop: m.crop })
+          window.wantCrop = m.crop
+          window.postMessage({ fixtureHop: 'crop' }, '*')
+        } else if (m.type === 'host:setPlayback') {
+          window.lastPlayback = m
+          window.playbackLog = (window.playbackLog || []).concat([m])
+          if (typeof m.paused === 'boolean') playbackState.paused = m.paused
+          if (typeof m.rate === 'number' && m.rate > 0) playbackState.rate = m.rate
+          if (typeof m.stepMs === 'number' && m.stepMs > 0) playbackState.frameTimeMs += m.stepMs
+          if (m.reset) playbackState.frameTimeMs = 0
+          post({
+            type: 'mount:playback',
+            paused: playbackState.paused,
+            rate: playbackState.rate,
+            frameTimeMs: playbackState.frameTimeMs,
+          })
+        } else if (m.type === 'host:reset' && m.key === 'padding' && m.nodeId) {
+          delete overrides[m.nodeId]
+          nodes[m.nodeId].el.style.padding = originals[m.nodeId] + 'px'
+          revision++
+          post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
+          if (selectedId === m.nodeId) post({ type: 'mount:selection', nodeId: selectedId, node: describe(selectedId) })
+        } else if (m.type === 'host:reset') {
+          sessionStorage.setItem('lastSourceReset', JSON.stringify(m))
+          location.reload()
+        }
+      })
+      window.pageLoadId = Math.random()
+      window.cropLog = []
+      /* the crop and capture messages in the order they arrived: an export is null, captureSnapshot, crop */
+      window.wireLog = []
+      /* a test can stage what the next build's source says (the page reloads on a source reset) */
+      var sourceText = sessionStorage.getItem('nextSourceText') || 'line one\nTitle line\nButton line\n'
+      var envState = { theme: 'light', fontScale: 1 }
+      var playbackState = { paused: false, rate: 1, frameTimeMs: 0 }
+      var capsParam = new URLSearchParams(location.search).get('caps')
+      var capabilities = capsParam ? capsParam.split(',').filter(Boolean) : undefined
+      window.sessionLog = []
+      /* a tap that navigates: the page now shows another screen, as a real app's router would report it */
+      window.goScreen = function (screen) {
+        post({ type: 'mount:screen', preview: screen, label: screen })
+      }
+      var session = '{"claimed":false}'
+      /* the page's own button changes its session, as a tap on a real screen would */
+      document.getElementById('cta').addEventListener('click', function () {
+        window.ctaClicks = (window.ctaClicks || 0) + 1
+        if (!capabilities || capabilities.indexOf('session') < 0) return
+        session = '{"claimed":true}'
+        post({ type: 'mount:session', session: session })
+      })
+      if (!new URLSearchParams(location.search).has('neverReady'))
+        post({
+          type: 'mount:ready',
+          preview: new URLSearchParams(location.search).get('screen') || 'fixture',
+          viewport: { width: 400, height: 300 },
+          badge: {
+            label: 'Fixture runtime',
+            viewBox: '0 0 12 12',
+            paths: [{ d: 'M6 1L11 6L6 11L1 6Z', fill: 'currentColor' }],
+          },
+          capabilities: capabilities,
+          stackCatalog: stackCatalog,
+          env: capabilities && capabilities.indexOf('env') >= 0 ? envState : undefined,
+          playback: capabilities && capabilities.indexOf('playback') >= 0 ? playbackState : undefined,
+          sessionPresets:
+            capabilities && capabilities.indexOf('session') >= 0
+              ? [
+                  { label: 'Not claimed', session: '{"claimed":false}' },
+                  { label: 'Claimed', session: '{"claimed":true}' },
+                ]
+              : undefined,
+        })
+      if (
+        capabilities &&
+        capabilities.indexOf('session') >= 0 &&
+        !new URLSearchParams(location.search).has('neverReady')
+      )
+        post({ type: 'mount:session', session: session })
+    </script>
+  </body>
+</html>

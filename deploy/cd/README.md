@@ -243,7 +243,8 @@ A D2 run whose `deploy` job was skipped never touched C00: with no evidence it i
 deployed candidate is never treated as overdue, and an unreachable `/healthz` never passes, because of missing history.
 The decisions are pure functions in `scripts/cd-watch.mjs`, tested in `tests/cdWatch.test.ts`.
 
-- `cd-freshness-watch.yml` (hosted, `12,27,42,57 * * * *`): the newest D2 slot is at least 45 min old, a qualified
+- `cd-freshness-watch.yml` (hosted; the X99 timer `watch-trigger/` every 15 min, backed by GitHub cron
+  `12,27,42,57 * * * *` and a finished `Image` run, RC-148): the newest D2 slot is at least 45 min old, a qualified
   candidate (`pickCandidate`: the newest `cheese/main` commit with a successful D1 push run) differs from the last
   successful D2 SHA, and no D2 run was created since the slot: one `workflow_dispatch` of `cd-deploy.yml` with
   `mode=train`, `schedule_backup=true`, made with the workflow token (`github-actions[bot]`, the one actor D2 admits
@@ -257,6 +258,10 @@ The decisions are pure functions in `scripts/cd-watch.mjs`, tested in `tests/cdW
   Ahead is fine (a deploy whose evidence is not written yet); a diverged, missing, malformed or `unknown` revision
   fails. With a proven `none` (no successful D2 yet) there is no SHA to compare with, but `/healthz` must still answer
   `ok: true` with a 40-hex revision; with `unknown` it fails.
+- Advisory switch (RC-148): repo variable `DOOP_CD_WATCH_ALARM=off` turns both watchers' alarms into warnings and
+  green runs. It never stops the backup dispatch, the D1 rerun, the live evidence or the failure of an `unknown`
+  history. Unset, `on` or any other value keeps the alarms. Each run's job summary shows the trigger, train, switch
+  and result.
 - `/healthz` answers `{ ok, revision }`. `image.yml` passes `DOOP_REVISION=${{ github.sha }}` as a build arg; the
   `Dockerfile` writes it to `/app/REVISION` (last layer) and `server/revision.ts` reads it once at start. A build
   without the arg, or a dev run, reports `unknown`.
@@ -300,6 +305,7 @@ Set once by Cheese (owner action): create environment `cd-alarm` limited to `che
 | Repo variable | `C00_DOOP_PG_CONTAINER`         | optional; empty, `c00.sh` finds the compose project's `db` service                                                                                                                                                                       |
 | Repo variable | `C00_DEPLOY_AUTHORIZERS`        | extra logins, e.g. the agent-merge identity                                                                                                                                                                                              |
 | Repo variable | `DOOP_C00_HOST`                 | optional override; default in `scripts/cd-watch.mjs` `c00Host`; read by `cd-live-revision.yml`                                                                                                                                           |
+| Repo variable | `DOOP_CD_WATCH_ALARM`           | optional advisory switch (RC-148); exactly `off` makes the freshness and live watchers' alarms warnings, unset or anything else keeps them; read by `cd-freshness-watch.yml` and `cd-live-revision.yml`                                  |
 | Repo variable | `MAIN_RED_PAUSED`               | empty, or a reason to pause                                                                                                                                                                                                              |
 | Environment   | `cd-alarm`                      | on `cheese-work/doop`, deployment branches limited to `cheese/main`; holds the one secret `CD_ALARM_MULTICA_TOKEN` (a Multica PAT with scope `decisions:ci_request` only). Read by `cd-alarm.yml`; see "Alarm to Cheese"                 |
 | Repo variable | `CD_ALARM_MULTICA_SERVER_URL`   | optional; default the tailnet Multica server in `cd-alarm.yml`                                                                                                                                                                           |

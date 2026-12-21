@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { parseMountNodeId } from '../lib/neutralMountBridge'
+import { MountInspector } from './MountInspector'
 import type { Frame, SourceRef } from '../../shared/types'
 import { useStore } from '../lib/store'
 import {
@@ -158,20 +160,33 @@ export function ElementPanel({
   surface = 'floating',
   className,
   style,
+  onWidthChange,
+  onClose,
 }: {
   frame: Frame
   selector: string
-  surface?: Exclude<PanelSurface, 'inline'>
+  surface?: PanelSurface
   className?: string
   /** carries `right`, so it opens beside the Agents panel at the edge */
   style?: CSSProperties
+  /** reports live panel width (Design 260px vs Code 480..720px) so the SideRail never overlaps */
+  onWidthChange?: (width: number) => void
+  onClose?: () => void
 }) {
   /* the tab sticks across elements and visits: walking the tree in HTML
      view must not snap back to Design on every row */
   const t = useT()
   const [tab, setTab] = useState<Tab>(readTab)
+  const mountTab = useStore((s) => s.mountInspectorTab)
+  const setMountTab = useStore((s) => s.setMountInspectorTab)
+  const [mountCodeWidth, setMountCodeWidth] = useState(480)
   const prototypeMode = useStore((s) => s.prototypeMode)
   const externalFrame = useStore((s) => s.externalRendererFramesById[frame.id] ?? null)
+  const mountNodeId = useStore((s) => (s.mountFrames[frame.id] ? parseMountNodeId(selector) : null))
+  const activePanelWidth = mountNodeId ? (mountTab === 'code' ? mountCodeWidth : 260) : 244
+  useEffect(() => {
+    onWidthChange?.(activePanelWidth)
+  }, [activePanelWidth, onWidthChange])
   const externalNodeId = externalFrame ? parseExternalRendererNodeId(selector) : null
   const externalSourceRef = useMemo(
     () =>
@@ -217,7 +232,7 @@ export function ElementPanel({
   /* re-read after every html change — remote edits and our own saves alike —
      and when the runtime finishes rendering or loading fonts */
   useEffect(() => {
-    if (externalFrame && externalNodeId) return
+    if ((externalFrame && externalNodeId) || mountNodeId) return
     let live = true
     let timer: number | null = null
     let request = 0
@@ -250,7 +265,7 @@ export function ElementPanel({
       offSelection()
       if (timer) window.clearTimeout(timer)
     }
-  }, [externalFrame, externalNodeId, frame.id, frame.html, selector])
+  }, [externalFrame, externalNodeId, mountNodeId, frame.id, frame.html, selector])
 
   function updateRead(request: Promise<ElementInfo | null>) {
     request
@@ -287,19 +302,53 @@ export function ElementPanel({
   /* closing the panel is only that: the element stays picked, its outline
      and grips in place, and a second click on it opens the panel again */
   function close() {
-    useStore.getState().setElementPanelOpen(false)
+    if (onClose) onClose()
+    else useStore.getState().setElementPanelOpen(false)
   }
 
   const name = node ? layerName(node) : selector.split(' > ').at(-1)
   const parentLabel = parentNode ? `${parentNode.tag}${parentNode.detail}` : 'body'
 
+  if (mountNodeId) {
+    return (
+      <Panel
+        data-inspector-panel=""
+        surface={surface}
+        className={cn(
+          surface === 'floating' && 'top-2.5 bottom-3.5 transition-[right,width] duration-150',
+          surface === 'docked' && 'border-l',
+          className,
+        )}
+        style={style}
+        resize={{
+          label: 'Resize inspector',
+          edge: 'left',
+          width: mountTab === 'code' ? mountCodeWidth : 260,
+          min: 260,
+          max: 720,
+          onResize: setMountCodeWidth,
+        }}
+      >
+        <MountInspector
+          frameId={frame.id}
+          nodeId={mountNodeId}
+          onClose={close}
+          tab={mountTab}
+          onTabChange={setMountTab}
+        />
+      </Panel>
+    )
+  }
+
   if (externalFrame && externalNodeId) {
     return (
       <Panel
+        data-inspector-panel=""
         surface={surface}
         className={cn(
-          'w-[244px]',
-          surface === 'floating' ? 'top-2.5 max-h-[calc(100%-24px)] transition-[right] duration-150' : 'border-l',
+          surface !== 'inline' && 'w-[244px]',
+          surface === 'floating' && 'top-2.5 max-h-[calc(100%-24px)] transition-[right] duration-150',
+          surface === 'docked' && 'border-l',
           className,
         )}
         style={style}
@@ -317,10 +366,12 @@ export function ElementPanel({
 
   return (
     <Panel
+      data-inspector-panel=""
       surface={surface}
       className={cn(
-        'w-[244px]',
-        surface === 'floating' ? 'top-2.5 max-h-[calc(100%-24px)] transition-[right] duration-150' : 'border-l',
+        surface !== 'inline' && 'w-[244px]',
+        surface === 'floating' && 'top-2.5 max-h-[calc(100%-24px)] transition-[right] duration-150',
+        surface === 'docked' && 'border-l',
         className,
       )}
       style={style}

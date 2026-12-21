@@ -1,7 +1,9 @@
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { ElementComment, Frame, SourceRef } from '../../shared/types'
-import { canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
+import type { CommentAnnotation, ElementComment, Frame, SourceRef } from '../../shared/types'
+import { canCommentOpenCanvas, canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
+import { resolveAnnotation, type AnnotationGesture } from '../lib/mountAnnotations'
+import { AnnotationShape, MountAnnotationOverlays, MountAnnotationSurface } from './MountAnnotations'
 import { resolveSourceAtDisplayPoint } from '../lib/externalRendererBridge'
 import {
   externalRendererSelectorForNode,
@@ -21,11 +23,14 @@ import { loadPathEdit, type PathEditSource } from '../lib/pathEditing'
 import { currentPageCanvas } from '../lib/pages'
 import { noteFrameDocument, registerFrameWindow, requestFrame, unregisterFrameWindow } from '../lib/frameBridge'
 import { api } from '../lib/api'
+import { mountCommentHit } from '../lib/mountComment'
+import { commentPayload } from '../lib/commentPayload'
 import { copyElementLink } from '../lib/elementLink'
 import { sendWs } from '../lib/ws'
 import { throttle } from '../lib/throttle'
 import { getIdentity } from '../lib/identity'
 import { FRAME_BOOTSTRAP } from '../lib/frameRuntime'
+import { serveAssetRequest } from '../lib/frameAssets'
 import { FramePreview } from './FramePreview'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom } from '../lib/layoutZoom'
 import { dropEntry, recordCreate, recordUpdate, recordUpdates, trackSave, type HistoryEntry } from '../lib/history'
@@ -40,10 +45,30 @@ import { TextFormatToolbar } from './TextFormatToolbar'
 import type { TextFormatState } from '../lib/richText'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/context-menu'
 import { DEFAULT_ROLE_ID } from '../../shared/agents'
+import { framePageId } from '../../shared/pages'
 import { posthog } from '../lib/posthog'
 import { isResidentLimit } from './TeamAllowance'
 import { CommentComposer, CommentPin, CommentThread } from './CommentPopovers'
 import { PixelGrid } from './PixelGrid'
+import { FrameKindIcon, useFrameKind } from './FrameKindIcon'
+import {
+  MountControlBar,
+  MountOverlay,
+  NeutralMountFrame,
+  getMountBackdropUrl,
+  useMountDetection,
+} from './NeutralMountFrame'
+import { SameScreenChip, SameScreenOutline } from './SameScreen'
+import { isTypingTarget } from '../lib/keys'
+import {
+  captureMountSnapshot,
+  getMountSnapshotUrl,
+  mountSnapshotKey,
+  resumeMountFrame,
+  suspendMountFrame,
+} from '../lib/mountKeepAlive'
+import { useMountBootSlot } from '../lib/useMountBootSlot'
+import { frameHitPoint, mountSelector, sendToMount, startMountInlineTextEdit } from '../lib/neutralMountBridge'
 import { FRAME_COMMENT_SELECTOR, isElementComment, isFrameComment, elementCommentPosition } from '../../shared/comments'
 import { elementIdSelector } from '../../shared/elementId'
 import { cn } from '@/lib/utils'
@@ -66,7 +91,6 @@ import {
   turnedDropRect,
   unrotatePoint,
 } from '../../shared/frameRotation'
-import { framePageId } from '../../shared/pages'
 import { sizeLabel, type ResizeHandle } from '../lib/elementResize'
 import { withFontFaces } from '../../shared/fonts'
 import { withWebFontLinks } from '../../shared/webFonts'
@@ -223,6 +247,13 @@ interface ProbeHit {
   locked?: boolean
   /** Compose source location when the hit came from a Compose PNG overlay */
   sourceRef?: SourceRef
+  /** the layer selector (`mount:<nodeId>`) a mount annotation's comment is sent with, while the probe itself
+   *  stays the frame's `body` so no layer is selected by drawing one */
+  pinSelector?: string
+  /** how a mount annotation (layer, rectangle, arrow) was drawn; it travels with the anchor it made */
+  annotation?: CommentAnnotation
+  /** which annotation draft this is: a new one gets a fresh composer, never the last one's text */
+  draftId?: number
 }
 
 /* what a surface click's probe is for; see `probeIntent` */
@@ -269,6 +300,7 @@ export const FrameView = memo(function FrameView({
   stack,
   layoutZoom,
   mounted = true,
+  hidden = false,
 }: {
   frame: Frame
   /** its place in the page's paint order (the Stage's z-index), front highest */
@@ -276,6 +308,8 @@ export const FrameView = memo(function FrameView({
   layoutZoom: number
   /** False while the frame is culled (far, small or over the live cap): it keeps its box but holds no iframe (frameCulling). */
   mounted?: boolean
+  /** A hidden mount frame kept alive (see mountKeepAlive): invisible, untouchable and paused, but still the same iframe. */
+  hidden?: boolean
 }) {
   const t = useT()
   const [menuTarget, setMenuTarget] = useState<
@@ -340,7 +374,62 @@ export const FrameView = memo(function FrameView({
      text save arrives on a delay and a removed iframe's message is dropped, so there is no safe moment to
      release it. Frames nobody edited (the bulk of a canvas) are still culled. */
   const [everEdited, setEverEdited] = useState(false)
-  const keepIframe = !externalFrame && (mounted || everEdited)
+  /* a frame that declares a neutral extension mount is that live page, not a doop document */
+  const mountUrl = useMountDetection(frame.id, frame.html)
+  const frameKind = useFrameKind(frame.id, !!mountUrl)
+  /* the fallback backdrop is keyed by the build revision, so a new build or a Refresh must re-render it */
+  useStore((s) => s.mountFrames[frame.id]?.buildId ?? null)
+  useStore((s) => s.mountFrames[frame.id]?.reloadNonce ?? 0)
+  /* Unified tools: Select (V) = inspect/select layers, Hand (H) = live interact inside mount frames.
+     While in Hand (H) mode, hide all Select-mode inspection chrome (bounding boxes, rulers, popups, control bar)
+     without clearing selection state, so pressing V restores the exact previous inspection instantly. */
+  const hideSelectInspection = tool === 'hand' && !panMode
+  /* following a peer, a mount shows their session (mountFollow.ts): it is watched, so the shield stays up */
+  const following = useStore((s) => s.following !== null)
+  const mountInteract = Boolean(mountUrl && hideSelectInspection && !following)
+  const liveMountSelectedBounds = useStore((s) => {
+    if (!mountUrl) return null
+    const st = s.mountFrames[frame.id]
+    if (!st?.selectedId) return null
+    const find = (list: typeof st.nodes): (typeof st.nodes)[number]['bounds'] | null => {
+      for (const n of list) {
+        if (n.id === st.selectedId) return n.bounds
+        const hit = find(n.children)
+        if (hit) return hit
+      }
+      return null
+    }
+    return find(st.nodes) ?? (st.selectedNode?.id === st.selectedId ? st.selectedNode.bounds : null)
+  })
+  const keepIframe = !externalFrame && !mountUrl && (mounted || everEdited)
+  /* A hidden frame keeps only an iframe that was live when it was hidden, even if culling changes. */
+  const [lastVisibleMount, setLastVisibleMount] = useState(mounted || selected)
+  if (!hidden && lastVisibleMount !== (mounted || selected)) setLastVisibleMount(mounted || selected)
+  const keepMount = mounted || selected || (hidden && lastVisibleMount)
+  /* eight Wasm mounts must not all boot at once: a frame renders its iframe when it has a boot slot */
+  const mountSlot = useMountBootSlot(frame, !!mountUrl && keepMount, selected, hidden)
+  /* a frame released from the keep-alive pool shows its last snapshot until its page has loaded again */
+  const [mountLoaded, setMountLoaded] = useState(false)
+  const [released] = useState(() => ({ url: getMountSnapshotUrl(frame.id), key: mountSnapshotKey(frame.id) }))
+  /* a build or a Refresh makes that picture the old page's: it goes, and the new page shows its own loading */
+  const releasedSnapshot = released.key === mountSnapshotKey(frame.id) ? released.url : null
+  const snapshotUrl = getMountSnapshotUrl(frame.id)
+  /* a picture of the page once it is up, for the day it is culled or released */
+  const mountReady = useStore((s) => s.mountFrames[frame.id]?.ready ?? false)
+  useEffect(() => {
+    if (!mountReady) return
+    const t = setTimeout(() => captureMountSnapshot(frame.id), 600)
+    return () => clearTimeout(t)
+  }, [mountReady, frame.id])
+  /* hide pauses the live page, show resumes it; the iframe itself is never touched */
+  const wasHidden = useRef(hidden)
+  useEffect(() => {
+    if (wasHidden.current === hidden) return
+    wasHidden.current = hidden
+    if (!mountUrl) return
+    if (hidden) suspendMountFrame(frame.id)
+    else resumeMountFrame(frame.id)
+  }, [hidden, mountUrl, frame.id])
   /* after exiting edit mode, hold renders until the final serialized HTML
      lands in the store — otherwise a stale post would morph the edit away */
   const [suspendPost, setSuspendPost] = useState(false)
@@ -393,6 +482,9 @@ export const FrameView = memo(function FrameView({
          surface opens the composer on the element under the pointer */
       e.stopPropagation()
       e.preventDefault()
+      /* one unsent note at a time: a press that would start another (a frame's title included)
+         brings the holding frame's note back and starts nothing */
+      if (s.draftHeldFor(frame.id)) return
       if (!s.selectedIds.includes(frame.id)) select(frame.id)
       if (probeOnClick) {
         const at = designOffset(e, frame.rotation)
@@ -420,6 +512,7 @@ export const FrameView = memo(function FrameView({
       probeOnClick &&
       !skipElement &&
       !externalFrame &&
+      !mountUrl &&
       elementMove.start(
         e,
         (press, move, released) => {
@@ -574,8 +667,15 @@ export const FrameView = memo(function FrameView({
         for (const g of group) {
           const src = frames.find((f) => f.id === g.id)
           if (!src) continue
+          const canvas = useStore.getState().canvas
+          const sourcePage = canvas ? framePageId(canvas, src) : src.pageId
           api
-            .createFrame(src.canvasId, { name: src.name, html: src.html, rotation: src.rotation, ...g.orig })
+            .createFrame(
+              src.canvasId,
+              { name: src.name, html: src.html, rotation: src.rotation, ...g.orig },
+              /* an Alt-drag copy: the new frame's page inherits the authors of the page it was copied from */
+              sourcePage ? [{ canvasId: src.canvasId, pageId: sourcePage }] : undefined,
+            )
             .then((f) => {
               /* a gesture called off takes its copy back, however late the
                  copy arrives; one that finished keeps it, as an undo step */
@@ -913,6 +1013,10 @@ export const FrameView = memo(function FrameView({
         }
         setRuntimeReady(true)
       }
+      /* the runtime cannot load this instance's assets itself behind an access proxy: this page fetches them (CHE-13222) */
+      if (ev.data?.type === 'doop:assets-request' && win && ev.source === win) {
+        void serveAssetRequest(win, (ev.data as { urls?: unknown }).urls)
+      }
       if (ev.data?.type === 'doop:bleed-want' && win && ev.source === win) {
         const px = Number((ev.data as { px?: unknown }).px)
         setBleed(Number.isFinite(px) ? Math.min(1024, Math.max(0, px)) : 0)
@@ -966,10 +1070,22 @@ export const FrameView = memo(function FrameView({
   /* only thread roots get a pin; replies live inside the root's popover */
   const comments = frameComments.filter((c) => !c.parentId && !c.resolvedAt)
   /* ⇧C hides the pins (an open thread stays); the Comment tool shows them */
-  const pinsShown = useStore((s) => s.viewOptions.comments || s.tool === 'comment')
+  const commentsOn = useStore((s) => s.viewOptions.comments)
+  const pinsShown = commentsOn || tool === 'comment' || tool === 'arrow'
   /* a pin being dragged stays mounted: its release listeners live on it */
   const draggedPin = useStore((s) => s.commentDrag?.id)
   const [probe, setProbe] = useState<ProbeHit | null>(null)
+  /* an annotation composer set aside while a thread is open: its text and its shape come back
+     together when that thread closes, and go only on a post or an explicit discard */
+  const [parkedDraft, setParkedDraft] = useState<{ probe: ProbeHit; text: string } | null>(null)
+  /* the composer's text as typed, for parking it */
+  const composeText = useRef('')
+  const draftSeq = useRef(0)
+  /* the anchor the composer is on now, for a post that lands after the user moved on */
+  const liveAnchor = useRef<ProbeHit | null>(null)
+  /* the thread whose pin the pointer is over: its drawn callout lights up */
+  const [hoverCallout, setHoverCallout] = useState<string | null>(null)
+  const canComment = useStore(canCommentOpenCanvas)
   useEffect(() => {
     // The request also distinguishes a return to previously rendered HTML
     // while a newer document is still being delivered.
@@ -1036,9 +1152,63 @@ export const FrameView = memo(function FrameView({
   const hoverKey = useRef<string | null>(null)
 
   const hoverLast = useRef(0)
+  const mountHoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(
+    () => () => {
+      if (mountHoverTimer.current) clearTimeout(mountHoverTimer.current)
+    },
+    [],
+  )
   /* where the pointer last was over this frame, in design px, while it is
      still over it: the document under it can change without it moving */
   const hoverAt = useRef<{ x: number; y: number } | null>(null)
+  function resolveMountHit(at: { x: number; y: number }): {
+    hit: ProbeHit
+    nodeId: string
+    node: NonNullable<ReturnType<typeof useStore.getState>['mountFrames'][string]>['nodes'][number]
+  } | null {
+    const nodes = useStore.getState().mountFrames[frame.id]?.nodes
+    if (!nodes?.length) return null
+    let best: { node: (typeof nodes)[number]; area: number; depth: number } | null = null
+    const walk = (list: typeof nodes, depth: number) => {
+      for (const n of list) {
+        const b = n.bounds
+        if (
+          b &&
+          b.width > 0 &&
+          b.height > 0 &&
+          at.x >= b.x &&
+          at.x <= b.x + b.width &&
+          at.y >= b.y &&
+          at.y <= b.y + b.height
+        ) {
+          const area = b.width * b.height
+          if (!best || depth > best.depth || (depth === best.depth && area < best.area)) {
+            best = { node: n, area, depth }
+          }
+        }
+        if (n.children?.length) walk(n.children, depth + 1)
+      }
+    }
+    walk(nodes, 0)
+    if (!best) return null
+    const { node } = best as { node: (typeof nodes)[number]; area: number; depth: number }
+    const b = node.bounds
+    return {
+      nodeId: node.id,
+      node,
+      hit: {
+        selector: mountSelector(node.id),
+        tag: node.name || node.kind || 'Layer',
+        text: '',
+        snippet: node.sourceRef || node.name,
+        rect: { x: b.x, y: b.y, width: b.width, height: b.height },
+        point: at,
+        sizable: false,
+      },
+    }
+  }
+
   function resolveExternalRendererHit(at: { x: number; y: number }): ProbeHit | null {
     if (!externalFrame) return null
     const ref = resolveSourceAtDisplayPoint(
@@ -1065,6 +1235,33 @@ export const FrameView = memo(function FrameView({
 
   function sendHover(x: number, y: number, force = false) {
     hoverAt.current = { x, y }
+    if (mountUrl) {
+      /* the mount answers with `mount:hover`; the Interact mode hands the pointer to the page */
+      const at = mountInteract ? null : frameHitPoint(x, y, frame.width, frame.height)
+      const now = Date.now()
+      if (!at) return
+      if (!force && now - hoverLast.current < 30) {
+        if (!mountHoverTimer.current)
+          mountHoverTimer.current = setTimeout(
+            () => {
+              mountHoverTimer.current = null
+              const point = hoverAt.current
+              const latest = point && frameHitPoint(point.x, point.y, frame.width, frame.height)
+              const st = useStore.getState()
+              if (!latest || (st.tool === 'hand' && !st.panMode)) return
+              hoverLast.current = Date.now()
+              sendToMount(frame.id, { type: 'host:hitTest', x: latest.x, y: latest.y, mode: 'hover' })
+            },
+            30 - (now - hoverLast.current),
+          )
+        return
+      }
+      if (mountHoverTimer.current) clearTimeout(mountHoverTimer.current)
+      mountHoverTimer.current = null
+      hoverLast.current = now
+      sendToMount(frame.id, { type: 'host:hitTest', x: at.x, y: at.y, mode: 'hover' })
+      return
+    }
     if (externalFrame) {
       const hit = resolveExternalRendererHit({ x, y })
       const key = hit?.selector ?? null
@@ -1087,9 +1284,13 @@ export const FrameView = memo(function FrameView({
   }
 
   function clearHover() {
+    if (mountHoverTimer.current) clearTimeout(mountHoverTimer.current)
+    mountHoverTimer.current = null
     hoverReq.current += 1 // drop any in-flight result
     hoverKey.current = null
     setHover(null)
+    if (mountUrl && useStore.getState().mountFrames[frame.id]?.hoverId)
+      useStore.getState().patchMountFrame(frame.id, { hoverId: null, hoverBounds: null })
   }
 
   function leaveHover() {
@@ -1162,9 +1363,44 @@ export const FrameView = memo(function FrameView({
     }
   }
 
+  /* the draft set aside for an open thread, for a gesture that arrives while it is away */
+  const parkedLive = useRef<typeof parkedDraft>(null)
+  useEffect(() => {
+    liveAnchor.current = composing ? (editing ? activeHit : probe) : null
+    parkedLive.current = parkedDraft
+    publishHeld.current()
+  })
+  /* the store learns whether this frame holds an unsent note, so a gesture on another frame
+     brings it back instead of replacing it: typed text (a ref) is reported from onChange too */
+  const publishHeld = useRef<() => void>(() => {})
+  useEffect(() => {
+    publishHeld.current = () => {
+      const held =
+        (!!liveAnchor.current && composeText.current.trim() !== '') ||
+        (!!parkedLive.current && parkedLive.current.text.trim() !== '')
+      useStore.getState().setHeldDraft(frame.id, held)
+    }
+    return () => useStore.getState().setHeldDraft(frame.id, false)
+  }, [frame.id])
+
+  /* opening a thread sets an unsent annotation composer aside instead of dropping it */
+  function parkDraft() {
+    if (composing && probe?.annotation) setParkedDraft({ probe, text: composeText.current })
+  }
+  function resumeDraft() {
+    if (!parkedDraft) return
+    composeText.current = parkedDraft.text
+    setProbe(parkedDraft.probe)
+    setComposePrefill(parkedDraft.text)
+    setComposing(true)
+    setOpenThread(null)
+    setParkedDraft(null)
+  }
+
   /* everything hanging off the picked element except the pick itself */
   function closeElementPopovers() {
     cancelProbe()
+    setParkedDraft(null)
     setComposing(false)
     setComposePrefill('')
     setOpenThread(null)
@@ -1174,6 +1410,63 @@ export const FrameView = memo(function FrameView({
     closeElementPopovers()
     setProbe(null)
   }
+
+  /* a layer click, a box or an arrow drawn on a mount frame: resolved
+     against the layers the mount reports, then the composer opens anchored to
+     it. The frame's HTML is never touched. */
+  function beginMountAnnotation(gesture: AnnotationGesture) {
+    if (!mountUrl || !canComment) return
+    const draft = resolveAnnotation(gesture, useStore.getState().mountFrames[frame.id]?.nodes ?? [], frame)
+    const a = draft.annotation
+    const sourceRef = draft.sourceRef
+    closeElementPopovers()
+    composeText.current = ''
+    setProbe({
+      selector: FRAME_COMMENT_SELECTOR,
+      pinSelector: draft.selector,
+      tag: draft.label || 'frame',
+      text: '',
+      snippet: draft.snippet,
+      rect: { x: draft.point.x, y: draft.point.y, width: 0, height: 0 },
+      point: draft.point,
+      sizable: false,
+      ...(sourceRef ? { sourceRef } : {}),
+      ...(a ? { annotation: a } : {}),
+      draftId: ++draftSeq.current,
+    })
+    setComposePrefill('')
+    setComposing(true)
+  }
+  /* what asks this frame to open an annotation composer arrives through the store, not a render:
+     a Rectangle drawn over it (CanvasDrawing), or C pressed with one of its layers selected */
+  const beginAnnotation = useRef(beginMountAnnotation)
+  /* an unsent note is the designer's until posted or discarded: a new gesture neither clears nor
+     replaces it, including one set aside while a thread is open (it returns when that closes). */
+  const beginGuarded = useRef<(gesture: AnnotationGesture) => void>(() => {})
+  useEffect(() => {
+    beginAnnotation.current = beginMountAnnotation
+    beginGuarded.current = (gesture) => {
+      if (useStore.getState().refocusHeldDraft(frame.id)) return
+      if (liveAnchor.current && composeText.current.trim() !== '') return
+      if (!liveAnchor.current && parkedLive.current && parkedLive.current.text.trim() !== '') return
+      beginAnnotation.current(gesture)
+    }
+  })
+  useEffect(
+    () =>
+      useStore.subscribe((s, prev) => {
+        const request = s.mountAnnotationRequest
+        if (request && request !== prev.mountAnnotationRequest && request.frameId === frame.id) {
+          s.requestMountAnnotation(null)
+          beginGuarded.current(request.gesture)
+          return
+        }
+        if (s.tool !== 'comment' || prev.tool === 'comment' || !s.selectedIds.includes(frame.id)) return
+        const node = s.mountFrames[frame.id]?.selectedNode
+        if (node) beginGuarded.current({ kind: 'layer', at: { x: node.bounds.x, y: node.bounds.y }, nodeId: node.id })
+      }),
+    [frame.id],
+  )
 
   function commentOnFrame() {
     closeElementPopovers()
@@ -1199,6 +1492,34 @@ export const FrameView = memo(function FrameView({
   }
 
   function probeAt(x: number, y: number, intent: ProbeIntent = 'toolbar') {
+    if (mountUrl) {
+      if (mountInteract) return
+      closeElementPopovers()
+      if (intent === 'comment') {
+        /* pin to the deepest layer of the mount's tree under the click, with its Kotlin source location;
+           a click on no layer comments on the frame at the point */
+        const nodes = useStore.getState().mountFrames[frame.id]?.nodes ?? []
+        setProbe(mountCommentHit(nodes, { x, y }, frame.width, frame.height) ?? frameCommentHit(x, y))
+        setComposePrefill('')
+        setComposing(true)
+        return
+      }
+      const at = frameHitPoint(x, y, frame.width, frame.height)
+      const resolved = at ? resolveMountHit({ x: at.x, y: at.y }) : null
+      if (resolved) {
+        useStore.getState().patchMountFrame(frame.id, {
+          selectedId: resolved.nodeId,
+          selectedNode: resolved.node,
+        })
+      }
+      if (at) sendToMount(frame.id, { type: 'host:hitTest', x: at.x, y: at.y, mode: 'select' })
+      if (resolved) {
+        setProbe(resolved.hit)
+      } else {
+        setProbe(null)
+      }
+      return
+    }
     if (externalFrame) {
       if (editing) return
       closeElementPopovers()
@@ -1275,12 +1596,27 @@ export const FrameView = memo(function FrameView({
      replay brought the stale probe back and the effect below re-picked the
      element a link or a deselect had just cleared (pageCanvasBrowser). An
      update queued from an effect is replayed in order, after the refresh. */
-  /* deselecting the frame drops its element selection too, so a stale
-     outline never reappears when the frame is picked again */
+  /* deselecting the frame drops its element selection and mount rulers too, so a stale
+     outline or ruler never remains stuck on canvas when focus is lost */
   useLayoutEffect(() => {
     // eslint-disable-next-line react/set-state-in-effect -- queued on purpose, see above
-    if (!selected) setProbe(null)
-  }, [selected])
+    if (!selected) {
+      setProbe(null)
+      if (mountUrl) {
+        const cur = useStore.getState().mountFrames[frame.id]
+        if (cur && (cur.selectedId || cur.selectedNode || cur.hoverId || cur.hoverBounds || cur.inlineEdit)) {
+          useStore.getState().patchMountFrame(frame.id, {
+            selectedId: null,
+            selectedNode: null,
+            hoverId: null,
+            hoverBounds: null,
+            inlineEdit: null,
+          })
+          sendToMount(frame.id, { type: 'host:select', nodeId: null })
+        }
+      }
+    }
+  }, [selected, mountUrl, frame.id])
   const [wasSelected, setWasSelected] = useState(selected)
   if (wasSelected !== selected) {
     setWasSelected(selected)
@@ -1300,6 +1636,7 @@ export const FrameView = memo(function FrameView({
   if (requestedThread !== seenThreadRequest) {
     setSeenThreadRequest(requestedThread)
     if (requestedThread) {
+      parkDraft()
       setProbe(null)
       setComposing(false)
       setOpenThread(requestedThread.id)
@@ -1572,27 +1909,48 @@ export const FrameView = memo(function FrameView({
     return () => window.removeEventListener('message', onMsg)
   }, [frame.id])
 
-  /* Esc dismisses popovers (edit mode has its own Esc path inside the iframe) */
+  /* Switching to Hand (Interact) clears hover state and inline text editing immediately while keeping selection intact. */
+  useEffect(() => {
+    if (!mountInteract) return
+    clearHover()
+    const cur = useStore.getState().mountFrames[frame.id]
+    if (cur?.inlineEdit) useStore.getState().patchMountFrame(frame.id, { inlineEdit: null })
+  }, [mountInteract, frame.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* Esc dismisses popovers (edit mode has its own Esc path inside the iframe; typing fields keep Esc for their own draft discard) */
   useEffect(() => {
     if (!probe && !openThread) return
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') closePopovers()
+      if (e.key !== 'Escape' || isTypingTarget(e.target)) return
+      /* Esc on a thread opened over an unsent annotation closes the thread and brings the draft back */
+      if (openThread && parkedDraft) resumeDraft()
+      else closePopovers()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [probe, openThread])
+  }, [probe, openThread, parkedDraft]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!selected) {
-      closePopovers()
+      /* an unsent annotation note is set aside, not dropped, when another frame is picked: it
+         comes back with this frame's selection */
+      if (composing && probe?.annotation && composeText.current.trim() !== '') {
+        const draft = { probe, text: composeText.current }
+        closePopovers()
+        setParkedDraft(draft)
+      } else if (!(parkedDraft && parkedDraft.text.trim() !== '')) closePopovers()
+      else {
+        cancelProbe()
+        setOpenThread(null)
+      }
       const s = useStore.getState()
       if (s.ctxMenu?.frameId === frame.id) s.closeCtxMenu()
-    }
+    } else if (parkedDraft && parkedDraft.text.trim() !== '') resumeDraft()
   }, [selected]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---- inline text editing ---- */
   const canEdit =
-    !externalFrame && !!frame.html && !stream && !frame.locked && !readOnly && !/<script/i.test(frame.html)
+    !externalFrame && !mountUrl && !!frame.html && !stream && !frame.locked && !readOnly && !/<script/i.test(frame.html)
 
   async function enterGroup(at: { x: number; y: number }): Promise<boolean> {
     const selected = pickedHere()
@@ -1611,6 +1969,7 @@ export const FrameView = memo(function FrameView({
 
   async function enterElementEdit(where: { x: number; y: number } | { selector: string }) {
     if (
+      mountUrl ||
       !frame.html ||
       stream ||
       frame.locked ||
@@ -1793,8 +2152,10 @@ export const FrameView = memo(function FrameView({
         <div
           /* the Stage reads this: a press on a locked frame is a press on the canvas */
           data-frame-locked={frame.locked ? '' : undefined}
+          aria-hidden={hidden || undefined}
           className={cn(
             'group absolute',
+            hidden && 'pointer-events-none invisible opacity-0',
             stream &&
               "before:pointer-events-none before:absolute before:-inset-[3px] before:border-2 before:border-dashed before:border-[var(--editing-color,var(--brand))] before:content-[''] before:animate-[stream-pulse_1.1s_ease-in-out_infinite]",
           )}
@@ -1846,6 +2207,7 @@ export const FrameView = memo(function FrameView({
           }}
         >
           {labelLayer &&
+            !hidden &&
             selected &&
             !shapeMoving &&
             !editing &&
@@ -1893,9 +2255,15 @@ export const FrameView = memo(function FrameView({
                 zIndex: lifted ? stack : undefined,
               }}
               onPointerDown={(e) => startDrag(e, 'move', false, true)}
+              /* Option A: a double-click on the header focuses the frame; a single click on the canvas never moves the camera */
+              onDoubleClick={(e) => {
+                if ((e.target as HTMLElement).closest('button,input,[role="toolbar"]')) return
+                useStore.getState().requestFocusFrame(frame.id)
+              }}
               onPointerEnter={() => setNameHovered(true)}
               onPointerLeave={() => setNameHovered(false)}
             >
+              <FrameKindIcon kind={frameKind} />
               {frame.locked && (
                 <Tooltip label={t('stage.lockedTip')} side="top" align="start">
                   <span className="flex shrink-0 items-center text-ink-faint">
@@ -1929,26 +2297,6 @@ export const FrameView = memo(function FrameView({
                 </Tooltip>
               )}
               <span className="min-w-0 overflow-hidden text-ellipsis">{frame.name}</span>
-              {externalFrame && (
-                <Tooltip label={t('canvas.externalRendererFrameBadgeTitle')} side="top" align="start">
-                  <Badge
-                    tone="outline"
-                    data-testid="external-renderer-frame-badge"
-                    className="shrink-0 gap-1 border-brand/35 bg-brand/10 font-mono text-[10px] font-medium text-brand"
-                  >
-                    <svg width={9} height={9} viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                      <path
-                        d="M6 1.25L10.5 3.75V8.25L6 10.75L1.5 8.25V3.75L6 1.25Z"
-                        stroke="currentColor"
-                        strokeWidth="1.25"
-                        strokeLinejoin="round"
-                      />
-                      <path d="M1.5 3.75L6 6.25L10.5 3.75M6 6.25V10.75" stroke="currentColor" strokeWidth="1.1" />
-                    </svg>
-                    <span className="@max-[180px]/title:hidden">{t('canvas.externalRendererFrameBadge')}</span>
-                  </Badge>
-                </Tooltip>
-              )}
               {isExternalStale && (
                 <Badge
                   tone="banned"
@@ -2016,6 +2364,7 @@ export const FrameView = memo(function FrameView({
                  pixel in from the edge: painted to the edge, it showed past the
                  scaled iframe's antialiased edge as a light seam */
               !isCanvasElement(frame.html) &&
+                !mountUrl &&
                 "before:absolute before:inset-[calc(1px/var(--zoom,1))] before:bg-white before:content-['']",
               /* Select keeps the arrow, like Figma: the frame is a thing to
                  point at, not a handle. The Hand tool's grab and the Comment
@@ -2049,6 +2398,10 @@ export const FrameView = memo(function FrameView({
             }}
             onPointerDown={(e) => startDrag(e, 'move', true)}
             onDoubleClick={(e) => {
+              if (mountUrl) {
+                if (!readOnly) startMountInlineTextEdit(frame.id)
+                return
+              }
               void enterElementEdit(designPoint(e, e.currentTarget, frame.rotation))
             }}
             onPointerMove={(e) => {
@@ -2066,7 +2419,7 @@ export const FrameView = memo(function FrameView({
                 elementMove.moving ||
                 resizing ||
                 frame.locked ||
-                (!externalFrame && (!frame.html || !runtimeReady)) ||
+                (!externalFrame && !mountUrl && (!frame.html || !runtimeReady)) ||
                 tool === 'hand' ||
                 tool === 'zoom'
               )
@@ -2076,7 +2429,61 @@ export const FrameView = memo(function FrameView({
             onPointerLeave={leaveHover}
           >
             {/* Compose PNG preview surface + normalized bounds hit-test overlay (keeps HTML iframe untouched) */}
-            {externalFrame ? (
+            {mountUrl ? (
+              <div data-testid="mount-surface" className="relative size-full">
+                {keepMount && mountSlot ? (
+                  <>
+                    <NeutralMountFrame
+                      key={mountUrl}
+                      frameId={frame.id}
+                      url={mountUrl}
+                      title={frame.name}
+                      x={frame.x}
+                      y={frame.y}
+                      width={frame.width}
+                      height={frame.height}
+                      layoutZoom={layoutZoom}
+                      selected={selected}
+                      hidden={hidden}
+                      cropEnabled={!frame.rotation}
+                      onLoad={() => setMountLoaded(true)}
+                    />
+                    {!mountLoaded && releasedSnapshot && (
+                      <img
+                        data-testid="mount-snapshot"
+                        src={releasedSnapshot}
+                        alt=""
+                        draggable={false}
+                        className="pointer-events-none absolute inset-0 size-full select-none object-fill"
+                      />
+                    )}
+                  </>
+                ) : snapshotUrl ? (
+                  /* not booted (culled, or waiting for a boot slot): the last picture of the page, never a shimmer */
+                  <img
+                    data-testid="mount-snapshot"
+                    src={snapshotUrl}
+                    alt=""
+                    draggable={false}
+                    className="pointer-events-none size-full select-none object-fill"
+                  />
+                ) : (
+                  <>
+                    <div data-testid="mount-loading" className="size-full animate-pulse bg-sub" />
+                    {getMountBackdropUrl(frame.id, mountUrl) && (
+                      <img
+                        data-testid="mount-backdrop"
+                        src={getMountBackdropUrl(frame.id, mountUrl)!}
+                        alt=""
+                        draggable={false}
+                        className="pointer-events-none absolute inset-0 z-[1] size-full select-none object-fill"
+                      />
+                    )}
+                  </>
+                )}
+                <PixelGrid layoutZoom={layoutZoom} />
+              </div>
+            ) : externalFrame ? (
               <div data-testid="external-renderer-surface" className="relative size-full">
                 <img
                   data-testid="external-renderer-image"
@@ -2155,7 +2562,23 @@ export const FrameView = memo(function FrameView({
             {/* shield keeps pointer events on the canvas, not the iframe;
             lifted while editing so clicks land in the editable document,
             but not under a file drag, whose drop belongs to the canvas */}
-            {(!editing || panMode || fileDragging || tool !== 'select') && <div className="absolute inset-0" />}
+            {(mountUrl
+              ? !mountInteract || panMode || fileDragging
+              : !editing || panMode || fileDragging || tool !== 'select') && (
+              <div data-testid={mountUrl ? 'mount-pointer-shield' : undefined} className="absolute inset-0" />
+            )}
+            {/* Comment and Arrow on a mount frame: a click picks the layer, a drag boxes a region
+                or points an arrow — nothing is written into the mount's document */}
+            {mountUrl && (tool === 'comment' || tool === 'arrow') && canComment && !panMode && !fileDragging && (
+              <MountAnnotationSurface
+                frame={frame}
+                tool={tool}
+                toDesign={(clientX, clientY, el) =>
+                  designPoint({ clientX, clientY } as React.MouseEvent, el, frame.rotation)
+                }
+                onGesture={(gesture) => beginGuarded.current(gesture)}
+              />
+            )}
           </div>
           {/* everything drawn over the frame rather than in it: selection ring,
               element outlines, grips, comments and the element toolbar. While
@@ -2166,18 +2589,26 @@ export const FrameView = memo(function FrameView({
             className="pointer-events-none absolute inset-0"
             style={{ zIndex: lifted ? SELECTION_CHROME_Z : undefined }}
           >
+            {mountUrl && selected && !stream && <MountControlBar frameId={frame.id} />}
+            {mountUrl && !hidden && <SameScreenOutline frameId={frame.id} />}
+            {mountUrl && !hidden && !stream && <SameScreenChip frameId={frame.id} />}
             {/* the frame's selection ring (not over an agent's stream, which has
               its own): two screen pixels straddling its edge, so on the pixel
               grid it runs down the middle of the edge's line */}
             {/* a picked element inside the frame is the selection: the frame
               keeps no ring of its own then, as its grips go too */}
-            {selected && (!wantedSel || shellPicked) && !pathEdit && !stream && !shapeMoving && (
-              <div
-                data-frame-selection=""
-                className="pointer-events-none absolute inset-0 outline-solid outline-brand"
-                style={{ outlineWidth: 'calc(2px / var(--zoom, 1))', outlineOffset: 'calc(-1px / var(--zoom, 1))' }}
-              />
-            )}
+            {selected &&
+              !hideSelectInspection &&
+              (!wantedSel || shellPicked) &&
+              !pathEdit &&
+              !stream &&
+              !shapeMoving && (
+                <div
+                  data-frame-selection=""
+                  className="pointer-events-none absolute inset-0 outline-solid outline-brand"
+                  style={{ outlineWidth: 'calc(2px / var(--zoom, 1))', outlineOffset: 'calc(-1px / var(--zoom, 1))' }}
+                />
+              )}
             {/* the element's hover and selection furniture: outlines, grips and
               the size badge sit outside the surface, whose overflow clips the
               document to the frame, so a layer wider or taller than its frame
@@ -2185,6 +2616,7 @@ export const FrameView = memo(function FrameView({
               covers the surface, where the document starts, so a rect in
               design px lands on the element it measures */}
             <div data-element-furniture="" className="pointer-events-none absolute inset-0">
+              {mountUrl && <MountOverlay frameId={frame.id} />}
               {frameCommentHover && (
                 <div
                   data-frame-comment-hover=""
@@ -2236,6 +2668,8 @@ export const FrameView = memo(function FrameView({
                 </>
               )}
               {probe &&
+                !mountUrl &&
+                !hideSelectInspection &&
                 probe.selector !== FRAME_COMMENT_SELECTOR &&
                 probe.selector !== shellSel &&
                 selected &&
@@ -2266,6 +2700,7 @@ export const FrameView = memo(function FrameView({
                 />
               )}
               {selected &&
+                !hideSelectInspection &&
                 !editing &&
                 !pathEdit &&
                 !dragging &&
@@ -2325,6 +2760,18 @@ export const FrameView = memo(function FrameView({
           the actively edited element in edit mode. `data-comment-ui`: the
           Comment tool's cursor is forced over the whole stage except inside
           the comment UI, which keeps its own cursors. */}
+            {mountUrl && (
+              <MountAnnotationOverlays
+                frame={frame}
+                comments={comments}
+                shown={commentsOn}
+                openId={openThread}
+                hoverId={hoverCallout}
+              />
+            )}
+            {mountUrl && composing && probe?.annotation && probe.annotation.kind !== 'layer' && (
+              <AnnotationShape frame={frame} annotation={probe.annotation} draft />
+            )}
             {(() => {
               const anchor = editing ? activeHit : probe
               return (
@@ -2351,7 +2798,10 @@ export const FrameView = memo(function FrameView({
                         open={open}
                         left={pos.x}
                         top={pos.y}
+                        onHover={(over) => setHoverCallout(over ? c.id : null)}
                         onToggle={() => {
+                          if (open && parkedDraft) return resumeDraft()
+                          if (!open) parkDraft()
                           setProbe(null)
                           setComposing(false)
                           setOpenThread(open ? null : c.id)
@@ -2375,7 +2825,9 @@ export const FrameView = memo(function FrameView({
                               .resolveComment(c.id)
                               .then(() => posthog.capture('element_comment_resolved'))
                               .catch(console.error)
-                            setOpenThread(null)
+                            /* the thread is done with: an annotation draft set aside for it comes back */
+                            if (parkedDraft) resumeDraft()
+                            else setOpenThread(null)
                           }}
                           onRetry={(id) =>
                             api.retryComment(id).catch((err) => {
@@ -2388,119 +2840,154 @@ export const FrameView = memo(function FrameView({
                     )
                   })}
 
-                  {anchor && (editing || !multiPick) && selected && !contextMenuOpen && !elementMove.moving && (
-                    <div
-                      className={cn(
-                        'pointer-events-auto absolute z-[7] origin-top-left',
-                        furnitureShown && !composing ? POPOVER_SCALE_CLEAR : POPOVER_SCALE,
-                      )}
-                      style={{
-                        left: Math.min(
-                          Math.max(composing ? (anchor.point?.x ?? anchor.rect.x) : anchor.rect.x, 4),
-                          Math.max(4, frame.width - 60),
-                        ),
-                        top: Math.max(composing ? (anchor.point?.y ?? anchor.rect.y) : anchor.rect.y, 2),
-                      }}
-                      onPointerDown={(e) => e.stopPropagation()}
-                    >
-                      {!composing ? (
-                        <>
-                          {editing && (
-                            <div className="mb-1 flex w-fit rounded-control bg-ink p-1 shadow-pop">
-                              <TextFormatToolbar
-                                state={textFormat}
-                                onFormat={(command) => {
-                                  posthog.capture('text_formatted', { command })
-                                  iframeRef.current?.contentWindow?.postMessage(
-                                    { type: 'doop:text-format', command },
-                                    '*',
-                                  )
-                                }}
-                              />
-                            </div>
+                  {anchor &&
+                    !hideSelectInspection &&
+                    (editing || !multiPick) &&
+                    selected &&
+                    !contextMenuOpen &&
+                    !elementMove.moving &&
+                    (() => {
+                      const activeRect = liveMountSelectedBounds ?? anchor.rect
+                      const anchorTop = composing ? (anchor.point?.y ?? activeRect.y) : activeRect.y
+                      /* only a mount frame flips below its layer: an HTML frame's selection wears grips and rotate
+                         zones along the bottom edge, which the toolbar would cover */
+                      const flipBelow =
+                        !!mountUrl &&
+                        !composing &&
+                        anchorTop < 64 &&
+                        activeRect.y + activeRect.height + 44 <= frame.height
+                      const topPos = flipBelow ? activeRect.y + activeRect.height + 8 : Math.max(anchorTop, 2)
+                      return (
+                        <div
+                          data-testid="element-action-popup"
+                          className={cn(
+                            'pointer-events-auto absolute z-[7] origin-top-left',
+                            flipBelow
+                              ? '[transform:scale(calc(1/var(--zoom,1)))]'
+                              : furnitureShown && !composing
+                                ? POPOVER_SCALE_CLEAR
+                                : POPOVER_SCALE,
                           )}
-                          <div className="flex items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-ink px-[7px] py-[5px] shadow-pop">
-                            <span className="rounded-[5px] bg-paper/[0.14] px-[5px] py-px text-[11px] font-bold text-paper [font-family:ui-monospace,monospace]">
-                              {anchor.tag}
-                            </span>
-                            <Button
-                              variant="inverse"
-                              className={EL_TOOLBAR_BTN}
-                              onClick={() => {
-                                setComposePrefill('')
-                                setComposing(true)
-                              }}
-                            >
-                              <CommentIcon size="rail" /> {t('stage.elementComment')}
-                            </Button>
-                            <Button
-                              variant="inverse"
-                              className={EL_TOOLBAR_BTN}
-                              onClick={() => {
-                                /* pre-mentioned → the comment dispatches as an agent
-                             job scoped to this element's selector + snippet */
-                                setComposePrefill(`@${DEFAULT_ROLE_ID} `)
-                                setComposing(true)
-                              }}
-                            >
-                              <SparkIcon size="rail" /> {t('stage.askAi')}
-                            </Button>
-                            <Button
-                              variant="inverse"
-                              className={EL_TOOLBAR_BTN}
-                              aria-label={t('stage.copyLinkToElement')}
-                              onClick={() => void copyElementLink(frame, anchor)}
-                            >
-                              {t('stage.copyLink')}
-                            </Button>
-                            {!editing && canEdit && anchor.text !== '' && (
-                              <Button
-                                variant="inverse"
-                                className={EL_TOOLBAR_BTN}
-                                onClick={() => {
-                                  enterEdit()
-                                }}
-                              >
-                                <EditIcon size="rail" /> {t('stage.editText')}
-                              </Button>
-                            )}
-                          </div>
-                        </>
-                      ) : (
-                        <CommentComposer
-                          initialText={composePrefill}
-                          sourceRef={anchor.sourceRef}
-                          placeholder={
-                            anchor.selector === FRAME_COMMENT_SELECTOR ? t('stage.commentOnFrame') : undefined
-                          }
-                          onSubmit={(text) => {
-                            /* Keep the clicked point until the element moves. If the
-                             element cannot be found in saved HTML, use a frame pin. */
-                            api
-                              .addComment(frame.id, {
-                                ...(anchor.sourceRef ? {} : { selector: anchor.selector }),
-                                ...(anchor.elementId ? { elementId: anchor.elementId } : {}),
-                                ...(anchor.sourceRef ? { sourceRef: anchor.sourceRef } : {}),
-                                snippet: anchor.snippet,
-                                text,
-                                x: anchor.point?.x ?? anchor.rect.x,
-                                y: anchor.point?.y ?? anchor.rect.y,
-                                ...(anchor.sourceRef ? {} : { elementOrigin: { x: anchor.rect.x, y: anchor.rect.y } }),
-                              })
-                              .then(() => posthog.capture('element_comment_created'))
-                              .catch((err) => {
-                                /* an @mention past the free tier raises the wall */
-                                if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
-                                else console.error(err)
-                              })
-                            if (editing) setComposing(false)
-                            else closePopovers()
+                          style={{
+                            left: Math.min(
+                              Math.max(composing ? (anchor.point?.x ?? activeRect.x) : activeRect.x, 4),
+                              Math.max(4, frame.width - 60),
+                            ),
+                            top: topPos,
                           }}
-                          onCancel={() => (editing ? setComposing(false) : closePopovers())}
-                        />
-                      )}
-                    </div>
-                  )}
+                          onPointerDown={(e) => e.stopPropagation()}
+                        >
+                          {!composing ? (
+                            <>
+                              {editing && (
+                                <div className="mb-1 flex w-fit rounded-control bg-ink p-1 shadow-pop">
+                                  <TextFormatToolbar
+                                    state={textFormat}
+                                    onFormat={(command) => {
+                                      posthog.capture('text_formatted', { command })
+                                      iframeRef.current?.contentWindow?.postMessage(
+                                        { type: 'doop:text-format', command },
+                                        '*',
+                                      )
+                                    }}
+                                  />
+                                </div>
+                              )}
+                              <div className="flex items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-ink px-[7px] py-[5px] shadow-pop">
+                                <span className="rounded-[5px] bg-paper/[0.14] px-[5px] py-px text-[11px] font-bold text-paper [font-family:ui-monospace,monospace]">
+                                  {anchor.tag}
+                                </span>
+                                <Button
+                                  variant="inverse"
+                                  className={EL_TOOLBAR_BTN}
+                                  onClick={() => {
+                                    setComposePrefill('')
+                                    setComposing(true)
+                                  }}
+                                >
+                                  <CommentIcon size="rail" /> {t('stage.elementComment')}
+                                </Button>
+                                <Button
+                                  variant="inverse"
+                                  className={EL_TOOLBAR_BTN}
+                                  onClick={() => {
+                                    /* pre-mentioned → the comment dispatches as an agent
+                             job scoped to this element's selector + snippet */
+                                    setComposePrefill(`@${DEFAULT_ROLE_ID} `)
+                                    setComposing(true)
+                                  }}
+                                >
+                                  <SparkIcon size="rail" /> {t('stage.askAi')}
+                                </Button>
+                                <Button
+                                  variant="inverse"
+                                  className={EL_TOOLBAR_BTN}
+                                  aria-label={t('stage.copyLinkToElement')}
+                                  onClick={() => void copyElementLink(frame, anchor)}
+                                >
+                                  {t('stage.copyLink')}
+                                </Button>
+                                {!editing && canEdit && anchor.text !== '' && (
+                                  <Button
+                                    variant="inverse"
+                                    className={EL_TOOLBAR_BTN}
+                                    onClick={() => {
+                                      enterEdit()
+                                    }}
+                                  >
+                                    <EditIcon size="rail" /> {t('stage.editText')}
+                                  </Button>
+                                )}
+                              </div>
+                            </>
+                          ) : (
+                            <CommentComposer
+                              key={anchor.draftId ?? 'anchor'}
+                              initialText={composePrefill}
+                              onChange={(text) => {
+                                composeText.current = text
+                                publishHeld.current()
+                              }}
+                              sourceRef={anchor.sourceRef}
+                              placeholder={
+                                anchor.selector === FRAME_COMMENT_SELECTOR ? t('stage.commentOnFrame') : undefined
+                              }
+                              onSubmit={(text, latest) => {
+                                /* Keep the clicked point until the element moves. If the
+                             element cannot be found in saved HTML, use a frame pin. */
+                                return api
+                                  .addComment(frame.id, commentPayload(anchor, text))
+                                  .then(() => {
+                                    posthog.capture('element_comment_created')
+                                    /* the composer (and an annotation's shape) closes only once the
+                                   comment landed, and only if it still holds what was sent: a
+                                   rejected post keeps the text for a retry, and text typed or a
+                                   new annotation begun meanwhile is a draft of its own */
+                                    if (anchor.draftId !== undefined) {
+                                      /* the draft's own text lives here, not in the composer that sent it:
+                                     that one may be long gone (a thread was opened and closed) */
+                                      setParkedDraft((p) =>
+                                        p && p.probe.draftId === anchor.draftId && p.text === text ? null : p,
+                                      )
+                                      if (liveAnchor.current?.draftId !== anchor.draftId) return
+                                      if (composeText.current !== text) return
+                                    } else if (latest() !== text) return
+                                    if (editing) setComposing(false)
+                                    else closePopovers()
+                                  })
+                                  .catch((err) => {
+                                    /* an @mention past the free tier raises the wall */
+                                    if (isResidentLimit(err)) useStore.getState().setLimitWall(true)
+                                    else console.error(err)
+                                    throw err
+                                  })
+                              }}
+                              onCancel={() => (editing ? setComposing(false) : closePopovers())}
+                            />
+                          )}
+                        </div>
+                      )
+                    })()}
                 </div>
               )
             })()}

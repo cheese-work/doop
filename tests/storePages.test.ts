@@ -17,6 +17,8 @@ vi.mock('../server/db/persist.ts', () => {
     deleteReference: noop,
     saveCanvas: noop,
     saveCanvasCopy: noop,
+    appendPageAuthor: noop,
+    inheritedAuthors: () => [],
     saveFrame: (frame: Frame, immediate?: boolean) =>
       rig.savedFrames.push({ id: frame.id, pageId: frame.pageId, immediate }),
     saveGuideline: noop,
@@ -82,7 +84,7 @@ it('advances a frame version when multiple writes share the same timestamp', () 
   const now = vi.spyOn(Date, 'now').mockReturnValue(100)
   try {
     const canvas = store.createCanvas('Versions', 'alice')
-    const frame = store.createFrame(systemContext(), canvas.id, { name: 'Path' }, 'alice')!
+    const frame = store.createFrame(systemContext(), canvas.id, { name: 'Path' }, 'alice', { kind: 'new' })!
     const first = frame.updatedAt
     const second = store.updateFrame(systemContext(), frame.id, { html: '<p>Second</p>' }, 'alice')!.updatedAt
     const third = store.updateFrame(systemContext(), frame.id, { html: '<p>Third</p>' }, 'alice')!.updatedAt
@@ -112,8 +114,12 @@ it('points a copied page’s prototype links and flow start at the copied frames
   const canvas = store.createCanvas('Prototype copy', 'alice')
   const [page] = canvasPages(canvas)
   store.setPages(systemContext(), canvas.id, [page!, { id: 'other-page', name: 'Other' }])
-  const other = store.createFrame(systemContext(), canvas.id, { name: 'Elsewhere', pageId: 'other-page' }, 'alice')!
-  const target = store.createFrame(systemContext(), canvas.id, { name: 'Target', pageId: page!.id }, 'alice')!
+  const other = store.createFrame(systemContext(), canvas.id, { name: 'Elsewhere', pageId: 'other-page' }, 'alice', {
+    kind: 'new',
+  })!
+  const target = store.createFrame(systemContext(), canvas.id, { name: 'Target', pageId: page!.id }, 'alice', {
+    kind: 'new',
+  })!
   const multi = JSON.stringify([
     { on: 'click', action: `overlay:${target.id}` },
     { on: 'key:Escape', action: `navigate:${other.id}` },
@@ -127,6 +133,7 @@ it('points a copied page’s prototype links and flow start at the copied frames
       html: `<a data-doop-on="click" data-doop-action="navigate:${target.id}">Go</a><b data-doop-interactions="${multi}"></b>`,
     },
     'alice',
+    { kind: 'new' },
   )
   store.setFlowStart(canvas.id, page!.id, target.id)
 
@@ -144,16 +151,19 @@ it('points a copied page’s prototype links and flow start at the copied frames
 it('points a copied canvas’s prototype links and flow starts at the copied frames', async () => {
   const canvas = store.createCanvas('Prototype canvas', 'alice')
   const [page] = canvasPages(canvas)
-  const target = store.createFrame(systemContext(), canvas.id, { name: 'Target', pageId: page!.id }, 'alice')!
+  const target = store.createFrame(systemContext(), canvas.id, { name: 'Target', pageId: page!.id }, 'alice', {
+    kind: 'new',
+  })!
   store.createFrame(
     systemContext(),
     canvas.id,
     { name: 'Start', pageId: page!.id, html: `<a data-doop-on="click" data-doop-action="overlay:${target.id}">Go</a>` },
     'alice',
+    { kind: 'new' },
   )
   store.setFlowStart(canvas.id, page!.id, target.id)
 
-  const copy = (await store.duplicateCanvas(canvas.id, 'bob', 'bob'))!
+  const copy = (await store.duplicateCanvas(systemContext(), canvas.id, 'bob', 'bob'))!
   const copiedTarget = copy.frames.find((f) => f.name === 'Target')!
   expect(copy.frames.find((f) => f.name === 'Start')!.html).toContain(`overlay:${copiedTarget.id}`)
   expect(canvasPages(copy)[0]!.startFrameId).toBe(copiedTarget.id)
@@ -175,7 +185,7 @@ it('keeps a page’s background across page-list saves and gives it to copies of
   ])
   const copy = await store.duplicatePage(systemContext(), canvas.id, page!.id, 'alice')
   expect(copy!.page.background).toBe('#1e1e1e')
-  const twin = await store.duplicateCanvas(canvas.id, 'alice', 'alice')
+  const twin = await store.duplicateCanvas(systemContext(), canvas.id, 'alice', 'alice')
   expect(canvasPages(twin!).map((p) => p.background)).toEqual(['#1e1e1e', '#1e1e1e', undefined])
   expect(store.setPageBackground(canvas.id, page!.id, null)).toEqual([
     { id: page!.id, name: 'Renamed' },

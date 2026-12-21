@@ -670,8 +670,22 @@ describe('the preflight workflow file', () => {
     for (const m of checkouts) {
       expect(m[1]).toContain('persist-credentials: false')
       expect(m[1]).not.toMatch(/ref:.*(\.head\.|head_ref|refs\/pull)/)
-      expect(m[1]).toContain('pull_request.base.sha')
     }
+  })
+  // pull_request_target runs the default branch's copy of this file, and github.sha is that commit. The PR
+  // base can be any older branch that lacks scripts/cd-preflight-ci.mjs, so every job checks out github.sha,
+  // never the base sha and never the head.
+  it('every checkout takes github.sha, the commit this workflow file runs from', () => {
+    const checkouts = [...WORKFLOW.matchAll(/uses: actions\/checkout@[^\n]*\n((?:\s+(?:with|[a-z-]+):[^\n]*\n)*)/g)]
+    expect(checkouts.length).toBe(4)
+    for (const m of checkouts) {
+      const refs = [...m[1]!.matchAll(/^\s+ref: (.*)$/gm)].map((r) => r[1]!.trim())
+      expect(refs).toEqual(['${{ github.sha }}'])
+      expect(m[1]).toContain('persist-credentials: false')
+      expect(m[1]).not.toContain('pull_request.base')
+      expect(m[1]).not.toContain('pull_request.head')
+    }
+    for (const [name, block] of jobs) expect(block, name).toContain('ref: ${{ github.sha }}')
   })
   it('never puts event data inside a run script', () => {
     const runs = [...WORKFLOW.matchAll(/^\s+run: ?([^\n]*(?:\n(?:\s{10,}[^\n]*|)(?=\n|$))*)/gm)].map((m) => m[0])

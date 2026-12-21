@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { roleOf, toolAllowed, useStore, type Viewport } from '../lib/store'
 import { usePaper, type Paper } from '../lib/paper'
 import { roleAllows } from '../../shared/canvasRole'
@@ -8,11 +8,13 @@ import { usePageCanvas, currentPageCanvas } from '../lib/pages'
 import { sendWs } from '../lib/ws'
 import { throttle } from '../lib/throttle'
 import { FrameView, HiddenFrameView } from './FrameView'
+import { detectMountUrl } from '../lib/neutralMountBridge'
+import { EMPTY_KEEP_ALIVE, reduceKeepAlive } from '../lib/mountKeepAlive'
 import { CanvasComments, type CanvasComposeAt } from './CanvasComments'
 import { placeComposer } from '../lib/composerPlacement'
 import { isCanvasComment, type CanvasComment } from '../../shared/comments'
 import { elementIdSelector, isElementId } from '../../shared/elementId'
-import { canvasPages } from '../../shared/pages'
+import { canvasPages, framePageId } from '../../shared/pages'
 import { FlowOverlay } from './FlowOverlay'
 import { PrototypeOverlay } from './PrototypeOverlay'
 import { GhostFrames } from './GhostFrames'
@@ -32,6 +34,7 @@ import { Toolbar, ToolbarButton, ToolbarDivider, ToolbarHighlight } from './ui/t
 import { ZoomControls } from './ZoomControls'
 import { Tooltip } from './ui/tooltip'
 import {
+  ArrowToolIcon,
   BoxIcon,
   CircleIcon,
   CommentIcon,
@@ -49,9 +52,9 @@ import { useCanvasDrawing } from './CanvasDrawing'
 import { FrameLabelLayer } from './FrameLabelLayer'
 import { useCulledFrames } from './useCulledFrames'
 import { pixelGridLines } from './PixelGrid'
-import { layoutZoomFor } from '../lib/layoutZoom'
+import { isConstrainedWebKit, layoutZoomFor } from '../lib/layoutZoom'
 import { useT, type PlainMessageKey } from '../lib/i18n'
-import { NO_INSETS, fitBox, type StageInsets } from '../lib/viewFit'
+import { NO_INSETS, fitBox, focusBox, springEase, type StageInsets } from '../lib/viewFit'
 import { spaceWouldScroll } from '../lib/spaceScroll'
 import { ZOOM_DRAG_MIN, ZOOM_TOOL_STEP, zoomAtPoint, zoomToBox } from '../lib/zoomTool'
 
@@ -151,6 +154,7 @@ const TOOL_ICONS: Record<Tool, React.ReactNode> = {
   hand: <HandIcon />,
   zoom: <ZoomInIcon />,
   comment: <CommentIcon />,
+  arrow: <ArrowToolIcon />,
   rectangle: <BoxIcon />,
   circle: <CircleIcon />,
   path: <VectorIcon />,
@@ -240,8 +244,47 @@ export function Stage({
   const [labelLayer, setLabelLayer] = useState<HTMLDivElement | null>(null)
   const zoomLabelRef = useRef<HTMLSpanElement>(null)
   const setViewport = useStore((s) => s.setViewport)
+  useEffect(() => {
+    let raf = 0
+    const pan = (event: Event) => {
+      const el = ref.current
+      if (!el) return
+      const box = (event as CustomEvent<{ x: number; y: number; width: number; height: number }>).detail
+      const vp = useStore.getState().viewport
+      const inset = insetsRef.current
+      const left = inset.left,
+        right = el.clientWidth - inset.right,
+        top = inset.top,
+        bottom = el.clientHeight - inset.bottom
+      const x = box.x * vp.zoom + vp.x,
+        y = box.y * vp.zoom + vp.y
+      if (
+        x >= left + 24 &&
+        y >= top + 24 &&
+        x + box.width * vp.zoom <= right - 24 &&
+        y + box.height * vp.zoom <= bottom - 24
+      )
+        return
+      const targetX = (left + right) / 2 - (box.x + box.width / 2) * vp.zoom
+      const targetY = (top + bottom) / 2 - (box.y + box.height / 2) * vp.zoom
+      cancelAnimationFrame(raf)
+      const start = performance.now()
+      raf = requestAnimationFrame(function step(now) {
+        const t = Math.min(1, (now - start) / 300)
+        const k = 1 - Math.pow(1 - t, 3)
+        setViewport({ x: vp.x + (targetX - vp.x) * k, y: vp.y + (targetY - vp.y) * k, zoom: vp.zoom })
+        if (t < 1) raf = requestAnimationFrame(step)
+      })
+    }
+    window.addEventListener('doop:pan-to-layer', pan)
+    return () => {
+      window.removeEventListener('doop:pan-to-layer', pan)
+      cancelAnimationFrame(raf)
+    }
+  }, [setViewport])
   const canvas = usePageCanvas()
   const activePageId = useStore((s) => s.activePageId)
+  const offPageMounts = useOffPageMounts()
   /* a page with a colour of its own paints the stage, dots in its contrast */
   const paper = usePaper()
   const select = useStore((s) => s.select)
@@ -342,7 +385,12 @@ export function Stage({
       if (ref.current) sendViewport(s.viewport, ref.current)
       window.clearTimeout(settle)
       settle = window.setTimeout(() => {
-        setLayoutZoom(layoutZoomFor(useStore.getState().viewport.zoom, MAX_ZOOM))
+        /* Keep CSS world.style.zoom locked at 1 on iOS/touch WebKit: snapping zoom to 2..16 forces
+           a full CoreAnimation tile reallocation (white flash on every pinch) and exceeds iOS tile
+           memory budgets (clipping / solid-white frames). Deep-zoom Compose frames stay sharp via
+           on-demand 16x tiles laid out at <= 533 CSS px. */
+        const maxLayoutZoom = isConstrainedWebKit() ? 1 : MAX_ZOOM
+        setLayoutZoom(layoutZoomFor(useStore.getState().viewport.zoom, maxLayoutZoom))
       }, 250)
     })
     return () => {
@@ -444,6 +492,7 @@ export function Stage({
     el: HTMLDivElement,
     from: { x: number; y: number; zoom: number },
   ): { x: number; y: number; zoom: number } | undefined {
+    if ('view' in req) return req.view
     if ('point' in req) {
       return {
         x: el.clientWidth / 2 - req.point.x * from.zoom,
@@ -453,6 +502,12 @@ export function Stage({
     }
     const f = currentPageCanvas()?.frames.find((x) => x.id === req.frameId)
     if (!f) return undefined
+    if (req.focus) {
+      return focusBox(f, { width: el.clientWidth, height: el.clientHeight }, insetsRef.current, {
+        min: MIN_ZOOM,
+        max: MAX_ZOOM,
+      })
+    }
     return fitView(el, f, 1)
   }
 
@@ -468,8 +523,11 @@ export function Stage({
     const target = flyTargetFor(flyTo, el, from)
     if (!target) return
     const start = performance.now()
-    const DURATION = 700
-    const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
+    /* a focus settles like a spring; the prompt bar's fly-to keeps its slow ease; reduced motion jumps */
+    const focus = ('frameId' in flyTo && !!flyTo.focus) || 'view' in flyTo
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    const DURATION = reduced ? 1 : focus ? 560 : 700
+    const ease = focus ? springEase : (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
     let raf = requestAnimationFrame(function step(now: number) {
       const k = ease(Math.min(1, (now - start) / DURATION))
       setViewport({
@@ -633,7 +691,7 @@ export function Stage({
 
     function onWheel(e: WheelEvent) {
       /* let overlays with their own scrollbar scroll instead of panning */
-      if ((e.target as Element | null)?.closest('[data-stage-scroll]')) return
+      if (!(e.ctrlKey || e.metaKey) && (e.target as Element | null)?.closest('[data-stage-scroll]')) return
       e.preventDefault()
       if (e.ctrlKey || e.metaKey) {
         const rect = el!.getBoundingClientRect()
@@ -648,9 +706,56 @@ export function Stage({
       }
       if (!raf) raf = requestAnimationFrame(flush)
     }
+    /* Block macOS trackpad / browser page pinch-zoom EVERYWHERE on the page (header, sidebars, toolbars)
+       so MBP touchpad pinch ALWAYS zooms only the canvas and never zooms the app chrome. */
+    function onWindowCtrlWheel(e: WheelEvent) {
+      if (!(e.ctrlKey || e.metaKey)) return
+      e.preventDefault()
+      if (el!.contains(e.target as Node | null)) return
+      const rect = el!.getBoundingClientRect()
+      pivotX = Math.max(0, Math.min(rect.width, e.clientX - rect.left))
+      pivotY = Math.max(0, Math.min(rect.height, e.clientY - rect.top))
+      zoomDelta += Math.max(-40, Math.min(40, e.deltaY))
+      if (!raf) raf = requestAnimationFrame(flush)
+    }
+    /* Receive forwarded trackpad pinch-zoom events from inside same-origin live Compose mount iframes. */
+    function onMountWheelZoom(e: MessageEvent) {
+      const d = e.data
+      if (!d || d.protocol !== 'doop-mount/v1' || d.type !== 'mount:wheelZoom') return
+      const deltaY = Number(d.deltaY)
+      if (!Number.isFinite(deltaY) || deltaY === 0) return
+      const rect = el!.getBoundingClientRect()
+      let px = rect.width / 2
+      let py = rect.height / 2
+      for (const iframe of el!.querySelectorAll('iframe')) {
+        if (iframe.contentWindow === e.source) {
+          const ir = iframe.getBoundingClientRect()
+          const cx = Number(d.clientX)
+          const cy = Number(d.clientY)
+          if (Number.isFinite(cx) && Number.isFinite(cy)) {
+            const scaleX = ir.width / Math.max(1, iframe.clientWidth || ir.width)
+            const scaleY = ir.height / Math.max(1, iframe.clientHeight || ir.height)
+            px = ir.left + cx * scaleX - rect.left
+            py = ir.top + cy * scaleY - rect.top
+          } else {
+            px = ir.left + ir.width / 2 - rect.left
+            py = ir.top + ir.height / 2 - rect.top
+          }
+          break
+        }
+      }
+      pivotX = px
+      pivotY = py
+      zoomDelta += Math.max(-40, Math.min(40, deltaY))
+      if (!raf) raf = requestAnimationFrame(flush)
+    }
     el.addEventListener('wheel', onWheel, { passive: false })
+    window.addEventListener('wheel', onWindowCtrlWheel, { passive: false, capture: true })
+    window.addEventListener('message', onMountWheelZoom)
     return () => {
       el.removeEventListener('wheel', onWheel)
+      window.removeEventListener('wheel', onWindowCtrlWheel, { capture: true })
+      window.removeEventListener('message', onMountWheelZoom)
       if (raf) cancelAnimationFrame(raf)
     }
   }, [])
@@ -708,11 +813,63 @@ export function Stage({
       prev = null
       gesture.pinching = false
     }
+    /* Block macOS Safari & iOS Safari native page pinch-zoom (which ignores user-scalable=no and zooms the app chrome).
+       On macOS Safari desktop trackpad, gesturechange carries pinch scale -> route smoothly to canvas zoom! */
+    let lastGestureScale = 1
+    function onGestureStart(e: Event) {
+      e.preventDefault()
+      lastGestureScale = Number((e as unknown as { scale?: number }).scale) || 1
+    }
+    function onGestureChange(e: Event) {
+      e.preventDefault()
+      /* On touch devices, two-finger touchmove above already handles pinch smoothly; only apply gesture scale on desktop Safari trackpad. */
+      if (gesture.pinching || isConstrainedWebKit()) return
+      const ge = e as unknown as { scale?: number; clientX?: number; clientY?: number }
+      const s = Number(ge.scale)
+      if (!Number.isFinite(s) || s <= 0 || lastGestureScale <= 0) return
+      const ratio = s / lastGestureScale
+      lastGestureScale = s
+      if (Math.abs(ratio - 1) < 0.0005) return
+      const rect = el!.getBoundingClientRect()
+      const px =
+        typeof ge.clientX === 'number' ? Math.max(0, Math.min(rect.width, ge.clientX - rect.left)) : rect.width / 2
+      const py =
+        typeof ge.clientY === 'number' ? Math.max(0, Math.min(rect.height, ge.clientY - rect.top)) : rect.height / 2
+      const vp = useStore.getState().viewport
+      const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, vp.zoom * ratio))
+      const sc = next / vp.zoom
+      useStore.getState().setViewport({
+        x: px - (px - vp.x) * sc,
+        y: py - (py - vp.y) * sc,
+        zoom: next,
+      })
+    }
+    function onGestureEnd(e: Event) {
+      e.preventDefault()
+      lastGestureScale = 1
+    }
+    function blockMultiTouchPageZoom(e: TouchEvent) {
+      if (e.touches.length >= 2) e.preventDefault()
+    }
+    const prevHtmlTouch = document.documentElement.style.touchAction
+    const prevBodyTouch = document.body.style.touchAction
+    document.documentElement.style.touchAction = 'none'
+    document.body.style.touchAction = 'none'
+    document.addEventListener('gesturestart', onGestureStart, { passive: false })
+    document.addEventListener('gesturechange', onGestureChange, { passive: false })
+    document.addEventListener('gestureend', onGestureEnd, { passive: false })
+    document.addEventListener('touchmove', blockMultiTouchPageZoom, { passive: false })
     el.addEventListener('touchstart', onStart, { passive: false })
     el.addEventListener('touchmove', onMove, { passive: false })
     el.addEventListener('touchend', onEnd)
     el.addEventListener('touchcancel', onEnd)
     return () => {
+      document.documentElement.style.touchAction = prevHtmlTouch
+      document.body.style.touchAction = prevBodyTouch
+      document.removeEventListener('gesturestart', onGestureStart)
+      document.removeEventListener('gesturechange', onGestureChange)
+      document.removeEventListener('gestureend', onGestureEnd)
+      document.removeEventListener('touchmove', blockMultiTouchPageZoom)
       el.removeEventListener('touchstart', onStart)
       el.removeEventListener('touchmove', onMove)
       el.removeEventListener('touchend', onEnd)
@@ -1113,19 +1270,21 @@ export function Stage({
               'stage absolute inset-0 touch-none',
               panning
                 ? 'cursor-grabbing! [&_*]:cursor-grabbing!'
-                : panMode || tool === 'hand'
+                : panMode
                   ? 'cursor-grab! [&_*]:cursor-grab!'
-                  : tool === 'zoom'
-                    ? ZOOM_CURSOR[altHeld ? 'out' : 'in']
-                    : tool === 'comment'
-                      ? COMMENT_CURSOR
-                      : isDrawingTool(tool)
-                        ? tool === 'text'
-                          ? 'cursor-text! [&_:not([data-comment-ui]_*)]:cursor-text!'
-                          : tool === 'path'
-                            ? PEN_CURSOR[drawing.penCursor]
-                            : 'cursor-crosshair! [&_:not([data-comment-ui]_*)]:cursor-crosshair!'
-                        : 'cursor-default',
+                  : tool === 'hand'
+                    ? 'cursor-grab'
+                    : tool === 'zoom'
+                      ? ZOOM_CURSOR[altHeld ? 'out' : 'in']
+                      : tool === 'comment'
+                        ? COMMENT_CURSOR
+                        : isDrawingTool(tool) || tool === 'arrow'
+                          ? tool === 'text'
+                            ? 'cursor-text! [&_:not([data-comment-ui]_*)]:cursor-text!'
+                            : tool === 'path'
+                              ? PEN_CURSOR[drawing.penCursor]
+                              : 'cursor-crosshair! [&_:not([data-comment-ui]_*)]:cursor-crosshair!'
+                          : 'cursor-default',
             )}
             style={{ ...bounds, ...paperStyle(paper) }}
             onPointerDownCapture={drawing.onPointerDown}
@@ -1163,14 +1322,25 @@ export function Stage({
               style={pixelGridLines(1)}
               ref={pixelGridRef}
             />
+            {/* screen-space Retina tile host for constrained WebKit: sits BEHIND .world so all
+                Doop selection rings, layer outlines, element toolbars, and comment pins/composers
+                inside .world naturally stack ON TOP of zoomed tiles */}
+            <div data-testid="screen-tile-host" className="pointer-events-none absolute inset-0 z-[0]" />
             {/* `world` is likewise a behaviour hook: pan hit-testing checks
             classList.contains('world') to tell background from frame */}
             <div
-              className="world absolute left-0 top-0 origin-top-left will-change-transform data-rezoom:**:transition-none!"
+              className={cn(
+                'world absolute left-0 top-0 z-[1] origin-top-left will-change-transform data-rezoom:**:transition-none!',
+              )}
               ref={worldRef}
             >
               <FrameLabelLayer.Provider value={labelLayer}>
-                <FrameStack frames={canvas?.frames ?? []} layoutZoom={layoutZoom} culled={culledFrames} />
+                <FrameStack
+                  frames={canvas?.frames ?? []}
+                  offPage={offPageMounts}
+                  layoutZoom={layoutZoom}
+                  culled={culledFrames}
+                />
               </FrameLabelLayer.Provider>
               <GhostFrames />
               <FlowOverlay />
@@ -1189,7 +1359,7 @@ export function Stage({
             </div>
             {/* the selected frame's size badge, in screen px (FrameLabelLayer); after
                 the world so no frame, however it stacks, covers it */}
-            <div className="pointer-events-none absolute inset-0" ref={setLabelLayer} />
+            <div className="pointer-events-none absolute inset-0 z-[3]" ref={setLabelLayer} />
             {showRulers && <Rulers stage={ref} />}
           </div>
         </ContextMenuTrigger>
@@ -1257,7 +1427,9 @@ export function Stage({
                   <ToolbarButton
                     aria-label={t(entry.label)}
                     aria-pressed={tool === entry.id}
-                    className="relative z-[1] hover:bg-transparent aria-pressed:text-ink"
+                    /* 36px wide on a phone: eight tools plus the mode switch must fit
+                        a 390px screen, and 36px is still a comfortable touch target */
+                    className="relative z-[1] hover:bg-transparent aria-pressed:text-ink max-sm:min-w-9"
                     onClick={() => setTool(entry.id)}
                   >
                     {TOOL_ICONS[entry.id]}
@@ -1290,6 +1462,9 @@ export function Stage({
               <MenuHint>{MOD_KEY}V</MenuHint>
             </ContextMenuItem>
             <ContextMenuItem onSelect={onAddFrame}>{t('stage.newFrame')}</ContextMenuItem>
+            <ContextMenuItem onSelect={() => useStore.getState().setMountPickerOpen(true)}>
+              Insert Mounted Screen…
+            </ContextMenuItem>
           </ContextMenuContent>
         )}
       </ContextMenu>
@@ -1369,32 +1544,88 @@ function byCreation(a: Frame, b: Frame) {
   return a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 }
 
+const NO_FRAMES: Frame[] = []
+
+/** Mount frames on the canvas's other pages, for the keep-alive pool (FrameStack). */
+export function useOffPageMounts(): Frame[] {
+  const canvas = useStore((s) => s.canvas)
+  const activePageId = useStore((s) => s.activePageId)
+  return useMemo(() => {
+    if (!canvas) return NO_FRAMES
+    const pages = canvasPages(canvas)
+    if (pages.length < 2) return NO_FRAMES
+    const active = activePageId ?? pages[0]!.id
+    const found = canvas.frames.filter((f) => framePageId(canvas, f) !== active && detectMountUrl(f.html) !== null)
+    return found.length ? found : NO_FRAMES
+  }, [canvas, activePageId])
+}
+
 /** The page's frames, `frames` in paint order (back to front, as the store
  *  keeps them). They mount in creation order and stack by z-index: moving
  *  an iframe in the DOM reloads it, so a restack must not move any. The
  *  layer isolates the stack, so the overlays after it (cursors, guides, the
  *  marquee) stay above every frame. */
-function FrameStack({
+export function FrameStack({
   frames,
+  offPage = NO_FRAMES,
   layoutZoom,
   culled,
 }: {
   frames: Frame[]
+  /** mount frames of the canvas's other pages: kept alive, hidden, so coming back to their page reloads nothing */
+  offPage?: Frame[]
   layoutZoom: number
   /** frames that hold no iframe (see frameCulling) */
   culled: ReadonlySet<string>
 }) {
-  const mounted = useMemo(() => [...frames].sort(byCreation), [frames])
+  /* one creation order across every page, so a page switch never moves an iframe in the DOM */
+  const mounted = useMemo(() => [...frames, ...offPage].sort(byCreation), [frames, offPage])
+  const onPage = useMemo(() => new Set(frames.map((f) => f.id)), [frames])
   const rank = useMemo(() => new Map(frames.map((f, i) => [f.id, i + 1])), [frames])
+  /* a hidden mount frame keeps its live page (and so its state) up to the keep-alive cap: hiding, or
+     leaving its page, must not make the next Show reload it */
+  const [pool, setPool] = useState(EMPTY_KEEP_ALIVE)
+  const nextPool = reduceKeepAlive(pool, [
+    ...frames.map((f) => ({ id: f.id, hidden: !!f.hidden, mount: detectMountUrl(f.html) !== null })),
+    ...offPage.map((f) => ({ id: f.id, hidden: true, mount: true })),
+  ])
+  if (nextPool !== pool) setPool(nextPool)
+  const kept = new Set(nextPool.alive)
+  const seen = new Set(nextPool.seen)
   return (
     <div className="absolute top-0 left-0 isolate">
-      {mounted.map((f) =>
-        f.hidden ? (
+      {mounted.map((f) => {
+        const off = !onPage.has(f.id)
+        if (off) {
+          /* another page's frame: only a mount that is kept holds anything, and it is the one FrameView it had */
+          return seen.has(f.id) && kept.has(f.id) ? (
+            <Fragment key={f.id}>
+              <FrameView frame={f} layoutZoom={layoutZoom} mounted={false} hidden />
+              {false}
+            </Fragment>
+          ) : null
+        }
+        return seen.has(f.id) ? (
+          /* a mount frame that has been shown: one stable FrameView, hidden in place, so its iframe is never
+             moved or recreated by a visibility toggle */
+          <Fragment key={f.id}>
+            {(!f.hidden || kept.has(f.id)) && (
+              <FrameView
+                frame={f}
+                stack={rank.get(f.id)}
+                layoutZoom={layoutZoom}
+                mounted={!culled.has(f.id)}
+                hidden={!!f.hidden}
+              />
+            )}
+            {f.hidden && <HiddenFrameView frame={f} stack={rank.get(f.id)} />}
+          </Fragment>
+        ) : f.hidden ? (
           <HiddenFrameView key={f.id} frame={f} stack={rank.get(f.id)} />
         ) : (
           <FrameView key={f.id} frame={f} stack={rank.get(f.id)} layoutZoom={layoutZoom} mounted={!culled.has(f.id)} />
-        ),
-      )}
+        )
+      })}
     </div>
   )
 }

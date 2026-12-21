@@ -8,7 +8,13 @@ import { systemContext } from '../server/writePolicy.ts'
 
 const sys = systemContext()
 
-vi.mock('../server/db/persist.ts', () => ({ saveCanvas: () => {}, saveFrame: () => {}, saveActivity: () => {} }))
+vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
+  saveCanvas: () => {},
+  saveFrame: () => {},
+  saveActivity: () => {},
+}))
 
 interface ToolInputSchema {
   properties?: Record<string, unknown>
@@ -403,7 +409,9 @@ it('update_frame normalizes and clears rotation while retaining page validation'
     frames: [],
   })
   const { store } = await import('../server/store.ts')
-  const frame = store.createFrame(sys, canvasId, { name: 'Turn', pageId: 'first', width: 100, height: 50 }, 'Agent')!
+  const frame = store.createFrame(sys, canvasId, { name: 'Turn', pageId: 'first', width: 100, height: 50 }, 'Agent', {
+    kind: 'new',
+  })!
   const update = (patch: Record<string, unknown>) =>
     client.callTool({
       name: 'update_frame',

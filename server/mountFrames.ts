@@ -1,0 +1,170 @@
+/**
+ * What an agent needs to put a hosted mount on a canvas (CHE-12926): the list of published `<app> / <branch>`
+ * mounts the upstream indexes, and the checks and HTML for a mount frame. The upstream is the one configured in
+ * `MOUNT_UPSTREAM_URL` (CHE-12850) and the path is fixed, so a caller never chooses what is fetched. Redirects are
+ * not followed.
+ */
+import {
+  MOUNT_PATH_PREFIX,
+  isSafeMountPath,
+  mountMarkerHtml,
+  mountUrlWithScreen,
+  parseMountIndex,
+  parseScreens,
+  type MountedApp,
+} from '../shared/mountApps.ts'
+
+/** A phone viewport, the default for a mounted screen. */
+export const MOUNT_FRAME_DEFAULT_SIZE = { width: 390, height: 844 } as const
+
+export type MountedAppsResult = { kind: 'apps'; apps: MountedApp[] } | { kind: 'unavailable'; message: string }
+
+/** `<base>/apps/index.json`, the base's trailing slashes dropped. */
+export function mountIndexUrl(upstream: string): string {
+  return `${upstream.trim().replace(/\/+$/, '')}/apps/index.json`
+}
+
+/** The published mounts. No upstream, a network error, a non-2xx, a redirect or a body that is not JSON is `unavailable`, never an empty list. */
+export async function fetchMountedApps(options: {
+  upstreamUrl: string | undefined
+  fetchImpl?: typeof fetch
+  timeoutMs: number
+}): Promise<MountedAppsResult> {
+  const upstream = options.upstreamUrl?.trim()
+  if (!upstream) {
+    return {
+      kind: 'unavailable',
+      message: 'MOUNT_UPSTREAM_URL is not set on this server, so no mounted apps can be listed.',
+    }
+  }
+  const fetchImpl = options.fetchImpl ?? fetch
+  try {
+    const res = await fetchImpl(mountIndexUrl(upstream), {
+      headers: { Accept: 'application/json' },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(options.timeoutMs),
+    })
+    if (res.status >= 300 && res.status < 400) {
+      return { kind: 'unavailable', message: 'the mount upstream answered with a redirect, which is not followed.' }
+    }
+    if (!res.ok) return { kind: 'unavailable', message: `the mount index answered HTTP ${res.status}.` }
+    const body: unknown = await res.json().catch(() => undefined)
+    if (body === undefined) {
+      return { kind: 'unavailable', message: 'the mount index answered with a body that is not valid JSON.' }
+    }
+    return { kind: 'apps', apps: parseMountIndex(body) }
+  } catch (e) {
+    return {
+      kind: 'unavailable',
+      message: `the mount index could not be reached (${e instanceof Error ? e.message : String(e)}).`,
+    }
+  }
+}
+
+export type MountFrameHtml = { ok: true; html: string; mountUrl: string } | { ok: false; error: string }
+
+/** The HTML for a mounted-screen frame: the mount url must be a safe same-origin `/api/mounts/…` path. */
+export function mountFrameFromInput(input: { mountUrl: string; screen?: string }): MountFrameHtml {
+  if (!isSafeMountPath(input.mountUrl)) {
+    return {
+      ok: false,
+      error:
+        'mountUrl must be a same-origin path under /api/mounts/ (for example /api/mounts/apps/<app>/<branch>/), with no external host, markup, quotes, spaces or .. segments. Use list_mounted_apps for valid values.',
+    }
+  }
+  const mountUrl = mountUrlWithScreen(input.mountUrl, input.screen)
+  return { ok: true, mountUrl, html: mountMarkerHtml(mountUrl) }
+}
+
+/** The `screen` the final mount url asks for, decoded; undefined when it has none. */
+function screenOf(mountUrl: string): string | undefined {
+  const query = mountUrl.split('#', 1)[0]!.split('?')[1] ?? ''
+  for (const part of query.split('&')) {
+    if (!/^screen=/.test(part)) continue
+    try {
+      return decodeURIComponent(part.slice('screen='.length))
+    } catch {
+      return part.slice('screen='.length)
+    }
+  }
+  return undefined
+}
+
+/** `<upstream>/<mount path>/meta.json`: what the upstream publishes beside every built mount. */
+export function mountMetaUrl(upstream: string, mountUrl: string): string {
+  const path = (mountUrl.split(/[?#]/, 1)[0] ?? '').slice(MOUNT_PATH_PREFIX.length).replace(/\/+$/, '')
+  return `${upstream.trim().replace(/\/+$/, '')}/${path}/meta.json`
+}
+
+const LIST_LIMIT = 20
+
+type ProbeOptions = { upstreamUrl: string | undefined; fetchImpl?: typeof fetch; timeoutMs: number }
+
+/** Which mounts (and their screens) are published, as a line an agent can act on. */
+async function publishedSummary(options: ProbeOptions): Promise<string> {
+  const listed = await fetchMountedApps(options)
+  if (listed.kind === 'unavailable')
+    return `Published mounts could not be listed (${listed.message}) Call list_mounted_apps to retry.`
+  if (listed.apps.length === 0) return 'Nothing is published on the mount host yet.'
+  const shown = listed.apps.slice(0, LIST_LIMIT).map((a) => {
+    const screens = a.screens.length ? ` screens: ${a.screens.join(', ')}` : ''
+    return `${a.mountUrl}${screens}`
+  })
+  const more =
+    listed.apps.length > LIST_LIMIT ? ` (+${listed.apps.length - LIST_LIMIT} more; use list_mounted_apps)` : ''
+  return `Published mounts: ${shown.join(' | ')}${more}`
+}
+
+/**
+ * Fail-closed check before a mount frame is written (CHE-13350): the mount's `meta.json` must answer 200 on the
+ * upstream, and when `screen` is asked for and the mount lists its screens, it must be one of them. A mount that
+ * is not published (404), an upstream that cannot be reached or one that is not configured is an error that names
+ * what is published, so the canvas never gets a frame that shows `{"error":"not_found"}`.
+ */
+export async function verifyMountPublished(
+  options: ProbeOptions,
+  mountUrl: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const upstream = options.upstreamUrl?.trim()
+  const path = mountUrl.split(/[?#]/, 1)[0]
+  if (!upstream) {
+    return {
+      ok: false,
+      error:
+        'MOUNT_UPSTREAM_URL is not set on this server, so it cannot check that the mount is published; no frame was written.',
+    }
+  }
+  const fetchImpl = options.fetchImpl ?? fetch
+  let status: number
+  let body: unknown
+  try {
+    const res = await fetchImpl(mountMetaUrl(upstream, mountUrl), {
+      headers: { Accept: 'application/json' },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(options.timeoutMs),
+    })
+    status = res.status
+    body = res.ok ? await res.json().catch(() => undefined) : undefined
+  } catch (e) {
+    return {
+      ok: false,
+      error: `${path} could not be checked: the mount host could not be reached (${e instanceof Error ? e.message : String(e)}). No frame was written. ${await publishedSummary(options)}`,
+    }
+  }
+  if (status !== 200) {
+    return {
+      ok: false,
+      error: `${path} is not published (the mount host answered HTTP ${status}), so no frame was written: it would show an error instead of the screen. ${await publishedSummary(options)}`,
+    }
+  }
+  const screen = screenOf(mountUrl)?.trim()
+  const screens = parseScreens((body as { screens?: unknown } | undefined)?.screens)
+  if (screen && screens.length > 0 && !screens.includes(screen)) {
+    const near = screens.find((s) => s.toLowerCase() === screen.toLowerCase())
+    return {
+      ok: false,
+      error: `${path} has no screen "${screen}"${near ? ` (did you mean "${near}"?)` : ''}, so no frame was written. Its screens: ${screens.join(', ')}. ${await publishedSummary(options)}`,
+    }
+  }
+  return { ok: true }
+}

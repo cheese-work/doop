@@ -193,6 +193,16 @@ describe('moving drawings between frames and canvas', () => {
     expect(frames().find((f) => f.id === other.id)!.html).toBe(other.html)
   })
 
+  it('names the source page as the origin of the frame a drawing is extracted into (CHE-7083)', async () => {
+    await moveDrawing(shape, undefined, rect, base.id)
+    const embedded = frames().find((f) => f.id === base.id)!
+    const el = parse(embedded.html).querySelector<HTMLElement>('[data-doop-drawing]')!
+    vi.mocked(api.createFrame).mockClear()
+    await moveDrawing(embedded, `#${el.id}`, { ...rect, x: -100 })
+    expect(api.createFrame).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(api.createFrame).mock.calls[0]![2]).toEqual([{ canvasId: 'c', pageId: 'first' }])
+  })
+
   it('repositions an existing layer within its own frame without duplicating it', async () => {
     await moveDrawing(shape, undefined, rect, base.id)
     const source = frames()[0]!

@@ -3,6 +3,8 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('../server/db/persist.ts', () => ({
+  appendPageAuthor: () => {},
+  inheritedAuthors: () => [],
   saveCanvas: () => {},
   saveFrame: () => {},
   saveActivity: () => {},
@@ -61,7 +63,7 @@ function fixture() {
   const make = (name: string, markup: (id: string) => string) => {
     const def = blankComponent({ name, by: 'Tester' })
     store.saveComponent(canvas.id, def)
-    const frame = actions.createFrame(canvas.id, { name: `${name} main`, html: '' }, actor)!
+    const frame = actions.createFrame(canvas.id, { name: `${name} main`, html: '' }, actor, { kind: 'new' })!
     actions.updateFrame(frame.id, { html: doc(markup(def.id)) }, actor)
     return { def, frame }
   }
@@ -81,7 +83,7 @@ function fixture() {
     `<p>plain</p>`,
   ]
   const frames = Array.from({ length: 20 }, (_, index) => {
-    const frame = actions.createFrame(canvas.id, { name: `Page ${index}`, html: '' }, actor)!
+    const frame = actions.createFrame(canvas.id, { name: `Page ${index}`, html: '' }, actor, { kind: 'new' })!
     actions.updateFrame(frame.id, { html: doc(bodies[index % bodies.length]!) }, actor)
     if (index % 4 === 0) actions.setFrameApproval(frame.id, true, { id: 'u', name: 'Reviewer' })
     return frame

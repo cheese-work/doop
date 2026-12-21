@@ -85,6 +85,7 @@ import {
   Minus,
   MousePointer2,
   MessageCircle,
+  MoveUpRight,
   MessageSquare,
   Monitor,
   Moon,
@@ -352,6 +353,7 @@ export const ZoomInIcon = icon(ZoomIn)
 export const CursorIcon = icon(MousePointer2)
 /** comments: the round bubble, as on the side panel's Comments tab in the design */
 export const CommentIcon = icon(MessageCircle)
+export const ArrowToolIcon = icon(MoveUpRight)
 export const CodeIcon = icon(CodeXml)
 export const EditIcon = icon(Pencil)
 export const EyeIcon = icon(Eye)

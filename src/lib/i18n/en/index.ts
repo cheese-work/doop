@@ -23,6 +23,7 @@ import { ui } from './ui'
 import { components } from './components'
 import { actions } from './actions'
 import { plans } from './plans'
+import { preview } from './preview'
 
 /** The source catalog, one namespace per area of the app. */
 export const en = {
@@ -51,4 +52,5 @@ export const en = {
   components,
   actions,
   plans,
+  preview,
 }

@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import type { Frame } from '../../shared/types'
+import { MountPreview, type MountLiveState, type PreviewMode } from './MountPreview'
+import { detectMountUrl } from '../lib/neutralMountBridge'
+import type { ElementComment, Frame } from '../../shared/types'
+import { formFactorSize } from '../lib/mountPreview'
 import type { Interaction, ProtoTransition } from '../../shared/prototype'
 import { useStore } from '../lib/store'
 import { posthog } from '../lib/posthog'
 import { FRAME_BOOTSTRAP } from '../lib/frameRuntime'
+import { serveAssetRequest } from '../lib/frameAssets'
 import {
   fitScale,
   historyStep,
@@ -20,7 +24,7 @@ import {
 } from '../lib/prototypePlayer'
 import { prototypePath } from '../lib/prototype'
 import { IconButton } from './ui/icon-button'
-import { ArrowLeftIcon, ExportIcon, HistoryIcon, HotspotIcon, ScalingIcon, XIcon } from './ui/icons'
+import { ArrowLeftIcon, CommentIcon, ExportIcon, HistoryIcon, HotspotIcon, ScalingIcon, XIcon } from './ui/icons'
 import {
   DropdownMenu,
   DropdownMenuCaption,
@@ -97,6 +101,7 @@ export function PrototypePlayer({
   const [overlays, setOverlaysState] = useState<Entry[]>([])
   const [move, setMoveState] = useState<Move | null>(null)
   const [readyOverlays, setReadyOverlays] = useState<ReadonlySet<number>>(() => new Set())
+  const [mountStatus, setMountStatus] = useState<Record<number, { src: string; state: MountLiveState }>>({})
   const [notice, setNotice] = useState<string | null>(null)
   /* the handlers below run from message listeners: they read the latest
      state through these refs, written together with the state */
@@ -142,11 +147,24 @@ export function PrototypePlayer({
     return () => observer.disconnect()
   }, [])
 
+  /* Present shows the screen and one control bar; Comments open and close from the same button */
+  const [commentsOpen, setCommentsOpen] = useState(false)
+  const commentsButton = useRef<HTMLButtonElement>(null)
+  const comments = useStore((s) => s.comments)
+  /* a mounted screen's preview: Interact or Inspect, and the size it is laid out at (this player only) */
+  const [mountMode, setMountMode] = useState<PreviewMode>('interact')
+  const [formFactor, setFormFactor] = useState<string | null>(null)
+  const [controlsEl, setControlsEl] = useState<HTMLDivElement | null>(null)
+  const [sideEl, setSideEl] = useState<HTMLDivElement | null>(null)
+
   const [scaling, setScalingState] = useState(readProtoScaling)
   const setScaling = (next: ProtoScaling) => {
     saveProtoScaling(next)
     setScalingState(next)
   }
+  useLayoutEffect(() => {
+    for (const el of wrappers.current.values()) el.scrollTo(0, 0)
+  }, [scaling])
 
   function entryFor(
     frameId: string,
@@ -395,8 +413,34 @@ export function PrototypePlayer({
     : [{ entry: current, role: 'still' }]
   const outgoingOnTop = move ? transitionFrames(move.transition, move.back).outgoingOnTop : false
   const shownFrame = frameById((move?.to ?? current).frameId)
+  const activeEntry = overlays.at(-1) ?? move?.to ?? current
+  const activeFrame = frameById(activeEntry.frameId)
+  const activeMountSrc = detectMountUrl(activeFrame?.html)
+  const activeMount = activeMountSrc ? mountStatus[activeEntry.key] : undefined
   const baseFrame = frameById(current.frameId)
-  const baseScale = baseFrame ? screenLayout(baseFrame, viewport, scaling).scale : 1
+  const shownMount = !!detectMountUrl(shownFrame?.html)
+  /* a new screen starts in Interact at its own size */
+  const [seenFrame, setSeenFrame] = useState(current.frameId)
+  if (seenFrame !== current.frameId) {
+    setSeenFrame(current.frameId)
+    setFormFactor(null)
+    setMountMode('interact')
+  }
+  const sideOpen = commentsOpen || (shownMount && mountMode === 'inspect')
+  /* the screen fits the room the bars and the side column leave it */
+  const insets = {
+    /* the top pill sits in a corner: a centred screen only steps below it when the side column is open */
+    top: sideOpen ? CHROME_TOP : shownMount ? 16 : 0,
+    bottom: shownMount ? CHROME_BOTTOM : 0,
+    right: sideOpen ? SIDE_WIDTH + 24 : 0,
+  }
+  const screenViewport = {
+    w: Math.max(1, viewport.w - insets.right - (shownMount ? 32 : 0)),
+    h: Math.max(1, viewport.h - insets.top - insets.bottom),
+  }
+  const sized = (frame: Frame) =>
+    detectMountUrl(frame.html) ? { ...frame, ...formFactorSize(frame, formFactor) } : frame
+  const baseScale = baseFrame ? screenLayout(sized(baseFrame), screenViewport, scaling).scale : 1
   /* a screen larger than the player scrolls from its top-left corner, except
      under Fill, which crops it around its centre (clipped, so nothing
      can scroll it, not even focus) */
@@ -417,6 +461,10 @@ export function PrototypePlayer({
       if (win) windows.current.set(key, win)
       else windows.current.delete(key)
     },
+    onMountState: (key: number, src: string, state: MountLiveState) =>
+      setMountStatus((prev) =>
+        prev[key]?.src === src && prev[key]?.state === state ? prev : { ...prev, [key]: { src, state } },
+      ),
     onMessage: (data: { type?: string; interaction?: unknown; press?: boolean }) => {
       /* a covered screen is switched off, but an action it sent before the
          switch reached it must not act over the screen on top */
@@ -451,6 +499,9 @@ export function PrototypePlayer({
             data-proto-screen={entry.frameId}
             data-proto-role={role}
             style={{
+              paddingTop: insets.top,
+              paddingBottom: insets.bottom,
+              paddingRight: insets.right,
               zIndex: role === 'from' ? (outgoingOnTop ? 2 : 1) : role === 'to' ? (outgoingOnTop ? 1 : 2) : 1,
               /* the incoming screen stays hidden until its document has rendered */
               visibility: role === 'to' && !move?.ready ? 'hidden' : undefined,
@@ -458,9 +509,19 @@ export function PrototypePlayer({
           >
             <ProtoScreen
               {...screenProps(entry)}
-              layout={frame ? screenLayout(frame, viewport, scaling) : undefined}
+              layout={frame ? screenLayout(sized(frame), screenViewport, scaling) : undefined}
               interactive={role !== 'from' && !overlays.length}
               onReady={onScreenReady}
+              mount={{
+                mode: mountMode,
+                onModeChange: setMountMode,
+                formFactor,
+                onFormFactorChange: setFormFactor,
+                comments,
+                /* only the screen on show draws the controls */
+                controlsEl: role === 'from' ? null : controlsEl,
+                sideEl: role === 'from' ? null : sideEl,
+              }}
             />
           </div>
         )
@@ -494,6 +555,13 @@ export function PrototypePlayer({
         )
       })}
 
+      {activeMountSrc && !(activeMount?.src === activeMountSrc && activeMount.state === 'ready') && (
+        <ProtoMountLoading
+          key={`${activeEntry.key}:${activeMountSrc}`}
+          failed={activeMount?.src === activeMountSrc && activeMount.state === 'error'}
+        />
+      )}
+
       <div className="absolute top-3 right-3 z-10 flex items-center gap-1 rounded-pill bg-black/55 p-1 text-code-ink opacity-70 backdrop-blur-[6px] transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100">
         <span className="max-w-[180px] truncate px-2 text-caption text-code-ink/80" data-proto-current="">
           {shownFrame?.name ?? t('panels.protoMissing')}
@@ -512,6 +580,19 @@ export function PrototypePlayer({
         </IconButton>
         <IconButton size="sm" className={playerBtn} aria-label={t('panels.protoHotspots')} onClick={flashHotspots}>
           <HotspotIcon size="rail" />
+        </IconButton>
+        <IconButton
+          ref={commentsButton}
+          size="sm"
+          className={playerBtn}
+          aria-label={commentsOpen ? t('preview.commentsHide') : t('preview.commentsShow')}
+          aria-pressed={commentsOpen}
+          aria-controls="proto-comments"
+          data-proto-comments-toggle=""
+          on={commentsOpen}
+          onClick={() => setCommentsOpen((open) => !open)}
+        >
+          <CommentIcon size="rail" />
         </IconButton>
         <ScalingMenu scaling={scaling} onChange={setScaling} />
         {onClose && canvasId && (
@@ -536,6 +617,28 @@ export function PrototypePlayer({
           </IconButton>
         )}
       </div>
+      {/* the mounted screen's controls (MountPreview draws into it) */}
+      <div
+        ref={setControlsEl}
+        className="pointer-events-none absolute inset-x-3 bottom-3 z-10 flex justify-center *:pointer-events-auto"
+        data-proto-controls=""
+      />
+      <div
+        className="pointer-events-none absolute right-3 z-10 flex flex-col gap-2 *:pointer-events-auto"
+        style={{ top: CHROME_TOP, bottom: shownMount ? CHROME_BOTTOM : 12, width: SIDE_WIDTH }}
+      >
+        <div ref={setSideEl} className="flex min-h-0 flex-col gap-2 *:max-h-full" data-proto-side="" />
+        {commentsOpen && (
+          <ProtoComments
+            frameId={shownFrame?.id ?? null}
+            comments={comments}
+            onClose={() => {
+              setCommentsOpen(false)
+              commentsButton.current?.focus()
+            }}
+          />
+        )}
+      </div>
       {notice && (
         <div className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2 rounded-pill bg-black/70 px-3 py-1.5 text-body text-code-ink">
           {notice}
@@ -546,6 +649,91 @@ export function PrototypePlayer({
 }
 
 const playerBtn = 'text-code-ink/80 hover:bg-white/10 hover:text-code-ink'
+
+/* room the player's chrome takes around a screen that shows controls */
+const CHROME_TOP = 56
+const CHROME_BOTTOM = 64
+const SIDE_WIDTH = 340
+
+/** The open threads on the screen on show, beside it: opened and closed from the player's Comments button. */
+function ProtoComments({
+  frameId,
+  comments,
+  onClose,
+}: {
+  frameId: string | null
+  comments: readonly ElementComment[]
+  onClose: () => void
+}) {
+  const t = useT()
+  const roots = comments.filter((c) => c.frameId === frameId && !c.parentId && !c.resolvedAt)
+  return (
+    <section
+      id="proto-comments"
+      className="flex min-h-0 flex-col gap-2 rounded-card bg-black/65 p-3 text-code-ink backdrop-blur-[6px]"
+      aria-label={t('preview.comments')}
+      data-proto-menu-trigger=""
+      data-proto-comments=""
+    >
+      <div className="flex items-center justify-between">
+        <h2 className="text-label font-medium">{t('preview.comments')}</h2>
+        <IconButton size="sm" className={playerBtn} aria-label={t('preview.close')} onClick={onClose}>
+          <XIcon size="rail" />
+        </IconButton>
+      </div>
+      {roots.length === 0 ? (
+        <p className="text-caption text-code-ink/70">{t('preview.commentsEmpty')}</p>
+      ) : (
+        <ul className="flex min-h-0 flex-col gap-2 overflow-auto">
+          {roots.map((c) => {
+            const replies = comments.filter((r) => r.parentId === c.id).length
+            return (
+              <li key={c.id} className="rounded-row bg-white/5 p-2" data-proto-comment={c.id}>
+                <p className="text-caption text-code-ink/60">{c.from}</p>
+                <p className="text-body whitespace-pre-wrap">{c.text}</p>
+                {c.sourceRef && (
+                  <p className="font-mono text-micro text-code-ink/60">
+                    {c.sourceRef.file}:{c.sourceRef.line}
+                  </p>
+                )}
+                {replies > 0 && (
+                  <p className="text-caption text-code-ink/60">{t('preview.commentsReplies', { count: replies })}</p>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+/* the mount's scale lives with the mounted preview; kept importable from here */
+export { mountScaleStyle } from './MountPreview'
+
+/** Viewport-anchored loading indicator for mounted screens across all scaling modes. */
+function ProtoMountLoading({ failed }: { failed: boolean }) {
+  const [timedOut, setTimedOut] = useState(false)
+  useEffect(() => {
+    if (failed) return
+    const timer = window.setTimeout(() => setTimedOut(true), 15_000)
+    return () => window.clearTimeout(timer)
+  }, [failed])
+  const isError = failed || timedOut
+  return (
+    <div
+      data-testid="proto-mount-loading"
+      role={isError ? 'alert' : 'status'}
+      aria-live="polite"
+      className="pointer-events-none absolute inset-0 z-[6] flex items-center justify-center"
+    >
+      <div className="flex items-center gap-2 rounded-pill bg-black/75 px-3.5 py-2 text-body text-code-ink shadow-pop backdrop-blur-[6px]">
+        {!isError && <span aria-hidden="true" className="h-2.5 w-2.5 animate-pulse rounded-full bg-code-ink/80" />}
+        <span>{isError ? 'Preview failed to load' : 'Loading preview…'}</span>
+      </div>
+    </div>
+  )
+}
 
 /** How the player scales its screens: the two recommended choices, then
  *  the scaled ones. */
@@ -644,8 +832,10 @@ function ProtoScreen({
   interactive,
   takeFocus,
   register,
+  onMountState,
   onReady,
   onMessage,
+  mount,
 }: {
   entry: Entry
   frame: Frame | undefined
@@ -655,22 +845,34 @@ function ProtoScreen({
   /** true once when the overlay closed over this screen held the focus */
   takeFocus: () => boolean
   register: (key: number, win: Window | null) => void
+  onMountState: (key: number, src: string, state: MountLiveState) => void
   onReady: (key: number) => void
   onMessage: (data: { type?: string; interaction?: unknown; press?: boolean }) => void
+  /** a mounted screen's preview controls; an overlay has none */
+  mount?: {
+    mode: PreviewMode
+    onModeChange: (mode: PreviewMode) => void
+    formFactor: string | null
+    onFormFactorChange: (id: string | null) => void
+    comments: readonly ElementComment[]
+    controlsEl: HTMLElement | null
+    sideEl: HTMLElement | null
+  }
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
+  const mountUrl = detectMountUrl(frame?.html)
   const [booted, setBooted] = useState(false)
   const [shown, setShown] = useState(false)
-  const latest = useRef({ onReady, onMessage, register, takeFocus })
+  const latest = useRef({ onReady, onMessage, register, takeFocus, onMountState })
   const t = useT()
   useLayoutEffect(() => {
-    latest.current = { onReady, onMessage, register, takeFocus }
+    latest.current = { onReady, onMessage, register, takeFocus, onMountState }
   })
 
   /* the `doop:proto` switch this screen is waiting on, when its reply is
      also the moment the screen should take the focus */
   const focusOnSwitch = useRef<string | null>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const key = entry.key
     let first = true
     function onMsg(ev: MessageEvent) {
@@ -681,6 +883,8 @@ function ProtoScreen({
       if (data.type === 'doop:frame-ready') {
         latest.current.register(key, win)
         setBooted(true)
+      } else if (data.type === 'doop:assets-request') {
+        void serveAssetRequest(win, (data as { urls?: unknown }).urls)
       } else if (data.type === 'doop:html-result') {
         if (!first) return
         first = false
@@ -725,6 +929,32 @@ function ProtoScreen({
 
   const { width, height, scale } = layout
   const box: CSSProperties = { width: Math.round(width * scale), height: Math.round(height * scale) }
+  if (mountUrl) {
+    return (
+      <MountPreview
+        frameId={frame.id}
+        frameName={frame.name}
+        url={mountUrl}
+        frameSize={{ width: frame.width, height: frame.height }}
+        layoutSize={{ width, height }}
+        scale={scale}
+        mode={mount?.mode ?? 'interact'}
+        onModeChange={mount?.onModeChange ?? (() => {})}
+        formFactor={mount?.formFactor ?? null}
+        onFormFactorChange={mount?.onFormFactorChange ?? (() => {})}
+        comments={mount?.comments ?? []}
+        controlsEl={mount?.controlsEl ?? null}
+        sideEl={mount?.sideEl ?? null}
+        onReady={() => latest.current.onReady(entry.key)}
+        onLiveState={(state) => latest.current.onMountState(entry.key, mountUrl, state)}
+        onScreenMessage={(data) => {
+          /* the live screen's own prototype actions, once it is ready */
+          if (data.type === 'doop:proto-action' || data.type === 'doop:proto-release' || data.type === 'doop:esc')
+            latest.current.onMessage(data)
+        }}
+      />
+    )
+  }
   return (
     <div className="relative overflow-hidden bg-white" style={box}>
       <iframe

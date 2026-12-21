@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { CommentResolution, ElementComment, SourceRef } from './types.ts'
+import type { CommentAnnotation, CommentResolution, ElementComment, SourceRef } from './types.ts'
 
 export const BoundsPxSchema = z
   .object({
@@ -26,6 +26,7 @@ export const SourceRefSchema: z.ZodType<SourceRef> = z
     boundsPx: BoundsPxSchema,
     imageWidthPx: z.number().int().min(1),
     imageHeightPx: z.number().int().min(1),
+    selector: z.string().trim().min(1).max(500).optional(),
   })
   .superRefine((ref, ctx) => {
     if (ref.boundsPx.right > ref.imageWidthPx) {
@@ -56,6 +57,45 @@ export function parseOptionalSourceRef(
   return { ok: true, value: parsed.data }
 }
 
+const Coord = z.number().finite()
+const Point = z.object({ x: Coord, y: Coord })
+const Box = z.object({ x: Coord, y: Coord, width: Coord.nonnegative(), height: Coord.nonnegative() })
+const AnnotatedNodeSchema = z.object({
+  nodeId: z.string().trim().min(1).max(500),
+  name: z.string().max(500),
+  sourceRef: SourceRefSchema.optional(),
+})
+
+/** Most layers a rectangle annotation lists: the mount bridge reports at most 5000 layers
+ *  (MAX_NODES in neutralMountBridge), and a box over a whole screen touches every one. */
+export const MAX_OVERLAPPING_NODES = 5000
+
+export const CommentAnnotationSchema: z.ZodType<CommentAnnotation> = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('layer'),
+    nodeId: z.string().trim().min(1).max(500),
+    label: z.string().max(500),
+    bounds: Box.optional(),
+    sourceRef: SourceRefSchema.optional(),
+  }),
+  z.object({
+    kind: z.literal('rect'),
+    rect: Box,
+    overlappingNodes: z.array(AnnotatedNodeSchema).max(MAX_OVERLAPPING_NODES),
+  }),
+  z.object({ kind: z.literal('arrow'), from: Point, to: Point, targetNode: AnnotatedNodeSchema.optional() }),
+])
+
+/** Validate an optional annotation payload; returns undefined when omitted. */
+export function parseOptionalAnnotation(
+  value: unknown,
+): { ok: true; value: CommentAnnotation | undefined } | { ok: false; error: string } {
+  if (value === undefined || value === null) return { ok: true, value: undefined }
+  const parsed = CommentAnnotationSchema.safeParse(value)
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? 'invalid annotation' }
+  return { ok: true, value: parsed.data }
+}
+
 /** A comment pinned to a point on the canvas rather than to an element. */
 export type CanvasComment = ElementComment & { frameId?: undefined; pageId: string; x: number; y: number }
 
@@ -79,6 +119,12 @@ export function trimComments(list: ElementComment[], keepRootId?: string) {
  *  where no element sits under the pointer; the server reads it, like an
  *  empty selector, as "no element": the comment goes on the frame at the point. */
 export const FRAME_COMMENT_SELECTOR = 'body'
+
+/** The selector of a comment pinned to a layer of a live mount (`mount:<nodeId>`, `MOUNT_SELECTOR_PREFIX` in the
+ *  client): a native anchor, so there is no HTML element for the server to stamp. */
+export function isMountLayerSelector(selector: string): boolean {
+  return selector.startsWith('mount:')
+}
 
 /** A comment on one element inside a frame, found again by its `data-doop-id`. */
 export type ElementAnchoredComment = ElementComment & { frameId: string; elementId: string }

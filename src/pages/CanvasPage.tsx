@@ -1,6 +1,7 @@
 import { CAPTURE_PREFIX, pasteWebCapture } from '../lib/webCapture'
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { canEditOpenCanvas, pickedSelectors, roleOf, useStore } from '../lib/store'
+import { readPanelPrefs, writePanelPref } from '../lib/panelPrefs'
 import { followPageInUrl } from '../lib/pageUrl'
 import { MOD_KEY, PRESENT_SHORTCUT_HINT, isControlTarget, isTypingTarget } from '../lib/keys'
 import { enterSelection, exitSelection, selectSibling } from '../lib/selectionKeys'
@@ -41,12 +42,14 @@ import {
   dropLibraryComponent,
   parseLibraryDrag,
 } from '../lib/components'
+import { clearMountInspectorScroll, focusInspectorPanel } from '../lib/mountInspectorView'
 import { Inspector } from '../components/Inspector'
 import { PagePanel } from '../components/PagePanel'
 import { ElementPanel } from '../components/ElementPanel'
 import { ActivityPanel } from '../components/ActivityPanel'
 import { ConnectModal } from '../components/ConnectModal'
 import { ExternalRendererDialog } from '../components/ExternalRendererDialog'
+import { ScreenFocusBack } from '../components/SameScreen'
 import { ExternalRendererController } from '../lib/externalRendererController'
 import { LimitWall, isResidentLimit } from '../components/TeamAllowance'
 import { WorkingNow } from '../components/WorkingNow'
@@ -69,6 +72,7 @@ import { ShortcutsSheet } from '../components/ShortcutsSheet'
 import { FindBar } from '../components/FindBar'
 import { LinkDialog } from '../components/LinkDialog'
 import { FrameHistoryModal } from '../components/FrameHistoryModal'
+import { MountedScreenPicker } from '../components/MountedScreenPicker'
 import { getIdentity, setName } from '../lib/identity'
 import {
   copyFrames,
@@ -132,7 +136,9 @@ import { Textarea } from '../components/ui/textarea'
 import { Modal, ModalActions, ModalEyebrow, ModalLede, ModalTitle } from '../components/ui/modal'
 import { createCenteredFrame } from '../lib/framePlacement'
 import { RULER_PX } from '../components/Rulers'
-import { NO_CANVAS, onViewCommand, syncViewMenu } from '../lib/viewMenu'
+import { NO_CANVAS, onViewCommand, runViewCommand, syncViewMenu } from '../lib/viewMenu'
+import { PanelsMenu } from '../components/PanelsMenu'
+import { detectMountUrl } from '../lib/neutralMountBridge'
 import { AGENTS_MIN, LAYERS_MIN, fitPanelWidths } from '../lib/panelWidths'
 import { loadCanvasFonts } from '../lib/customFonts'
 import { t as translate, useT } from '../lib/i18n'
@@ -192,6 +198,7 @@ function chromeLayout({
   agentsOpen,
   layersWidth,
   agentsWidth,
+  propertiesWidth = INSPECTOR_W,
   docked,
 }: {
   layersOpen: boolean
@@ -199,17 +206,18 @@ function chromeLayout({
   agentsOpen: boolean
   layersWidth: number
   agentsWidth: number
+  propertiesWidth?: number
   docked: boolean
 }) {
   if (docked) {
     const toolRail = layersOpen ? layersWidth : RAIL_W
     const properties = agentsOpen ? agentsWidth : 0
-    const island = propertiesShown ? properties + INSPECTOR_W : properties
+    const island = propertiesShown ? properties + propertiesWidth : properties
     return { toolRail, properties, island, left: toolRail + RAIL_W, right: island + RAIL_W }
   }
   const toolRail = layersOpen ? EDGE + layersWidth + 12 : EDGE + RAIL_W + 10
   const properties = agentsOpen ? EDGE + agentsWidth + 8 : EDGE
-  const island = propertiesShown ? properties + INSPECTOR_W + 10 : agentsOpen ? EDGE + agentsWidth + 10 : EDGE
+  const island = propertiesShown ? properties + propertiesWidth + 10 : agentsOpen ? EDGE + agentsWidth + 10 : EDGE
   return { toolRail, properties, island, left: toolRail + RAIL_W + 16, right: island + RAIL_W + 10 }
 }
 
@@ -263,6 +271,8 @@ export function CanvasPage({
   /* a guest is read-only from the first paint; anyone else until their role
      arrives with the canvas (roleOf reads a missing canvas as edit) */
   const readOnly = useStore((s) => guest || !canEditOpenCanvas(s))
+  const mountPickerOpen = useStore((s) => s.mountPickerOpen)
+  const setMountPickerOpen = useStore((s) => s.setMountPickerOpen)
   const editorReady = useStore((s) => !guest && s.canvas?.id === canvasId && canEditOpenCanvas(s))
   const isMobile = useIsMobile()
   const prototypeMode = useStore((s) => s.prototypeMode)
@@ -283,7 +293,17 @@ export function CanvasPage({
   /* open on desktop for anyone signed in: an editor gets the Agents panel,
      a viewer or commenter its Comments tab alone (ActivityPanel). A guest has
      no panel at all — the team's conversation is not sent to them. */
-  const [showActivity, setShowActivity] = useState(() => !guest && !window.matchMedia('(max-width: 900px)').matches)
+  const [showActivity, setShowActivity] = useState(
+    () => !guest && (readPanelPrefs().agents ?? !window.matchMedia('(max-width: 900px)').matches),
+  )
+  /* the person's own show / hide of the Agents panel is remembered; panels the app opens by itself are not */
+  const setAgentsPref = useCallback((next: boolean | ((open: boolean) => boolean)) => {
+    setShowActivity((open) => {
+      const value = typeof next === 'function' ? next(open) : next
+      writePanelPref('agents', value)
+      return value
+    })
+  }, [])
   /* ?connect=1 (the "connect your agent" email) lands on the Connect AI
      modal; the flag comes off the URL once the page is up so a reload or a
      copied link does not reopen it */
@@ -295,7 +315,15 @@ export function CanvasPage({
     history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`)
   }, [])
   const [showShare, setShowShare] = useState(false)
-  const [showExternalRenderer, setShowExternalRenderer] = useState(false)
+  const showExternalRenderer = useStore((s) => s.externalRendererOpen)
+  const setShowExternalRenderer = useStore((s) => s.setExternalRendererOpen)
+  /* a page with a mounted screen already renders it: its renderer choice lives in the frame's render source, and
+     the bar keeps the button only while an external renderer is connected or stale, for its badge */
+  const pageHasMount = useStore((s) => {
+    if (!s.canvas) return false
+    const frames = s.activePageId ? pageFrames(s.canvas, s.activePageId) : s.canvas.frames
+    return frames.some((f) => !!s.mountFrames[f.id])
+  })
   const externalRendererController = useMemo(() => new ExternalRendererController(), [])
   const externalRendererStatus = useStore((s) => s.externalRendererStatus)
   useEffect(() => () => externalRendererController.disconnect(), [externalRendererController, canvasId])
@@ -338,6 +366,8 @@ export function CanvasPage({
   const [exporting, setExporting] = useState<{ frames: Frame[]; selected: string[] } | null>(null)
   const [showMobileActions, setShowMobileActions] = useState(false)
   const [showMobileLayers, setShowMobileLayers] = useState(false)
+  /* on a phone or a portrait tablet, Design / Code opens from its button in the panel island, never by itself on a
+     pick (a sheet popping up over the canvas on every tap was the surprise); closing it keeps the selection */
   const [renaming, setRenaming] = useState(false)
   const [toast, setToast] = useState<string | null>(null)
   /* the action registry's surfaces: ⌘K, the shortcuts sheet, the find bar,
@@ -669,7 +699,7 @@ export function CanvasPage({
         if (from) setPresenting(from)
       },
       toggleHideUi,
-      toggleAgents: () => setShowActivity((open) => !open),
+      toggleAgents: () => setAgentsPref((open) => !open),
     }
     setActionHost(host)
   })
@@ -729,6 +759,7 @@ export function CanvasPage({
   /* the element panel takes the frame inspector's spot while a Layers row
      has it open; it follows the element selection until it is closed */
   const selectedElement = useStore((s) => s.selectedElement)
+  useEffect(() => clearMountInspectorScroll(), [selectedId, selectedElement?.frameId, selectedElement?.selector])
   const elementPanelOpen = useStore((s) => s.elementPanelOpen)
   const panelElement = elementPanelOpen && selectedElement?.frameId === selectedFrame?.id ? selectedElement : null
   /* with nothing selected the slot is the page's own settings, once opened
@@ -736,8 +767,9 @@ export function CanvasPage({
   const pagePanelOpen = useStore((s) => s.pagePanelOpen)
   const pageShown = !readOnly && !selectedFrame && pagePanelOpen && !deferPanel
   /* the frame Inspector, the element panel or the Page panel, whichever has the slot */
+  const inspectorHidden = useStore((s) => s.inspectorHidden)
   const propertiesShown =
-    (!readOnly && !!selectedFrame && !deferPanel && (!!panelElement || inspectorOpen)) || pageShown
+    (!readOnly && !!selectedFrame && !deferPanel && !inspectorHidden && (!!panelElement || inspectorOpen)) || pageShown
   /* ⇧R docks the rulers on the canvas's top and left edges; the bar and the
      floating chrome step in past them (the same test Stage draws them by) */
   const rulers = useStore((s) => s.rulers)
@@ -750,6 +782,50 @@ export function CanvasPage({
      nothing steps in past them */
   const rulerInset = rulersShown && !docked ? RULER_PX : 0
   const hasSelection = useStore((s) => s.selectedIds.length > 0)
+  const [elementPanelWidth, setElementPanelWidth] = useState(INSPECTOR_W)
+  const [frameInspectorWidth, setFrameInspectorWidth] = useState(INSPECTOR_W)
+  const inspectorTriggerRef = useRef<HTMLButtonElement>(null)
+  /* on a phone or portrait screen the sheet covers the canvas: only the Inspector button opens it, a pick never does */
+  const [sheetRequested, setSheetRequested] = useState(false)
+  const sheetShown = propertiesShown && (!isMobile || sheetRequested)
+  const closeInspector = useCallback(() => {
+    const s = useStore.getState()
+    setSheetRequested(false)
+    if (selectedFrame) {
+      s.setElementPanelOpen(false)
+      s.setInspectorOpen(false)
+    } else s.setPagePanelOpen(false)
+    requestAnimationFrame(() => inspectorTriggerRef.current?.focus())
+  }, [selectedFrame])
+  const toggleInspector = useCallback(() => {
+    const s = useStore.getState()
+    if (!selectedFrame) {
+      const next = isMobile ? !sheetShown : !s.pagePanelOpen
+      s.setPagePanelOpen(next)
+      setSheetRequested(next)
+      if (next) focusInspectorPanel()
+      return
+    }
+    if (sheetShown) {
+      s.setElementPanelOpen(false)
+      s.setInspectorOpen(false)
+      s.setInspectorHidden(true)
+      setSheetRequested(false)
+      return
+    }
+    s.setInspectorHidden(false)
+    s.setInspectorOpen(true)
+    if (s.selectedElement?.frameId === selectedFrame.id) s.setElementPanelOpen(true)
+    setSheetRequested(true)
+    focusInspectorPanel()
+  }, [selectedFrame, sheetShown, isMobile])
+  const showDesktopInspector = !isMobile && !readOnly && !!selectedFrame && !deferPanel && !inspectorHidden
+  const activePropertiesWidth =
+    selectedFrame && panelElement && !deferPanel
+      ? elementPanelWidth
+      : selectedFrame && inspectorOpen && !panelElement && !deferPanel
+        ? frameInspectorWidth
+        : INSPECTOR_W
 
   const fixedChrome = chromeLayout({
     layersOpen,
@@ -757,6 +833,7 @@ export function CanvasPage({
     agentsOpen: showActivity,
     layersWidth: 0,
     agentsWidth: 0,
+    propertiesWidth: activePropertiesWidth,
     docked,
   })
   const panels = fitPanelWidths({
@@ -775,8 +852,41 @@ export function CanvasPage({
     agentsOpen: showActivity,
     layersWidth,
     agentsWidth,
+    propertiesWidth: activePropertiesWidth,
     docked,
   })
+
+  /* the Panels menu: Inspect on or off whatever the panel's own close did; on again, it shows for the selection */
+  const setInspectShown = (on: boolean) => {
+    const s = useStore.getState()
+    if (!on) {
+      s.setElementPanelOpen(false)
+      s.setInspectorOpen(false)
+      s.setInspectorHidden(true)
+      return
+    }
+    s.setInspectorHidden(false)
+    if (!s.selectedId) return
+    if (s.selectedElement?.frameId === s.selectedId) s.setElementPanelOpen(true)
+    else s.setInspectorOpen(true)
+  }
+  /* Focus Compose: the selected Compose (mounted) frame, else the page's first, fitted with both sides hidden */
+  const composeFocusTarget =
+    (selectedFrame && detectMountUrl(selectedFrame.html) ? selectedFrame : null) ??
+    (canvas && activePageId ? pageFrames(canvas, activePageId) : (canvas?.frames ?? [])).find(
+      (f) => !f.hidden && detectMountUrl(f.html),
+    ) ??
+    null
+  const focusCompose = () => {
+    if (!composeFocusTarget) return
+    const s = useStore.getState()
+    s.setLayersOpen(false)
+    setInspectShown(false)
+    setAgentsPref(false)
+    s.select(composeFocusTarget.id)
+    /* fit once the stage has its new insets: the panels leave on the next render */
+    requestAnimationFrame(() => requestAnimationFrame(() => runViewCommand('zoom-selection')))
+  }
 
   /* the desktop shell's View menu: its toggles act here, and it mirrors
      their state; leaving the canvas disables its canvas items */
@@ -787,7 +897,7 @@ export function CanvasPage({
         if (command === 'rulers') s.toggleRulers()
         else if (command === 'ui' && hideUiActive) toggleHideUi()
         else if (command === 'layers') s.setLayersOpen(!s.layersOpen)
-        else if (command === 'agents') setShowActivity((open) => !open)
+        else if (command === 'agents') setAgentsPref((open) => !open)
       }),
     [hideUiActive], // eslint-disable-line react-hooks/exhaustive-deps
   )
@@ -927,24 +1037,28 @@ export function CanvasPage({
                     <ImportIcon className="size-3.5" />
                     {t('canvas.import')}
                   </Button>
-                  <BarDivider className="mx-0.5" />
-                  <Button
-                    variant="bare"
-                    className={barPillBtn}
-                    data-testid="external-renderer-trigger"
-                    onClick={() => setShowExternalRenderer(true)}
-                    title={t('canvas.externalRendererTitle')}
-                  >
-                    <SyncIcon className="size-3.5" />
-                    {t('canvas.externalRenderer')}
-                    {(externalRendererStatus === 'connected' || externalRendererStatus === 'stale') && (
-                      <Badge tone={externalRendererStatus === 'connected' ? 'success' : 'banned'}>
-                        {externalRendererStatus === 'connected'
-                          ? t('canvas.externalRendererLive')
-                          : t('canvas.externalRendererStale')}
-                      </Badge>
-                    )}
-                  </Button>
+                  {(!pageHasMount || externalRendererStatus === 'connected' || externalRendererStatus === 'stale') && (
+                    <>
+                      <BarDivider className="mx-0.5" />
+                      <Button
+                        variant="bare"
+                        className={barPillBtn}
+                        data-testid="external-renderer-trigger"
+                        onClick={() => setShowExternalRenderer(true)}
+                        title={t('canvas.externalRendererTitle')}
+                      >
+                        <SyncIcon className="size-3.5" />
+                        {t('canvas.externalRenderer')}
+                        {(externalRendererStatus === 'connected' || externalRendererStatus === 'stale') && (
+                          <Badge tone={externalRendererStatus === 'connected' ? 'success' : 'banned'}>
+                            {externalRendererStatus === 'connected'
+                              ? t('canvas.externalRendererLive')
+                              : t('canvas.externalRendererStale')}
+                          </Badge>
+                        )}
+                      </Button>
+                    </>
+                  )}
                   <BarDivider className="mx-0.5" />
                 </>
               )}
@@ -955,6 +1069,25 @@ export function CanvasPage({
             </BarPill>
           )}
           <BarPill>
+            {!isMobile && (
+              <PanelsMenu
+                layers={layersOpen}
+                onLayers={(on) => useStore.getState().setLayersOpen(on)}
+                inspect={!inspectorHidden}
+                inspectAvailable={!readOnly}
+                onInspect={setInspectShown}
+                agents={showActivity}
+                agentsAvailable={!guest}
+                onAgents={(on) => setAgentsPref(on)}
+                focusAvailable={!!composeFocusTarget}
+                onFocusCompose={focusCompose}
+                onShowAll={() => {
+                  useStore.getState().setLayersOpen(true)
+                  if (!readOnly) setInspectShown(true)
+                  if (!guest) setAgentsPref(true)
+                }}
+              />
+            )}
             {!guest && (
               <Button variant="bare" className={barPillBtn} onClick={() => setShowShare(true)}>
                 <ShareUpIcon className="size-3.5" />
@@ -1119,15 +1252,26 @@ export function CanvasPage({
             ) : (
               <LayersRailToggle docked={docked} />
             ))}
-          {isMobile && !showActivity && !guest && (
+          {isMobile && !showActivity && (!guest || !readOnly) && (
             <MobilePanelTabs
+              showAgents={!guest}
+              inspectorTriggerRef={inspectorTriggerRef}
+              inspector={
+                !readOnly
+                  ? {
+                      open: sheetShown,
+                      target: selectedFrame ? 'frame' : 'page',
+                      onToggle: toggleInspector,
+                    }
+                  : undefined
+              }
               onOpen={(tab) => {
                 useStore.getState().setPanelTab(tab)
                 setShowActivity(true)
               }}
             />
           )}
-          {!isMobile && !readOnly && selectedFrame && panelElement && !deferPanel && (
+          {showDesktopInspector && panelElement && (
             <ElementPanel
               /* never keyed: picking the next element, in this frame or
                  another, swaps the values in place instead of remounting */
@@ -1135,16 +1279,26 @@ export function CanvasPage({
               selector={panelElement.selector}
               surface={panelSurface}
               style={{ right: chrome.properties }}
+              onWidthChange={setElementPanelWidth}
+              onClose={closeInspector}
             />
           )}
-          {!isMobile && !readOnly && selectedFrame && inspectorOpen && !panelElement && !deferPanel && (
-            <Inspector frame={selectedFrame} surface={panelSurface} style={{ right: chrome.properties }} />
+          {showDesktopInspector && inspectorOpen && !panelElement && (
+            <Inspector
+              frame={selectedFrame}
+              surface={panelSurface}
+              style={{ right: chrome.properties }}
+              onWidthChange={setFrameInspectorWidth}
+              onClose={closeInspector}
+            />
           )}
-          {!isMobile && pageShown && <PagePanel surface={panelSurface} style={{ right: chrome.properties }} />}
+          {!isMobile && pageShown && (
+            <PagePanel surface={panelSurface} style={{ right: chrome.properties }} onClose={closeInspector} />
+          )}
           {!isMobile && showActivity && (
             <ActivityPanel
               canvasId={canvasId}
-              onClose={() => setShowActivity(false)}
+              onClose={() => setAgentsPref(false)}
               surface={panelSurface}
               style={{ right: docked ? 0 : EDGE }}
               resize={{
@@ -1163,23 +1317,12 @@ export function CanvasPage({
               style={{ right: chrome.island }}
               docked={docked}
               agentsOpen={showActivity}
-              onToggleAgents={() => setShowActivity((open) => !open)}
+              onToggleAgents={() => setAgentsPref((open) => !open)}
               inspectorOpen={propertiesShown}
               inspectorAvailable={!readOnly}
               inspectTarget={selectedFrame ? 'frame' : 'page'}
-              onToggleInspector={() => {
-                const s = useStore.getState()
-                if (!selectedFrame) {
-                  s.setPagePanelOpen(!s.pagePanelOpen)
-                  return
-                }
-                if (propertiesShown) {
-                  /* the element panel and the inspector share the slot —
-                     hiding it closes whichever is showing */
-                  s.setElementPanelOpen(false)
-                  s.setInspectorOpen(false)
-                } else s.setInspectorOpen(true)
-              }}
+              inspectorTriggerRef={inspectorTriggerRef}
+              onToggleInspector={toggleInspector}
               me={meFace}
               onRenameSelf={() => setRenaming(true)}
               guest={guest}
@@ -1301,18 +1444,33 @@ export function CanvasPage({
               the open state they read from is untouched, so they are back
               as they were when ⌘. restores the chrome */}
           <Sheet
-            open={!readOnly && !!selectedFrame && inspectorOpen && !deferPanel && !uiHidden}
+            open={sheetShown && !uiHidden}
             onOpenChange={(open) => {
-              if (!open) select(null)
+              if (!open) closeInspector()
             }}
           >
             <SheetContent
               side="bottom"
               showCloseButton={false}
+              onOpenAutoFocus={(e) => {
+                e.preventDefault()
+                focusInspectorPanel()
+              }}
               className="max-h-[calc(100svh-56px)] gap-0 rounded-t-2xl border-line bg-surface p-0 shadow-pop data-[side=bottom]:h-[min(78svh,680px)]"
             >
               <SheetTitle className="sr-only">{t('canvas.frameInspector')}</SheetTitle>
-              {selectedFrame && <Inspector frame={selectedFrame} surface="inline" />}
+              {selectedFrame && panelElement ? (
+                <ElementPanel
+                  frame={selectedFrame}
+                  selector={panelElement.selector}
+                  surface="inline"
+                  onClose={closeInspector}
+                />
+              ) : selectedFrame ? (
+                <Inspector frame={selectedFrame} surface="inline" onClose={closeInspector} />
+              ) : (
+                pageShown && <PagePanel surface="inline" onClose={closeInspector} />
+              )}
             </SheetContent>
           </Sheet>
           <Sheet open={showActivity && !uiHidden} onOpenChange={setShowActivity}>
@@ -1322,7 +1480,7 @@ export function CanvasPage({
               className="max-h-[calc(100svh-56px)] gap-0 rounded-t-2xl border-line bg-surface p-0 shadow-pop data-[side=bottom]:h-[min(78svh,680px)]"
             >
               <SheetTitle className="sr-only">{t('canvas.canvasActivity')}</SheetTitle>
-              <ActivityPanel canvasId={canvasId} onClose={() => setShowActivity(false)} surface="inline" />
+              <ActivityPanel canvasId={canvasId} onClose={() => setAgentsPref(false)} surface="inline" />
             </SheetContent>
           </Sheet>
         </>
@@ -1338,6 +1496,7 @@ export function CanvasPage({
           onClose={() => setShowExternalRenderer(false)}
         />
       )}
+      {!presenting && <ScreenFocusBack />}
       {presenting && <PresentMode frameId={presenting} onClose={() => setPresenting(null)} />}
       {paletteOpen && (
         <CommandPalette
@@ -1355,6 +1514,7 @@ export function CanvasPage({
       {shortcutsOpen && <ShortcutsSheet onClose={() => setShortcutsOpen(false)} />}
       {linkOpen && <LinkDialog onClose={() => setLinkOpen(false)} />}
       {historyFrame && <FrameHistoryModal frame={historyFrame} onClose={() => setHistoryFrame(null)} />}
+      {mountPickerOpen && !readOnly && <MountedScreenPicker onClose={() => setMountPickerOpen(false)} />}
       <Input
         ref={placeImageRef}
         type="file"
@@ -2192,6 +2352,8 @@ function GithubSection({
   const t = useT()
   const [connections, setConnections] = useState<GithubConnectionInfo[] | null>(null)
   const [appEnabled, setAppEnabled] = useState(false)
+  /* env vars the server lacks when the App is off — said out loud, so the token form reads as the way forward */
+  const [appGaps, setAppGaps] = useState<string[]>([])
   const [showTokenForm, setShowTokenForm] = useState(false)
   const [pickerRepos, setPickerRepos] = useState<InstallationRepo[] | null>(null)
   const [repo, setRepo] = useState('')
@@ -2210,7 +2372,10 @@ function GithubSection({
       })
     api
       .githubAppInfo()
-      .then((info) => setAppEnabled(info.enabled))
+      .then((info) => {
+        setAppEnabled(info.enabled)
+        setAppGaps(info.enabled ? [] : [...(info.missing ?? []), ...(info.invalid ?? [])])
+      })
       .catch(() => setAppEnabled(false))
   }, [canvasId])
 
@@ -2396,6 +2561,11 @@ function GithubSection({
           >
             {t('canvas.pasteToken')}
           </Button>
+        )}
+        {!appEnabled && appGaps.length > 0 && (
+          <p className="text-[13px] text-ink-faint" data-testid="github-app-unavailable">
+            {t('canvas.githubAppUnavailable', { vars: appGaps.join(', ') })}
+          </p>
         )}
         {(!appEnabled || showTokenForm) && (
           <div className="flex flex-col gap-2">
