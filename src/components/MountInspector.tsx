@@ -539,7 +539,8 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
     setCursor(null)
   }
   const [collapsedDiff, setCollapsedDiff] = useState<string | null>(null)
-  const [confirmReset, setConfirmReset] = useState(false)
+  /* the file and digest the open Reset confirmation is about; Confirm acts only while both still match and the visitor can edit */
+  const [confirmReset, setConfirmReset] = useState<{ filePath: string; sha256: string } | null>(null)
   const cursorLine = cursor?.key === anchorKey ? cursor.line : null
   const diffOpen = diff !== null && collapsedDiff !== diff
 
@@ -715,7 +716,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
           variant="bare"
           size="pill"
           disabled={locked || status === 'applying' || (!dirty && !source.modified && status !== 'applied')}
-          onClick={() => setConfirmReset(true)}
+          onClick={() => setConfirmReset({ filePath: source.filePath, sha256: source.sha256 })}
         >
           Reset
         </Button>
@@ -740,7 +741,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
                       : ''}
         </span>
       </div>
-      {confirmReset && (
+      {confirmReset && !locked && (
         <div
           role="alertdialog"
           aria-label="Reset code to original?"
@@ -752,13 +753,22 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
             variant="brand"
             size="pill"
             onClick={() => {
-              if (!sendToMount(frameId, { type: 'host:reset', filePath: source.filePath })) return
-              useStore.getState().patchMountFrame(frameId, { ready: false })
-              useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
-              useStore
-                .getState()
-                .patchMountFrame(frameId, { sourceStatus: 'idle', sourceMessage: null, sourceDiff: null, source: null })
-              setConfirmReset(false)
+              setConfirmReset(null)
+              const store = useStore.getState()
+              const now = store.mountFrames[frameId]?.source
+              /* edit access or the open file may have changed under the open confirmation: then it resets nothing */
+              if (!canEditOpenCanvas(store) || now?.readOnly !== false) return
+              if (now.filePath !== confirmReset.filePath || now.sha256 !== confirmReset.sha256) return
+              if (!sendToMount(frameId, { type: 'host:reset', filePath: now.filePath })) return
+              /* the mount stays ready: dropping the source asks it for the file again (a mount that reloads instead
+                 announces itself and is asked again then), and its session, live edits and capabilities are kept */
+              useMountDrafts.getState().clearSourceDraft(frameId, now.filePath)
+              store.patchMountFrame(frameId, {
+                sourceStatus: 'idle',
+                sourceMessage: null,
+                sourceDiff: null,
+                source: null,
+              })
             }}
           >
             Confirm reset
@@ -767,7 +777,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
             data-testid="mount-source-reset-cancel"
             variant="bare"
             size="pill"
-            onClick={() => setConfirmReset(false)}
+            onClick={() => setConfirmReset(null)}
           >
             Cancel
           </Button>
