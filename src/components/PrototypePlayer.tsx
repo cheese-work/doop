@@ -1026,12 +1026,11 @@ function ProtoScreen({
         const id = data.reqId.slice(PIN_REQ.length)
         const rect = (data as { rect?: Rect | null }).rect ?? null
         setPinRects((prev) => (sameRect(prev[id], rect) && id in prev ? prev : { ...prev, [id]: rect }))
-      } else if (data.type === 'doop:probe-result' || data.type === 'doop:proto-pick') {
-        /* the shield's click, answered; or a click the screen got past the shield, picked inside it */
-        const picked = data as { hit?: Omit<CommentAnchorHit, 'point'> | null; x?: number; y?: number }
-        const asked =
-          data.type === 'doop:proto-pick' ? { point: { x: picked.x ?? 0, y: picked.y ?? 0 } } : commentProbe.current
-        if (!asked || (data.type === 'doop:probe-result' && data.reqId !== commentProbe.current?.reqId)) return
+      } else if (data.type === 'doop:probe-result') {
+        /* the shield's click, answered */
+        const picked = data as { hit?: Omit<CommentAnchorHit, 'point'> | null }
+        const asked = commentProbe.current
+        if (!asked || data.reqId !== asked.reqId) return
         commentProbe.current = null
         latest.current.onCommentPick?.(
           picked.hit ? { ...picked.hit, point: asked.point } : frameCommentAnchor(asked.point),
@@ -1083,8 +1082,23 @@ function ProtoScreen({
     const focused = document.activeElement
     const takesFocus = interactive && ((screenHasFocus() && focused !== iframe) || latest.current.takeFocus())
     focusOnSwitch.current = takesFocus ? reqId : null
-    iframe.contentWindow?.postMessage({ type: 'doop:proto', on: interactive, pick: picking, reqId }, '*')
-  }, [shown, interactive, picking])
+    iframe.contentWindow?.postMessage({ type: 'doop:proto', on: interactive, reqId }, '*')
+  }, [shown, interactive])
+
+  /* While a comment is placed the shield takes every pointer; the screen takes no keys either. A screen hears that it
+     is switched off a moment late, and its native controls never ask: Space on a checkbox it still holds the focus
+     of (Safari leaves the focus there when Add comment is pressed) would toggle it, and Tab would walk into it. So
+     it goes inert and the focus moves to the shield, in the commit that shows the shield, and both end with it. */
+  const shieldRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const iframe = iframeRef.current
+    if (!iframe || !picking) return
+    iframe.inert = true
+    shieldRef.current?.focus({ preventScroll: true })
+    return () => {
+      iframe.inert = false
+    }
+  }, [picking, shown])
 
   if (!frame || !layout) return <div className="text-body text-code-ink/70">{t('panels.protoDeleted')}</div>
 
@@ -1153,7 +1167,9 @@ function ProtoScreen({
         })}
       {onCommentPick && shown && (
         <div
-          className="absolute inset-0 cursor-crosshair"
+          ref={shieldRef}
+          tabIndex={-1}
+          className="absolute inset-0 cursor-crosshair outline-none"
           data-proto-comment-shield=""
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect()

@@ -21,18 +21,6 @@ export const FRAME_PROTO_RUNTIME = `
   var protoSheet = null
   /* a press this screen reported and whose release it still owes the player */
   var protoPressing = false
-  /* a comment is being placed: a click that reaches this screen past the player's shield picks its anchor, once,
-     before any default action (a checkbox toggling, a link, focus) or listener of the design sees it */
-  var protoPick = false
-  ;['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu'].forEach(function (type) {
-    window.addEventListener(type, function (ev) {
-      if (!protoPick) return
-      ev.preventDefault()
-      ev.stopImmediatePropagation()
-      if (type !== 'click') return
-      parent.postMessage({ type: 'doop:proto-pick', x: ev.clientX, y: ev.clientY, hit: probe(ev.clientX, ev.clientY, false) }, '*')
-    }, true)
-  })
 
   function protoList(el) {
     return parseInteractions({
@@ -226,7 +214,6 @@ export const FRAME_PROTO_RUNTIME = `
     if (!d) return
     if (d.type === 'doop:proto') {
       setProto(!!d.on, d.hints !== false)
-      protoPick = d.pick === true
       /* answered once the switch has taken: a key the player lets through
          after this reply meets a runtime that is listening */
       if (d.reqId) parent.postMessage({ type: 'doop:proto-result', reqId: d.reqId, on: protoOn }, '*')
