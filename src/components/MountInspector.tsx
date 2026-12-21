@@ -1504,8 +1504,9 @@ function Body({
   )
 }
 
-/** Input that means the person is moving the pane themselves, which ends holding a restored place. */
-const TAKE_SCROLL_EVENTS = ['wheel', 'pointerdown', 'keydown', 'touchstart'] as const
+/** The person moving the pane themselves, which ends holding a restored place. `focusin` covers a Tab from
+ *  outside the pane: its keydown never reaches the pane, but the browser scrolls the focused control into view. */
+const TAKE_SCROLL_EVENTS = ['wheel', 'pointerdown', 'keydown', 'touchstart', 'focusin'] as const
 
 /** Preserves vertical + horizontal scroll for an active Inspector tab pane across switches and reopen. */
 export function MountScrollScope({

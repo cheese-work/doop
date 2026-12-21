@@ -189,6 +189,31 @@ describe.skipIf(!findBrowserPath())('RC-62 unified Inspector canvas control (bro
       dirty: true,
     })
 
+    /* RC-300: Tab into the pane scrolls the focused control into view, and a later resize keeps it there */
+    const designBody = '[data-testid="mount-inspector"] [data-state="active"] [data-slot="panel-body"]'
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Tab')
+    await page.waitForFunction(
+      () => document.activeElement?.getAttribute('data-testid') === 'mount-section-toggle-modifiers',
+    )
+    const paneHeight = () => page.$eval(designBody, (el) => el.clientHeight)
+    const tallPane = await paneHeight()
+    const nextFrames = () =>
+      page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    await page.setViewport({ width: 1440, height: 590 })
+    await page.waitForFunction((sel, h) => document.querySelector(sel)!.clientHeight < h, {}, designBody, tallPane)
+    await nextFrames()
+    const afterResize = await page.$eval(designBody, (body) => {
+      const pane = body.getBoundingClientRect()
+      const focused = document.activeElement!.getBoundingClientRect()
+      return {
+        scrollTop: Math.round(body.scrollTop),
+        focusedVisible: focused.top >= pane.top && focused.bottom <= pane.bottom,
+      }
+    })
+    expect(afterResize).toEqual({ scrollTop: 0, focusedVisible: true })
+    await page.setViewport({ width: 1440, height: 640 })
+    await page.waitForFunction((sel, h) => document.querySelector(sel)!.clientHeight === h, {}, designBody, tallPane)
+
     /* toggling the single canvas Inspector button closes and reopens cleanly on the last view */
     await page.click('[data-testid="canvas-inspector-toggle"]')
     await page.waitForFunction(() => !document.querySelector('[data-inspector-panel]'))
