@@ -6,12 +6,14 @@
  *   to 100%. Pass: `data-mount-crop` gone (crop: null posted), and SSIM of the frame at 100% after against
  *   before is 0.98 or more.
  * Part B, a fresh page load: zoom to 334% at once, so the mount's first load happens while zoomed; wait for the
- *   crop; back to 100%. Pass: the keep-alive picture exists, which is the frame's `mount-backdrop` image with a
- *   non-empty src (the store's getMountSnapshotUrl is not null). */
+ *   crop; back to 100%. Pass: armed before the zoom-out, the frame stays live and the keep-alive cache gets a new
+ *   entry: a mount:snapshot answer from the tested frame after the arm, and a new scale-1 image blob (the cache's
+ *   setMountSnapshot; a scale-2 mount-backdrop blob does not count). The cache is private to the page, so the rig
+ *   records URL.createObjectURL calls instead of reading getMountSnapshotUrl. */
 import { writeFileSync } from 'node:fs'
 import sharp from 'sharp'
-import { freshCapture, ssim, type Raw } from './lib.ts'
-import { FRAME, runItem, sleep, type App } from './rig.ts'
+import { keepAliveEntries, ssim, type Raw } from './lib.ts'
+import { DSF, FRAME, runItem, sleep, type App } from './rig.ts'
 
 const ZOOM = 3.34
 
@@ -118,54 +120,54 @@ void runItem({
     const zoomedAt = (await app.mountMessages()).now
     release()
     await app.page.unroute(/\/api\/mounts\//).catch(() => undefined)
-    /* a keep-alive picture is a captured one (blob: or data: url); the static /snapshots fallback is not */
-    const pictures = () =>
-      app.page.evaluate(() =>
-        Array.from(document.querySelectorAll('[data-testid="mount-backdrop"], [data-testid="mount-snapshot"]')).map(
-          (el) => ({ testid: el.getAttribute('data-testid'), src: (el.getAttribute('src') ?? '').slice(0, 60) }),
-        ),
-      )
     const cropB = await app.waitCrop(ZOOM, 180_000)
     await sleep(1000)
-    /* pictures already on the page while zoomed: a backdrop from before the zoom-out is not a capture made by it */
-    const picturesWhileZoomed = await pictures()
+    /* armed before the zoom-out, so every reply during zoomTo's own settle is seen; the mount stays live throughout */
+    const armedAt = (await app.mountMessages()).now
     await app.zoomTo(1)
     await app.waitNoCrop().catch(() => undefined)
-    const zoomedOutAt = (await app.mountMessages()).now
-    let found: { testid: string | null; src: string } | undefined
-    let all: Awaited<ReturnType<typeof pictures>> = []
+    const mountLiveAfterZoomOut = await app.page.evaluate(
+      () => document.querySelectorAll('[data-testid="neutral-extension-mount"]').length,
+    )
+    /* the cache entry is private to the page: a new scale-1 image blob after the zoom-out is its setMountSnapshot */
+    let entries: Awaited<ReturnType<typeof app.createdBlobs>> = []
+    let allBlobs: typeof entries = []
     const deadline = Date.now() + 15_000
     do {
-      all = await pictures()
-      found = freshCapture(picturesWhileZoomed, all)
-      if (found) break
+      allBlobs = await app.createdBlobs()
+      entries = keepAliveEntries(allBlobs, armedAt, FRAME.width * DSF)
+      if (entries.length) break
       await sleep(500)
     } while (Date.now() < deadline)
     const msgs = (await app.mountMessages()).events
     const firstReady = msgs.find((e) => e.type === 'mount:ready')
     /* only the answer of the mount that was zoomed (the first to speak), not any other mount or backdrop */
     const answersAfterZoomOut = msgs.filter(
-      (e) => e.type === 'mount:snapshot' && e.t >= zoomedOutAt && e.from === firstReady?.from,
+      (e) => e.type === 'mount:snapshot' && e.t >= armedAt && e.from === firstReady?.from,
     )
     values.firstLoadWhileZoomed = {
       firstReadyAtMs: firstReady?.t ?? null,
       zoomedTo334AtMs: zoomedAt,
-      zoomedOutAtMs: zoomedOutAt,
+      zoomedOutAtMs: armedAt,
       snapshotAnswersAfterZoomOut: answersAfterZoomOut.length,
       mountElementsWhenZoomStarted: readyAtZoom,
       cropAt334: cropB,
-      picturesWhileZoomed,
-      pictures: all,
-      capturedPicture: found ?? null,
+      armedAt,
+      mountLiveAfterZoomOut,
+      expectedCaptureWidth: FRAME.width * DSF,
+      blobsMade: allBlobs,
+      keepAliveEntries: entries,
     }
     if (!firstReady) failures.push('no mount:ready seen after the reload')
     else if (firstReady.t < zoomedAt)
       failures.push(`the first mount was ready at ${firstReady.t} ms, before 334% was set at ${zoomedAt} ms`)
     if (answersAfterZoomOut.length === 0)
       failures.push('no mount:snapshot answer after zoom-out: no keep-alive capture was made')
-    if (!found)
+    if (mountLiveAfterZoomOut === 0)
+      failures.push('the mount was not live after zoom-out: a capture from a live frame was not tested')
+    if (entries.length === 0)
       failures.push(
-        `no new mount-snapshot capture (a mount-backdrop does not count) (blob:/data: not already on the page while zoomed) within 15 s of zoom-out; found ${JSON.stringify(all)} (static fallback is not a capture; needs host captureSnapshot, CHE-13211)`,
+        `no new keep-alive cache entry within 15 s of zoom-out: no scale-1 image blob of about ${FRAME.width * DSF} px wide was made after ${armedAt} ms; blobs seen ${JSON.stringify(allBlobs)} (a mount-backdrop is scale 2 and does not count; needs host captureSnapshot, CHE-13211)`,
       )
     return { values, failures }
   },

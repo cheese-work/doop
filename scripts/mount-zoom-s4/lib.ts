@@ -298,18 +298,29 @@ export function pickSlotFrames(arrivals: number[], slots: number, slotMs: number
   return picked
 }
 
-export interface KeepAlivePicture {
-  testid: string | null
-  src: string
+export interface CreatedBlob {
+  /** page clock (performance.now ms) when URL.createObjectURL was called */
+  t: number
+  type: string
+  width: number
+  height: number
 }
 
 /**
- * The keep-alive capture made by the zoom-out: a mount-snapshot (the getMountSnapshotUrl cache's picture, never a mount-backdrop) with a blob:/data: src that was not already on the page while
- * zoomed. A backdrop that was there before the zoom-out (same src) is not evidence of a new capture.
+ * The keep-alive cache (`setMountSnapshot`, behind `getMountSnapshotUrl`) is module-private, so the page cannot read
+ * it. Its entry is made by one `URL.createObjectURL(png)` of a scale-1 capture (`captureMountSnapshot`); the
+ * backdrop path (`NeutralMountFrame`) also makes object URLs, at scale 2. So a new cache entry after `armedAt` is an
+ * image blob made at or after it whose width is `expectedWidth` (the frame at scale 1) within `tolerance`, and a
+ * scale-2 backdrop blob never matches.
  */
-export function freshCapture(before: KeepAlivePicture[], after: KeepAlivePicture[]): KeepAlivePicture | undefined {
-  const old = new Set(before.map((p) => p.src))
-  return after.find(
-    (p) => p.testid === 'mount-snapshot' && (p.src.startsWith('blob:') || p.src.startsWith('data:')) && !old.has(p.src),
+export function keepAliveEntries(
+  blobs: CreatedBlob[],
+  armedAt: number,
+  expectedWidth: number,
+  tolerance = 0.1,
+): CreatedBlob[] {
+  return blobs.filter(
+    (b) =>
+      b.t >= armedAt && b.type.startsWith('image/') && Math.abs(b.width - expectedWidth) <= expectedWidth * tolerance,
   )
 }

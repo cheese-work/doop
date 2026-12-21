@@ -6,7 +6,7 @@ import {
   descendants,
   dominantShare,
   isGpuProcess,
-  freshCapture,
+  keepAliveEntries,
   parseColor,
   pickSlotFrames,
   parseCropAttr,
@@ -191,17 +191,29 @@ describe('pan slot coverage', () => {
   })
 })
 
-describe('keep-alive capture freshness', () => {
-  const backdrop = { testid: 'mount-backdrop', src: 'blob:http://x/old' }
-  it('rejects a backdrop that was already on the page while zoomed', () => {
-    expect(freshCapture([backdrop], [backdrop])).toBeUndefined()
+describe('keep-alive cache entry after zoom-out', () => {
+  const frameW = 780
+  const keep = { t: 5200, type: 'image/png', width: 780, height: 1688 }
+  const backdrop = { t: 5300, type: 'image/png', width: 1560, height: 3376 }
+  it('finds the scale-1 capture made after the zoom-out', () => {
+    expect(keepAliveEntries([backdrop, keep], 5000, frameW)).toEqual([keep])
   })
-  it('rejects a backdrop-only answer even when its src is new after zoom-out', () => {
-    expect(freshCapture([], [{ testid: 'mount-backdrop', src: 'blob:http://x/new' }])).toBeUndefined()
+  it('rejects a backdrop-only answer (scale 2), however new', () => {
+    expect(keepAliveEntries([backdrop], 5000, frameW)).toEqual([])
   })
-  it('accepts a new blob: picture and ignores a static fallback', () => {
-    const fresh = { testid: 'mount-snapshot', src: 'blob:http://x/new' }
-    expect(freshCapture([backdrop], [backdrop, fresh])).toEqual(fresh)
-    expect(freshCapture([], [{ testid: 'mount-snapshot', src: '/snapshots/a.png' }])).toBeUndefined()
+  it('rejects a capture made before the zoom-out was armed', () => {
+    expect(keepAliveEntries([{ ...keep, t: 4999 }], 5000, frameW)).toEqual([])
+  })
+  it('rejects a non-image blob and a blob not decoded yet', () => {
+    expect(
+      keepAliveEntries(
+        [
+          { ...keep, type: 'text/plain' },
+          { ...keep, width: 0 },
+        ],
+        5000,
+        frameW,
+      ),
+    ).toEqual([])
   })
 })
