@@ -41,8 +41,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-      - run: bun install --frozen-lockfile
+      # Node from .node-version: the test suite refuses any other major
+      - uses: ./.github/actions/setup
       - name: Tag matches the extension's version
         if: startsWith(github.ref, 'refs/tags/vscode-v')
         run: |
