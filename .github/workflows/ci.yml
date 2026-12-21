@@ -13,8 +13,10 @@ on:
   workflow_call:
 
 # A new push to the same PR supersedes the run in flight; main is never cancelled.
+# RC-258: a called workflow's group runs with the caller's context. Image's ci job gets its own group per SHA (as
+# Image's own), so it never shares `ci-refs/heads/cheese/main` with the standalone CI run of the same merge.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow == 'Image' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

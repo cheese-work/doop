@@ -50,8 +50,13 @@ export async function openCanvasPage(
   await showCanvasPage(page, frames, search, canvas)
 }
 
-/** The stubs alone, for a test that has something to do before the page loads. */
-export async function prepareCanvasPage(page: Page, answers: Record<string, unknown> = {}): Promise<void> {
+/** The stubs alone, for a test that has something to do before the page loads. `documents` answers the API paths it
+ *  names with an HTML page instead (a mount served from `/api/mounts/…`). */
+export async function prepareCanvasPage(
+  page: Page,
+  answers: Record<string, unknown> = {},
+  documents: Record<string, string> = {},
+): Promise<void> {
   await page.evaluateOnNewDocument(() => {
     Object.defineProperty(window, 'WebSocket', {
       value: class {
@@ -65,6 +70,8 @@ export async function prepareCanvasPage(page: Page, answers: Record<string, unkn
   page.on('request', (request) => {
     const path = new URL(request.url()).pathname
     if (!path.startsWith('/api/')) return void request.continue()
+    const document = documents[path]
+    if (document !== undefined) return void request.respond({ status: 200, contentType: 'text/html', body: document })
     const body =
       path in answers
         ? answers[path]

@@ -281,15 +281,22 @@ export function CommentComposer({
     onChange?.(next)
   }
   const mentions = useMentionPicker({ value: text, onChange: edit, fieldRef: taRef })
+  /* a second press in the same task comes before `sending` is drawn: this answers it at once */
+  const inFlight = useRef(false)
   const send = () => {
-    if (!text.trim() || sending) return
+    if (!text.trim() || inFlight.current) return
     const result = onSubmit(text, mentions.picked(text), () => latest.current)
     if (!(result instanceof Promise)) return
+    inFlight.current = true
     setSending(true)
     setFailed(false)
     result.then(
-      () => setSending(false),
       () => {
+        inFlight.current = false
+        setSending(false)
+      },
+      () => {
+        inFlight.current = false
         setSending(false)
         setFailed(true)
       },

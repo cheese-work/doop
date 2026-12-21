@@ -143,8 +143,38 @@ describe('CHE-13044 S3 useLiveClientCrop', () => {
     expect(iframe().getAttribute('data-mount-crop')).toBe(
       `${sent.x},${sent.y},${sent.width},${sent.height}@${sent.scale}`,
     )
-    expect(iframe().style.width).toBe(`${Math.round(sent.width * sent.scale)}px`)
-    expect(iframe().style.height).toBe(`${Math.round(sent.height * sent.scale)}px`)
+    /* RC-249: the window holds the crop, and keeps one size for as long as the crop is live */
+    expect(parseFloat(iframe().style.width)).toBeGreaterThanOrEqual(Math.round(sent.width * sent.scale))
+    expect(parseFloat(iframe().style.height)).toBeGreaterThanOrEqual(Math.round(sent.height * sent.scale))
+  })
+
+  /* RC-249: a Compose mount rebuilds its GPU context (every shader compiled again, about a second in software GL) each
+     time its canvas changes size, and its canvas follows its window. Sized to each crop, the window changed at every
+     6% zoom step and at every pan crop clipped by the frame's edge, so fast zoom and pan stalled the page. */
+  it('keeps the mount window one size while the camera zooms and pans above 100%', async () => {
+    await open()
+    const size = () => `${iframe().style.width}x${iframe().style.height}`
+    const first = size()
+    const content = new Set<string>()
+    for (const [zoom, panX, panY] of [
+      [3.34, 500, 300],
+      [4.1, 520, 320],
+      [6.5, 900, 700],
+      [11, 1500, 1100],
+      [16, 2300, 1500],
+      [2.2, 0, 0],
+      [1.2, 60, 40],
+    ] as const) {
+      await setCamera(zoom, panX, panY)
+      await settle(400)
+      const sent = crops().at(-1)!.crop!
+      expect(useStore.getState().mountFrames.f1!.appliedCrop).toEqual(sent)
+      content.add(`${Math.round(sent.width * sent.scale)}x${Math.round(sent.height * sent.scale)}`)
+      expect(parseFloat(iframe().style.width)).toBeGreaterThanOrEqual(Math.round(sent.width * sent.scale))
+      expect(parseFloat(iframe().style.height)).toBeGreaterThanOrEqual(Math.round(sent.height * sent.scale))
+      expect(size(), `at ${zoom}`).toBe(first)
+    }
+    expect(content.size).toBeGreaterThan(4)
   })
 
   it('puts left/top on the wrapper and zoom + transform on the iframe, never left/top beside zoom', async () => {

@@ -993,6 +993,7 @@ function useLiveClientCrop(
     /* the crop last asked for: the next one is sent only when the camera has moved enough to need it */
     let wanted: MountViewportCrop | null = null
     let lastSentAt = 0
+    let stage: { width: number; height: number } | undefined
 
     /** what the camera wants right now: the crop, the part of the frame on stage, and the zoom */
     const measure = () => {
@@ -1020,6 +1021,7 @@ function useLiveClientCrop(
           dpr,
         }
       }
+      stage = input.stage
       return { next: computeMountViewportCrop(input), visible: mountVisiblePart(input), zoom: input.viewport.zoom }
     }
     const needsSend = (m: NonNullable<ReturnType<typeof measure>>) =>
@@ -1041,7 +1043,7 @@ function useLiveClientCrop(
       if (!needsSend(m)) return
       wanted = m.next
       lastSentAt = Date.now()
-      setMountViewportCrop(frameId, m.next)
+      setMountViewportCrop(frameId, m.next, stage)
     }
 
     const schedule = () => {
@@ -1136,6 +1138,7 @@ export function NeutralMountFrame({
   const pendingClear = useStore((s) => s.mountFrames[frameId]?.pendingClear ?? false)
   /* the crop budget has no room for this frame: it shows server tiles again until room frees */
   const cropDenied = useStore((s) => s.mountFrames[frameId]?.cropDenied ?? false)
+  const grantedWindow = useStore((s) => s.mountFrames[frameId]?.cropWindow ?? null)
   const isPaused = useStore((s) => s.mountFrames[frameId]?.playback.paused ?? false)
   const revision = useStore((s) => s.mountFrames[frameId]?.revision ?? 0)
   /* the frame's identity (live and cold slots keep it across builds) and the key of its pictures, which moves with
@@ -1405,8 +1408,13 @@ export function NeutralMountFrame({
   const baseH = crop ? Math.round(crop.height * crop.scale) : height
   /* a clear on its way (RC-52 P1): the window takes the frame's size now, the wrapper keeps the old crop's place */
   const clearing = Boolean(crop && pendingClear)
-  const iframeW = clearing ? width : nextCrop ? Math.max(baseW, Math.round(nextCrop.width * nextCrop.scale)) : baseW
-  const iframeH = clearing ? height : nextCrop ? Math.max(baseH, Math.round(nextCrop.height * nextCrop.scale)) : baseH
+  /* RC-249: while a crop is live the window keeps the size the budget granted (null: the crop's own), which holds any
+     crop of this stage, so the mount's canvas is not resized (its GPU context rebuilt) at every zoom step or pan */
+  const cropWindow = crop ? grantedWindow : null
+  const nextW = nextCrop ? Math.round(nextCrop.width * nextCrop.scale) : 0
+  const nextH = nextCrop ? Math.round(nextCrop.height * nextCrop.scale) : 0
+  const iframeW = clearing ? width : Math.max(baseW, nextW, cropWindow?.width ?? 0)
+  const iframeH = clearing ? height : Math.max(baseH, nextH, cropWindow?.height ?? 0)
   const baseScale = crop
     ? (layoutZoom && !isHtmlVectorMount ? layoutZoom : 1) / crop.scale
     : counter !== null

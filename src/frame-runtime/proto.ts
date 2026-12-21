@@ -2,6 +2,7 @@ import { parseInteractions, PROTO_SELECTOR, type Interaction, type ProtoTrigger 
 import type { ScannedHotspot } from '../lib/frameBridge'
 import { cssPath, designRect } from './geometry'
 import { editing } from './edit'
+import { probe } from './hit'
 import { clearTimeout, setTimeout } from './timers'
 
 /* Prototype triggers. Inert until the parent turns prototype mode on with
@@ -18,6 +19,9 @@ interface ProtoCommand {
   on?: unknown
   hints?: unknown
   key?: unknown
+  pick?: unknown
+  x?: unknown
+  y?: unknown
 }
 
 interface ProtoHit {
@@ -35,6 +39,8 @@ let protoFlashTimer: number | null = null
 export let protoSheet: CSSStyleSheet | null = null
 /* a press this screen reported and whose release it still owes the player */
 let protoPressing = false
+/* placing a comment: a click the screen still gets picks the anchor before any default; a key's click only stops */
+let protoPick = false
 
 function protoList(el: Element): Interaction[] {
   return parseInteractions({
@@ -245,17 +251,42 @@ export function installProto(): void {
     true,
   )
 
+  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick', 'contextmenu']) {
+    window.addEventListener(
+      type,
+      (ev) => {
+        if (!protoPick) return
+        const e = ev as MouseEvent
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        if (type === 'click' && e.detail > 0)
+          parent.postMessage(
+            { type: 'doop:proto-pick', x: e.clientX, y: e.clientY, hit: probe(e.clientX, e.clientY, false, undefined) },
+            '*',
+          )
+      },
+      true,
+    )
+  }
+
   window.addEventListener('message', (ev) => {
     if (ev.source !== parent) return
     const d = ev.data as ProtoCommand | null
     if (!d) return
     if (d.type === 'doop:proto') {
       setProto(!!d.on, d.hints !== false)
+      protoPick = d.pick === true
       /* answered once the switch has taken: a key the player lets through
          after this reply meets a runtime that is listening */
       if (d.reqId) parent.postMessage({ type: 'doop:proto-result', reqId: d.reqId, on: protoOn }, '*')
     }
     if (d.type === 'doop:proto-hotspots') protoFlash()
+    /* a click the player caught for this screen once placing ended: given to what lies at its point */
+    if (d.type === 'doop:proto-replay') {
+      protoPick = false
+      const el = document.elementFromPoint(Number(d.x), Number(d.y))
+      if (el instanceof HTMLElement) el.click()
+    }
     if (d.type === 'doop:proto-key') {
       const handled = protoActive() && protoKey(d.key)
       parent.postMessage({ type: 'doop:proto-key-result', reqId: d.reqId, handled }, '*')

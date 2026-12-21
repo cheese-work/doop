@@ -31,6 +31,8 @@
       window.selectFrame = (id) => useStore.getState().select(id)
       window.pickElement = (el) => useStore.getState().pickElement(el, true)
       window.seedComments = (comments) => useStore.getState().setComments(comments)
+      /* a stored comment, as the room hands it back */
+      window.addComment = (comment) => useStore.getState().upsertComment(comment)
       window.editFrame = (id, html) => {
         const frame = useStore.getState().canvas.frames.find((f) => f.id === id)
         useStore.getState().upsertFrame({ ...frame, html, updatedAt: frame.updatedAt + 1 })

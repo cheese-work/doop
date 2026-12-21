@@ -5,56 +5,47 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error plain .mjs script, no type declarations
-import { admitDispatcher, ictTime, lift, parseList, readDecision, refusalFor } from '../scripts/deploy-lift.mjs'
+import * as liftScript from '../scripts/deploy-lift.mjs'
 // @ts-expect-error plain .mjs script, no type declarations
 import { kindOf } from '../scripts/deploy-marker.mjs'
 
-/* CHE-5551 (train S3b, plan CHE-5474 C-10.6 and C-10.7). The lift is the only way back from a suspension. It
-   writes `clear:*` only when one approved Multica decision of type doop.deploy_lift, answered by Cheese, names the
-   exact marker that stands now, and C00 is quiescent and healthy. The decision and the marker are read again
-   right before the write. A refused lift leaves the marker exactly as it was. A fake GitHub holds the variable and
-   a fake Multica serves the decision; both record every call. */
+const { admitDispatcher, approvalRefusal, approve, captureMarker, ictTime, lift, parseList, readApprovals } = liftScript
+
+/* CHE-5551 (train S3b, plan CHE-5474 C-10.6 and C-10.7), approval moved to GitHub by RC-273. The lift is the only way
+   back from a suspension. `approve` (hosted lift-admit) admits it only when the configured approver (Cheese) approved
+   THIS run in the GitHub environment doop-lift, read back from the run's approvals, so a missing protection rule
+   refuses rather than passes. `capture` (C00, before the approval wait) hands on the marker the approver approves;
+   `lift` (C00, under the lock) then writes `clear:*` only when the marker that stands is exactly that captured value
+   and C00 is quiescent and healthy; the marker is read again right before the write. A
+   refused lift leaves the marker exactly as it was. A fake GitHub serves the run's approvals and records every call.
+   No Multica server takes part. */
 const REPO = 'cheese-work/doop'
 const SHA = 'c'.repeat(40)
 const SUSPENDED = 'suspended:' + '2'.repeat(32) + ':9:' + SHA + ':migrated'
 const ARMED = 'armed:' + '1'.repeat(32) + ':8:' + SHA
 const CLEAR = 'clear:' + '0'.repeat(32) + ':restore'
-const DECISION_ID = '7a1f0f3e-5d2e-4b6a-9c11-0b0f7d3a2c10'
-const CHEESE = 'user-cheese-0001'
-const SERVER = 'https://multica.tailnet.example'
-const WORKSPACE = 'ws-0001'
-const TOKEN = 'mdt_secret_read_token'
+const CHEESE = 'congvc-dev'
+const API = 'https://api.github.example'
+const TOKEN = 'ghs_secret_actions_read_token'
 const HEALTHZ = 'http://127.0.0.1:4400/healthz'
 const DIGEST = 'sha256:' + 'a'.repeat(64)
 const RUN_ID = '4242'
 const NOW = new Date('2026-11-20T03:00:00Z') // 10:00:00 ICT
 
-type Decision = Record<string, unknown>
-const decisionOf = (over: Decision = {}): Decision => ({
-  decision_id: DECISION_ID,
-  action_id: 'act-1',
-  action_type: 'doop.deploy_lift',
-  action_version: 1,
+type Approval = Record<string, unknown>
+/** One entry of GET /repos/{repo}/actions/runs/{run_id}/approvals, as GitHub answers it. */
+const approvalOf = (over: Approval = {}): Approval => ({
   state: 'approved',
-  approver_id: CHEESE,
-  answered_at: '2026-11-20T02:00:00Z',
-  withdrawn_at: null,
-  revoked_at: null,
-  expires_at: '2026-11-21T02:00:00Z',
-  params: { marker_value: SUSPENDED, repo: REPO },
+  comment: 'lift after the 22 Dec rollback',
+  environments: [{ id: 1, name: 'doop-lift' }],
+  user: { login: CHEESE, id: 7 },
   ...over,
 })
 
-/** A well-formed decision with one API field left out of the body (not null: absent). */
-const withoutField = (field: string): Decision => {
-  const { [field]: _omitted, ...rest } = decisionOf()
-  return rest
-}
-
 type World = {
   marker: string | null
-  /** What the decision API answers on read n (1-based); a function may change the world first. */
-  decision?: (n: number) => { status: number; body?: unknown; text?: string } | 'throw'
+  /** What the approvals API answers on read n (1-based). */
+  approvals?: (n: number) => { status: number; body?: unknown; text?: string } | 'throw'
   health?: number | 'throw'
   unreadableMarker?: boolean
   /** Runs after the n-th marker read; used to change the marker mid-lift. */
@@ -62,7 +53,7 @@ type World = {
 }
 
 function world(w: World) {
-  const calls = { decision: 0, marker: 0, health: 0, headers: [] as Record<string, string>[], writes: [] as string[] }
+  const calls = { approvals: 0, marker: 0, health: 0, headers: [] as Record<string, string>[], writes: [] as string[] }
   // The marker is a file on the C00 host; this store stands in for it.
   const store = {
     read: async () => {
@@ -84,44 +75,59 @@ function world(w: World) {
       if (w.health === 'throw') throw new Error('connect ECONNREFUSED')
       return { ok: (w.health ?? 200) === 200, status: w.health ?? 200, text: async () => '{"ok":true}' }
     }
-    if (url !== `${SERVER}/api/decisions/${DECISION_ID}/state`) throw new Error(`unexpected fetch ${url}`)
-    calls.decision++
+    if (!new RegExp(`^${API}/repos/${REPO}/actions/runs/\\d+/approvals$`).test(url))
+      throw new Error(`unexpected fetch ${url}`)
+    calls.approvals++
     calls.headers.push(init.headers ?? {})
     const r = (
-      w.decision ?? ((): { status: number; body?: unknown; text?: string } => ({ status: 200, body: decisionOf() }))
-    )(calls.decision)
-    if (r === 'throw') throw new Error('getaddrinfo ENOTFOUND multica.tailnet.example')
+      w.approvals ?? ((): { status: number; body?: unknown; text?: string } => ({ status: 200, body: [approvalOf()] }))
+    )(calls.approvals)
+    if (r === 'throw') throw new Error('getaddrinfo ENOTFOUND api.github.example')
     return {
       ok: r.status >= 200 && r.status < 300,
       status: r.status,
-      text: async () => r.text ?? JSON.stringify(r.body ?? {}),
+      text: async () => r.text ?? JSON.stringify(r.body ?? []),
     }
   }
-  return { w, calls, store, fetchImpl }
+  /** The marker lift-marker captured before the approval: the one standing when the world starts. */
+  return { w, calls, store, fetchImpl, captured: w.marker }
 }
 
 const goodFacts = { quiescent: true, digest: DIGEST, revision: SHA, containerHealth: 'healthy' }
 
 function run(
   env: ReturnType<typeof world>,
-  over: { facts?: Record<string, unknown>; approverId?: string; lifter?: string } = {},
+  over: {
+    facts?: Record<string, unknown>
+    approver?: string
+    lifter?: string
+    runId?: string
+    expected?: string | null
+  } = {},
 ) {
   return lift({
     store: env.store,
     fetchImpl: env.fetchImpl,
     repo: REPO,
-    runId: RUN_ID,
+    runId: over.runId ?? RUN_ID,
     lifter: over.lifter ?? 'congvc-dev',
-    decisionId: DECISION_ID,
-    approverId: over.approverId ?? CHEESE,
-    server: SERVER,
-    workspace: WORKSPACE,
-    token: TOKEN,
+    approver: over.approver ?? CHEESE,
+    expected: 'expected' in over ? over.expected : env.captured,
     healthzUrl: HEALTHZ,
     facts: over.facts ?? goodFacts,
     now: () => NOW,
   })
 }
+const approveIn = (env: ReturnType<typeof world>, over: { approver?: string; runId?: string } = {}) =>
+  approve({
+    fetchImpl: env.fetchImpl,
+    api: API,
+    repo: REPO,
+    runId: over.runId ?? RUN_ID,
+    token: TOKEN,
+    approver: over.approver ?? CHEESE,
+  })
+const answer = (body: unknown) => () => ({ status: 200, body })
 
 describe('the accepted lift (C-10.7)', () => {
   it('writes a new clear:<nonce>:<lift run id>, reads it back, and records the evidence', async () => {
@@ -136,8 +142,8 @@ describe('the accepted lift (C-10.7)', () => {
     expect(ev).toMatchObject({
       outcome: 'lifted',
       lifter: 'congvc-dev',
-      decision_id: DECISION_ID,
-      approver_id: CHEESE,
+      approver: CHEESE,
+      approval_environment: 'doop-lift',
       lift_run_id: RUN_ID,
       marker_before: SUSPENDED,
       marker_after: written,
@@ -151,45 +157,32 @@ describe('the accepted lift (C-10.7)', () => {
   })
 
   it('lifts an armed marker too (a train run that died leaves one)', async () => {
-    const env = world({
-      marker: ARMED,
-      decision: () => ({ status: 200, body: decisionOf({ params: { marker_value: ARMED, repo: REPO } }) }),
-    })
-    expect((await run(env)).outcome).toBe('lifted')
+    expect((await run(world({ marker: ARMED }))).outcome).toBe('lifted')
   })
 
-  it('reads the decision with the scoped token and the workspace header, twice, and never writes the token down', async () => {
+  it('asks GitHub nothing on C00: the approval was read back by lift-admit', async () => {
     const env = world({ marker: SUSPENDED })
-    const ev = await run(env)
-    expect(env.calls.decision).toBe(2)
-    for (const h of env.calls.headers) {
-      expect(h.Authorization).toBe(`Bearer ${TOKEN}`)
-      expect(h['X-Workspace-ID']).toBe(WORKSPACE)
-    }
-    expect(JSON.stringify(ev)).not.toContain(TOKEN)
+    expect((await run(env)).outcome).toBe('lifted')
+    expect(env.calls.approvals).toBe(0)
   })
 
-  it('reads the decision again, then the marker again, right before the write', async () => {
+  it('reads the marker again right before the write, after the health check', async () => {
     const order: string[] = []
-    const env = world({
-      marker: SUSPENDED,
-      decision: (n) => {
-        order.push(`decision${n}`)
-        return { status: 200, body: decisionOf() }
-      },
-      afterMarkerRead: (n) => order.push(`marker${n}`),
-    })
+    const env = world({ marker: SUSPENDED, afterMarkerRead: (n) => order.push(`marker${n}`) })
+    const fetchHealth = env.fetchImpl
+    env.fetchImpl = async (url: string, init?: { headers?: Record<string, string> }) => {
+      order.push('health')
+      return fetchHealth(url, init)
+    }
     const base = env.store.write
     env.store.write = async (next: string) => {
       order.push('write')
       return base(next)
     }
     await run(env)
-    // decision 1 and marker 1 decide; decision 2 and marker 2 are the re-read; marker 3 is writeMarker's own check.
-    expect(order.slice(0, 2).sort()).toEqual(['decision1', 'marker1'])
-    expect(order.indexOf('decision2')).toBeLessThan(order.indexOf('write'))
+    // marker 1 decides; marker 2 is the re-read; marker 3 is writeMarker's own check.
+    expect(order.indexOf('health')).toBeLessThan(order.indexOf('marker2'))
     expect(order.indexOf('marker2')).toBeLessThan(order.indexOf('write'))
-    expect(order.indexOf('decision2')).toBeLessThan(order.indexOf('marker2'))
     expect(order.filter((x) => x === 'write')).toHaveLength(1)
   })
 })
@@ -211,152 +204,126 @@ async function refused(
   return ev
 }
 
-describe('refused: the decision (C-10.6, C-10.7)', () => {
-  it('no decision (404)', async () => {
-    await refused(world({ marker: SUSPENDED, decision: () => ({ status: 404 }) }), undefined, /no such decision/)
+describe('approve: the approval read back (RC-273, GitHub environment doop-lift)', () => {
+  const refusedApproval = async (env: ReturnType<typeof world>, reason: RegExp, over?: { approver?: string }) => {
+    const r = await approveIn(env, over)
+    expect(r.approver).toBeUndefined()
+    expect(r.reason).toMatch(reason)
+  }
+
+  it('admits the configured approver’s approval of doop-lift, and hands on the login', async () => {
+    expect(await approveIn(world({ marker: SUSPENDED }))).toEqual({
+      approver: CHEESE,
+      comment: 'lift after the 22 Dec rollback',
+    })
+  })
+
+  it('matches the approver login case-insensitively, as GitHub does', async () => {
+    expect((await approveIn(world({ marker: SUSPENDED }), { approver: 'CongVC-Dev' })).approver).toBe(CHEESE)
+  })
+
+  it('reads this run’s approvals once, with the workflow token and the GitHub API headers', async () => {
+    const env = world({ marker: SUSPENDED })
+    const r = await approveIn(env)
+    expect(env.calls.approvals).toBe(1)
+    expect(env.calls.headers[0]?.Authorization).toBe(`Bearer ${TOKEN}`)
+    expect(env.calls.headers[0]?.Accept).toBe('application/vnd.github+json')
+    expect(JSON.stringify(r)).not.toContain(TOKEN)
+  })
+
+  it('no approval at all: the environment has no required reviewer, so the job ran unapproved', async () => {
+    await refusedApproval(world({ marker: SUSPENDED, approvals: answer([]) }), /no approval/)
   })
 
   it.each([
+    ['no such run (404)', () => ({ status: 404 })],
     ['server error', () => ({ status: 500, text: 'boom' })],
-    ['forbidden (bad scope or not the owner)', () => ({ status: 403 })],
+    ['forbidden (the token lacks actions: read)', () => ({ status: 403 })],
     ['unauthorized', () => ({ status: 401 })],
     ['not JSON', () => ({ status: 200, text: '<html>' })],
-    ['a JSON array', () => ({ status: 200, body: [] })],
+    ['an object, not a list', () => ({ status: 200, body: { state: 'approved' } })],
     ['the network fails', () => 'throw' as const],
-    ['no state', () => ({ status: 200, body: { ...decisionOf(), state: undefined } })],
-    ['no approver', () => ({ status: 200, body: { ...decisionOf(), approver_id: undefined } })],
-    ['no params', () => ({ status: 200, body: { ...decisionOf(), params: undefined } })],
-    ['no marker_value', () => ({ status: 200, body: decisionOf({ params: { repo: REPO } }) })],
-    ['no repo', () => ({ status: 200, body: decisionOf({ params: { marker_value: SUSPENDED } }) })],
-    ['no answered_at', () => ({ status: 200, body: decisionOf({ answered_at: null }) })],
-    ['another decision id', () => ({ status: 200, body: decisionOf({ decision_id: 'someone-else' }) })],
-    ['an unparsable deadline', () => ({ status: 200, body: decisionOf({ expires_at: 'soon' }) })],
-    ['no withdrawn_at field', () => ({ status: 200, body: withoutField('withdrawn_at') })],
-    ['no revoked_at field', () => ({ status: 200, body: withoutField('revoked_at') })],
-    ['no expires_at field', () => ({ status: 200, body: withoutField('expires_at') })],
-  ])('unreadable decision: %s', async (_name, decision) => {
-    await refused(world({ marker: SUSPENDED, decision }), undefined, /unreadable|no such decision/)
+  ])('unreadable approvals: %s', async (_name, approvals) => {
+    await refusedApproval(world({ marker: SUSPENDED, approvals }), /unreadable|no such run/)
   })
 
-  it.each(['doop.deploy', 'doop.deploy_lift2', '', 'multica.issue.close'])('wrong action type %j', async (type) => {
-    await refused(
-      world({ marker: SUSPENDED, decision: () => ({ status: 200, body: decisionOf({ action_type: type }) }) }),
-      undefined,
-      /action type/,
+  it('approved by someone who is not the configured approver', async () => {
+    await refusedApproval(
+      world({ marker: SUSPENDED, approvals: answer([approvalOf({ user: { login: 'mallory' } })]) }),
+      /mallory.*not the configured approver/,
     )
   })
 
-  it('wrong action version', async () => {
-    await refused(
-      world({ marker: SUSPENDED, decision: () => ({ status: 200, body: decisionOf({ action_version: 2 }) }) }),
-      undefined,
-      /action version/,
-    )
+  it('approved by the approver, but for another environment', async () => {
+    const other = approvalOf({ environments: [{ id: 2, name: 'c00-readback-delay' }] })
+    await refusedApproval(world({ marker: SUSPENDED, approvals: answer([other]) }), /no approval/)
   })
 
-  it.each(['pending', 'rejected', 'withdrawn', 'revoked', 'expired', 'cancelled', 'failed', 'APPROVED', ''])(
-    'state %j is not approved',
-    async (state) => {
-      await refused(
-        world({ marker: SUSPENDED, decision: () => ({ status: 200, body: decisionOf({ state }) }) }),
-        undefined,
-        /not approved|unreadable/,
-      )
-    },
-  )
+  it.each(['rejected', 'pending', 'APPROVED', '', undefined])('state %j is not an approval', async (state) => {
+    await refusedApproval(world({ marker: SUSPENDED, approvals: answer([approvalOf({ state })]) }), /approval/)
+  })
+
+  it('a rejection of doop-lift refuses even beside an approval', async () => {
+    const body = [approvalOf(), approvalOf({ state: 'rejected', user: { login: 'reviewer-2' } })]
+    await refusedApproval(world({ marker: SUSPENDED, approvals: answer(body) }), /rejected/)
+  })
 
   it.each([
-    ['withdrawn_at', '2026-11-20T02:30:00Z'],
-    ['revoked_at', '2026-11-20T02:30:00Z'],
-  ])('approved but %s is set', async (field, at) => {
-    await refused(
-      world({ marker: SUSPENDED, decision: () => ({ status: 200, body: decisionOf({ [field]: at }) }) }),
-      undefined,
-      /withdrawn|revoked/,
-    )
+    ['no user', approvalOf({ user: null })],
+    ['no login', approvalOf({ user: { id: 7 } })],
+    ['no environments', approvalOf({ environments: undefined })],
+    ['a null entry', null],
+  ])('a malformed entry (%s) is not an approval', async (_n, entry) => {
+    await refusedApproval(world({ marker: SUSPENDED, approvals: answer([entry]) }), /approval/)
   })
 
-  it('approved but past its deadline', async () => {
-    await refused(
-      world({
-        marker: SUSPENDED,
-        decision: () => ({ status: 200, body: decisionOf({ expires_at: '2026-11-20T02:59:59Z' }) }),
-      }),
-      undefined,
-      /expired/,
-    )
+  it('no configured approver refuses everything', async () => {
+    await refusedApproval(world({ marker: SUSPENDED }), /approver/, { approver: '' })
   })
+})
 
-  it('approver is not Cheese', async () => {
-    await refused(
-      world({
-        marker: SUSPENDED,
-        decision: () => ({ status: 200, body: decisionOf({ approver_id: 'user-agent-1' }) }),
-      }),
-      undefined,
-      /approver/,
-    )
-  })
-
-  it('no configured approver id refuses everything', async () => {
-    await refused(world({ marker: SUSPENDED }), { approverId: '' }, /approver/)
+describe('refused on C00: no approval handed on by lift-admit', () => {
+  it.each(['', 'x; rm -rf /', 'a'.repeat(40)])('approver %j is not a login', async (approver) => {
+    await refused(world({ marker: SUSPENDED }), { approver }, /no approval/)
   })
 })
 
 describe('refused: the marker (C-10.7)', () => {
-  it('marker_value is not the marker that stands now', async () => {
-    const other = 'suspended:' + '3'.repeat(32) + ':9:' + SHA + ':migrated'
-    await refused(
-      world({
-        marker: SUSPENDED,
-        decision: () => ({ status: 200, body: decisionOf({ params: { marker_value: other, repo: REPO } }) }),
-      }),
-      undefined,
-      /marker_value/,
-    )
+  /* ReviewMan P1 (RC-273 round 1): lift 101 is dispatched while train run 100 holds `armed:*`; lift-marker captures
+     that, Cheese approves it, then run 100 rolls back (`suspended:*` by run 100, an older run id) and finishes before
+     the busy check. The approval never saw that suspension, so the lift must not clear it. */
+  const ARMED_100 = 'armed:' + '4'.repeat(32) + ':100:' + SHA
+  const SUSPENDED_100 = 'suspended:' + '5'.repeat(32) + ':100:' + SHA + ':rollback-rollback'
+
+  it('the marker changed after it was captured for the approval (an older run suspended it): refused, zero writes', async () => {
+    const env = world({ marker: SUSPENDED_100 })
+    const ev = await refused(env, { runId: '101', expected: ARMED_100 }, /not the marker that was approved/)
+    expect(ev.marker_approved).toBe(ARMED_100)
+    expect(ev.marker_before).toBe(SUSPENDED_100)
   })
 
-  it('marker_value differs by one byte (no prefix or case folding)', async () => {
-    await refused(
-      world({
-        marker: SUSPENDED,
-        decision: () => ({
-          status: 200,
-          body: decisionOf({ params: { marker_value: SUSPENDED + ' ', repo: REPO } }),
-        }),
-      }),
-      undefined,
-      /marker_value/,
-    )
+  it('the marker captured for the approval still stands: lifted', async () => {
+    const env = world({ marker: ARMED_100 })
+    const ev = await run(env, { runId: '101', expected: ARMED_100 })
+    expect(ev.outcome).toBe('lifted')
+    expect(ev.marker_approved).toBe(ARMED_100)
+    expect(env.calls.writes).toEqual([ev.marker_after])
   })
 
-  it('repo param is another repository', async () => {
-    await refused(
-      world({
-        marker: SUSPENDED,
-        decision: () => ({
-          status: 200,
-          body: decisionOf({ params: { marker_value: SUSPENDED, repo: 'other/doop' } }),
-        }),
-      }),
-      undefined,
-      /repo/,
-    )
+  it('no captured marker handed on: refused before the marker is read', async () => {
+    for (const expected of [null, '', 'garbage', CLEAR]) {
+      const env = world({ marker: SUSPENDED })
+      await refused(env, { expected }, /no captured marker/)
+      expect(env.calls.marker).toBe(0)
+    }
   })
 
-  it('the marker is already clear: nothing to lift', async () => {
-    await refused(
-      world({
-        marker: CLEAR,
-        decision: () => ({ status: 200, body: decisionOf({ params: { marker_value: CLEAR, repo: REPO } }) }),
-      }),
-      undefined,
-      /clear/,
-    )
+  it('the marker was cleared after it was captured: nothing to lift', async () => {
+    await refused(world({ marker: CLEAR }), { expected: SUSPENDED }, /clear/)
   })
 
-  it('the marker is absent', async () => {
-    await refused(world({ marker: null }), undefined, /absent/)
+  it('the marker is absent after it was captured', async () => {
+    await refused(world({ marker: null }), { expected: SUSPENDED }, /absent/)
   })
 
   it('the marker is unreadable', async () => {
@@ -364,29 +331,21 @@ describe('refused: the marker (C-10.7)', () => {
   })
 
   it('the marker is not a marker value', async () => {
-    await refused(
-      world({
-        marker: 'whatever',
-        decision: () => ({ status: 200, body: decisionOf({ params: { marker_value: 'whatever', repo: REPO } }) }),
-      }),
-      undefined,
-      /marker/,
-    )
+    await refused(world({ marker: 'whatever' }), { expected: SUSPENDED }, /not a marker/)
   })
 })
 
 describe('refused: a change during the lift (C-10.7, the re-read under the lock)', () => {
-  it('the marker changes after the decision was read: refused, and the new marker stands', async () => {
+  it('the marker changes after it was judged: refused, and the new marker stands', async () => {
     const other = 'suspended:' + '3'.repeat(32) + ':10:' + SHA + ':readback'
     const env = world({
       marker: SUSPENDED,
-      decision: (n) => {
-        if (n === 2) env.w.marker = other // a recovery run suspends again while the lift runs
-        return { status: 200, body: decisionOf() }
+      afterMarkerRead: (n, w) => {
+        if (n === 1) w.marker = other // a recovery run suspends again while the lift checks C00
       },
     })
-    const ev = await refused(env, undefined, /marker/, other)
-    expect(ev.reason).toMatch(/changed|marker_value/)
+    const ev = await refused(env, undefined, /changed/, other)
+    expect(ev.marker_before).toBe(SUSPENDED)
   })
 
   it('the marker changes between the re-read and the write: writeMarker still refuses', async () => {
@@ -397,33 +356,7 @@ describe('refused: a change during the lift (C-10.7, the re-read under the lock)
         if (n === 2) w.marker = other // the second marker read passes; the next one sees the change
       },
     })
-    const ev = await refused(env, undefined, /changed/, other)
-    expect(ev.outcome).toBe('refused')
-  })
-
-  it.each(['revoked', 'withdrawn', 'expired', 'rejected'])('the decision becomes %s during the lift', async (state) => {
-    const env = world({
-      marker: SUSPENDED,
-      decision: (n) => ({ status: 200, body: decisionOf(n === 1 ? {} : { state }) }),
-    })
-    await refused(env, undefined, /not approved/)
-    expect(env.calls.decision).toBe(2)
-  })
-
-  it('revoked_at appears during the lift', async () => {
-    const env = world({
-      marker: SUSPENDED,
-      decision: (n) => ({ status: 200, body: decisionOf(n === 1 ? {} : { revoked_at: '2026-11-20T02:59:00Z' }) }),
-    })
-    await refused(env, undefined, /revoked/)
-  })
-
-  it('the decision cannot be read the second time', async () => {
-    const env = world({
-      marker: SUSPENDED,
-      decision: (n) => (n === 1 ? { status: 200, body: decisionOf() } : { status: 503 }),
-    })
-    await refused(env, undefined, /unreadable/)
+    await refused(env, undefined, /changed/, other)
   })
 
   it('a write that cannot be read back is a failure, not a refusal, and says so', async () => {
@@ -467,29 +400,16 @@ describe('refused: C00 (C-10.7)', () => {
     await refused(world({ marker: SUSPENDED }), { facts: { ...goodFacts, [field]: value } }, new RegExp(field))
   })
 
-  it('a refusal never reaches the marker at all for a bad run id', async () => {
+  it('a bad run id is refused before GitHub or the marker is asked', async () => {
     const env = world({ marker: SUSPENDED })
-    const ev = await lift({
-      store: env.store,
-      fetchImpl: env.fetchImpl,
-      repo: REPO,
-      runId: 'x; rm -rf',
-      lifter: 'congvc-dev',
-      decisionId: DECISION_ID,
-      approverId: CHEESE,
-      server: SERVER,
-      workspace: WORKSPACE,
-      token: TOKEN,
-      healthzUrl: HEALTHZ,
-      facts: goodFacts,
-      now: () => NOW,
-    })
+    const ev = await run(env, { runId: 'x; rm -rf' })
     expect(ev.outcome).toBe('refused')
+    expect(env.calls.approvals).toBe(0)
     expect(env.calls.writes).toEqual([])
   })
 })
 
-describe('two lifts of the same decision serialize, and the second is refused (marker changed)', () => {
+describe('two lifts serialize, and the second is refused (marker changed)', () => {
   it('the second sees the first one’s clear and refuses', async () => {
     const env = world({ marker: SUSPENDED })
     const first = await run(env)
@@ -503,42 +423,55 @@ describe('two lifts of the same decision serialize, and the second is refused (m
   })
 })
 
-describe('the decision read', () => {
-  const base = { server: SERVER, workspace: WORKSPACE, token: TOKEN, id: DECISION_ID }
-
-  it('refuses a decision id that is not a plain token, before any request', async () => {
-    const env = world({ marker: SUSPENDED })
-    await expect(readDecision({ ...base, id: '../x?y', fetchImpl: env.fetchImpl })).rejects.toThrow(/decision id/)
-    expect(env.calls.decision).toBe(0)
+/* lift-marker (C00, before the approval wait): the marker Cheese approves is shown in the run summary and handed on to
+   the lift job, which lifts that value and no other. */
+describe('captureMarker: the marker the approval is for', () => {
+  it('hands on an armed or suspended marker as it stands, and writes nothing', async () => {
+    for (const marker of [SUSPENDED, ARMED]) {
+      const env = world({ marker })
+      expect(await captureMarker({ store: env.store })).toEqual({ marker })
+      expect(env.calls.writes).toEqual([])
+    }
   })
 
-  it.each(['', 'ftp://x', 'multica.tailnet.example'])(
-    'refuses a server URL that is not http(s): %j',
-    async (server) => {
-      const env = world({ marker: SUSPENDED })
-      await expect(readDecision({ ...base, server, fetchImpl: env.fetchImpl })).rejects.toThrow(/server/)
-    },
-  )
+  it('refuses an absent, clear, invalid or unreadable marker: there is nothing to approve', async () => {
+    expect((await captureMarker({ store: world({ marker: null }).store })).reason).toMatch(/absent/)
+    expect((await captureMarker({ store: world({ marker: CLEAR }).store })).reason).toMatch(/clear/)
+    expect((await captureMarker({ store: world({ marker: 'garbage' }).store })).reason).toMatch(/not a marker/)
+    expect((await captureMarker({ store: world({ marker: SUSPENDED, unreadableMarker: true }).store })).reason).toMatch(
+      /cannot be read/,
+    )
+  })
+})
 
-  it('refuses a missing token or workspace', async () => {
+describe('the approvals read', () => {
+  const base = { api: API, repo: REPO, runId: RUN_ID, token: TOKEN }
+
+  it.each([
+    ['repo', { repo: '../x?y' }, /repo/],
+    ['run id', { runId: '12/approvals' }, /run id/],
+    ['token', { token: '' }, /token/],
+    ['API URL', { api: 'ftp://x' }, /API/],
+    ['API URL', { api: '' }, /API/],
+  ])('refuses a bad %s before any request', async (_n, over, reason) => {
     const env = world({ marker: SUSPENDED })
-    await expect(readDecision({ ...base, token: '', fetchImpl: env.fetchImpl })).rejects.toThrow(/token/)
-    await expect(readDecision({ ...base, workspace: '', fetchImpl: env.fetchImpl })).rejects.toThrow(/workspace/)
+    await expect(readApprovals({ ...base, ...over, fetchImpl: env.fetchImpl })).rejects.toThrow(reason)
+    expect(env.calls.approvals).toBe(0)
   })
 
   it('does not put the token in an error', async () => {
-    const env = world({ marker: SUSPENDED, decision: () => ({ status: 500, text: TOKEN }) })
-    const err = await readDecision({ ...base, fetchImpl: env.fetchImpl }).catch((e: Error) => e)
+    const env = world({ marker: SUSPENDED, approvals: () => ({ status: 500, text: TOKEN }) })
+    const err = await readApprovals({ ...base, fetchImpl: env.fetchImpl }).catch((e: Error) => e)
     expect(String((err as Error).message)).not.toContain(TOKEN)
   })
 })
 
-describe('refusalFor (pure)', () => {
-  const ctx = { marker: SUSPENDED, repo: REPO, approverId: CHEESE, now: NOW }
-  it('is null for the good decision and names the reason otherwise', () => {
-    expect(refusalFor(decisionOf(), ctx)).toBeNull()
-    expect(refusalFor(decisionOf({ state: 'revoked' }), ctx)).toMatch(/not approved/)
-    expect(refusalFor(decisionOf({ approver_id: 'x' }), ctx)).toMatch(/approver/)
+describe('approvalRefusal (pure)', () => {
+  it('is null for the good approval and names the reason otherwise', () => {
+    expect(approvalRefusal([approvalOf()], CHEESE)).toBeNull()
+    expect(approvalRefusal([approvalOf({ state: 'rejected' })], CHEESE)).toMatch(/rejected/)
+    expect(approvalRefusal([approvalOf({ user: { login: 'x' } })], CHEESE)).toMatch(/approver/)
+    expect(approvalRefusal('nope', CHEESE)).toMatch(/unreadable/)
   })
 })
 
@@ -626,9 +559,13 @@ describe('the CLI', () => {
   })
 })
 
-/* The real script, as the workflow runs it, against one local HTTP server standing in for Multica and the app, and a real marker file. */
+/* The real script, as the workflow runs it, against one local HTTP server standing in for the GitHub API and the app,
+   and a real marker file: `approve` as lift-admit runs it, then `lift` as c00.sh runs it. */
 describe('the CLI end to end (a real process, real HTTP)', () => {
-  async function cli(over: { decision?: Decision; marker?: string; health?: number }) {
+  async function cli(
+    command: 'approve' | 'capture' | 'lift',
+    over: { approvals?: unknown; marker?: string; health?: number; approver?: string; expected?: string },
+  ) {
     const markerDir = mkdtempSync(join(tmpdir(), 'lift-marker-'))
     const markerPath = join(markerDir, 'deploy-marker')
     writeFileSync(markerPath, `${over.marker ?? SUSPENDED}\n`)
@@ -636,17 +573,15 @@ describe('the CLI end to end (a real process, real HTTP)', () => {
     const server = createServer((req, res) => {
       const url = req.url ?? ''
       seen.push(`${req.method} ${url}`)
-      let body = ''
-      req.on('data', (c) => (body += c))
+      req.resume()
       req.on('end', () => {
         const send = (status: number, json: unknown) => {
           res.writeHead(status, { 'Content-Type': 'application/json' })
           res.end(JSON.stringify(json))
         }
-        if (url === `/api/decisions/${DECISION_ID}/state`) {
-          if (req.headers.authorization !== `Bearer ${TOKEN}` || req.headers['x-workspace-id'] !== WORKSPACE)
-            return send(403, {})
-          return send(200, over.decision ?? decisionOf({ expires_at: new Date(Date.now() + 86_400_000).toISOString() }))
+        if (url === `/repos/${REPO}/actions/runs/${RUN_ID}/approvals`) {
+          if (req.headers.authorization !== `Bearer ${TOKEN}`) return send(401, {})
+          return send(200, over.approvals ?? [approvalOf()])
         }
         if (url === '/healthz') return send(over.health ?? 200, { ok: true })
         send(404, {})
@@ -656,39 +591,54 @@ describe('the CLI end to end (a real process, real HTTP)', () => {
     const port = (server.address() as { port: number }).port
     const base = `http://127.0.0.1:${port}`
     const d = mkdtempSync(join(tmpdir(), 'lift-e2e-'))
+    const read = (f: string) => {
+      try {
+        return readFileSync(join(d, f), 'utf8')
+      } catch {
+        return ''
+      }
+    }
     try {
-      const child = spawn('node', [join(process.cwd(), 'scripts/deploy-lift.mjs'), 'lift'], {
+      const env: Record<string, string> =
+        command === 'approve'
+          ? { GITHUB_API_URL: base, REPO, RUN_ID, APPROVER: CHEESE, APPROVALS_TOKEN: TOKEN }
+          : command === 'capture'
+            ? { C00_MARKER_FILE: markerPath }
+            : {
+                C00_MARKER_FILE: markerPath,
+                REPO,
+                RUN_ID,
+                LIFTER: 'congvc-dev',
+                APPROVER: over.approver ?? CHEESE,
+                EXPECTED_MARKER: over.expected ?? over.marker ?? SUSPENDED,
+                HEALTHZ_URL: `${base}/healthz`,
+                LIFT_QUIESCENT: 'true',
+                LIFT_DIGEST: DIGEST,
+                LIFT_REVISION: SHA,
+                LIFT_CONTAINER_HEALTH: 'healthy',
+              }
+      const child = spawn('node', [join(process.cwd(), 'scripts/deploy-lift.mjs'), command], {
         cwd: d,
         env: {
           PATH: process.env.PATH ?? '',
-          C00_MARKER_FILE: markerPath,
           GITHUB_STEP_SUMMARY: join(d, 'summary.md'),
-          REPO,
-          RUN_ID,
-          LIFTER: 'congvc-dev',
-          DECISION_ID,
-          APPROVER_ID: CHEESE,
-          MULTICA_SERVER_URL: base,
-          MULTICA_WORKSPACE_ID: WORKSPACE,
-          DECISION_READ_TOKEN: TOKEN,
-          HEALTHZ_URL: `${base}/healthz`,
-          LIFT_QUIESCENT: 'true',
-          LIFT_DIGEST: DIGEST,
-          LIFT_REVISION: SHA,
-          LIFT_CONTAINER_HEALTH: 'healthy',
+          GITHUB_OUTPUT: join(d, 'output'),
+          ...env,
         },
       })
       let out = ''
       child.stdout.on('data', (c) => (out += c))
       child.stderr.on('data', (c) => (out += c))
       const code = await new Promise<number | null>((r) => child.on('close', r))
+      const evidence = read('lift-evidence.json')
       return {
         code,
         out,
         marker: readFileSync(markerPath, 'utf8').trim(),
         seen,
-        evidence: JSON.parse(readFileSync(join(d, 'lift-evidence.json'), 'utf8')),
-        summary: readFileSync(join(d, 'summary.md'), 'utf8'),
+        output: read('output'),
+        evidence: evidence ? JSON.parse(evidence) : null,
+        summary: read('summary.md'),
       }
     } finally {
       server.close()
@@ -697,45 +647,88 @@ describe('the CLI end to end (a real process, real HTTP)', () => {
     }
   }
 
-  it('accepted: exit 0, the marker is a new clear, lift-evidence.json and the run summary say who, what and when', async () => {
-    const r = await cli({})
+  it('approve: exit 0, one read of this run’s approvals, the approver login in $GITHUB_OUTPUT, no token anywhere', async () => {
+    const r = await cli('approve', {})
+    expect(r.code, r.out).toBe(0)
+    expect(r.seen).toEqual([`GET /repos/${REPO}/actions/runs/${RUN_ID}/approvals`])
+    expect(r.output).toBe(`approver=${CHEESE}\n`)
+    expect(r.summary).toContain(`approved in doop-lift by ${CHEESE}`)
+    expect(r.out + r.summary + r.output).not.toContain(TOKEN)
+  })
+
+  it('approve: a rejection exits 1, hands on no approver and says why', async () => {
+    const r = await cli('approve', { approvals: [approvalOf({ state: 'rejected' })] })
+    expect(r.code).toBe(1)
+    expect(r.output).toBe('')
+    expect(r.out).toMatch(/rejected/)
+  })
+
+  it('approve: no approval (an environment without a required reviewer) exits 1', async () => {
+    const r = await cli('approve', { approvals: [] })
+    expect(r.code).toBe(1)
+    expect(r.out).toMatch(/no approval of environment doop-lift/)
+  })
+
+  it('capture: exit 0, the standing marker in $GITHUB_OUTPUT and the summary, the file untouched, no HTTP', async () => {
+    const r = await cli('capture', {})
+    expect(r.code, r.out).toBe(0)
+    expect(r.output).toBe(`marker=${SUSPENDED}\n`)
+    expect(r.summary).toContain(SUSPENDED)
+    expect(r.marker).toBe(SUSPENDED)
+    expect(r.seen).toEqual([])
+  })
+
+  it('capture: a clear marker exits 1 and hands on nothing', async () => {
+    const r = await cli('capture', { marker: CLEAR })
+    expect(r.code).toBe(1)
+    expect(r.output).toBe('')
+    expect(r.out).toMatch(/clear/)
+  })
+
+  it('lift refused (the marker is not the captured one): exit 1, the marker is untouched', async () => {
+    const r = await cli('lift', { expected: ARMED })
+    expect(r.code).toBe(1)
+    expect(r.marker).toBe(SUSPENDED)
+    expect(r.evidence).toMatchObject({ outcome: 'refused', marker_approved: ARMED, marker_before: SUSPENDED })
+  })
+
+  it('lift accepted: exit 0, the marker is a new clear, lift-evidence.json and the run summary say who, what and when', async () => {
+    const r = await cli('lift', {})
     expect(r.code, r.out).toBe(0)
     expect(r.marker).toMatch(new RegExp(`^clear:[0-9a-f]{32}:${RUN_ID}$`))
     expect(r.evidence).toMatchObject({
       outcome: 'lifted',
       lifter: 'congvc-dev',
-      decision_id: DECISION_ID,
-      approver_id: CHEESE,
+      approver: CHEESE,
+      approval_environment: 'doop-lift',
       digest: DIGEST,
       revision: SHA,
+      marker_approved: SUSPENDED,
       marker_before: SUSPENDED,
       marker_after: r.marker,
       health: { status: 200 },
     })
     expect(r.evidence.started_ict).toMatch(/ ICT$/)
     expect(r.evidence.finished_ict).toMatch(/ ICT$/)
-    for (const word of ['congvc-dev', DECISION_ID, CHEESE, DIGEST, SHA, 'ICT']) expect(r.summary).toContain(word)
-    expect(r.out).not.toContain(TOKEN)
-    expect(r.summary).not.toContain(TOKEN)
+    for (const word of ['congvc-dev', 'doop-lift', DIGEST, SHA, 'ICT']) expect(r.summary).toContain(word)
   })
 
-  it('refused (decision rejected): exit 1, the marker is untouched, no write was sent, the evidence says why', async () => {
-    const r = await cli({ decision: decisionOf({ state: 'rejected' }) })
+  it('lift accepted: no GitHub call at all from C00, only the health check', async () => {
+    const r = await cli('lift', {})
+    expect(r.code, r.out).toBe(0)
+    expect(r.seen).toEqual(['GET /healthz'])
+  })
+
+  it('lift refused (no approver handed on): exit 1, the marker is untouched, the evidence says why', async () => {
+    const r = await cli('lift', { approver: '' })
     expect(r.code).toBe(1)
     expect(r.marker).toBe(SUSPENDED)
-    expect(r.seen.filter((s) => s.includes('actions/variables'))).toEqual([])
-    expect(r.evidence).toMatchObject({ outcome: 'refused', marker_before: SUSPENDED, marker_after: null })
-    expect(r.evidence.reason).toMatch(/not approved/)
+    expect(r.evidence).toMatchObject({ outcome: 'refused', marker_before: null, marker_after: null })
+    expect(r.evidence.reason).toMatch(/no approval/)
   })
 
-  it('accepted: no GitHub token, no variable API call, the evidence names the file, not a repo variable', async () => {
-    const r = await cli({})
-    expect(r.code, r.out).toBe(0)
-    expect(r.seen.some((s) => s.includes('actions/variables'))).toBe(false)
-  })
-
-  it('refused (/healthz 503): exit 1, the marker is untouched', async () => {
-    const r = await cli({ health: 503 })
+  it('lift refused (/healthz 503): exit 1, the marker is untouched', async () => {
+    const r = await cli('lift', { health: 503 })
     expect(r.code).toBe(1)
     expect(r.marker).toBe(SUSPENDED)
     expect(r.evidence.reason).toMatch(/health/)
