@@ -29,11 +29,21 @@ let c16: string
 let dir: string // per test
 let state: string
 
+/* Fixed dates make the fixture's commit ids the same on every run. At this
+   date v0.16.0's commit is d2a3884f…c3278404f…: an id holding "404", which a
+   lookup failure must never read as GitHub's 404 (RC-258: with the clock's
+   dates about 1 run in 100 drew such an id and failed). */
+const FIXED_DATE = '1700000000 +0000'
 const sh = (cmd: string, args: string[], cwd: string) =>
   execFileSync(cmd === 'git' ? GIT : cmd, args, {
     cwd,
     encoding: 'utf8',
-    env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' },
+    env: {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_AUTHOR_DATE: FIXED_DATE,
+      GIT_COMMITTER_DATE: FIXED_DATE,
+    },
   }).trim()
 
 beforeAll(async () => {
@@ -47,6 +57,7 @@ beforeAll(async () => {
   c15 = commit('0.15.0')
   sh('git', ['tag', 'v0.15.0'], upstream)
   c16 = commit('0.16.0')
+  expect(c16).toContain('404')
   sh('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'tag', '-a', '-m', 'annotated', 'v0.16.0'], upstream) // annotated: the commit is the peeled one
   sh('git', ['tag', 'v0.16.0-rc.1'], upstream) // pre-release, never stable
   for (const [name, file] of [
