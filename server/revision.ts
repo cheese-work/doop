@@ -17,3 +17,17 @@ export function readRevision(file: string = REVISION_FILE, fallback: string = en
   }
   return isSha(fallback) ? fallback : 'unknown'
 }
+
+/* The fork build stamp YYYYMMDD-HHMM (ICT), baked beside /app/REVISION by the image build (RC-256). It is read from the
+   image, never from the runtime environment, so a restart or rollback cannot change what a build says it is. Empty
+   when there is no file (a dev run) or it holds anything else, which falls back to the commit-time stamp. */
+export const BUILD_FILE = '/app/BUILD'
+
+export function readBuildStamp(file: string = BUILD_FILE): string {
+  try {
+    const text = readFileSync(file, 'utf8').trim()
+    return /^\d{8}-\d{4}$/.test(text) ? text : ''
+  } catch {
+    return ''
+  }
+}

@@ -23,6 +23,7 @@ import {
   setMountViewportCrop,
   CROP_HANDOVER_MAX_MS,
   CROP_RESIZE_WAIT_MS,
+  MOUNT_CROP_BUDGET_PX,
   computeCanvasScaleCompensation,
   registerMountCanvasSync,
   addMountStackItem,
@@ -34,6 +35,7 @@ import {
   resetMountProp,
   startMountInlineTextEdit,
   toggleMountStackItem,
+  undoMountStack,
   updateMountInlineTextEdit,
   commitMountInlineTextEdit,
   cancelMountInlineTextEdit,
@@ -484,6 +486,293 @@ describe('store + bridge', () => {
     expect(useStore.getState().mountFrames.f1!.refusal).toMatchObject({ nodeId: 'shared' })
   })
 
+  it('RC-197: moves only added modifiers among themselves, keeps authored ones in place, and refuses view-only or shared stack edits', () => {
+    const item = (id: string, editable: boolean, preview = false) => ({
+      id,
+      catalogId: `compose.${id}`,
+      name: id,
+      category: 'standard' as const,
+      args: {},
+      enabled: true,
+      editable,
+      ...(preview ? { preview } : {}),
+    })
+    const parsed = parseMountMessage(
+      msg('mount:tree', { revision: 1, nodes: [{ ...node(), stack: [item('m0', false), item('p1', true, true)] }] }),
+    )
+    expect(parsed).toMatchObject({ nodes: [{ stack: [{ id: 'm0' }, { id: 'p1', preview: true }] }] })
+    expect((parsed as { nodes: MountNode[] }).nodes[0]!.stack![0]!.preview).toBeUndefined()
+    applyMountMessage('f1', {
+      type: 'mount:ready',
+      preview: 'p',
+      viewport: { width: 400, height: 300 },
+      stackCatalog: { label: 'Modifiers', items: [{ id: 'compose.padding', name: 'padding', category: 'standard' }] },
+    })
+    const stack = [item('m0', false), item('m1', false), item('p1', true, true), item('p2', true, true)]
+    applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [node({ stack })] })
+    post.mockClear()
+    expect(reorderMountStack('f1', 'n1', ['m1', 'm0', 'p1', 'p2'])).toBe(false)
+    expect(reorderMountStack('f1', 'n1', ['p1', 'm0', 'm1', 'p2'])).toBe(false)
+    expect(post).not.toHaveBeenCalled()
+    expect(reorderMountStack('f1', 'n1', ['m0', 'm1', 'p2', 'p1'])).toBe(true)
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:reorderStack', itemIds: ['m0', 'm1', 'p2', 'p1'] })
+    post.mockClear()
+
+    const canvas = useStore.getState().canvas
+    useStore.setState({ canvas: { ...canvas!, role: 'view' } } as never)
+    expect(addMountStackItem('f1', 'n1', 'compose.padding')).toBe(false)
+    expect(toggleMountStackItem('f1', 'n1', 'p1', false)).toBe(false)
+    expect(removeMountStackItem('f1', 'n1', 'p1')).toBe(false)
+    expect(reorderMountStack('f1', 'n1', ['m0', 'm1', 'p1', 'p2'])).toBe(false)
+    useStore.setState({ canvas })
+    applyMountMessage('f1', {
+      type: 'mount:tree',
+      revision: 5,
+      nodes: [node({ stack, ownership: 'SHARED_COMPONENT', usedInCount: 7 })],
+    })
+    expect(addMountStackItem('f1', 'n1', 'compose.padding')).toBe(false)
+    expect(toggleMountStackItem('f1', 'n1', 'p1', false)).toBe(false)
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('RC-197 review P2: a new stack attempt clears the last stack refusal of that node, and only that one', () => {
+    const item = (id: string) => ({
+      id,
+      catalogId: 'compose.padding',
+      name: 'padding',
+      category: 'standard' as const,
+      args: {},
+      enabled: true,
+      editable: true,
+      preview: true,
+    })
+    applyMountMessage('f1', {
+      type: 'mount:ready',
+      preview: 'p',
+      viewport: { width: 400, height: 300 },
+      stackCatalog: { label: 'Modifiers', items: [{ id: 'compose.offset', name: 'offset', category: 'standard' }] },
+    })
+    const limit = {
+      type: 'mount:propRefused',
+      reqId: '',
+      nodeId: 'n1',
+      key: 'stack',
+      code: 'VALIDATION_ERROR',
+      ownership: 'LOCAL',
+      usedInCount: 1,
+      reason: 'at most 8 preview modifiers per layer',
+    } as const
+    const retries = [
+      () => removeMountStackItem('f1', 'n1', 'p1'),
+      () => addMountStackItem('f1', 'n1', 'compose.offset'),
+      () => toggleMountStackItem('f1', 'n1', 'p2', false),
+      () => reorderMountStack('f1', 'n1', ['p2', 'p1']),
+    ]
+    let revision = 1
+    for (const retry of retries) {
+      applyMountMessage('f1', {
+        type: 'mount:tree',
+        revision: revision++,
+        nodes: [node({ stack: [item('p1'), item('p2')] })],
+      })
+      applyMountMessage('f1', limit)
+      expect(useStore.getState().mountFrames.f1!.refusal).toMatchObject({ key: 'stack', nodeId: 'n1' })
+      expect(retry()).toBe(true)
+      expect(useStore.getState().mountFrames.f1!.refusal).toBeNull()
+    }
+    // control: a refusal of another node, or of a value, stays until its own retry
+    for (const other of [
+      { ...limit, nodeId: 'n2' },
+      { ...limit, key: 'padding' },
+    ]) {
+      applyMountMessage('f1', {
+        type: 'mount:tree',
+        revision: revision++,
+        nodes: [node({ stack: [item('p1'), item('p2')] })],
+      })
+      applyMountMessage('f1', other)
+      expect(removeMountStackItem('f1', 'n1', 'p1')).toBe(true)
+      expect(useStore.getState().mountFrames.f1!.refusal).toMatchObject({ nodeId: other.nodeId, key: other.key })
+    }
+  })
+
+  it('RC-197 review: parses Undo depth and preview code from the mount and sends Undo only when there is a step', () => {
+    const item = (id: string) => ({
+      id,
+      catalogId: 'compose.padding',
+      name: 'padding',
+      category: 'standard' as const,
+      args: {},
+      enabled: true,
+      editable: true,
+      preview: true,
+    })
+    const parsed = parseMountMessage(
+      msg('mount:tree', {
+        revision: 1,
+        nodes: [{ ...node(), stack: [item('p1')], stackCode: 'Modifier.padding(8.dp)', stackUndo: 2 }],
+      }),
+    )
+    expect(parsed).toMatchObject({ nodes: [{ stackCode: 'Modifier.padding(8.dp)', stackUndo: 2 }] })
+    const junk = parseMountMessage(
+      msg('mount:tree', { revision: 1, nodes: [{ ...node(), stackCode: 7, stackUndo: -1 }] }),
+    )
+    expect((junk as { nodes: MountNode[] }).nodes[0]).not.toHaveProperty('stackCode')
+    expect((junk as { nodes: MountNode[] }).nodes[0]).not.toHaveProperty('stackUndo')
+    applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [node({ stack: [item('p1')] })] })
+    post.mockClear()
+    expect(undoMountStack('f1', 'n1')).toBe(false)
+    applyMountMessage('f1', { type: 'mount:tree', revision: 2, nodes: [node({ stack: [item('p1')], stackUndo: 1 })] })
+    applyMountMessage('f1', {
+      type: 'mount:propRefused',
+      reqId: '',
+      nodeId: 'n1',
+      key: 'stack',
+      code: 'VALIDATION_ERROR',
+      ownership: 'LOCAL',
+      usedInCount: 1,
+      reason: 'x',
+    })
+    expect(undoMountStack('f1', 'n1')).toBe(true)
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:undoStack', nodeId: 'n1' })
+    expect(useStore.getState().mountFrames.f1!.refusal).toBeNull()
+    const canvas = useStore.getState().canvas
+    useStore.setState({ canvas: { ...canvas!, role: 'view' } } as never)
+    post.mockClear()
+    expect(undoMountStack('f1', 'n1')).toBe(false)
+    expect(post).not.toHaveBeenCalled()
+    useStore.setState({ canvas })
+  })
+
+  describe('RC-197 review r2: acknowledgements', () => {
+    const key = 'stack.p1.all'
+    const draft = () => useMountDrafts.getState().drafts[mountDraftKey('f1', 'n1', key)]
+    const value = () => useStore.getState().mountFrames.f1!.nodes[0]!.props[key]?.value
+    const tree = (revision: number, v: number, stackUndo?: number) =>
+      applyMountMessage('f1', {
+        type: 'mount:tree',
+        revision,
+        nodes: [
+          node({
+            ...(stackUndo ? { stackUndo } : {}),
+            props: {
+              [key]: { label: 'Padding', group: 'size_space', kind: 'number', value: v, unit: 'dp', editable: true },
+            },
+          }),
+        ],
+      })
+    const ask = (v: number, gesture?: string) => {
+      useMountDrafts.getState().setDraft('f1', 'n1', key, String(v))
+      expect(setMountProp('f1', 'n1', key, v, false, gesture)).toBeNull()
+      return post.mock.calls.at(-1)![0].reqId as string
+    }
+    const ack = (reqId: string, v: number) =>
+      applyMountMessage('f1', { type: 'mount:propApplied', reqId, nodeId: 'n1', key, value: v, elapsedMs: 5 })
+
+    it('P1: a late acknowledgement never overrides a newer tree, and clears only the draft it answers', () => {
+      tree(4, 4)
+      useStore.getState().patchMountFrame('f1', { selectedId: 'n1' })
+      const r16 = ask(16)
+      tree(5, 16) // the mount applied 16
+      tree(6, 4) // then Undo put back 4
+      ack(r16, 16) // and only now the acknowledgement of 16 arrives
+      expect(value()).toBe(4)
+      expect(useStore.getState().mountFrames.f1!.selectedNode?.props[key]?.value).toBe(4)
+      expect(draft()).toBeUndefined()
+
+      const again = ask(16)
+      const newer = ask(18)
+      tree(7, 16)
+      ack(again, 16)
+      expect(draft()).toBe('18') // a newer draft outlives an older acknowledgement
+      expect(value()).toBe(16)
+      tree(8, 18)
+      ack(newer, 18)
+      expect(draft()).toBeUndefined()
+      // control: with no tree since the request, the acknowledgement shows the value at once
+      const r20 = ask(20)
+      ack(r20, 20)
+      expect(value()).toBe(20)
+    })
+
+    it('P1 r3: Undo overtakes an acknowledgement with no tree after it: the value stays, its draft still goes', () => {
+      tree(4, 4, 1)
+      useStore.getState().patchMountFrame('f1', { selectedId: 'n1' })
+      const r16 = ask(16)
+      expect(undoMountStack('f1', 'n1')).toBe(true)
+      /* the mount applied 16, then Undo put back 4; its frame ended as it was, so it sends no tree, only this */
+      ack(r16, 16)
+      expect(value()).toBe(4)
+      expect(useStore.getState().mountFrames.f1!.selectedNode?.props[key]?.value).toBe(4)
+      expect(draft()).toBeUndefined()
+      // control: an edit asked after the Undo shows on its acknowledgement as before
+      const r12 = ask(12)
+      ack(r12, 12)
+      expect(value()).toBe(12)
+    })
+
+    it('P2: shows the value the mount stored and clears the draft that asked for it', () => {
+      tree(1, 4)
+      ack(ask(4.49), 4.5)
+      expect(value()).toBe(4.5)
+      expect(draft()).toBeUndefined()
+    })
+
+    it('P2: sends a gesture id only for edits of one gesture', () => {
+      tree(1, 4)
+      ask(5, 'g1')
+      expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:setProp', key, value: 5, gesture: 'g1' })
+      ask(6)
+      expect(post.mock.calls.at(-1)![0]).not.toHaveProperty('gesture')
+    })
+  })
+
+  it('P1 r4: Undo overtakes a stack change with no tree after it: the mount is asked for one and the chip comes back', () => {
+    const d3 = {
+      id: 'd3',
+      catalogId: 'compose.padding',
+      name: 'padding',
+      category: 'standard' as const,
+      args: {},
+      enabled: true,
+      editable: true,
+      preview: true,
+    }
+    const stack = () => useStore.getState().mountFrames.f1!.nodes[0]!.stack
+    const asked = () => post.mock.calls.map(([m]) => (m as { type: string }).type)
+    const added = (revision: number) =>
+      applyMountMessage('f1', { type: 'mount:tree', revision, nodes: [node({ stack: [d3], stackUndo: 1 })] })
+    useStore.getState().patchMountFrame('f1', { selectedId: 'n1' })
+    for (const [edit, shown] of [
+      [() => toggleMountStackItem('f1', 'n1', 'd3', false), [{ ...d3, enabled: false }]],
+      [() => removeMountStackItem('f1', 'n1', 'd3'), []],
+    ] as const) {
+      added(1)
+      expect(edit()).toBe(true)
+      expect(stack()).toEqual(shown)
+      post.mockClear()
+      /* Undo before the mount's next frame: it applies the change and takes it back, so the frame ends as it was and no tree comes */
+      expect(undoMountStack('f1', 'n1')).toBe(true)
+      expect(asked()).toEqual(['host:undoStack', 'host:requestTree'])
+      added(1) // the answer to that request: the same revision, unchanged
+      expect(stack()).toEqual([d3])
+      expect(useStore.getState().mountFrames.f1!.selectedNode?.stack).toEqual([d3])
+    }
+    // control: an ordinary Undo after the change's tree arrived asks for nothing more, since the mount sends its own tree
+    added(2)
+    expect(toggleMountStackItem('f1', 'n1', 'd3', false)).toBe(true)
+    applyMountMessage('f1', {
+      type: 'mount:tree',
+      revision: 3,
+      nodes: [node({ stack: [{ ...d3, enabled: false }], stackUndo: 2 })],
+    })
+    post.mockClear()
+    expect(undoMountStack('f1', 'n1')).toBe(true)
+    expect(asked()).toEqual(['host:undoStack'])
+    added(4)
+    expect(stack()).toEqual([d3])
+  })
+
   it('refuses a Design edit or reset from a view-only visitor without reaching the mount (RC-195)', () => {
     applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [node()] })
     const canvas = useStore.getState().canvas
@@ -586,6 +875,117 @@ describe('store + bridge', () => {
         elapsedMs: 1,
       })
       expect(draftOf('padding')).toBeUndefined()
+    })
+
+    describe('a confirmed Reset clears only the draft the mount refused (RC-269)', () => {
+      const prop = node().props.padding!
+      /** n1 as the mount reports it: padding a live override at `value`, or back at its inline 8 */
+      const tree = (revision: number, live: number | null) =>
+        applyMountMessage('f1', {
+          type: 'mount:tree',
+          revision,
+          nodes: [
+            node({
+              props: {
+                ...node().props,
+                padding: {
+                  ...prop,
+                  value: live ?? 8,
+                  provenance: {
+                    origin: live === null ? 'INLINE_LITERAL' : 'LIVE_OVERRIDE',
+                    summary: live === null ? 'Inline' : 'Live edit',
+                    chain: [],
+                  },
+                },
+              },
+            }),
+          ],
+        })
+      /** accepted 30, then the typed 200 refused by the mount: the field holds the 200 draft */
+      const refuse200 = () => {
+        tree(1, 30)
+        useMountDrafts.getState().setDraft('f1', 'n1', 'padding', '200')
+        setMountProp('f1', 'n1', 'padding', 200)
+        const reqId = post.mock.calls.at(-1)![0].reqId as string
+        applyMountMessage('f1', {
+          type: 'mount:propRefused',
+          reqId,
+          nodeId: 'n1',
+          key: 'padding',
+          code: 'VALIDATION_ERROR',
+          ownership: 'LOCAL',
+          usedInCount: 1,
+          reason: 'out of range',
+        })
+        expect(draftOf('padding')).toBe('200')
+      }
+
+      it('drops the refused draft once the tree shows the reset, so the field shows the default again', () => {
+        refuse200()
+        useMountDrafts.getState().setDraft('f1', 'n1', 'color', '#ab')
+        expect(resetMountProp('f1', 'n1', 'padding')).toBe(true)
+        tree(2, null)
+        expect(draftOf('padding')).toBeUndefined()
+        expect(useStore.getState().mountFrames.f1!.nodes[0]!.props.padding!.value).toBe(8)
+        /* an unrelated draft on the same node stays */
+        expect(draftOf('color')).toBe('#ab')
+      })
+
+      it('keeps the draft while the reset is unconfirmed, and keeps a newer draft typed after the refusal', () => {
+        refuse200()
+        resetMountProp('f1', 'n1', 'padding')
+        /* a tree that still shows the override is no confirmation (an older frame, or a refused reset) */
+        tree(2, 30)
+        expect(draftOf('padding')).toBe('200')
+        useMountDrafts.getState().setDraft('f1', 'n1', 'padding', '12')
+        tree(3, null)
+        expect(draftOf('padding')).toBe('12')
+      })
+
+      /** the typed `value` sent and refused while the reset is still on its way */
+      const refuseAgain = (value: number) => {
+        useMountDrafts.getState().setDraft('f1', 'n1', 'padding', String(value))
+        setMountProp('f1', 'n1', 'padding', value)
+        const reqId = post.mock.calls.at(-1)![0].reqId as string
+        applyMountMessage('f1', {
+          type: 'mount:propRefused',
+          reqId,
+          nodeId: 'n1',
+          key: 'padding',
+          code: 'VALIDATION_ERROR',
+          ownership: 'LOCAL',
+          usedInCount: 1,
+          reason: 'out of range',
+        })
+      }
+
+      it('keeps a draft refused after the Reset was sent: the reset clears only what was refused before it', () => {
+        refuse200()
+        resetMountProp('f1', 'n1', 'padding')
+        refuseAgain(300)
+        tree(2, null)
+        expect(draftOf('padding')).toBe('300')
+      })
+
+      it('keeps the same value refused again after the Reset was sent', () => {
+        refuse200()
+        resetMountProp('f1', 'n1', 'padding')
+        refuseAgain(200)
+        tree(2, null)
+        expect(draftOf('padding')).toBe('200')
+      })
+
+      it('keeps a draft the mount never refused, and needs a reset for the refused one to go', () => {
+        tree(1, 30)
+        useMountDrafts.getState().setDraft('f1', 'n1', 'padding', '40')
+        resetMountProp('f1', 'n1', 'padding')
+        tree(2, null)
+        expect(draftOf('padding')).toBe('40')
+        refuse200()
+        /* without a reset, a tree with no override leaves the refused draft where it is */
+        tree(3, null)
+        expect(draftOf('padding')).toBe('200')
+      })
     })
 
     it('clears a draft only when it is discarded explicitly', () => {
@@ -1141,6 +1541,72 @@ describe('CHE-13065 per-frame crop controller and capture modes', () => {
       expect(applied('a')).toEqual(big())
     })
 
+    describe('RC-249 review: the budget charges the window a crop is drawn in', () => {
+      /* two 360x810 mounts at 3.1x on a 2560x1440 stage at 2 dpr: the stable window is 3328x2003 css px, 26.66 MP */
+      const stage = { width: 2560, height: 1440 }
+      const window = { width: 3328, height: 2003 }
+      const frame = { baseWidth: 360, baseHeight: 810 }
+      const partial = (over: Record<string, number> = {}) => ({
+        x: 0,
+        y: 100,
+        width: 360,
+        height: 584,
+        scale: 3.1,
+        ...frame,
+        ...over,
+      }) /* 8.08 MP at 2 dpr */
+      const whole = () => ({ x: 0, y: 0, width: 360, height: 810, scale: 3.1, ...frame }) /* 11.21 MP */
+      const dpr2 = (px: number) => px * 4
+      const allocated = (id: string) => {
+        const st = useStore.getState().mountFrames[id]!
+        const c = st.appliedCrop
+        if (!c) return 0
+        const cropPx = dpr2(c.width * c.height * c.scale * c.scale)
+        return st.cropWindow ? Math.max(cropPx, dpr2(st.cropWindow.width * st.cropWindow.height)) : cropPx
+      }
+      const total = (...ids: string[]) => ids.reduce((sum, id) => sum + allocated(id), 0)
+      const cropWindow = (id: string) => useStore.getState().mountFrames[id]!.cropWindow ?? null
+      const denied = (id: string) => useStore.getState().mountFrames[id]!.cropDenied
+      beforeEach(() => vi.stubGlobal('devicePixelRatio', 2))
+
+      it.each([
+        ['partial crops', partial],
+        ['whole-frame crops', whole],
+      ])('keeps two frames with %s under 48 MP: the second draws in a window of its crop size', (_, make) => {
+        expect(setMountViewportCrop('a', make(), stage)).toBe(true)
+        expect(cropWindow('a')).toEqual(window)
+        expect(setMountViewportCrop('b', make(), stage)).toBe(true)
+        expect(cropWindow('b')).toBeNull()
+        expect(denied('a')).toBe(false)
+        expect(denied('b')).toBe(false)
+        expect(applied('b')).toEqual(make())
+        expect(total('a', 'b')).toBeLessThanOrEqual(MOUNT_CROP_BUDGET_PX)
+      })
+
+      it('narrows the other windows to their crops before refusing a crop', () => {
+        useStore.setState({ mountFrames: { a: mountFrame(), b: mountFrame(), c: mountFrame() } })
+        registerMountWindow('c', win('c'))
+        const tall = partial({ y: 0, height: 810, width: 360, scale: 4.2 }) /* 20.57 MP */
+        expect(setMountViewportCrop('a', partial(), stage)).toBe(true)
+        expect(setMountViewportCrop('b', partial(), stage)).toBe(true)
+        expect(setMountViewportCrop('c', tall, stage)).toBe(true)
+        expect(cropWindow('a')).toBeNull()
+        expect(denied('c')).toBe(false)
+        expect(total('a', 'b', 'c')).toBeLessThanOrEqual(MOUNT_CROP_BUDGET_PX)
+        /* c lets go: a and b keep their crop-sized windows, which the budget already charged */
+        expect(setMountViewportCrop('c', null)).toBe(true)
+        expect(total('a', 'b')).toBeLessThanOrEqual(MOUNT_CROP_BUDGET_PX)
+      })
+
+      it('grants the window again once the room frees', () => {
+        expect(setMountViewportCrop('a', partial(), stage)).toBe(true)
+        expect(setMountViewportCrop('b', partial(), stage)).toBe(true)
+        expect(setMountViewportCrop('a', null)).toBe(true)
+        expect(setMountViewportCrop('b', partial({ y: 120 }), stage)).toBe(true)
+        expect(cropWindow('b')).toEqual(window)
+      })
+    })
+
     it('never grants a single crop bigger than the whole budget', () => {
       useStore.setState({ selectedId: 'a' })
       expect(
@@ -1652,10 +2118,23 @@ describe('RC-52 crop hand-over: the layout moves in the mount frame that draws t
     expect(posted).toEqual([])
     vi.advanceTimersByTime(1)
     expect(posted).toHaveLength(1)
-    /* shrinking or clearing to null posts immediately without waiting for canvas resize */
+    /* shrinking or clearing posts immediately without waiting for canvas resize. RC-249 review: a clear goes out
+       from the release crop (the whole frame at 1x), so the mount never draws the clear on a canvas of another size */
     posted.length = 0
     setMountViewportCrop('m', null)
-    expect(posted).toHaveLength(1)
+    expect(posted).toMatchObject([{ type: 'host:setViewportCrop', crop: near }])
+    expect(state().pendingCrop).toEqual(near)
+    for (const data of posted.splice(0)) for (const fn of listeners) fn({ data })
+    w.requestAnimationFrame(() => {})
+    for (const cb of callbacks.splice(0)) cb(0)
+    expect(state().appliedCrop).toEqual(near)
+    /* the canvas still has the old crop's size: no clear yet */
+    expect(posted).toEqual([])
+    canvas.width = 375
+    canvas.height = 810
+    w.requestAnimationFrame(() => {})
+    for (const cb of callbacks.splice(0)) cb(0)
+    expect(posted).toMatchObject([{ type: 'host:setViewportCrop', crop: null }])
     /* RC-52 P1: a clear sizes the iframe to the frame at once (pendingClear), but the layout keeps the old crop's place
        until a mount frame draws the clear on a canvas at its window size: the old picture never shows uncropped */
     expect(state().pendingClear).toBe(true)
@@ -1664,13 +2143,168 @@ describe('RC-52 crop hand-over: the layout moves in the mount frame that draws t
     Object.assign(w, { innerWidth: 375, innerHeight: 810 })
     w.requestAnimationFrame(() => {})
     for (const cb of callbacks.splice(0)) cb(0)
-    expect(state().appliedCrop).not.toBeNull()
-    canvas.width = 375
-    canvas.height = 810
-    w.requestAnimationFrame(() => {})
-    for (const cb of callbacks.splice(0)) cb(0)
     expect(state().appliedCrop).toBeNull()
     expect(state().pendingCrop).toBeNull()
     expect(state().pendingClear).toBe(false)
+  })
+})
+
+/* RC-249 review round 2: the 48 MP budget holds while canvases resize, and a frame waiting for room gets it as soon as
+   the room is there, with no further input */
+describe('RC-249 review: the budget counts canvases until their mounts resize them', () => {
+  type Listener = (event: { data: unknown }) => void
+  type Canvas = { isConnected: true; width: number; height: number; clientWidth: number; clientHeight: number }
+  /** a watched mount window with a canvas: messages wait for `deliver`, animation frames for `frame` */
+  const mountWindow = (canvas: Canvas) => {
+    const listeners: Listener[] = []
+    const inbox: { crop?: unknown }[] = []
+    const got: { crop?: unknown }[] = []
+    let callbacks: FrameRequestCallback[] = []
+    const w = {
+      document: { querySelector: (sel: string) => (sel === 'canvas' ? canvas : null), querySelectorAll: () => [] },
+      devicePixelRatio: 2,
+      postMessage: (m: { crop?: unknown }) => inbox.push(structuredClone(m)),
+      addEventListener: (type: string, fn: Listener) => {
+        if (type === 'message') listeners.push(fn)
+      },
+      requestAnimationFrame: (cb: FrameRequestCallback) => callbacks.push(cb),
+    }
+    return {
+      win: w as unknown as Window,
+      canvas,
+      inbox,
+      got,
+      /** the mount takes its messages, then draws in an animation frame */
+      draw: () => {
+        for (const data of inbox.splice(0)) {
+          got.push(data)
+          for (const fn of listeners) fn({ data })
+        }
+        ;(w as unknown as Window).requestAnimationFrame(() => {})
+        const run = callbacks
+        callbacks = []
+        for (const cb of run) cb(0)
+      },
+    }
+  }
+  const canvasOf = (cssW: number, cssH: number, dpr = 2): Canvas => ({
+    isConnected: true,
+    width: cssW * dpr,
+    height: cssH * dpr,
+    clientWidth: cssW,
+    clientHeight: cssH,
+  })
+  const resize = (c: Canvas, cssW: number, cssH: number, buffer = true) => {
+    Object.assign(c, { clientWidth: cssW, clientHeight: cssH })
+    if (buffer) Object.assign(c, { width: cssW * 2, height: cssH * 2 })
+  }
+  const st = (id: string) => useStore.getState().mountFrames[id]!
+  const frameState = () => ({ ...emptyMountState('https://x.test/m'), capabilities: ['viewportCrop' as const] })
+  const canvasPx = (...cs: Canvas[]) => cs.reduce((sum, c) => sum + c.width * c.height, 0)
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.stubGlobal('devicePixelRatio', 2)
+    resetMountBridgeForTests()
+    useStore.setState({ mountFrames: { a: frameState(), b: frameState() }, selectedId: null })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps the released canvas charged until it shrinks: the other frame gets no stage window before', () => {
+    /* two 360x810 mounts at 3.1x on a 2560x1440 stage at 2 dpr: the stage window is 3328x2003 css px (26.66 MP) */
+    const stage = { width: 2560, height: 1440 }
+    const part = (y: number) => ({ x: 0, y, width: 360, height: 584, scale: 3.1, baseWidth: 360, baseHeight: 810 })
+    const a = mountWindow(canvasOf(360, 810))
+    const b = mountWindow(canvasOf(360, 810))
+    registerMountWindow('a', a.win)
+    registerMountWindow('b', b.win)
+    expect(setMountViewportCrop('a', part(100), stage)).toBe(true)
+    expect(st('a').cropWindow).toEqual({ width: 3328, height: 2003 })
+    resize(a.canvas, 3328, 2003)
+    a.draw()
+    a.draw()
+    expect(setMountViewportCrop('b', part(100), stage)).toBe(true)
+    expect(st('b').cropWindow ?? null).toBeNull()
+    resize(b.canvas, 1116, 1810)
+    b.draw()
+    b.draw()
+    expect(canvasPx(a.canvas, b.canvas)).toBeLessThanOrEqual(MOUNT_CROP_BUDGET_PX)
+    /* a pans off the stage while its mount is busy (no draw): its release crop waits, its canvas keeps 26.66 MP */
+    setMountViewportCrop('a', null)
+    expect(a.inbox).toMatchObject([{ crop: { x: 0, y: 0, width: 360, height: 810, scale: 1 } }])
+    expect(setMountViewportCrop('b', part(120), stage)).toBe(true)
+    expect(st('b').cropWindow ?? null).toBeNull()
+    /* the release falls back to the clear after RELEASE_MAX_MS: the window shrinks, the canvas has not yet */
+    vi.advanceTimersByTime(2000)
+    expect(a.inbox.at(-1)).toMatchObject({ crop: null })
+    resize(a.canvas, 360, 810, false)
+    expect(setMountViewportCrop('b', part(140), stage)).toBe(true)
+    expect(st('b').cropWindow ?? null).toBeNull()
+    /* a's mount draws again and takes the frame's size: b's next crop gets the stage window */
+    resize(a.canvas, 360, 810)
+    a.draw()
+    expect(setMountViewportCrop('b', part(160), stage)).toBe(true)
+    expect(st('b').cropWindow).toEqual({ width: 3328, height: 2003 })
+    expect(canvasPx(a.canvas) + 3328 * 2003 * 4).toBeLessThanOrEqual(MOUNT_CROP_BUDGET_PX)
+  })
+
+  it('grants the selected frame as soon as the frame it evicted has drawn its release, with no further input', () => {
+    /* 36 MP crops of a 3000x3000 frame at 1 dpr: the crop's canvas is 6000x6000, the frame's 3000x3000 */
+    vi.stubGlobal('devicePixelRatio', 1)
+    const big = { x: 0, y: 0, width: 1500, height: 1500, scale: 4, baseWidth: 3000, baseHeight: 3000 }
+    const at1 = (cssW: number, cssH: number) => canvasOf(cssW, cssH, 1)
+    const a = mountWindow(at1(6000, 6000))
+    const b = mountWindow(at1(3000, 3000))
+    Object.assign(a.win, { devicePixelRatio: 1 })
+    Object.assign(b.win, { devicePixelRatio: 1 })
+    registerMountWindow('a', a.win)
+    registerMountWindow('b', b.win)
+    expect(setMountViewportCrop('a', big)).toBe(true)
+    a.draw()
+    a.draw()
+    useStore.setState({ selectedId: 'b' })
+    /* b evicts a; a's 6000x6000 canvas still holds its room, so b waits for it */
+    expect(setMountViewportCrop('b', big)).toBe(false)
+    expect(b.inbox).toEqual([])
+    expect(a.inbox).toMatchObject([{ crop: { width: 3000, height: 3000, scale: 1 } }])
+    expect(st('a').cropDenied).toBe(true)
+    /* a's mount draws the release crop, then takes the frame's size: the clear goes out and b gets its crop */
+    a.draw()
+    expect(st('a').appliedCrop).toMatchObject({ width: 3000, height: 3000, scale: 1 })
+    Object.assign(a.canvas, { clientWidth: 3000, clientHeight: 3000 })
+    a.draw()
+    expect(st('b').pendingCrop ?? null).toBeNull()
+    Object.assign(a.canvas, { width: 3000, height: 3000 })
+    a.draw()
+    expect(a.inbox.at(-1)).toMatchObject({ crop: null })
+    expect(st('b').pendingCrop).toEqual(big)
+    expect(st('b').cropDenied).toBe(false)
+    vi.advanceTimersByTime(CROP_RESIZE_WAIT_MS)
+    expect(b.inbox).toMatchObject([{ crop: big }])
+  })
+
+  it('base case: the evicted frame drew its release on a canvas already the frame size, so the selected frame is granted', () => {
+    /* the review's case: 36 MP crops of a 6000x6000 frame, whose crop canvas is the frame's size */
+    vi.stubGlobal('devicePixelRatio', 1)
+    const big = { x: 0, y: 0, width: 1500, height: 1500, scale: 4, baseWidth: 6000, baseHeight: 6000 }
+    const a = mountWindow(canvasOf(6000, 6000, 1))
+    const b = mountWindow(canvasOf(6000, 6000, 1))
+    Object.assign(a.win, { devicePixelRatio: 1 })
+    Object.assign(b.win, { devicePixelRatio: 1 })
+    registerMountWindow('a', a.win)
+    registerMountWindow('b', b.win)
+    expect(setMountViewportCrop('a', big)).toBe(true)
+    a.draw()
+    a.draw()
+    useStore.setState({ selectedId: 'b' })
+    setMountViewportCrop('b', big)
+    a.draw()
+    a.draw()
+    expect(a.got.at(-1)).toMatchObject({ crop: null })
+    expect(b.inbox.concat(b.got)).toMatchObject([{ crop: big }])
+    expect(st('b').cropDenied).toBe(false)
   })
 })

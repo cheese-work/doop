@@ -48,6 +48,22 @@ describe('buildInfo', () => {
     expect(buildInfo({ version: '0.15.0', revision: 'unknown', commitTime: 'not a date' })).toEqual(dev)
   })
 
+  it('prefers the build stamp computed at image build over the commit time, unchanged', () => {
+    const info = buildInfo({
+      version: '0.15.0',
+      revision: SHA,
+      commitTime: '2026-11-25T02:12:00Z',
+      build: '20261221-1345',
+    })
+    expect(info.build).toBe('20261221-1345')
+    expect(info.label).toBe('0.15.0-20261221-1345')
+    expect(info.commit).toBe('24f6c700')
+  })
+
+  it('ignores a malformed build stamp instead of showing it', () => {
+    expect(buildInfo({ version: '0.15.0', build: '2026-12-21' }).label).toBe('0.15.0-dev')
+  })
+
   it('labels a half-stamped image by what is known, never throws', () => {
     expect(buildInfo({ version: '0.15.0', revision: SHA }).label).toBe('0.15.0-dev')
     expect(buildInfo({ version: '0.15.0', commitTime: '2026-11-25T02:12:00Z' }).label).toBe('0.15.0-20261125-0912')
@@ -93,6 +109,23 @@ describe('GET /api/version', () => {
       label: `${packageJson.version}-20261124-0030`,
     })
   })
+
+  it('shows the stamped build from DOOP_BUILD on /api/version and /healthz alike', async () => {
+    const s = await startServer({
+      DOOP_REVISION: SHA,
+      DOOP_COMMIT_TIME: '2026-11-23T17:30:00Z',
+      DOOP_BUILD: '20261221-1345',
+    })
+    try {
+      const v = await (await fetch(`${s.base}/api/version`)).json()
+      const h = await (await fetch(`${s.base}/healthz`)).json()
+      expect(v.label).toBe(`${packageJson.version}-20261221-1345`)
+      expect(h).toMatchObject({ ok: true, version: v.label, build: '20261221-1345' })
+      expect(h.revision).toBe('unknown') // the SHA stays separate and is not folded into the version
+    } finally {
+      s.stop()
+    }
+  }, 120_000)
 
   it('answers dev when the process was not stamped', async () => {
     const res = await fetch(`${bare.base}/api/version`)

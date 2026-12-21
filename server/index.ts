@@ -1,5 +1,5 @@
 import { env } from './env.ts'
-import { readRevision } from './revision.ts'
+import { readBuildStamp, readRevision } from './revision.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { sameInstanceOrigins } from '../shared/assetOrigins.ts'
 import { buildInfo } from '../shared/buildInfo.ts'
@@ -477,7 +477,16 @@ app.set('trust proxy', 1)
 
 /* the revision is read once: it is baked into the image and cannot change under a running process */
 const revision = readRevision()
-app.get('/healthz', (_req, res) => res.json({ ok: true, revision }))
+/* Which build is running: stamped at image build time (image.yml build args, Dockerfile ENV; the build stamp is
+   computed once by scripts/build-stamp.mjs), read once because it cannot change under a running process. */
+const build = buildInfo({
+  version: packageJson.version,
+  ...resolveBuildStamp(env.DOOP_REVISION, env.DOOP_COMMIT_TIME),
+  // the baked file wins; DOOP_BUILD only stands in where no image stamp exists (dev, tests)
+  build: readBuildStamp() || env.DOOP_BUILD,
+})
+/* `version` is the fork build label <upstream version>-YYYYMMDD-HHMM; the revision SHA stays separate */
+app.get('/healthz', (_req, res) => res.json({ ok: true, revision, version: build.label, build: build.build }))
 
 /* how many canvases have their frame HTML in memory (store.load / evictIdle) */
 app.get('/healthz/store', (_req, res) => {
@@ -875,12 +884,7 @@ app.get('/api/oidc-config', (req, res) => {
   res.json({ ...providers, ...loginPolicy(providers.enabled) })
 })
 
-/* Public: which build is running, for the Settings footer (CHE-9772). Stamped at image build time (image.yml
-   build args, Dockerfile ENV); read once because it cannot change under a running process. */
-const build = buildInfo({
-  version: packageJson.version,
-  ...resolveBuildStamp(env.DOOP_REVISION, env.DOOP_COMMIT_TIME),
-})
+/* Public: the same build, for the Settings footer (CHE-9772) */
 app.get('/api/version', (_req, res) => res.json(build))
 
 /* Public (CHE-13222): every origin that serves this instance's /a/ assets, so a page (a member's or a share-link guest's)

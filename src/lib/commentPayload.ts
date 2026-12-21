@@ -1,4 +1,5 @@
 import type { CommentAnnotation, SourceRef } from '../../shared/types'
+import { FRAME_COMMENT_SELECTOR } from '../../shared/comments'
 
 /** What a Comment-tool click pinned to: the probe's answer (an HTML element, a rendered preview or a mount layer). */
 export interface CommentAnchorHit {
@@ -45,4 +46,9 @@ export function commentPayload(anchor: CommentAnchorHit, text: string): CommentP
     y: anchor.point?.y ?? anchor.rect.y,
     ...(anchor.sourceRef ? {} : { elementOrigin: { x: anchor.rect.x, y: anchor.rect.y } }),
   }
+}
+
+/** A click on no element or layer: the comment goes on the frame at the point (design px). */
+export function frameCommentAnchor(point: { x: number; y: number }): CommentAnchorHit {
+  return { selector: FRAME_COMMENT_SELECTOR, snippet: '', rect: point, point }
 }

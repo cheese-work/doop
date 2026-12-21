@@ -190,6 +190,9 @@ const schema = {
      outside an image */
   DOOP_REVISION: str({ default: '' }),
   DOOP_COMMIT_TIME: str({ default: '' }),
+  /* the fork build stamp YYYYMMDD-HHMM (ICT), computed once by image.yml (scripts/build-stamp.mjs); never restamped.
+     Only for runs without an image stamp (/app/BUILD wins over it) */
+  DOOP_BUILD: str({ default: '' }),
   /* what a store write outside any write boundary does (server/journal.ts): nothing, a
      logged line per kind of write, or a thrown error. Unset: 'warn' in development, 'off'
      in production and under test (the integration harness sets 'throw'). */

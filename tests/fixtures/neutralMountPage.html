@@ -266,6 +266,9 @@
       /* RC-52 P1: `&syncresize=1` resizes the canvas and redraws in the resize callback itself, with no animation frame
          after it, as the real Compose mount does */
       var syncResize = new URLSearchParams(location.search).get('syncresize') === '1'
+      /* RC-249: `&oldcanvas=1` draws a crop or a clear on the canvas as it is, leaving a resize to the resize draw, as the
+         real Compose mount draws a clear on its old canvas before it resizes it (RC-52 P1) */
+      var oldCanvasDraws = new URLSearchParams(location.search).get('oldcanvas') === '1'
       var held = null
       var holdResize = false
       window.holdDraws = function (all) {
@@ -291,10 +294,10 @@
       var canvasResizeQueued = false
       var canvasPendingW = 0
       var canvasPendingH = 0
-      function drawCanvas(crop) {
+      function drawCanvas(crop, keepSize) {
         if (!mountCanvas) return
         var dpr = Math.max(1, window.devicePixelRatio || 1)
-        if (canvasNeedsResize && canvasPendingW > 0 && canvasPendingH > 0) {
+        if (!keepSize && canvasNeedsResize && canvasPendingW > 0 && canvasPendingH > 0) {
           canvasNeedsResize = false
           var bw = Math.max(1, Math.round(canvasPendingW * dpr))
           var bh = Math.max(1, Math.round(canvasPendingH * dpr))
@@ -389,7 +392,7 @@
           nextDraw(function () {
             window.drawnCrop = want
             window.drawnAtFrame = window.parent.frameCount === undefined ? -1 : window.parent.frameCount
-            drawCanvas(want)
+            drawCanvas(want, oldCanvasDraws)
           })
           return
         }
@@ -552,6 +555,13 @@
           window.wireLog.push({ type: 'captureSnapshot' })
           /* `nosnap`: the capture never answers, as while a heavy screen is still loading (RC-52) */
           if (new URLSearchParams(location.search).has('nosnap')) return
+          /* `dropsnap`: the first capture of this screen in the tab is lost, every later one answers (RC-290) */
+          const params = new URLSearchParams(location.search)
+          const dropKey = 'dropsnap:' + params.get('screen')
+          if (params.has('dropsnap') && !sessionStorage.getItem(dropKey)) {
+            sessionStorage.setItem(dropKey, '1')
+            return
+          }
           /* a 1x1 PNG */
           post({
             type: 'mount:snapshot',
