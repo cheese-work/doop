@@ -47,7 +47,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # The commit time (not the run time) is the build stamp shown in Settings (CHE-9772); %cI is ISO 8601.
+      # The commit time (%cI, ISO 8601) is the fallback stamp for builds without DOOP_BUILD (CHE-9772); the fork build stamp below wins.
       - id: stamp
         run: echo "commit_time=$(git show -s --format=%cI "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
       # The fork build stamp, computed ONCE here (<upstream version>-YYYYMMDD-HHMM, ICT) and handed to the image and the

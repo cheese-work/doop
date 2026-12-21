@@ -49,7 +49,12 @@ describe('buildInfo', () => {
   })
 
   it('prefers the build stamp computed at image build over the commit time, unchanged', () => {
-    const info = buildInfo({ version: '0.15.0', revision: SHA, commitTime: '2026-11-25T02:12:00Z', build: '20261221-1345' })
+    const info = buildInfo({
+      version: '0.15.0',
+      revision: SHA,
+      commitTime: '2026-11-25T02:12:00Z',
+      build: '20261221-1345',
+    })
     expect(info.build).toBe('20261221-1345')
     expect(info.label).toBe('0.15.0-20261221-1345')
     expect(info.commit).toBe('24f6c700')
@@ -106,7 +111,11 @@ describe('GET /api/version', () => {
   })
 
   it('shows the stamped build from DOOP_BUILD on /api/version and /healthz alike', async () => {
-    const s = await startServer({ DOOP_REVISION: SHA, DOOP_COMMIT_TIME: '2026-11-23T17:30:00Z', DOOP_BUILD: '20261221-1345' })
+    const s = await startServer({
+      DOOP_REVISION: SHA,
+      DOOP_COMMIT_TIME: '2026-11-23T17:30:00Z',
+      DOOP_BUILD: '20261221-1345',
+    })
     try {
       const v = await (await fetch(`${s.base}/api/version`)).json()
       const h = await (await fetch(`${s.base}/healthz`)).json()

@@ -33,7 +33,12 @@ describe('build-stamp CLI', () => {
   it('reads the version from package.json and prints a consistent label', () => {
     expect(readUpstreamVersion()).toBe(packageJson.version)
     const out = execFileSync(process.execPath, ['scripts/build-stamp.mjs'], { encoding: 'utf8' })
-    const kv = Object.fromEntries(out.trim().split('\n').map((l) => l.split('=')))
+    const kv = Object.fromEntries(
+      out
+        .trim()
+        .split('\n')
+        .map((l) => l.split('=')),
+    )
     expect(kv.version).toBe(packageJson.version)
     expect(kv.build).toMatch(/^\d{8}-\d{4}$/)
     expect(kv.label).toBe(`${kv.version}-${kv.build}`)
