@@ -63,18 +63,11 @@ export function mountCropCapPx(stage: { width: number; height: number }, dpr: nu
 }
 
 /**
- * The mount's window (iframe) size in CSS px for as long as a crop is live on this stage (RC-249). A Compose mount
- * rebuilds its GPU context on every canvas resize (each shader compiled again: about a second in software GL, all on
- * the page's main thread), and its canvas follows its window, so a window sized to each crop stalled every zoom step
- * and every pan crop clipped by the frame's edge. Every crop `computeMountViewportCrop` can ask for on this stage fits
- * in this size: the visible part is at most the stage over the zoom, the overhang adds 2 x 12% of it, the grid up to
- * 2 x 4 dp, and the scale is at most one step (1/20) above the zoom, up to 16. The mount draws the crop at the window's
- * top left, and the wrapper clips the rest.
+ * RC-249: the mount's window size (CSS px) while a crop is live: a Compose mount rebuilds its GPU context on each canvas
+ * resize. It holds every crop `computeMountViewportCrop` asks for on this stage: the stage over the zoom, 2 x 12%
+ * overhang, 2 x 4 dp of grid, and a scale at most one step (1/20) above the zoom, up to 16.
  */
-export function mountCropWindowSize(
-  stage: { width: number; height: number },
-  dpr = 1,
-): { width: number; height: number } {
+export function mountCropWindowSize(stage: { width: number; height: number }, dpr = 1) {
   const capCss = mountCropCapPx(stage, dpr) / dpr
   const reach = (1 + 2 * OVERHANG_LOW) * (1 + 1 / (SCALE_STEPS_PER_UNIT * CROP_FROM_ZOOM))
   const axis = (side: number) =>
@@ -82,34 +75,13 @@ export function mountCropWindowSize(
   return { width: axis(stage.width), height: axis(stage.height) }
 }
 
-/**
- * The crop a clear goes out from (RC-249 review): the whole frame at 1x, so the mount's canvas takes the frame's size
- * (one resize) while it still draws a crop, which lands in place on any canvas. A mount may draw the clear on its old
- * canvas before resizing it (RC-52 P1), and a clear drawn on a canvas of any other size is stretched over it.
- */
-export function mountReleaseCrop(base: { width: number; height: number }): MountViewportCrop {
-  return {
-    x: 0,
-    y: 0,
-    width: base.width,
-    height: base.height,
-    scale: 1,
-    baseWidth: base.width,
-    baseHeight: base.height,
-  }
+/** The crop a clear goes out from (RC-249 review): the whole frame at 1x, which lands in place on a canvas of any size. */
+export function mountReleaseCrop({ width, height }: { width: number; height: number }): MountViewportCrop {
+  return { x: 0, y: 0, width, height, scale: 1, baseWidth: width, baseHeight: height }
 }
 
-export function isMountReleaseCrop(crop: MountViewportCrop | null): boolean {
-  return Boolean(
-    crop &&
-    crop.x === 0 &&
-    crop.y === 0 &&
-    crop.scale === 1 &&
-    crop.baseWidth !== undefined &&
-    crop.width === crop.baseWidth &&
-    crop.height === crop.baseHeight,
-  )
-}
+export const isMountReleaseCrop = (c: MountViewportCrop | null) =>
+  Boolean(c && !c.x && !c.y && c.scale === 1 && c.width === c.baseWidth && c.height === c.baseHeight)
 
 /** The part of the stage the frame covers, in frame px; null when the frame is not zoomed, off stage or unreadable. */
 export function mountVisiblePart({ frameRect, viewport, stage, dpr = 1 }: MountCropInput): Rect | null {

@@ -279,9 +279,8 @@ export interface MountFrameState {
   pendingClear?: boolean
   /** the controller wants this frame cropped but the 48 MP budget has no room: the frame falls back to server tiles */
   cropDenied: boolean
-  /** RC-249: the window (CSS px) the budget granted this frame while a crop of part of it is live, so its canvas keeps
-      one size; null: the window follows each crop, as before */
-  cropWindow?: { width: number; height: number } | null
+  /** RC-249: the window (CSS px) the budget granted this frame while a crop is live; null: the crop's own size */
+  cropWindow?: Size | null
   /**
    * The live document holds an edit (an applied prop, or a non-default theme or font scale) that a server tile
    * cannot show. Set by `mount:propApplied` and a non-default `mount:env`; cleared by `mount:ready`, because a new
@@ -1267,13 +1266,15 @@ interface CropRecord {
   deferred: { scale: number; timeoutMs: number; resolve: (png: Blob | null) => void } | null
   /** bumped on every reset, so work started before it cannot touch the new state */
   gen: number
-  /** the stage the hook measured the wanted crop on: what the budget sizes a granted window from */
-  stage: { width: number; height: number } | null
-  /** device px the budget charges for `sent`: the granted window's backing, or the crop's own */
-  charge: number
-  /** a clear waiting behind the release crop (RC-249): what runs once the clear is posted, and its fallback timer */
-  releasing: { then: (() => void)[]; timer: ReturnType<typeof setTimeout> } | null
+  /** RC-249: the stage the crop was measured on, the px the budget charges for `sent` once it is drawn (a granted
+      window's backing, or the crop's own), the px of a grant waiting for canvases to shrink, and a clear waiting
+      behind the release crop */
+  stage?: Size
+  charge?: number
+  reserved?: number
+  releasing?: { then: (() => void)[]; timer: ReturnType<typeof setTimeout> } | null
 }
+type Size = { width: number; height: number }
 
 /** Sum of `w x h x scale^2 x dpr^2` over every sent crop stays at or below this (about 192 MB of RGBA). */
 export const MOUNT_CROP_BUDGET_PX = 48_000_000
@@ -1283,17 +1284,7 @@ const cropRecords = new Map<string, CropRecord>()
 function cropRecord(frameId: string): CropRecord {
   let rec = cropRecords.get(frameId)
   if (!rec) {
-    rec = {
-      wanted: null,
-      sent: null,
-      lease: null,
-      queue: [],
-      deferred: null,
-      gen: 0,
-      stage: null,
-      charge: 0,
-      releasing: null,
-    }
+    rec = { wanted: null, sent: null, lease: null, queue: [], deferred: null, gen: 0 }
     cropRecords.set(frameId, rec)
   }
   return rec
@@ -1429,6 +1420,8 @@ function onMountCanvasChange(frameId: string) {
      (RC-52 P1): its clear is on screen once the canvas has the window's size */
   if (h?.received === null) settleHandover(frameId)
   continueRelease(frameId)
+  /* RC-249 review: a canvas that shrank gives its room to frames still waiting */
+  reconcileCrops()
   if (!h?.awaitResize || !h.posted) return
   const win = windows.get(frameId) as WatchedWindow | undefined
   const { bufW, bufH } = computeCanvasScaleCompensation(win, win?.[WATCH]?.canvas)
@@ -1565,117 +1558,115 @@ function reconcileCrops() {
   }
 }
 
-/** The device px a stage-sized window costs (RC-249): its canvas follows the window, not the crop. */
-function windowCost(w: { width: number; height: number }) {
-  return w.width * w.height * cropDpr() * cropDpr()
-}
-
-/** Post a crop and record what the budget charges for it, and the window granted with it (null: crop-sized). */
-function sendCrop(
-  frameId: string,
-  rec: CropRecord,
-  crop: MountViewportCrop,
-  window: { width: number; height: number } | null,
-) {
-  if (!postCrop(frameId, rec, wireCrop(crop))) return false
-  rec.charge = window ? Math.max(cropCost(crop), windowCost(window)) : cropCost(crop)
-  const st = useStore.getState().mountFrames[frameId]
-  const same = st?.cropWindow?.width === window?.width && st?.cropWindow?.height === window?.height
-  if (st && !same) useStore.getState().patchMountFrame(frameId, { cropWindow: window })
-  return true
+/**
+ * RC-249 review: the device px a frame holds now: its canvas while a crop is sent (never less than the charge), else
+ * only a canvas still larger than its window (the mount has not drawn its resize yet).
+ */
+function heldPx(frameId: string, rec: CropRecord) {
+  const win = windows.get(frameId) as WatchedWindow | undefined
+  const { canvas, bufW, bufH } = computeCanvasScaleCompensation(win, win?.[WATCH]?.canvas)
+  const lags = canvas && (bufW > canvas.clientWidth + 1 || bufH > canvas.clientHeight + 1)
+  const px = canvas && (rec.sent || lags) ? canvas.width * canvas.height : 0
+  return Math.max(px, rec.sent ? (rec.charge ?? 0) : 0)
 }
 
 /**
  * Post the wanted crop if it differs from the sent one. True only when the wanted crop itself was posted. A crop the
  * budget refuses clears whatever older crop the mount still holds (the layout never keeps a stale rect) and stays
- * `wanted`, so it is posted when room frees. The budget charges each frame what it allocates (RC-249 review): a
- * stage-sized window while one fits, else the crop's own size, as before; other frames' windows shrink to their crops
- * before anything is refused.
+ * `wanted`, so it is posted when room frees. RC-249 review: a frame is charged its granted window (else its crop, as
+ * before), other windows narrow to their crops before a crop is refused, and a grant waits for canvases that have not
+ * shrunk yet.
  */
 function applyWantedCrop(frameId: string): boolean {
   const rec = cropRecords.get(frameId)
   if (!rec || rec.lease) return false
   const st = useStore.getState().mountFrames[frameId]
   if (!st || !st.capabilities.includes('viewportCrop')) return false
+  rec.reserved = 0
   const target = rec.wanted
   if (!target) markCropDenied(frameId, false)
   if (sameMountViewportCrop(target, rec.sent)) return false
-  const clear = () => {
-    if (!rec.sent) return false
-    return postClear(frameId, rec, () => {
+  const clear = () =>
+    postClear(frameId, rec, () => {
       flushDeferred(frameId, rec)
       reconcileCrops()
     })
-  }
   if (!target) return rec.releasing ? false : clear()
-  const others = [...cropRecords.entries()].filter(([id, r]) => id !== frameId && r.sent)
-  const used = () => others.reduce((sum, [, r]) => sum + (r.sent ? r.charge : 0), 0)
+  const others = [...cropRecords.entries()].filter(([id]) => id !== frameId)
+  /* what the others hold now, and what they will once their mounts drew the crops sent (or grants waiting) */
+  const held = () => others.reduce((sum, [id, r]) => sum + heldPx(id, r), 0)
+  const charged = () => others.reduce((sum, [, r]) => sum + Math.max(r.sent ? (r.charge ?? 0) : 0, r.reserved ?? 0), 0)
+  const over = (used: number, px: number) => used + px > MOUNT_CROP_BUDGET_PX
   const cost = cropCost(target)
   const wide = rec.stage ? mountCropWindowSize(rec.stage, cropDpr()) : null
-  const wideCost = wide ? Math.max(cost, windowCost(wide)) : cost
-  if (wide && wideCost <= MOUNT_CROP_BUDGET_PX && used() + wideCost <= MOUNT_CROP_BUDGET_PX)
-    return grant(frameId, rec, target, wide)
-  let fits = cost <= MOUNT_CROP_BUDGET_PX && used() + cost <= MOUNT_CROP_BUDGET_PX
-  if (!fits && cost <= MOUNT_CROP_BUDGET_PX) {
-    /* the others' windows go back to their crops' size first (what they charged before RC-249) */
-    const narrow = others.filter(([, r]) => r.sent && r.charge > cropCost(r.sent))
-    const narrowed = used() - narrow.reduce((sum, [, r]) => sum + r.charge - cropCost(r.sent!), 0)
-    if (narrow.length && narrowed + cost <= MOUNT_CROP_BUDGET_PX) {
-      for (const [id, r] of narrow) {
-        r.charge = cropCost(r.sent!)
-        useStore.getState().patchMountFrame(id, { cropWindow: null })
-      }
-      fits = true
+  const wideCost = wide ? Math.max(cost, wide.width * wide.height * cropDpr() ** 2) : 0
+  if (wide && !over(Math.max(held(), charged()), wideCost)) return grant(frameId, rec, target, wide, wideCost)
+  if (cost > MOUNT_CROP_BUDGET_PX) return deny(frameId, clear)
+  /* the others' windows go back to their crops' size (what they charged before RC-249) when that makes room */
+  const narrow = others.filter(([, r]) => r.sent && (r.charge ?? 0) > cropCost(r.sent))
+  const saved = narrow.reduce((sum, [, r]) => sum + (r.charge ?? 0) - cropCost(r.sent!), 0)
+  if (over(charged(), cost) && !over(charged() - saved, cost))
+    for (const [id, r] of narrow) {
+      r.charge = cropCost(r.sent!)
+      patchCropWindow(id, null)
     }
-  }
-  if (!fits && cost <= MOUNT_CROP_BUDGET_PX && useStore.getState().selectedId === frameId) {
+  if (over(charged(), cost) && useStore.getState().selectedId === frameId) {
     /* the selected frame goes first: others lose their crop (they keep wanting it) until it fits */
     for (const [id, r] of others) {
-      if (used() + cost <= MOUNT_CROP_BUDGET_PX) break
-      if (r.sent && postClear(id, r, () => flushDeferred(id, r))) markCropDenied(id, true)
+      if (!over(charged(), cost)) break
+      if (postClear(id, r, () => flushDeferred(id, r))) markCropDenied(id, true)
     }
-    fits = used() + cost <= MOUNT_CROP_BUDGET_PX
   }
-  if (!fits) {
-    markCropDenied(frameId, true)
-    clear()
+  if (over(charged(), cost)) return deny(frameId, clear)
+  /* room is on its way: a canvas keeps its old size until its mount draws the resize (reconciled then), and the
+     others cannot take this room meanwhile */
+  if (over(held(), cost)) {
+    rec.reserved = cost
     return false
   }
-  return grant(frameId, rec, target, null)
+  return grant(frameId, rec, target, null, cost)
 }
 
-function grant(
-  frameId: string,
-  rec: CropRecord,
-  target: MountViewportCrop,
-  window: { width: number; height: number } | null,
-) {
+function deny(frameId: string, clear: () => boolean) {
+  markCropDenied(frameId, true)
+  clear()
+  return false
+}
+
+function grant(frameId: string, rec: CropRecord, target: MountViewportCrop, window: Size | null, charge: number) {
   cancelRelease(rec)
-  if (!sendCrop(frameId, rec, target, window)) return false
+  if (!postCrop(frameId, rec, wireCrop(target))) return false
+  rec.charge = charge
+  patchCropWindow(frameId, window)
   markCropDenied(frameId, false)
   /* a replacement that is smaller than the old crop frees room for frames still waiting */
   reconcileCrops()
   return true
 }
 
-/* ---- the clear goes out from the release crop (RC-249 review) ---- */
-
-/** The mount's canvas has the frame's size, the release crop's own (true when there is no canvas to wait for). */
-function canvasAtReleaseSize(frameId: string, release: MountViewportCrop): boolean {
-  const win = windows.get(frameId) as WatchedWindow | undefined
-  const { canvas, bufW, bufH } = computeCanvasScaleCompensation(win, win?.[WATCH]?.canvas)
-  if (!canvas || bufW <= 0 || bufH <= 0) return true
-  return Math.abs(bufW - release.width) <= 1 && Math.abs(bufH - release.height) <= 1
+function patchCropWindow(frameId: string, window: Size | null) {
+  const st = useStore.getState().mountFrames[frameId]
+  if (st && (st.cropWindow?.width !== window?.width || st.cropWindow?.height !== window?.height))
+    useStore.getState().patchMountFrame(frameId, { cropWindow: window })
 }
 
 /** A clear on a watched mount waits this long at most for the release crop and its canvas resize. */
-const RELEASE_MAX_MS = 2 * 1000
+const RELEASE_MAX_MS = 2000
+
+/** The release crop is drawn (no hand-over left), and `sized`: on a canvas of the frame's size, or with no canvas. */
+function releaseState(frameId: string, release: MountViewportCrop) {
+  const win = windows.get(frameId) as WatchedWindow | undefined
+  const { canvas, bufW, bufH } = computeCanvasScaleCompensation(win, win?.[WATCH]?.canvas)
+  const applied = useStore.getState().mountFrames[frameId]?.appliedCrop ?? null
+  const drawn = !handovers.has(frameId) && sameMountViewportCrop(applied, release)
+  const fits = !canvas || bufW <= 0 || (Math.abs(bufW - release.width) <= 1 && Math.abs(bufH - release.height) <= 1)
+  return { drawn, sized: drawn && fits }
+}
 
 /**
- * Take the crop off. On a watched mount whose last crop is not already the release crop drawn on a frame-sized canvas,
- * the release crop goes first, and the clear follows once the mount drew it and resized its canvas to the frame (or
- * after `RELEASE_MAX_MS`), so the clear is never drawn on a canvas of another size. `then` runs once the clear is
- * posted. True when anything was posted or is on its way.
+ * Take the crop off; `then` runs once the clear is posted. RC-249 review: on a watched mount the release crop (the
+ * whole frame at 1x) goes first, and the clear once the mount drew it on a frame-sized canvas (or after
+ * `RELEASE_MAX_MS`), since a mount may draw the clear on its old canvas. True when anything was posted or is on its way.
  */
 function postClear(frameId: string, rec: CropRecord, then?: () => void): boolean {
   const from = rec.sent
@@ -1684,47 +1675,38 @@ function postClear(frameId: string, rec: CropRecord, then?: () => void): boolean
     if (then) rec.releasing.then.push(then)
     return true
   }
-  const base =
-    from.baseWidth !== undefined && from.baseHeight !== undefined
-      ? { width: from.baseWidth, height: from.baseHeight }
-      : null
-  const release = base ? mountReleaseCrop(base) : null
-  const direct = !release || !watchMountFrames(frameId) || (isMountReleaseCrop(from) && releaseDone(frameId, release))
-  if (direct) {
+  const [width, height] = [from.baseWidth ?? 0, from.baseHeight ?? 0]
+  const release = width > 0 && height > 0 ? mountReleaseCrop({ width, height }) : null
+  if (!release || !watchMountFrames(frameId) || (isMountReleaseCrop(from) && releaseState(frameId, from).sized)) {
     if (!postCrop(frameId, rec, null)) return false
-    rec.charge = 0
     then?.()
     return true
   }
   if (!isMountReleaseCrop(from) && !postCrop(frameId, rec, release)) return false
-  rec.charge = cropCost(release)
+  rec.charge = 0
   rec.releasing = { then: then ? [then] : [], timer: setTimeout(() => finishRelease(frameId), RELEASE_MAX_MS) }
   continueRelease(frameId)
   return true
 }
 
-/** The release crop is drawn (no hand-over left, the layout on it) on a canvas of the frame's size. */
-function releaseDone(frameId: string, release: MountViewportCrop) {
-  return (
-    !handovers.has(frameId) &&
-    sameMountViewportCrop(useStore.getState().mountFrames[frameId]?.appliedCrop ?? null, release) &&
-    canvasAtReleaseSize(frameId, release)
-  )
-}
-
+/** The release crop drawn: on a frame-sized canvas the clear goes out, else the window takes the frame's size. */
 function continueRelease(frameId: string) {
   const rec = cropRecords.get(frameId)
-  if (rec?.releasing && rec.sent && isMountReleaseCrop(rec.sent) && releaseDone(frameId, rec.sent))
-    finishRelease(frameId)
+  const sent = rec?.releasing ? rec.sent : null
+  if (!sent || !isMountReleaseCrop(sent)) return
+  const { drawn, sized } = releaseState(frameId, sent)
+  if (sized) finishRelease(frameId)
+  else if (drawn) patchCropWindow(frameId, null)
 }
 
 function finishRelease(frameId: string) {
   const rec = cropRecords.get(frameId)
-  const r = rec?.releasing
-  if (!rec || !r) return
+  const waiting = rec?.releasing?.then ?? []
+  if (!rec?.releasing) return
   cancelRelease(rec)
-  if (rec.sent && postCrop(frameId, rec, null)) rec.charge = 0
-  for (const then of r.then) then()
+  if (rec.sent) postCrop(frameId, rec, null)
+  for (const then of waiting) then()
+  reconcileCrops()
 }
 
 function cancelRelease(rec: CropRecord) {
@@ -1740,7 +1722,7 @@ function resetCropController(frameId: string) {
   rec.gen++
   rec.wanted = null
   rec.sent = null
-  rec.charge = 0
+  rec.reserved = 0
   cancelRelease(rec)
   const lease = rec.lease
   rec.lease = null
@@ -1762,28 +1744,30 @@ function resetCropController(frameId: string) {
 /** Export capture: crop off, capture the whole frame, then put the LATEST wanted crop back. */
 function runLease(frameId: string, rec: CropRecord, lease: CropLease) {
   const gen = rec.gen
-  /* until the capture starts (a clear may wait behind the release crop), a reset just answers null */
+  /* RC-249 review: the capture starts once the clear is posted (it may wait behind the release crop) */
   const held = { cancel: () => lease.resolve(null) }
   rec.lease = held
-  const capture = () => {
-    if (rec.gen !== gen || rec.lease !== held) return
-    flushDeferred(frameId, rec)
-    reconcileCrops()
-    const snap = startSnapshot(frameId, lease.scale, lease.timeoutMs)
-    held.cancel = snap.cancel
-    void snap.promise.then((png) => {
-      if (rec.gen !== gen) {
-        lease.resolve(png)
-        return
-      }
-      rec.lease = null
-      const next = rec.queue.shift()
-      if (next) runLease(frameId, rec, next)
-      else applyWantedCrop(frameId)
+  const capture = () => captureLease(frameId, rec, lease, gen, held)
+  if (!postClear(frameId, rec, capture)) capture()
+}
+
+function captureLease(frameId: string, rec: CropRecord, lease: CropLease, gen: number, held: { cancel: () => void }) {
+  if (rec.gen !== gen || rec.lease !== held) return
+  flushDeferred(frameId, rec)
+  reconcileCrops()
+  const snap = startSnapshot(frameId, lease.scale, lease.timeoutMs)
+  held.cancel = snap.cancel
+  void snap.promise.then((png) => {
+    if (rec.gen !== gen) {
       lease.resolve(png)
-    })
-  }
-  if (!rec.sent || !postClear(frameId, rec, capture)) capture()
+      return
+    }
+    rec.lease = null
+    const next = rec.queue.shift()
+    if (next) runLease(frameId, rec, next)
+    else applyWantedCrop(frameId)
+    lease.resolve(png)
+  })
 }
 
 /** The frame's window changed or reloaded (also for the same `WindowProxy`): the crop state starts over. */
@@ -1940,20 +1924,14 @@ const validCrop = (c: MountViewportCrop) =>
 /**
  * Ask a mount for a crop of the frame (or the whole frame on `null`). Fails closed: a mount without `viewportCrop`
  * never gets it. The controller keeps the latest ask as `wanted` and posts it unless an export holds the frame or the
- * 48 MP budget has no room; true only when a message was posted. `stage` (the stage the crop was measured on) lets the
- * budget grant a stage-sized window (RC-249).
+ * 48 MP budget has no room; true only when a message was posted.
  */
-export function setMountViewportCrop(
-  frameId: string,
-  crop: MountViewportCrop | null,
-  stage?: { width: number; height: number },
-): boolean {
+export function setMountViewportCrop(frameId: string, crop: MountViewportCrop | null, stage?: Size): boolean {
   const st = useStore.getState().mountFrames[frameId]
   if (!st || !st.capabilities.includes('viewportCrop')) return false
   if (crop && !validCrop(crop)) return false
-  const rec = cropRecord(frameId)
-  rec.wanted = crop ? wireCrop(crop) : null
-  if (stage && stage.width > 0 && stage.height > 0) rec.stage = { width: stage.width, height: stage.height }
+  cropRecord(frameId).wanted = crop ? wireCrop(crop) : null
+  if (stage && stage.width > 0 && stage.height > 0) cropRecord(frameId).stage = { ...stage }
   return applyWantedCrop(frameId)
 }
 

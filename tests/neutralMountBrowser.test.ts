@@ -1264,6 +1264,107 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
     },
   )
 
+  /* RC-249 review round 2: two 360x810 mounts at 3.1x on a 2560x1440 stage at 2 dpr. The first crop gets the stage
+     window (6656x4006 device px, 26.66 MP), the second a window of its crop's size. When the wide one pans off stage
+     while its mount is busy, its canvas keeps 26.66 MP until the mount draws its resize, so the other must not get a
+     stage window before (both at 6656x4006 came to 53.33 MP). Measured on the mounts' real canvases, every frame. */
+  it('RC-249: two cropped mounts stay within 48 MP of canvas while one releases with its draws held', async () => {
+    await page.setViewport({ width: 2560, height: 1440, deviceScaleFactor: 2 })
+    const two = (['a', 'b'] as const).map((id, i) => ({
+      id,
+      canvasId: 'c',
+      name: id,
+      x: i * 500,
+      y: 0,
+      width: 360,
+      height: 810,
+      html: `<!doctype html><html><head><meta name="doop-extension-mount" content="${mountPath('viewportCrop', `&canvas=1&tag=${id}`)}"></head><body></body></html>`,
+      createdAt: 0,
+      updatedAt: 0,
+      updatedBy: 'u',
+    }))
+    await page.evaluate(
+      (fs) => (window.mountHarness as unknown as { seedMany: (f: unknown) => void }).seedMany(fs),
+      two,
+    )
+    type Fixture = { __fixtureCanvas?: HTMLCanvasElement; drawnCrop?: unknown }
+    const mountOf = async (id: string) =>
+      (await (
+        (await page.waitForSelector(`iframe[src*="tag=${id}"]`)) as ElementHandle<HTMLIFrameElement>
+      ).contentFrame())!
+    const [ma, mb] = [await mountOf('a'), await mountOf('b')]
+    for (const m of [ma, mb]) await m.waitForFunction(() => Boolean((window as unknown as Fixture).__fixtureCanvas))
+    const camera = (dx: number, dy: number) =>
+      page.evaluate((x, y) => window.mountHarness.setViewport(100 - 300 * 3.1 + x, 50 - 80 * 3.1 + y, 3.1), dx, dy)
+    const canvasOf = (m: typeof ma) =>
+      m.evaluate(() => {
+        const c = (window as unknown as Fixture).__fixtureCanvas!
+        return { w: c.width, h: c.height, crop: (window as unknown as Fixture).drawnCrop ?? null }
+      })
+    await camera(0, 0)
+    await until('both crops drawn and their canvases sized', async () => {
+      const [a, b] = [await canvasOf(ma), await canvasOf(mb)]
+      return Boolean(a.crop && b.crop && a.w > 720 && b.w > 720)
+    })
+    await new Promise((r) => setTimeout(r, 1500))
+    const [a0, b0] = [await canvasOf(ma), await canvasOf(mb)]
+    /* exactly one has the stage window */
+    expect(
+      [a0.w, b0.w].filter((w) => w >= 6000),
+      JSON.stringify([a0, b0]),
+    ).toHaveLength(1)
+    const wideIsA = a0.w >= 6000
+    const [wide, other] = wideIsA ? [ma, mb] : [mb, ma]
+    /* every animation frame from here: the two canvases' device px, and their largest sum */
+    await page.evaluate(() => {
+      const w = window as unknown as { rc249Max: number; rc249At: string; rc249Stop?: () => void }
+      const px = (id: string) => {
+        const c = (
+          (document.querySelector(`iframe[src*="tag=${id}"]`) as HTMLIFrameElement | null)?.contentWindow as
+            { __fixtureCanvas?: HTMLCanvasElement } | undefined
+        )?.__fixtureCanvas
+        return c ? [c.width, c.height] : [0, 0]
+      }
+      w.rc249Max = 0
+      let on = true
+      const tick = () => {
+        if (!on) return
+        const [a, b] = [px('a'), px('b')]
+        const sum = a[0]! * a[1]! + b[0]! * b[1]!
+        if (sum > w.rc249Max) [w.rc249Max, w.rc249At] = [sum, `${a.join('x')} + ${b.join('x')}`]
+        requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+      w.rc249Stop = () => {
+        on = false
+      }
+    })
+    await wide.evaluate(() => (window as unknown as { holdDraws: (all: boolean) => void }).holdDraws(true))
+    /* the wide one leaves the stage (left for a, right for b) while the other's visible part moves: it is cropped anew */
+    const dx = wideIsA ? -1400 : 1000
+    await camera(dx, -300)
+    await new Promise((r) => setTimeout(r, 2600))
+    await camera(dx, -360)
+    await new Promise((r) => setTimeout(r, 600))
+    /* the busy mount draws again */
+    for (let i = 0; i < 12; i++) {
+      await wide.evaluate(() => (window as unknown as { stepDraws: () => number }).stepDraws())
+      await new Promise((r) => setTimeout(r, 120))
+    }
+    await camera(dx, -420)
+    await new Promise((r) => setTimeout(r, 1500))
+    const peak = await page.evaluate(() => {
+      const w = window as unknown as { rc249Max: number; rc249At: string; rc249Stop?: () => void }
+      w.rc249Stop?.()
+      return { px: w.rc249Max, at: w.rc249At }
+    })
+    expect(peak.px, peak.at).toBeLessThanOrEqual(48_000_000)
+    const [wEnd, oEnd] = [await canvasOf(wide), await canvasOf(other)]
+    expect({ w: wEnd.w, h: wEnd.h, crop: wEnd.crop }).toEqual({ w: 720, h: 1620, crop: null })
+    expect(oEnd.crop).not.toBeNull()
+    expect(wEnd.w * wEnd.h + oEnd.w * oEnd.h).toBeLessThanOrEqual(48_000_000)
+  })
+
   /* RC-93: uncropped, a Compose mount lays its screen out at its window size. The picture jumped when the iframe took a
      crop's size before the mount had the crop (on the way in from 100%), or kept the crop's size after the mount had
      dropped it (on the way back to 100%). The fixture holds the mount's draws, so the screen is checked between mount
