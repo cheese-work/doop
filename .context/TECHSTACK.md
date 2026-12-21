@@ -1142,9 +1142,9 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   whose one click never reaches the prototype and picks the anchor (a mount's layer by its tree, an HTML
   element by `doop:probe`, else the frame at the point); the canvas `CommentComposer` then posts it through
   `api.addComment`, as the Comment tool does. Esc, closing the panel or a new screen drop it; view links get no
-  Add. While it is placed the screen is switched off and any prototype action it still sends is dropped, and its
-  runtime (`doop:proto` with `pick`) takes a click that reaches it past the shield (a sandboxed frame can get it
-  before the shield wins the hit test) as the anchor, before any default action; there is no Add over an overlay; a finished
+  Add. While it is placed the screen is switched off and any prototype action it still sends is dropped; the
+  shield takes every pointer, and the screen's iframe is `inert` with the focus on the shield (set in the commit that
+  shows it, so a screen that hears the switch late still gets no Space, Enter or Tab); there is no Add over an overlay; a finished
   post clears only the draft it sent; on a phone-width player the panel shrinks to a bar under the screen while
   placing. Mount pins are `previewPins`; an HTML screen's pins look their element up again by `doop:locate` every
   second while shown. Tests: `protoCommentsBrowser.test.ts`.
