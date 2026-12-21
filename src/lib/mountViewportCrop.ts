@@ -82,19 +82,32 @@ export function mountCropWindowSize(
   return { width: axis(stage.width), height: axis(stage.height) }
 }
 
-/** A crop spanning at least this share of the frame on both axes keeps a window of its own size (see below). */
-const NEAR_WHOLE_FRAME_SHARE = 0.9
-
 /**
- * Whether a crop spans (nearly) the whole frame, as it does when the frame (nearly) fits on the stage, on the way back
- * to 100%. Such a crop keeps a window of its own size, as before RC-249: a mount may draw the clear on its old canvas
- * before that canvas takes the frame's size (RC-52 P1), and only a canvas of the crop's own size shows that picture in
- * (or within a few px of) the frame's place.
+ * The crop a clear goes out from (RC-249 review): the whole frame at 1x, so the mount's canvas takes the frame's size
+ * (one resize) while it still draws a crop, which lands in place on any canvas. A mount may draw the clear on its old
+ * canvas before resizing it (RC-52 P1), and a clear drawn on a canvas of any other size is stretched over it.
  */
-export function mountCropNearlyWholeFrame(crop: MountViewportCrop, frame: { width: number; height: number }): boolean {
-  return (
-    crop.width >= (crop.baseWidth ?? frame.width) * NEAR_WHOLE_FRAME_SHARE &&
-    crop.height >= (crop.baseHeight ?? frame.height) * NEAR_WHOLE_FRAME_SHARE
+export function mountReleaseCrop(base: { width: number; height: number }): MountViewportCrop {
+  return {
+    x: 0,
+    y: 0,
+    width: base.width,
+    height: base.height,
+    scale: 1,
+    baseWidth: base.width,
+    baseHeight: base.height,
+  }
+}
+
+export function isMountReleaseCrop(crop: MountViewportCrop | null): boolean {
+  return Boolean(
+    crop &&
+    crop.x === 0 &&
+    crop.y === 0 &&
+    crop.scale === 1 &&
+    crop.baseWidth !== undefined &&
+    crop.width === crop.baseWidth &&
+    crop.height === crop.baseHeight,
   )
 }
 

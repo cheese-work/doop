@@ -23,6 +23,7 @@ import {
   setMountViewportCrop,
   CROP_HANDOVER_MAX_MS,
   CROP_RESIZE_WAIT_MS,
+  MOUNT_CROP_BUDGET_PX,
   computeCanvasScaleCompensation,
   registerMountCanvasSync,
   addMountStackItem,
@@ -1141,6 +1142,72 @@ describe('CHE-13065 per-frame crop controller and capture modes', () => {
       expect(applied('a')).toEqual(big())
     })
 
+    describe('RC-249 review: the budget charges the window a crop is drawn in', () => {
+      /* two 360x810 mounts at 3.1x on a 2560x1440 stage at 2 dpr: the stable window is 3328x2003 css px, 26.66 MP */
+      const stage = { width: 2560, height: 1440 }
+      const window = { width: 3328, height: 2003 }
+      const frame = { baseWidth: 360, baseHeight: 810 }
+      const partial = (over: Record<string, number> = {}) => ({
+        x: 0,
+        y: 100,
+        width: 360,
+        height: 584,
+        scale: 3.1,
+        ...frame,
+        ...over,
+      }) /* 8.08 MP at 2 dpr */
+      const whole = () => ({ x: 0, y: 0, width: 360, height: 810, scale: 3.1, ...frame }) /* 11.21 MP */
+      const dpr2 = (px: number) => px * 4
+      const allocated = (id: string) => {
+        const st = useStore.getState().mountFrames[id]!
+        const c = st.appliedCrop
+        if (!c) return 0
+        const cropPx = dpr2(c.width * c.height * c.scale * c.scale)
+        return st.cropWindow ? Math.max(cropPx, dpr2(st.cropWindow.width * st.cropWindow.height)) : cropPx
+      }
+      const total = (...ids: string[]) => ids.reduce((sum, id) => sum + allocated(id), 0)
+      const cropWindow = (id: string) => useStore.getState().mountFrames[id]!.cropWindow ?? null
+      const denied = (id: string) => useStore.getState().mountFrames[id]!.cropDenied
+      beforeEach(() => vi.stubGlobal('devicePixelRatio', 2))
+
+      it.each([
+        ['partial crops', partial],
+        ['whole-frame crops', whole],
+      ])('keeps two frames with %s under 48 MP: the second draws in a window of its crop size', (_, make) => {
+        expect(setMountViewportCrop('a', make(), stage)).toBe(true)
+        expect(cropWindow('a')).toEqual(window)
+        expect(setMountViewportCrop('b', make(), stage)).toBe(true)
+        expect(cropWindow('b')).toBeNull()
+        expect(denied('a')).toBe(false)
+        expect(denied('b')).toBe(false)
+        expect(applied('b')).toEqual(make())
+        expect(total('a', 'b')).toBeLessThanOrEqual(MOUNT_CROP_BUDGET_PX)
+      })
+
+      it('narrows the other windows to their crops before refusing a crop', () => {
+        useStore.setState({ mountFrames: { a: mountFrame(), b: mountFrame(), c: mountFrame() } })
+        registerMountWindow('c', win('c'))
+        const tall = partial({ y: 0, height: 810, width: 360, scale: 4.2 }) /* 20.57 MP */
+        expect(setMountViewportCrop('a', partial(), stage)).toBe(true)
+        expect(setMountViewportCrop('b', partial(), stage)).toBe(true)
+        expect(setMountViewportCrop('c', tall, stage)).toBe(true)
+        expect(cropWindow('a')).toBeNull()
+        expect(denied('c')).toBe(false)
+        expect(total('a', 'b', 'c')).toBeLessThanOrEqual(MOUNT_CROP_BUDGET_PX)
+        /* c lets go: a and b keep their crop-sized windows, which the budget already charged */
+        expect(setMountViewportCrop('c', null)).toBe(true)
+        expect(total('a', 'b')).toBeLessThanOrEqual(MOUNT_CROP_BUDGET_PX)
+      })
+
+      it('grants the window again once the room frees', () => {
+        expect(setMountViewportCrop('a', partial(), stage)).toBe(true)
+        expect(setMountViewportCrop('b', partial(), stage)).toBe(true)
+        expect(setMountViewportCrop('a', null)).toBe(true)
+        expect(setMountViewportCrop('b', partial({ y: 120 }), stage)).toBe(true)
+        expect(cropWindow('b')).toEqual(window)
+      })
+    })
+
     it('never grants a single crop bigger than the whole budget', () => {
       useStore.setState({ selectedId: 'a' })
       expect(
@@ -1652,21 +1719,29 @@ describe('RC-52 crop hand-over: the layout moves in the mount frame that draws t
     expect(posted).toEqual([])
     vi.advanceTimersByTime(1)
     expect(posted).toHaveLength(1)
-    /* shrinking or clearing to null posts immediately without waiting for canvas resize */
+    /* shrinking or clearing posts immediately without waiting for canvas resize. RC-249 review: a clear goes out
+       from the release crop (the whole frame at 1x), so the mount never draws the clear on a canvas of another size */
     posted.length = 0
     setMountViewportCrop('m', null)
-    expect(posted).toHaveLength(1)
+    expect(posted).toMatchObject([{ type: 'host:setViewportCrop', crop: near }])
+    expect(state().pendingCrop).toEqual(near)
+    for (const data of posted.splice(0)) for (const fn of listeners) fn({ data })
+    w.requestAnimationFrame(() => {})
+    for (const cb of callbacks.splice(0)) cb(0)
+    expect(state().appliedCrop).toEqual(near)
+    /* the canvas still has the old crop's size: no clear yet */
+    expect(posted).toEqual([])
+    canvas.width = 375
+    canvas.height = 810
+    w.requestAnimationFrame(() => {})
+    for (const cb of callbacks.splice(0)) cb(0)
+    expect(posted).toMatchObject([{ type: 'host:setViewportCrop', crop: null }])
     /* RC-52 P1: a clear sizes the iframe to the frame at once (pendingClear), but the layout keeps the old crop's place
        until a mount frame draws the clear on a canvas at its window size: the old picture never shows uncropped */
     expect(state().pendingClear).toBe(true)
     for (const data of posted.splice(0)) for (const fn of listeners) fn({ data })
     expect(state().appliedCrop).not.toBeNull()
     Object.assign(w, { innerWidth: 375, innerHeight: 810 })
-    w.requestAnimationFrame(() => {})
-    for (const cb of callbacks.splice(0)) cb(0)
-    expect(state().appliedCrop).not.toBeNull()
-    canvas.width = 375
-    canvas.height = 810
     w.requestAnimationFrame(() => {})
     for (const cb of callbacks.splice(0)) cb(0)
     expect(state().appliedCrop).toBeNull()

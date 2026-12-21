@@ -893,17 +893,24 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
     expect({ w: viewport.width, h: viewport.height }).toEqual({ w: 400, h: 300 })
   })
 
-  it('an export at 334% posts crop null, then captureSnapshot, then the crop again', async () => {
+  /* RC-249 review: the clear goes out from the release crop (the whole frame at 1x) once the mount drew it */
+  it('an export at 334% posts the release crop, crop null, then captureSnapshot, then the crop again', async () => {
     await openMount('viewportCrop')
     await zoomTo(3.34)
     await until('a crop', async () => (await cropLog()).some((m) => m.crop !== null))
     await mountDoc(() => void ((window as unknown as { wireLog: unknown[] }).wireLog.length = 0))
     expect(await page.evaluate(() => window.mountHarness.exportSnapshot('f', 1))).not.toBeNull()
-    await until('the crop to come back', async () => (await wireLog()).length >= 3)
+    await until('the crop to come back', async () => (await wireLog()).length >= 4)
     const wire = await wireLog()
-    expect(wire.map((m) => m.type)).toEqual(['setViewportCrop', 'captureSnapshot', 'setViewportCrop'])
-    expect(wire[0]!.crop).toBeNull()
-    expect(wire[2]!.crop).not.toBeNull()
+    expect(wire.map((m) => m.type)).toEqual([
+      'setViewportCrop',
+      'setViewportCrop',
+      'captureSnapshot',
+      'setViewportCrop',
+    ])
+    expect(wire[0]!.crop).toEqual({ x: 0, y: 0, width: 400, height: 300, scale: 1, baseWidth: 400, baseHeight: 300 })
+    expect(wire[1]!.crop).toBeNull()
+    expect(wire[3]!.crop).not.toBeNull()
   })
 
   /* RC-52: the frame jumped while zooming because the layout moved to a crop before the mount had drawn it, so for a
@@ -974,6 +981,123 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
     expect(early, JSON.stringify(log)).toEqual([])
   })
 
+  type VisualSample = {
+    frame: number
+    scaleX: number
+    scaleY: number
+    driftX: number
+    driftY: number
+    gapRightPx: number
+    gapBottomPx: number
+    canvasW: number
+    canvasH: number
+    clientW: number
+    clientH: number
+    zoom: number
+    crop: string | null
+  }
+  /** samples, every animation frame, where the canvas's landmark paints against where the frame wants it */
+  async function startVisualProbe(frameW: number, frameH: number) {
+    const iframe = (await page.$('[data-testid="neutral-extension-mount"]')) as ElementHandle<HTMLIFrameElement>
+    await page.evaluate(
+      (el, fw, fh) => {
+        const w = window as unknown as {
+          visualSamples: VisualSample[]
+          stopVisualProbe?: () => void
+        }
+        w.visualSamples = []
+        let running = true
+        let frameNo = 0
+        const mountWin = (el as HTMLIFrameElement).contentWindow as unknown as {
+          __fixtureCanvas: HTMLCanvasElement
+          drawnCrop: { x: number; y: number; width: number; height: number; scale: number } | null
+          devicePixelRatio: number
+        }
+        const viewportEl = document.querySelector('[data-testid="neutral-mount-viewport"]')!
+        const wrapperEl = document.querySelector('[data-testid="mount-crop-wrapper"]')!
+        const sample = () => {
+          if (!running) return
+          frameNo++
+          const canvas = mountWin.__fixtureCanvas
+          const dpr = Math.max(1, mountWin.devicePixelRatio || 1)
+          const ir = el.getBoundingClientRect()
+          const vr = viewportEl.getBoundingClientRect()
+          const wr = wrapperEl.getBoundingClientRect()
+          const drawn = mountWin.drawnCrop
+          if (canvas && canvas.width > 0 && canvas.height > 0 && vr.width > 0 && vr.height > 0) {
+            const zoom = vr.width / fw
+            /* where the landmark (fw*0.25..0.75, fh*0.25..0.75) actually paints on screen from the canvas backing buffer */
+            const lx0 = fw * 0.25
+            const ly0 = fh * 0.25
+            const lw = fw * 0.5
+            const lh = fh * 0.5
+            let bx0: number, by0: number, bw: number, bh: number, contentRightBuf: number, contentBottomBuf: number
+            if (drawn) {
+              const s = drawn.scale * dpr
+              bx0 = (lx0 - drawn.x) * s
+              by0 = (ly0 - drawn.y) * s
+              bw = lw * s
+              bh = lh * s
+              contentRightBuf = (fw - drawn.x) * s
+              contentBottomBuf = (fh - drawn.y) * s
+            } else {
+              bx0 = canvas.width * 0.25
+              by0 = canvas.height * 0.25
+              bw = canvas.width * 0.5
+              bh = canvas.height * 0.5
+              contentRightBuf = canvas.width
+              contentBottomBuf = canvas.height
+            }
+            const actualX0 = ir.left + (bx0 / canvas.width) * ir.width
+            const actualY0 = ir.top + (by0 / canvas.height) * ir.height
+            const actualW = (bw / canvas.width) * ir.width
+            const actualH = (bh / canvas.height) * ir.height
+            const expectedX0 = vr.left + (lx0 / fw) * vr.width
+            const expectedY0 = vr.top + (ly0 / fh) * vr.height
+            const expectedW = (lw / fw) * vr.width
+            const expectedH = (lh / fh) * vr.height
+            /* right/bottom edge of drawn frame content vs visible crop wrapper on stage (detects #f6f5f8 canvas gaps) */
+            const visRight = Math.min(window.innerWidth, vr.right, wr.right)
+            const visBottom = Math.min(window.innerHeight, vr.bottom, wr.bottom)
+            const drawnRight = ir.left + (Math.min(canvas.width, contentRightBuf) / canvas.width) * ir.width
+            const drawnBottom = ir.top + (Math.min(canvas.height, contentBottomBuf) / canvas.height) * ir.height
+            const gapRightPx = Math.max(0, visRight - drawnRight)
+            const gapBottomPx = Math.max(0, visBottom - drawnBottom)
+            w.visualSamples.push({
+              frame: frameNo,
+              scaleX: actualW / expectedW,
+              scaleY: actualH / expectedH,
+              driftX: Math.abs(actualX0 - expectedX0),
+              driftY: Math.abs(actualY0 - expectedY0),
+              gapRightPx,
+              gapBottomPx,
+              canvasW: canvas.width,
+              canvasH: canvas.height,
+              clientW: canvas.clientWidth,
+              clientH: canvas.clientHeight,
+              zoom,
+              crop: drawn ? `${drawn.x},${drawn.y},${drawn.width},${drawn.height}@${drawn.scale}` : null,
+            })
+          }
+          requestAnimationFrame(sample)
+        }
+        requestAnimationFrame(sample)
+        w.stopVisualProbe = () => {
+          running = false
+        }
+      },
+      iframe,
+      frameW,
+      frameH,
+    )
+  }
+  const stopVisualProbe = () =>
+    page.evaluate(() => {
+      const w = window as unknown as { stopVisualProbe?: () => void; visualSamples: VisualSample[] }
+      w.stopVisualProbe?.()
+      return w.visualSamples
+    })
+
   /* RC-52 round 2: on a narrow frame (375x810 on a 1400px stage) where the iframe grows and shrinks across 100-400%
      zoom, a canvas-backed mount resizes its backing buffer on a later animation frame than the iframe's CSS box.
      Without backing-store scale compensation, growth stretches the old bitmap (1.49x) and shrink squishes the old
@@ -990,112 +1114,7 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
       const frameH = 810
       await openMount('viewportCrop', { width: frameW, height: frameH }, `&canvas=1${mode}`)
       await new Promise((r) => setTimeout(r, 300))
-      const iframe = (await page.$('[data-testid="neutral-extension-mount"]')) as ElementHandle<HTMLIFrameElement>
-      await page.evaluate(
-        (el, fw, fh) => {
-          const w = window as unknown as {
-            visualSamples: {
-              frame: number
-              scaleX: number
-              scaleY: number
-              driftX: number
-              driftY: number
-              gapRightPx: number
-              gapBottomPx: number
-              canvasW: number
-              canvasH: number
-              clientW: number
-              clientH: number
-              zoom: number
-              crop: string | null
-            }[]
-            stopVisualProbe?: () => void
-          }
-          w.visualSamples = []
-          let running = true
-          let frameNo = 0
-          const mountWin = (el as HTMLIFrameElement).contentWindow as unknown as {
-            __fixtureCanvas: HTMLCanvasElement
-            drawnCrop: { x: number; y: number; width: number; height: number; scale: number } | null
-            devicePixelRatio: number
-          }
-          const viewportEl = document.querySelector('[data-testid="neutral-mount-viewport"]')!
-          const wrapperEl = document.querySelector('[data-testid="mount-crop-wrapper"]')!
-          const sample = () => {
-            if (!running) return
-            frameNo++
-            const canvas = mountWin.__fixtureCanvas
-            const dpr = Math.max(1, mountWin.devicePixelRatio || 1)
-            const ir = el.getBoundingClientRect()
-            const vr = viewportEl.getBoundingClientRect()
-            const wr = wrapperEl.getBoundingClientRect()
-            const drawn = mountWin.drawnCrop
-            if (canvas && canvas.width > 0 && canvas.height > 0 && vr.width > 0 && vr.height > 0) {
-              const zoom = vr.width / fw
-              /* where the landmark (fw*0.25..0.75, fh*0.25..0.75) actually paints on screen from the canvas backing buffer */
-              const lx0 = fw * 0.25
-              const ly0 = fh * 0.25
-              const lw = fw * 0.5
-              const lh = fh * 0.5
-              let bx0: number, by0: number, bw: number, bh: number, contentRightBuf: number, contentBottomBuf: number
-              if (drawn) {
-                const s = drawn.scale * dpr
-                bx0 = (lx0 - drawn.x) * s
-                by0 = (ly0 - drawn.y) * s
-                bw = lw * s
-                bh = lh * s
-                contentRightBuf = (fw - drawn.x) * s
-                contentBottomBuf = (fh - drawn.y) * s
-              } else {
-                bx0 = canvas.width * 0.25
-                by0 = canvas.height * 0.25
-                bw = canvas.width * 0.5
-                bh = canvas.height * 0.5
-                contentRightBuf = canvas.width
-                contentBottomBuf = canvas.height
-              }
-              const actualX0 = ir.left + (bx0 / canvas.width) * ir.width
-              const actualY0 = ir.top + (by0 / canvas.height) * ir.height
-              const actualW = (bw / canvas.width) * ir.width
-              const actualH = (bh / canvas.height) * ir.height
-              const expectedX0 = vr.left + (lx0 / fw) * vr.width
-              const expectedY0 = vr.top + (ly0 / fh) * vr.height
-              const expectedW = (lw / fw) * vr.width
-              const expectedH = (lh / fh) * vr.height
-              /* right/bottom edge of drawn frame content vs visible crop wrapper on stage (detects #f6f5f8 canvas gaps) */
-              const visRight = Math.min(window.innerWidth, vr.right, wr.right)
-              const visBottom = Math.min(window.innerHeight, vr.bottom, wr.bottom)
-              const drawnRight = ir.left + (Math.min(canvas.width, contentRightBuf) / canvas.width) * ir.width
-              const drawnBottom = ir.top + (Math.min(canvas.height, contentBottomBuf) / canvas.height) * ir.height
-              const gapRightPx = Math.max(0, visRight - drawnRight)
-              const gapBottomPx = Math.max(0, visBottom - drawnBottom)
-              w.visualSamples.push({
-                frame: frameNo,
-                scaleX: actualW / expectedW,
-                scaleY: actualH / expectedH,
-                driftX: Math.abs(actualX0 - expectedX0),
-                driftY: Math.abs(actualY0 - expectedY0),
-                gapRightPx,
-                gapBottomPx,
-                canvasW: canvas.width,
-                canvasH: canvas.height,
-                clientW: canvas.clientWidth,
-                clientH: canvas.clientHeight,
-                zoom,
-                crop: drawn ? `${drawn.x},${drawn.y},${drawn.width},${drawn.height}@${drawn.scale}` : null,
-              })
-            }
-            requestAnimationFrame(sample)
-          }
-          requestAnimationFrame(sample)
-          w.stopVisualProbe = () => {
-            running = false
-          }
-        },
-        iframe,
-        frameW,
-        frameH,
-      )
+      await startVisualProbe(frameW, frameH)
       /* step across 100% crossing UP, zoom-in growth (105->160->240->335->400), zoom-out shrink (242->162->109) and 100% DOWN */
       const anchor = (z: number) =>
         page.evaluate(
@@ -1164,28 +1183,7 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
         await new Promise((r) => setTimeout(r, 220))
         if (z === 2.4 || z === 1.62 || z === 1.0) await inspectRenderedPixels(z, 'settled')
       }
-      const samples = await page.evaluate(() => {
-        const w = window as unknown as {
-          stopVisualProbe?: () => void
-          visualSamples: {
-            frame: number
-            scaleX: number
-            scaleY: number
-            driftX: number
-            driftY: number
-            gapRightPx: number
-            gapBottomPx: number
-            canvasW: number
-            canvasH: number
-            clientW: number
-            clientH: number
-            zoom: number
-            crop: string | null
-          }[]
-        }
-        w.stopVisualProbe?.()
-        return w.visualSamples
-      })
+      const samples = await stopVisualProbe()
       expect(samples.length).toBeGreaterThan(20)
       /* RC-93: the first crop from 100% is drawn before the iframe may grow (growing first would relayout the uncropped
        screen bigger), so in that one frame the far edges may show the backdrop; never stretched or moved */
@@ -1206,6 +1204,63 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
         expect(check.bgGapPixels, JSON.stringify(check)).toBe(0)
         expect(Math.abs(check.redWidthPx - check.expectedRedW), JSON.stringify(check)).toBeLessThanOrEqual(6)
       }
+    },
+  )
+
+  /* RC-249 review P1-A: from 153-155% (a crop short of the frame's height) back to 100%, a mount that draws the clear on
+     its old canvas stretched it over the frame: 3.36x and 221 px off from the stage-sized window at 154%, 0.91x tall
+     from a crop-sized one at 153%. The clear must only ever be drawn on a frame-sized canvas, also when the mount's
+     resize comes late. 109% (a whole-frame crop) is the control. */
+  it.each([
+    [1.53, false],
+    [1.54, false],
+    [1.55, false],
+    [1.55, true],
+    [1.09, false],
+    [1.09, true],
+  ])(
+    'RC-249: from %s x back to 100%, the clear lands in place on its old canvas (resize held: %s)',
+    async (from, held) => {
+      const frameW = 375
+      const frameH = 810
+      await openMount('viewportCrop', { width: frameW, height: frameH }, '&canvas=1&oldcanvas=1')
+      const centre = (z: number) =>
+        page.evaluate((zz) => window.mountHarness.setViewport(700 - 487.5 * zz, 450 - 485 * zz, zz), z)
+      await centre(1)
+      await new Promise((r) => setTimeout(r, 200))
+      await centre(from)
+      await new Promise((r) => setTimeout(r, 600))
+      const drawnCrop = () =>
+        mountDoc(() => (window as unknown as { drawnCrop: { width: number; height: number } | null }).drawnCrop)
+      /* the case: a crop short of the frame's height; the control: the whole frame */
+      const start = (await drawnCrop())!
+      expect(start.height < frameH, JSON.stringify(start)).toBe(from > 1.5)
+      await startVisualProbe(frameW, frameH)
+      const mount = (await (
+        (await page.$('[data-testid="neutral-extension-mount"]')) as ElementHandle<HTMLIFrameElement>
+      ).contentFrame())!
+      if (held) await mount.evaluate(() => (window as unknown as { holdDraws: (all: boolean) => void }).holdDraws(true))
+      await centre(1)
+      if (held)
+        for (let step = 0; step < 8; step++) {
+          await new Promise((r) => setTimeout(r, 150))
+          await mount.evaluate(() => (window as unknown as { stepDraws: () => number }).stepDraws())
+        }
+      await until('the clear', async () => (await drawnCrop()) === null)
+      await new Promise((r) => setTimeout(r, 300))
+      const samples = await stopVisualProbe()
+      const bad = samples.filter(
+        (s) => Math.abs(s.scaleX - 1) > 0.03 || Math.abs(s.scaleY - 1) > 0.03 || s.driftX > 4 || s.driftY > 4,
+      )
+      expect(samples.filter((s) => s.crop === null).length).toBeGreaterThan(5)
+      expect(bad, JSON.stringify(bad.slice(0, 6))).toEqual([])
+      const last = samples.at(-1)!
+      expect({ crop: last.crop, clientW: last.clientW, clientH: last.clientH }).toEqual({
+        crop: null,
+        clientW: frameW,
+        clientH: frameH,
+      })
+      expect(last.canvasW / last.clientW).toBeCloseTo(last.canvasH / last.clientH, 2)
     },
   )
 
