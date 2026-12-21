@@ -781,8 +781,112 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
         await sleep(50)
         await expectPainted()
 
+        const snap = (label: string) =>
+          page.evaluate(
+            (x, y, label) => {
+              const s = document.querySelector('[data-proto-screen="daily"]')
+              const el = document.elementFromPoint(x, y)
+              const f = s?.querySelector('iframe') as HTMLIFrameElement | null
+              const w = window as unknown as { __msgs?: string[] }
+              return JSON.stringify({
+                label,
+                t: performance.now() | 0,
+                scrollTop: s?.scrollTop,
+                scrollH: s?.scrollHeight,
+                boxTop: s?.firstElementChild?.getBoundingClientRect().top,
+                boxH: s?.firstElementChild?.getBoundingClientRect().height,
+                iframeRect: f && JSON.stringify(f.getBoundingClientRect()),
+                hit: el
+                  ? el.tagName +
+                    '#' +
+                    el.id +
+                    ' ' +
+                    String(el.className).slice(0, 80) +
+                    ' ' +
+                    (el.getAttribute('data-testid') ?? '')
+                  : null,
+                inert: f?.inert,
+                iframes: [...document.querySelectorAll('iframe')].map(
+                  (i) => (i as HTMLIFrameElement).inert + ':' + i.getAttribute('data-testid'),
+                ),
+                status: [...document.querySelectorAll('[data-preview-status]')].map((e) =>
+                  e.getAttribute('data-preview-status'),
+                ),
+                current: document.querySelector('[data-proto-current]')?.textContent,
+                screens: [...document.querySelectorAll('[data-proto-screen]')].map(
+                  (e) =>
+                    e.getAttribute('data-proto-screen') +
+                    ':' +
+                    e.getAttribute('data-proto-role') +
+                    ':' +
+                    (e as HTMLElement).style.visibility,
+                ),
+                msgs: w.__msgs?.slice(-12),
+              })
+            },
+            cta.x,
+            cta.y,
+            label,
+          )
+        await page.evaluate(() => {
+          const w = window as unknown as { __msgs?: string[] }
+          if (!w.__msgs) {
+            w.__msgs = []
+            window.addEventListener(
+              'message',
+              (e) => w.__msgs!.push((performance.now() | 0) + ' ' + String((e.data as { type?: string })?.type)),
+              true,
+            )
+          }
+        })
+        const mf = (await (await page.$(mountSel))!.contentFrame())!
+        await mf.evaluate(() => {
+          const w = window as unknown as { __ev?: string[] }
+          w.__ev = []
+          for (const t of ['pointerdown', 'mousedown', 'click'])
+            document.addEventListener(
+              t,
+              (e) =>
+                w.__ev!.push(
+                  t +
+                    ':' +
+                    (e.target as Element).id +
+                    '@' +
+                    (e as MouseEvent).clientX +
+                    ',' +
+                    (e as MouseEvent).clientY,
+                ),
+              true,
+            )
+        })
+        const before = await snap('before c' + cycle)
         await page.mouse.click(cta.x, cta.y)
-        await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'DETAIL')
+        const after = await snap('after c' + cycle)
+        try {
+          await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'DETAIL', {
+            timeout: 5000,
+          })
+        } catch (e) {
+          const late = await snap('late c' + cycle)
+          const ev = await mf
+            .evaluate(() => JSON.stringify((window as unknown as { __ev?: string[] }).__ev))
+            .catch((x) => 'mf gone ' + String(x))
+          throw new Error(
+            'RC239DIAG FAIL\n' +
+              before +
+              '\n' +
+              after +
+              '\n' +
+              late +
+              '\nmountEvents ' +
+              ev +
+              '\ncta ' +
+              JSON.stringify(cta) +
+              '\n' +
+              String(e),
+            { cause: e },
+          )
+        }
         const detail = await screen('detail')
         await expectPainted('detail')
         await clickUntil(detail, '#back', async () => (await current()) === 'Daily Check-in')
