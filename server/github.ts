@@ -162,7 +162,7 @@ export async function deleteConnection(canvasId: string, id: string): Promise<bo
 }
 
 /* ------------------------------------------------------------------ */
-/* Repo/branch binding — what the Cooper canvas header shows (RC-282)  */
+/* Repo/branch binding — what the canvas bar shows (RC-282)            */
 
 /** The commit at the bound branch's head and when doop last read it from
  *  GitHub. A failed read keeps the last good head and says why, so the

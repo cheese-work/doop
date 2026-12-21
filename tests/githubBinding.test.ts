@@ -6,7 +6,7 @@ import { Client, startServer, type Server } from './harness.ts'
 /**
  * RC-282 slice 1: a canvas bound to a GitHub repo/branch (its newest
  * `github_connections` row) reports the branch head commit and when doop last
- * read it, for the Cooper canvas header. A fake GitHub answers the API; the
+ * read it, for the canvas bar. A fake GitHub answers the API; the
  * branch head moves between reads the way a push moves it.
  */
 
@@ -57,7 +57,7 @@ describe('canvas ↔ GitHub repo/branch binding', () => {
   beforeAll(async () => {
     owner = await new Client(server).signUp('bind-owner@test.dev', 'Owner')
     stranger = await new Client(server).signUp('bind-stranger@test.dev', 'Stranger')
-    canvasId = (await (await owner.post('/api/canvases', { name: 'Cooper SA004' })).json()).id
+    canvasId = (await (await owner.post('/api/canvases', { name: 'SA004 pilot' })).json()).id
   })
 
   it('reports no binding for a canvas with no repo connected', async () => {
