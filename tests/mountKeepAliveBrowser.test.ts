@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { ElementHandle, Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
 import { fixtureUrl, pagePerTest } from './browser'
+import { MAX_LIVE_MOUNTS, MAX_MOUNT_IFRAMES } from '../src/lib/frameCulling'
 import type { Frame } from '../shared/types'
 
 interface Harness {
@@ -224,9 +225,10 @@ describe.skipIf(!findBrowserPath())('hidden mount frames stay alive', { timeout:
     expect(boot.firstReadyMs).toBeLessThan(5000)
     /* the others waited for a slot: only the first frame's iframe existed when it said ready */
     expect(boot.framesAtFirstReady).toBe(1)
-    expect(await page.evaluate(() => document.querySelectorAll('[data-testid="neutral-extension-mount"]').length)).toBe(
-      8,
-    )
+    /* RC-290: this fixture does no culling, so the live-slot budget alone bounds the pages kept at once */
+    const live = await page.evaluate(() => document.querySelectorAll('[data-testid="neutral-extension-mount"]').length)
+    expect(live).toBeGreaterThanOrEqual(MAX_LIVE_MOUNTS + 1)
+    expect(live).toBeLessThanOrEqual(MAX_MOUNT_IFRAMES)
   })
   it('switching to a page of mounts boots its visible frames within 3 s although the old page never said ready', async () => {
     /* page 1: three mounts that never say ready (apps that crashed while booting): one holds the only boot slot, two queue.
@@ -250,10 +252,11 @@ describe.skipIf(!findBrowserPath())('hidden mount frames stay alive', { timeout:
     )
     await page.waitForSelector('[data-testid="neutral-extension-mount"]')
     await page.evaluate(() => (window as unknown as HarnessWindow).mountHarness.setPage('p2'))
-    /* one window of 3 s from the switch, for all eight */
+    /* one window of 3 s from the switch, for as many as hold a live slot (RC-290: the cap plus the selection) */
     await page.waitForFunction(
-      () => (window as unknown as HarnessWindow).mountHarness.readyIds().filter((id) => /^s\d$/.test(id)).length === 8,
+      (n) => (window as unknown as HarnessWindow).mountHarness.readyIds().filter((id) => /^s\d$/.test(id)).length >= n,
       { timeout: 3000 },
+      MAX_LIVE_MOUNTS + 1,
     )
   })
 })

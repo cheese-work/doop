@@ -643,7 +643,8 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     expect(desktopLiveSlotCount()).toBe(MAX_DESKTOP_LIVE_MOUNTS)
     expect(grantedIds()).toHaveLength(MAX_DESKTOP_LIVE_MOUNTS)
     expect(container.querySelector('[data-testid="slot-k-1"]')?.getAttribute('data-granted')).toBe('false')
-    expect(container.querySelector('[data-testid="slot-k-13"]')?.getAttribute('data-granted')).toBe('true')
+    const last = thirteen.at(-1)
+    expect(container.querySelector(`[data-testid="slot-${last}"]`)?.getAttribute('data-granted')).toBe('true')
 
     /* Unmounting one active frame frees a slot so the evicted frame re-acquires cleanly without ping-pong. */
     await act(async () => {

@@ -555,6 +555,13 @@
           window.wireLog.push({ type: 'captureSnapshot' })
           /* `nosnap`: the capture never answers, as while a heavy screen is still loading (RC-52) */
           if (new URLSearchParams(location.search).has('nosnap')) return
+          /* `dropsnap`: the first capture of this screen in the tab is lost, every later one answers (RC-290) */
+          const params = new URLSearchParams(location.search)
+          const dropKey = 'dropsnap:' + params.get('screen')
+          if (params.has('dropsnap') && !sessionStorage.getItem(dropKey)) {
+            sessionStorage.setItem(dropKey, '1')
+            return
+          }
           /* a 1x1 PNG */
           post({
             type: 'mount:snapshot',
