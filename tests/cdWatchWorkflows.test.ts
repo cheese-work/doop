@@ -2,69 +2,12 @@ import { existsSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 /* CHE-5550 (train S7, plan CHE-5474 C-7). `yaml` is only a transitive dependency, so assert on the text: each
-   check names a property the plan requires of one of the two watchers. The decisions themselves are tested
-   in cdWatch.test.ts. */
+   check names a property the plan requires of the watcher. RC-273 removed the 15-minute freshness watcher
+   (cd-freshness-watch.yml, 307 of 338 runs red); cd-live-revision.yml is the one freshness check (cdLegacyCut.test.ts).
+   The decisions themselves are tested in cdWatch.test.ts. */
 const read = (f: string) => (existsSync(f) ? readFileSync(f, 'utf8') : '')
-const freshness = read('.github/workflows/cd-freshness-watch.yml')
 const live = read('.github/workflows/cd-live-revision.yml')
 const noComments = (s: string) => s.replace(/^\s*#.*$/gm, '')
-
-describe('cd-freshness-watch.yml (C-7.1)', () => {
-  it('exists, is classified scheduled, and fires at :12 :27 :42 :57', () => {
-    expect(freshness).not.toBe('')
-    expect(freshness).toMatch(/^# ci-policy: class=scheduled$/m)
-    expect(freshness).toMatch(/cron: '12,27,42,57 \* \* \* \*'/)
-  })
-
-  it('does not depend on X99 alone: GitHub cron and a finished Image run back up the X99 timer (CHE-9479)', () => {
-    expect(freshness).toMatch(/workflow_run:\s*\n\s*workflows: \['Image'\]\s*\n\s*types: \[completed\]/)
-    expect(freshness).toMatch(/^ {2}workflow_dispatch:$/m)
-    expect(read('deploy/cd/watch-trigger/cd-watch-trigger.sh')).toContain('WORKFLOW=cd-freshness-watch.yml')
-    expect(read('deploy/cd/watch-trigger/cd-watch-trigger.timer')).toContain('OnCalendar=*:05/15')
-  })
-
-  it('is not re-run by the live watcher, which runs on the X99 runner and only repeated the X99 dispatch (RC-148)', () => {
-    expect(noComments(freshness)).not.toContain('CD live revision')
-  })
-
-  it('passes the advisory alarm switch, read from the repo variable (RC-148)', () => {
-    expect(freshness).toMatch(/DOOP_CD_WATCH_ALARM: \$\{\{ vars\.DOOP_CD_WATCH_ALARM \}\}/)
-  })
-
-  it('runs on a GitHub-hosted runner, so a dead deploy runner cannot silence it', () => {
-    expect(freshness).toMatch(/runs-on: ubuntu-24\.04/)
-    expect(noComments(freshness)).not.toMatch(/self-hosted|c00/i)
-  })
-
-  it('has no concurrency group and no PR or push trigger', () => {
-    const body = noComments(freshness)
-    expect(body).not.toContain('concurrency:')
-    expect(body).not.toMatch(/pull_request|push:|merge_group/)
-  })
-
-  it('takes the least token permissions that can dispatch and rerun: actions write, contents read', () => {
-    expect(freshness).toMatch(/permissions:\s*\n\s*contents: read\s*\n\s*actions: write/)
-  })
-
-  it('acts as github-actions[bot] through the workflow token, the identity D2 admits for schedule_backup', () => {
-    expect(freshness).toMatch(/GH_TOKEN: \$\{\{ github\.token \}\}/)
-    expect(noComments(freshness)).not.toMatch(/secrets\./)
-  })
-
-  it('may read the deployment record: deployments read', () => {
-    expect(freshness).toMatch(/permissions:[\s\S]*\n\s*deployments: read/)
-  })
-
-  it('may write the one cd-incident issue and nothing more: issues write (RC-258)', () => {
-    expect(freshness).toMatch(/permissions:[\s\S]*\n\s*issues: write/)
-    expect(noComments(freshness)).not.toMatch(/(contents|pull-requests|deployments): write/)
-  })
-
-  it('reads the switch from the repo variable and runs the decision script', () => {
-    expect(freshness).toMatch(/DOOP_DEPLOY_TRAIN: \$\{\{ vars\.DOOP_DEPLOY_TRAIN \}\}/)
-    expect(freshness).toContain('node scripts/cd-watch.mjs freshness')
-  })
-})
 
 describe('cd-live-revision.yml (C-7.2)', () => {
   it('exists, is classified scheduled, and runs on a schedule only', () => {
@@ -119,14 +62,13 @@ describe('D2 records each confirmed deploy durably (the last successful D2 SHA o
   })
 })
 
-describe('both watchers ship before the switch', () => {
-  it('neither workflow nor the repo turns the train on', () => {
-    for (const wf of [freshness, live]) expect(noComments(wf)).not.toMatch(/DOOP_DEPLOY_TRAIN:\s*['"]?on\b/)
+describe('the watcher ships before the switch', () => {
+  it('the workflow does not turn the train on', () => {
+    expect(noComments(live)).not.toMatch(/DOOP_DEPLOY_TRAIN:\s*['"]?on\b/)
   })
 
-  it('the deploy README names the watchers and makes a green scheduled run of each a precondition of the switch', () => {
+  it('the deploy README names the watcher and makes a green scheduled run of it a precondition of the switch', () => {
     const readme = read('deploy/cd/README.md')
-    expect(readme).toContain('cd-freshness-watch.yml')
     expect(readme).toContain('cd-live-revision.yml')
     expect(readme).toMatch(/before .*DOOP_DEPLOY_TRAIN.*on/is)
   })

@@ -1320,14 +1320,16 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   - `.github/workflows/cd-deploy.yml` - D2, the only workflow that deploys to C00: schedule (3 a day) and
     dispatch, off unless repo variable `DOOP_DEPLOY_TRAIN` is `on`; the suspension marker (a file on the C00 host) is written
     only by `scripts/deploy-marker.mjs`. See `deploy/cd/README.md`.
-  - `.github/workflows/cd-deploy.yml` mode `lift` (the `lift` job) - S3b, the audited lift: dispatch only (`mode=lift`, `decision_id`), allowlisted dispatcher,
-    C00 runner under the deploy lock. Writes `clear:*` only for an approved `doop.deploy_lift` Multica decision whose
-    `marker_value` equals the standing marker, with quiescence and `/healthz` proven and the decision and marker
-    re-read before the write; evidence in `lift-evidence.json`. Logic in `scripts/deploy-lift.mjs`
-    (`c00.sh lift` supplies the C00 facts). Never touches `DOOP_DEPLOY_TRAIN`.
-  - `.github/workflows/cd-freshness-watch.yml` and `cd-live-revision.yml` - the two D2 watchers (every 15 min):
-    a backup `schedule_backup` dispatch when D2 is 45 min late (alarm at 90 min), and a check that C00's
-    `/healthz` `revision` is not behind the last successful D2 SHA. Both idle while `DOOP_DEPLOY_TRAIN` is not `on`.
+  - `.github/workflows/cd-deploy.yml` mode `lift` (jobs `lift-request`, `lift-marker`, `lift-admit` and `lift`) - S3b, the audited lift: dispatch only (`mode=lift`), allowlisted dispatcher (admitted before anything waits).
+    Cheese approves with one native Approve click (RC-273): `lift-marker` captures the marker on C00 (read only), hosted
+    `lift-admit` waits in GitHub environment `doop-lift` (required reviewer) and reads the run's approvals back
+    (`deploy-lift.mjs approve`), then the C00 job, under the deploy lock, writes `clear:*` only when the marker is
+    exactly the captured one, with quiescence and `/healthz` proven
+    and the marker re-read before the write; evidence in `lift-evidence.json`. Logic in `scripts/deploy-lift.mjs`
+    (`c00.sh lift` supplies the C00 facts). No Multica server. Never touches `DOOP_DEPLOY_TRAIN`.
+  - `.github/workflows/cd-live-revision.yml` - the D2 watcher (every 15 min; the freshness backup watcher was
+    removed by RC-273): a check that C00's
+    `/healthz` `revision` is not behind the last successful D2 SHA. It idles while `DOOP_DEPLOY_TRAIN` is not `on`.
     Logic in `scripts/cd-watch.mjs`; `/healthz` reads the commit baked into the image (`server/revision.ts`).
     The last successful D2 SHA is read from a GitHub deployment (environment `c00-doop`) that D2's evidence job
     writes on each confirmed deploy (typed JSON booleans, read back), reconciled with the D2 runs newer than the
