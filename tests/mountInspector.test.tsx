@@ -28,6 +28,7 @@ import {
   type MountNode,
 } from '../src/lib/neutralMountBridge'
 import { useStore } from '../src/lib/store'
+import { createMountFollow } from '../src/lib/mountFollow'
 import type { Canvas } from '../shared/types'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -206,6 +207,98 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
       post.mockClear()
       expect(applyMountSource('f1', 'first line\nedited\nthird line')).toBe(false)
       expect(post).not.toHaveBeenCalled()
+    } finally {
+      useStore.setState({ canvas })
+    }
+  })
+
+  const sentTypes = () => post.mock.calls.map(([msg]) => (msg as { type: string }).type)
+
+  it('RC-199: a code Reset keeps the mount ready with its session, live edits and capabilities, and Follow still applies a claimed peer', async () => {
+    const OPEN = '{"open":true,"claimed":false}'
+    const CLAIMED = '{"open":true,"claimed":true}'
+    const st = useStore.getState().mountFrames.f1!
+    useStore.getState().patchMountFrame('f1', {
+      capabilities: ['session', 'playback', 'viewportCrop'],
+      session: OPEN,
+      liveEdited: true,
+      source: { ...st.source!, modified: true },
+    })
+    const follow = createMountFollow({ toMount: (f, s) => toMount.push([f, s]), toRoom: () => {} })
+    const toMount: [string, string | null][] = []
+    const peer = (session: string) => ({
+      a: { clientId: 'a', name: 'a', color: '#000', kind: 'user' as const, mountSessions: { f1: session } },
+    })
+    let prev = { following: null as string | null, mountFrames: {}, presences: {}, roomJoin: 0 }
+    const go = (patch: Partial<typeof prev>) => {
+      const next = { ...prev, ...patch }
+      follow.step(next as never, prev as never)
+      prev = next
+    }
+    go({ roomJoin: 1, presences: peer(OPEN), mountFrames: { ...useStore.getState().mountFrames } })
+    go({ following: 'a' })
+
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <TestInspector />
+        </TooltipProvider>,
+      )
+    })
+    click(container.querySelector('[data-testid="mount-tab-code"]'))
+    click(container.querySelector('[data-testid="mount-source-reset"]'))
+    post.mockClear()
+    click(container.querySelector('[data-testid="mount-source-reset-confirm"]'))
+    /* the mount drops its draft in place: no reload is announced, so nothing the page knows about it is thrown away */
+    expect(sentTypes()).toEqual(['host:reset', 'host:requestSource'])
+    const after = useStore.getState().mountFrames.f1!
+    expect(after).toMatchObject({
+      ready: true,
+      session: OPEN,
+      liveEdited: true,
+      capabilities: ['session', 'playback', 'viewportCrop'],
+    })
+
+    go({ mountFrames: { ...useStore.getState().mountFrames } })
+    go({ presences: peer(CLAIMED) })
+    expect(toMount.at(-1)).toEqual(['f1', CLAIMED])
+  })
+
+  it('RC-199: a Reset confirmation sends nothing once the visitor can no longer edit or the open file changed', async () => {
+    const canvas = useStore.getState().canvas
+    const st = useStore.getState().mountFrames.f1!
+    useStore.getState().patchMountFrame('f1', { source: { ...st.source!, modified: true } })
+    try {
+      await act(async () => {
+        root.render(
+          <TooltipProvider>
+            <TestInspector />
+          </TooltipProvider>,
+        )
+      })
+      click(container.querySelector('[data-testid="mount-tab-code"]'))
+      click(container.querySelector('[data-testid="mount-source-reset"]'))
+      expect(container.querySelector('[data-testid="mount-source-reset-confirm"]')).not.toBeNull()
+      post.mockClear()
+      /* downgraded to viewer while the confirmation is open */
+      act(() => useStore.setState({ canvas: { ...canvas!, role: 'view' } } as never))
+      const confirm = container.querySelector('[data-testid="mount-source-reset-confirm"]')
+      if (confirm) click(confirm)
+      expect(sentTypes()).not.toContain('host:reset')
+
+      /* editor again, but another file opened under the confirmation */
+      act(() => useStore.setState({ canvas }))
+      click(container.querySelector('[data-testid="mount-source-reset"]'))
+      expect(container.querySelector('[data-testid="mount-source-reset-confirm"]')).not.toBeNull()
+      act(() =>
+        useStore.getState().patchMountFrame('f1', {
+          source: { ...st.source!, filePath: 'src/Other.txt', sha256: 'sha-other', modified: true },
+        }),
+      )
+      post.mockClear()
+      const stale = container.querySelector('[data-testid="mount-source-reset-confirm"]')
+      if (stale) click(stale)
+      expect(sentTypes()).not.toContain('host:reset')
     } finally {
       useStore.setState({ canvas })
     }
