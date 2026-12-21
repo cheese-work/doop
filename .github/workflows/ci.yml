@@ -27,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # RC-179: the title ends with exactly one ` [squash]` or ` [merge]`, so the merger never guesses the strategy.
-      # Same trust shape as the Changelog line below: the base SHA's checker, the live title read as data (an edit
+      # Same trust shape as the changelog guard below: the base SHA's checker, the live title read as data (an edit
       # or a re-run is judged on the title that will merge), and the PR's own copy only while the base has none.
       - name: PR title merge strategy
         env:
