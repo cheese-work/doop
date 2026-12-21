@@ -1,4 +1,14 @@
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { createPortal } from 'react-dom'
 import type { CommentAnnotation, ElementComment, Frame, SourceRef } from '../../shared/types'
 import { canCommentOpenCanvas, canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
@@ -57,14 +67,17 @@ import {
   NeutralMountFrame,
   getMountBackdropUrl,
   useMountDetection,
+  useMountServerSnapshot,
 } from './NeutralMountFrame'
 import { SameScreenChip, SameScreenOutline } from './SameScreen'
 import { isTypingTarget } from '../lib/keys'
 import {
   captureMountSnapshot,
   getMountSnapshotUrl,
-  mountSnapshotKey,
+  mountMissing,
+  mountSnapshotsVersion,
   resumeMountFrame,
+  subscribeMountSnapshots,
   suspendMountFrame,
 } from '../lib/mountKeepAlive'
 import { useMountBootSlot } from '../lib/useMountBootSlot'
@@ -408,19 +421,21 @@ export const FrameView = memo(function FrameView({
   const keepMount = mounted || selected || (hidden && lastVisibleMount)
   /* eight Wasm mounts must not all boot at once: a frame renders its iframe when it has a boot slot */
   const mountSlot = useMountBootSlot(frame, !!mountUrl && keepMount, selected, hidden)
-  /* a frame released from the keep-alive pool shows its last snapshot until its page has loaded again */
-  const [mountLoaded, setMountLoaded] = useState(false)
-  const [released] = useState(() => ({ url: getMountSnapshotUrl(frame.id), key: mountSnapshotKey(frame.id) }))
-  /* a build or a Refresh makes that picture the old page's: it goes, and the new page shows its own loading */
-  const releasedSnapshot = released.key === mountSnapshotKey(frame.id) ? released.url : null
+  /* RC-290: the frame's picture (its last snapshot, else the server's) stands in while it holds no iframe and covers a
+     booting page until it says ready, so opening, loading and eviction never show a blank frame. A build or a Refresh
+     makes that picture the old page's: it goes, and the new page shows its own loading. */
+  useSyncExternalStore(subscribeMountSnapshots, mountSnapshotsVersion)
   const snapshotUrl = getMountSnapshotUrl(frame.id)
-  /* a picture of the page once it is up, for the day it is culled or released */
+  const missing = mountUrl ? mountMissing(frame.id) : null
+  useMountServerSnapshot(frame.id, snapshotUrl ? null : mountUrl)
+  /* a picture of the page once it is up, and again when it is let go (deselected, or out of Hand), so a culled frame
+     shows the page as it was last seen */
   const mountReady = useStore((s) => s.mountFrames[frame.id]?.ready ?? false)
   useEffect(() => {
     if (!mountReady) return
     const t = setTimeout(() => captureMountSnapshot(frame.id), 600)
     return () => clearTimeout(t)
-  }, [mountReady, frame.id])
+  }, [mountReady, frame.id, selected, mountInteract])
   /* hide pauses the live page, show resumes it; the iframe itself is never touched */
   const wasHidden = useRef(hidden)
   useEffect(() => {
@@ -2430,57 +2445,62 @@ export const FrameView = memo(function FrameView({
           >
             {/* Compose PNG preview surface + normalized bounds hit-test overlay (keeps HTML iframe untouched) */}
             {mountUrl ? (
-              <div data-testid="mount-surface" className="relative size-full">
-                {keepMount && mountSlot ? (
-                  <>
-                    <NeutralMountFrame
-                      key={mountUrl}
-                      frameId={frame.id}
-                      url={mountUrl}
-                      title={frame.name}
-                      x={frame.x}
-                      y={frame.y}
-                      width={frame.width}
-                      height={frame.height}
-                      layoutZoom={layoutZoom}
-                      selected={selected}
-                      hidden={hidden}
-                      cropEnabled={!frame.rotation}
-                      onLoad={() => setMountLoaded(true)}
-                    />
-                    {!mountLoaded && releasedSnapshot && (
-                      <img
-                        data-testid="mount-snapshot"
-                        src={releasedSnapshot}
-                        alt=""
-                        draggable={false}
-                        className="pointer-events-none absolute inset-0 size-full select-none object-fill"
-                      />
-                    )}
-                  </>
-                ) : snapshotUrl ? (
-                  /* not booted (culled, or waiting for a boot slot): the last picture of the page, never a shimmer */
+              <div data-testid="mount-surface" data-mount-surface={frame.id} className="relative size-full">
+                {keepMount && mountSlot && (
+                  <NeutralMountFrame
+                    key={mountUrl}
+                    frameId={frame.id}
+                    url={mountUrl}
+                    title={frame.name}
+                    x={frame.x}
+                    y={frame.y}
+                    width={frame.width}
+                    height={frame.height}
+                    layoutZoom={layoutZoom}
+                    selected={selected}
+                    hidden={hidden}
+                    cropEnabled={!frame.rotation}
+                  />
+                )}
+                {/* the last picture of the page, never a shimmer: in place of a culled frame or one waiting for a boot
+                    slot, and over a booting page until it says ready. One element, kept (hidden) under a live page,
+                    so a frame that boots or is culled shows a picture already decoded, never a flash (RC-290). */}
+                {snapshotUrl && (
                   <img
                     data-testid="mount-snapshot"
                     src={snapshotUrl}
                     alt=""
                     draggable={false}
-                    className="pointer-events-none size-full select-none object-fill"
-                  />
-                ) : (
-                  <>
-                    <div data-testid="mount-loading" className="size-full animate-pulse bg-sub" />
-                    {getMountBackdropUrl(frame.id, mountUrl) && (
-                      <img
-                        data-testid="mount-backdrop"
-                        src={getMountBackdropUrl(frame.id, mountUrl)!}
-                        alt=""
-                        draggable={false}
-                        className="pointer-events-none absolute inset-0 z-[1] size-full select-none object-fill"
-                      />
+                    className={cn(
+                      'pointer-events-none absolute inset-0 z-[4] size-full select-none object-fill',
+                      keepMount && mountSlot && mountReady && 'invisible',
                     )}
-                  </>
+                  />
                 )}
+                {!(keepMount && mountSlot) &&
+                  !snapshotUrl &&
+                  (missing ? (
+                    /* RC-290: no build, or a page that never said ready: say so, never a grey box that looks like loading */
+                    <div
+                      data-mount-missing={missing}
+                      className="grid size-full place-items-center bg-sub p-4 text-center text-caption text-ink-soft"
+                    >
+                      {missing === 'unpublished' ? 'Build missing' : 'Preview did not load'} · {frame.name}
+                    </div>
+                  ) : (
+                    <>
+                      <div data-testid="mount-loading" className="size-full animate-pulse bg-sub" />
+                      {getMountBackdropUrl(frame.id, mountUrl) && (
+                        <img
+                          data-testid="mount-backdrop"
+                          src={getMountBackdropUrl(frame.id, mountUrl)!}
+                          alt=""
+                          draggable={false}
+                          className="pointer-events-none absolute inset-0 z-[1] size-full select-none object-fill"
+                        />
+                      )}
+                    </>
+                  ))}
                 <PixelGrid layoutZoom={layoutZoom} />
               </div>
             ) : externalFrame ? (

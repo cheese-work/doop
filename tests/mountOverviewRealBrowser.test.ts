@@ -1,0 +1,99 @@
+import { appendFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import type { Page } from 'puppeteer-core'
+import { findBrowserPath } from '../server/screenshot'
+import { pagePerTest } from './browser'
+import { prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
+import { focus, journeyFrames, settled, surfaces, watch } from './mountOverview'
+
+/* RC-290 on the real SA004 Compose build: `DOOP_RC290_MOUNT_UPSTREAM` is an erus `serve.mjs` with SA004 published as
+   `sa004/<DOOP_RC290_MOUNT_BRANCH>` (default cooper-rc-279-sa004-preview). Skipped without one, as in CI. */
+const UPSTREAM = process.env.DOOP_RC290_MOUNT_UPSTREAM?.trim()
+const BRANCH = process.env.DOOP_RC290_MOUNT_BRANCH?.trim() || 'cooper-rc-279-sa004-preview'
+
+const percentile = (xs: number[], p: number) =>
+  [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * p))]!
+
+describe.skipIf(!UPSTREAM || !findBrowserPath())('RC-290 real SA004 Compose journey', () => {
+  const pages = pagePerTest()
+
+  for (const count of [5, 17, 25]) {
+    it(`${count} frames: pictures at the opening zoom, live and tappable at 40%, no blank or lost context round trip`, async () => {
+      const page: Page = await pages.open()
+      page.setDefaultTimeout(30_000)
+      await page.setViewport({ width: 1440, height: 900 })
+      const lost: string[] = []
+      page.on('console', (m) => {
+        if (/too many active webgl contexts|context lost|contextlost/i.test(m.text())) lost.push(m.text())
+      })
+      await prepareCanvasPage(page, {}, {}, UPSTREAM)
+      const t0 = Date.now()
+      await showCanvasPage(
+        page,
+        journeyFrames(count, (s) => `/api/mounts/apps/sa004/${BRANCH}/?screen=Sa004${s}`),
+      )
+      const opening = await page.evaluate(() => window.canvasPageHarness.viewport())
+      const pictures = await settled(page, 120_000)
+      const report: Record<string, unknown> = { count, openingZoom: opening.zoom, allPicturesMs: Date.now() - t0 }
+      /* control: the same pan over pictures only, so the live numbers below can be read against this machine */
+      const control = [
+        ...(await page.evaluate(() => window.canvasPageHarness.pan(-4, 60))),
+        ...(await page.evaluate(() => window.canvasPageHarness.pan(4, 60))),
+      ]
+      await page.evaluate((v) => window.canvasPageHarness.setViewport(v.x, v.y, v.zoom), opening)
+
+      await focus(page, 'Home', 0.4)
+      const t40 = Date.now()
+      const at40 = await watch(page, 1_500)
+      const liveMs = await settled(page, 30_000, ['live', 'picture'])
+      await page.waitForFunction(() => window.canvasPageHarness.readyMounts().includes('Home'), { timeout: 30_000 })
+      const homeLiveMs = Date.now() - t40
+      /* the tap and the pan run once every live page on screen has booted: steady state, not boot contention */
+      let allLiveMs: number | null = null
+      for (let i = 0; i < 600 && allLiveMs === null; i++) {
+        if ((await surfaces(page)).every((x) => !x.iframe || x.state === 'live')) allLiveMs = Date.now() - t40
+        else await new Promise((r) => setTimeout(r, 100))
+      }
+      /* first tap on the focused live screen: the frame and a layer inside it are picked */
+      const b = (await (await page.$('[data-mount-surface="Home"]'))!.boundingBox())!
+      const tapAt = Date.now()
+      await page.mouse.click(b.x + b.width / 2, b.y + b.height * 0.45)
+      await page.waitForFunction(() => window.canvasPageHarness.selectedFrameId() === 'Home', { timeout: 5_000 })
+      const tapMs = Date.now() - tapAt
+      await page
+        .waitForFunction(() => !!window.canvasPageHarness.mountSelection('Home'), { timeout: 5_000 })
+        .catch(() => {})
+      const layer = await page.evaluate(() => window.canvasPageHarness.mountSelection('Home'))
+      const gaps = await page.evaluate(() => window.canvasPageHarness.pan(-12, 90))
+      const panBack = await page.evaluate(() => window.canvasPageHarness.pan(12, 90))
+      await focus(page, 'Home', 1)
+      const at100 = await watch(page, 2_000)
+      await focus(page, 'Home', 4)
+      const at400 = await watch(page, 2_000)
+      await page.evaluate((v) => window.canvasPageHarness.setViewport(v.x, v.y, v.zoom), opening)
+      const back = await watch(page, 2_500)
+      const all = [...gaps, ...panBack]
+      Object.assign(report, {
+        picturesSettledMs: pictures,
+        noBlankAt40Ms: liveMs,
+        homeLiveMs,
+        allLiveMs,
+        controlPanP50: Math.round(percentile(control, 0.5) * 10) / 10,
+        controlPanP95: Math.round(percentile(control, 0.95) * 10) / 10,
+        tapMs,
+        layer,
+        panP50: Math.round(percentile(all, 0.5) * 10) / 10,
+        panP95: Math.round(percentile(all, 0.95) * 10) / 10,
+        blank: { at40: at40.blankIds, at100: at100.blankIds, at400: at400.blankIds, back: back.blankIds },
+        maxIframes: Math.max(at40.maxIframes, at100.maxIframes, at400.maxIframes, back.maxIframes),
+        lostContexts: lost.length,
+      })
+      /* DOOP_RC290_REPORT names a file each case appends its measurements to, as one JSON line */
+      if (process.env.DOOP_RC290_REPORT) appendFileSync(process.env.DOOP_RC290_REPORT, `${JSON.stringify(report)}\n`)
+      expect(report.blank).toEqual({ at40: [], at100: [], at400: [], back: [] })
+      expect(report.maxIframes).toBeLessThanOrEqual(13)
+      expect(lost).toEqual([])
+      expect(layer).not.toBeNull()
+    }, 300_000)
+  }
+})
