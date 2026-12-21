@@ -1172,10 +1172,13 @@ export function requestMountSource(frameId: string, target: { nodeId?: string; f
   latestSourceReq.set(frameId, reqId)
   sendToMount(frameId, { type: 'host:requestSource', reqId, ...target })
 }
-/** reqId → what was asked, and the tree revision it was asked at, so an answer can be matched to its node */
+/**
+ * reqId → what was asked, and the tree revision it was asked at, so an answer can be matched to its node; `undone` once a stack
+ * Undo of its node was sent after it, which the mount applies after it
+ */
 const pending = new Map<
   string,
-  { frameId: string; nodeId: string; key: string; value: string | number; revision: number }
+  { frameId: string; nodeId: string; key: string; value: string | number; revision: number; undone?: true }
 >()
 /** reqId → the source text that was sent, so `mount:sourceApplied` can confirm exactly it */
 const pendingSource = new Map<string, { frameId: string; filePath: string; content: string }>()
@@ -1903,7 +1906,11 @@ export function undoMountStack(frameId: string, nodeId: string): boolean {
   const node = stackEditTarget(frameId, nodeId)
   if (!node?.stackUndo) return false
   optimisticStacks.delete(`${frameId}:${nodeId}`)
-  return sendStackEdit(frameId, { type: 'host:undoStack', nodeId })
+  if (!sendStackEdit(frameId, { type: 'host:undoStack', nodeId })) return false
+  /* an edit the mount has not acknowledged yet is applied before this Undo, which may take it back without a new tree (a frame
+     that ends as it was is not sent again): its late acknowledgement must not show its value */
+  for (const asked of pending.values()) if (asked.frameId === frameId && asked.nodeId === nodeId) asked.undone = true
+  return true
 }
 
 /**
@@ -2303,9 +2310,12 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
     case 'mount:propApplied': {
       const asked = pending.get(msg.reqId)
       pending.delete(msg.reqId)
-      /* the value the mount stored; a tree that came after the request already shows it or something newer (an Undo), so it wins */
+      /* the value the mount stored; a tree that came after the request already shows it or something newer (an Undo), so it wins,
+         and so does an Undo sent after it, tree or no tree */
       const nodes =
-        asked && st.revision > asked.revision ? st.nodes : withPropValue(st.nodes, msg.nodeId, msg.key, msg.value)
+        asked && (asked.undone || st.revision > asked.revision)
+          ? st.nodes
+          : withPropValue(st.nodes, msg.nodeId, msg.key, msg.value)
       /* the mount confirmed this value: only now may a draft of exactly it go */
       useMountDrafts.getState().clearDraft(frameId, msg.nodeId, msg.key, String(asked?.value ?? msg.value))
       store.patchMountFrame(frameId, {
