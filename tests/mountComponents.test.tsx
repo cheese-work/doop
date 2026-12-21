@@ -338,6 +338,40 @@ describe('CHE-12418 Components used panel, drill-in & pop-out', () => {
     expect(mountEditRefusal(node('card-body'), 'padding', null)?.ownership).toBe('SHARED_COMPONENT')
   })
 
+  /* RC-293 P1: the editableProps cap must never widen a restricted list into "everything" ([] means unrestricted) */
+  const drillWith = (editableProps: unknown[] | undefined) => {
+    const { editableProps: _omit, ...rest } = RAW_COMPONENTS[0]!
+    const raw = editableProps === undefined ? rest : { ...rest, editableProps }
+    applyMountMessage('f1', parseMountMessage({ protocol: MOUNT_PROTOCOL, type: 'mount:state', components: [raw] })!)
+    act(() => {
+      useStore.getState().patchMountFrame('f1', { componentId: 'card', refusal: null })
+    })
+  }
+
+  it('refuses every shared edit when the exposed property sits past the 200-entry cap', () => {
+    drillWith([...Array.from({ length: 200 }, () => ''), 'padding'])
+    expect(setMountProp('f1', 'card-title', 'opacity', 0.5)).not.toBeNull()
+    expect(setMountProp('f1', 'card-title', 'padding', 12)).not.toBeNull()
+    expect(sent().some((m) => m.type === 'host:setProp')).toBe(false)
+  })
+
+  it('still allows the exposed property in the 200th slot and only that one (control)', () => {
+    drillWith([...Array.from({ length: 199 }, () => ''), 'padding'])
+    expect(setMountProp('f1', 'card-title', 'opacity', 0.5)?.reason).toContain('does not expose')
+    expect(setMountProp('f1', 'card-title', 'padding', 12)).toBeNull()
+    expect(sent().filter((m) => m.type === 'host:setProp')).toEqual([
+      expect.objectContaining({ nodeId: 'card-title', key: 'padding', shared: true, componentId: 'card' }),
+    ])
+  })
+
+  it('keeps an omitted or explicitly empty editableProps list as "all editable props"', () => {
+    for (const editableProps of [undefined, []]) {
+      drillWith(editableProps)
+      expect(useStore.getState().mountFrames.f1!.components[0]?.editableProps).toEqual([])
+      expect(setMountProp('f1', 'card-title', 'opacity', 0.5)).toBeNull()
+    }
+  })
+
   it('Design properties are enabled in the drill-in and a LOCAL edit carries no shared flag', async () => {
     act(() => {
       useStore.getState().patchMountFrame('f1', { componentId: 'card' })
