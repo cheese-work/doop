@@ -4,7 +4,7 @@
    enough on screen to read, and among the nearest few get an iframe; the rest
    keep their box and show the stored preview image. */
 
-type Box = { id: string; x: number; y: number; width: number; height: number }
+type Box = { id: string; x: number; y: number; width: number; height: number; hidden?: boolean }
 
 /** How far past the stage edge a frame still mounts, in stage sizes: a pan
  *  reveals a loaded frame, not a blank one. */
@@ -23,13 +23,17 @@ export const MAX_LIVE_FRAMES = 24
  *  (Cheese, 21 Dec: no white flash or WebGL thrash at 50%). Every other mount on screen shows its picture. */
 export const MAX_LIVE_MOUNTS = 4
 
-/** At most this many mount frames too small to read live boot at once only to have their picture taken (RC-290). */
+/** At most this many mount frames with no picture yet boot at once only to have it taken (RC-290): those too small to
+ *  read live, and those past MAX_LIVE_MOUNTS, so every frame on screen gets its picture in turn. */
 export const PREVIEW_BOOTS = 2
+
+/** The most mount iframes culling ever keeps: the live ones, the picture boots and the focused frame. */
+export const MAX_MOUNT_IFRAMES = MAX_LIVE_MOUNTS + PREVIEW_BOOTS + 1
 
 export interface MountCulling {
   /** the frames that are mounts: they count against MAX_LIVE_MOUNTS instead of MAX_LIVE_FRAMES */
   mounts?: ReadonlySet<string>
-  /** mounts with no picture yet: near but too small to read, they boot (PREVIEW_BOOTS at a time) to have one taken */
+  /** mounts with no picture yet: near but not live, they boot (PREVIEW_BOOTS at a time) to have one taken */
   needPicture?: ReadonlySet<string>
 }
 
@@ -61,7 +65,8 @@ export function framesToMount(
       left + f.width * viewport.zoom > -mx &&
       top < stage.height + my &&
       top + f.height * viewport.zoom > -my
-    if (keep.has(f.id) || !near) {
+    /* a hidden frame draws nothing: it takes no live or picture slot from a frame on screen */
+    if (keep.has(f.id) || !near || f.hidden) {
       if (keep.has(f.id)) mounted.add(f.id)
       continue
     }
@@ -74,8 +79,9 @@ export function framesToMount(
   const nearest = (list: { id: string; dist: number }[], n: number) =>
     list.sort((a, b) => a.dist - b.dist).slice(0, Math.max(0, n))
   for (const c of nearest(candidates, MAX_LIVE_FRAMES)) mounted.add(c.id)
-  const liveMounts = nearest(live, MAX_LIVE_MOUNTS)
-  for (const c of liveMounts) mounted.add(c.id)
-  for (const c of nearest(previews, Math.min(PREVIEW_BOOTS, MAX_LIVE_MOUNTS - liveMounts.length))) mounted.add(c.id)
+  for (const c of nearest(live, MAX_LIVE_MOUNTS)) mounted.add(c.id)
+  /* readable mounts past the cap with no picture yet join the picture boots, so they rotate through their own slots */
+  previews.push(...live.slice(MAX_LIVE_MOUNTS).filter((c) => needPicture?.has(c.id)))
+  for (const c of nearest(previews, PREVIEW_BOOTS)) mounted.add(c.id)
   return mounted
 }

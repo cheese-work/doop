@@ -416,9 +416,11 @@ export const FrameView = memo(function FrameView({
   })
   const keepIframe = !externalFrame && !mountUrl && (mounted || everEdited)
   /* A hidden frame keeps only an iframe that was live when it was hidden, even if culling changes. */
-  const [lastVisibleMount, setLastVisibleMount] = useState(mounted || selected)
-  if (!hidden && lastVisibleMount !== (mounted || selected)) setLastVisibleMount(mounted || selected)
-  const keepMount = mounted || selected || (hidden && lastVisibleMount)
+  /* of a multi-selection only the focused frame passes culling's cap: a select-all must not boot every page (RC-290) */
+  const focused = useStore((s) => s.selectedId === frame.id)
+  const [lastVisibleMount, setLastVisibleMount] = useState(mounted || focused)
+  if (!hidden && lastVisibleMount !== (mounted || focused)) setLastVisibleMount(mounted || focused)
+  const keepMount = mounted || focused || (hidden && lastVisibleMount)
   /* eight Wasm mounts must not all boot at once: a frame renders its iframe when it has a boot slot */
   const mountSlot = useMountBootSlot(frame, !!mountUrl && keepMount, selected, hidden)
   /* RC-290: the frame's picture (its last snapshot, else the server's) stands in while it holds no iframe and covers a

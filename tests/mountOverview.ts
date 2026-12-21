@@ -80,16 +80,20 @@ export function surfaces(page: Page): Promise<{ id: string; state: SurfaceState;
 
 export const liveIframes = (page: Page) => page.$$eval('[data-mount-surface] iframe', (els) => els.length)
 
-/** Sample the surfaces every 50 ms for `ms`, and report the worst moment: blanks on screen and live iframes. */
+/** Sample the surfaces every 50 ms for `ms` (or until `done` settles), and report the worst moment: blanks on screen
+ *  and live iframes. */
 export async function watch(
   page: Page,
   ms: number,
+  done?: Promise<unknown>,
 ): Promise<{ maxBlank: number; maxIframes: number; blankIds: string[] }> {
   let maxBlank = 0
   let maxIframes = 0
   const blankIds = new Set<string>()
   const end = Date.now() + ms
-  while (Date.now() < end) {
+  let finished = false
+  void done?.finally(() => (finished = true))
+  while (Date.now() < end && !finished) {
     const s = await surfaces(page)
     const blank = s.filter((x) => x.state === 'blank')
     for (const b of blank) blankIds.add(b.id)

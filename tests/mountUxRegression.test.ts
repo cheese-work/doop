@@ -16,7 +16,7 @@ import {
   type MountStackItem,
 } from '../src/lib/neutralMountBridge'
 import { useStore } from '../src/lib/store'
-import { MAX_LIVE_MOUNTS } from '../src/lib/frameCulling'
+import { MAX_MOUNT_IFRAMES } from '../src/lib/frameCulling'
 import {
   MAX_DESKTOP_LIVE_MOUNTS,
   acquireDesktopLiveSlot,
@@ -276,9 +276,9 @@ describe('mount UX regression suite', () => {
     )
   })
 
-  it('strictly enforces MAX_DESKTOP_LIVE_MOUNTS (the culled-in mounts plus the selection) via LRU eviction', () => {
+  it('strictly enforces MAX_DESKTOP_LIVE_MOUNTS (every mount culling keeps) via LRU eviction', () => {
     const n = MAX_DESKTOP_LIVE_MOUNTS
-    expect(n).toBe(MAX_LIVE_MOUNTS + 1)
+    expect(n).toBe(MAX_MOUNT_IFRAMES)
     resetDesktopLiveSlotsForTests()
     for (let i = 1; i <= n; i++) {
       expect(acquireDesktopLiveSlot(`frame-${i}`, true)).toBe(true)

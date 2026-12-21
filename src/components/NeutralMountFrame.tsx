@@ -43,7 +43,7 @@ import {
   withBuildId,
 } from '../lib/mountBuild'
 import { getMountSnapshotUrl, markMountMissing, mountRevOf, setMountSnapshot } from '../lib/mountKeepAlive'
-import { MAX_LIVE_MOUNTS } from '../lib/frameCulling'
+import { MAX_MOUNT_IFRAMES } from '../lib/frameCulling'
 import { cn } from '@/lib/utils'
 import { useT } from '../lib/i18n'
 import { MOUNT_LOADING, mountLoadPhase, type MountLoadPhase } from '../lib/mountLoading'
@@ -797,8 +797,8 @@ export function useMountDetection(frameId: string, html: string): string | null 
   return url
 }
 
-/** The culled-in mounts plus the selection (frameCulling), so no frame culling keeps is left without its live page */
-export const MAX_DESKTOP_LIVE_MOUNTS = MAX_LIVE_MOUNTS + 1
+/** Every mount culling keeps (frameCulling: live, picture boots, focus), so none is left without its live page */
+export const MAX_DESKTOP_LIVE_MOUNTS = MAX_MOUNT_IFRAMES
 const desktopLiveSlots = new Map<string, number>()
 const desktopLiveListeners = new Set<() => void>()
 let desktopLiveSeq = 0
@@ -1271,7 +1271,7 @@ export function NeutralMountFrame({
      mount supports it, else by high-DPI server crop tiles (`useStaticZoomTile`). */
 
   /* Acquire a serialized cold-mount slot only when no static server snapshot is available. */
-  const needsColdSlot = register && !staticPending && !backdropUrl && !selected && !interact
+  const needsColdSlot = register && constrainedWebKit && !staticPending && !backdropUrl && !selected && !interact
   const [coldSlotKey, setColdSlotKey] = useState<string | null>(null)
   useEffect(() => {
     if (!needsColdSlot) return
@@ -1304,12 +1304,12 @@ export function NeutralMountFrame({
     register && !isHidden && !constrainedWebKit,
     selected,
   )
+  /* on desktop the live-slot budget is the only way to a live page, for a selected frame too (RC-290) */
   const keepLiveIframe =
     !register ||
     desktopLiveGranted ||
-    (constrainedWebKit && interact && selected) ||
-    (selected && allowSelectedIframe) ||
-    (!backdropUrl && coldSlotGranted)
+    (constrainedWebKit &&
+      ((interact && selected) || (selected && allowSelectedIframe) || (!backdropUrl && coldSlotGranted)))
 
   /* Retry host:requestTree shortly after mount boot if nodes are still empty (e.g. after switching canvases/tabs
      when Wasm finishes booting after iframe.onLoad), so Layers never gets stuck showing "empty frame". */

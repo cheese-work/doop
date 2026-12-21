@@ -11,6 +11,7 @@ declare global {
       /** each frame's id, x and width as the store holds them */
       frames: () => { id: string; x: number; width: number }[]
       selectedFrameId: () => string | null
+      selectedFrameIds: () => string[]
       setViewport: (x: number, y: number, zoom: number) => void
       viewport: () => { x: number; y: number; zoom: number }
       /** the layer selected inside mount frame `id`, or null */

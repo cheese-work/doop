@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_LIVE_MOUNTS, PREVIEW_BOOTS, framesToMount } from '../src/lib/frameCulling.ts'
+import { MAX_LIVE_MOUNTS, MAX_MOUNT_IFRAMES, PREVIEW_BOOTS, framesToMount } from '../src/lib/frameCulling.ts'
 
 const stage = { width: 400, height: 800 }
 const frame = (id: string, x: number, y = 0, width = 2200, height = 5500) => ({ id, x, y, width, height })
@@ -110,6 +110,38 @@ describe('framesToMount with mounts (RC-290)', () => {
     expect(ids.size).toBe(PREVIEW_BOOTS)
     expect([...ids].every((id) => needPicture.has(id))).toBe(true)
     expect(framesToMount(phones(25), { x: 100, y: 50, zoom: 0.12 }, big, new Set(), { mounts: all(25) }).size).toBe(0)
+  })
+
+  it('rotates readable mounts past the cap through the picture boots until every near one has a picture', () => {
+    /* ReviewMan, RC-290 @ d99ad051: straight to 50% before any picture, the frames past the 4 live ones stayed blank */
+    const view = { x: 0, y: 0, zoom: 0.5 }
+    const need = new Set(all(25))
+    const live = framesToMount(phones(25), view, big, new Set(), { mounts: all(25) })
+    let rounds = 0
+    for (;;) {
+      const ids = framesToMount(phones(25), view, big, new Set(), { mounts: all(25), needPicture: need })
+      expect(ids.size).toBeLessThanOrEqual(MAX_MOUNT_IFRAMES - 1)
+      const boots = [...ids].filter((id) => !live.has(id))
+      if (!boots.length) break
+      expect(boots.length).toBeLessThanOrEqual(PREVIEW_BOOTS)
+      for (const id of ids) need.delete(id)
+      rounds++
+    }
+    /* every mount near and readable has had its turn: none of them is left without a picture */
+    const nearReadable = phones(25).filter((f) => framesToMount([f], view, big, new Set()).has(f.id))
+    expect(rounds).toBeGreaterThan(0)
+    expect(nearReadable.filter((f) => need.has(f.id)).map((f) => f.id)).toEqual([])
+  })
+
+  it('gives no live or picture slot to a hidden frame', () => {
+    /* ReviewMan, RC-290 @ d99ad051: the two nearest mounts hidden took both picture boots and the rest stayed blank */
+    const view = { x: 100, y: 50, zoom: 0.12 }
+    const opts = { mounts: all(25), needPicture: all(25) }
+    const nearest = framesToMount(phones(25), view, big, new Set(), opts)
+    const frames = phones(25).map((f) => (nearest.has(f.id) ? { ...f, hidden: true } : f))
+    const ids = framesToMount(frames, view, big, new Set(), opts)
+    expect(ids.size).toBe(PREVIEW_BOOTS)
+    expect([...ids].filter((id) => nearest.has(id))).toEqual([])
   })
 
   it('boots no picture for a mount far off the stage', () => {

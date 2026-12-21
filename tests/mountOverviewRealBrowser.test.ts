@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
 import { pagePerTest } from './browser'
-import { MAX_LIVE_MOUNTS } from '../src/lib/frameCulling'
+import { MAX_MOUNT_IFRAMES } from '../src/lib/frameCulling'
 import { prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
 import { focus, journeyFrames, settled, surfaces, watch } from './mountOverview'
 
@@ -73,7 +73,9 @@ describe.skipIf(!UPSTREAM || !BRANCH || !findBrowserPath())('RC-290 real SA004 C
         .catch(() => {})
       const layer = await page.evaluate(() => window.canvasPageHarness.mountSelection('Home'))
       const gaps = await page.evaluate(() => window.canvasPageHarness.pan(-12, 90))
-      const panBack = await page.evaluate(() => window.canvasPageHarness.pan(12, 90))
+      /* the way back is sampled while it pans: no frame on screen may go blank mid-gesture (ReviewMan, RC-290) */
+      const panning = page.evaluate(() => window.canvasPageHarness.pan(12, 90))
+      const [panBack, duringPan] = await Promise.all([panning, watch(page, 60_000, panning)])
       await focus(page, 'Home', 1)
       const at100 = await watch(page, 2_000)
       await focus(page, 'Home', 4)
@@ -95,17 +97,25 @@ describe.skipIf(!UPSTREAM || !BRANCH || !findBrowserPath())('RC-290 real SA004 C
         blank: {
           at14: at14.blankIds,
           at50: at50.blankIds,
+          duringPan: duringPan.blankIds,
           at100: at100.blankIds,
           at400: at400.blankIds,
           back: back.blankIds,
         },
-        maxIframes: Math.max(at14.maxIframes, at50.maxIframes, at100.maxIframes, at400.maxIframes, back.maxIframes),
+        maxIframes: Math.max(
+          at14.maxIframes,
+          at50.maxIframes,
+          duringPan.maxIframes,
+          at100.maxIframes,
+          at400.maxIframes,
+          back.maxIframes,
+        ),
         lostContexts: lost.length,
       })
       /* DOOP_RC290_REPORT names a file each case appends its measurements to, as one JSON line */
       if (process.env.DOOP_RC290_REPORT) appendFileSync(process.env.DOOP_RC290_REPORT, `${JSON.stringify(report)}\n`)
-      expect(report.blank).toEqual({ at14: [], at50: [], at100: [], at400: [], back: [] })
-      expect(report.maxIframes).toBeLessThanOrEqual(MAX_LIVE_MOUNTS + 1)
+      expect(report.blank).toEqual({ at14: [], at50: [], duringPan: [], at100: [], at400: [], back: [] })
+      expect(report.maxIframes).toBeLessThanOrEqual(MAX_MOUNT_IFRAMES)
       expect(lost).toEqual([])
       expect(layer).not.toBeNull()
     }, 300_000)

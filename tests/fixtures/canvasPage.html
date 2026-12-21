@@ -25,6 +25,7 @@
         connect: () => useStore.setState({ connected: true }),
         frames: () => (useStore.getState().canvas?.frames ?? []).map((f) => ({ id: f.id, x: f.x, width: f.width })),
         selectedFrameId: () => useStore.getState().selectedId ?? null,
+        selectedFrameIds: () => useStore.getState().selectedIds,
         /* the camera, as a wheel zoom or a pan leaves it */
         setViewport: (x, y, zoom) => useStore.getState().setViewport({ x, y, zoom }),
         viewport: () => useStore.getState().viewport,

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { ElementHandle, Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
 import { fixtureUrl, pagePerTest } from './browser'
-import { MAX_LIVE_MOUNTS } from '../src/lib/frameCulling'
+import { MAX_LIVE_MOUNTS, MAX_MOUNT_IFRAMES } from '../src/lib/frameCulling'
 import type { Frame } from '../shared/types'
 
 interface Harness {
@@ -225,10 +225,10 @@ describe.skipIf(!findBrowserPath())('hidden mount frames stay alive', { timeout:
     expect(boot.firstReadyMs).toBeLessThan(5000)
     /* the others waited for a slot: only the first frame's iframe existed when it said ready */
     expect(boot.framesAtFirstReady).toBe(1)
-    /* RC-290: at most the live-mount cap plus the selection keep their page at once (this fixture does no culling) */
-    expect(
-      await page.evaluate(() => document.querySelectorAll('[data-testid="neutral-extension-mount"]').length),
-    ).toBeGreaterThanOrEqual(MAX_LIVE_MOUNTS + 1)
+    /* RC-290: this fixture does no culling, so the live-slot budget alone bounds the pages kept at once */
+    const live = await page.evaluate(() => document.querySelectorAll('[data-testid="neutral-extension-mount"]').length)
+    expect(live).toBeGreaterThanOrEqual(MAX_LIVE_MOUNTS + 1)
+    expect(live).toBeLessThanOrEqual(MAX_MOUNT_IFRAMES)
   })
   it('switching to a page of mounts boots its visible frames within 3 s although the old page never said ready', async () => {
     /* page 1: three mounts that never say ready (apps that crashed while booting): one holds the only boot slot, two queue.

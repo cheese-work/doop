@@ -624,10 +624,12 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   mounts and a refused crop keep the static tiles. Tests: `mountViewportCrop.test.ts`, `mountLiveCrop.test.tsx`, the
   mounts-route cases in `neutralMountBrowser.test.ts`, `mountRealComposeBrowser.test.ts` (needs an upstream).
 - Mount overview (RC-290, `src/lib/frameCulling.ts`, `useCulledFrames.ts`, snapshots in `src/lib/mountKeepAlive.ts`): mounts
-  have their own live cap, `MAX_LIVE_MOUNTS` (4, nearest the stage centre; the selection is extra), well under Chrome's 16
-  WebGL contexts a page, and `MAX_DESKTOP_LIVE_MOUNTS` is that plus one, so every culled-in mount keeps its live page. A
-  mount too small to read live (under `MIN_LIVE_WIDTH`) with no picture yet boots `PREVIEW_BOOTS` (2) at a time, nearest
-  first, to have its snapshot taken, so a canvas opened at 12% shows every screen; the server's
+  have their own live cap, `MAX_LIVE_MOUNTS` (4, nearest the stage centre), well under Chrome's 16 WebGL contexts a page.
+  A mount with no picture yet that is too small to read live (under `MIN_LIVE_WIDTH`) or past that cap boots
+  `PREVIEW_BOOTS` (2) at a time, nearest first, to have its snapshot taken, so a canvas opened at 12% or zoomed straight
+  to 50% shows every screen. Of a selection only the focused frame (`selectedId`) is extra, hidden frames take no slot,
+  and `MAX_DESKTOP_LIVE_MOUNTS` = `MAX_MOUNT_IFRAMES` (live + boots + focus, 7) is the only way to a live page on desktop,
+  so a select-all boots nothing past it. A page that answers no picture twice is marked `nopicture` and frees its slot. The server's
   `snapshots/<Screen>.png` is used instead when it exists (`useMountServerSnapshot`, from the closed CHE-13184 #252). The
   snapshot is retaken when a ready page is deselected or leaves Hand, and stays mounted (invisible under a ready page), so
   booting and culling swap in place with no flash. A mount with no build, or one that never says ready, is marked missing

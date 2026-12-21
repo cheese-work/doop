@@ -84,7 +84,7 @@ export function mountSnapshotKey(frameId: string): string {
 const snapshots = new Map<string, { key: string; url: string }>()
 /** frames whose page could not give a picture, with why, keyed like a snapshot so a new build tries again (RC-290) */
 const missing = new Map<string, { key: string; why: MountMissing }>()
-export type MountMissing = 'unpublished' | 'timeout'
+export type MountMissing = 'unpublished' | 'timeout' | 'nopicture'
 const snapshotListeners = new Set<() => void>()
 let snapshotVersion = 0
 
@@ -107,7 +107,8 @@ export function mountMissing(frameId: string): MountMissing | null {
   return m && m.key === mountSnapshotKey(frameId) ? m.why : null
 }
 
-/** The frame's page has no build (`unpublished`) or never said ready (`timeout`): it shows that, and boots no picture. */
+/** The frame's page has no build (`unpublished`), never said ready (`timeout`) or gave no picture (`nopicture`): it
+ *  shows that, and boots no picture. */
 export function markMountMissing(frameId: string, why: MountMissing): void {
   const key = mountSnapshotKey(frameId)
   if (missing.get(frameId)?.key === key && missing.get(frameId)?.why === why) return
@@ -143,12 +144,25 @@ export function clearMountSnapshots(): void {
  * shimmer. The answer is kept only for the page and revision it was asked of: a build or Refresh that lands while
  * the capture is in flight makes it late, and it is ignored.
  */
-export function captureMountSnapshot(frameId: string): void {
+export function captureMountSnapshot(frameId: string, retry = 0): void {
   const key = mountSnapshotKey(frameId)
-  void requestMountSnapshot(frameId, 1, undefined, 'whenUncropped').then((png) => {
-    if (png) setMountSnapshot(frameId, png, key)
-  })
+  void requestMountSnapshot(frameId, 1, undefined, 'whenUncropped')
+    .catch(() => null)
+    .then((png) => {
+      if (png) {
+        setMountSnapshot(frameId, png, key)
+        return
+      }
+      if (key !== mountSnapshotKey(frameId) || getMountSnapshotUrl(frameId)) return
+      /* RC-290: a page that answers with no picture must not hold its picture slot: a few tries per revision, then it
+         is marked, which frees the slot for the next frame; a new build tries again */
+      if (retry < SNAPSHOT_RETRIES) setTimeout(() => captureMountSnapshot(frameId, retry + 1), SNAPSHOT_RETRY_MS)
+      else markMountMissing(frameId, 'nopicture')
+    })
 }
+
+const SNAPSHOT_RETRIES = 1
+const SNAPSHOT_RETRY_MS = 1_000
 
 /* ---- hide / show ---- */
 

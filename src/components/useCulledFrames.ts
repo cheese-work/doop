@@ -25,14 +25,18 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
       if (!el || !frames) return
       /* RC-290: mounts have their own live cap, and one with no picture yet boots to have it taken */
       const mounts = new Set(frames.filter((f) => detectMountUrl(f.html)).map((f) => f.id))
-      const needPicture = new Set([...mounts].filter((id) => !getMountSnapshotUrl(id) && !mountMissing(id)))
-      const next = framesToMount(
-        frames,
-        s.viewport,
-        { width: el.clientWidth, height: el.clientHeight },
-        new Set(s.selectedIds),
-        { mounts, needPicture },
+      const needPicture = new Set(
+        frames
+          .filter((f) => mounts.has(f.id) && !f.hidden && !getMountSnapshotUrl(f.id) && !mountMissing(f.id))
+          .map((f) => f.id),
       )
+      /* every selected HTML frame keeps its iframe, but of the mounts only the focused one: a select-all must not
+         boot every Compose page past the cap */
+      const keep = new Set(s.selectedIds.filter((id) => !mounts.has(id) || id === s.selectedId))
+      const next = framesToMount(frames, s.viewport, { width: el.clientWidth, height: el.clientHeight }, keep, {
+        mounts,
+        needPicture,
+      })
       const far = new Set(frames.filter((f) => !next.has(f.id)).map((f) => f.id))
       setCulled((prev) => (sameSet(prev, far) ? prev : far))
     }
@@ -44,7 +48,10 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
     const unsub = useStore.subscribe((s, prev) => {
       /* the store also churns on cursors and presence: only these fields matter */
       const other =
-        s.canvas !== prev.canvas || s.activePageId !== prev.activePageId || s.selectedIds !== prev.selectedIds
+        s.canvas !== prev.canvas ||
+        s.activePageId !== prev.activePageId ||
+        s.selectedIds !== prev.selectedIds ||
+        s.selectedId !== prev.selectedId
       if (!other && s.viewport === prev.viewport) return
       const now = performance.now()
       const moving = !other && now - lastMove < CAMERA_SETTLE_MS

@@ -3,7 +3,7 @@ import type { Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
 import { fixtureUrl, pagePerTest } from './browser'
 import { prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
-import { MAX_LIVE_MOUNTS } from '../src/lib/frameCulling'
+import { MAX_LIVE_MOUNTS, MAX_MOUNT_IFRAMES, PREVIEW_BOOTS } from '../src/lib/frameCulling'
 import { focus, journeyFrames, liveIframes, settled, surfaces, watch, type MountSource } from './mountOverview'
 
 /* RC-290: a canvas of 25 mounted screens laid out as SA004's journey (411×826 phones, 711 px apart) opens fitted, at
@@ -52,7 +52,7 @@ describe.skipIf(!findBrowserPath())('RC-290 a journey of 25 mounted screens', ()
       await step()
       const seen = await watch(page, 2_500)
       expect(seen.blankIds, `blank frames at ${name}`).toEqual([])
-      expect(seen.maxIframes, `live pages at ${name}`).toBeLessThanOrEqual(MAX_LIVE_MOUNTS + 1)
+      expect(seen.maxIframes, `live pages at ${name}`).toBeLessThanOrEqual(MAX_MOUNT_IFRAMES)
     }
     /* the focused screen itself is live at 50%, not a picture */
     await focus(page, 'Home', 0.5)
@@ -60,5 +60,48 @@ describe.skipIf(!findBrowserPath())('RC-290 a journey of 25 mounted screens', ()
       const el = document.querySelector('[data-mount-surface="Home"]')
       return !!el?.querySelector('iframe') && window.canvasPageHarness.readyMounts().includes('Home')
     })
+  }, 90_000)
+
+  /* ReviewMan CHANGES on RC-290 @ d99ad051: each P1 below failed on that head */
+  it('zoomed straight to 50% before any picture, every frame on screen ends live or as a picture', async () => {
+    await showCanvasPage(page, journeyFrames(25, fake))
+    await focus(page, 'Home', 0.5)
+    const [ms, seen] = await Promise.all([settled(page, 45_000, ['live', 'picture']), watch(page, 6_000)])
+    expect(ms).toBeLessThan(45_000)
+    expect(seen.maxIframes).toBeLessThanOrEqual(MAX_MOUNT_IFRAMES)
+  }, 60_000)
+
+  it('gives no picture slot to hidden frames, so the frames on screen still get theirs', async () => {
+    /* the two frames nearest the centre of the fitted journey */
+    const hidden = new Set(['NoFreeConnections', 'ServerListAll'])
+    await showCanvasPage(
+      page,
+      journeyFrames(25, fake).map((f) => (hidden.has(f.id) ? { ...f, hidden: true } : f)),
+    )
+    await settled(page)
+    expect((await surfaces(page)).map((x) => x.id)).not.toContain('NoFreeConnections')
+  }, 60_000)
+
+  it('a page that never gives a picture frees its slot and says so, and the queue moves on', async () => {
+    await showCanvasPage(
+      page,
+      journeyFrames(4, (screen) => fixtureUrl(`neutralMountPage.html?screen=${screen}&nosnap=1`)),
+    )
+    const [ms, seen] = await Promise.all([settled(page, 80_000, ['missing']), watch(page, 3_000)])
+    expect(ms).toBeLessThan(80_000)
+    expect(seen.maxIframes).toBeLessThanOrEqual(PREVIEW_BOOTS)
+  }, 100_000)
+
+  it('select-all at the opening zoom keeps the live pages within the cap', async () => {
+    await showCanvasPage(page, journeyFrames(25, fake))
+    await settled(page)
+    await page.click('.stage', { offset: { x: 5, y: 5 } })
+    await page.keyboard.down('Control')
+    await page.keyboard.press('KeyA')
+    await page.keyboard.up('Control')
+    await page.waitForFunction(() => window.canvasPageHarness.selectedFrameIds().length === 25)
+    const seen = await watch(page, 3_000)
+    expect(seen.maxIframes).toBeLessThanOrEqual(MAX_MOUNT_IFRAMES)
+    expect(seen.blankIds).toEqual([])
   }, 90_000)
 })
