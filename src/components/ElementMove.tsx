@@ -350,12 +350,16 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
           // Drain a preview before restoring styles or saving. A slow hit-test
           // must never repaint after Escape, or commit the previous pointer slot.
           await layerWork
-          const result =
-            commit && final && sourceUnchanged()
-              ? await moveTarget(selector, final.pointerX, final.pointerY)
-              : undefined
-          if (commit && final && sourceUnchanged() && result?.free) {
+          /* the layer goes to the release point before the drop is asked
+             about it: a drop into a box placed by hand keeps the spot the
+             layer shows, and previews still queued when the drag closed
+             never ran (RC-258) */
+          const landing = commit && final && sourceUnchanged()
+          if (landing)
             updateLayer(await editElementGeometry(frame.id, selector, { kind: 'move', x: final.x, y: final.y }))
+          const result =
+            landing && sourceUnchanged() ? await moveTarget(selector, final.pointerX, final.pointerY) : undefined
+          if (landing && sourceUnchanged() && result?.free) {
             const saves = sourceUnchanged()
             const done = await styleGesture(frame.id, selector, saves ? 'commit' : 'cancel')
             /* the runtime's save carries the copy along; the copy is the pick */
