@@ -214,6 +214,25 @@ describe.skipIf(!findBrowserPath())('RC-62 unified Inspector canvas control (bro
     await page.setViewport({ width: 1440, height: 640 })
     await page.waitForFunction((sel, h) => document.querySelector(sel)!.clientHeight === h, {}, designBody, tallPane)
 
+    /* RC-300: a Design place below what the wider Code panel can scroll to comes back whole once the panel narrows */
+    const designBottom = await page.$eval(designBody, (body) => {
+      body.scrollTop = body.scrollHeight
+      body.dispatchEvent(new Event('scroll'))
+      return Math.round(body.scrollTop)
+    })
+    const panelSettled = () =>
+      page.waitForFunction(() => document.querySelector('[data-inspector-panel]')?.getAnimations().length === 0, {
+        timeout: 3_000,
+      })
+    await page.focus('[data-testid="mount-tab-design"]')
+    await page.keyboard.press('ArrowRight')
+    await page.waitForSelector('[data-testid="mount-source-editor"]')
+    await panelSettled()
+    await page.keyboard.press('ArrowLeft')
+    await page.waitForSelector('[data-testid="mount-prop-text"]')
+    await panelSettled()
+    expect(await page.$eval(designBody, (body) => Math.round(body.scrollTop))).toBe(designBottom)
+
     /* toggling the single canvas Inspector button closes and reopens cleanly on the last view */
     await page.click('[data-testid="canvas-inspector-toggle"]')
     await page.waitForFunction(() => !document.querySelector('[data-inspector-panel]'))
