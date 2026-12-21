@@ -162,6 +162,11 @@ describe.skipIf(!findBrowserPath())('RC-62 unified Inspector canvas control (bro
     /* keyboard switch back to Design via ArrowLeft -> prop draft, Design scroll + dirty dot survive */
     await page.keyboard.press('ArrowLeft')
     await page.waitForSelector('[data-testid="mount-prop-text"]')
+    /* RC-300: read only once the panel has narrowed from Code width back to Design width, so the
+       text reflow it causes cannot move the restored scroll after the assertion has passed */
+    await page.waitForFunction(() => document.querySelector('[data-inspector-panel]')?.getAnimations().length === 0, {
+      timeout: 3_000,
+    })
     await page.waitForFunction(
       () =>
         (document.querySelector<HTMLElement>(
