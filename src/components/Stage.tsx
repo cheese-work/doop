@@ -1,4 +1,14 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useInsertionEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react'
 import { roleOf, toolAllowed, useStore, type Viewport } from '../lib/store'
 import { usePaper, type Paper } from '../lib/paper'
 import { roleAllows } from '../../shared/canvasRole'
@@ -186,6 +196,18 @@ function paperStyle(paper: Paper): CSSProperties {
     background: paper.background,
     ['--dot' as string]: paper.tone === 'dark' ? 'rgba(255, 255, 255, 0.09)' : 'rgba(0, 0, 0, 0.09)',
   }
+}
+
+/* a new zoom recomputes every length inside the world: anything with a
+   transition (a peer's cursor glides between positions) would animate
+   from its old-zoom value while the world itself snaps, so it jumped
+   off its spot and slid back. Transitions are off for this one change. */
+function rezoomWorld(world: HTMLElement, layoutZoom: number) {
+  world.dataset.rezoom = ''
+  world.style.zoom = String(layoutZoom)
+  world.style.transform = worldTransform(useStore.getState().viewport, layoutZoom)
+  void world.offsetWidth
+  delete world.dataset.rezoom
 }
 
 export function Stage({
@@ -400,20 +422,20 @@ export function Stage({
   }, [])
 
   /* a new layout zoom lands in the same commit as the frames' counter-zoom
-     (FrameView), so no paint sees one without the other */
-  useLayoutEffect(() => {
+     (FrameView), so no paint sees one without the other. RC-249: and before
+     any layout effect runs, since the children's run first and some read
+     layout (a mount's canvas compensation): a layout read between the
+     iframe's new counter-zoom and the world's new zoom makes Chromium fire a
+     `resize` in the frame, and a Compose mount rebuilds its GPU context on
+     each one (every shader compiled again, on this page's main thread) */
+  useInsertionEffect(() => {
     layoutZoomRef.current = layoutZoom
+    if (worldRef.current) rezoomWorld(worldRef.current, layoutZoom)
+  }, [layoutZoom])
+  /* the world's ref is attached only after the insertion effects of its first commit */
+  useLayoutEffect(() => {
     const world = worldRef.current
-    if (!world) return
-    /* a new zoom recomputes every length inside the world: anything with a
-       transition (a peer's cursor glides between positions) would animate
-       from its old-zoom value while the world itself snaps, so it jumped
-       off its spot and slid back. Transitions are off for this one change. */
-    world.dataset.rezoom = ''
-    world.style.zoom = String(layoutZoom)
-    world.style.transform = worldTransform(useStore.getState().viewport, layoutZoom)
-    void world.offsetWidth
-    delete world.dataset.rezoom
+    if (world && world.style.zoom !== String(layoutZoom)) rezoomWorld(world, layoutZoom)
   }, [layoutZoom])
 
   /* following a peer: whenever their camera (or, lacking one, their cursor)

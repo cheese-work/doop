@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   computeMountViewportCrop,
   mountCropNeedsResend,
+  mountCropWindowSize,
   mountVisiblePart,
   sameMountViewportCrop,
   type MountCropInput,
@@ -291,5 +292,34 @@ describe('mountCropNeedsResend (CHE-13044 S3)', () => {
   it('re-sends when the frame size changed', () => {
     const prev = next(4, 700)
     expect(mountCropNeedsResend({ ...prev, baseWidth: 5000 }, prev, part(4, 700), 4)).toBe(true)
+  })
+})
+
+describe('RC-249 mountCropWindowSize', () => {
+  it('holds every crop the stage can ask for, at any zoom, pan, frame size and pixel ratio', () => {
+    let seed = 249
+    const rand = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648
+    for (const [sw, sh, dpr] of [
+      [1440, 900, 1],
+      [1920, 1080, 2],
+      [390, 844, 3],
+      [3000, 1800, 2],
+    ] as const) {
+      const stage = { width: sw, height: sh }
+      const win = mountCropWindowSize(stage, dpr)
+      for (let i = 0; i < 4000; i++) {
+        const zoom = Math.exp(Math.log(1.0011) + rand() * (Math.log(16) - Math.log(1.0011)))
+        const frameRect = { x: 0, y: 0, width: 40 + Math.floor(rand() * 6000), height: 40 + Math.floor(rand() * 6000) }
+        const viewport = {
+          x: -rand() * frameRect.width * zoom + rand() * sw,
+          y: -rand() * frameRect.height * zoom + rand() * sh,
+          zoom,
+        }
+        const crop = computeMountViewportCrop({ frameRect, viewport, stage, dpr })
+        if (!crop) continue
+        expect(Math.round(crop.width * crop.scale)).toBeLessThanOrEqual(win.width)
+        expect(Math.round(crop.height * crop.scale)).toBeLessThanOrEqual(win.height)
+      }
+    }
   })
 })

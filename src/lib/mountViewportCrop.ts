@@ -62,6 +62,26 @@ export function mountCropCapPx(stage: { width: number; height: number }, dpr: nu
   return Math.min(CAP_MAX_PX, Math.max(CAP_MIN_PX, wanted))
 }
 
+/**
+ * The mount's window (iframe) size in CSS px for as long as a crop is live on this stage (RC-249). A Compose mount
+ * rebuilds its GPU context on every canvas resize (each shader compiled again: about a second in software GL, all on
+ * the page's main thread), and its canvas follows its window, so a window sized to each crop stalled every zoom step
+ * and every pan crop clipped by the frame's edge. Every crop `computeMountViewportCrop` can ask for on this stage fits
+ * in this size: the visible part is at most the stage over the zoom, the overhang adds 2 x 12% of it, the grid up to
+ * 2 x 4 dp, and the scale is at most one step (1/20) above the zoom, up to 16. The mount draws the crop at the window's
+ * top left, and the wrapper clips the rest.
+ */
+export function mountCropWindowSize(
+  stage: { width: number; height: number },
+  dpr = 1,
+): { width: number; height: number } {
+  const capCss = mountCropCapPx(stage, dpr) / dpr
+  const reach = (1 + 2 * OVERHANG_LOW) * (1 + 1 / (SCALE_STEPS_PER_UNIT * CROP_FROM_ZOOM))
+  const axis = (side: number) =>
+    Math.min(Math.ceil(capCss), Math.ceil(side * reach + 2 * EDGE_GRID_DP * CROP_MAX_SCALE))
+  return { width: axis(stage.width), height: axis(stage.height) }
+}
+
 /** The part of the stage the frame covers, in frame px; null when the frame is not zoomed, off stage or unreadable. */
 export function mountVisiblePart({ frameRect, viewport, stage, dpr = 1 }: MountCropInput): Rect | null {
   const { x: fx, y: fy, width: fw, height: fh } = frameRect

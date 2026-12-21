@@ -32,7 +32,12 @@ import {
   type MountViewportCrop,
 } from '../lib/neutralMountBridge'
 import { installMountFollow } from '../lib/mountFollow'
-import { computeMountViewportCrop, mountCropNeedsResend, mountVisiblePart } from '../lib/mountViewportCrop'
+import {
+  computeMountViewportCrop,
+  mountCropNeedsResend,
+  mountCropWindowSize,
+  mountVisiblePart,
+} from '../lib/mountViewportCrop'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom, isConstrainedWebKit } from '../lib/layoutZoom'
 import {
   describeMount,
@@ -1405,8 +1410,22 @@ export function NeutralMountFrame({
   const baseH = crop ? Math.round(crop.height * crop.scale) : height
   /* a clear on its way (RC-52 P1): the window takes the frame's size now, the wrapper keeps the old crop's place */
   const clearing = Boolean(crop && pendingClear)
-  const iframeW = clearing ? width : nextCrop ? Math.max(baseW, Math.round(nextCrop.width * nextCrop.scale)) : baseW
-  const iframeH = clearing ? height : nextCrop ? Math.max(baseH, Math.round(nextCrop.height * nextCrop.scale)) : baseH
+  /* RC-249: while a crop is live the window keeps one size that holds any crop of this stage, so the mount's canvas
+     is not resized (and its GPU context rebuilt) at every zoom step or pan */
+  const cropWindow = crop
+    ? mountCropWindowSize(
+        stageEl
+          ? { width: stageEl.clientWidth, height: stageEl.clientHeight }
+          : { width: window.innerWidth, height: window.innerHeight },
+        Math.max(1, window.devicePixelRatio || 1),
+      )
+    : null
+  const iframeW = clearing
+    ? width
+    : Math.max(baseW, nextCrop ? Math.round(nextCrop.width * nextCrop.scale) : 0, cropWindow?.width ?? 0)
+  const iframeH = clearing
+    ? height
+    : Math.max(baseH, nextCrop ? Math.round(nextCrop.height * nextCrop.scale) : 0, cropWindow?.height ?? 0)
   const baseScale = crop
     ? (layoutZoom && !isHtmlVectorMount ? layoutZoom : 1) / crop.scale
     : counter !== null
