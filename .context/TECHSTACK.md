@@ -1147,6 +1147,19 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   fit, fill; `screenLayout`, remembered under `doop:proto-scaling`); the
   Prototype tab and `PrototypeOverlay.tsx` edit and draw them; MCP has `get_prototype` and
   `set_prototype_start`. `tests/prototypeBrowser.test.ts` drives the player in Chromium.
+  Comments in the player (RC-196), off until a browser opts in (localStorage `doop:present-comments` = `on`, read once per page load; off, there is no Add and no pin, the switch carries no `pick` and is posted after paint as before, and neither the screen's box nor a `doop:proto-pick` from the screen replays anything): the Comments panel's Add comment arms a shield over the screen on show,
+  whose one click never reaches the prototype and picks the anchor (a mount's layer by its tree, an HTML
+  element by `doop:probe`, else the frame at the point); the canvas `CommentComposer` then posts it through
+  `api.addComment`, as the Comment tool does. Esc, closing the panel or a new screen drop it; view links get no
+  Add. While it is placed the screen is switched off and any prototype action it still sends is dropped; the
+  shield takes every pointer, and the screen's iframe is `inert` with the focus on the shield (set in the commit that
+  shows it, so a screen that hears the switch late still gets no Space, Enter or Tab). A click the browser still hands
+  the screen (it hit-tests by the placement it last drew) is caught by the runtime before any default (`pick` on the
+  switch) and placed by the same probe; one that meets the box of the inert screen goes to the shield's probe too; and
+  once placing has ended, either kind is replayed on the screen (`doop:proto-replay`), so no first click is lost. There is no Add over an overlay; a finished
+  post clears only the draft it sent; on a phone-width player the panel shrinks to a bar under the screen while
+  placing. Mount pins are `previewPins`; an HTML screen's pins look their element up again by `doop:locate` every
+  second while shown. Tests: `protoCommentsBrowser.test.ts`.
 
 - Design completeness (G3, CHE-6078): MCP `check_design_completeness` runs `shared/designCompleteness.ts`
   over one page (recon inventory `doop-recon` with `data-recon-ref` per Keep/Change item, wireframe,
