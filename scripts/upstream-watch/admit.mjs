@@ -80,7 +80,8 @@ function inMain(commit) {
     const { status } = JSON.parse(gh([`repos/${FORK_REPO}/compare/${commit}...cheese/main`]))
     return status === 'ahead' || status === 'identical'
   } catch (e) {
-    if (/404|Not Found/.test(`${e.stderr ?? ''}${e.message}`)) return false
+    // gh's own answer, never the message: that names the URL, whose commit id may hold "404"
+    if (/\bHTTP 404\b/.test(e.stderr ?? '')) return false
     throw e
   }
 }

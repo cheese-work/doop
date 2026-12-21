@@ -733,18 +733,37 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     await sleep(60)
   }
 
+  /* the screen's part of the player, as the person sees it. The clip lies inside the viewport, so it is
+     captured as it is: capturing beyond the viewport (puppeteer's default for a clip) makes Chromium emulate
+     other device metrics for the capture, and a click sent before it puts them back lands at device-pixel
+     scale, half the point at deviceScaleFactor 2, off the control it aims at (RC-239) */
+  async function screenShot(frameId = 'daily') {
+    const clip = await page.$eval(`[data-proto-screen="${frameId}"]`, (s) => {
+      const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
+      const r = s.firstElementChild!.getBoundingClientRect()
+      const x = Math.max(0, Math.round(Math.max(p.left, r.left)))
+      const y = Math.max(0, Math.round(Math.max(p.top, r.top)))
+      const width = Math.round(Math.min(p.right, r.right)) - x
+      const height = Math.round(Math.min(p.bottom, r.bottom)) - y
+      return { x, y, width, height }
+    })
+    return page.screenshot({ clip, captureBeyondViewport: false })
+  }
+  /* Fit width, scrolled to the end: where Daily Check-in's bottom control sits */
+  const scrollDailyToEnd = () =>
+    page.$eval('[data-proto-screen="daily"]', (s) => {
+      s.scrollTo(0, s.scrollHeight)
+      const b = s.firstElementChild!.getBoundingClientRect()
+      const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
+      /* scrolled to its end, the screen's bottom sits on the control bar's room, not under the bar */
+      const roomBottom = p.bottom - parseFloat(getComputedStyle(s).paddingBottom)
+      const ok = s.scrollTop > 0 && Math.abs(b.bottom - roomBottom) <= 2
+      return { ok, x: b.left + b.width / 2, y: b.top + b.height * ((810 - 46) / 810) }
+    })
+
   it('renders a 375×810 mounted screen without blank clipping across 3 full cycles of modes, navigation, resize and reopen (RC-53)', async () => {
     const expectPainted = async (frameId = 'daily') => {
-      const clip = await page.$eval(`[data-proto-screen="${frameId}"]`, (s) => {
-        const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
-        const r = s.firstElementChild!.getBoundingClientRect()
-        const x = Math.max(0, Math.round(Math.max(p.left, r.left)))
-        const y = Math.max(0, Math.round(Math.max(p.top, r.top)))
-        const width = Math.round(Math.min(p.right, r.right)) - x
-        const height = Math.round(Math.min(p.bottom, r.bottom)) - y
-        return { x, y, width, height }
-      })
-      const png = await page.screenshot({ clip })
+      const png = await screenShot(frameId)
       const raw = await sharp(png).ensureAlpha().raw().toBuffer()
       let white = 0
       for (let i = 0; i < raw.length; i += 36) if (raw[i]! >= 250 && raw[i + 1]! >= 250 && raw[i + 2]! >= 250) white++
@@ -768,15 +787,7 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
 
         await pickScaling('Fit width')
         await expectPainted()
-        const cta = await page.$eval('[data-proto-screen="daily"]', (s) => {
-          s.scrollTo(0, s.scrollHeight)
-          const b = s.firstElementChild!.getBoundingClientRect()
-          const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
-          /* scrolled to its end, the screen's bottom sits on the control bar's room, not under the bar */
-          const roomBottom = p.bottom - parseFloat(getComputedStyle(s).paddingBottom)
-          const ok = s.scrollTop > 0 && Math.abs(b.bottom - roomBottom) <= 2
-          return { ok, x: b.left + b.width / 2, y: b.top + b.height * ((810 - 46) / 810) }
-        })
+        const cta = await scrollDailyToEnd()
         expect(cta.ok).toBe(true)
         await sleep(50)
         await expectPainted()
@@ -832,6 +843,24 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     }
   })
 
+  it('takes one Fit-width click to Detail straight after a screenshot of the 375×810 screen (RC-239)', async () => {
+    try {
+      await startDailyMount()
+      await wireMount(true)
+      await pickScaling('Fit width')
+      const cta = await scrollDailyToEnd()
+      expect(cta.ok).toBe(true)
+      /* two checks of the scrolled screen in a row, as a cycle takes them: two captures beyond the viewport
+         left the next click landing at half its point on #root, every time; CI's timing did it with fewer */
+      await screenShot()
+      await screenShot()
+      await page.mouse.click(cta.x, cta.y)
+      await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'DETAIL')
+    } finally {
+      await page.evaluate(() => localStorage.removeItem('doop:proto-scaling'))
+    }
+  })
+
   it('keeps hidden booting mounts inert and loading feedback centered until mount:ready (RC-53)', async () => {
     try {
       await startDailyMount('?neverReady=1')
@@ -876,6 +905,132 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       expect(ready).toEqual([false, '1'])
       await page.mouse.click(ctaPt.x, ctaPt.y)
       await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'DETAIL')
+    } finally {
+      await page.evaluate(() => localStorage.removeItem('doop:proto-scaling'))
+    }
+  })
+
+  it('keeps viewportCrop canvas mounts at 1:1 native backing pixels across Fit, Fit width, Fill, DPR 1/2, resize and scroll (RC-194)', async () => {
+    const readMetrics = () =>
+      page.$eval('[data-proto-screen="daily"]', (s) => {
+        const box = s.querySelector<HTMLElement>('[data-mount-preview="daily"]')!
+        const iframe = s.querySelector<HTMLIFrameElement>('iframe[data-preview-role="live"]')!
+        const win = iframe.contentWindow as
+          | (Window & {
+              __fixtureCanvas?: HTMLCanvasElement
+              cropLog?: Array<{
+                crop: { x: number; y: number; scale: number; baseWidth?: number; baseHeight?: number } | null
+              }>
+            })
+          | null
+        const canvas = win?.__fixtureCanvas
+        const cs = getComputedStyle(iframe)
+        const bR = box.getBoundingClientRect()
+        const iR = iframe.getBoundingClientRect()
+        const pR = s.closest('[data-prototype-player]')!.getBoundingClientRect()
+        const visLeft = Math.max(bR.left, pR.left)
+        const visTop = Math.max(bR.top, pR.top)
+        const visRight = Math.min(bR.right, pR.right)
+        const visBottom = Math.min(bR.bottom, pR.bottom)
+        return {
+          dpr: window.devicePixelRatio,
+          zoom: cs.zoom,
+          transform: cs.transform,
+          box: { w: bR.width, h: bR.height },
+          iframe: { left: iR.left - bR.left, top: iR.top - bR.top, w: iR.width, h: iR.height },
+          coversVisible:
+            iR.left <= visLeft + 1 && iR.top <= visTop + 1 && iR.right >= visRight - 1 && iR.bottom >= visBottom - 1,
+          canvas: canvas ? { w: canvas.width, h: canvas.height } : null,
+          lastCrop: win?.cropLog?.at(-1)?.crop ?? null,
+        }
+      })
+
+    const waitSharp = async (expectedScale: number) => {
+      await page.waitForFunction(
+        (scale) => {
+          const iframe = document.querySelector<HTMLIFrameElement>(
+            '[data-proto-screen="daily"] iframe[data-preview-role="live"]',
+          )
+          const win = iframe?.contentWindow as
+            (Window & { __fixtureCanvas?: HTMLCanvasElement; drawnCrop?: { scale: number } | null }) | null
+          const c = win?.__fixtureCanvas
+          if (!iframe || !c) return false
+          const r = iframe.getBoundingClientRect()
+          const dpr = window.devicePixelRatio || 1
+          const ratioW = c.width / (r.width * dpr)
+          const ratioH = c.height / (r.height * dpr)
+          const cropOk = Math.abs(scale - 1) < 1e-4 ? win.drawnCrop === null : !!win.drawnCrop
+          return cropOk && Math.abs(ratioW - 1) < 0.03 && Math.abs(ratioH - 1) < 0.03
+        },
+        { timeout: 6000 },
+        expectedScale,
+      )
+    }
+
+    try {
+      for (const vp of [
+        { width: 1440, height: 813, deviceScaleFactor: 1 },
+        { width: 1440, height: 813, deviceScaleFactor: 2 },
+      ]) {
+        await startDailyMount('?canvas=1&caps=viewportCrop,session')
+        await page.setViewport(vp)
+        await page.waitForSelector('[data-mount-preview][data-preview-status="ready"]')
+
+        /* Fit width and height (downscale < 1) */
+        await pickScaling('Fit width and height')
+        await waitSharp(733 / 810)
+        const fit = await readMetrics()
+        expect(fit.zoom).toBe('1')
+        expect(fit.transform).toBe('none')
+        expect(fit.coversVisible).toBe(true)
+        expect(fit.canvas!.w).toBeCloseTo(fit.iframe.w * vp.deviceScaleFactor, -1)
+        expect(fit.canvas!.h).toBeCloseTo(fit.iframe.h * vp.deviceScaleFactor, -1)
+        expect(fit.lastCrop?.scale).toBeCloseTo(733 / 810, 3)
+
+        /* Fit width (upscale ~3.75×): top and scrolled bottom both 1:1 native backing pixels within 4096 px */
+        await pickScaling('Fit width')
+        await waitSharp(1408 / 375)
+        const fwTop = await readMetrics()
+        expect(fwTop.zoom).toBe('1')
+        expect(fwTop.transform).toBe('none')
+        expect(fwTop.coversVisible).toBe(true)
+        expect(fwTop.canvas!.w).toBeLessThanOrEqual(4096)
+        expect(fwTop.canvas!.h).toBeLessThanOrEqual(4096)
+        expect(Math.abs(fwTop.canvas!.w / (fwTop.iframe.w * vp.deviceScaleFactor) - 1)).toBeLessThan(0.03)
+        expect(Math.abs(fwTop.canvas!.h / (fwTop.iframe.h * vp.deviceScaleFactor) - 1)).toBeLessThan(0.03)
+
+        await page.$eval('[data-proto-screen="daily"]', (s) => s.scrollTo(0, s.scrollHeight))
+        await sleep(150)
+        await waitSharp(1408 / 375)
+        const fwBottom = await readMetrics()
+        expect(fwBottom.coversVisible).toBe(true)
+        expect(fwBottom.canvas!.h).toBeLessThanOrEqual(4096)
+        expect(Math.abs(fwBottom.canvas!.h / (fwBottom.iframe.h * vp.deviceScaleFactor) - 1)).toBeLessThan(0.03)
+
+        /* Fill screen (intentional centred crop, 1:1 native backing pixels) */
+        await pickScaling('Fill screen')
+        await waitSharp(1408 / 375)
+        const fill = await readMetrics()
+        expect(fill.zoom).toBe('1')
+        expect(fill.transform).toBe('none')
+        expect(fill.coversVisible).toBe(true)
+        expect(fill.canvas!.w).toBeLessThanOrEqual(4096)
+        expect(fill.canvas!.h).toBeLessThanOrEqual(4096)
+        expect(Math.abs(fill.canvas!.w / (fill.iframe.w * vp.deviceScaleFactor) - 1)).toBeLessThan(0.03)
+        expect(Math.abs(fill.canvas!.h / (fill.iframe.h * vp.deviceScaleFactor) - 1)).toBeLessThan(0.03)
+        expect(fill.lastCrop!.y).toBeGreaterThan(0)
+
+        /* Narrow resize and back to Actual size (100%) clears the crop cleanly */
+        await page.setViewport({ width: 390, height: 844, deviceScaleFactor: vp.deviceScaleFactor })
+        await sleep(120)
+        const narrow = await readMetrics()
+        expect(narrow.coversVisible).toBe(true)
+        await pickScaling('Actual size (100%)')
+        await waitSharp(1)
+        const actual = await readMetrics()
+        expect(actual.lastCrop).toBeNull()
+        expect(actual.canvas).toEqual({ w: 375 * vp.deviceScaleFactor, h: 810 * vp.deviceScaleFactor })
+      }
     } finally {
       await page.evaluate(() => localStorage.removeItem('doop:proto-scaling'))
     }

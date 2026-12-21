@@ -262,6 +262,13 @@ The decisions are pure functions in `scripts/cd-watch.mjs`, tested in `tests/cdW
   green runs. It never stops the backup dispatch, the D1 rerun, the live evidence or the failure of an `unknown`
   history. Unset, `on` or any other value keeps the alarms. Each run's job summary shows the trigger, train, switch
   and result.
+- One incident, one failure (RC-258, `scripts/cd-incident.mjs`): a freshness alarm (other than an `unknown` history)
+  fails the run once and is filed on the one open GitHub issue labelled `cd-incident`. The same incident again (same
+  step, reason and candidate; minute counts ignored) is a warning and a green run; a changed one fails again and
+  comments on that issue. The entry clears once D2 has caught up (no candidate, or its delivery proven).
+  `main-red-issue.yml` files CI or Image failing 2 times in a row on pushes to `cheese/main` on the same issue and
+  clears it on the next green run; the issue closes when nothing is left. Workflow token only (`issues: write`). To
+  undo: revert the change (delete `main-red-issue.yml`, drop `issues: write`) and close the issue.
 - `/healthz` answers `{ ok, revision }`. `image.yml` passes `DOOP_REVISION=${{ github.sha }}` as a build arg; the
   `Dockerfile` writes it to `/app/REVISION` (last layer) and `server/revision.ts` reads it once at start. A build
   without the arg, or a dev run, reports `unknown`.

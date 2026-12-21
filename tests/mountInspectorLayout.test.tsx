@@ -114,6 +114,21 @@ describe('CHE-12503 ergonomic Inspector', () => {
     expect(grid.textContent).toContain('Radius')
   })
 
+  it('RC-195: shows a view-only visitor every value but no editable field', async () => {
+    const canvas = useStore.getState().canvas
+    useStore.setState({ canvas: { frames: [], ...canvas, role: 'view' } } as never)
+    try {
+      await render(makeNode())
+      const inputs = Array.from(q('mount-grid-layout')!.querySelectorAll('input'))
+      expect(inputs.length).toBeGreaterThan(0)
+      expect(inputs.every((i) => i.disabled)).toBe(true)
+    } finally {
+      useStore.setState({ canvas })
+    }
+    await render(makeNode())
+    expect(Array.from(q('mount-grid-layout')!.querySelectorAll('input')).some((i) => !i.disabled)).toBe(true)
+  })
+
   it('draws Hug | Fill | Fixed as segmented pills and sends the picked mode', async () => {
     await render(makeNode())
     const group = q('mount-prop-heightMode')!
