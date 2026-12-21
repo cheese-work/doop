@@ -1,6 +1,6 @@
 // The two watchers of the doop deploy train (CHE-5550, plan CHE-5474 C-7). The decisions are pure functions;
 // the CLI at the bottom reads facts from GitHub and from C00's /healthz and acts on them.
-//   freshness  (cd-freshness-watch.yml, hosted, X99 every 15 min)  C-7.1: a slot 45 min old with a qualified candidate
+//   freshness  (no workflow runs it: RC-273 removed its watcher)  C-7.1: a slot 45 min old with a qualified candidate
 //              ahead of the last successful D2 SHA and no D2 run since: one `schedule_backup` dispatch. At 90 min:
 //              fail the run, and still send that one dispatch when no D2 run exists since the slot (CHE-10498). A failed D1 build is rerun once.
 //   live       (cd-live-revision.yml, on cheese-x99-gate)      C-7.2: C00's /healthz revision must not be behind

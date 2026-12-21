@@ -21,6 +21,17 @@ export const FRAME_PROTO_RUNTIME = `
   var protoSheet = null
   /* a press this screen reported and whose release it still owes the player */
   var protoPressing = false
+  /* placing a comment: a click the screen still gets picks the anchor before any default; a key's click only stops */
+  var protoPick = false
+  ;['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick', 'contextmenu'].forEach(function (type) {
+    window.addEventListener(type, function (ev) {
+      if (!protoPick) return
+      ev.preventDefault()
+      ev.stopImmediatePropagation()
+      if (type === 'click' && ev.detail > 0)
+        parent.postMessage({ type: 'doop:proto-pick', x: ev.clientX, y: ev.clientY, hit: probe(ev.clientX, ev.clientY, false) }, '*')
+    }, true)
+  })
 
   function protoList(el) {
     return parseInteractions({
@@ -214,11 +225,18 @@ export const FRAME_PROTO_RUNTIME = `
     if (!d) return
     if (d.type === 'doop:proto') {
       setProto(!!d.on, d.hints !== false)
+      protoPick = d.pick === true
       /* answered once the switch has taken: a key the player lets through
          after this reply meets a runtime that is listening */
       if (d.reqId) parent.postMessage({ type: 'doop:proto-result', reqId: d.reqId, on: protoOn }, '*')
     }
     if (d.type === 'doop:proto-hotspots') protoFlash()
+    /* a click the player caught for this screen once placing ended: given to what lies at its point */
+    if (d.type === 'doop:proto-replay') {
+      protoPick = false
+      var el = document.elementFromPoint(d.x, d.y)
+      if (el) el.click()
+    }
     if (d.type === 'doop:proto-key') {
       var handled = protoActive() && protoKey(d.key)
       parent.postMessage({ type: 'doop:proto-key-result', reqId: d.reqId, handled: handled }, '*')

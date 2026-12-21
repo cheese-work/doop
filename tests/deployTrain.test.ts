@@ -1318,18 +1318,22 @@ describe('FP-04: a lift never cancels a pending deploy or readback-confirm (CHE-
       // Comments of the next job trail this one's text.
       const admission = jobText('lift-admit').replace(/^\s*#.*$/gm, '')
       expect(admission).toMatch(/runs-on: ubuntu-latest/)
-      expect(admission).not.toMatch(/concurrency:|c00-deploy-doop|self-hosted|environment:|secrets\./)
+      expect(admission).not.toMatch(/concurrency:|c00-deploy-doop|self-hosted|secrets\./)
       expect(admission).toMatch(/actions: read/)
       expect(admission).toContain('node scripts/deploy-gate.mjs lift-admit')
+      // RC-273: the native approval waits here, hosted, so a lift waiting for the click holds no C00 place, and the
+      // busy check runs after the approval is read back.
+      expect(admission).toMatch(/^ {4}environment: doop-lift$/m)
+      expect(admission.indexOf('deploy-lift.mjs approve')).toBeLessThan(admission.indexOf('deploy-gate.mjs lift-admit'))
       expect(admission).toMatch(/RUN_ID: \$\{\{ github\.run_id \}\}/)
       expect(admission).toMatch(/^ {4}if: .*inputs\.mode == 'lift'/m)
-      expect(jobText('lift')).toMatch(/^ {4}needs: lift-admit$/m)
+      expect(jobText('lift')).toMatch(/^ {4}needs: \[lift-marker, lift-admit\]$/m)
     })
 
-    it('the lift keeps its own gates: group, environment, dispatcher admission, no token, no marker bypass', () => {
+    it('the lift keeps its own gates: group, approver from lift-admit, dispatcher admission, no token, no marker bypass', () => {
       const lift = jobText('lift')
       expect(lift).toMatch(/group: c00-deploy-doop\n\s+cancel-in-progress: false/)
-      expect(lift).toMatch(/environment: doop-lift/)
+      expect(lift).toContain('APPROVER: ${{ needs.lift-admit.outputs.approver }}')
       expect(lift).toContain('node scripts/deploy-lift.mjs admit')
       expect(lift).not.toMatch(/GH_TOKEN|github\.token/)
       expect(lift).not.toMatch(/deploy-marker/)
