@@ -13,7 +13,7 @@ import {
   resetDesktopLiveSlotsForTests,
   useDesktopLiveSlot,
 } from '../src/components/NeutralMountFrame'
-import { mountSourceKey, useMountDrafts } from '../src/lib/mountDrafts'
+import { mountDraftKey, mountSourceKey, useMountDrafts } from '../src/lib/mountDrafts'
 import {
   MOUNT_PROTOCOL,
   applyMountMessage,
@@ -331,6 +331,204 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
 
     click(container.querySelector('[data-testid="mount-stack-remove-stack-1"]'))
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:removeStackItem', itemId: 'stack-1' })
+  })
+
+  it('RC-197: tags added modifiers as Preview, moves them among themselves only, shows a stack refusal, and locks a view-only visitor', async () => {
+    const item = (id: string, editable: boolean) => ({
+      id,
+      catalogId: `compose.${id}`,
+      name: id,
+      category: 'standard' as const,
+      args: {},
+      enabled: true,
+      editable,
+      ...(editable ? { preview: true } : {}),
+    })
+    const withStack = makeNode({ stack: [item('m0', false), item('p1', true), item('p2', true)] })
+    const paint = async () => {
+      await act(async () => {
+        root.render(
+          <TooltipProvider>
+            <MountInspector frameId="f1" nodeId="title" tab="design" onTabChange={() => {}} onClose={() => {}} />
+          </TooltipProvider>,
+        )
+      })
+    }
+    useStore.setState({
+      mountFrames: {
+        f1: {
+          ...emptyMountState('https://x.test'),
+          ready: true,
+          nodes: [withStack],
+          selectedId: 'title',
+          selectedNode: withStack,
+          stackCatalog: {
+            label: 'Modifiers',
+            items: [{ id: 'compose.padding', name: 'padding', category: 'standard' }],
+          },
+          refusal: {
+            nodeId: 'title',
+            key: 'stack',
+            ownership: 'LOCAL',
+            usedInCount: 1,
+            reason: 'padding is set in Kotlin',
+          },
+        },
+      },
+    })
+    await paint()
+    const el = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)
+    expect(el('mount-stack-preview-p1')?.getAttribute('aria-label')).toBe('Preview')
+    expect(el('mount-stack-preview-m0')).toBeNull()
+    expect(el('mount-stack-refusal')?.textContent).toContain('padding is set in Kotlin')
+    expect(el('mount-stack-move-down-m0')!.disabled).toBe(true)
+    expect(el('mount-stack-move-up-p1')!.disabled).toBe(true)
+    expect(el('mount-stack-toggle-m0')!.disabled).toBe(true)
+    click(el('mount-stack-move-down-p1'))
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:reorderStack', itemIds: ['m0', 'p2', 'p1'] })
+
+    const canvas = useStore.getState().canvas
+    useStore.setState({ canvas: { ...canvas!, role: 'view' } } as never)
+    try {
+      await paint()
+      expect(el('mount-stack-add')!.disabled).toBe(true)
+      for (const id of ['toggle-p1', 'remove-p1', 'move-down-p1', 'move-up-p2'])
+        expect(el(`mount-stack-${id}`)!.disabled).toBe(true)
+    } finally {
+      useStore.setState({ canvas })
+    }
+  })
+
+  it('RC-197 review: shows the preview chain as read-only code and steps back with Undo only when the mount has a step', async () => {
+    const p1 = {
+      id: 'p1',
+      catalogId: 'compose.padding',
+      name: 'padding',
+      category: 'standard' as const,
+      args: { all: '16.dp' },
+      enabled: true,
+      editable: true,
+      preview: true,
+    }
+    const paint = async (node: MountNode) => {
+      useStore.setState({
+        mountFrames: {
+          f1: {
+            ...emptyMountState('https://x.test'),
+            ready: true,
+            nodes: [node],
+            selectedId: 'title',
+            selectedNode: node,
+            stackCatalog: {
+              label: 'Modifiers',
+              items: [{ id: 'compose.padding', name: 'padding', category: 'standard' }],
+            },
+          },
+        },
+      })
+      await act(async () => {
+        root.render(
+          <TooltipProvider>
+            <MountInspector frameId="f1" nodeId="title" tab="design" onTabChange={() => {}} onClose={() => {}} />
+          </TooltipProvider>,
+        )
+      })
+    }
+    const el = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)
+    await paint(makeNode({ stack: [p1], stackCode: 'Modifier.padding(16.dp)', stackUndo: 2 }))
+    expect(el('mount-stack-chip-p1')?.textContent).toBe('padding(16.dp)')
+    const code = el('mount-stack-code')!
+    expect(code.textContent).toBe('Modifier.padding(16.dp)')
+    expect(code.tagName).toBe('PRE')
+    expect(code.getAttribute('aria-label')).toMatch(/read-only/i)
+    expect(el('mount-stack-undo')!.disabled).toBe(false)
+    click(el('mount-stack-undo'))
+    expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:undoStack', nodeId: 'title' })
+
+    await paint(makeNode({ stack: [p1], stackCode: 'Modifier.padding(16.dp)' }))
+    expect(el('mount-stack-undo')!.disabled).toBe(true)
+    await paint(makeNode({ stack: [] }))
+    expect(el('mount-stack-code')).toBeNull()
+    const canvas = useStore.getState().canvas
+    useStore.setState({ canvas: { ...canvas!, role: 'view' } } as never)
+    try {
+      await paint(makeNode({ stack: [p1], stackCode: 'Modifier.padding(16.dp)', stackUndo: 2 }))
+      expect(el('mount-stack-undo')!.disabled).toBe(true)
+    } finally {
+      useStore.setState({ canvas })
+    }
+  })
+
+  it('RC-197 review r2: one slider drag sends one gesture id, a typed commit none, and Escape sends the start value back in the same gesture', async () => {
+    const pad = makeNode({
+      props: {
+        'stack.p1.all': {
+          label: 'Padding',
+          group: 'size_space',
+          kind: 'number',
+          value: 8,
+          unit: 'dp',
+          min: 0,
+          max: 200,
+          sliderMin: 0,
+          sliderMax: 64,
+          editable: true,
+        },
+      },
+    })
+    useStore.getState().patchMountFrame('f1', { nodes: [pad], selectedNode: pad })
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <TestInspector />
+        </TooltipProvider>,
+      )
+    })
+    const input = container.querySelector<HTMLInputElement>('input[data-testid="mount-prop-stack.p1.all"]')!
+    const label = input.closest('label')!
+    Object.assign(label, {
+      setPointerCapture: () => {},
+      releasePointerCapture: () => {},
+      hasPointerCapture: () => false,
+      getBoundingClientRect: () => ({ left: 100, width: 200, top: 0, height: 26, right: 300, bottom: 26 }),
+    })
+    const pointer = (type: string, clientX: number) =>
+      new PointerEvent(type, { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, clientX, bubbles: true })
+    const sets = () => post.mock.calls.map((c) => c[0]).filter((m) => m.type === 'host:setProp')
+    const drag = (end: 'pointerup' | 'Escape') => {
+      act(() => label.dispatchEvent(pointer('pointerdown', 150)))
+      for (const x of [170, 190, 210]) act(() => label.dispatchEvent(pointer('pointermove', x)))
+      if (end === 'pointerup') act(() => label.dispatchEvent(pointer('pointerup', 210)))
+      else act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    }
+    post.mockClear()
+    drag('pointerup')
+    const first = sets()
+    expect(first.length).toBeGreaterThan(1)
+    const gesture = first[0].gesture as string
+    expect(gesture).toMatch(/.+/)
+    expect(first.every((m) => m.gesture === gesture)).toBe(true)
+
+    post.mockClear()
+    drag('pointerup')
+    expect(sets()[0].gesture).not.toBe(gesture) // the next drag is a new step
+
+    post.mockClear()
+    act(() => {
+      input.focus()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '12')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    act(() => input.blur())
+    expect(sets().length).toBeGreaterThan(0)
+    expect(sets().every((m) => m.gesture === undefined)).toBe(true)
+
+    post.mockClear()
+    drag('Escape')
+    const cancelled = sets()
+    expect(cancelled.at(-1)).toMatchObject({ key: 'stack.p1.all', value: 8, gesture: cancelled[0].gesture })
+    expect(useMountDrafts.getState().drafts[mountDraftKey('f1', 'title', 'stack.p1.all')]).toBe('8') // the field shows the start value again
   })
 
   it('closes the stack picker on an outside pointer without clearing the canvas selection', async () => {

@@ -50,6 +50,8 @@ export interface MountStackItem {
   enabled: boolean
   sourceRef?: string
   editable: boolean
+  /** added in the preview from Design, not in the source (RC-197) */
+  preview?: boolean
 }
 
 /** The part of a frame a zoomed mount draws: frame-local design px (dp), edges on multiples of 4 dp, inside the frame. */
@@ -157,6 +159,10 @@ export interface MountNode {
   props: Record<string, MountProp>
   children: MountNode[]
   stack?: MountStackItem[]
+  /** the mount's own code for the stack items it previews, read-only */
+  stackCode?: string
+  /** how many stack changes the mount can step back with `host:undoStack` */
+  stackUndo?: number
 }
 
 /** `OWNERSHIP_LOCKED`: the node is shared or computed. `VALIDATION_ERROR`: the value is not acceptable for a LOCAL prop. */
@@ -345,6 +351,8 @@ export type HostToMount =
       /** set when the edit lands in a component's shared definition and updates every instance */
       componentId?: string
       shared?: true
+      /** one id for every edit of one slider drag, so the mount can take them back as one step */
+      gesture?: string
     }
   | { type: 'host:selectComponent'; componentId: string | null }
   | { type: 'host:reset'; nodeId?: string; key?: string; filePath?: string }
@@ -356,6 +364,7 @@ export type HostToMount =
   | { type: 'host:toggleStackItem'; nodeId: string; itemId: string; enabled: boolean }
   | { type: 'host:addStackItem'; nodeId: string; catalogId: string }
   | { type: 'host:removeStackItem'; nodeId: string; itemId: string }
+  | { type: 'host:undoStack'; nodeId: string }
   /** ask for the mount's rendered surface as a PNG at `scale` (answered by `mount:snapshot`) */
   | { type: 'host:captureSnapshot'; reqId: string; scale: number }
   /** ask the mount to supersample its backing surface at `scale` (1..4) while keeping 1x CSS layout */
@@ -565,6 +574,8 @@ export function parseMountNode(v: unknown, budget = { left: MAX_NODES }, depth =
   if (typeof v.sourceRef === 'string') node.sourceRef = v.sourceRef
   const stack = parseStack(v.stack)
   if (stack) node.stack = stack
+  if (typeof v.stackCode === 'string') node.stackCode = v.stackCode
+  if (num(v.stackUndo) && Number.isInteger(v.stackUndo) && v.stackUndo > 0) node.stackUndo = v.stackUndo
   const p = v.padding
   if (
     isObj(p) &&
@@ -702,6 +713,7 @@ function parseStackItem(v: unknown): MountStackItem | null {
   }
   const sourceRef = clip(v.sourceRef)
   if (sourceRef) item.sourceRef = sourceRef
+  if (v.preview === true) item.preview = true
   return item
 }
 
@@ -1165,8 +1177,14 @@ export function requestMountSource(frameId: string, target: { nodeId?: string; f
   latestSourceReq.set(frameId, reqId)
   sendToMount(frameId, { type: 'host:requestSource', reqId, ...target })
 }
-/** reqId → what was asked, so an answer can be matched to its node */
-const pending = new Map<string, { frameId: string; nodeId: string; key: string; value: string | number }>()
+/**
+ * reqId → what was asked, and the tree revision it was asked at, so an answer can be matched to its node; `undone` once a stack
+ * Undo of its node was sent after it, which the mount applies after it
+ */
+const pending = new Map<
+  string,
+  { frameId: string; nodeId: string; key: string; value: string | number; revision: number; undone?: true }
+>()
 /** one refusal of a typed value; `gen` tells it from a later refusal of the same value */
 interface RefusedDraft {
   frameId: string
@@ -1816,6 +1834,7 @@ export function setMountProp(
   key: string,
   value: string | number,
   allowShared = false,
+  gesture?: string,
 ): MountRefusal | null {
   const st = useStore.getState().mountFrames[frameId]
   const node = st ? findMountNode(st.nodes, nodeId) : null
@@ -1830,7 +1849,7 @@ export function setMountProp(
   }
   const reqId = `req-${++reqCounter}`
   refusedDrafts.delete(mountDraftKey(frameId, nodeId, key))
-  pending.set(reqId, { frameId, nodeId, key, value })
+  pending.set(reqId, { frameId, nodeId, key, value, revision: st?.revision ?? 0 })
   sendToMount(frameId, {
     type: 'host:setProp',
     reqId,
@@ -1839,6 +1858,7 @@ export function setMountProp(
     value,
     ...(allowShared && node.ownership === 'SHARED_COMPONENT' ? { allowShared: true } : {}),
     ...(shared ? { componentId: shared.id, shared: true as const } : {}),
+    ...(gesture ? { gesture } : {}),
   })
   return null
 }
@@ -2052,31 +2072,69 @@ function applyOptimisticStack(
   store.patchMountFrame(frameId, { nodes, selectedNode })
 }
 
-/** Send a complete order only when it names every current stack item once. Optimistically updates the UI immediately. */
+/**
+ * The node a stack edit may change, or null: fails closed for a view-only visitor and for a node that is not LOCAL (a shared or
+ * repeated one, drill-in included), since one change would reach every instance (RC-197).
+ */
+function stackEditTarget(frameId: string, nodeId: string): MountNode | null {
+  const store = useStore.getState()
+  const st = store.mountFrames[frameId]
+  const node = st ? findMountNode(st.nodes, nodeId) : null
+  if (!node || !canEditOpenCanvas(store) || node.ownership !== 'LOCAL') return null
+  return node
+}
+
+/** Send a stack change; a new attempt drops the last stack refusal of this node, so an old error never outlives a retry. */
+function sendStackEdit(frameId: string, msg: Extract<HostToMount, { type: `host:${string}Stack${string}` }>): boolean {
+  const store = useStore.getState()
+  const refusal = store.mountFrames[frameId]?.refusal
+  if (refusal?.key === 'stack' && refusal.nodeId === msg.nodeId) store.patchMountFrame(frameId, { refusal: null })
+  return sendToMount(frameId, msg)
+}
+
+/** Step the node's stack back one change; sent only when the mount reports a step to undo. */
+export function undoMountStack(frameId: string, nodeId: string): boolean {
+  const node = stackEditTarget(frameId, nodeId)
+  if (!node?.stackUndo) return false
+  const outstanding = optimisticStacks.delete(`${frameId}:${nodeId}`)
+  if (!sendStackEdit(frameId, { type: 'host:undoStack', nodeId })) return false
+  /* a stack change with no tree yet is shown here only: the mount may apply it and this Undo in one frame that ends as it was,
+     and send no tree, so ask for one to put the shown stack back */
+  if (outstanding) sendToMount(frameId, { type: 'host:requestTree' })
+  /* an edit the mount has not acknowledged yet is applied before this Undo, which may take it back without a new tree (a frame
+     that ends as it was is not sent again): its late acknowledgement must not show its value */
+  for (const asked of pending.values()) if (asked.frameId === frameId && asked.nodeId === nodeId) asked.undone = true
+  return true
+}
+
+/**
+ * Send a complete order only when it names every current stack item once and every read-only (authored) item keeps its place.
+ * Optimistically updates the UI immediately.
+ */
 export function reorderMountStack(frameId: string, nodeId: string, itemIds: string[]): boolean {
-  const node = findMountNode(useStore.getState().mountFrames[frameId]?.nodes ?? [], nodeId)
+  const node = stackEditTarget(frameId, nodeId)
   const current = node?.stack ?? []
   if (!node || itemIds.length !== current.length || new Set(itemIds).size !== current.length) return false
-  if (current.some((item) => !item.editable || !itemIds.includes(item.id))) return false
+  if (current.some((item, i) => !itemIds.includes(item.id) || (!item.editable && itemIds[i] !== item.id))) return false
   const byId = new Map(current.map((item) => [item.id, item]))
   applyOptimisticStack(frameId, nodeId, () => itemIds.map((id) => byId.get(id)!).filter(Boolean))
-  return sendToMount(frameId, { type: 'host:reorderStack', nodeId, itemIds })
+  return sendStackEdit(frameId, { type: 'host:reorderStack', nodeId, itemIds })
 }
 
 export function toggleMountStackItem(frameId: string, nodeId: string, itemId: string, enabled: boolean): boolean {
-  const node = findMountNode(useStore.getState().mountFrames[frameId]?.nodes ?? [], nodeId)
+  const node = stackEditTarget(frameId, nodeId)
   const item = node?.stack?.find((candidate) => candidate.id === itemId)
   if (!item || !item.editable) return false
   applyOptimisticStack(frameId, nodeId, (stack) =>
     stack.map((entry) => (entry.id === itemId ? { ...entry, enabled } : entry)),
   )
-  return sendToMount(frameId, { type: 'host:toggleStackItem', nodeId, itemId, enabled })
+  return sendStackEdit(frameId, { type: 'host:toggleStackItem', nodeId, itemId, enabled })
 }
 
 export function addMountStackItem(frameId: string, nodeId: string, catalogId: string): boolean {
   const state = useStore.getState().mountFrames[frameId]
   const spec = state?.stackCatalog?.items.find((item) => item.id === catalogId)
-  if (!state || !findMountNode(state.nodes, nodeId) || !spec) return false
+  if (!state || !stackEditTarget(frameId, nodeId) || !spec) return false
   applyOptimisticStack(frameId, nodeId, (stack) => [
     ...stack,
     {
@@ -2090,15 +2148,15 @@ export function addMountStackItem(frameId: string, nodeId: string, catalogId: st
       editable: true,
     },
   ])
-  return sendToMount(frameId, { type: 'host:addStackItem', nodeId, catalogId })
+  return sendStackEdit(frameId, { type: 'host:addStackItem', nodeId, catalogId })
 }
 
 export function removeMountStackItem(frameId: string, nodeId: string, itemId: string): boolean {
-  const node = findMountNode(useStore.getState().mountFrames[frameId]?.nodes ?? [], nodeId)
+  const node = stackEditTarget(frameId, nodeId)
   const item = node?.stack?.find((candidate) => candidate.id === itemId)
   if (!item || !item.editable) return false
   applyOptimisticStack(frameId, nodeId, (stack) => stack.filter((entry) => entry.id !== itemId))
-  return sendToMount(frameId, { type: 'host:removeStackItem', nodeId, itemId })
+  return sendStackEdit(frameId, { type: 'host:removeStackItem', nodeId, itemId })
 }
 
 /** Begin direct canvas inline text editing on the selected LOCAL text node. */
@@ -2450,7 +2508,12 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
     case 'mount:propApplied': {
       const asked = pending.get(msg.reqId)
       pending.delete(msg.reqId)
-      const nodes = withPropValue(st.nodes, msg.nodeId, msg.key, asked?.value ?? msg.value)
+      /* the value the mount stored; a tree that came after the request already shows it or something newer (an Undo), so it wins,
+         and so does an Undo sent after it, tree or no tree */
+      const nodes =
+        asked && (asked.undone || st.revision > asked.revision)
+          ? st.nodes
+          : withPropValue(st.nodes, msg.nodeId, msg.key, msg.value)
       /* the mount confirmed this value: only now may a draft of exactly it go */
       useMountDrafts.getState().clearDraft(frameId, msg.nodeId, msg.key, String(asked?.value ?? msg.value))
       store.patchMountFrame(frameId, {
@@ -2518,6 +2581,7 @@ export function installMountBridge(): void {
 export function resetMountBridgeForTests(): void {
   windows.clear()
   pending.clear()
+  optimisticStacks.clear()
   refusedDrafts.clear()
   pendingResets.clear()
   pendingSource.clear()
