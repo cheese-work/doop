@@ -1165,10 +1165,19 @@ export function requestMountSource(frameId: string, target: { nodeId?: string; f
 }
 /** reqId → what was asked, so an answer can be matched to its node */
 const pending = new Map<string, { frameId: string; nodeId: string; key: string; value: string | number }>()
-/** draft key → the value the mount refused for it, so a confirmed Reset clears exactly that draft (RC-269) */
-const refusedDrafts = new Map<string, string>()
-/** frameId → the Design resets sent and not yet shown by a tree (`key` unset: the whole node) */
-const pendingResets = new Map<string, { nodeId: string; key?: string }[]>()
+/** one refusal of a typed value; `gen` tells it from a later refusal of the same value */
+interface RefusedDraft {
+  frameId: string
+  nodeId: string
+  key: string
+  value: string
+  gen: number
+}
+let refusalGen = 0
+/** draft key → the last value the mount refused for it, so a confirmed Reset clears exactly that draft (RC-269) */
+const refusedDrafts = new Map<string, RefusedDraft>()
+/** frameId → the Design resets sent and not yet shown by a tree, each with the refusals it was sent after */
+const pendingResets = new Map<string, { nodeId: string; key?: string; refused: RefusedDraft[] }[]>()
 /** reqId → the source text that was sent, so `mount:sourceApplied` can confirm exactly it */
 const pendingSource = new Map<string, { frameId: string; filePath: string; content: string }>()
 /** reqId → who is waiting for a snapshot of which frame */
@@ -1756,7 +1765,11 @@ export function mountFrameHtml(url: string): string {
 export function resetMountProp(frameId: string, nodeId: string, key?: string): boolean {
   if (!canEditOpenCanvas(useStore.getState())) return false
   if (!sendToMount(frameId, { type: 'host:reset', nodeId, ...(key ? { key } : {}) })) return false
-  pendingResets.set(frameId, [...(pendingResets.get(frameId) ?? []), { nodeId, ...(key ? { key } : {}) }])
+  /* the refusals this reset answers, as they are now: one that arrives after it is not the reset's to clear */
+  const refused = [...refusedDrafts.values()].filter(
+    (r) => r.frameId === frameId && r.nodeId === nodeId && (!key || r.key === key),
+  )
+  pendingResets.set(frameId, [...(pendingResets.get(frameId) ?? []), { nodeId, ...(key ? { key } : {}), refused }])
   return true
 }
 
@@ -1767,17 +1780,17 @@ export function resetMountProp(frameId: string, nodeId: string, key?: string): b
 function settleResets(frameId: string, nodes: MountNode[]): void {
   const waiting = pendingResets.get(frameId)
   if (!waiting) return
-  const left = waiting.filter(({ nodeId, key }) => {
+  const left = waiting.filter(({ nodeId, key, refused }) => {
     const node = findMountNode(nodes, nodeId)
     if (!node) return true
     const keys = key ? [key] : Object.keys(node.props)
     if (keys.some((k) => node.props[k]?.provenance?.origin === 'LIVE_OVERRIDE')) return true
-    for (const k of keys) {
-      const draftKey = mountDraftKey(frameId, nodeId, k)
-      const refused = refusedDrafts.get(draftKey)
-      if (refused === undefined) continue
+    for (const r of refused) {
+      const draftKey = mountDraftKey(frameId, nodeId, r.key)
+      /* a newer attempt or refusal since the reset was sent owns the draft now */
+      if (refusedDrafts.get(draftKey)?.gen !== r.gen) continue
       refusedDrafts.delete(draftKey)
-      useMountDrafts.getState().clearDraft(frameId, nodeId, k, refused)
+      useMountDrafts.getState().clearDraft(frameId, nodeId, r.key, r.value)
     }
     return false
   })
@@ -2321,7 +2334,14 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
     case 'mount:propRefused': {
       const asked = pending.get(msg.reqId)
       pending.delete(msg.reqId)
-      if (asked) refusedDrafts.set(mountDraftKey(frameId, asked.nodeId, asked.key), String(asked.value))
+      if (asked)
+        refusedDrafts.set(mountDraftKey(frameId, asked.nodeId, asked.key), {
+          frameId,
+          nodeId: asked.nodeId,
+          key: asked.key,
+          value: String(asked.value),
+          gen: ++refusalGen,
+        })
       const { type: _type, reqId: _reqId, ...refusal } = msg
       store.patchMountFrame(frameId, { refusal })
       return

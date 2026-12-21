@@ -653,6 +653,39 @@ describe('store + bridge', () => {
         expect(draftOf('padding')).toBe('12')
       })
 
+      /** the typed `value` sent and refused while the reset is still on its way */
+      const refuseAgain = (value: number) => {
+        useMountDrafts.getState().setDraft('f1', 'n1', 'padding', String(value))
+        setMountProp('f1', 'n1', 'padding', value)
+        const reqId = post.mock.calls.at(-1)![0].reqId as string
+        applyMountMessage('f1', {
+          type: 'mount:propRefused',
+          reqId,
+          nodeId: 'n1',
+          key: 'padding',
+          code: 'VALIDATION_ERROR',
+          ownership: 'LOCAL',
+          usedInCount: 1,
+          reason: 'out of range',
+        })
+      }
+
+      it('keeps a draft refused after the Reset was sent: the reset clears only what was refused before it', () => {
+        refuse200()
+        resetMountProp('f1', 'n1', 'padding')
+        refuseAgain(300)
+        tree(2, null)
+        expect(draftOf('padding')).toBe('300')
+      })
+
+      it('keeps the same value refused again after the Reset was sent', () => {
+        refuse200()
+        resetMountProp('f1', 'n1', 'padding')
+        refuseAgain(200)
+        tree(2, null)
+        expect(draftOf('padding')).toBe('200')
+      })
+
       it('keeps a draft the mount never refused, and needs a reset for the refused one to go', () => {
         tree(1, 30)
         useMountDrafts.getState().setDraft('f1', 'n1', 'padding', '40')
