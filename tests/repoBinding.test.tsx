@@ -50,7 +50,9 @@ async function mount(binding: GithubBinding | null) {
 it('shows repo@branch, the short head SHA and when the head was checked', async () => {
   const el = await mount(bound)
   expect(api.githubBinding).toHaveBeenCalledWith('cv1')
-  expect(el?.textContent).toContain('tevo-studio/sa004-vpn@main')
+  expect(text('data-binding-repo')).toBe('tevo-studio/sa004-vpn')
+  expect(text('data-binding-branch')).toBe('main')
+  expect(el?.getAttribute('title')).toContain('tevo-studio/sa004-vpn@main')
   expect(text('data-binding-sha')).toBe('0123456')
   expect(text('data-binding-checked')).toBe('head checked just now')
   expect(el?.getAttribute('title')).toContain(SHA)

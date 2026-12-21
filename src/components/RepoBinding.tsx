@@ -62,7 +62,12 @@ export function RepoBinding({ canvasId }: { canvasId: string }) {
     >
       <div className="flex min-w-0 items-center gap-1.5 text-ink">
         <GithubIcon size={12} className="flex-none" />
-        <span className="min-w-0 truncate">{where}</span>
+        <span className="min-w-0 truncate" data-binding-repo>
+          {binding.repo}
+        </span>
+      </div>
+      <div className="mt-0.5 truncate font-mono" data-binding-branch>
+        {binding.branch}
       </div>
       <div className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap">
         <span className="font-mono" data-binding-sha>

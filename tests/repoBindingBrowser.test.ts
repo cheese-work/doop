@@ -7,8 +7,8 @@ import { canvasFrame, openCanvasPage } from './canvasPageFixture'
 /* RC-282: the GitHub binding may not cover or squeeze anything already on the
    canvas page. Each width is laid out once with no repo bound and once bound:
    bound, the canvas bar is exactly as it was unbound, the binding sits in the
-   Layers panel clear of the bar and of the panel's other parts, and its SHA
-   and both times show whole. */
+   Layers panel clear of the bar and of the panel's other parts, and its
+   branch, SHA and both times show whole. */
 
 const bindingAnswer = () => ({
   binding: {
@@ -57,7 +57,9 @@ function measure(page: Page) {
       /* in-flow parts only: the resize grip lies over the panel's edge by design */
       .filter((el) => el !== binding && shown(el) && getComputedStyle(el).position !== 'absolute')
       .map((el, i) => box(`panel part ${i}`, el))
-    const values = binding.querySelectorAll('[data-binding-sha], [data-binding-checked], [data-binding-synced]')
+    const values = binding.querySelectorAll(
+      '[data-binding-branch], [data-binding-sha], [data-binding-checked], [data-binding-synced]',
+    )
     const whole = [...values].map((el) => ({
       text: el.textContent,
       clipped: el.scrollWidth > el.clientWidth + 0.5,
@@ -109,7 +111,12 @@ describe.skipIf(!findBrowserPath())('the GitHub binding on the canvas page', () 
     expect(binding.box.left).toBeGreaterThanOrEqual(binding.panel!.left)
     expect(binding.box.right).toBeLessThanOrEqual(binding.panel!.right)
     expect(binding.box.bottom).toBeLessThanOrEqual(binding.panel!.bottom)
-    expect(binding.whole.map((w) => w.text)).toEqual(['0123456', 'head checked just now', 'Synced 3h ago'])
+    expect(binding.whole.map((w) => w.text)).toEqual([
+      'feature/a-rather-long-branch-name',
+      '0123456',
+      'head checked just now',
+      'Synced 3h ago',
+    ])
     for (const w of binding.whole) {
       expect(w.clipped, `${w.text} is cut off`).toBe(false)
       expect(w.box.right).toBeLessThanOrEqual(binding.panel!.right)
