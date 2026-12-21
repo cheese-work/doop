@@ -17,6 +17,7 @@ import { mountDraftKey, mountSourceKey, useMountDrafts } from '../src/lib/mountD
 import {
   MOUNT_PROTOCOL,
   applyMountMessage,
+  applyMountSource,
   emptyMountState,
   parseMountMessage,
   registerMountWindow,
@@ -184,6 +185,30 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     expect(container.querySelector('[data-testid="mount-source-diff"]')).toBeNull()
     click(container.querySelector('[data-testid="mount-source-diff-toggle"]'))
     expect(container.querySelector('[data-testid="mount-source-diff"]')).not.toBeNull()
+  })
+
+  it('RC-199: a view-only visitor cannot edit or apply an editable mount source', async () => {
+    const canvas = useStore.getState().canvas
+    useStore.setState({ canvas: { ...canvas!, role: 'view' } } as never)
+    try {
+      await act(async () => {
+        root.render(
+          <TooltipProvider>
+            <TestInspector />
+          </TooltipProvider>,
+        )
+      })
+      click(container.querySelector('[data-testid="mount-tab-code"]'))
+      expect(container.querySelector<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')?.readOnly).toBe(true)
+      expect(container.querySelector<HTMLButtonElement>('[data-testid="mount-source-apply"]')?.disabled).toBe(true)
+      expect(container.querySelector<HTMLButtonElement>('[data-testid="mount-source-reset"]')?.disabled).toBe(true)
+      expect(container.querySelector('[data-testid="mount-source-status"]')?.textContent).toBe('View only')
+      post.mockClear()
+      expect(applyMountSource('f1', 'first line\nedited\nthird line')).toBe(false)
+      expect(post).not.toHaveBeenCalled()
+    } finally {
+      useStore.setState({ canvas })
+    }
   })
 
   it('renders the glass MountControlBar with host-only controls, and env / playback only when advertised', async () => {
