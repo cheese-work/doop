@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useInsertionEffect } from 'react'
 import { roleOf, toolAllowed, useStore, type Viewport } from '../lib/store'
 import { usePaper, type Paper } from '../lib/paper'
 import { roleAllows } from '../../shared/canvasRole'
@@ -400,8 +401,11 @@ export function Stage({
   }, [])
 
   /* a new layout zoom lands in the same commit as the frames' counter-zoom
-     (FrameView), so no paint sees one without the other */
-  useLayoutEffect(() => {
+     (FrameView), so no paint sees one without the other. RC-249: and before
+     any layout effect (children's run first, and a mount's canvas sync reads
+     layout: a read between the two zooms fires a no-op `resize` in the frame,
+     and Compose rebuilds its GPU context on each one) */
+  useInsertionEffect(() => {
     layoutZoomRef.current = layoutZoom
     const world = worldRef.current
     if (!world) return
@@ -414,6 +418,13 @@ export function Stage({
     world.style.transform = worldTransform(useStore.getState().viewport, layoutZoom)
     void world.offsetWidth
     delete world.dataset.rezoom
+  }, [layoutZoom])
+  /* the world's ref is attached only after its first commit's insertion effects */
+  useLayoutEffect(() => {
+    const world = worldRef.current
+    if (!world || world.style.zoom) return
+    world.style.zoom = String(layoutZoom)
+    world.style.transform = worldTransform(useStore.getState().viewport, layoutZoom)
   }, [layoutZoom])
 
   /* following a peer: whenever their camera (or, lacking one, their cursor)

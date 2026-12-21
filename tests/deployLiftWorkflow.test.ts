@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest'
 
 /* Text assertions on the `lift` job of `cd-deploy.yml` (CHE-5551, train S3b, plan CHE-5474 C-10.7; folded into the one
    workflow the C00 runner group allows, CHE-10091): dispatch only, an allowlisted dispatcher, one C00 job under the
-   deploy lock, no human-typed command, no value inlined into a script. */
+   deploy lock, approved natively in the GitHub environment doop-lift (RC-273, no Multica decision), no human-typed
+   command, no value inlined into a script. */
 const deploy = readFileSync('.github/workflows/cd-deploy.yml', 'utf8')
 
 /* The text of one top-level job, up to the next job or end of file. */
@@ -13,6 +14,7 @@ function job(wf: string, name: string): string {
   return m[1]
 }
 const lift = job(deploy, 'lift')
+const admit = job(deploy, 'lift-admit')
 const on = /^on:\n([\s\S]*?)(?=^\S)/m.exec(deploy)?.[1] ?? ''
 
 /* The text of one step, by its `name:`, up to the next step. */
@@ -31,10 +33,8 @@ describe('cd-deploy.yml lift mode: triggers', () => {
     expect(lift).toMatch(/^ {4}if: .*github\.event_name == 'workflow_dispatch'.*inputs\.mode == 'lift'/m)
   })
 
-  it('takes one lift input, decision_id: a string that the lift job passes on', () => {
-    expect(on).toMatch(/^ {6}decision_id:\n(?: {8}.*\n)*? {8}type: string/m)
-    // Only the lift reads it; the train modes ignore it, so it cannot be required of a scheduled or train dispatch.
-    expect(on).not.toMatch(/decision_id:\n(?: {8}.*\n)*? {8}required: true/)
+  it('takes no lift input: the approval is the Approve click on the run, not an id typed into the dispatch (RC-273)', () => {
+    expect(on).not.toMatch(/decision|approval/i)
   })
 
   it('reads contents only at workflow level', () => {
@@ -62,26 +62,21 @@ describe('cd-deploy.yml lift job', () => {
     expect(lift).toContain("github.ref == format('refs/heads/{0}', github.event.repository.default_branch)")
   })
 
-  it('uses the doop-lift environment, which holds the decision read secrets', () => {
-    expect(lift).toMatch(/^ {4}environment: doop-lift$/m)
-    for (const s of ['DOOP_LIFT_DECISION_READ_TOKEN', 'DOOP_LIFT_MULTICA_SERVER_URL', 'DOOP_LIFT_MULTICA_WORKSPACE_ID'])
-      expect(lift).toContain(`secrets.${s}`)
+  it('reads no secret, needs no environment of its own, and holds a contents-read token only', () => {
+    expect(lift).not.toContain('secrets.')
+    expect(lift).not.toMatch(/^ {4}environment:/m)
+    expect(lift).toMatch(/^ {4}permissions:\n {6}contents: read\n(?! {6})/m)
   })
 
-  it('names the approver and the dispatchers as repository variables', () => {
-    expect(lift).toContain('vars.DOOP_LIFT_APPROVER_ID')
+  it('names the dispatchers as a repository variable and takes the approver lift-admit read back', () => {
     expect(lift).toContain('vars.DOOP_LIFT_DISPATCHERS')
+    expect(lift).toContain('APPROVER: ${{ needs.lift-admit.outputs.approver }}')
   })
 
   it('never inlines an input, a variable or a secret into a script: values go through env', () => {
     for (const line of lift.split('\n').filter((l) => /^\s+run:/.test(l))) expect(line).not.toContain('${{')
     // A multi-line run block is checked as a whole.
     for (const m of lift.matchAll(/^\s+run: \|\n((?:\s{10,}.*\n?)+)/gm)) expect(m[1]).not.toContain('${{')
-  })
-
-  it('passes the decision id through env only, never into a command line', () => {
-    expect(lift).toMatch(/DECISION_ID: \$\{\{ inputs\.decision_id \}\}/)
-    expect(lift.match(/inputs\.decision_id/g)).toHaveLength(1)
   })
 
   it('has no human-typed command: every action is a script in this repository', () => {
@@ -122,6 +117,7 @@ describe('cd-deploy.yml lift job: step order', () => {
     expect(stepNames).not.toContain('Mint the marker token')
     expect(lift).not.toMatch(/create-github-app-token|DOOP_MARKER_APP|permission-actions-variables|steps\.app\./)
     expect(lift).not.toMatch(/GH_TOKEN|VARS_TOKEN|ci-app-token/)
+    expect(lift).not.toContain('github.token')
   })
 
   it('sweeps first (C-5, C-8.5d), then lifts under the host lock with c00.sh', () => {
@@ -129,21 +125,17 @@ describe('cd-deploy.yml lift job: step order', () => {
     expect(step('Lift on C00')).toContain('run: bash deploy/cd/c00.sh lift')
   })
 
-  it('gives the lift the read token and every id it checks, and nothing broader', () => {
+  it('gives the lift every id it checks, and no token', () => {
     const s = step('Lift on C00')
     for (const v of [
       'REPO: ${{ github.repository }}',
       'RUN_ID: ${{ github.run_id }}',
       'LIFTER: ${{ github.triggering_actor }}',
-      'DECISION_ID: ${{ inputs.decision_id }}',
-      'APPROVER_ID: ${{ vars.DOOP_LIFT_APPROVER_ID }}',
-      'MULTICA_SERVER_URL: ${{ secrets.DOOP_LIFT_MULTICA_SERVER_URL }}',
-      'MULTICA_WORKSPACE_ID: ${{ secrets.DOOP_LIFT_MULTICA_WORKSPACE_ID }}',
-      'DECISION_READ_TOKEN: ${{ secrets.DOOP_LIFT_DECISION_READ_TOKEN }}',
+      'APPROVER: ${{ needs.lift-admit.outputs.approver }}',
       'HEALTHZ_URL:',
     ])
       expect(s).toContain(v)
-    expect(s).not.toContain('github.token')
+    expect(s).not.toMatch(/secrets\.|token|MULTICA|DECISION/i)
   })
 
   it('uploads lift-evidence.json whatever happened, and never the token', () => {
@@ -163,5 +155,110 @@ describe('cd-deploy.yml lift job: the train switch stays off', () => {
       .join('\n')
     expect(code).not.toContain('DOOP_DEPLOY_TRAIN')
     expect(code).not.toMatch(/deploy-marker\.mjs/)
+  })
+})
+
+/* RC-273: Cheese approves a lift with one native Approve click. The hosted lift-admit job waits in environment doop-lift
+   (required reviewer), reads the approval back, and only then runs the busy check, so a lift that waited hours for the
+   click still checks for an older CD deploy run right before the C00 job is queued (FP-04). */
+describe('cd-deploy.yml lift-admit: the native approval (RC-273)', () => {
+  const admitSteps = [...admit.matchAll(/^ {6}- name: (.+)$/gm)].map((m) => m[1] ?? '')
+  const admitStep = (name: string) => admit.split(/^ {6}- /m).find((p) => p.startsWith(`name: ${name}\n`)) ?? ''
+
+  it('waits in the doop-lift environment, hosted, never on the C00 runner or in its lock group', () => {
+    expect(admit).toMatch(/^ {4}environment: doop-lift$/m)
+    expect(admit).toMatch(/^ {4}runs-on: ubuntu-latest$/m)
+    expect(admit).not.toMatch(/cheese-c00-deploy|c00-deploy-doop/)
+  })
+
+  it('reads the approval back with the read-only workflow token: contents and actions read, no secret', () => {
+    expect(admit).toMatch(/^ {4}permissions:\n {6}contents: read\n {6}actions: read\n(?! {6})/m)
+    expect(admit).not.toContain('secrets.')
+    const s = admitStep('Read back the approval')
+    expect(s).toMatch(/^ {8}id: approval$/m)
+    for (const v of [
+      'REPO: ${{ github.repository }}',
+      'RUN_ID: ${{ github.run_id }}',
+      "APPROVER: ${{ vars.DOOP_LIFT_APPROVER || 'congvc-dev' }}",
+      'APPROVALS_TOKEN: ${{ github.token }}',
+    ])
+      expect(s).toContain(v)
+    expect(s).toContain('run: node scripts/deploy-lift.mjs approve')
+  })
+
+  it('reads the approval back before the busy check, so the busy check is the last thing before the C00 job', () => {
+    expect(admitSteps.indexOf('Read back the approval')).toBeGreaterThanOrEqual(0)
+    expect(admitSteps.indexOf('Read back the approval')).toBeLessThan(
+      admitSteps.indexOf('Refuse while an older CD deploy run is unfinished'),
+    )
+  })
+
+  it('hands the approver login on to the lift job as a job output', () => {
+    expect(admit).toMatch(/^ {4}outputs:\n {6}approver: \$\{\{ steps\.approval\.outputs\.approver \}\}$/m)
+  })
+
+  it('never inlines a value into a script', () => {
+    for (const line of admit.split('\n').filter((l) => /^\s+run:/.test(l))) expect(line).not.toContain('${{')
+  })
+})
+
+/* RC-273 round 1 (ReviewMan P2 and P1). P2: the dispatcher is admitted before anything waits for approval, so a
+   denied dispatch fails at once instead of leaving a lift waiting in doop-lift (a waiting lift is an unfinished CD
+   deploy run, and the trains skip as busy behind it). P1: the marker is captured before the approval and the lift is
+   bound to that exact value. */
+describe('cd-deploy.yml lift-request and lift-marker: admit first, then capture, then wait (RC-273)', () => {
+  const request = job(deploy, 'lift-request').replace(/^\s*#.*\n/gm, '')
+  const marker = job(deploy, 'lift-marker').replace(/^\s*#.*\n/gm, '')
+  const jobNames = [...deploy.matchAll(/^ {2}([a-z][a-z0-9-]*):\n/gm)].map((m) => m[1] ?? '')
+  const needsOf = (name: string): string[] => {
+    const m = /^ {4}needs: (.+)$/m.exec(job(deploy, name))
+    return m?.[1]
+      ? m[1]
+          .replace(/[[\]\s]/g, '')
+          .split(',')
+          .filter(Boolean)
+      : []
+  }
+  const ancestors = (name: string, seen = new Set<string>()): Set<string> => {
+    for (const n of needsOf(name)) if (!seen.has(n)) ancestors(n, seen.add(n))
+    return seen
+  }
+
+  it('lift-request admits the dispatcher, hosted, with no environment, no needs and no secret', () => {
+    expect(request).toMatch(/^ {4}runs-on: ubuntu-latest$/m)
+    expect(request).not.toMatch(/environment:|cheese-c00-deploy|c00-deploy-doop|secrets\.|^ {4}needs:/m)
+    expect(request).toMatch(/^ {4}permissions:\n {6}contents: read\n(?! {6})/m)
+    for (const v of [
+      'ACTOR: ${{ github.actor }}',
+      'TRIGGER: ${{ github.triggering_actor }}',
+      'DISPATCHERS: ${{ vars.DOOP_LIFT_DISPATCHERS }}',
+    ])
+      expect(request).toContain(v)
+    expect(request).toContain('run: node scripts/deploy-lift.mjs admit')
+    expect(request).toMatch(/^ {4}if: .*github\.event_name == 'workflow_dispatch'.*inputs\.mode == 'lift'/m)
+  })
+
+  it('a denied dispatch cannot leave a waiting lift: the job gated on doop-lift depends on lift-request', () => {
+    const gated = jobNames.filter((n) => /^ {4}environment: doop-lift$/m.test(job(deploy, n)))
+    expect(gated).toEqual(['lift-admit'])
+    for (const n of gated) expect([...ancestors(n)], n).toContain('lift-request')
+    expect([...ancestors('lift')]).toEqual(expect.arrayContaining(['lift-request', 'lift-marker', 'lift-admit']))
+  })
+
+  it('lift-marker captures the marker read only on C00, outside the lock group, before the approval wait', () => {
+    expect(needsOf('lift-marker')).toEqual(['lift-request'])
+    expect(needsOf('lift-admit')).toEqual(['lift-marker'])
+    expect(marker).toMatch(/^ {4}runs-on: \[self-hosted, cheese-c00-deploy\]$/m)
+    // No group: a pending capture must never cancel a pending deploy or readback-confirm (FP-04).
+    expect(marker).not.toMatch(/concurrency|c00-deploy-doop|environment:|secrets\.|github\.token|deploy-marker\.mjs/)
+    expect(marker).toMatch(/^ {4}permissions:\n {6}contents: read\n(?! {6})/m)
+    expect(marker).toMatch(/^ {8}id: capture$/m)
+    expect(marker).toContain('run: node scripts/deploy-lift.mjs capture')
+    expect(marker).toMatch(/^ {4}outputs:\n {6}marker: \$\{\{ steps\.capture\.outputs\.marker \}\}$/m)
+  })
+
+  it('the lift job is bound to the captured marker', () => {
+    expect(needsOf('lift').sort()).toEqual(['lift-admit', 'lift-marker'])
+    expect(step('Lift on C00')).toContain('EXPECTED_MARKER: ${{ needs.lift-marker.outputs.marker }}')
   })
 })

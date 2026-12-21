@@ -212,9 +212,7 @@ describe('cd-alarm.yml', () => {
   const body = text.replace(/^\s*#.*$/gm, '')
   it('runs after a red watcher or preflight run, from the default branch, in environment cd-alarm', () => {
     expect(text).toMatch(/^# ci-policy: class=deploy$/m)
-    expect(body).toMatch(
-      /workflow_run:\s*\n\s*workflows: \['CD freshness watch', 'CD preflight'\]\s*\n\s*types: \[completed\]/,
-    )
+    expect(body).toMatch(/workflow_run:\s*\n\s*workflows: \['CD preflight'\]\s*\n\s*types: \[completed\]/)
     expect(body).toMatch(/conclusion == 'failure'/)
     expect(body).toMatch(/environment: cd-alarm/)
   })
@@ -231,18 +229,6 @@ describe('cd-alarm.yml', () => {
   it('is one DM per incident: a concurrency group on the failed run, never cancelled mid-send', () => {
     expect(body).toMatch(/concurrency:/)
     expect(body).toMatch(/cancel-in-progress: false/)
-  })
-})
-
-describe('cd-freshness-watch.yml hands the incident to cd-alarm.yml', () => {
-  const body = readFileSync('.github/workflows/cd-freshness-watch.yml', 'utf8').replace(/^\s*#.*$/gm, '')
-  it('names the incident file and uploads it as artifact cd-incident when the run is red', () => {
-    expect(body).toMatch(/CD_INCIDENT_OUT: \$\{\{ runner\.temp \}\}\/cd-incident\.json/)
-    expect(body).toMatch(/if: \$\{\{ failure\(\) \}\}/)
-    expect(body).toMatch(/name: cd-incident/)
-  })
-  it('has no secret and stays on the hosted runner (the DM job, not the watcher, holds the credential)', () => {
-    expect(body).not.toMatch(/secrets\.|self-hosted/)
   })
 })
 

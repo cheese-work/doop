@@ -609,7 +609,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   never below the zoom up to 16, `baseWidth`/`baseHeight` = the frame), so it stays sharp and keeps playing with no server
   tile (`allowZoomTile` is off while the live crop is on). The hook settles 30 ms after the last camera change (100 ms
   at most during a pan, and a crop within 40% of the overhang from an edge goes out at once, 50 ms apart) and re-sends
-  only past that guard or on a 6% scale move; the layout follows `appliedCrop`, which only the controller writes, and on a same-origin mount only in the mount animation frame that draws the posted crop (RC-52 hand-over: a message listener, a wrapped `requestAnimationFrame`, and canvas backing-store scale compensation + growth resize wait via `MutationObserver` on `<canvas>` so iframe CSS resizes never stretch or squish a mismatched backing buffer; `pendingCrop` sizes the iframe across both crops; a clear (`pendingClear`) gives the iframe the frame's size at once but keeps the old crop's place until a mount frame draws it on a canvas at the window size (or, for a mount that resizes and redraws in its resize callback as Compose does, until that canvas resize); `CROP_HANDOVER_MAX_MS` / `CROP_RESIZE_WAIT_MS` fallbacks), so the old picture never shows at the new crop's place or scale: the
+  only past that guard or on a 6% scale move; the layout follows `appliedCrop`, which only the controller writes, and on a same-origin mount only in the mount animation frame that draws the posted crop (RC-52 hand-over: a message listener, a wrapped `requestAnimationFrame`, and canvas backing-store scale compensation + growth resize wait via `MutationObserver` on `<canvas>` so iframe CSS resizes never stretch or squish a mismatched backing buffer; `pendingCrop` sizes the iframe across both crops; a clear (`pendingClear`) gives the iframe the frame's size at once but keeps the old crop's place until a mount frame draws it on a canvas at the window size (or, for a mount that resizes and redraws in its resize callback as Compose does, until that canvas resize); `CROP_HANDOVER_MAX_MS` / `CROP_RESIZE_WAIT_MS` fallbacks), so the old picture never shows at the new crop's place or scale. While a crop is live the iframe keeps one size, `mountCropWindowSize(stage, dpr)`, which holds any crop of the stage (RC-249: Compose rebuilds its GPU context, every shader, on each window resize), when the 48 MP budget grants it: the budget charges each frame that window's backing (`cropWindow` in the frame state; null: a crop-sized window, as before), counts each mount's real canvas until its mount has drawn the resize (a grant waits for that, holding its room, and is retried on the canvas change), and narrows the other frames' windows to their crops when that makes room. A clear on a watched mount goes out from the release crop (`mountReleaseCrop`, the whole frame at 1x, in a frame-sized window): the window takes the frame's size once the mount drew it, and the clear follows once its canvas has that size (`RELEASE_MAX_MS` fallback), since the mount may draw the clear on its old canvas before it resizes it, and `Stage` writes the world's layout zoom in an insertion effect, before any layout effect can read layout between it and the iframes' counter-zoom (that read made Chromium fire a `resize` that changed nothing). The
   viewport clips, the wrapper carries `left`/`top`, the iframe `zoom` and `transform` (never `left`/`top` beside `zoom`),
   and under the wrapper sit the mount page's own background colour and the full-frame backdrop, so an edge a zoom out exposes before the mount draws shows the backdrop, or the page colour while none is loaded, never the bare canvas (RC-52). Constrained WebKit, a mount without `viewportCrop`, HTML vector
   mounts and a refused crop keep the static tiles. Tests: `mountViewportCrop.test.ts`, `mountLiveCrop.test.tsx`, the
@@ -1320,14 +1320,16 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   - `.github/workflows/cd-deploy.yml` - D2, the only workflow that deploys to C00: schedule (3 a day) and
     dispatch, off unless repo variable `DOOP_DEPLOY_TRAIN` is `on`; the suspension marker (a file on the C00 host) is written
     only by `scripts/deploy-marker.mjs`. See `deploy/cd/README.md`.
-  - `.github/workflows/cd-deploy.yml` mode `lift` (the `lift` job) - S3b, the audited lift: dispatch only (`mode=lift`, `decision_id`), allowlisted dispatcher,
-    C00 runner under the deploy lock. Writes `clear:*` only for an approved `doop.deploy_lift` Multica decision whose
-    `marker_value` equals the standing marker, with quiescence and `/healthz` proven and the decision and marker
-    re-read before the write; evidence in `lift-evidence.json`. Logic in `scripts/deploy-lift.mjs`
-    (`c00.sh lift` supplies the C00 facts). Never touches `DOOP_DEPLOY_TRAIN`.
-  - `.github/workflows/cd-freshness-watch.yml` and `cd-live-revision.yml` - the two D2 watchers (every 15 min):
-    a backup `schedule_backup` dispatch when D2 is 45 min late (alarm at 90 min), and a check that C00's
-    `/healthz` `revision` is not behind the last successful D2 SHA. Both idle while `DOOP_DEPLOY_TRAIN` is not `on`.
+  - `.github/workflows/cd-deploy.yml` mode `lift` (jobs `lift-request`, `lift-marker`, `lift-admit` and `lift`) - S3b, the audited lift: dispatch only (`mode=lift`), allowlisted dispatcher (admitted before anything waits).
+    Cheese approves with one native Approve click (RC-273): `lift-marker` captures the marker on C00 (read only), hosted
+    `lift-admit` waits in GitHub environment `doop-lift` (required reviewer) and reads the run's approvals back
+    (`deploy-lift.mjs approve`), then the C00 job, under the deploy lock, writes `clear:*` only when the marker is
+    exactly the captured one, with quiescence and `/healthz` proven
+    and the marker re-read before the write; evidence in `lift-evidence.json`. Logic in `scripts/deploy-lift.mjs`
+    (`c00.sh lift` supplies the C00 facts). No Multica server. Never touches `DOOP_DEPLOY_TRAIN`.
+  - `.github/workflows/cd-live-revision.yml` - the D2 watcher (every 15 min; the freshness backup watcher was
+    removed by RC-273): a check that C00's
+    `/healthz` `revision` is not behind the last successful D2 SHA. It idles while `DOOP_DEPLOY_TRAIN` is not `on`.
     Logic in `scripts/cd-watch.mjs`; `/healthz` reads the commit baked into the image (`server/revision.ts`).
     The last successful D2 SHA is read from a GitHub deployment (environment `c00-doop`) that D2's evidence job
     writes on each confirmed deploy (typed JSON booleans, read back), reconciled with the D2 runs newer than the

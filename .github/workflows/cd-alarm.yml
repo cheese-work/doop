@@ -1,8 +1,8 @@
 # ci-policy: class=deploy
 name: CD alarm
 
-# CHE-9959 (CHE-9850 S5). One DM to Cheese per deploy incident. It runs after a red `CD freshness watch` (slot not
-# delivered at slot + 90 min) or a red `CD preflight`, and `scripts/cd-alarm.mjs` sends one decision card to Cheese
+# CHE-9959 (CHE-9850 S5). One DM to Cheese per deploy incident. It runs after a red `CD preflight` (the `CD freshness watch`
+# was removed by RC-273, so slot-not-delivered has no source here), and `scripts/cd-alarm.mjs` sends one decision card to Cheese
 # through the Multica server. The card's dedup key is (kind, SHA or PR, step): the 15-minute reruns of the same red
 # state send nothing more.
 #
@@ -15,7 +15,7 @@ name: CD alarm
 # are the fallback. A failed delivery turns this job red.
 on:
   workflow_run:
-    workflows: ['CD freshness watch', 'CD preflight']
+    workflows: ['CD preflight']
     types: [completed]
 
 permissions:
