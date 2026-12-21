@@ -66,6 +66,15 @@
   the revision moved is dropped), and the ready mount is asked for its source again: the open component's own file when the
   selection is inside it, else the selected node, else the open file (the Code tab never keeps the old build's text; unsent
   drafts stay in the draft store). A layer, rectangle or arrow annotation (CHE-12867) is sent with its layer's id path (`mount:<rootId> > … > <nodeId>`) as the selector and the top-level `sourceRef` of the layer it is about (the clicked layer, the arrow's target, or the layer a box covers best), so `get_comments` hands an agent the Kotlin line for all three kinds; a layer the mount gave no `File.kt:line` keeps its selector and no `sourceRef`; a sourced Comment-tool hit (`mountCommentHit`) still sends no selector. Tests: `mountComment.test.tsx`, `mountCompileMcp.test.ts`, `mountBuildRefresh.test.tsx`.
+- Mount modifier stack (RC-197, `StackSection` in `MountInspector.tsx`, stack actions in `neutralMountBridge.ts`): a node's
+  `stack` is its ordered modifier chain; items the mount marks `preview: true` were added from Design and wear the live dot (labelled Preview)
+  (the source is unchanged). Add, toggle, remove and move fail closed for a view-only visitor and a node that is not LOCAL; an
+  item moves only past an editable neighbour, so read-only (authored) items keep their places. A mount answers a refused change
+  with `mount:propRefused { key: 'stack' }`, shown under the stack until the next stack attempt on that node. Undo sends
+  `host:undoStack` only while the node reports `stackUndo` steps, and asks for a tree (`host:requestTree`) when it overtakes a stack change no tree has shown yet, since a mount frame that ends as it was sends none; `stackCode` (the mount's read-only code for its preview items) shows
+  under the stack. A `mount:propApplied` shows the mount's stored value unless a tree arrived after the request (that tree, e.g. an
+  Undo, wins) and clears only the draft it answers; one slider drag sends one `gesture` id with each `host:setProp`. Item arguments are ordinary editable props
+  (`stack.<itemId>.<arg>` in the Compose mount). Tests: the RC-197 cases in `neutralMountBridge.test.ts` and `mountInspector.test.tsx`.
 - Insert Mounted Screen (CHE-12926): the Layers header button and the stage context menu open `MountedScreenPicker`
   (`store.mountPickerOpen`), which lists `GET /api/mounts/apps/index.json` (`src/lib/mountedScreens.ts`; empty,
   not-configured and error states with Retry) and inserts a frame at the viewport centre, `390x844` or a chosen preset,
@@ -1138,6 +1147,19 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   fit, fill; `screenLayout`, remembered under `doop:proto-scaling`); the
   Prototype tab and `PrototypeOverlay.tsx` edit and draw them; MCP has `get_prototype` and
   `set_prototype_start`. `tests/prototypeBrowser.test.ts` drives the player in Chromium.
+  Comments in the player (RC-196), off until a browser opts in (localStorage `doop:present-comments` = `on`, read once per page load; off, there is no Add and no pin, the switch carries no `pick` and is posted after paint as before, and neither the screen's box nor a `doop:proto-pick` from the screen replays anything): the Comments panel's Add comment arms a shield over the screen on show,
+  whose one click never reaches the prototype and picks the anchor (a mount's layer by its tree, an HTML
+  element by `doop:probe`, else the frame at the point); the canvas `CommentComposer` then posts it through
+  `api.addComment`, as the Comment tool does. Esc, closing the panel or a new screen drop it; view links get no
+  Add. While it is placed the screen is switched off and any prototype action it still sends is dropped; the
+  shield takes every pointer, and the screen's iframe is `inert` with the focus on the shield (set in the commit that
+  shows it, so a screen that hears the switch late still gets no Space, Enter or Tab). A click the browser still hands
+  the screen (it hit-tests by the placement it last drew) is caught by the runtime before any default (`pick` on the
+  switch) and placed by the same probe; one that meets the box of the inert screen goes to the shield's probe too; and
+  once placing has ended, either kind is replayed on the screen (`doop:proto-replay`), so no first click is lost. There is no Add over an overlay; a finished
+  post clears only the draft it sent; on a phone-width player the panel shrinks to a bar under the screen while
+  placing. Mount pins are `previewPins`; an HTML screen's pins look their element up again by `doop:locate` every
+  second while shown. Tests: `protoCommentsBrowser.test.ts`.
 
 - Design completeness (G3, CHE-6078): MCP `check_design_completeness` runs `shared/designCompleteness.ts`
   over one page (recon inventory `doop-recon` with `data-recon-ref` per Keep/Change item, wireframe,
