@@ -69,6 +69,9 @@ describe.skipIf(!findBrowserPath())('a dragged frame', { timeout: 60_000 }, () =
     const png = await page.screenshot({
       clip: { x: Math.round(box.x) - STRIP, y: Math.round(box.y) + BELOW_TOP, width: STRIP, height: 1 },
       type: 'png',
+      /* a shot beyond the viewport resizes the page for it, which moves the tool rail (it eases its left) into the
+         strip: the fork's rail is taller than upstream's and reaches the strip's row */
+      captureBeyondViewport: false,
     })
     const { data } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true })
     return Array.from({ length: STRIP }, (_, i) => (data[i * 3]! + data[i * 3 + 1]! + data[i * 3 + 2]!) / 3)
