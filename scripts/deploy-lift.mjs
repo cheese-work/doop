@@ -1,16 +1,18 @@
 // The audited lift (CHE-5551, train S3b, plan CHE-5474 C-10.6 and C-10.7; approval moved to GitHub by RC-273): the only
-// way from `suspended:*` or `armed:*` back to `clear:*`. Cheese approves it with one native Approve click: the hosted
-// `lift-admit` job of `cd-deploy.yml` (mode lift) waits in the GitHub environment doop-lift, whose required reviewer
-// he is, and then `approve` reads the approval back. Only then does the `lift` job run on the C00 runner, under the
-// host lock, and refuse unless the marker that stands was written before this run was dispatched (so the approval saw
-// it) and C00 is quiescent and healthy. Nothing is parsed from free text, and no Multica server takes part.
+// way from `suspended:*` or `armed:*` back to `clear:*`. Cheese approves it with one native Approve click. The jobs of
+// `cd-deploy.yml` (mode lift) run in order: `lift-request` admits the dispatcher before anything waits, `lift-marker`
+// captures the marker on C00 and shows it in the run summary, `lift-admit` waits in the GitHub environment doop-lift
+// (Cheese is its required reviewer) and `approve` reads the approval back, and `lift` runs on the C00 runner under the
+// host lock and refuses unless the marker that stands is exactly the captured one (the value the approval was given
+// for) and C00 is quiescent and healthy. Nothing is parsed from free text, and no Multica server takes part.
 //
 //   admit    the dispatcher (and the login that triggered the run) is in the allowlist
+//   capture  (C00, read only) the standing armed or suspended marker goes to $GITHUB_OUTPUT as `marker`
 //   approve  (hosted) this run's approvals hold an approval of doop-lift by the configured approver and no rejection;
 //            the approver's login goes to $GITHUB_OUTPUT as `approver`. The protection rule already holds the job until
 //            it is approved; reading the approval back makes a missing or loosened rule a refusal, never a pass.
-//   lift     (C00) decide on the marker and the C00 facts; read the marker again right before the write; write
-//            `clear:<nonce>:<lift run id>`, read it back; record the evidence
+//   lift     (C00) decide on the marker (equal to the captured one) and the C00 facts; read the marker again right
+//            before the write; write `clear:<nonce>:<lift run id>`, read it back; record the evidence
 //
 // The approval read is `GET {api}/repos/{repo}/actions/runs/{run id}/approvals` with the workflow token (actions: read):
 // a list of { state, comment, environments[{ name }], user { login } }. A missing or malformed field is a refusal.
@@ -18,12 +20,14 @@
 // refusal too: outcome `lifted`, `refused` (nothing written) or `failed` (a write that could not be read back; the
 // marker must be checked by hand).
 //
-// CLI: node scripts/deploy-lift.mjs admit | approve | lift
+// CLI: node scripts/deploy-lift.mjs admit | capture | approve | lift
 // Env (admit):   ACTOR, TRIGGER, DISPATCHERS
+// Env (capture): C00_MARKER_FILE or C00_STATE_DIR
 // Env (approve): REPO, RUN_ID, APPROVER, APPROVALS_TOKEN (read only), GITHUB_API_URL
 // Env (lift):    C00_MARKER_FILE or C00_STATE_DIR (the host marker file, CHE-9877; no GitHub token), REPO, RUN_ID,
-//                LIFTER, APPROVER (the login `approve` read back), HEALTHZ_URL, and the C00 facts c00.sh lift proved
-//                under the lock: LIFT_QUIESCENT (true), LIFT_DIGEST, LIFT_REVISION, LIFT_CONTAINER_HEALTH.
+//                LIFTER, APPROVER (the login `approve` read back), EXPECTED_MARKER (the value `capture` handed on),
+//                HEALTHZ_URL, and the C00 facts c00.sh lift proved under the lock: LIFT_QUIESCENT (true), LIFT_DIGEST,
+//                LIFT_REVISION, LIFT_CONTAINER_HEALTH.
 import { appendFileSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { fileStore, kindOf, lift as writeLift, markerFile, readMarker } from './deploy-marker.mjs'
@@ -116,19 +120,6 @@ export function approvalRefusal(approvals, approver) {
     : `no approval of environment ${ENVIRONMENT} on this run (does it require a reviewer?)`
 }
 
-/**
- * Why this marker is not one this run's approval saw, or null. Pure. `marker` is an armed or suspended value
- * (standingMarker refused everything else); the run that wrote it must be older than this lift run, since the
- * approval was given after the dispatch. A newer suspension needs a new lift and a new approval.
- */
-export function markerRefusal(marker, runId) {
-  const writer = String(marker ?? '').split(':')[2] ?? ''
-  if (!/^\d+$/.test(writer)) return 'the marker names no run id'
-  if (BigInt(writer) >= BigInt(runId))
-    return `the marker was written by run ${writer}, after this lift was dispatched; dispatch a new lift to approve it`
-  return null
-}
-
 /** Read this run's approvals back and judge them. Never throws: `{ approver, comment }` or `{ reason }`. */
 export async function approve(o) {
   try {
@@ -159,6 +150,22 @@ async function standingMarker(store) {
   return marker
 }
 
+/**
+ * lift-marker, before the approval wait: the marker the approver is shown and approves. Never throws:
+ * `{ marker }` (armed or suspended, as it stands) or `{ reason }`. Writes nothing.
+ */
+export async function captureMarker({ store }) {
+  try {
+    return { marker: await standingMarker(store) }
+  } catch (err) {
+    return {
+      reason: err instanceof Refusal ? err.message : `unexpected: ${String(err?.message ?? err).split('\n')[0]}`,
+    }
+  }
+}
+
+const liftable = (m) => typeof m === 'string' && (kindOf(m) === 'armed' || kindOf(m) === 'suspended')
+
 async function checkHealth({ fetchImpl, healthzUrl, containerHealth }) {
   if (containerHealth !== 'healthy') throw refuse(`C00 health: the container is ${containerHealth || 'unknown'}`)
   let res
@@ -186,6 +193,7 @@ export async function lift(o) {
     approval_environment: ENVIRONMENT,
     lift_run_id: String(o.runId ?? ''),
     repo: o.repo ?? '',
+    marker_approved: o.expected ?? null,
     marker_before: null,
     marker_after: null,
     health: null,
@@ -199,12 +207,15 @@ export async function lift(o) {
     if (!/^\d+$/.test(ev.lift_run_id)) throw refuse('the lift run id is not a number')
     if (!str(ev.lifter)) throw refuse('no lifter login')
 
-    // 1. Decide on the approval lift-admit read back, the marker and C00.
+    // 1. Decide on the approval lift-admit read back, the marker it was given for, and C00. The approval binds to
+    //    the exact marker lift-marker captured before the wait; any other value (even one an older run wrote) was
+    //    never approved and needs a new lift.
     if (!LOGIN.test(ev.approver)) throw refuse('no approval read back by lift-admit (APPROVER)')
+    if (!liftable(o.expected)) throw refuse('no captured marker handed on by lift-marker (EXPECTED_MARKER)')
     const marker = await standingMarker(o.store)
     ev.marker_before = marker
-    const why = markerRefusal(marker, ev.lift_run_id)
-    if (why) throw refuse(why)
+    if (marker !== o.expected)
+      throw refuse('the marker is not the marker that was approved (it changed after lift-marker); dispatch a new lift')
     if (o.facts?.quiescent !== true) throw refuse('migration quiescence is not proven (C-8.8)')
     if (!DIGEST.test(o.facts?.digest ?? '')) throw refuse('no readable running digest')
     if (!SHA40.test(o.facts?.revision ?? '')) throw refuse('no readable revision label')
@@ -214,7 +225,7 @@ export async function lift(o) {
       containerHealth: o.facts.containerHealth,
     })
 
-    // 2. Immediately before the write: the marker again, still the one judged. (An approval, once given, stands.)
+    // 2. Immediately before the write: the marker again, still the one approved.
     if ((await standingMarker(o.store)) !== marker)
       throw refuse('changed during the lift: the marker is no longer the one that was judged')
 
@@ -247,6 +258,7 @@ function summary(ev) {
     ['Approver', ev.approver],
     ['Approval', `environment ${ev.approval_environment}`],
     ['Lift run', ev.lift_run_id],
+    ['Marker approved', `\`${ev.marker_approved ?? ''}\``],
     ['Marker before', `\`${ev.marker_before ?? ''}\``],
     ['Marker after', `\`${ev.marker_after ?? ''}\``],
     ['Health', ev.health ? `${ev.health.status} from ${ev.health.url}` : 'not checked'],
@@ -297,6 +309,23 @@ async function cli(argv, env) {
     console.log(`deploy lift: approved in ${ENVIRONMENT} by ${r.approver}`)
     return 0
   }
+  if (command === 'capture') {
+    const r = await captureMarker({ store: fileStore(markerFile(env)) })
+    if (r.reason) {
+      console.error(`deploy lift: refused: ${r.reason}`)
+      if (env.GITHUB_STEP_SUMMARY)
+        appendFileSync(env.GITHUB_STEP_SUMMARY, `## Deploy lift marker\n\nrefused: ${r.reason}\n`)
+      return 1
+    }
+    if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `marker=${r.marker}\n`)
+    if (env.GITHUB_STEP_SUMMARY)
+      appendFileSync(
+        env.GITHUB_STEP_SUMMARY,
+        `## Deploy lift marker\n\nApproving this run lifts exactly \`${r.marker}\`; any other marker is refused.\n`,
+      )
+    console.log(`deploy lift: the approval is for ${r.marker}`)
+    return 0
+  }
   if (command !== 'lift') throw new Error(`unknown command '${command}'`)
   const ev = await lift({
     store: fileStore(markerFile(env)),
@@ -305,6 +334,7 @@ async function cli(argv, env) {
     runId: env.RUN_ID,
     lifter: env.LIFTER,
     approver: env.APPROVER,
+    expected: env.EXPECTED_MARKER,
     healthzUrl: env.HEALTHZ_URL,
     facts: {
       quiescent: env.LIFT_QUIESCENT === 'true',

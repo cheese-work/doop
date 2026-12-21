@@ -68,6 +68,52 @@ permissions:
 # The lock is the group `c00-deploy-doop` on each C00 job below, which is never cancelled.
 
 jobs:
+  # Mode lift, step 1 (RC-273): admit the dispatcher before anything waits. A login outside vars.DOOP_LIFT_DISPATCHERS
+  # ends the run here, so a refused dispatch never leaves a lift waiting for approval (a waiting lift counts as an
+  # unfinished CD deploy run and makes the trains skip as busy). Hosted, no secret, no C00 runner.
+  lift-request:
+    if: ${{ github.repository == 'cheese-work/doop' && github.event_name == 'workflow_dispatch' && inputs.mode == 'lift' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Admit the dispatcher
+        env:
+          ACTOR: ${{ github.actor }}
+          TRIGGER: ${{ github.triggering_actor }}
+          DISPATCHERS: ${{ vars.DOOP_LIFT_DISPATCHERS }}
+        run: node scripts/deploy-lift.mjs admit
+
+  # Mode lift, step 2 (RC-273): the marker the approval is for. Read only on the C00 host (no lock group, so it can
+  # never cancel a pending C00 job; FP-04), shown in this job's summary for Cheese and handed on to the lift job, which
+  # lifts exactly this value and refuses any other (one an older run wrote after this capture included).
+  lift-marker:
+    needs: lift-request
+    if: ${{ github.repository == 'cheese-work/doop' && github.event_name == 'workflow_dispatch' && inputs.mode == 'lift' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: [self-hosted, cheese-c00-deploy]
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      marker: ${{ steps.capture.outputs.marker }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Capture the marker
+        id: capture
+        run: node scripts/deploy-lift.mjs capture
+
   # FP-04 (CHE-9955): the lift's admission. Hosted, so it never joins group c00-deploy-doop: a lift that joined it while
   # a deploy or a readback-confirm was pending would cancel that job (run 45664851732). It refuses while an older
   # CD deploy run (a train, a recovery or another lift) is queued, in progress or in its readback delay. The run list
@@ -77,8 +123,10 @@ jobs:
   # reviewer (Cheese) approves the run, one native Approve click, then reads that approval back from the run's
   # approvals, so an environment that lost its reviewer refuses instead of passing. Hosted and before the C00 job, so a
   # lift waiting for the click holds no C00 runner and no place in group c00-deploy-doop, and the busy check runs after
-  # the click, right before the C00 job is queued.
+  # the click, right before the C00 job is queued. It waits only after lift-request admitted the dispatcher and
+  # lift-marker captured the marker being approved.
   lift-admit:
+    needs: lift-marker
     if: ${{ github.repository == 'cheese-work/doop' && github.event_name == 'workflow_dispatch' && inputs.mode == 'lift' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -115,14 +163,15 @@ jobs:
   # Mode lift (CHE-5551, train S3b, plan CHE-5474 C-10.6 and C-10.7; folded in here by CHE-10091): the audited lift. It
   # is the only way from `armed:*` or `suspended:*` back to `clear:*`, and nothing but this job writes a lift.
   #
-  # Dispatch only. The dispatcher (and the login that triggered the run) must be in vars.DOOP_LIFT_DISPATCHERS, and
-  # lift-admit must have passed: Cheese approved the run in environment doop-lift (one native Approve click; RC-273, no
-  # Multica server) and no older CD deploy run is unfinished. On the C00 runner, under the host lock,
-  # scripts/deploy-lift.mjs refuses unless ALL hold:
+  # Dispatch only. lift-request admitted the dispatcher (and the login that triggered the run) from
+  # vars.DOOP_LIFT_DISPATCHERS, lift-marker captured the marker, and lift-admit passed: Cheese approved the run in
+  # environment doop-lift (one native Approve click; RC-273, no Multica server) and no older CD deploy run is
+  # unfinished. On the C00 runner, under the host lock, scripts/deploy-lift.mjs refuses unless ALL hold:
   #   - lift-admit read an approval back and handed its approver's login on;
-  #   - the marker that stands was written by a run older than this one, so the approval saw it;
+  #   - the marker that stands is exactly the one lift-marker captured before the approval (any other value, even one
+  #     an older run wrote after the capture, was never approved);
   #   - migration quiescence is proven (C-8.8), /healthz answers 200, and the running digest and revision label read;
-  #   - right before the write, still under the lock, the marker is read again and is still the one judged.
+  #   - right before the write, still under the lock, the marker is read again and is still the one approved.
   # Then it writes `clear:<nonce>:<this run id>`, reads it back, and records the lifter, approver, health, digest,
   # revision and ICT times in the run summary and lift-evidence.json. A refusal leaves the marker unchanged and fails
   # the run. No step is a human-typed command.
@@ -133,7 +182,7 @@ jobs:
   # The train ships OFF and this job does not touch the switch (DOOP_DEPLOY_TRAIN). The train jobs above and the
   # evidence job do not run in this mode.
   lift:
-    needs: lift-admit
+    needs: [lift-marker, lift-admit]
     # Attempt 1 only (FP-04): a rerun of failed jobs reuses an earlier green lift-admit, and a rerun keeps its run id, so
     # it could join group c00-deploy-doop behind a newer deploy or readback-confirm and cancel it. This `if` is
     # evaluated before the job can join the group; a lift is dispatched anew instead.
@@ -157,7 +206,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      # First, before any secret is read: a login outside the allowlist ends the run here.
+      # Again on C00 (lift-request admitted it first): a login outside the allowlist ends the run here.
       - name: Admit the dispatcher
         env:
           ACTOR: ${{ github.actor }}
@@ -168,7 +217,7 @@ jobs:
       - name: Sweep the compat sandboxes
         run: bash deploy/cd/c00.sh sweep
       # One step, all under the C00 flock: quiescence, then digest, revision label and health, then the marker read,
-      # decided, read again, and written. Anything missing refuses and leaves the marker as it was.
+      # compared with the approved one, read again, and written. Anything missing refuses and leaves the marker as it was.
       - name: Lift on C00
         env:
           REPO: ${{ github.repository }}
@@ -176,6 +225,8 @@ jobs:
           LIFTER: ${{ github.triggering_actor }}
           # The login lift-admit read back from this run's doop-lift approval.
           APPROVER: ${{ needs.lift-admit.outputs.approver }}
+          # The marker that approval was given for (lift-marker); the lift refuses any other value.
+          EXPECTED_MARKER: ${{ needs.lift-marker.outputs.marker }}
           # What the app answers on C00 itself; set the variable when the published port is not 4400.
           HEALTHZ_URL: ${{ vars.C00_DOOP_HEALTHZ_URL || 'http://127.0.0.1:4400/healthz' }}
         run: bash deploy/cd/c00.sh lift

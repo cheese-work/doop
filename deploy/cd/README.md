@@ -89,7 +89,7 @@ runs the smaller run id goes first.
 - A **train** run (schedule or schedule backup) lists the CD deploy runs that are queued, in progress, waiting (the
   readback delay) or pending, and skips with `skip_reason=busy` if one has a smaller id. A list it cannot read is a
   refusal (`unreadable`), never "not busy". Recovery is a human override and skips the check. A rerun is refused as before.
-- A **lift** runs the hosted job `lift-admit` first, the same check, but it refuses (red) rather than skips; only then
+- A **lift** runs the hosted job `lift-admit` first (after `lift-request` and `lift-marker`), the same check, but it refuses (red) rather than skips; only then
   does the `lift` job join the C00 group. This closes run 45664851732, where a lift cancelled a pending deploy.
   A lift is attempt 1 only, as a train run is: `lift-admit` refuses a rerun, and the `lift` job's own `if`
   (`github.run_attempt == 1`) skips a rerun of failed jobs that reuses an earlier green `lift-admit`. A rerun keeps its
@@ -104,25 +104,30 @@ Cheese approves it with one native **Approve** click on the run (RC-273: GitHub 
 server or decision id). It is a job of `cd-deploy.yml`, the one workflow runner group `c00-deploy` allows for doop, and
 no train job runs in this mode. No step is a human-typed command.
 
-1. `lift-admit` (hosted) waits in environment `doop-lift` until its required reviewer approves the run, then
+1. `lift-request` (hosted) admits the dispatcher first: the dispatcher and the triggering login must both be in repo
+   variable `DOOP_LIFT_DISPATCHERS`. A refused dispatch fails here, so it never leaves a lift waiting for approval
+   (a waiting lift is an unfinished CD deploy run, and the trains skip as busy behind it).
+2. `lift-marker` (C00 runner, read only, no lock group) captures the marker that stands
+   (`node scripts/deploy-lift.mjs capture`; absent, clear or invalid refuses) and shows it in its run summary: that
+   value is what the approval is for.
+3. `lift-admit` (hosted) waits in environment `doop-lift` until its required reviewer approves the run, then
    `node scripts/deploy-lift.mjs approve` reads the run's approvals back
    (`GET /repos/{repo}/actions/runs/{run id}/approvals`, workflow token with `actions: read`) and refuses unless they
    hold an approval of `doop-lift` by `vars.DOOP_LIFT_APPROVER` (default `congvc-dev`) and no rejection. An
    environment that lost its reviewer therefore refuses instead of lifting unapproved. Only then does it run the busy
    check (no older CD deploy run unfinished), so a lift that waited hours for the click is checked right before the
    C00 job is queued, and while it waits it holds no C00 runner and no place in group `c00-deploy-doop`.
-2. `lift`: the dispatcher and the triggering login must both be in repo variable `DOOP_LIFT_DISPATCHERS` (checked
-   first). The job runs only on the default branch, on the C00 runner, in concurrency group `c00-deploy-doop`, and
+4. `lift`: the dispatcher is admitted again (first). The job runs only on the default branch, on the C00 runner, in concurrency group `c00-deploy-doop`, and
    `c00.sh lift` takes the host lock. It holds no GitHub App, secret or token: the lift writes the host marker file
    directly.
-3. Under the lock it refuses unless **all** hold, and a refusal leaves the marker as it was:
+5. Under the lock it refuses unless **all** hold, and a refusal leaves the marker as it was:
    - `lift-admit` read an approval back and handed its approver's login on;
-   - the marker that stands was written by a run older than this lift run, so the approval saw it (a suspension
-     written after the dispatch needs a new lift and a new approval);
+   - the marker that stands is exactly the one `lift-marker` captured before the approval (`EXPECTED_MARKER`); any
+     other value, even a suspension an older run wrote after the capture, was never approved and needs a new lift;
    - migration quiescence is proven (C-8.8), `/healthz` answers 200, and the running digest and revision label read;
-   - the marker is read again immediately before the write and is still the one judged.
-4. It writes `clear:<nonce>:<lift run id>`, reads it back, and records lifter, approver, health, digest, revision and
-   ICT times in the run summary and the `lift-evidence` artifact (`lift-evidence.json`, outcome `lifted`, `refused`
+   - the marker is read again immediately before the write and is still the one approved.
+6. It writes `clear:<nonce>:<lift run id>`, reads it back, and records lifter, approver, health, digest, revision and
+   ICT times (and the approved marker) in the run summary and the `lift-evidence` artifact (`lift-evidence.json`, outcome `lifted`, `refused`
    or `failed`; `failed` means the write could not be read back, so check the marker file on C00 by hand).
    Two lifts at once serialize on the lock; the second finds the marker changed and is refused.
 

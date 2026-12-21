@@ -1230,7 +1230,7 @@ describe('FP-04: a lift never cancels a pending deploy or readback-confirm (CHE-
       expect(admission.indexOf('deploy-lift.mjs approve')).toBeLessThan(admission.indexOf('deploy-gate.mjs lift-admit'))
       expect(admission).toMatch(/RUN_ID: \$\{\{ github\.run_id \}\}/)
       expect(admission).toMatch(/^ {4}if: .*inputs\.mode == 'lift'/m)
-      expect(jobText('lift')).toMatch(/^ {4}needs: lift-admit$/m)
+      expect(jobText('lift')).toMatch(/^ {4}needs: \[lift-marker, lift-admit\]$/m)
     })
 
     it('the lift keeps its own gates: group, approver from lift-admit, dispatcher admission, no token, no marker bypass', () => {

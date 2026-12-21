@@ -57,7 +57,7 @@ the C00 runner; no GitHub App, token or repo variable takes part (CHE-9877). Set
 
 Lifting a suspension is mode `lift` of `cd-deploy.yml` (S3b; the `lift` job, so the C00 runner group needs no second workflow entry): dispatch with `mode=lift`, and Cheese approves
 the run with one native Approve click in GitHub environment `doop-lift` (RC-273; the approval is read back before the
-C00 job runs). It checks the marker predates the dispatch, proves quiescence and health on C00, and writes `clear:*`
+C00 job runs). It lifts only the marker captured before the approval, proves quiescence and health on C00, and writes `clear:*`
 with evidence. It never turns the train on.
 
 ## Desktop app (Tauri: macOS DMG + Windows NSIS installer + Linux AppImage/.deb/.rpm)

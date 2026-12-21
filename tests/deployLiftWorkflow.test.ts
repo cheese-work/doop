@@ -201,3 +201,64 @@ describe('cd-deploy.yml lift-admit: the native approval (RC-273)', () => {
     for (const line of admit.split('\n').filter((l) => /^\s+run:/.test(l))) expect(line).not.toContain('${{')
   })
 })
+
+/* RC-273 round 1 (ReviewMan P2 and P1). P2: the dispatcher is admitted before anything waits for approval, so a
+   denied dispatch fails at once instead of leaving a lift waiting in doop-lift (a waiting lift is an unfinished CD
+   deploy run, and the trains skip as busy behind it). P1: the marker is captured before the approval and the lift is
+   bound to that exact value. */
+describe('cd-deploy.yml lift-request and lift-marker: admit first, then capture, then wait (RC-273)', () => {
+  const request = job(deploy, 'lift-request').replace(/^\s*#.*\n/gm, '')
+  const marker = job(deploy, 'lift-marker').replace(/^\s*#.*\n/gm, '')
+  const jobNames = [...deploy.matchAll(/^ {2}([a-z][a-z0-9-]*):\n/gm)].map((m) => m[1] ?? '')
+  const needsOf = (name: string): string[] => {
+    const m = /^ {4}needs: (.+)$/m.exec(job(deploy, name))
+    return m?.[1]
+      ? m[1]
+          .replace(/[[\]\s]/g, '')
+          .split(',')
+          .filter(Boolean)
+      : []
+  }
+  const ancestors = (name: string, seen = new Set<string>()): Set<string> => {
+    for (const n of needsOf(name)) if (!seen.has(n)) ancestors(n, seen.add(n))
+    return seen
+  }
+
+  it('lift-request admits the dispatcher, hosted, with no environment, no needs and no secret', () => {
+    expect(request).toMatch(/^ {4}runs-on: ubuntu-latest$/m)
+    expect(request).not.toMatch(/environment:|cheese-c00-deploy|c00-deploy-doop|secrets\.|^ {4}needs:/m)
+    expect(request).toMatch(/^ {4}permissions:\n {6}contents: read\n(?! {6})/m)
+    for (const v of [
+      'ACTOR: ${{ github.actor }}',
+      'TRIGGER: ${{ github.triggering_actor }}',
+      'DISPATCHERS: ${{ vars.DOOP_LIFT_DISPATCHERS }}',
+    ])
+      expect(request).toContain(v)
+    expect(request).toContain('run: node scripts/deploy-lift.mjs admit')
+    expect(request).toMatch(/^ {4}if: .*github\.event_name == 'workflow_dispatch'.*inputs\.mode == 'lift'/m)
+  })
+
+  it('a denied dispatch cannot leave a waiting lift: the job gated on doop-lift depends on lift-request', () => {
+    const gated = jobNames.filter((n) => /^ {4}environment: doop-lift$/m.test(job(deploy, n)))
+    expect(gated).toEqual(['lift-admit'])
+    for (const n of gated) expect([...ancestors(n)], n).toContain('lift-request')
+    expect([...ancestors('lift')]).toEqual(expect.arrayContaining(['lift-request', 'lift-marker', 'lift-admit']))
+  })
+
+  it('lift-marker captures the marker read only on C00, outside the lock group, before the approval wait', () => {
+    expect(needsOf('lift-marker')).toEqual(['lift-request'])
+    expect(needsOf('lift-admit')).toEqual(['lift-marker'])
+    expect(marker).toMatch(/^ {4}runs-on: \[self-hosted, cheese-c00-deploy\]$/m)
+    // No group: a pending capture must never cancel a pending deploy or readback-confirm (FP-04).
+    expect(marker).not.toMatch(/concurrency|c00-deploy-doop|environment:|secrets\.|github\.token|deploy-marker\.mjs/)
+    expect(marker).toMatch(/^ {4}permissions:\n {6}contents: read\n(?! {6})/m)
+    expect(marker).toMatch(/^ {8}id: capture$/m)
+    expect(marker).toContain('run: node scripts/deploy-lift.mjs capture')
+    expect(marker).toMatch(/^ {4}outputs:\n {6}marker: \$\{\{ steps\.capture\.outputs\.marker \}\}$/m)
+  })
+
+  it('the lift job is bound to the captured marker', () => {
+    expect(needsOf('lift').sort()).toEqual(['lift-admit', 'lift-marker'])
+    expect(step('Lift on C00')).toContain('EXPECTED_MARKER: ${{ needs.lift-marker.outputs.marker }}')
+  })
+})
