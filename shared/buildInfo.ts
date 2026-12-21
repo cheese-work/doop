@@ -14,6 +14,8 @@ export interface BuildStamp {
   revision?: string
   /** commit time, ISO 8601 (`git show -s --format=%cI`), from the DOOP_COMMIT_TIME build arg */
   commitTime?: string
+  /** the build stamp YYYYMMDD-HHMM (ICT) computed once by the image build (DOOP_BUILD); wins over commitTime */
+  build?: string
 }
 
 const DEV = 'dev'
@@ -35,8 +37,11 @@ function buildStamp(commitTime: string | undefined): string {
   return `${p.year}${p.month}${p.day}-${p.hour}${p.minute}`
 }
 
-export function buildInfo({ version, revision, commitTime }: BuildStamp): BuildInfo {
-  const build = buildStamp(commitTime)
+const BUILD_STAMP = /^\d{8}-\d{4}$/
+
+export function buildInfo({ version, revision, commitTime, build: stamped }: BuildStamp): BuildInfo {
+  const trimmed = stamped?.trim()
+  const build = trimmed && BUILD_STAMP.test(trimmed) ? trimmed : buildStamp(commitTime)
   const sha = revision?.trim().toLowerCase() ?? ''
   const commit = /^[0-9a-f]{7,40}$/.test(sha) ? sha.slice(0, 8) : DEV
   return { version, build, commit, label: `${version}-${build}` }

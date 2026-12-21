@@ -13,12 +13,13 @@
 // Both watchers do nothing while DOOP_DEPLOY_TRAIN is not `on`: with the train off nothing is due, so an alarm
 // would only be noise. They are scheduled before the switch can turn on, so that their first runs are already seen.
 // RC-148: repo variable DOOP_CD_WATCH_ALARM=off makes an alarm advisory (see alarmSwitch). Each run writes its states
-// to the job summary.
+// to the job summary. RC-258: a freshness alarm fails the run once per incident (cd-incident.mjs), then stays green.
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { incidentAlarm, reportIncident } from './cd-incident.mjs'
 import { assertBranch, gitIsAncestor, pickCandidate } from './deploy-gate.mjs'
 
 const MIN = 60_000
@@ -704,13 +705,24 @@ async function cli(argv, env) {
       console.log('sent one schedule_backup dispatch of cd-deploy.yml')
     }
     // An unreadable history is a broken watcher, not an overdue deploy: it fails whatever the switch says.
-    const loud = alarms.on || deployed.state === 'unknown'
+    // RC-258: any other alarm is filed on the one `cd-incident` issue and fails the run only when it is a new incident.
+    // It clears once D2 has caught up (no candidate, or its delivery proven); a run still waiting inside a slot leaves
+    // it open. An issue that cannot be read or written throws, which fails the run.
+    const unknown = deployed.state === 'unknown'
+    const runUrl = `${env.GITHUB_SERVER_URL}/${repo}/actions/runs/${env.GITHUB_RUN_ID}`
+    let filed = null
+    if (out.alarm && !unknown) filed = incidentAlarm({ gh, repo, source: 'freshness', out, runUrl })
+    else if (!out.alarm && (!candidate || confirmed?.delivered || quiet?.delivered))
+      reportIncident({ gh, repo, source: 'freshness', entry: null, runUrl })
+    const loud = unknown || (alarms.on && (filed?.loud ?? true))
+    const why = filed && !filed.loud ? `, the same incident as issue #${filed.issue}` : ''
     summarize(env, [
       `backup dispatch: ${out.action === 'dispatch' ? 'sent' : 'none'}`,
-      ...(out.alarm ? [`alarm raised: ${loud ? 'the run fails' : 'warning only, the run stays green'}`] : []),
+      ...(out.alarm ? [`alarm raised: ${loud ? 'the run fails' : `warning only, the run stays green${why}`}`] : []),
+      ...(filed ? [`incident issue: #${filed.issue}${filed.loud ? ' (new incident)' : ''}`] : []),
     ])
     if (out.alarm) {
-      console.log(`::${loud ? 'error' : 'warning'}::D2 is overdue: ${out.reason}`)
+      console.log(`::${loud ? 'error' : 'warning'}::D2 is overdue${why}: ${out.reason}`)
       if (loud) process.exitCode = 1
     }
     return

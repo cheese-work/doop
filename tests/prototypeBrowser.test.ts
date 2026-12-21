@@ -733,18 +733,37 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     await sleep(60)
   }
 
+  /* the screen's part of the player, as the person sees it. The clip lies inside the viewport, so it is
+     captured as it is: capturing beyond the viewport (puppeteer's default for a clip) makes Chromium emulate
+     other device metrics for the capture, and a click sent before it puts them back lands at device-pixel
+     scale, half the point at deviceScaleFactor 2, off the control it aims at (RC-239) */
+  async function screenShot(frameId = 'daily') {
+    const clip = await page.$eval(`[data-proto-screen="${frameId}"]`, (s) => {
+      const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
+      const r = s.firstElementChild!.getBoundingClientRect()
+      const x = Math.max(0, Math.round(Math.max(p.left, r.left)))
+      const y = Math.max(0, Math.round(Math.max(p.top, r.top)))
+      const width = Math.round(Math.min(p.right, r.right)) - x
+      const height = Math.round(Math.min(p.bottom, r.bottom)) - y
+      return { x, y, width, height }
+    })
+    return page.screenshot({ clip, captureBeyondViewport: false })
+  }
+  /* Fit width, scrolled to the end: where Daily Check-in's bottom control sits */
+  const scrollDailyToEnd = () =>
+    page.$eval('[data-proto-screen="daily"]', (s) => {
+      s.scrollTo(0, s.scrollHeight)
+      const b = s.firstElementChild!.getBoundingClientRect()
+      const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
+      /* scrolled to its end, the screen's bottom sits on the control bar's room, not under the bar */
+      const roomBottom = p.bottom - parseFloat(getComputedStyle(s).paddingBottom)
+      const ok = s.scrollTop > 0 && Math.abs(b.bottom - roomBottom) <= 2
+      return { ok, x: b.left + b.width / 2, y: b.top + b.height * ((810 - 46) / 810) }
+    })
+
   it('renders a 375×810 mounted screen without blank clipping across 3 full cycles of modes, navigation, resize and reopen (RC-53)', async () => {
     const expectPainted = async (frameId = 'daily') => {
-      const clip = await page.$eval(`[data-proto-screen="${frameId}"]`, (s) => {
-        const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
-        const r = s.firstElementChild!.getBoundingClientRect()
-        const x = Math.max(0, Math.round(Math.max(p.left, r.left)))
-        const y = Math.max(0, Math.round(Math.max(p.top, r.top)))
-        const width = Math.round(Math.min(p.right, r.right)) - x
-        const height = Math.round(Math.min(p.bottom, r.bottom)) - y
-        return { x, y, width, height }
-      })
-      const png = await page.screenshot({ clip })
+      const png = await screenShot(frameId)
       const raw = await sharp(png).ensureAlpha().raw().toBuffer()
       let white = 0
       for (let i = 0; i < raw.length; i += 36) if (raw[i]! >= 250 && raw[i + 1]! >= 250 && raw[i + 2]! >= 250) white++
@@ -768,15 +787,7 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
 
         await pickScaling('Fit width')
         await expectPainted()
-        const cta = await page.$eval('[data-proto-screen="daily"]', (s) => {
-          s.scrollTo(0, s.scrollHeight)
-          const b = s.firstElementChild!.getBoundingClientRect()
-          const p = s.closest('[data-prototype-player]')!.getBoundingClientRect()
-          /* scrolled to its end, the screen's bottom sits on the control bar's room, not under the bar */
-          const roomBottom = p.bottom - parseFloat(getComputedStyle(s).paddingBottom)
-          const ok = s.scrollTop > 0 && Math.abs(b.bottom - roomBottom) <= 2
-          return { ok, x: b.left + b.width / 2, y: b.top + b.height * ((810 - 46) / 810) }
-        })
+        const cta = await scrollDailyToEnd()
         expect(cta.ok).toBe(true)
         await sleep(50)
         await expectPainted()
@@ -827,6 +838,24 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
         await sleep(50)
         await expectPainted()
       }
+    } finally {
+      await page.evaluate(() => localStorage.removeItem('doop:proto-scaling'))
+    }
+  })
+
+  it('takes one Fit-width click to Detail straight after a screenshot of the 375×810 screen (RC-239)', async () => {
+    try {
+      await startDailyMount()
+      await wireMount(true)
+      await pickScaling('Fit width')
+      const cta = await scrollDailyToEnd()
+      expect(cta.ok).toBe(true)
+      /* two checks of the scrolled screen in a row, as a cycle takes them: two captures beyond the viewport
+         left the next click landing at half its point on #root, every time; CI's timing did it with fewer */
+      await screenShot()
+      await screenShot()
+      await page.mouse.click(cta.x, cta.y)
+      await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'DETAIL')
     } finally {
       await page.evaluate(() => localStorage.removeItem('doop:proto-scaling'))
     }

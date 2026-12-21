@@ -3,7 +3,8 @@
  *
  * What a person typed stays here until the mount confirms that exact value (`mount:propApplied`,
  * `mount:sourceApplied`) or they discard it (Esc). Blur, a refusal and a change of selection never
- * clear it, so nothing typed is lost before it is sent or discarded. Drafts are kept in `localStorage`
+ * clear it, so nothing typed is lost before it is sent or discarded; only a Reset the mount confirmed
+ * drops the value it refused for that prop (RC-269, `neutralMountBridge.ts`). Drafts are kept in `localStorage`
  * (`doop-mount-drafts-v1`) and read back when the store is created, so a reload keeps them too; they
  * show again as soon as the mount reports its tree.
  */
