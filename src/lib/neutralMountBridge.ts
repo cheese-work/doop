@@ -1165,6 +1165,10 @@ export function requestMountSource(frameId: string, target: { nodeId?: string; f
 }
 /** reqId → what was asked, so an answer can be matched to its node */
 const pending = new Map<string, { frameId: string; nodeId: string; key: string; value: string | number }>()
+/** draft key → the value the mount refused for it, so a confirmed Reset clears exactly that draft (RC-269) */
+const refusedDrafts = new Map<string, string>()
+/** frameId → the Design resets sent and not yet shown by a tree (`key` unset: the whole node) */
+const pendingResets = new Map<string, { nodeId: string; key?: string }[]>()
 /** reqId → the source text that was sent, so `mount:sourceApplied` can confirm exactly it */
 const pendingSource = new Map<string, { frameId: string; filePath: string; content: string }>()
 /** reqId → who is waiting for a snapshot of which frame */
@@ -1687,6 +1691,7 @@ export function setMountProp(
     return refusal
   }
   const reqId = `req-${++reqCounter}`
+  refusedDrafts.delete(mountDraftKey(frameId, nodeId, key))
   pending.set(reqId, { frameId, nodeId, key, value })
   sendToMount(frameId, {
     type: 'host:setProp',
@@ -1750,7 +1755,34 @@ export function mountFrameHtml(url: string): string {
 /** Drop a live override of one prop (or of the whole node). A view-only visitor has none to drop. */
 export function resetMountProp(frameId: string, nodeId: string, key?: string): boolean {
   if (!canEditOpenCanvas(useStore.getState())) return false
-  return sendToMount(frameId, { type: 'host:reset', nodeId, ...(key ? { key } : {}) })
+  if (!sendToMount(frameId, { type: 'host:reset', nodeId, ...(key ? { key } : {}) })) return false
+  pendingResets.set(frameId, [...(pendingResets.get(frameId) ?? []), { nodeId, ...(key ? { key } : {}) }])
+  return true
+}
+
+/**
+ * A reset is confirmed once a tree shows none of its props as a live override. Only then does the draft the mount
+ * refused for such a prop go, and only while it is still that refused value: a newer or unrelated draft stays (RC-269).
+ */
+function settleResets(frameId: string, nodes: MountNode[]): void {
+  const waiting = pendingResets.get(frameId)
+  if (!waiting) return
+  const left = waiting.filter(({ nodeId, key }) => {
+    const node = findMountNode(nodes, nodeId)
+    if (!node) return true
+    const keys = key ? [key] : Object.keys(node.props)
+    if (keys.some((k) => node.props[k]?.provenance?.origin === 'LIVE_OVERRIDE')) return true
+    for (const k of keys) {
+      const draftKey = mountDraftKey(frameId, nodeId, k)
+      const refused = refusedDrafts.get(draftKey)
+      if (refused === undefined) continue
+      refusedDrafts.delete(draftKey)
+      useMountDrafts.getState().clearDraft(frameId, nodeId, k, refused)
+    }
+    return false
+  })
+  if (left.length > 0) pendingResets.set(frameId, left)
+  else pendingResets.delete(frameId)
 }
 
 /** Update live preview environment (theme / fontScale) when the mount advertises `"env"`. */
@@ -2047,6 +2079,8 @@ export function resetMountForReload(frameId: string, patch: Partial<MountFrameSt
   const store = useStore.getState()
   if (!store.mountFrames[frameId]) return
   resetCropController(frameId)
+  /* the new page holds no override, so a reset sent to the old one is never shown by a tree */
+  pendingResets.delete(frameId)
   store.patchMountFrame(frameId, {
     ...patch,
     appliedCrop: null,
@@ -2224,6 +2258,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       return
     case 'mount:tree': {
       if (msg.revision < st.revision) return
+      settleResets(frameId, msg.nodes)
       const mergedNodes = applyOptimisticOverrides(frameId, msg.revision, msg.nodes)
       const selectedNode = st.selectedId ? (findMountNode(mergedNodes, st.selectedId) ?? st.selectedNode) : null
       const hoverBounds = st.hoverId
@@ -2284,7 +2319,9 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       return
     }
     case 'mount:propRefused': {
+      const asked = pending.get(msg.reqId)
       pending.delete(msg.reqId)
+      if (asked) refusedDrafts.set(mountDraftKey(frameId, asked.nodeId, asked.key), String(asked.value))
       const { type: _type, reqId: _reqId, ...refusal } = msg
       store.patchMountFrame(frameId, { refusal })
       return
@@ -2331,6 +2368,8 @@ export function installMountBridge(): void {
 export function resetMountBridgeForTests(): void {
   windows.clear()
   pending.clear()
+  refusedDrafts.clear()
+  pendingResets.clear()
   pendingSource.clear()
   latestSourceReq.clear()
   for (const { settle } of [...pendingSnapshots.values()]) settle(null)

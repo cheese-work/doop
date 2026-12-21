@@ -588,6 +588,84 @@ describe('store + bridge', () => {
       expect(draftOf('padding')).toBeUndefined()
     })
 
+    describe('a confirmed Reset clears only the draft the mount refused (RC-269)', () => {
+      const prop = node().props.padding!
+      /** n1 as the mount reports it: padding a live override at `value`, or back at its inline 8 */
+      const tree = (revision: number, live: number | null) =>
+        applyMountMessage('f1', {
+          type: 'mount:tree',
+          revision,
+          nodes: [
+            node({
+              props: {
+                ...node().props,
+                padding: {
+                  ...prop,
+                  value: live ?? 8,
+                  provenance: {
+                    origin: live === null ? 'INLINE_LITERAL' : 'LIVE_OVERRIDE',
+                    summary: live === null ? 'Inline' : 'Live edit',
+                    chain: [],
+                  },
+                },
+              },
+            }),
+          ],
+        })
+      /** accepted 30, then the typed 200 refused by the mount: the field holds the 200 draft */
+      const refuse200 = () => {
+        tree(1, 30)
+        useMountDrafts.getState().setDraft('f1', 'n1', 'padding', '200')
+        setMountProp('f1', 'n1', 'padding', 200)
+        const reqId = post.mock.calls.at(-1)![0].reqId as string
+        applyMountMessage('f1', {
+          type: 'mount:propRefused',
+          reqId,
+          nodeId: 'n1',
+          key: 'padding',
+          code: 'VALIDATION_ERROR',
+          ownership: 'LOCAL',
+          usedInCount: 1,
+          reason: 'out of range',
+        })
+        expect(draftOf('padding')).toBe('200')
+      }
+
+      it('drops the refused draft once the tree shows the reset, so the field shows the default again', () => {
+        refuse200()
+        useMountDrafts.getState().setDraft('f1', 'n1', 'color', '#ab')
+        expect(resetMountProp('f1', 'n1', 'padding')).toBe(true)
+        tree(2, null)
+        expect(draftOf('padding')).toBeUndefined()
+        expect(useStore.getState().mountFrames.f1!.nodes[0]!.props.padding!.value).toBe(8)
+        /* an unrelated draft on the same node stays */
+        expect(draftOf('color')).toBe('#ab')
+      })
+
+      it('keeps the draft while the reset is unconfirmed, and keeps a newer draft typed after the refusal', () => {
+        refuse200()
+        resetMountProp('f1', 'n1', 'padding')
+        /* a tree that still shows the override is no confirmation (an older frame, or a refused reset) */
+        tree(2, 30)
+        expect(draftOf('padding')).toBe('200')
+        useMountDrafts.getState().setDraft('f1', 'n1', 'padding', '12')
+        tree(3, null)
+        expect(draftOf('padding')).toBe('12')
+      })
+
+      it('keeps a draft the mount never refused, and needs a reset for the refused one to go', () => {
+        tree(1, 30)
+        useMountDrafts.getState().setDraft('f1', 'n1', 'padding', '40')
+        resetMountProp('f1', 'n1', 'padding')
+        tree(2, null)
+        expect(draftOf('padding')).toBe('40')
+        refuse200()
+        /* without a reset, a tree with no override leaves the refused draft where it is */
+        tree(3, null)
+        expect(draftOf('padding')).toBe('200')
+      })
+    })
+
     it('clears a draft only when it is discarded explicitly', () => {
       useMountDrafts.getState().setDraft('f1', 'n1', 'color', '#12')
       expect(draftOf('color')).toBe('#12')
