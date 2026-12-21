@@ -428,12 +428,9 @@ describe.skipIf(!findBrowserPath())('prototype player comments', { timeout: 30_0
     await page.mouse.click(...agree)
     await settle()
     expect(await checked()).toBe(false)
-    /* Pay is the prototype's own action: it waits on the screen hearing it is switched on again */
-    for (let i = 0; i < 20 && (await current()) === 'FORM'; i++) {
-      await page.mouse.click(...pay)
-      await new Promise((resolve) => setTimeout(resolve, 100))
-    }
-    expect(await current()).toBe('DETAIL')
+    /* Pay is the prototype's own action: one click, the first, plays it */
+    await page.mouse.click(...pay)
+    await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'DETAIL')
   })
 
   it('offers no Add comment over an overlay, so a tap there stays the overlay’s', async () => {
