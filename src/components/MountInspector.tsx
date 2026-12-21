@@ -1,4 +1,4 @@
-import { useStore } from '../lib/store'
+import { canEditOpenCanvas, useStore } from '../lib/store'
 import {
   Fragment,
   useEffect,
@@ -1240,6 +1240,8 @@ function Body({
   const [collapsed, toggleSection] = useCollapsedSections()
   /* inside a component drill-in its own internals take edits for every instance */
   const shared = useStore((s) => sharedEditComponent(s.mountFrames[frameId], node))
+  /* a view-only visitor reads every value and its origin but edits none (RC-195) */
+  const readOnly = useStore((s) => !canEditOpenCanvas(s))
   const shownRefusal =
     refusal && refusal.nodeId === node.id && isOwnershipRefusal(refusal)
       ? refusal
@@ -1286,7 +1288,7 @@ function Body({
           const prop = node.props[key]!
           const mode = key === 'widthDp' ? node.props.widthMode : key === 'heightDp' ? node.props.heightMode : undefined
           const refused = !!mountEditRefusal(node, key, shared ?? unlocked)
-          return { prop, refused, blocked: refused || (!!mode && mode.value !== 'fixed') }
+          return { prop, refused, blocked: readOnly || refused || (!!mode && mode.value !== 'fixed') }
         }
         const control = (key: string) => {
           const { prop, blocked } = state(key)
