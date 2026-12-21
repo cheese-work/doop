@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it, describe } from 'vitest'
-import type { Page } from 'puppeteer-core'
+import type { Frame, Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
 import { pagePerTest, serveBuilt, type BuiltServer } from './browser'
 import { freePort, startServer, type Server } from './harness'
@@ -9,8 +9,9 @@ import { freePort, startServer, type Server } from './harness'
 /**
  * RC-199 real path: the real canvas page, server and Inspector against a live Compose sandbox mount that serves Code drafts.
  * From D7's Code tab an editor changes its Day(...) entry and Applies: the mount's pixels and D7's Design height change and
- * the status reads Applied; an edit that needs a build is refused with the mount's reason; Reset brings the original pixels
- * back; then the same Apply and Reset from the phone's Inspector sheet. Runs when `DOOP_CODE_DRAFT_UPSTREAM_URL` points at
+ * the status reads Applied; an edit that needs a build is refused with the mount's reason; a render failure after Apply (the
+ * mount's frames held) shows RENDER_FAILED with code, Design value and pixels at the last good state, and the same Apply then
+ * succeeds; Reset brings the original pixels back; then the same Apply and Reset from the phone's Inspector sheet. Runs when `DOOP_CODE_DRAFT_UPSTREAM_URL` points at
  * that mount upstream (skipped in CI, like `mountRealComposeBrowser.test.ts`); `DOOP_CODE_DRAFT_MOUNT` names its mount path
  * and `DOOP_CODE_DRAFT_OUT` keeps the 1440 and 390 captures.
  */
@@ -89,6 +90,19 @@ describe.skipIf(!UPSTREAM || !findBrowserPath())('RC-199 Code drafts through the
     )
   }
 
+  /** Holds (or releases and runs) the mount page's animation frames, so the frame that would draw an Apply never presents. */
+  const holdFrames = (mount: Frame, hold: boolean) =>
+    mount.evaluate((on) => {
+      const w = window as unknown as { __held?: FrameRequestCallback[]; __raf?: typeof requestAnimationFrame }
+      if (on) {
+        w.__held = []
+        w.__raf = window.requestAnimationFrame
+        window.requestAnimationFrame = (cb) => (w.__held!.push(cb), 0)
+        return
+      }
+      window.requestAnimationFrame = w.__raf!
+      w.__held!.splice(0).forEach((cb) => window.requestAnimationFrame(cb))
+    }, hold)
   const resetCode = async () => {
     await page.click(testid('mount-source-reset'))
     await page.click(testid('mount-source-reset-confirm'))
@@ -100,7 +114,7 @@ describe.skipIf(!UPSTREAM || !findBrowserPath())('RC-199 Code drafts through the
     )
   }
 
-  it('applies a D7 Day(...) edit as a preview draft, refuses one that needs a build, and resets', async () => {
+  it('applies a D7 Day(...) edit as a preview draft, refuses one that needs a build, recovers from a failed render, and resets', async () => {
     page = await pages.open()
     page.setDefaultTimeout(30_000)
     await page.setViewport({ width: 1440, height: 900 })
@@ -197,6 +211,28 @@ describe.skipIf(!UPSTREAM || !findBrowserPath())('RC-199 Code drafts through the
     const pxR = await designShot()
     expect(pxR.equals(px1)).toBe(true)
     expect(await heightDp()).toBe(h1)
+
+    /* a render failure after Apply: the mount's frame never draws the edit (its animation frames are held, as in a hung or
+       throttled frame). No false success: the status names RENDER_FAILED, the edit stays unsent, and the Design value and the
+       pixels are the last good state (the x9 draft); once frames run again the same Apply succeeds */
+    await page.click(testid('mount-tab-code'))
+    await retype('if (day.ring) 90.dp', 'if (day.ring) 80.dp')
+    await retype('gold = true, ring = false', 'gold = false, ring = false')
+    const mount = page.frames().find((f) => f.url().includes('/api/mounts/'))!
+    await holdFrames(mount, true)
+    await apply()
+    expect(await status()).toContain('RENDER_FAILED')
+    expect(await page.$eval(testid('mount-tab-code'), (el) => el.hasAttribute('data-dirty'))).toBe(true)
+    await save('rc199-doop-1440-render-failed.png')
+    await holdFrames(mount, false)
+    expect((await designShot()).equals(px1)).toBe(true)
+    expect(await heightDp()).toBe(h1)
+    await page.click(testid('mount-tab-code'))
+    await apply()
+    expect(await status()).toBe('Applied')
+    await save('rc199-doop-1440-retry-code.png')
+    expect((await designShot()).equals(px1)).toBe(false)
+    await save('rc199-doop-1440-retry.png')
 
     /* Reset: the authored code, Design value and composed pixels come back */
     await page.click(testid('mount-tab-code'))
