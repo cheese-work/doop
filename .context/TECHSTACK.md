@@ -624,7 +624,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   mounts and a refused crop keep the static tiles. Tests: `mountViewportCrop.test.ts`, `mountLiveCrop.test.tsx`, the
   mounts-route cases in `neutralMountBrowser.test.ts`, `mountRealComposeBrowser.test.ts` (needs an upstream).
 - Mount overview (RC-290, `src/lib/frameCulling.ts`, `useCulledFrames.ts`, snapshots in `src/lib/mountKeepAlive.ts`): mounts
-  have their own live cap, `MAX_LIVE_MOUNTS` (12, nearest the stage centre; the selection is extra), under Chrome's 16
+  have their own live cap, `MAX_LIVE_MOUNTS` (4, nearest the stage centre; the selection is extra), well under Chrome's 16
   WebGL contexts a page, and `MAX_DESKTOP_LIVE_MOUNTS` is that plus one, so every culled-in mount keeps its live page. A
   mount too small to read live (under `MIN_LIVE_WIDTH`) with no picture yet boots `PREVIEW_BOOTS` (2) at a time, nearest
   first, to have its snapshot taken, so a canvas opened at 12% shows every screen; the server's

@@ -19,8 +19,9 @@ export const MAX_LIVE_FRAMES = 24
 
 /** At most this many mount frames hold an iframe at once, nearest the stage centre first (RC-290). A live Compose
  *  page holds a WebGL context, and Chrome keeps 16 per page and drops the oldest past that, so the mounts get their
- *  own cap well under it: the selection and NeutralMountFrame's live slots fit beside it. */
-export const MAX_LIVE_MOUNTS = 12
+ *  own cap well under it, and every live page shares the editor's main thread, so a pan stays smooth only with a few
+ *  (Cheese, 21 Dec: no white flash or WebGL thrash at 50%). Every other mount on screen shows its picture. */
+export const MAX_LIVE_MOUNTS = 4
 
 /** At most this many mount frames too small to read live boot at once only to have their picture taken (RC-290). */
 export const PREVIEW_BOOTS = 2

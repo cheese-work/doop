@@ -3,6 +3,7 @@ import type { Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
 import { fixtureUrl, pagePerTest } from './browser'
 import { prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
+import { MAX_LIVE_MOUNTS } from '../src/lib/frameCulling'
 import { focus, journeyFrames, liveIframes, settled, surfaces, watch, type MountSource } from './mountOverview'
 
 /* RC-290: a canvas of 25 mounted screens laid out as SA004's journey (411×826 phones, 711 px apart) opens fitted, at
@@ -30,15 +31,16 @@ describe.skipIf(!findBrowserPath())('RC-290 a journey of 25 mounted screens', ()
     expect(s).toHaveLength(25)
     expect(s.filter((x) => x.state === 'blank').map((x) => x.id)).toEqual([])
     /* the pictures stand in for the pages: the overview keeps no more live pages than a focused view would */
-    expect(await liveIframes(page)).toBeLessThanOrEqual(12)
+    expect(await liveIframes(page)).toBeLessThanOrEqual(MAX_LIVE_MOUNTS)
   }, 60_000)
 
-  it('keeps every on-screen frame painted through 40%, 100%, 4× and back, and never holds over 13 live pages', async () => {
+  it('keeps every on-screen frame painted through 14%, 50%, 100%, 4× and back, within the live-page cap', async () => {
     await showCanvasPage(page, journeyFrames(25, fake))
     const opening = await page.evaluate(() => window.canvasPageHarness.viewport())
     await settled(page)
     const steps: [string, () => Promise<void>][] = [
-      ['40%', () => focus(page, 'Home', 0.4)],
+      ['14%', () => focus(page, 'Home', 0.14)],
+      ['50%', () => focus(page, 'Home', 0.5)],
       ['100%', () => focus(page, 'Home', 1)],
       ['400%', () => focus(page, 'Home', 4)],
       [
@@ -50,10 +52,10 @@ describe.skipIf(!findBrowserPath())('RC-290 a journey of 25 mounted screens', ()
       await step()
       const seen = await watch(page, 2_500)
       expect(seen.blankIds, `blank frames at ${name}`).toEqual([])
-      expect(seen.maxIframes, `live pages at ${name}`).toBeLessThanOrEqual(13)
+      expect(seen.maxIframes, `live pages at ${name}`).toBeLessThanOrEqual(MAX_LIVE_MOUNTS + 1)
     }
-    /* the focused screen itself is live at 40%, not a picture */
-    await focus(page, 'Home', 0.4)
+    /* the focused screen itself is live at 50%, not a picture */
+    await focus(page, 'Home', 0.5)
     await page.waitForFunction(() => {
       const el = document.querySelector('[data-mount-surface="Home"]')
       return !!el?.querySelector('iframe') && window.canvasPageHarness.readyMounts().includes('Home')
