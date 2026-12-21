@@ -76,6 +76,12 @@
   what `detectMountUrl` reads), the index parser and `isSafeMountPath`: a mount url must be a same-origin `/api/mounts/`
   path, so an external host, `javascript:`, quotes, markup and `..` are refused. Tests: `mountApps.test.ts`,
   `mountFramesMcp.test.ts`, `mountedScreenPicker.test.tsx`.
+- Canvas ↔ GitHub binding (RC-282 slice 1): a canvas's newest `github_connections` row is its repo/branch binding (no
+  new table). `GET /api/canvases/:id/github/binding` (same durable-access rule as the connection list) returns it with the
+  branch head `sha` (`GET /repos/<repo>/commits/<branch>`, `application/vnd.github.sha`) and `checkedAt`, the last time
+  Doop read it; a failed read keeps the last good head in memory and adds `error`. `RepoBinding.tsx` shows
+  `repo@branch · sha7 · synced <ago>` in the canvas bar, re-read every 60 s while visible and on focus. Tests:
+  `githubBinding.test.ts`, `repoBinding.test.tsx`.
 - Radix UI primitives (`@radix-ui/react-*`, ^1.x-2.x) + shadcn 4.19.0 - accessible UI primitives
   generated into `src/components/ui`.
 - `@anthropic-ai/sdk` 0.115.0 and `@modelcontextprotocol/sdk` 1.12.0 - power the built-in Doop

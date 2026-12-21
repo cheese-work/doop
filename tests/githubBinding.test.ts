@@ -67,7 +67,10 @@ describe('canvas ↔ GitHub repo/branch binding', () => {
   })
 
   it('shows the bound repo, branch, head SHA and last-synced time, never the token', async () => {
-    const connect = await owner.post(`/api/canvases/${canvasId}/github`, { repo: 'tevo-studio/sa004-vpn', token: TOKEN })
+    const connect = await owner.post(`/api/canvases/${canvasId}/github`, {
+      repo: 'tevo-studio/sa004-vpn',
+      token: TOKEN,
+    })
     expect(connect.status).toBe(200)
     const before = Date.now()
     const res = await owner.get(`/api/canvases/${canvasId}/github/binding`)

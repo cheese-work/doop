@@ -157,7 +157,56 @@ export async function deleteConnection(canvasId: string, id: string): Promise<bo
     .delete(githubConnections)
     .where(and(eq(githubConnections.id, id), eq(githubConnections.canvasId, canvasId)))
     .returning({ id: githubConnections.id })
+  heads.delete(id)
   return gone.length > 0
+}
+
+/* ------------------------------------------------------------------ */
+/* Repo/branch binding — what the Cooper canvas header shows (RC-282)  */
+
+/** The commit at the bound branch's head and when doop last read it from
+ *  GitHub. A failed read keeps the last good head and says why, so the
+ *  header never shows a SHA doop did not see. */
+export interface BranchHead {
+  sha: string | null
+  checkedAt: number | null
+  error?: string
+}
+
+export type GithubBinding = GithubConnectionInfo & BranchHead
+
+const SHA_RE = /^[0-9a-f]{40}$/
+/** last good head per connection id; the database is not touched */
+const heads = new Map<string, { sha: string; checkedAt: number }>()
+
+export async function branchHead(conn: GithubConnection): Promise<BranchHead> {
+  const last = heads.get(conn.id)
+  try {
+    const res = await gh(
+      await connectionAuth(conn),
+      `/repos/${conn.repo}/commits/${encodeURIComponent(conn.branch)}`,
+      'application/vnd.github.sha',
+    )
+    if (!res.ok) throw new Error(`GitHub API error ${res.status}`)
+    const sha = (await res.text()).trim()
+    if (!SHA_RE.test(sha)) throw new Error('GitHub answered without a commit id')
+    const head = { sha, checkedAt: Date.now() }
+    heads.set(conn.id, head)
+    return head
+  } catch (e) {
+    return {
+      sha: last?.sha ?? null,
+      checkedAt: last?.checkedAt ?? null,
+      error: e instanceof Error ? e.message : 'could not read the branch head',
+    }
+  }
+}
+
+/** The canvas's binding: its newest connection, with the live branch head. */
+export async function canvasBinding(canvasId: string): Promise<GithubBinding | null> {
+  const [conn] = await listConnections(canvasId)
+  if (!conn) return null
+  return { ...connectionInfo(conn), ...(await branchHead(conn)) }
 }
 
 /* ------------------------------------------------------------------ */

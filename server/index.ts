@@ -1900,6 +1900,14 @@ app.get('/api/canvases/:id/github', async (req, res) => {
   )
 })
 
+/* The canvas's repo/branch binding with the branch head SHA, for the Cooper
+   header (RC-282). Same access rule as the list above. */
+app.get('/api/canvases/:id/github/binding', async (req, res) => {
+  const c = requireDurableCanvas(req, res, req.params.id)
+  if (!c) return
+  res.json({ binding: await github.canvasBinding(c.id) })
+})
+
 app.post('/api/canvases/:id/github', async (req, res) => {
   const c = requireDurableCanvas(req, res, req.params.id)
   if (!c) return
