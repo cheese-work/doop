@@ -4,7 +4,7 @@ import { networkInterfaces } from 'node:os'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startServer, type Server } from './harness.ts'
 
-/* RC-257: every Cooper change gets a disposable preview, declared for Multica in .multica/environments.toml and
+/* RC-257: every Doop change gets a disposable preview, declared for Multica in .multica/environments.toml and
    run by scripts/preview-env.sh. The server binds loopback only; the Multica daemon's tailnet bridge (RC-244)
    is the one thing that publishes it, so the preview never reaches a LAN or public interface by itself. */
 
