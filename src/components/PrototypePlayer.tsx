@@ -447,7 +447,7 @@ export function PrototypePlayer({
   }
   const sideOpen = commentsOpen || (shownMount && mountMode === 'inspect')
   /* a phone-width player: the side column floats over the screen, and is a bar under it while a comment is placed */
-  const sideFloats = viewport.w < SIDE_WIDTH * 2
+  const sideFloats = PRESENT_COMMENTS && viewport.w < SIDE_WIDTH * 2
   const placeBar = commentsOpen && sideFloats && newComment === 'place'
   const mountBottomInset = Math.max(
     CHROME_BOTTOM,
@@ -673,7 +673,7 @@ export function PrototypePlayer({
           <ProtoComments
             frameId={shownFrame?.id ?? null}
             comments={comments}
-            canAdd={canComment && !overlays.length}
+            canAdd={PRESENT_COMMENTS && canComment && !overlays.length}
             compact={placeBar}
             newComment={newComment}
             onNewComment={setNewComment}
@@ -702,6 +702,10 @@ const protoTextBtn = 'self-start text-code-ink hover:bg-white/10'
 const CHROME_TOP = 56
 const CHROME_BOTTOM = 64
 const SIDE_WIDTH = 340
+/* RC-196 comments in Present, off until a browser opts in (localStorage `doop:present-comments` = `on`): off, no Add,
+   no pins, no pick on the switch and no replay, and the switch is posted when it was before */
+const PRESENT_COMMENTS = globalThis.localStorage?.getItem('doop:present-comments') === 'on'
+const useSwitchEffect = PRESENT_COMMENTS ? useLayoutEffect : useEffect
 /* the room the placing bar takes under the screen on a phone-width player */
 const PLACE_BAR = 64
 
@@ -982,7 +986,7 @@ function ProtoScreen({
   const commentProbe = useRef<{ reqId: string; point: { x: number; y: number } } | null>(null)
   const picking = !!onCommentPick
   /* an HTML screen's pins: elements looked up by id again while shown (a scroll moves them); frame threads keep x, y */
-  const allComments = mount?.comments ?? NO_COMMENTS
+  const allComments = (PRESENT_COMMENTS && mount?.comments) || NO_COMMENTS
   const pinned = allComments.filter((c) => c.frameId === frame?.id && !c.parentId && !c.resolvedAt)
   const [pinRects, setPinRects] = useState<Record<string, Rect | null>>({})
   const pinTargets = pinned.flatMap((c) => (c.elementId ? [`${c.id} ${c.elementId}`] : [])).join(',')
@@ -1013,7 +1017,6 @@ function ProtoScreen({
         const rect = (data as { rect?: Rect | null }).rect ?? null
         setPinRects((prev) => (sameRect(prev[id], rect) && id in prev ? prev : { ...prev, [id]: rect }))
       } else if (data.type === 'doop:probe-result') {
-        /* the shield's click, answered */
         const picked = data as { hit?: Omit<CommentAnchorHit, 'point'> | null }
         const asked = commentProbe.current
         if (!asked || data.reqId !== asked.reqId) return
@@ -1061,7 +1064,7 @@ function ProtoScreen({
     return () => window.clearInterval(timer)
   }, [shown, pinTargets, html])
 
-  useLayoutEffect(() => {
+  useSwitchEffect(() => {
     const iframe = iframeRef.current
     if (!shown || !iframe) return
     const reqId = `proto-switch-${++switchRequests}`
@@ -1074,7 +1077,10 @@ function ProtoScreen({
     const focused = document.activeElement
     const takesFocus = interactive && ((screenHasFocus() && focused !== iframe) || latest.current.takeFocus())
     focusOnSwitch.current = takesFocus ? reqId : null
-    iframe.contentWindow?.postMessage({ type: 'doop:proto', on: interactive, pick: picking, reqId }, '*')
+    iframe.contentWindow?.postMessage(
+      { type: 'doop:proto', on: interactive, ...(PRESENT_COMMENTS && { pick: picking }), reqId },
+      '*',
+    )
   }, [shown, interactive, picking])
 
   /* While a comment is placed the screen takes no keys (Space on a checkbox it kept the focus of would toggle it): it
@@ -1127,6 +1133,7 @@ function ProtoScreen({
       style={box}
       /* the shield's click, or one a browser gave the box of an inert screen: probed while placing, else replayed */
       onClick={(e) => {
+        if (!PRESENT_COMMENTS) return
         const r = e.currentTarget.getBoundingClientRect()
         const point = { x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale }
         const win = iframeRef.current?.contentWindow
@@ -1156,7 +1163,6 @@ function ProtoScreen({
           const left = Math.min(Math.max(0, (r.x + r.width) * scale + 2), Math.round(width * scale) - PIN_SIZE)
           const top = Math.min(Math.max(0, r.y * scale - PIN_SIZE - 2), Math.round(height * scale) - PIN_SIZE)
           return (
-            /* only a marker: it never takes a tap meant for the screen */
             <span
               key={c.id}
               className="pointer-events-none absolute grid place-items-center rounded-full rounded-bl-none bg-brand text-micro text-white opacity-80 shadow-pop"

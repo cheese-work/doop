@@ -64,6 +64,8 @@ describe.skipIf(!findBrowserPath())('prototype player comments', { timeout: 30_0
   /* how the next comment POST is answered: held open, failed, or answered at once */
   let answer: 'ok' | 'fail' | 'hold'
   let held: HTTPRequest[]
+  /* comments in Present are off until a browser opts in: every case here opts in but the one that proves it off */
+  let optIn: { identifier: string }
 
   beforeEach(async () => {
     posted = []
@@ -83,6 +85,7 @@ describe.skipIf(!findBrowserPath())('prototype player comments', { timeout: 30_0
         body: JSON.stringify(answer === 'ok' ? { id: `c${posted.length}` } : { error: 'nope' }),
       })
     })
+    optIn = await page.evaluateOnNewDocument(() => localStorage.setItem('doop:present-comments', 'on'))
     await page.goto(fixtureUrl('prototype.html'))
     await page.waitForFunction(() => (window as unknown as Fixture).fixtureReady)
   })
@@ -348,6 +351,34 @@ describe.skipIf(!findBrowserPath())('prototype player comments', { timeout: 30_0
     await (await post())!.click()
     await page.waitForFunction(() => !document.querySelector('[data-proto-comments] textarea'))
   }
+
+  it('with the flag off plays as before: no Add, no pins, a click on the inert box replays nothing', async () => {
+    await page.removeScriptToEvaluateOnNewDocument(optIn.identifier)
+    await page.evaluate(() => localStorage.removeItem('doop:present-comments'))
+    await page.reload()
+    await page.waitForFunction(() => (window as unknown as Fixture).fixtureReady)
+    const { content, agree, pay, checked } = await playForm()
+    await page.evaluate((c) => (window as unknown as Fixture).addComment(c), {
+      ...{ id: 'onFrame', canvasId: 'c', frameId: 'form', snippet: '', x: 20, y: 20 },
+      ...{ from: 'Tester', text: 'Here', at: 1 },
+    } as never)
+    await page.waitForSelector('[data-proto-comment="onFrame"]')
+    await settle()
+    expect(await page.$('[data-proto-comment-add]')).toBeNull()
+    expect(await page.$('[data-proto-pin]')).toBeNull()
+    /* only a screen made inert by hand gives its box the click: nothing takes it there, as before */
+    const frameSel = 'iframe[data-doop-proto-frame="form"]'
+    await page.$eval(frameSel, (el) => ((el as HTMLIFrameElement).inert = true))
+    await page.mouse.click(...agree)
+    await settle()
+    expect(await checked()).toBe(false)
+    await page.$eval(frameSel, (el) => ((el as HTMLIFrameElement).inert = false))
+    /* trusted clicks at once act on the screen */
+    await page.mouse.click(...agree)
+    await content.waitForFunction(() => (document.querySelector('#agree') as HTMLInputElement).checked)
+    await page.mouse.click(...pay)
+    await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'DETAIL')
+  })
 
   it('places from a click the screen itself gets as placement starts: one composer at the control, no activation', async () => {
     const { content, checked, composers } = await playForm()
