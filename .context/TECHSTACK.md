@@ -79,9 +79,12 @@
 - Canvas ↔ GitHub binding (RC-282 slice 1): a canvas's newest `github_connections` row is its repo/branch binding (no
   new table). `GET /api/canvases/:id/github/binding` (same durable-access rule as the connection list) returns it with the
   branch head `sha` (`GET /repos/<repo>/commits/<branch>`, `application/vnd.github.sha`) and `checkedAt`, the last time
-  Doop read it; a failed read keeps the last good head in memory and adds `error`. `RepoBinding.tsx` shows
-  `repo@branch · sha7 · synced <ago>` in the canvas bar, re-read every 60 s while visible and on focus. Tests:
-  `githubBinding.test.ts`, `repoBinding.test.tsx`.
+  Doop read it; a failed read keeps the last good head in memory and adds `error`. Reads are numbered per process and a
+  read that started earlier never replaces a head a later one stored, so overlapping reads end on the newest. `RepoBinding.tsx`
+  is the Layers panel's footer (the canvas bar has no room at laptop widths): `repo@branch`, the short SHA with "head
+  checked <ago>", and "Synced <ago>" from `lastSyncedAt` (the last repo import), "Never synced" until one lands. It re-reads
+  every 60 s while visible and on focus, dropping an answer older than one already shown. Tests: `githubBinding.test.ts`,
+  `repoBinding.test.tsx`, `repoBindingBrowser.test.ts` (the bar unchanged and the footer whole at 1024/1280/1440 px).
 - Radix UI primitives (`@radix-ui/react-*`, ^1.x-2.x) + shadcn 4.19.0 - accessible UI primitives
   generated into `src/components/ui`.
 - `@anthropic-ai/sdk` 0.115.0 and `@modelcontextprotocol/sdk` 1.12.0 - power the built-in Doop

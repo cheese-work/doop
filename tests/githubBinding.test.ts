@@ -17,6 +17,10 @@ const SHA_2 = 'b'.repeat(40)
 let head = SHA_1
 let headStatus = 200
 const asked: string[] = []
+/* while set, branch-head reads wait here until the test answers them, so two
+   reads can be finished in either order */
+let holdHeads = false
+const held: ((sha: string) => void)[] = []
 
 function startFakeGithub(): Promise<HttpServer> {
   const fake = createServer((req, res) => {
@@ -27,6 +31,8 @@ function startFakeGithub(): Promise<HttpServer> {
       return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ default_branch: 'main' }))
     if (url.pathname === '/repos/tevo-studio/sa004-vpn/commits/main') {
       if (headStatus !== 200) return res.writeHead(headStatus).end()
+      if (holdHeads)
+        return void held.push((sha) => res.writeHead(200, { 'content-type': 'application/vnd.github.sha' }).end(sha))
       return res.writeHead(200, { 'content-type': 'application/vnd.github.sha' }).end(head)
     }
     res.writeHead(404).end()
@@ -98,6 +104,43 @@ describe('canvas ↔ GitHub repo/branch binding', () => {
     expect(binding.checkedAt).toBe(good.checkedAt)
     expect(binding.error).toMatch(/502/)
     headStatus = 200
+  })
+
+  /* two overlapping reads B (older) and C (newer): whichever GitHub answers
+     first, neither caller nor the cache ends on B once C is known, and a
+     failed read afterwards falls back to C */
+  it.each([
+    ['newer answered first', 'c'.repeat(40), 'd'.repeat(40), true],
+    ['older answered first', 'e'.repeat(40), 'f'.repeat(40), false],
+  ])('never lets an older read replace a newer head (%s)', async (_, shaB, shaC, newerFirst) => {
+    const url = `/api/canvases/${canvasId}/github/binding`
+    const read = async () => (await (await owner.get(url)).json()).binding
+    const until = async (n: number) => {
+      while (held.length < n) await new Promise((r) => setTimeout(r, 10))
+    }
+    holdHeads = true
+    const older = read()
+    await until(1)
+    const newer = read()
+    await until(2)
+    holdHeads = false
+    const [answerB, answerC] = held.splice(0)
+    if (newerFirst) {
+      answerC!(shaC)
+      expect((await newer).sha).toBe(shaC)
+      answerB!(shaB)
+      expect((await older).sha).toBe(shaC)
+    } else {
+      answerB!(shaB)
+      expect((await older).sha).toBe(shaB)
+      answerC!(shaC)
+      expect((await newer).sha).toBe(shaC)
+    }
+    headStatus = 502
+    const failed = await read()
+    headStatus = 200
+    expect(failed.sha).toBe(shaC)
+    expect(failed.error).toMatch(/502/)
   })
 
   it('refuses a stranger', async () => {

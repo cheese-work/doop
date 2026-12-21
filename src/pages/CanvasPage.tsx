@@ -144,7 +144,6 @@ import { loadCanvasFonts } from '../lib/customFonts'
 import { t as translate, useT } from '../lib/i18n'
 import { NO_INSETS, type StageInsets } from '../lib/viewFit'
 import { usePanelLayout } from '../lib/panelLayout'
-import { RepoBinding } from '../components/RepoBinding'
 
 /* The floating chrome's geometry, in px from the canvas area's edges. The
    panels sit 14px in from the edge; on the right the resizable Agents panel
@@ -1000,7 +999,6 @@ export function CanvasPage({
               </Badge>
             )}
             <CanvasIdMenu canvasId={canvasId} onCopied={showToast} />
-            {!guest && <RepoBinding canvasId={canvasId} />}
             {connected ? (
               /* nothing to save for someone who can only look */
               !readOnly && (

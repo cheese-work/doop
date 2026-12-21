@@ -162,11 +162,11 @@ export async function deleteConnection(canvasId: string, id: string): Promise<bo
 }
 
 /* ------------------------------------------------------------------ */
-/* Repo/branch binding — what the canvas bar shows (RC-282)            */
+/* Repo/branch binding — what the Layers panel footer shows (RC-282)   */
 
 /** The commit at the bound branch's head and when doop last read it from
- *  GitHub. A failed read keeps the last good head and says why, so the
- *  header never shows a SHA doop did not see. */
+ *  GitHub. A failed read keeps the last good head and says why, so Doop
+ *  never shows a SHA it did not see. */
 export interface BranchHead {
   sha: string | null
   checkedAt: number | null
@@ -176,11 +176,16 @@ export interface BranchHead {
 export type GithubBinding = GithubConnectionInfo & BranchHead
 
 const SHA_RE = /^[0-9a-f]{40}$/
-/** last good head per connection id; the database is not touched */
-const heads = new Map<string, { sha: string; checkedAt: number }>()
+/** the newest good head per connection id, with the sequence number of the
+ *  read that produced it; the database is not touched */
+const heads = new Map<string, { sha: string; checkedAt: number; seq: number }>()
+let reads = 0
 
+/** Reads overlap (several open tabs, a slow GitHub answer): a read that
+ *  started earlier never replaces the head a later read already stored, and
+ *  every caller gets the newest head known when its own read ends. */
 export async function branchHead(conn: GithubConnection): Promise<BranchHead> {
-  const last = heads.get(conn.id)
+  const seq = ++reads
   try {
     const res = await gh(
       await connectionAuth(conn),
@@ -190,10 +195,12 @@ export async function branchHead(conn: GithubConnection): Promise<BranchHead> {
     if (!res.ok) throw new Error(`GitHub API error ${res.status}`)
     const sha = (await res.text()).trim()
     if (!SHA_RE.test(sha)) throw new Error('GitHub answered without a commit id')
-    const head = { sha, checkedAt: Date.now() }
-    heads.set(conn.id, head)
-    return head
+    const known = heads.get(conn.id)
+    if (!known || known.seq < seq) heads.set(conn.id, { sha, checkedAt: Date.now(), seq })
+    const newest = heads.get(conn.id)!
+    return { sha: newest.sha, checkedAt: newest.checkedAt }
   } catch (e) {
+    const last = heads.get(conn.id)
     return {
       sha: last?.sha ?? null,
       checkedAt: last?.checkedAt ?? null,
