@@ -4,11 +4,14 @@ name: Main red issue
 # RC-258. When CI or Image fails 2 times in a row on pushes to cheese/main, `scripts/cd-incident.mjs main-red` files it
 # on the one open `cd-incident` issue (shared with the CD freshness watch); the next green run of that workflow clears
 # it, and the issue closes once nothing is left on it. Cancelled and skipped runs are ignored.
+# RC-319: only cheese/main runs of CI or Image start this workflow (PR runs created a skipped run each time), and the job
+# runs only on a success (clears) or a failure (files); every other conclusion changes nothing in cd-incident.mjs.
 # The workflow token writes the issue (issues: write); no other secret. To undo: delete this file.
 on:
   workflow_run:
     workflows: ['CI', 'Image']
     types: [completed]
+    branches: [cheese/main]
 
 permissions:
   contents: read
@@ -20,7 +23,8 @@ jobs:
   main-red:
     if: >-
       github.repository == 'cheese-work/doop' && github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_branch == github.event.repository.default_branch
+      github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+      (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

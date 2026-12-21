@@ -165,6 +165,13 @@ describe('main-red-issue.yml', () => {
     expect(body).toContain('github.event.workflow_run.head_branch == github.event.repository.default_branch')
     expect(body).toContain('node scripts/cd-incident.mjs main-red')
   })
+  it('starts only for cheese/main runs and acts only on a success or a failure (RC-319)', () => {
+    // PR runs of CI no longer create a skipped run; cancelled and skipped runs change nothing in cd-incident.mjs.
+    expect(body).toMatch(/types: \[completed\]\s*\n\s*branches: \[cheese\/main\]\n/)
+    expect(body).toContain(
+      "(github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure')",
+    )
+  })
   it('uses the workflow token with issues write and nothing else written', () => {
     expect(body).toMatch(/permissions:\s*\n\s*contents: read\s*\n\s*actions: read\s*\n\s*issues: write\n/)
     expect(body).toMatch(/GH_TOKEN: \$\{\{ github\.token \}\}/)
