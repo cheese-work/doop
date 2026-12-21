@@ -165,7 +165,10 @@ describe('ci.yml merge strategy step', () => {
     writeFileSync(join(work, 'scripts/ci/pr-title-strategy.mjs'), "console.log('head copy');process.exitCode=0\n")
     const bin = join(dir, 'bin')
     mkdirSync(bin)
-    writeFileSync(join(bin, 'gh'), `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify({ title: liveTitle })}'\n`)
+    // The stub answers from a file, so no title text is ever shell-quoted (a `'` or `$` reaches the checker as is).
+    const answer = join(dir, 'pr-answer.json')
+    writeFileSync(answer, JSON.stringify({ title: liveTitle }))
+    writeFileSync(join(bin, 'gh'), `#!/bin/sh\nexec cat "$GH_STUB_ANSWER"\n`)
     chmodSync(join(bin, 'gh'), 0o755)
     const runner = join(dir, 'runner')
     mkdirSync(runner)
@@ -181,6 +184,7 @@ describe('ci.yml merge strategy step', () => {
         REPO: 'cheese-work/doop',
         PR_NUMBER: '1',
         BASE_SHA: baseSha,
+        GH_STUB_ANSWER: answer,
       },
     })
     return { ...res, runner }
@@ -193,6 +197,12 @@ describe('ci.yml merge strategy step', () => {
     const green = replay(`${RC147_TITLE} [squash]`, true)
     expect(green.status).toBe(0)
     expect(green.stdout).toContain('pr-title-strategy: PASS (squash)')
+  })
+
+  it('passes a live title holding shell metacharacters through as data: "don\'t", $HOME, backticks', () => {
+    const res = replay("fix: don't expand $HOME or `id` (RC-1) [merge]", true)
+    expect(res.status).toBe(0)
+    expect(res.stdout).toContain('pr-title-strategy: PASS (merge)')
   })
 
   it("uses the PR's own copy only while the base has no checker, and says so", () => {
