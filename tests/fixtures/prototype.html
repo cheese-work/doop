@@ -28,6 +28,8 @@
       window.messages = []
       window.addEventListener('message', (ev) => window.messages.push(ev.data))
       window.seed = (canvas) => useStore.getState().setCanvas(canvas)
+      /* a stored comment, as the room hands it back */
+      window.addComment = (comment) => useStore.getState().upsertComment(comment)
       window.editFrame = (id, html) => {
         const frame = useStore.getState().canvas.frames.find((f) => f.id === id)
         useStore.getState().upsertFrame({ ...frame, html, updatedAt: frame.updatedAt + 1 })
