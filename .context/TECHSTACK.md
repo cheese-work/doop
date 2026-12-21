@@ -1328,6 +1328,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   - `.github/workflows/cd-freshness-watch.yml` and `cd-live-revision.yml` - the two D2 watchers (every 15 min):
     a backup `schedule_backup` dispatch when D2 is 45 min late (alarm at 90 min), and a check that C00's
     `/healthz` `revision` is not behind the last successful D2 SHA. Both idle while `DOOP_DEPLOY_TRAIN` is not `on`.
+    A D2 start the gate turned down for its Image run (skip reason `upstream`, RC-268) is not counted as the slot's D2 run.
     Logic in `scripts/cd-watch.mjs`; `/healthz` reads the commit baked into the image (`server/revision.ts`).
     The last successful D2 SHA is read from a GitHub deployment (environment `c00-doop`) that D2's evidence job
     writes on each confirmed deploy (typed JSON booleans, read back), reconciled with the D2 runs newer than the

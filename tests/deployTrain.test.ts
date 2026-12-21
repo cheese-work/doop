@@ -241,7 +241,7 @@ describe('decideRun: a green Image run starts a train run (RC-268, workflow_run)
       return inner(path)
     }
     const r = await decideRun(onImage({ ...GREEN_D1, ...change }, { ghApi }))
-    expect(r).toMatchObject({ go: false, skip: true, skipReason: 'other' })
+    expect(r).toMatchObject({ go: false, skip: true, skipReason: 'upstream' })
     expect(reads).toEqual([])
   })
 
@@ -468,7 +468,7 @@ describe('deploy-gate CLI decide (CHE-9181)', () => {
     const r = await run({ ...ENV_VARS, ...IMAGE_RUN, UPSTREAM_CONCLUSION: 'failure' }, 403)
     expect(r.code).toBe(0)
     expect(r.out).toContain('"go":"false"')
-    expect(r.out).toContain('"skip_reason":"other"')
+    expect(r.out).toContain('"skip_reason":"upstream"')
   })
 
   it('a switch the workflow did not pass exits non-zero', async () => {

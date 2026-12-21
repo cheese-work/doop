@@ -197,7 +197,7 @@ jobs:
     outputs:
       go: ${{ steps.pick.outputs.go || 'false' }}
       mode: ${{ steps.decide.outputs.mode }}
-      # Why the gate skipped (busy, armed, suspended, unreadable, current, off or other); the evidence job records it.
+      # Why the gate skipped (busy, armed, suspended, unreadable, current, off, upstream or other); the evidence job records it.
       skip_reason: ${{ steps.decide.outputs.skip_reason }}
       candidate: ${{ steps.pick.outputs.candidate }}
       run_id: ${{ steps.pick.outputs.run_id }}
