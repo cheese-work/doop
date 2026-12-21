@@ -53,6 +53,7 @@ describe('image evidence', () => {
     ['missing build stamp', { BUILD: '' }],
     ['malformed build stamp', { BUILD: '2026-12-21' }],
     ['missing version', { VERSION: '' }],
+    ['version with trailing text', { VERSION: '0.15.0 invalid' }],
     ['non-numeric D1 run id', { D1_RUN_ID: 'abc' }],
   ])('refuses to write evidence for %s', (_name, bad) => {
     expect(() => run({ ...base, ...bad })).toThrow()

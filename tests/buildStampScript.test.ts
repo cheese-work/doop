@@ -58,7 +58,9 @@ describe('the build stamp is computed once and only passed on', () => {
 
   it('the Dockerfile only reads the stamp (ARG to ENV), never runs date', () => {
     expect(dockerfile).toMatch(/ARG DOOP_BUILD=\n/)
-    expect(dockerfile).toMatch(/DOOP_BUILD=\$DOOP_BUILD/)
+    expect(dockerfile).toMatch(/RUN .*"\$DOOP_BUILD".*> \/app\/BUILD/)
+    // a file beside /app/REVISION, not an ENV a runtime setting could replace
+    expect(dockerfile).not.toMatch(/ENV .*DOOP_BUILD/)
     expect(dockerfile).not.toMatch(/\bdate\b\s+[+-]/)
   })
 })

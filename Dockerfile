@@ -67,9 +67,11 @@ RUN printf '%s\n' "$DOOP_REVISION" > /app/REVISION
 # (CHE-9772). Empty when built locally without them, which the server shows as `dev`.
 ARG DOOP_COMMIT_TIME=
 # The fork build stamp YYYYMMDD-HHMM (ICT), computed once by image.yml (scripts/build-stamp.mjs) and only read here:
-# /healthz, /api/version and Settings show it, nothing restamps it at runtime.
+# /healthz, /api/version and Settings show it, nothing restamps it at runtime. It is a file beside /app/REVISION, not
+# an ENV, so a runtime DOOP_BUILD cannot replace it on restart or rollback.
 ARG DOOP_BUILD=
-ENV DOOP_REVISION=$DOOP_REVISION DOOP_COMMIT_TIME=$DOOP_COMMIT_TIME DOOP_BUILD=$DOOP_BUILD
+RUN printf '%s\n' "$DOOP_BUILD" > /app/BUILD
+ENV DOOP_REVISION=$DOOP_REVISION DOOP_COMMIT_TIME=$DOOP_COMMIT_TIME
 
 EXPOSE 4400
 HEALTHCHECK --interval=30s --timeout=5s CMD node -e "fetch('http://localhost:'+process.env.PORT+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

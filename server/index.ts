@@ -1,5 +1,5 @@
 import { env } from './env.ts'
-import { readRevision } from './revision.ts'
+import { readBuildStamp, readRevision } from './revision.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { sameInstanceOrigins } from '../shared/assetOrigins.ts'
 import { buildInfo } from '../shared/buildInfo.ts'
@@ -482,7 +482,8 @@ const revision = readRevision()
 const build = buildInfo({
   version: packageJson.version,
   ...resolveBuildStamp(env.DOOP_REVISION, env.DOOP_COMMIT_TIME),
-  build: env.DOOP_BUILD,
+  // the baked file wins; DOOP_BUILD only stands in where no image stamp exists (dev, tests)
+  build: readBuildStamp() || env.DOOP_BUILD,
 })
 /* `version` is the fork build label <upstream version>-YYYYMMDD-HHMM; the revision SHA stays separate */
 app.get('/healthz', (_req, res) => res.json({ ok: true, revision, version: build.label, build: build.build }))

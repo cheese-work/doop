@@ -22,10 +22,11 @@ export function ictBuildStamp(at) {
   return `${p.year}${p.month}${p.day}-${p.hour}${p.minute}`
 }
 
+export const isUpstreamVersion = (v) => typeof v === 'string' && /^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$/.test(v)
+
 export function readUpstreamVersion(file = new URL('../package.json', import.meta.url)) {
   const { version } = JSON.parse(readFileSync(file, 'utf8'))
-  if (typeof version !== 'string' || !/^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$/.test(version))
-    throw new Error(`package.json version is not a semver: "${version}"`)
+  if (!isUpstreamVersion(version)) throw new Error(`package.json version is not a semver: "${version}"`)
   return version
 }
 
