@@ -1,0 +1,248 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterAll, beforeAll, expect, it, describe } from 'vitest'
+import type { Page } from 'puppeteer-core'
+import { findBrowserPath } from '../server/screenshot'
+import { pagePerTest, serveBuilt, type BuiltServer } from './browser'
+import { freePort, startServer, type Server } from './harness'
+
+/**
+ * RC-199 real path: the real canvas page, server and Inspector against a live Cooper sandbox mount (Erus cooper-sandbox with
+ * Code drafts). From D7's Code tab an editor changes its Day(...) entry and Applies: the mount's pixels and D7's Design height
+ * change and the status reads Applied; an edit that needs a build is refused with the mount's reason; Reset brings the original
+ * pixels back. Runs when `DOOP_CODE_DRAFT_UPSTREAM_URL` points at that mount upstream (skipped in CI, like
+ * `mountRealComposeBrowser.test.ts`); `DOOP_CODE_DRAFT_OUT` keeps the 1440 and 390 captures.
+ */
+const UPSTREAM = process.env.DOOP_CODE_DRAFT_UPSTREAM_URL?.trim()
+const MOUNT = '/api/mounts/apps/cooper-sandbox/rc199-proof/?screen=DailyCheckin'
+const OUT = process.env.DOOP_CODE_DRAFT_OUT?.trim()
+const D7 = 'DailyCheckin.D7'
+const D7_ARGS = 'badge = "x7", gold = true, ring = true'
+
+describe.skipIf(!UPSTREAM || !findBrowserPath())('RC-199 Code drafts through the real Inspector', () => {
+  let web: BuiltServer
+  let server: Server
+  const pages = pagePerTest()
+  let page: Page
+  let origin: string
+  let frameId = ''
+
+  beforeAll(async () => {
+    const port = await freePort()
+    web = await serveBuilt({
+      '/api': { target: `http://localhost:${port}` },
+      '/ws': { target: `ws://localhost:${port}`, ws: true },
+    })
+    origin = web.origin
+    server = await startServer({ PORT: String(port), BETTER_AUTH_URL: origin, MOUNT_UPSTREAM_URL: UPSTREAM! })
+  }, 60_000)
+  afterAll(async () => {
+    await web?.close()
+    server?.stop()
+  })
+
+  const save = async (name: string) => {
+    if (!OUT) return
+    mkdirSync(OUT, { recursive: true })
+    writeFileSync(join(OUT, name), await page.screenshot())
+  }
+  /** The mount's own pixels: the iframe alone, with the editor chrome and canvas overlays over it hidden for the capture. */
+  const mountShot = async () => {
+    const frame = `iframe[data-mount-frame="${frameId}"]`
+    const box = await (await page.$(frame))!.boundingBox()
+    const style = await page.addStyleTag({
+      content: `body * { visibility: hidden !important } ${frame} { visibility: visible !important }`,
+    })
+    const png = Buffer.from(await page.screenshot({ clip: box! }))
+    await style.evaluate((el) => el.remove())
+    return png
+  }
+  const testid = (id: string) => `[data-testid="${id}"]`
+  const status = () => page.$eval(testid('mount-source-status'), (el) => el.textContent ?? '')
+  const heightDp = () =>
+    page.$eval(
+      testid('mount-prop-heightDp'),
+      (el) => (el.matches('input') ? el : el.querySelector('input'))?.value ?? '',
+    )
+  /** Replaces `from` with `to` in the Code editor by selecting it and typing, as a person does. */
+  const retype = async (from: string, to: string) => {
+    await page.$eval(
+      testid('mount-source-editor'),
+      (el, f) => {
+        const area = el as HTMLTextAreaElement
+        const at = area.value.indexOf(f)
+        if (at < 0) throw new Error(`'${f}' is not in the editor`)
+        area.focus()
+        area.setSelectionRange(at, at + f.length)
+      },
+      from,
+    )
+    await page.keyboard.type(to)
+  }
+  const apply = async () => {
+    await page.click(testid('mount-source-apply'))
+    await page.waitForFunction(
+      (sel) => ['applied', 'error'].includes(document.querySelector(sel)?.getAttribute('data-status') ?? ''),
+      {},
+      testid('mount-source-status'),
+    )
+  }
+
+  const resetCode = async () => {
+    await page.click(testid('mount-source-reset'))
+    await page.click(testid('mount-source-reset-confirm'))
+    await page.waitForFunction(
+      (sel, args) => (document.querySelector(sel) as HTMLTextAreaElement | null)?.value.includes(args) ?? false,
+      {},
+      testid('mount-source-editor'),
+      D7_ARGS,
+    )
+  }
+
+  it('applies a D7 Day(...) edit as a preview draft, refuses one that needs a build, and resets', async () => {
+    page = await pages.open()
+    page.setDefaultTimeout(30_000)
+    await page.setViewport({ width: 1440, height: 900 })
+    await page.goto(origin)
+    const ids = await page.evaluate(async (mount) => {
+      const signup = await fetch('/api/auth/sign-up/email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Code Draft Tester',
+          email: `rc199-${Date.now()}@test.dev`,
+          password: 'password12345',
+        }),
+      })
+      if (!signup.ok) throw new Error(await signup.text())
+      const post = async (url: string, body: unknown) =>
+        (
+          await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          })
+        ).json()
+      const canvas = await post('/api/canvases', { name: 'RC-199 code drafts' })
+      const html = `<!doctype html><html><head><meta name="doop-extension-mount" content="${mount}"></head><body></body></html>`
+      const frame = await post(`/api/canvases/${canvas.id}/frames`, {
+        name: 'Daily Check-in',
+        x: 0,
+        y: 0,
+        width: 375,
+        height: 810,
+        html,
+      })
+      return { canvas: canvas.id as string, frame: frame.id as string }
+    }, MOUNT)
+    frameId = ids.frame
+    await page.goto(`${origin}/c/${ids.canvas}?frame=${ids.frame}`)
+    await page.waitForSelector(`iframe[data-mount-frame="${frameId}"]`)
+    const row = `${testid('mount-layer-row')}[data-node-id="${D7}"]`
+    /* the layer tree arrives with the mount's first tree; open each mount row once (its caret) until D7's shows */
+    await page.waitForSelector(testid('mount-layer-row'))
+    const opened = new Set<string>()
+    for (let i = 0; i < 12 && !(await page.$(row)); i++) {
+      for (const handle of await page.$$(testid('mount-layer-row'))) {
+        const id = (await handle.evaluate((el) => el.getAttribute('data-node-id'))) ?? ''
+        if (opened.has(id)) continue
+        opened.add(id)
+        await (await handle.$('[data-icon]'))?.click()
+      }
+      await new Promise((r) => setTimeout(r, 300))
+    }
+    await page.click(row)
+    await page.waitForSelector(testid('mount-prop-heightDp'))
+    /* pixels are compared in one state: Design tab, D7 selected, the pointer off the canvas, the camera settled */
+    const designShot = async () => {
+      await page.click(testid('mount-tab-design'))
+      await page.mouse.move(2, 890)
+      await new Promise((r) => setTimeout(r, 1500))
+      return mountShot()
+    }
+    const px0 = await designShot()
+    const h0 = await heightDp()
+    await save('rc199-doop-1440-before.png')
+
+    await page.click(testid('mount-tab-code'))
+    await page.waitForFunction(
+      (sel, args) => (document.querySelector(sel) as HTMLTextAreaElement | null)?.value.includes(args) ?? false,
+      {},
+      testid('mount-source-editor'),
+      D7_ARGS,
+    )
+    expect(await page.$eval(testid('mount-source-editor'), (el) => (el as HTMLTextAreaElement).readOnly)).toBe(false)
+
+    await retype(D7_ARGS, 'badge = "x9", gold = true, ring = false')
+    expect(await status()).toBe('Unsent edits')
+    await apply()
+    expect(await status()).toBe('Applied')
+    expect(await page.$eval(testid('mount-source-diff'), (el) => el.textContent ?? '')).toContain('badge = "x9"')
+    await save('rc199-doop-1440-after-code.png')
+
+    /* the Design value and the real pixels follow the applied code */
+    const px1 = await designShot()
+    const h1 = await heightDp()
+    expect(Number(h1)).toBeLessThan(Number(h0))
+    expect(px1.equals(px0)).toBe(false)
+    await save('rc199-doop-1440-after-design.png')
+
+    /* an edit that needs a build: refused with the mount's reason; pixels and Design value unchanged */
+    await page.click(testid('mount-tab-code'))
+    await retype('if (day.ring) 80.dp', 'if (day.ring) 90.dp')
+    await apply()
+    expect(await status()).toContain('needs a build')
+    await save('rc199-doop-1440-refused.png')
+    const pxR = await designShot()
+    expect(pxR.equals(px1)).toBe(true)
+    expect(await heightDp()).toBe(h1)
+
+    /* Reset: the authored code, Design value and composed pixels come back */
+    await page.click(testid('mount-tab-code'))
+    await resetCode()
+    await save('rc199-doop-1440-reset-code.png')
+    const px2 = await designShot()
+    expect(await heightDp()).toBe(h0)
+    expect(px2.equals(px0)).toBe(true)
+    await save('rc199-doop-1440-reset.png')
+
+    /* phone width: the same Apply from the Inspector sheet's Code tab, then the canvas behind it */
+    await page.setViewport({ width: 390, height: 844 })
+    await new Promise((r) => setTimeout(r, 1500))
+    /* the Agents panel opens as a sheet over everything on a phone: close it so the canvas shows */
+    await page.click('[aria-label="Close panel"]')
+    const phoneShot = async () => {
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+      await page.keyboard.down('Shift')
+      await page.keyboard.press('Digit1')
+      await page.keyboard.up('Shift')
+      await page.mouse.move(2, 400)
+      await new Promise((r) => setTimeout(r, 1500))
+      return mountShot()
+    }
+    const ph0 = await phoneShot()
+    await save('rc199-doop-390-before.png')
+    const sheet = async () => {
+      await page.click(testid('canvas-inspector-toggle'))
+      await page.click(testid('mount-tab-code'))
+      await page.waitForSelector(testid('mount-source-editor'))
+    }
+    await sheet()
+    await retype(D7_ARGS, 'badge = "x9", gold = true, ring = false')
+    await apply()
+    expect(await status()).toBe('Applied')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false)
+    await save('rc199-doop-390-code.png')
+    await page.click('[data-inspector-panel] [aria-label="Close"]')
+    await page.waitForFunction(() => !document.querySelector('[data-inspector-panel]'))
+    const ph1 = await phoneShot()
+    expect(ph1.equals(ph0)).toBe(false)
+    await save('rc199-doop-390-after.png')
+    await sheet()
+    await resetCode()
+    await page.click('[data-inspector-panel] [aria-label="Close"]')
+    await page.waitForFunction(() => !document.querySelector('[data-inspector-panel]'))
+    expect((await phoneShot()).equals(ph0)).toBe(true)
+    await save('rc199-doop-390-reset.png')
+  }, 180_000)
+})
