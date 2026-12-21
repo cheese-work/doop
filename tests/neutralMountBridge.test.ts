@@ -647,12 +647,13 @@ describe('store + bridge', () => {
     const key = 'stack.p1.all'
     const draft = () => useMountDrafts.getState().drafts[mountDraftKey('f1', 'n1', key)]
     const value = () => useStore.getState().mountFrames.f1!.nodes[0]!.props[key]?.value
-    const tree = (revision: number, v: number) =>
+    const tree = (revision: number, v: number, stackUndo?: number) =>
       applyMountMessage('f1', {
         type: 'mount:tree',
         revision,
         nodes: [
           node({
+            ...(stackUndo ? { stackUndo } : {}),
             props: {
               [key]: { label: 'Padding', group: 'size_space', kind: 'number', value: v, unit: 'dp', editable: true },
             },
@@ -691,6 +692,22 @@ describe('store + bridge', () => {
       const r20 = ask(20)
       ack(r20, 20)
       expect(value()).toBe(20)
+    })
+
+    it('P1 r3: Undo overtakes an acknowledgement with no tree after it: the value stays, its draft still goes', () => {
+      tree(4, 4, 1)
+      useStore.getState().patchMountFrame('f1', { selectedId: 'n1' })
+      const r16 = ask(16)
+      expect(undoMountStack('f1', 'n1')).toBe(true)
+      /* the mount applied 16, then Undo put back 4; its frame ended as it was, so it sends no tree, only this */
+      ack(r16, 16)
+      expect(value()).toBe(4)
+      expect(useStore.getState().mountFrames.f1!.selectedNode?.props[key]?.value).toBe(4)
+      expect(draft()).toBeUndefined()
+      // control: an edit asked after the Undo shows on its acknowledgement as before
+      const r12 = ask(12)
+      ack(r12, 12)
+      expect(value()).toBe(12)
     })
 
     it('P2: shows the value the mount stored and clears the draft that asked for it', () => {
