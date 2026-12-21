@@ -48,11 +48,13 @@ async function describeSchema(client: PGlite): Promise<string[]> {
   return [...columns.rows, ...indexes.rows, ...constraints.rows].map((row) => row.line).sort()
 }
 
-/** A migrations folder holding only the journal entries up to and including the baseline. */
+/** A migrations folder holding the journal entries up to and including the baseline: what the live database has. */
 async function baselineFolder(journal: Journal): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), 'doop-sync-baseline-'))
   await mkdir(path.join(dir, 'meta'))
-  const entries = journal.entries.filter((entry) => entry.idx <= FORK_BASELINE.idx)
+  /* by position, not by idx: a naive merge files upstream entries under idx numbers the fork already
+     used, and they are not what the live database has */
+  const entries = journal.entries.slice(0, journal.entries.findIndex((entry) => entry.tag === FORK_BASELINE.tag) + 1)
   await writeFile(path.join(dir, 'meta/_journal.json'), JSON.stringify({ ...journal, entries }))
   for (const entry of entries) {
     await copyFile(path.join(MIGRATIONS, `${entry.tag}.sql`), path.join(dir, `${entry.tag}.sql`))
