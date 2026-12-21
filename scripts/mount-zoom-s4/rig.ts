@@ -83,8 +83,8 @@ export interface App {
   loads(): Promise<number>
   watchLoads(): Promise<void>
   /** mount messages seen so far (performance.now() ms of the page) and the page clock now */
-  /** the app's keep-alive snapshot cache, `{ frameId: object url }` (mountSnapshotUrls in mountKeepAlive.ts) */
-  keepAliveUrls(): Promise<Record<string, string>>
+  /** the tested (first) frame's keep-alive snapshot URL, or null (installMountSnapshotProbe in mountKeepAlive.ts) */
+  keepAliveUrl(): Promise<string | null>
   mountMessages(): Promise<{ now: number; events: { t: number; type: string; from: number; crop?: boolean }[] }>
   /** the zoom of the camera, from the frame's own box */
   zoom(): Promise<number>
@@ -194,6 +194,12 @@ export async function withMountApp<T>(opts: RigOptions, fn: (app: App) => Promis
           html: `<!doctype html><html><head><meta name="doop-extension-mount" content="${MOUNT_URL}"></head><body></body></html>`,
         })),
       })
+      /* the tested frame is the first one: its id comes from the server's canvas, not from the page's store */
+      const canvas = (await (await fetch(`${base}/api/canvases/${canvasId}`, { headers: { cookie } })).json()) as {
+        frames?: { id: string }[]
+      }
+      const testedFrameId = canvas.frames?.[0]?.id
+      if (!testedFrameId) throw new Error('the imported canvas lists no frame id')
       const browser = await launch(opts)
       try {
         const page = await browser.newPage()
@@ -211,6 +217,10 @@ export async function withMountApp<T>(opts: RigOptions, fn: (app: App) => Promis
         const browserCdp = await browser.target().createCDPSession()
         await browserCdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads })
         const scale = opts.exportScale ?? 2
+        /* opt in to the keep-alive probe (see installMountSnapshotProbe): ordinary sessions never carry it */
+        await page.evaluateOnNewDocument(() => {
+          ;(window as unknown as { __doopS4Harness?: boolean }).__doopS4Harness = true
+        })
         await page.evaluateOnNewDocument((s: number) => {
           try {
             localStorage.setItem('doop:export-settings', JSON.stringify({ scale: s, format: 'png' }))
@@ -307,12 +317,13 @@ export async function withMountApp<T>(opts: RigOptions, fn: (app: App) => Promis
               w.__loadObserver.observe(document.documentElement, { childList: true, subtree: true })
             })
           },
-          keepAliveUrls: () =>
+          keepAliveUrl: () =>
             page.evaluate(
-              () =>
+              (id: string) =>
                 (
-                  window as unknown as { __doopMountSnapshotUrls?: () => Record<string, string> }
-                ).__doopMountSnapshotUrls?.() ?? {},
+                  window as unknown as { __doopMountSnapshotUrl?: (frameId: string) => string | null }
+                ).__doopMountSnapshotUrl?.(id) ?? null,
+              testedFrameId,
             ),
           mountMessages: () =>
             page.evaluate(() => ({

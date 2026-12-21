@@ -4,7 +4,7 @@ import {
   EMPTY_KEEP_ALIVE,
   MOUNT_KEEP_ALIVE_MAX,
   getMountSnapshotUrl,
-  mountSnapshotUrls,
+  installMountSnapshotProbe,
   reduceKeepAlive,
   resetMountKeepAliveForTests,
   resumeMountFrame,
@@ -178,9 +178,17 @@ describe('snapshots and pause on hide', () => {
     const ask = posted.find((x) => x.type === 'host:captureSnapshot')!
     applyMountMessage('m', { type: 'mount:snapshot', reqId: ask.reqId as string, png: btoa('P'), width: 1, height: 1 })
     await vi.waitFor(() => expect(getMountSnapshotUrl('m')).toBe('blob:snap'))
-    /* the harness reads the same cache through the page */
-    expect(mountSnapshotUrls()).toEqual({ m: 'blob:snap' })
-    expect((window as unknown as { __doopMountSnapshotUrls?: unknown }).__doopMountSnapshotUrls).toBe(mountSnapshotUrls)
+    /* an ordinary session carries no probe; a page that opted in reads the one frame it asks for */
+    const ordinary: Record<string, unknown> = {}
+    installMountSnapshotProbe(ordinary)
+    expect(ordinary).not.toHaveProperty('__doopMountSnapshotUrl')
+    expect(window).not.toHaveProperty('__doopMountSnapshotUrl')
+    const optedIn: { __doopS4Harness: boolean; __doopMountSnapshotUrl?: (id: string) => string | null } = {
+      __doopS4Harness: true,
+    }
+    installMountSnapshotProbe(optedIn)
+    expect(optedIn.__doopMountSnapshotUrl?.('m')).toBe('blob:snap')
+    expect(optedIn.__doopMountSnapshotUrl?.('other')).toBeNull()
 
     resumeMountFrame('m')
     expect(posted.filter((x) => x.type === 'host:setPlayback').at(-1)).toMatchObject({ paused: false })

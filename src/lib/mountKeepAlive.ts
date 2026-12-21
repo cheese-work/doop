@@ -98,21 +98,15 @@ export function setMountSnapshot(frameId: string, png: Blob, key = mountSnapshot
 }
 
 /**
- * Every frame's current snapshot URL (`getMountSnapshotUrl`), for the real-path harness (CHE-13190 S4 item 6B): the
- * cache is module-private, and a live frame shows no keep-alive picture, so the page offers a read-only view of it.
+ * Real-path harness probe (CHE-13190 S4 item 6B): a live frame shows no keep-alive picture and the cache is
+ * module-private, so a page that opted in (`__doopS4Harness`, set by the harness before the app loads) gets a read of
+ * one frame's current snapshot URL. An ordinary session never sets the flag, so it carries no probe.
  */
-export function mountSnapshotUrls(): Record<string, string> {
-  const urls: Record<string, string> = {}
-  for (const id of snapshots.keys()) {
-    const url = getMountSnapshotUrl(id)
-    if (url) urls[id] = url
-  }
-  return urls
+export function installMountSnapshotProbe(target: object): void {
+  const t = target as { __doopS4Harness?: boolean; __doopMountSnapshotUrl?: (frameId: string) => string | null }
+  if (t.__doopS4Harness === true) t.__doopMountSnapshotUrl = (frameId) => getMountSnapshotUrl(frameId)
 }
-if (typeof window !== 'undefined') {
-  ;(window as unknown as { __doopMountSnapshotUrls?: typeof mountSnapshotUrls }).__doopMountSnapshotUrls =
-    mountSnapshotUrls
-}
+if (typeof window !== 'undefined') installMountSnapshotProbe(window)
 
 export function clearMountSnapshots(): void {
   for (const snap of snapshots.values()) URL.revokeObjectURL(snap.url)

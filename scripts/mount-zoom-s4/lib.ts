@@ -299,10 +299,10 @@ export function pickSlotFrames(arrivals: number[], slots: number, slotMs: number
 }
 
 /**
- * The keep-alive cache (`getMountSnapshotUrl`, one object URL per frame) read from the page as `{ frameId: url }`.
- * A capture made while the frame stays live is a frame whose URL is new or changed since `before`. The backdrop
- * pump never writes this cache, so a backdrop-only reply leaves it equal to `before`.
+ * The tested frame's keep-alive URL (`getMountSnapshotUrl`) read from the page. A capture made while the frame stays
+ * live is a URL that is new or changed since `before`. The backdrop pump never writes this cache, so a backdrop-only
+ * reply leaves it equal to `before`.
  */
-export function newKeepAliveEntries(before: Record<string, string>, after: Record<string, string>): string[] {
-  return Object.keys(after).filter((id) => after[id] !== before[id])
+export function keepAliveChanged(before: string | null, after: string | null): boolean {
+  return after !== null && after !== before
 }

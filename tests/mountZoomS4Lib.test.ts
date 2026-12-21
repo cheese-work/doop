@@ -6,7 +6,7 @@ import {
   descendants,
   dominantShare,
   isGpuProcess,
-  newKeepAliveEntries,
+  keepAliveChanged,
   parseColor,
   pickSlotFrames,
   parseCropAttr,
@@ -192,14 +192,14 @@ describe('pan slot coverage', () => {
 })
 
 describe('keep-alive cache entry after zoom-out', () => {
-  it('finds a frame whose cached url is new', () => {
-    expect(newKeepAliveEntries({}, { f1: 'blob:a' })).toEqual(['f1'])
+  it('sees a url that is new', () => {
+    expect(keepAliveChanged(null, 'blob:a')).toBe(true)
   })
-  it('finds a frame whose cached url changed', () => {
-    expect(newKeepAliveEntries({ f1: 'blob:a' }, { f1: 'blob:b' })).toEqual(['f1'])
+  it('sees a url that changed', () => {
+    expect(keepAliveChanged('blob:a', 'blob:b')).toBe(true)
   })
-  it('finds nothing when only a backdrop answered: the cache is the same', () => {
-    expect(newKeepAliveEntries({ f1: 'blob:a' }, { f1: 'blob:a' })).toEqual([])
-    expect(newKeepAliveEntries({}, {})).toEqual([])
+  it('sees nothing when only a backdrop answered: the cache is the same', () => {
+    expect(keepAliveChanged('blob:a', 'blob:a')).toBe(false)
+    expect(keepAliveChanged(null, null)).toBe(false)
   })
 })
