@@ -121,7 +121,9 @@ describe('GET /api/version', () => {
       const h = await (await fetch(`${s.base}/healthz`)).json()
       expect(v.label).toBe(`${packageJson.version}-20261221-1345`)
       expect(h).toMatchObject({ ok: true, version: v.label, build: '20261221-1345' })
-      expect(h.revision).toBe('unknown') // the SHA stays separate and is not folded into the version
+      // outside an image /healthz falls back to the stamped DOOP_REVISION (RC-257); it stays separate from the version
+      expect(h.revision).toBe(SHA)
+      expect(h.version).not.toContain(SHA.slice(0, 8))
     } finally {
       s.stop()
     }
