@@ -87,16 +87,13 @@ describe('rule app-token (plan row 3, failure class 5)', () => {
     `      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0\n        with:\n${inputs}`
   const withStep = (wf: string, inputs: string) => `${wf.trimEnd()}\n${step(inputs)}`
 
-  it.each(['cd-deploy.yml', 'cd-freshness-watch.yml', 'cd-live-revision.yml'])(
-    'fails create-github-app-token in %s',
-    (name) => {
-      const path = `.github/workflows/${name}`
-      const text = withStep((GOOD as Record<string, string>)[path] ?? 'name: x\njobs: {}\n', '          app-id: 1\n')
-      const f = pf.checkNoAppToken(withFile(path, text)) as Finding[]
-      expect(f).toHaveLength(1)
-      expect(f[0]).toMatchObject({ rule: 'app-token', file: path })
-    },
-  )
+  it.each(['cd-deploy.yml', 'cd-live-revision.yml'])('fails create-github-app-token in %s', (name) => {
+    const path = `.github/workflows/${name}`
+    const text = withStep((GOOD as Record<string, string>)[path] ?? 'name: x\njobs: {}\n', '          app-id: 1\n')
+    const f = pf.checkNoAppToken(withFile(path, text)) as Finding[]
+    expect(f).toHaveLength(1)
+    expect(f[0]).toMatchObject({ rule: 'app-token', file: path })
+  })
 
   it('does not flag the name inside a comment', () => {
     const text = `# the App token step (create-github-app-token) is gone\n${DEPLOY}`
@@ -104,7 +101,7 @@ describe('rule app-token (plan row 3, failure class 5)', () => {
   })
 
   it('class 5: fails the token input `permission-variables` (the real input is permission-actions-variables)', () => {
-    const wf = '.github/workflows/cd-freshness-watch.yml'
+    const wf = '.github/workflows/cd-live-revision.yml'
     const text = withStep('name: x\njobs: {}\n', '          permission-variables: write\n')
     const f = pf.checkTokenInput({ ...GOOD, [wf]: text }) as Finding[]
     expect(f).toHaveLength(1)
@@ -112,7 +109,7 @@ describe('rule app-token (plan row 3, failure class 5)', () => {
   })
 
   it('class 5: passes `permission-actions-variables`', () => {
-    const wf = '.github/workflows/cd-freshness-watch.yml'
+    const wf = '.github/workflows/cd-live-revision.yml'
     const text = withStep('name: x\njobs: {}\n', '          permission-actions-variables: write\n')
     expect(pf.checkTokenInput({ ...GOOD, [wf]: text })).toEqual([])
   })
