@@ -310,7 +310,7 @@ describe('cd-watch', () => {
       const fake = join(dir, 'gh')
       writeFileSync(
         fake,
-        `#!/usr/bin/env bash\necho "$*" >> "${log}"\ncase "$*" in *deployments*) echo '[]';; *) echo '{"total_count":0,"workflow_runs":[]}';; esac\n`,
+        `#!/usr/bin/env bash\necho "$*" >> "${log}"\ncase "$*" in *deployments*|*/issues\\?*) echo '[]';; *) echo '{"total_count":0,"workflow_runs":[]}';; esac\n`,
       )
       chmodSync(fake, 0o755)
       const child = spawn('node', ['scripts/cd-watch.mjs', command], {
