@@ -33,8 +33,15 @@ name: CD deploy
 # ends at `resolve` as a clean skip.
 # The lift lives here, not in a file of its own: runner group c00-deploy lists the workflow files that may use the
 # C00 runner, and this is the one of doop's that holds C00 jobs. tests/c00RunnerAllowList.test.ts keeps it so.
-# Schedule: 23:17, 07:17 and 15:17 UTC = 06:17, 14:17 and 22:17 ICT.
+# RC-268: a finished Image (D1) run starts a train run at once, so a green image no longer waits for the next slot. It
+# only says "a build finished": the gate skips green unless that run succeeded as a push to the deploy branch (the
+# default branch, so no branch filter is named here, CHE-11272) of this repository, and `resolve` still picks the newest
+# successful D1 push run. The schedule stays as the fallback. Schedule: 23:17, 07:17 and 15:17 UTC = 06:17, 14:17 and
+# 22:17 ICT.
 on:
+  workflow_run:
+    workflows: ['Image']
+    types: [completed]
   schedule:
     - cron: '17 23,7,15 * * *'
   workflow_dispatch:
@@ -223,6 +230,11 @@ jobs:
           INPUT_MODE: ${{ inputs.mode }}
           INPUT_SCHEDULE_BACKUP: ${{ inputs.schedule_backup }}
           EXTRA: ${{ vars.C00_DEPLOY_AUTHORIZERS }}
+          # The finished D1 run of a workflow_run start (RC-268); empty for every other event.
+          UPSTREAM_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          UPSTREAM_EVENT: ${{ github.event.workflow_run.event }}
+          UPSTREAM_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          UPSTREAM_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
         run: node scripts/deploy-gate.mjs decide
       - id: pick
         if: ${{ steps.decide.outputs.go == 'true' }}

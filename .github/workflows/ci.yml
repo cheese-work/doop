@@ -12,9 +12,12 @@ on:
   # image.yml gates the image build on this exact suite rather than copying it
   workflow_call:
 
-# A new push to the same PR supersedes the run in flight; main is never cancelled.
+# A new push to the same PR supersedes the run in flight; main is never cancelled. Outside a PR the group is one per
+# workflow and commit (RC-268): image.yml calls this file, and a called workflow's `github` is its caller's, so with a
+# group per ref the CI push run and every Image run shared one group on cheese/main, which keeps one pending run and
+# cancelled the others on rapid merges, leaving those SHAs with no image. tests/ciConcurrency.test.ts keeps them apart.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
