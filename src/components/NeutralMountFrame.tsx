@@ -23,6 +23,7 @@ import {
   requestMountSnapshot,
   resetMountForReload,
   sendToMount,
+  setMountOffStage,
   setMountViewportCrop,
   updateMountInlineTextEdit,
   type MountBadge,
@@ -1257,9 +1258,9 @@ export function NeutralMountFrame({
   }, [surface])
   const offStage = register && ready && !onStage && !selected
   useEffect(() => {
-    if (!offStage || useStore.getState().mountFrames[frameId]?.playback.paused) return
-    sendToMount(frameId, { type: 'host:setPlayback', paused: true })
-    return () => void sendToMount(frameId, { type: 'host:setPlayback', paused: false })
+    if (!offStage) return
+    setMountOffStage(frameId, true)
+    return () => setMountOffStage(frameId, false)
   }, [offStage, frameId])
 
   /* Capture/refresh full-frame PNG backdrop only when no server snapshot exists or after a live edit revision changes.

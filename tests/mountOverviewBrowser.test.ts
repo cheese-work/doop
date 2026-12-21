@@ -110,7 +110,10 @@ describe.skipIf(!findBrowserPath())('RC-290 a journey of 25 mounted screens', ()
 
   it('a live page culling keeps just off the stage stops drawing until it is back, and the one in view plays', async () => {
     /* Cheese on RC-290: no regression while panning or zooming. Base released such a page; it must not cost frames. */
-    await showCanvasPage(page, journeyFrames(5, fake))
+    await showCanvasPage(
+      page,
+      journeyFrames(5, (screen) => fixtureUrl(`neutralMountPage.html?screen=${screen}&caps=playback`)),
+    )
     const playback = (screen: string) =>
       page
         .frames()
@@ -129,6 +132,14 @@ describe.skipIf(!findBrowserPath())('RC-290 a journey of 25 mounted screens', ()
     expect(await playback('Home')).toBeNull()
     await focus(page, 'Home', 0.5)
     await until('HomeConnecting', false)
+    /* ReviewMan P1 @ 9026f6d0: a pause the person makes while culling has the page paused stays when it is back */
+    await focus(page, 'Home', 4)
+    await until('HomeConnecting', true)
+    await page.evaluate(() => window.canvasPageHarness.setPlayback('HomeConnecting', true))
+    await focus(page, 'Home', 0.5)
+    await new Promise((r) => setTimeout(r, 1_500))
+    expect(await playback('HomeConnecting')).toBe(true)
+    expect(await page.evaluate(() => window.canvasPageHarness.readyMounts().includes('HomeConnecting'))).toBe(true)
   }, 60_000)
 
   it('select-all at the opening zoom keeps the live pages within the cap', async () => {

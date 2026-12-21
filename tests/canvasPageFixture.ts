@@ -16,6 +16,7 @@ declare global {
       viewport: () => { x: number; y: number; zoom: number }
       /** the layer selected inside mount frame `id`, or null */
       mountSelection: (id: string) => string | null
+      setPlayback: (id: string, paused: boolean) => boolean
       /** pan by `dx` screen px a frame for `frames` frames; each frame's interval in ms */
       pan: (dx: number, frames: number) => Promise<number[]>
       /** ids of the mount frames whose page said `mount:ready` */
