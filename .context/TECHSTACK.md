@@ -1151,6 +1151,21 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   the roster whenever they go idle and come back as the same `agent:<name>` clientId, so an agent
   follow outlives that (`followedAgent` keeps it named; the pill says it is idle) and ends only on a
   camera move of our own, Esc, the pill's ✕ or another canvas. Tests: `follow.test.ts`.
+- Mount overview (RC-290, `src/lib/frameCulling.ts`, `useCulledFrames.ts`, snapshots in `src/lib/mountKeepAlive.ts`): mounts
+  have their own live cap, `MAX_LIVE_MOUNTS` (4, nearest the stage centre), well under Chrome's 16 WebGL contexts a page.
+  A mount with no picture yet that is too small to read live (under `MIN_LIVE_WIDTH`) or past that cap boots
+  `PREVIEW_BOOTS` (2) at a time, nearest first, to have its snapshot taken, so a canvas opened at 12% or zoomed straight
+  to 50% shows every screen. Of a selection only the focused frame (`selectedId`) is extra, hidden frames take no slot,
+  and `MAX_DESKTOP_LIVE_MOUNTS` = `MAX_MOUNT_IFRAMES` (live + boots + focus, 7) is the only way to a live page on desktop,
+  so a select-all boots nothing past it. A page that answers no picture twice while it is up and ready is marked `nopicture` and frees its slot. The server's
+  `snapshots/<Screen>.png` is used instead when it exists (`useMountServerSnapshot`, from the closed CHE-13184 #252). The
+  snapshot is retaken when a ready page is deselected or leaves Hand, and stays mounted (invisible under a ready page), so
+  booting and culling swap in place with no flash. A mount with no build, or one that never says ready, is marked missing
+  (`markMountMissing`) and shows "Build missing" / "Preview did not load" instead of a shimmer. While the camera keeps
+  moving the culled set is not recomputed (`CAMERA_SETTLE_MS`), and NeutralMountFrame no longer drops a culled-in page
+  that slips off the stage, so a pan neither boots nor drops live pages. Tests: `frameCulling.test.ts`,
+  `mountOverviewBrowser.test.ts` (25 frames on the real canvas page), `mountOverviewRealBrowser.test.ts` (real SA004
+  Compose through `DOOP_RC290_MOUNT_UPSTREAM`).
 - View options (`src/lib/viewOptions.ts`, per browser under `doop:view-options`): the zoom pill's
   menu opens on a field for a typed level (`150`, `150%`; `parseZoomPercent`) and switches the
   pixel grid (⇧'), other people's cursors (⌘⌥\ / Ctrl+Alt+\) and the comment pins (⇧C), each read

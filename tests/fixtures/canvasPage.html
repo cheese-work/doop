@@ -35,6 +35,31 @@
         /* the agents' tasks as the room's init would carry them */
         setTasks: (tasks) => useStore.getState().setTasks(tasks),
         frameHtml: (id) => useStore.getState().canvas.frames.find((frame) => frame.id === id).html,
+        selectedFrameIds: () => useStore.getState().selectedIds,
+        /* the camera, as a wheel zoom or a pan leaves it */
+        setViewport: (x, y, zoom) => useStore.getState().setViewport({ x, y, zoom }),
+        viewport: () => useStore.getState().viewport,
+        mountSelection: (id) => useStore.getState().mountFrames[id]?.selectedId ?? null,
+        /* pan the camera by dx screen px a frame, `frames` times, and hand back each frame's interval in ms */
+        pan: (dx, frames) =>
+          new Promise((resolve) => {
+            const gaps = []
+            let last = performance.now()
+            const step = (n) => {
+              const now = performance.now()
+              gaps.push(now - last)
+              last = now
+              const v = useStore.getState().viewport
+              useStore.getState().setViewport({ ...v, x: v.x + dx })
+              if (n > 0) requestAnimationFrame(() => step(n - 1))
+              else resolve(gaps.slice(1))
+            }
+            requestAnimationFrame(() => step(frames))
+          }),
+        readyMounts: () =>
+          Object.entries(useStore.getState().mountFrames)
+            .filter(([, m]) => m.ready)
+            .map(([id]) => id),
       }
       createRoot(document.getElementById('root')).render(
         React.createElement(
