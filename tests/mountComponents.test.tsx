@@ -18,9 +18,11 @@ import {
   parseMountMessage,
   registerMountWindow,
   resetMountBridgeForTests,
+  resetMountForReload,
   setMountProp,
   type MountComponent,
   type MountNode,
+  type MountToHost,
 } from '../src/lib/neutralMountBridge'
 import { useStore } from '../src/lib/store'
 import type { Frame } from '../shared/types'
@@ -362,6 +364,49 @@ describe('CHE-12418 Components used panel, drill-in & pop-out', () => {
     expect(sent().filter((m) => m.type === 'host:setProp')).toEqual([
       expect.objectContaining({ nodeId: 'card-title', key: 'padding', shared: true, componentId: 'card' }),
     ])
+  })
+
+  /* reopen every component that holds the node (a rebuilt list may name it differently) and try a shared edit */
+  const tryEveryComponent = () => {
+    for (const c of useStore.getState().mountFrames.f1!.components) {
+      if (!c.internalNodeIds.includes('card-title')) continue
+      act(() => {
+        useStore.getState().patchMountFrame('f1', { componentId: c.id, refusal: null })
+      })
+      setMountProp('f1', 'card-title', 'opacity', 0.5)
+      setMountProp('f1', 'card-title', 'padding', 12)
+    }
+    return sent().filter((m) => m.type === 'host:setProp')
+  }
+  const tree = (revision: number): MountToHost => ({
+    type: 'mount:tree',
+    revision,
+    nodes: [node('card-title'), node('card-body')],
+  })
+  const pastCap = [...Array.from({ length: 200 }, () => ''), 'padding']
+
+  it('keeps the restriction through a new tree, then reopening: no shared write', () => {
+    drillWith(pastCap)
+    applyMountMessage('f1', tree(2))
+    expect(tryEveryComponent()).toEqual([])
+  })
+
+  it('keeps the restriction through Refresh preview, then reopening: no shared write', () => {
+    drillWith(pastCap)
+    const { editableProps: _omit, ...rest } = RAW_COMPONENTS[0]!
+    resetMountForReload('f1')
+    applyMountMessage(
+      'f1',
+      parseMountMessage({
+        protocol: MOUNT_PROTOCOL,
+        type: 'mount:ready',
+        preview: 'p',
+        viewport: { width: 1, height: 1 },
+        components: [{ ...rest, editableProps: pastCap }],
+      })!,
+    )
+    applyMountMessage('f1', tree(1))
+    expect(tryEveryComponent()).toEqual([])
   })
 
   it('keeps an omitted or explicitly empty editableProps list as "all editable props"', () => {
