@@ -629,7 +629,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `PREVIEW_BOOTS` (2) at a time, nearest first, to have its snapshot taken, so a canvas opened at 12% or zoomed straight
   to 50% shows every screen. Of a selection only the focused frame (`selectedId`) is extra, hidden frames take no slot,
   and `MAX_DESKTOP_LIVE_MOUNTS` = `MAX_MOUNT_IFRAMES` (live + boots + focus, 7) is the only way to a live page on desktop,
-  so a select-all boots nothing past it. A page that answers no picture twice is marked `nopicture` and frees its slot. The server's
+  so a select-all boots nothing past it. A page that answers no picture twice while it is up and ready is marked `nopicture` and frees its slot. The server's
   `snapshots/<Screen>.png` is used instead when it exists (`useMountServerSnapshot`, from the closed CHE-13184 #252). The
   snapshot is retaken when a ready page is deselected or leaves Hand, and stays mounted (invisible under a ready page), so
   booting and culling swap in place with no flash. A mount with no build, or one that never says ready, is marked missing
