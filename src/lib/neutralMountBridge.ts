@@ -1921,8 +1921,11 @@ function sendStackEdit(frameId: string, msg: Extract<HostToMount, { type: `host:
 export function undoMountStack(frameId: string, nodeId: string): boolean {
   const node = stackEditTarget(frameId, nodeId)
   if (!node?.stackUndo) return false
-  optimisticStacks.delete(`${frameId}:${nodeId}`)
+  const outstanding = optimisticStacks.delete(`${frameId}:${nodeId}`)
   if (!sendStackEdit(frameId, { type: 'host:undoStack', nodeId })) return false
+  /* a stack change with no tree yet is shown here only: the mount may apply it and this Undo in one frame that ends as it was,
+     and send no tree, so ask for one to put the shown stack back */
+  if (outstanding) sendToMount(frameId, { type: 'host:requestTree' })
   /* an edit the mount has not acknowledged yet is applied before this Undo, which may take it back without a new tree (a frame
      that ends as it was is not sent again): its late acknowledgement must not show its value */
   for (const asked of pending.values()) if (asked.frameId === frameId && asked.nodeId === nodeId) asked.undone = true
@@ -2391,6 +2394,7 @@ export function installMountBridge(): void {
 export function resetMountBridgeForTests(): void {
   windows.clear()
   pending.clear()
+  optimisticStacks.clear()
   pendingSource.clear()
   latestSourceReq.clear()
   for (const { settle } of [...pendingSnapshots.values()]) settle(null)

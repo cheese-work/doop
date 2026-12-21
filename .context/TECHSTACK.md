@@ -71,7 +71,7 @@
   (the source is unchanged). Add, toggle, remove and move fail closed for a view-only visitor and a node that is not LOCAL; an
   item moves only past an editable neighbour, so read-only (authored) items keep their places. A mount answers a refused change
   with `mount:propRefused { key: 'stack' }`, shown under the stack until the next stack attempt on that node. Undo sends
-  `host:undoStack` only while the node reports `stackUndo` steps; `stackCode` (the mount's read-only code for its preview items) shows
+  `host:undoStack` only while the node reports `stackUndo` steps, and asks for a tree (`host:requestTree`) when it overtakes a stack change no tree has shown yet, since a mount frame that ends as it was sends none; `stackCode` (the mount's read-only code for its preview items) shows
   under the stack. A `mount:propApplied` shows the mount's stored value unless a tree arrived after the request (that tree, e.g. an
   Undo, wins) and clears only the draft it answers; one slider drag sends one `gesture` id with each `host:setProp`. Item arguments are ordinary editable props
   (`stack.<itemId>.<arg>` in the Compose mount). Tests: the RC-197 cases in `neutralMountBridge.test.ts` and `mountInspector.test.tsx`.
