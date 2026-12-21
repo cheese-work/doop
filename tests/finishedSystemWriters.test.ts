@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { stubEnv, unstubAllEnvs } from './envStub.ts'
 import type { Actor, ElementComment } from '../shared/types.ts'
 
 /**
@@ -67,6 +68,11 @@ const snap = (id: string) => {
 }
 
 describe('token value edit', () => {
+  /* the value is written into the stored frame only without lean storage (upstream v0.16.0);
+     with it a value edit writes no frame on any page (leanFrameStorage.test.ts) */
+  beforeEach(() => stubEnv('DOOP_LEAN_FRAME_STORAGE', 'false'))
+  afterEach(() => unstubAllEnvs())
+
   it('leaves a Finished frame byte-equal and still restyles the open page', () => {
     const s = setup()
     actions.createTokens(s.canvasId, [{ name: '--ink', type: 'color', value: '#111' }], human)

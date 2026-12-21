@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Actor } from '../shared/types'
+import { stubEnv, unstubAllEnvs } from './envStub.ts'
 
 /* What the token writes persist, as a name -> value map per canvas, so a test
    can compare the store with what would reach Postgres. */
@@ -71,7 +72,13 @@ function expectUntouched(s: ReturnType<typeof setup>) {
   expect(store.getFrame(s.open.id)!.html).toBe(s.openHtml)
 }
 
+/* A token value lives in the stored frame only with DOOP_LEAN_FRAME_STORAGE=false (upstream v0.16.0):
+   with lean storage (the default) the block is composed in on read and a value change writes no frame,
+   so there is nothing for the lock to refuse (the last case below). A rename rewrites the frame either way. */
 describe('token edits against a locked frame', () => {
+  beforeEach(() => stubEnv('DOOP_LEAN_FRAME_STORAGE', 'false'))
+  afterEach(() => unstubAllEnvs())
+
   it('refuses a rename and leaves tokens, persistence and every frame as they were', () => {
     const s = setup()
     expect(() => actions.setTokens(s.canvasId, [{ name: '--ink', newName: '--text' }], human)).toThrow(FrameLockedError)
@@ -145,5 +152,16 @@ describe('token edits against a locked frame', () => {
     actions.setTokens(s.canvasId, [{ name: '--ink', newName: '--text' }], human)
     expect(store.getTokens(s.canvasId).map((t) => t.name)).toEqual(['--text'])
     expect(store.getFrame(s.locked.id)!.html).toContain('var(--text)')
+  })
+})
+
+describe('token value edits with lean frame storage (the default)', () => {
+  it('writes no frame, so a locked frame keeps its stored document and version', () => {
+    const s = setup()
+    const before = store.getFrame(s.locked.id)!
+    actions.setTokens(s.canvasId, [{ name: '--ink', value: '#222' }], human)
+    expect(store.getTokens(s.canvasId).find((t) => t.name === '--ink')!.value).toBe('#222')
+    expect(store.getFrame(s.locked.id)!.html).toBe(before.html)
+    expect(store.getFrame(s.locked.id)!.updatedAt).toBe(before.updatedAt)
   })
 })

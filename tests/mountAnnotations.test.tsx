@@ -21,6 +21,8 @@ vi.mock('../src/lib/api', () => ({
   api: {
     addComment: (frameId: string, input: Record<string, unknown>) => addComment(frameId, input),
     addCanvasComment: vi.fn(() => Promise.resolve({})),
+    /* the @-mention list each composer reads (upstream people mentions) */
+    canvasPeople: vi.fn(() => Promise.resolve([])),
     replyComment: vi.fn(() => Promise.resolve({})),
     resolveComment: vi.fn(() => Promise.resolve({})),
     retryComment: vi.fn(() => Promise.resolve({})),

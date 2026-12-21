@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { MountPreview, type MountLiveState, type PreviewMode } from './MountPreview'
 import { detectMountUrl } from '../lib/neutralMountBridge'
+import { useComposedFrame } from '../lib/frameCompose'
 import type { ElementComment, Frame } from '../../shared/types'
 import { formFactorSize } from '../lib/mountPreview'
 import type { Interaction, ProtoTransition } from '../../shared/prototype'
-import { useStore } from '../lib/store'
+import { canCommentOpenCanvas, useStore } from '../lib/store'
+import { frameHtmlReady } from '../lib/pages'
+import { showFrames } from '../lib/ws'
 import { posthog } from '../lib/posthog'
 import { FRAME_BOOTSTRAP } from '../lib/frameRuntime'
 import { serveAssetRequest } from '../lib/frameAssets'
@@ -12,6 +15,8 @@ import {
   fitScale,
   historyStep,
   isProtoScaling,
+  jumpTargets,
+  pagerPlace,
   protoHistoryState,
   readProtoHistory,
   readProtoScaling,
@@ -19,12 +24,28 @@ import {
   saveProtoScaling,
   screenLayout,
   transitionFrames,
+  type PagerPlace,
   type ProtoScaling,
   type ScreenLayout,
 } from '../lib/prototypePlayer'
 import { prototypePath } from '../lib/prototype'
 import { IconButton } from './ui/icon-button'
-import { ArrowLeftIcon, CommentIcon, ExportIcon, HistoryIcon, HotspotIcon, ScalingIcon, XIcon } from './ui/icons'
+import { cn } from '@/lib/utils'
+import { Pressable } from './ui/pressable'
+import { PrototypeComments } from './PrototypeComments'
+import { CommentThreadLayer } from './FrameLabelLayer'
+import {
+  ArrowLeftIcon,
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CommentIcon,
+  ExportIcon,
+  HistoryIcon,
+  HotspotIcon,
+  ScalingIcon,
+  XIcon,
+} from './ui/icons'
 import {
   DropdownMenu,
   DropdownMenuCaption,
@@ -133,17 +154,19 @@ export function PrototypePlayer({
   const pressRevert = useRef<{ action: 'overlay' | 'navigate'; key: number } | null>(null)
   const noticeTimer = useRef<number | null>(null)
 
-  /* the player's own box, not the window: the desktop shell's tab strip
-     (and the impersonation banner) take the top of the window */
-  const rootRef = useRef<HTMLDivElement>(null)
-  const [viewport, setViewport] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }))
+  /* the screens' box, not the window: the desktop shell's tab strip (and the
+     impersonation banner) take the top of the window, and the player's bar
+     sits above the screens. Null until measured: no screen is laid out on a
+     guess (the layout effect measures before the first paint) */
+  const stageRef = useRef<HTMLDivElement>(null)
+  const [viewport, setViewport] = useState<{ w: number; h: number } | null>(null)
   useLayoutEffect(() => {
-    const root = rootRef.current
-    if (!root) return
-    const measure = () => setViewport({ w: root.clientWidth, h: root.clientHeight })
+    const stage = stageRef.current
+    if (!stage) return
+    const measure = () => setViewport({ w: stage.clientWidth, h: stage.clientHeight })
     measure()
     const observer = new ResizeObserver(measure)
-    observer.observe(root)
+    observer.observe(stage)
     return () => observer.disconnect()
   }, [])
 
@@ -165,6 +188,22 @@ export function PrototypePlayer({
     observer.observe(controlsEl)
     return () => observer.disconnect()
   }, [controlsEl])
+  /* comment mode (C, or the toolbar's bubble): clicks on the screen pin
+     comments instead of playing the prototype */
+  const canComment = useStore(canCommentOpenCanvas)
+  const [commenting, setCommentingState] = useState(false)
+  const commentingRef = useRef(false)
+  const setCommenting = (next: boolean) => {
+    commentingRef.current = next
+    setCommentingState(next)
+  }
+  /* a viewer who loses comment access mid-way leaves comment mode with it */
+  const commentsOn = commenting && canComment
+  const [threadLayer, setThreadLayer] = useState<HTMLDivElement | null>(null)
+  /* a click on the player around the screens hides its bar and pager, as
+     Figma's does, and the next one brings them back; they keep their room,
+     so the screens neither move nor rescale */
+  const [chromeHidden, setChromeHidden] = useState(false)
 
   const [scaling, setScalingState] = useState(readProtoScaling)
   const setScaling = (next: ProtoScaling) => {
@@ -304,8 +343,10 @@ export function PrototypePlayer({
   }
 
   /* Escape: an open overlay closes first; then the screen's own key:Escape
-     interaction; then, over the editor, the player itself */
+     interaction; then, over the editor, the player itself. Comment mode
+     goes before all of them: Esc leaves it as it does on the canvas */
   function escape() {
+    if (commentingRef.current && canComment) return setCommenting(false)
     if (overlaysRef.current.length) return closeOverlay()
     const win = topWindow()
     if (!win) return onClose?.()
@@ -356,9 +397,9 @@ export function PrototypePlayer({
   }
 
   /* the latest handlers for the listeners below, which subscribe once */
-  const handlers = useRef({ escape, back, jumpTo, release, topWindow })
+  const handlers = useRef({ escape, back, jumpTo, release, topWindow, commentKey })
   useLayoutEffect(() => {
-    handlers.current = { escape, back, jumpTo, release, topWindow }
+    handlers.current = { escape, back, jumpTo, release, topWindow, commentKey }
   })
 
   useEffect(() => {
@@ -368,6 +409,8 @@ export function PrototypePlayer({
          Escape on the button still leaves the player */
       const target = e.target instanceof Element ? e.target : null
       if (target?.closest('[data-proto-menu]')) return
+      /* a comment being written or answered types into its own field */
+      if (target?.closest('[data-proto-comment]')) return
       if (target?.closest('[data-proto-menu-trigger]') && e.key !== 'Escape') return
       /* capture phase, and modal: no key reaches the editor underneath (an
          arrow would nudge the selected frame, Delete would remove it) */
@@ -375,6 +418,7 @@ export function PrototypePlayer({
       if (e.key === 'Escape') return handlers.current.escape()
       if (e.repeat || e.metaKey || e.ctrlKey) return
       const win = handlers.current.topWindow()
+      if (e.key.toLowerCase() === 'c' && !e.altKey && !e.shiftKey && handlers.current.commentKey(win)) return
       win?.postMessage({ type: 'doop:proto-key', key: e.key, reqId: `key-${e.timeStamp}` }, '*')
     }
     const onUp = () => handlers.current.release()
@@ -409,6 +453,24 @@ export function PrototypePlayer({
     [],
   )
 
+  /** Switch comment mode; false when this viewer may not comment. */
+  function toggleComments(): boolean {
+    if (!canComment) return false
+    setCommenting(!commentingRef.current)
+    return true
+  }
+
+  /** C: the screen's own key:c interaction goes first, as Escape's does;
+   *  only a C nothing on the screen takes switches comment mode. */
+  function commentKey(win: Window | undefined): boolean {
+    if (!canComment) return false
+    if (!win) return toggleComments()
+    askKey(win, 'c')
+      .then((handled) => !handled && toggleComments())
+      .catch(console.error)
+    return true
+  }
+
   function flashHotspots() {
     for (const win of windows.current.values()) win.postMessage({ type: 'doop:proto-hotspots' }, '*')
   }
@@ -435,6 +497,7 @@ export function PrototypePlayer({
     setFormFactor(null)
     setMountMode('interact')
   }
+  const stage = viewport ?? { w: 0, h: 0 }
   const sideOpen = commentsOpen || (shownMount && mountMode === 'inspect')
   const mountBottomInset = Math.max(
     CHROME_BOTTOM,
@@ -442,14 +505,13 @@ export function PrototypePlayer({
   )
   /* the screen fits the room the bars and the side column leave it */
   const insets = {
-    /* the top pill sits in a corner: a centred screen only steps below it when the side column is open */
-    top: sideOpen ? CHROME_TOP : shownMount ? 16 : 0,
+    top: shownMount ? 16 : 0,
     bottom: shownMount ? mountBottomInset : 0,
     right: sideOpen ? SIDE_WIDTH + 24 : 0,
   }
   const screenViewport = {
-    w: Math.max(1, viewport.w - insets.right - (shownMount ? 32 : 0)),
-    h: Math.max(1, viewport.h - insets.top - insets.bottom),
+    w: Math.max(1, stage.w - insets.right - (shownMount ? 32 : 0)),
+    h: Math.max(1, stage.h - insets.top - insets.bottom),
   }
   const sized = (frame: Frame) =>
     detectMountUrl(frame.html) ? { ...frame, ...formFactorSize(frame, formFactor) } : frame
@@ -492,179 +554,376 @@ export function PrototypePlayer({
 
   return (
     <div
-      ref={rootRef}
       /* below the shell's tab strip, by the --app-inset contract (App.tsx) */
-      className="fixed inset-x-0 bottom-0 top-[var(--app-inset,0px)] z-[80] overflow-hidden bg-code"
+      className="fixed inset-x-0 bottom-0 top-[var(--app-inset,0px)] z-[80] flex flex-col overflow-hidden bg-code"
       role="dialog"
       aria-label={t('panels.protoAria', { name: shownFrame?.name ?? t('panels.protoMissingLower') })}
+      /* hidden, the bar and the pager keep their room, and a click there
+         (where they were) brings them back: under Fill, or on a screen larger
+         than the stage, there is no empty space around the screens to click */
+      onClick={(e) => {
+        if (chromeHidden && e.target === e.currentTarget) setChromeHidden(false)
+      }}
       data-prototype-player=""
     >
-      {base.map(({ entry, role }) => {
-        const frame = frameById(entry.frameId)
-        return (
-          <div
-            key={entry.key}
-            ref={(el) => {
-              if (el) wrappers.current.set(entry.key, el)
-              else wrappers.current.delete(entry.key)
-            }}
-            className={`absolute inset-0 grid ${screenPlacement}`}
-            data-proto-screen={entry.frameId}
-            data-proto-role={role}
-            style={{
-              paddingTop: insets.top,
-              paddingBottom: insets.bottom,
-              paddingRight: insets.right,
-              zIndex: role === 'from' ? (outgoingOnTop ? 2 : 1) : role === 'to' ? (outgoingOnTop ? 1 : 2) : 1,
-              /* the incoming screen stays hidden until its document has rendered */
-              visibility: role === 'to' && !move?.ready ? 'hidden' : undefined,
-            }}
-          >
-            <ProtoScreen
-              {...screenProps(entry)}
-              layout={frame ? screenLayout(sized(frame), screenViewport, scaling) : undefined}
-              interactive={role !== 'from' && !overlays.length}
-              onReady={onScreenReady}
-              mount={{
-                mode: mountMode,
-                onModeChange: setMountMode,
-                formFactor,
-                onFormFactorChange: setFormFactor,
-                comments,
-                /* only the screen on show draws the controls */
-                controlsEl: role === 'from' ? null : controlsEl,
-                sideEl: role === 'from' ? null : sideEl,
+      <CommentThreadLayer.Provider value={threadLayer}>
+        <div
+          className={cn(
+            'relative z-10 flex h-10 shrink-0 items-center justify-between gap-2 border-b border-white/10 px-2 text-code-ink',
+            chromeHidden && chromeOff,
+          )}
+          data-proto-bar=""
+        >
+          <div className="flex min-w-0 items-center gap-1">
+            <FrameMenu
+              currentId={shownFrame?.id}
+              label={shownFrame?.name ?? t('panels.protoMissing')}
+              /* the screen already shown: picking it again only closes an overlay over it */
+              onPick={(id) => {
+                if (id !== current.frameId) navigate(id, 'instant', 0)
+                else if (overlays.length) setOverlays([])
               }}
             />
-          </div>
-        )
-      })}
-
-      {overlays.map((entry, index) => {
-        const frame = frameById(entry.frameId)
-        const scale = frame
-          ? Math.min(baseScale, fitScale(frame, { w: viewport.w * OVERLAY_FIT, h: viewport.h * OVERLAY_FIT }))
-          : 1
-        return (
-          <div key={entry.key} className="absolute inset-0 z-[5] grid place-items-center">
-            <div className="absolute inset-0 bg-black/45" data-proto-scrim="" onClick={closeOverlay} />
-            <div
-              ref={(el) => {
-                if (el) wrappers.current.set(entry.key, el)
-                else wrappers.current.delete(entry.key)
-              }}
-              className="relative shadow-pop"
-              data-proto-overlay={entry.frameId}
-              style={{ opacity: readyOverlays.has(entry.key) ? 1 : 0 }}
+            <IconButton
+              size="sm"
+              className={playerBtn}
+              aria-label={t('common.back')}
+              disabled={stack.length < 2 && !overlays.length}
+              onClick={() => back()}
             >
-              <ProtoScreen
-                {...screenProps(entry)}
-                layout={frame ? { width: frame.width, height: frame.height, scale } : undefined}
-                interactive={index === overlays.length - 1}
-                onReady={() => onOverlayReady(entry)}
-              />
-            </div>
+              <ArrowLeftIcon size="rail" />
+            </IconButton>
+            <IconButton size="sm" className={playerBtn} aria-label={t('panels.protoRestart')} onClick={restart}>
+              <HistoryIcon size="rail" />
+            </IconButton>
           </div>
-        )
-      })}
-
-      {activeMountSrc && !(activeMount?.src === activeMountSrc && activeMount.state === 'ready') && (
-        <ProtoMountLoading
-          key={`${activeEntry.key}:${activeMountSrc}`}
-          failed={activeMount?.src === activeMountSrc && activeMount.state === 'error'}
-        />
-      )}
-
-      <div className="absolute top-3 right-3 z-10 flex items-center gap-1 rounded-pill bg-black/55 p-1 text-code-ink opacity-70 backdrop-blur-[6px] transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100">
-        <span className="max-w-[180px] truncate px-2 text-caption text-code-ink/80" data-proto-current="">
-          {shownFrame?.name ?? t('panels.protoMissing')}
-        </span>
-        <IconButton
-          size="sm"
-          className={playerBtn}
-          aria-label={t('common.back')}
-          disabled={stack.length < 2 && !overlays.length}
-          onClick={() => back()}
-        >
-          <ArrowLeftIcon size="rail" />
-        </IconButton>
-        <IconButton size="sm" className={playerBtn} aria-label={t('panels.protoRestart')} onClick={restart}>
-          <HistoryIcon size="rail" />
-        </IconButton>
-        <IconButton size="sm" className={playerBtn} aria-label={t('panels.protoHotspots')} onClick={flashHotspots}>
-          <HotspotIcon size="rail" />
-        </IconButton>
-        <IconButton
-          ref={commentsButton}
-          size="sm"
-          className={playerBtn}
-          aria-label={commentsOpen ? t('preview.commentsHide') : t('preview.commentsShow')}
-          aria-pressed={commentsOpen}
-          aria-controls="proto-comments"
-          data-proto-comments-toggle=""
-          on={commentsOpen}
-          onClick={() => setCommentsOpen((open) => !open)}
-        >
-          <CommentIcon size="rail" />
-        </IconButton>
-        <ScalingMenu scaling={scaling} onChange={setScaling} />
-        {onClose && canvasId && (
-          <IconButton
-            size="sm"
-            className={playerBtn}
-            aria-label={t('panels.protoNewTab')}
-            onClick={() => window.open(prototypePath(canvasId, current.frameId), '_blank', 'noopener')}
-          >
-            <ExportIcon size="rail" />
-          </IconButton>
-        )}
-        {onClose && (
-          <IconButton
-            size="sm"
-            className={playerBtn}
-            aria-label={t('panels.protoExit')}
-            title={t('panels.protoExitTitle')}
-            onClick={onClose}
-          >
-            <XIcon size="rail" />
-          </IconButton>
-        )}
-      </div>
-      {/* the mounted screen's controls (MountPreview draws into it) */}
-      <div
-        ref={setControlsEl}
-        className="pointer-events-none absolute inset-x-3 bottom-3 z-10 flex justify-center *:pointer-events-auto"
-        data-proto-controls=""
-      />
-      <div
-        className="pointer-events-none absolute right-3 z-10 flex flex-col gap-2 *:pointer-events-auto"
-        style={{ top: CHROME_TOP, bottom: shownMount ? CHROME_BOTTOM : 12, width: SIDE_WIDTH }}
-      >
-        <div ref={setSideEl} className="flex min-h-0 flex-col gap-2 *:max-h-full" data-proto-side="" />
-        {commentsOpen && (
-          <ProtoComments
-            frameId={shownFrame?.id ?? null}
-            comments={comments}
-            onClose={() => {
-              setCommentsOpen(false)
-              commentsButton.current?.focus()
-            }}
-          />
-        )}
-      </div>
-      {notice && (
-        <div className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2 rounded-pill bg-black/70 px-3 py-1.5 text-body text-code-ink">
-          {notice}
+          <div className="flex shrink-0 items-center gap-1">
+            <IconButton size="sm" className={playerBtn} aria-label={t('panels.protoHotspots')} onClick={flashHotspots}>
+              <HotspotIcon size="rail" />
+            </IconButton>
+            {canComment && (
+              <IconButton
+                size="sm"
+                className={cn(playerBtn, commentsOn && 'bg-white/15 text-code-ink')}
+                aria-label={t('panels.protoComments')}
+                aria-pressed={commentsOn}
+                title={t('panels.protoCommentsTitle')}
+                data-proto-comments=""
+                onClick={() => toggleComments()}
+              >
+                <CommentIcon size="rail" />
+              </IconButton>
+            )}
+            {/* the open threads of the screen on show, listed beside it */}
+            <IconButton
+              ref={commentsButton}
+              size="sm"
+              className={playerBtn}
+              aria-label={commentsOpen ? t('preview.commentsHide') : t('preview.commentsShow')}
+              aria-pressed={commentsOpen}
+              aria-controls="proto-comments"
+              data-proto-comments-toggle=""
+              on={commentsOpen}
+              onClick={() => setCommentsOpen((open) => !open)}
+            >
+              <CommentIcon size="rail" />
+            </IconButton>
+            <ScalingMenu scaling={scaling} onChange={setScaling} />
+            {onClose && canvasId && (
+              <IconButton
+                size="sm"
+                className={playerBtn}
+                aria-label={t('panels.protoNewTab')}
+                onClick={() => window.open(prototypePath(canvasId, current.frameId), '_blank', 'noopener')}
+              >
+                <ExportIcon size="rail" />
+              </IconButton>
+            )}
+            {onClose && (
+              <IconButton
+                size="sm"
+                className={playerBtn}
+                aria-label={t('panels.protoExit')}
+                title={t('panels.protoExitTitle')}
+                onClick={onClose}
+              >
+                <XIcon size="rail" />
+              </IconButton>
+            )}
+          </div>
         </div>
-      )}
+        {/* the screens: everything between the bar and the pager, which never cover them */}
+        <div
+          ref={stageRef}
+          className="relative min-h-0 flex-1 overflow-hidden"
+          data-proto-stage=""
+          onClick={(e) => {
+            /* only the empty space around the screens: a click in a screen
+               stays in its iframe, and comment threads sit in their own layer */
+            const target = e.target as HTMLElement
+            if (target !== e.currentTarget && !target.hasAttribute('data-proto-screen')) return
+            /* a scrollable screen's wrapper: its scrollbars are not empty space */
+            const { offsetX, offsetY } = e.nativeEvent
+            if (offsetX >= target.clientWidth || offsetY >= target.clientHeight) return
+            setChromeHidden((h) => !h)
+          }}
+        >
+          {(viewport ? base : []).map(({ entry, role }) => {
+            const frame = frameById(entry.frameId)
+            return (
+              <div
+                key={entry.key}
+                ref={(el) => {
+                  if (el) wrappers.current.set(entry.key, el)
+                  else wrappers.current.delete(entry.key)
+                }}
+                className={`absolute inset-0 grid ${screenPlacement}`}
+                data-proto-screen={entry.frameId}
+                data-proto-role={role}
+                style={{
+                  paddingTop: insets.top,
+                  paddingBottom: insets.bottom,
+                  paddingRight: insets.right,
+                  zIndex: role === 'from' ? (outgoingOnTop ? 2 : 1) : role === 'to' ? (outgoingOnTop ? 1 : 2) : 1,
+                  /* the incoming screen stays hidden until its document has rendered */
+                  visibility: role === 'to' && !move?.ready ? 'hidden' : undefined,
+                }}
+              >
+                <ProtoScreen
+                  {...screenProps(entry)}
+                  layout={frame ? screenLayout(sized(frame), screenViewport, scaling) : undefined}
+                  interactive={role !== 'from' && !overlays.length}
+                  commenting={commentsOn && role === 'still' && !overlays.length}
+                  onReady={onScreenReady}
+                  mount={{
+                    mode: mountMode,
+                    onModeChange: setMountMode,
+                    formFactor,
+                    onFormFactorChange: setFormFactor,
+                    comments,
+                    /* only the screen on show draws the controls */
+                    controlsEl: role === 'from' ? null : controlsEl,
+                    sideEl: role === 'from' ? null : sideEl,
+                  }}
+                />
+              </div>
+            )
+          })}
+
+          {(viewport ? overlays : []).map((entry, index) => {
+            const frame = frameById(entry.frameId)
+            const scale = frame
+              ? Math.min(baseScale, fitScale(frame, { w: stage.w * OVERLAY_FIT, h: stage.h * OVERLAY_FIT }))
+              : 1
+            return (
+              <div key={entry.key} className="absolute inset-0 z-[5] grid place-items-center">
+                <div className="absolute inset-0 bg-black/45" data-proto-scrim="" onClick={closeOverlay} />
+                <div
+                  ref={(el) => {
+                    if (el) wrappers.current.set(entry.key, el)
+                    else wrappers.current.delete(entry.key)
+                  }}
+                  className="relative shadow-pop"
+                  data-proto-overlay={entry.frameId}
+                  style={{ opacity: readyOverlays.has(entry.key) ? 1 : 0 }}
+                >
+                  <ProtoScreen
+                    {...screenProps(entry)}
+                    layout={frame ? { width: frame.width, height: frame.height, scale } : undefined}
+                    interactive={index === overlays.length - 1}
+                    commenting={commentsOn && index === overlays.length - 1}
+                    onReady={() => onOverlayReady(entry)}
+                  />
+                </div>
+              </div>
+            )
+          })}
+
+          {activeMountSrc && !(activeMount?.src === activeMountSrc && activeMount.state === 'ready') && (
+            <ProtoMountLoading
+              key={`${activeEntry.key}:${activeMountSrc}`}
+              failed={activeMount?.src === activeMountSrc && activeMount.state === 'error'}
+            />
+          )}
+
+          {/* the mounted screen's controls (MountPreview draws into it) */}
+          <div
+            ref={setControlsEl}
+            className="pointer-events-none absolute inset-x-3 bottom-3 z-10 flex justify-center *:pointer-events-auto"
+            data-proto-controls=""
+          />
+          <div
+            className="pointer-events-none absolute right-3 z-10 flex flex-col gap-2 *:pointer-events-auto"
+            style={{ top: 12, bottom: shownMount ? CHROME_BOTTOM : 12, width: SIDE_WIDTH }}
+          >
+            <div ref={setSideEl} className="flex min-h-0 flex-col gap-2 *:max-h-full" data-proto-side="" />
+            {commentsOpen && (
+              <ProtoComments
+                frameId={shownFrame?.id ?? null}
+                comments={comments}
+                onClose={() => {
+                  setCommentsOpen(false)
+                  commentsButton.current?.focus()
+                }}
+              />
+            )}
+          </div>
+
+          {/* the composer and open threads: above the screens, unclipped by them */}
+          <div
+            ref={setThreadLayer}
+            className="pointer-events-none absolute inset-0 z-[20]"
+            data-proto-comment=""
+            onKeyDown={(e) => e.stopPropagation()}
+          />
+          {notice && (
+            <div className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2 rounded-pill bg-black/70 px-3 py-1.5 text-body text-code-ink">
+              {notice}
+            </div>
+          )}
+        </div>
+        <Pager
+          frameId={(move?.to ?? current).frameId}
+          hidden={chromeHidden}
+          onStep={(id) => {
+            /* the screen stepped to takes the keys, as one picked from the menu
+               does: Enter or Space for the design never press the pager again */
+            focusHandoff.current = true
+            navigate(id, 'instant', 0)
+          }}
+        />
+      </CommentThreadLayer.Provider>
+    </div>
+  )
+}
+
+/** Figma's ‹ n / N › under the screens: steps through the frames of the
+ *  shown screen's page in reading order, as a navigation with no transition,
+ *  so Back returns from a step. Not shown when there is nowhere to step. */
+function Pager({ frameId, hidden, onStep }: { frameId: string; hidden: boolean; onStep: (frameId: string) => void }) {
+  /* the canvas's own fields, not the canvas: presence, cursors and agent
+     status change it all the time under a playing prototype */
+  const id = useStore((s) => s.canvas?.id)
+  const pages = useStore((s) => s.canvas?.pages)
+  const frames = useStore((s) => s.canvas?.frames)
+  const place = useMemo(
+    () => (id && frames ? pagerPlace({ id, pages, frames }, frameId) : null),
+    [id, pages, frames, frameId],
+  )
+  /* the strip is there whether or not there is anywhere to step, so going to
+     a page of one frame, or a frame added to this one, never moves the screens */
+  return (
+    <div className={cn('flex h-14 shrink-0 items-center justify-center', hidden && chromeOff)} data-proto-pager="">
+      {place && <PagerControls place={place} onStep={onStep} />}
+    </div>
+  )
+}
+
+function PagerControls({ place, onStep }: { place: PagerPlace; onStep: (frameId: string) => void }) {
+  const t = useT()
+  const { prev, next } = place
+  return (
+    <div className="flex h-10 items-center rounded-panel bg-white/10 px-1 text-code-ink">
+      <IconButton
+        size="md"
+        className={playerBtn}
+        aria-label={t('panels.protoPrevFrame')}
+        disabled={!prev}
+        onClick={() => prev && onStep(prev)}
+      >
+        <ChevronLeftIcon />
+      </IconButton>
+      <span className="h-5 w-px bg-white/15" />
+      <span className="min-w-16 px-3 text-center text-body tabular-nums" data-proto-count="">
+        {t('panels.protoCount', { index: place.index, total: place.total })}
+      </span>
+      <span className="h-5 w-px bg-white/15" />
+      <IconButton
+        size="md"
+        className={playerBtn}
+        aria-label={t('panels.protoNextFrame')}
+        disabled={!next}
+        onClick={() => next && onStep(next)}
+      >
+        <ChevronRightIcon />
+      </IconButton>
     </div>
   )
 }
 
 const playerBtn = 'text-code-ink/80 hover:bg-white/10 hover:text-code-ink'
+/* hidden UI keeps its room, so the screens stay put at the same scale */
+const chromeOff = 'invisible'
+
+/** The current screen's name, and a menu of every frame to jump to: a jump
+ *  is a navigation with no transition, so Back returns from it. */
+function FrameMenu({
+  currentId,
+  label,
+  onPick,
+}: {
+  currentId: string | undefined
+  label: string
+  onPick: (frameId: string) => void
+}) {
+  const t = useT()
+  const canvas = useStore((s) => s.canvas)
+  /* worked out only while the menu shows: the canvas changes under a
+     playing prototype all the time (streams, peers' edits) */
+  const [open, setOpen] = useState(false)
+  const groups = open && canvas ? jumpTargets(canvas) : []
+  const titled = groups.length > 1
+  return (
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger asChild data-proto-menu-trigger="" onKeyDown={(e) => e.stopPropagation()}>
+        <Pressable
+          className="flex max-w-[220px] min-w-0 items-center gap-1 rounded-pill px-2 py-1 text-caption text-code-ink/80 hover:bg-white/10 hover:text-code-ink"
+          aria-label={t('panels.protoJumpTo')}
+          data-proto-frame-menu=""
+        >
+          <span className="truncate" data-proto-current="">
+            {label}
+          </span>
+          <ChevronDownIcon size={12} className="shrink-0" />
+        </Pressable>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        width="lg"
+        align="start"
+        className="z-[90] max-h-[min(70vh,480px)] overflow-y-auto"
+        data-proto-menu=""
+        onKeyDown={(e) => e.stopPropagation()}
+        onCloseAutoFocus={(e) => {
+          const screen = interactiveScreen()
+          if (!screen) return
+          e.preventDefault()
+          screen.focus()
+        }}
+      >
+        <DropdownMenuRadioGroup value={currentId ?? ''}>
+          {groups.map(({ page, frames }, index) => (
+            <Fragment key={page.id}>
+              {index > 0 && <DropdownMenuSeparator />}
+              {titled && <DropdownMenuCaption>{page.name}</DropdownMenuCaption>}
+              {frames.map((frame) => (
+                <DropdownMenuRadioItem
+                  key={frame.id}
+                  value={frame.id}
+                  data-proto-jump={frame.id}
+                  onSelect={() => onPick(frame.id)}
+                >
+                  <span className="truncate">{frame.name}</span>
+                </DropdownMenuRadioItem>
+              ))}
+            </Fragment>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
 
 /* room the player's chrome takes around a screen that shows controls */
-const CHROME_TOP = 56
 const CHROME_BOTTOM = 64
 const SIDE_WIDTH = 340
 
@@ -686,7 +945,7 @@ function ProtoComments({
       className="flex min-h-0 flex-col gap-2 rounded-card bg-black/65 p-3 text-code-ink backdrop-blur-[6px]"
       aria-label={t('preview.comments')}
       data-proto-menu-trigger=""
-      data-proto-comments=""
+      data-proto-comments-panel=""
     >
       <div className="flex items-center justify-between">
         <h2 className="text-label font-medium">{t('preview.comments')}</h2>
@@ -849,6 +1108,7 @@ function ProtoScreen({
   onReady,
   onMessage,
   mount,
+  commenting,
 }: {
   entry: Entry
   frame: Frame | undefined
@@ -871,10 +1131,14 @@ function ProtoScreen({
     controlsEl: HTMLElement | null
     sideEl: HTMLElement | null
   }
+  /** the top screen while the viewer comments: clicks pin comments */
+  commenting: boolean
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const mountUrl = detectMountUrl(frame?.html)
   const [booted, setBooted] = useState(false)
+  /* each document the runtime has shown: comment pins are located again */
+  const [rendered, setRendered] = useState(0)
   const [shown, setShown] = useState(false)
   const latest = useRef({ onReady, onMessage, register, takeFocus, onMountState })
   const t = useT()
@@ -899,6 +1163,7 @@ function ProtoScreen({
       } else if (data.type === 'doop:assets-request') {
         void serveAssetRequest(win, (data as { urls?: unknown }).urls)
       } else if (data.type === 'doop:html-result') {
+        setRendered((n) => n + 1)
         if (!first) return
         first = false
         setShown(true)
@@ -917,10 +1182,17 @@ function ProtoScreen({
     }
   }, [entry.key])
 
-  const html = frame?.html ?? ''
+  /* a screen on a page this browser has not read waits for that page, so it
+     never shows a blank or old copy of the frame; the page is kept here and in
+     the room's memory for as long as the screen is up */
+  const frameId = frame?.id
+  const ready = useStore((s) => !frameId || frameHtmlReady(s, frameId))
+  useEffect(() => (frameId ? showFrames([frameId]) : undefined), [frameId])
+  /* the store holds the frame's source: the canvas's styles are composed in here */
+  const { html } = useComposedFrame(frame?.html ?? '')
   useEffect(() => {
-    if (booted) iframeRef.current?.contentWindow?.postMessage({ type: 'doop:html', html, reqId: 'proto' }, '*')
-  }, [booted, html])
+    if (booted && ready) iframeRef.current?.contentWindow?.postMessage({ type: 'doop:html', html, reqId: 'proto' }, '*')
+  }, [booted, ready, html])
 
   useEffect(() => {
     const iframe = iframeRef.current
@@ -978,6 +1250,15 @@ function ProtoScreen({
         sandbox="allow-scripts"
         srcDoc={FRAME_BOOTSTRAP}
         style={{ width, height, transform: `scale(${scale})`, transformOrigin: '0 0' }}
+      />
+      <PrototypeComments
+        frame={frame}
+        iframeRef={iframeRef}
+        scale={scale}
+        width={width}
+        height={height}
+        rendered={rendered}
+        commenting={commenting}
       />
     </div>
   )

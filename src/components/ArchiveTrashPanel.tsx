@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ARCHIVE_PAGE_ID, canvasPages } from '../../shared/pages'
-import type { Canvas, Frame } from '../../shared/types'
+import type { ClientCanvas, Frame } from '../../shared/types'
 import { ApiError, api } from '@/lib/api'
 import { getLocale, useT } from '@/lib/i18n'
 import { canEditOpenCanvas, useStore } from '@/lib/store'
@@ -27,7 +27,7 @@ const isAmbiguous = (err: unknown) => !(err instanceof ApiError) || err.status >
 
 /* The canvas as the server has it, put into the store. Only what the panel acts on moves: the page
    list, the frames that changed page or archive state, and an archived frame the server no longer has. */
-function applyServerCanvas(server: Canvas) {
+function applyServerCanvas(server: ClientCanvas) {
   const s = useStore.getState()
   if (s.canvas?.id !== server.id) return
   s.setPages(canvasPages(server), server.id)
