@@ -243,6 +243,41 @@ describe.skipIf(!UPSTREAM || !findBrowserPath())('RC-199 Code drafts through the
     expect(px2.equals(px0)).toBe(true)
     await save('rc199-doop-1440-reset.png')
 
+    /* the same failure while another layer is picked: D3 is selected before the Apply's frame times out, so the source shown
+       was read while the draft was pending. Once it fails the edit still shows as unsent, and the same Apply retries from D3
+       without picking D7 again. Clicking a layer moves the camera, so D7's Design height is the check, not pixels. */
+    await page.click(testid('mount-tab-code'))
+    await retype(D7_ARGS, 'badge = "x9", gold = true, ring = false')
+    await holdFrames(mount, true)
+    await page.click(testid('mount-source-apply'))
+    await page.click(`${testid('mount-layer-row')}[data-node-id="DailyCheckin.D3"]`)
+    await page.waitForFunction(
+      (sel) => document.querySelector(sel)?.getAttribute('data-status') === 'error',
+      {},
+      testid('mount-source-status'),
+    )
+    expect(await status()).toContain('RENDER_FAILED')
+    await page.waitForFunction(
+      (sel) => !(document.querySelector(sel) as HTMLButtonElement | null)?.disabled,
+      { timeout: 5_000 },
+      testid('mount-source-apply'),
+    )
+    expect(await page.$eval(testid('mount-tab-code'), (el) => el.hasAttribute('data-dirty'))).toBe(true)
+    await save('rc199-doop-1440-switch-failed.png')
+    await holdFrames(mount, false)
+    await apply()
+    expect(await status()).toBe('Applied')
+    await save('rc199-doop-1440-switch-retry.png')
+    await page.click(row)
+    await page.click(testid('mount-tab-design'))
+    await page.waitForSelector(testid('mount-prop-heightDp'))
+    expect(await heightDp()).toBe(h1)
+    await page.click(testid('mount-tab-code'))
+    await resetCode()
+    await page.click(testid('mount-tab-design'))
+    await page.waitForSelector(testid('mount-prop-heightDp'))
+    expect(await heightDp()).toBe(h0)
+
     /* phone width: the same Apply from the Inspector sheet's Code tab, then the canvas behind it */
     await page.setViewport({ width: 390, height: 844 })
     await new Promise((r) => setTimeout(r, 1500))

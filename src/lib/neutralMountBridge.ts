@@ -324,7 +324,7 @@ export type MountToHost =
   | { type: 'mount:session'; session: string }
   | ({ type: 'mount:source'; reqId?: string } & MountSource)
   | { type: 'mount:sourceApplied'; reqId: string; filePath: string; sha256: string; diff?: string }
-  | { type: 'mount:sourceError'; reqId: string; filePath: string; message: string }
+  | { type: 'mount:sourceError'; reqId: string; filePath: string; message: string; code?: string }
   | ({ type: 'mount:env' } & MountEnvState)
   | ({ type: 'mount:playback' } & MountPlaybackState)
   | { type: 'mount:tree'; revision: number; nodes: MountNode[] }
@@ -874,6 +874,7 @@ export function parseMountMessage(data: unknown): MountToHost | null {
         reqId: data.reqId,
         filePath: typeof data.filePath === 'string' ? data.filePath : '',
         message: typeof data.message === 'string' ? data.message : 'the source could not be applied',
+        ...(typeof data.code === 'string' ? { code: data.code } : {}),
       }
     }
     case 'mount:env': {
@@ -2440,12 +2441,19 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       useMountDrafts.getState().clearSourceDraft(frameId, asked.filePath, asked.content)
       return
     }
-    case 'mount:sourceError':
+    case 'mount:sourceError': {
       /* a lookup the selection has moved past cannot fail the answer now shown */
       if (msg.reqId.startsWith(SOURCE_REQ_PREFIX) && latestSourceReq.get(frameId) !== msg.reqId) return
+      const asked = pendingSource.get(msg.reqId)
       pendingSource.delete(msg.reqId)
       store.patchMountFrame(frameId, { sourceStatus: 'error', sourceMessage: msg.message })
+      /* RENDER_FAILED: the mount put the last good code back after this Apply, and a source read while it was pending may hold
+       the draft that never drew; read it again so the unsent edit shows as unsent and Apply can retry on the current digest */
+      const shown = st.source
+      if (asked && msg.code === 'RENDER_FAILED' && shown?.filePath === asked.filePath)
+        requestMountSource(frameId, shown.nodeId ? { nodeId: shown.nodeId } : { filePath: shown.filePath })
       return
+    }
     case 'mount:env':
       store.patchMountFrame(frameId, {
         env: { theme: msg.theme, fontScale: msg.fontScale },
