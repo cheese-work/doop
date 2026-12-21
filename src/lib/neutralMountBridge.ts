@@ -2041,11 +2041,11 @@ export function isOwnershipRefusal(r: MountRefusal): boolean {
   return r.code === 'OWNERSHIP_LOCKED' || (r.code !== 'VALIDATION_ERROR' && r.ownership !== 'LOCAL')
 }
 
-/** Send the edited source to the mount. Fails closed on a read-only source. The edit stays in the draft store until confirmed. */
+/** Send the edited source to the mount. Fails closed on a read-only source and for a view-only visitor (RC-199). The edit stays in the draft store until confirmed. */
 export function applyMountSource(frameId: string, content: string): boolean {
   const store = useStore.getState()
   const source = store.mountFrames[frameId]?.source
-  if (!source || source.readOnly) return false
+  if (!source || source.readOnly || !canEditOpenCanvas(store)) return false
   const reqId = `req-${++reqCounter}`
   pendingSource.set(reqId, { frameId, filePath: source.filePath, content })
   store.patchMountFrame(frameId, { sourceStatus: 'applying', sourceMessage: null, sourceDiff: null })

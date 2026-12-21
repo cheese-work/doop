@@ -508,6 +508,8 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   const status = useStore((s) => s.mountFrames[frameId]?.sourceStatus ?? 'idle')
   const message = useStore((s) => s.mountFrames[frameId]?.sourceMessage ?? null)
   const diff = useStore((s) => s.mountFrames[frameId]?.sourceDiff ?? null)
+  /* RC-199: a view-only visitor reads the code; only an editor may draft or apply it */
+  const viewOnly = useStore((s) => !canEditOpenCanvas(s))
   const draft = useMountDrafts((s) => (source ? s.sources[mountSourceKey(frameId, source.filePath)] : undefined))
   const area = useRef<HTMLTextAreaElement>(null)
   const gutterInner = useRef<HTMLDivElement>(null)
@@ -567,6 +569,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   }
 
   const dirty = draft !== undefined && draft !== source.content
+  const locked = source.readOnly || viewOnly
   const lineCount = Math.max(1, shown.split('\n').length)
   const clamp = (n: number) => Math.min(Math.max(1, n), lineCount)
   /* an unsent edit moves lines, so the mapped call would point at other text: show the caret's line only */
@@ -671,7 +674,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
             data-syntax={tokens ? 'kotlin' : 'plain'}
             spellCheck={false}
             wrap="off"
-            readOnly={source.readOnly}
+            readOnly={locked}
             value={shown}
             onChange={(e) => {
               useMountDrafts.getState().setSourceDraft(frameId, source.filePath, e.target.value)
@@ -702,7 +705,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
           data-testid="mount-source-apply"
           variant="brand"
           size="pill"
-          disabled={source.readOnly || !dirty || status === 'applying'}
+          disabled={locked || !dirty || status === 'applying'}
           onClick={() => applyMountSource(frameId, shown)}
         >
           Apply
@@ -711,7 +714,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
           data-testid="mount-source-reset"
           variant="bare"
           size="pill"
-          disabled={source.readOnly || status === 'applying' || (!dirty && !source.modified && status !== 'applied')}
+          disabled={locked || status === 'applying' || (!dirty && !source.modified && status !== 'applied')}
           onClick={() => setConfirmReset(true)}
         >
           Reset
@@ -724,15 +727,17 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
         >
           {source.readOnly
             ? 'Read-only'
-            : status === 'applying'
-              ? 'Applying…'
-              : status === 'error'
-                ? (message ?? 'Could not apply')
-                : status === 'applied' && !dirty
-                  ? 'Applied'
-                  : dirty
-                    ? 'Unsent edits'
-                    : ''}
+            : viewOnly
+              ? 'View only'
+              : status === 'applying'
+                ? 'Applying…'
+                : status === 'error'
+                  ? (message ?? 'Could not apply')
+                  : status === 'applied' && !dirty
+                    ? 'Applied'
+                    : dirty
+                      ? 'Unsent edits'
+                      : ''}
         </span>
       </div>
       {confirmReset && (
