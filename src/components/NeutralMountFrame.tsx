@@ -35,6 +35,7 @@ import { installMountFollow } from '../lib/mountFollow'
 import {
   computeMountViewportCrop,
   mountCropNeedsResend,
+  mountCropNearlyWholeFrame,
   mountCropWindowSize,
   mountVisiblePart,
 } from '../lib/mountViewportCrop'
@@ -1410,16 +1411,19 @@ export function NeutralMountFrame({
   const baseH = crop ? Math.round(crop.height * crop.scale) : height
   /* a clear on its way (RC-52 P1): the window takes the frame's size now, the wrapper keeps the old crop's place */
   const clearing = Boolean(crop && pendingClear)
-  /* RC-249: while a crop is live the window keeps one size that holds any crop of this stage, so the mount's canvas
-     is not resized (and its GPU context rebuilt) at every zoom step or pan */
-  const cropWindow = crop
-    ? mountCropWindowSize(
-        stageEl
-          ? { width: stageEl.clientWidth, height: stageEl.clientHeight }
-          : { width: window.innerWidth, height: window.innerHeight },
-        Math.max(1, window.devicePixelRatio || 1),
-      )
-    : null
+  /* RC-249: while a crop of part of the frame is live (or coming) the window keeps one size that holds any crop of
+     this stage, so the mount's canvas is not resized (and its GPU context rebuilt) at every zoom step or pan. A crop of
+     (nearly) the whole frame keeps its own size: the clear may be drawn on that canvas before it takes the frame's size. */
+  const partOfFrame = (c: MountViewportCrop | null) => Boolean(c && !mountCropNearlyWholeFrame(c, { width, height }))
+  const cropWindow =
+    crop && (partOfFrame(crop) || partOfFrame(nextCrop))
+      ? mountCropWindowSize(
+          stageEl
+            ? { width: stageEl.clientWidth, height: stageEl.clientHeight }
+            : { width: window.innerWidth, height: window.innerHeight },
+          Math.max(1, window.devicePixelRatio || 1),
+        )
+      : null
   const iframeW = clearing
     ? width
     : Math.max(baseW, nextCrop ? Math.round(nextCrop.width * nextCrop.scale) : 0, cropWindow?.width ?? 0)

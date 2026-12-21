@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   computeMountViewportCrop,
+  mountCropNearlyWholeFrame,
   mountCropNeedsResend,
   mountCropWindowSize,
   mountVisiblePart,
@@ -321,5 +322,21 @@ describe('RC-249 mountCropWindowSize', () => {
         expect(Math.round(crop.height * crop.scale)).toBeLessThanOrEqual(win.height)
       }
     }
+  })
+})
+
+describe('RC-249 mountCropNearlyWholeFrame', () => {
+  const frame = { width: 360, height: 810 }
+  it('is true for a crop of the whole frame and one a few px short of it, as on the way back to 100%', () => {
+    expect(mountCropNearlyWholeFrame({ x: 0, y: 0, width: 360, height: 810, scale: 1.1 }, frame)).toBe(true)
+    expect(mountCropNearlyWholeFrame({ x: 0, y: 4, width: 360, height: 806, scale: 1.1 }, frame)).toBe(true)
+  })
+  it('is false once the stage shows clearly less than the frame on either axis', () => {
+    expect(mountCropNearlyWholeFrame({ x: 0, y: 60, width: 360, height: 692, scale: 1.65 }, frame)).toBe(false)
+    expect(mountCropNearlyWholeFrame({ x: 40, y: 0, width: 300, height: 810, scale: 1.3 }, frame)).toBe(false)
+  })
+  it('reads the frame size from the crop when it carries one', () => {
+    const crop = { x: 0, y: 0, width: 360, height: 810, scale: 2, baseWidth: 720, baseHeight: 810 }
+    expect(mountCropNearlyWholeFrame(crop, frame)).toBe(false)
   })
 })

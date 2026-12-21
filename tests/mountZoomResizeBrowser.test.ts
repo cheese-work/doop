@@ -59,9 +59,15 @@ describe.skipIf(!findBrowserPath())(
       const box = (await (await page.$(iframe))!.boundingBox())!
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
       await pause(300)
-      /* into the crop: from here on the window should keep its size */
-      await zoomBurst(-6, 3)
-      await page.waitForFunction((sel) => document.querySelector(sel)?.hasAttribute('data-mount-crop'), {}, iframe)
+      /* into a crop of part of the frame (one of nearly the whole frame keeps a window of its own size): from here on
+         the window should keep its size */
+      const partial = () =>
+        page.$eval(iframe, (el) => {
+          const m = /^\d+,\d+,(\d+),(\d+)@/.exec(el.getAttribute('data-mount-crop') ?? '')
+          return Boolean(m && (Number(m[1]) < 360 * 0.9 || Number(m[2]) < 810 * 0.9))
+        })
+      for (let i = 0; i < 6 && !(await partial()); i++) await zoomBurst(-6, 3)
+      expect(await partial(), String(await crop())).toBe(true)
       await pause(400)
       await m.evaluate(() => void (window as unknown as { rc249: string[] }).rc249.splice(0))
       const scales: number[] = []
@@ -87,7 +93,7 @@ describe.skipIf(!findBrowserPath())(
       expect(await crop(), `${scales.join(' ')} | ${resizes.join(' ')}`).not.toBeNull()
       /* the camera went through several layout zoom steps */
       expect(Math.max(...scales), scales.join(' ')).toBeGreaterThan(3.2)
-      expect(resizes).toEqual([])
+      expect(resizes, `${scales.join(' ')} | ${await crop()}`).toEqual([])
     })
   },
 )
