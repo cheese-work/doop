@@ -1138,7 +1138,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   fit, fill; `screenLayout`, remembered under `doop:proto-scaling`); the
   Prototype tab and `PrototypeOverlay.tsx` edit and draw them; MCP has `get_prototype` and
   `set_prototype_start`. `tests/prototypeBrowser.test.ts` drives the player in Chromium.
-  Comments in the player (RC-196), off until a browser opts in (localStorage `doop:present-comments` = `on`, read once per page load; off, there is no Add and no pin, the switch carries no `pick` and is posted after paint as before, and the screen's box replays nothing): the Comments panel's Add comment arms a shield over the screen on show,
+  Comments in the player (RC-196), off until a browser opts in (localStorage `doop:present-comments` = `on`, read once per page load; off, there is no Add and no pin, the switch carries no `pick` and is posted after paint as before, and neither the screen's box nor a `doop:proto-pick` from the screen replays anything): the Comments panel's Add comment arms a shield over the screen on show,
   whose one click never reaches the prototype and picks the anchor (a mount's layer by its tree, an HTML
   element by `doop:probe`, else the frame at the point); the canvas `CommentComposer` then posts it through
   `api.addComment`, as the Comment tool does. Esc, closing the panel or a new screen drop it; view links get no

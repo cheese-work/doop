@@ -1024,7 +1024,7 @@ function ProtoScreen({
         latest.current.onCommentPick?.(
           picked.hit ? { ...picked.hit, point: asked.point } : frameCommentAnchor(asked.point),
         )
-      } else if (data.type === 'doop:proto-pick') {
+      } else if (data.type === 'doop:proto-pick' && PRESENT_COMMENTS) {
         /* a click the screen got itself: placed while a comment is, else handed back to the screen */
         const { x = 0, y = 0, hit } = data as { x?: number; y?: number; hit?: Omit<CommentAnchorHit, 'point'> | null }
         const pick = latest.current.onCommentPick

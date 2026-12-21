@@ -373,6 +373,23 @@ describe.skipIf(!findBrowserPath())('prototype player comments', { timeout: 30_0
     await settle()
     expect(await checked()).toBe(false)
     await page.$eval(frameSel, (el) => ((el as HTMLIFrameElement).inert = false))
+    /* a screen that still says it caught a click (checkbox, then Pay) is not answered: no replay, nothing acts */
+    await content.evaluate(() => {
+      const w = window as unknown as { replays: number }
+      w.replays = 0
+      window.addEventListener('message', (ev) => {
+        if ((ev.data as { type?: string } | null)?.type === 'doop:proto-replay') w.replays++
+      })
+      for (const [x, y] of [
+        [220, 120],
+        [80, 30],
+      ])
+        parent.postMessage({ type: 'doop:proto-pick', x, y, hit: null }, '*')
+    })
+    await settle()
+    expect(await content.evaluate(() => (window as unknown as { replays: number }).replays)).toBe(0)
+    expect(await checked()).toBe(false)
+    expect(await current()).toBe('FORM')
     /* trusted clicks at once act on the screen */
     await page.mouse.click(...agree)
     await content.waitForFunction(() => (document.querySelector('#agree') as HTMLInputElement).checked)
