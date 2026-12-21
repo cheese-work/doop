@@ -7,6 +7,8 @@ import { parse as parseYaml } from 'yaml'
 // @ts-expect-error plain .mjs without types
 import * as watch from '../scripts/cd-watch.mjs'
 // @ts-expect-error plain .mjs without types
+import { incidentKey, renderBody } from '../scripts/cd-incident.mjs'
+// @ts-expect-error plain .mjs without types
 import { buildEvidence } from '../scripts/deploy-evidence.mjs'
 // @ts-expect-error plain .mjs without types
 import { decideRun } from '../scripts/deploy-gate.mjs'
@@ -1257,7 +1259,8 @@ const fx = JSON.parse(fs.readFileSync(process.env.FAKE_FIXTURE, 'utf8'))
 const args = process.argv.slice(2)
 if (args[0] === 'api' && !args.includes('-X')) {
   const route = args[1]
-  const hit = fx.routes.find(([needle]) => route.includes(needle))
+  // RC-258: no open cd-incident issue unless a fixture serves one.
+  const hit = fx.routes.find(([needle]) => route.includes(needle)) ?? (route.includes('/issues?') ? [0, []] : null)
   if (!hit) { console.error('fake gh: no route for ' + route); process.exit(1) }
   const fail = hit[1] && hit[1].$fail
   if (fail) {
@@ -1276,7 +1279,7 @@ if (args[0] === 'api' && !args.includes('-X')) {
   process.exit(1)
 } else {
   fs.appendFileSync(fx.log, args.join(' ') + '\\n')
-  process.stdout.write('{}')
+  process.stdout.write('{"number":1}')
 }
 `
   const PRELOAD = `
@@ -1957,6 +1960,35 @@ globalThis.fetch = async () => ({ json: async () => JSON.parse(process.env.FAKE_
       expect(r.stdout).not.toContain('::error::')
       expect(r.summary).toMatch(/- trigger: workflow_dispatch\n- train: on \(DOOP_DEPLOY_TRAIN\)\n- alarm: off/)
       expect(r.summary).toContain('alarm raised: warning only, the run stays green')
+    },
+    CLI_TIMEOUT,
+  )
+
+  it(
+    'RC-258 freshness: an alarm fails the run once and opens the cd-incident issue; the same alarm again stays green',
+    () => {
+      const first = switchRun('freshness', undefined)
+      expect(first.status, first.stdout + first.stderr).toBe(1)
+      expect(first.stdout).toContain('::error::D2 is overdue')
+      expect(first.log).toContain('api -X POST repos/o/r/issues --input -')
+      expect(first.summary).toContain('incident issue: #1 (new incident)')
+
+      // The next run finds that incident on the open issue (minute counts differ: it is the same incident).
+      const reason = /cd-watch freshness: alarm: (.*)/.exec(first.stdout)?.[1] ?? ''
+      const diagnosis = JSON.parse(/diagnosis: (.*)/.exec(first.stdout)?.[1] ?? 'null')
+      const at = { since: 't', lastSeen: 't', lastRun: 'u', detail: reason }
+      const body = renderBody({ entries: { freshness: { key: incidentKey({ reason, diagnosis }), ...at } } })
+      const again = switchRun('freshness', undefined, (dir) => {
+        const fx = JSON.parse(readFileSync(path.join(dir, 'fixture.json'), 'utf8'))
+        fx.routes.push(['/issues?', [{ number: 7, body, labels: [{ name: 'cd-incident' }] }]])
+        writeFileSync(path.join(dir, 'fixture.json'), JSON.stringify(fx))
+      })
+      expect(again.status, again.stdout + again.stderr).toBe(0)
+      expect(again.stdout).toContain('::warning::D2 is overdue, the same incident as issue #7')
+      expect(again.stdout).not.toContain('::error::')
+      expect(again.log).toContain('api -X PATCH repos/o/r/issues/7 --input -')
+      expect(again.log).not.toContain('-X POST')
+      expect(again.summary).toContain('alarm raised: warning only, the run stays green, the same incident as issue #7')
     },
     CLI_TIMEOUT,
   )

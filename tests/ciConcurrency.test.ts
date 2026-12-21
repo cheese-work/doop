@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest'
 /* RC-268. `image.yml` runs `ci.yml` as a reusable workflow, and a called workflow's `github` context is the caller's
    (`github.workflow` is 'Image', `github.event_name` 'push'). With `group: ci-${{ github.ref }}` the standalone CI push
    run and every Image run's `ci` shared one group on cheese/main; a group keeps one running and one pending run, so
-   rapid merges cancelled pending Image runs (50746195253, 50746111251) and left those SHAs with no image.
+   rapid merges cancelled pending Image runs (50746195253, 50746111251) and left those SHAs with no image. Standalone CI
+   pushes may keep sharing one group per ref (one running, one pending); Image runs must not.
    The group and cancel values are read from the files and evaluated for each run, so a rewrite that collides again
    fails here, whatever its spelling. */
 const ci = readFileSync('.github/workflows/ci.yml', 'utf8')
@@ -46,9 +47,11 @@ const runs = merges.flatMap((sha, i) => [
 describe('CI concurrency: Image is never cancelled by rapid merges (RC-268)', () => {
   const { group, cancel } = concurrency(ci)
 
-  it('three rapid merges give six runs (standalone CI and Image ci) six different groups', () => {
-    const groups = runs.map((r) => render(group, r.github))
-    expect(new Set(groups).size, groups.join('\n')).toBe(runs.length)
+  it('three rapid merges: each Image ci gets its own group, shared with no other Image and no standalone CI run', () => {
+    const imageGroups = runs.filter((r) => r.github.workflow === 'Image').map((r) => render(group, r.github))
+    const ciGroups = runs.filter((r) => r.github.workflow === 'CI').map((r) => render(group, r.github))
+    expect(new Set(imageGroups).size, imageGroups.join('\n')).toBe(merges.length)
+    for (const g of imageGroups) expect(ciGroups, g).not.toContain(g)
   })
 
   it('no push run cancels another: cancel-in-progress is false for every push run', () => {

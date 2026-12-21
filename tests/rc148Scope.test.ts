@@ -43,11 +43,10 @@ describe('every PR edit and push still runs the full suite under the five requir
     expect(jobIf(ci, 'tests')).toBe("${{ !cancelled() && needs.test.result != 'cancelled' }}")
   })
 
-  // RC-268 keeps a PR's group per merge ref and gives a push run one per workflow and commit; tests/ciConcurrency.test.ts
-  // evaluates the group for each kind of run.
   it('a newer edit or push supersedes the run in flight on the same merge ref, never a different workflow', () => {
     expect(ci).toMatch(
-      /concurrency:\n {2}group: ci-\$\{\{ github\.workflow \}\}-\$\{\{ github\.event_name == 'pull_request' && github\.ref \|\| github\.sha \}\}\n {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/,
+      // RC-258: Image's ci job (the same file, called) has its own group per SHA; see tests/imageWorkflow.test.ts.
+      /concurrency:\n {2}group: ci-\$\{\{ github\.workflow == 'Image' && github\.sha \|\| github\.ref \}\}\n {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/,
     )
   })
 
