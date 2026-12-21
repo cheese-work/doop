@@ -711,6 +711,55 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     )
     expect(await padding()).not.toBe(30)
   })
+
+  /** the field, the trace's origin and the padding the mount renders, read together */
+  const readAll = async () => ({
+    field: await page.$eval('[data-testid="mount-prop-padding"]', (el) => (el as HTMLInputElement).value),
+    origin: await page.$eval('[data-testid="mount-prop-origin-padding"]', (el) => el.getAttribute('data-origin')),
+    mount: await mountDoc(() => parseInt(getComputedStyle(document.getElementById('title')!).paddingLeft, 10)),
+  })
+
+  async function overrideThenReset(rejected: string | null) {
+    const box = await iframeBox()
+    await page.mouse.click(box.x + 60, box.y + 45)
+    await page.waitForSelector('[data-testid="mount-prop-padding"]')
+    const shown = await readAll()
+    /* the default: what the mount renders before any edit, shown as the field's value */
+    const before = { field: String(shown.mount), origin: shown.origin, mount: shown.mount }
+    await page.click('[data-testid="mount-prop-padding"]', { count: 3 })
+    await page.keyboard.type('30')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(
+      () =>
+        document.querySelector('[data-testid="mount-prop-origin-padding"]')?.getAttribute('data-origin') ===
+        'LIVE_OVERRIDE',
+    )
+    if (rejected !== null) {
+      await page.click('[data-testid="mount-prop-padding"]', { count: 3 })
+      await page.keyboard.type(rejected)
+      await page.keyboard.press('Enter')
+      await page.waitForSelector('[data-testid="mount-prop-hint-padding"]')
+      expect((await readAll()).field).toBe(rejected)
+    }
+    await page.click('[data-testid="mount-prop-origin-padding"]')
+    await page.click('[data-testid="mount-prop-reset-padding"]')
+    await page.waitForFunction(
+      () =>
+        document.querySelector('[data-testid="mount-prop-origin-padding"]')?.getAttribute('data-origin') ===
+        'INLINE_LITERAL',
+    )
+    return before
+  }
+
+  it('(RC-269) Reset after a rejected value puts the field, trace and mount back on the default', async () => {
+    const before = await overrideThenReset('220')
+    expect(await readAll()).toEqual(before)
+  })
+
+  it('(RC-269 control) Reset with no rejected value puts the field, trace and mount back on the default', async () => {
+    const before = await overrideThenReset(null)
+    expect(await readAll()).toEqual(before)
+  })
 })
 
 /* A mount URL that is not a `.html` file: the shape of a real Compose mount (`/api/mounts/<app>/?screen=<key>`), which
