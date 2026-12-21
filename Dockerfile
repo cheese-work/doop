@@ -66,7 +66,10 @@ RUN printf '%s\n' "$DOOP_REVISION" > /app/REVISION
 # The same commit and its commit time (`git show -s --format=%cI`) as env, for /api/version: the label in Settings
 # (CHE-9772). Empty when built locally without them, which the server shows as `dev`.
 ARG DOOP_COMMIT_TIME=
-ENV DOOP_REVISION=$DOOP_REVISION DOOP_COMMIT_TIME=$DOOP_COMMIT_TIME
+# The fork build stamp YYYYMMDD-HHMM (ICT), computed once by image.yml (scripts/build-stamp.mjs) and only read here:
+# /healthz, /api/version and Settings show it, nothing restamps it at runtime.
+ARG DOOP_BUILD=
+ENV DOOP_REVISION=$DOOP_REVISION DOOP_COMMIT_TIME=$DOOP_COMMIT_TIME DOOP_BUILD=$DOOP_BUILD
 
 EXPOSE 4400
 HEALTHCHECK --interval=30s --timeout=5s CMD node -e "fetch('http://localhost:'+process.env.PORT+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

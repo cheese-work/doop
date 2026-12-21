@@ -50,6 +50,10 @@ jobs:
       # The commit time (not the run time) is the build stamp shown in Settings (CHE-9772); %cI is ISO 8601.
       - id: stamp
         run: echo "commit_time=$(git show -s --format=%cI "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
+      # The fork build stamp, computed ONCE here (<upstream version>-YYYYMMDD-HHMM, ICT) and handed to the image and the
+      # manifest; nothing downstream recomputes it.
+      - id: fork
+        run: node scripts/build-stamp.mjs >> "$GITHUB_OUTPUT"
       - id: build
         uses: docker/build-push-action@v6
         with:
@@ -58,11 +62,14 @@ jobs:
           # The SHA tag is a human convenience; the digest is the identity.
           tags: ${{ env.IMAGE }}:${{ github.sha }}
           # The C00 readback compares this label with the SHA it deployed.
-          labels: org.opencontainers.image.revision=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.fork.outputs.label }}
           # /healthz reports it, and the live-revision watcher compares it with the last successful D2 (CHE-5550).
           build-args: |
             DOOP_REVISION=${{ github.sha }}
             DOOP_COMMIT_TIME=${{ steps.stamp.outputs.commit_time }}
+            DOOP_BUILD=${{ steps.fork.outputs.build }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       # The migration inventory D2's `admit` recomputes from the checked-out candidate (C-6).
@@ -76,6 +83,8 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           INVENTORY_SHA: ${{ steps.inventory.outputs.sha }}
           D1_RUN_ID: ${{ github.run_id }}
+          VERSION: ${{ steps.fork.outputs.version }}
+          BUILD: ${{ steps.fork.outputs.build }}
         run: node scripts/image-evidence.mjs candidate-manifest.json && cat candidate-manifest.json
       - uses: actions/upload-artifact@v4
         with:

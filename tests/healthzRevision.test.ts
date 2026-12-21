@@ -44,7 +44,9 @@ describe('GET /healthz', () => {
     const res = await fetch(`${server.base}/healthz`)
     expect(res.status).toBe(200)
     // no REVISION file outside an image
-    expect(await res.json()).toEqual({ ok: true, revision: 'unknown' })
+    const body = await res.json()
+    expect(body).toMatchObject({ ok: true, revision: 'unknown' })
+    expect(body.version).toMatch(/^\d+\.\d+\.\d+-(\d{8}-\d{4}|dev)$/)
   })
 })
 

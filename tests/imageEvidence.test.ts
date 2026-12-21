@@ -13,6 +13,8 @@ const base = {
   RUN_URL: 'https://github.com/cheese-work/doop/actions/runs/1',
   INVENTORY_SHA: 'c'.repeat(64),
   D1_RUN_ID: '1',
+  VERSION: '0.15.0',
+  BUILD: '20261221-1345',
 }
 
 const dir = mkdtempSync(path.join(tmpdir(), 'doop-image-evidence-'))
@@ -37,6 +39,8 @@ describe('image evidence', () => {
       run_url: base.RUN_URL,
       migration_inventory_sha: base.INVENTORY_SHA,
       d1_run_id: '1',
+      version: '0.15.0-20261221-1345',
+      build: '20261221-1345',
     })
   })
 
@@ -46,6 +50,9 @@ describe('image evidence', () => {
     ['short SHA', { SHA: 'abc123' }],
     ['missing run URL', { RUN_URL: '' }],
     ['missing inventory sha', { INVENTORY_SHA: '' }],
+    ['missing build stamp', { BUILD: '' }],
+    ['malformed build stamp', { BUILD: '2026-12-21' }],
+    ['missing version', { VERSION: '' }],
     ['non-numeric D1 run id', { D1_RUN_ID: 'abc' }],
   ])('refuses to write evidence for %s', (_name, bad) => {
     expect(() => run({ ...base, ...bad })).toThrow()
