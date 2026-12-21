@@ -1,12 +1,18 @@
 import type { Page } from 'puppeteer-core'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { findBrowserPath } from '../server/screenshot'
-import { LAYERS_MIN_PX, PAGES_BASE_MIN_PX, PAGES_MOVE_PICKER_PX, pagesMinPx } from '../src/lib/pagesSplit'
+import { LAYERS_EXTRA_VAR, LAYERS_MIN_PX, PAGES_BASE_MIN_PX, pagesMinPx } from '../src/lib/pagesSplit'
 import { pagePerTest } from './browser'
 import { canvasFrame, openCanvasPage, showCanvasPage } from './canvasPageFixture'
 
-/* enough pages to outgrow both the Pages list's 30vh default and the largest split an 800px window allows */
-const PAGES = Array.from({ length: 30 }, (_, i) => ({ id: `p${i + 1}`, name: `Page ${i + 1}` }))
+/* enough pages to outgrow both the Pages list's 30vh default and the largest split an 800px window allows.
+   Fork: the first page is the ledger, so the Pages section shows no "no ledger yet" notice (CHE-9469) and holds
+   only its heading, the list and the move picker, which is what these measures are about. */
+const PAGES = Array.from({ length: 30 }, (_, i) => ({
+  id: `p${i + 1}`,
+  name: `Page ${i + 1}`,
+  ...(i === 0 ? { ledger: true as const } : {}),
+}))
 const FRAMES = [canvasFrame({ id: 'f1', name: 'Home', x: 0, y: 0, width: 100, height: 100 })]
 const FRAME_ROW = '[role="treeitem"][data-row-key="f1"]'
 const MOVE_PICKER = '[data-slot="pages-panel"] [data-slot="select-trigger"]'
@@ -18,11 +24,39 @@ describe.skipIf(!findBrowserPath())('the Pages and Layers split', () => {
   const pages = pagePerTest()
   let page: Page
 
+  /* fork: page writes pause while the room is down (the panel shows its offline line and no move picker), so
+     every canvas here is shown with the room connected, and measured once the Archive and Trash panel under the
+     tree has read its lists: the room the rail keeps for it changes when it does. */
+  const connect = async () => {
+    await page.evaluate(() =>
+      (window as unknown as { canvasPageHarness: { connect: () => void } }).canvasPageHarness.connect(),
+    )
+    await page.waitForFunction(() => {
+      const panel = document.querySelector('[data-slot="archive-trash-panel"]')
+      /* a viewer gets no such panel */
+      return !panel?.textContent?.includes('Reading Archive and Trash')
+    })
+  }
+  const show = async (...args: Parameters<typeof showCanvasPage>) => {
+    await showCanvasPage(...args)
+    await connect()
+  }
+
   beforeEach(async () => {
     page = await pages.open()
     await page.setViewport({ width: 1280, height: 800 })
     await openCanvasPage(page, FRAMES, '', { pages: PAGES })
+    await connect()
   })
+
+  /** fork: the room the rail keeps under the Layers tree for the Archive and Trash panel, in px */
+  const extra = () =>
+    page.evaluate((name) => {
+      const rail = document.querySelector('[data-slot="pages-panel"]')!.closest('[data-slot="panel"]')!
+      return parseFloat(getComputedStyle(rail).getPropertyValue(name)) || 0
+    }, LAYERS_EXTRA_VAR)
+  /** the most the Pages section gets: the rail less the Layers minimum and the fork's reserve under the tree */
+  const maxPages = async (rail: number) => rail - LAYERS_MIN_PX - (await extra())
 
   /** the Pages section, the Layers tree and the rail they share, in px */
   const sizes = () =>
@@ -48,17 +82,21 @@ describe.skipIf(!findBrowserPath())('the Pages and Layers split', () => {
   /** the separator's values once they have caught up with the layout on screen */
   async function liveSeparator() {
     await page.waitForFunction(
-      (layersMin) => {
+      (layersMin, extraVar) => {
         const el = document.querySelector('[data-slot="pages-split"]')!
         const pagesEl = document.querySelector('[data-slot="pages-panel"]')!
         const rail = pagesEl.closest('[data-slot="panel"]')!
+        const reserve = parseFloat(getComputedStyle(rail).getPropertyValue(extraVar)) || 0
         return (
           Math.abs(Number(el.getAttribute('aria-valuenow')) - pagesEl.getBoundingClientRect().height) <= 1 &&
-          Math.abs(Number(el.getAttribute('aria-valuemax')) - (rail.getBoundingClientRect().height - layersMin)) <= 1
+          Math.abs(
+            Number(el.getAttribute('aria-valuemax')) - (rail.getBoundingClientRect().height - layersMin - reserve),
+          ) <= 1
         )
       },
       {},
       LAYERS_MIN_PX,
+      LAYERS_EXTRA_VAR,
     )
     return separator()
   }
@@ -83,7 +121,7 @@ describe.skipIf(!findBrowserPath())('the Pages and Layers split', () => {
   async function openAnotherCanvas(frames: typeof FRAMES, canvas: Parameters<typeof showCanvasPage>[3]) {
     await focusSplit()
     await page.keyboard.press('End')
-    await showCanvasPage(
+    await show(
       page,
       frames.map((frame) => ({ ...frame, canvasId: 'small' })),
       '?fixtureCanvasId=small',
@@ -121,7 +159,7 @@ describe.skipIf(!findBrowserPath())('the Pages and Layers split', () => {
   it('stops the split where the Layers tree keeps its minimum room', async () => {
     await dragSplit(2000)
     const { pages: pagesPx, rail } = await sizes()
-    expect(pagesPx).toBeCloseTo(rail - LAYERS_MIN_PX, 0)
+    expect(pagesPx).toBeCloseTo(await maxPages(rail), 0)
   })
 
   it('moves the split 10px an arrow press, and Home and End take it to its limits', async () => {
@@ -130,41 +168,42 @@ describe.skipIf(!findBrowserPath())('the Pages and Layers split', () => {
     await page.keyboard.press('ArrowUp')
     expect((await sizes()).pages).toBeCloseTo(start.pages - 10, 0)
     await page.keyboard.press('Home')
-    expect((await sizes()).pages).toBeCloseTo(pagesMinPx(false), 0)
+    /* fork: with a second page the move picker is always in place, so it counts in the minimum */
+    expect((await sizes()).pages).toBeCloseTo(pagesMinPx(true), 0)
     await page.keyboard.press('End')
     const end = await sizes()
-    expect(end.pages).toBeCloseTo(end.rail - LAYERS_MIN_PX, 0)
+    expect(end.pages).toBeCloseTo(await maxPages(end.rail), 0)
   })
 
   it('keeps the split when the page loads again', async () => {
     await dragSplit(-120)
     const dragged = await sizes()
-    await showCanvasPage(page, FRAMES, '', { pages: PAGES })
+    await show(page, FRAMES, '', { pages: PAGES })
     expect((await sizes()).pages).toBeCloseTo(dragged.pages, 0)
   })
 
   it('drags past the last page row and still leaves a visible Layers row at the bottom', async () => {
-    await showCanvasPage(page, FRAMES, '', { pages: PAGES.slice(0, 12) })
+    await show(page, FRAMES, '', { pages: PAGES.slice(0, 12) })
     const before = await fit()
     await dragSplit(500)
     const after = await sizes()
-    expect(after.pages).toBeGreaterThanOrEqual(after.rail - 150)
+    expect(after.pages).toBeGreaterThanOrEqual((await maxPages(after.rail)) - 6)
     expect((await fit()).pages.bottom - before.lastRow.bottom).toBeGreaterThan(100)
     const rowVisible = await page.$eval(FRAME_ROW, (row) => {
       const tree = row.closest('[role="tree"]')!
       return row.getBoundingClientRect().bottom <= tree.getBoundingClientRect().bottom
     })
     expect(rowVisible).toBe(true)
-    await showCanvasPage(page, FRAMES, '', { pages: PAGES.slice(0, 12) })
+    await show(page, FRAMES, '', { pages: PAGES.slice(0, 12) })
     expect((await sizes()).pages).toBeCloseTo(after.pages, 0)
   })
 
   it('reports where the split is and the range it can move in, as the keys, a drag and the window move it', async () => {
     const start = await liveSeparator()
-    expect(start.min).toBe(pagesMinPx(false))
+    expect(start.min).toBe(pagesMinPx(true))
     const layout = await sizes()
     withinPx(start.now, layout.pages)
-    withinPx(start.max, layout.rail - LAYERS_MIN_PX)
+    withinPx(start.max, await maxPages(layout.rail))
 
     await focusSplit()
     await page.keyboard.press('ArrowUp')
@@ -187,18 +226,23 @@ describe.skipIf(!findBrowserPath())('the Pages and Layers split', () => {
     expect(shrunk.now).toBeGreaterThanOrEqual(shrunk.min)
   })
 
-  it('keeps one page row and the move picker inside the Pages section while a frame is selected', async () => {
+  /* fork: the move picker is always in its place on a canvas with a second page, disabled until something is
+     picked, so a pick never moves the tree under the pointer (layersReviewBrowser). Upstream shows it only for a
+     selection; the section's minimum here always counts it. */
+  it('keeps one page row and the move picker inside the Pages section, and the pick enables the picker', async () => {
     await focusSplit()
     await page.keyboard.press('Home')
     const bare = await liveSeparator()
-    expect(bare.min).toBe(pagesMinPx(false))
+    expect(bare.min).toBe(pagesMinPx(true))
     const unselected = await fit()
-    expect(unselected.picker).toBeNull()
-    expect(unselected.pages.height).toBeCloseTo(pagesMinPx(false), 0)
+    expect(unselected.picker).not.toBeNull()
+    expect(unselected.pages.height).toBeCloseTo(pagesMinPx(true), 0)
     expect(unselected.firstRow.bottom).toBeLessThanOrEqual(unselected.list.bottom + 0.5)
+    expect(unselected.picker!.bottom).toBeLessThanOrEqual(unselected.pages.bottom + 0.5)
+    expect(await page.$eval(MOVE_PICKER, (el) => el.hasAttribute('disabled'))).toBe(true)
 
     await page.click(FRAME_ROW)
-    await page.waitForSelector(MOVE_PICKER)
+    await page.waitForSelector(`${MOVE_PICKER}:not([disabled])`)
     const selected = await liveSeparator()
     expect(selected.min).toBe(pagesMinPx(true))
     withinPx(selected.now, pagesMinPx(true))
@@ -250,16 +294,18 @@ describe.skipIf(!findBrowserPath())('the Pages and Layers split', () => {
       expect(line.gapToLayers).toBeLessThanOrEqual(8)
     })
 
-    it('grows by the move picker while a frame is selected, keeping the row and the picker inside', async () => {
+    it('keeps the rows and the move picker inside, its height steady when a frame is selected', async () => {
       await openAnotherCanvas(FRAMES, { pages: PAGES.slice(0, 2) })
       const before = await fit()
-      expect(before.picker).toBeNull()
-      expect(before.pages.bottom - before.lastRow.bottom).toBeLessThanOrEqual(6)
+      expect(before.picker).not.toBeNull()
+      expect(before.picker!.bottom).toBeLessThanOrEqual(before.pages.bottom + 0.5)
+      expect(before.lastRow.bottom).toBeLessThanOrEqual(before.list.bottom + 0.5)
 
       await page.click(FRAME_ROW)
-      await page.waitForSelector(MOVE_PICKER)
+      await page.waitForSelector(`${MOVE_PICKER}:not([disabled])`)
       const after = await fit()
-      expect(after.pages.height - before.pages.height).toBeCloseTo(PAGES_MOVE_PICKER_PX, 0)
+      /* fork: the picker was already in place, so a pick leaves the section's height where it was */
+      expect(after.pages.height).toBeCloseTo(before.pages.height, 0)
       expect(after.lastRow.bottom).toBeLessThanOrEqual(after.list.bottom + 0.5)
       expect(after.picker!.bottom).toBeLessThanOrEqual(after.pages.bottom + 0.5)
       const sep = await liveSeparator()
@@ -268,7 +314,7 @@ describe.skipIf(!findBrowserPath())('the Pages and Layers split', () => {
     })
 
     it('keeps the divider and the resize for a viewer, who gets no move picker', async () => {
-      await showCanvasPage(page, FRAMES, '', { pages: PAGES, role: 'view' })
+      await show(page, FRAMES, '', { pages: PAGES, role: 'view' })
       await page.click(FRAME_ROW)
       await page.waitForSelector(`${FRAME_ROW}[aria-selected="true"]`)
       expect(await page.$(MOVE_PICKER)).toBeNull()

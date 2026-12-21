@@ -4,6 +4,7 @@ import { ARCHIVE_PAGE_ID, canvasPages } from '../../shared/pages'
 import type { ClientCanvas, Frame } from '../../shared/types'
 import { ApiError, api } from '@/lib/api'
 import { getLocale, useT } from '@/lib/i18n'
+import { useLayersExtra } from '@/lib/pagesSplit'
 import { canEditOpenCanvas, useStore } from '@/lib/store'
 import { PanelState } from './PanelState'
 import { sectionHeading } from './PagesPanel'
@@ -58,6 +59,8 @@ export function ArchiveTrashPanel() {
   const [picker, setPicker] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState<string[] | null>(null)
+  /* the rail keeps this panel's height under the Layers tree, so a large Pages split never squeezes the tree */
+  const reserveRef = useLayersExtra()
   const canvasId = canvas?.id
   const active = !!canvasId && !readOnly
 
@@ -222,7 +225,7 @@ export function ArchiveTrashPanel() {
     : undefined
 
   return (
-    <div data-slot="archive-trash-panel" className="flex flex-col px-3.5 pb-3">
+    <div ref={reserveRef} data-slot="archive-trash-panel" className="flex flex-col px-3.5 pb-3">
       <PanelState
         status={status}
         loadingLabel={t('panels.archiveTrashLoading')}

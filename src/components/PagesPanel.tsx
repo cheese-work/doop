@@ -18,6 +18,8 @@ import { ArchiveIcon, BookOpenIcon, ChevronDownIcon, ChevronRightIcon, PageIcon,
 import { cn } from '../lib/utils'
 import {
   clampPagesPx,
+  LAYERS_EXTRA_EVENT,
+  layersExtraPx,
   pagesHeightCss,
   pagesMaxPx,
   pagesMinPx,
@@ -623,19 +625,27 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
 function PagesSplitHandle({ minPx, onChange }: { minPx: number; onChange: (pct: number) => void }) {
   const t = useT()
   const handle = useRef<HTMLDivElement>(null)
-  const drag = useRef<{ y: number; pagesPx: number; railPx: number } | null>(null)
-  const [sizes, setSizes] = useState({ pagesPx: 0, railPx: 0 })
+  const drag = useRef<{ y: number; pagesPx: number; railPx: number; extraPx: number } | null>(null)
+  const [sizes, setSizes] = useState({ pagesPx: 0, railPx: 0, extraPx: 0 })
   useEffect(() => {
     const el = handle.current
     if (!el) return
     const measure = () => {
       const next = measurePages(el)
-      setSizes((prev) => (prev.pagesPx === next.pagesPx && prev.railPx === next.railPx ? prev : next))
+      setSizes((prev) =>
+        prev.pagesPx === next.pagesPx && prev.railPx === next.railPx && prev.extraPx === next.extraPx ? prev : next,
+      )
     }
+    const rail = el.closest<HTMLElement>('[data-slot="panel"]')
     const observer = new ResizeObserver(measure)
     observer.observe(el.closest('[data-slot="pages-panel"]')!)
-    observer.observe(el.closest('[data-slot="panel"]')!)
-    return () => observer.disconnect()
+    observer.observe(rail!)
+    /* fork: the Archive and Trash reserve can change with the Pages section standing still */
+    rail?.addEventListener(LAYERS_EXTRA_EVENT, measure)
+    return () => {
+      observer.disconnect()
+      rail?.removeEventListener(LAYERS_EXTRA_EVENT, measure)
+    }
   }, [])
   return (
     <div
@@ -645,7 +655,7 @@ function PagesSplitHandle({ minPx, onChange }: { minPx: number; onChange: (pct: 
       aria-orientation="horizontal"
       aria-label={t('panels.pagesResize')}
       aria-valuemin={minPx}
-      aria-valuemax={pagesMaxPx(sizes.railPx, minPx)}
+      aria-valuemax={pagesMaxPx(sizes.railPx, minPx, sizes.extraPx)}
       aria-valuenow={Math.round(sizes.pagesPx)}
       data-slot="pages-split"
       className="absolute inset-x-2 top-full h-1.5 cursor-row-resize touch-none rounded-full focus-visible:bg-ink/20 focus-visible:outline-none"
@@ -660,15 +670,15 @@ function PagesSplitHandle({ minPx, onChange }: { minPx: number; onChange: (pct: 
         const start = drag.current
         if (!start) return
         e.stopPropagation()
-        const px = clampPagesPx(start.pagesPx + e.clientY - start.y, start.railPx, minPx)
+        const px = clampPagesPx(start.pagesPx + e.clientY - start.y, start.railPx, minPx, start.extraPx)
         onChange(pagesPctOf(px, start.railPx))
       }}
       onLostPointerCapture={() => {
         drag.current = null
       }}
       onKeyDown={(e) => {
-        const { pagesPx, railPx } = measurePages(e.currentTarget)
-        const px = pagesPxAfterKey(e.key, pagesPx, railPx, minPx)
+        const { pagesPx, railPx, extraPx } = measurePages(e.currentTarget)
+        const px = pagesPxAfterKey(e.key, pagesPx, railPx, minPx, extraPx)
         if (px === undefined) return
         e.preventDefault()
         e.stopPropagation()
@@ -678,9 +688,13 @@ function PagesSplitHandle({ minPx, onChange }: { minPx: number; onChange: (pct: 
   )
 }
 
-/** The Pages section and the rail it sits in, both in px. */
+/** The Pages section, the rail it sits in and the room kept under the Layers tree, in px. */
 function measurePages(handle: HTMLElement) {
   const pages = handle.closest<HTMLElement>('[data-slot="pages-panel"]')!
   const rail = handle.closest<HTMLElement>('[data-slot="panel"]')!
-  return { pagesPx: pages.getBoundingClientRect().height, railPx: rail.getBoundingClientRect().height }
+  return {
+    pagesPx: pages.getBoundingClientRect().height,
+    railPx: rail.getBoundingClientRect().height,
+    extraPx: layersExtraPx(rail),
+  }
 }

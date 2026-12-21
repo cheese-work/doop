@@ -37,8 +37,20 @@ describe.skipIf(!findBrowserPath())('Design panel drafts', () => {
     await page.keyboard.sendCharacter('FFFF00')
 
     if (route === 'canvas') {
-      const frame = (await (await page.waitForSelector('iframe[title="Board"]'))!.contentFrame())!
-      await frame.click('#b')
+      /* fork (CHE-12503, Option A): picking the frame in Layers zooms the camera onto it, past the zoom where
+         the world is laid out at a CSS zoom. CDP's boxes for an element inside a CSS-zoomed iframe ignore that
+         zoom, so `frame.click('#b')` lands on #a. Press where #b shows on screen, as a pointer does. */
+      const host = (await page.waitForSelector('iframe[title="Board"]'))!
+      const frame = (await host.contentFrame())!
+      const inner = await (await frame.waitForSelector('#b'))!.evaluate((el) => {
+        const box = el.getBoundingClientRect()
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2, width: innerWidth, height: innerHeight }
+      })
+      const at = await host.evaluate((el, { x, y, width, height }) => {
+        const box = el.getBoundingClientRect()
+        return { x: box.left + (x * box.width) / width, y: box.top + (y * box.height) / height }
+      }, inner)
+      await page.mouse.click(at.x, at.y)
     } else {
       await page.click('[data-row-key="f|#b"]')
     }
@@ -83,6 +95,36 @@ describe.skipIf(!findBrowserPath())('Design panel drafts', () => {
       await page.waitForSelector(rename)
       const updates = captureFrameUpdates(page)
       await page.keyboard.sendCharacter('Renamed')
+      /* fork (CHE-12503, Option A): the click on the frame row glides the camera onto One, which leaves Two
+         under the right panel once it lands. Let the glide land, then pan Two back into view the way a person
+         would, with the wheel over empty canvas, so the press below lands on Two at any test speed. */
+      const camera = () =>
+        page.evaluate(() => {
+          const stage = document.querySelector<HTMLElement>('.stage')!.style
+          return ['--zoom', '--vx', '--vy'].map((name) => stage.getPropertyValue(name)).join()
+        })
+      const still = async () => {
+        let last = ''
+        await expect
+          .poll(async () => {
+            const now = await camera()
+            const same = now === last
+            last = now
+            return same
+          })
+          .toBe(true)
+      }
+      await still()
+      const shift = await page.evaluate(() => {
+        const title = document
+          .querySelector('div:has(iframe[title="Two"]) > [data-frame-title]')!
+          .getBoundingClientRect()
+        const stage = document.querySelector('.stage')!.getBoundingClientRect()
+        return title.left + title.width / 2 - (stage.left + stage.width / 2)
+      })
+      await page.mouse.move(800, 860)
+      await page.mouse.wheel({ deltaX: shift })
+      await still()
 
       if (where === 'title') await page.click('div:has(iframe[title="Two"]) > [data-frame-title]')
       else {

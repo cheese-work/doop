@@ -256,10 +256,11 @@ describe.skipIf(!findBrowserPath())('page camera and snapping', { timeout: 30_00
     ).toEqual({ cursor: 'default', outlined: false })
     // the browser may show the document's cursor under the shield: it wears the canvas's
     await directory.waitForFunction(() => getComputedStyle(document.querySelector('#app')!).cursor === 'default')
-    // another tool's cursor reaches the document too
-    await page.keyboard.press('h')
+    // another tool's cursor reaches the document too. Fork (CHE-12843): Hand is Interact, which hands the
+    // pointer to the live page and keeps its own cursors, so the forced grab is the one Space holds for a pan
+    await page.keyboard.down('Space')
     await directory.waitForFunction(() => getComputedStyle(document.querySelector('#app')!).cursor === 'grab')
-    await page.keyboard.press('v')
+    await page.keyboard.up('Space')
     await directory.waitForFunction(() => getComputedStyle(document.querySelector('#app')!).cursor === 'default')
     // and so does a cursor the Stage changes by itself: ⌥ turns the Zoom tool to zoom-out
     const docCursor = (cursor: string) =>
