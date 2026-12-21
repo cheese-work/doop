@@ -19,6 +19,10 @@ name: CD freshness watch
 #
 # Repo variable DOOP_CD_WATCH_ALARM=off makes the overdue alarm a warning and the run green (RC-148). The one backup
 # dispatch still goes out. Unset or any other value keeps the alarm. The job summary shows the states of every run.
+#
+# RC-258: an alarm fails the run once per incident and is filed on the one open `cd-incident` issue (workflow token,
+# issues: write). The same incident again is a warning and a green run; a changed one fails again and comments. The
+# issue clears when D2 has caught up. To undo: revert scripts/cd-watch.mjs and drop `issues: write`.
 on:
   schedule:
     - cron: '12,27,42,57 * * * *'
@@ -33,6 +37,8 @@ permissions:
   contents: read
   actions: write
   deployments: read
+  # RC-258: the one `cd-incident` issue (scripts/cd-incident.mjs).
+  issues: write
 
 # Deliberately no concurrency group and no self-hosted runner: a dead deploy runner or a stuck queue must not
 # silence the alarm. Public repo: GitHub-hosted minutes are free.

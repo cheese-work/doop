@@ -2,8 +2,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { buildInfo } from '../shared/buildInfo.ts'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { readRevision } from '../server/revision.ts'
+import { readBuildStamp, readRevision } from '../server/revision.ts'
 import { startServer, type Server } from './harness.ts'
 
 /* CHE-5550 (train S7, plan CHE-5474 C-7.2): /healthz tells which commit the image was built from, so the
@@ -44,7 +45,9 @@ describe('GET /healthz', () => {
     const res = await fetch(`${server.base}/healthz`)
     expect(res.status).toBe(200)
     // no REVISION file outside an image
-    expect(await res.json()).toEqual({ ok: true, revision: 'unknown' })
+    const body = await res.json()
+    expect(body).toMatchObject({ ok: true, revision: 'unknown' })
+    expect(body.version).toMatch(/^\d+\.\d+\.\d+-(\d{8}-\d{4}|dev)$/)
   })
 })
 
@@ -63,5 +66,31 @@ describe('the image carries its revision', () => {
     // after the COPYs that change on every commit would be wrong: before them it would bust no cache either way,
     // but the arg must not sit in the build stages, where it would bust the dependency layers
     expect(dockerfile.slice(0, dockerfile.lastIndexOf('FROM node:'))).not.toContain('DOOP_REVISION')
+  })
+})
+
+describe('readBuildStamp (RC-256)', () => {
+  const file = (name: string, body: string) => {
+    const p = path.join(dir, name)
+    writeFileSync(p, body)
+    return p
+  }
+
+  it('reads the baked stamp, trimmed', () => {
+    expect(readBuildStamp(file('build-ok', '20270101-0000\n'))).toBe('20270101-0000')
+  })
+
+  it('is empty when there is no file, it is empty, or it is not a stamp, so unstamped builds fall back', () => {
+    expect(readBuildStamp(path.join(dir, 'build-missing'))).toBe('')
+    expect(readBuildStamp(file('build-empty', '\n'))).toBe('')
+    expect(readBuildStamp(file('build-bad', '2026-12-21'))).toBe('')
+  })
+
+  it('a stale or empty runtime DOOP_BUILD cannot replace the baked stamp', () => {
+    const baked = readBuildStamp(file('build-baked', '20270101-0000\n'))
+    for (const runtime of ['20251201-0910', '']) {
+      const info = buildInfo({ version: '0.15.0', commitTime: '2026-12-21T04:56:00Z', build: baked || runtime })
+      expect(info.build).toBe('20270101-0000')
+    }
   })
 })

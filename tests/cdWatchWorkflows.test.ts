@@ -55,6 +55,11 @@ describe('cd-freshness-watch.yml (C-7.1)', () => {
     expect(freshness).toMatch(/permissions:[\s\S]*\n\s*deployments: read/)
   })
 
+  it('may write the one cd-incident issue and nothing more: issues write (RC-258)', () => {
+    expect(freshness).toMatch(/permissions:[\s\S]*\n\s*issues: write/)
+    expect(noComments(freshness)).not.toMatch(/(contents|pull-requests|deployments): write/)
+  })
+
   it('reads the switch from the repo variable and runs the decision script', () => {
     expect(freshness).toMatch(/DOOP_DEPLOY_TRAIN: \$\{\{ vars\.DOOP_DEPLOY_TRAIN \}\}/)
     expect(freshness).toContain('node scripts/cd-watch.mjs freshness')
