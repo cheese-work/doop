@@ -11,6 +11,15 @@ declare global {
       /** each frame's id, x and width as the store holds them */
       frames: () => { id: string; x: number; width: number }[]
       selectedFrameId: () => string | null
+      selectedFrameIds: () => string[]
+      setViewport: (x: number, y: number, zoom: number) => void
+      viewport: () => { x: number; y: number; zoom: number }
+      /** the layer selected inside mount frame `id`, or null */
+      mountSelection: (id: string) => string | null
+      /** pan by `dx` screen px a frame for `frames` frames; each frame's interval in ms */
+      pan: (dx: number, frames: number) => Promise<number[]>
+      /** ids of the mount frames whose page said `mount:ready` */
+      readyMounts: () => string[]
     }
   }
 }
@@ -46,6 +55,8 @@ export async function prepareCanvasPage(
   page: Page,
   answers: Record<string, unknown> = {},
   documents: Record<string, string> = {},
+  /** a mount server (erus `serve.mjs`) answering `/api/mounts/*`, as the Doop server's mount proxy would */
+  mountUpstream?: string,
 ): Promise<void> {
   await page.evaluateOnNewDocument(() => {
     Object.defineProperty(window, 'WebSocket', {
@@ -58,8 +69,18 @@ export async function prepareCanvasPage(
   })
   await page.setRequestInterception(true)
   page.on('request', (request) => {
-    const path = new URL(request.url()).pathname
+    const url = new URL(request.url())
+    const path = url.pathname
     if (!path.startsWith('/api/')) return void request.continue()
+    if (mountUpstream && path.startsWith('/api/mounts/'))
+      return void fetch(`${mountUpstream}${path.slice('/api/mounts'.length)}${url.search}`, {
+        headers: { 'accept-encoding': 'identity' },
+      })
+        .then(async (r) => {
+          const contentType = r.headers.get('content-type') ?? 'application/octet-stream'
+          await request.respond({ status: r.status, contentType, body: Buffer.from(await r.arrayBuffer()) })
+        })
+        .catch(() => request.abort())
     const document = documents[path]
     if (document !== undefined) return void request.respond({ status: 200, contentType: 'text/html', body: document })
     const body =
