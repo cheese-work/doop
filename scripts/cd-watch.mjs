@@ -1,6 +1,6 @@
 // The two watchers of the doop deploy train (CHE-5550, plan CHE-5474 C-7). The decisions are pure functions;
 // the CLI at the bottom reads facts from GitHub and from C00's /healthz and acts on them.
-//   freshness  (cd-freshness-watch.yml, hosted, every 15 min)  C-7.1: a slot 45 min old with a qualified candidate
+//   freshness  (cd-freshness-watch.yml, hosted, X99 every 15 min)  C-7.1: a slot 45 min old with a qualified candidate
 //              ahead of the last successful D2 SHA and no D2 run since: one `schedule_backup` dispatch. At 90 min:
 //              fail the run, and still send that one dispatch when no D2 run exists since the slot (CHE-10498). A failed D1 build is rerun once.
 //   live       (cd-live-revision.yml, on cheese-x99-gate)      C-7.2: C00's /healthz revision must not be behind
@@ -12,8 +12,10 @@
 // A D2 run that skips ends green, so a run conclusion says nothing about what was deployed.
 // Both watchers do nothing while DOOP_DEPLOY_TRAIN is not `on`: with the train off nothing is due, so an alarm
 // would only be noise. They are scheduled before the switch can turn on, so that their first runs are already seen.
+// RC-148: repo variable DOOP_CD_WATCH_ALARM=off makes an alarm advisory (see alarmSwitch). Each run writes its states
+// to the job summary.
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -66,6 +68,35 @@ const LIFT_SKIPS = ['suspended', 'unreadable']
 const WAIT_SKIPS = ['busy', 'armed']
 // The alarm's owner: a quiet slot with no live run at all points at the X99 runner (c00-hermes-devops); otherwise the CD lane.
 const QUIET_OWNER = { runnerDown: 'c00-hermes-devops', otherwise: 'CD lane' }
+
+// RC-148: the watchers' one advisory switch, repo variable DOOP_CD_WATCH_ALARM. Exactly `off` turns an alarm into a
+// warning and a green run. Unset, `on` or any other value keeps the alarm, so a typo never silences it. The switch
+// never touches the backup dispatch, the D1 rerun, the live evidence, or the failure of an unreadable history.
+export function alarmSwitch(value) {
+  if (value === 'off') return { on: false, state: 'off (DOOP_CD_WATCH_ALARM=off): an alarm is a warning' }
+  if (value === 'on') return { on: true, state: 'on (DOOP_CD_WATCH_ALARM=on)' }
+  if (value === undefined || value === '') return { on: true, state: 'on (DOOP_CD_WATCH_ALARM is unset)' }
+  return { on: true, state: `on (DOOP_CD_WATCH_ALARM=${JSON.stringify(String(value).slice(0, 20))} is not on or off)` }
+}
+
+// RC-148: the run's states in the job summary, one bullet each: the title and switch states first, before any I/O, then
+// the result, and on a failure (a failed dispatch included) its one-line reason. Outside Actions there is no summary.
+export function summaryLines(lines, title = null) {
+  const bullets = lines.map((l) => `- ${String(l).replace(/\s+/g, ' ').slice(0, 400)}`).join('\n')
+  return `${title ? `### ${title}\n\n` : ''}${bullets}\n`
+}
+function summarize(env, lines, title = null) {
+  if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, summaryLines(lines, title))
+}
+// Runs `act`; when it throws, the summary names the step and why, and the error still fails the run.
+function noted(env, what, act) {
+  try {
+    return act()
+  } catch (err) {
+    summarize(env, [`${what}: failed: ${err.message}`])
+    throw err
+  }
+}
 
 // Which step is at fault, and who owns it (plan r5, S2 diagnosis). The first matching fact wins. Facts that the caller
 // cannot measure are left null and never match. A confirm that read back `inconclusive` is not here: D2's evidence has no
@@ -412,27 +443,53 @@ export function deploymentRecord(evidence) {
 
 // ---------------------------------------------------------------------------------------------
 // CLI: node scripts/cd-watch.mjs freshness | live | record <deploy-evidence.json>. Inputs come from env. Any error fails the run.
+// RC-147: gh's answer is read whole, and Node's spawnSync default buffer is 1 MiB. One page of 100 D2 runs is about
+// 1.06 MB, so gh was killed (ENOBUFS) with no stderr and the run failed with an empty reason. The buffer is now an
+// explicit bound, the D2 history list asks gh for the five fields the scan reads, and a failure names the limit, exit
+// code or signal that ended gh, with its stderr redacted and cut to its tail.
+export const GH_MAX_BUFFER = 64 * 1024 * 1024
+const STDERR_TAIL = 600
+// What a D2 history scan reads of a run (lastDeployed): projected by gh, so a page stays a few KB.
+const RUN_FIELDS = '{workflow_runs: [.workflow_runs[] | {id, status, conclusion, created_at, updated_at}]}'
+export const redact = (text) =>
+  String(text ?? '')
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g, '[redacted]')
+    .replace(/(authorization:\s*(?:bearer|token|basic)\s+)\S+/gi, '$1[redacted]')
+    .replace(/(https?:\/\/)[^/\s:@]+:[^/\s@]+@/g, '$1[redacted]@')
+// Why a gh call failed, for the run log: the command (without its --jq program), what ended it, and its stderr.
+export function ghFailure(args, r, maxBuffer = GH_MAX_BUFFER) {
+  const shown = args.filter((a, i) => a !== '--jq' && args[i - 1] !== '--jq').join(' ')
+  const why =
+    r.error?.code === 'ENOBUFS'
+      ? `output over the ${maxBuffer} byte limit`
+      : r.error
+        ? `could not run (${r.error.code ?? r.error.message})`
+        : r.signal
+          ? `killed by ${r.signal}`
+          : `exit ${r.status}`
+  const stderr = redact(r.stderr).trim()
+  const tail = stderr.length > STDERR_TAIL ? `…${stderr.slice(-STDERR_TAIL)}` : stderr
+  return `gh ${redact(shown)} failed: ${why}; ${tail ? `stderr: ${tail}` : 'no stderr'}`
+}
+const runGh = (args, input) =>
+  spawnSync('gh', args, { encoding: 'utf8', env: process.env, input, maxBuffer: GH_MAX_BUFFER })
 const gh = (args, input) => {
-  const r = spawnSync('gh', args, { encoding: 'utf8', env: process.env, input })
-  if (r.status !== 0) throw Object.assign(new Error(`gh ${args.join(' ')} failed: ${r.stderr.trim()}`), { r })
+  const r = runGh(args, input)
+  if (r.error || r.status !== 0) throw Object.assign(new Error(ghFailure(args, r)), { r })
   return r.stdout
 }
-const api = (repo, route) => JSON.parse(gh(['api', `repos/${repo}/${route}`]))
+const api = (repo, route, extra = []) => JSON.parse(gh(['api', `repos/${repo}/${route}`, ...extra]))
 
 // deploy-evidence.json of one D2 run, or null when the run has no such artifact.
 function evidenceOf(repo, id) {
   const dir = mkdtempSync(path.join(tmpdir(), 'cd-watch-'))
   try {
-    const r = spawnSync(
-      'gh',
-      ['run', 'download', String(id), '--repo', repo, '--name', 'deploy-evidence', '--dir', dir],
-      {
-        encoding: 'utf8',
-      },
-    )
-    if (r.status !== 0) {
-      if (/no artifact|not found|expired|no valid artifacts/i.test(r.stderr)) return null
-      throw new Error(`gh run download ${id} failed: ${r.stderr.trim()}`)
+    const args = ['run', 'download', String(id), '--repo', repo, '--name', 'deploy-evidence', '--dir', dir]
+    const r = runGh(args)
+    if (r.error || r.status !== 0) {
+      if (!r.error && r.status !== null && /no artifact|not found|expired|no valid artifacts/i.test(r.stderr))
+        return null
+      throw new Error(ghFailure(args, r))
     }
     return JSON.parse(readFileSync(path.join(dir, 'deploy-evidence.json'), 'utf8'))
   } finally {
@@ -452,16 +509,12 @@ export function deployJobsAllSkipped(jobs) {
 function liveEvidenceOf(repo, id) {
   const dir = mkdtempSync(path.join(tmpdir(), 'cd-watch-live-'))
   try {
-    const r = spawnSync(
-      'gh',
-      ['run', 'download', String(id), '--repo', repo, '--name', 'live-evidence', '--dir', dir],
-      {
-        encoding: 'utf8',
-      },
-    )
-    if (r.status !== 0) {
-      if (/no artifact|not found|expired|no valid artifacts/i.test(r.stderr)) return null
-      throw new Error(`gh run download ${id} (live-evidence) failed: ${r.stderr.trim()}`)
+    const args = ['run', 'download', String(id), '--repo', repo, '--name', 'live-evidence', '--dir', dir]
+    const r = runGh(args)
+    if (r.error || r.status !== 0) {
+      if (!r.error && r.status !== null && /no artifact|not found|expired|no valid artifacts/i.test(r.stderr))
+        return null
+      throw new Error(ghFailure(args, r))
     }
     return JSON.parse(readFileSync(path.join(dir, 'live-evidence.json'), 'utf8'))
   } finally {
@@ -492,7 +545,8 @@ function recordedSha(repo) {
 const deployedSha = (repo) =>
   lastDeployed({
     recorded: recordedSha(repo),
-    listRuns: async (page) => api(repo, `actions/workflows/cd-deploy.yml/runs?per_page=100&page=${page}`).workflow_runs,
+    listRuns: async (page) =>
+      api(repo, `actions/workflows/cd-deploy.yml/runs?per_page=100&page=${page}`, ['--jq', RUN_FIELDS]).workflow_runs,
     read: async (id) => evidenceOf(repo, id),
     deploySkipped: async (id) => deployJobSkipped(repo, id),
   })
@@ -547,17 +601,25 @@ async function cli(argv, env) {
   const [command] = argv
   const repo = env.REPO ?? env.GITHUB_REPOSITORY
   const trainOn = env.DOOP_DEPLOY_TRAIN === 'on'
+  const alarms = alarmSwitch(env.DOOP_CD_WATCH_ALARM)
+  const states = [
+    `trigger: ${env.GITHUB_EVENT_NAME ?? 'local'}`,
+    `train: ${trainOn ? 'on' : 'off'} (DOOP_DEPLOY_TRAIN)`,
+    `alarm: ${alarms.state}`,
+  ]
   if (command === 'record') {
     const evidence = JSON.parse(readFileSync(argv[1], 'utf8'))
     const runId = env.GITHUB_RUN_ID
     return console.log(recordDeployment({ repo, evidence, runId, gh, recordedSha: () => recordedSha(repo) }))
   }
   if (command === 'freshness') {
+    summarize(env, states, 'CD freshness watch')
     // First, before the train switch: a watcher that cannot name its branch is a broken caller, not an idle one.
     const branch = assertBranch(env.DOOP_DEPLOY_BRANCH)
     const nowMs = Date.now()
     if (!trainOn) {
       console.log(`cd-watch freshness: ${freshness({ trainOn, nowMs }).reason}`)
+      summarize(env, ['result: none: nothing is due'])
       return
     }
     const d1 = (q) => api(repo, d1RunsPath(branch, q)).workflow_runs
@@ -632,23 +694,32 @@ async function cli(argv, env) {
     })
     if (out.diagnosis) console.log(`diagnosis: ${JSON.stringify(out.diagnosis)}`)
     console.log(`cd-watch freshness: ${out.action}: ${out.reason}`)
+    summarize(env, [`result: ${out.action}: ${out.reason}`])
     if (out.rerunD1) {
       console.log(`rerunning the failed D1 run ${newest.id} once`)
-      gh(['run', 'rerun', String(newest.id), '--repo', repo, '--failed'])
+      noted(env, 'D1 rerun', () => gh(['run', 'rerun', String(newest.id), '--repo', repo, '--failed']))
     }
     if (out.action === 'dispatch') {
-      gh(dispatchArgs(repo, branch))
+      noted(env, 'backup dispatch', () => gh(dispatchArgs(repo, branch)))
       console.log('sent one schedule_backup dispatch of cd-deploy.yml')
     }
+    // An unreadable history is a broken watcher, not an overdue deploy: it fails whatever the switch says.
+    const loud = alarms.on || deployed.state === 'unknown'
+    summarize(env, [
+      `backup dispatch: ${out.action === 'dispatch' ? 'sent' : 'none'}`,
+      ...(out.alarm ? [`alarm raised: ${loud ? 'the run fails' : 'warning only, the run stays green'}`] : []),
+    ])
     if (out.alarm) {
-      console.log(`::error::D2 is overdue: ${out.reason}`)
-      process.exitCode = 1
+      console.log(`::${loud ? 'error' : 'warning'}::D2 is overdue: ${out.reason}`)
+      if (loud) process.exitCode = 1
     }
     return
   }
   if (command === 'live') {
+    summarize(env, states, 'CD live revision')
     if (!trainOn) {
       console.log('cd-watch live: DOOP_DEPLOY_TRAIN is not on: nothing is due')
+      summarize(env, ['result: ok: nothing is due'])
       return
     }
     let body = null
@@ -666,7 +737,8 @@ async function cli(argv, env) {
       clearTimeout(timer)
     }
     const observedMs = Date.now()
-    const out = await liveVerdict({ body, deployed: await deployedSha(repo), isAncestor: gitIsAncestor })
+    const deployed = await deployedSha(repo)
+    const out = await liveVerdict({ body, deployed, isAncestor: gitIsAncestor })
     console.log(`cd-watch live: ${out.ok ? 'ok' : 'fail'}: ${out.reason}`)
     if (env.LIVE_EVIDENCE_OUT) {
       // Evidence the freshness watcher binds to a quiet slot (quietSlotProof). The full revision as C00 served it.
@@ -678,9 +750,14 @@ async function cli(argv, env) {
       })
       writeFileSync(env.LIVE_EVIDENCE_OUT, `${JSON.stringify(evidence, null, 2)}\n`)
     }
+    const loud = alarms.on || deployed.state === 'unknown'
+    summarize(env, [
+      `result: ${out.ok ? 'ok' : 'fail'}: ${out.reason}`,
+      ...(out.ok ? [] : [`alarm raised: ${loud ? 'the run fails' : 'warning only, the run stays green'}`]),
+    ])
     if (!out.ok) {
-      console.log(`::error::C00 live revision check failed: ${out.reason}`)
-      process.exitCode = 1
+      console.log(`::${loud ? 'error' : 'warning'}::C00 live revision check failed: ${out.reason}`)
+      if (loud) process.exitCode = 1
     }
     return
   }
@@ -690,6 +767,12 @@ async function cli(argv, env) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   cli(process.argv.slice(2), process.env).catch((err) => {
     console.log(`::error::cd-watch failed: ${err.message}`)
+    // RC-148: the summary already holds the states (written before any I/O); this is why the run stopped.
+    try {
+      summarize(process.env, [`result: error: ${err.message}`])
+    } catch {
+      // A summary that cannot be written must not hide the failure above.
+    }
     process.exit(1)
   })
 }
