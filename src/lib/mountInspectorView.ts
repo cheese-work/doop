@@ -44,8 +44,7 @@ export function restoreMountInspectorScroll(root: HTMLElement | null, key: strin
   const saved = isDesign ? designScroll : codeScroll
   const target = saved ? root?.querySelector<HTMLElement>(selector) : null
   if (!target || !saved) return
-  /* the panel's late content (sections that settle after a tab switch) must not let scroll anchoring move the place
-     just restored, or that moved place is saved over the person's own */
+  /* content that settles late after a tab switch must not let scroll anchoring move (and save) the place restored */
   target.style.overflowAnchor = 'none'
   target.scrollTop = saved.top
   target.scrollLeft = saved.left

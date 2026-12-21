@@ -97,11 +97,8 @@ export function getMountBackdropUrl(frameId: string, mountUrl: string): string |
   return staticUrl && staticBackdropProbe.get(staticUrl) === 'ok' ? staticUrl : null
 }
 
-/**
- * The server's pre-rendered picture of a mount frame's screen (`<mount dir>/snapshots/<Screen>.png`), asked once per
- * url and revision for a frame with no picture of its own yet (CHE-13184, RC-290). When it loads it becomes the
- * frame's snapshot, so the frame shows it without booting; the answer is shared with the frame's own backdrop.
- */
+/** The server's picture of the frame's screen (`<mount dir>/snapshots/<Screen>.png`), asked once per url and revision
+ *  while the frame has none: it becomes the frame's snapshot, so it shows without booting (CHE-13184, RC-290). */
 export function useMountServerSnapshot(frameId: string, mountUrl: string | null): void {
   const buildId = useStore((s) => s.mountFrames[frameId]?.buildId ?? null)
   const reloadNonce = useStore((s) => s.mountFrames[frameId]?.reloadNonce ?? 0)
@@ -654,6 +651,16 @@ function enqueueBackdropCapture(frameId: string, key: string, onReady: (url: str
   if (backdropQueue.some((item) => item.key === key)) return
   backdropQueue.push({ frameId, key, onReady })
   pumpBackdropQueue()
+}
+
+function isSurfaceOnStage(surface: HTMLElement): boolean {
+  const frameEl = surface.parentElement
+  if (!frameEl) return true
+  const rect = frameEl.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) return false
+  const stage = frameEl.closest('.stage')?.getBoundingClientRect()
+  const { left, top, right, bottom } = stage ?? { left: 0, top: 0, right: innerWidth, bottom: innerHeight }
+  return rect.right > left - 80 && rect.left < right + 80 && rect.bottom > top - 80 && rect.top < bottom + 80
 }
 
 /** The frame's loading line: loading, then still loading, then (only past a long ceiling) failed with Retry. The clock
@@ -1230,6 +1237,30 @@ export function NeutralMountFrame({
 
   const constrainedWebKit = isConstrainedWebKit()
   const allowSelectedIframe = !constrainedWebKit || !backdropUrl
+  /* RC-290: a live page culling keeps just off the stage stops drawing (its last frame stays) until it is back, so
+     the pages held live around the view cost nothing while you pan or zoom. A pause the person chose is theirs. */
+  const [onStage, setOnStage] = useState(true)
+  useEffect(() => {
+    if (!surface) return
+    const check = () => setOnStage(isSurfaceOnStage(surface))
+    check()
+    let timer = 0
+    const unsub = useStore.subscribe((s, prev) => {
+      if (s.viewport === prev.viewport) return
+      window.clearTimeout(timer)
+      timer = window.setTimeout(check, 150)
+    })
+    return () => {
+      unsub()
+      window.clearTimeout(timer)
+    }
+  }, [surface])
+  const offStage = register && ready && !onStage && !selected
+  useEffect(() => {
+    if (!offStage || useStore.getState().mountFrames[frameId]?.playback.paused) return
+    sendToMount(frameId, { type: 'host:setPlayback', paused: true })
+    return () => void sendToMount(frameId, { type: 'host:setPlayback', paused: false })
+  }, [offStage, frameId])
 
   /* Capture/refresh full-frame PNG backdrop only when no server snapshot exists or after a live edit revision changes.
      Wait past async composeResources fetch settle (900ms) so vector icons are never missing from cached backdrops.
@@ -1299,8 +1330,8 @@ export function NeutralMountFrame({
      On constrained iOS WebKit, keep the strict OOM cap (live only for the selected frame in Hand/Interact mode). */
   const desktopLiveGranted = useDesktopLiveSlot(
     cacheKey,
-    /* culling (frameCulling) already keeps only the nearest mounts, so a frame that slips off the stage during a pan
-       keeps its live page and nothing re-boots when it comes back (RC-290) */
+    /* culling already keeps only the nearest mounts: one off the stage keeps its live page, paused (offStage above),
+       so nothing re-boots when it comes back (RC-290) */
     register && !isHidden && !constrainedWebKit,
     selected,
   )

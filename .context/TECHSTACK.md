@@ -634,10 +634,14 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   snapshot is retaken when a ready page is deselected or leaves Hand, and stays mounted (invisible under a ready page), so
   booting and culling swap in place with no flash. A mount with no build, or one that never says ready, is marked missing
   (`markMountMissing`) and shows "Build missing" / "Preview did not load" instead of a shimmer. While the camera keeps
-  moving the culled set is not recomputed (`CAMERA_SETTLE_MS`), and NeutralMountFrame no longer drops a culled-in page
-  that slips off the stage, so a pan neither boots nor drops live pages. Tests: `frameCulling.test.ts`,
+  moving the culled set is not recomputed (`CAMERA_SETTLE_MS`) except that a zoom out still drops pages at once, and
+  NeutralMountFrame no longer drops a culled-in page that slips 80 px off the stage: it pauses its playback
+  (`host:setPlayback`, its last frame stays) until it is back, unless the person paused it, so a pan neither boots nor
+  drops live pages and off-stage ones cost no frames. Tests: `frameCulling.test.ts`,
   `mountOverviewBrowser.test.ts` (25 frames on the real canvas page), `mountOverviewRealBrowser.test.ts` (real SA004
-  Compose through `DOOP_RC290_MOUNT_UPSTREAM`).
+  Compose through `DOOP_RC290_MOUNT_UPSTREAM`), and `mountPerfRealBrowser.test.ts` (`DOOP_RC290_PERF`: frame times,
+  stalls and dropped frames for zoom and pan through 12%, 40%, 100% and 400% at 5/17/25 frames, cold and warm, as JSON
+  lines in `DOOP_RC290_REPORT`, to compare a base and a head on one machine).
 - View options (`src/lib/viewOptions.ts`, per browser under `doop:view-options`): the zoom pill's
   menu opens on a field for a typed level (`150`, `150%`; `parseZoomPercent`) and switches the
   pixel grid (⇧'), other people's cursors (⌘⌥\ / Ctrl+Alt+\) and the comment pins (⇧C), each read

@@ -1818,9 +1818,7 @@ export function registerMountWindow(frameId: string, win: Window | null): void {
 }
 
 /** The frame has a page mounted that can answer (RC-290: a capture that failed with no page is not the page's fault). */
-export function hasMountWindow(frameId: string): boolean {
-  return windows.has(frameId)
-}
+export const hasMountWindow = (frameId: string): boolean => windows.has(frameId)
 
 export function sendToMount(frameId: string, msg: HostToMount): boolean {
   const win = windows.get(frameId)
