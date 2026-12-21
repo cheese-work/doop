@@ -81,10 +81,13 @@
   branch head `sha` (`GET /repos/<repo>/commits/<branch>`, `application/vnd.github.sha`) and `checkedAt`, the last time
   Doop read it; a failed read keeps the last good head in memory and adds `error`. Reads are numbered per process and a
   read that started earlier never replaces a head a later one stored, so overlapping reads end on the newest. `RepoBinding.tsx`
-  is the Layers panel's footer (the canvas bar has no room at laptop widths): the repo, the branch, the short SHA with "head
-  checked <ago>", and "Synced <ago>" from `lastSyncedAt` (the last repo import), "Never synced" until one lands. It re-reads
-  every 60 s while visible and on focus, dropping an answer older than one already shown. Tests: `githubBinding.test.ts`,
-  `repoBinding.test.tsx`, `repoBindingBrowser.test.ts` (the bar unchanged and the footer whole at 1024/1280/1440 px).
+  is the Layers panel's footer (the canvas bar has no room at laptop widths), layout A of the approved design (canvas
+  `adlL0H0xq0` v1797850027692): a row each for the repo, the branch, the short SHA with "head checked <ago>", and "Synced
+  <ago>" from `lastSyncedAt` (the last repo import), "Never synced" until one lands, each led by a glyph so the text shares
+  one lane; long names wrap, never cut. A failed read says whether GitHub is down (5xx) or refused (4xx) and that Doop
+  retries. It re-reads every 60 s while visible and on focus, dropping an answer older than one already shown. Tests:
+  `githubBinding.test.ts`, `repoBinding.test.tsx`, `repoBindingBrowser.test.ts` (the bar unchanged and the footer whole and
+  aligned at 1024/1280/1440 px and in the 390 px Layers sheet).
 - Radix UI primitives (`@radix-ui/react-*`, ^1.x-2.x) + shadcn 4.19.0 - accessible UI primitives
   generated into `src/components/ui`.
 - `@anthropic-ai/sdk` 0.115.0 and `@modelcontextprotocol/sdk` 1.12.0 - power the built-in Doop

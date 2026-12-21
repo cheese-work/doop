@@ -8,7 +8,9 @@ import { api, type GithubBinding } from '../src/lib/api'
 
 /* RC-282 slice 1: the Layers panel footer shows the bound repo@branch, the
    short head SHA with when it was checked, and when an import last synced;
-   nothing when no repo is bound. */
+   nothing when no repo is bound. Layout A of the approved design (canvas
+   adlL0H0xq0 v1797850027692, "Aligned icons"): one row per value, each led by
+   a glyph hidden from assistive technology. */
 
 const SHA = '0123456789abcdef0123456789abcdef01234567'
 const bound: GithubBinding = {
@@ -58,6 +60,17 @@ it('shows repo@branch, the short head SHA and when the head was checked', async 
   expect(el?.getAttribute('title')).toContain(SHA)
 })
 
+it('leads each row with a glyph hidden from assistive technology', async () => {
+  await mount(bound)
+  const rows = [...host.querySelectorAll('[data-binding-row]')]
+  expect(rows.map((r) => r.getAttribute('data-binding-row'))).toEqual(['repo', 'branch', 'head', 'synced'])
+  for (const row of rows) {
+    const glyph = row.firstElementChild
+    expect(glyph?.tagName.toLowerCase()).toBe('svg')
+    expect(glyph?.getAttribute('aria-hidden')).toBe('true')
+  }
+})
+
 it('says never synced while no import has landed, however fresh the head check', async () => {
   await mount({ ...bound, lastSyncedAt: null, checkedAt: Date.now() })
   expect(text('data-binding-synced')).toBe('Never synced')
@@ -70,10 +83,21 @@ it('shows the last import sync apart from a fresh head check', async () => {
   expect(text('data-binding-checked')).toBe('head checked just now')
 })
 
-it('flags a failed read while keeping the last good SHA', async () => {
-  await mount({ ...bound, error: 'GitHub API error 502' })
+it('flags a failed read while keeping the last good SHA, naming the problem and the retry', async () => {
+  const el = await mount({ ...bound, error: 'GitHub API error 502' })
   expect(text('data-binding-sha')).toBe('0123456')
-  expect(text('data-binding-error')).toBe('GitHub API error 502')
+  expect(text('data-binding-error')).toBe('GitHub unavailable (502). Doop retries within a minute.')
+  expect(el?.getAttribute('title')).toContain('GitHub API error 502')
+})
+
+it('names a refused read apart from an outage', async () => {
+  await mount({ ...bound, error: 'GitHub API error 404' })
+  expect(text('data-binding-error')).toBe('GitHub refused the read (404). Doop retries within a minute.')
+})
+
+it('still says something useful for an error with no status', async () => {
+  await mount({ ...bound, error: 'fetch failed' })
+  expect(text('data-binding-error')).toBe('GitHub could not be read. Doop retries within a minute.')
 })
 
 it('renders nothing for a canvas with no repo bound', async () => {

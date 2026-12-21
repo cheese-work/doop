@@ -1,17 +1,29 @@
 import { useEffect, useState } from 'react'
 import { api, type GithubBinding } from '../lib/api'
 import { useT } from '../lib/i18n'
+import { cn } from '../lib/utils'
 import { timeAgo } from '../lib/time'
-import { GithubIcon } from './ui/icons'
+import { BranchIcon, ClockIcon, CommitIcon, GithubIcon } from './ui/icons'
 
 /** How often an open canvas re-reads its bound branch head (RC-282). */
 export const BINDING_POLL_MS = 60_000
+
+/** The server's read error as words that name the problem and the retry: an
+ *  outage (5xx) apart from a refusal (a missing branch, a revoked token). */
+function readError(error: string, t: ReturnType<typeof useT>): string {
+  const status = /\b([1-5]\d\d)\b/.exec(error)?.[1]
+  if (!status) return t('canvas.repoUnreadable')
+  return status.startsWith('5') ? t('canvas.repoUnavailable', { status }) : t('canvas.repoRefused', { status })
+}
 
 /** The canvas's GitHub repo/branch binding, as the Layers panel's footer:
  *  repo@branch, the short head SHA with when Doop last checked it, and when a
  *  repo import last landed (never, until one does). It sits in the panel, not
  *  the canvas bar, which has no room to spare at laptop widths. Shows nothing
- *  when no repo is connected or the viewer may not see the connections. */
+ *  when no repo is connected or the viewer may not see the connections.
+ *  Layout A of the approved design (canvas adlL0H0xq0 v1797850027692): a row
+ *  per value, each led by its glyph so the text shares one lane, and long
+ *  names wrap rather than being cut. */
 export function RepoBinding({ canvasId }: { canvasId: string }) {
   const t = useT()
   const [binding, setBinding] = useState<GithubBinding | null>(null)
@@ -54,33 +66,44 @@ export function RepoBinding({ canvasId }: { canvasId: string }) {
   const synced = binding.lastSyncedAt
     ? t('canvas.repoSynced', { when: timeAgo(binding.lastSyncedAt) })
     : t('canvas.repoNeverSynced')
+  const row = 'flex min-w-0 items-baseline gap-1.5'
+  const glyph = 'flex-none self-start mt-0.5'
   return (
     <footer
       data-testid="repo-binding"
-      className="flex-none border-t border-line-soft px-3.5 py-2 text-caption text-ink-soft"
+      className="grid flex-none gap-0.5 border-t border-line-soft px-3.5 py-2 text-label text-ink-soft wrap-anywhere"
       title={[where, binding.sha, checked, synced, binding.error].filter(Boolean).join('\n')}
     >
-      <div className="flex min-w-0 items-center gap-1.5 text-ink">
-        <GithubIcon size={12} className="flex-none" />
-        <span className="min-w-0 truncate" data-binding-repo>
+      <div className={cn(row, 'text-ink')} data-binding-row="repo">
+        <GithubIcon size="rail" className={glyph} />
+        <span className="min-w-0 font-medium" data-binding-repo>
           {binding.repo}
         </span>
       </div>
-      <div className="mt-0.5 truncate font-mono" data-binding-branch>
-        {binding.branch}
+      <div className={row} data-binding-row="branch">
+        <BranchIcon size="rail" className={glyph} />
+        <span className="min-w-0 font-mono" data-binding-branch>
+          {binding.branch}
+        </span>
       </div>
-      <div className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap">
-        <span className="font-mono" data-binding-sha>
+      <div className={row} data-binding-row="head">
+        <CommitIcon size="rail" className={glyph} />
+        <span className="font-mono font-medium text-ink" data-binding-sha>
           {binding.sha ? binding.sha.slice(0, 7) : '—'}
         </span>
-        <span data-binding-checked>{checked}</span>
+        <span className="min-w-0" data-binding-checked>
+          {checked}
+        </span>
       </div>
-      <div data-binding-synced className="whitespace-nowrap">
-        {synced}
+      <div className={row} data-binding-row="synced">
+        <ClockIcon size="rail" className={glyph} />
+        <span className="min-w-0" data-binding-synced>
+          {synced}
+        </span>
       </div>
       {binding.error && (
-        <div data-binding-error className="truncate text-warning-ink">
-          {binding.error}
+        <div data-binding-error className="pt-0.5 pl-5 text-warning-ink">
+          {readError(binding.error, t)}
         </div>
       )}
     </footer>

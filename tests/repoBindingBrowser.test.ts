@@ -8,7 +8,9 @@ import { canvasFrame, openCanvasPage } from './canvasPageFixture'
    canvas page. Each width is laid out once with no repo bound and once bound:
    bound, the canvas bar is exactly as it was unbound, the binding sits in the
    Layers panel clear of the bar and of the panel's other parts, and its
-   branch, SHA and both times show whole. */
+   repo, branch, SHA and both times show whole: long names wrap, never cut
+   (approved layout A, "Aligned icons"), and every row's text starts on one
+   lane after its glyph. On a phone the same footer closes the Layers sheet. */
 
 const bindingAnswer = () => ({
   binding: {
@@ -58,11 +60,15 @@ function measure(page: Page) {
       .filter((el) => el !== binding && shown(el) && getComputedStyle(el).position !== 'absolute')
       .map((el, i) => box(`panel part ${i}`, el))
     const values = binding.querySelectorAll(
-      '[data-binding-branch], [data-binding-sha], [data-binding-checked], [data-binding-synced]',
+      '[data-binding-repo], [data-binding-branch], [data-binding-sha], [data-binding-checked], [data-binding-synced]',
+    )
+    /* where each row's text starts, just past its glyph */
+    const lanes = [...binding.querySelectorAll('[data-binding-row]')].map(
+      (row) => row.children[1]?.getBoundingClientRect().left ?? -1,
     )
     const whole = [...values].map((el) => ({
       text: el.textContent,
-      clipped: el.scrollWidth > el.clientWidth + 0.5,
+      clipped: el.scrollWidth > el.clientWidth + 0.5 || getComputedStyle(el).textOverflow === 'ellipsis',
       box: box('text', el),
     }))
     return {
@@ -73,6 +79,7 @@ function measure(page: Page) {
         panel: panel ? box('panel', panel) : null,
         siblings,
         whole,
+        lanes,
       },
     }
   })
@@ -111,15 +118,74 @@ describe.skipIf(!findBrowserPath())('the GitHub binding on the canvas page', () 
     expect(binding.box.left).toBeGreaterThanOrEqual(binding.panel!.left)
     expect(binding.box.right).toBeLessThanOrEqual(binding.panel!.right)
     expect(binding.box.bottom).toBeLessThanOrEqual(binding.panel!.bottom)
-    expect(binding.whole.map((w) => w.text)).toEqual([
-      'feature/a-rather-long-branch-name',
-      '0123456',
-      'head checked just now',
-      'Synced 3h ago',
-    ])
-    for (const w of binding.whole) {
-      expect(w.clipped, `${w.text} is cut off`).toBe(false)
-      expect(w.box.right).toBeLessThanOrEqual(binding.panel!.right)
-    }
+    expectWholeAndAligned(binding)
   })
+
+  it('closes the Layers sheet on a phone, every value whole', async () => {
+    const page = await pages.open()
+    page.setDefaultTimeout(10_000)
+    await page.setViewport({ width: 390, height: 844 })
+    const frames = [canvasFrame({ id: 'f', name: 'Home', x: 0, y: 0, width: 390, height: 844 })]
+    await openCanvasPage(
+      page,
+      frames,
+      '',
+      { name: 'SA004 pilot canvas' },
+      {
+        '/api/canvases/c/github/binding': bindingAnswer(),
+      },
+    )
+    /* the phone bar's menu, then its Layers row */
+    await clickShown(page, '[aria-label="Canvas actions"]')
+    await page.waitForSelector('[role="dialog"]')
+    await clickShown(page, '[role="dialog"] button', 'Layers')
+    await page.waitForSelector('[data-testid="repo-binding"]')
+    await new Promise((r) => setTimeout(r, 300))
+    const binding = (await measure(page)).binding!
+    expect(binding, 'the binding shows').not.toBeNull()
+    for (const b of binding.siblings) expect(overlaps(binding.box, b), `binding overlaps ${b.name}`).toBe(false)
+    expect(binding.box.bottom).toBeLessThanOrEqual(binding.panel!.bottom)
+    expectWholeAndAligned(binding)
+  }, 20_000)
 })
+
+async function clickShown(page: Page, selector: string, text?: string) {
+  await page.waitForFunction(
+    (sel, label) =>
+      [...document.querySelectorAll<HTMLElement>(sel)].some(
+        (el) => el.offsetParent !== null && (!label || el.textContent?.trim() === label),
+      ),
+    {},
+    selector,
+    text ?? '',
+  )
+  await page.evaluate(
+    (sel, label) => {
+      const el = [...document.querySelectorAll<HTMLElement>(sel)].find(
+        (e) => e.offsetParent !== null && (!label || e.textContent?.trim() === label),
+      )
+      el!.click()
+    },
+    selector,
+    text ?? '',
+  )
+}
+
+type Measured = NonNullable<Awaited<ReturnType<typeof measure>>['binding']>
+
+function expectWholeAndAligned(binding: Measured) {
+  expect(binding.whole.map((w) => w.text)).toEqual([
+    'tevo-studio/sa004-vpn-with-a-long-repository-name',
+    'feature/a-rather-long-branch-name',
+    '0123456',
+    'head checked just now',
+    'Synced 3h ago',
+  ])
+  for (const w of binding.whole) {
+    expect(w.clipped, `${w.text} is cut off`).toBe(false)
+    expect(w.box.right).toBeLessThanOrEqual(binding.panel!.right)
+  }
+  expect(binding.lanes).toHaveLength(4)
+  for (const lane of binding.lanes)
+    expect(Math.abs(lane - binding.lanes[0]!), 'rows share one text lane').toBeLessThan(0.5)
+}
