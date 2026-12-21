@@ -31,6 +31,7 @@ describe('evaluateTitleStrategy', () => {
     ['feat: support [foo] arrays (RC-1) [squash]', 'squash'],
     ['ci: one marker   [squash]  ', 'squash'],
     ['fix(merge): keep the merge-base (RC-2) [squash]', 'squash'],
+    ['feat: ship the 👩\u200d💻 badge (RC-3) [squash]', 'squash'],
   ])('accepts %j as %s', (title, strategy) => {
     expect(evaluateTitleStrategy(title)).toEqual({ ok: true, strategy, errors: [] })
   })
@@ -61,6 +62,11 @@ describe('evaluateTitleStrategy', () => {
     ['fix: a (squash)', 'missing-strategy'],
     ['fix: a {merge}', 'missing-strategy'],
     ['fix: a [[squash]]', 'malformed-strategy'],
+    // ReviewMan P2: an invisible character inside a strategy-like token renders as a marker but is none.
+    ['ci: test [mer\u200bge] [squash]', 'malformed-strategy'],
+    ['ci: test [squ\u00adash] [merge]', 'malformed-strategy'],
+    ['ci: test [\u2060merge\ufeff] [squash]', 'malformed-strategy'],
+    ['ci: zero-width only [squ\u200cash]', 'malformed-strategy'],
   ])('rejects %j with %s', (title, code) => {
     const res = evaluateTitleStrategy(title)
     expect(res.ok).toBe(false)

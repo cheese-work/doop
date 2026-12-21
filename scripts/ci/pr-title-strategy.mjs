@@ -9,6 +9,10 @@ import { pathToFileURL } from 'node:url'
 const MARKER_RE = /(^|\s)\[(squash|merge)\](?=\s|$)/g
 // Anything else in square brackets that names a strategy: wrong case, padding, an unknown strategy, a lone bracket.
 const MALFORMED_RE = /\[[^[\]]*\b(squash|merge|rebase)\b[^[\]]*\]?|\b(squash|merge|rebase)\b[^[\]]*\]/i
+// Format characters (zero-width space and joiners, soft hyphen, BOM) render as nothing, so `[mer` + U+200B + `ge]`
+// reads as a marker. They are dropped before the malformed check, and a token that only names a strategy once they
+// are gone is malformed.
+const INVISIBLE_RE = /\p{Cf}/gu
 const hasControl = (text) => [...text].some((ch) => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)
 
 export function evaluateTitleStrategy(title) {
@@ -19,11 +23,13 @@ export function evaluateTitleStrategy(title) {
   }
   const markers = [...title.matchAll(MARKER_RE)].map((m) => m[2])
   const rest = title.replace(MARKER_RE, '$1 ')
-  const malformed = MALFORMED_RE.exec(rest)
+  const visible = rest.replace(INVISIBLE_RE, '')
+  const malformed = MALFORMED_RE.exec(visible)
   if (malformed) {
+    const hidden = visible === rest ? '' : ' (with invisible characters)'
     errors.push({
       code: 'malformed-strategy',
-      message: `"${malformed[0].trim()}" is not a strategy marker; write exactly [squash] or [merge].`,
+      message: `"${malformed[0].trim()}"${hidden} is not a strategy marker; write exactly [squash] or [merge].`,
     })
   }
   const kinds = [...new Set(markers)]
