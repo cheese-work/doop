@@ -99,35 +99,41 @@ runs the smaller run id goes first.
 
 ### The audited lift (`cd-deploy.yml` mode `lift`, S3b, C-10.6 and C-10.7)
 
-The only way from `armed:*` or `suspended:*` back to `clear:*`. Dispatch only, with `mode=lift` and one lift input, `decision_id`, the id of
-a Multica decision. It is a job of `cd-deploy.yml`, the one workflow runner group `c00-deploy` allows for doop, and no train job runs in this mode. No step is a human-typed command.
+The only way from `armed:*` or `suspended:*` back to `clear:*`. Dispatch only, with `mode=lift` and no other input;
+Cheese approves it with one native **Approve** click on the run (RC-273: GitHub environment protection, no Multica
+server or decision id). It is a job of `cd-deploy.yml`, the one workflow runner group `c00-deploy` allows for doop, and
+no train job runs in this mode. No step is a human-typed command.
 
-1. The dispatcher and the triggering login must both be in repo variable `DOOP_LIFT_DISPATCHERS` (checked first,
-   before any secret is read). The job runs only on `cheese/main`, in environment `doop-lift`, on the C00 runner,
-   in concurrency group `c00-deploy-doop`, and `c00.sh lift` takes the host lock. It holds no GitHub App or token:
-   the lift writes the host marker file directly.
-2. Under the lock it refuses unless **all** hold, and a refusal leaves the marker as it was:
-   - the decision is action `doop.deploy_lift` v1, `approved`, by `vars.DOOP_LIFT_APPROVER_ID` (Cheese), not
-     withdrawn, rejected, revoked or expired; unreadable or unknown is a refusal;
-   - its `marker_value` equals the marker that stands now, byte for byte, and its `repo` is `cheese-work/doop`;
+1. `lift-admit` (hosted) waits in environment `doop-lift` until its required reviewer approves the run, then
+   `node scripts/deploy-lift.mjs approve` reads the run's approvals back
+   (`GET /repos/{repo}/actions/runs/{run id}/approvals`, workflow token with `actions: read`) and refuses unless they
+   hold an approval of `doop-lift` by `vars.DOOP_LIFT_APPROVER` (default `congvc-dev`) and no rejection. An
+   environment that lost its reviewer therefore refuses instead of lifting unapproved. Only then does it run the busy
+   check (no older CD deploy run unfinished), so a lift that waited hours for the click is checked right before the
+   C00 job is queued, and while it waits it holds no C00 runner and no place in group `c00-deploy-doop`.
+2. `lift`: the dispatcher and the triggering login must both be in repo variable `DOOP_LIFT_DISPATCHERS` (checked
+   first). The job runs only on the default branch, on the C00 runner, in concurrency group `c00-deploy-doop`, and
+   `c00.sh lift` takes the host lock. It holds no GitHub App, secret or token: the lift writes the host marker file
+   directly.
+3. Under the lock it refuses unless **all** hold, and a refusal leaves the marker as it was:
+   - `lift-admit` read an approval back and handed its approver's login on;
+   - the marker that stands was written by a run older than this lift run, so the approval saw it (a suspension
+     written after the dispatch needs a new lift and a new approval);
    - migration quiescence is proven (C-8.8), `/healthz` answers 200, and the running digest and revision label read;
-   - the decision and the marker are read again immediately before the write and still hold (a marker that
-     changed, or a decision revoked, during the lift refuses).
-3. It writes `clear:<nonce>:<lift run id>`, reads it back, and records lifter, decision id, approver, health, digest,
-   revision and ICT times in the run summary and the `lift-evidence` artifact (`lift-evidence.json`, outcome
-   `lifted`, `refused` or `failed`; `failed` means the write could not be read back, so check the marker file on C00 by hand).
+   - the marker is read again immediately before the write and is still the one judged.
+4. It writes `clear:<nonce>:<lift run id>`, reads it back, and records lifter, approver, health, digest, revision and
+   ICT times in the run summary and the `lift-evidence` artifact (`lift-evidence.json`, outcome `lifted`, `refused`
+   or `failed`; `failed` means the write could not be read back, so check the marker file on C00 by hand).
    Two lifts at once serialize on the lock; the second finds the marker changed and is refused.
 
 The lift never reads or writes `DOOP_DEPLOY_TRAIN`: the train stays off until Cheese turns it on.
 
-| Where         | Name                                               | Value                                                                                  |
-| ------------- | -------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Environment   | `doop-lift`                                        | holds the secrets below; restrict deployment branches to `cheese/main`                 |
-| Env secret    | `DOOP_LIFT_DECISION_READ_TOKEN`                    | read-only token for `GET /api/decisions/{id}/state`                                    |
-| Env secret    | `DOOP_LIFT_MULTICA_SERVER_URL`, `..._WORKSPACE_ID` | the Multica server (tailnet only, so the C00 runner must reach it) and its workspace   |
-| Repo variable | `DOOP_LIFT_DISPATCHERS`                            | logins that may dispatch a lift                                                        |
-| Repo variable | `DOOP_LIFT_APPROVER_ID`                            | Cheese's Multica member id; the decision's approver must equal it                      |
-| Repo variable | `C00_DOOP_HEALTHZ_URL`                             | optional; default `http://127.0.0.1:4400/healthz` (what the app answers on C00 itself) |
+| Where         | Name                    | Value                                                                                                                      |
+| ------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Environment   | `doop-lift`             | **required reviewer `congvc-dev`** (prevent self-review off), deployment branches limited to the default branch; no secret |
+| Repo variable | `DOOP_LIFT_DISPATCHERS` | logins that may dispatch a lift                                                                                            |
+| Repo variable | `DOOP_LIFT_APPROVER`    | optional; default `congvc-dev`; the login whose `doop-lift` approval admits the lift                                       |
+| Repo variable | `C00_DOOP_HEALTHZ_URL`  | optional; default `http://127.0.0.1:4400/healthz` (what the app answers on C00 itself)                                     |
 
 ### First value on a host with no marker file
 
@@ -214,17 +220,18 @@ read-back values to CHE-2752.
 
 ## Watchers (S7, C-7)
 
-Two scheduled workflows watch D2. Both do nothing (a clean skip, exit 0) while `DOOP_DEPLOY_TRAIN` is not `on`, so
-they cost no alarm while the train is off, and both are scheduled from the merge of this slice, so they are seen
-running before the switch can turn on. The last successful D2 SHA has four states, never a guess:
-`known` (a SHA), `pending` (a D2 run under 3 h old is unfinished and may confirm any minute: only the SHA comparison waits: freshness still alarms at 90 min after the slot and live still needs a healthy `/healthz`), `none` (a proven first deployment: no D2 run exists, or every one was read and none confirmed) and
+One scheduled workflow watches D2, `cd-live-revision.yml`; the 15-minute freshness backup watcher (307
+of 338 runs red) and its X99 timer were removed by RC-273. It does nothing (a clean skip, exit 0) while
+`DOOP_DEPLOY_TRAIN` is not `on`, so it costs no alarm while the train is off, and it is scheduled from the merge of this
+slice, so it is seen running before the switch can turn on. The last successful D2 SHA has four states, never a guess:
+`known` (a SHA), `pending` (a D2 run under 3 h old is unfinished and may confirm any minute: only the SHA comparison waits: live still needs a healthy `/healthz`), `none` (a proven first deployment: no D2 run exists, or every one was read and none confirmed) and
 `unknown` (the history cannot be read). Where it comes from, in order:
 
 1. The deployment record. The `evidence` job of D2 (`permissions: deployments: write`, after the artifact upload) runs
    `node scripts/cd-watch.mjs record deploy-evidence.json` on a confirmed deploy: a GitHub deployment in environment
    `c00-doop` at the candidate SHA (description `... (D2 run <id>, confirmed <UTC time>)`, `auto_merge` and `production_environment` sent as
    JSON booleans), with a `success` status, read back before the step passes. A write that fails turns the D2 run red.
-   Neither artifact expiry nor any number of skipped D2 slots can lose it. The watchers read it with
+   Neither artifact expiry nor any number of skipped D2 slots can lose it. The watcher reads it with
    `deployments: read`. Deploys are ordered by their confirmation time, never by run ID: runs queue independently, so
    an older run can confirm after a newer one, and a run can be rerun days later. The record is not trusted alone: every
    D2 run whose last activity (`updated_at`, which a rerun moves) is not before the record's confirmation is checked,
@@ -239,36 +246,24 @@ running before the switch can turn on. The last successful D2 SHA has four state
 
 A D2 run whose `deploy` job was skipped never touched C00: with no evidence it is read as a clean skip, not `unknown`
 (CHE-9479). A run whose deploy job ran and left no evidence is still `unknown`.
-`unknown` fails visibly: the freshness watch alarms at once when a candidate exists, and the live watch fails. A
+`unknown` fails visibly: the live watch fails. A
 deployed candidate is never treated as overdue, and an unreachable `/healthz` never passes, because of missing history.
 The decisions are pure functions in `scripts/cd-watch.mjs`, tested in `tests/cdWatch.test.ts`.
 
-- `cd-freshness-watch.yml` (hosted; the X99 timer `watch-trigger/` every 15 min, backed by GitHub cron
-  `12,27,42,57 * * * *` and a finished `Image` run, RC-148): the newest D2 slot is at least 45 min old, a qualified
-  candidate (`pickCandidate`: the newest `cheese/main` commit with a successful D1 push run) differs from the last
-  successful D2 SHA, and no D2 run was created since the slot: one `workflow_dispatch` of `cd-deploy.yml` with
-  `mode=train`, `schedule_backup=true`, made with the workflow token (`github-actions[bot]`, the one actor D2 admits
-  for it). Once a D2 run exists there is no second dispatch. At 90 min with a candidate still ahead the run fails with
-  `::error::`, whether or not a D2 run exists (a skipped, suspended or forward-only run left C00 behind all the same).
-  With no D2 run since the slot, a late run (90 min or more) still sends the one dispatch as well as the alarm, so a
-  missed window does not wait for the next slot (CHE-10498).
-  A failed D1 run on `cheese/main` is rerun once (`gh run rerun --failed` while `run_attempt` is 1).
 - `cd-live-revision.yml` (on `cheese-x99-gate`, schedule only, `7,22,37,52 * * * *`): reads
   `https://$DOOP_C00_HOST/healthz` over the tailnet and fails when the revision is behind the last successful D2 SHA.
   Ahead is fine (a deploy whose evidence is not written yet); a diverged, missing, malformed or `unknown` revision
   fails. With a proven `none` (no successful D2 yet) there is no SHA to compare with, but `/healthz` must still answer
   `ok: true` with a 40-hex revision; with `unknown` it fails.
-- Advisory switch (RC-148): repo variable `DOOP_CD_WATCH_ALARM=off` turns both watchers' alarms into warnings and
-  green runs. It never stops the backup dispatch, the D1 rerun, the live evidence or the failure of an `unknown`
-  history. Unset, `on` or any other value keeps the alarms. Each run's job summary shows the trigger, train, switch
+- Advisory switch (RC-148): repo variable `DOOP_CD_WATCH_ALARM=off` turns the watcher's alarm into a warning and a
+  green run. It never stops the live evidence or the failure of an `unknown` history. Unset, `on` or any other value keeps the alarms. Each run's job summary shows the trigger, train, switch
   and result.
 - `/healthz` answers `{ ok, revision }`. `image.yml` passes `DOOP_REVISION=${{ github.sha }}` as a build arg; the
   `Dockerfile` writes it to `/app/REVISION` (last layer) and `server/revision.ts` reads it once at start. A build
   without the arg, or a dev run, reports `unknown`.
 
-Read-back before the switch: before `DOOP_DEPLOY_TRAIN` is set to `on`, each watcher shows a green scheduled run on
-the Actions page (`gh run list --workflow cd-freshness-watch.yml --event schedule`, and the same for
-`cd-live-revision.yml`) from after the merge of this slice. The live watcher reads the doop host from repo variable
+Read-back before the switch: before `DOOP_DEPLOY_TRAIN` is set to `on`, the watcher shows a green scheduled run on
+the Actions page (`gh run list --workflow cd-live-revision.yml --event schedule`) from after the merge of this slice. The live watcher reads the doop host from repo variable
 `DOOP_C00_HOST` (host name on C00's tailnet, no scheme, port allowed); when it is unset or blank it uses the default
 `c00Host` in `scripts/cd-watch.mjs` (`congvc-c00.taila6fa8a.ts.net:34443`, the doop port on C00). Set the variable only to override it.
 
@@ -282,7 +277,7 @@ the Actions page (`gh run list --workflow cd-freshness-watch.yml --event schedul
 | Repo variable | `C00_DOOP_PG_CONTAINER`   | optional; empty, `c00.sh` finds the compose project's `db` service                                                                                                                                                                       |
 | Repo variable | `C00_DEPLOY_AUTHORIZERS`  | extra logins, e.g. the agent-merge identity                                                                                                                                                                                              |
 | Repo variable | `DOOP_C00_HOST`           | optional override; default in `scripts/cd-watch.mjs` `c00Host`; read by `cd-live-revision.yml`                                                                                                                                           |
-| Repo variable | `DOOP_CD_WATCH_ALARM`     | optional advisory switch (RC-148); exactly `off` makes the freshness and live watchers' alarms warnings, unset or anything else keeps them; read by `cd-freshness-watch.yml` and `cd-live-revision.yml`                                  |
+| Repo variable | `DOOP_CD_WATCH_ALARM`     | optional advisory switch (RC-148); exactly `off` makes the live watcher's alarm a warning, unset or anything else keeps it; read by `cd-live-revision.yml`                                                                               |
 | Repo variable | `MAIN_RED_PAUSED`         | empty, or a reason to pause                                                                                                                                                                                                              |
 | Environment   | `c00-readback-delay`      | on `cheese-work/doop`, with a **15 minute wait timer** and no secret. Created by hand before the C-11 drill: GitHub creates a missing environment with no timer, and `c00.sh confirm` then refuses (delay not honoured)                  |
 | Marker dir    | `/var/lib/doop-deploy`    | on C00, owned by the runner's user, mode 0700 (set by hand, once); holds `deploy-marker` and the compat guard. Override with `C00_MARKER_FILE` or `C00_STATE_DIR` in the runner's env                                                    |

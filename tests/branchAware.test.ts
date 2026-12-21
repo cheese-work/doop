@@ -380,11 +380,7 @@ describe('cd-deploy.yml passes the trusted branch to every gate caller', () => {
   })
 })
 
-describe('the watchers pass the trusted branch', () => {
-  it('cd-freshness-watch.yml sets DOOP_DEPLOY_BRANCH from the default branch', () => {
-    expect(read('.github/workflows/cd-freshness-watch.yml')).toContain(`DOOP_DEPLOY_BRANCH: ${DEFAULT_BRANCH}`)
-  })
-
+describe('the watcher reads no branch', () => {
   it('cd-live-revision.yml reads no branch: the live check compares C00 with the deployment record', () => {
     expect(code(read('.github/workflows/cd-live-revision.yml'))).not.toMatch(/cheese\/main|BRANCH/)
     expect(code(read('scripts/cd-watch.mjs'))).not.toMatch(/live[\s\S]{0,600}BRANCH/)

@@ -25,7 +25,7 @@
 #   c00.sh lift       the C00 half of the lift job of cd-deploy.yml (CHE-5551, C-10.7): refuse while a compat guard holds, take the host
 #                     lock, prove migration quiescence, read the running digest, revision label and container
 #                     health, and run scripts/deploy-lift.mjs lift under the same lock with those facts. That script
-#                     decides, re-reads the decision and the marker right before the write, and writes `clear:*`.
+#                     decides, re-reads the marker right before the write, and writes `clear:*`.
 #                     Unproven quiescence does not stop here: the script is told and records the refusal.
 #   c00.sh preflight <paths list>   READ ONLY, takes no lock (CHE-9957, cd-preflight.yml): every entry of the list (the PR
 #                     head's deploy/cd/c00-paths.list, read as data) is under an allowed path prefix, the suspension marker

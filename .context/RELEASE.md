@@ -55,9 +55,10 @@ confirm, and written `suspended:*` (never clear) by recovery, drill and rollback
 the C00 runner; no GitHub App, token or repo variable takes part (CHE-9877). Setup and rules:
 [`deploy/cd/README.md`](../deploy/cd/README.md).
 
-Lifting a suspension is mode `lift` of `cd-deploy.yml` (S3b; the `lift` job, so the C00 runner group needs no second workflow entry): dispatch with `mode=lift` and the id of an approved Multica decision; it checks the
-decision against the standing marker, proves quiescence and health on C00, and writes `clear:*` with evidence.
-It never turns the train on.
+Lifting a suspension is mode `lift` of `cd-deploy.yml` (S3b; the `lift` job, so the C00 runner group needs no second workflow entry): dispatch with `mode=lift`, and Cheese approves
+the run with one native Approve click in GitHub environment `doop-lift` (RC-273; the approval is read back before the
+C00 job runs). It checks the marker predates the dispatch, proves quiescence and health on C00, and writes `clear:*`
+with evidence. It never turns the train on.
 
 ## Desktop app (Tauri: macOS DMG + Windows NSIS installer + Linux AppImage/.deb/.rpm)
 
