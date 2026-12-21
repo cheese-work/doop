@@ -1,42 +1,54 @@
 #!/bin/sh
-# Disposable Doop preview of this checkout, run by `multica env start preview` (.multica/environments.toml, RC-257).
+# Disposable Doop preview of this checkout's HEAD, run by `multica env start preview` (.multica/environments.toml, RC-257).
 #
-# - One instance per reserved port: its own empty database, assets and store under .preview/env-$MULTICA_PORT,
-#   wiped when it starts and when it stops. Never production data, never the permanent C00 dogfood.
-# - Production build of exactly this checkout's HEAD: /api/version (Settings footer) shows the commit.
-# - Listens on 127.0.0.1 only. The Multica daemon's tailnet bridge (RC-244) is what publishes it to other
-#   devices on the tailnet; this script opens nothing to the LAN or the internet.
+# - Exactly the committed HEAD: a clean `git archive` export, installed and built inside the instance. Uncommitted
+#   edits, the checkout's own dist/ and node_modules/, and every other preview's build never reach it.
+# - One instance per reserved port: its own source, build, empty database, assets and store under
+#   .preview/env-$MULTICA_PORT, wiped when it starts and when it stops. Never production data, never the permanent
+#   C00 dogfood.
+# - /healthz `revision` is the full commit SHA; /api/version (Settings footer) shows the same commit.
+# - Listens on 127.0.0.1 only. The Multica daemon's tailnet bridge (RC-244) is what publishes it to other devices on
+#   the tailnet; this script opens nothing to the LAN or the internet.
 set -eu
 
 : "${MULTICA_PORT:?set by multica env start}"
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DIR="$ROOT/.preview/env-$MULTICA_PORT"
+SRC="$DIR/src"
+RUN="$DIR/run"
 PORT_LOCAL="http://localhost:$MULTICA_PORT"
 
 # the daemon's PATH may not carry the toolchain a login shell would
 PATH="$HOME/.bun/bin:$HOME/.local/bin:$PATH"
 export PATH
-for tool in bun node git; do
+for tool in bun node git tar; do
   command -v "$tool" >/dev/null 2>&1 || {
     echo "preview: $tool not found on PATH ($PATH)" >&2
     exit 127
   }
 done
 
-cd "$ROOT"
 rm -rf "$DIR"
-mkdir -p "$DIR"
+mkdir -p "$SRC" "$RUN"
 cleanup() { rm -rf "$DIR"; }
 trap cleanup EXIT
 
-revision=$(git rev-parse HEAD)
+revision=$(git -C "$ROOT" rev-parse HEAD)
+commit_time=$(git -C "$ROOT" show -s --format=%cI "$revision")
 echo "preview: revision $revision"
-if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
-  echo "preview: WARNING uncommitted changes are included; the preview is not exactly $revision"
+if [ -n "$(git -C "$ROOT" status --porcelain)" ]; then
+  echo "preview: the checkout has uncommitted changes; they are NOT in this preview (commit them to preview them)"
 fi
 
+git -C "$ROOT" archive --format=tar "$revision" | tar -x -C "$SRC"
+cd "$SRC"
 bun install --frozen-lockfile
 VITE_POSTHOG_KEY= bun run build
+# the fork build stamp, computed once for this build where the revision has the script (RC-256)
+build_stamp=''
+if [ -f scripts/build-stamp.mjs ]; then
+  build_stamp=$(node scripts/build-stamp.mjs | sed -n 's/^build=//p')
+fi
 
 # The origin people open: the tailnet name the daemon's bridge serves (same port), else localhost.
 public_host=${DOOP_PREVIEW_PUBLIC_HOST:-}
@@ -55,8 +67,8 @@ fi
 echo "preview: origin $public"
 
 # the server keeps everything under its working directory's data/ and serves dist/ from there
-ln -s "$ROOT/dist" "$DIR/dist"
-cd "$DIR"
+ln -s "$SRC/dist" "$RUN/dist"
+cd "$RUN"
 
 secret=$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')
 env NODE_ENV=production \
@@ -67,10 +79,11 @@ env NODE_ENV=production \
   TRUSTED_ORIGINS="$origins" \
   BETTER_AUTH_SECRET="$secret" \
   DOOP_REVISION="$revision" \
-  DOOP_COMMIT_TIME="$(git -C "$ROOT" show -s --format=%cI HEAD)" \
+  DOOP_COMMIT_TIME="$commit_time" \
+  DOOP_BUILD="$build_stamp" \
   POSTHOG_KEY='' \
   VITE_POSTHOG_KEY='' \
-  "$ROOT/node_modules/.bin/tsx" "$ROOT/server/index.ts" &
+  "$SRC/node_modules/.bin/tsx" "$SRC/server/index.ts" &
 server=$!
 # stopping the environment signals the whole process group; wait for the server, then the EXIT trap wipes the data
 trap 'kill -TERM "$server" 2>/dev/null || true' TERM INT HUP

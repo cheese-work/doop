@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { readRevision } from '../server/revision.ts'
 import { startServer, type Server } from './harness.ts'
 
 /* RC-257: every Doop change gets a disposable preview, declared for Multica in .multica/environments.toml and
@@ -42,6 +43,13 @@ describe('scripts/preview-env.sh', () => {
     expect(script).not.toMatch(/echo[^\n]*BETTER_AUTH_SECRET/)
   })
 
+  it('builds a clean export of HEAD per instance, so uncommitted edits and other builds never reach it', () => {
+    expect(script).toMatch(/git -C "\$ROOT" archive --format=tar "\$revision"/)
+    expect(script).not.toMatch(/"\$ROOT\/dist"/)
+    expect(script).not.toMatch(/"\$ROOT\/node_modules/)
+    expect(script).toMatch(/DOOP_REVISION="\$revision"/)
+  })
+
   it('keeps instance data out of git', () => {
     expect(read('.gitignore')).toMatch(/^\/\.preview\/$/m)
   })
@@ -65,11 +73,31 @@ function connects(host: string, port: number): Promise<boolean> {
   })
 }
 
-describe('HOST', () => {
+const SHA = 'e'.repeat(40)
+
+describe('readRevision fallback', () => {
+  const missing = '/nonexistent/doop-revision'
+
+  it('uses the stamped DOOP_REVISION when there is no image REVISION file', () => {
+    expect(readRevision(missing, SHA)).toBe(SHA)
+  })
+
+  it('still says unknown for a missing or malformed stamp', () => {
+    expect(readRevision(missing, '')).toBe('unknown')
+    expect(readRevision(missing, SHA.slice(0, 8))).toBe('unknown')
+  })
+})
+
+describe('the preview server (HOST, DOOP_REVISION)', () => {
   let server: Server
   beforeAll(async () => {
-    server = await startServer({ HOST: '127.0.0.1' })
+    server = await startServer({ HOST: '127.0.0.1', DOOP_REVISION: SHA })
   }, 120_000)
+
+  it('reports the full stamped revision on /healthz', async () => {
+    const res = await fetch(`http://127.0.0.1:${server.port}/healthz`)
+    expect(((await res.json()) as { revision: string }).revision).toBe(SHA)
+  })
   afterAll(() => server?.stop())
 
   it('answers on loopback', async () => {
