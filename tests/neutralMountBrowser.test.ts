@@ -1208,6 +1208,9 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
   it.each([
     ['in from 100%', 1, 2.25, 450],
     ['back to 100%', 1.1, 1, 785],
+    /* RC-52 P1: the last crop starts 248 px down the frame (its top is off the stage), so a stale cropped picture shown at
+       the uncropped layout is 248 px off */
+    ['back to 100% from a crop off the frame top', 1.25, 1, 600],
   ])('RC-93: the picture never moves under the frame on the way %s', async (_label, from, to, atY) => {
     snapshotPng = await opaquePng(375, 810)
     await openMount('viewportCrop', { width: 375, height: 810 }, '&canvas=1&responsive=1')
@@ -1266,6 +1269,31 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
     ).toEqual([])
     expect(last.off).toBeLessThanOrEqual(3)
     expect(last.inside).toBeGreaterThan(last.area * 0.9)
+  })
+
+  /* RC-52 P1: the real Compose mount draws a clear on its old canvas in an animation frame, then resizes the canvas and
+     redraws in its resize callback, with no animation frame after it. The layout must still leave the crop as soon as
+     that picture is there, not at the CROP_HANDOVER_MAX_MS fallback. */
+  it('RC-52: back at 100%, the layout leaves the crop when a mount redraws in its resize callback', async () => {
+    snapshotPng = await opaquePng(375, 810)
+    await openMount('viewportCrop', { width: 375, height: 810 }, '&canvas=1&responsive=1&syncresize=1')
+    const zoom = (z: number) =>
+      page.evaluate((zz) => window.mountHarness.setViewport(700 - 575 * zz, 600 - 790 * zz, zz), z)
+    const cropAttr = () =>
+      page.$eval('[data-testid="neutral-extension-mount"]', (el) => el.getAttribute('data-mount-crop'))
+    await zoom(1.25)
+    await page.waitForFunction(
+      () => document.querySelector('[data-testid="neutral-extension-mount"]')?.hasAttribute('data-mount-crop'),
+      { timeout: 5000 },
+    )
+    await new Promise((r) => setTimeout(r, 400))
+    const t0 = Date.now()
+    await zoom(1)
+    while ((await cropAttr()) !== null && Date.now() - t0 < 2000) await new Promise((r) => setTimeout(r, 20))
+    const elapsed = Date.now() - t0
+    expect(await cropAttr()).toBeNull()
+    /* the hook waits 30 ms for the camera, then one mount frame and the resize: far below the 1 s fallback */
+    expect(elapsed, `layout left the crop after ${elapsed} ms`).toBeLessThan(600)
   })
 
   it.each([

@@ -1639,9 +1639,21 @@ describe('RC-52 crop hand-over: the layout moves in the mount frame that draws t
     posted.length = 0
     setMountViewportCrop('m', null)
     expect(posted).toHaveLength(1)
-    /* RC-93: a clear moves the layout when the mount receives it, before the mount's next frame lays out uncropped */
+    /* RC-52 P1: a clear sizes the iframe to the frame at once (pendingClear), but the layout keeps the old crop's place
+       until a mount frame draws the clear on a canvas at its window size: the old picture never shows uncropped */
+    expect(state().pendingClear).toBe(true)
     for (const data of posted.splice(0)) for (const fn of listeners) fn({ data })
+    expect(state().appliedCrop).not.toBeNull()
+    Object.assign(w, { innerWidth: 375, innerHeight: 810 })
+    w.requestAnimationFrame(() => {})
+    for (const cb of callbacks.splice(0)) cb(0)
+    expect(state().appliedCrop).not.toBeNull()
+    canvas.width = 375
+    canvas.height = 810
+    w.requestAnimationFrame(() => {})
+    for (const cb of callbacks.splice(0)) cb(0)
     expect(state().appliedCrop).toBeNull()
     expect(state().pendingCrop).toBeNull()
+    expect(state().pendingClear).toBe(false)
   })
 })
