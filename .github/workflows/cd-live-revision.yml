@@ -10,7 +10,8 @@ name: CD live revision
 # The host is repo variable DOOP_C00_HOST, or the default in `scripts/cd-watch.mjs` (`c00Host`) when it is unset.
 #
 # Read only: no deploy secret, no build, no write to C00. Schedule only. It does nothing while repo variable
-# DOOP_DEPLOY_TRAIN is not `on`.
+# DOOP_DEPLOY_TRAIN is not `on`. Repo variable DOOP_CD_WATCH_ALARM=off makes a failed check a warning and the run green
+# (RC-148); the evidence is still uploaded. Unset or any other value keeps the failure. The job summary shows the states.
 on:
   schedule:
     - cron: '7,22,37,52 * * * *'
@@ -38,6 +39,7 @@ jobs:
           REPO: ${{ github.repository }}
           DOOP_DEPLOY_TRAIN: ${{ vars.DOOP_DEPLOY_TRAIN }}
           DOOP_C00_HOST: ${{ vars.DOOP_C00_HOST }}
+          DOOP_CD_WATCH_ALARM: ${{ vars.DOOP_CD_WATCH_ALARM }}
           LIVE_EVIDENCE_OUT: live-evidence.json
         run: node scripts/cd-watch.mjs live
       # The freshness watcher reads this to tell whether a quiet slot is delivered (S2). Uploaded even when the check fails.

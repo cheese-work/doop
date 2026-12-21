@@ -31,6 +31,7 @@ import {
   setMountEnv,
   setMountPlayback,
   setMountProp,
+  resetMountProp,
   startMountInlineTextEdit,
   toggleMountStackItem,
   updateMountInlineTextEdit,
@@ -481,6 +482,22 @@ describe('store + bridge', () => {
     expect(refusal).toMatchObject({ ownership: 'SHARED_TOKEN', usedInCount: 9 })
     expect(post).toHaveBeenCalledTimes(1)
     expect(useStore.getState().mountFrames.f1!.refusal).toMatchObject({ nodeId: 'shared' })
+  })
+
+  it('refuses a Design edit or reset from a view-only visitor without reaching the mount (RC-195)', () => {
+    applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [node()] })
+    const canvas = useStore.getState().canvas
+    useStore.setState({ canvas: { ...canvas!, role: 'view' } } as never)
+    const refusal = setMountProp('f1', 'n1', 'padding', 12)
+    expect(refusal).toMatchObject({ nodeId: 'n1', key: 'padding', reason: expect.stringMatching(/view only/i) })
+    expect(isOwnershipRefusal(refusal!)).toBe(false)
+    expect(resetMountProp('f1', 'n1', 'padding')).toBe(false)
+    expect(post).not.toHaveBeenCalled()
+    expect(useStore.getState().mountFrames.f1!.refusal).toMatchObject({ nodeId: 'n1', key: 'padding' })
+    useStore.setState({ canvas })
+    expect(setMountProp('f1', 'n1', 'padding', 12)).toBeNull()
+    expect(resetMountProp('f1', 'n1', 'padding')).toBe(true)
+    expect(post).toHaveBeenCalledTimes(2)
   })
 
   it('allows only an explicitly unlocked shared component, while keeping read-only props locked', () => {
@@ -1639,9 +1656,21 @@ describe('RC-52 crop hand-over: the layout moves in the mount frame that draws t
     posted.length = 0
     setMountViewportCrop('m', null)
     expect(posted).toHaveLength(1)
-    /* RC-93: a clear moves the layout when the mount receives it, before the mount's next frame lays out uncropped */
+    /* RC-52 P1: a clear sizes the iframe to the frame at once (pendingClear), but the layout keeps the old crop's place
+       until a mount frame draws the clear on a canvas at its window size: the old picture never shows uncropped */
+    expect(state().pendingClear).toBe(true)
     for (const data of posted.splice(0)) for (const fn of listeners) fn({ data })
+    expect(state().appliedCrop).not.toBeNull()
+    Object.assign(w, { innerWidth: 375, innerHeight: 810 })
+    w.requestAnimationFrame(() => {})
+    for (const cb of callbacks.splice(0)) cb(0)
+    expect(state().appliedCrop).not.toBeNull()
+    canvas.width = 375
+    canvas.height = 810
+    w.requestAnimationFrame(() => {})
+    for (const cb of callbacks.splice(0)) cb(0)
     expect(state().appliedCrop).toBeNull()
     expect(state().pendingCrop).toBeNull()
+    expect(state().pendingClear).toBe(false)
   })
 })

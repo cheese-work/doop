@@ -10,7 +10,7 @@ import { MOUNT_META_NAME, detectMountUrl } from '../../shared/mountApps'
 import { MAX_MOUNT_SESSION_CHARS } from '../../shared/mountSession'
 import type { LayerNode } from './layers'
 import { flushSync } from 'react-dom'
-import { useStore } from './store'
+import { canEditOpenCanvas, useStore } from './store'
 import { mountDraftKey, useMountDrafts } from './mountDrafts'
 import { sameMountViewportCrop } from './mountViewportCrop'
 
@@ -274,6 +274,9 @@ export interface MountFrameState {
   appliedCrop: MountViewportCrop | null
   /** crop posted and not drawn yet: iframe already has room for it outside the wrapper clip */
   pendingCrop: MountViewportCrop | null
+  /** a clear is posted and not drawn yet: the iframe takes the frame's size (the mount lays the uncropped screen out at
+      its window size, RC-93) while the wrapper keeps `appliedCrop`'s place and scale over the old picture (RC-52) */
+  pendingClear?: boolean
   /** the controller wants this frame cropped but the 48 MP budget has no room: the frame falls back to server tiles */
   cropDenied: boolean
   /**
@@ -1307,7 +1310,7 @@ function postCrop(frameId: string, rec: CropRecord, crop: MountViewportCrop | nu
   if (watched) handOverCrop(frameId, crop, false)
   else {
     dropHandover(frameId)
-    useStore.getState().patchMountFrame(frameId, { appliedCrop: crop, pendingCrop: null })
+    useStore.getState().patchMountFrame(frameId, { appliedCrop: crop, pendingCrop: null, pendingClear: false })
   }
   return true
 }
@@ -1403,6 +1406,9 @@ function flushResizedCrop(frameId: string, h: CropHandover) {
 function onMountCanvasChange(frameId: string) {
   canvasSyncCallbacks.get(frameId)?.()
   const h = handovers.get(frameId)
+  /* a mount may resize its canvas and redraw in its resize callback, with no animation frame after it
+     (RC-52 P1): its clear is on screen once the canvas has the window's size */
+  if (h?.received === null) settleHandover(frameId)
   if (!h?.awaitResize || !h.posted) return
   const win = windows.get(frameId) as WatchedWindow | undefined
   const { bufW, bufH } = computeCanvasScaleCompensation(win, win?.[WATCH]?.canvas)
@@ -1427,8 +1433,6 @@ function watchMountFrames(frameId: string): boolean {
       const h =
         d?.protocol === MOUNT_PROTOCOL && d.type === 'host:setViewportCrop' ? handovers.get(entry.frameId) : null
       if (h) h.received = d!.crop ?? null
-      /* a clear lays the mount out at its window size: the frame takes its own size now, before the mount's next frame */
-      if (h?.posted === null) settleHandover(entry.frameId)
     })
     win.requestAnimationFrame = (callback: FrameRequestCallback) =>
       raf.call(win, (time: number) => {
@@ -1461,7 +1465,8 @@ function handOverCrop(frameId: string, crop: MountViewportCrop | null, awaitResi
   if (prev) clearHandoverTimers(prev)
   if (!st || (!prev && sameMountViewportCrop(st.appliedCrop, crop))) {
     handovers.delete(frameId)
-    if (st?.pendingCrop) useStore.getState().patchMountFrame(frameId, { pendingCrop: null })
+    if (st?.pendingCrop || st?.pendingClear)
+      useStore.getState().patchMountFrame(frameId, { pendingCrop: null, pendingClear: false })
     return
   }
   const h: CropHandover = {
@@ -1472,22 +1477,33 @@ function handOverCrop(frameId: string, crop: MountViewportCrop | null, awaitResi
     timer: setTimeout(() => {
       if (handovers.get(frameId) !== h) return
       dropHandover(frameId)
-      useStore.getState().patchMountFrame(frameId, { appliedCrop: h.posted, pendingCrop: null })
+      useStore.getState().patchMountFrame(frameId, { appliedCrop: h.posted, pendingCrop: null, pendingClear: false })
     }, CROP_HANDOVER_MAX_MS),
   }
   if (awaitResize) h.resizeTimer = setTimeout(() => flushResizedCrop(frameId, h), CROP_RESIZE_WAIT_MS)
   handovers.set(frameId, h)
-  useStore.getState().patchMountFrame(frameId, { pendingCrop: crop })
+  useStore.getState().patchMountFrame(frameId, { pendingCrop: crop, pendingClear: crop === null })
+}
+
+/** The mount's canvas backing buffer has its window's size (true when there is no canvas to wait for). */
+function canvasAtWindowSize(frameId: string): boolean {
+  const win = windows.get(frameId) as WatchedWindow | undefined
+  const { canvas, bufW, bufH } = computeCanvasScaleCompensation(win, win?.[WATCH]?.canvas)
+  if (!win || !canvas || bufW <= 0 || bufH <= 0) return true
+  return Math.abs(bufW - win.innerWidth) <= 1 && Math.abs(bufH - win.innerHeight) <= 1
 }
 
 function settleHandover(frameId: string) {
   const h = handovers.get(frameId)
   if (!h || h.received === undefined) return
+  /* a clear is drawn at the mount's window size: until its canvas has that size, the picture is still the old crop's,
+     so the frame keeps the crop's place (RC-52 P1: moving at once showed it shifted by the crop's x/y) */
+  if (h.received === null && !canvasAtWindowSize(frameId)) return
   const drawn = h.received
   h.received = undefined
   const done = !h.awaitResize && sameMountViewportCrop(drawn, h.posted)
   if (done) dropHandover(frameId)
-  const patch = done ? { appliedCrop: drawn, pendingCrop: null } : { appliedCrop: drawn }
+  const patch = done ? { appliedCrop: drawn, pendingCrop: null, pendingClear: false } : { appliedCrop: drawn }
   /* committed in this task, so the layout and the mount's picture reach the screen together */
   flushSync(() => useStore.getState().patchMountFrame(frameId, patch))
 }
@@ -1598,7 +1614,7 @@ function resetCropController(frameId: string) {
   const hadHandover = handovers.has(frameId)
   dropHandover(frameId)
   if (hadCrop || hadHandover) {
-    useStore.getState().patchMountFrame(frameId, { appliedCrop: null, pendingCrop: null })
+    useStore.getState().patchMountFrame(frameId, { appliedCrop: null, pendingCrop: null, pendingClear: false })
     if (hadCrop) reconcileCrops()
   }
 }
@@ -1648,7 +1664,10 @@ export function sendToMount(frameId: string, msg: HostToMount): boolean {
   return true
 }
 
-/** Edit one property. Fails closed: a node that is not LOCAL or a read-only prop never reaches the mount. */
+/** Why a visitor without edit access cannot preview a change (RC-195): a field hint, not the shared-node banner. */
+export const VIEW_ONLY_REASON = 'View only: ask for edit access to preview changes here'
+
+/** Edit one property. Fails closed: a view-only visitor, a node that is not LOCAL or a read-only prop never reaches the mount. */
 export function setMountProp(
   frameId: string,
   nodeId: string,
@@ -1660,7 +1679,9 @@ export function setMountProp(
   const node = st ? findMountNode(st.nodes, nodeId) : null
   if (!node) return null
   const shared = sharedEditComponent(st, node)
-  const refusal = mountEditRefusal(node, key, shared ?? allowShared)
+  const refusal = canEditOpenCanvas(useStore.getState())
+    ? mountEditRefusal(node, key, shared ?? allowShared)
+    : { nodeId, key, ownership: node.ownership, usedInCount: node.usedInCount, reason: VIEW_ONLY_REASON }
   if (refusal) {
     useStore.getState().patchMountFrame(frameId, { refusal })
     return refusal
@@ -1726,8 +1747,9 @@ export function mountFrameHtml(url: string): string {
   return `<!doctype html><html><head><meta name="${MOUNT_META_NAME}" content="${url}"></head><body></body></html>`
 }
 
-/** Drop a live override of one prop (or of the whole node). */
+/** Drop a live override of one prop (or of the whole node). A view-only visitor has none to drop. */
 export function resetMountProp(frameId: string, nodeId: string, key?: string): boolean {
+  if (!canEditOpenCanvas(useStore.getState())) return false
   return sendToMount(frameId, { type: 'host:reset', nodeId, ...(key ? { key } : {}) })
 }
 
@@ -2029,6 +2051,7 @@ export function resetMountForReload(frameId: string, patch: Partial<MountFrameSt
     ...patch,
     appliedCrop: null,
     pendingCrop: null,
+    pendingClear: false,
     cropDenied: false,
     ready: false,
     revision: -1,
