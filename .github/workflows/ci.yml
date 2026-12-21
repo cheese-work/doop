@@ -72,8 +72,11 @@ jobs:
     permissions:
       contents: read
     steps:
+      # The base, not the PR merge tree: git reads .gitattributes from the work tree, and a PR's `-diff` would
+      # turn its production lines into uncounted binary entries.
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
       - name: Production line budget
         env:
@@ -83,6 +86,10 @@ jobs:
           set -euo pipefail
           work="$RUNNER_TEMP/loc-budget"
           mkdir -p "$work"
+          if [ "$(git rev-parse HEAD)" != "$BASE_SHA" ]; then
+            echo "FAIL: the workspace $(git rev-parse HEAD) is not the PR base $BASE_SHA" >&2
+            exit 1
+          fi
           git fetch --no-tags --quiet origin "$BASE_SHA" "$HEAD_SHA"
           if ! git cat-file -e "$BASE_SHA:scripts/ci/loc-budget.mjs" 2>/dev/null; then
             echo "FAIL: base $BASE_SHA has no trusted scripts/ci/loc-budget.mjs" >&2

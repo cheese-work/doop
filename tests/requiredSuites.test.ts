@@ -96,7 +96,7 @@ const ci = parseYaml(readFileSync('.github/workflows/ci.yml', 'utf8')) as {
       if?: string
       env?: Record<string, string>
       strategy?: { matrix: { shard: number[] } }
-      steps: Array<{ name?: string; run?: string }>
+      steps: Array<{ name?: string; run?: string; uses?: string; with?: Record<string, unknown> }>
     }
   >
 }
@@ -116,6 +116,12 @@ describe('ci.yml wiring (RC-168)', () => {
     expect(JSON.stringify(job.steps)).not.toMatch(/bun (install|run)|setup-bun/)
   })
 
+  it('checks out the PR base for the budget, so PR .gitattributes cannot shape the diff', () => {
+    const checkout = ci.jobs['loc-budget']!.steps.find((s) => s.uses?.startsWith('actions/checkout'))
+    expect(checkout?.with?.ref).toBe('${{ github.event.pull_request.base.sha }}')
+    expect(stepRun('loc-budget', 'Production line budget')).toContain('"$(git rev-parse HEAD)" != "$BASE_SHA"')
+  })
+
   it('reports every shard and checks the required suites against the matrix size', () => {
     const shards = ci.jobs.test!.strategy!.matrix.shard
     expect(JSON.stringify(ci.jobs.test!.steps)).toContain('--reporter=json')
@@ -130,7 +136,15 @@ describe('ci.yml production line budget step, run as written (RC-168)', () => {
   const git = (cwd: string, ...args: string[]) =>
     execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' }).trim()
 
-  function runBudget(lines: number, withChecker = true) {
+  /* the job's own actions/checkout step: its `ref`, else the PR tree (the merge commit; the head stands in here) */
+  function checkoutTarget(base: string, head: string) {
+    const ref = ci.jobs['loc-budget']!.steps.find((s) => s.uses?.startsWith('actions/checkout'))?.with?.ref
+    if (ref === undefined) return head
+    if (ref === '${{ github.event.pull_request.base.sha }}') return base
+    throw new Error(`unexpected checkout ref ${String(ref)}`)
+  }
+
+  function runBudget(lines: number, { withChecker = true, attributes = '', checkout = checkoutTarget } = {}) {
     dir = mkdtempSync(join(tmpdir(), 'loc-budget-ci-'))
     const origin = join(dir, 'origin.git')
     const work = join(dir, 'work')
@@ -151,13 +165,16 @@ describe('ci.yml production line budget step, run as written (RC-168)', () => {
     )
     mkdirSync(join(work, 'tests'))
     writeFileSync(join(work, 'tests/feature.test.ts'), 'x\n'.repeat(500))
+    if (attributes) writeFileSync(join(work, '.gitattributes'), attributes)
     git(work, 'add', '-A')
     git(work, 'commit', '-qm', 'head')
     git(work, 'push', '-q', 'origin', 'HEAD:refs/heads/pr')
+    const head = git(work, 'rev-parse', 'HEAD')
+    git(work, 'checkout', '-q', '--detach', checkout(base, head))
     const env = {
       ...process.env,
       BASE_SHA: base,
-      HEAD_SHA: git(work, 'rev-parse', 'HEAD'),
+      HEAD_SHA: head,
       RUNNER_TEMP: dir,
       GITHUB_STEP_SUMMARY: join(dir, 'summary.md'),
     }
@@ -176,8 +193,24 @@ describe('ci.yml production line budget step, run as written (RC-168)', () => {
     expect([fail.status, fail.stdout]).toEqual([1, expect.stringContaining('FAIL (301/300 prod LOC)')])
   })
 
+  it('still counts lines the PR marks -diff in .gitattributes, with a 300-line control', () => {
+    /* the one-line .gitattributes counts too: 301 + 1 fails, 299 + 1 sits on the limit */
+    const attributes = 'src/*.ts -diff\n'
+    const fail = runBudget(301, { attributes })
+    expect([fail.status, fail.stdout]).toEqual([1, expect.stringContaining('FAIL (302/300 prod LOC)')])
+    rmSync(dir, { recursive: true, force: true })
+    const pass = runBudget(299, { attributes })
+    expect([pass.status, pass.stdout]).toEqual([0, expect.stringContaining('PASS (300/300 prod LOC)')])
+  })
+
+  it('fails closed when the workspace is not the PR base', () => {
+    const res = runBudget(1, { checkout: (_base, head) => head })
+    expect(res.status).toBe(1)
+    expect(res.stderr).toContain('is not the PR base')
+  })
+
   it('fails closed when the base has no trusted checker', () => {
-    const res = runBudget(1, false)
+    const res = runBudget(1, { withChecker: false })
     expect(res.status).toBe(1)
     expect(res.stderr).toContain('no trusted scripts/ci/loc-budget.mjs')
   })
