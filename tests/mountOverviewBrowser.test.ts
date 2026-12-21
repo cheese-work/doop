@@ -92,6 +92,22 @@ describe.skipIf(!findBrowserPath())('RC-290 a journey of 25 mounted screens', ()
     expect(seen.maxIframes).toBeLessThanOrEqual(PREVIEW_BOOTS)
   }, 100_000)
 
+  it('a lost capture whose frame is culled before its retry is asked again, not marked missing', async () => {
+    /* ReviewMan P2 on RC-290 @ afe031e3: the retry ran with no page and marked the frame "Preview did not load" */
+    const frames = journeyFrames(4, (screen) =>
+      fixtureUrl(`neutralMountPage.html?screen=${screen}${screen === 'Home' ? '&dropsnap=1' : ''}`),
+    )
+    await showCanvasPage(page, frames)
+    const opening = await page.evaluate(() => window.canvasPageHarness.viewport())
+    /* the lost capture has gone out: move the camera far away so every frame is culled before its retry */
+    await page.waitForFunction(() => sessionStorage.getItem('dropsnap:Home') === '1', { timeout: 30_000 })
+    await page.evaluate(() => window.canvasPageHarness.setViewport(-1e6, -1e6, 0.12))
+    await new Promise((r) => setTimeout(r, 10_000))
+    await page.evaluate((v) => window.canvasPageHarness.setViewport(v.x, v.y, v.zoom), opening)
+    await settled(page, 30_000)
+    expect((await surfaces(page)).filter((x) => x.state !== 'picture').map((x) => x.id)).toEqual([])
+  }, 60_000)
+
   it('select-all at the opening zoom keeps the live pages within the cap', async () => {
     await showCanvasPage(page, journeyFrames(25, fake))
     await settled(page)

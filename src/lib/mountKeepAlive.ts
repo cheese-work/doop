@@ -7,7 +7,7 @@
  * recently hidden. Past that cap the oldest is released, and the last snapshot taken when it was
  * hidden stands in for it until its page has loaded again.
  */
-import { sendToMount, requestMountSnapshot, setMountPlayback } from './neutralMountBridge'
+import { hasMountWindow, sendToMount, requestMountSnapshot, setMountPlayback } from './neutralMountBridge'
 import { useStore } from './store'
 
 /** The most hidden mount frames that keep a live iframe at once. */
@@ -153,16 +153,23 @@ export function captureMountSnapshot(frameId: string, retry = 0): void {
         setMountSnapshot(frameId, png, key)
         return
       }
-      if (key !== mountSnapshotKey(frameId) || getMountSnapshotUrl(frameId)) return
-      /* RC-290: a page that answers with no picture must not hold its picture slot: a few tries per revision, then it
-         is marked, which frees the slot for the next frame; a new build tries again */
-      if (retry < SNAPSHOT_RETRIES) setTimeout(() => captureMountSnapshot(frameId, retry + 1), SNAPSHOT_RETRY_MS)
-      else markMountMissing(frameId, 'nopicture')
+      /* RC-290: only a failure of this revision's page while it is still up and ready counts: one culled or rebuilt
+         meanwhile is asked again when it is next ready */
+      if (!answering(frameId, key) || getMountSnapshotUrl(frameId)) return
+      /* a page that answers with no picture must not hold its picture slot: a few tries per revision, then it is
+         marked, which frees the slot for the next frame; a new build tries again */
+      if (retry >= SNAPSHOT_RETRIES) markMountMissing(frameId, 'nopicture')
+      else
+        setTimeout(() => {
+          if (answering(frameId, key)) captureMountSnapshot(frameId, retry + 1)
+        }, SNAPSHOT_RETRY_MS)
     })
 }
 
 const SNAPSHOT_RETRIES = 1
 const SNAPSHOT_RETRY_MS = 1_000
+const answering = (frameId: string, key: string) =>
+  key === mountSnapshotKey(frameId) && hasMountWindow(frameId) && !!useStore.getState().mountFrames[frameId]?.ready
 
 /* ---- hide / show ---- */
 
