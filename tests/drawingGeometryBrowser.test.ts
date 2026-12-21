@@ -301,6 +301,51 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
       ])
   })
 
+  it('drops a layer where it was let go when its frame answers the press after the release (RC-258)', async () => {
+    const source: Frame = {
+      id: 'stacked',
+      updatedBy: 'User',
+      canvasId: 'c',
+      pageId: 'first',
+      name: 'Stacked',
+      x: 20,
+      y: 20,
+      width: 400,
+      height: 300,
+      createdAt: 0,
+      updatedAt: 0,
+      html: `<div style="position:relative;z-index:10"><div id="front" data-doop-drawing="rectangle" style="position:fixed;left:60px;top:60px;width:100px;height:100px;background:red"></div></div>
+      <div id="back" data-doop-drawing="rectangle" style="position:fixed;left:60px;top:60px;width:100px;height:100px;background:blue;z-index:5"></div>`,
+    }
+    await seedFrames([source])
+    const front = await visibleDrawing('Stacked', '#front')
+    /* a loaded runner: the frame names the pressed layer only once the
+       button is up, so no preview step ever moved it before the drop */
+    await page.evaluate(() => (window.heldMoveHits = []))
+    await drag([front.x + 30, front.y + 30], [front.x + 70, front.y + 50])
+    await page.waitForFunction(() => !!window.heldMoveHits?.length)
+    await page.evaluate(() => {
+      const held = window.heldMoveHits ?? []
+      window.heldMoveHits = null
+      for (const event of held)
+        window.dispatchEvent(new MessageEvent('message', { data: event.data, source: event.source }))
+    })
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const doc = new DOMParser().parseFromString(window.drawingHarness.state().frames[0]!.html, 'text/html')
+          return ['front', 'back'].map((id) => {
+            const el = doc.getElementById(id)!
+            return [el.style.left, el.style.top]
+          })
+        }),
+      )
+      .toEqual([
+        ['80px', '70px'],
+        ['60px', '60px'],
+      ])
+  })
+
   it.each([false, true])('handles a drag that ends before its iframe hit test returns (cancel: %s)', async (cancel) => {
     const source: Frame = {
       id: 'slow',
