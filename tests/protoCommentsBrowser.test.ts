@@ -271,79 +271,169 @@ describe.skipIf(!findBrowserPath())('prototype player comments', { timeout: 30_0
     await composer()
   })
 
-  it('takes a click the screen itself gets while a comment is placed as the anchor, and plays again after', async () => {
-    await play(canvasWith([HOME, DETAIL]), 'home')
-    const home = await screen('home')
-    await home.waitForSelector('#go')
-    await (await page.waitForSelector('[data-proto-comment-add]'))!.click()
-    await page.waitForSelector('[data-proto-comment-shield]')
-    /* a fast click routed to the screen under the shield */
-    await home.$eval('#go', (el) => (el as HTMLElement).click())
-    await composer()
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    expect(await current()).toBe('HOME')
-    expect(await page.$('[data-proto-comment-shield]')).toBeNull()
-    await page.keyboard.press('Escape')
-    await page.waitForFunction(() => !document.querySelector('[data-proto-comments] textarea'))
-    await clickUntil(home, '#go', async () => (await current()) === 'DETAIL')
-  })
-
-  it('places on a native control the screen gets past the shield: no toggle, no action, exactly one composer', async () => {
-    const form = htmlFrame(
-      'form',
-      `<button id="go" data-doop-on="click" data-doop-action="navigate:detail">Pay</button>
-       <input id="agree" type="checkbox" style="position:absolute;left:200px;top:100px;width:40px;height:40px;margin:0">`,
+  /* a form whose native controls act without the prototype runtime: Pay (a prototype action) and a checkbox */
+  const FORM = htmlFrame(
+    'form',
+    `<button id="go" data-doop-on="click" data-doop-action="navigate:detail">Pay</button>
+     <input id="agree" type="checkbox" style="position:absolute;left:200px;top:100px;width:40px;height:40px;margin:0">`,
+  )
+  /* A screen that has not yet heard that a comment is being placed, the slowest a real frame can be: once the
+     player's switch has reached it, `unhear` plays the screen on again as before, and `hear` delivers the switch again */
+  const recordSwitches = (frame: PuppeteerFrame) =>
+    frame.evaluate(() => {
+      window.addEventListener('message', (ev) => {
+        if (ev.isTrusted && (ev.data as { type?: string } | null)?.type === 'doop:proto')
+          (window as unknown as { lastSwitch: unknown }).lastSwitch = ev.data
+      })
+    })
+  const unhear = async (frame: PuppeteerFrame) => {
+    await frame.waitForFunction(() => (window as unknown as { lastSwitch?: { on: boolean } }).lastSwitch?.on === false)
+    await frame.evaluate(() =>
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'doop:proto', on: true }, source: parent })),
     )
-    await play(canvasWith([form, DETAIL]), 'form')
+  }
+  const hear = (frame: PuppeteerFrame) =>
+    frame.evaluate(() =>
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: (window as unknown as { lastSwitch: unknown }).lastSwitch,
+          source: parent,
+        }),
+      ),
+    )
+  async function playForm() {
+    await play(canvasWith([FORM, DETAIL]), 'form')
     const content = await screen('form')
     await content.waitForSelector('#agree')
     const box = (await (await page.$('iframe[data-doop-proto-frame="form"]'))!.boundingBox())!
     const scale = box.width / 400
     const at = (x: number, y: number) => [box.x + x * scale, box.y + y * scale] as const
-    const agree = at(220, 120)
-    const pay = at(80, 30)
-    const checked = () => content.$eval('#agree', (el) => (el as HTMLInputElement).checked)
-    const composers = () => page.$$eval('[data-proto-comments] textarea', (els) => els.length)
-    /* a real pointer click that Chrome routes to the screen before the shield wins the hit test */
-    const pastShield = async ([x, y]: readonly [number, number]) => {
-      await (await page.waitForSelector('[data-proto-comment-add]'))!.click()
-      await page.$eval('[data-proto-comment-shield]', (el) => ((el as HTMLElement).style.pointerEvents = 'none'))
-      await page.mouse.click(x, y)
+    return {
+      content,
+      agree: at(220, 120),
+      pay: at(80, 30),
+      checked: () => content.$eval('#agree', (el) => (el as HTMLInputElement).checked),
+      composers: () => page.$$eval('[data-proto-comments] textarea', (els) => els.length),
     }
+  }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 300))
+  /* Add comment pressed the way Safari presses a button: the focus stays where it was, here inside the screen */
+  const placeKeepingFocus = () => page.$eval('[data-proto-comment-add]', (el) => (el as HTMLElement).click())
 
-    await pastShield(agree)
+  it('keeps Space and Enter on a control focused in the screen from acting while a comment is placed', async () => {
+    const { content, checked, composers } = await playForm()
+    await recordSwitches(content)
+
+    await content.focus('#agree')
+    await placeKeepingFocus()
+    await page.waitForSelector('[data-proto-comment-shield]')
+    await unhear(content)
+    await page.keyboard.press('Space')
+    await settle()
+    expect(await checked()).toBe(false)
+    /* a key is no click on the screen: nothing is placed, at 0,0 or anywhere */
+    expect(await composers()).toBe(0)
+    expect(await page.$('[data-proto-comment-shield]')).not.toBeNull()
+
+    await (await page.waitForSelector('[data-proto-comment-placing] button'))!.click()
+    await content.focus('#go')
+    await placeKeepingFocus()
+    await page.waitForSelector('[data-proto-comment-shield]')
+    await unhear(content)
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Space')
+    await settle()
+    expect(await current()).toBe('FORM')
+    expect(await composers()).toBe(0)
+
+    /* nor does Tab walk into it */
+    for (const back of [true, false]) {
+      if (back) await page.keyboard.down('Shift')
+      for (let i = 0; i < 6; i++) {
+        await page.keyboard.press('Tab')
+        expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe('IFRAME')
+      }
+      if (back) await page.keyboard.up('Shift')
+    }
+    await hear(content)
+    await settle()
+    expect(await checked()).toBe(false)
+    expect(await current()).toBe('FORM')
+  })
+
+  it('needs the guard: without it a late screen lets Space toggle its focused checkbox (control)', async () => {
+    const { content, checked } = await playForm()
+    await recordSwitches(content)
+    await content.focus('#agree')
+    await placeKeepingFocus()
+    await page.waitForSelector('[data-proto-comment-shield]')
+    await unhear(content)
+    /* the guard taken off: the screen accepts focus again and gets it back */
+    await page.$eval('iframe[data-doop-proto-frame="form"]', (el) => ((el as HTMLIFrameElement).inert = false))
+    await content.focus('#agree')
+    await page.keyboard.press('Space')
+    await content.waitForFunction(() => (document.querySelector('#agree') as HTMLInputElement).checked)
+    expect(await checked()).toBe(true)
+  })
+
+  it('places on a native control of a late screen: one composer at the control, no toggle, no action', async () => {
+    const { content, agree, pay, checked, composers } = await playForm()
+    await recordSwitches(content)
+
+    await (await page.waitForSelector('[data-proto-comment-add]'))!.click()
+    await page.waitForSelector('[data-proto-comment-shield]')
+    await unhear(content)
+    await page.mouse.click(...agree)
     await composer()
-    await new Promise((resolve) => setTimeout(resolve, 300))
+    await settle()
     expect(await checked()).toBe(false)
     expect(await composers()).toBe(1)
-    expect(await page.$('[data-proto-comment-shield]')).toBeNull()
     await (await composer())!.type('Agree box')
     await (await post())!.click()
     await page.waitForFunction(() => !document.querySelector('[data-proto-comments] textarea'))
     expect(posted.map((p) => p.body.selector)).toEqual(['#agree'])
 
-    await pastShield(pay)
+    await (await page.waitForSelector('[data-proto-comment-add]'))!.click()
+    await page.waitForSelector('[data-proto-comment-shield]')
+    await unhear(content)
+    await page.mouse.click(...pay)
     await composer()
-    await new Promise((resolve) => setTimeout(resolve, 300))
+    await settle()
     expect(await current()).toBe('FORM')
     expect(await composers()).toBe(1)
-
-    /* Esc on the draft, Cancel and Esc while placing: each hands the controls back */
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.querySelector('[data-proto-comments] textarea'))
+  })
+
+  it('hands the screen back on the first click after Cancel or Escape', async () => {
+    const { agree, pay, checked } = await playForm()
+    const shieldGone = async () => {
+      await page.waitForFunction(() => !document.querySelector('[data-proto-comment-shield]'))
+      expect(await page.$eval('iframe[data-doop-proto-frame="form"]', (el) => (el as HTMLIFrameElement).inert)).toBe(
+        false,
+      )
+    }
+
     await (await page.waitForSelector('[data-proto-comment-add]'))!.click()
     await (await page.waitForSelector('[data-proto-comment-placing] button'))!.click()
+    await shieldGone()
+    await page.mouse.click(...agree)
+    await settle()
+    expect(await checked()).toBe(true)
+
     await (await page.waitForSelector('[data-proto-comment-add]'))!.click()
     await page.waitForSelector('[data-proto-comment-shield]')
     await page.keyboard.press('Escape')
-    await page.waitForFunction(() => !document.querySelector('[data-proto-comment-shield]'))
-    for (let i = 0; i < 20 && !(await checked()); i++) {
-      await page.mouse.click(...agree)
+    await shieldGone()
+    await page.mouse.click(...agree)
+    await settle()
+    expect(await checked()).toBe(false)
+    /* Pay is the prototype's own action: it waits on the screen hearing it is switched on again */
+    for (let i = 0; i < 20 && (await current()) === 'FORM'; i++) {
+      await page.mouse.click(...pay)
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
-    expect(await checked()).toBe(true)
-    await page.mouse.click(...pay)
-    await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'DETAIL')
+    expect(await current()).toBe('DETAIL')
   })
 
   it('offers no Add comment over an overlay, so a tap there stays the overlay’s', async () => {
