@@ -263,6 +263,9 @@
          too) waits until the test calls `stepDraws()`, which runs the held draws in one animation frame, so a test can
          look at the screen between two mount frames. */
       var responsive = new URLSearchParams(location.search).get('responsive') === '1'
+      /* RC-52 P1: `&syncresize=1` resizes the canvas and redraws in the resize callback itself, with no animation frame
+         after it, as the real Compose mount does */
+      var syncResize = new URLSearchParams(location.search).get('syncresize') === '1'
       var held = null
       var holdResize = false
       window.holdDraws = function (all) {
@@ -363,15 +366,17 @@
             canvasPendingW = r.width
             canvasPendingH = r.height
             canvasNeedsResize = true
-            if (canvasResizeQueued) return
-            canvasResizeQueued = true
-            nextDraw(function () {
+            var resizeDraw = function () {
               canvasResizeQueued = false
               var active = window.wantCrop !== undefined ? window.wantCrop : window.drawnCrop
               window.drawnCrop = active
               window.drawnAtFrame = window.parent.frameCount === undefined ? -1 : window.parent.frameCount
               drawCanvas(active)
-            }, true)
+            }
+            if (syncResize) return resizeDraw()
+            if (canvasResizeQueued) return
+            canvasResizeQueued = true
+            nextDraw(resizeDraw, true)
           }).observe(vpHost)
         }
       }

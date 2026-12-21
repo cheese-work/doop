@@ -1268,6 +1268,10 @@ if (args[0] === 'api' && !args.includes('-X')) {
   const file = fx.artifacts[key]
   if (!file) { console.error('no valid artifacts found to download'); process.exit(1) }
   fs.copyFileSync(file.from, require('node:path').join(args[args.indexOf('--dir') + 1], file.as))
+} else if (fx.failWrites) {
+  fs.appendFileSync(fx.log, args.join(' ') + '\\n')
+  process.stderr.write('HTTP 403: Resource not accessible by integration')
+  process.exit(1)
 } else {
   fs.appendFileSync(fx.log, args.join(' ') + '\\n')
   process.stdout.write('{}')
@@ -1711,6 +1715,198 @@ globalThis.fetch = async () => ({ json: async () => JSON.parse(process.env.FAKE_
     },
     CLI_TIMEOUT,
   )
+
+  // RC-148: the advisory alarm switch DOOP_CD_WATCH_ALARM through the real CLIs, with the job summary they write.
+  function switchRun(cmd: 'freshness' | 'live', value: string | undefined, setup?: (dir: string) => void) {
+    const dir = box()
+    const evidenceFile = fixture(dir, { liveRunId: 777, liveAttempt: 1, slotSkip: 'current' })
+    setup?.(dir)
+    const summary = path.join(dir, 'summary.md')
+    const env: Record<string, string> = {
+      GITHUB_STEP_SUMMARY: summary,
+      GITHUB_EVENT_NAME: 'workflow_dispatch',
+      FAKE_NOW: String(cmd === 'live' ? SLOT + 30 * MIN : SLOT + 100 * MIN),
+      // A /healthz behind nothing (B is not on the history): the live check fails.
+      FAKE_HEALTHZ: JSON.stringify({ ok: true, revision: B }),
+      ...(cmd === 'live' ? { LIVE_EVIDENCE_OUT: evidenceFile, GITHUB_RUN_ID: '778', GITHUB_RUN_ATTEMPT: '1' } : {}),
+    }
+    if (value !== undefined) env.DOOP_CD_WATCH_ALARM = value
+    if (cmd === 'freshness') {
+      // No live evidence: the quiet slot alarms at +100 min.
+      const fx = JSON.parse(readFileSync(path.join(dir, 'fixture.json'), 'utf8'))
+      delete fx.artifacts['777:live-evidence']
+      writeFileSync(path.join(dir, 'fixture.json'), JSON.stringify(fx))
+    }
+    const r = run(dir, [cmd], env)
+    const read = (f: string) => {
+      try {
+        return readFileSync(path.join(dir, f), 'utf8')
+      } catch {
+        return ''
+      }
+    }
+    return { ...r, summary: read('summary.md'), log: read('gh.log'), evidence: read('live-evidence.json') }
+  }
+
+  it.each([
+    ['unset', undefined, 'on (DOOP_CD_WATCH_ALARM is unset)'],
+    ['on', 'on', 'on (DOOP_CD_WATCH_ALARM=on)'],
+    ['upper case', 'OFF', 'is not on or off'],
+    ['padded', ' off', 'is not on or off'],
+    ['a word', 'false', 'is not on or off'],
+  ])(
+    'RC-148 freshness: the alarm stays on and fails the run when the switch is %s',
+    (_name, value, state) => {
+      const r = switchRun('freshness', value)
+      expect(r.status, r.stdout + r.stderr).toBe(1)
+      expect(r.stdout).toContain('::error::D2 is overdue')
+      expect(r.summary).toContain('### CD freshness watch')
+      expect(r.summary).toContain(state)
+      expect(r.summary).toContain('alarm raised: the run fails')
+    },
+    CLI_TIMEOUT,
+  )
+
+  it(
+    'RC-148 freshness: DOOP_CD_WATCH_ALARM=off turns the alarm into a warning and a green run, and says so',
+    () => {
+      const r = switchRun('freshness', 'off')
+      expect(r.status, r.stdout + r.stderr).toBe(0)
+      expect(r.stdout).toContain('cd-watch freshness: alarm:')
+      expect(r.stdout).toContain('::warning::D2 is overdue')
+      expect(r.stdout).not.toContain('::error::')
+      expect(r.summary).toMatch(/- trigger: workflow_dispatch\n- train: on \(DOOP_DEPLOY_TRAIN\)\n- alarm: off/)
+      expect(r.summary).toContain('alarm raised: warning only, the run stays green')
+    },
+    CLI_TIMEOUT,
+  )
+
+  it(
+    'RC-148 freshness: the switch never stops the one backup dispatch of a missed slot',
+    () => {
+      // B landed and was built before the slot, D2 confirmed only A, and no D2 run exists since the slot: at +100 min
+      // the watch alarms and dispatches.
+      const missed = (dir: string) => {
+        const fx = JSON.parse(readFileSync(path.join(dir, 'fixture.json'), 'utf8'))
+        const b = {
+          id: 2,
+          head_sha: B,
+          event: 'push',
+          conclusion: 'success',
+          created_at: iso(SLOT - 2 * 60 * MIN),
+          updated_at: iso(SLOT - 60 * MIN),
+        }
+        fx.routes[0][1].workflow_runs.unshift(b)
+        fx.routes[1][1] = { total_count: 0, workflow_runs: [] }
+        writeFileSync(path.join(dir, 'fixture.json'), JSON.stringify(fx))
+      }
+      for (const value of ['on', 'off']) {
+        const r = switchRun('freshness', value, missed)
+        expect(r.stdout, value).toContain('sent one schedule_backup dispatch of cd-deploy.yml')
+        expect(r.log, value).toMatch(/cd-deploy\.yml\/dispatches .*inputs\[schedule_backup\]=true/)
+        expect(r.summary, value).toContain('backup dispatch: sent')
+        expect(r.status, value).toBe(value === 'on' ? 1 : 0)
+      }
+    },
+    CLI_TIMEOUT,
+  )
+
+  it(
+    'RC-148 freshness: a failed backup dispatch fails the run and the summary says so, with the switch on or off',
+    () => {
+      for (const value of ['on', 'off']) {
+        const r = switchRun('freshness', value, (dir) => {
+          const fx = JSON.parse(readFileSync(path.join(dir, 'fixture.json'), 'utf8'))
+          fx.routes[0][1].workflow_runs.unshift({
+            id: 2,
+            head_sha: B,
+            event: 'push',
+            conclusion: 'success',
+            created_at: iso(SLOT - 2 * 60 * MIN),
+            updated_at: iso(SLOT - 60 * MIN),
+          })
+          fx.routes[1][1] = { total_count: 0, workflow_runs: [] }
+          fx.failWrites = true
+          writeFileSync(path.join(dir, 'fixture.json'), JSON.stringify(fx))
+        })
+        expect(r.status, value).toBe(1)
+        expect(r.stdout, value).not.toContain('sent one schedule_backup dispatch')
+        expect(r.summary, value).toMatch(/- result: dispatch: [^\n]*\n- backup dispatch: failed: [^\n]*HTTP 403/)
+        expect(r.summary, value).toMatch(/- result: error: /)
+      }
+    },
+    CLI_TIMEOUT,
+  )
+
+  it(
+    'RC-148 freshness: an Image API failure still leaves the states and the reason in the summary',
+    () => {
+      const r = switchRun('freshness', 'off', (dir) => {
+        const fx = JSON.parse(readFileSync(path.join(dir, 'fixture.json'), 'utf8'))
+        fx.routes[0][1] = { $fail: { code: 1, stderr: 'HTTP 502: Bad Gateway' } }
+        writeFileSync(path.join(dir, 'fixture.json'), JSON.stringify(fx))
+      })
+      expect(r.status, r.stdout + r.stderr).toBe(1)
+      expect(r.summary).toMatch(/^### CD freshness watch\n\n- trigger: workflow_dispatch\n- train: on/)
+      expect(r.summary).toContain('- alarm: off (DOOP_CD_WATCH_ALARM=off)')
+      expect(r.summary).toMatch(/- result: error: [^\n]*HTTP 502/)
+    },
+    CLI_TIMEOUT,
+  )
+
+  it(
+    'RC-148 freshness: an unreadable history fails the run even with the switch off',
+    () => {
+      const r = switchRun('freshness', 'off', (dir) => {
+        const fx = JSON.parse(readFileSync(path.join(dir, 'fixture.json'), 'utf8'))
+        fx.routes = fx.routes.map(([k, v]: [string, unknown]) =>
+          k === 'deployments?environment' ? [k, { $fail: { code: 1, stderr: 'HTTP 502' } }] : [k, v],
+        )
+        writeFileSync(path.join(dir, 'fixture.json'), JSON.stringify(fx))
+      })
+      expect(r.status, r.stdout + r.stderr).toBe(1)
+      expect(r.stdout).toContain('::error::')
+    },
+    CLI_TIMEOUT,
+  )
+
+  it(
+    'RC-148 live: the switch decides fail or warning, and the evidence is written either way',
+    () => {
+      const on = switchRun('live', undefined)
+      expect(on.status, on.stdout + on.stderr).toBe(1)
+      expect(on.stdout).toContain('::error::C00 live revision check failed')
+      expect(on.summary).toContain('### CD live revision')
+      expect(on.evidence).toContain('"run_id": 778')
+      const off = switchRun('live', 'off')
+      expect(off.status, off.stdout + off.stderr).toBe(0)
+      expect(off.stdout).toContain('::warning::C00 live revision check failed')
+      expect(off.summary).toContain('alarm raised: warning only, the run stays green')
+      expect(off.evidence).toContain('"run_id": 778')
+    },
+    CLI_TIMEOUT,
+  )
+
+  it(
+    'RC-148 freshness: with the train off the summary still shows every state',
+    () => {
+      const dir = box()
+      fixture(dir, { liveRunId: 777, liveAttempt: 1, slotSkip: 'current' })
+      const summary = path.join(dir, 'summary.md')
+      const r = run(dir, ['freshness'], {
+        DOOP_DEPLOY_TRAIN: '',
+        GITHUB_STEP_SUMMARY: summary,
+        GITHUB_EVENT_NAME: 'schedule',
+        FAKE_NOW: String(SLOT),
+        FAKE_HEALTHZ: '{}',
+      })
+      expect(r.status).toBe(0)
+      expect(readFileSync(summary, 'utf8')).toMatch(
+        /trigger: schedule\n- train: off[\s\S]*alarm: on[\s\S]*nothing is due/,
+      )
+    },
+    CLI_TIMEOUT,
+  )
 })
 
 describe('ghFailure: why a gh call failed, for the run log (RC-147)', () => {
@@ -1747,5 +1943,36 @@ describe('ghFailure: why a gh call failed, for the run log (RC-147)', () => {
     const msg = ghFailure(['api', 'x'], { status: 1, signal: null, stderr: `${'a'.repeat(5000)}HTTP 502` })
     expect(msg.endsWith('HTTP 502')).toBe(true)
     expect(msg.length).toBeLessThan(700)
+  })
+})
+
+describe('alarmSwitch: the advisory switch DOOP_CD_WATCH_ALARM (RC-148)', () => {
+  it.each([
+    [undefined, true],
+    ['', true],
+    ['on', true],
+    ['off', false],
+    ['Off', true],
+    ['off ', true],
+    ['0', true],
+    ['disabled', true],
+  ])('%j -> on=%s; only the exact value `off` turns the alarm off', (value, on) => {
+    expect(watch.alarmSwitch(value).on).toBe(on)
+  })
+
+  it('names an invalid value, cut short, so the summary shows why the alarm stayed on', () => {
+    expect(watch.alarmSwitch('x'.repeat(50)).state).toBe(
+      `on (DOOP_CD_WATCH_ALARM="${'x'.repeat(20)}" is not on or off)`,
+    )
+  })
+})
+
+describe('summaryLines: one bullet per state, safe for the job summary (RC-148)', () => {
+  it('puts the title first and keeps every bullet on one bounded line', () => {
+    const out = watch.summaryLines(['a', 'b\nc', 'x'.repeat(500)], 'T')
+    const lines = out.trimEnd().split('\n')
+    expect(lines.slice(0, 4)).toEqual(['### T', '', '- a', '- b c'])
+    expect(lines[4]).toBe(`- ${'x'.repeat(400)}`)
+    expect(watch.summaryLines(['z'])).toBe('- z\n')
   })
 })

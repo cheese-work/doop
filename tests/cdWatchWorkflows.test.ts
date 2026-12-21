@@ -16,11 +16,19 @@ describe('cd-freshness-watch.yml (C-7.1)', () => {
     expect(freshness).toMatch(/cron: '12,27,42,57 \* \* \* \*'/)
   })
 
-  it('does not depend on one schedule: it also runs when the live watcher or an image build finishes (CHE-9479)', () => {
-    expect(freshness).toMatch(
-      /workflow_run:\s*\n\s*workflows: \['CD live revision', 'Image'\]\s*\n\s*types: \[completed\]/,
-    )
-    expect(freshness).toMatch(/cron: '12,27,42,57 \* \* \* \*'/)
+  it('does not depend on X99 alone: GitHub cron and a finished Image run back up the X99 timer (CHE-9479)', () => {
+    expect(freshness).toMatch(/workflow_run:\s*\n\s*workflows: \['Image'\]\s*\n\s*types: \[completed\]/)
+    expect(freshness).toMatch(/^ {2}workflow_dispatch:$/m)
+    expect(read('deploy/cd/watch-trigger/cd-watch-trigger.sh')).toContain('WORKFLOW=cd-freshness-watch.yml')
+    expect(read('deploy/cd/watch-trigger/cd-watch-trigger.timer')).toContain('OnCalendar=*:05/15')
+  })
+
+  it('is not re-run by the live watcher, which runs on the X99 runner and only repeated the X99 dispatch (RC-148)', () => {
+    expect(noComments(freshness)).not.toContain('CD live revision')
+  })
+
+  it('passes the advisory alarm switch, read from the repo variable (RC-148)', () => {
+    expect(freshness).toMatch(/DOOP_CD_WATCH_ALARM: \$\{\{ vars\.DOOP_CD_WATCH_ALARM \}\}/)
   })
 
   it('runs on a GitHub-hosted runner, so a dead deploy runner cannot silence it', () => {
@@ -86,6 +94,10 @@ describe('cd-live-revision.yml (C-7.2)', () => {
 
   it('reads the switch from the repo variable', () => {
     expect(live).toMatch(/DOOP_DEPLOY_TRAIN: \$\{\{ vars\.DOOP_DEPLOY_TRAIN \}\}/)
+  })
+
+  it('passes the advisory alarm switch, read from the repo variable (RC-148)', () => {
+    expect(live).toMatch(/DOOP_CD_WATCH_ALARM: \$\{\{ vars\.DOOP_CD_WATCH_ALARM \}\}/)
   })
 })
 

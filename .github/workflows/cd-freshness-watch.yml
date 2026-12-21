@@ -2,7 +2,7 @@
 name: CD freshness watch
 
 # C-7.1 of the deploy train (CHE-5550, plan CHE-5474). D2 (`cd-deploy.yml`) runs at 06:17, 14:17 and 22:17 ICT; this
-# watcher is its backup. Every 15 minutes it asks, in `scripts/cd-watch.mjs freshness`: is the last D2 slot 45 min
+# watcher is its backup. Each run asks, in `scripts/cd-watch.mjs freshness`: is the last D2 slot 45 min
 # old, is a qualified candidate ahead of the last successful D2 SHA, and does no D2 run exist since the slot? Then it
 # sends one `schedule_backup` dispatch. At 90 min it fails this run with `::error::`, and with no D2 run since the slot it still
 # sends that one dispatch (CHE-10498). A failed D1 build is rerun once.
@@ -11,13 +11,21 @@ name: CD freshness watch
 #
 # The dispatch is made with the workflow token, so D2 sees `github-actions[bot]`, the one actor it admits for
 # `schedule_backup`. It does nothing while repo variable DOOP_DEPLOY_TRAIN is not `on`.
+#
+# Triggers (RC-148). The X99 timer `deploy/cd/watch-trigger` dispatches this workflow every 15 minutes (CHE-10354): the
+# primary source. GitHub's cron and a finished Image run are the sources that do not need X99. GitHub delivered about 2
+# of the 96 daily cron slots here (Nov to Dec 2026), so the cron stays as it is. 'CD live revision' no longer triggers
+# it: that watcher runs on the X99 runner, so its runs only repeated the X99 dispatch.
+#
+# Repo variable DOOP_CD_WATCH_ALARM=off makes the overdue alarm a warning and the run green (RC-148). The one backup
+# dispatch still goes out. Unset or any other value keeps the alarm. The job summary shows the states of every run.
 on:
   schedule:
     - cron: '12,27,42,57 * * * *'
-  # GitHub's cron skips runs here (CHE-9479), so the backup must not hang on one schedule. These events are other
-  # sources of the same check; the dispatch is guarded by "no D2 run since the slot", so an extra run is harmless.
+  # GitHub's cron skips runs here (CHE-9479), so the backup must not hang on one schedule. An image build is another
+  # source of the same check; the dispatch is guarded by "no D2 run since the slot", so an extra run is harmless.
   workflow_run:
-    workflows: ['CD live revision', 'Image']
+    workflows: ['Image']
     types: [completed]
   workflow_dispatch:
 
@@ -43,6 +51,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           DOOP_DEPLOY_TRAIN: ${{ vars.DOOP_DEPLOY_TRAIN }}
+          DOOP_CD_WATCH_ALARM: ${{ vars.DOOP_CD_WATCH_ALARM }}
           # The repository's default branch (CHE-11272): where D1 builds are read and the backup dispatch is aimed.
           DOOP_DEPLOY_BRANCH: ${{ github.event.repository.default_branch }}
         run: node scripts/cd-watch.mjs freshness

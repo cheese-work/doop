@@ -1,11 +1,13 @@
 import type { ElementComment } from '../../shared/types'
 import { MOUNT_WIDTH_PRESETS } from './mountPresets'
+import { sameMountViewportCrop } from './mountViewportCrop'
 import {
   findMountNode,
   MOUNT_PATH_SEPARATOR,
   parseMountNodeId,
   type MountBounds,
   type MountNode,
+  type MountViewportCrop,
 } from './neutralMountBridge'
 
 /**
@@ -236,3 +238,114 @@ export function sourceExcerpt(
   for (let n = from; n <= to; n++) out.push({ number: n, text: lines[n - 1] ?? '', hit: line !== null && n === line })
   return out
 }
+
+/* ---- native viewportCrop slicing for Compose/Wasm mounts in Present (RC-194) ---- */
+
+export const PREVIEW_MAX_BACKING_PX = 4096
+const BOX_FLOOR_SLACK = 1e-6
+
+export type PreviewRect = { left: number; top: number; right: number; bottom: number }
+export type PreviewSlice = {
+  left: number
+  top: number
+  width: number
+  height: number
+  crop: MountViewportCrop | null
+  softScale: number
+}
+
+/** Floor scaled screen box dimensions with float slack so Compose content never leaves a 1 px uncovered edge seam. */
+export const previewBoxSize = (layoutSize: { width: number; height: number }, scale: number) => ({
+  width: Math.max(1, Math.floor(layoutSize.width * scale + BOX_FLOOR_SLACK)),
+  height: Math.max(1, Math.floor(layoutSize.height * scale + BOX_FLOOR_SLACK)),
+})
+
+function sliceAxis(vis0: number, vis1: number, total: number, cap: number): [number, number] {
+  const v0 = Math.max(0, Math.min(total, Math.floor(vis0)))
+  const v1 = Math.max(v0 + 1, Math.min(total, Math.ceil(vis1)))
+  const span = Math.min(total, Math.max(1, v1 - v0))
+  const wanted = Math.ceil(span * 1.7)
+  if (total <= cap && total <= wanted) return [0, total]
+  const size = Math.max(span, Math.min(total, cap, wanted))
+  const start = Math.max(0, Math.min(total - size, v0 - Math.floor((size - span) / 2)))
+  return [start, Math.max(1, Math.min(total - start, size))]
+}
+
+/** Integer-aligned CSS slice and `host:setViewportCrop` keeping WebGL mounts at 1:1 physical pixels without CSS zoom. */
+export function computePreviewSlice({
+  layoutSize,
+  box,
+  scale,
+  visibleInBox,
+  dpr = 1,
+  maxBackingPx = PREVIEW_MAX_BACKING_PX,
+}: {
+  layoutSize: { width: number; height: number }
+  box: { width: number; height: number }
+  scale: number
+  visibleInBox: PreviewRect | null
+  dpr?: number
+  maxBackingPx?: number
+}): PreviewSlice {
+  const safeDpr = Math.max(1, Number.isFinite(dpr) ? dpr : 1)
+  const clamp = (v: number, hi: number) => Math.max(0, Math.min(hi, v))
+  const vis: PreviewRect =
+    visibleInBox && visibleInBox.right > visibleInBox.left && visibleInBox.bottom > visibleInBox.top
+      ? {
+          left: clamp(visibleInBox.left, box.width),
+          top: clamp(visibleInBox.top, box.height),
+          right: clamp(visibleInBox.right, box.width),
+          bottom: clamp(visibleInBox.bottom, box.height),
+        }
+      : { left: 0, top: 0, right: box.width, bottom: box.height }
+  const visW = Math.max(1, Math.ceil(vis.right) - Math.floor(vis.left))
+  const visH = Math.max(1, Math.ceil(vis.bottom) - Math.floor(vis.top))
+  const capPx = Math.min(8192, Math.max(maxBackingPx, Math.ceil(Math.max(visW, visH) * safeDpr)))
+  const maxCssSide = Math.max(1, Math.floor(capPx / safeDpr))
+  if (Math.abs(scale - 1) < BOX_FLOOR_SLACK && box.width <= maxCssSide && box.height <= maxCssSide)
+    return { left: 0, top: 0, width: box.width, height: box.height, crop: null, softScale: 1 }
+  const softScale = Math.max(visW, visH) > maxCssSide ? Math.max(visW, visH) / maxCssSide : 1
+  const axisCap = softScale > 1 ? Math.max(visW, visH) : maxCssSide
+  const [left, boxW] = sliceAxis(vis.left, vis.right, box.width, axisCap)
+  const [top, boxH] = sliceAxis(vis.top, vis.bottom, box.height, axisCap)
+  const width = softScale > 1 ? Math.max(1, Math.round(boxW / softScale)) : boxW
+  const height = softScale > 1 ? Math.max(1, Math.round(boxH / softScale)) : boxH
+  return {
+    left,
+    top,
+    width,
+    height,
+    softScale,
+    crop: {
+      x: left / scale,
+      y: top / scale,
+      width: boxW / scale,
+      height: boxH / scale,
+      baseWidth: layoutSize.width,
+      baseHeight: layoutSize.height,
+      scale: scale / softScale,
+    },
+  }
+}
+
+/** True when `slice` still covers `vis` with guard margin on every non-border edge. */
+export function previewSliceCovers(slice: PreviewSlice, vis: PreviewRect, box: { width: number; height: number }) {
+  const right = slice.left + slice.width * slice.softScale
+  const bottom = slice.top + slice.height * slice.softScale
+  const gx = Math.min(120, Math.round(Math.max(1, vis.right - vis.left) * 0.15))
+  const gy = Math.min(120, Math.round(Math.max(1, vis.bottom - vis.top) * 0.15))
+  return (
+    (slice.left <= 0 ? vis.left >= -1 : vis.left >= slice.left + gx) &&
+    (slice.top <= 0 ? vis.top >= -1 : vis.top >= slice.top + gy) &&
+    (right >= box.width ? vis.right <= box.width + 1 : vis.right <= right - gx) &&
+    (bottom >= box.height ? vis.bottom <= box.height + 1 : vis.bottom <= bottom - gy)
+  )
+}
+
+export const samePreviewSlice = (a: PreviewSlice, b: PreviewSlice) =>
+  a.left === b.left &&
+  a.top === b.top &&
+  a.width === b.width &&
+  a.height === b.height &&
+  a.softScale === b.softScale &&
+  sameMountViewportCrop(a.crop, b.crop)

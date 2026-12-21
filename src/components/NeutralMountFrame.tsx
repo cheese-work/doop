@@ -1133,6 +1133,7 @@ export function NeutralMountFrame({
   /* the crop the mount was last told to draw (written only by the bridge's crop controller) */
   const appliedCrop = useStore((s) => s.mountFrames[frameId]?.appliedCrop ?? null)
   const pendingCrop = useStore((s) => s.mountFrames[frameId]?.pendingCrop ?? null)
+  const pendingClear = useStore((s) => s.mountFrames[frameId]?.pendingClear ?? false)
   /* the crop budget has no room for this frame: it shows server tiles again until room frees */
   const cropDenied = useStore((s) => s.mountFrames[frameId]?.cropDenied ?? false)
   const isPaused = useStore((s) => s.mountFrames[frameId]?.playback.paused ?? false)
@@ -1402,8 +1403,10 @@ export function NeutralMountFrame({
   const counter = layoutZoom && !isHtmlVectorMount ? counterZoom(layoutZoom) : null
   const baseW = crop ? Math.round(crop.width * crop.scale) : width
   const baseH = crop ? Math.round(crop.height * crop.scale) : height
-  const iframeW = nextCrop ? Math.max(baseW, Math.round(nextCrop.width * nextCrop.scale)) : baseW
-  const iframeH = nextCrop ? Math.max(baseH, Math.round(nextCrop.height * nextCrop.scale)) : baseH
+  /* a clear on its way (RC-52 P1): the window takes the frame's size now, the wrapper keeps the old crop's place */
+  const clearing = Boolean(crop && pendingClear)
+  const iframeW = clearing ? width : nextCrop ? Math.max(baseW, Math.round(nextCrop.width * nextCrop.scale)) : baseW
+  const iframeH = clearing ? height : nextCrop ? Math.max(baseH, Math.round(nextCrop.height * nextCrop.scale)) : baseH
   const baseScale = crop
     ? (layoutZoom && !isHtmlVectorMount ? layoutZoom : 1) / crop.scale
     : counter !== null
