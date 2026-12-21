@@ -10,7 +10,7 @@
  *   non-empty src (the store's getMountSnapshotUrl is not null). */
 import { writeFileSync } from 'node:fs'
 import sharp from 'sharp'
-import { ssim, type Raw } from './lib.ts'
+import { freshCapture, ssim, type Raw } from './lib.ts'
 import { FRAME, runItem, sleep, type App } from './rig.ts'
 
 const ZOOM = 3.34
@@ -118,11 +118,6 @@ void runItem({
     const zoomedAt = (await app.mountMessages()).now
     release()
     await app.page.unroute(/\/api\/mounts\//).catch(() => undefined)
-    const cropB = await app.waitCrop(ZOOM, 180_000)
-    await sleep(1000)
-    await app.zoomTo(1)
-    await app.waitNoCrop().catch(() => undefined)
-    const zoomedOutAt = (await app.mountMessages()).now
     /* a keep-alive picture is a captured one (blob: or data: url); the static /snapshots fallback is not */
     const pictures = () =>
       app.page.evaluate(() =>
@@ -130,12 +125,19 @@ void runItem({
           (el) => ({ testid: el.getAttribute('data-testid'), src: (el.getAttribute('src') ?? '').slice(0, 60) }),
         ),
       )
+    const cropB = await app.waitCrop(ZOOM, 180_000)
+    await sleep(1000)
+    /* pictures already on the page while zoomed: a backdrop from before the zoom-out is not a capture made by it */
+    const picturesWhileZoomed = await pictures()
+    await app.zoomTo(1)
+    await app.waitNoCrop().catch(() => undefined)
+    const zoomedOutAt = (await app.mountMessages()).now
     let found: { testid: string | null; src: string } | undefined
     let all: Awaited<ReturnType<typeof pictures>> = []
     const deadline = Date.now() + 15_000
     do {
       all = await pictures()
-      found = all.find((p) => p.src.startsWith('blob:') || p.src.startsWith('data:'))
+      found = freshCapture(picturesWhileZoomed, all)
       if (found) break
       await sleep(500)
     } while (Date.now() < deadline)
@@ -152,6 +154,7 @@ void runItem({
       snapshotAnswersAfterZoomOut: answersAfterZoomOut.length,
       mountElementsWhenZoomStarted: readyAtZoom,
       cropAt334: cropB,
+      picturesWhileZoomed,
       pictures: all,
       capturedPicture: found ?? null,
     }
@@ -162,7 +165,7 @@ void runItem({
       failures.push('no mount:snapshot answer after zoom-out: no keep-alive capture was made')
     if (!found)
       failures.push(
-        `no captured keep-alive picture (blob:/data:) within 15 s of zoom-out; found ${JSON.stringify(all)} (static fallback is not a capture; needs host captureSnapshot, CHE-13211)`,
+        `no new mount-snapshot capture (a mount-backdrop does not count) (blob:/data: not already on the page while zoomed) within 15 s of zoom-out; found ${JSON.stringify(all)} (static fallback is not a capture; needs host captureSnapshot, CHE-13211)`,
       )
     return { values, failures }
   },

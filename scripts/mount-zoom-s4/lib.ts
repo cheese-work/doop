@@ -282,3 +282,34 @@ export function summarize(values: number[]): { min: number; max: number; mean: n
   }
   return { min, max, mean: sum / values.length, n: values.length }
 }
+
+/**
+ * One compositor frame per fixed `slotMs` slot over `slots` slots: the index of the first arrival inside each slot,
+ * or null for a slot with none. Coverage is then the number of non-null slots, so the frames that are analysed and
+ * the frames that are counted are the same ones (arrival times in ms from the first wheel).
+ */
+export function pickSlotFrames(arrivals: number[], slots: number, slotMs: number): (number | null)[] {
+  const picked: (number | null)[] = Array.from({ length: slots }, () => null)
+  arrivals.forEach((t, i) => {
+    if (t < 0 || t >= slots * slotMs) return
+    const s = Math.floor(t / slotMs)
+    if (picked[s] === null) picked[s] = i
+  })
+  return picked
+}
+
+export interface KeepAlivePicture {
+  testid: string | null
+  src: string
+}
+
+/**
+ * The keep-alive capture made by the zoom-out: a mount-snapshot (the getMountSnapshotUrl cache's picture, never a mount-backdrop) with a blob:/data: src that was not already on the page while
+ * zoomed. A backdrop that was there before the zoom-out (same src) is not evidence of a new capture.
+ */
+export function freshCapture(before: KeepAlivePicture[], after: KeepAlivePicture[]): KeepAlivePicture | undefined {
+  const old = new Set(before.map((p) => p.src))
+  return after.find(
+    (p) => p.testid === 'mount-snapshot' && (p.src.startsWith('blob:') || p.src.startsWith('data:')) && !old.has(p.src),
+  )
+}

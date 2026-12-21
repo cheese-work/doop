@@ -12,7 +12,7 @@
  *     when still. Set S4_BLANK_COLOR=#rrggbb to name the colour; the default is the frame viewport's own
  *     computed background, else white. */
 import sharp from 'sharp'
-import { blankCells, parseColor, planPan, summarize, type Rgb } from './lib.ts'
+import { blankCells, parseColor, pickSlotFrames, planPan, summarize, type Rgb } from './lib.ts'
 import { DSF, FRAME, runItem, sleep, type App } from './rig.ts'
 
 const ZOOMS = [4, 8, 16]
@@ -115,10 +115,16 @@ void runItem({
       await wheel()
       await cdp.send('Page.stopScreencast').catch(() => undefined)
       await cdp.detach().catch(() => undefined)
-      /* sample every SAMPLE_MS: the first delivered frame at or after each mark */
-      let mark = 0
-      for (const f of frames) {
-        if (f.at < mark) continue
+      /* one analysed frame per fixed SAMPLE_MS slot: the first compositor frame that arrived inside it */
+      const slots = (SECONDS * 1000) / SAMPLE_MS
+      const picked = pickSlotFrames(
+        frames.map((f) => f.at),
+        slots,
+        SAMPLE_MS,
+      )
+      for (const idx of picked) {
+        if (idx === null) continue
+        const f = frames[idx]!
         const { data, info } = await sharp(f.png).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
         const k = info.width / size.width
         const x = Math.round(box.x * k)
@@ -130,7 +136,6 @@ void runItem({
           data.copy(region, row * w * 4, ((y + row) * info.width + x) * 4, ((y + row) * info.width + x + w) * 4)
         burst.push(blankCells({ data: region, width: w, height: h, channels: 4 }, bg.color, CELL_CSS_PX * k))
         stamps.push(f.at)
-        mark = f.at + SAMPLE_MS
       }
       const boxTop1 = (await app.frameBox()).y
       await sleep(1500)
@@ -140,11 +145,8 @@ void runItem({
       /* coverage over the whole pan: fixed SAMPLE_MS slots from the first wheel to the last, and the longest span
        * with no compositor frame at all (the start and the end of the pan count as edges) */
       const arrivals = frames.map((f) => f.at).filter((t) => t >= 0 && t <= SECONDS * 1000)
-      const slots = (SECONDS * 1000) / SAMPLE_MS
-      const covered = new Set(arrivals.map((t) => Math.min(slots - 1, Math.floor(t / SAMPLE_MS)))).size
-      const emptySlots = Array.from({ length: slots }, (_, i) => i).filter(
-        (i) => !arrivals.some((t) => Math.min(slots - 1, Math.floor(t / SAMPLE_MS)) === i),
-      )
+      const covered = burst.length
+      const emptySlots = picked.flatMap((p, i) => (p === null ? [i] : []))
       const edges = [0, ...arrivals, SECONDS * 1000]
       const longestSpan = Math.max(...edges.slice(1).map((t, i) => t - (edges[i] ?? 0)))
       const gaps = stamps.slice(1).map((t, i) => t - (stamps[i] ?? 0))

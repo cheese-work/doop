@@ -6,7 +6,9 @@ import {
   descendants,
   dominantShare,
   isGpuProcess,
+  freshCapture,
   parseColor,
+  pickSlotFrames,
   parseCropAttr,
   parsePercent,
   parsePpid,
@@ -174,5 +176,32 @@ describe('pan plan', () => {
   })
   it('does not move a frame shorter than the window', () => {
     expect(planPan(500, 1080, 2)).toEqual({ speed: 0, distance: 0 })
+  })
+})
+
+describe('pan slot coverage', () => {
+  it('picks one frame per slot and counts only analysed slots (uneven arrivals)', () => {
+    /* slots of 100 ms: three frames in slot 0, none in slot 1, one in slot 2 and one at the end */
+    const picked = pickSlotFrames([5, 20, 90, 250, 399, 400, 2500], 4, 100)
+    expect(picked).toEqual([0, null, 3, 4])
+    expect(picked.filter((p) => p !== null).length).toBe(3)
+  })
+  it('reports no coverage for a pan with no frames', () => {
+    expect(pickSlotFrames([], 20, 100).every((p) => p === null)).toBe(true)
+  })
+})
+
+describe('keep-alive capture freshness', () => {
+  const backdrop = { testid: 'mount-backdrop', src: 'blob:http://x/old' }
+  it('rejects a backdrop that was already on the page while zoomed', () => {
+    expect(freshCapture([backdrop], [backdrop])).toBeUndefined()
+  })
+  it('rejects a backdrop-only answer even when its src is new after zoom-out', () => {
+    expect(freshCapture([], [{ testid: 'mount-backdrop', src: 'blob:http://x/new' }])).toBeUndefined()
+  })
+  it('accepts a new blob: picture and ignores a static fallback', () => {
+    const fresh = { testid: 'mount-snapshot', src: 'blob:http://x/new' }
+    expect(freshCapture([backdrop], [backdrop, fresh])).toEqual(fresh)
+    expect(freshCapture([], [{ testid: 'mount-snapshot', src: '/snapshots/a.png' }])).toBeUndefined()
   })
 })
