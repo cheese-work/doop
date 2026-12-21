@@ -744,7 +744,9 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
         const height = Math.round(Math.min(p.bottom, r.bottom)) - y
         return { x, y, width, height }
       })
-      const png = await page.screenshot({ clip })
+      /* the clip is inside the player, so capture the viewport as laid out: capturing beyond it resizes the page
+         for the shot, which on a loaded runner clamps the scrolled screen back to the top before the next click */
+      const png = await page.screenshot({ clip, captureBeyondViewport: false })
       const raw = await sharp(png).ensureAlpha().raw().toBuffer()
       let white = 0
       for (let i = 0; i < raw.length; i += 36) if (raw[i]! >= 250 && raw[i + 1]! >= 250 && raw[i + 2]! >= 250) white++
