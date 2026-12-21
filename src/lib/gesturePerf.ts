@@ -119,8 +119,10 @@ export function createGesturePerf(deps: GesturePerfDeps) {
         if (ms >= 4) refreshMs = Math.min(refreshMs, ms)
       }
     }
+    /* a frame that draws a camera change keeps the gesture going, however late it comes: a stall is part of it */
+    const moved = a.lastFrame === null || a.lastChange >= a.lastFrame
     a.lastFrame = now
-    if (now - a.lastChange >= GESTURE_SETTLE_MS) end()
+    if (!moved && now - a.lastChange >= GESTURE_SETTLE_MS) end()
     else schedule()
   }
 

@@ -93,6 +93,15 @@ describe('gesture perf: smooth and stalled gestures', () => {
     expect(row.p50Ms).toBe(16.5)
   })
 
+  it('a stall longer than the settle window inside a moving gesture keeps it one gesture, every interval counted', () => {
+    const r = rig()
+    r.gesture(at(1), (i) => ({ x: -(i + 1) * 10 }), [16, 16, 16, 16, 16, 400, 16, 16, 16, 16])
+    const row = r.perf.summary().rows[0]!
+    expect(row).toMatchObject({ gesture: 'pan', gestures: 1, stalls: 1, maxMs: 400 })
+    /* 9 intervals between the 10 moving frames, then 16 ms frames until the camera has rested 150 ms (160 ms: 9 more) */
+    expect(row.frames).toBe(9 + Math.ceil(GESTURE_SETTLE_MS / 16) - 1)
+  })
+
   it('a zoom out through bands splits its frames by the band each was drawn at', () => {
     const r = rig()
     r.gesture(at(4), (i) => ({ zoom: 4 * 0.9 ** (i + 1) }), Array(20).fill(1000 / 60))
