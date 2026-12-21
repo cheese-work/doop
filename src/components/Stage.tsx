@@ -3,6 +3,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -559,8 +560,11 @@ export const Stage = memo(function Stage({
   }, [labelLayer])
 
   /* a new layout zoom lands in the same commit as the frames' counter-zoom
-     (FrameView), so no paint sees one without the other */
-  useLayoutEffect(() => {
+     (FrameView), so no paint sees one without the other. RC-249: and before
+     any layout effect (children's run first, and a mount's canvas sync reads
+     layout: a read between the two zooms fires a no-op `resize` in the frame,
+     and Compose rebuilds its GPU context on each one) */
+  useInsertionEffect(() => {
     const rezooming = layoutZoomRef.current !== layoutZoom
     layoutZoomRef.current = layoutZoom
     const world = worldRef.current
@@ -576,6 +580,13 @@ export const Stage = memo(function Stage({
       void world.offsetWidth
       delete world.dataset.rezoom
     }
+  }, [layoutZoom])
+  /* the world's ref is attached only after its first commit's insertion effects */
+  useLayoutEffect(() => {
+    const world = worldRef.current
+    if (!world || world.style.zoom) return
+    world.style.zoom = String(layoutZoom)
+    world.style.transform = worldTransform(useStore.getState().viewport, layoutZoom)
   }, [layoutZoom])
 
   /* following a peer: whenever their camera (or, lacking one, their cursor)
