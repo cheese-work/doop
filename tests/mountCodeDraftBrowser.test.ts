@@ -259,10 +259,18 @@ describe.skipIf(!UPSTREAM || !findBrowserPath())('RC-199 Code drafts through the
     }
     const ph0 = await phoneShot()
     await save('rc199-doop-390-before.png')
+    /* opens the Inspector sheet on Code and waits for it to stop sliding in, so a click lands where the button is */
     const sheet = async () => {
       await page.click(testid('canvas-inspector-toggle'))
       await page.click(testid('mount-tab-code'))
       await page.waitForSelector(testid('mount-source-editor'))
+      let was = ''
+      for (let i = 0; i < 40; i++) {
+        const box = JSON.stringify(await (await page.$(testid('mount-source-reset')))?.boundingBox())
+        if (box === was) break
+        was = box
+        await new Promise((r) => setTimeout(r, 100))
+      }
     }
     await sheet()
     await retype(D7_ARGS, 'badge = "x9", gold = true, ring = false')
