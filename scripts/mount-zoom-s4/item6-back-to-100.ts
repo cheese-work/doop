@@ -13,6 +13,7 @@ import { writeFileSync } from 'node:fs'
 import sharp from 'sharp'
 import { newKeepAliveEntries, ssim, type Raw } from './lib.ts'
 import { FRAME, runItem, sleep, type App } from './rig.ts'
+import type { HTTPRequest } from 'puppeteer-core'
 
 const ZOOM = 3.34
 
@@ -105,10 +106,12 @@ void runItem({
     /* hold every mount-host request until 334% is set, so the first ready always comes after the zoom (the race of rounds 5 and 6) */
     let release: () => void = () => undefined
     const gate = new Promise<void>((r) => (release = r))
-    await app.page.route(/\/api\/mounts\//, async (route) => {
-      await gate
-      await route.continue().catch(() => undefined)
-    })
+    await app.page.setRequestInterception(true)
+    const hold = (req: HTTPRequest) => {
+      if (!/\/api\/mounts\//.test(req.url())) return void req.continue().catch(() => undefined)
+      void gate.then(() => req.continue().catch(() => undefined))
+    }
+    app.page.on('request', hold)
     await app.page.reload({ waitUntil: 'domcontentloaded' })
     await app.page.waitForSelector('[data-frame-title]', { timeout: 120_000 })
     const readyAtZoom = await app.page.evaluate(
@@ -118,7 +121,8 @@ void runItem({
     await app.zoomTo(ZOOM)
     const zoomedAt = (await app.mountMessages()).now
     release()
-    await app.page.unroute(/\/api\/mounts\//).catch(() => undefined)
+    app.page.off('request', hold)
+    await app.page.setRequestInterception(false).catch(() => undefined)
     const cropB = await app.waitCrop(ZOOM, 180_000)
     await sleep(1000)
     /* armed before the zoom-out, so every reply during zoomTo's own settle is seen; the mount stays live throughout */
