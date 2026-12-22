@@ -1173,8 +1173,8 @@ through identical plumbing.
 
 ## Contributing
 
-PRs welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for commit conventions and code style. First-time
-contributors sign the [CLA](CLA.md); a bot asks for it on your first PR.
+PRs welcome — see [CONTRIBUTING.md](CONTRIBUTING.md) for commit conventions and code style. First-time upstream
+contributors sign the [CLA](CLA.md); a bot asks for it on your first upstream PR. This fork runs no CLA bot.
 
 | Command                           | What it does                                                                      |
 | --------------------------------- | --------------------------------------------------------------------------------- |

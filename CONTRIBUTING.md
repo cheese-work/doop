@@ -2,13 +2,14 @@
 
 ## Contributor License Agreement
 
-First-time contributors are asked to sign our [CLA](CLA.md) — a bot comments on
-your first pull request and signing is a single reply
-(`I have read the CLA Document and I hereby sign the CLA`). In short: **you keep
+First-time contributors to upstream (`kgoedecke/doop`) are asked to sign our [CLA](CLA.md) — a bot
+comments on your first upstream pull request and signing is a single reply
+(`I have read the CLA Document and I hereby sign the CLA`). The `cheese-work/doop` fork runs no CLA
+bot. In short: **you keep
 the copyright to your work** and grant the maintainer the right to distribute it
 under other terms too (e.g. a commercial license). The released code stays
 AGPL-3.0; the CLA is what keeps dual-licensing possible without chasing every
-past contributor. Unsigned PRs can't be merged.
+past contributor. Unsigned upstream PRs can't be merged.
 
 ## Commit messages
 
