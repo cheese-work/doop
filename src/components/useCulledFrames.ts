@@ -18,7 +18,7 @@ const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b
 export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlySet<string> {
   const [culled, setCulled] = useState<ReadonlySet<string>>(new Set())
   useEffect(() => {
-    function update() {
+    function update(dropOnly = false) {
       const el = stage.current
       const s = useStore.getState()
       const frames = currentPageCanvas()?.frames
@@ -30,15 +30,16 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
           .filter((f) => mounts.has(f.id) && !f.hidden && !getMountSnapshotUrl(f.id) && !mountMissing(f.id))
           .map((f) => f.id),
       )
-      /* every selected HTML frame keeps its iframe, but of the mounts only the focused one: a select-all must not
-         boot every Compose page past the cap */
+      /* of the selected mounts only the focused one is kept: a select-all must not boot every page past the cap */
       const keep = new Set(s.selectedIds.filter((id) => !mounts.has(id) || id === s.selectedId))
       const next = framesToMount(frames, s.viewport, { width: el.clientWidth, height: el.clientHeight }, keep, {
         mounts,
         needPicture,
       })
-      const far = new Set(frames.filter((f) => !next.has(f.id)).map((f) => f.id))
-      setCulled((prev) => (sameSet(prev, far) ? prev : far))
+      setCulled((prev) => {
+        const far = new Set(frames.filter((f) => !next.has(f.id) || (dropOnly && prev.has(f.id))).map((f) => f.id))
+        return sameSet(prev, far) ? prev : far
+      })
     }
     update()
     /* RC-290: while the camera keeps moving (a pan, a wheel zoom) the set stays as it is and is worked out once the
@@ -57,8 +58,10 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
       const moving = !other && now - lastMove < CAMERA_SETTLE_MS
       if (s.viewport !== prev.viewport) lastMove = now
       window.clearTimeout(settle)
-      if (moving) settle = window.setTimeout(update, CAMERA_SETTLE_MS)
-      else update()
+      if (!moving) return update()
+      settle = window.setTimeout(update, CAMERA_SETTLE_MS)
+      /* a zoom out still lets go at once of pages it shrinks out of reading size, as before RC-290 */
+      if (s.viewport.zoom < prev.viewport.zoom) update(true)
     })
     /* a new picture or a missing build changes which mounts boot for one: also not while the camera moves */
     const unsubSnapshots = subscribeMountSnapshots(() => {
@@ -66,12 +69,13 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
       if (performance.now() - lastMove < CAMERA_SETTLE_MS) settle = window.setTimeout(update, CAMERA_SETTLE_MS)
       else update()
     })
-    window.addEventListener('resize', update)
+    const resize = () => update()
+    window.addEventListener('resize', resize)
     return () => {
       window.clearTimeout(settle)
       unsub()
       unsubSnapshots()
-      window.removeEventListener('resize', update)
+      window.removeEventListener('resize', resize)
     }
   }, [stage])
   return culled

@@ -1,14 +1,5 @@
-import {
-  memo,
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react'
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import type { CommentAnnotation, ElementComment, Frame, SourceRef } from '../../shared/types'
 import { canCommentOpenCanvas, canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
@@ -81,7 +72,6 @@ import {
   captureMountSnapshot,
   getMountSnapshotUrl,
   mountMissing,
-  mountSnapshotsVersion,
   resumeMountFrame,
   subscribeMountSnapshots,
   suspendMountFrame,
@@ -547,11 +537,10 @@ export const FrameView = memo(function FrameView({
   /* eight Wasm mounts must not all boot at once: a frame renders its iframe when it has a boot slot */
   const mountSlot = useMountBootSlot(frame, !!mountUrl && keepMount, selected, hidden)
   /* RC-290: the frame's picture (its last snapshot, else the server's) stands in while it holds no iframe and covers a
-     booting page until it says ready, so opening, loading and eviction never show a blank frame. A build or a Refresh
-     makes that picture the old page's: it goes, and the new page shows its own loading. */
-  useSyncExternalStore(subscribeMountSnapshots, mountSnapshotsVersion)
-  const snapshotUrl = getMountSnapshotUrl(frame.id)
-  const missing = mountUrl ? mountMissing(frame.id) : null
+     booting page until it says ready; a build or a Refresh makes it the old page's, and it goes */
+  const snapshotUrl = useSyncExternalStore(subscribeMountSnapshots, () => getMountSnapshotUrl(frame.id))
+  const marked = useSyncExternalStore(subscribeMountSnapshots, () => mountMissing(frame.id))
+  const missing = mountUrl ? marked : null
   useMountServerSnapshot(frame.id, snapshotUrl ? null : mountUrl)
   /* a picture of the page once it is up, and again when it is let go (deselected, or out of Hand), so a culled frame
      shows the page as it was last seen */

@@ -17,14 +17,11 @@ export const MIN_LIVE_WIDTH = 160
  *  The selection is extra: it always keeps its iframe. */
 export const MAX_LIVE_FRAMES = 24
 
-/** At most this many mount frames hold an iframe at once, nearest the stage centre first (RC-290). A live Compose
- *  page holds a WebGL context, and Chrome keeps 16 per page and drops the oldest past that, so the mounts get their
- *  own cap well under it, and every live page shares the editor's main thread, so a pan stays smooth only with a few
- *  (Cheese, 21 Dec: no white flash or WebGL thrash at 50%). Every other mount on screen shows its picture. */
+/** Mount frames live at once, nearest the stage centre (RC-290): each holds a WebGL context (Chrome keeps 16) and
+ *  shares the main thread, so few keep a pan smooth. Every other mount on screen shows its picture. */
 export const MAX_LIVE_MOUNTS = 4
 
-/** At most this many mount frames with no picture yet boot at once only to have it taken (RC-290): those too small to
- *  read live, and those past MAX_LIVE_MOUNTS, so every frame on screen gets its picture in turn. */
+/** Mount frames with no picture yet that boot at once only to have it taken, in turn (RC-290). */
 export const PREVIEW_BOOTS = 2
 
 /** The most mount iframes culling ever keeps: the live ones, the picture boots and the focused frame. */
