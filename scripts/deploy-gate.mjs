@@ -8,7 +8,7 @@
 //   admit       pins the candidate: manifest, D1 run, image label and migration inventory
 //   recheckOp   once per C00 operation, on the C00 runner: reads the host marker, checks every fact that can change
 // The marker itself is written only by deploy-marker.mjs.
-// A skip carries `skipReason` (busy, armed, suspended, unreadable, current, off or other; the evidence script keeps the
+// A skip carries `skipReason` (busy, armed, suspended, unreadable, current, off, upstream or other; the evidence script keeps the
 // same list), which the CLI writes as the `skip_reason` output and the evidence
 // job stores (CHE-9955); a refusal carries one only when a fact could not be read (`unreadable`).
 import { spawnSync } from 'node:child_process'
@@ -156,7 +156,8 @@ function switchProblem(mode, { sw, paused }) {
 function entryOf({ event, actor, trigger, attempt, inputs = {}, extra }) {
   const who = lower(trigger || actor)
   let mode
-  if (event === 'schedule') mode = 'train'
+  // A finished Image run (RC-268) is a train run like the schedule; `decideRun` checks the run itself (`upstreamProblem`).
+  if (event === 'schedule' || event === 'workflow_run') mode = 'train'
   else if (event === 'workflow_dispatch') mode = inputs.mode
   else return refuse(`event ${event} may not deploy`)
   if (!(mode in MODES)) return refuse(`unknown mode '${mode}'`)
@@ -209,10 +210,44 @@ const busyWords = ({ id, status }) => `CD deploy run ${id} is still ${status.rep
 // runs for the busy check of a train run (CHE-9955). The marker is not read here: this
 // runs hosted, and the marker is a file on C00. A train run that finds it not clear skips at `pre-arm` instead.
 // Recovery is a human override and skips the busy check.
-export async function decideRun({ event, actor, trigger, attempt, inputs = {}, extra, repo, ghApi, vars, runId }) {
+// RC-268: a workflow_run start says only that an Image (D1) run finished. Why it must not deploy, or null: it deploys
+// nothing unless that run succeeded as a push to the deploy branch of this repository. Nothing else of it is used:
+// `resolve` still picks the candidate from the successful D1 push runs. Such a start skips as `upstream`, which only it
+// uses, so the freshness watcher can leave it out of the slot (it was never a deploy attempt).
+function upstreamProblem({ conclusion, event, branch: head, repo: from } = {}, { branch, repo }) {
+  if (conclusion !== 'success') return `the Image run concluded '${conclusion ?? ''}'`
+  if (event !== 'push') return `the Image run was a '${event ?? ''}' run, not a push`
+  if (from !== repo) return `the Image run is from '${from ?? ''}', not ${repo}`
+  if (head !== branch) return `the Image run is on '${head ?? ''}', not ${branch}`
+  return null
+}
+
+export async function decideRun({
+  event,
+  actor,
+  trigger,
+  attempt,
+  inputs = {},
+  extra,
+  repo,
+  ghApi,
+  vars,
+  runId,
+  branch,
+  upstream,
+}) {
   const entered = entryOf({ event, actor, trigger, attempt, inputs, extra })
   if (!entered.go) return entered
   const { mode } = entered
+  if (event === 'workflow_run') {
+    try {
+      assertBranch(branch)
+    } catch (err) {
+      return refuse(err.message)
+    }
+    const why = upstreamProblem(upstream, { branch, repo })
+    if (why) return skip(`${why}; nothing to deploy`, 'upstream')
+  }
 
   const state = vars ? stateFromEnv(vars) : await readState(ghApi, repo)
   const want = MODES[mode]
@@ -532,6 +567,14 @@ async function cli(argv, env) {
       vars: env,
       ghApi: gh,
       runId: env.RUN_ID,
+      // RC-268: read only on a workflow_run start, the finished D1 run as the workflow passed it.
+      branch: env.DOOP_DEPLOY_BRANCH,
+      upstream: {
+        conclusion: env.UPSTREAM_CONCLUSION,
+        event: env.UPSTREAM_EVENT,
+        branch: env.UPSTREAM_BRANCH,
+        repo: env.UPSTREAM_REPO,
+      },
     })
     return settle(out, { mode: out.mode ?? '', skip_reason: out.skipReason ?? '' })
   }

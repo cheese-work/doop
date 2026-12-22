@@ -33,10 +33,12 @@ const SLICE_BYTES = 16 * 1024
    starts serializing when the link is free and occupies it for bytes * 8 / bps. */
 class Link {
   private busyUntil = 0
-  constructor(
-    private readonly bitsPerSec: number | undefined,
-    private readonly oneWayMs: number,
-  ) {}
+  private readonly bitsPerSec: number | undefined
+  private readonly oneWayMs: number
+  constructor(bitsPerSec: number | undefined, oneWayMs: number) {
+    this.bitsPerSec = bitsPerSec
+    this.oneWayMs = oneWayMs
+  }
 
   /** the time (performance.now clock) at which `bytes` sent now are delivered */
   schedule(bytes: number): number {

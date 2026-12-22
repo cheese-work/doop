@@ -329,8 +329,6 @@ describe('RC-62 inspector panel navigation', () => {
           inspectTarget="frame"
           onToggleAgents={() => {}}
           onToggleInspector={onToggle}
-          me={{ name: 'Tester', color: '#000' }}
-          onRenameSelf={() => {}}
         />,
       )
     })

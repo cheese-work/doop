@@ -14,6 +14,7 @@ import type { Canvas, ElementComment, Frame } from '../shared/types.ts'
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
   inheritedAuthors: () => [],
+  refreshAssetRefs: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},
   saveCanvas: () => {},
@@ -174,8 +175,12 @@ describe('element-comment write MCP tools', () => {
       })
       expect(isError).toBeFalsy()
       expect(parsed).toEqual(reply)
-      /* the 4th arg is who pays, the 5th the actor kind: an agent reply must not log as a human */
-      expect(replySpy).toHaveBeenCalledWith('m1', '  Done  ', 'Claude', OWNER_ID, 'agent', undefined)
+      /* the 4th arg is who pays, the 5th the actor kind: an agent reply must not log as a human;
+         after them come the people the text @mentions (none here) and the fork's client_request_id (none sent) */
+      const [args] = replySpy.mock.calls
+      expect(args!.slice(0, 5)).toEqual(['m1', '  Done  ', 'Claude', OWNER_ID, 'agent'])
+      expect(args!.slice(5)).toContainEqual({ ids: [], roleText: 'Done' })
+      expect(args!.slice(5).filter((arg) => typeof arg === 'string')).toEqual([])
       expect(heartbeat).toHaveBeenCalledTimes(1)
     } finally {
       await close()
@@ -200,7 +205,9 @@ describe('element-comment write MCP tools', () => {
         agent_name: 'Claude',
       })
       expect(isError).toBeFalsy()
-      expect(replySpy).toHaveBeenCalledWith('m1', '@Doop tighten this', 'Claude', 'mate-1', 'agent', undefined)
+      const [args] = replySpy.mock.calls
+      expect(args!.slice(0, 5)).toEqual(['m1', '@Doop tighten this', 'Claude', 'mate-1', 'agent'])
+      expect(args!.slice(5)).toContainEqual(expect.objectContaining({ ids: [] }))
     } finally {
       await close()
     }

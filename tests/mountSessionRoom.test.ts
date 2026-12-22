@@ -23,7 +23,9 @@ type Presence = { clientId: string; mountSessions?: Record<string, string> }
 class Room {
   readonly messages: RoomMessage[] = []
   readonly clientId = `t-${Math.random()}`
-  private constructor(private ws: WebSocket) {
+  private ws: WebSocket
+  private constructor(ws: WebSocket) {
+    this.ws = ws
     ws.on('message', (raw) => this.messages.push(JSON.parse(String(raw)) as RoomMessage))
     ws.on('error', () => {})
   }
