@@ -1372,8 +1372,6 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
     writes on each confirmed deploy (typed JSON booleans, read back), reconciled with the D2 runs newer than the
     record (a confirmed deploy without a record is `unknown`), and without a record a paginated scan of
     `deploy-evidence` artifacts; unreadable history is `unknown` and fails visibly, never "nothing deployed".
-  - `.github/workflows/cla.yml` - CLA check (this is an AGPL-3.0 project with CLA-based
-    contribution).
   - `.github/workflows/desktop.yml` / `desktop-release.yml` - Tauri desktop app CI and installer
     release (tag `desktop-v*`, universal macOS DMG, Windows NSIS, Linux AppImage/.deb/.rpm,
     optional Apple signing/notarization).
