@@ -1,0 +1,10 @@
+# Multica environments for this repository (RC-257). `multica env start preview` from a checkout, or Start in the
+# issue sidebar's Environments section, runs a disposable preview of that checkout's HEAD for the issue.
+# Details and lifecycle: scripts/preview-env.sh.
+
+[environments.preview]
+label = "Doop preview (this change)"
+start = "sh scripts/preview-env.sh start"
+url = "http://localhost:$MULTICA_PORT"
+ready = "http://127.0.0.1:$MULTICA_PORT/healthz"
+ttl = "8h"

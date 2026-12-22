@@ -3,6 +3,8 @@ dist
 public/claude-extension
 data
 data.*/
+# disposable Multica preview instances (scripts/preview-env.sh)
+/.preview/
 desktop/src-tauri/target
 desktop/src-tauri/gen
 desktop/src-tauri-chromium/target
