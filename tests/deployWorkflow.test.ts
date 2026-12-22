@@ -339,7 +339,7 @@ describe('D2 suspension marker wiring (CHE-5545, C-10.1 to C-10.3)', () => {
     const arm = at(deploy, 'deploy-marker.mjs')
     expect(arm).toBeGreaterThan(at(deploy, '--op pre-arm'))
     for (const later of ['docker login', 'c00.sh apply', 'c00.sh readback']) expect(arm).toBeLessThan(at(deploy, later))
-    // A train run arms; recovery and drill suspend. Neither can write clear.
+    // A train run arms; recovery and drill suspend. Neither writes clear here: only a passing confirm restores (RC-339).
     expect(deploy).toMatch(/deploy-marker\.mjs arm/)
     expect(deploy).toMatch(/deploy-marker\.mjs suspend/)
     expect(deploy).not.toMatch(/deploy-marker\.mjs restore/)
@@ -362,13 +362,17 @@ describe('D2 suspension marker wiring (CHE-5545, C-10.1 to C-10.3)', () => {
     expect(rollback).toMatch(/MARKER_EXPECT: \$\{\{ needs\.deploy\.outputs\.marker \}\}/)
   })
 
-  it('only a passing confirm of a train run restores; the restore is its last step and never runs after a failure', () => {
+  it('only a passing confirm of a train or recovery run restores; the restore is its last step and never runs after a failure', () => {
     const restore = at(confirm, 'deploy-marker.mjs restore')
     expect(restore).toBeGreaterThan(at(confirm, 'c00.sh confirm'))
     const step = confirm.slice(confirm.lastIndexOf('- name:', restore))
-    expect(step).toMatch(/if: \$\{\{ env\.DEPLOY_MODE == 'train' \}\}/)
+    // RC-339: a recovery run restores too (its own `suspended:*` with the reason recovery); a drill never does.
+    expect(step).toMatch(/if: \$\{\{ env\.DEPLOY_MODE == 'train' \|\| env\.DEPLOY_MODE == 'recovery' \}\}/)
+    expect(step).not.toMatch(/drill/)
     expect(step).not.toMatch(/always\(\)|failure\(\)|cancelled\(\)|continue-on-error/)
     expect(step).toContain('MARKER_EXPECT')
+    // The recovery restore is bound to this run: the marker script checks the run id inside the suspension.
+    expect(step).toContain('RUN_ID: ${{ github.run_id }}')
     expect(confirm.slice(restore + 1)).not.toContain('\n      - name:')
   })
 
