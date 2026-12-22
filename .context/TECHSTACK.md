@@ -2051,10 +2051,8 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   - `.github/workflows/cd-deploy.yml` - D2, the only workflow that deploys to C00: a completed Image run (RC-268,
     green pushes to the deploy branch only), schedule (3 a day, fallback) and dispatch, off unless repo variable `DOOP_DEPLOY_TRAIN` is `on`; the suspension marker (a file on the C00 host) is written
     only by `scripts/deploy-marker.mjs`. See `deploy/cd/README.md`.
-  - `.github/workflows/cd-deploy.yml` mode `lift` (jobs `lift-request`, `lift-marker`, `lift-admit` and `lift`) - S3b, the audited lift: dispatch only (`mode=lift`), allowlisted dispatcher (admitted before anything waits).
-    Cheese approves with one native Approve click (RC-273): `lift-marker` captures the marker on C00 (read only), hosted
-    `lift-admit` waits in GitHub environment `doop-lift` (required reviewer) and reads the run's approvals back
-    (`deploy-lift.mjs approve`), then the C00 job, under the deploy lock, writes `clear:*` only when the marker is
+  - `.github/workflows/cd-deploy.yml` mode `lift` (jobs `lift-request`, `lift-marker`, `lift-admit` and `lift`) - S3b, the audited lift: dispatch only (`mode=lift`), owner-only dispatcher (RC-339: `github.actor` and `triggering_actor` must be `congvc-dev`; no Environment approval, no approvals API call).
+    `lift-marker` captures the marker on C00 (read only), hosted `lift-admit` runs the busy check, then the C00 job, under the deploy lock, writes `clear:*` only when the marker is
     exactly the captured one, with quiescence and `/healthz` proven
     and the marker re-read before the write; evidence in `lift-evidence.json`. Logic in `scripts/deploy-lift.mjs`
     (`c00.sh lift` supplies the C00 facts). No Multica server. Never touches `DOOP_DEPLOY_TRAIN`.

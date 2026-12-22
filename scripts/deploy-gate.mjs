@@ -549,7 +549,8 @@ const settle = (out, fields = {}) => {
 // RC-339. A suspended (or absent) marker stops every train until Cheese lifts it, so a pre-arm that meets one must not
 // end green: it changes nothing, writes its outputs (the evidence records skip_reason=suspended), then fails the step
 // with an annotation and a summary naming the lift. Rollback does not run: the job never armed (`attempted` unset).
-const LIFT_HINT = 'Dispatch cd-deploy.yml with mode=lift and approve it in environment doop-lift (deploy/cd/README.md).'
+const LIFT_HINT =
+  'The repository owner dispatches cd-deploy.yml with mode=lift; no approval step (deploy/cd/README.md).'
 function failSuspended(reason, env) {
   console.log(
     `::error title=Deploy train suspended::${reason}. Nothing deploys until the marker is lifted. ${LIFT_HINT}`,

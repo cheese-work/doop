@@ -10,7 +10,7 @@ name: CD deploy
 #                      checks in 90 s; records T0: restart count, time)
 #   readback-delay     waits 15 min in environment c00-readback-delay (a wait timer); hosted, so no runner is held
 #   readback-confirm   `c00.sh confirm` on C00, under the flock: migration quiescence, the confirm check, restart count
-#                      unchanged since T0, health, digest; a train run then restores the marker
+#                      unchanged since T0, health, digest; a train or recovery run then restores the marker
 #   rollback           `c00.sh rollback` on C00, under the flock: migration quiescence, then the rollback check on what
 #                      C00 runs at that moment. The candidate rolls back to the retained predecessor by digest and the
 #                      predecessor is read back; a predecessor or a newer deploy is left alone; then suspend, and the
@@ -26,7 +26,8 @@ name: CD deploy
 #
 # The suspension marker (CHE-5545, plan C-10) is one file on the C00 host, written only by the three C00 jobs,
 # with scripts/deploy-marker.mjs: a train run arms it before its first change and only a passing confirm of that
-# same run restores it; recovery and drill runs, and a rollback, write `suspended:*` and never `clear:*`. Every
+# same run restores it; a recovery run suspends it and its own passing confirm restores it too (RC-339); a drill run
+# and a rollback write `suspended:*` and never `clear:*`. Every
 # failure leaves it armed or suspended, which stops the train. Lifting is the `lift` job (mode lift). No GitHub App, token,
 # environment or repository variable takes part in it (CHE-9877); a missing or unreadable file reads as suspended.
 # The train ships OFF: the repository variable DOOP_DEPLOY_TRAIN is absent or not 'on', so a scheduled run
@@ -47,7 +48,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: train runs the schedule path; recovery and drill need an allowlisted login; lift writes the audited lift (Cheese approves the run in environment doop-lift)
+        description: train runs the schedule path; recovery and drill need an allowlisted login; lift writes the audited lift (only the repository owner may dispatch it, RC-339)
         type: choice
         options:
           - train
@@ -75,9 +76,11 @@ permissions:
 # The lock is the group `c00-deploy-doop` on each C00 job below, which is never cancelled.
 
 jobs:
-  # Mode lift, step 1 (RC-273): admit the dispatcher before anything waits. A login outside vars.DOOP_LIFT_DISPATCHERS
-  # ends the run here, so a refused dispatch never leaves a lift waiting for approval (a waiting lift counts as an
-  # unfinished CD deploy run and makes the trains skip as busy). Hosted, no secret, no C00 runner.
+  # Mode lift, step 1 (RC-273, RC-339): admit the dispatcher before anything else. Only the repository owner may lift:
+  # both github.actor and github.triggering_actor must be `congvc-dev` (fixed in scripts/deploy-lift.mjs, not a
+  # variable), and any other login or bot ends the run here. There is no GitHub Environment approval and no approvals
+  # API call: a private repo on GitHub Team does not enforce an Environment's required reviewers, so that wait could
+  # never hold a run (run 50966756828). Hosted, no secret, no C00 runner.
   lift-request:
     if: ${{ github.repository == 'cheese-work/doop' && github.event_name == 'workflow_dispatch' && inputs.mode == 'lift' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     runs-on: ubuntu-latest
@@ -95,10 +98,9 @@ jobs:
         env:
           ACTOR: ${{ github.actor }}
           TRIGGER: ${{ github.triggering_actor }}
-          DISPATCHERS: ${{ vars.DOOP_LIFT_DISPATCHERS }}
         run: node scripts/deploy-lift.mjs admit
 
-  # Mode lift, step 2 (RC-273): the marker the approval is for. Read only on the C00 host (no lock group, so it can
+  # Mode lift, step 2 (RC-273): the marker the lift is for. Read only on the C00 host (no lock group, so it can
   # never cancel a pending C00 job; FP-04), shown in this job's summary for Cheese and handed on to the lift job, which
   # lifts exactly this value and refuses any other (one an older run wrote after this capture included).
   lift-marker:
@@ -125,24 +127,17 @@ jobs:
   # a deploy or a readback-confirm was pending would cancel that job (run 45664851732). It refuses while an older
   # CD deploy run (a train, a recovery or another lift) is queued, in progress or in its readback delay. The run list
   # needs `actions: read` and no secret. It also refuses a rerun (attempt other than 1), which keeps its run id and so
-  # passes the id order. It does not replace the dispatcher admission or any check of the `lift` job.
-  # RC-273: this job is also the lift's approval. It waits in the GitHub environment doop-lift until its required
-  # reviewer (Cheese) approves the run, one native Approve click, then reads that approval back from the run's
-  # approvals, so an environment that lost its reviewer refuses instead of passing. Hosted and before the C00 job, so a
-  # lift waiting for the click holds no C00 runner and no place in group c00-deploy-doop, and the busy check runs after
-  # the click, right before the C00 job is queued. It waits only after lift-request admitted the dispatcher and
-  # lift-marker captured the marker being approved.
+  # passes the id order. It does not replace the owner admission or any check of the `lift` job.
+  # RC-339: no approval wait. The Environment `doop-lift` and its approvals read are gone: the owner dispatching the run
+  # is the authorization (lift-request), and this job is only the busy check, right before the C00 job is queued.
   lift-admit:
     needs: lift-marker
     if: ${{ github.repository == 'cheese-work/doop' && github.event_name == 'workflow_dispatch' && inputs.mode == 'lift' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    environment: doop-lift
     permissions:
       contents: read
       actions: read
-    outputs:
-      approver: ${{ steps.approval.outputs.approver }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -150,15 +145,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Read back the approval
-        id: approval
-        env:
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          APPROVER: ${{ vars.DOOP_LIFT_APPROVER || 'congvc-dev' }}
-          # Read only (actions: read): GET this run's approvals. GITHUB_API_URL comes from the runner.
-          APPROVALS_TOKEN: ${{ github.token }}
-        run: node scripts/deploy-lift.mjs approve
       - name: Refuse while an older CD deploy run is unfinished
         env:
           GH_TOKEN: ${{ github.token }}
@@ -170,16 +156,15 @@ jobs:
   # Mode lift (CHE-5551, train S3b, plan CHE-5474 C-10.6 and C-10.7; folded in here by CHE-10091): the audited lift. It
   # is the only way from `armed:*` or `suspended:*` back to `clear:*`, and nothing but this job writes a lift.
   #
-  # Dispatch only. lift-request admitted the dispatcher (and the login that triggered the run) from
-  # vars.DOOP_LIFT_DISPATCHERS, lift-marker captured the marker, and lift-admit passed: Cheese approved the run in
-  # environment doop-lift (one native Approve click; RC-273, no Multica server) and no older CD deploy run is
+  # Dispatch only. lift-request admitted the dispatcher (the actor and the login that triggered the run must both be the
+  # repository owner, RC-339), lift-marker captured the marker, and lift-admit passed: no older CD deploy run is
   # unfinished. On the C00 runner, under the host lock, scripts/deploy-lift.mjs refuses unless ALL hold:
-  #   - lift-admit read an approval back and handed its approver's login on;
-  #   - the marker that stands is exactly the one lift-marker captured before the approval (any other value, even one
-  #     an older run wrote after the capture, was never approved);
+  #   - the actor and the lifter are the owner (checked again here);
+  #   - the marker that stands is exactly the one lift-marker captured (any other value, even one an older run wrote
+  #     after the capture, was never shown to the owner);
   #   - migration quiescence is proven (C-8.8), /healthz answers 200, and the running digest and revision label read;
-  #   - right before the write, still under the lock, the marker is read again and is still the one approved.
-  # Then it writes `clear:<nonce>:<this run id>`, reads it back, and records the lifter, approver, health, digest,
+  #   - right before the write, still under the lock, the marker is read again and is still the captured one.
+  # Then it writes `clear:<nonce>:<this run id>`, reads it back, and records the lifter, actor, health, digest,
   # revision and ICT times in the run summary and lift-evidence.json. A refusal leaves the marker unchanged and fails
   # the run. No step is a human-typed command.
   #
@@ -213,26 +198,24 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      # Again on C00 (lift-request admitted it first): a login outside the allowlist ends the run here.
+      # Again on C00 (lift-request admitted it first): a login that is not the owner ends the run here.
       - name: Admit the dispatcher
         env:
           ACTOR: ${{ github.actor }}
           TRIGGER: ${{ github.triggering_actor }}
-          DISPATCHERS: ${{ vars.DOOP_LIFT_DISPATCHERS }}
         run: node scripts/deploy-lift.mjs admit
       # C-5: every C00 job removes the compat sandboxes first. A failed sweep fails the run before the lift.
       - name: Sweep the compat sandboxes
         run: bash deploy/cd/c00.sh sweep
       # One step, all under the C00 flock: quiescence, then digest, revision label and health, then the marker read,
-      # compared with the approved one, read again, and written. Anything missing refuses and leaves the marker as it was.
+      # compared with the captured one, read again, and written. Anything missing refuses and leaves the marker as it was.
       - name: Lift on C00
         env:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
+          ACTOR: ${{ github.actor }}
           LIFTER: ${{ github.triggering_actor }}
-          # The login lift-admit read back from this run's doop-lift approval.
-          APPROVER: ${{ needs.lift-admit.outputs.approver }}
-          # The marker that approval was given for (lift-marker); the lift refuses any other value.
+          # The marker lift-marker captured and showed; the lift refuses any other value.
           EXPECTED_MARKER: ${{ needs.lift-marker.outputs.marker }}
           # What the app answers on C00 itself; set the variable when the published port is not 4400.
           HEALTHZ_URL: ${{ vars.C00_DOOP_HEALTHZ_URL || 'http://127.0.0.1:4400/healthz' }}
@@ -557,11 +540,15 @@ jobs:
           MARKER_EXPECT: ${{ needs.deploy.outputs.marker }}
         working-directory: candidate
         run: bash ../control/deploy/cd/c00.sh confirm
-      # Last step, and only after the confirm passed: this run's own armed value becomes a new clear (C-10.2).
-      # Recovery and drill never restore; a failed or refused restore leaves the marker armed, which is suspended.
+      # Last step, and only after the confirm passed: this run's own marker value becomes a new clear (C-10.2): the
+      # armed value of a train run, or the `suspended:*` a recovery run wrote over its own run id (RC-339), so merges
+      # deploy on the train again with no manual lift. Drill never restores. A failed or refused restore (another run
+      # replaced the marker, or the write cannot be read back) leaves the marker as it is, armed or suspended. A failed
+      # confirm never gets here: the rollback job suspends the marker instead.
       - name: Restore the marker
-        if: ${{ env.DEPLOY_MODE == 'train' }}
+        if: ${{ env.DEPLOY_MODE == 'train' || env.DEPLOY_MODE == 'recovery' }}
         env:
+          RUN_ID: ${{ github.run_id }}
           MARKER_EXPECT: ${{ needs.deploy.outputs.marker }}
         working-directory: control
         run: node scripts/deploy-marker.mjs restore

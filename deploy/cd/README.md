@@ -44,7 +44,7 @@ enough. `scripts/deploy-marker.mjs` is the only writer, and only the C00 jobs ru
 file, checks it is the value the writer expects, writes a temp file and renames it over the marker, and reads it
 back; a write it cannot prove fails the job. No GitHub App, PAT, environment secret or repo variable takes part.
 A missing file reads as suspended, so a host starts stopped: the first value is a recovery run's `suspended:*`
-(`suspend --any`), and an approved lift clears it. The directory and its owner (the runner's user) are set by hand
+(`suspend --any`), and a lift (or a passing recovery) clears it. The directory and its owner (the runner's user) are set by hand
 on C00, once; no job creates it.
 
 - **Arm before change.** A train run writes `armed:*` over `clear:*` right after the `pre-arm` check and before
@@ -107,46 +107,45 @@ runs the smaller run id goes first.
 
 ### The audited lift (`cd-deploy.yml` mode `lift`, S3b, C-10.6 and C-10.7)
 
-The only way from `armed:*` or `suspended:*` back to `clear:*`. Dispatch only, with `mode=lift` and no other input;
-Cheese approves it with one native **Approve** click on the run (RC-273: GitHub environment protection, no Multica
-server or decision id). It is a job of `cd-deploy.yml`, the one workflow runner group `c00-deploy` allows for doop, and
-no train job runs in this mode. No step is a human-typed command.
+The only way from `armed:*` or `suspended:*` back to `clear:*`, apart from a passing recovery (below). Dispatch only,
+with `mode=lift` and no other input. Only the repository owner `congvc-dev` may dispatch it (RC-339): the owner
+dispatching the run is the authorization. There is no Environment approval and no approvals API call, because a private
+repo on GitHub Team does not enforce an Environment's required reviewers (run 50966756828 hung on that wait). It is a
+job of `cd-deploy.yml`, the one workflow runner group `c00-deploy` allows for doop, and no train job runs in this mode.
+No step is a human-typed command.
 
-1. `lift-request` (hosted) admits the dispatcher first: the dispatcher and the triggering login must both be in repo
-   variable `DOOP_LIFT_DISPATCHERS`. A refused dispatch fails here, so it never leaves a lift waiting for approval
-   (a waiting lift is an unfinished CD deploy run, and the trains skip as busy behind it).
+1. `lift-request` (hosted) admits the dispatcher first: both `github.actor` and `github.triggering_actor` must be
+   `congvc-dev` (`LIFT_OWNER` in `scripts/deploy-lift.mjs`; case-insensitive, no bot, no prefix match, no variable). Any
+   other login fails here.
 2. `lift-marker` (C00 runner, read only, no lock group) captures the marker that stands
    (`node scripts/deploy-lift.mjs capture`; absent, clear or invalid refuses) and shows it in its run summary: that
-   value is what the approval is for.
-3. `lift-admit` (hosted) waits in environment `doop-lift` until its required reviewer approves the run, then
-   `node scripts/deploy-lift.mjs approve` reads the run's approvals back
-   (`GET /repos/{repo}/actions/runs/{run id}/approvals`, workflow token with `actions: read`) and refuses unless they
-   hold an approval of `doop-lift` by `vars.DOOP_LIFT_APPROVER` (default `congvc-dev`) and no rejection. An
-   environment that lost its reviewer therefore refuses instead of lifting unapproved. Only then does it run the busy
-   check (no older CD deploy run unfinished), so a lift that waited hours for the click is checked right before the
-   C00 job is queued, and while it waits it holds no C00 runner and no place in group `c00-deploy-doop`.
+   value is what the lift is for.
+3. `lift-admit` (hosted) runs the busy check (no older CD deploy run unfinished), right before the C00 job is queued,
+   so a lift holds no C00 runner and no place in group `c00-deploy-doop` until it can run.
 4. `lift`: the dispatcher is admitted again (first). The job runs only on the default branch, on the C00 runner, in concurrency group `c00-deploy-doop`, and
    `c00.sh lift` takes the host lock. It holds no GitHub App, secret or token: the lift writes the host marker file
    directly.
 5. Under the lock it refuses unless **all** hold, and a refusal leaves the marker as it was:
-   - `lift-admit` read an approval back and handed its approver's login on;
-   - the marker that stands is exactly the one `lift-marker` captured before the approval (`EXPECTED_MARKER`); any
-     other value, even a suspension an older run wrote after the capture, was never approved and needs a new lift;
+   - the actor and the lifter are the owner;
+   - the marker that stands is exactly the one `lift-marker` captured (`EXPECTED_MARKER`); any other value, even a
+     suspension an older run wrote after the capture, needs a new lift;
    - migration quiescence is proven (C-8.8), `/healthz` answers 200, and the running digest and revision label read;
-   - the marker is read again immediately before the write and is still the one approved.
-6. It writes `clear:<nonce>:<lift run id>`, reads it back, and records lifter, approver, health, digest, revision and
-   ICT times (and the approved marker) in the run summary and the `lift-evidence` artifact (`lift-evidence.json`, outcome `lifted`, `refused`
+   - the marker is read again immediately before the write and is still the captured one.
+6. It writes `clear:<nonce>:<lift run id>`, reads it back, and records lifter, actor, health, digest, revision and
+   ICT times (and the captured marker) in the run summary and the `lift-evidence` artifact (`lift-evidence.json`, outcome `lifted`, `refused`
    or `failed`; `failed` means the write could not be read back, so check the marker file on C00 by hand).
    Two lifts at once serialize on the lock; the second finds the marker changed and is refused.
 
+A **recovery** run needs no lift after it (RC-339): it writes `suspended:<nonce>:<run id>:<sha>:recovery` before its
+change, and when its own `readback-confirm` passes it restores that exact value to `clear:<nonce>:restore`, so later
+merges deploy on the train again. The restore refuses if another run replaced the marker. A failed confirm rolls back
+and leaves `suspended:*`; a drill and a rollback never restore.
+
 The lift never reads or writes `DOOP_DEPLOY_TRAIN`: the train stays off until Cheese turns it on.
 
-| Where         | Name                    | Value                                                                                                                      |
-| ------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Environment   | `doop-lift`             | **required reviewer `congvc-dev`** (prevent self-review off), deployment branches limited to the default branch; no secret |
-| Repo variable | `DOOP_LIFT_DISPATCHERS` | logins that may dispatch a lift                                                                                            |
-| Repo variable | `DOOP_LIFT_APPROVER`    | optional; default `congvc-dev`; the login whose `doop-lift` approval admits the lift                                       |
-| Repo variable | `C00_DOOP_HEALTHZ_URL`  | optional; default `http://127.0.0.1:4400/healthz` (what the app answers on C00 itself)                                     |
+| Where         | Name                   | Value                                                                                  |
+| ------------- | ---------------------- | -------------------------------------------------------------------------------------- |
+| Repo variable | `C00_DOOP_HEALTHZ_URL` | optional; default `http://127.0.0.1:4400/healthz` (what the app answers on C00 itself) |
 
 ### First value on a host with no marker file
 
