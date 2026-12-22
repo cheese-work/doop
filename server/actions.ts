@@ -81,7 +81,7 @@ import {
   type TokenRename,
 } from './tokenRenames.ts'
 import { withCanvasFaces, withCanvasFacesMidStream, withCanvasStyles } from './canvasFaces.ts'
-import { resourcesOf, sameStored, storedHtml } from './frameCompose.ts'
+import { composedHtml, resourcesOf, sameStored, storedHtml } from './frameCompose.ts'
 import { htmlLoaded } from './frameHtml.ts'
 import { sameAtRest, storesCompactly } from './frameRest.ts'
 import { componentsUsedBy, syncComponentHead } from '../shared/frameCompose.ts'
@@ -4273,6 +4273,25 @@ function renameInCanvasComponents(canvasId: string, rename: TokenRename, actor: 
   )
 }
 
+/** What each locked frame composes to before a token write. Lean storage writes no frame for
+ *  a value edit (the value is composed in on read), so the lock (F04) compares the composed
+ *  documents instead (RC-266); with it off the restyle itself meets the lock. */
+function lockedLooks(canvasId: string): Map<string, string> {
+  const looks = new Map<string, string>()
+  if (!env.DOOP_LEAN_FRAME_STORAGE) return looks
+  for (const frame of store.getCanvas(canvasId)?.frames ?? [])
+    if (frame.locked && !streams.has(frame.id)) looks.set(frame.id, composedHtml(canvasId, frame.html))
+  return looks
+}
+
+/** Refuse the whole token write (its `atomic` undoes it) when a locked frame now looks different. */
+function refuseLockedLookChange(canvasId: string, looks: ReadonlyMap<string, string>): void {
+  for (const [id, before] of looks) {
+    const frame = store.getFrame(id)
+    if (frame?.locked && composedHtml(canvasId, frame.html) !== before) throw new FrameLockedError(frame)
+  }
+}
+
 function restyleTokenFrames(
   canvasId: string,
   actor: Actor,
@@ -4345,6 +4364,7 @@ export const createTokens = atomic(function createTokens(
 ): TokenResult[] | undefined {
   const canvas = store.getCanvas(canvasId)
   if (!canvas) return undefined
+  const looks = lockedLooks(canvasId)
   const results: TokenResult[] = []
   const accepted: {
     name: string
@@ -4415,6 +4435,7 @@ export const createTokens = atomic(function createTokens(
     /* frames that already name the token (a recreate, an agent that wrote
        var() first) start resolving it now */
     const restyled = restyleTokenFrames(canvasId, actor)
+    refuseLockedLookChange(canvasId, looks)
     broadcast(canvasId, {
       type: 'tokens',
       tokens: store.getTokens(canvasId),
@@ -4440,6 +4461,7 @@ export const setTokens = atomic(function setTokens(
   actor: Actor,
 ): TokenResult[] | undefined {
   if (!store.getCanvas(canvasId)) return undefined
+  const looks = lockedLooks(canvasId)
   const results: TokenResult[] = []
   const renames: TokenRename[] = []
   let touched = 0
@@ -4550,6 +4572,7 @@ export const setTokens = atomic(function setTokens(
     for (const rename of renames)
       restyled += restyleTokenFrames(canvasId, actor, rename, renameInCanvasComponents(canvasId, rename, actor))
     restyled += restyleTokenFrames(canvasId, actor)
+    refuseLockedLookChange(canvasId, looks)
     broadcast(canvasId, {
       type: 'tokens',
       tokens: store.getTokens(canvasId),
@@ -4617,6 +4640,7 @@ export const setTokenThemes = atomic(function setTokenThemes(
   const same = simulated.length === names.length && simulated.every((theme, i) => theme === names[i])
   if (same && !moves.length) return names
 
+  const looks = lockedLooks(canvasId)
   let restyled = 0
   for (const move of moves) {
     store.renameTokenTheme(canvasId, move.from, move.to, actor.name)
@@ -4625,6 +4649,7 @@ export const setTokenThemes = atomic(function setTokenThemes(
   }
   if (!same) store.setTokenThemes(canvasId, names, actor.name)
   restyled += restyleTokenFrames(canvasId, actor)
+  refuseLockedLookChange(canvasId, looks)
   broadcast(canvasId, { type: 'tokens', tokens: store.getTokens(canvasId), themes: names, actor })
   logActivity(
     canvasId,

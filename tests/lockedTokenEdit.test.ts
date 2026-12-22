@@ -72,9 +72,10 @@ function expectUntouched(s: ReturnType<typeof setup>) {
   expect(store.getFrame(s.open.id)!.html).toBe(s.openHtml)
 }
 
-/* A token value lives in the stored frame only with DOOP_LEAN_FRAME_STORAGE=false (upstream v0.16.0):
+/* A token value lives in the stored frame only with DOOP_LEAN_FRAME_STORAGE=false (upstream v0.16.0);
    with lean storage (the default) the block is composed in on read and a value change writes no frame,
-   so there is nothing for the lock to refuse (the last case below). A rename rewrites the frame either way. */
+   so the lock compares what the frame composes to instead (the lean cases below). A rename rewrites
+   the frame either way. */
 describe('token edits against a locked frame', () => {
   beforeEach(() => stubEnv('DOOP_LEAN_FRAME_STORAGE', 'false'))
   afterEach(() => unstubAllEnvs())
@@ -155,13 +156,48 @@ describe('token edits against a locked frame', () => {
   })
 })
 
+/* RC-266 review (ReviewMan P1): lean storage writes no frame for a value edit, but the locked
+   frame's composed document still changes, so the fork's lock (F04) refuses it in that mode too.
+   No env stub here: this is the default. */
 describe('token value edits with lean frame storage (the default)', () => {
-  it('writes no frame, so a locked frame keeps its stored document and version', () => {
+  beforeEach(() => unstubAllEnvs())
+
+  it('refuses a value edit that changes how a locked frame composes, and leaves everything as it was', () => {
     const s = setup()
     const before = store.getFrame(s.locked.id)!
+    expect(() => actions.setTokens(s.canvasId, [{ name: '--ink', value: '#222' }], human)).toThrow(FrameLockedError)
+    expectUntouched(s)
+    expect(store.getFrame(s.locked.id)!.updatedAt).toBe(before.updatedAt)
+  })
+
+  it('refuses a theme value a locked frame composes', () => {
+    const s = setup()
+    // declaring a theme changes what the locked frame composes to as well, so declare it while open
+    actions.updateFrame(s.locked.id, { locked: false }, human, OWNER)
+    actions.setTokenThemes(s.canvasId, ['dark'], human)
+    actions.updateFrame(s.locked.id, { locked: true }, human)
+    expect(() => actions.setTokens(s.canvasId, [{ name: '--ink', themes: { dark: '#eee' } }], human)).toThrow(
+      FrameLockedError,
+    )
+    expect(store.getTokens(s.canvasId)[0]!.themes ?? {}).toEqual({})
+  })
+
+  it('accepts a value edit no locked frame uses, and writes no frame', () => {
+    const s = setup()
+    actions.createTokens(s.canvasId, [{ name: '--gap', type: 'spacing', value: '4px' }], human)
+    const gap = actions.createFrame(s.canvasId, { name: 'gap', html: body('gap:var(--gap)') }, human, { kind: 'new' })!
+    const gapBefore = store.getFrame(gap.id)!
+    actions.setTokens(s.canvasId, [{ name: '--gap', value: '8px' }], human)
+    expect(store.getTokens(s.canvasId).find((t) => t.name === '--gap')!.value).toBe('8px')
+    expect(store.getFrame(gap.id)!.html).toBe(gapBefore.html)
+    expect(store.getFrame(s.locked.id)!.html).toBe(s.lockedHtml)
+  })
+
+  it('accepts the same value edit once the frame is unlocked', () => {
+    const s = setup()
+    actions.updateFrame(s.locked.id, { locked: false }, human, OWNER)
     actions.setTokens(s.canvasId, [{ name: '--ink', value: '#222' }], human)
     expect(store.getTokens(s.canvasId).find((t) => t.name === '--ink')!.value).toBe('#222')
-    expect(store.getFrame(s.locked.id)!.html).toBe(before.html)
-    expect(store.getFrame(s.locked.id)!.updatedAt).toBe(before.updatedAt)
+    expect(persisted.get(`${s.canvasId}:--ink`)).toBe('#222')
   })
 })
