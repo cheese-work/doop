@@ -13,7 +13,7 @@ const DIGEST = /^sha256:[0-9a-f]{64}$/
 const RESULTS = ['success', 'failure', 'cancelled', 'skipped']
 const MODES = ['train', 'recovery', 'drill']
 // Why the gate skipped (decide or pre-arm); the same list as scripts/deploy-gate.mjs. Anything else reads as `other`.
-const SKIP_REASONS = ['busy', 'armed', 'suspended', 'unreadable', 'current', 'off', 'other']
+const SKIP_REASONS = ['busy', 'armed', 'suspended', 'unreadable', 'current', 'off', 'upstream', 'other']
 
 const pick = (re, v) => (typeof v === 'string' && re.test(v) ? v : null)
 const num = (v) => (typeof v === 'string' && /^\d{1,12}$/.test(v) ? Number(v) : null)

@@ -125,6 +125,24 @@ export function liveEvidence({ body, observedMs, runId, runAttempt }) {
 // slot. A normal slot that deploys, and a busy slot recovered by the one dispatch, are delivered by this fact, not by the
 // quiet-slot proof (they have no `current` skip). `evidences` are the evidence of the D2 runs created since the slot.
 // Needs outcome `confirmed`, the full `candidate_sha` equal to `sha`, and a confirmation time after the slot.
+// RC-268: D2 also starts when an Image (D1) run finishes, and the gate turns that start down (skip reason `upstream`)
+// unless the D1 run was a green push to the deploy branch. Such a run was never a deploy attempt, so it is not a D2 run
+// for the slot: counted, it hid a missed slot's backup dispatch. The ids of the finished `workflow_run` starts whose own
+// evidence says `upstream`; `read(id)` is that run's deploy-evidence (or null). Anything unproven stays counted.
+export async function turnedDown(runs, read) {
+  const out = new Set()
+  for (const r of runs ?? []) {
+    if (r.event !== 'workflow_run' || r.status !== 'completed') continue
+    if ((await read(r.id))?.skip_reason === 'upstream') out.add(r.id)
+  }
+  return out
+}
+// The D2 run list since the slot (`{ total_count, workflow_runs }`) without the runs in `drop`.
+export function slotRuns(listed, drop) {
+  const runs = (listed?.workflow_runs ?? []).filter((r) => !drop.has(r.id))
+  return { total_count: Math.max(0, Number(listed?.total_count ?? 0) - drop.size), workflow_runs: runs }
+}
+
 export function confirmedSinceSlot({ evidences, slotMs, sha }) {
   for (const e of evidences ?? []) {
     if (!e || e.schema !== 1 || e.outcome !== 'confirmed' || e.candidate_sha !== sha) continue
@@ -627,7 +645,13 @@ async function cli(argv, env) {
     const d1Success = d1('status=success&')
     const newest = d1('')[0]
     const sinceIso = new Date(slotMs).toISOString().replace(/\.\d{3}Z$/, 'Z')
-    const d2 = api(repo, `actions/workflows/cd-deploy.yml/runs?created=>=${sinceIso}&per_page=50`)
+    const evidences = new Map()
+    const evidenceFor = async (id) => {
+      if (!evidences.has(id)) evidences.set(id, await evidenceOf(repo, id))
+      return evidences.get(id)
+    }
+    const listed = api(repo, `actions/workflows/cd-deploy.yml/runs?created=>=${sinceIso}&per_page=50`)
+    const d2 = slotRuns(listed, await turnedDown(listed.workflow_runs, evidenceFor))
     const deployed = await deployedSha(repo)
     // FP-05: the slot's candidate is the newest one on cheese/main at the slot. With none (a first slot), the newest one
     // stands, and freshness reads it as merged after the slot.
@@ -641,23 +665,22 @@ async function cli(argv, env) {
     }
     // The newest finished D2 run since the slot is the one that skipped (or deployed); its evidence says why.
     const skipped = d2.workflow_runs.find((r) => r.status === 'completed')
-    const skipReason = skipped ? ((await evidenceOf(repo, skipped.id))?.skip_reason ?? null) : null
+    const skipReason = skipped ? ((await evidenceFor(skipped.id))?.skip_reason ?? null) : null
     // The slot's own D2 run is the first one created since the slot (the list is newest first).
     const slotRun = [...d2.workflow_runs].reverse().find((r) => r.status === 'completed')
     const slotSkip =
       slotRun && slotRun.id === skipped?.id
         ? skipReason
         : slotRun
-          ? ((await evidenceOf(repo, slotRun.id))?.skip_reason ?? null)
+          ? ((await evidenceFor(slotRun.id))?.skip_reason ?? null)
           : null
     // Candidate already deployed: either a D2 run since the slot confirmed it (delivered), or this is a quiet slot.
     const isDeployed = Boolean(candidate) && deployed.state === 'known' && candidate.sha === deployed.sha
     let confirmed = null
     if (isDeployed) {
-      const evidences = []
-      for (const r of d2.workflow_runs.filter((r) => r.status === 'completed'))
-        evidences.push(await evidenceOf(repo, r.id))
-      confirmed = confirmedSinceSlot({ evidences, slotMs, sha: candidate.sha })
+      const confirms = []
+      for (const r of d2.workflow_runs.filter((r) => r.status === 'completed')) confirms.push(await evidenceFor(r.id))
+      confirmed = confirmedSinceSlot({ evidences: confirms, slotMs, sha: candidate.sha })
     }
     // Quiet slot: the live check's evidence since the slot is the only proof.
     let quiet = null

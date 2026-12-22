@@ -7,7 +7,7 @@ on GitHub runners; C00 only pulls and runs.
 ```
 D1  push to cheese/main -> ci -> image (digest) -> candidate-manifest artifact
                                                   (SHA, digest, migration inventory sha, D1 run id)
-D2  schedule 06:17 / 14:17 / 22:17 ICT, or dispatch
+D2  a completed D1 (Image) run, the schedule 06:17 / 14:17 / 22:17 ICT (fallback), or dispatch
     resolve [hosted] -> admit [hosted] -> deploy [C00]: pre-arm check, ARM, apply, readback (T0)
                                        -> readback-delay [hosted, environment c00-readback-delay, 15 min timer]
                                        -> readback-confirm [C00]: c00.sh confirm (lock, quiescence, confirm check), RESTORE (train only)
@@ -19,7 +19,12 @@ D2  schedule 06:17 / 14:17 / 22:17 ICT, or dispatch
 
 The train deploys only when repo variable `DOOP_DEPLOY_TRAIN` is `on`. Absent, empty or anything else:
 a scheduled run ends at `resolve` as a clean skip (exit 0, `go=false`). A variable that cannot be read is
-a skip too. This slice approves no deploy: nothing sets the switch to `on`, and the marker below starts absent.
+a skip too.
+
+A completed Image (D1) run starts a train run at once (RC-268, `workflow_run`): the gate runs every train rule and
+skips green unless that run succeeded as a push to the deploy branch of this repository; `resolve` still picks the
+newest successful D1 push run. A run that finds an older CD deploy run unfinished stands down (`busy`), so of quick
+merges the later image waits for the next start (a later green Image or the schedule). This slice approves no deploy: nothing sets the switch to `on`, and the marker below starts absent.
 
 ## The suspension marker (S3a, C-10)
 
