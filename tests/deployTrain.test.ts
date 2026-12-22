@@ -207,6 +207,75 @@ describe('decideRun: train gates skip (Done when 2)', () => {
   })
 })
 
+/* RC-268. A finished Image (D1) run on the deploy branch starts a train run at once (`workflow_run`), so a green
+   image no longer waits up to eight hours for the next slot. The triggering run only says "a build finished": the
+   candidate is still picked by `resolve` from the successful D1 push runs, and every train rule (switch, pause, busy
+   check, attempt 1, the C00 rechecks) still holds. A D1 run that did not succeed, or is not a push to the deploy branch
+   of this repository, deploys nothing: a green skip. */
+const GREEN_D1 = { conclusion: 'success', event: 'push', branch: 'cheese/main', repo: REPO }
+const onImage = (upstream: Record<string, unknown> = GREEN_D1, over: Record<string, unknown> = {}) =>
+  entry({ event: 'workflow_run', actor: 'congvc-dev', trigger: 'congvc-dev', branch: 'cheese/main', upstream, ...over })
+
+describe('decideRun: a green Image run starts a train run (RC-268, workflow_run)', () => {
+  it('a successful D1 push run on the deploy branch is a train run', async () => {
+    expect(await decideRun(onImage())).toMatchObject({ go: true, mode: 'train' })
+  })
+
+  it.each(['main', 'cheese/main'])('follows the deploy branch %s (CHE-11272)', async (b) => {
+    const r = await decideRun(onImage({ ...GREEN_D1, branch: b }, { branch: b }))
+    expect(r).toMatchObject({ go: true, mode: 'train' })
+  })
+
+  it.each([
+    ['a failed D1 run', { conclusion: 'failure' }],
+    ['a cancelled D1 run', { conclusion: 'cancelled' }],
+    ['a D1 run with no conclusion', { conclusion: '' }],
+    ['a dispatched D1 run', { event: 'workflow_dispatch' }],
+    ['a D1 run on another branch', { branch: 'feature/x' }],
+    ['a D1 run from another repository', { repo: 'someone/doop' }],
+  ])('skips green on %s, before any read', async (_n, change) => {
+    const reads: string[] = []
+    const inner = api({})
+    const ghApi = async (path: string) => {
+      reads.push(path)
+      return inner(path)
+    }
+    const r = await decideRun(onImage({ ...GREEN_D1, ...change }, { ghApi }))
+    expect(r).toMatchObject({ go: false, skip: true, skipReason: 'upstream' })
+    expect(reads).toEqual([])
+  })
+
+  it('refuses when the deploy branch is missing or odd: it never guesses one', async () => {
+    for (const branch of [undefined, '', 'refs/heads/cheese/main'])
+      expect(await decideRun(onImage(GREEN_D1, { branch }))).toMatchObject({ go: false, skip: false })
+  })
+
+  it('is never rerun: attempt 2 is refused like any train run', async () => {
+    expect(await decideRun(onImage(GREEN_D1, { attempt: '2' }))).toMatchObject({ go: false, skip: false })
+  })
+
+  it('keeps the switch and the pause', async () => {
+    expect(await decideRun(onImage(GREEN_D1, { ghApi: api({ sw: 'off' }) }))).toMatchObject({
+      skip: true,
+      skipReason: 'off',
+    })
+    expect(await decideRun(onImage(GREEN_D1, { ghApi: api({ paused: 'red' }) }))).toMatchObject({
+      go: false,
+      skip: true,
+    })
+  })
+
+  it('keeps the busy check: an older unfinished CD deploy run makes it stand down', async () => {
+    const r = await decideRun(onImage(GREEN_D1, { ghApi: api({}, undefined, [{ id: 900, status: 'waiting' }]) }))
+    expect(r).toMatchObject({ go: false, skip: true, skipReason: 'busy' })
+  })
+
+  it('names no other mode: workflow_run with mode inputs is still a train run', async () => {
+    const r = await decideRun(onImage(GREEN_D1, { inputs: { mode: 'recovery', schedule_backup: 'true' } }))
+    expect(r).toMatchObject({ go: true, mode: 'train' })
+  })
+})
+
 /* CHE-9181. `github.token` cannot read Actions variables, so the first read of a run takes the switches from env
    (`${{ vars.X }}`). A fact that cannot be read is a refusal, never a skip: a skip ends the run green and hid a
    broken read for four days. */
@@ -377,6 +446,29 @@ describe('deploy-gate CLI decide (CHE-9181)', () => {
     const r = await run(ENV_VARS, 403)
     expect(r.code).toBe(0)
     expect(r.out).toContain('"go":"true"')
+  })
+
+  // RC-268: the workflow passes the finished D1 run's facts in env (UPSTREAM_*) and the deploy branch.
+  const IMAGE_RUN = {
+    EVENT: 'workflow_run',
+    DOOP_DEPLOY_BRANCH: 'cheese/main',
+    UPSTREAM_CONCLUSION: 'success',
+    UPSTREAM_EVENT: 'push',
+    UPSTREAM_BRANCH: 'cheese/main',
+    UPSTREAM_REPO: REPO,
+  }
+  it('a green Image run: go, as a train', async () => {
+    const r = await run({ ...ENV_VARS, ...IMAGE_RUN }, 403)
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('"go":"true"')
+    expect(r.out).toContain('"mode":"train"')
+  })
+
+  it('a red Image run: a green skip that deploys nothing', async () => {
+    const r = await run({ ...ENV_VARS, ...IMAGE_RUN, UPSTREAM_CONCLUSION: 'failure' }, 403)
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('"go":"false"')
+    expect(r.out).toContain('"skip_reason":"upstream"')
   })
 
   it('a switch the workflow did not pass exits non-zero', async () => {
@@ -554,6 +646,11 @@ function ops(vars: Vars = {}, over: Record<string, unknown> = {}) {
 describe('recheckOp pre-arm (deploy step 1)', () => {
   it('passes on clear with the candidate strictly ahead and allowed mergers', async () => {
     expect(await ops()('pre-arm')).toMatchObject({ go: true })
+  })
+  it('passes for a train run a green Image started (RC-268), and refuses its rerun', async () => {
+    const wr = { event: 'workflow_run', actor: 'congvc-dev', trigger: 'congvc-dev' }
+    expect(await ops({}, wr)('pre-arm')).toMatchObject({ go: true })
+    expect(await ops({}, { ...wr, attempt: '2' })('pre-arm')).toMatchObject({ go: false, skip: false })
   })
   it('reports the running digest and label for the later jobs', async () => {
     expect(await ops()('pre-arm')).toMatchObject({ predecessorDigest: D_PRED, predecessorSha: RUNNING })

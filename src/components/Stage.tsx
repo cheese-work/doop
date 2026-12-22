@@ -46,6 +46,7 @@ import { MenuHint } from './ui/menu'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/context-menu'
 import { Toolbar, ToolbarButton, ToolbarDivider, ToolbarHighlight } from './ui/toolbar'
 import { ZoomControls } from './ZoomControls'
+import { installGesturePerf } from '../lib/gesturePerf'
 import { Tooltip } from './ui/tooltip'
 import {
   ArrowToolIcon,
@@ -229,6 +230,8 @@ export function Stage({
   const ref = useRef<HTMLDivElement>(null)
   /* frames far from the camera, too small to read or over the live cap hold no iframe */
   const culledFrames = useCulledFrames(ref)
+  /* RC-318: zoom and pan smoothness, collected only once this browser turned it on (doopGesturePerf.enable()) */
+  useEffect(() => (ref.current ? installGesturePerf(ref.current) : undefined), [])
   /* read by the fit callbacks, which outlive a render */
   const insetsRef = useRef(insets)
   /* a fit that opens a panel (a frame link opens the Inspector) runs once

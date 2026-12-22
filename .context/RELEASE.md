@@ -69,7 +69,8 @@ deploy host. Fork runs skip the push. D1 holds no deploy secret and no C00 runne
 
 ### C00 deploy (`cd-deploy.yml`, D2 of the deploy train)
 
-D2 runs three times a day (06:17, 14:17, 22:17 ICT) and on dispatch. `resolve` and `admit` run hosted: they
+D2 runs when an Image (D1) run completes (RC-268; the gate skips unless it was a green push to the deploy branch),
+three times a day (06:17, 14:17, 22:17 ICT) as the fallback, and on dispatch. `resolve` and `admit` run hosted: they
 pick the newest `cheese/main` commit with a successful D1 run and pin the manifest, D1 run, image label and
 migration inventory to it. `deploy`, `readback-confirm` and `rollback` run on the `cheese-c00-deploy` runner
 in concurrency group `c00-deploy-doop`; `c00.sh apply` also takes a host `flock`. The train ships off: repo
