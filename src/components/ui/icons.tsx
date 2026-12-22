@@ -59,6 +59,8 @@ import {
   Clipboard,
   CodeXml,
   Clock,
+  GitBranch,
+  GitCommitHorizontal,
   Hourglass,
   Timer,
   Copy,
@@ -285,6 +287,9 @@ export function GithubIcon(props: IconProps) {
     </svg>
   )
 }
+/** a git branch and a commit, in the Layers panel's GitHub footer */
+export const BranchIcon = icon(GitBranch)
+export const CommitIcon = icon(GitCommitHorizontal)
 export const SyncIcon = icon(RefreshCw)
 export const ImportIcon = icon(Download)
 /** Import's counterpart: the arrow leaving the box. */
