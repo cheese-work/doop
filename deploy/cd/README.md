@@ -101,6 +101,9 @@ runs the smaller run id goes first.
   run id, so the id order alone cannot tell it from a first attempt. Dispatch a new lift instead.
 - `skip_reason` (`busy`, `armed`, `suspended`, `unreadable`, `current`, `off`, `other`) is written by `decide` and by
   `recheck --op pre-arm`, exposed as a job output of `resolve` and `deploy`, and stored in `deploy-evidence.json`.
+  Every skip ends green except one (RC-339): a train's pre-arm on a `suspended` or absent marker writes its outputs,
+  then fails the `deploy` job with a `Deploy train suspended` error and a run summary naming the lift. No train can
+  pass that marker until it is lifted, so the run is red (evidence outcome `failed_before_change`) and never hides it.
 
 ### The audited lift (`cd-deploy.yml` mode `lift`, S3b, C-10.6 and C-10.7)
 

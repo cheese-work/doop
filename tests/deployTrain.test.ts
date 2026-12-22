@@ -1098,6 +1098,72 @@ describe('deploy-gate CLI', () => {
       rmSync(root, { recursive: true, force: true })
     }
   })
+  /* RC-339. A train run whose pre-arm finds the marker suspended (or absent, which reads as suspended) changes nothing,
+     but it must not end green: nothing deploys until Cheese lifts the marker, and a green run hid that for days. The
+     step fails with an error annotation and a summary that name the lift, after writing its outputs, so the evidence
+     still records skip_reason=suspended. An armed marker (another run is mid-deploy) stays a clean skip. */
+  describe('pre-arm on a marker that needs a lift fails loudly (RC-339)', () => {
+    const preArm = (marker: string | null) => {
+      const root = mkdtempSync(join(tmpdir(), 'prearm-'))
+      const sh = join(root, 'c00.sh')
+      writeFileSync(sh, '#!/usr/bin/env bash\nexit 0\n')
+      chmodSync(sh, 0o755)
+      const markerPath = join(root, 'deploy-marker')
+      if (marker !== null) writeFileSync(markerPath, marker + '\n')
+      const output = join(root, 'out')
+      const summary = join(root, 'summary')
+      writeFileSync(output, '')
+      writeFileSync(summary, '')
+      try {
+        const r = spawnSync('node', ['scripts/deploy-gate.mjs', 'recheck', 'train', '--op', 'pre-arm'], {
+          encoding: 'utf8',
+          env: {
+            PATH: process.env.PATH,
+            C00_SH: sh,
+            C00_MARKER_FILE: markerPath,
+            REPO,
+            DOOP_DEPLOY_BRANCH: 'cheese/main',
+            EVENT: 'schedule',
+            ACTOR: BOT,
+            TRIGGER: BOT,
+            ATTEMPT: '1',
+            GITHUB_OUTPUT: output,
+            GITHUB_STEP_SUMMARY: summary,
+            ...ENV_VARS,
+          },
+        })
+        return {
+          status: r.status,
+          log: r.stdout + r.stderr,
+          written: readFileSync(output, 'utf8'),
+          summary: readFileSync(summary, 'utf8'),
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    }
+
+    it.each([
+      ['a suspended marker', 'suspended:n2:1:' + CAND + ':x'],
+      ['an absent marker', null],
+    ])('%s fails the step, names the lift and still writes skip_reason=suspended', (_name, marker) => {
+      const r = preArm(marker)
+      expect(r.status).not.toBe(0)
+      expect(r.written).toContain('go=false')
+      expect(r.written).toContain('skip_reason=suspended')
+      expect(r.log).toMatch(/::error title=Deploy train suspended::.*mode=lift/)
+      expect(r.summary).toMatch(/suspended/)
+      expect(r.summary).toMatch(/mode=lift/)
+    })
+
+    it('an armed marker stays a clean skip (exit 0, skip_reason=armed)', () => {
+      const r = preArm(ARMED)
+      expect(r.status).toBe(0)
+      expect(r.written).toContain('skip_reason=armed')
+      expect(r.log).not.toMatch(/::error/)
+    })
+  })
+
   it('refuses an unknown operation with a non-zero exit', () => {
     const r = spawnSync('node', ['scripts/deploy-gate.mjs', 'recheck', 'train', '--op', 'explode'], {
       encoding: 'utf8',

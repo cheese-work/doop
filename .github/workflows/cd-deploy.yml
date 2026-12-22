@@ -438,7 +438,8 @@ jobs:
         env:
           RUN_ID: ${{ github.run_id }}
         run: node control/scripts/deploy-gate.mjs snapshot-epoch
-      # Step 1 (C-5): nothing below runs on a skip, and nothing on C00 has changed yet.
+      # Step 1 (C-5): nothing below runs on a skip, and nothing on C00 has changed yet. A suspended or absent marker
+      # fails this step instead of skipping (RC-339), so the run goes red and names the lift; rollback never runs.
       - name: Pre-arm check
         id: prearm
         working-directory: candidate

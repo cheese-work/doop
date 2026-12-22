@@ -1344,7 +1344,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
 
 - GitHub Actions:
   - `.github/workflows/ci.yml` - gates `typecheck`, `lint` + `format:check` + `doc-lint`, `build`
-    and `test` (four vitest shards) as parallel jobs on push to `main` and on PRs, cancelling
+    and `test` (four vitest shards) as parallel jobs on PRs and, called by `image.yml`, on push to `cheese/main` (RC-339: no standalone push run), cancelling
     superseded PR runs. `lint` also runs the migration base selection (`scripts/ci/migration-base.mjs`)
     and `scripts/migration-ledger-check.mjs` (CHE-7207 S2): the base journal stands in for the C00
     ledger, `checkImmutable` runs on it, appended entries need a strictly increasing `when` and a
