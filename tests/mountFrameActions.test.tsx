@@ -49,7 +49,9 @@ beforeEach(() => {
     'ClipboardItem',
     class {
       readonly types: string[]
-      constructor(private readonly items: Record<string, Promise<Blob>>) {
+      private readonly items: Record<string, Promise<Blob>>
+      constructor(items: Record<string, Promise<Blob>>) {
+        this.items = items
         this.types = Object.keys(items)
       }
       getType(type: string) {

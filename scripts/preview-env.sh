@@ -28,6 +28,13 @@ for tool in bun node git tar; do
   }
 done
 
+# the server is TypeScript run by Node's own type stripping (package.json engines)
+node_major=$(node -p 'process.versions.node.split(".")[0]')
+if [ "$node_major" -lt 26 ]; then
+  echo "preview: node $(node -v) is too old; the server needs Node 26 (package.json engines)" >&2
+  exit 127
+fi
+
 rm -rf "$DIR"
 mkdir -p "$SRC" "$RUN"
 cleanup() { rm -rf "$DIR"; }
@@ -83,7 +90,7 @@ env NODE_ENV=production \
   DOOP_BUILD="$build_stamp" \
   POSTHOG_KEY='' \
   VITE_POSTHOG_KEY='' \
-  "$SRC/node_modules/.bin/tsx" "$SRC/server/index.ts" &
+  node "$SRC/server/index.ts" &
 server=$!
 # stopping the environment signals the whole process group; wait for the server, then the EXIT trap wipes the data
 trap 'kill -TERM "$server" 2>/dev/null || true' TERM INT HUP
