@@ -7,6 +7,7 @@ import type { AgentTask, Frame } from '../shared/types.ts'
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
   inheritedAuthors: () => [],
+  refreshAssetRefs: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},
   saveCanvas: () => {},

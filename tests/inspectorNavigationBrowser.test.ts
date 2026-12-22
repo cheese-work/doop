@@ -269,13 +269,15 @@ describe.skipIf(!findBrowserPath())('RC-62 unified Inspector canvas control (bro
       await page.click('[data-testid="canvas-inspector-toggle"]')
     }
     await page.waitForSelector('[data-inspector-panel]')
+    /* upstream v0.16.0 keeps an HTML frame's editor always open under a plain "Code" heading, so the panel's
+       Code section is that heading and its editor rather than a fold toggle button */
     const htmlInspector = await page.evaluate(() => ({
       hasMountTabs: !!document.querySelector('[data-testid="frame-inspector-tab-code"]'),
-      hasCodeButton: [...document.querySelectorAll('[data-inspector-panel] button')].some(
-        (b) => b.textContent?.trim() === 'Code',
-      ),
+      hasCodeSection:
+        [...document.querySelectorAll('[data-inspector-panel] h3')].some((h) => h.textContent?.trim() === 'Code') &&
+        !!document.querySelector('[data-inspector-panel] textarea[aria-label="Edit the HTML"]'),
     }))
-    expect(htmlInspector).toEqual({ hasMountTabs: false, hasCodeButton: true })
+    expect(htmlInspector).toEqual({ hasMountTabs: false, hasCodeSection: true })
   })
 
   it('reveals the reselected layer range in Code instead of restoring stale scroll from before another layer', async () => {

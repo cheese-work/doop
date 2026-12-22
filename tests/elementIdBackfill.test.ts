@@ -31,6 +31,7 @@ vi.mock('../server/db/persist.ts', () => ({
   saveActivity: () => {},
   saveDecision: () => {},
   saveProposal: () => {},
+  refreshAssetRefs: () => {},
   saveFrame: (f: Frame) => {
     if (f.deletedAt) writes.push(`deleted:${f.id}`)
   },

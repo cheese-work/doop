@@ -50,6 +50,11 @@ describe('scripts/preview-env.sh', () => {
     expect(script).toMatch(/DOOP_REVISION="\$revision"/)
   })
 
+  it('runs the server on the repo Node toolchain, like `bun start` and the image (tsx is only a transitive dependency since v0.16.0)', () => {
+    expect(script).toMatch(/^ {2}node "\$SRC\/server\/index\.ts" &$/m)
+    expect(script).not.toMatch(/\btsx\b/)
+  })
+
   it('keeps instance data out of git', () => {
     expect(read('.gitignore')).toMatch(/^\/\.preview\/$/m)
   })

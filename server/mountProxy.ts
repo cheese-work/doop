@@ -131,9 +131,10 @@ mountProxy.use((req, res) => {
   if (env.MOUNT_COMPILE_TOKEN && req.method === 'POST' && target.split('?')[0] === '/compile-check') {
     headers.authorization = `Bearer ${env.MOUNT_COMPILE_TOKEN}`
   }
-  /* express.json already consumed a JSON body; send it again. Any other body is still a stream. */
+  /* express.json already consumed a JSON body (the stream has ended; body-parser 2 no longer
+     flags it with req._body); send it again. Any other body is still a stream. */
   let body: Buffer | undefined
-  if (req.method === 'POST' && (req as { _body?: boolean })._body) {
+  if (req.method === 'POST' && req.readableEnded) {
     body = Buffer.from(JSON.stringify(req.body))
     headers['content-length'] = String(body.length)
   } else if (req.method === 'POST' && req.headers['content-length']) {
