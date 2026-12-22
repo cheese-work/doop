@@ -100,7 +100,7 @@ describe.skipIf(!findBrowserPath())('prototype player comments', { timeout: 30_0
       start,
     )
     await (await page.waitForSelector('[data-proto-comments-toggle]'))!.click()
-    await page.waitForSelector('[data-proto-comments]')
+    await page.waitForSelector('[data-proto-comments-panel]')
   }
 
   /* the screen's own runtime may take a click a moment before the player's hit test sees the shield */
@@ -118,8 +118,8 @@ describe.skipIf(!findBrowserPath())('prototype player comments', { timeout: 30_0
   const screen = async (id: string) =>
     (await (await page.waitForSelector(`iframe[data-doop-proto-frame="${id}"]`))!.contentFrame())!
 
-  const composer = () => page.waitForSelector('[data-proto-comments] textarea')
-  const post = () => page.waitForSelector('[data-proto-comments] button::-p-text(Post)')
+  const composer = () => page.waitForSelector('[data-proto-comments-panel] textarea')
+  const post = () => page.waitForSelector('[data-proto-comments-panel] button::-p-text(Post)')
 
   it('pins a comment to the Compose layer under the click: the tap never reaches the screen, and its pin shows', async () => {
     await play(canvasWith([LIVE]), 'live')
@@ -141,7 +141,7 @@ describe.skipIf(!findBrowserPath())('prototype player comments', { timeout: 30_0
     expect(await (await post())!.evaluate((b) => (b as HTMLButtonElement).disabled)).toBe(true)
     await (await composer())!.type('Make the CTA louder')
     await (await post())!.click()
-    await page.waitForFunction(() => !document.querySelector('[data-proto-comments] textarea'))
+    await page.waitForFunction(() => !document.querySelector('[data-proto-comments-panel] textarea'))
     expect(posted).toHaveLength(1)
     expect(posted[0]!.frameId).toBe('live')
     expect(posted[0]!.body).toMatchObject({ selector: 'mount:cta', text: 'Make the CTA louder' })
@@ -178,7 +178,7 @@ describe.skipIf(!findBrowserPath())('prototype player comments', { timeout: 30_0
     await page.mouse.click(box.x + 80 * scale, box.y + 30 * scale)
     await (await composer())!.type('Rename this')
     await (await post())!.click()
-    await page.waitForFunction(() => !document.querySelector('[data-proto-comments] textarea'))
+    await page.waitForFunction(() => !document.querySelector('[data-proto-comments-panel] textarea'))
     expect(posted).toHaveLength(1)
     expect(posted[0]!.frameId).toBe('home')
     expect(posted[0]!.body.selector).toBe('#go')
@@ -200,8 +200,8 @@ describe.skipIf(!findBrowserPath())('prototype player comments', { timeout: 30_0
     await place()
     await (await composer())!.type('First try')
     await (await post())!.click()
-    await page.waitForSelector('[data-proto-comments] button::-p-text(Post):not([disabled])')
-    expect(await page.$eval('[data-proto-comments] textarea', (el) => (el as HTMLTextAreaElement).value)).toBe(
+    await page.waitForSelector('[data-proto-comments-panel] button::-p-text(Post):not([disabled])')
+    expect(await page.$eval('[data-proto-comments-panel] textarea', (el) => (el as HTMLTextAreaElement).value)).toBe(
       'First try',
     )
 
@@ -209,11 +209,11 @@ describe.skipIf(!findBrowserPath())('prototype player comments', { timeout: 30_0
     answer = 'hold'
     /* two presses in one task: the second comes before React has drawn the first's disabled button */
     await (await post())!.evaluate((b) => ((b as HTMLButtonElement).click(), (b as HTMLButtonElement).click()))
-    await page.waitForFunction(() => document.querySelector('[data-proto-comments] button[disabled]'))
+    await page.waitForFunction(() => document.querySelector('[data-proto-comments-panel] button[disabled]'))
     expect(posted).toHaveLength(2)
     expect(posted[1]!.body).toMatchObject({ selector: 'body', text: 'First try' })
     await held[0]!.respond({ status: 200, contentType: 'application/json', body: '{"id":"c2"}' })
-    await page.waitForFunction(() => !document.querySelector('[data-proto-comments] textarea'))
+    await page.waitForFunction(() => !document.querySelector('[data-proto-comments-panel] textarea'))
 
     /* Escape while placing, then while writing: the comment is dropped, the player stays */
     await (await page.waitForSelector('[data-proto-comment-add]'))!.click()
@@ -223,7 +223,7 @@ describe.skipIf(!findBrowserPath())('prototype player comments', { timeout: 30_0
     await place()
     await composer()
     await page.keyboard.press('Escape')
-    await page.waitForFunction(() => !document.querySelector('[data-proto-comments] textarea'))
+    await page.waitForFunction(() => !document.querySelector('[data-proto-comments-panel] textarea'))
     expect(await page.evaluate(() => (window as unknown as Fixture).playerClosed)).toBe(false)
     expect(posted).toHaveLength(2)
   })
@@ -316,7 +316,7 @@ describe.skipIf(!findBrowserPath())('prototype player comments', { timeout: 30_0
       agree: at(220, 120),
       pay: at(80, 30),
       checked: () => content.$eval('#agree', (el) => (el as HTMLInputElement).checked),
-      composers: () => page.$$eval('[data-proto-comments] textarea', (els) => els.length),
+      composers: () => page.$$eval('[data-proto-comments-panel] textarea', (els) => els.length),
     }
   }
   const settle = () => new Promise((resolve) => setTimeout(resolve, 300))
@@ -349,7 +349,7 @@ describe.skipIf(!findBrowserPath())('prototype player comments', { timeout: 30_0
   const writeAndPost = async (text: string) => {
     await (await composer())!.type(text)
     await (await post())!.click()
-    await page.waitForFunction(() => !document.querySelector('[data-proto-comments] textarea'))
+    await page.waitForFunction(() => !document.querySelector('[data-proto-comments-panel] textarea'))
   }
 
   it('with the flag off plays as before: no Add, no pins, a click on the inert box replays nothing', async () => {
@@ -548,7 +548,7 @@ describe.skipIf(!findBrowserPath())('prototype player comments', { timeout: 30_0
     expect(await composers()).toBe(1)
     await (await composer())!.type('Agree box')
     await (await post())!.click()
-    await page.waitForFunction(() => !document.querySelector('[data-proto-comments] textarea'))
+    await page.waitForFunction(() => !document.querySelector('[data-proto-comments-panel] textarea'))
     expect(posted.map((p) => p.body.selector)).toEqual(['#agree'])
 
     await (await page.waitForSelector('[data-proto-comment-add]'))!.click()
@@ -560,7 +560,7 @@ describe.skipIf(!findBrowserPath())('prototype player comments', { timeout: 30_0
     expect(await current()).toBe('FORM')
     expect(await composers()).toBe(1)
     await page.keyboard.press('Escape')
-    await page.waitForFunction(() => !document.querySelector('[data-proto-comments] textarea'))
+    await page.waitForFunction(() => !document.querySelector('[data-proto-comments-panel] textarea'))
   })
 
   it('hands the screen back on the first click after Cancel or Escape', async () => {
@@ -614,14 +614,14 @@ describe.skipIf(!findBrowserPath())('prototype player comments', { timeout: 30_0
     await place()
     await (await composer())!.type('Draft A')
     await (await post())!.click()
-    await page.waitForFunction(() => document.querySelector('[data-proto-comments] button[disabled]'))
+    await page.waitForFunction(() => document.querySelector('[data-proto-comments-panel] button[disabled]'))
     await page.keyboard.press('Escape')
-    await page.waitForFunction(() => !document.querySelector('[data-proto-comments] textarea'))
+    await page.waitForFunction(() => !document.querySelector('[data-proto-comments-panel] textarea'))
     await place()
     await (await composer())!.type('Draft B')
     await held[0]!.respond({ status: 200, contentType: 'application/json', body: '{"id":"c1"}' })
     await new Promise((resolve) => setTimeout(resolve, 300))
-    expect(await page.$eval('[data-proto-comments] textarea', (el) => (el as HTMLTextAreaElement).value)).toBe(
+    expect(await page.$eval('[data-proto-comments-panel] textarea', (el) => (el as HTMLTextAreaElement).value)).toBe(
       'Draft B',
     )
     expect(posted).toHaveLength(1)

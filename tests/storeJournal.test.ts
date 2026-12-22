@@ -9,6 +9,7 @@ vi.mock('../server/db/persist.ts', () => ({
   inheritedAuthors: () => [],
   saveCanvas: (c: Canvas) => void writes.push(`canvas:${c.id}`),
   deleteCanvas: (id: string) => void writes.push(`delete-canvas:${id}`),
+  refreshAssetRefs: () => {},
   saveFrame: (f: Frame, now?: boolean) => void writes.push(`frame:${f.id}${now ? ':now' : ''}`),
   deleteFrame: (id: string) => void writes.push(`delete-frame:${id}`),
   saveFrameTrash: (f: Frame) => void writes.push(`frame-trash:${f.id}`),
