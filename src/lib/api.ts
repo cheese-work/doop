@@ -204,6 +204,15 @@ export interface GithubConnectionInfo {
   frames: number
 }
 
+/** The canvas's repo/branch binding (its newest connection) with the branch
+ *  head SHA and when the server last read it (RC-282). */
+export interface GithubBinding extends Omit<GithubConnectionInfo, 'frames'> {
+  sha: string | null
+  checkedAt: number | null
+  /** why the latest read of the branch head failed; `sha` is then the last good one */
+  error?: string
+}
+
 export interface InstallationRepo {
   fullName: string
   private: boolean
@@ -555,6 +564,8 @@ export const api = {
   deleteAgentKey: (keyId: string) => req(`/api/agent-keys/${keyId}`, { method: 'DELETE' }),
   /* GitHub repos connected as import sources */
   listGithubConnections: (canvasId: string) => req<GithubConnectionInfo[]>(`/api/canvases/${canvasId}/github`),
+  githubBinding: (canvasId: string) =>
+    req<{ binding: GithubBinding | null }>(`/api/canvases/${canvasId}/github/binding`),
   connectGithub: (canvasId: string, input: { repo: string; token?: string; pass?: string; branch?: string }) =>
     req<GithubConnectionInfo>(`/api/canvases/${canvasId}/github`, { method: 'POST', body: JSON.stringify(input) }),
   githubAppInfo: () =>

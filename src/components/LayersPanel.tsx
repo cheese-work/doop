@@ -102,6 +102,7 @@ import { libraryAttention, useLibraryStatus } from '../lib/library'
 import { Dot } from './ui/dot'
 import { FrameKindIcon, useFrameKind } from './FrameKindIcon'
 import { MountComponentList } from './MountComponents'
+import { RepoBinding } from './RepoBinding'
 import {
   findMountNode,
   isMountSelector,
@@ -289,7 +290,8 @@ export function LayersPanel({
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
   /* the Components tab wears a dot while its library waits on someone: changes
      not yet published, or published updates not yet taken */
-  const libraryStatus = useLibraryStatus(useStore((s) => s.canvas?.id))
+  const canvasId = useStore((s) => s.canvas?.id)
+  const libraryStatus = useLibraryStatus(canvasId)
   const attention = libraryAttention(libraryStatus)
   const libraryWaits = !readOnly && attention.unpublished + attention.updates > 0
   const pageCanvas = usePageCanvas()
@@ -779,6 +781,7 @@ export function LayersPanel({
           <ArchiveTrashPanel />
         </>
       )}
+      {canvasId && <RepoBinding canvasId={canvasId} />}
     </Panel>
   )
 }
