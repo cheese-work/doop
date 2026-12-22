@@ -7,7 +7,7 @@ on GitHub runners; C00 only pulls and runs.
 ```
 D1  push to cheese/main -> ci -> image (digest) -> candidate-manifest artifact
                                                   (SHA, digest, migration inventory sha, D1 run id)
-D2  schedule 06:17 / 14:17 / 22:17 ICT, or dispatch
+D2  a completed D1 (Image) run, the schedule 06:17 / 14:17 / 22:17 ICT (fallback), or dispatch
     resolve [hosted] -> admit [hosted] -> deploy [C00]: pre-arm check, ARM, apply, readback (T0)
                                        -> readback-delay [hosted, environment c00-readback-delay, 15 min timer]
                                        -> readback-confirm [C00]: c00.sh confirm (lock, quiescence, confirm check), RESTORE (train only)
@@ -19,7 +19,12 @@ D2  schedule 06:17 / 14:17 / 22:17 ICT, or dispatch
 
 The train deploys only when repo variable `DOOP_DEPLOY_TRAIN` is `on`. Absent, empty or anything else:
 a scheduled run ends at `resolve` as a clean skip (exit 0, `go=false`). A variable that cannot be read is
-a skip too. This slice approves no deploy: nothing sets the switch to `on`, and the marker below starts absent.
+a skip too.
+
+A completed Image (D1) run starts a train run at once (RC-268, `workflow_run`): the gate runs every train rule and
+skips green unless that run succeeded as a push to the deploy branch of this repository; `resolve` still picks the
+newest successful D1 push run. A run that finds an older CD deploy run unfinished stands down (`busy`), so of quick
+merges the later image waits for the next start (a later green Image or the schedule). This slice approves no deploy: nothing sets the switch to `on`, and the marker below starts absent.
 
 ## The suspension marker (S3a, C-10)
 
@@ -263,13 +268,6 @@ The decisions are pure functions in `scripts/cd-watch.mjs`, tested in `tests/cdW
 - Advisory switch (RC-148): repo variable `DOOP_CD_WATCH_ALARM=off` turns the watcher's alarm into a warning and a
   green run. It never stops the live evidence or the failure of an `unknown` history. Unset, `on` or any other value keeps the alarms. Each run's job summary shows the trigger, train, switch
   and result.
-- One incident, one failure (RC-258, `scripts/cd-incident.mjs`): a freshness alarm (other than an `unknown` history)
-  fails the run once and is filed on the one open GitHub issue labelled `cd-incident`. The same incident again (same
-  step, reason and candidate; minute counts ignored) is a warning and a green run; a changed one fails again and
-  comments on that issue. The entry clears once D2 has caught up (no candidate, or its delivery proven).
-  `main-red-issue.yml` files CI or Image failing 2 times in a row on pushes to `cheese/main` on the same issue and
-  clears it on the next green run; the issue closes when nothing is left. Workflow token only (`issues: write`). To
-  undo: revert the change (delete `main-red-issue.yml`, drop `issues: write`) and close the issue.
 - `/healthz` answers `{ ok, revision }`. `image.yml` passes `DOOP_REVISION=${{ github.sha }}` as a build arg; the
   `Dockerfile` writes it to `/app/REVISION` (last layer) and `server/revision.ts` reads it once at start. A build
   without the arg, or a dev run, reports `unknown`.
