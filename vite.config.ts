@@ -17,6 +17,12 @@ const clipboardTests = [
   'tests/pageCanvasBrowser.test.ts',
 ]
 
+/* RC-341: files that drive the shared Chromium. They run as their own group, after the rest of the suite and at
+   most two at a time, so a 4-vCPU CI runner never has three browser files and the server tests contending at once.
+   Under that load their fixed 5s and 15s waits ran out at random (Image shards 1, 2 and 4). */
+const browserTests = ['tests/**/*Browser.test.ts']
+const BROWSER_MAX_WORKERS = 2
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   test: {
@@ -26,7 +32,16 @@ export default defineConfig({
     setupFiles: ['tests/setup.ts'],
     globalSetup: ['tests/globalSetup.ts'],
     projects: [
-      { test: { name: 'parallel', exclude: clipboardTests } },
+      { test: { name: 'parallel', exclude: [...clipboardTests, ...browserTests] } },
+      {
+        test: {
+          name: 'browser',
+          include: browserTests,
+          exclude: clipboardTests,
+          maxWorkers: BROWSER_MAX_WORKERS,
+          sequence: { groupOrder: 1 },
+        },
+      },
       // Browser contexts share the system clipboard, so these files must run one at a time.
       { test: { name: 'clipboard', include: clipboardTests, fileParallelism: false } },
     ],

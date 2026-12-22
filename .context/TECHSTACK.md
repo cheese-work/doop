@@ -1321,7 +1321,10 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
 - Vitest 5 - unit/integration tests across `server/` and `src/`; run via `bun run test`
   (`vitest run`). Tests live in `tests/`.
 - Browser tests drive one shared Chromium and one fixture server (`tests/browser.ts`), which
-  `tests/globalSetup.ts` starts before any worker runs. The server hands out a production build:
+  `tests/globalSetup.ts` starts before any worker runs. Every `tests/*Browser.test.ts` runs in the
+  vitest project `browser`, a later group at most two files at a time, so it never shares a 4-vCPU
+  runner with the three-wide rest of the suite (RC-341, `tests/testGroups.test.ts`); the three
+  clipboard files run one at a time after it. The server hands out a production build:
   `tests/fixtures.vite.config.ts` is the app's own build with every `tests/fixtures/*.html` as an
   entry beside `index.html`, built once per run (about a second, as its own `vite build` process
   with `NODE_ENV=production`) into a temp directory and served by `vite preview`; there is no dev
