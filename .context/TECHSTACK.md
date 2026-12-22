@@ -2006,7 +2006,10 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
 - Vitest 5 - unit/integration tests across `server/` and `src/`; run via `bun run test`
   (`vitest run`). Tests live in `tests/`.
 - Browser tests drive one shared Chromium and one fixture server (`tests/browser.ts`), which
-  `tests/globalSetup.ts` starts before any worker runs. The server hands out a production build:
+  `tests/globalSetup.ts` starts before any worker runs. Every `tests/*Browser.test.ts` runs in the
+  vitest project `browser`, a later group at most two files at a time, so it never shares a 4-vCPU
+  runner with the three-wide rest of the suite (RC-341, `tests/testGroups.test.ts`); the three
+  clipboard files run one at a time after it. The server hands out a production build:
   `tests/fixtures.vite.config.ts` is the app's own build with every `tests/fixtures/*.html` as an
   entry beside `index.html`, built once per run (about a second, as its own `vite build` process
   with `NODE_ENV=production`) into a temp directory and served by `vite preview`; there is no dev
@@ -2035,7 +2038,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
     runners (Blacksmith Windows is in beta; the rest are seconds long). `actions/cache` and the
     setup actions' caches go to Blacksmith's cache transparently; no `useblacksmith/*` actions.
   - `.github/workflows/ci.yml` - gates `typecheck`, `lint` + `format:check` + `doc-lint`, `build`
-    and `test` (four vitest shards) as parallel jobs on push to `main` and on PRs, cancelling
+    and `test` (four vitest shards) as parallel jobs on PRs and, called by `image.yml`, on push to `cheese/main` (RC-339: no standalone push run), cancelling
     superseded PR runs. `lint` also runs the migration base selection (`scripts/ci/migration-base.mjs`)
     and `scripts/migration-ledger-check.mjs` (CHE-7207 S2): the base journal stands in for the C00
     ledger, `checkImmutable` runs on it, appended entries need a strictly increasing `when` and a
@@ -2048,10 +2051,8 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   - `.github/workflows/cd-deploy.yml` - D2, the only workflow that deploys to C00: a completed Image run (RC-268,
     green pushes to the deploy branch only), schedule (3 a day, fallback) and dispatch, off unless repo variable `DOOP_DEPLOY_TRAIN` is `on`; the suspension marker (a file on the C00 host) is written
     only by `scripts/deploy-marker.mjs`. See `deploy/cd/README.md`.
-  - `.github/workflows/cd-deploy.yml` mode `lift` (jobs `lift-request`, `lift-marker`, `lift-admit` and `lift`) - S3b, the audited lift: dispatch only (`mode=lift`), allowlisted dispatcher (admitted before anything waits).
-    Cheese approves with one native Approve click (RC-273): `lift-marker` captures the marker on C00 (read only), hosted
-    `lift-admit` waits in GitHub environment `doop-lift` (required reviewer) and reads the run's approvals back
-    (`deploy-lift.mjs approve`), then the C00 job, under the deploy lock, writes `clear:*` only when the marker is
+  - `.github/workflows/cd-deploy.yml` mode `lift` (jobs `lift-request`, `lift-marker`, `lift-admit` and `lift`) - S3b, the audited lift: dispatch only (`mode=lift`), owner-only dispatcher (RC-339: `github.actor` and `triggering_actor` must be `congvc-dev`; no Environment approval, no approvals API call).
+    `lift-marker` captures the marker on C00 (read only), hosted `lift-admit` runs the busy check, then the C00 job, under the deploy lock, writes `clear:*` only when the marker is
     exactly the captured one, with quiescence and `/healthz` proven
     and the marker re-read before the write; evidence in `lift-evidence.json`. Logic in `scripts/deploy-lift.mjs`
     (`c00.sh lift` supplies the C00 facts). No Multica server. Never touches `DOOP_DEPLOY_TRAIN`.

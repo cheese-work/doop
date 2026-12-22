@@ -150,7 +150,7 @@ describe('train: only the arming run restores (C-10.2)', () => {
     await expect(restore({ store: f.store, expected: own })).rejects.toThrow()
     expect(f.state.writes).toEqual([])
   })
-  it('refuses to restore anything that is not an armed value', async () => {
+  it('refuses to restore a clear, an unowned suspension, an empty or a missing value', async () => {
     for (const expected of [CLEAR, SUSPENDED, '', undefined]) {
       const f = fake(expected ?? null)
       await expect(restore({ store: f.store, expected })).rejects.toThrow()
@@ -162,6 +162,74 @@ describe('train: only the arming run restores (C-10.2)', () => {
     await expect(restore({ store: f.store, expected: own })).rejects.toThrow()
     expect(f.state.value).toBe(own)
     expect(kindOf(f.state.value)).toBe('armed')
+  })
+})
+
+/* RC-339: a passing recovery confirm restores the marker to clear, so a recovery does not leave the train stopped for a
+   manual lift. Only this run's own `suspended:*` with the reason `recovery` is restored: a drill or a rollback
+   suspension, another run's value, or a marker another run replaced is not. */
+describe('recovery: only the recovering run restores its own suspension (RC-339)', () => {
+  const rec = (run: string, reason = 'recovery') => `suspended:${'4'.repeat(32)}:${run}:${SHA}:${reason}`
+  const own = rec('77')
+
+  it('restores its own recovery suspension to a new clear value', async () => {
+    const f = fake(own)
+    const value = await restore({ store: f.store, expected: own, runId: '77' })
+    expect(value).toMatch(/^clear:[0-9a-f]{32}:restore$/)
+    expect(f.state.value).toBe(value)
+    expect(f.state.writes).toEqual([value])
+  })
+
+  it.each([
+    ['another run replaced it with its own armed value', OTHER_ARMED],
+    ['another run replaced it with its own recovery suspension', rec('78')],
+    ['a rollback suspended it', rec('77', 'rollback-rollback')],
+    ['a lift cleared it', CLEAR],
+    ['it vanished', null],
+  ])('refuses when %s, and writes nothing', async (_n, marker) => {
+    const f = fake(marker)
+    await expect(restore({ store: f.store, expected: own, runId: '77' })).rejects.toThrow()
+    expect(f.state.writes).toEqual([])
+    expect(f.state.value).toBe(marker)
+  })
+
+  it.each([
+    ['a drill suspension', rec('77', 'drill')],
+    ['a rollback suspension', rec('77', 'rollback-rollback')],
+    ['a suspension with another reason', rec('77', 'migrated')],
+    ['a recovery suspension of another run', rec('78')],
+  ])('refuses to restore %s even when it stands', async (_n, expected) => {
+    const f = fake(expected)
+    await expect(restore({ store: f.store, expected, runId: '77' })).rejects.toThrow()
+    expect(f.state.writes).toEqual([])
+  })
+
+  it('refuses a recovery suspension without the run id', async () => {
+    const f = fake(own)
+    await expect(restore({ store: f.store, expected: own })).rejects.toThrow(/run id/)
+    expect(f.state.writes).toEqual([])
+  })
+
+  it('a failed restore write leaves the recovery suspension in place, so the train stays stopped', async () => {
+    const f = fake(own, { failWrite: true })
+    await expect(restore({ store: f.store, expected: own, runId: '77' })).rejects.toThrow()
+    expect(f.state.value).toBe(own)
+    expect(kindOf(f.state.value)).toBe('suspended')
+  })
+
+  it('recovery end to end: suspend over whatever stands, then a passing confirm restores clear', async () => {
+    const f = fake(SUSPENDED)
+    const mine = await suspend({ store: f.store, runId: '77', sha: SHA, reason: 'recovery', any: true })
+    expect(kindOf(f.state.value)).toBe('suspended')
+    await restore({ store: f.store, expected: mine, runId: '77' })
+    expect(kindOf(f.state.value)).toBe('clear')
+  })
+
+  it('a failed confirm never restores: the rollback suspension of the same run stays suspended', async () => {
+    const f = fake(own)
+    await suspend({ store: f.store, runId: '77', sha: SHA, reason: 'rollback-rollback', expected: own })
+    expect(kindOf(f.state.value)).toBe('suspended')
+    expect(f.state.writes.filter((w: string) => kindOf(w) === 'clear')).toEqual([])
   })
 })
 
@@ -343,6 +411,24 @@ describe('deploy-marker CLI', () => {
       expect(suspended.status, suspended.stderr).toBe(0)
       expect(readFileSync(file, 'utf8').trim()).toMatch(new RegExp(`^suspended:[0-9a-f]{32}:5:${SHA}:recovery$`))
       expect(readFileSync(out, 'utf8')).toMatch(/^marker=suspended:/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+  it('restore: a recovery run turns its own suspension into clear; another run’s is refused (RC-339)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'marker-cli-'))
+    try {
+      const file = join(dir, 'm')
+      const out = join(dir, 'out')
+      const env = { C00_MARKER_FILE: file, RUN_ID: '5', SHA, GITHUB_OUTPUT: out }
+      expect(run(['suspend', '--reason', 'recovery', '--any'], env).status).toBe(0)
+      const mine = readFileSync(file, 'utf8').trim()
+      const other = run(['restore'], { ...env, RUN_ID: '6', MARKER_EXPECT: mine })
+      expect(other.status).not.toBe(0)
+      expect(readFileSync(file, 'utf8').trim()).toBe(mine)
+      const restored = run(['restore'], { ...env, MARKER_EXPECT: mine })
+      expect(restored.status, restored.stderr).toBe(0)
+      expect(readFileSync(file, 'utf8').trim()).toMatch(/^clear:[0-9a-f]{32}:restore$/)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

@@ -51,8 +51,8 @@ the message and post nothing. To preview a post, or to announce a release by han
 
 Self-hosting is `docker compose up` (`docker-compose.yml` + `Dockerfile`) - builds the app image locally, runs it
 on port 4400 alongside a `postgres:16-alpine` container, and applies DB migrations at boot
-(`server/db/index.ts`). CI (`ci.yml`) validates every push/PR to `main` (typecheck, lint,
-format:check, build, test) but does not build or push a container image.
+(`server/db/index.ts`). CI (`ci.yml`) validates every PR and, called by `image.yml`, every push to `cheese/main`
+(typecheck, lint, format:check, build, test); CI itself does not build or push a container image.
 The CI build uses `bun run --bun build` to match the `oven/bun` Docker build stage,
 where `node` commands run with Bun. Extension tests also build with both runtimes
 and run the Bun-built archive under Node, including its nested runtime dependencies.
@@ -76,13 +76,13 @@ migration inventory to it. `deploy`, `readback-confirm` and `rollback` run on th
 in concurrency group `c00-deploy-doop`; `c00.sh apply` also takes a host `flock`. The train ships off: repo
 variable `DOOP_DEPLOY_TRAIN` absent or not `on` means every scheduled run skips. The suspension marker
 (one file on the C00 host) is armed by a train run before its first change, restored only by that run's passing
-confirm, and written `suspended:*` (never clear) by recovery, drill and rollback, via `scripts/deploy-marker.mjs` on
+confirm (a train run's armed value, or a recovery run's own `suspended:*`, RC-339), and written `suspended:*` by drill and rollback, via `scripts/deploy-marker.mjs` on
 the C00 runner; no GitHub App, token or repo variable takes part (CHE-9877). Setup and rules:
 [`deploy/cd/README.md`](../deploy/cd/README.md).
 
-Lifting a suspension is mode `lift` of `cd-deploy.yml` (S3b; the `lift` job, so the C00 runner group needs no second workflow entry): dispatch with `mode=lift`, and Cheese approves
-the run with one native Approve click in GitHub environment `doop-lift` (RC-273; the approval is read back before the
-C00 job runs). It lifts only the marker captured before the approval, proves quiescence and health on C00, and writes `clear:*`
+Lifting a suspension is mode `lift` of `cd-deploy.yml` (S3b; the `lift` job, so the C00 runner group needs no second workflow entry): dispatch with `mode=lift`; only the repository owner
+`congvc-dev` may (RC-339: no Environment approval, no approvals API call; a private repo on GitHub Team does not enforce required
+reviewers). It lifts only the marker captured at the start, proves quiescence and health on C00, and writes `clear:*`
 with evidence. It never turns the train on.
 
 ## Desktop app (Tauri: macOS DMG + Windows NSIS installer + Linux AppImage/.deb/.rpm)
