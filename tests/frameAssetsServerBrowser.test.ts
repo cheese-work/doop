@@ -38,8 +38,21 @@ describe.skipIf(!findBrowserPath())(
         canvasId,
       )
 
+    /* what a page asked of the instance's assets, and what came back: the failure message of `shown` */
+    const traffic = new WeakMap<Page, string[]>()
+
     /* a page that already holds the access cookie, as someone past Cloudflare Access does */
     async function pastAccess(target: Page) {
+      const log: string[] = []
+      const start = Date.now()
+      traffic.set(target, log)
+      const asset = (url: string) => /\/a\/|\/api\/asset-origins|^blob:/.test(url)
+      target.on('requestfinished', (req) => {
+        if (asset(req.url())) log.push(`${Date.now() - start}ms ${req.url()} ${req.response()?.status()}`)
+      })
+      target.on('requestfailed', (req) => {
+        if (asset(req.url())) log.push(`${Date.now() - start}ms ${req.url()} failed ${req.failure()?.errorText}`)
+      })
       target.setDefaultTimeout(15_000)
       await target.setViewport({ width: 1400, height: 900 })
       await target.setCookie({ ...ACCESS, url: origin })
@@ -57,7 +70,16 @@ describe.skipIf(!findBrowserPath())(
           })
           .catch(() => false)
         if (frame && loaded) return frame
-        if (Date.now() > deadline) throw new Error(`no loaded image in ${selector}`)
+        if (Date.now() > deadline) {
+          const images = await frame
+            ?.evaluate(() => [...document.querySelectorAll('img')].map((img) => `${img.src} ${img.naturalWidth}px`))
+            .catch((error: unknown) => [String(error)])
+          const count = (await target.$$(selector)).length
+          throw new Error(
+            `no loaded image in ${selector} (${count} found; images ${JSON.stringify(images ?? null)}; ` +
+              `asset traffic ${JSON.stringify(traffic.get(target) ?? [])})`,
+          )
+        }
         await new Promise((resolve) => setTimeout(resolve, 150))
       }
     }

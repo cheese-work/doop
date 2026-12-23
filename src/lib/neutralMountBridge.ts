@@ -149,6 +149,8 @@ export interface MountComponent {
   fqn?: string
   /** fixture props a preview insert starts with */
   defaultProps?: Record<string, MountStackArg>
+  /** the mount restricted editableProps but no valid key survived the cap: refuse every shared edit */
+  noSharedEdits?: true
 }
 
 export interface MountNode {
@@ -403,6 +405,7 @@ const MAX_STACK_CATALOG_ITEMS = 200
 const MAX_STACK_ARGS = 16
 const MAX_COMPONENTS = 500
 const MAX_COMPONENT_IDS = 5000
+const MAX_EDITABLE_PROPS = 200
 /* a PNG of a large frame at 3x, as base64 */
 const MAX_SNAPSHOT_CHARS = 64_000_000
 
@@ -613,11 +616,15 @@ export function parseMountNode(v: unknown, budget = { left: MAX_NODES }, depth =
 }
 
 const strings = (v: unknown, cap: number): string[] =>
-  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length > 0).slice(0, cap) : []
+  Array.isArray(v) ? v.slice(0, cap).filter((x): x is string => typeof x === 'string' && x.length > 0) : []
 
 /** One component, or null when it has no id or name. The rest falls back to a sensible default. */
 export function parseMountComponent(v: unknown): MountComponent | null {
   if (!isObj(v) || typeof v.id !== 'string' || !v.id || typeof v.name !== 'string' || !v.name) return null
+  /* [] means every editable prop, so a restriction that keeps no key inside the cap must fail closed, not open. The
+     component stays listed (never dropped), so a later tree cannot rebuild it with every editable prop. */
+  const editableProps = strings(v.editableProps, MAX_EDITABLE_PROPS)
+  const noSharedEdits = Array.isArray(v.editableProps) && v.editableProps.length > 0 && editableProps.length === 0
   const instanceNodeIds = strings(v.instanceNodeIds, MAX_COMPONENT_IDS)
   const instanceCount =
     num(v.instanceCount) && v.instanceCount >= 0 ? Math.floor(v.instanceCount) : Math.max(1, instanceNodeIds.length)
@@ -638,7 +645,8 @@ export function parseMountComponent(v: unknown): MountComponent | null {
     instanceCount,
     instanceNodeIds,
     internalNodeIds: strings(v.internalNodeIds, MAX_COMPONENT_IDS),
-    editableProps: strings(v.editableProps, 200),
+    editableProps,
+    ...(noSharedEdits ? { noSharedEdits: true as const } : {}),
   }
 }
 
@@ -1091,7 +1099,7 @@ export function mountEditRefusal(
   const shared = typeof sharedOrUnlocked === 'object' ? sharedOrUnlocked : null
   const unlocked = sharedOrUnlocked === true
   if (shared && (node.ownership === 'SHARED_COMPONENT' || node.ownership === 'REPEATED_INSTANCE')) {
-    if (shared.editableProps.length > 0 && !shared.editableProps.includes(key)) {
+    if (shared.noSharedEdits || (shared.editableProps.length > 0 && !shared.editableProps.includes(key))) {
       return {
         nodeId: node.id,
         key,
@@ -1845,6 +1853,17 @@ export function registerMountWindow(frameId: string, win: Window | null): void {
   resetCropController(frameId)
 }
 
+/** The frame has a page mounted that can answer (RC-290: a capture that failed with no page is not the page's fault). */
+export const hasMountWindow = (frameId: string): boolean => windows.has(frameId)
+
+/** RC-290: pages paused only because they are off the stage. A person's own play or pause takes the page back. */
+const offStagePaused = new Set<string>()
+export function setMountOffStage(frameId: string, off: boolean): void {
+  if (off ? useStore.getState().mountFrames[frameId]?.playback.paused : !offStagePaused.delete(frameId)) return
+  if (off) offStagePaused.add(frameId)
+  sendToMount(frameId, { type: 'host:setPlayback', paused: off })
+}
+
 export function sendToMount(frameId: string, msg: HostToMount): boolean {
   const win = windows.get(frameId)
   if (!win) return false
@@ -2033,6 +2052,7 @@ export function setMountPlayback(
   frameId: string,
   patch: { paused?: boolean; rate?: number; stepMs?: number; reset?: boolean },
 ): boolean {
+  if (typeof patch.paused === 'boolean') offStagePaused.delete(frameId)
   const store = useStore.getState()
   const st = store.mountFrames[frameId]
   if (!st || !st.capabilities.includes('playback')) return false

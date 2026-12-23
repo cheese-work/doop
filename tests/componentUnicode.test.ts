@@ -4,6 +4,7 @@ vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
   inheritedAuthors: () => [],
   saveCanvas: () => {},
+  refreshAssetRefs: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},
   saveActivity: () => {},

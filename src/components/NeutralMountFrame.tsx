@@ -23,6 +23,7 @@ import {
   requestMountSnapshot,
   resetMountForReload,
   sendToMount,
+  setMountOffStage,
   setMountViewportCrop,
   updateMountInlineTextEdit,
   type MountBadge,
@@ -42,7 +43,8 @@ import {
   probePreview,
   withBuildId,
 } from '../lib/mountBuild'
-import { mountRevOf } from '../lib/mountKeepAlive'
+import { getMountSnapshotUrl, markMountMissing, mountRevOf, setMountSnapshot } from '../lib/mountKeepAlive'
+import { MAX_MOUNT_IFRAMES } from '../lib/frameCulling'
 import { cn } from '@/lib/utils'
 import { useT } from '../lib/i18n'
 import { MOUNT_LOADING, mountLoadPhase, type MountLoadPhase } from '../lib/mountLoading'
@@ -94,6 +96,33 @@ export function getMountBackdropUrl(frameId: string, mountUrl: string): string |
   if (cached) return cached
   const staticUrl = staticBackdropUrlFor(mountUrl, rev)
   return staticUrl && staticBackdropProbe.get(staticUrl) === 'ok' ? staticUrl : null
+}
+
+/** The server's picture of the frame's screen (`<mount dir>/snapshots/<Screen>.png`), asked once per url and revision
+ *  while the frame has none: it becomes the frame's snapshot, so it shows without booting (CHE-13184, RC-290). */
+export function useMountServerSnapshot(frameId: string, mountUrl: string | null): void {
+  const buildId = useStore((s) => s.mountFrames[frameId]?.buildId ?? null)
+  const reloadNonce = useStore((s) => s.mountFrames[frameId]?.reloadNonce ?? 0)
+  const rev = buildId || reloadNonce ? `${buildId ?? ''}.${reloadNonce}` : ''
+  const staticUrl = mountUrl ? staticBackdropUrlFor(mountUrl, rev) : null
+  useEffect(() => {
+    if (!staticUrl || staticBackdropProbe.get(staticUrl) === 'missing') return
+    const take = () => {
+      if (!getMountSnapshotUrl(frameId)) setMountSnapshot(frameId, staticUrl)
+    }
+    if (staticBackdropProbe.get(staticUrl) === 'ok') return take()
+    let alive = true
+    const img = new Image()
+    img.onload = () => {
+      staticBackdropProbe.set(staticUrl, 'ok')
+      if (alive) take()
+    }
+    img.onerror = () => staticBackdropProbe.set(staticUrl, 'missing')
+    img.src = staticUrl
+    return () => {
+      alive = false
+    }
+  }, [frameId, staticUrl])
 }
 
 function staticBackdropUrlFor(mountUrl: string, rev = ''): string | null {
@@ -625,29 +654,32 @@ function enqueueBackdropCapture(frameId: string, key: string, onReady: (url: str
   pumpBackdropQueue()
 }
 
-function isSurfaceOnStage(surface: HTMLElement | null): boolean {
-  const frameEl = surface?.parentElement
+function isSurfaceOnStage(surface: HTMLElement): boolean {
+  const frameEl = surface.parentElement
   if (!frameEl) return true
   const rect = frameEl.getBoundingClientRect()
   if (rect.width <= 0 || rect.height <= 0) return false
-  const stageEl = frameEl.closest('.stage')
-  const stageRect = stageEl
-    ? stageEl.getBoundingClientRect()
-    : { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
-  const margin = 80
-  return (
-    rect.right > stageRect.left - margin &&
-    rect.left < stageRect.right + margin &&
-    rect.bottom > stageRect.top - margin &&
-    rect.top < stageRect.bottom + margin
-  )
+  const stage = frameEl.closest('.stage')?.getBoundingClientRect()
+  const { left, top, right, bottom } = stage ?? { left: 0, top: 0, right: innerWidth, bottom: innerHeight }
+  return rect.right > left - 80 && rect.left < right + 80 && rect.bottom > top - 80 && rect.top < bottom + 80
 }
 
 /** The frame's loading line: loading, then still loading, then (only past a long ceiling) failed with Retry. The clock
     starts when the page starts loading (`running`) and restarts with every new load (`loadKey`). */
-function MountLoadingMessage({ running, onRetry }: { running: boolean; onRetry: () => void }) {
+function MountLoadingMessage({
+  running,
+  onRetry,
+  onFailed,
+}: {
+  running: boolean
+  onRetry: () => void
+  onFailed: () => void
+}) {
   const t = useT()
   const [phase, setPhase] = useState<MountLoadPhase>('loading')
+  useEffect(() => {
+    if (running && phase === 'failed') onFailed()
+  }, [running, phase, onFailed])
   useEffect(() => {
     if (!running) return
     const started = Date.now()
@@ -687,11 +719,14 @@ function MountLoading({
   running,
   loadKey,
   onRetry,
+  onFailed,
 }: {
   ready: boolean
   running: boolean
   loadKey: string
   onRetry: () => void
+  /** the page never said ready: culling stops booting it for a picture, and the frame says so (RC-290) */
+  onFailed: () => void
 }) {
   return (
     <div
@@ -704,7 +739,7 @@ function MountLoading({
         ready ? 'invisible opacity-0' : 'opacity-100',
       )}
     >
-      {!ready && <MountLoadingMessage key={loadKey} running={running} onRetry={onRetry} />}
+      {!ready && <MountLoadingMessage key={loadKey} running={running} onRetry={onRetry} onFailed={onFailed} />}
     </div>
   )
 }
@@ -770,7 +805,8 @@ export function useMountDetection(frameId: string, html: string): string | null 
   return url
 }
 
-export const MAX_DESKTOP_LIVE_MOUNTS = 12
+/** Every mount culling keeps (frameCulling: live, picture boots, focus), so none is left without its live page */
+export const MAX_DESKTOP_LIVE_MOUNTS = MAX_MOUNT_IFRAMES
 const desktopLiveSlots = new Map<string, number>()
 const desktopLiveListeners = new Set<() => void>()
 let desktopLiveSeq = 0
@@ -1164,7 +1200,6 @@ export function NeutralMountFrame({
     (staticUrl && staticProbeState === 'ok' ? staticUrl : null)
   const staticPending = Boolean(staticUrl && !backdropUrl && staticProbeState === undefined)
   const [surface, setSurface] = useState<HTMLDivElement | null>(null)
-  const [onStage, setOnStage] = useState(true)
   const zoomCoverRef = useRef<HTMLImageElement | null>(null)
 
   /* Probe pre-rendered 2x server snapshot once per URL so overview loads in <100ms with zero Wasm boot and full icons. */
@@ -1203,8 +1238,9 @@ export function NeutralMountFrame({
 
   const constrainedWebKit = isConstrainedWebKit()
   const allowSelectedIframe = !constrainedWebKit || !backdropUrl
-  /* Track stage intersection on settled moves without masking live frames behind a static PNG during pan/zoom,
-     so Compose animations (shaders, videos, transitions) keep running smoothly while panning and zooming. */
+  /* RC-290: a live page culling keeps just off the stage stops drawing (its last frame stays) until it is back, so
+     the pages held live around the view cost nothing while you pan or zoom. A pause the person chose is theirs. */
+  const [onStage, setOnStage] = useState(true)
   useEffect(() => {
     if (!surface) return
     const check = () => setOnStage(isSurfaceOnStage(surface))
@@ -1220,6 +1256,12 @@ export function NeutralMountFrame({
       window.clearTimeout(timer)
     }
   }, [surface])
+  const offStage = register && ready && !onStage && !selected
+  useEffect(() => {
+    if (!offStage) return
+    setMountOffStage(frameId, true)
+    return () => setMountOffStage(frameId, false)
+  }, [offStage, frameId])
 
   /* Capture/refresh full-frame PNG backdrop only when no server snapshot exists or after a live edit revision changes.
      Wait past async composeResources fetch settle (900ms) so vector icons are never missing from cached backdrops.
@@ -1261,7 +1303,7 @@ export function NeutralMountFrame({
      mount supports it, else by high-DPI server crop tiles (`useStaticZoomTile`). */
 
   /* Acquire a serialized cold-mount slot only when no static server snapshot is available. */
-  const needsColdSlot = register && !staticPending && !backdropUrl && !selected && !interact
+  const needsColdSlot = register && constrainedWebKit && !staticPending && !backdropUrl && !selected && !interact
   const [coldSlotKey, setColdSlotKey] = useState<string | null>(null)
   useEffect(() => {
     if (!needsColdSlot) return
@@ -1289,15 +1331,17 @@ export function NeutralMountFrame({
      On constrained iOS WebKit, keep the strict OOM cap (live only for the selected frame in Hand/Interact mode). */
   const desktopLiveGranted = useDesktopLiveSlot(
     cacheKey,
-    register && !isHidden && !constrainedWebKit && (onStage || selected),
+    /* culling already keeps only the nearest mounts: one off the stage keeps its live page, paused (offStage above),
+       so nothing re-boots when it comes back (RC-290) */
+    register && !isHidden && !constrainedWebKit,
     selected,
   )
+  /* on desktop the live-slot budget is the only way to a live page, for a selected frame too (RC-290) */
   const keepLiveIframe =
     !register ||
     desktopLiveGranted ||
-    (constrainedWebKit && interact && selected) ||
-    (selected && allowSelectedIframe) ||
-    (!backdropUrl && coldSlotGranted)
+    (constrainedWebKit &&
+      ((interact && selected) || (selected && allowSelectedIframe) || (!backdropUrl && coldSlotGranted)))
 
   /* Retry host:requestTree shortly after mount boot if nodes are still empty (e.g. after switching canvases/tabs
      when Wasm finishes booting after iframe.onLoad), so Layers never gets stuck showing "empty frame". */
@@ -1335,6 +1379,11 @@ export function NeutralMountFrame({
     buildId,
     register && (url.startsWith('/') || mountMetaUrl(url) !== null),
   )
+  /* RC-290: a frame with no build says so wherever it is culled, and culling stops booting it for a picture */
+  useEffect(() => {
+    if (register && notPublished) markMountMissing(frameId, 'unpublished')
+  }, [register, notPublished, frameId])
+  const markTimeout = useCallback(() => markMountMissing(frameId, 'timeout'), [frameId])
   const ref = useCallback(
     (el: HTMLIFrameElement | null) => {
       if (iframeElRef.current && iframeElRef.current !== el) {
@@ -1564,6 +1613,7 @@ export function NeutralMountFrame({
           ready={ready}
           running={keepLiveIframe}
           loadKey={`${url}|${rev}`}
+          onFailed={markTimeout}
           onRetry={() =>
             useStore.getState().patchMountFrame(frameId, {
               reloadNonce: (useStore.getState().mountFrames[frameId]?.reloadNonce ?? 0) + 1,

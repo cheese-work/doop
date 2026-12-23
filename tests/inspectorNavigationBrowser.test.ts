@@ -162,6 +162,11 @@ describe.skipIf(!findBrowserPath())('RC-62 unified Inspector canvas control (bro
     /* keyboard switch back to Design via ArrowLeft -> prop draft, Design scroll + dirty dot survive */
     await page.keyboard.press('ArrowLeft')
     await page.waitForSelector('[data-testid="mount-prop-text"]')
+    /* RC-300: read only once the panel has narrowed from Code width back to Design width, so the
+       text reflow it causes cannot move the restored scroll after the assertion has passed */
+    await page.waitForFunction(() => document.querySelector('[data-inspector-panel]')?.getAnimations().length === 0, {
+      timeout: 3_000,
+    })
     await page.waitForFunction(
       () =>
         (document.querySelector<HTMLElement>(
@@ -183,6 +188,50 @@ describe.skipIf(!findBrowserPath())('RC-62 unified Inspector canvas control (bro
       designScrollTop: designScrollBefore,
       dirty: true,
     })
+
+    /* RC-300: Tab into the pane scrolls the focused control into view, and a later resize keeps it there */
+    const designBody = '[data-testid="mount-inspector"] [data-state="active"] [data-slot="panel-body"]'
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Tab')
+    await page.waitForFunction(
+      () => document.activeElement?.getAttribute('data-testid') === 'mount-section-toggle-modifiers',
+    )
+    const paneHeight = () => page.$eval(designBody, (el) => el.clientHeight)
+    const tallPane = await paneHeight()
+    const nextFrames = () =>
+      page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    await page.setViewport({ width: 1440, height: 590 })
+    await page.waitForFunction((sel, h) => document.querySelector(sel)!.clientHeight < h, {}, designBody, tallPane)
+    await nextFrames()
+    const afterResize = await page.$eval(designBody, (body) => {
+      const pane = body.getBoundingClientRect()
+      const focused = document.activeElement!.getBoundingClientRect()
+      return {
+        scrollTop: Math.round(body.scrollTop),
+        focusedVisible: focused.top >= pane.top && focused.bottom <= pane.bottom,
+      }
+    })
+    expect(afterResize).toEqual({ scrollTop: 0, focusedVisible: true })
+    await page.setViewport({ width: 1440, height: 640 })
+    await page.waitForFunction((sel, h) => document.querySelector(sel)!.clientHeight === h, {}, designBody, tallPane)
+
+    /* RC-300: a Design place below what the wider Code panel can scroll to comes back whole once the panel narrows */
+    const designBottom = await page.$eval(designBody, (body) => {
+      body.scrollTop = body.scrollHeight
+      body.dispatchEvent(new Event('scroll'))
+      return Math.round(body.scrollTop)
+    })
+    const panelSettled = () =>
+      page.waitForFunction(() => document.querySelector('[data-inspector-panel]')?.getAnimations().length === 0, {
+        timeout: 3_000,
+      })
+    await page.focus('[data-testid="mount-tab-design"]')
+    await page.keyboard.press('ArrowRight')
+    await page.waitForSelector('[data-testid="mount-source-editor"]')
+    await panelSettled()
+    await page.keyboard.press('ArrowLeft')
+    await page.waitForSelector('[data-testid="mount-prop-text"]')
+    await panelSettled()
+    expect(await page.$eval(designBody, (body) => Math.round(body.scrollTop))).toBe(designBottom)
 
     /* toggling the single canvas Inspector button closes and reopens cleanly on the last view */
     await page.click('[data-testid="canvas-inspector-toggle"]')
@@ -220,13 +269,15 @@ describe.skipIf(!findBrowserPath())('RC-62 unified Inspector canvas control (bro
       await page.click('[data-testid="canvas-inspector-toggle"]')
     }
     await page.waitForSelector('[data-inspector-panel]')
+    /* upstream v0.16.0 keeps an HTML frame's editor always open under a plain "Code" heading, so the panel's
+       Code section is that heading and its editor rather than a fold toggle button */
     const htmlInspector = await page.evaluate(() => ({
       hasMountTabs: !!document.querySelector('[data-testid="frame-inspector-tab-code"]'),
-      hasCodeButton: [...document.querySelectorAll('[data-inspector-panel] button')].some(
-        (b) => b.textContent?.trim() === 'Code',
-      ),
+      hasCodeSection:
+        [...document.querySelectorAll('[data-inspector-panel] h3')].some((h) => h.textContent?.trim() === 'Code') &&
+        !!document.querySelector('[data-inspector-panel] textarea[aria-label="Edit the HTML"]'),
     }))
-    expect(htmlInspector).toEqual({ hasMountTabs: false, hasCodeButton: true })
+    expect(htmlInspector).toEqual({ hasMountTabs: false, hasCodeSection: true })
   })
 
   it('reveals the reselected layer range in Code instead of restoring stale scroll from before another layer', async () => {

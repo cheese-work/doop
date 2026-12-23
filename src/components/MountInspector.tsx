@@ -1505,6 +1505,10 @@ function Body({
   )
 }
 
+/** The person moving the pane themselves, which ends holding a restored place. `focusin` covers a Tab from
+ *  outside the pane: its keydown never reaches the pane, but the browser scrolls the focused control into view. */
+const TAKE_SCROLL_EVENTS = ['wheel', 'pointerdown', 'keydown', 'touchstart', 'focusin'] as const
+
 /** Preserves vertical + horizontal scroll for an active Inspector tab pane across switches and reopen. */
 export function MountScrollScope({
   scrollKey,
@@ -1516,20 +1520,37 @@ export function MountScrollScope({
   children: ReactNode
 }) {
   const ref = useRef<HTMLDivElement>(null)
-  useLayoutEffect(
-    () => restoreMountInspectorScroll(ref.current, scrollKey, targetSelector),
-    [scrollKey, targetSelector],
-  )
+  useLayoutEffect(() => {
+    restoreMountInspectorScroll(ref.current, scrollKey, targetSelector)
+  }, [scrollKey, targetSelector])
   useEffect(() => {
     const root = ref.current
     if (!root || !scrollKey) return
-    restoreMountInspectorScroll(root, scrollKey, targetSelector)
+    const place = restoreMountInspectorScroll(root, scrollKey, targetSelector)
+    /* RC-300: the panel animates its width when the tab changes (Code is wider than Design), so the pane
+       reflows after the restore and scroll anchoring moves it. Until the person takes the scroll, every
+       resize of the pane puts the restored place back. */
+    const pane = place ? root.querySelector<HTMLElement>(targetSelector) : null
+    const hold =
+      pane && place
+        ? new ResizeObserver(() => {
+            pane.scrollTop = place.top
+            pane.scrollLeft = place.left
+          })
+        : null
+    if (pane) hold?.observe(pane)
+    const letGo = () => hold?.disconnect()
     const onScroll = (event: Event) => {
       const el = event.target as HTMLElement | null
       if (el?.matches?.(targetSelector)) saveMountInspectorScroll(scrollKey, el.scrollTop, el.scrollLeft)
     }
     root.addEventListener('scroll', onScroll, true)
-    return () => root.removeEventListener('scroll', onScroll, true)
+    for (const type of TAKE_SCROLL_EVENTS) root.addEventListener(type, letGo, { capture: true, passive: true })
+    return () => {
+      hold?.disconnect()
+      root.removeEventListener('scroll', onScroll, true)
+      for (const type of TAKE_SCROLL_EVENTS) root.removeEventListener(type, letGo, { capture: true })
+    }
   }, [scrollKey, targetSelector])
   return (
     <div ref={ref} className="flex min-h-0 flex-1 flex-col">

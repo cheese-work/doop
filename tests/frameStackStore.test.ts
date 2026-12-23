@@ -8,6 +8,7 @@ vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
   inheritedAuthors: () => [],
   saveCanvas: () => {},
+  refreshAssetRefs: () => {},
   saveFrame: () => {},
   savePageCopy: () => Promise.resolve(),
   saveCanvasCopy: () => Promise.resolve(),

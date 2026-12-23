@@ -7,7 +7,7 @@ on GitHub runners; C00 only pulls and runs.
 ```
 D1  push to cheese/main -> ci -> image (digest) -> candidate-manifest artifact
                                                   (SHA, digest, migration inventory sha, D1 run id)
-D2  schedule 06:17 / 14:17 / 22:17 ICT, or dispatch
+D2  a completed D1 (Image) run, the schedule 06:17 / 14:17 / 22:17 ICT (fallback), or dispatch
     resolve [hosted] -> admit [hosted] -> deploy [C00]: pre-arm check, ARM, apply, readback (T0)
                                        -> readback-delay [hosted, environment c00-readback-delay, 15 min timer]
                                        -> readback-confirm [C00]: c00.sh confirm (lock, quiescence, confirm check), RESTORE (train only)
@@ -19,7 +19,12 @@ D2  schedule 06:17 / 14:17 / 22:17 ICT, or dispatch
 
 The train deploys only when repo variable `DOOP_DEPLOY_TRAIN` is `on`. Absent, empty or anything else:
 a scheduled run ends at `resolve` as a clean skip (exit 0, `go=false`). A variable that cannot be read is
-a skip too. This slice approves no deploy: nothing sets the switch to `on`, and the marker below starts absent.
+a skip too.
+
+A completed Image (D1) run starts a train run at once (RC-268, `workflow_run`): the gate runs every train rule and
+skips green unless that run succeeded as a push to the deploy branch of this repository; `resolve` still picks the
+newest successful D1 push run. A run that finds an older CD deploy run unfinished stands down (`busy`), so of quick
+merges the later image waits for the next start (a later green Image or the schedule). This slice approves no deploy: nothing sets the switch to `on`, and the marker below starts absent.
 
 ## The suspension marker (S3a, C-10)
 
@@ -39,7 +44,7 @@ enough. `scripts/deploy-marker.mjs` is the only writer, and only the C00 jobs ru
 file, checks it is the value the writer expects, writes a temp file and renames it over the marker, and reads it
 back; a write it cannot prove fails the job. No GitHub App, PAT, environment secret or repo variable takes part.
 A missing file reads as suspended, so a host starts stopped: the first value is a recovery run's `suspended:*`
-(`suspend --any`), and an approved lift clears it. The directory and its owner (the runner's user) are set by hand
+(`suspend --any`), and a lift (or a passing recovery) clears it. The directory and its owner (the runner's user) are set by hand
 on C00, once; no job creates it.
 
 - **Arm before change.** A train run writes `armed:*` over `clear:*` right after the `pre-arm` check and before
@@ -96,49 +101,51 @@ runs the smaller run id goes first.
   run id, so the id order alone cannot tell it from a first attempt. Dispatch a new lift instead.
 - `skip_reason` (`busy`, `armed`, `suspended`, `unreadable`, `current`, `off`, `other`) is written by `decide` and by
   `recheck --op pre-arm`, exposed as a job output of `resolve` and `deploy`, and stored in `deploy-evidence.json`.
+  Every skip ends green except one (RC-339): a train's pre-arm on a `suspended` or absent marker writes its outputs,
+  then fails the `deploy` job with a `Deploy train suspended` error and a run summary naming the lift. No train can
+  pass that marker until it is lifted, so the run is red (evidence outcome `failed_before_change`) and never hides it.
 
 ### The audited lift (`cd-deploy.yml` mode `lift`, S3b, C-10.6 and C-10.7)
 
-The only way from `armed:*` or `suspended:*` back to `clear:*`. Dispatch only, with `mode=lift` and no other input;
-Cheese approves it with one native **Approve** click on the run (RC-273: GitHub environment protection, no Multica
-server or decision id). It is a job of `cd-deploy.yml`, the one workflow runner group `c00-deploy` allows for doop, and
-no train job runs in this mode. No step is a human-typed command.
+The only way from `armed:*` or `suspended:*` back to `clear:*`, apart from a passing recovery (below). Dispatch only,
+with `mode=lift` and no other input. Only the repository owner `congvc-dev` may dispatch it (RC-339): the owner
+dispatching the run is the authorization. There is no Environment approval and no approvals API call, because a private
+repo on GitHub Team does not enforce an Environment's required reviewers (run 50966756828 hung on that wait). It is a
+job of `cd-deploy.yml`, the one workflow runner group `c00-deploy` allows for doop, and no train job runs in this mode.
+No step is a human-typed command.
 
-1. `lift-request` (hosted) admits the dispatcher first: the dispatcher and the triggering login must both be in repo
-   variable `DOOP_LIFT_DISPATCHERS`. A refused dispatch fails here, so it never leaves a lift waiting for approval
-   (a waiting lift is an unfinished CD deploy run, and the trains skip as busy behind it).
+1. `lift-request` (hosted) admits the dispatcher first: both `github.actor` and `github.triggering_actor` must be
+   `congvc-dev` (`LIFT_OWNER` in `scripts/deploy-lift.mjs`; case-insensitive, no bot, no prefix match, no variable). Any
+   other login fails here.
 2. `lift-marker` (C00 runner, read only, no lock group) captures the marker that stands
    (`node scripts/deploy-lift.mjs capture`; absent, clear or invalid refuses) and shows it in its run summary: that
-   value is what the approval is for.
-3. `lift-admit` (hosted) waits in environment `doop-lift` until its required reviewer approves the run, then
-   `node scripts/deploy-lift.mjs approve` reads the run's approvals back
-   (`GET /repos/{repo}/actions/runs/{run id}/approvals`, workflow token with `actions: read`) and refuses unless they
-   hold an approval of `doop-lift` by `vars.DOOP_LIFT_APPROVER` (default `congvc-dev`) and no rejection. An
-   environment that lost its reviewer therefore refuses instead of lifting unapproved. Only then does it run the busy
-   check (no older CD deploy run unfinished), so a lift that waited hours for the click is checked right before the
-   C00 job is queued, and while it waits it holds no C00 runner and no place in group `c00-deploy-doop`.
+   value is what the lift is for.
+3. `lift-admit` (hosted) runs the busy check (no older CD deploy run unfinished), right before the C00 job is queued,
+   so a lift holds no C00 runner and no place in group `c00-deploy-doop` until it can run.
 4. `lift`: the dispatcher is admitted again (first). The job runs only on the default branch, on the C00 runner, in concurrency group `c00-deploy-doop`, and
    `c00.sh lift` takes the host lock. It holds no GitHub App, secret or token: the lift writes the host marker file
    directly.
 5. Under the lock it refuses unless **all** hold, and a refusal leaves the marker as it was:
-   - `lift-admit` read an approval back and handed its approver's login on;
-   - the marker that stands is exactly the one `lift-marker` captured before the approval (`EXPECTED_MARKER`); any
-     other value, even a suspension an older run wrote after the capture, was never approved and needs a new lift;
+   - the actor and the lifter are the owner;
+   - the marker that stands is exactly the one `lift-marker` captured (`EXPECTED_MARKER`); any other value, even a
+     suspension an older run wrote after the capture, needs a new lift;
    - migration quiescence is proven (C-8.8), `/healthz` answers 200, and the running digest and revision label read;
-   - the marker is read again immediately before the write and is still the one approved.
-6. It writes `clear:<nonce>:<lift run id>`, reads it back, and records lifter, approver, health, digest, revision and
-   ICT times (and the approved marker) in the run summary and the `lift-evidence` artifact (`lift-evidence.json`, outcome `lifted`, `refused`
+   - the marker is read again immediately before the write and is still the captured one.
+6. It writes `clear:<nonce>:<lift run id>`, reads it back, and records lifter, actor, health, digest, revision and
+   ICT times (and the captured marker) in the run summary and the `lift-evidence` artifact (`lift-evidence.json`, outcome `lifted`, `refused`
    or `failed`; `failed` means the write could not be read back, so check the marker file on C00 by hand).
    Two lifts at once serialize on the lock; the second finds the marker changed and is refused.
 
+A **recovery** run needs no lift after it (RC-339): it writes `suspended:<nonce>:<run id>:<sha>:recovery` before its
+change, and when its own `readback-confirm` passes it restores that exact value to `clear:<nonce>:restore`, so later
+merges deploy on the train again. The restore refuses if another run replaced the marker. A failed confirm rolls back
+and leaves `suspended:*`; a drill and a rollback never restore.
+
 The lift never reads or writes `DOOP_DEPLOY_TRAIN`: the train stays off until Cheese turns it on.
 
-| Where         | Name                    | Value                                                                                                                      |
-| ------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| Environment   | `doop-lift`             | **required reviewer `congvc-dev`** (prevent self-review off), deployment branches limited to the default branch; no secret |
-| Repo variable | `DOOP_LIFT_DISPATCHERS` | logins that may dispatch a lift                                                                                            |
-| Repo variable | `DOOP_LIFT_APPROVER`    | optional; default `congvc-dev`; the login whose `doop-lift` approval admits the lift                                       |
-| Repo variable | `C00_DOOP_HEALTHZ_URL`  | optional; default `http://127.0.0.1:4400/healthz` (what the app answers on C00 itself)                                     |
+| Where         | Name                   | Value                                                                                  |
+| ------------- | ---------------------- | -------------------------------------------------------------------------------------- |
+| Repo variable | `C00_DOOP_HEALTHZ_URL` | optional; default `http://127.0.0.1:4400/healthz` (what the app answers on C00 itself) |
 
 ### First value on a host with no marker file
 
@@ -263,13 +270,6 @@ The decisions are pure functions in `scripts/cd-watch.mjs`, tested in `tests/cdW
 - Advisory switch (RC-148): repo variable `DOOP_CD_WATCH_ALARM=off` turns the watcher's alarm into a warning and a
   green run. It never stops the live evidence or the failure of an `unknown` history. Unset, `on` or any other value keeps the alarms. Each run's job summary shows the trigger, train, switch
   and result.
-- One incident, one failure (RC-258, `scripts/cd-incident.mjs`): a freshness alarm (other than an `unknown` history)
-  fails the run once and is filed on the one open GitHub issue labelled `cd-incident`. The same incident again (same
-  step, reason and candidate; minute counts ignored) is a warning and a green run; a changed one fails again and
-  comments on that issue. The entry clears once D2 has caught up (no candidate, or its delivery proven).
-  `main-red-issue.yml` files CI or Image failing 2 times in a row on pushes to `cheese/main` on the same issue and
-  clears it on the next green run; the issue closes when nothing is left. Workflow token only (`issues: write`). To
-  undo: revert the change (delete `main-red-issue.yml`, drop `issues: write`) and close the issue.
 - `/healthz` answers `{ ok, revision }`. `image.yml` passes `DOOP_REVISION=${{ github.sha }}` as a build arg; the
   `Dockerfile` writes it to `/app/REVISION` (last layer) and `server/revision.ts` reads it once at start. A build
   without the arg, or a dev run, reports `unknown`.
