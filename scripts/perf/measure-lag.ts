@@ -63,7 +63,7 @@ async function once(
   viewport: { width: number; height: number },
   shots?: { dir: string; run: number },
 ) {
-  const browser = await chromium.launch()
+  const browser = await chromium.launch({ args: ['--disable-gpu'] })
   try {
     const context = await browser.newContext({ viewport })
     await context.addCookies([

@@ -874,6 +874,9 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   group and the open retried once on a fresh launch; a render that fails like a browser failure
   runs a health probe outside the gate and is retried once if the probe kills the browser; a
   browser is recycled after 500 pages or an hour. DevTools commands time out at 60s, not 180s.
+  No server or host GPU: every Chrome this repo starts (the renderer, the Storybook CLI, the perf
+  scripts, the tests) runs with `--disable-gpu`; a person's own browser draws on theirs. Tests:
+  `noHostGpu.test.ts`.
   Screenshots are capped at 50M device px (`server/renderLimits.ts`; MCP says when it cropped).
   Every render waits for its fonts before capturing (`settleFonts` in `server/renderFonts.ts`,
   for `/i/`, MCP screenshots, inspection and PDF export): `load` does not cover a face from a
