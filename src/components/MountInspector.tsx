@@ -1622,7 +1622,6 @@ export function MountInspector({
           </div>
         </div>
         <MountComponentDrillIn frameId={frameId} />
-        <MountLibrary frameId={frameId} />
         <MountUnwiredBanner frameId={frameId} nodeId={nodeId} />
         <PanelTabPanel value="design">
           <MountScrollScope scrollKey={`${frameId}:${nodeId}|design`} targetSelector='[data-slot="panel-body"]'>
@@ -1649,6 +1648,7 @@ export function MountInspector({
             </PanelBody>
           </MountScrollScope>
         </PanelTabPanel>
+        <MountLibrary frameId={frameId} />
       </PanelTabsRoot>
     </div>
   )
