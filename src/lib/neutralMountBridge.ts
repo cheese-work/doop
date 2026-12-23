@@ -145,6 +145,8 @@ export interface MountComponent {
   internalNodeIds: string[]
   /** prop keys the component exposes for editing; empty means every editable prop */
   editableProps: string[]
+  /** the mount restricted editableProps but no valid key survived the cap: refuse every shared edit */
+  noSharedEdits?: true
 }
 
 export interface MountNode {
@@ -386,6 +388,7 @@ const MAX_STACK_CATALOG_ITEMS = 200
 const MAX_STACK_ARGS = 16
 const MAX_COMPONENTS = 500
 const MAX_COMPONENT_IDS = 5000
+const MAX_EDITABLE_PROPS = 200
 /* a PNG of a large frame at 3x, as base64 */
 const MAX_SNAPSHOT_CHARS = 64_000_000
 
@@ -594,11 +597,15 @@ export function parseMountNode(v: unknown, budget = { left: MAX_NODES }, depth =
 }
 
 const strings = (v: unknown, cap: number): string[] =>
-  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length > 0).slice(0, cap) : []
+  Array.isArray(v) ? v.slice(0, cap).filter((x): x is string => typeof x === 'string' && x.length > 0) : []
 
 /** One component, or null when it has no id or name. The rest falls back to a sensible default. */
 export function parseMountComponent(v: unknown): MountComponent | null {
   if (!isObj(v) || typeof v.id !== 'string' || !v.id || typeof v.name !== 'string' || !v.name) return null
+  /* [] means every editable prop, so a restriction that keeps no key inside the cap must fail closed, not open. The
+     component stays listed (never dropped), so a later tree cannot rebuild it with every editable prop. */
+  const editableProps = strings(v.editableProps, MAX_EDITABLE_PROPS)
+  const noSharedEdits = Array.isArray(v.editableProps) && v.editableProps.length > 0 && editableProps.length === 0
   const instanceNodeIds = strings(v.instanceNodeIds, MAX_COMPONENT_IDS)
   const instanceCount =
     num(v.instanceCount) && v.instanceCount >= 0 ? Math.floor(v.instanceCount) : Math.max(1, instanceNodeIds.length)
@@ -611,7 +618,8 @@ export function parseMountComponent(v: unknown): MountComponent | null {
     instanceCount,
     instanceNodeIds,
     internalNodeIds: strings(v.internalNodeIds, MAX_COMPONENT_IDS),
-    editableProps: strings(v.editableProps, 200),
+    editableProps,
+    ...(noSharedEdits ? { noSharedEdits: true as const } : {}),
   }
 }
 
@@ -1063,7 +1071,7 @@ export function mountEditRefusal(
   const shared = typeof sharedOrUnlocked === 'object' ? sharedOrUnlocked : null
   const unlocked = sharedOrUnlocked === true
   if (shared && (node.ownership === 'SHARED_COMPONENT' || node.ownership === 'REPEATED_INSTANCE')) {
-    if (shared.editableProps.length > 0 && !shared.editableProps.includes(key)) {
+    if (shared.noSharedEdits || (shared.editableProps.length > 0 && !shared.editableProps.includes(key))) {
       return {
         nodeId: node.id,
         key,
