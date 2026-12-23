@@ -9,43 +9,29 @@ import * as liftScript from '../scripts/deploy-lift.mjs'
 // @ts-expect-error plain .mjs script, no type declarations
 import { kindOf } from '../scripts/deploy-marker.mjs'
 
-const { admitDispatcher, approvalRefusal, approve, captureMarker, ictTime, lift, parseList, readApprovals } = liftScript
+const { admitOwner, captureMarker, ictTime, lift } = liftScript
 
-/* CHE-5551 (train S3b, plan CHE-5474 C-10.6 and C-10.7), approval moved to GitHub by RC-273. The lift is the only way
-   back from a suspension. `approve` (hosted lift-admit) admits it only when the configured approver (Cheese) approved
-   THIS run in the GitHub environment doop-lift, read back from the run's approvals, so a missing protection rule
-   refuses rather than passes. `capture` (C00, before the approval wait) hands on the marker the approver approves;
-   `lift` (C00, under the lock) then writes `clear:*` only when the marker that stands is exactly that captured value
-   and C00 is quiescent and healthy; the marker is read again right before the write. A
-   refused lift leaves the marker exactly as it was. A fake GitHub serves the run's approvals and records every call.
-   No Multica server takes part. */
+/* CHE-5551 (train S3b, plan CHE-5474 C-10.6 and C-10.7). RC-339: the lift is authorized by who dispatched it, not by a
+   GitHub Environment approval. `cheese-work/doop` is a private repo on GitHub Team, where an Environment's required
+   reviewers do not work, so `doop-lift` could never hold a run for an approval and no lift could ever pass (run
+   50966756828). `admitOwner` admits the run only when both `github.actor` and `github.triggering_actor` are the repo
+   owner (`congvc-dev`), and nothing calls GitHub's approvals API. `capture` (C00, read only) hands on the marker the
+   owner was shown; `lift` (C00, under the lock) writes `clear:*` only when the owner dispatched it, the marker that
+   stands is exactly that captured value, and C00 is quiescent and healthy; the marker is read again right before the
+   write. A refused lift leaves the marker exactly as it was. A fake GitHub records every call: there must be none. */
 const REPO = 'cheese-work/doop'
 const SHA = 'c'.repeat(40)
 const SUSPENDED = 'suspended:' + '2'.repeat(32) + ':9:' + SHA + ':migrated'
 const ARMED = 'armed:' + '1'.repeat(32) + ':8:' + SHA
 const CLEAR = 'clear:' + '0'.repeat(32) + ':restore'
 const CHEESE = 'congvc-dev'
-const API = 'https://api.github.example'
-const TOKEN = 'ghs_secret_actions_read_token'
 const HEALTHZ = 'http://127.0.0.1:4400/healthz'
 const DIGEST = 'sha256:' + 'a'.repeat(64)
 const RUN_ID = '4242'
 const NOW = new Date('2026-11-20T03:00:00Z') // 10:00:00 ICT
 
-type Approval = Record<string, unknown>
-/** One entry of GET /repos/{repo}/actions/runs/{run_id}/approvals, as GitHub answers it. */
-const approvalOf = (over: Approval = {}): Approval => ({
-  state: 'approved',
-  comment: 'lift after the 22 Dec rollback',
-  environments: [{ id: 1, name: 'doop-lift' }],
-  user: { login: CHEESE, id: 7 },
-  ...over,
-})
-
 type World = {
   marker: string | null
-  /** What the approvals API answers on read n (1-based). */
-  approvals?: (n: number) => { status: number; body?: unknown; text?: string } | 'throw'
   health?: number | 'throw'
   unreadableMarker?: boolean
   /** Runs after the n-th marker read; used to change the marker mid-lift. */
@@ -53,7 +39,8 @@ type World = {
 }
 
 function world(w: World) {
-  const calls = { approvals: 0, marker: 0, health: 0, headers: [] as Record<string, string>[], writes: [] as string[] }
+  // `other` is every request that is not the health check: a lift makes none (RC-339).
+  const calls = { other: [] as string[], marker: 0, health: 0, writes: [] as string[] }
   // The marker is a file on the C00 host; this store stands in for it.
   const store = {
     read: async () => {
@@ -69,25 +56,14 @@ function world(w: World) {
       w.marker = next
     },
   }
-  const fetchImpl = async (url: string, init: { headers?: Record<string, string> } = {}) => {
+  const fetchImpl = async (url: string) => {
     if (url === HEALTHZ) {
       calls.health++
       if (w.health === 'throw') throw new Error('connect ECONNREFUSED')
       return { ok: (w.health ?? 200) === 200, status: w.health ?? 200, text: async () => '{"ok":true}' }
     }
-    if (!new RegExp(`^${API}/repos/${REPO}/actions/runs/\\d+/approvals$`).test(url))
-      throw new Error(`unexpected fetch ${url}`)
-    calls.approvals++
-    calls.headers.push(init.headers ?? {})
-    const r = (
-      w.approvals ?? ((): { status: number; body?: unknown; text?: string } => ({ status: 200, body: [approvalOf()] }))
-    )(calls.approvals)
-    if (r === 'throw') throw new Error('getaddrinfo ENOTFOUND api.github.example')
-    return {
-      ok: r.status >= 200 && r.status < 300,
-      status: r.status,
-      text: async () => r.text ?? JSON.stringify(r.body ?? []),
-    }
+    calls.other.push(url)
+    throw new Error(`unexpected fetch ${url}`)
   }
   /** The marker lift-marker captured before the approval: the one standing when the world starts. */
   return { w, calls, store, fetchImpl, captured: w.marker }
@@ -99,7 +75,7 @@ function run(
   env: ReturnType<typeof world>,
   over: {
     facts?: Record<string, unknown>
-    approver?: string
+    actor?: string
     lifter?: string
     runId?: string
     expected?: string | null
@@ -110,25 +86,14 @@ function run(
     fetchImpl: env.fetchImpl,
     repo: REPO,
     runId: over.runId ?? RUN_ID,
-    lifter: over.lifter ?? 'congvc-dev',
-    approver: over.approver ?? CHEESE,
+    actor: over.actor ?? CHEESE,
+    lifter: over.lifter ?? CHEESE,
     expected: 'expected' in over ? over.expected : env.captured,
     healthzUrl: HEALTHZ,
     facts: over.facts ?? goodFacts,
     now: () => NOW,
   })
 }
-const approveIn = (env: ReturnType<typeof world>, over: { approver?: string; runId?: string } = {}) =>
-  approve({
-    fetchImpl: env.fetchImpl,
-    api: API,
-    repo: REPO,
-    runId: over.runId ?? RUN_ID,
-    token: TOKEN,
-    approver: over.approver ?? CHEESE,
-  })
-const answer = (body: unknown) => () => ({ status: 200, body })
-
 describe('the accepted lift (C-10.7)', () => {
   it('writes a new clear:<nonce>:<lift run id>, reads it back, and records the evidence', async () => {
     const env = world({ marker: SUSPENDED })
@@ -141,9 +106,9 @@ describe('the accepted lift (C-10.7)', () => {
     expect(env.w.marker).toBe(written)
     expect(ev).toMatchObject({
       outcome: 'lifted',
-      lifter: 'congvc-dev',
-      approver: CHEESE,
-      approval_environment: 'doop-lift',
+      lifter: CHEESE,
+      actor: CHEESE,
+      owner: CHEESE,
       lift_run_id: RUN_ID,
       marker_before: SUSPENDED,
       marker_after: written,
@@ -160,19 +125,20 @@ describe('the accepted lift (C-10.7)', () => {
     expect((await run(world({ marker: ARMED }))).outcome).toBe('lifted')
   })
 
-  it('asks GitHub nothing on C00: the approval was read back by lift-admit', async () => {
+  it('makes no GitHub call at all, approvals API included: the owner dispatching it is the authorization (RC-339)', async () => {
     const env = world({ marker: SUSPENDED })
     expect((await run(env)).outcome).toBe('lifted')
-    expect(env.calls.approvals).toBe(0)
+    expect(env.calls.other).toEqual([])
+    expect(env.calls.health).toBe(1)
   })
 
   it('reads the marker again right before the write, after the health check', async () => {
     const order: string[] = []
     const env = world({ marker: SUSPENDED, afterMarkerRead: (n) => order.push(`marker${n}`) })
     const fetchHealth = env.fetchImpl
-    env.fetchImpl = async (url: string, init?: { headers?: Record<string, string> }) => {
+    env.fetchImpl = async (url: string) => {
       order.push('health')
-      return fetchHealth(url, init)
+      return fetchHealth(url)
     }
     const base = env.store.write
     env.store.write = async (next: string) => {
@@ -204,87 +170,29 @@ async function refused(
   return ev
 }
 
-describe('approve: the approval read back (RC-273, GitHub environment doop-lift)', () => {
-  const refusedApproval = async (env: ReturnType<typeof world>, reason: RegExp, over?: { approver?: string }) => {
-    const r = await approveIn(env, over)
-    expect(r.approver).toBeUndefined()
-    expect(r.reason).toMatch(reason)
-  }
-
-  it('admits the configured approver’s approval of doop-lift, and hands on the login', async () => {
-    expect(await approveIn(world({ marker: SUSPENDED }))).toEqual({
-      approver: CHEESE,
-      comment: 'lift after the 22 Dec rollback',
-    })
-  })
-
-  it('matches the approver login case-insensitively, as GitHub does', async () => {
-    expect((await approveIn(world({ marker: SUSPENDED }), { approver: 'CongVC-Dev' })).approver).toBe(CHEESE)
-  })
-
-  it('reads this run’s approvals once, with the workflow token and the GitHub API headers', async () => {
+describe('refused: only the repository owner lifts (RC-339)', () => {
+  it.each([
+    ['another login', { lifter: 'mallory' }],
+    ['a bot', { lifter: 'github-actions[bot]' }],
+    ['a bot named like the owner', { lifter: 'congvc-dev[bot]' }],
+    ['an empty lifter', { lifter: '' }],
+    ['a command in the lifter', { lifter: 'x; rm -rf /' }],
+    ['a prefix of the owner’s login', { lifter: 'congvc' }],
+    ['another actor (a rerun by someone else keeps the first actor)', { actor: 'mallory' }],
+    ['a bot actor', { actor: 'congvc-bot-x99' }],
+    ['no actor', { actor: '' }],
+  ])('%s: refused, the marker untouched, no GitHub call', async (_n, over) => {
     const env = world({ marker: SUSPENDED })
-    const r = await approveIn(env)
-    expect(env.calls.approvals).toBe(1)
-    expect(env.calls.headers[0]?.Authorization).toBe(`Bearer ${TOKEN}`)
-    expect(env.calls.headers[0]?.Accept).toBe('application/vnd.github+json')
-    expect(JSON.stringify(r)).not.toContain(TOKEN)
+    const ev = await refused(env, over, /owner/)
+    expect(ev.marker_before).toBeNull()
+    expect(env.calls.other).toEqual([])
+    expect(env.calls.health).toBe(0)
   })
 
-  it('no approval at all: the environment has no required reviewer, so the job ran unapproved', async () => {
-    await refusedApproval(world({ marker: SUSPENDED, approvals: answer([]) }), /no approval/)
-  })
-
-  it.each([
-    ['no such run (404)', () => ({ status: 404 })],
-    ['server error', () => ({ status: 500, text: 'boom' })],
-    ['forbidden (the token lacks actions: read)', () => ({ status: 403 })],
-    ['unauthorized', () => ({ status: 401 })],
-    ['not JSON', () => ({ status: 200, text: '<html>' })],
-    ['an object, not a list', () => ({ status: 200, body: { state: 'approved' } })],
-    ['the network fails', () => 'throw' as const],
-  ])('unreadable approvals: %s', async (_name, approvals) => {
-    await refusedApproval(world({ marker: SUSPENDED, approvals }), /unreadable|no such run/)
-  })
-
-  it('approved by someone who is not the configured approver', async () => {
-    await refusedApproval(
-      world({ marker: SUSPENDED, approvals: answer([approvalOf({ user: { login: 'mallory' } })]) }),
-      /mallory.*not the configured approver/,
-    )
-  })
-
-  it('approved by the approver, but for another environment', async () => {
-    const other = approvalOf({ environments: [{ id: 2, name: 'c00-readback-delay' }] })
-    await refusedApproval(world({ marker: SUSPENDED, approvals: answer([other]) }), /no approval/)
-  })
-
-  it.each(['rejected', 'pending', 'APPROVED', '', undefined])('state %j is not an approval', async (state) => {
-    await refusedApproval(world({ marker: SUSPENDED, approvals: answer([approvalOf({ state })]) }), /approval/)
-  })
-
-  it('a rejection of doop-lift refuses even beside an approval', async () => {
-    const body = [approvalOf(), approvalOf({ state: 'rejected', user: { login: 'reviewer-2' } })]
-    await refusedApproval(world({ marker: SUSPENDED, approvals: answer(body) }), /rejected/)
-  })
-
-  it.each([
-    ['no user', approvalOf({ user: null })],
-    ['no login', approvalOf({ user: { id: 7 } })],
-    ['no environments', approvalOf({ environments: undefined })],
-    ['a null entry', null],
-  ])('a malformed entry (%s) is not an approval', async (_n, entry) => {
-    await refusedApproval(world({ marker: SUSPENDED, approvals: answer([entry]) }), /approval/)
-  })
-
-  it('no configured approver refuses everything', async () => {
-    await refusedApproval(world({ marker: SUSPENDED }), /approver/, { approver: '' })
-  })
-})
-
-describe('refused on C00: no approval handed on by lift-admit', () => {
-  it.each(['', 'x; rm -rf /', 'a'.repeat(40)])('approver %j is not a login', async (approver) => {
-    await refused(world({ marker: SUSPENDED }), { approver }, /no approval/)
+  it('matches the owner’s login case-insensitively, as GitHub does', async () => {
+    const env = world({ marker: SUSPENDED })
+    const ev = await run(env, { actor: 'CongVC-Dev', lifter: 'CONGVC-DEV' })
+    expect(ev.outcome).toBe('lifted')
   })
 })
 
@@ -400,11 +308,11 @@ describe('refused: C00 (C-10.7)', () => {
     await refused(world({ marker: SUSPENDED }), { facts: { ...goodFacts, [field]: value } }, new RegExp(field))
   })
 
-  it('a bad run id is refused before GitHub or the marker is asked', async () => {
+  it('a bad run id is refused before the marker is asked', async () => {
     const env = world({ marker: SUSPENDED })
     const ev = await run(env, { runId: 'x; rm -rf' })
     expect(ev.outcome).toBe('refused')
-    expect(env.calls.approvals).toBe(0)
+    expect(env.calls.other).toEqual([])
     expect(env.calls.writes).toEqual([])
   })
 })
@@ -444,71 +352,31 @@ describe('captureMarker: the marker the approval is for', () => {
   })
 })
 
-describe('the approvals read', () => {
-  const base = { api: API, repo: REPO, runId: RUN_ID, token: TOKEN }
-
-  it.each([
-    ['repo', { repo: '../x?y' }, /repo/],
-    ['run id', { runId: '12/approvals' }, /run id/],
-    ['token', { token: '' }, /token/],
-    ['API URL', { api: 'ftp://x' }, /API/],
-    ['API URL', { api: '' }, /API/],
-  ])('refuses a bad %s before any request', async (_n, over, reason) => {
-    const env = world({ marker: SUSPENDED })
-    await expect(readApprovals({ ...base, ...over, fetchImpl: env.fetchImpl })).rejects.toThrow(reason)
-    expect(env.calls.approvals).toBe(0)
+describe('admitOwner: the dispatcher is the repository owner (RC-339)', () => {
+  it('admits the owner as both the actor and the triggering login', () => {
+    expect(() => admitOwner({ actor: 'congvc-dev', triggering: 'congvc-dev' })).not.toThrow()
   })
 
-  it('does not put the token in an error', async () => {
-    const env = world({ marker: SUSPENDED, approvals: () => ({ status: 500, text: TOKEN }) })
-    const err = await readApprovals({ ...base, fetchImpl: env.fetchImpl }).catch((e: Error) => e)
-    expect(String((err as Error).message)).not.toContain(TOKEN)
-  })
-})
-
-describe('approvalRefusal (pure)', () => {
-  it('is null for the good approval and names the reason otherwise', () => {
-    expect(approvalRefusal([approvalOf()], CHEESE)).toBeNull()
-    expect(approvalRefusal([approvalOf({ state: 'rejected' })], CHEESE)).toMatch(/rejected/)
-    expect(approvalRefusal([approvalOf({ user: { login: 'x' } })], CHEESE)).toMatch(/approver/)
-    expect(approvalRefusal('nope', CHEESE)).toMatch(/unreadable/)
-  })
-})
-
-describe('the dispatcher allowlist (C-10.7)', () => {
-  it('parses a comma or space separated list', () => {
-    expect(parseList('congvc-dev, congvc-bot-x99\ncheese')).toEqual(['congvc-dev', 'congvc-bot-x99', 'cheese'])
-    expect(parseList(undefined)).toEqual([])
-    expect(parseList('')).toEqual([])
-  })
-
-  it('admits a dispatcher on the list, whose own login also triggered the run', () => {
-    expect(() =>
-      admitDispatcher({ actor: 'congvc-dev', triggering: 'congvc-dev', allowed: 'congvc-dev,congvc-bot-x99' }),
-    ).not.toThrow()
+  it('matches the whole login, case-insensitively, never a prefix', () => {
+    expect(() => admitOwner({ actor: 'CongVC-Dev', triggering: 'CONGVC-DEV' })).not.toThrow()
+    expect(() => admitOwner({ actor: 'congvc', triggering: 'congvc' })).toThrow(/owner/)
+    expect(() => admitOwner({ actor: 'congvc-dev-2', triggering: 'congvc-dev-2' })).toThrow(/owner/)
   })
 
   it.each([
-    ['not on the list', 'mallory', 'mallory'],
-    ['actor on the list but the rerun was triggered by another login', 'congvc-dev', 'mallory'],
-    ['triggering login on the list but the actor is not', 'mallory', 'congvc-dev'],
-    ['empty actor', '', ''],
+    ['another login', 'mallory', 'mallory'],
+    ['the owner is the actor but a bot triggered the rerun', 'congvc-dev', 'github-actions[bot]'],
+    ['the owner triggered it but another login is the actor', 'mallory', 'congvc-dev'],
+    ['a bot on both', 'congvc-bot-x99[bot]', 'congvc-bot-x99[bot]'],
+    ['the owner’s name with a bot suffix', 'congvc-dev[bot]', 'congvc-dev[bot]'],
+    ['an empty actor', '', ''],
+    ['nothing at all', undefined, undefined],
   ])('refuses: %s', (_n, actor, triggering) => {
-    expect(() => admitDispatcher({ actor, triggering, allowed: 'congvc-dev,congvc-bot-x99' })).toThrow(/dispatcher/)
+    expect(() => admitOwner({ actor, triggering })).toThrow(/not the repository owner/)
   })
 
-  it('refuses everyone when the list is unset or empty', () => {
-    expect(() => admitDispatcher({ actor: 'congvc-dev', triggering: 'congvc-dev', allowed: '' })).toThrow(/dispatcher/)
-    expect(() => admitDispatcher({ actor: 'congvc-dev', triggering: 'congvc-dev', allowed: undefined })).toThrow(
-      /dispatcher/,
-    )
-  })
-
-  it('matches whole logins, case-insensitively, never a prefix', () => {
-    expect(() => admitDispatcher({ actor: 'congvc', triggering: 'congvc', allowed: 'congvc-dev' })).toThrow()
-    expect(() =>
-      admitDispatcher({ actor: 'CongVC-Dev', triggering: 'CONGVC-DEV', allowed: 'congvc-dev' }),
-    ).not.toThrow()
+  it('takes no allowlist: a login named by anything else is still refused', () => {
+    expect(() => admitOwner({ actor: 'mallory', triggering: 'mallory', allowed: 'mallory' })).toThrow(/owner/)
   })
 })
 
@@ -539,32 +407,43 @@ describe('the CLI', () => {
     }
   })
 
-  it('admit exits 1 for a login that is not allowlisted', async () => {
+  const admit = async (env: Record<string, string>) => {
     const { spawnSync } = await import('node:child_process')
-    const r = spawnSync('node', [join(process.cwd(), 'scripts/deploy-lift.mjs'), 'admit'], {
+    return spawnSync('node', [join(process.cwd(), 'scripts/deploy-lift.mjs'), 'admit'], {
       encoding: 'utf8',
-      env: { PATH: process.env.PATH ?? '', ACTOR: 'mallory', TRIGGER: 'mallory', DISPATCHERS: 'congvc-dev' },
+      env: { PATH: process.env.PATH ?? '', ...env },
     })
-    expect(r.status).toBe(1)
-    expect(r.stderr).toMatch(/dispatcher/)
+  }
+
+  it('admit exits 0 when the actor and the triggering login are the owner', async () => {
+    const r = await admit({ ACTOR: 'congvc-dev', TRIGGER: 'congvc-dev' })
+    expect(r.status, r.stderr).toBe(0)
+    expect(r.stdout).toMatch(/owner congvc-dev admitted/)
   })
 
-  it('admit exits 0 for an allowlisted login', async () => {
-    const { spawnSync } = await import('node:child_process')
-    const r = spawnSync('node', [join(process.cwd(), 'scripts/deploy-lift.mjs'), 'admit'], {
-      encoding: 'utf8',
-      env: { PATH: process.env.PATH ?? '', ACTOR: 'congvc-dev', TRIGGER: 'congvc-dev', DISPATCHERS: 'congvc-dev' },
-    })
-    expect(r.status).toBe(0)
+  it.each([
+    ['another login', { ACTOR: 'mallory', TRIGGER: 'mallory' }],
+    ['a bot as the triggering login', { ACTOR: 'congvc-dev', TRIGGER: 'github-actions[bot]' }],
+    ['a bot as the actor', { ACTOR: 'github-actions[bot]', TRIGGER: 'congvc-dev' }],
+    ['nothing', {}],
+    // The old allowlist variable no longer admits anyone: the owner check supersedes it.
+    [
+      'a login in the retired DOOP_LIFT_DISPATCHERS list',
+      { ACTOR: 'mallory', TRIGGER: 'mallory', DISPATCHERS: 'mallory' },
+    ],
+  ])('admit exits 1 for %s', async (_n, env) => {
+    const r = await admit(env)
+    expect(r.status).toBe(1)
+    expect(r.stderr).toMatch(/not the repository owner/)
   })
 })
 
 /* The real script, as the workflow runs it, against one local HTTP server standing in for the GitHub API and the app,
-   and a real marker file: `approve` as lift-admit runs it, then `lift` as c00.sh runs it. */
+   and a real marker file: `capture` as lift-marker runs it, then `lift` as c00.sh runs it. */
 describe('the CLI end to end (a real process, real HTTP)', () => {
   async function cli(
-    command: 'approve' | 'capture' | 'lift',
-    over: { approvals?: unknown; marker?: string; health?: number; approver?: string; expected?: string },
+    command: 'capture' | 'lift',
+    over: { marker?: string; health?: number; actor?: string; lifter?: string; expected?: string },
   ) {
     const markerDir = mkdtempSync(join(tmpdir(), 'lift-marker-'))
     const markerPath = join(markerDir, 'deploy-marker')
@@ -578,10 +457,6 @@ describe('the CLI end to end (a real process, real HTTP)', () => {
         const send = (status: number, json: unknown) => {
           res.writeHead(status, { 'Content-Type': 'application/json' })
           res.end(JSON.stringify(json))
-        }
-        if (url === `/repos/${REPO}/actions/runs/${RUN_ID}/approvals`) {
-          if (req.headers.authorization !== `Bearer ${TOKEN}`) return send(401, {})
-          return send(200, over.approvals ?? [approvalOf()])
         }
         if (url === '/healthz') return send(over.health ?? 200, { ok: true })
         send(404, {})
@@ -600,23 +475,21 @@ describe('the CLI end to end (a real process, real HTTP)', () => {
     }
     try {
       const env: Record<string, string> =
-        command === 'approve'
-          ? { GITHUB_API_URL: base, REPO, RUN_ID, APPROVER: CHEESE, APPROVALS_TOKEN: TOKEN }
-          : command === 'capture'
-            ? { C00_MARKER_FILE: markerPath }
-            : {
-                C00_MARKER_FILE: markerPath,
-                REPO,
-                RUN_ID,
-                LIFTER: 'congvc-dev',
-                APPROVER: over.approver ?? CHEESE,
-                EXPECTED_MARKER: over.expected ?? over.marker ?? SUSPENDED,
-                HEALTHZ_URL: `${base}/healthz`,
-                LIFT_QUIESCENT: 'true',
-                LIFT_DIGEST: DIGEST,
-                LIFT_REVISION: SHA,
-                LIFT_CONTAINER_HEALTH: 'healthy',
-              }
+        command === 'capture'
+          ? { C00_MARKER_FILE: markerPath }
+          : {
+              C00_MARKER_FILE: markerPath,
+              REPO,
+              RUN_ID,
+              ACTOR: over.actor ?? CHEESE,
+              LIFTER: over.lifter ?? CHEESE,
+              EXPECTED_MARKER: over.expected ?? over.marker ?? SUSPENDED,
+              HEALTHZ_URL: `${base}/healthz`,
+              LIFT_QUIESCENT: 'true',
+              LIFT_DIGEST: DIGEST,
+              LIFT_REVISION: SHA,
+              LIFT_CONTAINER_HEALTH: 'healthy',
+            }
       const child = spawn('node', [join(process.cwd(), 'scripts/deploy-lift.mjs'), command], {
         cwd: d,
         env: {
@@ -647,28 +520,6 @@ describe('the CLI end to end (a real process, real HTTP)', () => {
     }
   }
 
-  it('approve: exit 0, one read of this run’s approvals, the approver login in $GITHUB_OUTPUT, no token anywhere', async () => {
-    const r = await cli('approve', {})
-    expect(r.code, r.out).toBe(0)
-    expect(r.seen).toEqual([`GET /repos/${REPO}/actions/runs/${RUN_ID}/approvals`])
-    expect(r.output).toBe(`approver=${CHEESE}\n`)
-    expect(r.summary).toContain(`approved in doop-lift by ${CHEESE}`)
-    expect(r.out + r.summary + r.output).not.toContain(TOKEN)
-  })
-
-  it('approve: a rejection exits 1, hands on no approver and says why', async () => {
-    const r = await cli('approve', { approvals: [approvalOf({ state: 'rejected' })] })
-    expect(r.code).toBe(1)
-    expect(r.output).toBe('')
-    expect(r.out).toMatch(/rejected/)
-  })
-
-  it('approve: no approval (an environment without a required reviewer) exits 1', async () => {
-    const r = await cli('approve', { approvals: [] })
-    expect(r.code).toBe(1)
-    expect(r.out).toMatch(/no approval of environment doop-lift/)
-  })
-
   it('capture: exit 0, the standing marker in $GITHUB_OUTPUT and the summary, the file untouched, no HTTP', async () => {
     const r = await cli('capture', {})
     expect(r.code, r.out).toBe(0)
@@ -698,9 +549,9 @@ describe('the CLI end to end (a real process, real HTTP)', () => {
     expect(r.marker).toMatch(new RegExp(`^clear:[0-9a-f]{32}:${RUN_ID}$`))
     expect(r.evidence).toMatchObject({
       outcome: 'lifted',
-      lifter: 'congvc-dev',
-      approver: CHEESE,
-      approval_environment: 'doop-lift',
+      lifter: CHEESE,
+      actor: CHEESE,
+      owner: CHEESE,
       digest: DIGEST,
       revision: SHA,
       marker_approved: SUSPENDED,
@@ -710,21 +561,31 @@ describe('the CLI end to end (a real process, real HTTP)', () => {
     })
     expect(r.evidence.started_ict).toMatch(/ ICT$/)
     expect(r.evidence.finished_ict).toMatch(/ ICT$/)
-    for (const word of ['congvc-dev', 'doop-lift', DIGEST, SHA, 'ICT']) expect(r.summary).toContain(word)
+    for (const word of ['congvc-dev', DIGEST, SHA, 'ICT']) expect(r.summary).toContain(word)
   })
 
-  it('lift accepted: no GitHub call at all from C00, only the health check', async () => {
+  it('lift accepted: no GitHub call at all, the approvals API included: only the health check', async () => {
     const r = await cli('lift', {})
     expect(r.code, r.out).toBe(0)
     expect(r.seen).toEqual(['GET /healthz'])
   })
 
-  it('lift refused (no approver handed on): exit 1, the marker is untouched, the evidence says why', async () => {
-    const r = await cli('lift', { approver: '' })
+  it.each([
+    ['another lifter', { lifter: 'mallory' }],
+    ['a bot lifter', { lifter: 'github-actions[bot]' }],
+    ['another actor', { actor: 'mallory' }],
+  ])('lift refused (%s): exit 1, the marker is untouched, the health check is not even asked', async (_n, over) => {
+    const r = await cli('lift', over)
     expect(r.code).toBe(1)
     expect(r.marker).toBe(SUSPENDED)
     expect(r.evidence).toMatchObject({ outcome: 'refused', marker_before: null, marker_after: null })
-    expect(r.evidence.reason).toMatch(/no approval/)
+    expect(r.evidence.reason).toMatch(/owner/)
+    expect(r.seen).toEqual([])
+  })
+
+  it('the script never names the approvals API or an environment approval', () => {
+    const src = readFileSync('scripts/deploy-lift.mjs', 'utf8')
+    expect(src).not.toMatch(/\/approvals|APPROVALS_TOKEN|readApprovals|doop-lift|DOOP_LIFT_DISPATCHERS/)
   })
 
   it('lift refused (/healthz 503): exit 1, the marker is untouched', async () => {

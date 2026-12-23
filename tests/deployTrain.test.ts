@@ -207,6 +207,75 @@ describe('decideRun: train gates skip (Done when 2)', () => {
   })
 })
 
+/* RC-268. A finished Image (D1) run on the deploy branch starts a train run at once (`workflow_run`), so a green
+   image no longer waits up to eight hours for the next slot. The triggering run only says "a build finished": the
+   candidate is still picked by `resolve` from the successful D1 push runs, and every train rule (switch, pause, busy
+   check, attempt 1, the C00 rechecks) still holds. A D1 run that did not succeed, or is not a push to the deploy branch
+   of this repository, deploys nothing: a green skip. */
+const GREEN_D1 = { conclusion: 'success', event: 'push', branch: 'cheese/main', repo: REPO }
+const onImage = (upstream: Record<string, unknown> = GREEN_D1, over: Record<string, unknown> = {}) =>
+  entry({ event: 'workflow_run', actor: 'congvc-dev', trigger: 'congvc-dev', branch: 'cheese/main', upstream, ...over })
+
+describe('decideRun: a green Image run starts a train run (RC-268, workflow_run)', () => {
+  it('a successful D1 push run on the deploy branch is a train run', async () => {
+    expect(await decideRun(onImage())).toMatchObject({ go: true, mode: 'train' })
+  })
+
+  it.each(['main', 'cheese/main'])('follows the deploy branch %s (CHE-11272)', async (b) => {
+    const r = await decideRun(onImage({ ...GREEN_D1, branch: b }, { branch: b }))
+    expect(r).toMatchObject({ go: true, mode: 'train' })
+  })
+
+  it.each([
+    ['a failed D1 run', { conclusion: 'failure' }],
+    ['a cancelled D1 run', { conclusion: 'cancelled' }],
+    ['a D1 run with no conclusion', { conclusion: '' }],
+    ['a dispatched D1 run', { event: 'workflow_dispatch' }],
+    ['a D1 run on another branch', { branch: 'feature/x' }],
+    ['a D1 run from another repository', { repo: 'someone/doop' }],
+  ])('skips green on %s, before any read', async (_n, change) => {
+    const reads: string[] = []
+    const inner = api({})
+    const ghApi = async (path: string) => {
+      reads.push(path)
+      return inner(path)
+    }
+    const r = await decideRun(onImage({ ...GREEN_D1, ...change }, { ghApi }))
+    expect(r).toMatchObject({ go: false, skip: true, skipReason: 'upstream' })
+    expect(reads).toEqual([])
+  })
+
+  it('refuses when the deploy branch is missing or odd: it never guesses one', async () => {
+    for (const branch of [undefined, '', 'refs/heads/cheese/main'])
+      expect(await decideRun(onImage(GREEN_D1, { branch }))).toMatchObject({ go: false, skip: false })
+  })
+
+  it('is never rerun: attempt 2 is refused like any train run', async () => {
+    expect(await decideRun(onImage(GREEN_D1, { attempt: '2' }))).toMatchObject({ go: false, skip: false })
+  })
+
+  it('keeps the switch and the pause', async () => {
+    expect(await decideRun(onImage(GREEN_D1, { ghApi: api({ sw: 'off' }) }))).toMatchObject({
+      skip: true,
+      skipReason: 'off',
+    })
+    expect(await decideRun(onImage(GREEN_D1, { ghApi: api({ paused: 'red' }) }))).toMatchObject({
+      go: false,
+      skip: true,
+    })
+  })
+
+  it('keeps the busy check: an older unfinished CD deploy run makes it stand down', async () => {
+    const r = await decideRun(onImage(GREEN_D1, { ghApi: api({}, undefined, [{ id: 900, status: 'waiting' }]) }))
+    expect(r).toMatchObject({ go: false, skip: true, skipReason: 'busy' })
+  })
+
+  it('names no other mode: workflow_run with mode inputs is still a train run', async () => {
+    const r = await decideRun(onImage(GREEN_D1, { inputs: { mode: 'recovery', schedule_backup: 'true' } }))
+    expect(r).toMatchObject({ go: true, mode: 'train' })
+  })
+})
+
 /* CHE-9181. `github.token` cannot read Actions variables, so the first read of a run takes the switches from env
    (`${{ vars.X }}`). A fact that cannot be read is a refusal, never a skip: a skip ends the run green and hid a
    broken read for four days. */
@@ -377,6 +446,29 @@ describe('deploy-gate CLI decide (CHE-9181)', () => {
     const r = await run(ENV_VARS, 403)
     expect(r.code).toBe(0)
     expect(r.out).toContain('"go":"true"')
+  })
+
+  // RC-268: the workflow passes the finished D1 run's facts in env (UPSTREAM_*) and the deploy branch.
+  const IMAGE_RUN = {
+    EVENT: 'workflow_run',
+    DOOP_DEPLOY_BRANCH: 'cheese/main',
+    UPSTREAM_CONCLUSION: 'success',
+    UPSTREAM_EVENT: 'push',
+    UPSTREAM_BRANCH: 'cheese/main',
+    UPSTREAM_REPO: REPO,
+  }
+  it('a green Image run: go, as a train', async () => {
+    const r = await run({ ...ENV_VARS, ...IMAGE_RUN }, 403)
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('"go":"true"')
+    expect(r.out).toContain('"mode":"train"')
+  })
+
+  it('a red Image run: a green skip that deploys nothing', async () => {
+    const r = await run({ ...ENV_VARS, ...IMAGE_RUN, UPSTREAM_CONCLUSION: 'failure' }, 403)
+    expect(r.code).toBe(0)
+    expect(r.out).toContain('"go":"false"')
+    expect(r.out).toContain('"skip_reason":"upstream"')
   })
 
   it('a switch the workflow did not pass exits non-zero', async () => {
@@ -554,6 +646,11 @@ function ops(vars: Vars = {}, over: Record<string, unknown> = {}) {
 describe('recheckOp pre-arm (deploy step 1)', () => {
   it('passes on clear with the candidate strictly ahead and allowed mergers', async () => {
     expect(await ops()('pre-arm')).toMatchObject({ go: true })
+  })
+  it('passes for a train run a green Image started (RC-268), and refuses its rerun', async () => {
+    const wr = { event: 'workflow_run', actor: 'congvc-dev', trigger: 'congvc-dev' }
+    expect(await ops({}, wr)('pre-arm')).toMatchObject({ go: true })
+    expect(await ops({}, { ...wr, attempt: '2' })('pre-arm')).toMatchObject({ go: false, skip: false })
   })
   it('reports the running digest and label for the later jobs', async () => {
     expect(await ops()('pre-arm')).toMatchObject({ predecessorDigest: D_PRED, predecessorSha: RUNNING })
@@ -1001,6 +1098,72 @@ describe('deploy-gate CLI', () => {
       rmSync(root, { recursive: true, force: true })
     }
   })
+  /* RC-339. A train run whose pre-arm finds the marker suspended (or absent, which reads as suspended) changes nothing,
+     but it must not end green: nothing deploys until Cheese lifts the marker, and a green run hid that for days. The
+     step fails with an error annotation and a summary that name the lift, after writing its outputs, so the evidence
+     still records skip_reason=suspended. An armed marker (another run is mid-deploy) stays a clean skip. */
+  describe('pre-arm on a marker that needs a lift fails loudly (RC-339)', () => {
+    const preArm = (marker: string | null) => {
+      const root = mkdtempSync(join(tmpdir(), 'prearm-'))
+      const sh = join(root, 'c00.sh')
+      writeFileSync(sh, '#!/usr/bin/env bash\nexit 0\n')
+      chmodSync(sh, 0o755)
+      const markerPath = join(root, 'deploy-marker')
+      if (marker !== null) writeFileSync(markerPath, marker + '\n')
+      const output = join(root, 'out')
+      const summary = join(root, 'summary')
+      writeFileSync(output, '')
+      writeFileSync(summary, '')
+      try {
+        const r = spawnSync('node', ['scripts/deploy-gate.mjs', 'recheck', 'train', '--op', 'pre-arm'], {
+          encoding: 'utf8',
+          env: {
+            PATH: process.env.PATH,
+            C00_SH: sh,
+            C00_MARKER_FILE: markerPath,
+            REPO,
+            DOOP_DEPLOY_BRANCH: 'cheese/main',
+            EVENT: 'schedule',
+            ACTOR: BOT,
+            TRIGGER: BOT,
+            ATTEMPT: '1',
+            GITHUB_OUTPUT: output,
+            GITHUB_STEP_SUMMARY: summary,
+            ...ENV_VARS,
+          },
+        })
+        return {
+          status: r.status,
+          log: r.stdout + r.stderr,
+          written: readFileSync(output, 'utf8'),
+          summary: readFileSync(summary, 'utf8'),
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    }
+
+    it.each([
+      ['a suspended marker', 'suspended:n2:1:' + CAND + ':x'],
+      ['an absent marker', null],
+    ])('%s fails the step, names the lift and still writes skip_reason=suspended', (_name, marker) => {
+      const r = preArm(marker)
+      expect(r.status).not.toBe(0)
+      expect(r.written).toContain('go=false')
+      expect(r.written).toContain('skip_reason=suspended')
+      expect(r.log).toMatch(/::error title=Deploy train suspended::.*mode=lift/)
+      expect(r.summary).toMatch(/suspended/)
+      expect(r.summary).toMatch(/mode=lift/)
+    })
+
+    it('an armed marker stays a clean skip (exit 0, skip_reason=armed)', () => {
+      const r = preArm(ARMED)
+      expect(r.status).toBe(0)
+      expect(r.written).toContain('skip_reason=armed')
+      expect(r.log).not.toMatch(/::error/)
+    })
+  })
+
   it('refuses an unknown operation with a non-zero exit', () => {
     const r = spawnSync('node', ['scripts/deploy-gate.mjs', 'recheck', 'train', '--op', 'explode'], {
       encoding: 'utf8',
@@ -1224,19 +1387,18 @@ describe('FP-04: a lift never cancels a pending deploy or readback-confirm (CHE-
       expect(admission).not.toMatch(/concurrency:|c00-deploy-doop|self-hosted|secrets\./)
       expect(admission).toMatch(/actions: read/)
       expect(admission).toContain('node scripts/deploy-gate.mjs lift-admit')
-      // RC-273: the native approval waits here, hosted, so a lift waiting for the click holds no C00 place, and the
-      // busy check runs after the approval is read back.
-      expect(admission).toMatch(/^ {4}environment: doop-lift$/m)
-      expect(admission.indexOf('deploy-lift.mjs approve')).toBeLessThan(admission.indexOf('deploy-gate.mjs lift-admit'))
+      // RC-339: no Environment approval wait and no approvals read: the owner dispatching the run is the authorization.
+      expect(admission).not.toMatch(/^ {4}environment:/m)
+      expect(admission).not.toContain('deploy-lift.mjs approve')
       expect(admission).toMatch(/RUN_ID: \$\{\{ github\.run_id \}\}/)
       expect(admission).toMatch(/^ {4}if: .*inputs\.mode == 'lift'/m)
       expect(jobText('lift')).toMatch(/^ {4}needs: \[lift-marker, lift-admit\]$/m)
     })
 
-    it('the lift keeps its own gates: group, approver from lift-admit, dispatcher admission, no token, no marker bypass', () => {
+    it('the lift keeps its own gates: group, owner admission, no token, no marker bypass', () => {
       const lift = jobText('lift')
       expect(lift).toMatch(/group: c00-deploy-doop\n\s+cancel-in-progress: false/)
-      expect(lift).toContain('APPROVER: ${{ needs.lift-admit.outputs.approver }}')
+      expect(lift).not.toContain('APPROVER')
       expect(lift).toContain('node scripts/deploy-lift.mjs admit')
       expect(lift).not.toMatch(/GH_TOKEN|github\.token/)
       expect(lift).not.toMatch(/deploy-marker/)

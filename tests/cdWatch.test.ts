@@ -7,9 +7,9 @@ import { parse as parseYaml } from 'yaml'
 // @ts-expect-error plain .mjs without types
 import * as watch from '../scripts/cd-watch.mjs'
 // @ts-expect-error plain .mjs without types
-import { incidentKey, renderBody } from '../scripts/cd-incident.mjs'
-// @ts-expect-error plain .mjs without types
 import { buildEvidence } from '../scripts/deploy-evidence.mjs'
+// @ts-expect-error plain .mjs without types
+import { decideRun } from '../scripts/deploy-gate.mjs'
 
 /* CHE-5550 (train S7, plan CHE-5474 C-7): the two watchers' decisions as pure functions. The CLI and the
    workflows only feed them facts read from GitHub and from C00's /healthz. */
@@ -1257,8 +1257,7 @@ const fx = JSON.parse(fs.readFileSync(process.env.FAKE_FIXTURE, 'utf8'))
 const args = process.argv.slice(2)
 if (args[0] === 'api' && !args.includes('-X')) {
   const route = args[1]
-  // RC-258: no open cd-incident issue unless a fixture serves one.
-  const hit = fx.routes.find(([needle]) => route.includes(needle)) ?? (route.includes('/issues?') ? [0, []] : null)
+  const hit = fx.routes.find(([needle]) => route.includes(needle))
   if (!hit) { console.error('fake gh: no route for ' + route); process.exit(1) }
   const fail = hit[1] && hit[1].$fail
   if (fail) {
@@ -1277,7 +1276,7 @@ if (args[0] === 'api' && !args.includes('-X')) {
   process.exit(1)
 } else {
   fs.appendFileSync(fx.log, args.join(' ') + '\\n')
-  process.stdout.write('{"number":1}')
+  process.stdout.write('{}')
 }
 `
   const PRELOAD = `
@@ -1568,6 +1567,184 @@ globalThis.fetch = async () => ({ json: async () => JSON.parse(process.env.FAKE_
     expect(r.status, r.stdout + r.stderr).toBe(1)
   })
 
+  /* RC-268 review round 1 (ReviewMan P1). A finished Image run starts D2 (`workflow_run`). When that D1 run failed, the
+     gate turns the start down at `resolve`, and that run must not count as the slot's D2 run: with the cron missed, it
+     turned the backup dispatch at +46 min into idle and at +91 min into an alarm only. The turned-down run's evidence
+     comes from the real gate and the real evidence builder, so a rejection that reads like any other skip fails here. */
+  const C = 'c'.repeat(40)
+  async function rejectedStart(id: number) {
+    const out = await decideRun({
+      event: 'workflow_run',
+      actor: 'congvc-dev',
+      trigger: 'congvc-dev',
+      attempt: '1',
+      inputs: {},
+      extra: '',
+      repo: 'o/r',
+      runId: String(id),
+      branch: 'cheese/main',
+      upstream: { conclusion: 'failure', event: 'push', branch: 'cheese/main', repo: 'o/r' },
+      vars: { DOOP_DEPLOY_TRAIN: 'on', MAIN_RED_PAUSED: '' },
+      ghApi: async (p: string) => {
+        throw new Error(`unexpected read ${p}`)
+      },
+    })
+    expect(out).toMatchObject({ go: false, skip: true })
+    const skipped = { DEPLOY_RESULT: 'skipped', DELAY_RESULT: 'skipped', CONFIRM_RESULT: 'skipped' }
+    return buildEvidence({
+      ...skipped,
+      RUN_ID: String(id),
+      RUN_ATTEMPT: '1',
+      MODE: out.mode ?? '',
+      SKIP_REASON: out.skipReason ?? '',
+      RESOLVE_RESULT: 'success',
+      ADMIT_RESULT: 'skipped',
+      ROLLBACK_RESULT: 'skipped',
+    })
+  }
+  // A missed cron: green candidate A built hours before the slot, C00 on the older C, a failed D1 run after the slot, and
+  // `d2` the D2 runs created since the slot (newest first) with their event and deploy-evidence.
+  function missedSlot(d2: Array<{ id: number; event: string; evidence: Record<string, unknown> }>, freshAt: number) {
+    const dir = box()
+    const files: Record<string, { from: string; as: string }> = {}
+    for (const r of d2) {
+      const file = path.join(dir, `deploy-evidence-${r.id}.json`)
+      writeFileSync(file, JSON.stringify(r.evidence))
+      files[`${r.id}:deploy-evidence`] = { from: file, as: 'deploy-evidence.json' }
+    }
+    const green = {
+      id: 1,
+      head_sha: A,
+      event: 'push',
+      conclusion: 'success',
+      run_attempt: 1,
+      created_at: iso(SLOT - 4 * 60 * MIN),
+      updated_at: iso(SLOT - 3 * 60 * MIN),
+    }
+    const red = {
+      ...green,
+      id: 2,
+      head_sha: B,
+      conclusion: 'failure',
+      run_attempt: 2,
+      created_at: iso(SLOT + 20 * MIN),
+    }
+    // A confirmed deploy also writes its deployment record (the evidence job's last step); otherwise C00 runs C.
+    const deployed = d2.find((r) => r.evidence.outcome === 'confirmed')
+    const record = deployed
+      ? { id: 5, sha: A, description: `D2 run ${deployed.id}, confirmed ${iso(SLOT + 10 * MIN)}` }
+      : { id: 5, sha: C, description: `D2 run 9, confirmed ${iso(SLOT - 20 * 60 * MIN)}` }
+    const runs = d2.map((r, i) => ({
+      id: r.id,
+      event: r.event,
+      status: 'completed',
+      conclusion: 'success',
+      created_at: iso(SLOT + (d2.length - i) * MIN),
+      updated_at: iso(SLOT + (d2.length - i) * MIN + 30_000),
+    }))
+    const fx = {
+      log: path.join(dir, 'gh.log'),
+      routes: [
+        ['workflows/image.yml/runs', { workflow_runs: [red, green] }],
+        ['workflows/cd-deploy.yml/runs?created', { total_count: runs.length, workflow_runs: runs }],
+        ['workflows/cd-deploy.yml/runs?per_page=100&page=1', { workflow_runs: runs }],
+        ['workflows/cd-deploy.yml/runs?per_page=100&page=', { workflow_runs: [] }],
+        ['deployments/5/statuses', [{ state: 'success' }]],
+        ['deployments?environment', [record]],
+        ['workflows/cd-live-revision.yml/runs', { workflow_runs: [] }],
+      ],
+      artifacts: files,
+    }
+    writeFileSync(path.join(dir, 'fixture.json'), JSON.stringify(fx))
+    const r = run(dir, ['freshness'], { FAKE_NOW: String(freshAt), FAKE_HEALTHZ: '{}' })
+    const log = (() => {
+      try {
+        return readFileSync(fx.log, 'utf8')
+      } catch {
+        return ''
+      }
+    })()
+    return { ...r, dispatched: log.includes('cd-deploy.yml/dispatches') }
+  }
+
+  it('RC-268 turnedDown drops only finished workflow_run starts whose own evidence says upstream', async () => {
+    const ev: Record<number, Record<string, unknown> | null> = {
+      1: { skip_reason: 'upstream' },
+      2: { skip_reason: 'upstream' },
+      3: { skip_reason: 'upstream' },
+      4: { skip_reason: 'busy' },
+      5: null,
+    }
+    const runs = [
+      { id: 1, event: 'workflow_run', status: 'completed' },
+      { id: 2, event: 'schedule', status: 'completed' },
+      { id: 3, event: 'workflow_run', status: 'in_progress' },
+      { id: 4, event: 'workflow_run', status: 'completed' },
+      { id: 5, event: 'workflow_run', status: 'completed' },
+    ]
+    const drop = await watch.turnedDown(runs, async (id: number) => ev[id])
+    expect([...drop]).toEqual([1])
+    expect(watch.slotRuns({ total_count: 5, workflow_runs: runs }, drop)).toEqual({
+      total_count: 4,
+      workflow_runs: runs.slice(1),
+    })
+  })
+
+  it(
+    'RC-268 a D2 start the gate turned down for a failed Image does not hide a missed slot at +46 min: one dispatch',
+    async () => {
+      const r = missedSlot([{ id: 60, event: 'workflow_run', evidence: await rejectedStart(60) }], SLOT + 46 * MIN)
+      expect(r.stdout, r.stdout + r.stderr).toContain('cd-watch freshness: dispatch:')
+      expect(r.stdout).toContain('no D2 run since the slot')
+      expect(r.dispatched).toBe(true)
+      expect(r.status).toBe(0)
+    },
+    CLI_TIMEOUT,
+  )
+
+  it(
+    'RC-268 the same missed slot at +91 min alarms and still sends the one dispatch',
+    async () => {
+      const r = missedSlot([{ id: 60, event: 'workflow_run', evidence: await rejectedStart(60) }], SLOT + 91 * MIN)
+      expect(r.stdout, r.stdout + r.stderr).toContain('cd-watch freshness: dispatch:')
+      expect(r.stdout).toContain('::error::D2 is overdue')
+      expect(r.dispatched).toBe(true)
+      expect(r.status).toBe(1)
+    },
+    CLI_TIMEOUT,
+  )
+
+  it(
+    'RC-268 control: a real deployment started by a green Image delivers the slot, so nothing is dispatched',
+    async () => {
+      const r = missedSlot(
+        [
+          { id: 61, event: 'workflow_run', evidence: confirmedRun(61) },
+          { id: 60, event: 'workflow_run', evidence: await rejectedStart(60) },
+        ],
+        SLOT + 46 * MIN,
+      )
+      expect(r.stdout, r.stdout + r.stderr).toContain('cd-watch freshness: none:')
+      expect(r.stdout).toContain('D2 run 61 confirmed')
+      expect(r.dispatched).toBe(false)
+      expect(r.status).toBe(0)
+    },
+    CLI_TIMEOUT,
+  )
+
+  it(
+    'RC-268 control: only a proven turned-down start is left out; any other skipped run still counts for the slot',
+    () => {
+      const paused = { schema: 1, run_id: '62', skip_reason: 'other', outcome: 'not_deployed', candidate_sha: null }
+      for (const event of ['schedule', 'workflow_run']) {
+        const r = missedSlot([{ id: 62, event, evidence: paused }], SLOT + 46 * MIN)
+        expect(r.stdout, event + r.stdout + r.stderr).toContain('a D2 run exists since the slot')
+        expect(r.dispatched).toBe(false)
+      }
+    },
+    CLI_TIMEOUT,
+  )
+
   it('P1a a run that skipped `current` with no live evidence still alarms at +100 min through the real CLI', () => {
     const current = { schema: 1, run_id: '50', skip_reason: 'current', outcome: 'not_deployed', candidate_sha: null }
     const r = deployScenario([{ id: 50, evidence: current }], SLOT + 100 * MIN)
@@ -1780,35 +1957,6 @@ globalThis.fetch = async () => ({ json: async () => JSON.parse(process.env.FAKE_
       expect(r.stdout).not.toContain('::error::')
       expect(r.summary).toMatch(/- trigger: workflow_dispatch\n- train: on \(DOOP_DEPLOY_TRAIN\)\n- alarm: off/)
       expect(r.summary).toContain('alarm raised: warning only, the run stays green')
-    },
-    CLI_TIMEOUT,
-  )
-
-  it(
-    'RC-258 freshness: an alarm fails the run once and opens the cd-incident issue; the same alarm again stays green',
-    () => {
-      const first = switchRun('freshness', undefined)
-      expect(first.status, first.stdout + first.stderr).toBe(1)
-      expect(first.stdout).toContain('::error::D2 is overdue')
-      expect(first.log).toContain('api -X POST repos/o/r/issues --input -')
-      expect(first.summary).toContain('incident issue: #1 (new incident)')
-
-      // The next run finds that incident on the open issue (minute counts differ: it is the same incident).
-      const reason = /cd-watch freshness: alarm: (.*)/.exec(first.stdout)?.[1] ?? ''
-      const diagnosis = JSON.parse(/diagnosis: (.*)/.exec(first.stdout)?.[1] ?? 'null')
-      const at = { since: 't', lastSeen: 't', lastRun: 'u', detail: reason }
-      const body = renderBody({ entries: { freshness: { key: incidentKey({ reason, diagnosis }), ...at } } })
-      const again = switchRun('freshness', undefined, (dir) => {
-        const fx = JSON.parse(readFileSync(path.join(dir, 'fixture.json'), 'utf8'))
-        fx.routes.push(['/issues?', [{ number: 7, body, labels: [{ name: 'cd-incident' }] }]])
-        writeFileSync(path.join(dir, 'fixture.json'), JSON.stringify(fx))
-      })
-      expect(again.status, again.stdout + again.stderr).toBe(0)
-      expect(again.stdout).toContain('::warning::D2 is overdue, the same incident as issue #7')
-      expect(again.stdout).not.toContain('::error::')
-      expect(again.log).toContain('api -X PATCH repos/o/r/issues/7 --input -')
-      expect(again.log).not.toContain('-X POST')
-      expect(again.summary).toContain('alarm raised: warning only, the run stays green, the same incident as issue #7')
     },
     CLI_TIMEOUT,
   )

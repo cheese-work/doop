@@ -2,6 +2,11 @@ import { useEffect, useState, type RefObject } from 'react'
 import { useStore } from '../lib/store'
 import { currentPageCanvas } from '../lib/pages'
 import { framesToMount } from '../lib/frameCulling'
+import { detectMountUrl } from '../lib/neutralMountBridge'
+import { getMountSnapshotUrl, mountMissing, subscribeMountSnapshots } from '../lib/mountKeepAlive'
+
+/** A camera change this soon after the last one is the same gesture still going (RC-290). */
+const CAMERA_SETTLE_MS = 150
 
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((id) => b.has(id))
 
@@ -13,35 +18,64 @@ const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b
 export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlySet<string> {
   const [culled, setCulled] = useState<ReadonlySet<string>>(new Set())
   useEffect(() => {
-    function update() {
+    function update(dropOnly = false) {
       const el = stage.current
       const s = useStore.getState()
       const frames = currentPageCanvas()?.frames
       if (!el || !frames) return
-      const next = framesToMount(
-        frames,
-        s.viewport,
-        { width: el.clientWidth, height: el.clientHeight },
-        new Set(s.selectedIds),
+      /* RC-290: mounts have their own live cap, and one with no picture yet boots to have it taken */
+      const mounts = new Set(frames.filter((f) => detectMountUrl(f.html)).map((f) => f.id))
+      const needPicture = new Set(
+        frames
+          .filter((f) => mounts.has(f.id) && !f.hidden && !getMountSnapshotUrl(f.id) && !mountMissing(f.id))
+          .map((f) => f.id),
       )
-      const far = new Set(frames.filter((f) => !next.has(f.id)).map((f) => f.id))
-      setCulled((prev) => (sameSet(prev, far) ? prev : far))
+      /* of the selected mounts only the focused one is kept: a select-all must not boot every page past the cap */
+      const keep = new Set(s.selectedIds.filter((id) => !mounts.has(id) || id === s.selectedId))
+      const next = framesToMount(frames, s.viewport, { width: el.clientWidth, height: el.clientHeight }, keep, {
+        mounts,
+        needPicture,
+      })
+      setCulled((prev) => {
+        const far = new Set(frames.filter((f) => !next.has(f.id) || (dropOnly && prev.has(f.id))).map((f) => f.id))
+        return sameSet(prev, far) ? prev : far
+      })
     }
     update()
-    /* the store also churns on cursors and presence: only these fields matter */
+    /* RC-290: while the camera keeps moving (a pan, a wheel zoom) the set stays as it is and is worked out once the
+       camera rests, so a pan never boots and drops live pages frame by frame; frames it reveals show their pictures */
+    let lastMove = 0
+    let settle = 0
     const unsub = useStore.subscribe((s, prev) => {
-      if (
-        s.viewport !== prev.viewport ||
+      /* the store also churns on cursors and presence: only these fields matter */
+      const other =
         s.canvas !== prev.canvas ||
         s.activePageId !== prev.activePageId ||
-        s.selectedIds !== prev.selectedIds
-      )
-        update()
+        s.selectedIds !== prev.selectedIds ||
+        s.selectedId !== prev.selectedId
+      if (!other && s.viewport === prev.viewport) return
+      const now = performance.now()
+      const moving = !other && now - lastMove < CAMERA_SETTLE_MS
+      if (s.viewport !== prev.viewport) lastMove = now
+      window.clearTimeout(settle)
+      if (!moving) return update()
+      settle = window.setTimeout(update, CAMERA_SETTLE_MS)
+      /* a zoom out still lets go at once of pages it shrinks out of reading size, as before RC-290 */
+      if (s.viewport.zoom < prev.viewport.zoom) update(true)
     })
-    window.addEventListener('resize', update)
+    /* a new picture or a missing build changes which mounts boot for one: also not while the camera moves */
+    const unsubSnapshots = subscribeMountSnapshots(() => {
+      window.clearTimeout(settle)
+      if (performance.now() - lastMove < CAMERA_SETTLE_MS) settle = window.setTimeout(update, CAMERA_SETTLE_MS)
+      else update()
+    })
+    const resize = () => update()
+    window.addEventListener('resize', resize)
     return () => {
+      window.clearTimeout(settle)
       unsub()
-      window.removeEventListener('resize', update)
+      unsubSnapshots()
+      window.removeEventListener('resize', resize)
     }
   }, [stage])
   return culled

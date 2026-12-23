@@ -12,6 +12,8 @@ vi.mock('../src/lib/api', () => ({
   api: {
     addComment: (...args: Parameters<typeof addComment>) => addComment(...args),
     addCanvasComment: vi.fn(async () => ({})),
+    /* the @-mention list each composer reads (upstream people mentions) */
+    canvasPeople: vi.fn(() => Promise.resolve([])),
     replyComment: vi.fn(async () => ({})),
     resolveComment: vi.fn(async () => ({})),
     retryComment: vi.fn(async () => ({})),

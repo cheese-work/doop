@@ -1825,6 +1825,17 @@ export function registerMountWindow(frameId: string, win: Window | null): void {
   resetCropController(frameId)
 }
 
+/** The frame has a page mounted that can answer (RC-290: a capture that failed with no page is not the page's fault). */
+export const hasMountWindow = (frameId: string): boolean => windows.has(frameId)
+
+/** RC-290: pages paused only because they are off the stage. A person's own play or pause takes the page back. */
+const offStagePaused = new Set<string>()
+export function setMountOffStage(frameId: string, off: boolean): void {
+  if (off ? useStore.getState().mountFrames[frameId]?.playback.paused : !offStagePaused.delete(frameId)) return
+  if (off) offStagePaused.add(frameId)
+  sendToMount(frameId, { type: 'host:setPlayback', paused: off })
+}
+
 export function sendToMount(frameId: string, msg: HostToMount): boolean {
   const win = windows.get(frameId)
   if (!win) return false
@@ -2013,6 +2024,7 @@ export function setMountPlayback(
   frameId: string,
   patch: { paused?: boolean; rate?: number; stepMs?: number; reset?: boolean },
 ): boolean {
+  if (typeof patch.paused === 'boolean') offStagePaused.delete(frameId)
   const store = useStore.getState()
   const st = store.mountFrames[frameId]
   if (!st || !st.capabilities.includes('playback')) return false

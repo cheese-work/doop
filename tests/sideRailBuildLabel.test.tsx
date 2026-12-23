@@ -8,6 +8,8 @@ vi.mock('../src/lib/posthog', () => ({ openSupportChat: vi.fn() }))
 vi.mock('../src/lib/store', () => ({ useStore: () => vi.fn(), canEditOpenCanvas: vi.fn() }))
 vi.mock('../src/lib/comments', () => ({ useOpenThreadCount: () => 0 }))
 vi.mock('../src/components/PeerAvatars', () => ({ PresenceFace: () => null }))
+/* upstream's account menu (it replaced the rail's own self row) has its own menu; the help menu's stamp is under test */
+vi.mock('../src/components/DashShell', () => ({ AccountMenu: () => null }))
 vi.mock('../src/components/ui/tooltip', () => ({ Tooltip: ({ children }: { children: ReactNode }) => children }))
 vi.mock('../src/components/ui/dropdown-menu', () => ({
   DropdownMenu: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -36,8 +38,6 @@ it('shows the cached stamp in the canvas help menu', async () => {
         inspectorAvailable={false}
         onToggleAgents={() => {}}
         onToggleInspector={() => {}}
-        me={{ name: '', color: '' }}
-        onRenameSelf={() => {}}
       />,
     ),
   )
