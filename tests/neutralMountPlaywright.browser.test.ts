@@ -237,6 +237,7 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
     await expect.poll(async () => (await stack()).map((item) => item.id)).toEqual(['stack-shadow', 'stack-spacing'])
     expect(await page.evaluate(() => window.mountHarness.state().mount?.selectedId)).toBe('title')
 
+    await page.locator('[data-testid="mount-stack-actions-stack-shadow"]').click()
     await page.locator('[data-testid="mount-stack-toggle-stack-shadow"]').click()
     await expect.poll(async () => (await stack()).find((item) => item.id === 'stack-shadow')?.enabled).toBe(false)
 
@@ -247,7 +248,12 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
     await expect.poll(async () => (await stack()).some((item) => item.catalogId === 'custom-shadow')).toBe(true)
     expect(await page.evaluate(() => window.mountHarness.state().mount?.selectedId)).toBe('title')
 
-    const added = (await stack()).find((item) => item.catalogId === 'custom-shadow' && item.id !== 'stack-shadow')!
+    /* the row first carries an optimistic `opt-` id; wait for the mount's own before opening its menu */
+    const addedItem = async () =>
+      (await stack()).find((item) => item.catalogId === 'custom-shadow' && item.id !== 'stack-shadow')
+    await expect.poll(async () => (await addedItem())?.id.startsWith('opt-')).toBe(false)
+    const added = (await addedItem())!
+    await page.locator(`[data-testid="mount-stack-actions-${added.id}"]`).click()
     await page.locator(`[data-testid="mount-stack-remove-${added.id}"]`).click()
     await expect.poll(async () => (await stack()).some((item) => item.id === added.id)).toBe(false)
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 'p1e-stack-final.png') })

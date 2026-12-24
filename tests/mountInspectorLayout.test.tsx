@@ -315,13 +315,18 @@ describe('CHE-12503 ergonomic Inspector', () => {
     /* read-only modifier stack preserves exact order and disables drag/move controls */
     expect(['m0', 'm1', 'm2'].map((id) => q(`mount-stack-chip-${id}`)!.textContent)).toEqual([
       'fillMaxWidth',
-      'padding(top=6 dp, bottom=4 dp)',
-      'clickable(enabled=true)',
+      'padding top 6 dp · bottom 4 dp',
+      'clickable',
     ])
     expect(q('mount-stack-item-m1')!.getAttribute('draggable')).toBe('false')
-    expect((q('mount-stack-move-up-m1') as HTMLButtonElement).disabled).toBe(true)
-    expect((q('mount-stack-move-down-m1') as HTMLButtonElement).disabled).toBe(true)
-    click(q('mount-stack-move-up-m1'))
+    expect(q('mount-stack-actions-m1')).toBeNull()
+    /* RC-477: opening a row shows every value, defaults included, and Copy writes the whole call */
+    const written = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    click(q('mount-stack-open-m2'))
+    expect(q('mount-stack-details-m2')!.textContent).toContain('enabledtrue')
+    await act(async () => q('mount-stack-copy-m2')!.click())
+    expect(written).toHaveBeenCalledWith('clickable(enabled=true)')
+    written.mockRestore()
     expect(post).not.toHaveBeenCalled()
   })
 

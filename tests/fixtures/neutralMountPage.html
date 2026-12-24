@@ -72,6 +72,41 @@
         },
       ]
       var addedStackCounter = 0
+      /* RC-477: `?mods=cooper` swaps in the six modifiers of the owner's screenshot and one long value the panel cannot
+         shorten by itself; `&readonly=1` makes them read-only, as every Cooper row is */
+      if (new URLSearchParams(location.search).get('mods') === 'cooper') {
+        var editable = new URLSearchParams(location.search).get('readonly') !== '1'
+        var circle = { cornerRadius: 84, shape: 'Circle' }
+        stackItems = [
+          ['size', { value: 168 }],
+          [
+            'shadow',
+            Object.assign({ elevation: 14, clip: true, ambientColor: '#000000', spotColor: '#000000' }, circle),
+          ],
+          ['graphicsLayer', Object.assign({ clip: true }, circle)],
+          ['background', { alpha: 1, brush: 'Linear gradient #34343C → #2A2A31', shape: 'Rectangle' }],
+          ['border', Object.assign({ border: '#FFFFFF1F', width: 1, color: '#FFFFFF1F' }, circle)],
+          ['clickable', { enabled: true, role: 'Button' }],
+          [
+            'drawWithCache',
+            {
+              onBuildDrawCache:
+                'CacheDrawScope.() -> DrawResult@cooper.RecordButtonDefaults.glowRingWithPulseAndHalo(radius=84.0.dp, tint=Color(0x1FFFFFFF))',
+            },
+          ],
+        ].map(function (entry) {
+          return {
+            id: 'mod-' + entry[0],
+            catalogId: entry[0],
+            name: entry[0],
+            category: 'standard',
+            args: entry[1],
+            enabled: true,
+            sourceRef: 'cooper/RecordScreen.kt:42',
+            editable: editable,
+          }
+        })
+      }
       var stackCatalog = {
         label: 'Modifiers',
         items: [
