@@ -16,7 +16,7 @@ export interface Connection {
   notice?: string
 }
 
-export interface ToolFile {
+interface ToolFile {
   mime: string
   data: Buffer
 }

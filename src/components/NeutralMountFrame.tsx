@@ -26,7 +26,6 @@ import {
   setMountOffStage,
   setMountViewportCrop,
   updateMountInlineTextEdit,
-  type MountBadge,
   type MountBounds,
   type MountInlineEdit,
   type MountNode,
@@ -44,7 +43,7 @@ import {
   withBuildId,
 } from '../lib/mountBuild'
 import { getMountSnapshotUrl, markMountMissing, mountRevOf, setMountSnapshot } from '../lib/mountKeepAlive'
-import { MAX_MOUNT_IFRAMES } from '../lib/frameCulling'
+import { MAX_LIVE_MOUNTS } from '../lib/frameCulling'
 import { cn } from '@/lib/utils'
 import { useT } from '../lib/i18n'
 import { MOUNT_LOADING, mountLoadPhase, type MountLoadPhase } from '../lib/mountLoading'
@@ -805,8 +804,8 @@ export function useMountDetection(frameId: string, html: string): string | null 
   return url
 }
 
-/** Every mount culling keeps (frameCulling: live, picture boots, focus), so none is left without its live page */
-export const MAX_DESKTOP_LIVE_MOUNTS = MAX_MOUNT_IFRAMES
+/** The same budget culling gives out, so hidden frames and other pages' kept pages count against it too (RC-301) */
+export const MAX_DESKTOP_LIVE_MOUNTS = MAX_LIVE_MOUNTS
 const desktopLiveSlots = new Map<string, number>()
 const desktopLiveListeners = new Set<() => void>()
 let desktopLiveSeq = 0
@@ -862,11 +861,13 @@ export function acquireDesktopLiveSlot(
     if (changed) notifyDesktopLiveSlots()
     return true
   }
+  /* the focused frame's page is never the one let go */
+  const focusedKey = `${useStore.getState().selectedId}|`
   while (allowEvict && desktopLiveSlots.size >= MAX_DESKTOP_LIVE_MOUNTS) {
     let oldestKey: string | null = null
     let oldestSeq = Infinity
     for (const [k, seq] of desktopLiveSlots) {
-      if (pinnedKeys?.has(k)) continue
+      if (pinnedKeys?.has(k) || k.startsWith(focusedKey)) continue
       if (seq < oldestSeq) {
         oldestSeq = seq
         oldestKey = k
@@ -1623,31 +1624,6 @@ export function NeutralMountFrame({
       )}
     </>
   )
-}
-
-/** The mount's badge icon: sanitized path data drawn as inline SVG, with its label as the tooltip. */
-export function MountBadgeIcon({ badge, size = 12 }: { badge: MountBadge; size?: number }) {
-  return (
-    <span
-      data-testid="mount-badge"
-      title={badge.label}
-      aria-label={badge.label}
-      role="img"
-      className="inline-flex shrink-0 items-center text-ink-faint"
-    >
-      <svg width={size} height={size} viewBox={badge.viewBox} aria-hidden="true">
-        {badge.paths.map((p, i) => (
-          <path key={i} d={p.d} fill={p.fill ?? 'currentColor'} stroke={p.stroke ?? 'none'} />
-        ))}
-      </svg>
-    </span>
-  )
-}
-
-/** The badge of a mounted frame, or nothing. */
-export function MountFrameBadge({ frameId, size }: { frameId: string; size?: number }) {
-  const badge = useStore((s) => s.mountFrames[frameId]?.badge ?? null)
-  return badge ? <MountBadgeIcon badge={badge} size={size} /> : null
 }
 
 export { MountControlBar } from './MountControlBar'

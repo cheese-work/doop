@@ -157,6 +157,18 @@ in `.github/actions/setup-desktop`:
   desktop app; ⌘, (Ctrl+,) opens Settings (`SETTINGS_SHORTCUT`, `shellShortcutTarget`); read
   by physical key, from text fields and frames too. Web-only, no desktop release needed.
   Tests: `desktopTabShortcuts.test.ts`.
+- New canvas shortcut, shell only (a browser keeps the chord for its own new window and never shows
+  the page the key): ⌘N (Ctrl+N on Windows and Linux) makes a canvas and opens it from any page,
+  fields and frames included (`NEW_CANVAS_SHORTCUT` in `src/lib/actions/registry.ts`,
+  `newCanvasFromShortcut` in `src/lib/desktop.ts`). The page on screen claims the key
+  (`claimNewCanvas`): an open canvas makes it the way File → New canvas does, in that canvas's
+  workspace, or in the account's own space when they are not a member of it (`createCanvasBeside`),
+  and not while presenting; Home makes it the way its New canvas button does, in the workspace on
+  screen, with the upgrade wall for a workspace without a plan. Any other page gets a canvas of the
+  account's own in a new tab (`openNewCanvas`, the tab strip's +), which takes a signed-in account.
+  A press while a canvas is still being made is dropped. File → New canvas shows the chord in the
+  canvas menu, the palette, the shortcuts sheet and the macOS menu bar. Web-only, no desktop
+  release needed. Tests: `desktopNewCanvasShortcut.test.ts`, `createCanvasBeside.test.ts`.
 - Desktop app version is tracked separately from the root `package.json` and bumped by
   release-please (see above); merging its release PR tags `desktop-vX.Y.Z` and builds it.
 - The macOS app is the Chromium (CEF) build in `desktop/src-tauri-chromium`; Windows and Linux
@@ -196,7 +208,7 @@ OAuth requests for consent open `/oauth/consent`. The approval screen resolves t
 from a code bound to the signed-in account; `/api/mcp-consent/:code` handles approval and
 denial through better-auth. This also supports other MCP clients that request consent.
 
-`tests/claudeExtension.test.ts` extracts the actual archive outside the repository and checks
+`tests/claudeExtension.server.test.ts` extracts the actual archive outside the repository and checks
 tools, resources, OAuth and reconnecting against a fresh Doop server. Before releasing,
 also install it in Claude Desktop on macOS and Windows. Installation, build and release
 notes live in [`claude-extension/README.md`](../claude-extension/README.md). No directory

@@ -9,6 +9,8 @@
    and the events' own getters (so a patched prototype cannot turn the key
    the person pressed into another, or a forged message into the editor's). */
 
+import type { FrameMessage, RuntimePortMessage } from './protocol'
+
 type Getter = (this: unknown) => unknown
 
 export function getter(proto: object, name: string): Getter | undefined {
@@ -47,8 +49,14 @@ export function adoptRuntimePort(port: MessagePort): void {
 }
 
 /** a message down the port; callers check runtimePort first */
-export function sendToEditor(message: unknown): void {
+export function sendToEditor(message: RuntimePortMessage): void {
   apply(portSend, runtimePort, [message])
+}
+
+/** a reply or an event to the editor's window, where a design's own script
+ *  can post as well: so keys and saves never travel this way */
+export function postToEditor(message: FrameMessage): void {
+  parent.postMessage(message, '*')
 }
 
 export function isTrusted(ev: Event): boolean {

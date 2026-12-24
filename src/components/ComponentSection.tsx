@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { BIND_ATTR, SLOT_ATTR, isDeleted, type ComponentProp } from '../../shared/components'
+import { isDeleted, type ComponentProp } from '../../shared/components'
 import type { Frame } from '../../shared/types'
 import { api } from '../lib/api'
 import {
@@ -19,6 +19,7 @@ import { ImagePicker } from './ImageFill'
 import { PropertyRow, SelectField, TextField } from './ui/property-field'
 import { Switch } from './ui/switch'
 import { Textarea } from './ui/textarea'
+import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 /** The Design panel's head when the selection belongs to a component. */
 export function ComponentSection({ frame, selector }: { frame: Frame; selector: string }) {
@@ -217,8 +218,10 @@ function MainControls({ frame, context }: { frame: Frame; context: Extract<Compo
   }
   const instances = useStore(
     (s) =>
-      s.canvas?.frames.reduce((total, f) => total + (f.html.split(` data-doop-instance="${def.id}"`).length - 1), 0) ??
-      0,
+      s.canvas?.frames.reduce(
+        (total, f) => total + (f.html.split(` ${DOOP_ATTR.instance}="${def.id}"`).length - 1),
+        0,
+      ) ?? 0,
   )
   const save = () => {
     if (description === def.description) return
@@ -247,10 +250,10 @@ function MainControls({ frame, context }: { frame: Frame; context: Extract<Compo
       )}
       {!isRoot && (
         <div className="flex flex-wrap gap-1.5">
-          <Button size="sm" disabled={locked} onClick={() => exposeOnMain(frame, selector, BIND_ATTR)}>
+          <Button size="sm" disabled={locked} onClick={() => exposeOnMain(frame, selector, DOOP_ATTR.prop)}>
             {t('components.makeProp')}
           </Button>
-          <Button size="sm" disabled={locked} onClick={() => exposeOnMain(frame, selector, SLOT_ATTR)}>
+          <Button size="sm" disabled={locked} onClick={() => exposeOnMain(frame, selector, DOOP_ATTR.slot)}>
             {t('components.makeSlot')}
           </Button>
         </div>

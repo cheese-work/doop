@@ -35,6 +35,10 @@ export const TOOL_SHAPES = {
       .describe('Genre + look, e.g. "saas landing page, dark minimal", "restaurant, retro", "finance, editorial"'),
     count: z.number().min(1).max(6).optional().describe('Exemplars to return, default 4'),
   },
+  get_canvas: {
+    page_id: z.string().optional().describe("Only this page's frames (a page id from a previous get_canvas)"),
+    approval_status: z.enum(['draft', 'ready_for_dev', 'needs_review']).optional(),
+  },
   update_canvas: {
     name: z.string().trim().min(1).max(MAX_CANVAS_NAME).describe('The new canvas name'),
   },

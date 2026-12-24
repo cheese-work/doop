@@ -50,7 +50,7 @@ export interface ComponentCapture {
   warnings: string[]
 }
 
-export const MAX_VARIANT_RENDERS = 24
+const MAX_VARIANT_RENDERS = 24
 const RESERVED_PROPS = new Set(['component', 'id', 'class', 'style', 'overrides', 'slot'])
 
 /** `buttonText` → `button-text`, kept clear of what `<doop-use>` keeps for itself. */

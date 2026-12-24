@@ -26,6 +26,7 @@ import {
   type Subpath,
   type Viewport,
 } from './svgPath'
+import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 export interface ImportedSvg {
   html: string
@@ -166,11 +167,11 @@ export const attributeStyles: StyleReader = (el, property) => {
 }
 
 /** Styles as the browser computed them for a mounted tree. */
-export const computedStyles: StyleReader = (el, property) => getComputedStyle(el).getPropertyValue(property).trim()
+const computedStyles: StyleReader = (el, property) => getComputedStyle(el).getPropertyValue(property).trim()
 
 /* ---- reading the file ---- */
 
-export function parseSvgMarkup(markup: string): SVGSVGElement | null {
+function parseSvgMarkup(markup: string): SVGSVGElement | null {
   const xml = new DOMParser().parseFromString(markup, 'image/svg+xml')
   const root = xml.documentElement
   if (root && root.localName === 'svg' && !xml.querySelector('parsererror')) return root as unknown as SVGSVGElement
@@ -638,7 +639,7 @@ class Writer {
     const doc = this.doc
     doc.documentElement.style.cssText = 'width:100%;height:100%;margin:0;'
     doc.body.style.cssText = 'width:100%;height:100%;margin:0;'
-    doc.body.setAttribute('data-doop-canvas-element', 'true')
+    doc.body.setAttribute(DOOP_ATTR.canvasElement, 'true')
     const only = nodes[0]
     if (nodes.length === 1 && only?.kind === 'shape') {
       const svg = this.shape(only, true)
@@ -654,7 +655,7 @@ class Writer {
       )
       if (this.defs.childElementCount) {
         const host = doc.createElementNS(SVG_NS, 'svg')
-        host.setAttribute('data-doop-defs', '')
+        host.setAttribute(DOOP_ATTR.defs, '')
         host.setAttribute('aria-hidden', 'true')
         host.setAttribute('style', 'position:absolute;width:0;height:0;overflow:hidden;')
         host.append(this.defs)
@@ -673,7 +674,7 @@ class Writer {
 
   private group(node: Extract<Node, { kind: 'group' }>): HTMLElement {
     const div = this.doc.createElement('div')
-    div.setAttribute('data-doop-drawing', 'group')
+    div.setAttribute(DOOP_ATTR.drawing, 'group')
     div.setAttribute('data-name', node.name)
     let style = 'position:absolute;left:0;top:0;width:100%;height:100%;margin:0;'
     if (node.opacity !== 1) style += `opacity:${node.opacity};`
@@ -694,7 +695,7 @@ class Writer {
 
   private shape(node: Extract<Node, { kind: 'shape' }>, root: boolean): SVGSVGElement {
     const svg = this.doc.createElementNS(SVG_NS, 'svg') as SVGSVGElement
-    svg.setAttribute('data-doop-drawing', 'path')
+    svg.setAttribute(DOOP_ATTR.drawing, 'path')
     svg.setAttribute('data-name', node.name)
     const { box } = node
     svg.setAttribute('viewBox', `${round(box.x)} ${round(box.y)} ${round(box.width)} ${round(box.height)}`)
@@ -722,7 +723,7 @@ class Writer {
 
   private raw(node: Extract<Node, { kind: 'raw' }>): SVGSVGElement {
     const svg = this.doc.createElementNS(SVG_NS, 'svg') as SVGSVGElement
-    svg.setAttribute('data-doop-drawing', 'svg')
+    svg.setAttribute(DOOP_ATTR.drawing, 'svg')
     svg.setAttribute('data-name', node.name)
     const { content } = this
     svg.setAttribute(
@@ -758,7 +759,7 @@ class Writer {
     const gradient = this.find(id)
     if (
       !gradient ||
-      !/Gradient$/.test(gradient.localName) ||
+      !gradient.localName.endsWith('Gradient') ||
       gradient.getAttribute('gradientUnits') !== 'userSpaceOnUse'
     )
       return value
@@ -844,7 +845,7 @@ class Writer {
 
 /** Read one SVG document into a standalone canvas element. `null` when the
  *  markup is not SVG or draws nothing an element could hold. */
-export function importSvg(root: SVGSVGElement, name: string, options: ImportOptions = {}): ImportedSvg | null {
+function importSvg(root: SVGSVGElement, name: string, options: ImportOptions = {}): ImportedSvg | null {
   const read = options.styles ?? attributeStyles
   const key = options.key ?? `svg${Math.random().toString(36).slice(2, 8)}`
   const size = rootSize(root)

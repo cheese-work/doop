@@ -19,6 +19,7 @@
 import type { Font, PDFObject, PDFPage, Quad, Rect } from 'mupdf'
 import { cffInfo, completeTrueType, isCff, sfntTables, wrapCff, type FontMetrics } from './sfnt'
 import type { ImportedSvg, ImportOptions } from './svgImport'
+import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 /** PDF points are 1/72 in, CSS px 1/96 in: a page keeps its printed size on screen. */
 const PX_PER_PT = 96 / 72
@@ -47,7 +48,7 @@ export interface PdfImportOptions {
   maxPages?: number
 }
 
-export const MAX_PDF_PAGES = 50
+const MAX_PDF_PAGES = 50
 /** A page's artwork budget: a chart or a map is many small paths. */
 const MAX_PAGE_LAYERS = 6000
 const MAX_PAGE_ELEMENTS = 20000
@@ -511,7 +512,7 @@ function textElement(run: TextRun, fonts: Map<number, EmbeddedFont>, flags: Map<
     `font-family:${family};font-size:${px(run.size)};line-height:${px(lineHeight)};${weight}${style}` +
     `color:${run.color};white-space:pre;`
   const label = run.text.trim().slice(0, 40)
-  return `<p data-doop-drawing="text" data-name="${escapeHtml(label)}" style="${styles}">${escapeHtml(run.text)}</p>`
+  return `<p ${DOOP_ATTR.drawing}="text" data-name="${escapeHtml(label)}" style="${styles}">${escapeHtml(run.text)}</p>`
 }
 
 /* ---- artwork ---- */
@@ -676,7 +677,7 @@ async function importPage(
   const texts = runs.map((run) => textElement(run, fonts, flags))
   const html =
     '<!doctype html>\n<html><head><meta charset="utf-8">' +
-    (faces.length ? `<style data-doop-pdf-fonts>${faces.join('\n')}</style>` : '') +
+    (faces.length ? `<style ${DOOP_ATTR.pdfFonts}>${faces.join('\n')}</style>` : '') +
     `</head><body style="margin:0;width:${width}px;height:${height}px;position:relative;overflow:hidden;background:#fff;">` +
     (artwork ? bodyOf(artwork.html) : '') +
     texts.join('') +

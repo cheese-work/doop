@@ -1305,6 +1305,11 @@ export const webhooks = pgTable(
     lastError: text('last_error'),
     /** consecutive failed deliveries; the hook pauses itself past a ceiling */
     failures: integer('failures').notNull().default(0),
+    /** null = every canvas the owner can reach (made in Settings); set = only
+     *  this canvas's events (every hook an agent makes over MCP) */
+    canvasId: text('canvas_id'),
+    /** the agent_name of the MCP agent that made it; null when a person did */
+    createdByAgent: text('created_by_agent'),
   },
   (t) => [index('webhooks_user_idx').on(t.userId)],
 )

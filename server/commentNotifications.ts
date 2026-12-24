@@ -105,7 +105,7 @@ async function tellMentioned(canvasId: string, item: PendingComment, ids: string
 }
 
 /** The email for one comment that names the person. */
-export function mentionEmail(
+function mentionEmail(
   person: Mailable,
   canvas: Pick<Canvas, 'id' | 'name'>,
   { comment, frameName }: PendingComment,

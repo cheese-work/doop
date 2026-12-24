@@ -60,10 +60,14 @@ function input() {
   return container.querySelector<HTMLInputElement>('input[aria-label="Item name"]')!
 }
 function doubleClick(id: string) {
-  act(() => row(id).dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
+  act(() => {
+    row(id).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+  })
 }
 function press(key: string, isComposing = false) {
-  act(() => input().dispatchEvent(new KeyboardEvent('keydown', { key, isComposing, bubbles: true })))
+  act(() => {
+    input().dispatchEvent(new KeyboardEvent('keydown', { key, isComposing, bubbles: true }))
+  })
 }
 async function openMenu(id: string) {
   await act(async () => {
@@ -145,7 +149,9 @@ describe('renaming in the Layers panel', () => {
     press('Delete')
     press('ArrowDown')
     press('Enter', true)
-    act(() => input().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 })))
+    act(() => {
+      input().dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
+    })
     act(() => input().click())
     expect(input()).not.toBeNull()
     expect(useStore.getState().selectedId).toBeNull()

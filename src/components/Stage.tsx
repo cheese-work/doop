@@ -22,6 +22,7 @@ import { openExternal } from '../lib/desktop'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { FlowOverlay } from './FlowOverlay'
 import { PrototypeOverlay } from './PrototypeOverlay'
+import { PrototypeAnchorPreview } from './PrototypeAnchorPreview'
 import { GhostFrames } from './GhostFrames'
 import { Cursors } from './Cursors'
 import { FollowFrame } from './FollowFrame'
@@ -48,6 +49,7 @@ import { Toolbar, ToolbarButton, ToolbarDivider, ToolbarHighlight } from './ui/t
 import { ZoomControls } from './ZoomControls'
 import { installGesturePerf } from '../lib/gesturePerf'
 import { Tooltip } from './ui/tooltip'
+import { Pressable } from './ui/pressable'
 import {
   ArrowToolIcon,
   BoxIcon,
@@ -605,7 +607,7 @@ export function Stage({
       if (now - start < DURATION) raf = requestAnimationFrame(step)
     })
     return () => cancelAnimationFrame(raf)
-  }, [flyTo]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [flyTo]) // oxlint-disable-line react-hooks/exhaustive-deps
 
   /* center one frame in the viewport and select it (shared frame links) */
   const focusFrame = useCallback(
@@ -1220,6 +1222,7 @@ export function Stage({
     const unlockSelection = lockTextSelection()
     let last = { x: e.clientX, y: e.clientY }
     let moved = false
+    const pressed = e.target instanceof Element ? e.target : null
 
     function onMove(ev: PointerEvent) {
       if (ev.pointerId !== e.pointerId) return
@@ -1247,7 +1250,12 @@ export function Stage({
     }
     function onUp() {
       end()
-      if (!moved && isBackground) select(null)
+      if (moved) return
+      if (isBackground) return select(null)
+      /* RC-301: a mount at rest is a picture; a Hand click on it focuses it, which brings its live page to play with */
+      const mount = pressed?.closest<HTMLElement>('[data-mount-surface]')?.dataset.mountSurface
+      const s = useStore.getState()
+      if (mount && e.button === 0 && s.tool === 'hand' && !s.panMode) select(mount)
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
@@ -1476,6 +1484,7 @@ export function Stage({
                 <FlowOverlay />
                 <GuideLines stage={ref} />
                 <PrototypeOverlay />
+                <PrototypeAnchorPreview />
                 <SnapGuides />
                 <MeasureOverlay />
                 <CanvasComments composeAt={composeAt} onComposeDone={dismissCompose} />
@@ -1524,7 +1533,7 @@ export function Stage({
           {isDrawingTool(tool) && (
             <div
               data-drawing-hint
-              className="absolute bottom-full left-1/2 mb-2 flex w-max max-w-[min(340px,90vw)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-[10px] bg-surface px-3 py-2 text-center text-[12px] text-ink-soft shadow-pop md:top-0 md:bottom-auto md:left-full md:mb-0 md:ml-2.5 md:translate-x-0 md:justify-start md:text-left"
+              className="absolute bottom-full left-1/2 mb-2 flex w-max max-w-[min(340px,90vw)] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-pill bg-surface px-3 py-2 text-center text-label text-ink-soft shadow-pop md:top-0 md:bottom-auto md:left-full md:mb-0 md:ml-2.5 md:translate-x-0 md:justify-start md:text-left"
             >
               <span>
                 {tool === 'path'
@@ -1537,17 +1546,18 @@ export function Stage({
               </span>
               {drawing.pathActive && (
                 <>
-                  <button
-                    type="button"
+                  <Pressable
+                    layout="inline"
+                    focus="ring"
                     className="font-semibold text-brand disabled:opacity-40"
                     disabled={!drawing.canFinishPath}
                     onClick={drawing.finish}
                   >
                     {t('stage.finishPath')}
-                  </button>
-                  <button type="button" onClick={drawing.cancel}>
+                  </Pressable>
+                  <Pressable layout="inline" focus="ring" onClick={drawing.cancel}>
                     {t('common.cancel')}
-                  </button>
+                  </Pressable>
                 </>
               )}
             </div>
@@ -1691,7 +1701,10 @@ function byCreation(a: Frame, b: Frame) {
 
 const NO_FRAMES: Frame[] = []
 
-/** Mount frames on the canvas's other pages, for the keep-alive pool (FrameStack). */
+/**
+ * Mount frames on the canvas's other pages, for the keep-alive pool (FrameStack).
+ * @public - imported by `tests/fixtures/neutralMount.html`, which knip does not scan.
+ */
 export function useOffPageMounts(): Frame[] {
   const canvas = useStore((s) => s.canvas)
   const activePageId = useStore((s) => s.activePageId)
@@ -1709,7 +1722,8 @@ export function useOffPageMounts(): Frame[] {
  *  keeps them). They mount in creation order and stack by z-index: moving
  *  an iframe in the DOM reloads it, so a restack must not move any. The
  *  layer isolates the stack, so the overlays after it (cursors, guides, the
- *  marquee) stay above every frame. */
+ *  marquee) stay above every frame.
+ *  @public - imported by `tests/fixtures/neutralMount.html`, which knip does not scan. */
 export function FrameStack({
   frames,
   offPage = NO_FRAMES,

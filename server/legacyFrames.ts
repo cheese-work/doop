@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
-import { INSTANCE_ATTR, type ComponentDef } from '../shared/components.ts'
+import { type ComponentDef } from '../shared/components.ts'
 import type { DesignToken } from '../shared/designTokens.ts'
 import { composeFrame, type ComposeOptions } from '../shared/frameCompose.ts'
 import type { Canvas, Frame, WireFrame } from '../shared/types.ts'
 import { carriesHtml, htmlLoaded, withHtml } from './frameHtml.ts'
 import { resourcesOf } from './frameCompose.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 /**
  * Frames for connections that cannot compose (the native apps, a tab on an older
@@ -89,7 +90,7 @@ function changedTokens(canvas: Canvas): ReadonlySet<string> | 'all' {
 
 export type SharedChange = { tokens: true } | { componentId: string }
 
-const instanceOf = (id: string) => ` ${INSTANCE_ATTR}="${id}"`
+const instanceOf = (id: string) => ` ${DOOP_ATTR.instance}="${id}"`
 
 /** Can this change reach what is composed into the frame? A string check, so a frame it
  *  cannot reach is never composed. Over-inclusive (a name is matched as a substring). */
@@ -97,7 +98,7 @@ function reaches(html: string, names: ReadonlySet<string> | 'all', components: r
   const named = (text: string) =>
     names === 'all' ? text.includes('var(') : [...names].some((name) => text.includes(name))
   if (named(html)) return true
-  if (!html.includes(INSTANCE_ATTR)) return false
+  if (!html.includes(DOOP_ATTR.instance)) return false
   return components.some((def) => named(def.css) && html.includes(instanceOf(def.id)))
 }
 

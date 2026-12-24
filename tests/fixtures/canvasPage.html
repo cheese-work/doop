@@ -12,7 +12,7 @@
       import { CanvasPage } from '/src/pages/CanvasPage.tsx'
       import { TooltipProvider } from '/src/components/ui/tooltip.tsx'
       import { useStore } from '/src/lib/store.ts'
-      import { setMountPlayback } from '/src/lib/neutralMountBridge.ts'
+      import { setMountPlayback, setMountProp } from '/src/lib/neutralMountBridge.ts'
       import '/src/styles.css'
 
       const query = new URLSearchParams(location.search)
@@ -43,6 +43,9 @@
         mountSelection: (id) => useStore.getState().mountFrames[id]?.selectedId ?? null,
         /* the person's own play / pause of a mount, as the control bar or the inspector sends it */
         setPlayback: (id, paused) => setMountPlayback(id, { paused }),
+        /* a property edit of a mount's layer, as the inspector sends it, and the layers as the host last heard them */
+        setProp: (id, nodeId, key, value) => setMountProp(id, nodeId, key, value),
+        mountNodes: (id) => useStore.getState().mountFrames[id]?.nodes ?? [],
         /* pan the camera by dx screen px a frame, `frames` times, and hand back each frame's interval in ms */
         pan: (dx, frames) =>
           new Promise((resolve) => {
@@ -63,6 +66,7 @@
           Object.entries(useStore.getState().mountFrames)
             .filter(([, m]) => m.ready)
             .map(([id]) => id),
+        tool: () => useStore.getState().tool,
       }
       createRoot(document.getElementById('root')).render(
         React.createElement(

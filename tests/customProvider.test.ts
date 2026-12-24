@@ -3,6 +3,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type Anthropic from '@anthropic-ai/sdk'
 import {
+  drawsOnly,
   headersFromText,
   isCustomProviderKind,
   normalizeBaseUrl,
@@ -49,6 +50,48 @@ describe('the provider description', () => {
     })
   })
 
+  it('keeps the catalogue image models a Chat Completions provider serves, under its own ids', () => {
+    const parsed = parseCustomProviderConfig({
+      ...valid,
+      imageModels: [
+        { catalog: 'gemini-3.1-flash-image', id: ' google/gemini-3.1-flash-image ' },
+        { catalog: 'gpt-image-1.5', id: 'gpt-image-1.5' },
+        { catalog: 'retired-image-model' },
+      ],
+    })
+    expect(parsed.ok && parsed.value.imageModels).toEqual([
+      { catalog: 'gemini-3.1-flash-image', id: 'google/gemini-3.1-flash-image' },
+      { catalog: 'gpt-image-1.5' },
+    ])
+    const anthropic = parseCustomProviderConfig({
+      ...valid,
+      apiType: 'anthropic',
+      imageModels: [{ catalog: 'gpt-image-1.5' }],
+    })
+    expect(anthropic.ok && anthropic.value.imageModels).toBeUndefined()
+  })
+
+  it('takes a Chat Completions provider with image models and no chat model as an image provider', () => {
+    const parsed = parseCustomProviderConfig({ ...valid, models: [], imageModels: [{ catalog: 'gpt-image-1.5' }] })
+    expect(parsed.ok && parsed.value.models).toEqual([])
+    expect(parsed.ok && drawsOnly(parsed.value)).toBe(true)
+    const anthropic = parseCustomProviderConfig({
+      ...valid,
+      apiType: 'anthropic',
+      models: [],
+      imageModels: [{ catalog: 'gpt-image-1.5' }],
+    })
+    expect(!anthropic.ok && anthropic.error).toContain('at least one model')
+  })
+
+  it('reads back a stored image provider whose image models all left the catalogue', () => {
+    const retired = { ...valid, models: [], imageModels: [{ catalog: 'retired-image-model' }] }
+    expect(parseCustomProviderConfig(retired).ok).toBe(false)
+    const stored = parseCustomProviderConfig(retired, { stored: true })
+    expect(stored.ok && stored.value.models).toEqual([])
+    expect(stored.ok && stored.value.imageModels).toBeUndefined()
+  })
+
   it('drops the Chat Completions options from an Anthropic provider', () => {
     const parsed = parseCustomProviderConfig({ ...valid, apiType: 'anthropic' })
     expect(parsed.ok && parsed.value).toEqual(expect.not.objectContaining({ tokenParam: expect.anything() }))
@@ -62,6 +105,8 @@ describe('the provider description', () => {
     [{ ...valid, models: [{ id: 'has space' }] }, 'without spaces'],
     [{ ...valid, models: [{ id: 'a' }, { id: 'a' }] }, 'listed twice'],
     [{ ...valid, models: [{ id: 'a', maxOutputTokens: 12 }] }, 'Max output tokens'],
+    [{ ...valid, imageModels: [{ catalog: 'gpt-image-1.5' }, { catalog: 'gpt-image-1.5' }] }, 'listed twice'],
+    [{ ...valid, imageModels: [{ catalog: 'gpt-image-1.5', id: 'has space' }] }, 'cannot have spaces'],
     [{ ...valid, baseUrl: 'ftp://acme.example' }, 'https://'],
     [{ ...valid, baseUrl: 'https://user:pw@acme.example' }, 'API key field'],
     [{ ...valid, baseUrl: 'https://acme.example/v1?x=1' }, 'query string'],

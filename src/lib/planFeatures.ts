@@ -40,7 +40,7 @@ export const HIGHLIGHTS: Record<PlanId, readonly Highlight[]> = {
 /** One plan's answer in a comparison row. */
 export type Cell = boolean | 'soon' | 'unlimited' | { bytes: number } | { families: number }
 
-export interface ComparisonRow {
+interface ComparisonRow {
   label: PlainMessageKey
   cells: Record<PlanId, Cell>
 }

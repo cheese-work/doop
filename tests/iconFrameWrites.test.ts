@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Actor } from '../shared/types'
+import { DOOP_ATTR } from '../shared/doopAttrs'
 
 /* Frame writes mirror into Postgres and broadcast; only the saved and sent
    HTML matter here. The stream idle sweep is a module-level interval, so the
@@ -32,7 +33,6 @@ const actions = await import('../server/actions.ts')
 const { store } = await import('../server/store.ts')
 const propagation = await import('../server/propagation.ts')
 const { blankComponent } = await import('../server/components.ts')
-const { COMPONENT_ATTR } = await import('../shared/components.ts')
 
 /**
  * Frame HTML that hotlinks Iconify is saved, and streamed to viewers, pointed
@@ -137,7 +137,7 @@ describe('icons on frame writes', () => {
     store.saveComponent(canvasId, def)
     const main = actions.createFrame(canvasId, { name: 'Main', html: '' }, human, { kind: 'new' })!
     const badge = (icon: string) =>
-      `<html><head></head><body><span class="badge" ${COMPONENT_ATTR}="${def.id}"><img src="https://api.iconify.design/mdi/${icon}.svg">Hi</span></body></html>`
+      `<html><head></head><body><span class="badge" ${DOOP_ATTR.component}="${def.id}"><img src="https://api.iconify.design/mdi/${icon}.svg">Hi</span></body></html>`
     actions.updateFrame(main.id, { html: badge('star') }, human)
     const page = actions.createFrame(canvasId, { name: 'Page', html: '' }, human, { kind: 'new' })!
     actions.updateFrame(

@@ -1,18 +1,5 @@
-import {
-  BIND_ATTR,
-  COMPONENT_ATTR,
-  INSTANCE_ATTR,
-  OVERRIDES_ATTR,
-  PART_ATTR,
-  PROPS_ATTR,
-  SLOT_ATTR,
-  parseBindings,
-  activeComponents,
-  isDeleted,
-  toPropName,
-  type WireComponentDef,
-} from '../../shared/components'
-import { ELEMENT_ID_ATTR, elementIdSelector } from '../../shared/elementId'
+import { parseBindings, activeComponents, isDeleted, toPropName, type WireComponentDef } from '../../shared/components'
+import { elementIdSelector } from '../../shared/elementId'
 import type { Frame } from '../../shared/types'
 import { api, errorMessage, type InstanceChangeInput } from './api'
 import { recordCreate, recordUpdate, recordUpdates } from './history'
@@ -22,6 +9,7 @@ import { elementPath } from './layers'
 import { isLayerLocked, replaceLayerHtml } from './layerEdits'
 import { useStore } from './store'
 import { clientToWorld, frameAtPoint } from './commentMove'
+import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 /**
  * The editor's side of components. The server owns rendering and merging; this
@@ -64,7 +52,7 @@ function parseRecord(value: string | null): Record<string, unknown> {
 /** What the selected element is to the component system, if anything. An instance wins
  *  over the main around it: that is the thing whose edits go where the person expects. */
 export function componentContextOf(html: string, selector: string, defs: WireComponentDef[]): ComponentContext | null {
-  if (!defs.length || (!html.includes(INSTANCE_ATTR) && !html.includes(COMPONENT_ATTR))) return null
+  if (!defs.length || (!html.includes(DOOP_ATTR.instance) && !html.includes(DOOP_ATTR.component))) return null
   let el: Element | null
   try {
     el = new DOMParser().parseFromString(html, 'text/html').querySelector(selector)
@@ -72,12 +60,12 @@ export function componentContextOf(html: string, selector: string, defs: WireCom
     return null
   }
   if (!el) return null
-  const instance = el.closest(`[${INSTANCE_ATTR}]`)
+  const instance = el.closest(`[${DOOP_ATTR.instance}]`)
   if (instance) {
-    const def = defs.find((candidate) => candidate.id === instance.getAttribute(INSTANCE_ATTR))
+    const def = defs.find((candidate) => candidate.id === instance.getAttribute(DOOP_ATTR.instance))
     if (!def) return null
     const props: Record<string, string> = {}
-    for (const [name, value] of Object.entries(parseRecord(instance.getAttribute(PROPS_ATTR)))) {
+    for (const [name, value] of Object.entries(parseRecord(instance.getAttribute(DOOP_ATTR.props)))) {
       if (typeof value === 'string') props[name] = value
     }
     return {
@@ -86,14 +74,14 @@ export function componentContextOf(html: string, selector: string, defs: WireCom
       isRoot: instance === el,
       selector,
       rootSelector: elementPath(instance),
-      instanceId: instance.getAttribute(ELEMENT_ID_ATTR) ?? '',
+      instanceId: instance.getAttribute(DOOP_ATTR.id) ?? '',
       props,
-      overriddenParts: Object.keys(parseRecord(instance.getAttribute(OVERRIDES_ATTR))),
-      ...(el.getAttribute(PART_ATTR) ? { part: el.getAttribute(PART_ATTR)! } : {}),
+      overriddenParts: Object.keys(parseRecord(instance.getAttribute(DOOP_ATTR.overrides))),
+      ...(el.getAttribute(DOOP_ATTR.part) ? { part: el.getAttribute(DOOP_ATTR.part)! } : {}),
     }
   }
-  const main = el.closest(`[${COMPONENT_ATTR}]`)
-  const def = main && defs.find((candidate) => candidate.id === main.getAttribute(COMPONENT_ATTR))
+  const main = el.closest(`[${DOOP_ATTR.component}]`)
+  const def = main && defs.find((candidate) => candidate.id === main.getAttribute(DOOP_ATTR.component))
   /* the main of a deleted component is ordinary markup: editing it edits this frame only */
   if (!main || !def || isDeleted(def)) return null
   return { kind: 'main', def, isRoot: main === el, selector, rootSelector: elementPath(main) }
@@ -104,8 +92,8 @@ export function templateValue(def: WireComponentDef, prop: string): string {
   const root = new DOMParser()
     .parseFromString(`<template>${def.template}</template>`, 'text/html')
     .querySelector('template')
-  for (const el of root?.content.querySelectorAll(`[${BIND_ATTR}]`) ?? []) {
-    for (const binding of parseBindings(el.getAttribute(BIND_ATTR) ?? '', el.tagName)) {
+  for (const el of root?.content.querySelectorAll(`[${DOOP_ATTR.prop}]`) ?? []) {
+    for (const binding of parseBindings(el.getAttribute(DOOP_ATTR.prop) ?? '', el.tagName)) {
       if (binding.prop !== prop) continue
       if (binding.target === null) return el.textContent?.trim() ?? ''
       if (!binding.target.startsWith('style.') && !binding.target.startsWith('--'))
@@ -132,7 +120,7 @@ function refuseLocked(frame: Frame, selector: string): boolean {
   return true
 }
 
-export async function makeComponent(frame: Frame, selector: string, name: string) {
+async function makeComponent(frame: Frame, selector: string, name: string) {
   if (refuseLocked(frame, selector)) return null
   const framesBefore = useStore.getState().canvas?.frames ?? []
   try {
@@ -356,7 +344,7 @@ export async function restoreDeletedComponent(def: WireComponentDef) {
 export function rootPartKey(def: WireComponentDef): string | undefined {
   const holder = document.createElement('template')
   holder.innerHTML = def.template
-  return holder.content.firstElementChild?.getAttribute(PART_ATTR) ?? undefined
+  return holder.content.firstElementChild?.getAttribute(DOOP_ATTR.part) ?? undefined
 }
 
 /** Rename a component. Its instances are linked by id, so they keep working; the server
@@ -396,11 +384,15 @@ export function goToMain(def: WireComponentDef) {
 }
 
 /** Mark an element of a main as something each instance can set, or fill. */
-export function exposeOnMain(frame: Frame, selector: string, attribute: typeof BIND_ATTR | typeof SLOT_ATTR): boolean {
+export function exposeOnMain(
+  frame: Frame,
+  selector: string,
+  attribute: typeof DOOP_ATTR.prop | typeof DOOP_ATTR.slot,
+): boolean {
   const doc = new DOMParser().parseFromString(frame.html, 'text/html')
   const el = doc.querySelector(selector)
   if (!el) return false
   const base = toPropName(el.getAttribute('data-name') ?? el.getAttribute('class')?.split(/\s+/).at(-1) ?? el.tagName)
-  el.setAttribute(attribute, attribute === BIND_ATTR ? (el.tagName === 'IMG' ? `src:${base}` : base) : base)
+  el.setAttribute(attribute, attribute === DOOP_ATTR.prop ? (el.tagName === 'IMG' ? `src:${base}` : base) : base)
   return replaceLayerHtml(frame, selector, el.outerHTML)
 }

@@ -10,6 +10,7 @@ import { MAX_LAYER_SELECTOR_CHARS } from '../../shared/elementId'
 import type { Frame } from '../../shared/types'
 import { isDesktopShell } from './shell'
 import { inspectElement } from './frameBridge'
+import { getMountSnapshotUrl } from './mountKeepAlive'
 import { detectMountUrl, requestMountSnapshot } from './neutralMountBridge'
 import { composeFrame } from './frameCompose'
 import { clipToFrame, cropRaster, frameSvg, rasterizeFrame, type ClipRect } from './frameRaster'
@@ -20,7 +21,7 @@ import { t } from './i18n'
 
 export type FrameExportFormat = 'png' | 'jpg' | 'svg'
 /** the formats with a pixel density, which the server can render too */
-export type RasterFormat = Exclude<FrameExportFormat, 'svg'>
+type RasterFormat = Exclude<FrameExportFormat, 'svg'>
 
 /** One element inside a frame, by the selector the live document answers
  *  to; `name` is what the Layers panel calls it, for the file name. */
@@ -29,18 +30,18 @@ export interface ElementTarget {
   name: string
 }
 
-export const FORMAT_LABEL: Record<FrameExportFormat, string> = { png: 'PNG', jpg: 'JPG', svg: 'SVG' }
+const FORMAT_LABEL: Record<FrameExportFormat, string> = { png: 'PNG', jpg: 'JPG', svg: 'SVG' }
 
 /* Blob URLs are revoked late: in the desktop shell the save panel opens
    before WebKit reads the blob, and the person may take a while to pick. */
 const BLOB_URL_LIFETIME_MS = 10 * 60_000
 
-export function frameExportUrl(frame: Frame, format: RasterFormat, scale = DEFAULT_EXPORT_SCALE): string {
+function frameExportUrl(frame: Frame, format: RasterFormat, scale = DEFAULT_EXPORT_SCALE): string {
   return `/i/${frame.id}.${format}?scale=${scale}&download`
 }
 
 /** Frames of one canvas as one multi-page PDF, a page per frame in the order given. */
-export function framesPdfUrl(canvasId: string, frames: readonly Frame[]): string {
+function framesPdfUrl(canvasId: string, frames: readonly Frame[]): string {
   const ids = frames.map((frame) => encodeURIComponent(frame.id)).join(',')
   return `/api/canvases/${encodeURIComponent(canvasId)}/export.pdf?frames=${ids}`
 }
@@ -194,9 +195,16 @@ export function isMountFrame(frame: Pick<Frame, 'html'>): boolean {
   return detectMountUrl(frame.html) !== null
 }
 
-/** The PNG of what the mount shows right now, or null when it did not answer in time. */
+/** The PNG of what the mount shows right now: its live page's, else the picture a frame at rest shows (RC-301; at the
+ *  picture's own density, whatever `scale`). Null when there is neither. */
 async function mountPng(frame: Frame, scale: number): Promise<Blob | null> {
-  return requestMountSnapshot(frame.id, scale, undefined, 'fullFrame')
+  const live = await requestMountSnapshot(frame.id, scale, undefined, 'fullFrame')
+  const picture = live ? null : getMountSnapshotUrl(frame.id)
+  if (!picture) return live
+  return fetch(picture).then(
+    (r) => (r.ok ? r.blob() : null),
+    () => null,
+  )
 }
 
 /** A PNG re-encoded as JPEG, on white (JPEG has no alpha). */
@@ -492,7 +500,7 @@ async function copyPng(frame: Frame, wanted: number, element?: ElementTarget): P
 
 /** The permanent address of a live mount's picture: its snapshot, uploaded like any pasted image, so a link or an
  *  agent sees what the mount really rendered. Null when the mount did not answer or the upload failed. */
-export async function uploadMountSnapshot(frame: Frame, scale = DEFAULT_EXPORT_SCALE): Promise<string | null> {
+async function uploadMountSnapshot(frame: Frame, scale = DEFAULT_EXPORT_SCALE): Promise<string | null> {
   const png = await mountPng(frame, fitExportScale(frame, scale))
   if (!png) return null
   try {

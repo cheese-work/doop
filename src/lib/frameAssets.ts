@@ -161,7 +161,7 @@ function replaceInCss(css: string, replace: Replace): string {
  * `video` `poster`, an SVG `image` `href`, `url()` tokens in a `style` attribute or a `<style>` rule. A URL that
  * is merely inside another one (a query string, a link's target, text) is never matched.
  */
-export function rewriteAssetUrls(root: Element, replace: Replace): void {
+function rewriteAssetUrls(root: Element, replace: Replace): void {
   const edit = (el: Element, name: string, rewrite: (value: string, replace: Replace) => string) => {
     const value = el.getAttribute(name)
     if (value === null) return
