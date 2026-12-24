@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { fetchBuildId, mountMetaUrl, withBuildId } from '../src/lib/mountBuild'
 import { applyMountMessage, emptyMountState, type MountNode } from '../src/lib/neutralMountBridge'
 import { mountCommentHit } from '../src/lib/mountComment'
+import { dropParkedMountPages, mountPageKey, parkMountPage } from '../src/lib/mountPagePool'
 
 vi.mock('../src/lib/api', () => ({ api: { updateFrame: vi.fn(async () => ({})) } }))
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
@@ -43,6 +44,15 @@ describe('CHE-12866 mount build helpers', () => {
   })
 })
 
+describe('RC-447 kept pages stay with their build', () => {
+  it('an old and a new build do not share a page; one build shares it between screens', () => {
+    const old = mountPageKey(`${APP_URL}?screen=Home&v=old`)
+    expect(mountPageKey(`${APP_URL}?screen=Speed&v=new`)).not.toBe(old)
+    expect(mountPageKey(`${APP_URL}?screen=Speed`)).not.toBe(old)
+    expect(mountPageKey(`${APP_URL}?screen=Speed&v=old`)).toBe(old)
+  })
+})
+
 describe('CHE-12866 mount auto-refresh on a new build', () => {
   let root: Root
   let container: HTMLDivElement
@@ -73,6 +83,8 @@ describe('CHE-12866 mount auto-refresh on a new build', () => {
   afterEach(() => {
     act(() => root.unmount())
     container.remove()
+    dropParkedMountPages()
+    delete (Element.prototype as { moveBefore?: unknown }).moveBefore
     vi.useRealTimers()
     vi.unstubAllGlobals()
   })
@@ -103,6 +115,54 @@ describe('CHE-12866 mount auto-refresh on a new build', () => {
     expect(iframe().getAttribute('src')).toBe(`${APP_URL}?v=b2`)
     expect(useStore.getState().mountFrames.f1?.buildId).toBe('b2')
     expect(useStore.getState().mountFrames.f1?.selectedId).toBe('node-7')
+  })
+
+  /* a page another frame let go, kept for reuse (RC-447). happy-dom has no `moveBefore`: appending stands in for it */
+  const keepPage = () => {
+    ;(Element.prototype as { moveBefore?: unknown }).moveBefore = function (this: Element, node: Node) {
+      this.appendChild(node)
+    }
+    const el = document.createElement('iframe')
+    el.setAttribute('src', `${APP_URL}?screen=Home`)
+    document.body.append(el)
+    const release = vi.fn()
+    expect(parkMountPage(el, release)).toBe(true)
+    return { el, release }
+  }
+
+  it('a new build lets every kept page go', async () => {
+    await mount()
+    const kept = keepPage()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(MOUNT_BUILD_POLL_MS)
+    })
+    expect(kept.release).not.toHaveBeenCalled()
+    buildId = 'b2'
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(MOUNT_BUILD_POLL_MS)
+    })
+    expect(kept.release).toHaveBeenCalledWith(kept.el)
+    expect(kept.el.isConnected).toBe(false)
+  })
+
+  it('a manual Refresh lets every kept page go, when the build has not moved', async () => {
+    await act(async () =>
+      root.render(
+        <>
+          <NeutralMountFrame frameId="f1" url={APP_URL} title="Compose" width={320} height={480} />
+          <MountControlBar frameId="f1" />
+        </>,
+      ),
+    )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    const kept = keepPage()
+    await act(async () => {
+      container.querySelector<HTMLElement>('[data-testid="mount-refresh"]')!.click()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(kept.release).toHaveBeenCalledWith(kept.el)
   })
 
   it('does not crash or reload when meta.json cannot be read', async () => {

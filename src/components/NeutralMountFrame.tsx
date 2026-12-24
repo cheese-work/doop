@@ -46,7 +46,7 @@ import {
   probePreview,
   withBuildId,
 } from '../lib/mountBuild'
-import { makeRoomForMountPage, parkMountPage, takeMountPage } from '../lib/mountPagePool'
+import { dropParkedMountPages, makeRoomForMountPage, parkMountPage, takeMountPage } from '../lib/mountPagePool'
 import { getMountSnapshotUrl, markMountMissing, mountRevOf, setMountSnapshot } from '../lib/mountKeepAlive'
 import { MAX_LIVE_MOUNTS } from '../lib/frameCulling'
 import { cn } from '@/lib/utils'
@@ -980,6 +980,7 @@ function useMountBuildRefresh(
       if (id === baseline) return false
       const advanced = baseline !== null
       if (advanced) resetMountForReload(frameId, { buildId: id })
+      if (advanced) dropParkedMountPages() // the ones booted before the publish carry no `v`
       return advanced
     },
     [metaUrl, frameId, iframe],
@@ -1007,6 +1008,7 @@ function useMountBuildRefresh(
   useEffect(() => {
     if (!enabled || reloadNonce === handledNonce.current) return
     handledNonce.current = reloadNonce
+    dropParkedMountPages()
     void check().then((advanced) => {
       const el = iframe.current
       if (advanced || !el) return

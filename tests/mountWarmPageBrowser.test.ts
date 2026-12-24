@@ -17,10 +17,12 @@ describe.skipIf(!findBrowserPath())('RC-447 warm page reuse', () => {
     await prepareCanvasPage(page)
   })
 
-  const show = async (query: string) => {
+  const show = async (query: string, build: (screen: string) => string = () => '') => {
     await showCanvasPage(
       page,
-      journeyFrames(25, (screen) => fixtureUrl(`neutralMountPage.html?screen=${screen}&boot=300${query}`)),
+      journeyFrames(25, (screen) =>
+        fixtureUrl(`neutralMountPage.html?screen=${screen}&boot=300${query}${build(screen)}`),
+      ),
     )
     await settled(page)
     await focus(page, 'Home', 0.5)
@@ -59,6 +61,21 @@ describe.skipIf(!findBrowserPath())('RC-447 warm page reuse', () => {
     await open('Home')
     expect([first.page, second.page]).toContain((await shown('Home'))!.page)
     expect((await shown('Home'))!.screen).toBe('Home')
+  }, 60_000)
+
+  it('reuses a page between screens of one build, never for a screen of another build', async () => {
+    await show('&caps=setScreen', (screen) => `&v=${screen === 'Loading' ? 'new' : 'old'}`)
+    await open('Home')
+    const first = (await shown('Home'))!
+    await open('HomeConnecting')
+    const second = (await shown('HomeConnecting'))!
+    await open('Onboarding')
+    const third = (await shown('Onboarding'))!
+    expect([first.page, second.page]).toContain(third.page)
+    await open('Loading')
+    expect([first.page, second.page, third.page]).not.toContain((await shown('Loading'))!.page)
+    expect((await shown('Loading'))!.screen).toBe('Loading')
+    expect(await allPages()).toBeLessThanOrEqual(2)
   }, 60_000)
 
   it('boots a new page for a build without setScreen', async () => {

@@ -1183,8 +1183,8 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   NeutralMountFrame no longer drops a culled-in page that slips 80 px off the stage: it pauses its playback
   (`host:setPlayback`, its last frame stays) until it is back, unless the person paused it, so a pan neither boots nor
   drops live pages and off-stage ones cost no frames. A page let go by its frame that advertises `setScreen` (and no
-  `session`) is kept off screen and paused (RC-447, `src/lib/mountPagePool.ts`), and the next frame of the same app and
-  branch takes it and sends `host:setScreen` instead of booting, ready at the page's `mount:firstPaint`; a refusal, a
+  `session`) is kept off screen and paused (RC-447, `src/lib/mountPagePool.ts`), and the next frame of the same app,
+  branch and build (`?v=`) takes it (kept pages are dropped when a frame sees a new build or is Refreshed) and sends `host:setScreen` instead of booting, ready at the page's `mount:firstPaint`; a refusal, a
   reload or 3 s of silence loads the frame's own URL. Kept pages count against the 2. Only
   `Element.moveBefore` moves an iframe without reloading it, so browsers without it (Safari, WebKitGTK) boot a page per
   frame as before (`mountWarmPageBrowser.test.ts`).

@@ -10,8 +10,7 @@ export const canKeepMountPages = () => typeof Element !== 'undefined' && 'moveBe
 export function mountPageKey(src: string): string | null {
   const u = new URL(src, window.location.origin)
   if (!u.searchParams.get('screen') || u.searchParams.has('component')) return null
-  /* `v` is the build's cache buster: the frame taking the page checks the build it was loaded with */
-  for (const name of ['screen', 'v']) u.searchParams.delete(name)
+  u.searchParams.delete('screen') // `v`, the build id, stays: a page only serves frames of its own build
   return u.toString()
 }
 
