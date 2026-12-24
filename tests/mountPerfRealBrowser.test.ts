@@ -4,6 +4,7 @@ import type { Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
 import { pagePerTest } from './browser'
 import { prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
+import { clientGpuLauncher } from './clientGpu'
 import { clickMount, focus, journeyFrames, settled, surfaces } from './mountOverview'
 
 /* RC-290 performance parity on the real SA004 Compose build (Cheese: no regression while zooming and panning). The same
@@ -11,10 +12,12 @@ import { clickMount, focus, journeyFrames, settled, surfaces } from './mountOver
    through 12%, 40%, 100% and 400%, a pan at each level, each followed by the settle window where culling boots or drops
    pages, measured as frame intervals (requestAnimationFrame) with nothing else sampling the page. Each case runs its
    gestures twice: cold (a new browser context, nothing cached) and warm (the same page again). Needs the env of
-   mountOverviewRealBrowser.test.ts plus DOOP_RC290_PERF; DOOP_RC290_REPORT names the JSON-lines output. */
+   mountOverviewRealBrowser.test.ts plus DOOP_RC290_PERF; DOOP_RC290_REPORT names the JSON-lines output. The browser
+   draws on the CPU; DOOP_RC290_CLIENT_GPU=1 (macOS only) measures on the Mac's own GPU instead. */
 const UPSTREAM = process.env.DOOP_RC290_MOUNT_UPSTREAM?.trim()
 const BRANCH = process.env.DOOP_RC290_MOUNT_BRANCH?.trim()
 const RUN = !!process.env.DOOP_RC290_PERF && !!UPSTREAM && !!BRANCH && !!findBrowserPath()
+const CLIENT_GPU = clientGpuLauncher()
 
 const HOME = { x: 1422, y: 0, width: 411, height: 826 }
 const FRAME_MS = 1000 / 60
@@ -83,7 +86,7 @@ function idle(page: Page, ms: number): Promise<number[]> {
 }
 
 describe.skipIf(!RUN)('RC-290 perf: zoom and pan the real SA004 journey', () => {
-  const pages = pagePerTest()
+  const pages = pagePerTest({ launch: CLIENT_GPU })
 
   for (const count of [5, 17, 25]) {
     it(`${count} frames: frame times through 12%, 40%, 100%, 400% and back, cold then warm`, async () => {
@@ -95,6 +98,13 @@ describe.skipIf(!RUN)('RC-290 perf: zoom and pan the real SA004 journey', () => 
         if (/too many active webgl contexts|context lost|contextlost/i.test(m.text())) lost.push(m.text())
       })
       await prepareCanvasPage(page, {}, {}, UPSTREAM)
+      /* what draws the numbers below: a client-GPU run that fell back to software must not pass for one */
+      const renderer = await page.evaluate(() => {
+        const gl = document.createElement('canvas').getContext('webgl2')
+        const info = gl?.getExtension('WEBGL_debug_renderer_info')
+        return gl && info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : 'no WebGL2'
+      })
+      if (CLIENT_GPU) expect(renderer).not.toMatch(/swiftshader|llvmpipe|software|no WebGL2/i)
       const t0 = Date.now()
       await showCanvasPage(
         page,
@@ -193,6 +203,7 @@ describe.skipIf(!RUN)('RC-290 perf: zoom and pan the real SA004 journey', () => 
       const report = {
         rev: process.env.DOOP_RC290_REV ?? '',
         count,
+        renderer,
         openingZoom: Math.round(opening.zoom * 1000) / 1000,
         firstPreviewMs,
         liveMs,
