@@ -397,7 +397,27 @@
           return
         }
         if (!m || m.protocol !== P) return
-        if (m.type === 'host:requestTree') post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
+        /* RC-303 (capability `setScreen`): another screen in the same page. `&refuse=<screen>` refuses that one,
+           `&reloadOn=<screen>` reloads the document instead of answering (a page recovering on its own),
+           `&undrawn=<screen>` switches to it and says no frame was drawn. */
+        if (m.type === 'host:setScreen' && capabilities && capabilities.indexOf('setScreen') >= 0) {
+          if (new URLSearchParams(location.search).get('reloadOn') === m.screen) return location.reload()
+          var refused = playbackState.paused || new URLSearchParams(location.search).get('refuse') === m.screen
+          if (refused) return post({ type: 'mount:screenRefused', reqId: m.reqId, screen: m.screen, reason: 'refused' })
+          /* as the Compose runtime: live overrides and the selection are dropped, the screen starts fresh */
+          Object.keys(overrides).forEach(function (id) {
+            nodes[id].el.style.padding = originals[id] + 'px'
+          })
+          overrides = {}
+          if (selectedId) select(null)
+          window.screenShown = m.screen
+          var drawn = new URLSearchParams(location.search).get('undrawn') === m.screen ? false : undefined
+          post({ type: 'mount:screen', reqId: m.reqId, preview: m.screen, screen: m.screen, label: m.screen })
+          requestAnimationFrame(function () {
+            post({ type: 'mount:firstPaint', reqId: m.reqId, screen: m.screen, elapsedMs: 1, drawn: drawn })
+          })
+        } else if (m.type === 'host:requestTree')
+          post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
         else if (m.type === 'host:reorderStack' && m.nodeId === 'title') {
           window.lastStackMessage = m
           var byId = {}
@@ -601,6 +621,7 @@
         }
       })
       window.pageLoadId = Math.random()
+      window.screenShown = new URLSearchParams(location.search).get('screen') || 'fixture'
       window.cropLog = []
       /* the crop and capture messages in the order they arrived: an export is null, captureSnapshot, crop */
       window.wireLog = []

@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useInsertionEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -11,6 +12,7 @@ import {
 import { createPortal } from 'react-dom'
 import { useStore } from '../lib/store'
 import {
+  canSwitchMountScreen,
   cancelMountInlineTextEdit,
   commitMountInlineTextEdit,
   computeCanvasScaleCompensation,
@@ -25,6 +27,7 @@ import {
   sendToMount,
   setMountOffStage,
   setMountViewportCrop,
+  switchMountScreen,
   updateMountInlineTextEdit,
   type MountBadge,
   type MountBounds,
@@ -43,6 +46,7 @@ import {
   probePreview,
   withBuildId,
 } from '../lib/mountBuild'
+import { makeRoomForMountPage, parkMountPage, takeMountPage } from '../lib/mountPagePool'
 import { getMountSnapshotUrl, markMountMissing, mountRevOf, setMountSnapshot } from '../lib/mountKeepAlive'
 import { MAX_LIVE_MOUNTS } from '../lib/frameCulling'
 import { cn } from '@/lib/utils'
@@ -584,6 +588,16 @@ function releaseColdMountSlot(key: string) {
   window.setTimeout(pumpColdMountQueue, delay)
 }
 
+/** Set the styles that changed, as React does for a `style` prop. */
+function applyStyle(el: HTMLElement, was: CSSProperties, now: CSSProperties) {
+  const [before, after] = [was, now] as Record<string, unknown>[]
+  for (const key of Object.keys({ ...was, ...now })) {
+    const v = after![key]
+    if (v !== before![key])
+      Object.assign(el.style, { [key]: typeof v === 'number' && key !== 'zoom' ? `${v}px` : (v ?? '') })
+  }
+}
+
 /** Actively drop WebGL contexts and clear iframe document on unmount so WebKit reclaims GPU/Wasm memory immediately. */
 function releaseMountIframe(el: HTMLIFrameElement | null) {
   if (!el) return
@@ -957,13 +971,18 @@ function useMountBuildRefresh(
     async (signal?: AbortSignal): Promise<boolean> => {
       if (!metaUrl) return false
       const id = await fetchBuildId(metaUrl, fetch, signal)
-      if (!id || signal?.aborted || id === seen.current) return false
-      const advanced = seen.current !== null
+      if (!id || signal?.aborted) return false
+      /* a page taken over from another frame (RC-447) may run an older build than this frame last saw */
+      const el = iframe.current
+      const baseline = el?.getAttribute('data-mount-build') ?? seen.current
       seen.current = id
+      el?.setAttribute('data-mount-build', id)
+      if (id === baseline) return false
+      const advanced = baseline !== null
       if (advanced) resetMountForReload(frameId, { buildId: id })
       return advanced
     },
-    [metaUrl, frameId],
+    [metaUrl, frameId, iframe],
   )
   useEffect(() => {
     seen.current = null
@@ -993,7 +1012,7 @@ function useMountBuildRefresh(
       if (advanced || !el) return
       /* the build did not move (or there is no meta.json): reload the page as it is */
       resetMountForReload(frameId)
-      el.setAttribute('src', el.getAttribute('src') ?? url)
+      el.setAttribute('src', withBuildId(url, useStore.getState().mountFrames[frameId]?.buildId ?? null))
     })
   }, [enabled, reloadNonce, check, frameId, iframe, url])
 }
@@ -1386,18 +1405,82 @@ export function NeutralMountFrame({
     if (register && notPublished) markMountMissing(frameId, 'unpublished')
   }, [register, notPublished, frameId])
   const markTimeout = useCallback(() => markMountMissing(frameId, 'timeout'), [frameId])
-  const ref = useCallback(
-    (el: HTMLIFrameElement | null) => {
-      if (iframeElRef.current && iframeElRef.current !== el) {
-        releaseMountIframe(iframeElRef.current)
+  const handlers = useRef({ onLoad, latchPreviewError })
+  useEffect(() => void (handlers.current = { onLoad, latchPreviewError }), [onLoad, latchPreviewError])
+  const loadedSrc = useRef('')
+  const appliedStyle = useRef<CSSProperties>({})
+  const unlisten = useRef<() => void>(() => {})
+  /* The iframe is made here, not by React, so it can outlive this frame: let go, it is kept for the next screen of its
+     build (RC-447, src/lib/mountPagePool.ts), and this frame takes a kept one before it boots its own. */
+  const hostRef = useCallback(
+    (host: HTMLDivElement | null) => {
+      const prev = iframeElRef.current
+      if (prev) {
+        iframeElRef.current = null
+        unlisten.current()
+        const win = prev.contentWindow
+        const keep = register && canSwitchMountScreen(win)
+        if (keep) {
+          sendToMount(frameId, { type: 'host:setPlayback', paused: true })
+          prev.removeAttribute('data-mount-frame')
+        }
+        if (!keep || !parkMountPage(prev, releaseMountIframe)) {
+          releaseMountIframe(prev)
+          prev.remove()
+        }
+        if (register) {
+          registerMountWindow(frameId, null)
+          useStore.getState().patchMountFrame(frameId, { ready: false })
+        }
       }
+      if (!host) return
+      const buildId = useStore.getState().mountFrames[frameId]?.buildId ?? null
+      const src = withBuildId(url, buildId)
+      const taken = register ? takeMountPage(src, host) : null
+      const el = taken ?? document.createElement('iframe')
       iframeElRef.current = el
-      if (register) {
-        registerMountWindow(frameId, el?.contentWindow ?? null)
-        useStore.getState().patchMountFrame(frameId, { ready: false })
+      appliedStyle.current = {}
+      loadedSrc.current = withBuildId(url, buildId)
+      const load = () => {
+        el.style.visibility = ''
+        /* a page taken over that reloads on its own boots the screen it was first loaded with: load this frame's */
+        const want = loadedSrc.current
+        if (el.getAttribute('src') !== want) return el.setAttribute('src', want)
+        if (mountDocumentIsError(el.contentDocument)) {
+          handlers.current.latchPreviewError()
+          return
+        }
+        if (register) {
+          registerMountWindow(frameId, el.contentWindow)
+          sendToMount(frameId, { type: 'host:requestTree' })
+        }
+        handlers.current.onLoad?.()
       }
+      el.addEventListener('load', load)
+      unlisten.current = () => el.removeEventListener('load', load)
+      el.dataset.mountFrame = frameId
+      if (!taken) {
+        makeRoomForMountPage()
+        el.dataset.mountPage = ''
+        el.dataset.testid = 'neutral-extension-mount'
+        el.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms')
+        el.setAttribute('src', src)
+        host.appendChild(el)
+        if (register) {
+          registerMountWindow(frameId, el.contentWindow)
+          useStore.getState().patchMountFrame(frameId, { ready: false })
+        }
+        return
+      }
+      /* unseen until it has drawn this frame's screen: the frame's own picture stays in view */
+      el.style.visibility = 'hidden'
+      const screen = new URL(url, window.location.origin).searchParams.get('screen')!
+      switchMountScreen(frameId, el.contentWindow!, screen, (drawn) => {
+        el.style.visibility = ''
+        if (!drawn) el.setAttribute('src', src)
+      })
     },
-    [frameId, register],
+    [frameId, register, url],
   )
   /* RC-52: under a live crop the viewport paints the mount page's background (same-origin; else white), so an edge a
      zoom out exposes before any backdrop exists shows that colour, never the bare canvas */
@@ -1496,6 +1579,30 @@ export function NeutralMountFrame({
     transformOrigin: '0 0',
     ...style,
   }
+  /* what React would keep up to date had it made the iframe: only what changed, as it does */
+  const dress = () => {
+    const el = iframeElRef.current
+    if (!el) return
+    el.title = title
+    el.className = cn('block border-none bg-white', className)
+    const box = crop ? `${crop.x},${crop.y},${crop.width},${crop.height}@${crop.scale}` : undefined
+    /* written on a change only, as React does: the crop's arrival in the layout is watched (RC-52) */
+    if (el.dataset.mountCrop !== box) {
+      if (box) el.dataset.mountCrop = box
+      else delete el.dataset.mountCrop
+    }
+    applyStyle(el, appliedStyle.current, iframeStyle)
+    appliedStyle.current = iframeStyle
+    const src = withBuildId(url, buildId)
+    if (src === loadedSrc.current) return
+    loadedSrc.current = src
+    el.setAttribute('src', src)
+  }
+  /* an update goes in with React's own DOM writes, never after a layout read: the canvas zoom above the iframe and the
+     counter zoom on it must change together, or the mount sees its window resize (RC-249) */
+  useInsertionEffect(dress)
+  /* a page attached in this commit */
+  useLayoutEffect(dress)
   return (
     <>
       {/* always the iframe's parent, so the iframe never moves or reloads across selection or V/H tool switches.
@@ -1528,6 +1635,7 @@ export function NeutralMountFrame({
         )}
         {keepLiveIframe && !notPublished && (
           <div
+            ref={hostRef}
             data-testid="mount-crop-wrapper"
             style={
               crop
@@ -1541,30 +1649,7 @@ export function NeutralMountFrame({
                   }
                 : { width, height }
             }
-          >
-            <iframe
-              ref={ref}
-              data-testid="neutral-extension-mount"
-              data-mount-frame={frameId}
-              data-mount-crop={crop ? `${crop.x},${crop.y},${crop.width},${crop.height}@${crop.scale}` : undefined}
-              title={title}
-              src={withBuildId(url, buildId)}
-              sandbox="allow-scripts allow-same-origin allow-forms"
-              className={cn('block border-none bg-white', className)}
-              onLoad={(e) => {
-                if (mountDocumentIsError(e.currentTarget.contentDocument)) {
-                  latchPreviewError()
-                  return
-                }
-                if (register) {
-                  registerMountWindow(frameId, e.currentTarget.contentWindow)
-                  sendToMount(frameId, { type: 'host:requestTree' })
-                }
-                onLoad?.()
-              }}
-              style={iframeStyle}
-            />
-          </div>
+          />
         )}
       </div>
       {/* Crisp 2x PNG backdrop sits above the iframe (opacity 1 when idle/unmounted/loading, 0 when live iframe is settled). */}

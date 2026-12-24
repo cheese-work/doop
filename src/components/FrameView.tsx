@@ -557,6 +557,7 @@ export const FrameView = memo(function FrameView({
      ponytail: a fixed wait from the next frame; hide on `mount:firstPaint` once the runtime sends it on boot too. */
   const [mountPainted, setMountPainted] = useState(false)
   if (mountPainted && !mountReady) setMountPainted(false)
+  const handedOverPainted = useStore((s) => s.mountFrames[frame.id]?.painted ?? false)
   useEffect(() => {
     if (!mountReady) return
     let timer = 0
@@ -2840,7 +2841,7 @@ export const FrameView = memo(function FrameView({
                     draggable={false}
                     className={cn(
                       'pointer-events-none absolute inset-0 z-[4] size-full select-none object-fill',
-                      keepMount && mountSlot && mountPainted && 'invisible',
+                      keepMount && mountSlot && mountReady && (mountPainted || handedOverPainted) && 'invisible',
                     )}
                   />
                 )}

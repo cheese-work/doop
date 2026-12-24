@@ -4,6 +4,7 @@ import { currentPageCanvas } from '../lib/pages'
 import { framesToMount } from '../lib/frameCulling'
 import { detectMountUrl } from '../lib/neutralMountBridge'
 import { getMountSnapshotUrl, mountMissing, subscribeMountSnapshots } from '../lib/mountKeepAlive'
+import { dropParkedMountPages } from '../lib/mountPagePool'
 
 /** A camera change this soon after the last one is the same gesture still going (RC-290). */
 const CAMERA_SETTLE_MS = 150
@@ -86,6 +87,7 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
       unsub()
       unsubSnapshots()
       window.removeEventListener('resize', resize)
+      dropParkedMountPages()
     }
   }, [stage])
   return culled
