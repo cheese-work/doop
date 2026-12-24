@@ -91,6 +91,23 @@ describe.skipIf(!findBrowserPath())('github import step', { timeout: 30_000 }, (
     expect(await page.$('input[type="search"]')).not.toBeNull()
   })
 
+  it('lists repositories from a remembered sign-in, and drops them on Disconnect GitHub', async () => {
+    await prepareCanvasPage(page, {
+      '/api/github/app': { enabled: true, slug: 'doop-import' },
+      '/api/canvases/c/github': [],
+      '/api/canvases/c/github/app/resume': { pass: 'remembered' },
+      '/api/canvases/c/github/app/repos': [account('1', 'me', ['site'])],
+      '/api/github/app/login': { ok: true },
+    })
+    /* no ghInstall: nobody came back from GitHub just now */
+    await showCanvasPage(page, [canvasFrame({ id: 'f', name: 'F', x: 0, y: 0, width: 200, height: 200 })], '?import=1')
+    await page.locator('::-p-text(GitHub)').click()
+    await page.waitForSelector('[data-testid="github-account"]')
+    await page.locator('::-p-text(Disconnect GitHub)').click()
+    await page.waitForSelector('::-p-text(Connect GitHub)')
+    expect(await page.$('[data-testid="github-account"]')).toBeNull()
+  })
+
   it('says "Connecting…" on the clicked repository only', async () => {
     await openPicker([account('1', 'me', ['one', 'two'])])
     await page.evaluate(() => {

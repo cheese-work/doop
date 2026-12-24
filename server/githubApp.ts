@@ -6,7 +6,8 @@ import { createHmac, createSign, randomBytes, timingSafeEqual } from 'node:crypt
  * that replaces pasting a PAT. The app (registered once, credentials in env)
  * authenticates as itself with a short-lived RS256 JWT and mints per-call
  * installation tokens — nothing durable is ever stored per connection, and
- * users revoke from GitHub's own installation settings.
+ * users revoke from GitHub's own installation settings. The one durable
+ * secret is the user's own sign-in, which they can drop (githubLogin.ts).
  *
  * Enabled by five env vars; when any is absent every helper reports the
  * app as off and the UI falls back to the PAT form:
@@ -35,7 +36,7 @@ import { createHmac, createSign, randomBytes, timingSafeEqual } from 'node:crypt
  * What a pass grants is what GITHUB'S USER may reach, not what the app may:
  * an organization installation's token lists every repo the org granted the
  * app, while a member of that org may be allowed into only some of them. So
- * the callback asks GitHub, with the user's own one-shot token, for the repos
+ * the callback asks GitHub, with the user's own token, for the repos
  * the user can access through each installation (`userAccess`), keeps that
  * snapshot server-side under a nonce the pass carries, and both the repo
  * picker and the connect step read from the snapshot alone — the
@@ -191,22 +192,41 @@ export function installationForRepo(grants: InstallationGrant[], repo: string): 
   return grants.find((g) => g.repos.some((r) => r.fullName.toLowerCase() === wanted))?.installationId
 }
 
-/** The OAuth code's user token, or undefined when GitHub would not identify
- *  the user. Used once and discarded. */
-async function userToken(code: string): Promise<string | undefined> {
-  if (!code) return undefined
+/** A user-to-server token. GitHub sends the expiry and refresh token only
+ *  when the app has expiring user tokens on. */
+export interface UserToken {
+  accessToken: string
+  refreshToken?: string
+  expiresAt?: number
+}
+
+async function grantToken(grant: Record<string, string>): Promise<UserToken | undefined> {
   const res = await fetch(env.GITHUB_OAUTH_TOKEN_URL, {
     method: 'POST',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'doop-import' },
     body: JSON.stringify({
       client_id: env.GITHUB_APP_CLIENT_ID,
       client_secret: env.GITHUB_APP_CLIENT_SECRET,
-      code,
+      ...grant,
     }),
   })
   if (!res.ok) return undefined
-  const { access_token } = (await res.json()) as { access_token?: string }
-  return access_token || undefined
+  const body = (await res.json()) as { access_token?: string; refresh_token?: string; expires_in?: number }
+  if (!body.access_token) return undefined
+  return {
+    accessToken: body.access_token,
+    refreshToken: body.refresh_token,
+    expiresAt: body.expires_in ? Date.now() + body.expires_in * 1000 : undefined,
+  }
+}
+
+/** The OAuth code's user token, or undefined when GitHub would not identify the user. */
+async function userToken(code: string): Promise<UserToken | undefined> {
+  return code ? grantToken({ code }) : undefined
+}
+
+export function refreshUserToken(refreshToken: string): Promise<UserToken | undefined> {
+  return grantToken({ grant_type: 'refresh_token', refresh_token: refreshToken })
 }
 
 /** Pages of a GitHub list the user token may read, undefined on any refusal. */
@@ -264,7 +284,7 @@ async function userReposIn(token: string, installationId: string): Promise<Insta
  *  when GitHub would not identify the user. */
 export async function userInstallationIds(code: string): Promise<string[] | undefined> {
   const token = await userToken(code)
-  return token ? (await installationsOf(token))?.map((i) => i.installationId) : undefined
+  return token ? (await installationsOf(token.accessToken))?.map((i) => i.installationId) : undefined
 }
 
 /** What the OAuth code's user may reach: every installation of theirs, each
@@ -276,9 +296,19 @@ export async function userInstallationIds(code: string): Promise<string[] | unde
  *  failed; empty when the user has no installation, or cannot see `named`.
  *  The callback's ownership proof — an installation the user cannot see never
  *  becomes a grant — and the only source of what a pass may list or bind. */
-export async function userAccess(code: string, named?: string): Promise<InstallationGrant[] | undefined> {
+export async function userAccess(
+  code: string,
+  named?: string,
+  keep?: (token: UserToken) => Promise<void>,
+): Promise<InstallationGrant[] | undefined> {
   const token = await userToken(code)
   if (!token) return undefined
+  await keep?.(token)
+  return accessOf(token.accessToken, named)
+}
+
+/** `userAccess` for a token already in hand: a remembered sign-in. */
+export async function accessOf(token: string, named?: string): Promise<InstallationGrant[] | undefined> {
   const all = await installationsOf(token)
   if (!all) return undefined
   if (named && !all.some((i) => i.installationId === named)) return []
@@ -396,14 +426,16 @@ export function installUrl(state: string): string {
  *  This second signed token carries the canvas + installation through an
  *  explicit OAuth authorize round-trip that exists purely to produce that
  *  code; the callback then verifies ownership exactly like a fresh install. */
-export function signOauthState(canvasId: string, installationId: string, now = Date.now()): string {
-  if (/[.]/.test(canvasId + installationId)) throw new Error('invalid id')
-  return pack('gh-oauth', [canvasId, installationId], now + STATE_TTL_MS)
+export function signOauthState(canvasId: string, installationId: string, userId: string, now = Date.now()): string {
+  if (/[.]/.test(canvasId + installationId + userId)) throw new Error('invalid id')
+  return pack('gh-oauth', [canvasId, installationId, userId], now + STATE_TTL_MS)
 }
 
-export function verifyOauthState(state: string): { canvasId: string; installationId: string } | undefined {
-  const fields = unpack('gh-oauth', state, 2)
-  return fields ? { canvasId: fields[0]!, installationId: fields[1]! } : undefined
+export function verifyOauthState(
+  state: string,
+): { canvasId: string; installationId: string; userId: string } | undefined {
+  const fields = unpack('gh-oauth', state, 3)
+  return fields ? { canvasId: fields[0]!, installationId: fields[1]!, userId: fields[2]! } : undefined
 }
 
 /** GitHub's authorize screen, returning to the setup callback — instant for

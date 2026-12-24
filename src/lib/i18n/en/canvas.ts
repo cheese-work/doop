@@ -298,6 +298,8 @@ export const canvas = {
   changeAccess: 'Change access on GitHub',
   noRepos: 'No repositories from this account. Change access on GitHub to add some.',
   filterRepos: 'Filter repositories',
+  disconnectGithub: 'Disconnect GitHub',
+  errDisconnectGithub: 'Could not disconnect GitHub. Try again.',
   noMatch: 'No repository matches.',
   missingRepo:
     'Missing an organisation? Connect another one. Missing a repository? Change access on GitHub, then refresh the list.',

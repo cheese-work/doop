@@ -78,8 +78,8 @@ describe('install handoff signatures', () => {
   })
 
   it('keeps the oauth-bounce and find states distinct from install state and pass', () => {
-    const oauth = signOauthState('canvas1', '12345')
-    expect(verifyOauthState(oauth)).toEqual({ canvasId: 'canvas1', installationId: '12345' })
+    const oauth = signOauthState('canvas1', '12345', 'user1')
+    expect(verifyOauthState(oauth)).toEqual({ canvasId: 'canvas1', installationId: '12345', userId: 'user1' })
     const find = signFindState('canvas1', 'user1')
     expect(verifyFindState(find)).toEqual({ canvasId: 'canvas1', userId: 'user1' })
     /* the kinds must never be interchangeable */
