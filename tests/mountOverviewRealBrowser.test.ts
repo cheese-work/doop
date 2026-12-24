@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
 import { pagePerTest } from './browser'
+import { clientGpuLauncher } from './clientGpu'
 import type { MountNode } from '../src/lib/neutralMountBridge'
 import { MAX_LIVE_MOUNTS } from '../src/lib/frameCulling'
 import { prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
@@ -18,7 +19,7 @@ const percentile = (xs: number[], p: number) =>
   [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * p))]!
 
 describe.skipIf(!UPSTREAM || !BRANCH || !findBrowserPath())('RC-290 real SA004 Compose journey', () => {
-  const pages = pagePerTest()
+  const pages = pagePerTest({ launch: clientGpuLauncher() })
 
   /* DOOP_RC290_EDITS_APP names an app of the same branch with a Checkout screen, which stands in Home's place: no SA004
      screen declares an editable property yet */
