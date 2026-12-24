@@ -567,6 +567,11 @@
             var drawn = document.createElement('canvas')
             drawn.width = innerWidth * m.scale
             drawn.height = innerHeight * m.scale
+            var paint = drawn.getContext('2d')
+            paint.fillStyle = '#181a20'
+            paint.fillRect(0, 0, drawn.width, drawn.height)
+            paint.fillStyle = '#ff2222'
+            paint.fillRect(drawn.width / 4, drawn.height / 4, drawn.width / 2, drawn.height / 2)
             var data = drawn.toDataURL('image/png').split(',')[1]
             post({ type: 'mount:snapshot', reqId: m.reqId, png: data, width: drawn.width, height: drawn.height })
             return

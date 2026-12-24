@@ -361,7 +361,7 @@ export function CanvasPage({
     history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`)
   }, [])
   const [showImport, setShowImport] = useState(!!ghInstallPass || !!ghInstallError || !!importRequested)
-  const [exporting, setExporting] = useState<{ frames: Frame[]; selected: string[] } | null>(null)
+  const [exporting, setExporting] = useState<{ frames: Frame[]; selected: string[]; format?: 'pdf' } | null>(null)
   const [showMobileActions, setShowMobileActions] = useState(false)
   const [showMobileLayers, setShowMobileLayers] = useState(false)
   /* on a phone or a portrait tablet, Design / Code opens from its button in the panel island, never by itself on a
@@ -668,11 +668,11 @@ export function CanvasPage({
   }
 
   /* Export lists the page's frames, with the canvas selection pre-checked */
-  function openExport() {
+  function openExport(format?: 'pdf') {
     const s = useStore.getState()
     if (!s.canvas) return
     const frames = s.activePageId ? pageFrames(s.canvas, s.activePageId) : s.canvas.frames
-    setExporting({ frames, selected: s.selectedIds.filter((id) => frames.some((f) => f.id === id)) })
+    setExporting({ format, frames, selected: s.selectedIds.filter((id) => frames.some((f) => f.id === id)) })
   }
 
   /* the agent's composer: ⌘/ (and / outside a field) opens the side panel on
@@ -1099,7 +1099,12 @@ export function CanvasPage({
                   <BarDivider className="mx-0.5" />
                 </>
               )}
-              <Button variant="bare" className={barPillBtn} onClick={openExport} title={t('canvas.exportTitle')}>
+              <Button
+                variant="bare"
+                className={barPillBtn}
+                onClick={() => openExport()}
+                title={t('canvas.exportTitle')}
+              >
                 <ExportIcon className="size-3.5" />
                 {t('canvas.export')}
               </Button>
@@ -1618,6 +1623,7 @@ export function CanvasPage({
         <ExportModal
           frames={exporting.frames}
           initialSelection={exporting.selected}
+          initialFormat={exporting.format}
           onClose={() => setExporting(null)}
         />
       )}
