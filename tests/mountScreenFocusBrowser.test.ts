@@ -3,6 +3,7 @@ import type { Frame as PageFrame, Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
 import { fixtureUrl, pagePerTest } from './browser'
 import { canvasFrame, prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
+import { clickMount } from './mountOverview'
 
 /* A tap inside one mounted screen that reaches the screen another frame shows offers a way there, and only that:
    the camera stays put until Focus, glides there on Focus, and Back brings it to where it was. */
@@ -38,8 +39,9 @@ describe.skipIf(!findBrowserPath())('a mounted screen that reaches another frame
     page.setDefaultTimeout(10_000)
     await page.setViewport({ width: 1440, height: 900 })
     await prepareCanvasPage(page)
-    /* opened on the home frame, as a reviewer arrives from a link: the camera is on it and its mount boots */
+    /* opened on the home frame, as a reviewer arrives from a link: the camera is on it, and a click makes it live */
     await showCanvasPage(page, frames, '?frame=home')
+    await clickMount(page, 'home')
   })
 
   it('offers Focus with an outline, glides only on Focus, and Back returns the camera', async () => {

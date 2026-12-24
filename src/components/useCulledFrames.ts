@@ -18,12 +18,15 @@ const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b
 export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlySet<string> {
   const [culled, setCulled] = useState<ReadonlySet<string>>(new Set())
   useEffect(() => {
+    /* RC-301: the frame focused before this one keeps its page while there is room: its last state gets captured, and
+       going back to it is instant */
+    let warm: string | null = null
     function update(dropOnly = false) {
       const el = stage.current
       const s = useStore.getState()
       const frames = currentPageCanvas()?.frames
       if (!el || !frames) return
-      /* RC-290: mounts have their own live cap, and one with no picture yet boots to have it taken */
+      /* RC-301: mounts share one live budget, and one with no picture yet boots to have it taken */
       const mounts = new Set(frames.filter((f) => detectMountUrl(f.html)).map((f) => f.id))
       const needPicture = new Set(
         frames
@@ -35,6 +38,8 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
       const next = framesToMount(frames, s.viewport, { width: el.clientWidth, height: el.clientHeight }, keep, {
         mounts,
         needPicture,
+        warm,
+        live: s.viewport.zoom > 1 || s.following !== null,
       })
       setCulled((prev) => {
         const far = new Set(frames.filter((f) => !next.has(f.id) || (dropOnly && prev.has(f.id))).map((f) => f.id))
@@ -52,7 +57,9 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
         s.canvas !== prev.canvas ||
         s.activePageId !== prev.activePageId ||
         s.selectedIds !== prev.selectedIds ||
-        s.selectedId !== prev.selectedId
+        s.selectedId !== prev.selectedId ||
+        s.following !== prev.following
+      if (s.selectedId !== prev.selectedId && prev.selectedId) warm = prev.selectedId
       if (!other && s.viewport === prev.viewport) return
       const now = performance.now()
       const moving = !other && now - lastMove < CAMERA_SETTLE_MS

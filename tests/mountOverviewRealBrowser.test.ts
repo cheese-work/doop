@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
 import { pagePerTest } from './browser'
-import { MAX_MOUNT_IFRAMES } from '../src/lib/frameCulling'
+import { MAX_LIVE_MOUNTS } from '../src/lib/frameCulling'
 import { prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
-import { focus, journeyFrames, settled, surfaces, watch } from './mountOverview'
+import { clickMount, focus, journeyFrames, settled, surfaces, watch } from './mountOverview'
 
 /* RC-290 on the real SA004 Compose build: `DOOP_RC290_MOUNT_UPSTREAM` is an erus `serve.mjs` with SA004 published as
    `sa004/<DOOP_RC290_MOUNT_BRANCH>`. Skipped without both, as in CI. */
@@ -53,6 +53,8 @@ describe.skipIf(!UPSTREAM || !BRANCH || !findBrowserPath())('RC-290 real SA004 C
       const t50 = Date.now()
       const at50 = await watch(page, 1_500)
       const liveMs = await settled(page, 30_000, ['live', 'picture'])
+      /* RC-301: a screen at rest is a picture; focusing it brings its live page */
+      await clickMount(page, 'Home')
       await page.waitForFunction(() => window.canvasPageHarness.readyMounts().includes('Home'), { timeout: 30_000 })
       const homeLiveMs = Date.now() - t50
       /* the tap and the pan run once every live page on screen has booted: steady state, not boot contention */
@@ -115,7 +117,7 @@ describe.skipIf(!UPSTREAM || !BRANCH || !findBrowserPath())('RC-290 real SA004 C
       /* DOOP_RC290_REPORT names a file each case appends its measurements to, as one JSON line */
       if (process.env.DOOP_RC290_REPORT) appendFileSync(process.env.DOOP_RC290_REPORT, `${JSON.stringify(report)}\n`)
       expect(report.blank).toEqual({ at14: [], at50: [], duringPan: [], at100: [], at400: [], back: [] })
-      expect(report.maxIframes).toBeLessThanOrEqual(MAX_MOUNT_IFRAMES)
+      expect(report.maxIframes).toBeLessThanOrEqual(MAX_LIVE_MOUNTS)
       expect(lost).toEqual([])
       expect(layer).not.toBeNull()
     }, 300_000)

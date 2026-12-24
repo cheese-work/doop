@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_LIVE_MOUNTS, MAX_MOUNT_IFRAMES, PREVIEW_BOOTS, framesToMount } from '../src/lib/frameCulling.ts'
+import { MAX_LIVE_MOUNTS, framesToMount } from '../src/lib/frameCulling.ts'
 
 const stage = { width: 400, height: 800 }
 const frame = (id: string, x: number, y = 0, width = 2200, height = 5500) => ({ id, x, y, width, height })
@@ -87,50 +87,59 @@ describe('framesToMount with mounts (RC-290)', () => {
   const all = (n: number) => new Set(phones(n).map((f) => f.id))
   const big = { width: 1440, height: 900 }
 
-  it('holds at most MAX_LIVE_MOUNTS readable mounts, nearest the centre first, and HTML frames keep their own cap', () => {
+  const view = { x: 0, y: 0, zoom: 0.5 }
+
+  it('at rest keeps no mount live once it has its picture, and HTML frames keep their own cap (RC-301)', () => {
     const frames = [...phones(25), ...Array.from({ length: 5 }, (_, i) => frame(`h${i}`, i * 500, 0, 400, 400))]
-    const ids = framesToMount(frames, { x: 0, y: 0, zoom: 0.5 }, big, new Set(), { mounts: all(25) })
-    expect([...ids].filter((id) => id.startsWith('m'))).toHaveLength(MAX_LIVE_MOUNTS)
-    expect([...ids].filter((id) => id.startsWith('h'))).toHaveLength(5)
-    expect(ids.has('m24')).toBe(false)
+    for (const zoom of [0.14, 0.5, 1]) {
+      const ids = framesToMount(frames, { x: 0, y: 0, zoom }, big, new Set(), { mounts: all(25) })
+      expect([...ids].filter((id) => id.startsWith('m'))).toEqual([])
+    }
+    const html = framesToMount(frames, view, big, new Set(), { mounts: all(25) })
+    expect([...html].filter((id) => id.startsWith('h'))).toHaveLength(5)
   })
 
-  it('keeps the selection beyond the mount cap', () => {
-    const ids = framesToMount(phones(25), { x: 0, y: 0, zoom: 0.5 }, big, new Set(['m24']), { mounts: all(25) })
-    expect(ids.size).toBe(MAX_LIVE_MOUNTS + 1)
+  it('keeps the focused mount and the one before it, and a missing picture outranks the latter', () => {
+    const keep = new Set(['m24'])
+    const opts = { mounts: all(25), warm: 'm3' }
+    expect([...framesToMount(phones(25), view, big, keep, opts)].sort()).toEqual(['m24', 'm3'])
+    const ids = framesToMount(phones(25), view, big, keep, { ...opts, needPicture: new Set(['m0', 'm1']) })
+    expect(ids.size).toBe(MAX_LIVE_MOUNTS)
+    expect(ids.has('m24')).toBe(true)
+    expect(ids.has('m3')).toBe(false)
+    /* the page before it is hidden, or gone from this page */
+    const hidden = phones(25).map((f) => (f.id === 'm3' ? { ...f, hidden: true } : f))
+    expect([...framesToMount(hidden, view, big, keep, opts)]).toEqual(['m24'])
+    expect([...framesToMount(phones(2), view, big, new Set(), opts)]).toEqual([])
+  })
+
+  it('gives the room left to the nearest mounts when a picture is not enough (`live`)', () => {
+    const opts = { mounts: all(25), live: true }
+    expect(framesToMount(phones(25), view, big, new Set(), opts).size).toBe(MAX_LIVE_MOUNTS)
+    const ids = framesToMount(phones(25), view, big, new Set(['m24']), opts)
+    expect(ids.size).toBe(MAX_LIVE_MOUNTS)
     expect(ids.has('m24')).toBe(true)
   })
 
-  it('at 12% boots PREVIEW_BOOTS mounts that still need a picture, nearest first, and none that has one', () => {
+  it('at 12% boots mounts that still need a picture, nearest first, and none that has one', () => {
     const needPicture = new Set(['m3', 'm12', 'm24'])
     const ids = framesToMount(phones(25), { x: 100, y: 50, zoom: 0.12 }, big, new Set(), {
       mounts: all(25),
       needPicture,
     })
-    expect(ids.size).toBe(PREVIEW_BOOTS)
+    expect(ids.size).toBe(MAX_LIVE_MOUNTS)
     expect([...ids].every((id) => needPicture.has(id))).toBe(true)
-    expect(framesToMount(phones(25), { x: 100, y: 50, zoom: 0.12 }, big, new Set(), { mounts: all(25) }).size).toBe(0)
   })
 
-  it('rotates readable mounts past the cap through the picture boots until every near one has a picture', () => {
-    /* ReviewMan, RC-290 @ d99ad051: straight to 50% before any picture, the frames past the 4 live ones stayed blank */
-    const view = { x: 0, y: 0, zoom: 0.5 }
+  it('rotates every near mount through the budget until each has a picture, a focused one included', () => {
     const need = new Set(all(25))
-    const live = framesToMount(phones(25), view, big, new Set(), { mounts: all(25) })
-    let rounds = 0
-    for (;;) {
-      const ids = framesToMount(phones(25), view, big, new Set(), { mounts: all(25), needPicture: need })
-      expect(ids.size).toBeLessThanOrEqual(MAX_MOUNT_IFRAMES - 1)
-      const boots = [...ids].filter((id) => !live.has(id))
-      if (!boots.length) break
-      expect(boots.length).toBeLessThanOrEqual(PREVIEW_BOOTS)
+    for (let round = 0; round < 25; round++) {
+      const ids = framesToMount(phones(25), view, big, new Set(['m0']), { mounts: all(25), needPicture: need })
+      expect(ids.size).toBeLessThanOrEqual(MAX_LIVE_MOUNTS)
       for (const id of ids) need.delete(id)
-      rounds++
     }
-    /* every mount near and readable has had its turn: none of them is left without a picture */
-    const nearReadable = phones(25).filter((f) => framesToMount([f], view, big, new Set()).has(f.id))
-    expect(rounds).toBeGreaterThan(0)
-    expect(nearReadable.filter((f) => need.has(f.id)).map((f) => f.id)).toEqual([])
+    const near = phones(25).filter((f) => framesToMount([f], view, big, new Set()).has(f.id))
+    expect(near.filter((f) => need.has(f.id))).toEqual([])
   })
 
   it('gives no live or picture slot to a hidden frame', () => {
@@ -140,7 +149,7 @@ describe('framesToMount with mounts (RC-290)', () => {
     const nearest = framesToMount(phones(25), view, big, new Set(), opts)
     const frames = phones(25).map((f) => (nearest.has(f.id) ? { ...f, hidden: true } : f))
     const ids = framesToMount(frames, view, big, new Set(), opts)
-    expect(ids.size).toBe(PREVIEW_BOOTS)
+    expect(ids.size).toBe(MAX_LIVE_MOUNTS)
     expect([...ids].filter((id) => nearest.has(id))).toEqual([])
   })
 
