@@ -245,13 +245,11 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
     await page.locator('[data-testid="mount-stack-search"]').fill('Project')
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 'p1e-stack-picker.png') })
     await page.locator('[data-testid="mount-stack-picker-item-custom-shadow"]').click()
-    await expect.poll(async () => (await stack()).some((item) => item.catalogId === 'custom-shadow')).toBe(true)
+    // The optimistic `opt-` id is replaced once the mount answers, detaching its row: wait for the mount's id.
+    const addedItem = async () => (await stack()).find((item) => item.id.startsWith('stack-added-'))
+    await expect.poll(async () => (await addedItem())?.catalogId).toBe('custom-shadow')
     expect(await page.evaluate(() => window.mountHarness.state().mount?.selectedId)).toBe('title')
 
-    /* the row first carries an optimistic `opt-` id; wait for the mount's own before opening its menu */
-    const addedItem = async () =>
-      (await stack()).find((item) => item.catalogId === 'custom-shadow' && item.id !== 'stack-shadow')
-    await expect.poll(async () => (await addedItem())?.id.startsWith('opt-')).toBe(false)
     const added = (await addedItem())!
     await page.locator(`[data-testid="mount-stack-actions-${added.id}"]`).click()
     await page.locator(`[data-testid="mount-stack-remove-${added.id}"]`).click()

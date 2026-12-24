@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { fixtureUrl, pagePerTest } from './browser'
 
-/* RC-477: the Modifiers list at the Inspector's narrowest width, 260px, with Cooper's long values.
-   `?mods=cooper` in neutralMountPage.html holds them. */
+/* RC-477: the Modifiers list at the Inspector's narrowest width, 260px, with long values.
+   `?mods=long` in neutralMountPage.html holds them. */
 
 type Harness = {
   mountHarness: {
@@ -19,7 +19,7 @@ describe('RC-477 modifier rows', { timeout: 120_000 }, () => {
     await page.setViewport({ width: 1400, height: 1100 })
     await page.goto(fixtureUrl('neutralMount.html'))
     await page.waitForFunction(() => 'mountHarness' in window)
-    const url = `${fixtureUrl('neutralMountPage.html')}?mods=cooper`
+    const url = `${fixtureUrl('neutralMountPage.html')}?mods=long`
     await page.evaluate((html) => {
       ;(window as unknown as Harness).mountHarness.seed({
         id: 'f1',

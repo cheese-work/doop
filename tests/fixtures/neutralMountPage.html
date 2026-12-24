@@ -72,9 +72,9 @@
         },
       ]
       var addedStackCounter = 0
-      /* RC-477: `?mods=cooper` swaps in the six modifiers of the owner's screenshot and one long value the panel cannot
-         shorten by itself; `&readonly=1` makes them read-only, as every Cooper row is */
-      if (new URLSearchParams(location.search).get('mods') === 'cooper') {
+      /* RC-477: `?mods=long` swaps in the six modifiers of the owner's screenshot and one long value the panel cannot
+         shorten by itself; `&readonly=1` makes them read-only, as rows a mount cannot edit are */
+      if (new URLSearchParams(location.search).get('mods') === 'long') {
         var editable = new URLSearchParams(location.search).get('readonly') !== '1'
         var circle = { cornerRadius: 84, shape: 'Circle' }
         stackItems = [
@@ -91,7 +91,7 @@
             'drawWithCache',
             {
               onBuildDrawCache:
-                'CacheDrawScope.() -> DrawResult@cooper.RecordButtonDefaults.glowRingWithPulseAndHalo(radius=84.0.dp, tint=Color(0x1FFFFFFF))',
+                'CacheDrawScope.() -> DrawResult@app.RecordButtonDefaults.glowRingWithPulseAndHalo(radius=84.0.dp, tint=Color(0x1FFFFFFF))',
             },
           ],
         ].map(function (entry) {
@@ -102,7 +102,7 @@
             category: 'standard',
             args: entry[1],
             enabled: true,
-            sourceRef: 'cooper/RecordScreen.kt:42',
+            sourceRef: 'app/RecordScreen.kt:42',
             editable: editable,
           }
         })
