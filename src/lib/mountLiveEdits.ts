@@ -40,6 +40,11 @@ export function forgetLiveEdits(frameId: string, nodeId?: string, key?: string):
     if ((!nodeId || edit.nodeId === nodeId) && (!key || edit.key === key)) frame?.delete(k)
 }
 
+/** Forget every frame `gone` names. */
+export function forgetLiveEditsWhere(gone: (frameId: string) => boolean): void {
+  for (const frameId of edits.keys()) if (gone(frameId)) edits.delete(frameId)
+}
+
 /** A new page is up: it has none of the edits, and those of another URL are not its own. */
 export function requeueLiveEdits(frameId: string, url: string): void {
   const frame = edits.get(frameId)

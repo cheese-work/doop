@@ -124,12 +124,13 @@ describe('framesToMount with mounts (RC-290)', () => {
   it('boots no live page off the stage, and keeps one that is already live there', () => {
     /* 400%: the middle phone fills the stage, its neighbours are off both sides (RC-301: a pan swapped them) */
     const row = [frame('left', 0, 0, 400, 800), frame('mid', 700, 0, 400, 800), frame('right', 1400, 0, 400, 800)]
-    const at = (dx: number, held?: ReadonlySet<string>) =>
+    const at = (dx: number, held?: ReadonlySet<string>, needPicture?: ReadonlySet<string>) =>
       [
         ...framesToMount(row, { x: -2900 + dx, y: 0, zoom: 4 }, { width: 1400, height: 800 }, new Set(), {
           mounts: new Set(['left', 'mid', 'right']),
           live: true,
           held,
+          needPicture,
         }),
       ].sort()
     expect(at(0)).toEqual(['mid'])
@@ -138,6 +139,10 @@ describe('framesToMount with mounts (RC-290)', () => {
     expect(at(-60, new Set(['mid', 'left']))).toEqual(['left', 'mid'])
     /* panned until the right one shows: the stage comes first */
     expect(at(-2000, new Set(['mid', 'left']))).toEqual(['mid', 'right'])
+    /* a missing picture is no reason to boot off the stage there either; a boot already running keeps its page */
+    expect(at(0, undefined, new Set(['left']))).toEqual(['mid'])
+    expect(at(0, undefined, new Set(['mid', 'left']))).toEqual(['mid'])
+    expect(at(0, new Set(['left']), new Set(['left']))).toEqual(['left', 'mid'])
   })
 
   it('at 12% boots mounts that still need a picture, nearest first, and none that has one', () => {

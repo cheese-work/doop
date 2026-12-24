@@ -28,7 +28,8 @@ export interface MountCulling {
   needPicture?: ReadonlySet<string>
   /** the mount focused before this one: it stays live while there is room, so its last state is captured */
   warm?: string | null
-  /** the nearest mounts take the room left: the picture is not enough (past 100%, or following a peer's session) */
+  /** the nearest mounts take the room left: the picture is not enough (past 100%, or following a peer's session).
+   *  A page then boots only for a frame on the stage, a missing picture or not */
   live?: boolean
   /** the mounts that have a page now: `live` keeps one of them off the stage, but boots none there */
   held?: ReadonlySet<string>
@@ -71,15 +72,18 @@ export function framesToMount(
     const dx = left + (f.width * viewport.zoom) / 2 - cx
     const dy = top + (f.height * viewport.zoom) / 2 - cy
     const c = { id: f.id, dist: dx * dx + dy * dy }
-    if (needPicture?.has(f.id)) previews.push(c)
-    else if (f.width * viewport.zoom < MIN_LIVE_WIDTH) continue
+    const onStage =
+      left < stage.width &&
+      left + f.width * viewport.zoom > 0 &&
+      top < stage.height &&
+      top + f.height * viewport.zoom > 0
+    /* a page booted off the stage is seen by nobody, and a pan at 400% swapped the two neighbours, a boot each time */
+    const worthBooting = onStage || !!held?.has(f.id)
+    if (needPicture?.has(f.id)) {
+      if (!wantLive || worthBooting) previews.push(c)
+    } else if (f.width * viewport.zoom < MIN_LIVE_WIDTH) continue
     else if (!mounts?.has(f.id)) candidates.push(c)
-    else {
-      const right = left + f.width * viewport.zoom
-      const bottom = top + f.height * viewport.zoom
-      /* a page booted off the stage is seen by nobody, and a pan at 400% swapped the two neighbours, a boot each time */
-      if ((left < stage.width && right > 0 && top < stage.height && bottom > 0) || held?.has(f.id)) readable.push(c)
-    }
+    else if (worthBooting) readable.push(c)
   }
   const nearest = (list: { id: string; dist: number }[]) => list.sort((a, b) => a.dist - b.dist).map((c) => c.id)
   const queue = nearest(previews)

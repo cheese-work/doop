@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   applyMountMessage,
   emptyMountState,
+  installMountBridge,
   registerMountWindow,
   resetMountBridgeForTests,
   resetMountForReload,
@@ -86,6 +87,45 @@ describe('live edits outlive their page', () => {
     ])
   })
 
+  it('replays the newest value although the page closed before answering', () => {
+    edit('a', 'size', 5)
+    setMountProp('f1', 'a', 'size', 6)
+    setMountProp('f1', 'a', 'size', 7)
+    setMountProp('f1', 'b', 'pad', 9)
+    close()
+    open()
+    ready()
+    tree(1, 'a', 'b')
+    expect(props()).toEqual([
+      ['a', 'size', 7],
+      ['b', 'pad', 9],
+    ])
+  })
+
+  it.each([
+    ['Refresh', () => resetMountForReload('f1')],
+    ['a reset', () => resetMountProp('f1', 'a', 'size')],
+    ['another url', () => useStore.getState().setMountFrame('f1', emptyMountState('https://y.test'))],
+  ])('does not replay an unanswered edit after %s', (_name, change) => {
+    setMountProp('f1', 'a', 'size', 5)
+    change()
+    close()
+    open()
+    ready()
+    tree(1, 'a')
+    expect(props()).toEqual([])
+  })
+
+  it('does not take a late answer to an edit made before Refresh', () => {
+    setMountProp('f1', 'a', 'size', 5)
+    resetMountForReload('f1')
+    ack()
+    open()
+    ready()
+    tree(1, 'a')
+    expect(props()).toEqual([])
+  })
+
   it('accepts the new page’s tree although its revisions start over', () => {
     close()
     open()
@@ -132,6 +172,34 @@ describe('live edits outlive their page', () => {
     ready()
     tree(1, 'a')
     expect(props()).toEqual([])
+  })
+
+  const show = (id: string, ...frames: string[]) =>
+    useStore.setState({ canvas: { id, frames: frames.map((f) => ({ id: f })) } } as never)
+
+  it.each([
+    ['the canvas changes', () => show('c2', 'f1')],
+    [
+      'the frame is deleted and comes back',
+      () => {
+        show('c1')
+        show('c1', 'f1')
+      },
+    ],
+  ])('starts clean after %s', (_name, change) => {
+    vi.stubGlobal('window', { addEventListener: () => {} })
+    installMountBridge()
+    show('c1', 'f1')
+    edit('a', 'size', 5)
+    setMountProp('f1', 'b', 'pad', 9)
+    show('c1', 'f1', 'f2')
+    change()
+    close()
+    open()
+    ready()
+    tree(1, 'a', 'b')
+    expect(props()).toEqual([])
+    vi.unstubAllGlobals()
   })
 
   it('leaves out a modifier’s argument: the new page has no such item', () => {

@@ -14,6 +14,7 @@ import { canEditOpenCanvas, useStore } from './store'
 import { mountDraftKey, useMountDrafts } from './mountDrafts'
 import {
   forgetLiveEdits,
+  forgetLiveEditsWhere,
   keepLiveEdit,
   liveEditWaits,
   requeueLiveEdits,
@@ -1198,7 +1199,14 @@ export function requestMountSource(frameId: string, target: { nodeId?: string; f
  * reqId → what was asked, and the tree revision it was asked at, so an answer can be matched to its node; `undone` once a stack
  * Undo of its node, or a reset of it, was sent after it, which the mount applies after it
  */
-const pending = new Map<string, MountPropEdit & { frameId: string; revision: number; undone?: true }>()
+type PendingEdit = MountPropEdit & { frameId: string; url: string; revision: number; undone?: true }
+const pending = new Map<string, PendingEdit>()
+const editOf = ({ frameId: _f, url: _u, revision: _r, undone: _d, ...edit }: PendingEdit): MountPropEdit => edit
+/** Drop the edits, kept or unanswered, of the frames `gone` names: none is sent again, and no late answer brings one back. */
+function dropFrameEdits(gone: (frameId: string) => boolean): void {
+  forgetLiveEditsWhere(gone)
+  for (const [reqId, asked] of pending) if (gone(asked.frameId)) pending.delete(reqId)
+}
 /** one refusal of a typed value; `gen` tells it from a later refusal of the same value */
 interface RefusedDraft {
   frameId: string
@@ -1891,15 +1899,16 @@ export function setMountProp(
     ...(allowShared && node.ownership === 'SHARED_COMPONENT' ? { allowShared: true } : {}),
     ...(shared ? { componentId: shared.id, shared: true as const } : {}),
   }
-  /* a page still loading never hears this: it gets the edit with the ones it is about to be sent (RC-301) */
-  if (st && (!st.ready || liveEditWaits(frameId, nodeId, key))) keepLiveEdit(frameId, st.url, edit, false)
+  /* an older value still waiting for its node would be sent after this one: it takes this value (RC-301) */
+  if (st && liveEditWaits(frameId, nodeId, key)) keepLiveEdit(frameId, st.url, edit, false)
   postPropEdit(frameId, edit, gesture)
   return null
 }
 
 function postPropEdit(frameId: string, edit: MountPropEdit, gesture?: string): void {
   const reqId = `req-${++reqCounter}`
-  pending.set(reqId, { ...edit, frameId, revision: useStore.getState().mountFrames[frameId]?.revision ?? 0 })
+  const st = useStore.getState().mountFrames[frameId]
+  pending.set(reqId, { ...edit, frameId, url: st?.url ?? '', revision: st?.revision ?? 0 })
   sendToMount(frameId, { ...edit, reqId, ...(gesture ? { gesture } : {}) })
 }
 
@@ -2324,7 +2333,7 @@ export function resetMountForReload(frameId: string, patch: Partial<MountFrameSt
   /* the new page holds no override, so a reset sent to the old one is never shown by a tree */
   pendingResets.delete(frameId)
   /* asked for on purpose, or a new build that may hold the edits as code: it starts clean */
-  forgetLiveEdits(frameId)
+  dropFrameEdits((id) => id === frameId)
   store.patchMountFrame(frameId, {
     ...patch,
     appliedCrop: null,
@@ -2401,6 +2410,12 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
     case 'mount:ready': {
       const keepUserPlayback = st.playback.paused || Math.abs(st.playback.rate - 1) > 0.001
       const keepUserEnv = st.env.theme !== 'light' || Math.abs(st.env.fontScale - 1) > 0.001
+      /* asked of a page that closed before it answered, or before this one listened: still the newest values */
+      for (const [reqId, asked] of pending) {
+        if (asked.frameId !== frameId) continue
+        pending.delete(reqId)
+        if (!asked.undone) keepLiveEdit(frameId, asked.url, editOf(asked), false)
+      }
       requeueLiveEdits(frameId, st.url)
       store.patchMountFrame(frameId, {
         ready: true,
@@ -2562,10 +2577,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         asked && (asked.undone || st.revision > asked.revision)
           ? st.nodes
           : withPropValue(st.nodes, msg.nodeId, msg.key, msg.value)
-      if (asked && !asked.undone) {
-        const { frameId: _frame, revision: _revision, undone: _undone, ...edit } = asked
-        keepLiveEdit(frameId, st.url, { ...edit, value: msg.value }, true)
-      }
+      if (asked && !asked.undone) keepLiveEdit(frameId, st.url, { ...editOf(asked), value: msg.value }, true)
       /* the mount confirmed this value: only now may a draft of exactly it go */
       useMountDrafts.getState().clearDraft(frameId, msg.nodeId, msg.key, String(asked?.value ?? msg.value))
       store.patchMountFrame(frameId, {
@@ -2606,6 +2618,12 @@ export function installMountBridge(): void {
   if (installed || typeof window === 'undefined') return
   installed = true
   window.addEventListener('message', onMessage)
+  /* RC-301: a frame id can come back, after a delete or in another canvas: it starts without the old one's edits */
+  useStore.subscribe((s, prev) => {
+    if (s.canvas?.frames === prev.canvas?.frames) return
+    const same = s.canvas?.id === prev.canvas?.id
+    dropFrameEdits((id) => !same || !s.canvas?.frames.some((f) => f.id === id))
+  })
   useStore.subscribe((s, prev) => {
     if (s.selectedElement === prev.selectedElement) return
     const el = s.selectedElement
