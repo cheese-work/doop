@@ -1220,6 +1220,7 @@ export function Stage({
     const unlockSelection = lockTextSelection()
     let last = { x: e.clientX, y: e.clientY }
     let moved = false
+    const pressed = e.target instanceof Element ? e.target : null
 
     function onMove(ev: PointerEvent) {
       if (ev.pointerId !== e.pointerId) return
@@ -1247,7 +1248,12 @@ export function Stage({
     }
     function onUp() {
       end()
-      if (!moved && isBackground) select(null)
+      if (moved) return
+      if (isBackground) return select(null)
+      /* RC-301: a mount at rest is a picture; a Hand click on it focuses it, which brings its live page to play with */
+      const mount = pressed?.closest<HTMLElement>('[data-mount-surface]')?.dataset.mountSurface
+      const s = useStore.getState()
+      if (mount && e.button === 0 && s.tool === 'hand' && !s.panMode) select(mount)
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)

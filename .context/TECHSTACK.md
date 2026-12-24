@@ -1166,13 +1166,15 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   the roster whenever they go idle and come back as the same `agent:<name>` clientId, so an agent
   follow outlives that (`followedAgent` keeps it named; the pill says it is idle) and ends only on a
   camera move of our own, Esc, the pill's ✕ or another canvas. Tests: `follow.test.ts`.
-- Mount overview (RC-290, `src/lib/frameCulling.ts`, `useCulledFrames.ts`, snapshots in `src/lib/mountKeepAlive.ts`): mounts
-  have their own live cap, `MAX_LIVE_MOUNTS` (4, nearest the stage centre), well under Chrome's 16 WebGL contexts a page.
-  A mount with no picture yet that is too small to read live (under `MIN_LIVE_WIDTH`) or past that cap boots
-  `PREVIEW_BOOTS` (2) at a time, nearest first, to have its snapshot taken, so a canvas opened at 12% or zoomed straight
-  to 50% shows every screen. Of a selection only the focused frame (`selectedId`) is extra, hidden frames take no slot,
-  and `MAX_DESKTOP_LIVE_MOUNTS` = `MAX_MOUNT_IFRAMES` (live + boots + focus, 7) is the only way to a live page on desktop,
-  so a select-all boots nothing past it. A page that answers no picture twice while it is up and ready is marked `nopicture` and frees its slot. The server's
+- Mount overview (RC-290, RC-301, `src/lib/frameCulling.ts`, `useCulledFrames.ts`, snapshots in `src/lib/mountKeepAlive.ts`):
+  a mount at rest is a picture at every zoom, and `MAX_LIVE_MOUNTS` (2) is the one budget for live pages, whatever they are
+  for: the focused frame (`selectedId`) first, then the nearest mounts with no picture yet, in turn, to have one taken,
+  then the frame focused before this one (`warm`, so its last state is captured and going back is instant), then, past 100%
+  or while following a peer, the nearest on the stage (one off it keeps a page it has, `held`, but none boots there). Hidden frames take no slot, a select-all boots only the focused frame, and
+  `MAX_DESKTOP_LIVE_MOUNTS` and `MOUNT_BOOT_CONCURRENCY` are the same number, so kept hidden pages count too. The focused
+  frame's page is never the one evicted. A Hand click on a picture focuses it (`Stage.startPan`), which brings its live page.
+  The picture covers a booting page until `MOUNT_COVER_MS` after `mount:ready`, since the runtime only then fades its
+  loading cover out. A page that answers no picture twice while it is up and ready is marked `nopicture` and frees its slot. The server's
   `snapshots/<Screen>.png` is used instead when it exists (`useMountServerSnapshot`, from the closed CHE-13184 #252). The
   snapshot is retaken when a ready page is deselected or leaves Hand, and stays mounted (invisible under a ready page), so
   booting and culling swap in place with no flash. A mount with no build, or one that never says ready, is marked missing
@@ -1180,8 +1182,8 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   moving the culled set is not recomputed (`CAMERA_SETTLE_MS`) except that a zoom out still drops pages at once, and
   NeutralMountFrame no longer drops a culled-in page that slips 80 px off the stage: it pauses its playback
   (`host:setPlayback`, its last frame stays) until it is back, unless the person paused it, so a pan neither boots nor
-  drops live pages and off-stage ones cost no frames. Tests: `frameCulling.test.ts`,
-  `mountOverviewBrowser.test.ts` (25 frames on the real canvas page), `mountOverviewRealBrowser.test.ts` (real SA004
+  drops live pages and off-stage ones cost no frames. Property edits previewed on a page outlive it (`src/lib/mountLiveEdits.ts`): the page that replaces a closed one is sent each applied `host:setProp` again once its tree shows the node; a reset, a Refresh, a new build or another URL starts clean, and modifier-stack changes are not kept. Tests: `mountLiveEdits.test.ts`, `frameCulling.test.ts`,
+  `mountLiveBudgetBrowser.test.ts` (paint sampled on every animation frame), `mountOverviewBrowser.test.ts` (25 frames on the real canvas page), `mountOverviewRealBrowser.test.ts` (real SA004
   Compose through `DOOP_RC290_MOUNT_UPSTREAM`), and `mountPerfRealBrowser.test.ts` (`DOOP_RC290_PERF`: frame times,
   stalls and dropped frames for zoom and pan through 12%, 40%, 100% and 400% at 5/17/25 frames, cold and warm, as JSON
   lines in `DOOP_RC290_REPORT`, to compare a base and a head on one machine. It draws on the CPU like every test;

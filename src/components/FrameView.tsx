@@ -225,6 +225,8 @@ function badgeBottom(frame: Frame): number {
    the page (whose z-indexes are their ranks in the paint order), so a layer
    in front never covers the selection being worked on */
 const SELECTION_CHROME_Z = 1_000_000
+/** How long after `mount:ready` a mount page may still show its loading cover: the runtime's 150 ms fade, and some slack. */
+const MOUNT_COVER_MS = 200
 const EDITOR_CHIP =
   'inline-flex items-center gap-1 rounded-full px-[7px] py-0.5 text-[10px] font-bold text-white animate-[chip-in_0.25s_ease] @max-[180px]/title:px-[4px] @max-[180px]/title:py-[3px]'
 /* a frame narrower on screen than a chip's words keeps only its icon, so
@@ -550,6 +552,20 @@ export const FrameView = memo(function FrameView({
     const t = setTimeout(() => captureMountSnapshot(frame.id), 600)
     return () => clearTimeout(t)
   }, [mountReady, frame.id, selected, mountInteract])
+  /* RC-301: a page that says ready is not painted yet (the Compose runtime only then starts fading its loading cover out,
+     over 150 ms), so the picture stays that much longer.
+     ponytail: a fixed wait from the next frame; hide on `mount:firstPaint` once the runtime sends it on boot too. */
+  const [mountPainted, setMountPainted] = useState(false)
+  if (mountPainted && !mountReady) setMountPainted(false)
+  useEffect(() => {
+    if (!mountReady) return
+    let timer = 0
+    const raf = requestAnimationFrame(() => (timer = window.setTimeout(() => setMountPainted(true), MOUNT_COVER_MS)))
+    return () => {
+      cancelAnimationFrame(raf)
+      window.clearTimeout(timer)
+    }
+  }, [mountReady])
   /* hide pauses the live page, show resumes it; the iframe itself is never touched */
   const wasHidden = useRef(hidden)
   useEffect(() => {
@@ -2814,7 +2830,7 @@ export const FrameView = memo(function FrameView({
                   />
                 )}
                 {/* the last picture of the page, never a shimmer: in place of a culled frame or one waiting for a boot
-                    slot, and over a booting page until it says ready. One element, kept (hidden) under a live page,
+                    slot, and over a booting page until it has painted. One element, kept (hidden) under a live page,
                     so a frame that boots or is culled shows a picture already decoded, never a flash (RC-290). */}
                 {snapshotUrl && (
                   <img
@@ -2824,7 +2840,7 @@ export const FrameView = memo(function FrameView({
                     draggable={false}
                     className={cn(
                       'pointer-events-none absolute inset-0 z-[4] size-full select-none object-fill',
-                      keepMount && mountSlot && mountReady && 'invisible',
+                      keepMount && mountSlot && mountPainted && 'invisible',
                     )}
                   />
                 )}
