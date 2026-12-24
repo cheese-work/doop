@@ -474,6 +474,27 @@ describe.skipIf(!findBrowserPath())('drawing on the canvas', { timeout: 30_000 }
     expect(moved.x).not.toBeCloseTo(before.x, 0)
   })
 
+  /* behind an access proxy a sandbox="" frame sends no session cookie, so the page hands it the bytes */
+  it('shows the images of the copy at the origin from data: URLs', async () => {
+    const source = layerFrame(
+      '<div id="rect" data-doop-id="keep" style="position:absolute;left:40px;top:40px;width:100px;height:80px;background:coral"><img src="/a/pic.png" width="40" height="40"></div>',
+    )
+    await seedFrames([source])
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 40, y: 20, zoom: 1 }))
+    await page.evaluate(() => window.drawingHarness.pick({ frameId: 'layers', selector: '#rect' }))
+    const before = await visibleDrawing('Layers', '#rect')
+    await page.mouse.move(before.x + 70, before.y + 60)
+    await page.keyboard.down('Alt')
+    await page.mouse.down()
+    await page.mouse.move(before.x + 150, before.y + 90, { steps: 3 })
+    const copy = await page.waitForSelector('iframe[title="Copy at origin"]', { timeout: 3000 })
+    await expect
+      .poll(() => copy!.evaluate((el) => el.getAttribute('srcdoc')), { timeout: 5000 })
+      .toContain('src="data:image/png;base64,')
+    await page.mouse.up()
+    await page.keyboard.up('Alt')
+  })
+
   it('is a plain move when ⌥ is let go before the release, leaving no copy in the document', async () => {
     const source = layerFrame(
       '<div id="rect" data-doop-id="keep" style="position:absolute;left:40px;top:40px;width:100px;height:80px;background:coral"></div>',

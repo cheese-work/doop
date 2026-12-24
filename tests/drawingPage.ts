@@ -65,6 +65,11 @@ export let patchRequests = 0
 /* the anchors sent by PATCH /api/comments/:id/anchor, in order */
 export let commentMoves: Record<string, unknown>[] = []
 const errors: string[] = []
+/* a 1x1 picture, served for /a/ */
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+)
 
 /* every test gets its own page (see pagePerTest) */
 async function openPage(pages: TestPages): Promise<Page> {
@@ -122,6 +127,8 @@ async function openPage(pages: TestPages): Promise<Page> {
     } else if (path.startsWith('/api/frames/') && req.method() === 'DELETE') {
       saved = saved.filter((f) => f.id !== path.split('/').at(-1))
       await req.respond({ status: 200, contentType: 'application/json', body: '{}' })
+    } else if (path.startsWith('/a/')) {
+      await req.respond({ status: 200, contentType: 'image/png', body: PNG })
     } else await req.continue()
   })
   return page

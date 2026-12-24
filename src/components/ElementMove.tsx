@@ -1079,9 +1079,8 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
                   className="absolute"
                   style={{ left: item.rect.x, top: item.rect.y, width: item.rect.width, height: item.rect.height }}
                 >
-                  <iframe
+                  <AssetPreviewFrame
                     title={t('stage.copyOrigin')}
-                    sandbox=""
                     srcDoc={item.document}
                     className="block border-0 bg-transparent"
                     style={{
