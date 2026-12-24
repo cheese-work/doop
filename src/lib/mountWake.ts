@@ -1,5 +1,5 @@
-/** Mount frames an export is waiting on: culling keeps them live until released. */
-const woken = new Set<string>()
+/** Mount frames exports are waiting on, with how many wait on each: culling keeps them live until the last release. */
+const woken = new Map<string, number>()
 const listeners = new Set<() => void>()
 
 function notify() {
@@ -7,15 +7,20 @@ function notify() {
 }
 
 export function wakeMount(frameId: string): () => void {
-  woken.add(frameId)
+  woken.set(frameId, (woken.get(frameId) ?? 0) + 1)
   notify()
+  let held = true
   return () => {
-    woken.delete(frameId)
+    if (!held) return
+    held = false
+    const left = woken.get(frameId)! - 1
+    if (left) woken.set(frameId, left)
+    else woken.delete(frameId)
     notify()
   }
 }
 
-export function wokenMounts(): ReadonlySet<string> {
+export function wokenMounts(): ReadonlyMap<string, number> {
   return woken
 }
 

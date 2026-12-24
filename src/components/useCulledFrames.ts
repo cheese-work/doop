@@ -37,7 +37,7 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
       )
       /* of the selected mounts only the focused one is kept: a select-all must not boot every page past the cap */
       const keep = new Set(s.selectedIds.filter((id) => !mounts.has(id) || id === s.selectedId))
-      for (const id of wokenMounts()) keep.add(id)
+      for (const id of wokenMounts().keys()) keep.add(id)
       const next = framesToMount(frames, s.viewport, { width: el.clientWidth, height: el.clientHeight }, keep, {
         mounts,
         needPicture,
