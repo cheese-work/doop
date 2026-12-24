@@ -4,10 +4,6 @@
    interrupted flow from its query (`redirect_to`, an MCP authorize request). */
 export const SIGN_IN_PATH = '/auth'
 
-/* Query parameters that mean "sign in, then carry on": a signed-out `/`
-   carrying one stays with the app, so the flow survives. */
-export const SIGN_IN_RESUME_PARAMS = ['redirect_to', 'client_id'] as const
-
 const ERROR_PARAMS = ['error', 'error_description']
 
 /** `search` without a provider's error parameters, keeping everything else

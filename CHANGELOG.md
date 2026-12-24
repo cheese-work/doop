@@ -1,5 +1,60 @@
 # Changelog
 
+## [0.17.0](https://github.com/doop-design/doop/compare/v0.16.0...v0.17.0) (2026-12-02)
+
+
+### Features
+
+* **admin:** let instance admins add an account to a workspace ([#849](https://github.com/doop-design/doop/issues/849)) ([498cd32](https://github.com/doop-design/doop/commit/498cd3224e1759fe8b53f17e505cf67c1170fa44))
+* **agents:** let the Doop Agent read other canvases it can view ([#863](https://github.com/doop-design/doop/issues/863)) ([9398eac](https://github.com/doop-design/doop/commit/9398eacf00671f533ecf2be97662ec082fb8e832))
+* **auth:** let password accounts change their sign-in email ([#828](https://github.com/doop-design/doop/issues/828)) ([5047457](https://github.com/doop-design/doop/commit/504745749645f7d3da23305e70fc70480095550f))
+* **canvas:** ⌥-drag duplicates live, Figma-style; Ctrl mid-drag skips snapping ([#707](https://github.com/doop-design/doop/issues/707)) ([023ff90](https://github.com/doop-design/doop/commit/023ff90001077690d0ff6723b61004520f04ce06))
+* **canvas:** resize, squish and crop pasted images like Figma ([#741](https://github.com/doop-design/doop/issues/741)) ([c0e762b](https://github.com/doop-design/doop/commit/c0e762bf9b94220781a931165f6c8bb2152e1b86))
+* **desktop:** make a new canvas on ⌘N / Ctrl+N ([#822](https://github.com/doop-design/doop/issues/822)) ([eb06739](https://github.com/doop-design/doop/commit/eb06739541de2412a96d1fbb91f13127765db728))
+* **images:** draw catalogue image models through custom OpenAI-compatible providers ([#804](https://github.com/doop-design/doop/issues/804)) ([af3e400](https://github.com/doop-design/doop/commit/af3e4001bb68ff08857ef171ff692c2bbfd4af12))
+* **ios:** add a device-wide "Disable editing" switch to the Pages menu ([#829](https://github.com/doop-design/doop/issues/829)) ([04c0c69](https://github.com/doop-design/doop/commit/04c0c6940a8614816316a330d7c1e29005200d32))
+* **mcp:** let agents create canvas-scoped webhooks ([#716](https://github.com/doop-design/doop/issues/716)) ([a3991bc](https://github.com/doop-design/doop/commit/a3991bcb2b349ee7d3cf82cd7a10fab78c9c3361))
+* **mcp:** list and disconnect OAuth-connected agents, rotate refresh tokens ([#719](https://github.com/doop-design/doop/issues/719)) ([3bea7d4](https://github.com/doop-design/doop/commit/3bea7d4208b19818edf0928993d650bbaffe58cf))
+* **prototype:** overlay settings — anchored dropdowns, edge positions, close-outside, backdrop and swap ([#830](https://github.com/doop-design/doop/issues/830)) ([ce4897a](https://github.com/doop-design/doop/commit/ce4897aa492e9a4571a1ff3b7ff4b47e8ab1a68e))
+* **ui:** name the canvas marks' shapes and the badge type step ([7285056](https://github.com/doop-design/doop/commit/728505663046a22178feaf2e7e8883cdf5527097))
+
+
+### Bug Fixes
+
+* **agents:** offer the reconnect when OpenAI ends a ChatGPT sign-in ([#870](https://github.com/doop-design/doop/issues/870)) ([bf25d61](https://github.com/doop-design/doop/commit/bf25d611d13124fe063b11042a56d161afdf95b4))
+* **agents:** show why a run stopped as a failure, not with a check ([#871](https://github.com/doop-design/doop/issues/871)) ([6af79a9](https://github.com/doop-design/doop/commit/6af79a9dbf0a5a9df6806999239d9bd92e1d9fa2))
+* **canvas:** keep a dragged shape in its stacking and its snap guides on top ([#740](https://github.com/doop-design/doop/issues/740)) ([2cec58e](https://github.com/doop-design/doop/commit/2cec58e1de490ea1eeafe40a96d0288697f16532)), closes [#669](https://github.com/doop-design/doop/issues/669)
+* **canvas:** save page background when color picker commits ([#710](https://github.com/doop-design/doop/issues/710)) ([ad7a27c](https://github.com/doop-design/doop/commit/ad7a27c52f48bfb7ae940751a702f044716a33a9))
+* **components:** carry a prop's binding back onto every element that had it ([#715](https://github.com/doop-design/doop/issues/715)) ([a8b417a](https://github.com/doop-design/doop/commit/a8b417a25711eda3a8002bef989919683db93ab9))
+* **components:** fit full previews and open card actions on right-click ([#867](https://github.com/doop-design/doop/issues/867)) ([8e2ff40](https://github.com/doop-design/doop/commit/8e2ff401f97eb756428872070e91f2fcb82d2548))
+* **components:** keep a prop bound when update_component rewrites the main ([#827](https://github.com/doop-design/doop/issues/827)) ([332ff10](https://github.com/doop-design/doop/commit/332ff10d2a35c95d734234591a58e3ccb742a9b9))
+* **components:** keep the import list's canvas cards from collapsing to lines ([#865](https://github.com/doop-design/doop/issues/865)) ([a455d87](https://github.com/doop-design/doop/commit/a455d87d657120c11bd8c6e2405e3641f403f720))
+* **desktop:** run the Claude Plan on the API key or provider Claude Code is set up with ([#780](https://github.com/doop-design/doop/issues/780)) ([c42a3ac](https://github.com/doop-design/doop/commit/c42a3ace0b12fe95ed01940c2b15550246b8f269))
+* **editor:** keep a closed frame Inspector closed on the next frame ([#803](https://github.com/doop-design/doop/issues/803)) ([7495e78](https://github.com/doop-design/doop/commit/7495e78a03594b94949a714f646829451ec286e6))
+* **editor:** type into text opened by a double-click instead of running shortcuts ([#807](https://github.com/doop-design/doop/issues/807)) ([d4f24ec](https://github.com/doop-design/doop/commit/d4f24ecc4898f5589036bfaa643d5182dbe9dc67))
+* **frames:** put head tags where the parser does, and read attribute text as text ([#855](https://github.com/doop-design/doop/issues/855)) ([851014f](https://github.com/doop-design/doop/commit/851014ffa5c168b13275ae1c7671e209e02f0f43))
+* **mcp:** send view_website screenshots as real base64 ([#711](https://github.com/doop-design/doop/issues/711)) ([c1b0363](https://github.com/doop-design/doop/commit/c1b03637aa6082388029caf4f3168d3096462784))
+* **proto:** let a frame's own script take Escape before the player ([#823](https://github.com/doop-design/doop/issues/823)) ([c32f37a](https://github.com/doop-design/doop/commit/c32f37a2f9c1f9493e58b47a25e58df49f3f5224))
+* **prototype:** draw prototype links with action badges and per-hotspot connectors ([#824](https://github.com/doop-design/doop/issues/824)) ([b51893a](https://github.com/doop-design/doop/commit/b51893a3dc81f449896f05181417ea296a85bb56))
+* **prototype:** keep hidden elements from firing keys and delays or drawing hotspots ([#826](https://github.com/doop-design/doop/issues/826)) ([bef7067](https://github.com/doop-design/doop/commit/bef70674a3950a4acc8b40aaa24047b75d9ae04d))
+* **renderer:** close the local Chromium when idle ([#717](https://github.com/doop-design/doop/issues/717)) ([acfb7cb](https://github.com/doop-design/doop/commit/acfb7cb5a544000a7d9754509aec7e8eb1af544e)), closes [#424](https://github.com/doop-design/doop/issues/424)
+* **scripts:** build the CLI, Storybook CLI and plugins from file paths on Windows ([#811](https://github.com/doop-design/doop/issues/811)) ([11020ee](https://github.com/doop-design/doop/commit/11020eebf403419a10e37587e73ae11b20363f44))
+* **server:** wait for every pending write before a shutdown exits ([#874](https://github.com/doop-design/doop/issues/874)) ([eded2c6](https://github.com/doop-design/doop/commit/eded2c6ca74a436fdcc8fb7533808f146773939a))
+* **test:** read the commented oxlint config in the boundaries test ([#821](https://github.com/doop-design/doop/issues/821)) ([211580c](https://github.com/doop-design/doop/commit/211580c833418fd1fc45b03b46ce030e37af8d30))
+* **ui:** clear the code block's copy timer on unmount ([#840](https://github.com/doop-design/doop/issues/840)) ([23becba](https://github.com/doop-design/doop/commit/23becba1a74fb21891ce32ab20796c12f2559bf0))
+* **ui:** end the Settings and Admin rails on the app rail's footer ([#866](https://github.com/doop-design/doop/issues/866)) ([2e3d152](https://github.com/doop-design/doop/commit/2e3d1527b55e6dc620cb9fc61e2724a6ae053ce3))
+
+
+### Performance
+
+* **frame-runtime:** minify the runtime in production builds ([#858](https://github.com/doop-design/doop/issues/858)) ([2dd4ef7](https://github.com/doop-design/doop/commit/2dd4ef7285494e8d8e705b6fc7cc822fb72fbb9f))
+* **server:** add bun run bench, a baseline of the server's timings and memory ([#879](https://github.com/doop-design/doop/issues/879)) ([3b46ce4](https://github.com/doop-design/doop/commit/3b46ce4cd336a859533b103aad41d3b46aa9dd8c))
+
+
+### Documentation
+
+* describe the newly arrived features in TECHSTACK.md ([ddab0e6](https://github.com/doop-design/doop/commit/ddab0e6c547e0703252e74d79afa7034e4780153))
+
 ## [0.16.0](https://github.com/doop-design/doop/compare/v0.15.0...v0.16.0) (2026-11-28)
 
 

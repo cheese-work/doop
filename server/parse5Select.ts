@@ -62,7 +62,7 @@ const STATES = new Set(['hover', 'active', 'visited', 'focus', 'focus-within', '
  * out of them the rest, so neither `:hover` nor `:not(:hover)` decides whether an ancestor can
  * hold. A `:not()`, `:is()` or `:where()` left empty goes too. Quoted values and escapes are read past, never changed.
  */
-export function withoutStates(selector: string): string {
+function withoutStates(selector: string): string {
   return stripStates(selector).text
 }
 

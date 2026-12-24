@@ -36,7 +36,15 @@ vi.mock('../src/lib/localAgent', () => ({
   useLocalAgent: () => ({ enabled: false }),
   selectLocalAgent: mocks.selectLocal,
 }))
-vi.mock('../src/lib/store', () => ({ useStore: { getState: () => ({ allowanceChanged: vi.fn() }) } }))
+vi.mock('../src/lib/store', () => ({
+  /* the pane reads allowanceVersion to re-read its accounts; a constant keeps it from re-fetching */
+  useStore: Object.assign(
+    (select: (state: { allowanceVersion: number }) => unknown) => select({ allowanceVersion: 0 }),
+    {
+      getState: () => ({ allowanceChanged: vi.fn() }),
+    },
+  ),
+}))
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
 vi.mock('../src/components/LocalClaude', () => ({ LocalClaudeRow: () => null }))
 import { ModelAccountPanel } from '../src/components/ModelAccount'

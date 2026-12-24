@@ -165,10 +165,10 @@ as with custom agents. No realtime broadcast: the `/` menu reads the list again 
   start, mid-sentence, before punctuation and in parentheses, and skips `/c/abc`,
   `https://x.com/brand`, `a/b` and `//x`; duplicates kept once.
 - A follow-up whose `about` named `/brand-check` still gets the skill.
-- `tests/skillsHttp.test.ts`: CRUD per scope, a non-member gets 403, a duplicate handle 400,
+- `tests/skills.server.test.ts`: CRUD per scope, a non-member gets 403, a duplicate handle 400,
   the 51st skill 400, deleting a workspace drops its skills.
 - `partialHandleAt` cases in `tests/skills.test.ts`; the canvas route's roles in
-  `tests/skillsHttp.test.ts`; the menu's keys in `tests/skillMenu.test.tsx`; `?skill=new` on the
+  `tests/skills.server.test.ts`; the menu's keys in `tests/skillMenu.test.tsx`; `?skill=new` on the
   card in `tests/skillsCard.test.tsx`.
 - A resident case: a run whose card says `/brand-check …` gets the skill's body in its system
   prompt, a run with an unknown `/nope` gets no skills block, and a skill from another workspace

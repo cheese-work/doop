@@ -496,10 +496,21 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
       new PointerEvent(type, { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, clientX, bubbles: true })
     const sets = () => post.mock.calls.map((c) => c[0]).filter((m) => m.type === 'host:setProp')
     const drag = (end: 'pointerup' | 'Escape') => {
-      act(() => label.dispatchEvent(pointer('pointerdown', 150)))
-      for (const x of [170, 190, 210]) act(() => label.dispatchEvent(pointer('pointermove', x)))
-      if (end === 'pointerup') act(() => label.dispatchEvent(pointer('pointerup', 210)))
-      else act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+      act(() => {
+        label.dispatchEvent(pointer('pointerdown', 150))
+      })
+      for (const x of [170, 190, 210])
+        act(() => {
+          label.dispatchEvent(pointer('pointermove', x))
+        })
+      if (end === 'pointerup')
+        act(() => {
+          label.dispatchEvent(pointer('pointerup', 210))
+        })
+      else
+        act(() => {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        })
     }
     post.mockClear()
     drag('pointerup')
@@ -519,7 +530,9 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '12')
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
     act(() => input.blur())
     expect(sets().length).toBeGreaterThan(0)
     expect(sets().every((m) => m.gesture === undefined)).toBe(true)

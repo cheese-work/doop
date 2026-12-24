@@ -133,7 +133,7 @@ describe('who pays', () => {
   it('explains what to connect when nothing can pay', async () => {
     mockedGetAccounts.mockResolvedValue([])
     await expect(generateImage('u1', { prompt: 'x' })).rejects.toThrow(
-      /connect a ChatGPT subscription, an OpenAI API key or a Gemini API key in Settings → Doop Agent/,
+      /connect a ChatGPT subscription, an OpenAI API key, a Gemini API key or a custom provider with image models in Settings → Doop Agent/,
     )
   })
 
@@ -344,6 +344,134 @@ describe('the image-model registry', () => {
     const generator = await generatorFor('u1')
     expect(generator.ok).toBe(false)
     expect((await imageModelAvailability('u1')).filter((m) => m.available).map((m) => m.id)).toEqual([])
+  })
+})
+
+describe('catalogue models through a custom provider', () => {
+  /* a gateway on the public internet in production; the fetch is stubbed,
+     and private hosts are allowed so the guard does no DNS lookup */
+  const gateway = (imageModels: { catalog: string; id?: string }[], enabled = true) => ({
+    enabled,
+    userId: 'u1',
+    kind: 'custom:abcd1234' as const,
+    apiKey: 'gw-key',
+    headers: { 'X-Tenant': 'design' },
+    connectedAt: 2,
+    custom: {
+      name: 'Acme Gateway',
+      apiType: 'openai-chat' as const,
+      baseUrl: 'https://gw.acme.example/v1',
+      models: [{ id: 'chat-model', vision: true }],
+      imageModels,
+    },
+  })
+
+  async function imagesResponse(entry: Record<string, string>): Promise<Response> {
+    return new Response(JSON.stringify({ data: [entry] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  }
+
+  it('draws a picked model on the gateway’s Images API under the id it knows the model by', async () => {
+    stubEnv('DOOP_CUSTOM_PROVIDER_PRIVATE_HOSTS', 'true')
+    mockedGetAccounts.mockResolvedValue([gateway([{ catalog: 'gemini-3.1-flash-image', id: 'google/nano-banana-2' }])])
+    mockedGetImagePref.mockResolvedValue('gemini-3.1-flash-image')
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(await imagesResponse({ b64_json: await tinyPng() }))
+
+    const image = await generateImage('u1', { prompt: 'a red circle', aspect: 'landscape' })
+
+    expect(image.billedTo).toBe('Acme Gateway')
+    const [url, init] = fetchSpy.mock.calls[0]!
+    expect(String(url)).toBe('https://gw.acme.example/v1/images/generations')
+    const headers = init!.headers as Record<string, string>
+    expect(headers.Authorization).toBe('Bearer gw-key')
+    expect(headers['X-Tenant']).toBe('design')
+    const body = JSON.parse(String(init!.body)) as Record<string, unknown>
+    expect(body).toEqual({ model: 'google/nano-banana-2', prompt: 'a red circle', n: 1, size: '1536x1024' })
+    const availability = await imageModelAvailability('u1')
+    expect(availability.find((m) => m.id === 'gemini-3.1-flash-image')).toMatchObject({
+      available: true,
+      selected: true,
+      via: 'Acme Gateway',
+    })
+    expect(availability.find((m) => m.id === 'gpt-image-1.5')?.available).toBe(false)
+  })
+
+  it('sends a GPT Image model its quality and fetches a hosted result', async () => {
+    stubEnv('DOOP_CUSTOM_PROVIDER_PRIVATE_HOSTS', 'true')
+    mockedGetAccounts.mockResolvedValue([gateway([{ catalog: 'gpt-image-1.5' }])])
+    mockedGetImagePref.mockResolvedValue('gpt-image-1.5')
+    const png = Buffer.from(await tinyPng(), 'base64')
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(await imagesResponse({ url: 'https://cdn.acme.example/out.png' }))
+      .mockResolvedValueOnce(new Response(png, { status: 200, headers: { 'content-type': 'image/png' } }))
+
+    const image = await generateImage('u1', { prompt: 'x', quality: 'high' })
+
+    expect(image.width).toBe(8)
+    const body = JSON.parse(String(fetchSpy.mock.calls[0]![1]!.body)) as Record<string, unknown>
+    expect(body).toMatchObject({ model: 'gpt-image-1.5', quality: 'high', size: '1024x1024' })
+    expect(String(fetchSpy.mock.calls[1]![0])).toBe('https://cdn.acme.example/out.png')
+  })
+
+  it('prefers the person’s own account of the model’s provider over the gateway', async () => {
+    mockedGetAccounts.mockResolvedValue([
+      { enabled: true, userId: 'u1', kind: 'gemini-key', apiKey: 'gm-user', connectedAt: 1 },
+      gateway([{ catalog: 'gemini-3.1-flash-image' }]),
+    ])
+    mockedGetImagePref.mockResolvedValue('gemini-3.1-flash-image')
+    const generator = await generatorFor('u1')
+    expect(generator.ok && generator.label).toBe('Gemini')
+  })
+
+  it('draws Seedream on the person’s gateway before the server’s ARK key', async () => {
+    stubEnv('ARK_API_KEY', 'ark-server')
+    mockedGetAccounts.mockResolvedValue([gateway([{ catalog: 'seedream-5-0-pro' }])])
+    mockedGetImagePref.mockResolvedValue('seedream-5-0-pro')
+    const generator = await generatorFor('u1')
+    expect(generator.ok && generator.label).toBe('Acme Gateway')
+  })
+
+  it('draws on an image-only gateway, one with no chat model', async () => {
+    const imagesOnly = gateway([{ catalog: 'gpt-image-1.5' }])
+    mockedGetAccounts.mockResolvedValue([{ ...imagesOnly, custom: { ...imagesOnly.custom, models: [] } }])
+    mockedGetImagePref.mockResolvedValue('gpt-image-1.5')
+    const generator = await generatorFor('u1')
+    expect(generator.ok && generator.label).toBe('Acme Gateway')
+  })
+
+  it('keeps the server keys for what an image-only gateway does not serve', async () => {
+    const imagesOnly = gateway([{ catalog: 'seedream-5-0-pro' }])
+    mockedGetAccounts.mockResolvedValue([{ ...imagesOnly, custom: { ...imagesOnly.custom, models: [] } }])
+    stubEnv('GEMINI_API_KEY', 'gm-server')
+    mockedGetImagePref.mockResolvedValue('gemini-3.1-flash-image')
+    const generator = await generatorFor('u1')
+    expect(generator.ok && generator.label).toBe('server')
+  })
+
+  it('leaves the server keys off for a gateway that also runs the agent', async () => {
+    mockedGetAccounts.mockResolvedValue([gateway([{ catalog: 'seedream-5-0-pro' }])])
+    stubEnv('GEMINI_API_KEY', 'gm-server')
+    mockedGetImagePref.mockResolvedValue('gemini-3.1-flash-image')
+    const generator = await generatorFor('u1')
+    expect(generator.ok).toBe(false)
+  })
+
+  it('names a switched-off gateway as what stands in the way', async () => {
+    mockedGetAccounts.mockResolvedValue([gateway([{ catalog: 'gpt-image-1.5' }], false)])
+    await expect(generateImage('u1', { prompt: 'x' })).rejects.toThrow(/Acme Gateway connection is switched off/)
+  })
+
+  it('reports the gateway’s refusal under its name', async () => {
+    stubEnv('DOOP_CUSTOM_PROVIDER_PRIVATE_HOSTS', 'true')
+    mockedGetAccounts.mockResolvedValue([gateway([{ catalog: 'gpt-image-1.5' }])])
+    mockedGetImagePref.mockResolvedValue('gpt-image-1.5')
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('no such route', { status: 404 }))
+    await expect(generateImage('u1', { prompt: 'x' })).rejects.toThrow(/Acme Gateway request failed \(404\)/)
   })
 })
 

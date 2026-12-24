@@ -46,13 +46,13 @@ afterEach(() => {
 })
 
 const render = () =>
-  act(() =>
+  act(async () => {
     root.render(
       <TooltipProvider>
         <PagePanel />
       </TooltipProvider>,
-    ),
-  )
+    )
+  })
 const field = () => host.querySelector<HTMLInputElement>('input[aria-label="Background"]')!
 const background = (id: string) => useStore.getState().canvas?.pages?.find((p) => p.id === id)?.background
 

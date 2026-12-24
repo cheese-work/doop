@@ -7,8 +7,8 @@
 import type { MountViewportCrop } from './neutralMountBridge'
 
 /** At or below this zoom the frame is drawn whole and no crop is sent. */
-export const CROP_FROM_ZOOM = 1.001
-export const CROP_MAX_SCALE = 16
+const CROP_FROM_ZOOM = 1.001
+const CROP_MAX_SCALE = 16
 /** Pan overhang on every side, as a share of the visible part: below 4x, and from 4x. */
 const OVERHANG_LOW = 0.12
 const OVERHANG_HIGH = 0.08
@@ -57,7 +57,7 @@ interface Rect {
 }
 
 /** The per-axis cap in device px for a stage. */
-export function mountCropCapPx(stage: { width: number; height: number }, dpr: number): number {
+function mountCropCapPx(stage: { width: number; height: number }, dpr: number): number {
   const wanted = Math.ceil(Math.max(stage.width, stage.height) * dpr * CAP_STAGE_FACTOR)
   return Math.min(CAP_MAX_PX, Math.max(CAP_MIN_PX, wanted))
 }

@@ -19,6 +19,7 @@ import { isTypingTarget } from '../lib/keys'
 import { useT } from '../lib/i18n'
 import { rectOnFrame } from '../lib/mountAnnotations'
 import { usePaper } from '../lib/paper'
+import { Textarea } from './ui/textarea'
 import {
   defaultDrawing,
   drawingBounds,
@@ -409,7 +410,8 @@ function DrawingPreview({
   const ink = drawingInk(draft.target, paper.tone)
   if (draft.typing)
     return (
-      <textarea
+      <Textarea
+        variant="bare"
         data-drawing-input
         aria-label={t('stage.textInputLabel')}
         autoFocus
@@ -419,7 +421,7 @@ function DrawingPreview({
         onBlur={onFinish}
         /* the box is see-through, like the text it becomes: the ring and the
            placeholder are all that mark it on the canvas */
-        className="absolute z-30 resize-none border-0 bg-transparent p-0 outline-2 outline-brand placeholder:text-ink-faint"
+        className="absolute z-30 outline-solid outline-2 outline-brand"
         style={{
           color: ink,
           left: d.x,

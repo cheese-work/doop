@@ -2,10 +2,6 @@ import { rendersWhole } from './frameRest.ts'
 import { customAlphabet } from 'nanoid'
 import { serializeOuter } from 'parse5'
 import {
-  COMPONENT_ATTR,
-  CSS_ATTR,
-  HEAD_ATTR,
-  INSTANCE_ATTR,
   MAX_COMPONENT_HISTORY,
   USE_TAG,
   isDeleted,
@@ -42,6 +38,7 @@ import { store } from './store.ts'
 import { noteCanvas } from './workBudget.ts'
 import { WriteRefusedError } from './writeRefusal.ts'
 import type { Canvas } from '../shared/types.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 /**
  * Where components meet the frame store. Every frame write is prepared here
@@ -53,7 +50,7 @@ import type { Canvas } from '../shared/types.ts'
 
 const componentSuffix = customAlphabet('abcdefghijklmnopqrstuvwxyz0123456789', 9)
 
-export function newComponentId(): string {
+function newComponentId(): string {
   return `c${componentSuffix()}`
 }
 
@@ -114,15 +111,15 @@ function fromLibrary(
 }
 
 export function referencesComponent(html: string, id: string): boolean {
-  return html.includes(` ${INSTANCE_ATTR}="${id}"`) || html.includes(` ${COMPONENT_ATTR}="${id}"`)
+  return html.includes(` ${DOOP_ATTR.instance}="${id}"`) || html.includes(` ${DOOP_ATTR.component}="${id}"`)
 }
 
 function touchesComponents(html: string): boolean {
   return (
-    html.includes(INSTANCE_ATTR) ||
-    html.includes(COMPONENT_ATTR) ||
-    html.includes(CSS_ATTR) ||
-    html.includes(HEAD_ATTR) ||
+    html.includes(DOOP_ATTR.instance) ||
+    html.includes(DOOP_ATTR.component) ||
+    html.includes(DOOP_ATTR.componentCss) ||
+    html.includes(DOOP_ATTR.componentHead) ||
     html.toLowerCase().includes(`<${USE_TAG}`)
   )
 }
@@ -203,13 +200,13 @@ function prepareMains(
   let sourceCache: Map<string, string> | undefined
   const sources = () => (sourceCache ??= componentSourceCss(html))
   const headTags = () => [...(headCache ??= frameHeadTags(html))]
-  for (const found of findMarked(html, COMPONENT_ATTR)) {
-    const id = attrOf(found.el, COMPONENT_ATTR) ?? ''
+  for (const found of findMarked(html, DOOP_ATTR.component)) {
+    const id = attrOf(found.el, DOOP_ATTR.component) ?? ''
     if (only && !only.has(id)) continue
     const def = store.getComponents(canvas.id).find((candidate) => candidate.id === id)
     if (!def) {
       /* pasted from a canvas that does not have this component: plain markup here */
-      setAttr(found.el, COMPONENT_ATTR, null)
+      setAttr(found.el, DOOP_ATTR.component, null)
       edits.push({ start: found.start, end: found.end, text: serializeOuter(found.el) })
       ctx.issues.push({
         code: 'unknown_main',
@@ -223,7 +220,7 @@ function prepareMains(
     const mainElsewhere =
       def.mainFrameId !== null &&
       def.mainFrameId !== frameId &&
-      !!store.getFrame(def.mainFrameId)?.html.includes(`${COMPONENT_ATTR}="${id}"`)
+      !!store.getFrame(def.mainFrameId)?.html.includes(`${DOOP_ATTR.component}="${id}"`)
     if (claimed.has(id) || mainElsewhere || !frameId || def.source?.library) {
       /* a copy of a main is an instance, the way copying a Figma main is; and a
          library component's main lives on its library canvas, so one pasted
@@ -271,7 +268,7 @@ function prepareMains(
   /* a main this frame held and no longer does: the component lives on without one */
   for (const def of only ? [] : store.getComponents(canvas.id)) {
     if (def.mainFrameId !== frameId || !frameId || claimed.has(def.id) || isDeleted(def)) continue
-    if (html.includes(`${COMPONENT_ATTR}="${def.id}"`)) continue
+    if (html.includes(`${DOOP_ATTR.component}="${def.id}"`)) continue
     const saved = { ...def, mainFrameId: null, updatedAt: Date.now(), updatedBy: by }
     store.saveComponent(canvas.id, saved)
     moved.push(saved)
@@ -327,7 +324,7 @@ export function prepareFrameHtml(
     return !!def && !isDeleted(def) && !isHollow(def) && rendersWhole(use, defs)
   })
   if (!touchesComponents(incoming)) {
-    const lost = frameId && priorHtml.includes(`${COMPONENT_ATTR}="`)
+    const lost = frameId && priorHtml.includes(`${DOOP_ATTR.component}="`)
     const moved = lost ? prepareMains(canvas, frameId, incoming, by, contextFor(canvas.id)).moved : []
     return { html: incoming, issues: removedInstanceIssues(priorHtml, incoming), changed: [], moved, adopted: [] }
   }
@@ -364,10 +361,10 @@ export function prepareFrameHtml(
 }
 
 /* the leading space: an element's attribute, not a selector in a stylesheet */
-const INSTANCE_ID = new RegExp(`\\s${INSTANCE_ATTR}="[^"]+"`, 'g')
+const INSTANCE_ID = new RegExp(`\\s${DOOP_ATTR.instance}="[^"]+"`, 'g')
 
 function removedInstanceIssues(prior: string, next: string): ComponentIssue[] {
-  if (!prior.includes(INSTANCE_ATTR)) return []
+  if (!prior.includes(DOOP_ATTR.instance)) return []
   const before = prior.match(INSTANCE_ID)?.length ?? 0
   const after = next.match(INSTANCE_ID)?.length ?? 0
   if (after >= before) return []
@@ -407,8 +404,8 @@ export function prepareChunk(
   const styles = env.DOOP_LEAN_FRAME_STORAGE
     ? []
     : closureOf(usedComponentIds(expanded), canvas.id)
-        .filter((def) => def.css.trim() && !soFar.includes(`${CSS_ATTR}="${def.id}"`))
-        .map((def) => `<style ${CSS_ATTR}="${def.id}">\n${def.css}\n</style>`)
+        .filter((def) => def.css.trim() && !soFar.includes(`${DOOP_ATTR.componentCss}="${def.id}"`))
+        .map((def) => `<style ${DOOP_ATTR.componentCss}="${def.id}">\n${def.css}\n</style>`)
   /* a use expanded here is gone by the last chunk's pass: what it had to say is said now */
   return { html: `${styles.join('\n')}${expanded}`, issues: ctx.issues, adopted: adoption.added }
 }

@@ -1,0 +1,83 @@
+# Dependabot version updates (#691). Weekly, with minor and patch bumps grouped into one PR per
+# ecosystem so the queue stays reviewable; majors come one PR each. Titles are conventional
+# commits (`chore(deps): …`), which CI's commitlint job checks on the PR title.
+#
+# Left out on purpose: Docker base images (`oven/bun`, `node`) are pinned to the same versions as
+# `packageManager`, `.node-version` and CI, and move together by hand; `cli/` and
+# `vscode-extension/` have no dependencies.
+version: 2
+
+updates:
+  - package-ecosystem: bun
+    directories:
+      - /
+      - /desktop
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: cargo
+    directories:
+      - /desktop/src-tauri
+      - /desktop/src-tauri-chromium
+      - /ios/BlitzKit/rust
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  # The iOS app's DoopCore package (ios/Package.swift). Dependabot reads SwiftPM manifests only,
+  # not Xcode projects, so posthog-ios (pinned in Doop.xcodeproj) is bumped by hand.
+  - package-ecosystem: swift
+    directory: /ios
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: gradle
+    directory: /android
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/setup
+      - /.github/actions/setup-desktop
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      actions:
+        patterns: ['*']

@@ -115,7 +115,7 @@ export interface ScreenMessage {
 const NO_NODES: MountNode[] = []
 
 /** How long a build may take to post `mount:ready` before it counts as failed. */
-export const PREVIEW_READY_TIMEOUT_MS = 30_000
+const PREVIEW_READY_TIMEOUT_MS = 30_000
 /** How often the preview asks `meta.json` for a newer build while it is open. */
 const BUILD_POLL_MS = 15_000
 /** How long a new build may take to show the carried-over session before it is swapped in anyway. */

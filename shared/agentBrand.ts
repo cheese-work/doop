@@ -4,7 +4,7 @@
  *  says which tool connected, never which model runs inside it: Grok in
  *  Cursor is Cursor. Self-reported, so a label, not an identity. */
 
-export const AGENT_BRANDS = [
+const AGENT_BRANDS = [
   'claude',
   'openai',
   'cursor',
@@ -46,8 +46,4 @@ export function agentBrandOf(name: string | undefined): AgentBrand | undefined {
  *  itself "Codex reviewer" is still Claude Code. */
 export function resolveAgentBrand(clientName: string | undefined, agentName: string | undefined) {
   return agentBrandOf(clientName) ?? agentBrandOf(agentName)
-}
-
-export function isAgentBrand(value: unknown): value is AgentBrand {
-  return typeof value === 'string' && (AGENT_BRANDS as readonly string[]).includes(value)
 }

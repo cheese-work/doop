@@ -21,6 +21,8 @@ import {
   MAX_IMPORT_CSS_BYTES,
   MAX_IMPORT_CSS_FETCH_BYTES,
 } from './limits.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { placeInHead } from '../shared/htmlSlots.ts'
 
 /**
  * Website importer: discover a bounded set of same-site pages, or acquire one
@@ -265,7 +267,7 @@ async function sitemapPages(site: URL): Promise<string[]> {
   return pages
 }
 
-export interface DiscoveredPage {
+interface DiscoveredPage {
   url: string
   title: string
 }
@@ -381,7 +383,7 @@ export interface ImportedPageResult {
 
 /** Capture several pages without opening an unbounded number of Chromium tabs. */
 export async function importSitePages(rawUrls: string[], concurrency = 3): Promise<ImportedPageResult[]> {
-  const results = new Array<ImportedPageResult>(rawUrls.length)
+  const results = Array.from<ImportedPageResult>({ length: rawUrls.length })
   let cursor = 0
   async function worker() {
     for (;;) {
@@ -651,10 +653,8 @@ export async function importPage(rawUrl: string, options: { includePreview?: boo
       `<meta name="${IMPORT_SOURCE_META}" content="${encodeURIComponent(requestedUrl.href)}">` +
       `<meta http-equiv="Content-Security-Policy" content="${IMPORT_CSP}">` +
       `<base href="${documentBase.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}">` +
-      (css.trim() ? `<style data-doop-import>\n${css.replace(/<\/style/gi, '<\\/style')}\n</style>` : '')
-    const headMatch = html.match(/<head[^>]*>/i)
-    if (headMatch) html = html.replace(headMatch[0], (head) => head + inject)
-    else html = inject + html
+      (css.trim() ? `<style ${DOOP_ATTR.import}>\n${css.replace(/<\/style/gi, '<\\/style')}\n</style>` : '')
+    html = placeInHead(html, inject)
     html = '<!doctype html>\n' + html
 
     if (Buffer.byteLength(html) > MAX_FRAME_HTML_BYTES) {
@@ -713,11 +713,15 @@ export async function importPage(rawUrl: string, options: { includePreview?: boo
         }
         renderedHeight = Math.min(Math.max(info.pageHeight, 400), MAX_HEIGHT)
         const shotHeight = Math.min(Math.max(info.pageHeight, 400), MAX_PREVIEW_HEIGHT)
-        const screenshot = (await previewPage.screenshot({
-          type: 'jpeg',
-          quality: 80,
-          clip: { x: 0, y: 0, width: VIEWPORT_WIDTH, height: shotHeight },
-        })) as Buffer
+        /* Puppeteer hands back a Uint8Array, whose toString ignores 'base64'
+           and joins the bytes with commas: callers need a real Buffer. */
+        const screenshot = Buffer.from(
+          await previewPage.screenshot({
+            type: 'jpeg',
+            quality: 80,
+            clip: { x: 0, y: 0, width: VIEWPORT_WIDTH, height: shotHeight },
+          }),
+        )
         preview = {
           screenshot,
           finalUrl,

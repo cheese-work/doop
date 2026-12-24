@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { inject } from 'vitest'
 import WebSocket from 'ws'
+import { withDefaultHeaders } from '../server/defaultHeaders.ts'
 
 /**
  * Shared rig for the integration tests: a REAL server, spawned as a child
@@ -21,11 +22,12 @@ const exits = new Map<string, Promise<void>>()
 declare module 'vitest' {
   interface ProvidedContext {
     /** a data directory with every migration applied, built once per run by
-     *  tests/globalSetup.ts; fresh servers copy it instead of replaying the
-     *  journal on an empty PGlite (~1s per boot) */
-    templateDir: string
-    /** NODE_COMPILE_CACHE shared by every server of the run (tests/globalSetup.ts) */
-    compileCache: string
+     *  tests/runSetup.ts; fresh servers copy it instead of replaying the
+     *  journal on an empty PGlite (~1s per boot). Only the server and browser
+     *  projects get it (vite.config.ts): read it through runTemplate() */
+    templateDir?: string
+    /** NODE_COMPILE_CACHE shared by every server of the run (tests/runSetup.ts) */
+    compileCache?: string
   }
 }
 
@@ -35,9 +37,14 @@ export interface Server {
   startupUrl: string
   /** PGlite lives here; pass it back to startServer to reboot the same database */
   dataDir: string
-  /** Resolves after the child process exits; useful before reopening its data directory. */
-  stopped: Promise<void>
-  stop(opts?: { keepData?: boolean }): void
+  /** Stops the server the way SIGTERM does (its debounced writes flushed) and resolves once the
+   *  process is gone and, unless `keepData`, its data directory removed. */
+  stop(opts?: { keepData?: boolean }): Promise<void>
+  /** Resolves once the writes the server's persistence has waiting have landed (a frame row on
+   *  its debounce, a version, a component, a canvas row; persist.settleWrites): what a test
+   *  awaits before it stops the server to read or reboot its database, instead of sleeping past
+   *  the debounce. */
+  settleWrites(): Promise<void>
 }
 
 /** An OS-assigned port, released again so a child can bind it. */
@@ -60,7 +67,21 @@ export function freePort(): Promise<number> {
  * dataDir) to reboot the same database on the same port.
  */
 export function startServer(env: Record<string, string> = {}, reuseDir?: string): Promise<Server> {
-  return boot(env, reuseDir, inject('templateDir'), inject('compileCache'))
+  const { templateDir, compileCache } = runTemplate()
+  return boot(env, reuseDir, templateDir, compileCache)
+}
+
+/** The run's migrated template and compile cache. Only a file whose name ends in
+ *  `.server.test.ts` or `.browser.test.ts` runs in a project that builds them
+ *  (vite.config.ts), so any other file that boots a server fails here, by name. */
+export function runTemplate(): { templateDir: string; compileCache: string } {
+  const templateDir = inject('templateDir')
+  const compileCache = inject('compileCache')
+  if (!templateDir || !compileCache)
+    throw new Error(
+      'no database template in this project: a test file that starts a server must be named *.server.test.ts (see vite.config.ts)',
+    )
+  return { templateDir, compileCache }
 }
 
 /** How a server process starts: Node itself running the source, as in production, with the
@@ -75,7 +96,9 @@ export function serverCommand(compileCache?: string): { command: string; args: s
   }
 }
 
-async function boot(
+/** Boot a server on `reuseDir`, or on a fresh temp directory (a copy of `templateDir` when given).
+ *  Tests go through startServer; the bench (scripts/bench) calls this directly, outside vitest. */
+export async function boot(
   env: Record<string, string>,
   reuseDir: string | undefined,
   templateDir?: string,
@@ -119,9 +142,12 @@ async function boot(
         /* a store write outside any write boundary is an error here (server/journal.ts),
              so a path that escapes the all-or-nothing guarantee fails the test that takes it */
         DOOP_WRITE_BOUNDARY: 'throw',
+        /* POST /test/settle-writes, behind Server.settleWrites */
+        DOOP_TEST_HOOKS: 'true',
         ...env,
       },
-      stdio: ['ignore', 'pipe', 'ignore'],
+      /* the IPC channel is how stop() asks for a graceful shutdown (server/index.ts) */
+      stdio: ['ignore', 'pipe', 'ignore', 'ipc'],
     })
     const stopped = new Promise<void>((resolve) => proc.once('exit', () => resolve()))
     exits.set(dataDir, stopped)
@@ -147,13 +173,37 @@ async function boot(
       port,
       startupUrl,
       dataDir,
-      stopped,
-      stop({ keepData }: { keepData?: boolean } = {}) {
-        proc.kill()
-        if (!keepData) rmSync(dataDir, { recursive: true, force: true })
+      async stop({ keepData }: { keepData?: boolean } = {}) {
+        await stopProcess(proc, stopped)
+        if (!keepData) removeDataDir(dataDir)
+      },
+      async settleWrites() {
+        /* under the 30 s test timeout, so a write that never lands fails here, by name */
+        const res = await fetch(`${base}/test/settle-writes`, { method: 'POST', signal: AbortSignal.timeout(25_000) })
+        if (!res.ok) throw new Error(`settling the server's writes failed: ${res.status} ${await res.text()}`)
       },
     }
   }
+}
+
+/** Asks the server to shut down over its IPC channel and waits for it to exit. Not `kill()`:
+ *  SIGTERM runs the server's flush of its debounced writes, but on Windows a signal cannot be
+ *  caught and `kill()` ends the process at once, so a restart lost what the first server had
+ *  waiting. A server that does not exit in time is killed, so a wedged one cannot hang the test. */
+async function stopProcess(proc: ChildProcess, stopped: Promise<void>): Promise<void> {
+  if (proc.exitCode !== null || proc.signalCode !== null) return
+  if (proc.connected) proc.send('shutdown', (error) => error && proc.kill())
+  else proc.kill()
+  const hardStop = setTimeout(() => proc.kill('SIGKILL'), 10_000)
+  await stopped
+  clearTimeout(hardStop)
+}
+
+/** Windows can release a dead process's file handles a moment after its exit event, and a virus
+ *  scanner can hold a file it is reading; both fail a removal with EPERM or EBUSY, which
+ *  `maxRetries` waits out. */
+function removeDataDir(dataDir: string): void {
+  rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 }
 
 /** Resolves with the startup URL once the child is listening, or undefined if
@@ -182,10 +232,31 @@ function waitForBind(proc: ChildProcess, port: number): Promise<string | undefin
  *  applies the migration journal, and keep the resulting data directory. */
 export async function buildTemplate(dir: string, compileCache?: string): Promise<void> {
   const server = await boot({}, undefined, undefined, compileCache)
-  server.stop({ keepData: true })
-  await server.stopped
+  await server.stop({ keepData: true })
   cpSync(server.dataDir, dir, { recursive: true })
-  rmSync(server.dataDir, { recursive: true, force: true })
+  removeDataDir(server.dataDir)
+}
+
+export interface SentMail {
+  subject: string
+  text: string
+}
+
+/** The mail a server sent to `address`, oldest first: GET /test/mail, which
+ *  DOOP_TEST_HOOKS serves outside production. */
+export async function mailTo(server: Server, address: string): Promise<SentMail[]> {
+  const res = await fetch(`${server.base}/test/mail?to=${encodeURIComponent(address)}`)
+  if (!res.ok) throw new Error(`reading the mail failed: ${res.status}`)
+  return (await res.json()) as SentMail[]
+}
+
+/** The newest mail to `address`, and its link as a path on that server. */
+export async function newestMail(server: Server, address: string): Promise<SentMail & { link: string }> {
+  const mail = (await mailTo(server, address)).at(-1)
+  const url = mail?.text.match(/https?:\/\/\S+/)?.[0]
+  if (!mail || !url) throw new Error(`no link mailed to ${address}`)
+  const { pathname, search } = new URL(url)
+  return { ...mail, link: pathname + search }
 }
 
 /** Minimal cookie-jar client: better-auth drives everything through cookies. */
@@ -205,7 +276,7 @@ export class Client {
   async req(pathname: string, init: RequestInit = {}): Promise<Response> {
     const res = await fetch(this.server.base + pathname, {
       ...init,
-      headers: { 'Content-Type': 'application/json', Cookie: this.header(), ...init.headers },
+      headers: withDefaultHeaders({ 'Content-Type': 'application/json', Cookie: this.header() }, init.headers),
       redirect: 'manual',
     })
     for (const c of res.headers.getSetCookie()) {
@@ -239,6 +310,16 @@ export class Client {
   async signUp(email: string, name: string) {
     const res = await this.post('/api/auth/sign-up/email', { email, password: 'password12345', name })
     if (res.status !== 200) throw new Error(`sign-up failed: ${res.status} ${await res.text()}`)
+    return this
+  }
+
+  /** Proves the address the way its owner would, with no SMTP: asks for the
+   *  verification mail, reads it back (mailTo) and opens its link. */
+  async verifyEmail(email: string) {
+    const sent = await this.post('/api/auth/send-verification-email', { email })
+    if (sent.status !== 200) throw new Error(`verification mail failed: ${sent.status} ${await sent.text()}`)
+    const opened = await this.get((await newestMail(this.server, email)).link)
+    if (opened.status !== 302) throw new Error(`verification link failed: ${opened.status} ${await opened.text()}`)
     return this
   }
 

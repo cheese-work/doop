@@ -4,6 +4,7 @@ import type { ComponentCode, ComponentProp } from './components.ts'
 import type { DesignTokenInput } from './designTokens.ts'
 import type { ComponentCapture, CapturedProp } from './storybookAcquire.ts'
 import type { StoryCapture } from './storybookCapture.ts'
+import { DOOP_ATTR } from './doopAttrs.ts'
 
 /**
  * Captures of a Storybook component made into what Doop's component and token tools take.
@@ -35,9 +36,9 @@ export interface Kit {
   skipped: { title: string; reason: string }[]
 }
 
-export const ROOT_CLASS = 'sb-root'
-export const MAX_COMPONENT_CSS = 400_000
-const DARK = '[data-doop-theme="dark"]'
+const ROOT_CLASS = 'sb-root'
+const MAX_COMPONENT_CSS = 400_000
+const DARK = `[${DOOP_ATTR.theme}="dark"]`
 
 /* ------------------------------------------------------------------ */
 /* Markup                                                              */
@@ -83,8 +84,8 @@ const shapeOf = (els: Element[]) =>
       el.childNodes.map((child) => child.nodeName),
       el.attrs
         .filter((a) => a.name !== 'class')
-        .map((a) => [a.name, a.value])
-        .sort(),
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map((a) => [a.name, a.value]),
       el.childNodes.filter((child): child is Tree.TextNode => child.nodeName === '#text').map((child) => child.value),
     ]),
   )
@@ -119,7 +120,7 @@ const classPattern = (name: string) =>
   new RegExp(`\\.${regexEscape(cssEscape(name))}(?![\\w\\u0080-\\uffff-]|\\\\)`, 'g')
 
 /** Top-level blocks of a stylesheet text, escapes and strings respected. */
-export function topLevelRules(text: string): string[] {
+function topLevelRules(text: string): string[] {
   const out: string[] = []
   let depth = 0
   let quote = ''
@@ -182,7 +183,7 @@ const wrap = ({ wrappers, selector, body }: Peeled) =>
   wrappers.reduceRight((inner, at) => `${at}{${inner}}`, `${selector} { ${body} }`)
 
 /** A selector list split at its top-level commas. */
-export function selectorList(text: string): string[] {
+function selectorList(text: string): string[] {
   const out: string[] = []
   let depth = 0
   let start = 0
@@ -461,7 +462,7 @@ function bindTexts(root: Element, texts: ComponentCapture['texts']): string[] {
     marks.set(found, [...(marks.get(found) ?? []), text.name])
     bound.push(text.name)
   }
-  for (const [el, names] of marks) setAttr(el, 'data-doop-prop', names.join(','))
+  for (const [el, names] of marks) setAttr(el, DOOP_ATTR.prop, names.join(','))
   return bound
 }
 
@@ -513,10 +514,10 @@ function rootRule(capture: ComponentCapture, tokenNames: Set<string>): string {
 
 const clampSize = (value: number, min: number, max: number) => Math.min(max, Math.max(min, Math.round(value)))
 /** the width the server and the CLI render stories at */
-export const STORY_VIEWPORT_WIDTH = 1280
+const STORY_VIEWPORT_WIDTH = 1280
 const RESPONSIVE = /^@media[^{]*(?:(?:min|max)-width|width\s*[<>=])/i
 
-export function hashOf(value: unknown): string {
+function hashOf(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 16)
 }
 

@@ -15,6 +15,8 @@ import { copyPageLink } from '../lib/pageUrl'
 import { api, ApiError } from '../lib/api'
 import { Button } from './ui/button'
 import { ArchiveIcon, BookOpenIcon, ChevronDownIcon, ChevronRightIcon, PageIcon, PlusIcon } from './ui/icons'
+import { Input } from './ui/input'
+import { Pressable } from './ui/pressable'
 import { cn } from '../lib/utils'
 import {
   clampPagesPx,
@@ -36,8 +38,8 @@ import { useT } from '@/lib/i18n'
 /** The small grey sub-heading over a section of the Layers panel, shared with
  *  its "Layers" row: the two must read as one family (a browser test checks
  *  their typography). */
-export const sectionHeading = 'text-[11px] font-normal text-ink-faint'
-const sectionBtn = 'size-5 rounded-[5px] text-ink-faint hover:bg-paper-deep hover:text-ink'
+export const sectionHeading = 'text-caption font-normal text-ink-faint'
+const sectionBtn = 'size-5 rounded-tag text-ink-faint hover:bg-paper-deep hover:text-ink'
 
 /** A page the work goes on in: not the ledger, not Finished, not the Archive. */
 const isOpenPage = (page: CanvasPageInfo) => !page.ledger && !page.finished && page.id !== ARCHIVE_PAGE_ID
@@ -339,7 +341,7 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
           <div
             data-page-id={page.id}
             className={cn(
-              'group relative flex h-[27px] items-center gap-1 rounded-[7px] pr-2.5 text-[12px] text-ink-soft hover:bg-sub',
+              'group relative flex h-[27px] items-center gap-1 rounded-row pr-2.5 text-label text-ink-soft hover:bg-sub',
               page.id === activePageId && 'bg-paper-deep text-ink hover:bg-paper-deep',
               drag?.id === page.id && 'opacity-40',
               finished && 'pl-3.5',
@@ -366,13 +368,15 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
                   void commitRename(page)
                 }}
               >
-                <input
+                <Input
+                  variant="bare"
+                  inputSize="auto"
                   autoFocus
                   aria-label={t('panels.pagesName')}
                   maxLength={100}
                   disabled={busy}
                   onFocus={(e) => e.target.select()}
-                  className="w-full rounded-[6px] bg-surface px-2 py-1 text-[12px] text-ink shadow-elevation-1-focus outline-none"
+                  className="rounded-row bg-surface px-2 py-1 text-label shadow-elevation-1-focus md:text-label"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   onBlur={() => void commitRename(page)}
@@ -384,8 +388,12 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
                 />
               </form>
             ) : (
-              <button
-                className={`min-w-0 flex-1 touch-none select-none truncate py-1.5 pl-0.5 text-left text-[12px] ${drag ? 'cursor-grabbing' : draggable && canWrite ? 'cursor-grab' : ''} ${page.id === activePageId ? 'font-medium' : ''}`}
+              <Pressable
+                className={cn(
+                  'min-w-0 flex-1 touch-none select-none truncate py-1.5 pl-0.5 text-label',
+                  drag ? 'cursor-grabbing' : draggable && canWrite && 'cursor-grab',
+                  page.id === activePageId && 'font-medium',
+                )}
                 aria-current={page.id === activePageId ? 'page' : undefined}
                 onPointerDown={(e) => {
                   didDrag.current = false
@@ -405,7 +413,7 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
                 }}
               >
                 {page.name}
-              </button>
+              </Pressable>
             )}
             {page.id === ARCHIVE_PAGE_ID && (
               <span
@@ -558,7 +566,7 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
             status={stateStatus === 'error' ? 'error' : 'ready'}
             offline={t('panels.pagesOffline')}
             error={failureText}
-            onRetry={failure ? (reloads ? () => void reload() : () => void failure.retry()) : undefined}
+            onRetry={failure ? (reloads ? () => void reload() : () => failure.retry()) : undefined}
             retryLabel={reloads ? t('panels.pagesReload') : undefined}
           />
         </div>

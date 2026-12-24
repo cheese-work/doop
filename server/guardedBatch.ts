@@ -17,7 +17,7 @@ export async function executeGuardedBatch<T, R>(
     order.sort((a, b) => priority(b.item) - priority(a.item) || a.index - b.index)
   }
 
-  const results = new Array<R>(items.length)
+  const results = Array.from<R>({ length: items.length })
   for (const { item, index } of order) {
     const reason = options.blocked(item)
     results[index] = reason ? options.skipped(item, reason) : await options.execute(item)
