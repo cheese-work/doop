@@ -222,5 +222,3 @@ export function readFontFile(buf: Buffer): FontFileInfo {
   if (!family) fail('the font does not name its family')
   return { format, ...FORMATS[format], family, weight: weightOf(tables), style: italicOf(tables) ? 'italic' : 'normal' }
 }
-
-export { FontFileError }

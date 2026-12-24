@@ -113,7 +113,7 @@ export class CanvasPanels implements vscode.WebviewPanelSerializer<PanelState> {
     const ticket = 'ticket' in answer ? answer.ticket : null
     const target = `/c/${encodeURIComponent(canvas.id)}`
     const src = ticket
-      ? `${origin}${EDITOR_EMBED_PATH}?${new URLSearchParams({ ticket, to: target })}`
+      ? `${origin}${EDITOR_EMBED_PATH}?${new URLSearchParams({ ticket, to: target }).toString()}`
       : `${origin}${target}`
     const nonce = randomBytes(16).toString('base64')
     panel.webview.html = `<!doctype html>

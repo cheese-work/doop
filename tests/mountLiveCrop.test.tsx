@@ -59,8 +59,11 @@ describe('CHE-13044 S3 useLiveClientCrop', () => {
       await vi.advanceTimersByTimeAsync(ms)
     })
   }
-  const setCamera = (zoom: number, panX = 500, panY = 300) =>
-    act(() => useStore.getState().setViewport({ x: -zoom * panX, y: -zoom * panY, zoom }))
+  const setCamera = (zoom: number, panX = 500, panY = 300) => {
+    act(() => {
+      useStore.getState().setViewport({ x: -zoom * panX, y: -zoom * panY, zoom })
+    })
+  }
 
   /** Mount the frame, give it a window that records what the host posts, and say it is ready. */
   async function open(caps: string[] = ['viewportCrop'], props: Partial<Parameters<typeof NeutralMountFrame>[0]> = {}) {
@@ -165,7 +168,7 @@ describe('CHE-13044 S3 useLiveClientCrop', () => {
       [2.2, 0, 0],
       [1.2, 60, 40],
     ] as const) {
-      await setCamera(zoom, panX, panY)
+      setCamera(zoom, panX, panY)
       await settle(400)
       const sent = crops().at(-1)!.crop!
       expect(useStore.getState().mountFrames.f1!.appliedCrop).toEqual(sent)
@@ -210,7 +213,7 @@ describe('CHE-13044 S3 useLiveClientCrop', () => {
     await open()
     const before = iframe()
     expect(crops().at(-1)!.crop).not.toBeNull()
-    await setCamera(1, 0, 0)
+    setCamera(1, 0, 0)
     await settle()
     expect(crops().at(-1)!.crop).toBeNull()
     expect(useStore.getState().mountFrames.f1!.appliedCrop).toBeNull()
@@ -300,7 +303,7 @@ describe('CHE-13044 S3 useLiveClientCrop', () => {
     const start = Date.now()
     const first = crops().length
     for (let i = 1; i <= 60; i++) {
-      await setCamera(3.34, 500 + i * 18)
+      setCamera(3.34, 500 + i * 18)
       await settle(16)
     }
     const end = Date.now()
@@ -319,7 +322,7 @@ describe('CHE-13044 S3 useLiveClientCrop', () => {
   it('does not post again while the visible part stays inside the crop', async () => {
     await open()
     const count = crops().length
-    await setCamera(3.34, 502)
+    setCamera(3.34, 502)
     await settle()
     expect(crops().length).toBe(count)
   })
@@ -333,7 +336,7 @@ describe('CHE-13044 S3 useLiveClientCrop', () => {
     /* under the crop wrapper in paint order, inside the clipped viewport */
     expect(viewport().contains(underlay)).toBe(true)
     expect(underlay!.compareDocumentPosition(iframe()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    await setCamera(1, 0, 0)
+    setCamera(1, 0, 0)
     await settle()
     expect(host.querySelector('[data-testid="mount-crop-underlay"]')).toBeNull()
   })

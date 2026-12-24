@@ -89,6 +89,8 @@ jobs:
         run: node scripts/ci/migration-base.mjs
       - name: Migration ledger check
         run: node scripts/migration-ledger-check.mjs
+      # unused files, exports and dependencies (knip.jsonc)
+      - run: bun run knip
 
   build:
     runs-on: ubuntu-latest

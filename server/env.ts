@@ -107,6 +107,7 @@ const int = (minimum: number) =>
 /** A per-minute cap: 0 would refuse every call, so the floor is 1. */
 const perMinute = int(1)
 const nonNegativeInt = int(0)
+const positiveInt = int(1)
 
 /* ------------------------------------------------------------------ */
 /* schema                                                              */
@@ -198,6 +199,11 @@ const schema = {
      forms the database holds (server/frameRest.ts). To be removed once compact storage
      has run in production */
   DOOP_COMPACT_FRAME_STORAGE: bool({ default: true }),
+  /* for tests: serve POST /test/settle-writes, so a test awaits the database writes the
+     server has waiting instead of sleeping past their debounce, shut down on a `shutdown`
+     message over an IPC channel the way SIGTERM shuts it down, and, outside production,
+     serve GET /test/mail, the mail sent to an address, links and all (server/index.ts) */
+  DOOP_TEST_HOOKS: bool({ default: false }),
   /* what one operation (a request, a tool call, one frame of the propagation queue) may
      hand the component engine's HTML parser, and how long it may spend in it
      (server/workBudget.ts); 0 lifts a limit */
@@ -222,6 +228,9 @@ const schema = {
   STALL_LOG_MS: nonNegativeInt({ default: 5000 }),
   STALL_EXIT_MS: nonNegativeInt({ default: 60_000, devDefault: 0 }),
   SLOW_OP_LOG_MS: nonNegativeInt({ default: 2000 }),
+  /* how long a shutdown (SIGTERM) may spend writing what the server has waiting before it
+     exits anyway (server/index.ts); the platform's stop grace must be above this. */
+  SHUTDOWN_LIMIT_MS: positiveInt({ default: 15_000 }),
   DOOP_AGENT_MODEL: str({ default: 'claude-opus-5-5' }),
   DOOP_DISTILL_MODEL: str({ default: 'claude-haiku-5-5' }),
   DOOP_AGENT_OPENAI_MODEL: str({ default: 'gpt-6.2-sol' }),
@@ -342,6 +351,9 @@ const schema = {
   CHROME_NO_SANDBOX: bool({ default: false }),
   /* pages the shared Chromium renders at once (renderBrowser.ts) */
   RENDER_CONCURRENCY: nonNegativeInt({ default: 4 }),
+  /* close the local Chromium once it has had no page open this long, so an
+     idle server does not hold its memory; 0 keeps it running */
+  RENDER_IDLE_CLOSE_MS: nonNegativeInt({ default: 2 * 60_000 }),
   /* a remote Chrome over the DevTools protocol instead of the local one
      (Cloudflare Browser Run, browserless, a renderer service) */
   REMOTE_BROWSER_URL: str({ default: undefined }),
@@ -384,6 +396,9 @@ const schema = {
   DESCRIBE_RETRY_MS: nonNegativeInt({ default: 30_000 }),
   /* how long a canvas nobody uses keeps its frame HTML in memory (store.ts) */
   CANVAS_IDLE_MS: nonNegativeInt({ default: 10 * 60_000 }),
+  /* how often the server logs its memory and what it has loaded (server/memoryLog.ts); 0 never,
+     the default outside production */
+  MEMORY_LOG_MS: nonNegativeInt({ default: 5 * 60_000, devDefault: 0 }),
   SYNC_PAGE_INTERVAL_MS: nonNegativeInt({ default: 30_000 }),
   SYNC_FREEZE_MS: nonNegativeInt({ default: 15 * 60_000 }),
 

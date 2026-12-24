@@ -34,7 +34,7 @@ interface Comment {
 }
 
 /** "90s", "30m", "2h", or a bare number of seconds; 0 waits without limit. */
-export function parseDuration(raw: string, flag: string): number {
+function parseDuration(raw: string, flag: string): number {
   const match = /^(\d+(?:\.\d+)?)(ms|s|m|h)?$/.exec(raw.trim())
   if (!match) throw usage(`--${flag} takes a duration such as 90s, 30m or 2h, got "${raw}"`)
   const unit = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 }[match[2] ?? 's'] ?? 1_000

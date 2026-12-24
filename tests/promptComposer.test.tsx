@@ -14,13 +14,14 @@ const mocks = vi.hoisted(() => ({
   addCard: vi.fn(() => Promise.resolve({})),
   uploadImageFrames: vi.fn<typeof import('../src/lib/frameClipboard').uploadImageFrames>().mockResolvedValue([]),
   agentAllowance: vi.fn(() => Promise.resolve({ used: 0, limit: 5, byoModel: false })),
+  agentRunners: vi.fn<() => Promise<import('../shared/agentRunner').AgentRunners>>(),
 }))
 vi.mock('../src/lib/api', () => ({
   api: {
     addCard: mocks.addCard,
     agentAllowance: mocks.agentAllowance,
     /* the composer's model picker lists the connections a task can run on */
-    agentRunners: () => Promise.resolve({ runners: [] }),
+    agentRunners: mocks.agentRunners,
   },
   ApiError: class ApiError extends Error {},
 }))
@@ -78,6 +79,7 @@ async function press(key: string, init: KeyboardEventInit = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.agentRunners.mockImplementation(() => Promise.resolve({ runners: [] }))
   useStore.setState({
     canvas,
     panelTab: 'tasks',
@@ -268,5 +270,19 @@ describe('the Agents tab composer', () => {
     useStore.setState({ canvas: null }) // a reconnect, not a navigation
     useStore.setState({ canvas: { ...canvas, frames: [frameOn('c1', 'delivered')] } as Canvas })
     expect(useStore.getState().flyTo).toMatchObject({ frameId: 'delivered' })
+  })
+
+  /* OpenAI ended the ChatGPT sign-in the composer would send to: anything
+     sent there fails, so it says so and points at the way back */
+  it('offers the reconnect when the picked connection is signed out', async () => {
+    mocks.agentRunners.mockImplementation(() =>
+      Promise.resolve({
+        runners: [{ provider: 'chatgpt', name: 'ChatGPT', model: 'gpt-6.2-sol', models: [], signedOut: true }],
+        default: 'chatgpt',
+      }),
+    )
+    await render()
+    expect(container.textContent).toContain('Your ChatGPT sign-in expired')
+    expect(Array.from(container.querySelectorAll('button')).some((b) => b.textContent === 'Reconnect')).toBe(true)
   })
 })

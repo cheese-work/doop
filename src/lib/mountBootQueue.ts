@@ -9,8 +9,11 @@
  * `MOUNT_BOOT_TIMEOUT_MS`, so a mount that never says ready cannot hold the others back.
  */
 
-/** How many mounts boot at once after the first one is ready. */
-export const MOUNT_BOOT_CONCURRENCY = 3
+import { MAX_LIVE_MOUNTS } from './frameCulling'
+
+/** How many mounts boot at once after the first one is ready: never more than may be live, or one booting page would
+ *  take the live slot of another that is not ready yet (RC-301). */
+export const MOUNT_BOOT_CONCURRENCY = MAX_LIVE_MOUNTS
 /** The longest a booting mount holds its slot without saying ready. */
 export const MOUNT_BOOT_TIMEOUT_MS = 8_000
 

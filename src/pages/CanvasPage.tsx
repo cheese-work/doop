@@ -1,5 +1,5 @@
 import { CAPTURE_PREFIX, pasteWebCapture } from '../lib/webCapture'
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { canEditOpenCanvas, pickedSelectors, roleOf, useStore } from '../lib/store'
 import { readPanelPrefs, writePanelPref } from '../lib/panelPrefs'
 import { followPageInUrl } from '../lib/pageUrl'
@@ -9,16 +9,7 @@ import { dispatchActionKey, isCanvasChord, setActionHost, type ActionHost } from
 import { presentStartFrame } from '../lib/present'
 import { canHideUi, hideUiHinted } from '../lib/hideUi'
 import { connect, disconnect, sendWs } from '../lib/ws'
-import {
-  api,
-  ApiError,
-  type DiscoveredSite,
-  type GithubConnectionInfo,
-  type InstallationAccount,
-  type RepoManifest,
-  type RepoScreen,
-  type SyncKeyInfo,
-} from '../lib/api'
+import { api, createCanvasBeside } from '../lib/api'
 import { navigate } from '../App'
 import { DoopMark } from '../components/Logo'
 import {
@@ -33,7 +24,7 @@ import {
   barPrimaryCompactBtn,
 } from '../components/TopBar'
 import { LivePresence } from '../components/LivePresence'
-import { ensureTab, openExternal } from '../lib/desktop'
+import { claimNewCanvas, ensureTab, openExternal } from '../lib/desktop'
 import { Stage } from '../components/Stage'
 import {
   COMPONENT_DRAG_TYPE,
@@ -51,7 +42,7 @@ import { ConnectModal } from '../components/ConnectModal'
 import { ExternalRendererDialog } from '../components/ExternalRendererDialog'
 import { ScreenFocusBack } from '../components/SameScreen'
 import { ExternalRendererController } from '../lib/externalRendererController'
-import { LimitWall, isResidentLimit } from '../components/TeamAllowance'
+import { LimitWall } from '../components/TeamAllowance'
 import { WorkingNow } from '../components/WorkingNow'
 import { MobilePanelTabs, SideRail } from '../components/SideRail'
 import { LayersPanel, LayersRailToggle } from '../components/LayersPanel'
@@ -63,14 +54,9 @@ import { ErrorBoundary } from '../components/ui/error-boundary'
 import { AccessBanner } from '../components/AccessBanner'
 import { ShareModal } from '../components/ShareModal'
 import { ExportModal } from '../components/ExportModal'
-import { AppIcon } from '../components/ui/brand-mark'
 import { CardFailureNotices } from '../components/CardFailureNotices'
-import { RepoAgentGuide, type RepoGuideState } from '../components/RepoAgentGuide'
 import { pageFrames } from '../../shared/pages'
-import type { Frame, GithubImportRunner } from '../../shared/types'
-import { ImportStepFooter, ImportStepHeader, SourcePicker } from '../components/ImportSources'
-import { importSources } from '../components/importSourceList'
-import { clientIntegrations } from '../integrations'
+import type { Frame } from '../../shared/types'
 import { PresentMode } from '../components/PresentMode'
 import { CommandPalette } from '../components/CommandPalette'
 import { MainMenu } from '../components/MainMenu'
@@ -104,7 +90,6 @@ import { Button } from '../components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '../components/ui/sheet'
 import { AuthCard, AuthCardText, AuthScreen } from '../components/ui/screen'
 import {
-  ArrowLeftIcon,
   BrainIcon,
   CopyIcon,
   ExportIcon,
@@ -123,24 +108,17 @@ import {
 } from '../components/ui/icons'
 import { Badge, badgeVariants } from '../components/ui/badge'
 import { Pressable } from '../components/ui/pressable'
-import { MetaLine } from '../components/ui/tile'
-import { ChoiceList, ChoiceRow } from '../components/ui/choice-list'
-import { GithubRepoPicker } from '../components/GithubRepoPicker'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '../components/ui/dropdown-menu'
-import { SelectionBar, SelectionBarAction } from '../components/ui/selection-bar'
 import { Input } from '../components/ui/input'
 import { Field } from '../components/ui/field'
-import { Checkbox, CheckboxCard } from '../components/ui/checkbox'
 import { Toast, ToastAction, ToastSpinner } from '../components/ui/toast'
 import { Tooltip } from '../components/ui/tooltip'
-import { Note } from '../components/ui/note'
-import { Textarea } from '../components/ui/textarea'
-import { Modal, ModalActions, ModalLede, ModalSource, ModalTitle } from '../components/ui/modal'
+import { Modal, ModalActions, ModalLede, ModalTitle } from '../components/ui/modal'
 import { createCenteredFrame } from '../lib/framePlacement'
 import { RULER_PX } from '../components/Rulers'
 import { NO_CANVAS, onViewCommand, runViewCommand, syncViewMenu } from '../lib/viewMenu'
@@ -151,6 +129,7 @@ import { loadCanvasFonts } from '../lib/customFonts'
 import { t as translate, useT } from '../lib/i18n'
 import { NO_INSETS, type StageInsets } from '../lib/viewFit'
 import { usePanelLayout } from '../lib/panelLayout'
+import { ImportModal } from '../components/import/ImportModal'
 
 /* The floating chrome's geometry, in px from the canvas area's edges. The
    panels sit 14px in from the edge; on the right the resizable Agents panel
@@ -247,10 +226,6 @@ const STARTER_HTML = `<!doctype html>
   <p>Design me — edit the HTML, or ask an agent.</p>
 </body>
 </html>`
-
-/* Small captions the import flow repeats under its fields. */
-const importNoteCls = 'mt-2.5 text-[11.5px] leading-[1.4] text-ink-faint'
-const errorNoteCls = 'mt-2.5 text-[13px] text-accent-ink'
 
 export function CanvasPage({
   canvasId,
@@ -520,7 +495,7 @@ export function CanvasPage({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [canvasId, presenting]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [canvasId, presenting]) // oxlint-disable-line react-hooks/exhaustive-deps
 
   /* Native copy/cut/paste events let us write the selection's token and read
      clipboard images without asking for clipboard-read permission. */
@@ -675,6 +650,17 @@ export function CanvasPage({
     window.setTimeout(() => setToast(null), 2000)
   }
 
+  /* File → New canvas, and ⌘N in the desktop app */
+  async function newCanvas() {
+    try {
+      const made = await createCanvasBeside(useStore.getState().canvas?.workspaceId)
+      posthog.capture('canvas_created', { workspace: !!made.workspaceId })
+      navigate(`/c/${made.id}`)
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err))
+    }
+  }
+
   /* ⌘. and View > Show/Hide UI: the first hide in a browser says how to undo it */
   function toggleHideUi() {
     useStore.getState().toggleUiHidden()
@@ -732,12 +718,7 @@ export function CanvasPage({
       },
       openLink: () => setLinkOpen(true),
       placeImage: () => placeImageRef.current?.click(),
-      newCanvas: () => {
-        api
-          .createCanvas('Untitled canvas', useStore.getState().canvas?.workspaceId)
-          .then((made) => navigate(`/c/${made.id}`))
-          .catch((err: Error) => showToast(err.message))
-      },
+      newCanvas: () => void newCanvas(),
       duplicateCanvas: () => {
         api
           .duplicateCanvas(canvasId)
@@ -755,6 +736,14 @@ export function CanvasPage({
     setActionHost(host)
   })
   useEffect(() => () => setActionHost(null), [])
+
+  /* the desktop app's ⌘N is File → New canvas here, claimed again on every
+     render. Not for a guest, who has no account to file a canvas under, and
+     nothing while presenting, when the canvas keyboard runs no command */
+  useEffect(() => {
+    if (guest) return
+    return claimNewCanvas(() => (presenting ? undefined : newCanvas()))
+  })
 
   /* a pending Memory suggestion gets its own toast beside the side panel;
      clicking it jumps to the Memory tab, ✕ mutes it for this session */
@@ -809,7 +798,7 @@ export function CanvasPage({
   const uiHidden = useStore((s) => s.uiHidden) && hideUiActive
   /* the element panel takes the frame inspector's spot once a pick opens
      it; it follows the element selection until it is closed, and a person
-     who closed it keeps it closed across picks (`elementPanelClosed`) */
+     who closed it keeps it closed across picks (`propertiesClosed`) */
   const selectedElement = useStore((s) => s.selectedElement)
   useEffect(() => clearMountInspectorScroll(), [selectedId, selectedElement?.frameId, selectedElement?.selector])
   const elementPanelOpen = useStore((s) => s.elementPanelOpen)
@@ -844,10 +833,9 @@ export function CanvasPage({
   const closeInspector = useCallback(() => {
     const s = useStore.getState()
     setSheetRequested(false)
-    if (selectedFrame) {
-      s.setElementPanelOpen(false)
-      s.setInspectorOpen(false)
-    } else s.setPagePanelOpen(false)
+    /* a close the person made: the panel stays shut across picks (`propertiesClosed`) */
+    if (selectedFrame) s.closeProperties()
+    else s.setPagePanelOpen(false)
     requestAnimationFrame(() => inspectorTriggerRef.current?.focus())
   }, [selectedFrame])
   const toggleInspector = useCallback(() => {
@@ -860,15 +848,14 @@ export function CanvasPage({
       return
     }
     if (sheetShown) {
-      s.setElementPanelOpen(false)
-      s.setInspectorOpen(false)
+      s.closeProperties()
       s.setInspectorHidden(true)
       setSheetRequested(false)
       return
     }
     s.setInspectorHidden(false)
-    s.setInspectorOpen(true)
-    if (s.selectedElement?.frameId === selectedFrame.id) s.setElementPanelOpen(true)
+    s.openInspector()
+    if (s.selectedElement?.frameId === selectedFrame.id) s.openElementPanel()
     setSheetRequested(true)
     focusInspectorPanel()
   }, [selectedFrame, sheetShown, isMobile])
@@ -913,15 +900,14 @@ export function CanvasPage({
   const setInspectShown = (on: boolean) => {
     const s = useStore.getState()
     if (!on) {
-      s.setElementPanelOpen(false)
-      s.setInspectorOpen(false)
+      s.closeProperties()
       s.setInspectorHidden(true)
       return
     }
     s.setInspectorHidden(false)
     if (!s.selectedId) return
-    if (s.selectedElement?.frameId === s.selectedId) s.setElementPanelOpen(true)
-    else s.setInspectorOpen(true)
+    if (s.selectedElement?.frameId === s.selectedId) s.openElementPanel()
+    else s.openInspector()
   }
   /* Focus Compose: the selected Compose (mounted) frame, else the page's first, fitted with both sides hidden */
   const composeFocusTarget =
@@ -952,7 +938,7 @@ export function CanvasPage({
         else if (command === 'layers') s.setLayersOpen(!s.layersOpen)
         else if (command === 'agents') setAgentsPref((open) => !open)
       }),
-    [hideUiActive], // eslint-disable-line react-hooks/exhaustive-deps
+    [hideUiActive], // oxlint-disable-line react-hooks/exhaustive-deps
   )
   useEffect(() => {
     syncViewMenu({
@@ -1229,10 +1215,10 @@ export function CanvasPage({
           <ErrorBoundary>
             <div className="pointer-events-none absolute top-3.5 right-[var(--chrome-right)] z-30 flex flex-col items-end gap-2 transition-[right] duration-150 [&>*]:pointer-events-auto max-md:top-[56px] max-md:right-2 max-md:left-2">
               {pendingProposal && mutedProposal !== pendingProposal.id && !(showActivity && panelTab === 'memory') && (
-                <div className="flex items-center rounded-[10px] bg-surface shadow-ring">
+                <div className="flex items-center rounded-pill bg-surface shadow-ring">
                   <Button
                     variant="bare"
-                    className="h-8 pr-1 pl-3 text-[12px] font-medium text-ink hover:bg-transparent hover:text-ink"
+                    className="h-8 pr-1 pl-3 text-label font-medium text-ink hover:bg-transparent hover:text-ink"
                     onClick={() => {
                       useStore.getState().setPanelTab('memory')
                       setShowActivity(true)
@@ -1243,7 +1229,7 @@ export function CanvasPage({
                   <Button
                     variant="bare"
                     size="icon-sm"
-                    className="mr-1 size-6 rounded-[6px] text-ink-faint"
+                    className="mr-1 size-6 rounded-row text-ink-faint"
                     title={t('canvas.hideForNow')}
                     aria-label={t('canvas.hideForNow')}
                     onClick={() => setMutedProposal(pendingProposal.id)}
@@ -1255,7 +1241,7 @@ export function CanvasPage({
               {decisionToast && (
                 <Button
                   variant="bare"
-                  className="max-w-full items-center gap-2.5 whitespace-normal rounded-[12px] bg-surface px-3.5 py-2.5 text-left font-normal shadow-pop transition-shadow hover:bg-surface hover:shadow-ring-hover sm:max-w-[320px] [&_svg]:text-ink-soft"
+                  className="max-w-full items-center gap-2.5 whitespace-normal rounded-card bg-surface px-3.5 py-2.5 text-left font-normal shadow-pop transition-shadow hover:bg-surface hover:shadow-ring-hover sm:max-w-[320px] [&_svg]:text-ink-soft"
                   title={t('canvas.openMemory')}
                   onClick={() => {
                     useStore.getState().setPanelTab('memory')
@@ -1265,8 +1251,8 @@ export function CanvasPage({
                 >
                   <BrainIcon className="size-4" />
                   <span>
-                    <b className="block text-[12.5px] font-medium text-ink">{t('canvas.savedToMemory')}</b>
-                    <span className="mt-[1px] block text-[12px] leading-[1.4] text-ink-soft">{decisionToast}</span>
+                    <b className="block text-body font-medium text-ink">{t('canvas.savedToMemory')}</b>
+                    <span className="mt-[1px] block text-label text-ink-soft">{decisionToast}</span>
                   </span>
                 </Button>
               )}
@@ -1690,586 +1676,6 @@ export function CanvasPage({
   )
 }
 
-function ImportModal({
-  canvasId,
-  installPass,
-  installError,
-  initialSource = null,
-  onClose,
-  onDone,
-  onImporting,
-  onQueued,
-  onConnectAgent,
-}: {
-  canvasId: string
-  installPass: string | null
-  installError: string | null
-  /** open straight on this source's screen (Home's picker already chose) */
-  initialSource?: string | null
-  onClose: () => void
-  onDone: (frameIds: string[], failedCount: number) => void
-  /** an integration's import runs on as a task: frames land while the canvas is open */
-  onImporting: (frameCount: number) => void
-  /** a repo import queues cards on the board instead of landing frames */
-  onQueued: (cardCount: number, runner: GithubImportRunner) => void
-  /** open Connect AI over the import, for a repo import's own agent */
-  onConnectAgent: () => void
-}) {
-  /* which source's screen is open — null is the picker; landing back from
-     GitHub's install flow jumps straight to that screen */
-  const t = useT()
-  const [source, setSource] = useState<string | null>(installPass || installError ? 'github' : initialSource)
-  const [url, setUrl] = useState('')
-  const [wholeSite, setWholeSite] = useState(false)
-  const [discovery, setDiscovery] = useState<DiscoveredSite | null>(null)
-  const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [busy, setBusy] = useState<'discovering' | 'importing' | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  /* an integration's import under review (the modal's whole view swaps) */
-  const [integrationReview, setIntegrationReview] = useState<ReactNode | null>(null)
-  /* a connected repo's screen manifest under review — the modal's third view */
-  const [repoReview, setRepoReview] = useState<{ connection: GithubConnectionInfo; manifest: RepoManifest } | null>(
-    null,
-  )
-  const [repoSelected, setRepoSelected] = useState<Set<string>>(new Set())
-  const [extractSystem, setExtractSystem] = useState(true)
-  const [showPages, setShowPages] = useState(false)
-  /* a repo import with no Doop Agent: who should build it, then how to hand
-     the cards to the person's own agent, since nothing starts on its own */
-  const [repoGuide, setRepoGuide] = useState<RepoGuideState | null>(null)
-
-  function errorMessage(caught: unknown, fallback: string) {
-    if (caught instanceof ApiError) return String(caught.body.error ?? fallback)
-    return caught instanceof Error ? caught.message.replace(/^\d+\s*/, '') : fallback
-  }
-
-  function normalizedUrl() {
-    const clean = url.trim()
-    return /^https?:\/\//i.test(clean) ? clean : `https://${clean}`
-  }
-
-  async function runSinglePage() {
-    if (!url.trim() || busy) return
-    setBusy('importing')
-    setError(null)
-    try {
-      const frame = await api.importPage(canvasId, normalizedUrl())
-      posthog.capture('page_imported')
-      onDone([frame.id], 0)
-    } catch (e) {
-      setError(errorMessage(e, t('canvas.errImportFailed')))
-      setBusy(null)
-    }
-  }
-
-  async function discover() {
-    if (!url.trim() || busy) return
-    setBusy('discovering')
-    setError(null)
-    try {
-      const found = await api.discoverSitePages(canvasId, normalizedUrl())
-      setDiscovery(found)
-      setSelected(new Set(found.pages.map((page) => page.url)))
-      posthog.capture('site_pages_discovered', { page_count: found.pages.length, truncated: found.truncated })
-      setBusy(null)
-    } catch (e) {
-      setError(errorMessage(e, t('canvas.errDiscoveryFailed')))
-      setBusy(null)
-    }
-  }
-
-  async function importSelected() {
-    if (!discovery || !selected.size || busy) return
-    setBusy('importing')
-    setError(null)
-    const urls = discovery.pages.filter((page) => selected.has(page.url)).map((page) => page.url)
-    try {
-      const result = await api.importSitePages(canvasId, urls)
-      if (!result.frames.length) {
-        const reason = result.failures[0]?.error
-        setError(reason ? t('canvas.errNoPagesReason', { reason }) : t('canvas.errNoPages'))
-        setBusy(null)
-        return
-      }
-      posthog.capture('website_imported', {
-        requested_count: urls.length,
-        imported_count: result.frames.length,
-        failed_count: result.failures.length,
-      })
-      onDone(
-        result.frames.map((frame) => frame.id),
-        result.failures.length,
-      )
-    } catch (e) {
-      setError(errorMessage(e, t('canvas.errWebsiteImportFailed')))
-      setBusy(null)
-    }
-  }
-
-  function togglePage(pageUrl: string) {
-    setSelected((current) => {
-      const next = new Set(current)
-      if (next.has(pageUrl)) next.delete(pageUrl)
-      else next.add(pageUrl)
-      return next
-    })
-  }
-
-  /* screens can share a route across kinds (a page and its committed dist
-     HTML) — key rows by kind + route */
-  const screenKey = (s: RepoScreen) => `${s.kind}|${s.route}`
-
-  function openRepoReview(connection: GithubConnectionInfo, manifest: RepoManifest) {
-    setRepoReview({ connection, manifest })
-    /* the design system is the default import; components and pages are
-       one click away, never silently pre-committed */
-    setRepoSelected(new Set())
-    setShowPages(false)
-    setError(null)
-  }
-
-  function toggleScreen(key: string) {
-    setRepoSelected((current) => {
-      const next = new Set(current)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
-  }
-
-  /* an agent of their own connected from the guide: import again, for it */
-  function retryRepoImport() {
-    setRepoGuide(null)
-    void importRepoScreens()
-  }
-
-  async function importRepoScreens() {
-    if (!repoReview || busy || (!repoSelected.size && !extractSystem)) return
-    setBusy('importing')
-    setError(null)
-    const screens = repoReview.manifest.screens.filter((s) => repoSelected.has(screenKey(s)))
-    try {
-      const result = await api.importGithubScreens(canvasId, repoReview.connection.id, screens, extractSystem)
-      const runner = result.runner ?? { kind: 'doop' as const }
-      if (runner.kind === 'agent') {
-        posthog.capture('github_screens_imported', {
-          requested_count: screens.length,
-          queued_count: result.cards.length,
-          rejected_count: result.rejected.length,
-          runner: 'agent',
-        })
-        /* cards already waiting for it keep their place: show those */
-        const waiting = result.cards.length
-          ? result.cards
-          : useStore
-              .getState()
-              .tasks.filter(
-                (task) =>
-                  task.payload?.outside &&
-                  task.payload.connectionId === repoReview.connection.id &&
-                  !task.endedAt &&
-                  !task.failedAt,
-              )
-              .map((task) => task.id)
-        setRepoGuide({ stage: 'agent', cardIds: waiting, client: runner.client })
-        setBusy(null)
-        return
-      }
-      if (!result.cards.length && result.handedOver) {
-        onQueued(result.handedOver, runner)
-        return
-      }
-      if (!result.cards.length) {
-        setError(result.rejected.length ? t('canvas.errScreensGone') : t('canvas.errAlreadyOnBoard'))
-        setBusy(null)
-        return
-      }
-      posthog.capture('github_screens_imported', {
-        requested_count: screens.length,
-        queued_count: result.cards.length,
-        rejected_count: result.rejected.length,
-        runner: runner.kind,
-      })
-      onQueued(result.cards.length, runner)
-    } catch (e) {
-      if (isResidentLimit(e)) {
-        /* nobody can build it yet: ask who should, without losing the pick */
-        setRepoGuide({ stage: 'connect' })
-        setBusy(null)
-        return
-      }
-      setError(errorMessage(e, t('canvas.errRepoImportFailed')))
-      setBusy(null)
-    }
-  }
-
-  const selectedCount = selected.size
-  const laneLabel: Record<RepoScreen['source'], string> = {
-    static: t('canvas.laneStatic'),
-    placeholder: t('canvas.lanePlaceholder'),
-  }
-  const kindLabel = (s: RepoScreen) =>
-    s.kind === 'component'
-      ? t('canvas.kindComponent')
-      : s.kind === 'story'
-        ? t('canvas.kindStory')
-        : laneLabel[s.source]
-  const KIND_ORDER: Record<RepoScreen['kind'], number> = { component: 0, story: 1, static: 2, page: 3 }
-  const allScreens = repoReview?.manifest.screens ?? []
-  const pageCount = allScreens.filter((s) => s.kind === 'page').length
-  const visibleScreens = allScreens
-    .filter((s) => showPages || s.kind !== 'page')
-    .sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind])
-  /* the import button names what goes: "Import design system + 3 components" */
-  const repoCount = repoSelected.size
-  const pickedOnlyComponents =
-    repoCount === 1 ||
-    visibleScreens
-      .filter((s) => repoSelected.has(screenKey(s)))
-      .every((s) => s.kind === 'component' || s.kind === 'story')
-  const repoImportItems = [
-    extractSystem ? t('canvas.repoPieceSystem') : '',
-    repoCount
-      ? pickedOnlyComponents
-        ? t('canvas.repoPieceComponents', { count: repoCount })
-        : t('canvas.repoPieceScreens', { count: repoCount })
-      : '',
-  ]
-    .filter(Boolean)
-    .join(' + ')
-
-  const picking = !repoReview && !discovery && source === null
-  return (
-    <Modal
-      /* the source list reads best narrow; every screen after it takes the review width */
-      size={picking ? 'lg' : 'xl'}
-      className={picking ? undefined : 'sm:max-w-[820px]'}
-      onClose={() => !busy && onClose()}
-    >
-      <>
-        {integrationReview ? (
-          integrationReview
-        ) : repoGuide && repoReview ? (
-          <RepoAgentGuide
-            canvasId={canvasId}
-            repo={repoReview.connection.repo}
-            state={repoGuide}
-            onConnectAgent={onConnectAgent}
-            onAgentConnected={retryRepoImport}
-            onClose={onClose}
-          />
-        ) : repoReview ? (
-          <>
-            <div className="flex flex-col gap-[5px]">
-              <ModalTitle>{t('canvas.repoTitle')}</ModalTitle>
-              <ModalSource
-                href={`https://github.com/${repoReview.connection.repo}/tree/${repoReview.connection.branch.split('/').map(encodeURIComponent).join('/')}`}
-              >
-                {repoReview.connection.repo}
-                <span className="text-ink-ghost">@{repoReview.connection.branch}</span>
-              </ModalSource>
-            </div>
-            <ModalLede>
-              {repoReview.manifest.framework
-                ? `${t('canvas.repoFramework', { framework: repoReview.manifest.framework })} `
-                : ''}
-              {t('canvas.repoLede')}
-            </ModalLede>
-            <CheckboxCard
-              checked={extractSystem}
-              disabled={!!busy}
-              onChange={setExtractSystem}
-              title={t('canvas.extractTitle')}
-              description={t('canvas.extractDescription')}
-            />
-            <SelectionBar
-              className="mt-4"
-              count={repoSelected.size}
-              total={visibleScreens.length}
-              actions={
-                <>
-                  <SelectionBarAction
-                    disabled={!!busy}
-                    onClick={() => setRepoSelected(new Set(visibleScreens.map(screenKey)))}
-                  >
-                    {t('canvas.selectAll')}
-                  </SelectionBarAction>
-                  <SelectionBarAction disabled={!!busy} onClick={() => setRepoSelected(new Set())}>
-                    {t('canvas.clear')}
-                  </SelectionBarAction>
-                </>
-              }
-            />
-            <div
-              className={cn(
-                'max-h-[calc(100dvh-390px)] overflow-y-auto rounded-[11px] border border-line bg-paper transition-opacity sm:max-h-[min(350px,calc(100vh-390px))]',
-                busy && 'opacity-[0.58]',
-              )}
-              role="group"
-              aria-label={t('canvas.screensToImport')}
-            >
-              {visibleScreens.map((screen, index) => (
-                <label
-                  className="relative grid min-h-[58px] cursor-pointer grid-cols-[20px_24px_minmax(0,1fr)_auto] items-center gap-2.5 border-b border-line bg-surface px-3 py-[9px] first:rounded-t-[10px] last:rounded-t-none last:rounded-b-[10px] last:border-b-0 hover:bg-paper"
-                  key={screenKey(screen)}
-                >
-                  <Checkbox
-                    checked={repoSelected.has(screenKey(screen))}
-                    disabled={!!busy}
-                    onChange={() => toggleScreen(screenKey(screen))}
-                  />
-                  <span className="font-mono text-[9.5px] text-ink-faint">{String(index + 1).padStart(2, '0')}</span>
-                  <span className="min-w-0">
-                    <b className="block overflow-hidden whitespace-nowrap text-ellipsis text-[12.5px] text-ink">
-                      {screen.title}
-                    </b>
-                    <span className="mt-[3px] block overflow-hidden whitespace-nowrap text-ellipsis font-mono text-[10px] text-ink-faint">
-                      {screen.route}
-                    </span>
-                  </span>
-                  <span
-                    className={cn(
-                      'rounded-full px-2 py-[3px] text-micro font-medium',
-                      screen.source === 'placeholder'
-                        ? 'bg-paper-deep text-ink-faint'
-                        : 'bg-accent-ink/10 text-accent-ink',
-                    )}
-                  >
-                    {kindLabel(screen)}
-                  </span>
-                </label>
-              ))}
-            </div>
-            {pageCount > 0 && (
-              <Button
-                variant="bare"
-                size="inline"
-                className="mt-2 self-start text-ink-faint"
-                disabled={!!busy}
-                onClick={() => setShowPages((v) => !v)}
-              >
-                {showPages ? t('canvas.hidePages') : t('canvas.showPages', { count: pageCount })}
-              </Button>
-            )}
-            {repoReview.manifest.truncated && <p className={importNoteCls}>{t('canvas.repoTruncated')}</p>}
-            {busy === 'importing' && (
-              <p className={cn(importNoteCls, 'text-accent-ink')}>{t('canvas.repoImporting')}</p>
-            )}
-            {error && <p className={errorNoteCls}>{error}</p>}
-            <ModalActions className="justify-between">
-              <Button
-                variant="ghost"
-                disabled={!!busy}
-                onClick={() => {
-                  setRepoReview(null)
-                  setError(null)
-                }}
-              >
-                <ArrowLeftIcon size={14} />
-                {t('common.back')}
-              </Button>
-              <Button
-                variant="primary"
-                disabled={!!busy || (!repoSelected.size && !extractSystem)}
-                onClick={importRepoScreens}
-              >
-                {busy === 'importing'
-                  ? t('canvas.importing')
-                  : repoImportItems && t('canvas.repoImport', { items: repoImportItems })}
-              </Button>
-            </ModalActions>
-          </>
-        ) : !discovery ? (
-          <>
-            {source === null ? (
-              <SourcePicker onPick={setSource} sources={importSources()} />
-            ) : source === 'website' ? (
-              <>
-                <ImportStepHeader
-                  icon={<AppIcon brand="website" size={40} />}
-                  title={t('canvas.websiteTitle')}
-                  lede={t('canvas.websiteLede')}
-                />
-                <Field className="mt-[22px]" label={t('canvas.websiteUrl')} labelVariant="form" htmlFor="import-url">
-                  <Input
-                    id="import-url"
-                    variant="well"
-                    inputSize="lg"
-                    className="font-mono"
-                    autoFocus
-                    placeholder="https://example.com"
-                    value={url}
-                    disabled={!!busy}
-                    onChange={(e) => {
-                      setUrl(e.target.value)
-                      setError(null)
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        if (wholeSite) void discover()
-                        else void runSinglePage()
-                      }
-                    }}
-                  />
-                </Field>
-                <CheckboxCard
-                  checked={wholeSite}
-                  disabled={!!busy}
-                  onChange={(next) => {
-                    setWholeSite(next)
-                    setError(null)
-                  }}
-                  title={
-                    <>
-                      {t('canvas.wholeSiteTitle')}{' '}
-                      <em className="ml-[7px] rounded-full bg-paper-deep px-1.5 py-px text-micro font-medium not-italic text-ink-faint">
-                        {t('canvas.optional')}
-                      </em>
-                    </>
-                  }
-                  description={t('canvas.wholeSiteDescription')}
-                />
-                {error && <p className={errorNoteCls}>{error}</p>}
-                <ImportStepFooter note={t('canvas.websiteNote')} onBack={() => setSource(null)} backDisabled={!!busy}>
-                  <Button
-                    variant="primary"
-                    disabled={!!busy || !url.trim()}
-                    onClick={wholeSite ? discover : runSinglePage}
-                  >
-                    {busy === 'discovering'
-                      ? t('canvas.findingPages')
-                      : busy === 'importing'
-                        ? t('canvas.importing')
-                        : wholeSite
-                          ? t('canvas.discoverPages')
-                          : t('canvas.importPage')}
-                  </Button>
-                </ImportStepFooter>
-              </>
-            ) : source === 'liveapp' ? (
-              <SyncKeysSection canvasId={canvasId} onBack={() => setSource(null)} />
-            ) : source === 'github' ? (
-              <GithubSection
-                canvasId={canvasId}
-                installPass={installPass}
-                installError={installError}
-                onReview={openRepoReview}
-                onBack={() => setSource(null)}
-              />
-            ) : (
-              clientIntegrations.map(
-                (integration) =>
-                  integration.id === source &&
-                  integration.ImportSection && (
-                    <integration.ImportSection
-                      key={integration.id}
-                      canvasId={canvasId}
-                      setReview={setIntegrationReview}
-                      onImporting={onImporting}
-                      onClose={onClose}
-                      onBack={() => setSource(null)}
-                    />
-                  ),
-              )
-            )}
-          </>
-        ) : (
-          <>
-            <div className="flex flex-col gap-[5px]">
-              <ModalTitle>{t('canvas.choosePages')}</ModalTitle>
-              <ModalSource href={discovery.siteUrl}>{new URL(discovery.siteUrl).hostname}</ModalSource>
-            </div>
-            <ModalLede>{t('canvas.pagesFound', { count: discovery.pages.length })}</ModalLede>
-            <SelectionBar
-              className="mt-5"
-              count={selectedCount}
-              total={discovery.pages.length}
-              actions={
-                <>
-                  <SelectionBarAction
-                    disabled={!!busy}
-                    onClick={() => setSelected(new Set(discovery.pages.map((p) => p.url)))}
-                  >
-                    {t('canvas.selectAll')}
-                  </SelectionBarAction>
-                  <SelectionBarAction disabled={!!busy} onClick={() => setSelected(new Set())}>
-                    {t('canvas.clear')}
-                  </SelectionBarAction>
-                </>
-              }
-            />
-            <div
-              className={cn(
-                'max-h-[calc(100dvh-390px)] overflow-y-auto rounded-[11px] border border-line bg-paper transition-opacity sm:max-h-[min(350px,calc(100vh-390px))]',
-                busy && 'opacity-[0.58]',
-              )}
-              role="group"
-              aria-label={t('canvas.pagesToImport')}
-            >
-              {discovery.pages.map((page, index) => {
-                const pageUrl = new URL(page.url)
-                let pathname = pageUrl.pathname
-                try {
-                  pathname = decodeURIComponent(pathname)
-                } catch {
-                  /* Keep the encoded path when a site contains a malformed escape. */
-                }
-                const path = pathname + pageUrl.search
-                return (
-                  <label
-                    className="relative grid min-h-[58px] cursor-pointer grid-cols-[20px_24px_minmax(0,1fr)] items-center gap-2.5 border-b border-line bg-surface px-3 py-[9px] first:rounded-t-[10px] last:rounded-t-none last:rounded-b-[10px] last:border-b-0 hover:bg-paper"
-                    key={page.url}
-                  >
-                    <Checkbox
-                      checked={selected.has(page.url)}
-                      disabled={!!busy}
-                      onChange={() => togglePage(page.url)}
-                    />
-                    <span className="font-mono text-[9.5px] text-ink-faint">{String(index + 1).padStart(2, '0')}</span>
-                    <span className="min-w-0">
-                      <b className="block overflow-hidden whitespace-nowrap text-ellipsis text-[12.5px] text-ink">
-                        {page.title}
-                      </b>
-                      <span className="mt-[3px] block overflow-hidden whitespace-nowrap text-ellipsis font-mono text-[10px] text-ink-faint">
-                        {path || '/'}
-                      </span>
-                    </span>
-                  </label>
-                )
-              })}
-            </div>
-            {discovery.truncated && <p className={importNoteCls}>{t('canvas.pagesTruncated')}</p>}
-            {busy === 'importing' && (
-              <p className={cn(importNoteCls, 'text-accent-ink')}>
-                {t('canvas.capturingPages', { count: selectedCount })}
-              </p>
-            )}
-            {error && <p className={errorNoteCls}>{error}</p>}
-            <ModalActions className="justify-between">
-              <Button
-                variant="ghost"
-                disabled={!!busy}
-                onClick={() => {
-                  setDiscovery(null)
-                  setError(null)
-                }}
-              >
-                <ArrowLeftIcon size={14} />
-                {t('common.back')}
-              </Button>
-              <Button variant="primary" disabled={!!busy || !selectedCount} onClick={importSelected}>
-                {busy === 'importing'
-                  ? t('canvas.importingCount', { count: selectedCount })
-                  : t('canvas.importPages', { count: selectedCount })}
-              </Button>
-            </ModalActions>
-          </>
-        )}
-      </>
-    </Modal>
-  )
-}
-
 /** Your display name, the identity on your cursor and in the feed. It lives on
  *  the account, so saving it updates the account and rejoins the canvas. */
 function RenameSelfModal({ current, onClose }: { current: string; onClose: () => void }) {
@@ -2319,448 +1725,6 @@ function RenameSelfModal({ current, onClose }: { current: string; onClose: () =>
         </ModalActions>
       </>
     </Modal>
-  )
-}
-
-/* Design sync: mint write-only snippet keys so an app pushes its live screens
-   onto this canvas — the import path for products behind SSO/VPN where the
-   server-side importer can't go. */
-
-function SyncKeysSection({ canvasId, onBack }: { canvasId: string; onBack: () => void }) {
-  const t = useT()
-  const [keys, setKeys] = useState<SyncKeyInfo[] | null>(null)
-  const [name, setAppName] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [copiedId, setCopiedId] = useState<string | null>(null)
-  /* keys are owner/member-only (durable access) — link-edit visitors get a
-     403 and shouldn't see the section at all */
-  const [forbidden, setForbidden] = useState(false)
-
-  useEffect(() => {
-    api
-      .listSyncKeys(canvasId)
-      .then(setKeys)
-      .catch((e) => {
-        if (e instanceof ApiError && e.status === 403) setForbidden(true)
-        setKeys([])
-      })
-  }, [canvasId])
-
-  /* key in the src query string — the one attribute tag managers never strip */
-  const snippetFor = (secret: string) =>
-    `<script async src="${location.origin}/doop-sync.js?key=${secret}"></` + `script>`
-
-  async function create() {
-    if (busy || !name.trim()) return
-    setBusy(true)
-    try {
-      const key = await api.createSyncKey(canvasId, name.trim())
-      setKeys((k) => [key, ...(k ?? [])])
-      setAppName('')
-      posthog.capture('sync_key_created')
-    } catch (e) {
-      console.error(e)
-    }
-    setBusy(false)
-  }
-
-  function revoke(keyId: string) {
-    api.deleteSyncKey(canvasId, keyId).catch(console.error)
-    setKeys((k) => k?.filter((x) => x.id !== keyId) ?? null)
-  }
-
-  async function copySnippet(key: SyncKeyInfo) {
-    await navigator.clipboard.writeText(snippetFor(key.secret))
-    setCopiedId(key.id)
-    setTimeout(() => setCopiedId(null), 1500)
-  }
-
-  if (forbidden) {
-    return (
-      <>
-        <ImportStepHeader
-          icon={<AppIcon brand="live-app" size={40} />}
-          title={t('canvas.syncTitle')}
-          lede={t('canvas.syncForbidden')}
-        />
-        <ImportStepFooter onBack={onBack} />
-      </>
-    )
-  }
-  return (
-    <>
-      <ImportStepHeader
-        icon={<AppIcon brand="live-app" size={40} />}
-        title={t('canvas.syncTitle')}
-        lede={t('canvas.syncLede')}
-      />
-      {(keys ?? []).map((k) => (
-        <div key={k.id} className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-2 text-[13px]">
-            <b className="font-semibold">{k.name}</b>
-            <Note className="mr-auto">
-              {k.frames
-                ? t('canvas.screens', { count: k.frames })
-                : k.lastUsedAt
-                  ? t('canvas.synced')
-                  : t('canvas.neverSynced')}
-            </Note>
-            <Button
-              variant="bare"
-              size="icon-sm"
-              className="-mr-1.5 hover:bg-accent-ink/10 hover:text-accent-ink"
-              title={t('canvas.revokeKey')}
-              aria-label={t('canvas.revokeKey')}
-              onClick={() => revoke(k.id)}
-            >
-              <XIcon size={14} />
-            </Button>
-          </div>
-          <div className="relative">
-            <Textarea
-              className="resize-none border-line-soft bg-ink/[0.04] py-2 pl-2.5 pr-[84px] font-mono text-[11px] leading-normal text-ink-faint focus:border-line focus:text-ink focus:ring-0 md:text-[11px] [word-break:break-all]"
-              readOnly
-              rows={4}
-              value={snippetFor(k.secret)}
-              onFocus={(e) => e.target.select()}
-            />
-            <Button
-              size="sm"
-              className="absolute top-3 right-3.5 gap-1.5 bg-surface px-2.5 text-xs"
-              onClick={() => copySnippet(k)}
-            >
-              {copiedId === k.id ? (
-                t('canvas.copiedBang')
-              ) : (
-                <>
-                  <CopyIcon className="size-3.5" />
-                  {t('common.copy')}
-                </>
-              )}
-            </Button>
-          </div>
-        </div>
-      ))}
-      <Field className="mt-4" label={t('canvas.appName')} labelVariant="form" htmlFor="sync-app-name">
-        <div className="flex gap-2">
-          <Input
-            id="sync-app-name"
-            variant="well"
-            className="min-w-0 flex-1"
-            placeholder={t('canvas.appNamePlaceholder')}
-            value={name}
-            disabled={busy}
-            onChange={(e) => setAppName(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && create()}
-          />
-          <Button variant="default" size="sm" disabled={busy || !name.trim()} onClick={create}>
-            {t('canvas.createKey')}
-          </Button>
-        </div>
-      </Field>
-      <ol className="mt-3 flex flex-col divide-y divide-line-soft rounded-[10px] border border-line">
-        {[
-          [t('canvas.syncStep1Title'), t('canvas.syncStep1Detail')],
-          [t('canvas.syncStep2Title'), t('canvas.syncStep2Detail')],
-          [t('canvas.syncStep3Title'), t('canvas.syncStep3Detail')],
-        ].map(([title, detail], i) => (
-          <li key={title} className="flex gap-3.5 px-3.5 py-3">
-            <span className="font-mono text-[11px] leading-[1.6] text-ink-faint">0{i + 1}</span>
-            <span className="min-w-0">
-              <b className="block text-[13.5px] font-semibold tracking-[-0.012em]">{title}</b>
-              <span className="text-[12.5px] leading-[1.45] text-ink-soft">{detail}</span>
-            </span>
-          </li>
-        ))}
-      </ol>
-      <ImportStepFooter note={t('canvas.syncNote')} onBack={onBack} />
-    </>
-  )
-}
-
-/* GitHub as an import source: one click installs the doop GitHub App on the
-   repos you pick and you land back here on a repo picker — no tokens to
-   copy. Pasting a fine-grained PAT stays as the fallback when the app isn't
-   configured (self-hosters) or someone prefers it. Credentials stay on the
-   server either way — this section only ever sees connection metadata.
-   Same durable-access rule as sync keys. */
-function GithubSection({
-  canvasId,
-  installPass,
-  installError,
-  onReview,
-  onBack,
-}: {
-  canvasId: string
-  installPass: string | null
-  installError: string | null
-  onReview: (connection: GithubConnectionInfo, manifest: RepoManifest) => void
-  onBack: () => void
-}) {
-  const t = useT()
-  const [connections, setConnections] = useState<GithubConnectionInfo[] | null>(null)
-  const [appEnabled, setAppEnabled] = useState(false)
-  /* env vars the server lacks when the App is off — said out loud, so the token form reads as the way forward */
-  const [appGaps, setAppGaps] = useState<string[]>([])
-  const [showTokenForm, setShowTokenForm] = useState(false)
-  const [accounts, setAccounts] = useState<InstallationAccount[] | null>(null)
-  const [repo, setRepo] = useState('')
-  const [token, setToken] = useState('')
-  const [busy, setBusy] = useState<'connecting' | string | null>(null)
-  const [error, setError] = useState<string | null>(installError)
-  const [forbidden, setForbidden] = useState(false)
-
-  useEffect(() => {
-    api
-      .listGithubConnections(canvasId)
-      .then(setConnections)
-      .catch((e) => {
-        if (e instanceof ApiError && e.status === 403) setForbidden(true)
-        setConnections([])
-      })
-    api
-      .githubAppInfo()
-      .then((info) => {
-        setAppEnabled(info.enabled)
-        setAppGaps(info.enabled ? [] : [...(info.missing ?? []), ...(info.invalid ?? [])])
-      })
-      .catch(() => setAppEnabled(false))
-  }, [canvasId])
-
-  /* back from GitHub: swap the pass for the repo list */
-  useEffect(() => {
-    if (!installPass) return
-    api
-      .listInstallationRepos(canvasId, installPass)
-      .then(setAccounts)
-      .catch((e) => failed(e, translate('canvas.errListRepos')))
-  }, [canvasId, installPass])
-
-  function failed(caught: unknown, fallback: string) {
-    setError(caught instanceof ApiError ? String(caught.body.error ?? fallback) : fallback)
-    setBusy(null)
-  }
-
-  async function startInstall() {
-    if (busy) return
-    setBusy('connecting')
-    setError(null)
-    try {
-      const { url } = await api.startGithubInstall(canvasId)
-      posthog.capture('github_app_install_started')
-      location.href = url
-    } catch (e) {
-      failed(e, t('canvas.errStartInstall'))
-    }
-  }
-
-  /* connect, then straight on to the screens; the server hands back the
-     existing connection (with the new credential) when this canvas already
-     has the repo on that branch, so it replaces its row instead of adding one */
-  async function connectAndAnalyze(
-    body: { repo: string; pass: string } | { repo: string; token: string },
-    via: 'app' | 'token',
-  ) {
-    setBusy('connecting')
-    setError(null)
-    let conn: GithubConnectionInfo
-    try {
-      conn = await api.connectGithub(canvasId, body)
-      setConnections((c) => [conn, ...(c ?? []).filter((x) => x.id !== conn.id)])
-      posthog.capture('github_repo_connected', { via })
-    } catch (e) {
-      failed(e, t('canvas.errConnectRepo'))
-      return false
-    }
-    await runAnalysis(conn)
-    return true
-  }
-
-  async function connectInstalledRepo(fullName: string) {
-    if (busy || !installPass) return
-    await connectAndAnalyze({ repo: fullName, pass: installPass }, 'app')
-  }
-
-  async function connectRepo() {
-    if (busy || !repo.trim() || !token.trim()) return
-    if (await connectAndAnalyze({ repo: repo.trim(), token: token.trim() }, 'token')) {
-      setRepo('')
-      setToken('')
-    }
-  }
-
-  function analyze(conn: GithubConnectionInfo) {
-    if (busy) return
-    void runAnalysis(conn)
-  }
-
-  /* a connected repo goes straight on to its screens: connecting is only
-     ever done to import, so there is no second click for it */
-  async function runAnalysis(conn: GithubConnectionInfo) {
-    setBusy(conn.id)
-    setError(null)
-    try {
-      const manifest = await api.analyzeGithub(canvasId, conn.id)
-      posthog.capture('github_screens_found', {
-        screen_count: manifest.screens.length,
-        framework: manifest.framework,
-      })
-      setBusy(null)
-      onReview(conn, manifest)
-    } catch (e) {
-      failed(e, t('canvas.errAnalysis'))
-    }
-  }
-
-  function disconnect(connId: string) {
-    api.deleteGithubConnection(canvasId, connId).catch(console.error)
-    setConnections((c) => c?.filter((x) => x.id !== connId) ?? null)
-  }
-
-  if (forbidden) {
-    return (
-      <>
-        <ImportStepHeader
-          icon={<AppIcon brand="github" size={40} />}
-          title={t('canvas.githubTitle')}
-          lede={t('canvas.githubForbidden')}
-        />
-        <ImportStepFooter onBack={onBack} />
-      </>
-    )
-  }
-  return (
-    <>
-      <ImportStepHeader
-        icon={<AppIcon brand="github" size={40} />}
-        title={t('canvas.githubTitle')}
-        lede={t('canvas.githubLede')}
-      />
-      <div className="mt-[22px] flex flex-col gap-2.5">
-        {!!connections?.length && (
-          <div className="flex flex-col gap-1.5">
-            <span className="text-caption text-ink-faint">{t('canvas.connectedRepos')}</span>
-            <ChoiceList>
-              {connections.map((conn) => (
-                <ChoiceRow
-                  key={conn.id}
-                  icon={<AppIcon brand="github" size={32} />}
-                  title={
-                    <>
-                      {conn.repo}
-                      <span className="font-normal text-ink-faint">@{conn.branch}</span>
-                    </>
-                  }
-                  description={
-                    busy === conn.id ? (
-                      t('canvas.analyzing')
-                    ) : (
-                      <MetaLine className="text-label">
-                        {!!conn.frames && <span>{t('canvas.screens', { count: conn.frames })}</span>}
-                        <span>{t('canvas.pickScreens')}</span>
-                      </MetaLine>
-                    )
-                  }
-                  disabled={!!busy}
-                  onClick={() => analyze(conn)}
-                  action={
-                    <Button
-                      variant="bare"
-                      size="icon-sm"
-                      className="hover:bg-accent-ink/10 hover:text-accent-ink"
-                      disabled={!!busy}
-                      title={t('canvas.disconnectRepo')}
-                      aria-label={t('canvas.disconnectRepo')}
-                      onClick={() => disconnect(conn.id)}
-                    >
-                      <XIcon size={14} />
-                    </Button>
-                  }
-                />
-              ))}
-            </ChoiceList>
-          </div>
-        )}
-        {accounts && (
-          <GithubRepoPicker
-            canvasId={canvasId}
-            accounts={accounts}
-            connected={connections?.map((c) => c.repo) ?? []}
-            busy={!!busy}
-            onConnect={connectInstalledRepo}
-            onRefresh={startInstall}
-          />
-        )}
-        {appEnabled && !accounts && (
-          <Button variant="primary" className="justify-center self-start" disabled={!!busy} onClick={startInstall}>
-            {busy === 'connecting' ? t('canvas.openingGithub') : t('canvas.connectGithub')}
-          </Button>
-        )}
-        {appEnabled && !showTokenForm && (
-          <Button
-            variant="bare"
-            size="inline"
-            className="self-start text-ink-faint"
-            onClick={() => setShowTokenForm(true)}
-          >
-            {t('canvas.pasteToken')}
-          </Button>
-        )}
-        {!appEnabled && appGaps.length > 0 && (
-          <p className="text-[13px] text-ink-faint" data-testid="github-app-unavailable">
-            {t('canvas.githubAppUnavailable', { vars: appGaps.join(', ') })}
-          </p>
-        )}
-        {(!appEnabled || showTokenForm) && (
-          <div className="flex flex-col gap-2">
-            <Field label={t('canvas.repoUrlLabel')} labelVariant="form" htmlFor="github-repo-url">
-              <Input
-                id="github-repo-url"
-                variant="well"
-                className="font-mono text-[12px]"
-                placeholder={t('canvas.repoPlaceholder')}
-                value={repo}
-                disabled={!!busy}
-                onChange={(e) => {
-                  setRepo(e.target.value)
-                  setError(null)
-                }}
-              />
-            </Field>
-            <Field label={t('canvas.tokenLabel')} labelVariant="form" htmlFor="github-token">
-              <Input
-                id="github-token"
-                variant="well"
-                className="font-mono text-[12px]"
-                type="password"
-                placeholder={t('canvas.tokenPlaceholder')}
-                value={token}
-                disabled={!!busy}
-                onChange={(e) => {
-                  setToken(e.target.value)
-                  setError(null)
-                }}
-                onKeyDown={(e) => e.key === 'Enter' && connectRepo()}
-              />
-            </Field>
-            <Button
-              variant="primary"
-              className="justify-center self-start"
-              disabled={!!busy || !repo.trim() || !token.trim()}
-              onClick={connectRepo}
-            >
-              {busy === 'connecting' ? t('canvas.connecting') : t('canvas.connect')}
-            </Button>
-          </div>
-        )}
-        {error && <p className={errorNoteCls}>{error}</p>}
-      </div>
-      <ImportStepFooter
-        note={appEnabled ? t('canvas.githubNoteApp') : t('canvas.githubNoteToken')}
-        onBack={onBack}
-        backDisabled={!!busy}
-      />
-    </>
   )
 }
 

@@ -58,7 +58,7 @@ import { isCanvasElement } from '../lib/drawing'
 import { FillSection } from './ElementPanel'
 
 /* the rail's filled buttons: a grey well, 28px, tall enough to hit on a phone */
-const fillBtn = 'h-7 rounded-[7px] bg-sub px-2 text-[12px] font-normal text-ink hover:bg-paper-deep max-md:min-h-10'
+const fillBtn = 'h-7 rounded-row bg-sub px-2 text-label font-normal text-ink hover:bg-paper-deep max-md:min-h-10'
 /* the position and size fields, tall enough to hit on a phone */
 const boxField = 'max-md:h-10 max-md:min-h-10'
 
@@ -92,7 +92,6 @@ export function Inspector({
   onClose?: () => void
 }) {
   const t = useT()
-  const select = useStore((s) => s.select)
   const mountState = useStore((s) => s.mountFrames[frame.id] ?? null)
   const canEdit = useStore(canEditOpenCanvas)
   const externalRendererStatus = useStore((s) => s.externalRendererStatus)
@@ -285,7 +284,7 @@ export function Inspector({
       {frame.locked && (
         <div className="flex items-center justify-between gap-2 border-b border-line-soft bg-sub py-1.5 pr-2 pl-3">
           <span
-            className="flex min-w-0 items-center gap-1.5 text-[12px] text-ink-soft"
+            className="flex min-w-0 items-center gap-1.5 text-label text-ink-soft"
             title={t('inspector.lockedTitle')}
           >
             <LockIcon className="size-3 flex-none" />
@@ -293,7 +292,7 @@ export function Inspector({
           </span>
           <Button
             variant="bare"
-            className="h-6 rounded-[6px] bg-surface px-2 text-[12px] font-normal text-ink shadow-ring"
+            className="h-6 rounded-row bg-surface px-2 text-label font-normal text-ink shadow-ring"
             onClick={() => setFramesLocked([frame], false)}
           >
             {t('inspector.unlock')}
@@ -537,9 +536,7 @@ export function Inspector({
             so nobody has to find a toggle to see or change the code */}
         <section className="flex min-h-0 flex-col">
           <div className="border-b border-line-soft px-3 py-2">
-            <h3 className="mb-1.5 flex h-5 items-center text-[12px] font-normal text-ink-soft">
-              {t('inspector.code')}
-            </h3>
+            <h3 className="mb-1.5 flex h-5 items-center text-label font-normal text-ink-soft">{t('inspector.code')}</h3>
             <div className="grid grid-cols-2 gap-1.5">
               <Button
                 variant="bare"
@@ -562,7 +559,7 @@ export function Inspector({
               </Button>
             </div>
             {htmlCopy === 'failed' && (
-              <p className="pt-2 text-[11px] text-accent-ink">{t('inspector.copyHtmlFailed')}</p>
+              <p className="pt-2 text-caption text-accent-ink">{t('inspector.copyHtmlFailed')}</p>
             )}
           </div>
           <div className="relative flex min-h-0 flex-col">
@@ -583,7 +580,7 @@ export function Inspector({
         </section>
       </div>
       <footer className="flex flex-none items-center justify-between gap-2 border-t border-line-soft py-2 pr-2 pl-3">
-        <span className="min-w-0 truncate text-[11px] text-ink-faint">
+        <span className="min-w-0 truncate text-caption text-ink-faint">
           {saveState === 'dirty'
             ? t('inspector.saving')
             : saveState === 'saved'
@@ -594,7 +591,7 @@ export function Inspector({
           <Button
             variant="bare"
             size="sm"
-            className="h-7 rounded-[7px] px-2 text-[12px] font-normal"
+            className="h-7 rounded-row px-2 text-label font-normal"
             onClick={() => setHistoryOpen(true)}
           >
             {t('inspector.history')}
@@ -602,7 +599,7 @@ export function Inspector({
           <Button
             variant="bare-danger"
             size="sm"
-            className="h-7 rounded-[7px] px-2 text-[12px] font-normal"
+            className="h-7 rounded-row px-2 text-label font-normal"
             disabled={!!frame.locked}
             title={frame.locked ? t('inspector.unlockToDelete') : undefined}
             onClick={() => deleteFrameTracked(frame)}
@@ -614,7 +611,8 @@ export function Inspector({
     </>
   )
 
-  const handleClose = onClose ?? (() => select(null))
+  /* closing keeps the frame selected and the slot shut: the next frame's name does not bring it back until the rail opens it */
+  const handleClose = onClose ?? (() => useStore.getState().closeProperties())
 
   return (
     <Panel
@@ -787,7 +785,7 @@ function FrameFillSection({ frame }: { frame: Frame }) {
 function InspectorGroup({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="border-b border-line-soft px-3 py-2">
-      <h3 className="mb-1.5 flex h-5 items-center text-[12px] font-normal text-ink-soft">{title}</h3>
+      <h3 className="mb-1.5 flex h-5 items-center text-label font-normal text-ink-soft">{title}</h3>
       {children}
     </section>
   )
@@ -808,7 +806,7 @@ function NameInput({ value, onCommit }: { value: string; onCommit: (v: string) =
       variant="bare"
       inputSize="auto"
       aria-label={t('inspector.frameName')}
-      className="h-7 min-w-0 flex-1 truncate rounded-[6px] px-1 text-[12.5px] font-medium hover:bg-sub focus:bg-surface focus:shadow-elevation-1-focus md:text-[12.5px] max-md:min-h-10"
+      className="h-7 min-w-0 flex-1 truncate rounded-row px-1 text-body font-medium hover:bg-sub focus:bg-surface focus:shadow-elevation-1-focus md:text-body max-md:min-h-10"
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => draft !== value && onCommit(draft)}

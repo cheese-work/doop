@@ -213,14 +213,6 @@ export function showFrames(frameIds: readonly string[]): () => void {
   }
 }
 
-/** Resolve once every one of these pages has its frames' HTML here, asking
- *  the room for the ones that do not; rejects if the room does not answer in
- *  time. For work on frames that may be on a page this browser has not
- *  opened: an export, an undo. */
-export function loadPages(pageIds: readonly string[]): Promise<void> {
-  return waitForPages(() => pageIds)
-}
-
 /** `loadPages` for the pages these frames are on, followed as they move: it
  *  resolves once each frame's current page is here, and rejects if one is
  *  deleted or the canvas changes meanwhile. A frame not on the canvas is left out. */

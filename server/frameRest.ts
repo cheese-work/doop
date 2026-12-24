@@ -1,21 +1,11 @@
 import { createHash } from 'node:crypto'
 import { serializeOuter } from 'parse5'
 import { indexOfAscii } from '../shared/asciiSearch.ts'
-import {
-  INSTANCE_ATTR,
-  PART_ATTR,
-  REV_ATTR,
-  USE_TAG,
-  isDeleted,
-  isHollow,
-  renderRevOf,
-  type ComponentDef,
-} from '../shared/components.ts'
-import { ELEMENT_ID_ATTR, isElementId } from '../shared/elementId.ts'
+import { USE_TAG, isDeleted, isHollow, renderRevOf, type ComponentDef } from '../shared/components.ts'
+import { isElementId } from '../shared/elementId.ts'
 import { componentClosure } from '../shared/frameCompose.ts'
 import type { Canvas } from '../shared/types.ts'
 import {
-  LOST_USE_ATTR,
   UnrenderableUse,
   attrOf,
   contextOfDefs,
@@ -34,6 +24,7 @@ import {
   type EngineContext,
 } from './componentEngine.ts'
 import { env } from './env.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 /**
  * A frame at rest and a frame awake. In memory and on the wire a frame's HTML is
@@ -132,7 +123,7 @@ function serialOf(def: ComponentDef): number {
 }
 
 /* every instance marker in a piece of markup: the instance itself, and the ones nested in it */
-const INSTANCE_IDS = new RegExp(`\\s${INSTANCE_ATTR}="([^"]+)"`, 'g')
+const INSTANCE_IDS = new RegExp(`\\s${DOOP_ATTR.instance}="([^"]+)"`, 'g')
 
 /** The state of everything this instance's markup renders from: its own component, the ones
  *  its template nests, and the ones placed in its slots and overrides, which its reference
@@ -153,12 +144,12 @@ function signatureOf(text: string, defs: readonly ComponentDef[], options: RestO
  */
 export function restingHtml(html: string, defs: readonly ComponentDef[], options: RestOptions = {}): string {
   if (!env.DOOP_COMPACT_FRAME_STORAGE) return html
-  if (!html.includes(INSTANCE_ATTR)) return reviveLostUses(html)
+  if (!html.includes(DOOP_ATTR.instance)) return reviveLostUses(html)
   const ctx = contextOfDefs(() => defs)
   const strict = strictContext(defs)
   const edits: { start: number; end: number; text: string }[] = []
-  for (const found of findMarked(html, INSTANCE_ATTR)) {
-    const id = attrOf(found.el, INSTANCE_ATTR) ?? ''
+  for (const found of findMarked(html, DOOP_ATTR.instance)) {
+    const id = attrOf(found.el, DOOP_ATTR.instance) ?? ''
     const def = defs.find((candidate) => candidate.id === id)
     if (!def || isDeleted(def) || isHollow(def)) continue
     const text = html.slice(found.start, found.end)
@@ -188,17 +179,17 @@ function referenceFor(
   strict: EngineContext,
 ): string | undefined {
   /* its id is what comments and links name: one without would get a new id on every read */
-  if (!isElementId(attrOf(el, ELEMENT_ID_ATTR)) || holdsHollow(el, ctx)) return undefined
+  if (!isElementId(attrOf(el, DOOP_ATTR.id)) || holdsHollow(el, ctx)) return undefined
   try {
     const state = reconcileInstance(el, ctx)
     if (!state) return undefined
-    const part = attrOf(el, PART_ATTR)
+    const part = attrOf(el, DOOP_ATTR.part)
     const rendered = renderInstance(def, def, state.overrides, state.instanceId, {
       ctx: strict,
       stack: [],
     })
     if (!rendered) return undefined
-    setAttr(rendered, PART_ATTR, part ?? null)
+    setAttr(rendered, DOOP_ATTR.part, part ?? null)
     const expected = serializeOuter(rendered)
     /* by id, so a rename cannot break it; with its place in a main and its element id */
     const reference = useMarkup(def.id, state, def, part, true)
@@ -226,11 +217,11 @@ export function sameAtRest(a: string, b: string, defs: readonly ComponentDef[]):
 }
 
 /* the two attributes as `markRoot` writes them, side by side */
-export const INSTANCE_MARK = new RegExp(`\\s${INSTANCE_ATTR}="([^"]+)" ${REV_ATTR}="(\\d+)"`, 'g')
+export const INSTANCE_MARK = new RegExp(`\\s${DOOP_ATTR.instance}="([^"]+)" ${DOOP_ATTR.rev}="(\\d+)"`, 'g')
 
 /** Does this document hold a written-out instance marked older than its component's markup? */
 function holdsInstancesBehind(html: string, defs: readonly ComponentDef[]): boolean {
-  if (!defs.length || !html.includes(INSTANCE_ATTR)) return false
+  if (!defs.length || !html.includes(DOOP_ATTR.instance)) return false
   for (const match of html.matchAll(INSTANCE_MARK)) {
     const def = defs.find((candidate) => candidate.id === match[1])
     if (def && !isDeleted(def) && !isHollow(def) && Number(match[2]) < renderRevOf(def)) return true
@@ -334,7 +325,7 @@ export function placeheldHtml(stored: string, where: string): string {
 }
 
 function holdsReferences(stored: string): boolean {
-  return indexOfAscii(stored, `<${USE_TAG}`) !== -1 || stored.includes(LOST_USE_ATTR)
+  return indexOfAscii(stored, `<${USE_TAG}`) !== -1 || stored.includes(DOOP_ATTR.lostUse)
 }
 
 /** Is there anything for `wakingHtml` to do? A string scan: most frames need nothing. */

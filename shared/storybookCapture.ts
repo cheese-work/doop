@@ -3,9 +3,9 @@
  * the preview, re-rendering it with other args, and capturing what it drew as markup plus the CSS
  * that can apply to it. Spec: .context/specs/storybook-import.md, "Capturing a story".
  *
- * `storybookPage` is handed to a browser whole (puppeteer's or Playwright's `evaluate`), so it
- * must not reach anything outside itself; the server and the CLI drive it the same way. Before the
- * first call, define `globalThis.__name = (f) => f`: tsx annotates nested functions with it.
+ * `storybookPage` is handed to a browser whole (puppeteer's or Playwright's `evaluate`), so it is an
+ * isolated function (.context/CODESTYLE.md#isolated-functions): what it needs from here comes in its
+ * one argument. The server and the CLI drive it the same way.
  */
 
 /** A prop the import can turn into a Doop prop, as the story's argTypes describe it. */
@@ -19,7 +19,7 @@ export interface StoryArgType {
   description?: string
 }
 
-export interface StoryMeta {
+interface StoryMeta {
   storyId: string
   argTypes: StoryArgType[]
   description?: string
@@ -63,8 +63,15 @@ export type StoryAnswer =
 /** The attribute the capture leaves on the live root, for a screenshot of it. */
 export const CAPTURE_ROOT_ATTR = 'data-sb-capture-root'
 
-/** Runs in the story's page. */
-export async function storybookPage(command: StoryCommand): Promise<StoryAnswer> {
+/** @isolated - runs in the story's page. Playwright's `evaluate` passes one argument, so the command
+ *  and the capture root's attribute (`CAPTURE_ROOT_ATTR`) travel together. */
+export async function storybookPage({
+  command,
+  rootAttr,
+}: {
+  command: StoryCommand
+  rootAttr: string
+}): Promise<StoryAnswer> {
   type Preview = {
     storyStoreValue?: {
       loadStory(input: { storyId: string }): Promise<{
@@ -327,8 +334,8 @@ export async function storybookPage(command: StoryCommand): Promise<StoryAnswer>
       if (root) warnings.push('the story draws in a portal outside its root; the portal was captured')
     }
     if (!root) throw new Error('the story drew nothing visible')
-    document.querySelectorAll(`[data-sb-capture-root]`).forEach((el) => el.removeAttribute('data-sb-capture-root'))
-    root.setAttribute('data-sb-capture-root', '')
+    document.querySelectorAll(`[${rootAttr}]`).forEach((el) => el.removeAttribute(rootAttr))
+    root.setAttribute(rootAttr, '')
     const live = [root, ...root.querySelectorAll('*')]
     if (live.some((el) => el.shadowRoot)) warnings.push('it uses shadow DOM, which was captured as its light DOM only')
     if (live.some((el) => el.tagName === 'CANVAS'))
@@ -337,9 +344,9 @@ export async function storybookPage(command: StoryCommand): Promise<StoryAnswer>
     /* -- markup -- */
     const clone = root.cloneNode(true) as Element
     const cloned = [clone, ...clone.querySelectorAll('*')]
-    clone.removeAttribute('data-sb-capture-root')
-    for (const el of clone.querySelectorAll('script, noscript, template, [data-sb-capture-root]')) {
-      if (el.hasAttribute('data-sb-capture-root')) el.removeAttribute('data-sb-capture-root')
+    clone.removeAttribute(rootAttr)
+    for (const el of clone.querySelectorAll(`script, noscript, template, [${rootAttr}]`)) {
+      if (el.hasAttribute(rootAttr)) el.removeAttribute(rootAttr)
       else el.remove()
     }
     const GENERATED_ID = /^(?:radix-|:r|«r|_r_|base-ui-|headlessui-|react-aria|mui-|mantine-|downshift-|chakra-|id-)/
@@ -590,7 +597,7 @@ export async function storybookPage(command: StoryCommand): Promise<StoryAnswer>
       return { kind: 'rendered', ...(error ? { error } : {}) }
     }
     if (command.kind === 'vars') {
-      const at = document.querySelector('[data-sb-capture-root]') ?? storyRoot() ?? document.documentElement
+      const at = document.querySelector(`[${rootAttr}]`) ?? storyRoot() ?? document.documentElement
       const style = getComputedStyle(at)
       return {
         kind: 'vars',

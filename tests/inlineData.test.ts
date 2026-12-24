@@ -20,7 +20,7 @@ vi.mock('../server/db/persist.ts', () => ({
   saveComponent: () => {},
 }))
 
-/* the library itself is tested in fontLibrary.test.ts: here, what reaches it */
+/* the library itself is tested in fontLibrary.server.test.ts: here, what reaches it */
 const added: { scope: unknown; user: { id: string }; fileName: string; size: number }[] = []
 vi.mock('../server/fonts.ts', async (importOriginal) => {
   const real = await importOriginal<typeof import('../server/fonts.ts')>()

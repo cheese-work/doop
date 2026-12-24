@@ -17,6 +17,7 @@ const conclusion = (result: string, workflowCancelled: boolean) => {
     .replace(/always\(\)/g, 'true')
     .replace(/cancelled\(\)/g, String(workflowCancelled))
     .replace(/needs\.test\.result/g, JSON.stringify(result))
+  // oxlint-disable-next-line typescript/no-implied-eval -- evaluates the workflow's own ${{ }} expression to test it
   if (!new Function(`return (${expr})`)()) return 'skipped'
   const cmd = run.replace(/\$\{\{ needs\.test\.result \}\}/g, result)
   return spawnSync('sh', ['-c', cmd]).status === 0 ? 'success' : 'failure'

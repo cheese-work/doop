@@ -14,7 +14,7 @@ type View = { x: number; y: number; zoom: number }
 /** A camera at rest this long ends the gesture (the same window culling waits for, useCulledFrames). */
 export const GESTURE_SETTLE_MS = 150
 /** A frame interval over this is a stall (the canvas perf harness's long frame, scripts/perf). */
-export const STALL_MS = 50
+const STALL_MS = 50
 /** Distinct rows kept; a gesture past this is counted in `overflow`, never stored. */
 export const MAX_ROWS = 64
 const BINS = 191 // 1 ms to 100 ms, 10 ms to 1 s, then one bin for everything slower
@@ -174,7 +174,7 @@ export function createGesturePerf(deps: GesturePerfDeps) {
   }
 }
 
-export type GesturePerf = ReturnType<typeof createGesturePerf>
+type GesturePerf = ReturnType<typeof createGesturePerf>
 
 declare global {
   interface Window {

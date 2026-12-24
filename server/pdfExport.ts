@@ -112,7 +112,7 @@ export async function renderFramePdfPage(frame: Frame): Promise<Uint8Array> {
  * browser page) once the caller has given up.
  */
 export async function mapLimited<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
-  const results = new Array<R>(items.length)
+  const results = Array.from<R>({ length: items.length })
   let next = 0
   let failed = false
   async function worker() {

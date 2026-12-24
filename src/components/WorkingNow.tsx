@@ -27,7 +27,7 @@ export function WorkingNow({ style, className }: { style?: CSSProperties; classN
       {working.map((p) => (
         <div
           key={p.clientId}
-          className="pointer-events-auto flex h-7 max-w-full min-w-0 animate-[chip-in_0.2s_ease] items-center gap-2 rounded-[8px] bg-surface pr-2.5 pl-2 text-[12px] text-ink-soft shadow-ring"
+          className="pointer-events-auto flex h-7 max-w-full min-w-0 animate-[chip-in_0.2s_ease] items-center gap-2 rounded-control bg-surface pr-2.5 pl-2 text-label text-ink-soft shadow-ring"
           title={`${p.name}${p.owner ? ` (${t('canvas.agentOf', { owner: p.owner })})` : ''}: ${p.status}`}
         >
           {p.kind === 'agent' ? (

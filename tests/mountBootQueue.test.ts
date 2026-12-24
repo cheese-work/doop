@@ -39,10 +39,10 @@ describe('mount boot queue', () => {
     finishMountBoot('m1', true)
     await flush()
     expect(granted()).toHaveLength(1 + MOUNT_BOOT_CONCURRENCY)
-    expect(granted()).toEqual(['m1', 'm2', 'm3', 'm4'])
+    expect(granted()).toEqual(['m1', 'm2', 'm3'])
     finishMountBoot('m2', true)
     await flush()
-    expect(hasMountBootSlot('m5')).toBe(true)
+    expect(hasMountBootSlot('m4')).toBe(true)
   })
 
   it('picks the nearest of those waiting, the selection (0) before any', async () => {
@@ -57,7 +57,7 @@ describe('mount boot queue', () => {
     await flush()
     expect(hasMountBootSlot('m2')).toBe(true)
     expect(hasMountBootSlot('m3')).toBe(true)
-    expect(hasMountBootSlot('m4')).toBe(true)
+    expect(hasMountBootSlot('m4')).toBe(false)
     expect(hasMountBootSlot('m5')).toBe(false)
     expect(hasMountBootSlot('m1')).toBe(false)
   })

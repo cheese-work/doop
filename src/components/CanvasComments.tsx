@@ -175,7 +175,7 @@ export function CanvasComments({
         <div
           data-comment-drag
           className={cn(
-            'pointer-events-none absolute z-[8] grid h-[26px] w-[26px] place-items-center rounded-[50%_50%_50%_4px] border-2 border-white text-[13px] text-white shadow-pop',
+            'pointer-events-none absolute z-[8] grid h-[26px] w-[26px] place-items-center rounded-pin border-2 border-white text-body text-white shadow-pop',
             PIN_SCALE,
           )}
           style={{ left: drag.x, top: drag.y, background: colorFor(dragRoot.from) }}
@@ -192,7 +192,7 @@ export function CanvasComments({
         >
           {/* the pin this comment will get, so the point reads before it is posted */}
           <div
-            className="absolute grid h-[26px] w-[26px] -translate-x-1/2 -translate-y-1/2 place-items-center rounded-[50%_50%_50%_4px] border-2 border-white text-[13px] text-white shadow-card animate-[chip-in_0.25s_ease]"
+            className="absolute grid h-[26px] w-[26px] -translate-x-1/2 -translate-y-1/2 place-items-center rounded-pin border-2 border-white text-body text-white shadow-card animate-[chip-in_0.25s_ease]"
             style={{ background: colorFor(getIdentity().name) }}
           >
             <CommentIcon size={14} />

@@ -1,5 +1,5 @@
 import { env } from './env.ts'
-import { ModelAuthError, ModelUnavailableError, type AgentModel } from './agentModel.ts'
+import { ModelAuthError, ModelConfigurationError, ModelUnavailableError, type AgentModel } from './agentModel.ts'
 import type { TurnBlock } from './openaiAgent.ts'
 import { createAsset } from './assets.ts'
 import * as actions from './actions.ts'
@@ -89,7 +89,7 @@ export function resolveImport(spec: string, fromPath: string, paths: Set<string>
 const IMPORT_RE = /import\s[^'"]*?['"]([^'"]+)['"]|from\s+['"]([^'"]+)['"]/g
 
 /** Collect the screen's bounded source closure as prompt-ready sections. */
-export async function collectClosure(
+async function collectClosure(
   conn: GithubConnection,
   screen: RepoScreenRef,
   paths: string[],
@@ -253,7 +253,7 @@ Rules the agents must follow verbatim belong here; keep it under 350 lines. No c
 
 /** Distill the repo's design system into style-guide markdown. Reuses the
  *  same seeding logic as screen closures but aimed at the system files. */
-export async function extractDesignSystem(conn: GithubConnection, paths: string[], model: AgentModel): Promise<string> {
+async function extractDesignSystem(conn: GithubConnection, paths: string[], model: AgentModel): Promise<string> {
   const seeds = [
     'package.json',
     ...paths.filter((p) => !p.includes('node_modules') && /(^|\/)tailwind\.config\.[jt]s$/.test(p)).slice(0, 1),
@@ -352,7 +352,7 @@ const ORIGIN = env.BETTER_AUTH_URL
  *  doop's asset store, so private-repo logos and screenshots render for
  *  every viewer. Unresolvable refs collapse to a transparent pixel rather
  *  than a broken image. */
-export async function resolveRepoAssets(conn: GithubConnection, html: string, pathSet: Set<string>): Promise<string> {
+async function resolveRepoAssets(conn: GithubConnection, html: string, pathSet: Set<string>): Promise<string> {
   const wanted = [...new Set([...html.matchAll(REPO_REF_RE)].map((m) => m[2]!))]
     .filter((p) => pathSet.has(p))
     .slice(0, MAX_TRANSPLANTED_ASSETS)
@@ -428,6 +428,8 @@ function isRepoCard(card: AgentTask): card is RepoCard {
 
 /** Why a card failed, in words a human can act on from the board. */
 function failureReason(err: unknown): string {
+  /* its message is the fix, in words for the person */
+  if (err instanceof ModelConfigurationError) return err.message
   if (err instanceof ModelAuthError)
     return 'The connected model account turned down the request. Reconnect it in Settings, then retry.'
   if (err instanceof ModelUnavailableError)

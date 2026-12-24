@@ -25,7 +25,7 @@ import { Input } from '../components/ui/input'
 import { ShareModal } from '../components/ShareModal'
 import { CreateWorkspaceModal, MoveCanvasModal, UpgradeModal } from '../components/WorkspaceModals'
 import { posthog } from '../lib/posthog'
-import { closeTab, openCanvasTab, pruneTabs, renameTab } from '../lib/desktop'
+import { claimNewCanvas, closeTab, openCanvasTab, pruneTabs, renameTab } from '../lib/desktop'
 import { AvatarStack } from '../components/ui/avatar'
 import { EmptyState } from '../components/ui/empty-state'
 import { Button } from '../components/ui/button'
@@ -155,6 +155,10 @@ export function Home() {
       else showToast(errorMessage(error, t('home.createCanvasFailed')))
     }
   }
+
+  /* ⌘N in the desktop app is the New canvas button; claimed again on every
+     render, so the key files the canvas in the scope on screen */
+  useEffect(() => claimNewCanvas(createCanvas))
 
   /** The composer: a fresh canvas named after the brief, the brief queued as
    *  its first card, and the canvas opened so the drafts stream in on-screen.

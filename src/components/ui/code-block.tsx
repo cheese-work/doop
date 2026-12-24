@@ -19,13 +19,42 @@ const codeBlockVariants = cva('relative rounded-[10px] bg-code font-mono text-co
   defaultVariants: { density: 'default' },
 })
 
+const COPIED_MS = 1500
+
+/* Copies `text` and shows the check for COPIED_MS. A new copy restarts the
+   timer, and once the block unmounts neither the timer nor a clipboard write
+   still in flight touches state: a late update would reach React after the
+   page (or a test's DOM) is gone. */
+function useCopied(): [copied: boolean, copy: (text: string) => void] {
+  const [copied, setCopied] = React.useState(false)
+  const live = React.useRef({ mounted: false, timer: 0 })
+  React.useEffect(() => {
+    const state = live.current
+    state.mounted = true
+    return () => {
+      state.mounted = false
+      window.clearTimeout(state.timer)
+    }
+  }, [])
+  const copy = (text: string) => {
+    navigator.clipboard.writeText(text).then(() => {
+      const state = live.current
+      if (!state.mounted) return
+      setCopied(true)
+      window.clearTimeout(state.timer)
+      state.timer = window.setTimeout(() => setCopied(false), COPIED_MS)
+    }, console.error)
+  }
+  return [copied, copy]
+}
+
 function CodeBlock({
   text,
   density,
   className,
   ...props
 }: Omit<React.ComponentProps<'div'>, 'children'> & VariantProps<typeof codeBlockVariants> & { text: string }) {
-  const [copied, setCopied] = React.useState(false)
+  const [copied, copy] = useCopied()
   const t = useT()
   return (
     <div data-slot="code-block" className={cn(codeBlockVariants({ density, className }))} {...props}>
@@ -37,12 +66,7 @@ function CodeBlock({
           'absolute rounded-[6px] bg-white/[0.08] px-2 py-1 text-caption/3.5 text-code-ink transition-colors hover:bg-white/[0.18]',
           density === 'rail' ? 'right-[5px] top-[5px]' : 'right-2 top-2',
         )}
-        onClick={() => {
-          navigator.clipboard.writeText(text).then(() => {
-            setCopied(true)
-            window.setTimeout(() => setCopied(false), 1500)
-          }, console.error)
-        }}
+        onClick={() => copy(text)}
       >
         {copied ? <CheckIcon size={12} /> : t('ui.copyCode')}
       </button>

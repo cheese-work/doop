@@ -16,7 +16,7 @@ import {
   type MountStackItem,
 } from '../src/lib/neutralMountBridge'
 import { useStore } from '../src/lib/store'
-import { MAX_MOUNT_IFRAMES } from '../src/lib/frameCulling'
+import { MAX_LIVE_MOUNTS } from '../src/lib/frameCulling'
 import {
   MAX_DESKTOP_LIVE_MOUNTS,
   acquireDesktopLiveSlot,
@@ -278,7 +278,7 @@ describe('mount UX regression suite', () => {
 
   it('strictly enforces MAX_DESKTOP_LIVE_MOUNTS (every mount culling keeps) via LRU eviction', () => {
     const n = MAX_DESKTOP_LIVE_MOUNTS
-    expect(n).toBe(MAX_MOUNT_IFRAMES)
+    expect(n).toBe(MAX_LIVE_MOUNTS)
     resetDesktopLiveSlotsForTests()
     for (let i = 1; i <= n; i++) {
       expect(acquireDesktopLiveSlot(`frame-${i}`, true)).toBe(true)
@@ -298,5 +298,17 @@ describe('mount UX regression suite', () => {
     expect(acquireDesktopLiveSlot(`frame-${n + 2}`, true, pinned)).toBe(false)
     expect(desktopLiveSlotCount()).toBe(n)
     expect(hasDesktopLiveSlot(`frame-${n + 2}`)).toBe(false)
+  })
+
+  it('never lets go of the focused frame for another page, however long it has been live (RC-301)', () => {
+    resetDesktopLiveSlotsForTests()
+    useStore.setState({ selectedId: 'focus' })
+    expect(acquireDesktopLiveSlot('focus|/a', true)).toBe(true)
+    for (let i = 0; i < MAX_DESKTOP_LIVE_MOUNTS + 2; i++) {
+      expect(acquireDesktopLiveSlot(`f${i}|/a`, true)).toBe(true)
+      expect(hasDesktopLiveSlot('focus|/a')).toBe(true)
+    }
+    expect(desktopLiveSlotCount()).toBe(MAX_DESKTOP_LIVE_MOUNTS)
+    useStore.setState({ selectedId: null })
   })
 })

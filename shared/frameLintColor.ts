@@ -10,9 +10,9 @@ import Color from 'colorjs.io'
 import type { FactColor, PageFinding } from './frameLint.ts'
 
 /** Colors closer than this, and not equal, are near duplicates. */
-export const NEAR_DUPLICATE_DELTA_E = 3
+const NEAR_DUPLICATE_DELTA_E = 3
 /** Distinct colors compared on one page, most used first. A page with more is cut, and the note says so. */
-export const NEAR_DUPLICATE_COLOR_CAP = 600
+const NEAR_DUPLICATE_COLOR_CAP = 600
 /** ΔE2000 is at least |ΔL*| / 1.75 (the lightness weight S_L is at most 1.75), so a pair this far apart in L* cannot
  *  be under ΔE 3 and is never measured. */
 const L_WINDOW = NEAR_DUPLICATE_DELTA_E * 1.75
