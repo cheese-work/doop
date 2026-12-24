@@ -8,6 +8,7 @@ import { TooltipProvider } from '../src/components/ui/tooltip'
 import { setExportSettings } from '../src/lib/exportSettings'
 import { isFrameExporting } from '../src/lib/frameExport'
 import { useStore } from '../src/lib/store'
+import { actWaitFor } from './support/actWaitFor.ts'
 
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -71,9 +72,9 @@ it('keeps the Export button busy while a PDF renders, across a remount, until it
 
   await act(async () => {
     fail(new Error('network'))
-    await new Promise((resolve) => setTimeout(resolve, 0))
   })
-  expect(isFrameExporting('f')).toBe(false)
+  /* the failed fetch ends the export */
+  await actWaitFor(() => expect(isFrameExporting('f')).toBe(false))
   expect(exportButton().textContent?.trim()).toBe('Export')
   expect(exportButton().disabled).toBe(false)
 })

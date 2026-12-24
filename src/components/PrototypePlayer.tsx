@@ -4,7 +4,15 @@ import { detectMountUrl } from '../lib/neutralMountBridge'
 import { useComposedFrame } from '../lib/frameCompose'
 import type { ElementComment, Frame } from '../../shared/types'
 import { formFactorSize, PIN_SIZE } from '../lib/mountPreview'
-import type { Interaction, ProtoTransition } from '../../shared/prototype'
+import { DOOP_ATTR } from '../../shared/doopAttrs'
+import {
+  defaultOverlay,
+  opensOverlay,
+  overlaySettings,
+  type Interaction,
+  type OverlaySettings,
+  type ProtoTransition,
+} from '../../shared/prototype'
 import { canCommentOpenCanvas, useStore } from '../lib/store'
 import { frameHtmlReady } from '../lib/pages'
 import { showFrames } from '../lib/ws'
@@ -15,22 +23,27 @@ import { Button } from './ui/button'
 import { posthog } from '../lib/posthog'
 import { FRAME_BOOTSTRAP } from '../lib/frameRuntime'
 import { serveAssetRequest } from '../lib/frameAssets'
+import { askFrameWindow, onFrameMessage, postToFrame } from '../lib/frameBridge'
+import type { FrameMessage } from '../frame-runtime/protocol'
 import {
   fitScale,
   historyStep,
   isProtoScaling,
   jumpTargets,
+  overlayPlacement,
   pagerPlace,
   protoHistoryState,
   readProtoHistory,
   readProtoScaling,
   sanitizeInteraction,
+  sanitizeRect,
   saveProtoScaling,
   screenLayout,
   transitionFrames,
   type PagerPlace,
   type ProtoScaling,
   type ScreenLayout,
+  type StageBox,
 } from '../lib/prototypePlayer'
 import { prototypePath } from '../lib/prototype'
 import { IconButton } from './ui/icon-button'
@@ -73,6 +86,10 @@ interface Entry {
   transition: ProtoTransition
   duration: number
   depth: number
+  /** an overlay: where it opens and how it closes */
+  overlay?: OverlaySettings
+  /** an anchored overlay: its top-left in the base screen's design px */
+  anchor?: { x: number; y: number }
 }
 
 /* a navigation in flight: both screens are mounted until it settles */
@@ -288,11 +305,59 @@ export function PrototypePlayer({
     setMove({ from, to, transition: from.transition, duration: from.duration, back: true, ready: false })
   }
 
-  function openOverlay(frameId: string, transition: ProtoTransition, duration: number) {
-    if (!frameById(frameId)) return flash(translate('panels.protoOverlayGone'))
+  /* swap: the new overlay takes the top one's place (or opens, with none
+     up), and the focus the replaced one held moves into it */
+  function openOverlay(i: Interaction, anchor: { x: number; y: number } | undefined, swap = false) {
+    if (!frameById(i.target!)) return flash(translate('panels.protoOverlayGone'))
     /* a comment is placed on the screen under the overlay, never on it */
     setNewComment((pending) => (pending === 'place' ? null : pending))
-    setOverlays([...overlaysRef.current, entryFor(frameId, nextKey(), transition, duration)])
+    const entry: Entry = {
+      ...entryFor(i.target!, nextKey(), i.transition, i.duration),
+      overlay: overlaySettings(i),
+      ...(anchor ? { anchor } : {}),
+    }
+    const below = swap ? overlaysRef.current.slice(0, -1) : overlaysRef.current
+    if (swap && overlaysRef.current.length && screenHasFocus()) focusHandoff.current = true
+    setOverlays([...below, entry])
+  }
+
+  /* The base screen's box on the stage, as its wrapper lays it out: centred,
+     or from the top-left when it is larger than the stage and scrolls (a
+     scroll is not followed: nothing scrolls it while an overlay covers it) */
+  function baseGeometry(): { box: StageBox; scale: number } | null {
+    const frame = frameById(stackRef.current.at(-1)!.frameId)
+    if (!frame || !viewport) return null
+    const layout = screenLayout(sized(frame), screenViewport, scaling)
+    const width = Math.round(layout.width * layout.scale)
+    const height = Math.round(layout.height * layout.scale)
+    const centred = scaling === 'fill' || scaling === 'fit'
+    /* the screen is centred in the room the bars and the side column leave it */
+    const roomW = viewport.w - insets.right
+    const roomH = viewport.h - insets.top - insets.bottom
+    const left = centred ? (roomW - width) / 2 : Math.max(0, (roomW - width) / 2)
+    const top = insets.top + (centred ? (roomH - height) / 2 : Math.max(0, (roomH - height) / 2))
+    return { box: { left, top, width, height }, scale: layout.scale }
+  }
+
+  /* An anchored overlay's top-left in the base screen's design px: the
+     trigger's top-left in the screen that sent it (the base screen, or an
+     overlay), plus the offset. Undefined when it cannot be placed, and the
+     overlay opens centred */
+  function anchorFor(i: Interaction, rawRect: unknown, senderKey: number) {
+    if (!opensOverlay(i.action) || overlaySettings(i).position !== 'anchor') return undefined
+    const rect = sanitizeRect(rawRect)
+    const iframe = wrappers.current.get(senderKey)?.querySelector('iframe')
+    const stageEl = stageRef.current
+    const base = baseGeometry()
+    if (!rect || !iframe || !stageEl || !base || !base.scale) return undefined
+    const r = iframe.getBoundingClientRect()
+    const s = stageEl.getBoundingClientRect()
+    const scale = iframe.offsetWidth ? r.width / iframe.offsetWidth : 1
+    const { offset } = overlaySettings(i)
+    return {
+      x: (r.left - s.left + (rect.x + offset.x) * scale - base.box.left) / base.scale,
+      y: (r.top - s.top + (rect.y + offset.y) * scale - base.box.top) / base.scale,
+    }
   }
 
   function closeOverlay() {
@@ -309,23 +374,26 @@ export function PrototypePlayer({
     if (syncUrl) history.replaceState(protoHistoryState(startFrameId, depth), '', prototypeUrl(startFrameId))
   }
 
-  function run(raw: unknown, press: boolean) {
+  function run(raw: unknown, press: boolean, rect: unknown, senderKey: number) {
     const interaction = sanitizeInteraction(raw)
     if (!interaction) return
     /* any other interaction leaves a held press pending: release checks the
        entry it opened is still on top, so it cannot undo a different screen */
-    perform(interaction)
-    if (!press || (interaction.action !== 'overlay' && interaction.action !== 'navigate')) return
-    const opened = interaction.action === 'overlay' ? overlaysRef.current.at(-1) : stackRef.current.at(-1)
-    if (opened) pressRevert.current = { action: interaction.action, key: opened.key }
+    perform(interaction, anchorFor(interaction, rect, senderKey))
+    const overlay = opensOverlay(interaction.action)
+    if (!press || (!overlay && interaction.action !== 'navigate')) return
+    const opened = overlay ? overlaysRef.current.at(-1) : stackRef.current.at(-1)
+    if (opened) pressRevert.current = { action: overlay ? 'overlay' : 'navigate', key: opened.key }
   }
 
-  function perform(i: Interaction) {
+  function perform(i: Interaction, anchor?: { x: number; y: number }) {
     switch (i.action) {
       case 'navigate':
         return navigate(i.target!, i.transition, i.duration)
       case 'overlay':
-        return openOverlay(i.target!, i.transition, i.duration)
+        return openOverlay(i, anchor)
+      case 'swap-overlay':
+        return openOverlay(i, anchor, true)
       case 'back':
         return back()
       case 'close-overlay':
@@ -428,7 +496,7 @@ export function PrototypePlayer({
       if (e.repeat || e.metaKey || e.ctrlKey) return
       const win = handlers.current.topWindow()
       if (e.key.toLowerCase() === 'c' && !e.altKey && !e.shiftKey && handlers.current.commentKey(win)) return
-      win?.postMessage({ type: 'doop:proto-key', key: e.key, reqId: `key-${e.timeStamp}` }, '*')
+      postToFrame(win, { type: 'doop:proto-key', key: e.key })
     }
     const onUp = () => handlers.current.release()
     window.addEventListener('keydown', onKey, true)
@@ -481,7 +549,7 @@ export function PrototypePlayer({
   }
 
   function flashHotspots() {
-    for (const win of windows.current.values()) win.postMessage({ type: 'doop:proto-hotspots' }, '*')
+    for (const win of windows.current.values()) postToFrame(win, { type: 'doop:proto-hotspots' })
   }
 
   const current = stack.at(-1)!
@@ -530,6 +598,14 @@ export function PrototypePlayer({
   const sized = (frame: Frame) =>
     detectMountUrl(frame.html) ? { ...frame, ...formFactorSize(frame, formFactor) } : frame
   const baseScale = baseFrame ? screenLayout(sized(baseFrame), screenViewport, scaling).scale : 1
+  const baseBox = baseGeometry()?.box ?? { left: 0, top: 0, width: stage.w, height: stage.h }
+  /* an overlay against an edge sits on the part of the screen in view */
+  const visibleBase: StageBox = {
+    left: Math.max(0, baseBox.left),
+    top: Math.max(0, baseBox.top),
+    width: Math.min(stage.w, baseBox.left + baseBox.width) - Math.max(0, baseBox.left),
+    height: Math.min(stage.h, baseBox.top + baseBox.height) - Math.max(0, baseBox.top),
+  }
   /* a screen larger than the player scrolls from its top-left corner, except
      under Fill, which crops it around its centre (clipped, so nothing
      can scroll it, not even focus) */
@@ -554,12 +630,13 @@ export function PrototypePlayer({
       setMountStatus((prev) =>
         prev[key]?.src === src && prev[key]?.state === state ? prev : { ...prev, [key]: { src, state } },
       ),
-    onMessage: (data: { type?: string; interaction?: unknown; press?: boolean }) => {
+    onMessage: (data: FrameMessage) => {
       /* a covered screen is switched off, but an action it sent before the
          switch reached it must not act over the screen on top */
       if (data.type === 'doop:proto-action') {
         /* while a comment is placed the screen is switched off; a tap it took before it heard so is dropped */
-        if (topEntry()?.key === entry.key && newComment !== 'place') run(data.interaction, !!data.press)
+        if (topEntry()?.key === entry.key && newComment !== 'place')
+          run(data.interaction, !!data.press, data.rect, entry.key)
       } else if (data.type === 'doop:proto-release') release()
       /* Escape with the focus in a screen: the same overlay-first path as a
          key pressed on the player itself */
@@ -736,20 +813,54 @@ export function PrototypePlayer({
 
           {(viewport ? overlays : []).map((entry, index) => {
             const frame = frameById(entry.frameId)
-            const scale = frame
-              ? Math.min(baseScale, fitScale(frame, { w: stage.w * OVERLAY_FIT, h: stage.h * OVERLAY_FIT }))
-              : 1
+            const settings = entry.overlay ?? defaultOverlay()
+            /* a centred overlay fits the player; one placed against the
+               screen or its trigger is drawn at the screen's own scale */
+            const scale = !frame
+              ? 1
+              : settings.position === 'center'
+                ? Math.min(baseScale, fitScale(frame, { w: stage.w * OVERLAY_FIT, h: stage.h * OVERLAY_FIT }))
+                : baseScale
+            const size = frame
+              ? { width: Math.round(frame.width * scale), height: Math.round(frame.height * scale) }
+              : { width: 0, height: 0 }
+            const place = frame
+              ? overlayPlacement(
+                  settings.position,
+                  settings.position === 'anchor' ? baseBox : visibleBase,
+                  baseScale,
+                  size,
+                  entry.anchor,
+                )
+              : null
             return (
-              <div key={entry.key} className="absolute inset-0 z-[5] grid place-items-center">
-                <div className="absolute inset-0 bg-black/45" data-proto-scrim="" onClick={closeOverlay} />
+              <div
+                key={entry.key}
+                className={cn('absolute inset-0 z-[5]', !place && 'grid place-items-center')}
+                data-proto-layer=""
+              >
+                {/* behind the overlay, over the rest of the stage: the scrim
+                    when it has a backdrop, else a clear layer, so a click
+                    outside closes it (when it says so) and never reaches the
+                    covered screen */}
+                <div
+                  className={cn('absolute inset-0', settings.backdrop && 'bg-black/45')}
+                  data-proto-scrim=""
+                  data-proto-backdrop={settings.backdrop ? '' : undefined}
+                  onClick={settings.closeOutside ? closeOverlay : undefined}
+                />
                 <div
                   ref={(el) => {
                     if (el) wrappers.current.set(entry.key, el)
                     else wrappers.current.delete(entry.key)
                   }}
-                  className="relative shadow-pop"
+                  className={cn(place ? 'absolute' : 'relative', 'shadow-pop')}
                   data-proto-overlay={entry.frameId}
-                  style={{ opacity: readyOverlays.has(entry.key) ? 1 : 0 }}
+                  data-proto-position={settings.position}
+                  style={{
+                    opacity: readyOverlays.has(entry.key) ? 1 : 0,
+                    ...(place ? { left: place.left, top: place.top } : {}),
+                  }}
                 >
                   <ProtoScreen
                     {...screenProps(entry)}
@@ -1162,9 +1273,7 @@ function screenHasFocus(): boolean {
 }
 
 const KEY_REPLY_MS = 400
-let keyRequests = 0
 
-/** Offer a key to the screen's own key interactions; true when one took it. */
 let switchRequests = 0
 let probeRequests = 0
 
@@ -1176,22 +1285,10 @@ type Rect = { x: number; y: number; width: number; height: number }
 const sameRect = (a: Rect | null | undefined, b: Rect | null) =>
   a === b || (!!a && !!b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height)
 
-function askKey(win: Window, key: string): Promise<boolean> {
-  const reqId = `proto-key-${++keyRequests}`
-  return new Promise((resolve) => {
-    const timer = window.setTimeout(() => done(false), KEY_REPLY_MS)
-    function onMsg(ev: MessageEvent) {
-      const data = ev.data as { type?: string; reqId?: string; handled?: boolean } | null
-      if (ev.source === win && data?.type === 'doop:proto-key-result' && data.reqId === reqId) done(!!data.handled)
-    }
-    function done(handled: boolean) {
-      window.clearTimeout(timer)
-      window.removeEventListener('message', onMsg)
-      resolve(handled)
-    }
-    window.addEventListener('message', onMsg)
-    win.postMessage({ type: 'doop:proto-key', key, reqId }, '*')
-  })
+/** Offer a key to the screen's own key interactions; true when one took it. */
+async function askKey(win: Window, key: string): Promise<boolean> {
+  const reply = await askFrameWindow(win, 'doop:proto-key', { key }, KEY_REPLY_MS)
+  return reply?.handled === true
 }
 
 /** One frame's document inside the player: boots the runtime, renders the
@@ -1220,7 +1317,7 @@ function ProtoScreen({
   register: (key: number, win: Window | null) => void
   onMountState: (key: number, src: string, state: MountLiveState) => void
   onReady: (key: number) => void
-  onMessage: (data: { type?: string; interaction?: unknown; press?: boolean }) => void
+  onMessage: (data: FrameMessage) => void
   /** a mounted screen's preview controls; an overlay has none */
   mount?: {
     mode: PreviewMode
@@ -1262,11 +1359,10 @@ function ProtoScreen({
   useLayoutEffect(() => {
     const key = entry.key
     let first = true
-    function onMsg(ev: MessageEvent) {
-      const win = iframeRef.current?.contentWindow
-      if (!win || ev.source !== win) return
-      const data = ev.data as { type?: string; reqId?: string } | null
-      if (!data?.type) return
+    const screenWindow = () => iframeRef.current?.contentWindow
+    const unsubscribe = onFrameMessage(screenWindow, (data) => {
+      const win = screenWindow()
+      if (!win) return
       if (data.type === 'doop:frame-ready') {
         latest.current.register(key, win)
         setBooted(true)
@@ -1278,9 +1374,13 @@ function ProtoScreen({
         first = false
         setShown(true)
         latest.current.onReady(key)
-      } else if (data.type === 'doop:located' && data.reqId?.startsWith(PIN_REQ)) {
+      } else if (
+        data.type === 'doop:locate-result' &&
+        typeof data.reqId === 'string' &&
+        data.reqId.startsWith(PIN_REQ)
+      ) {
         const id = data.reqId.slice(PIN_REQ.length)
-        const rect = (data as { rect?: Rect | null }).rect ?? null
+        const rect = data.rect ?? null
         setPinRects((prev) => (sameRect(prev[id], rect) && id in prev ? prev : { ...prev, [id]: rect }))
       } else if (data.type === 'doop:probe-result') {
         const picked = data as { hit?: Omit<CommentAnchorHit, 'point'> | null }
@@ -1302,10 +1402,9 @@ function ProtoScreen({
           iframeRef.current?.focus()
         }
       } else latest.current.onMessage(data)
-    }
-    window.addEventListener('message', onMsg)
+    })
     return () => {
-      window.removeEventListener('message', onMsg)
+      unsubscribe()
       latest.current.register(key, null)
     }
   }, [entry.key])
@@ -1319,7 +1418,8 @@ function ProtoScreen({
   /* the store holds the frame's source: the canvas's styles are composed in here */
   const { html } = useComposedFrame(frame?.html ?? '')
   useEffect(() => {
-    if (booted && ready) iframeRef.current?.contentWindow?.postMessage({ type: 'doop:html', html, reqId: 'proto' }, '*')
+    /* every answer counts (see `rendered`), so this one is heard as a message, not awaited */
+    if (booted && ready) postToFrame(iframeRef.current?.contentWindow, { type: 'doop:html', html, reqId: 'proto' })
   }, [booted, ready, html])
 
   useEffect(() => {
@@ -1329,7 +1429,7 @@ function ProtoScreen({
       for (const target of pinTargets.split(',')) {
         const [id, elementId] = target.split(' ')
         const selector = `[data-doop-id="${CSS.escape(elementId!)}"]`
-        win.postMessage({ type: 'doop:locate', selector, reqId: `${PIN_REQ}${id}` }, '*')
+        postToFrame(win, { type: 'doop:locate', selector, reqId: `${PIN_REQ}${id}` })
       }
     }
     locate()
@@ -1350,10 +1450,12 @@ function ProtoScreen({
     const focused = document.activeElement
     const takesFocus = interactive && ((screenHasFocus() && focused !== iframe) || latest.current.takeFocus())
     focusOnSwitch.current = takesFocus ? reqId : null
-    iframe.contentWindow?.postMessage(
-      { type: 'doop:proto', on: interactive, ...(PRESENT_COMMENTS && { pick: picking }), reqId },
-      '*',
-    )
+    postToFrame(iframe.contentWindow, {
+      type: 'doop:proto',
+      on: interactive,
+      ...(PRESENT_COMMENTS && { pick: picking }),
+      reqId,
+    })
   }, [shown, interactive, picking])
 
   /* While a comment is placed the screen takes no keys (Space on a checkbox it kept the focus of would toggle it): it
@@ -1395,7 +1497,7 @@ function ProtoScreen({
         onScreenMessage={(data) => {
           /* the live screen's own prototype actions, once it is ready */
           if (data.type === 'doop:proto-action' || data.type === 'doop:proto-release' || data.type === 'doop:esc')
-            latest.current.onMessage(data)
+            latest.current.onMessage(data as FrameMessage)
         }}
       />
     )
@@ -1420,7 +1522,7 @@ function ProtoScreen({
         ref={iframeRef}
         className="block border-none bg-white"
         title={frame.name}
-        data-doop-proto-frame={frame.id}
+        {...{ [DOOP_ATTR.protoFrame]: frame.id }}
         sandbox="allow-scripts"
         srcDoc={FRAME_BOOTSTRAP}
         style={{ width, height, transform: `scale(${scale})`, transformOrigin: '0 0' }}

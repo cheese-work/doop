@@ -11,11 +11,11 @@ type Box = { id: string; x: number; y: number; width: number; height: number; hi
 const MARGIN = 1
 
 /** A frame narrower than this on screen (px) is not readable live: it shows its preview. */
-export const MIN_LIVE_WIDTH = 160
+const MIN_LIVE_WIDTH = 160
 
 /** At most this many frames hold an iframe at once, nearest the stage centre first.
  *  The selection is extra: it always keeps its iframe. */
-export const MAX_LIVE_FRAMES = 24
+const MAX_LIVE_FRAMES = 24
 
 /** Mount frames that hold a live page at once, whatever the zoom and for whatever reason (RC-301): each costs a WebGL
  *  context, 80 to 150 MB and a share of the main thread. Every other mount shows its picture. */

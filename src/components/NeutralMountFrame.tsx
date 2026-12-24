@@ -29,7 +29,6 @@ import {
   setMountViewportCrop,
   switchMountScreen,
   updateMountInlineTextEdit,
-  type MountBadge,
   type MountBounds,
   type MountInlineEdit,
   type MountNode,
@@ -1712,31 +1711,6 @@ export function NeutralMountFrame({
       )}
     </>
   )
-}
-
-/** The mount's badge icon: sanitized path data drawn as inline SVG, with its label as the tooltip. */
-export function MountBadgeIcon({ badge, size = 12 }: { badge: MountBadge; size?: number }) {
-  return (
-    <span
-      data-testid="mount-badge"
-      title={badge.label}
-      aria-label={badge.label}
-      role="img"
-      className="inline-flex shrink-0 items-center text-ink-faint"
-    >
-      <svg width={size} height={size} viewBox={badge.viewBox} aria-hidden="true">
-        {badge.paths.map((p, i) => (
-          <path key={i} d={p.d} fill={p.fill ?? 'currentColor'} stroke={p.stroke ?? 'none'} />
-        ))}
-      </svg>
-    </span>
-  )
-}
-
-/** The badge of a mounted frame, or nothing. */
-export function MountFrameBadge({ frameId, size }: { frameId: string; size?: number }) {
-  const badge = useStore((s) => s.mountFrames[frameId]?.badge ?? null)
-  return badge ? <MountBadgeIcon badge={badge} size={size} /> : null
 }
 
 export { MountControlBar } from './MountControlBar'

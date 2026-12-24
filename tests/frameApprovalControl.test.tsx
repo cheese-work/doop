@@ -9,6 +9,7 @@ import { ContextMenu, ContextMenuTrigger } from '../src/components/ui/context-me
 import { FrameContextMenu } from '../src/components/FrameContextMenu'
 import { Inspector } from '../src/components/Inspector'
 import { api, ApiError } from '../src/lib/api'
+import { getLocale } from '../src/lib/i18n'
 import { setFramesApproval } from '../src/lib/frameApproval'
 import { useStore } from '../src/lib/store'
 import { useFrameSaves } from '../src/lib/frameSaves'
@@ -88,11 +89,11 @@ it('waits for confirmation, shows attribution on hover or focus, and lets a pers
   expect(save).toHaveBeenCalledWith('f', 'ready_for_dev', 10)
   await act(async () => finish(approved))
   expect(container.textContent).not.toContain('Reviewer')
-  expect(container.textContent).not.toContain(new Date(11).toLocaleString())
+  expect(container.textContent).not.toContain(new Date(11).toLocaleString(getLocale()))
   expect(toggle().getAttribute('aria-checked')).toBe('true')
   await act(async () => toggle().focus())
   expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('Approved by Reviewer')
-  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(new Date(11).toLocaleString())
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(new Date(11).toLocaleString(getLocale()))
   save.mockResolvedValueOnce({ ...approved, updatedAt: 12, approval: null })
   await act(async () => toggle().click())
   expect(save).toHaveBeenLastCalledWith('f', 'draft', 11)
@@ -189,18 +190,20 @@ it('blocks context-menu approval from the first HTML keystroke until the debounc
   type('<h1>Edited</h1>')
   type('<h1>Latest edit</h1>')
   expect(useFrameSaves.getState().pending.f).toBe(1)
-  act(() =>
+  act(() => {
     container
       .querySelector('[data-test-menu]')!
-      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 })),
-  )
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 }))
+  })
   const item = () =>
     [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent === 'Mark ready for dev')!
   expect(item().hasAttribute('data-disabled')).toBe(true)
   expect(toggle().disabled).toBe(true)
   await act(async () => setFramesApproval([frame], 'ready_for_dev'))
   expect(approve).not.toHaveBeenCalled()
-  act(() => vi.advanceTimersByTime(700))
+  act(() => {
+    vi.advanceTimersByTime(700)
+  })
   expect(update).toHaveBeenCalledWith('f', { html: '<h1>Latest edit</h1>' })
   expect(item().hasAttribute('data-disabled')).toBe(true)
   await act(async () => finish({ ...frame, updatedAt: 11, html: '<h1>Latest edit</h1>' }))

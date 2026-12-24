@@ -4,14 +4,14 @@
 
 export const FRAME_LINT_RULESET = 'fl-r1'
 export const FRAME_LINT_MAX_RESPONSE_BYTES = 120_000
-export const ENVELOPE_RESERVE_BYTES = 12_000
+const ENVELOPE_RESERVE_BYTES = 12_000
 export const ROW_MAX_BYTES = 32_000
 export const ROW_BASE_MAX_BYTES = 4_000
 export const WINDOW_SIZE = 24
 export const FRAME_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 export const AFTER_PATTERN = /^\d{1,16}:[A-Za-z0-9_-]{1,64}$/
 
-export const STRING_CAPS = {
+const STRING_CAPS = {
   frame_name: 120,
   message: 200,
   selector: 200,
@@ -20,7 +20,7 @@ export const STRING_CAPS = {
   rule: 64,
 } as const
 
-export const NOT_COVERED = [
+const NOT_COVERED = [
   'hallmark:34',
   'hallmark:40 (CHE-9135)',
   'hallmark:48',
@@ -48,10 +48,10 @@ export const DEFAULT_LIMITS: LintLimits = {
   envelope_reserve_bytes: ENVELOPE_RESERVE_BYTES,
 }
 
-export type FindingLevel = 'error' | 'warn' | 'info'
+type FindingLevel = 'error' | 'warn' | 'info'
 export type RowStatus = 'ok' | 'partial' | 'NOT-RUN'
 export type RowPageRules = 'ok' | 'skipped' | 'NOT-RUN'
-export type PageScope = 'all frames' | 'all frames except skipped' | 'NOT-RUN'
+type PageScope = 'all frames' | 'all frames except skipped' | 'NOT-RUN'
 
 export interface LintFinding {
   rule: string

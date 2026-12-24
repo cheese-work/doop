@@ -105,7 +105,7 @@ describe('throttle proxy (C2)', () => {
       upBitsPerSec: 8_000_000,
     })
     const ws = new WebSocket(`ws://127.0.0.1:${proxy.port}`)
-    cleanups.push(() => void ws.terminate())
+    cleanups.push(() => ws.terminate())
     await new Promise<void>((resolve, reject) => {
       ws.once('open', () => resolve())
       ws.once('error', reject)

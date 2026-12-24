@@ -4,6 +4,7 @@ import { frameHeight, frameWidth, viewX } from './bleed'
 import { isLocked, styleTarget } from './dom'
 import { cssPath, designRect, renderScale } from './geometry'
 import type { Rect } from './types'
+import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 /* Where a dragged layer lands: worked out inside the sandboxed frame, where
    browser layout and hit testing are available. The parent draws the result
@@ -46,7 +47,7 @@ function dropContainer(el: Element | null, source: Element): boolean {
   if (!el || el.namespaceURI !== 'http://www.w3.org/1999/xhtml' || isLocked(el)) return false
   if (el === source || source.contains(el)) return false
   // a group made on the canvas holds layers; other drawings are leaves
-  const drawing = el.getAttribute('data-doop-drawing')
+  const drawing = el.getAttribute(DOOP_ATTR.drawing)
   if (drawing !== null && drawing !== 'group') return false
   if (el.tagName === 'UL' || el.tagName === 'OL') return source.tagName === 'LI'
   if (el.tagName === 'DL') return source.tagName === 'DT' || source.tagName === 'DD'
@@ -96,7 +97,7 @@ function freeform(el: Element, source: Element): boolean {
     return child !== source && !child.contains(source) && NOT_LAYERS.indexOf(child.tagName) === -1
   }) as Element[]
   if (others.some(inFlow)) return false
-  return el === document.body || el.getAttribute('data-doop-drawing') === 'group' || others.length > 0
+  return el === document.body || el.getAttribute(DOOP_ATTR.drawing) === 'group' || others.length > 0
 }
 
 /* the corner an absolute child of the parent is placed from, in design px,

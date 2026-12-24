@@ -41,7 +41,7 @@ function asStory(raw: unknown): StoryCapture | null {
 }
 
 /** The CLI's captures, checked for shape; the server renders nothing for them. */
-export function asCaptures(raw: unknown): ComponentCapture[] | string {
+function asCaptures(raw: unknown): ComponentCapture[] | string {
   if (!Array.isArray(raw)) return 'captures must be a list'
   if (raw.length > MAX_STORYBOOK_COMPONENTS) return `up to ${MAX_STORYBOOK_COMPONENTS} captures a call`
   const out: ComponentCapture[] = []

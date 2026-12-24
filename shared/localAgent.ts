@@ -11,7 +11,7 @@ export const CLAUDE_MODEL_ALIASES = ['default', 'fable', 'opus', 'sonnet', 'haik
 export type ClaudeModelAlias = (typeof CLAUDE_MODEL_ALIASES)[number]
 
 /** A pinned model: shaped like an Anthropic model id. */
-export const CLAUDE_MODEL_ID = /^claude-[a-z0-9][a-z0-9.-]{0,98}$/
+const CLAUDE_MODEL_ID = /^claude-[a-z0-9][a-z0-9.-]{0,98}$/
 
 /** An alias, or a pinned `claude-*` id. */
 export type ClaudeModel = string

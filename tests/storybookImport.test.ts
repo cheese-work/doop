@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 /*
  * A Storybook import through MCP, from the CLI's captures: no browser, the real build, the real
  * component and token writes, the sync bookkeeping. The source table, fonts and assets are played
- * by the test (tests/storybookImportHttp.test.ts covers the table on a real database).
+ * by the test (tests/storybookImport.server.test.ts covers the table on a real database).
  */
 
 vi.mock('../server/db/persist.ts', () => ({

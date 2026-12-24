@@ -2,7 +2,7 @@ import type { CanvasPageInfo } from './types.ts'
 
 /** A page's own canvas colour: a lowercase `#rrggbb`. Unset, the page shows
  *  the viewer's theme paper. */
-export const PAGE_BACKGROUND_RE = /^#[0-9a-f]{6}$/
+const PAGE_BACKGROUND_RE = /^#[0-9a-f]{6}$/
 
 /** The stored form of a typed colour (`#FFF`, `fff`, `#ffffff` all become
  *  `#ffffff`), or null for anything that is not a hex colour. */

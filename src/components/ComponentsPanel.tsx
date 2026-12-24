@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { Fragment, useMemo, useRef, useState } from 'react'
 import { activeComponents, type WireComponentDef } from '../../shared/components'
 import { api, type ComponentLibrary } from '../lib/api'
 import { COMPONENT_DRAG_TYPE, goToMain, placeComponent, removeComponent, renameComponent } from '../lib/components'
@@ -12,6 +12,13 @@ import { ComponentThumb, useTokenStamp } from './ComponentThumb'
 import { LibraryNotices, LibrarySection, LibraryUpgradeFlow, PublishLibraryDialog } from './LibrarySection'
 import { ConfirmDialog } from './ui/alert-dialog'
 import { Button } from './ui/button'
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from './ui/context-menu'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -54,6 +61,16 @@ function ComponentNameInput({ def, onDone }: { def: WireComponentDef; onDone: ()
   )
 }
 
+/** One entry of a component card's menu. The card's "…" button and a right-click
+ *  on the card open the same entries. */
+interface CardAction {
+  id: 'insert' | 'rename' | 'main' | 'publish' | 'pull' | 'delete'
+  label: string
+  danger?: boolean
+  /** a rule above it, setting it apart from the entries before */
+  apart?: boolean
+}
+
 /** The library rail: what this canvas has, what it could turn into components,
  *  and what other canvases offer. */
 export function ComponentsPanel() {
@@ -82,9 +99,7 @@ export function ComponentsPanel() {
   const [picking, setPicking] = useState<ComponentLibrary | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<WireComponentDef | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
-  /* Rename picked from the menu opens the field once the menu has closed, in
-     place of the focus it would hand back to its trigger, which would blur the
-     new field at once */
+  /* Rename was picked from a card's menu, and its field waits for the menu to close */
   const renameFromMenu = useRef(false)
 
   const shown = useMemo(() => {
@@ -106,6 +121,55 @@ export function ComponentsPanel() {
       reason: def ? t('components.libraryWallReasonOne', { name: def.name }) : t('components.libraryWallReason'),
       ...(def ? { only: def.id } : {}),
     })
+  }
+  /* what the signed-in person may do with a component, in menu order */
+  const actionsFor = (def: WireComponentDef): CardAction[] => {
+    const linked = !!def.source?.library
+    const publishable = !def.source && def.rev > 0 && !!status?.canPublish && (status.entitled || !!status.billing)
+    const pullable = !!def.source && (!linked || updates.has(def.id))
+    const entries: (CardAction | false)[] = [
+      canEdit && { id: 'insert', label: t('components.insertInstance') },
+      canEdit && !linked && { id: 'rename', label: t('components.rename') },
+      { id: 'main', label: linked ? t('components.libraryOpen') : t('components.goToMain') },
+      canEdit && publishable && { id: 'publish', label: t('components.libraryPublishOne') },
+      canEdit && pullable && { id: 'pull', label: t('components.pullUpdate') },
+      canEdit && { id: 'delete', label: t('components.deleteComponent'), danger: true, apart: true },
+    ]
+    return entries.filter((entry) => entry !== false)
+  }
+  const run = (def: WireComponentDef, action: CardAction['id']) => {
+    switch (action) {
+      case 'insert':
+        return void placeComponent(def)
+      case 'rename':
+        /* the field opens once the menu has closed (`closeAutoFocus` below) */
+        renameFromMenu.current = true
+        return
+      case 'main':
+        return goToMain(def)
+      case 'publish':
+        return share(def)
+      case 'pull':
+        api
+          .syncComponent(canvasId, def.id)
+          .then(({ updated }) =>
+            useStore
+              .getState()
+              .pushNotice(updated ? t('components.pulled', { name: def.name }) : t('components.upToDate')),
+          )
+          .catch(console.error)
+        return
+      case 'delete':
+        return setConfirmDelete(def)
+    }
+  }
+  /* Rename picked from a menu opens the field in place of the focus the menu
+     would hand back, which would blur the new field at once */
+  const closeAutoFocus = (def: WireComponentDef) => (event: Event) => {
+    if (!renameFromMenu.current) return
+    renameFromMenu.current = false
+    event.preventDefault()
+    setRenaming(def.id)
   }
   const browse = () => {
     setBrowsing(true)
@@ -156,126 +220,93 @@ export function ComponentsPanel() {
             {components?.length ? t('components.noMatch') : t('components.empty')}
           </p>
         )}
-        {shown.map((def) => (
-          <article key={def.id} className="flex flex-col gap-1.5" data-component-card={def.name}>
-            {/* the card is picked up and dropped onto the canvas; the menu holds the rest */}
-            <div
-              draggable={canEdit && renaming !== def.id}
-              aria-label={canEdit ? t('components.dragHint', { name: def.name }) : def.name}
-              className={cn('flex w-full flex-col gap-1.5 text-left', canEdit && 'cursor-grab active:cursor-grabbing')}
-              onDragStart={(event) => {
-                event.dataTransfer.setData(COMPONENT_DRAG_TYPE, def.id)
-                event.dataTransfer.effectAllowed = 'copy'
-              }}
-            >
-              <ComponentThumb
-                title={t('components.previewTitle', { name: def.name })}
-                sheetKey={`${def.id}:${def.rev}:${tokenStamp}`}
-                load={() => api.componentPreview(canvasId, def.id)}
-              />
-              <span className="flex min-w-0 items-center gap-1.5 text-body text-ink">
-                {def.source?.library ? (
-                  <BookOpenIcon
-                    size="rail"
-                    className="flex-none text-brand"
-                    aria-label={t('components.libraryLinked')}
-                  />
-                ) : (
-                  <ComponentIcon size="rail" className="flex-none text-brand" />
-                )}
-                {renaming === def.id ? (
-                  <ComponentNameInput def={def} onDone={() => setRenaming(null)} />
-                ) : (
-                  <span
-                    className="truncate"
-                    onDoubleClick={canEdit && !def.source?.library ? () => setRenaming(def.id) : undefined}
-                  >
-                    {def.name}
-                  </span>
-                )}
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <IconButton
-                      size="sm"
-                      className="ml-auto flex-none"
-                      aria-label={t('components.moreActions', { name: def.name })}
-                      data-component-menu
-                    >
-                      <MoreHorizontalIcon size="rail" aria-hidden />
-                    </IconButton>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent
-                    align="end"
-                    width="md"
-                    onCloseAutoFocus={(event) => {
-                      if (!renameFromMenu.current) return
-                      renameFromMenu.current = false
-                      event.preventDefault()
-                      setRenaming(def.id)
+        {shown.map((def) => {
+          const actions = actionsFor(def)
+          return (
+            <ContextMenu key={def.id}>
+              <ContextMenuTrigger asChild disabled={renaming === def.id}>
+                <article className="flex flex-col gap-1.5" data-component-card={def.name}>
+                  {/* the card is picked up and dropped onto the canvas; the menu holds the rest */}
+                  <div
+                    draggable={canEdit && renaming !== def.id}
+                    aria-label={canEdit ? t('components.dragHint', { name: def.name }) : def.name}
+                    className={cn(
+                      'flex w-full flex-col gap-1.5 text-left',
+                      canEdit && 'cursor-grab active:cursor-grabbing',
+                    )}
+                    onDragStart={(event) => {
+                      event.dataTransfer.setData(COMPONENT_DRAG_TYPE, def.id)
+                      event.dataTransfer.effectAllowed = 'copy'
                     }}
                   >
-                    {canEdit && (
-                      <DropdownMenuItem onSelect={() => void placeComponent(def)}>
-                        {t('components.insertInstance')}
-                      </DropdownMenuItem>
-                    )}
-                    {canEdit && !def.source?.library && (
-                      <DropdownMenuItem
-                        onSelect={() => {
-                          renameFromMenu.current = true
-                        }}
-                      >
-                        {t('components.rename')}
-                      </DropdownMenuItem>
-                    )}
-                    <DropdownMenuItem onSelect={() => goToMain(def)}>
-                      {def.source?.library ? t('components.libraryOpen') : t('components.goToMain')}
-                    </DropdownMenuItem>
-                    {canEdit &&
-                      !def.source &&
-                      def.rev > 0 &&
-                      status?.canPublish &&
-                      (status.entitled || status.billing) && (
-                        <DropdownMenuItem onSelect={() => share(def)}>
-                          {t('components.libraryPublishOne')}
-                        </DropdownMenuItem>
+                    <ComponentThumb
+                      title={t('components.previewTitle', { name: def.name })}
+                      sheetKey={`${def.id}:${def.rev}:${tokenStamp}`}
+                      load={() => api.componentPreview(canvasId, def.id)}
+                    />
+                    <span className="flex min-w-0 items-center gap-1.5 text-body text-ink">
+                      {def.source?.library ? (
+                        <BookOpenIcon
+                          size="rail"
+                          className="flex-none text-brand"
+                          aria-label={t('components.libraryLinked')}
+                        />
+                      ) : (
+                        <ComponentIcon size="rail" className="flex-none text-brand" />
                       )}
-                    {canEdit && def.source && (!def.source.library || updates.has(def.id)) && (
-                      <DropdownMenuItem
-                        onSelect={() => {
-                          api
-                            .syncComponent(canvasId, def.id)
-                            .then(({ updated }) =>
-                              useStore
-                                .getState()
-                                .pushNotice(
-                                  updated ? t('components.pulled', { name: def.name }) : t('components.upToDate'),
-                                ),
-                            )
-                            .catch(console.error)
-                        }}
-                      >
-                        {t('components.pullUpdate')}
-                      </DropdownMenuItem>
-                    )}
-                    {canEdit && (
-                      <>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          className="text-accent-ink data-[highlighted]:text-accent-ink"
-                          onSelect={() => setConfirmDelete(def)}
+                      {renaming === def.id ? (
+                        <ComponentNameInput def={def} onDone={() => setRenaming(null)} />
+                      ) : (
+                        <span
+                          className="truncate"
+                          onDoubleClick={canEdit && !def.source?.library ? () => setRenaming(def.id) : undefined}
                         >
-                          {t('components.deleteComponent')}
-                        </DropdownMenuItem>
-                      </>
-                    )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </span>
-            </div>
-            {def.description && <p className="line-clamp-2 text-caption text-ink-soft">{def.description}</p>}
-          </article>
-        ))}
+                          {def.name}
+                        </span>
+                      )}
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <IconButton
+                            size="sm"
+                            className="ml-auto flex-none"
+                            aria-label={t('components.moreActions', { name: def.name })}
+                            data-component-menu
+                          >
+                            <MoreHorizontalIcon size="rail" aria-hidden />
+                          </IconButton>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" width="md" onCloseAutoFocus={closeAutoFocus(def)}>
+                          {actions.map((action) => (
+                            <Fragment key={action.id}>
+                              {action.apart && <DropdownMenuSeparator />}
+                              <DropdownMenuItem
+                                tone={action.danger ? 'danger' : 'default'}
+                                onSelect={() => run(def, action.id)}
+                              >
+                                {action.label}
+                              </DropdownMenuItem>
+                            </Fragment>
+                          ))}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </span>
+                  </div>
+                  {def.description && <p className="line-clamp-2 text-caption text-ink-soft">{def.description}</p>}
+                </article>
+              </ContextMenuTrigger>
+              <ContextMenuContent onCloseAutoFocus={closeAutoFocus(def)} data-component-context-menu={def.name}>
+                {actions.map((action) => (
+                  <Fragment key={action.id}>
+                    {action.apart && <ContextMenuSeparator />}
+                    <ContextMenuItem tone={action.danger ? 'danger' : 'default'} onSelect={() => run(def, action.id)}>
+                      {action.label}
+                    </ContextMenuItem>
+                  </Fragment>
+                ))}
+              </ContextMenuContent>
+            </ContextMenu>
+          )
+        })}
         <LibrarySection
           canvasId={canvasId}
           canEdit={canEdit}

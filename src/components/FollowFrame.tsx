@@ -2,6 +2,7 @@ import { useStore } from '../lib/store'
 import { agentFollowFrame, followedAgent, followedLeader } from '../lib/follow'
 import { AgentIcon } from './AgentIcon'
 import { XIcon } from './ui/icons'
+import { Pressable } from './ui/pressable'
 import { useT } from '../lib/i18n'
 
 /** Figma-style "you are following X": a border in the leader's colour around
@@ -22,11 +23,11 @@ export function FollowFrame() {
   if (!leader) return null
   return (
     <div
-      className="pointer-events-none absolute inset-0 z-[34] animate-[chip-in_0.2s_ease] rounded-[3px] border-[3px]"
+      className="pointer-events-none absolute inset-0 z-[34] animate-[chip-in_0.2s_ease] rounded-tag border-[3px]"
       style={{ borderColor: leader.color }}
     >
       <div
-        className="pointer-events-auto absolute left-1/2 top-[calc(var(--chrome-top,0px)+7px)] flex -translate-x-1/2 items-center gap-2 rounded-full py-1.5 pr-2 pl-3.5 text-[12.5px] font-medium text-white shadow-pop"
+        className="pointer-events-auto absolute left-1/2 top-[calc(var(--chrome-top,0px)+7px)] flex -translate-x-1/2 items-center gap-2 rounded-full py-1.5 pr-2 pl-3.5 text-body font-medium text-white shadow-pop"
         style={{ background: leader.color }}
       >
         <span>
@@ -39,15 +40,16 @@ export function FollowFrame() {
           {leader.name}
           {waiting && <span className="font-normal opacity-80"> · {t('canvas.followIdle')}</span>}
         </span>
-        <button
-          type="button"
+        <Pressable
+          layout="inline"
+          focus="ring"
           className="grid size-[18px] place-items-center rounded-full bg-white/25 hover:bg-white/40"
           aria-label={t('canvas.stopFollowing', { name: leader.name })}
           title={t('canvas.stopFollowingEsc')}
           onClick={() => stop(null)}
         >
           <XIcon size={11} />
-        </button>
+        </Pressable>
       </div>
     </div>
   )

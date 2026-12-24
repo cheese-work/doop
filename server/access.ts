@@ -40,7 +40,7 @@ export function canvasRole(userId: string | undefined, canvas: Canvas): CanvasRo
 /** The level the canvas's share link grants right now: what its owner set,
  *  unless its workspace has switched link sharing off, which closes every
  *  link in it whatever was stored. */
-export function sharedLinkLevel(canvas: Canvas): 'view' | 'comment' | 'edit' | null {
+function sharedLinkLevel(canvas: Canvas): 'view' | 'comment' | 'edit' | null {
   if (!linkSharingAllowed(canvas.workspaceId)) return null
   const link = canvas.linkAccess
   return link === 'view' || link === 'comment' || link === 'edit' ? link : null

@@ -6,7 +6,7 @@ export const GITHUB_REPO_URL = 'https://github.com/kgoedecke/doop'
 
 const STORAGE_KEY = 'doop:github-star'
 /** Distinct days of use before the card is offered. */
-export const STAR_MIN_ACTIVE_DAYS = 3
+const STAR_MIN_ACTIVE_DAYS = 3
 /** How long "Later" keeps the card away. */
 export const STAR_SNOOZE_MS = 30 * 24 * 60 * 60 * 1000
 /* only the newest days matter, so the list cannot grow without bound */

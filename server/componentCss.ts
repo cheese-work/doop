@@ -1,10 +1,7 @@
 import { serializeOuter, type DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { parse } from './workBudget.ts'
 import { elementIs } from './parse5Select.ts'
-import { CSS_ATTR, DETACHED_CSS_ATTR, HEAD_ATTR, INSTANCE_ATTR, SOURCE_CSS_ATTR } from '../shared/components.ts'
-import { TOKEN_BLOCK_ATTR } from '../shared/designTokens.ts'
-import { FONT_BLOCK_ATTR } from '../shared/fonts.ts'
-import { WEB_FONT_LINK_ATTR } from '../shared/webFonts.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 /**
  * What a main element takes along from its frame: the rules it uses, scoped so
@@ -369,7 +366,7 @@ const TRAILING_PSEUDO_ELEMENT = /(::[\w-]+(?:\([^)]*\))?|:(?:before|after|first-
 /** Scoped by its subject: the element it styles has to be an instance or inside one, while what
  *  the selector says about that element's ancestors is left as written (`html.dark`, a theme
  *  attribute, a state on the instance root). Specificity stays the selector's own. */
-export function scopeSubject(selector: string, scope: string): string {
+function scopeSubject(selector: string, scope: string): string {
   const pseudo = TRAILING_PSEUDO_ELEMENT.exec(selector)?.[0] ?? ''
   const base = selector.slice(0, selector.length - pseudo.length).trim()
   return `:is(${base || '*'}):where(${scope}, ${scope} *)${pseudo}`
@@ -464,7 +461,7 @@ function withoutTheme(compound: string): string {
 }
 
 /** A selector scoped to the instance root: at or below it, its pseudo-classes left in place. */
-export function scopeSelector(selector: string, scope: string, prefix = ''): string {
+function scopeSelector(selector: string, scope: string, prefix = ''): string {
   const where = `:where(${scope})`
   const lead = /^(\*|[a-zA-Z][\w-]*)?((?:[.#](?:[\w\u0080-\uffff-]|\\.)+|\[[^\]]*\])*)/.exec(selector)?.[0] ?? ''
   const before = prefix ? `${prefix} ` : ''
@@ -517,7 +514,7 @@ function tokensOf(root: Element, isNested: (el: Element) => boolean): Omit<Subtr
   return { own, nested }
 }
 
-const isInstanceRoot = (el: Element) => el.attrs.some((attr) => attr.name === INSTANCE_ATTR)
+const isInstanceRoot = (el: Element) => el.attrs.some((attr) => attr.name === DOOP_ATTR.instance)
 
 function mainTokens(root: Element, variantAttrs: string[]): SubtreeTokens {
   const tokens = tokensOf(root, isInstanceRoot)
@@ -580,10 +577,10 @@ export function unmatchedSelectors(sheet: string, root: Element, variantAttrs: s
 export function componentSourceCss(html: string): Map<string, string> {
   const sources = new Map<string, string[]>()
   /* most frames hold no main made from css: no second parse for them */
-  if (!html.includes(SOURCE_CSS_ATTR)) return new Map()
+  if (!html.includes(DOOP_ATTR.componentSource)) return new Map()
   walkElements(parse(html), (el) => {
     if (el.tagName !== 'style') return
-    const id = el.attrs.find((attr) => attr.name === SOURCE_CSS_ATTR)?.value
+    const id = el.attrs.find((attr) => attr.name === DOOP_ATTR.componentSource)?.value
     const text = el.childNodes[0]
     if (id) sources.set(id, [...(sources.get(id) ?? []), text && 'value' in text ? text.value : ''])
   })
@@ -605,7 +602,13 @@ function cssVarsIn(text: string): string[] {
 /* blocks the server writes into every frame after the components pass: not a design's own rules,
    and reading them back would freeze a token's value into a component and bump it on the next save */
 /* a component's source block is that component's own CSS (`componentSourceCss`), not the page's */
-const MANAGED_STYLE_ATTRS = new Set([CSS_ATTR, DETACHED_CSS_ATTR, TOKEN_BLOCK_ATTR, FONT_BLOCK_ATTR, SOURCE_CSS_ATTR])
+const MANAGED_STYLE_ATTRS = new Set<string>([
+  DOOP_ATTR.componentCss,
+  DOOP_ATTR.detachedCss,
+  DOOP_ATTR.tokens,
+  DOOP_ATTR.fonts,
+  DOOP_ATTR.componentSource,
+])
 
 /** Everything in a frame's own stylesheets (never another component's copy, nor a managed block). */
 export function frameStylesheets(html: string): string {
@@ -627,7 +630,7 @@ export function frameHeadTags(html: string): string[] {
   const doc = parse(html)
   const tags: string[] = []
   walkElements(doc, (el) => {
-    if (el.attrs.some((attr) => attr.name === HEAD_ATTR || attr.name === WEB_FONT_LINK_ATTR)) return
+    if (el.attrs.some((attr) => attr.name === DOOP_ATTR.componentHead || attr.name === DOOP_ATTR.webfonts)) return
     const attrOf = (name: string) => el.attrs.find((attr) => attr.name === name)?.value
     if (el.tagName === 'link' && attrOf('rel')?.toLowerCase() === 'stylesheet' && attrOf('href'))
       tags.push(serializeOuter(el))
@@ -654,7 +657,7 @@ export function extractComponentCss(
   variantAttrs: string[] = [],
   own?: string,
 ): ExtractedCss {
-  const scope = `[${INSTANCE_ATTR}="${componentId}"]`
+  const scope = `[${DOOP_ATTR.instance}="${componentId}"]`
   const tokens = mainTokens(root, variantAttrs)
   const pageNodes = parseCss(sheet)
   const ownNodes = own === undefined ? [] : parseCss(own)

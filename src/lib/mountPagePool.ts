@@ -4,7 +4,7 @@ import { MAX_LIVE_MOUNTS } from './frameCulling'
 
 type Movable = Element & { moveBefore(node: Node, child: Node | null): void }
 
-export const canKeepMountPages = () => typeof Element !== 'undefined' && 'moveBefore' in Element.prototype
+const canKeepMountPages = () => typeof Element !== 'undefined' && 'moveBefore' in Element.prototype
 
 /** Pages with the same key serve each other: the page URL without its screen. Null: no screen to switch. */
 export function mountPageKey(src: string): string | null {

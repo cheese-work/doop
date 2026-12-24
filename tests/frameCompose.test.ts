@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CSS_ATTR, HEAD_ATTR } from '../shared/components.ts'
-import { TOKEN_BLOCK_ATTR, tokensCss, withTokenBlock, type DesignToken } from '../shared/designTokens.ts'
+import { tokensCss, withTokenBlock, type DesignToken } from '../shared/designTokens.ts'
 import {
   componentClosure,
   composeFrame,
@@ -11,6 +10,7 @@ import {
   type FrameResources,
   type SharedComponent,
 } from '../shared/frameCompose.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 /**
  * A frame's stored HTML is its source; the canvas's component stylesheets, the
@@ -72,30 +72,34 @@ describe('composeFrameHtml', () => {
   it('puts the token block first in the head and the component stylesheets last', () => {
     const composed = composeFrameHtml(DOCUMENTS.full, RESOURCES)
     const head = composed.slice(composed.indexOf('<head>'), composed.indexOf('</head>'))
-    expect(head.startsWith(`<head><style ${TOKEN_BLOCK_ATTR}>`)).toBe(true)
-    expect(head.endsWith(`<style ${CSS_ATTR}="ccard">\n${CARD.css}\n</style>\n`)).toBe(true)
+    expect(head.startsWith(`<head><style ${DOOP_ATTR.tokens}>`)).toBe(true)
+    expect(head.endsWith(`<style ${DOOP_ATTR.componentCss}="ccard">\n${CARD.css}\n</style>\n`)).toBe(true)
     /* the frame's own sheet sits between them: the cascade order of a written frame */
-    expect(head.indexOf('body{color:var(--ink)}')).toBeGreaterThan(head.indexOf(TOKEN_BLOCK_ATTR))
-    expect(head.indexOf('body{color:var(--ink)}')).toBeLessThan(head.indexOf(CSS_ATTR))
+    expect(head.indexOf('body{color:var(--ink)}')).toBeGreaterThan(head.indexOf(DOOP_ATTR.tokens))
+    expect(head.indexOf('body{color:var(--ink)}')).toBeLessThan(head.indexOf(DOOP_ATTR.componentCss))
   })
 
   it('carries the tokens its components name, and only the tokens it names', () => {
     const composed = composeFrameHtml(DOCUMENTS.bodyOnly, RESOURCES)
     /* the frame names no token itself: --ink comes through the button's rules */
-    expect(composed).toContain(`<style ${TOKEN_BLOCK_ATTR}>${tokensCss([TOKENS[0]!])}</style>`)
+    expect(composed).toContain(`<style ${DOOP_ATTR.tokens}>${tokensCss([TOKENS[0]!])}</style>`)
     expect(composed).not.toContain('--unused')
   })
 
   it('brings a nested component along, dependencies first, with the head tags it relies on', () => {
     const composed = composeFrameHtml(DOCUMENTS.full, RESOURCES)
-    expect(composed.indexOf(`${CSS_ATTR}="cbutton"`)).toBeGreaterThan(-1)
-    expect(composed.indexOf(`${CSS_ATTR}="cbutton"`)).toBeLessThan(composed.indexOf(`${CSS_ATTR}="ccard"`))
-    expect(composed).toContain(`<link ${HEAD_ATTR} rel="stylesheet" href="https://fonts.example/inter.css">`)
+    expect(composed.indexOf(`${DOOP_ATTR.componentCss}="cbutton"`)).toBeGreaterThan(-1)
+    expect(composed.indexOf(`${DOOP_ATTR.componentCss}="cbutton"`)).toBeLessThan(
+      composed.indexOf(`${DOOP_ATTR.componentCss}="ccard"`),
+    )
+    expect(composed).toContain(
+      `<link ${DOOP_ATTR.componentHead} rel="stylesheet" href="https://fonts.example/inter.css">`,
+    )
   })
 
   it('does not repeat a head tag the frame has of its own', () => {
     const own = DOCUMENTS.full.replace('<title>t</title>', CARD.head[0]!)
-    expect(composeFrameHtml(own, RESOURCES)).not.toContain(HEAD_ATTR)
+    expect(composeFrameHtml(own, RESOURCES)).not.toContain(DOOP_ATTR.componentHead)
   })
 
   it('leaves a document that uses nothing shared exactly as it is', () => {
@@ -124,22 +128,22 @@ describe('composeFrameHtml', () => {
     expect(composed).not.toContain('hotpink')
     expect(composed).not.toContain('.old{}')
     expect(composed).not.toContain('tailwindcss')
-    expect(composed.match(new RegExp(TOKEN_BLOCK_ATTR, 'g'))).toHaveLength(1)
-    expect(composed.match(new RegExp(`${CSS_ATTR}="cbutton"`, 'g'))).toHaveLength(1)
+    expect(composed.match(new RegExp(DOOP_ATTR.tokens, 'g'))).toHaveLength(1)
+    expect(composed.match(new RegExp(`${DOOP_ATTR.componentCss}="cbutton"`, 'g'))).toHaveLength(1)
   })
 
   it('drops the blocks of a component the document no longer uses', () => {
     const fat = composeFrameHtml(DOCUMENTS.full, RESOURCES)
     const without = fat.replace(instance('ccard'), '<p>plain</p>')
     const composed = composeFrameHtml(without, RESOURCES)
-    expect(composed).not.toContain(CSS_ATTR)
-    expect(composed).not.toContain(HEAD_ATTR)
+    expect(composed).not.toContain(DOOP_ATTR.componentCss)
+    expect(composed).not.toContain(DOOP_ATTR.componentHead)
   })
 
   it('still supplies the stylesheet of a deleted component: its instances keep their look', () => {
     const deleted = { ...BUTTON, status: 'deleted' as const }
     const composed = composeFrameHtml(DOCUMENTS.bodyOnly, { ...RESOURCES, components: [deleted, CARD] })
-    expect(composed).toContain(`<style ${CSS_ATTR}="cbutton">`)
+    expect(composed).toContain(`<style ${DOOP_ATTR.componentCss}="cbutton">`)
   })
 
   it('a streaming document gets nothing until its top has settled', () => {
@@ -150,6 +154,14 @@ describe('composeFrameHtml', () => {
     const settled = `<!doctype html><html><head><title>t</title></head><body>${instance('cbutton')}`
     expect(composeFrameHtml(settled, RESOURCES, { partial: true })).toBe(asWritten(settled, RESOURCES))
   })
+
+  it.each(['<!doctype html><html>', '<!-- hero -->\n<html>', '<!-- hero <p>', '<html lang="en"><p>'])(
+    'a stream that may still be a document waits: %s',
+    (start) => {
+      const html = `${start}${instance('cbutton')}`
+      expect(composeFrameHtml(html, RESOURCES, { partial: true })).toBe(html)
+    },
+  )
 })
 
 describe('stripSharedBlocks', () => {
@@ -157,9 +169,9 @@ describe('stripSharedBlocks', () => {
     /* a stored source is what a write leaves: the first strip of its composition */
     const source = sourceOf(composeFrameHtml(html, RESOURCES), RESOURCES.components)
     expect(sourceOf(composeFrameHtml(source, RESOURCES), RESOURCES.components)).toBe(source)
-    expect(source).not.toContain(TOKEN_BLOCK_ATTR)
-    expect(source).not.toContain(CSS_ATTR)
-    expect(source).not.toContain(HEAD_ATTR)
+    expect(source).not.toContain(DOOP_ATTR.tokens)
+    expect(source).not.toContain(DOOP_ATTR.componentCss)
+    expect(source).not.toContain(DOOP_ATTR.componentHead)
   })
 
   it.each(['full', 'headOnly', 'plain'] as const)('is exact for a document with a head: %s', (name) => {
@@ -171,7 +183,7 @@ describe('stripSharedBlocks', () => {
     const tokensOnly: FrameResources = { ...RESOURCES, components: [] }
     for (const html of ['<p style="color:var(--ink)">x</p>', '<!doctype html><p style="color:var(--ink)">x</p>']) {
       const composed = composeFrameHtml(html, tokensOnly)
-      expect(composed).toContain(TOKEN_BLOCK_ATTR)
+      expect(composed).toContain(DOOP_ATTR.tokens)
       expect(stripSharedBlocks(composed)).toBe(html)
     }
   })
@@ -181,7 +193,7 @@ describe('stripSharedBlocks', () => {
       '<!doctype html>\n<html><head><style data-doop-tokens="">:root{--ink:#111}</style>' +
       '<link data-doop-component-head="" rel="stylesheet" href="https://fonts.example/inter.css">\n' +
       '<script data-doop-component-head="" src="https://cdn.tailwindcss.com"></script>\n' +
-      `<style ${CSS_ATTR}="cbutton">\n.x{}\n</style>\n</head><body>${instance('cbutton')}</body></html>`
+      `<style ${DOOP_ATTR.componentCss}="cbutton">\n.x{}\n</style>\n</head><body>${instance('cbutton')}</body></html>`
     expect(stripSharedBlocks(serialized)).toBe(
       `<!doctype html>\n<html><head></head><body>${instance('cbutton')}</body></html>`,
     )
@@ -206,19 +218,19 @@ describe('a hollow component', () => {
      instance's frame holds is the only one, so it stays in the frame */
   const hollow = component('chollow', { template: '', css: '' })
   const resources: FrameResources = { ...RESOURCES, components: [hollow, BUTTON] }
-  const kept = `<style ${CSS_ATTR}="chollow">\n.kept{}\n</style>\n`
+  const kept = `<style ${DOOP_ATTR.componentCss}="chollow">\n.kept{}\n</style>\n`
   const html = `<head>${kept}</head><body>${instance('chollow')}${instance('cbutton')}</body>`
 
   it('keeps its stylesheet in the source', () => {
     const source = sourceOf(composeFrameHtml(html, resources), resources.components)
     expect(source).toContain(kept)
-    expect(source).not.toContain(`${CSS_ATTR}="cbutton"`)
+    expect(source).not.toContain(`${DOOP_ATTR.componentCss}="cbutton"`)
   })
 
   it('composes with the stylesheet it has, beside the others', () => {
     const composed = composeFrameHtml(html, resources)
     expect(composed).toContain(kept)
-    expect(composed).toContain(`${CSS_ATTR}="cbutton"`)
+    expect(composed).toContain(`${DOOP_ATTR.componentCss}="cbutton"`)
     expect(composeFrameHtml(composed, resources)).toBe(composed)
   })
 })
