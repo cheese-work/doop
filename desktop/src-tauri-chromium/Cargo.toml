@@ -27,8 +27,8 @@ path = "../src-tauri/src/main.rs"
 tauri-build = { version = "=3.0.0-alpha.4", features = [] }
 
 [dependencies]
-tauri = { version = "=3.0.0-alpha.5", features = [] }
-tauri-runtime-cef = "=3.0.0-alpha.6"
+tauri = { version = "=3.0.0-alpha.6", features = [] }
+tauri-runtime-cef = "=3.0.0-alpha.7"
 tauri-plugin-opener = "=3.0.0-alpha.3"
 tauri-plugin-deep-link = "=3.0.0-alpha.3"
 tauri-plugin-single-instance = { version = "=3.0.0-alpha.3", features = ["deep-link"] }
