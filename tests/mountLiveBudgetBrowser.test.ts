@@ -67,6 +67,30 @@ describe.skipIf(!findBrowserPath())('RC-301 live page budget', () => {
     expect((await watchPaint(page, 500)).blankIds).toEqual([])
   }, 60_000)
 
+  it('an edit previewed on a page is there again once the page was closed and reopened', async () => {
+    const title = () =>
+      page.evaluate(() => {
+        const f = document.querySelector<HTMLIFrameElement>('[data-mount-surface="Home"] iframe')
+        return f?.contentDocument?.getElementById('title')?.style.padding ?? null
+      })
+    const live = (id: string) =>
+      page.waitForFunction(
+        (id) => window.canvasPageHarness.readyMounts().includes(id) && !!window.canvasPageHarness.mountNodes(id).length,
+        {},
+        id,
+      )
+    await focus(page, 'Home', 0.5)
+    await clickMount(page, 'Home')
+    await live('Home')
+    await page.evaluate(() => window.canvasPageHarness.setProp('Home', 'title', 'padding', 21))
+    await expect.poll(title).toBe('21px')
+    for (const id of ['HomeConnecting', 'Onboarding']) await clickMount(page, id)
+    await page.waitForFunction(() => !document.querySelector('[data-mount-surface="Home"] iframe'))
+    await clickMount(page, 'Home')
+    await live('Home')
+    await expect.poll(title).toBe('21px')
+  }, 60_000)
+
   it('a Hand click on a picture brings its live page, and the next click reaches it', async () => {
     await focus(page, 'Home', 0.5)
     await page.keyboard.press('h')
