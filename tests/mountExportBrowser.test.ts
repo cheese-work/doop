@@ -52,4 +52,18 @@ describe.skipIf(!findBrowserPath())('RC-448 exporting a mount from the canvas', 
     await page.waitForFunction(() => document.body.innerText.includes('did not answer'))
     expect(await page.evaluate(() => (window as unknown as { downloads: string[] }).downloads)).toEqual([])
   }, 60_000)
+
+  it('zips every frame of the page, waking each resting mount in turn', async () => {
+    await show('boot=300&sized')
+    await settled(page)
+    await page.locator('button ::-p-text(Export)').click()
+    await page.locator('[role="dialog"] ::-p-text(PNG \\(ZIP\\))').click()
+    await page.locator('[role="dialog"] ::-p-text(Download ZIP)').click()
+    await page.waitForFunction(() => (window as unknown as { downloads: string[] }).downloads.length === 1, {
+      timeout: 90_000,
+    })
+    expect(await page.evaluate(() => (window as unknown as { downloads: string[] }).downloads)).toEqual(['frames.zip'])
+    /* a failure or a note keeps the dialog open: it closed, so all three drew live */
+    await page.waitForSelector('[role="dialog"]', { hidden: true })
+  }, 120_000)
 })
