@@ -77,7 +77,7 @@ export function mountRevOf(frameId: string): string {
 }
 
 /** What a snapshot is a picture of: the page's URL and its build revision. Equal keys mean the same page. */
-export function mountSnapshotKey(frameId: string): string {
+function mountSnapshotKey(frameId: string): string {
   return `${useStore.getState().mountFrames[frameId]?.url ?? ''}|${mountRevOf(frameId)}`
 }
 

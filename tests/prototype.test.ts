@@ -2,7 +2,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Canvas, Frame } from '../shared/types'
 import {
+  defaultOverlay,
   flowStartFrame,
+  overlaySettings,
   interactionAttributes,
   parseInteractions,
   prototypeLinks,
@@ -12,9 +14,11 @@ import {
 } from '../shared/prototype'
 import {
   historyStep,
+  overlayPlacement,
   protoHistoryState,
   readProtoHistory,
   sanitizeInteraction,
+  sanitizeRect,
   screenLayout,
   transitionFrames,
   pagerPlace,
@@ -33,7 +37,16 @@ describe('parseInteractions', () => {
     ])
     expect(
       parseInteractions({ on: 'hover', action: 'overlay:menu-1', transition: 'dissolve', duration: '120' }),
-    ).toEqual([{ trigger: 'hover', action: 'overlay', target: 'menu-1', transition: 'dissolve', duration: 120 }])
+    ).toEqual([
+      {
+        trigger: 'hover',
+        action: 'overlay',
+        target: 'menu-1',
+        transition: 'dissolve',
+        duration: 120,
+        overlay: { position: 'center', offset: { x: 0, y: 0 }, closeOutside: true, backdrop: true },
+      },
+    ])
   })
 
   it('reads delay and key triggers', () => {
@@ -102,6 +115,10 @@ describe('interactionAttributes', () => {
       'data-doop-action': 'navigate:abc',
       'data-doop-transition': 'dissolve',
       'data-doop-duration': null,
+      'data-doop-overlay-position': null,
+      'data-doop-overlay-offset': null,
+      'data-doop-overlay-close-outside': null,
+      'data-doop-overlay-backdrop': null,
       'data-doop-interactions': null,
     })
   })
@@ -114,7 +131,117 @@ describe('interactionAttributes', () => {
   })
 
   it('clears every attribute for no interactions', () => {
-    expect(Object.values(interactionAttributes([]))).toEqual([null, null, null, null, null])
+    expect(Object.values(interactionAttributes([])).every((v) => v === null)).toBe(true)
+    expect(Object.keys(interactionAttributes([]))).toHaveLength(9)
+  })
+})
+
+describe('overlay settings', () => {
+  const overlay = (attrs: Record<string, string>) =>
+    parseInteractions({ on: 'click', action: 'overlay:menu', ...attrs })[0]!.overlay
+
+  it('defaults to a centred overlay over a scrim that a click outside closes', () => {
+    expect(overlay({})).toEqual({ position: 'center', offset: { x: 0, y: 0 }, closeOutside: true, backdrop: true })
+    /* only overlays carry settings */
+    expect(parseInteractions({ on: 'click', action: 'navigate:a', position: 'anchor' })[0]!.overlay).toBeUndefined()
+  })
+
+  it('reads an anchored dropdown: no backdrop by default, the offset kept', () => {
+    expect(overlay({ position: 'anchor', offset: '0, 48' })).toEqual({
+      position: 'anchor',
+      offset: { x: 0, y: 48 },
+      closeOutside: true,
+      backdrop: false,
+    })
+    expect(overlay({ position: 'bottom-right', closeOutside: 'false', backdrop: '' })).toMatchObject({
+      position: 'bottom-right',
+      closeOutside: false,
+      backdrop: true,
+    })
+  })
+
+  it('falls back to the defaults for invalid values', () => {
+    expect(overlay({ position: 'middle', offset: '1,2', closeOutside: 'maybe', backdrop: 'yes' })).toEqual({
+      position: 'center',
+      offset: { x: 0, y: 0 },
+      closeOutside: true,
+      backdrop: true,
+    })
+    expect(overlay({ position: 'anchor', offset: 'a,b' })!.offset).toEqual({ x: 0, y: 0 })
+    expect(overlay({ position: 'anchor', offset: '1,2,3' })!.offset).toEqual({ x: 0, y: 0 })
+    expect(overlay({ position: 'anchor', offset: '-99999,4.6' })!.offset).toEqual({ x: -10000, y: 5 })
+  })
+
+  it('reads the JSON keys, booleans and an offset pair', () => {
+    const [a, b] = parseInteractions({
+      interactions: JSON.stringify([
+        { on: 'click', action: 'overlay:m', position: 'anchor', offset: [4, 40], closeOutside: false },
+        { on: 'key:k', action: 'swap-overlay:n', position: 'top-center', backdrop: true, offset: { x: 1, y: 1 } },
+      ]),
+    })
+    expect(a!.overlay).toEqual({ position: 'anchor', offset: { x: 4, y: 40 }, closeOutside: false, backdrop: false })
+    expect(b).toMatchObject({ action: 'swap-overlay', target: 'n' })
+    expect(b!.overlay).toEqual({ position: 'top-center', offset: { x: 0, y: 0 }, closeOutside: true, backdrop: true })
+  })
+
+  it('writes only the settings that differ from the defaults, and round-trips', () => {
+    const dropdown = parseInteractions({ on: 'click', action: 'overlay:menu', position: 'anchor', offset: '0,48' })
+    expect(interactionAttributes(dropdown)).toMatchObject({
+      'data-doop-overlay-position': 'anchor',
+      'data-doop-overlay-offset': '0,48',
+      'data-doop-overlay-close-outside': null,
+      'data-doop-overlay-backdrop': null,
+    })
+    const centred = parseInteractions({ on: 'click', action: 'overlay:menu' })
+    const attrs = interactionAttributes(centred)
+    expect(Object.keys(attrs).filter((k) => k.includes('overlay') && attrs[k] !== null)).toEqual([])
+    const modal = parseInteractions({
+      on: 'click',
+      action: 'overlay:menu',
+      position: 'center',
+      closeOutside: 'false',
+      backdrop: 'false',
+    })
+    expect(interactionAttributes(modal)).toMatchObject({
+      'data-doop-overlay-position': null,
+      'data-doop-overlay-close-outside': 'false',
+      'data-doop-overlay-backdrop': 'false',
+    })
+    const anchorWithBackdrop = parseInteractions({
+      on: 'click',
+      action: 'overlay:m',
+      position: 'anchor',
+      backdrop: 'true',
+    })
+    expect(interactionAttributes(anchorWithBackdrop)['data-doop-overlay-backdrop']).toBe('true')
+
+    const list = [...dropdown, ...modal, ...anchorWithBackdrop, click('swap-overlay:x')]
+    const json = interactionAttributes(list)['data-doop-interactions']!
+    expect(JSON.parse(json)).toEqual([
+      { on: 'click', action: 'overlay:menu', position: 'anchor', offset: '0,48' },
+      { on: 'click', action: 'overlay:menu', closeOutside: false, backdrop: false },
+      { on: 'click', action: 'overlay:m', position: 'anchor', backdrop: true },
+      { on: 'click', action: 'swap-overlay:x' },
+    ])
+    expect(parseInteractions({ interactions: json })).toEqual(list)
+  })
+
+  it('fills in the defaults for an overlay built without settings', () => {
+    const bare: Interaction = { trigger: 'click', action: 'overlay', target: 'm', transition: 'instant', duration: 300 }
+    expect(interactionAttributes([bare])['data-doop-action']).toBe('overlay:m')
+    expect(overlaySettings(bare)).toEqual(defaultOverlay())
+  })
+
+  it('places overlays by position against the screen, or at the anchor', () => {
+    const base = { left: 100, top: 50, width: 400, height: 300 }
+    const size = { width: 100, height: 60 }
+    expect(overlayPlacement('center', base, 1, size, undefined)).toBeNull()
+    expect(overlayPlacement('top-left', base, 1, size, undefined)).toEqual({ left: 100, top: 50 })
+    expect(overlayPlacement('top-center', base, 1, size, undefined)).toEqual({ left: 250, top: 50 })
+    expect(overlayPlacement('bottom-right', base, 1, size, undefined)).toEqual({ left: 400, top: 290 })
+    /* the anchor is in the base screen's design px, scaled with it */
+    expect(overlayPlacement('anchor', base, 0.5, size, { x: 20, y: 600 })).toEqual({ left: 110, top: 350 })
+    expect(overlayPlacement('anchor', base, 1, size, undefined)).toBeNull()
   })
 })
 
@@ -180,6 +307,12 @@ describe('flows and targets', () => {
     expect(flowStartFrame({ ...canvas, pages: [{ id: 'p1', name: 'One', startFrameId: 'zz' }] }, 'p1')?.id).toBe('a')
   })
 
+  it('flags a swap-overlay whose target frame does not exist', () => {
+    const swap = frame('s', 0, 300, '<i data-doop-on="click" data-doop-action="swap-overlay:nope">x</i>')
+    const links = prototypeLinks({ ...canvas, frames: [...canvas.frames, swap] })
+    expect(links.find((l) => l.fromFrameId === 's')!.problem).toContain('nope')
+  })
+
   it('flags interactions whose target frame does not exist', () => {
     const links = prototypeLinks(canvas)
     expect(links).toHaveLength(2)
@@ -212,6 +345,17 @@ describe('editor writes', () => {
 describe('player helpers', () => {
   it('re-validates interactions posted from the sandbox', () => {
     expect(sanitizeInteraction(click('navigate:f2'))).toEqual(click('navigate:f2'))
+    const dropdown = parseInteractions({ on: 'click', action: 'swap-overlay:m', position: 'anchor', offset: '3,40' })[0]
+    expect(sanitizeInteraction(dropdown)).toEqual(dropdown)
+    expect(
+      sanitizeInteraction({
+        ...dropdown,
+        overlay: { position: 'nowhere', offset: { x: 'evil' }, closeOutside: 'no', backdrop: 1 },
+      })!.overlay,
+    ).toEqual(defaultOverlay())
+    expect(sanitizeRect({ x: 1, y: 2, width: 3, height: 4 })).toEqual({ x: 1, y: 2, width: 3, height: 4 })
+    expect(sanitizeRect({ x: 1, y: 2, width: 3, height: NaN })).toBeNull()
+    expect(sanitizeRect('1,2')).toBeNull()
     expect(sanitizeInteraction({ trigger: 'click', action: 'url', target: 'javascript:alert(1)' })).toBeNull()
     expect(sanitizeInteraction({ trigger: 'click', action: 'navigate', target: '../../x' })).toBeNull()
     expect(sanitizeInteraction('navigate:f2')).toBeNull()
@@ -281,9 +425,10 @@ describe('remapFrameTargets', () => {
 
   it('rewrites frame targets in both interaction attribute forms', () => {
     const json = JSON.stringify([{ on: 'click', action: 'overlay:old' }]).replaceAll('"', '&quot;')
-    const html = `<a data-doop-on="click" data-doop-action="navigate:old">Go</a><b data-doop-interactions="${json}"></b><i data-doop-action='navigate:other'></i>`
+    const html = `<a data-doop-on="click" data-doop-action="navigate:old">Go</a><b data-doop-interactions="${json}"></b><i data-doop-action='navigate:other'></i><u data-doop-action="swap-overlay:old"></u>`
     const out = remapFrameTargets(html, ids)
     expect(out).toContain('data-doop-action="navigate:new"')
+    expect(out).toContain('data-doop-action="swap-overlay:new"')
     expect(out).toContain('overlay:new')
     expect(out).toContain("data-doop-action='navigate:other'")
     expect(out).not.toContain(':old')

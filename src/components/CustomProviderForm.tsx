@@ -7,10 +7,13 @@ import {
   isCustomProviderKind,
   parseCustomProviderConfig,
   type CustomApiType,
+  type CustomImageModel,
   type CustomProviderKind,
   type CustomTokenParam,
 } from '../../shared/customProvider'
+import { IMAGE_MODELS } from '../../shared/modelMenu'
 import { Button } from './ui/button'
+import { Checkbox } from './ui/checkbox'
 import { Disclosure } from './ui/collapsible'
 import { Field } from './ui/field'
 import { IconButton } from './ui/icon-button'
@@ -21,13 +24,17 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Switch } from './ui/switch'
 import { Textarea } from './ui/textarea'
 import { FieldError } from './ConnectionTable'
+import { cn } from '@/lib/utils'
 
 /**
  * Settings → Doop Agent → Custom provider: any OpenAI- or Anthropic-
  * compatible API by its base URL, an optional key and the models it should
  * offer, each with whether it sees images and how much it may write per
  * turn. Fetch models asks the endpoint for its list; Test runs one turn that
- * has to call a tool, which is how the agent does all its work.
+ * has to call a tool, which is how the agent does all its work. A Chat
+ * Completions endpoint can also serve Doop's image models through its
+ * Images API: each one ticked here, under the id the endpoint knows it by,
+ * becomes pickable under Image model.
  *
  * On an edit the stored key and headers are never shown: blank fields keep
  * them, and each has its own Remove.
@@ -50,30 +57,41 @@ const row = (id = '', vision = false, maxOutputTokens = ''): ModelRow => ({
 
 export function CustomProviderForm({
   provider,
+  focus,
   onSaved,
   onClose,
 }: {
   /** the provider being edited; a new one when unset */
   provider?: ModelAccountStatus
-  onSaved: (view: ModelAccounts) => void
+  /** 'images': opened from Image model, so the image models lead and chat
+   *  models are optional; an image-only provider always opens this way */
+  focus?: 'images'
+  onSaved: (view: ModelAccounts, saved: CustomProviderInput) => void
   onClose: () => void
 }) {
   const t = useT()
   const ids = useId()
   const stored = provider?.custom
+  const imageFirst = focus === 'images' || (stored ? stored.models.length === 0 : false)
   const kind: CustomProviderKind | undefined = isCustomProviderKind(provider?.kind) ? provider.kind : undefined
   const [name, setName] = useState(stored?.name ?? '')
-  const [apiType, setApiType] = useState<CustomApiType>(stored?.apiType ?? 'openai-chat')
+  /* only a Chat Completions endpoint serves images */
+  const [apiType, setApiType] = useState<CustomApiType>(imageFirst ? 'openai-chat' : (stored?.apiType ?? 'openai-chat'))
   const [baseUrl, setBaseUrl] = useState(stored?.baseUrl ?? '')
   const [apiKey, setApiKey] = useState('')
   const [clearKey, setClearKey] = useState(false)
   const [models, setModels] = useState<ModelRow[]>(
-    stored?.models.map((m) => row(m.id, m.vision, m.maxOutputTokens ? String(m.maxOutputTokens) : '')) ?? [row()],
+    stored?.models.map((m) => row(m.id, m.vision, m.maxOutputTokens ? String(m.maxOutputTokens) : '')) ??
+      (imageFirst ? [] : [row()]),
   )
   const [headersText, setHeadersText] = useState('')
   const [clearHeaders, setClearHeaders] = useState(false)
   const [tokenParam, setTokenParam] = useState<CustomTokenParam>(stored?.tokenParam ?? 'max_tokens')
   const [echoReasoning, setEchoReasoning] = useState(stored?.echoReasoning ?? false)
+  /* ticked catalogue entries, each with the endpoint's id ('' = the catalogue's) */
+  const [imageModels, setImageModels] = useState<Map<string, string>>(
+    () => new Map(stored?.imageModels?.map((m) => [m.catalog, m.id ?? '']) ?? []),
+  )
   const [discovered, setDiscovered] = useState<string[] | null>(null)
   const [busy, setBusy] = useState<'save' | 'fetch' | 'test' | null>(null)
   const [error, setError] = useState('')
@@ -98,6 +116,7 @@ export function CustomProviderForm({
         .map((m) => ({ id: m.id, vision: m.vision, maxOutputTokens: m.maxOutputTokens.trim() || undefined })),
       tokenParam,
       echoReasoning,
+      imageModels: [...imageModels].map(([catalog, id]): CustomImageModel => ({ catalog, id })),
     })
     if (!config.ok) {
       setError(config.error)
@@ -139,7 +158,7 @@ export function CustomProviderForm({
     if (!body) return
     setBusy('save')
     try {
-      onSaved(kind ? await api.updateCustomProvider(kind, body) : await api.addCustomProvider(body))
+      onSaved(kind ? await api.updateCustomProvider(kind, body) : await api.addCustomProvider(body), body)
     } catch (e) {
       failWith(e)
     } finally {
@@ -187,17 +206,141 @@ export function CustomProviderForm({
       const blank = rows.find((m) => !m.id.trim())
       return blank ? rows.map((m) => (m === blank ? { ...m, id } : m)) : [...rows, row(id)]
     })
+  const toggleImageModel = (catalog: string) =>
+    setImageModels((picked) => {
+      const next = new Map(picked)
+      if (next.has(catalog)) next.delete(catalog)
+      else next.set(catalog, '')
+      return next
+    })
+  const setImageModelId = (catalog: string, id: string) => setImageModels((picked) => new Map(picked).set(catalog, id))
   const unlisted = discovered?.filter((id) => !models.some((m) => m.id === id)) ?? []
+
+  const imageSection = (
+    <div>
+      {imageFirst && (
+        <span className="mb-1.5 block text-label font-medium text-ink-soft">{t('models.customImageModels')}</span>
+      )}
+      <p className="mb-2 text-caption text-ink-faint">{t('models.customImageModelsHint')}</p>
+      <div role="group" aria-label={t('models.customImageModels')} className="rounded-card bg-surface shadow-ring">
+        {IMAGE_MODELS.map((option) => {
+          const picked = imageModels.has(option.id)
+          return (
+            <div
+              key={option.id}
+              className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line-soft px-3 py-2 last:border-b-0"
+            >
+              <label className="relative flex min-w-[180px] flex-1 cursor-pointer items-center gap-3 text-body text-ink">
+                <Checkbox checked={picked} onChange={() => toggleImageModel(option.id)} />
+                {option.name}
+              </label>
+              {picked && (
+                <Input
+                  variant="well"
+                  className="w-[240px] max-w-full font-mono"
+                  value={imageModels.get(option.id) ?? ''}
+                  onChange={(e) => setImageModelId(option.id, e.target.value)}
+                  placeholder={option.id}
+                  aria-label={t('models.customImageModelId', { name: option.name })}
+                  spellCheck={false}
+                />
+              )}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+  const chatSection = (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between gap-3">
+        <span className="text-label font-medium text-ink-soft">{t('models.customModels')}</span>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => void fetchModels()}
+          disabled={busy !== null || !baseUrl.trim()}
+        >
+          {busy === 'fetch' ? t('models.customFetching') : t('models.customFetchModels')}
+        </Button>
+      </div>
+      <div role="list" className="grid gap-2">
+        {models.map((m, index) => (
+          <div role="listitem" key={m.key} className="flex flex-wrap items-center gap-2">
+            <Input
+              variant="well"
+              className="min-w-[180px] flex-[2] font-mono"
+              value={m.id}
+              onChange={(e) => updateRow(m.key, { id: e.target.value })}
+              placeholder={t('models.customModelIdPlaceholder')}
+              aria-label={t('models.customModelId', { n: index + 1 })}
+              spellCheck={false}
+            />
+            <Input
+              variant="well"
+              className="w-[150px] flex-1 font-mono"
+              value={m.maxOutputTokens}
+              onChange={(e) => updateRow(m.key, { maxOutputTokens: e.target.value.replace(/[^\d]/g, '') })}
+              placeholder={t('models.customMaxTokensPlaceholder')}
+              aria-label={t('models.customMaxTokens', { n: index + 1 })}
+              inputMode="numeric"
+            />
+            <label className="flex flex-none items-center gap-2 text-label text-ink-soft">
+              <Switch
+                size="sm"
+                checked={m.vision}
+                onCheckedChange={(vision) => updateRow(m.key, { vision })}
+                aria-label={t('models.customVisionFor', { n: index + 1 })}
+              />
+              {t('models.customVision')}
+            </label>
+            <IconButton
+              aria-label={t('models.customRemoveModel', { n: index + 1 })}
+              disabled={models.length === 1 && imageModels.size === 0}
+              onClick={() => setModels((rows) => rows.filter((r) => r.key !== m.key))}
+            >
+              <TrashIcon size="rail" aria-hidden />
+            </IconButton>
+          </div>
+        ))}
+      </div>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <Button size="sm" variant="ghost" onClick={() => setModels((rows) => [...rows, row()])}>
+          <PlusIcon size="rail" aria-hidden />
+          {t('models.customAddModel')}
+        </Button>
+        {unlisted.length > 0 && (
+          <Select value="" onValueChange={addDiscovered}>
+            <SelectTrigger size="sm" className="w-[260px] max-w-full" aria-label={t('models.customAddListed')}>
+              <SelectValue placeholder={t('models.customAddListed')} />
+            </SelectTrigger>
+            <SelectContent>
+              {unlisted.map((id) => (
+                <SelectItem key={id} value={id}>
+                  {id}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </div>
+      <p className="mt-1.5 text-caption text-ink-faint">{t('models.customModelsHint')}</p>
+    </div>
+  )
 
   return (
     <Modal size="xl" onClose={onClose}>
       <ModalTitle>
-        {kind ? t('models.customEditTitle', { name: stored?.name ?? '' }) : t('models.customTitle')}
+        {kind
+          ? t('models.customEditTitle', { name: stored?.name ?? '' })
+          : imageFirst
+            ? t('models.customImageTitle')
+            : t('models.customTitle')}
       </ModalTitle>
-      <ModalLede>{t('models.customLede')}</ModalLede>
+      <ModalLede>{imageFirst ? t('models.customImageLede') : t('models.customLede')}</ModalLede>
 
       <div className="mt-5 grid gap-4">
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className={cn('grid gap-3', !imageFirst && 'sm:grid-cols-2')}>
           <Field label={t('models.customName')} labelVariant="form" htmlFor={`${ids}-name`}>
             <Input
               id={`${ids}-name`}
@@ -208,23 +351,31 @@ export function CustomProviderForm({
               autoFocus
             />
           </Field>
-          <Field label={t('models.customApiType')} labelVariant="form">
-            <Select value={apiType} onValueChange={(next) => setApiType(next as CustomApiType)}>
-              <SelectTrigger aria-label={t('models.customApiType')} className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="openai-chat">{t('models.customApiOpenai')}</SelectItem>
-                <SelectItem value="anthropic">{t('models.customApiAnthropic')}</SelectItem>
-              </SelectContent>
-            </Select>
-          </Field>
+          {!imageFirst && (
+            <Field label={t('models.customApiType')} labelVariant="form">
+              <Select value={apiType} onValueChange={(next) => setApiType(next as CustomApiType)}>
+                <SelectTrigger aria-label={t('models.customApiType')} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="openai-chat">{t('models.customApiOpenai')}</SelectItem>
+                  <SelectItem value="anthropic">{t('models.customApiAnthropic')}</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
         </div>
         <Field
           label={t('models.customBaseUrl')}
           labelVariant="form"
           htmlFor={`${ids}-url`}
-          hint={apiType === 'anthropic' ? t('models.customBaseUrlAnthropicHint') : t('models.customBaseUrlOpenaiHint')}
+          hint={
+            apiType === 'anthropic'
+              ? t('models.customBaseUrlAnthropicHint')
+              : imageFirst
+                ? t('models.customBaseUrlImagesHint')
+                : t('models.customBaseUrlOpenaiHint')
+          }
         >
           <Input
             id={`${ids}-url`}
@@ -263,80 +414,31 @@ export function CustomProviderForm({
           </div>
         </Field>
 
-        <div>
-          <div className="mb-1.5 flex items-center justify-between gap-3">
-            <span className="text-label font-medium text-ink-soft">{t('models.customModels')}</span>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => void fetchModels()}
-              disabled={busy !== null || !baseUrl.trim()}
+        {imageFirst ? (
+          <>
+            {imageSection}
+            <Disclosure
+              label={t('models.customChatModelsOptional')}
+              defaultOpen={models.length > 0}
+              triggerClassName="text-label font-medium text-ink-soft"
             >
-              {busy === 'fetch' ? t('models.customFetching') : t('models.customFetchModels')}
-            </Button>
-          </div>
-          <div role="list" className="grid gap-2">
-            {models.map((m, index) => (
-              <div role="listitem" key={m.key} className="flex flex-wrap items-center gap-2">
-                <Input
-                  variant="well"
-                  className="min-w-[180px] flex-[2] font-mono"
-                  value={m.id}
-                  onChange={(e) => updateRow(m.key, { id: e.target.value })}
-                  placeholder={t('models.customModelIdPlaceholder')}
-                  aria-label={t('models.customModelId', { n: index + 1 })}
-                  spellCheck={false}
-                />
-                <Input
-                  variant="well"
-                  className="w-[150px] flex-1 font-mono"
-                  value={m.maxOutputTokens}
-                  onChange={(e) => updateRow(m.key, { maxOutputTokens: e.target.value.replace(/[^\d]/g, '') })}
-                  placeholder={t('models.customMaxTokensPlaceholder')}
-                  aria-label={t('models.customMaxTokens', { n: index + 1 })}
-                  inputMode="numeric"
-                />
-                <label className="flex flex-none items-center gap-2 text-label text-ink-soft">
-                  <Switch
-                    size="sm"
-                    checked={m.vision}
-                    onCheckedChange={(vision) => updateRow(m.key, { vision })}
-                    aria-label={t('models.customVisionFor', { n: index + 1 })}
-                  />
-                  {t('models.customVision')}
-                </label>
-                <IconButton
-                  aria-label={t('models.customRemoveModel', { n: index + 1 })}
-                  disabled={models.length === 1}
-                  onClick={() => setModels((rows) => rows.filter((r) => r.key !== m.key))}
-                >
-                  <TrashIcon size="rail" aria-hidden />
-                </IconButton>
-              </div>
-            ))}
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="ghost" onClick={() => setModels((rows) => [...rows, row()])}>
-              <PlusIcon size="rail" aria-hidden />
-              {t('models.customAddModel')}
-            </Button>
-            {unlisted.length > 0 && (
-              <Select value="" onValueChange={addDiscovered}>
-                <SelectTrigger size="sm" className="w-[260px] max-w-full" aria-label={t('models.customAddListed')}>
-                  <SelectValue placeholder={t('models.customAddListed')} />
-                </SelectTrigger>
-                <SelectContent>
-                  {unlisted.map((id) => (
-                    <SelectItem key={id} value={id}>
-                      {id}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              {chatSection}
+            </Disclosure>
+          </>
+        ) : (
+          <>
+            {chatSection}
+            {apiType === 'openai-chat' && (
+              <Disclosure
+                label={t('models.customImageModels')}
+                defaultOpen={imageModels.size > 0}
+                triggerClassName="text-label font-medium text-ink-soft"
+              >
+                {imageSection}
+              </Disclosure>
             )}
-          </div>
-          <p className="mt-1.5 text-caption text-ink-faint">{t('models.customModelsHint')}</p>
-        </div>
+          </>
+        )}
 
         <Disclosure label={t('models.customAdvanced')} triggerClassName="text-label font-medium text-ink-soft">
           <div className="grid gap-4">
@@ -396,9 +498,12 @@ export function CustomProviderForm({
       {tested && !error && <p className="mt-1.5 text-label text-success-ink">{tested}</p>}
 
       <ModalActions>
-        <Button variant="ghost" onClick={() => void test()} disabled={busy !== null}>
-          {busy === 'test' ? t('models.customTesting') : t('models.customTest')}
-        </Button>
+        {/* the test is one agent turn, so it needs a chat model */}
+        {models.some((m) => m.id.trim()) && (
+          <Button variant="ghost" onClick={() => void test()} disabled={busy !== null}>
+            {busy === 'test' ? t('models.customTesting') : t('models.customTest')}
+          </Button>
+        )}
         <Button variant="ghost" onClick={onClose}>
           {t('common.cancel')}
         </Button>

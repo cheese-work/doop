@@ -255,7 +255,7 @@ extension CanvasModel {
     }
 
     private func editSelection(_ selection: CanvasSelection, action: String, markup: String = "") async throws {
-        guard canEdit else { throw SelectionError.message("Connect to the canvas and wait for the current edit to finish, then try again.") }
+        guard canEdit else { throw editRefusal }
         try validateSelection(selection, editing: true)
         let html = try await SelectionDOM.apply(action, to: selection, markup: markup)
         // Parsing yields to the run loop. Never overwrite a collaborator's newer HTML.

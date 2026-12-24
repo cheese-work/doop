@@ -30,14 +30,14 @@ export class AutomationPullError extends Error {
 }
 
 /** What an extension's tool answers — the SDK accepts exactly this. */
-export interface McpToolResult {
+interface McpToolResult {
   [key: string]: unknown
   content: ({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[]
   isError?: boolean
 }
 
 /** Handed to an extension's connect routes. */
-export interface ConnectRouteHelpers {
+interface ConnectRouteHelpers {
   /** answer with the whole Integrations status object — what the page shows */
   respondWithStatus(req: express.Request, res: express.Response): Promise<void>
 }

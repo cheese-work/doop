@@ -20,7 +20,7 @@ export type Axis = 'x' | 'y'
 export type DistributeEdge = 'start' | 'center' | 'end'
 
 /** The box around every box. */
-export function boundsOf(boxes: readonly Box[]): Box {
+function boundsOf(boxes: readonly Box[]): Box {
   const left = Math.min(...boxes.map((b) => b.x))
   const top = Math.min(...boxes.map((b) => b.y))
   const right = Math.max(...boxes.map((b) => b.x + b.width))

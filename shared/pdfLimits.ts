@@ -12,7 +12,7 @@ export const PDF_RENDER_CONCURRENCY = 3
 
 /** The longest one frame's render may take: the page load (8s), the font
  *  wait (3s) and the print (30s) the server allows it, with room to spare. */
-export const PDF_FRAME_RENDER_MS = 60_000
+const PDF_FRAME_RENDER_MS = 60_000
 
 /** How long a PDF of `frameCount` frames may take to render end to end. */
 export function pdfRenderBudgetMs(frameCount: number): number {

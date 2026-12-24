@@ -4,7 +4,8 @@ import { isStandalonePick, saveFrameHtml } from './layerEdits'
 import { copyFrames } from './frameClipboard'
 import { useStore } from './store'
 import { ELEMENT_CLIP_KEY, ELEMENT_CLIP_STYLE_KEY, FRAME_CLIP_KEY } from './clipboardKeys'
-import { carriedCss, newScope, renameInCss, SCOPE_ATTR, withCarriedCss } from './styleCarry'
+import { carriedCss, newScope, renameInCss, withCarriedCss } from './styleCarry'
+import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 export function copyLayer(frame: Frame, selector: string): boolean {
   return copyLayers(frame, [selector])
@@ -37,7 +38,7 @@ export function copyLayers(frame: Frame, selectors: string[]): boolean {
   const sheets: string[] = []
   children.forEach((child, i) => {
     const scope = newScope()
-    child.setAttribute(SCOPE_ATTR, scope)
+    child.setAttribute(DOOP_ATTR.carriedScope, scope)
     scopes.push(scope)
     const css = carriedCss(frame.html, roots[i]!, scope)
     if (css) sheets.push(css)

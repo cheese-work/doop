@@ -96,6 +96,10 @@ export interface TurnResult {
  *  key was rotated) — the user has to reconnect. */
 export class ModelAuthError extends Error {}
 
+/** A connection the person has to fix in Settings, its message saying how:
+ *  the card shows that message as it is. */
+export class ModelConfigurationError extends ModelAuthError {}
+
 /** The account is fine but cannot run the chosen model — Astra not on a
  *  ChatGPT plan, an API key without access to it — so the fix is a
  *  different tier in Settings, not a reconnect. */
@@ -423,7 +427,7 @@ export interface AzureConfig {
  *  front door, say) is used as given. */
 export function azureResponsesUrl(endpoint: string): string {
   const base = endpoint.replace(/\/+$/, '')
-  const url = /\/responses$/.test(new URL(base).pathname) ? base : `${base}/openai/v1/responses`
+  const url = new URL(base).pathname.endsWith('/responses') ? base : `${base}/openai/v1/responses`
   return AZURE_API_VERSION ? `${url}?api-version=${encodeURIComponent(AZURE_API_VERSION)}` : url
 }
 

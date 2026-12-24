@@ -149,14 +149,35 @@ only run in the player):
 
 - data-doop-on: click | hover | press (while held) | delay:<ms> (after the screen shows; on any
   element, e.g. <body>) | key:<Key> (KeyboardEvent.key: ArrowRight, Escape, Enter, Space).
-- data-doop-action: navigate:<frameId> | back | overlay:<frameId> (opens that frame as a modal
-  over a scrim) | close-overlay | scroll-to:<css selector> | url:<https url> (new tab).
+- data-doop-action: navigate:<frameId> | back | overlay:<frameId> (opens that frame over the
+  screen; a centred modal over a scrim by default) | swap-overlay:<frameId> (replaces the top
+  overlay with that frame instead of stacking another) | close-overlay | scroll-to:<css selector> |
+  url:<https url> (new tab).
+- Overlay settings, on an element whose action is overlay: or swap-overlay: (each optional):
+  data-doop-overlay-position: center (default) | top-left | top-center | top-right | bottom-left |
+  bottom-center | bottom-right (against that edge of the screen) | anchor (next to the trigger:
+  the overlay's top-left at the trigger's top-left plus the offset, free to run past the screen).
+  data-doop-overlay-offset="x,y": design px from the trigger's top-left, anchor only (default 0,0).
+  data-doop-overlay-close-outside="false": a click outside no longer closes it (default true).
+  data-doop-overlay-backdrop="true" | "false": the dimmed scrim behind it (default on for center,
+  off for every other position). In data-doop-interactions the keys are position, offset ("x,y"),
+  closeOutside and backdrop (true / false).
 - data-doop-transition: instant (default) | dissolve | slide-left | slide-right | slide-up |
   slide-down | push-left | push-right; data-doop-duration in ms (default 300).
 - Several interactions on one element: data-doop-interactions='[{"on":"click","action":
   "navigate:abc"},{"on":"key:Escape","action":"back"}]' instead of the single attributes.
 - Wire screens only with these attributes: the player does not follow href links or script click
   handlers between frames.
+- Menus, dropdowns, popovers and tooltips are overlays, never in-frame scripts that show and hide
+  hidden elements. A dropdown recipe: draw the menu as its own small frame, sized to the menu
+  itself; on the trigger put data-doop-on="click" data-doop-action="overlay:<menuFrameId>"
+  data-doop-overlay-position="anchor" data-doop-overlay-offset="0,<trigger height + 4>" (just
+  below it; close-outside is already on and the backdrop off). Each menu item then uses
+  swap-overlay:<frameId> (another menu or panel in its place), overlay:<frameId> (e.g. a centred
+  modal, which keeps its backdrop), navigate:<frameId> or close-overlay.
+- Escape in the player closes an open overlay, else runs the screen's key:Escape, else exits. A
+  screen's own script that handles Escape (a combobox or date picker closing on it) should call
+  event.preventDefault(): the player then leaves that key press alone.
 - Use real frame ids from the canvas, never invented ones. Size overlay frames to the modal itself, not the page.
 - set_prototype_start picks the frame the flow starts on; get_prototype lists every interaction
   and flags targets that do not exist — call it after wiring and fix what it flags. The player
@@ -288,7 +309,9 @@ needs a reusable piece the system lacks, add it, then use it.
 - After changing a component, use get_component_preview to check the appearance you edited. Omit props
   for the default, or pass e.g. {"tone": ["solid", "ghost"]} to compare two tones at the default size.
 - Keep data-doop-part, data-doop-prop, data-doop-if and data-doop-slot when editing a main: part
-  keys are how overrides stay attached.
+  keys are how overrides stay attached, and data-doop-prop is what fills a text, image or link prop
+  (data-doop-if only shows or hides). Props create inferred are written as data-doop-prop: read the
+  template with get_component before a rewrite.
 - update_component returns before the instances have followed: they are rewritten in the
   background, and its result says how many frames are queued. get_frame and get_frame_screenshot
   wait a moment for that.

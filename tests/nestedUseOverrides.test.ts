@@ -17,8 +17,8 @@ import * as actions from '../server/actions.ts'
 import * as propagation from '../server/propagation.ts'
 import { blankComponent } from '../server/components.ts'
 import { compactFrameHtml, instancesIn } from '../server/componentActions.ts'
-import { COMPONENT_ATTR, OVERRIDES_ATTR } from '../shared/components.ts'
 import type { Actor } from '../shared/types.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 const actor = { name: 'Tester', kind: 'user', color: '#000', clientId: 'x' } as unknown as Actor
 
@@ -51,13 +51,16 @@ describe('a nested instance added to a main', () => {
     const icon = makeComponent(
       'Icon',
       (id) =>
-        `<i class="icon" ${COMPONENT_ATTR}="${id}" data-doop-prop="data-size:size"><span data-doop-prop="name">dot</span></i>`,
+        `<i class="icon" ${DOOP_ATTR.component}="${id}" data-doop-prop="data-size:size"><span data-doop-prop="name">dot</span></i>`,
       [
         { name: 'name', type: 'text', default: 'dot' },
         { name: 'size', type: 'text', default: '16' },
       ],
     )
-    const row = makeComponent('MessageRow', (id) => `<div class="row" ${COMPONENT_ATTR}="${id}"><p>Hello</p></div>`)
+    const row = makeComponent(
+      'MessageRow',
+      (id) => `<div class="row" ${DOOP_ATTR.component}="${id}"><p>Hello</p></div>`,
+    )
     const pages = [0, 1].map((n) => {
       const page = actions.createFrame(canvasId, { name: `Page ${n}`, html: '' }, actor, { kind: 'new' })!
       actions.updateFrame(page.id, { html: doc(`<doop-use component="MessageRow"></doop-use>`) }, actor)
@@ -92,7 +95,7 @@ describe('a nested instance added to a main', () => {
     }
     /* an agent writes back what it read on one page */
     actions.updateFrame(pages[0]!, { html: compactFrameHtml(store.getFrame(pages[0]!)!) }, actor)
-    expect(html(pages[0]!)).not.toContain(OVERRIDES_ATTR)
+    expect(html(pages[0]!)).not.toContain(DOOP_ATTR.overrides)
     /* the main changes its Icon: every instance follows */
     actions.updateFrame(row.frame.id, { html: html(row.frame.id).replace('>chevron<', '>arrow<') }, actor)
     await propagation.whenIdle()
@@ -144,7 +147,7 @@ describe('a nested instance added to a main', () => {
       { html: doc(`<doop-use component="MessageRow" overrides='${phantom}'></doop-use>`) },
       actor,
     )
-    expect(html(pages[0]!)).not.toContain(OVERRIDES_ATTR)
+    expect(html(pages[0]!)).not.toContain(DOOP_ATTR.overrides)
     expect(compactFrameHtml(store.getFrame(pages[0]!)!)).not.toContain('overrides=')
     actions.updateFrame(row.frame.id, { html: html(row.frame.id).replace('>chevron<', '>arrow<') }, actor)
     await propagation.whenIdle()

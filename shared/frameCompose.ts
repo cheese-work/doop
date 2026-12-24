@@ -1,12 +1,7 @@
-import { CSS_ATTR, HEAD_ATTR, INSTANCE_ATTR, isHollow, type ComponentDef } from './components.ts'
-import {
-  TOKEN_BLOCK_ATTR,
-  referencedTokens,
-  tokensCss,
-  placeTokenBlock,
-  tokensUsedBy,
-  type DesignToken,
-} from './designTokens.ts'
+import { isHollow, type ComponentDef } from './components.ts'
+import { referencedTokens, tokensCss, placeTokenBlock, tokensUsedBy, type DesignToken } from './designTokens.ts'
+import { DOOP_ATTR } from './doopAttrs.ts'
+import { headSlots } from './htmlSlots.ts'
 
 /**
  * A frame's stored HTML is its source: the design, the font faces it loads and
@@ -47,7 +42,7 @@ export interface ComposeOptions {
  *  would go can still be a half-written tag (`<!doctype html><ht`). */
 const SETTLED_TOP = /<(?:head|body)\b[^>]*>/i
 
-export function topSettled(html: string): boolean {
+function topSettled(html: string): boolean {
   return SETTLED_TOP.test(html)
 }
 
@@ -55,7 +50,7 @@ export function topSettled(html: string): boolean {
 export function usedComponentIds(html: string): Set<string> {
   const ids = new Set<string>()
   /* the leading space: an element's attribute, not a selector in a stylesheet */
-  for (const match of html.matchAll(new RegExp(`\\s${INSTANCE_ATTR}="([^"]+)"`, 'g'))) ids.add(match[1]!)
+  for (const match of html.matchAll(new RegExp(`\\s${DOOP_ATTR.instance}="([^"]+)"`, 'g'))) ids.add(match[1]!)
   return ids
 }
 
@@ -80,27 +75,30 @@ export function componentClosure<T extends SharedComponent>(ids: Iterable<string
 
 /** The components whose blocks this document carries when composed. */
 export function componentsUsedBy<T extends SharedComponent>(html: string, defs: readonly T[]): T[] {
-  if (!defs.length || !html.includes(INSTANCE_ATTR)) return []
+  if (!defs.length || !html.includes(DOOP_ATTR.instance)) return []
   return componentClosure(usedComponentIds(html), defs)
 }
 
 /** Everything a component put in the head: its stylesheet, and the links and scripts it brought.
  *  The stylesheets of the components in `keep` stay. */
 export function stripComponentHead(html: string, keep: ReadonlySet<string> = new Set()): string {
-  if (!html.includes(CSS_ATTR) && !html.includes(HEAD_ATTR)) return html
+  if (!html.includes(DOOP_ATTR.componentCss) && !html.includes(DOOP_ATTR.componentHead)) return html
   return html
     .replace(
-      new RegExp(`<style[^>]*\\b${CSS_ATTR}="([^"]*)"[^>]*>[\\s\\S]*?</style>\\n?`, 'gi'),
+      new RegExp(`<style[^>]*\\b${DOOP_ATTR.componentCss}="([^"]*)"[^>]*>[\\s\\S]*?</style>\\n?`, 'gi'),
       (block, id: string) => (keep.has(id) ? block : ''),
     )
-    .replace(new RegExp(`<script[^>]*\\s${HEAD_ATTR}(?:="[^"]*")?[\\s>][^>]*>[\\s\\S]*?</script>\\n?`, 'gi'), '')
-    .replace(new RegExp(`<link[^>]*\\s${HEAD_ATTR}(?:="[^"]*")?[\\s>/][^>]*>\\n?`, 'gi'), '')
+    .replace(
+      new RegExp(`<script[^>]*\\s${DOOP_ATTR.componentHead}(?:="[^"]*")?[\\s>][^>]*>[\\s\\S]*?</script>\\n?`, 'gi'),
+      '',
+    )
+    .replace(new RegExp(`<link[^>]*\\s${DOOP_ATTR.componentHead}(?:="[^"]*")?[\\s>/][^>]*>\\n?`, 'gi'), '')
 }
 
 /** A head tag with the mark that says a component brought it, so `frameHeadTags` and the next
  *  `syncComponentHead` can tell it from the frame's own. */
 function markedHeadTag(tag: string): string {
-  return tag.replace(/^<(link|script)\b/i, `<$1 ${HEAD_ATTR}`)
+  return tag.replace(/^<(link|script)\b/i, `<$1 ${DOOP_ATTR.componentHead}`)
 }
 
 /** Put exactly the component stylesheets this document needs into its head. */
@@ -114,29 +112,26 @@ export function syncComponentHead(html: string, defs: readonly SharedComponent[]
       const marked = markedHeadTag(tag)
       if (!stripped.includes(tag) && !blocks.includes(marked)) blocks.push(marked)
     }
-    if (def.css.trim()) blocks.push(`<style ${CSS_ATTR}="${def.id}">\n${def.css}\n</style>`)
+    if (def.css.trim()) blocks.push(`<style ${DOOP_ATTR.componentCss}="${def.id}">\n${def.css}\n</style>`)
   }
   if (!blocks.length) return stripped === html ? html : stripped
   return insertIntoHead(stripped, blocks.join('\n'))
 }
 
 export function insertIntoHead(html: string, block: string): string {
-  const close = /<\/head\s*>/i.exec(html)
-  if (close) return `${html.slice(0, close.index)}${block}\n${html.slice(close.index)}`
-  const open = /<head\b[^>]*>/i.exec(html)
-  if (open) return `${html.slice(0, open.index + open[0].length)}\n${block}${html.slice(open.index + open[0].length)}`
-  const body = /<body\b[^>]*>/i.exec(html)
-  if (body) return `${html.slice(0, body.index)}<head>\n${block}\n</head>${html.slice(body.index)}`
-  const doctype = /^\s*<!doctype[^>]*>/i.exec(html)
-  const at = doctype ? doctype[0].length : 0
-  return `${html.slice(0, at)}${block}\n${html.slice(at)}`
+  const { start, headOpenEnd, headClose, bodyStart } = headSlots(html)
+  const insert = (at: number, text: string) => `${html.slice(0, at)}${text}${html.slice(at)}`
+  if (headClose !== undefined) return insert(headClose, `${block}\n`)
+  if (headOpenEnd !== undefined) return insert(headOpenEnd, `\n${block}`)
+  if (bodyStart !== undefined) return insert(bodyStart, `<head>\n${block}\n</head>`)
+  return insert(start, `${block}\n`)
 }
 
-const TOKEN_BLOCKS = new RegExp(`<style\\b[^>]*\\b${TOKEN_BLOCK_ATTR}\\b[^>]*>[\\s\\S]*?</style>`, 'gi')
+const TOKEN_BLOCKS = new RegExp(`<style\\b[^>]*\\b${DOOP_ATTR.tokens}\\b[^>]*>[\\s\\S]*?</style>`, 'gi')
 
 /** The hollow components this document has instances of: their stylesheets are the
  *  only copy left, so they stay in the frame (shared/components.ts `isHollow`). */
-export function hollowIdsIn(html: string, defs: readonly SharedComponent[]): Set<string> {
+function hollowIdsIn(html: string, defs: readonly SharedComponent[]): Set<string> {
   return new Set(
     componentsUsedBy(html, defs)
       .filter(isHollow)
@@ -154,7 +149,7 @@ export function stripSharedBlocks(html: string, keep: ReadonlySet<string> = new 
 }
 
 function stripTokenBlocks(html: string): string {
-  return html.includes(TOKEN_BLOCK_ATTR) ? html.replace(TOKEN_BLOCKS, '') : html
+  return html.includes(DOOP_ATTR.tokens) ? html.replace(TOKEN_BLOCKS, '') : html
 }
 
 /** The source of a document on a canvas with these components. */

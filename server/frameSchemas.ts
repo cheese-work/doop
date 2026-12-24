@@ -6,7 +6,7 @@ import { finite } from '../shared/schemaFields.ts'
    naming it, never a frame whose width is a string. Every field is optional, as before.
 
    `hidden` and `locked` are taken as sent and coerced by the routes as before: only a literal
-   `true` hides a frame (tests/frameHidden.test.ts pins `hidden: 'yes'` as shown). */
+   `true` hides a frame (tests/frameHidden.server.test.ts pins `hidden: 'yes'` as shown). */
 
 /** What a frame is made or edited with. */
 const fields = {

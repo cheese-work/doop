@@ -34,7 +34,9 @@ it('puts an unreadable custom scale back to the one exports use', () => {
   const field = renderCustom(onChange)
   for (const text of ['abc', '9', '0']) {
     type(field, text)
-    act(() => field.dispatchEvent(new FocusEvent('focusout', { bubbles: true })))
+    act(() => {
+      field.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    })
     expect(field.value).toBe('1.5')
   }
   expect(onChange).not.toHaveBeenCalled()
@@ -44,7 +46,9 @@ it('takes a decimal comma, as Portuguese writes it', () => {
   const onChange = vi.fn()
   const field = renderCustom(onChange)
   type(field, '0,5')
-  act(() => field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+  act(() => {
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  })
   expect(onChange).toHaveBeenCalledWith({ scale: 0.5 })
 })
 

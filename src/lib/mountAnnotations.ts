@@ -49,7 +49,7 @@ export function normalizeRect(a: Pt, b: Pt): MountBounds {
 type FrameBox = Pick<Frame, 'x' | 'y' | 'width' | 'height'> & { rotation?: number }
 
 /** A world point as the frame's own design px: the frame's turn undone about its centre. */
-export function worldToFrame(p: Pt, frame: FrameBox): Pt {
+function worldToFrame(p: Pt, frame: FrameBox): Pt {
   return unrotatePoint(
     p,
     { left: frame.x, top: frame.y, width: frame.width, height: frame.height },
@@ -187,7 +187,7 @@ function overlapRatio(a: MountBounds, b: MountBounds): number {
 
 /** The layer a box is about: the one it covers best (a deeper layer winning a tie), so a box drawn around a
  *  button names the button and not the screen behind it. A layer with a Kotlin source beats one without. */
-export function bestMatchingMountNode(nodes: readonly MountNode[], rect: MountBounds): MountNode | null {
+function bestMatchingMountNode(nodes: readonly MountNode[], rect: MountBounds): MountNode | null {
   let best: MountNode | null = null
   let bestKey: [number, number] = [-1, -1]
   const visit = (list: readonly MountNode[]) => {

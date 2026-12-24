@@ -93,7 +93,7 @@ function bearer(req: Request): string {
   return header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : ''
 }
 
-export async function accountOf(userId: string) {
+async function accountOf(userId: string) {
   const [row] = await db
     .select({ id: authSchema.user.id, name: authSchema.user.name, email: authSchema.user.email })
     .from(authSchema.user)

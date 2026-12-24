@@ -57,7 +57,7 @@ code --install-extension vscode-extension/dist/doop.vsix
 ```
 
 `bun run typecheck` checks the extension too. Tests: `tests/editorConnect.test.ts` (link rules) and
-`tests/editorConnectHttp.test.ts` (sign-in, exchange, ticket and embed against the real server).
+`tests/editorConnect.server.test.ts` (sign-in, exchange, ticket and embed against the real server).
 
 Publishing: bump `version` in `package.json`, merge, and push the tag `vscode-v<version>`.
 `.github/workflows/vscode-extension.yml` publishes to the Visual Studio Marketplace and Open VSX (`VSCE_PAT` and

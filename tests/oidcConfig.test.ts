@@ -16,7 +16,7 @@ import {
 /**
  * Pure config-parsing/validation, no server spawn needed - same pattern as
  * tests/publicUrl.test.ts. The HTTP-facing side (GET /api/oidc-config) is
- * covered separately in tests/oidc.test.ts against a real server.
+ * covered separately in tests/oidc.server.test.ts against a real server.
  */
 
 const OIDC_VARS = [

@@ -272,7 +272,7 @@ describe('saveDrawing wrap', () => {
     /* the shells are back, the frame is gone — in one step */
     const frames = useStore.getState().canvas!.frames
     expect(frames).toHaveLength(2)
-    expect(frames.map((f) => f.x).sort()).toEqual([10, 200])
+    expect(frames.map((f) => f.x).sort((a, b) => a - b)).toEqual([10, 200])
     expect(frames.find((f) => f.name === 'Frame')).toBeUndefined()
   })
 

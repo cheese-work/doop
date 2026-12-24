@@ -1,11 +1,12 @@
 import { bleed, viewX } from './bleed'
-import { sendToEditor, runtimePort } from './channel'
+import { postToEditor, sendToEditor, runtimePort } from './channel'
 import { isLocked, LOCKED } from './dom'
 import { hitInfo, type HitInfo } from './hit'
 import { serialize } from './serialize'
 import { applyCursor } from './sheets'
 import { forgetTextRange, normalizeTextParagraph, paragraphStyleDiff, postTextState, prepareText } from './text'
 import { clearTimeout, setTimeout } from './timers'
+import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 /* Inline text editing. The parent flips edit mode on. Instead of designMode
    (which makes the whole document a caret trap), we hit-test: hovering a
@@ -52,7 +53,7 @@ export function candidate(start: EventTarget | Node | null): HTMLElement | null 
   let el = (node && node.nodeType === 3 ? node.parentElement : node) as HTMLElement | null
   if (isLocked(el)) return null
   if (activeEl && activeEl.contains(el)) return activeEl
-  const root = el && el.closest<HTMLElement>('[data-doop-text],[data-doop-drawing="text"]')
+  const root = el && el.closest<HTMLElement>(`[${DOOP_ATTR.text}],[${DOOP_ATTR.drawing}="text"]`)
   if (root && !root.querySelector(LOCKED)) return root
   while (el && el !== document.body && el !== document.documentElement) {
     if (hasOwnText(el)) {
@@ -105,7 +106,7 @@ function activeInfo(): HitInfo | null {
 }
 
 function postActive(): void {
-  parent.postMessage({ type: 'doop:active', hit: activeInfo() }, '*')
+  postToEditor({ type: 'doop:active', hit: activeInfo() })
   postTextState()
 }
 
@@ -196,7 +197,7 @@ export function setEdit(on: boolean): void {
 /** edit mode ended from inside the frame: the editor hears it as Escape */
 export function endEditFromFrame(): void {
   setEdit(false)
-  parent.postMessage({ type: 'doop:edit-esc' }, '*')
+  postToEditor({ type: 'doop:edit-esc' })
 }
 
 /* where the press of the coming click landed: a drag that selects text and
@@ -249,7 +250,7 @@ export function installEdit(): void {
 
   document.addEventListener('input', () => {
     if (!editing || !activeEl) return
-    activeEl.setAttribute('data-doop-text', '')
+    activeEl.setAttribute(DOOP_ATTR.text, '')
     postTextState()
     if (editTimer) clearTimeout(editTimer)
     editTimer = setTimeout(postEdited, 400)
@@ -262,7 +263,7 @@ export function installEdit(): void {
       ev.preventDefault()
       ev.stopPropagation()
       endEditFromFrame()
-      parent.postMessage({ type: 'doop:context-menu', x: ev.clientX - bleed, y: ev.clientY - bleed }, '*')
+      postToEditor({ type: 'doop:context-menu', x: ev.clientX - bleed, y: ev.clientY - bleed })
     },
     true,
   )

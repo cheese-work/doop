@@ -96,7 +96,7 @@ const run = (id: string, status: string, o: Obj = {}) => ({
 const manyRuns = (n: number, special: Obj = {}) =>
   Array.from({ length: n }, (_, i) => ({
     ...run(`r-${i}`, 'completed', { created_at: new Date(Date.parse('2026-11-01T00:00:00Z') + i * H).toISOString() }),
-    ...(special[i] ?? {}),
+    ...special[i],
   }))
 
 type World = {
@@ -104,7 +104,7 @@ type World = {
   intent?: string | null
   meta?: Obj
   adopted?: boolean
-  legacy?: 'before' | 'after' | string
+  legacy?: string
   legacyRuns?: Obj[]
   newAp?: null | { status?: string; trigger?: boolean; runs?: Obj[] }
   issues?: Obj[]
@@ -553,7 +553,7 @@ describe('--start', () => {
       const git = { FAKE_GIT_TAGS: JSON.stringify({ 'v0.15.1': 'd'.repeat(40) }) }
       const r = await cut(['--start'], {
         ...git,
-        ...(o.env ?? {}),
+        ...o.env,
         ...(o.fault ? { FAKE_MULTICA_FAULT: o.fault } : {}),
       })
       expect(r.code).not.toBe(0)

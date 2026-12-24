@@ -1,60 +1,17 @@
+import globals from 'globals'
+import unicorn from 'eslint-plugin-unicorn'
 import tseslint from 'typescript-eslint'
 
-/* Screens compose primitives from src/components/ui; they do not draw their
-   own buttons, fields or sizes. The dashboard surfaces (Home, the rail, the
-   search palette, Automations, Settings, Community, Integrations) are on the
-   component layer and the rule below holds them there. The files listed here
-   are the canvas editor's chrome and the modals around it, which have not
-   been migrated yet (a separate pass): they are exempt until that pass takes
-   each one off this list. Add nothing new here. */
-const LEGACY_CHROME = [
-  /* the canvas editor and its panels */
-  'src/pages/CanvasPage.tsx',
-  'src/components/ActivityPanel.tsx',
-  'src/components/CanvasComments.tsx',
-  'src/components/CanvasDrawing.tsx',
-  'src/components/CodePanel.tsx',
+/* Fork-only editor chrome that still draws raw elements and exact sizes. Upstream
+   v0.17.0 migrated its own chrome off the component layer and dropped its exempt
+   list; these files keep fork additions (RC-346 sync) until a separate pass moves
+   them onto the primitives. Add nothing new here. */
+const FORK_LEGACY_CHROME = [
   'src/components/CommentPopovers.tsx',
-  'src/components/CommentsPanel.tsx',
-  'src/components/Cursors.tsx',
-  'src/components/DesktopTabs.tsx',
   'src/components/ElementPanel.tsx',
-  'src/components/FlowOverlay.tsx',
-  'src/components/FollowFrame.tsx',
-  'src/components/FrameView.tsx',
-  'src/components/GhostFrames.tsx',
   'src/components/Inspector.tsx',
   'src/components/LayersPanel.tsx',
-  'src/components/LivePresence.tsx',
-  'src/components/MemoryPanel.tsx',
   'src/components/PagesPanel.tsx',
-  'src/components/PathEditor.tsx',
-  'src/components/PeerAvatars.tsx',
-  'src/components/PromptBar.tsx',
-  'src/components/SideRail.tsx',
-  'src/components/Stage.tsx',
-  'src/components/TopBar.tsx',
-  'src/components/WorkingNow.tsx',
-  'src/components/ZoomControls.tsx',
-  /* the modals and flows that open over the editor */
-  'src/components/ConnectModal.tsx',
-  'src/components/CursorInstall.tsx',
-  'src/components/ExportModal.tsx',
-  'src/components/FrameExportModal.tsx',
-  'src/components/FrameHistoryModal.tsx',
-  'src/components/ImportSources.tsx',
-  'src/components/LocalClaude.tsx',
-  'src/components/Onboarding.tsx',
-  /* the automation editor */
-  'src/pages/AutomationEditor.tsx',
-  /* settings panes and the signed-out screens: small, next in line */
-  'src/components/ModelAccount.tsx',
-  'src/components/TeamAllowance.tsx',
-  'src/pages/Admin.tsx',
-  'src/pages/AuthPage.tsx',
-  'src/pages/DesktopHandoff.tsx',
-  'src/pages/DesktopSignIn.tsx',
-  'src/pages/Workspace.tsx',
 ]
 
 const COMPONENT_LAYER_MESSAGE =
@@ -211,17 +168,35 @@ export default tseslint.config(
     },
   },
   {
+    /* isolated functions (.context/CODESTYLE.md#isolated-functions): what the server hands to a
+       browser page (`page.evaluate(fn)` and its kin) runs there from its source text alone, so it
+       may use its own arguments and the browser's globals, nothing else from its file. The rule
+       checks every function written at such a call and every function marked `@isolated`. */
+    files: ['server/**/*.ts', 'shared/**/*.ts', 'cli/**/*.ts'],
+    languageOptions: { parser: tseslint.parser, globals: globals.browser },
+    plugins: { unicorn },
+    rules: {
+      'unicorn/isolated-functions': [
+        'error',
+        {
+          selectors: [
+            'CallExpression[callee.property.name=/^(evaluate|evaluateHandle|evaluateOnNewDocument|waitForFunction|\\$eval|\\$\\$eval)$/] > :function',
+          ],
+        },
+      ],
+    },
+  },
+  {
     /* the component layer: a screen under src/pages, src/components or
        src/integrations uses the ui primitives, not <button>/<input>/<select>/
        <textarea> or a role="button" div, sizes type and corners with the named
        steps (no text-[Npx] / rounded-[Npx], no stock text-sm / rounded-lg, no
        leading-[…] / tracking-[…]), stops at font-semibold, and colours with
        tokens, not hex. The primitives themselves (src/components/ui) are where
-       raw elements and exact values belong; the editor chrome waits for its
-       own pass (LEGACY_CHROME above). Stories are the catalogue, not
+       raw elements and exact values belong. Stories are the catalogue, not
        screens. */
     files: ['src/pages/**/*.tsx', 'src/components/**/*.tsx', 'src/integrations/**/*.tsx'],
-    ignores: ['src/components/ui/**', ...LEGACY_CHROME],
+    ignores: ['src/components/ui/**', ...FORK_LEGACY_CHROME],
     languageOptions: { parser: tseslint.parser },
     rules: { 'no-restricted-syntax': ['error', ...COMPONENT_LAYER_SELECTORS] },
   },

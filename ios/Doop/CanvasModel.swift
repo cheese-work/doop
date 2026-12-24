@@ -65,6 +65,15 @@ final class CanvasModel: ObservableObject {
 
     init(id: String, client: DoopClient) {
         self.id = id; self.client = client; self.activePageID = "\(id):page1"
+        self.editingDisabled = UserDefaults.standard.bool(forKey: Self.editingDisabledKey)
+        // One setting for the device: another window turning it on or off reaches this canvas too.
+        editingDisabledObserver = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                let stored = UserDefaults.standard.bool(forKey: Self.editingDisabledKey)
+                if self.editingDisabled != stored { self.editingDisabled = stored }
+            }
     }
     var pages: [CanvasPage] { canvas?.effectivePages ?? [CanvasPage(id: "\(id):page1", name: "Page 1")] }
     var activePage: CanvasPage { pages.first { $0.id == activePageID } ?? pages[0] }
@@ -129,7 +138,17 @@ final class CanvasModel: ObservableObject {
         flyToFrameID = id
         return true
     }
-    var canEdit: Bool { connected && pendingEdits == 0 && !undoing }
+    /// Read-only mode, chosen in the Pages menu and kept for every canvas on this device: the board can
+    /// be panned, zoomed, inspected, commented on and prompted, but not moved or edited by hand,
+    /// so a stray drag on the phone cannot change it.
+    @Published var editingDisabled: Bool {
+        didSet { UserDefaults.standard.set(editingDisabled, forKey: Self.editingDisabledKey) }
+    }
+    static let editingDisabledKey = "editingDisabled"
+    private var editingDisabledObserver: AnyCancellable?
+    var canEdit: Bool { connected && pendingEdits == 0 && !undoing && !editingDisabled }
+    /// Why an edit is refused right now: read-only mode, else a missing connection or an edit in flight.
+    var editRefusal: CanvasEditError { editingDisabled ? .editingDisabled : .busy }
     var canUndo: Bool { canEdit && !undoStack.isEmpty }
 
     func start() {
@@ -344,7 +363,7 @@ final class CanvasModel: ObservableObject {
     }
 
     func patchFrame(_ frameID: String, patch: [String: Any]) async throws {
-        guard canEdit else { throw CanvasEditError.busy }
+        guard canEdit else { throw editRefusal }
         let before = canvas?.frames.first { $0.id == frameID }
         pendingEdits += 1
         defer { pendingEdits -= 1 }
@@ -355,7 +374,7 @@ final class CanvasModel: ObservableObject {
     }
 
     func pasteFrame(_ source: DesignFrame) async throws {
-        guard canEdit else { throw CanvasEditError.busy }
+        guard canEdit else { throw editRefusal }
         pendingEdits += 1
         defer { pendingEdits -= 1 }
         let pageID = activePageID
@@ -371,9 +390,11 @@ final class CanvasModel: ObservableObject {
         if activePageID == pageID { select(frame.id); viewportCommand += 1 }
     }
 
-    func moveFrame(_ frameID: String, x: Double, y: Double) async {
-        guard connected, !undoing, x.isFinite, y.isFinite, abs(x) < 1_000_000, abs(y) < 1_000_000,
-              let before = pageFrames.first(where: { $0.id == frameID }) else { return }
+    /// False when the move is refused before saving (offline, undoing, editing disabled): the
+    /// canvas then puts the dragged frame back.
+    @discardableResult func moveFrame(_ frameID: String, x: Double, y: Double) async -> Bool {
+        guard connected, !undoing, !editingDisabled, x.isFinite, y.isFinite, abs(x) < 1_000_000, abs(y) < 1_000_000,
+              let before = pageFrames.first(where: { $0.id == frameID }) else { return false }
         if moveOrigins[frameID] == nil { moveOrigins[frameID] = before }
         pendingEdits += 1
         defer { pendingEdits -= 1 }
@@ -387,19 +408,21 @@ final class CanvasModel: ObservableObject {
         do {
             let data = try await client.data("/api/frames/\(frameID)", method: "PATCH", body: ["x": x, "y": y])
             let frame = try JSONDecoder().decode(DesignFrame.self, from: data)
-            guard pendingMoves.finish(frameID: frameID, token: token) else { return }
+            guard pendingMoves.finish(frameID: frameID, token: token) else { return true }
             if let origin = moveOrigins.removeValue(forKey: frameID) {
                 recordUpdate(before: origin, after: frame, keys: ["x", "y"])
             }
             // A deletion received during the save must not resurrect the frame.
             if canvas?.frames.contains(where: { $0.id == frameID }) == true { upsert(frame, into: &canvas!.frames) }
         } catch {
-            guard pendingMoves.finish(frameID: frameID, token: token) else { return }
+            guard pendingMoves.finish(frameID: frameID, token: token) else { return true }
             moveOrigins.removeValue(forKey: frameID)
             self.error = error.localizedDescription
             canvas = try? await client.get("/api/canvases/\(id)")
         }
+        return true
     }
+
 
     /// The selection as the next prompt's scope: the picked element when it still
     /// matches the frame's HTML, else the selected frame, else nothing.
@@ -482,7 +505,7 @@ final class CanvasModel: ObservableObject {
     }
 
     func deleteFrame(_ frameID: String) async throws {
-        guard canEdit else { throw CanvasEditError.busy }
+        guard canEdit else { throw editRefusal }
         let before = canvas?.frames.first { $0.id == frameID }
         pendingEdits += 1
         defer { pendingEdits -= 1 }
@@ -579,9 +602,14 @@ final class CanvasModel: ObservableObject {
     }
 }
 
-private enum CanvasEditError: LocalizedError {
-    case busy
-    var errorDescription: String? { "Connect to the canvas and wait for the current edit to finish, then try again." }
+enum CanvasEditError: LocalizedError {
+    case busy, editingDisabled
+    var errorDescription: String? {
+        switch self {
+        case .busy: return "Connect to the canvas and wait for the current edit to finish, then try again."
+        case .editingDisabled: return "Editing is disabled on this device. Turn it back on in Pages."
+        }
+    }
 }
 
 /// The selection a prompt is scoped to, as the prompt bar's chip shows it.

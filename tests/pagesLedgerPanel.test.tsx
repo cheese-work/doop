@@ -73,7 +73,12 @@ const click = async (el: Element) => {
 const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
 const item = (label: string) => {
   const el = items().find((candidate) => candidate.textContent?.startsWith(label))
-  if (!el) throw new Error(`menu item ${label} not rendered: ${items().map((i) => i.textContent)}`)
+  if (!el)
+    throw new Error(
+      `menu item ${label} not rendered: ${items()
+        .map((i) => i.textContent)
+        .join(', ')}`,
+    )
   return el
 }
 const isDisabled = (el: HTMLElement) => el.hasAttribute('data-disabled') || el.getAttribute('aria-disabled') === 'true'

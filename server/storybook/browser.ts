@@ -25,8 +25,6 @@ export async function openStoryTab(): Promise<ServerStoryTab> {
   try {
     await guardPublicPageRequests(page)
     await page.setViewport(VIEWPORT)
-    /* tsx annotates nested functions with __name, which the page does not have */
-    await page.evaluateOnNewDocument('globalThis.__name = (target) => target')
   } catch (error) {
     await isolated.close()
     throw error
@@ -38,7 +36,7 @@ export async function openStoryTab(): Promise<ServerStoryTab> {
       await assertPublicNetworkUrl(page.url())
     },
     run(command: StoryCommand): Promise<StoryAnswer> {
-      return page.evaluate(storybookPage, command)
+      return page.evaluate(storybookPage, { command, rootAttr: CAPTURE_ROOT_ATTR })
     },
     async screenshot() {
       const root = await page.$(`[${CAPTURE_ROOT_ATTR}]`)

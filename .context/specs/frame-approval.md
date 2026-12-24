@@ -50,7 +50,7 @@ and, for the resident, a run that holds automation-queued work (`isAutomationCar
 refused, so an approval workflow cannot approve its own drafts and start itself again.
 Agent approvals start approval automations like any other.
 
-Coverage: `tests/frameApproval.test.ts` exercises access, attribution, revision
+Coverage: `tests/frameApproval.server.test.ts` exercises access, attribution, revision
 conflicts, websocket activity, invalidation, MCP reads/filtering and agent approval,
 copies, restores, and persistence; `tests/residentApproval.test.ts` the resident tool. `tests/frameApprovalControl.test.tsx` covers pending/failed approval,
 re-review, streamed/unsaved changes, late responses, and partial batch failures.

@@ -7,9 +7,11 @@ export const MOD_KEY = /mac/i.test(navigator.platform) ? '⌘' : 'Ctrl+'
  *  before relaying them, since the page's own preventDefault arrives too
  *  late to reach that document. ⌘[ / ⌘] would otherwise take the frame's
  *  document back and forward in its history; `+` is listed shifted and bare,
- *  since a number pad types it without ⇧. ⌘C and ⌘X are not relayed at all:
- *  the clipboard is the frame's when text is selected in it. */
+ *  since a number pad types it without ⇧. ⌘N is the desktop app's New
+ *  canvas, which only that shell's webview hands a page. ⌘C and ⌘X are not
+ *  relayed at all: the clipboard is the frame's when text is selected in it. */
 export const CANVAS_MOD_CHORDS = [
+  'n',
   'z',
   'shift+z',
   'y',
@@ -124,4 +126,51 @@ export function reorderShortcut(e: Chord): ReorderMove | null {
   if (!right && !left) return null
   if (e.altKey) return right ? 'front' : 'back'
   return right ? 'forward' : 'backward'
+}
+
+/** Ctrl held, on every platform (⌃ on a Mac, as in Figma) — mid-drag, the
+ *  move snaps to nothing. Read while the drag runs, never at press: ⌃-click
+ *  is the context menu on a Mac and the link chord elsewhere. ⌥ means
+ *  duplicate on a move now, so the bypass that was its is Ctrl's. */
+export function snapBypassHeld(e: Pick<MouseEvent, 'ctrlKey'>): boolean {
+  return e.ctrlKey
+}
+
+/** The drag's last pointer position again, with the modifiers a key press
+ *  just changed: Ctrl pressed or let go mid-drag takes the snap, and the
+ *  guide it shows, away or back at once, without waiting for the pointer
+ *  to move. */
+export function replayWithKeys(
+  at: Pick<PointerEvent, 'pointerId' | 'clientX' | 'clientY'>,
+  key: KeyboardEvent,
+): PointerEvent {
+  return new PointerEvent('pointermove', {
+    pointerId: at.pointerId,
+    isPrimary: true,
+    clientX: at.clientX,
+    clientY: at.clientY,
+    altKey: key.altKey,
+    shiftKey: key.shiftKey,
+    ctrlKey: key.ctrlKey,
+    metaKey: key.metaKey,
+  })
+}
+
+/** The mouse is usually let go before ⌥: the drag's own keyup listener is
+ *  already gone by then, and a bare Alt keyup toggles the menu bar on Linux
+ *  Firefox/WebKitGTK. After a gesture that saw ⌥, swallow the next one. */
+export function swallowAltKeyupOnce() {
+  const off = () => {
+    window.removeEventListener('keyup', onKey, true)
+    window.removeEventListener('pointerdown', off, true)
+    clearTimeout(timer)
+  }
+  const onKey = (ev: KeyboardEvent) => {
+    if (ev.key !== 'Alt') return
+    ev.preventDefault()
+    off()
+  }
+  const timer = setTimeout(off, 2000)
+  window.addEventListener('keyup', onKey, true)
+  window.addEventListener('pointerdown', off, true)
 }

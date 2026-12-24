@@ -48,7 +48,7 @@ const RESPONSE_HEADERS = [
 const MOUNT_PREFIX = '/api/mounts'
 const METHODS = new Set(['GET', 'HEAD', 'POST'])
 
-export const MOUNT_IMMUTABLE_CACHE = 'public, max-age=31536000, immutable'
+const MOUNT_IMMUTABLE_CACHE = 'public, max-age=31536000, immutable'
 /** `engine-3f9a1c2b.wasm`, `index.4e5d6f7a8b.js`, or webpack `658820f72b4617efb380.wasm`: a content-hashed asset. */
 const HASHED_ASSET = /^(?:.*[-.][A-Za-z0-9_]{8,}|[0-9a-f]{16,})\.(?:wasm|m?js|css)$/i
 
@@ -68,7 +68,7 @@ function unsafe(text: string) {
 }
 
 /** The path (and query) to append to the upstream, or null when the request must be refused. */
-export function upstreamTarget(url: string): string | null {
+function upstreamTarget(url: string): string | null {
   const queryAt = url.indexOf('?')
   const path = queryAt === -1 ? url : url.slice(0, queryAt)
   const query = queryAt === -1 ? '' : url.slice(queryAt)
