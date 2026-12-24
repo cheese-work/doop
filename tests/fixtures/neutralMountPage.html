@@ -623,34 +623,57 @@
         session = '{"claimed":true}'
         post({ type: 'mount:session', session: session })
       })
-      if (!new URLSearchParams(location.search).has('neverReady'))
-        post({
-          type: 'mount:ready',
-          preview: new URLSearchParams(location.search).get('screen') || 'fixture',
-          viewport: { width: 400, height: 300 },
-          badge: {
-            label: 'Fixture runtime',
-            viewBox: '0 0 12 12',
-            paths: [{ d: 'M6 1L11 6L6 11L1 6Z', fill: 'currentColor' }],
-          },
-          capabilities: capabilities,
-          stackCatalog: stackCatalog,
-          env: capabilities && capabilities.indexOf('env') >= 0 ? envState : undefined,
-          playback: capabilities && capabilities.indexOf('playback') >= 0 ? playbackState : undefined,
-          sessionPresets:
-            capabilities && capabilities.indexOf('session') >= 0
-              ? [
-                  { label: 'Not claimed', session: '{"claimed":false}' },
-                  { label: 'Claimed', session: '{"claimed":true}' },
-                ]
-              : undefined,
-        })
-      if (
-        capabilities &&
-        capabilities.indexOf('session') >= 0 &&
-        !new URLSearchParams(location.search).has('neverReady')
-      )
-        post({ type: 'mount:session', session: session })
+      /* `boot=<ms>`: boots as the Compose runtime does (erus index.html, Mount.kt): it holds a WebGL context, says ready
+         after `ms`, and only then fades its "Loading" cover out over 150 ms. `booted` is true once the screen shows. */
+      var bootMs = new URLSearchParams(location.search).get('boot')
+      if (bootMs === null) {
+        window.booted = true
+        sayReady()
+      } else {
+        window.gl = document.createElement('canvas').getContext('webgl2')
+        var cover = document.createElement('div')
+        cover.textContent = 'Loading Compose preview…'
+        cover.style.cssText = 'position:fixed;inset:0;background:#f6f5f8;transition:opacity 150ms ease-out'
+        document.body.appendChild(cover)
+        setTimeout(function () {
+          cover.style.opacity = '0'
+          cover.style.pointerEvents = 'none'
+          sayReady()
+          setTimeout(function () {
+            window.booted = true
+          }, 150)
+        }, +bootMs)
+      }
+      function sayReady() {
+        if (!new URLSearchParams(location.search).has('neverReady'))
+          post({
+            type: 'mount:ready',
+            preview: new URLSearchParams(location.search).get('screen') || 'fixture',
+            viewport: { width: 400, height: 300 },
+            badge: {
+              label: 'Fixture runtime',
+              viewBox: '0 0 12 12',
+              paths: [{ d: 'M6 1L11 6L6 11L1 6Z', fill: 'currentColor' }],
+            },
+            capabilities: capabilities,
+            stackCatalog: stackCatalog,
+            env: capabilities && capabilities.indexOf('env') >= 0 ? envState : undefined,
+            playback: capabilities && capabilities.indexOf('playback') >= 0 ? playbackState : undefined,
+            sessionPresets:
+              capabilities && capabilities.indexOf('session') >= 0
+                ? [
+                    { label: 'Not claimed', session: '{"claimed":false}' },
+                    { label: 'Claimed', session: '{"claimed":true}' },
+                  ]
+                : undefined,
+          })
+        if (
+          capabilities &&
+          capabilities.indexOf('session') >= 0 &&
+          !new URLSearchParams(location.search).has('neverReady')
+        )
+          post({ type: 'mount:session', session: session })
+      }
     </script>
   </body>
 </html>

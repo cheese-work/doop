@@ -10,6 +10,7 @@ import { MAX_LAYER_SELECTOR_CHARS } from '../../shared/elementId'
 import type { Frame } from '../../shared/types'
 import { isDesktopShell } from './shell'
 import { inspectElement } from './frameBridge'
+import { getMountSnapshotUrl } from './mountKeepAlive'
 import { detectMountUrl, requestMountSnapshot } from './neutralMountBridge'
 import { composeFrame } from './frameCompose'
 import { clipToFrame, cropRaster, frameSvg, rasterizeFrame, type ClipRect } from './frameRaster'
@@ -194,9 +195,16 @@ export function isMountFrame(frame: Pick<Frame, 'html'>): boolean {
   return detectMountUrl(frame.html) !== null
 }
 
-/** The PNG of what the mount shows right now, or null when it did not answer in time. */
+/** The PNG of what the mount shows right now: its live page's, else the picture a frame at rest shows (RC-301; at the
+ *  picture's own density, whatever `scale`). Null when there is neither. */
 async function mountPng(frame: Frame, scale: number): Promise<Blob | null> {
-  return requestMountSnapshot(frame.id, scale, undefined, 'fullFrame')
+  const live = await requestMountSnapshot(frame.id, scale, undefined, 'fullFrame')
+  const picture = live ? null : getMountSnapshotUrl(frame.id)
+  if (!picture) return live
+  return fetch(picture).then(
+    (r) => (r.ok ? r.blob() : null),
+    () => null,
+  )
 }
 
 /** A PNG re-encoded as JPEG, on white (JPEG has no alpha). */

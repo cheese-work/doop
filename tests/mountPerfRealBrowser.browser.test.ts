@@ -5,7 +5,7 @@ import { findBrowserPath } from '../server/screenshot'
 import { pagePerTest } from './browser'
 import { prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
 import { clientGpuLauncher } from './clientGpu'
-import { focus, journeyFrames, settled, surfaces } from './mountOverview'
+import { clickMount, focus, journeyFrames, settled, surfaces } from './mountOverview'
 
 /* RC-290 performance parity on the real SA004 Compose build (Cheese: no regression while zooming and panning). The same
    gestures run on any checkout, so a base and a head can be compared on one machine, browser and build: zoom in and out
@@ -178,6 +178,7 @@ describe.skipIf(!RUN)('RC-290 perf: zoom and pan the real SA004 journey', () => 
       /* live interaction: the focused screen at 40% goes live, then a tap picks it and a layer inside it */
       await focus(page, 'Home', 0.4)
       const t40 = Date.now()
+      await clickMount(page, 'Home') // RC-301: only the focused screen is live
       const liveMs = await page
         .waitForFunction(() => window.canvasPageHarness.readyMounts().includes('Home'), { timeout: 60_000 })
         .then(

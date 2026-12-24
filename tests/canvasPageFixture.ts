@@ -1,5 +1,6 @@
 import type { Page } from 'puppeteer-core'
 import type { WireComponentDef } from '../shared/components'
+import type { MountNode, MountRefusal } from '../src/lib/neutralMountBridge'
 import type { DesignToken } from '../shared/designTokens'
 import type { AgentTask, Canvas, CanvasPageInfo, Frame } from '../shared/types'
 import { fixtureUrl } from './browser'
@@ -27,6 +28,10 @@ declare global {
       /** the layer selected inside mount frame `id`, or null */
       mountSelection: (id: string) => string | null
       setPlayback: (id: string, paused: boolean) => boolean
+      /** a property edit of a mount's layer, as the inspector sends it; the refusal when the host does not send it */
+      setProp: (id: string, nodeId: string, key: string, value: string | number) => MountRefusal | null
+      /** mount frame `id`'s layers, as the host last heard them */
+      mountNodes: (id: string) => MountNode[]
       /** pan by `dx` screen px a frame for `frames` frames; each frame's interval in ms */
       pan: (dx: number, frames: number) => Promise<number[]>
       /** ids of the mount frames whose page said `mount:ready` */

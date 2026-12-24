@@ -8,6 +8,7 @@ import {
   isMountFrame,
   pinFrameReference,
 } from '../src/lib/frameExport'
+import { clearMountSnapshots, setMountSnapshot } from '../src/lib/mountKeepAlive'
 import { requestMountSnapshot } from '../src/lib/neutralMountBridge'
 import { rasterizeFrame } from '../src/lib/frameRaster'
 import { api } from '../src/lib/api'
@@ -84,6 +85,19 @@ function clipboard() {
 }
 
 describe('a live mount frame', () => {
+  it('a frame at rest, with no live page to ask, exports the picture it shows (RC-301)', async () => {
+    vi.mocked(requestMountSnapshot).mockResolvedValue(null)
+    setMountSnapshot('mf', '/snapshots/Live.png')
+    vi.mocked(fetch).mockResolvedValue(new Response(png()))
+    try {
+      await downloadFrameExport(mountFrame, 'png')
+    } finally {
+      clearMountSnapshots()
+    }
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('/snapshots/Live.png')
+    expect(clicked).toHaveLength(1)
+  })
+
   it('is told from a plain one by its declared mount', () => {
     expect(isMountFrame(mountFrame)).toBe(true)
     expect(isMountFrame(plainFrame)).toBe(false)

@@ -127,7 +127,7 @@ export function setMountSnapshot(frameId: string, png: Blob | string, key = moun
   snapshotsChanged()
 }
 
-function clearMountSnapshots(): void {
+export function clearMountSnapshots(): void {
   for (const snap of snapshots.values()) if (snap.url.startsWith('blob:')) URL.revokeObjectURL(snap.url)
   snapshots.clear()
   missing.clear()

@@ -3,8 +3,17 @@ import type { Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
 import { fixtureUrl, pagePerTest } from './browser'
 import { prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
-import { MAX_LIVE_MOUNTS, MAX_MOUNT_IFRAMES, PREVIEW_BOOTS } from '../src/lib/frameCulling'
-import { focus, journeyFrames, liveIframes, settled, surfaces, watch, type MountSource } from './mountOverview'
+import { MAX_LIVE_MOUNTS } from '../src/lib/frameCulling'
+import {
+  clickMount,
+  focus,
+  journeyFrames,
+  liveIframes,
+  settled,
+  surfaces,
+  watch,
+  type MountSource,
+} from './mountOverview'
 
 /* RC-290: a canvas of 25 mounted screens laid out as SA004's journey (411×826 phones, 711 px apart) opens fitted, at
    about 12%. There every screen must show its own picture, not a grey box, and zooming into one screen, out again and
@@ -52,10 +61,11 @@ describe.skipIf(!findBrowserPath())('RC-290 a journey of 25 mounted screens', ()
       await step()
       const seen = await watch(page, 2_500)
       expect(seen.blankIds, `blank frames at ${name}`).toEqual([])
-      expect(seen.maxIframes, `live pages at ${name}`).toBeLessThanOrEqual(MAX_MOUNT_IFRAMES)
+      expect(seen.maxIframes, `live pages at ${name}`).toBeLessThanOrEqual(MAX_LIVE_MOUNTS)
     }
-    /* the focused screen itself is live at 50%, not a picture */
+    /* RC-301: at rest it is a picture; the screen the person clicks is live */
     await focus(page, 'Home', 0.5)
+    await clickMount(page, 'Home')
     await page.waitForFunction(() => {
       const el = document.querySelector('[data-mount-surface="Home"]')
       return !!el?.querySelector('iframe') && window.canvasPageHarness.readyMounts().includes('Home')
@@ -68,7 +78,7 @@ describe.skipIf(!findBrowserPath())('RC-290 a journey of 25 mounted screens', ()
     await focus(page, 'Home', 0.5)
     const [ms, seen] = await Promise.all([settled(page, 45_000, ['live', 'picture']), watch(page, 6_000)])
     expect(ms).toBeLessThan(45_000)
-    expect(seen.maxIframes).toBeLessThanOrEqual(MAX_MOUNT_IFRAMES)
+    expect(seen.maxIframes).toBeLessThanOrEqual(MAX_LIVE_MOUNTS)
   }, 60_000)
 
   it('gives no picture slot to hidden frames, so the frames on screen still get theirs', async () => {
@@ -89,7 +99,7 @@ describe.skipIf(!findBrowserPath())('RC-290 a journey of 25 mounted screens', ()
     )
     const [ms, seen] = await Promise.all([settled(page, 80_000, ['missing']), watch(page, 3_000)])
     expect(ms).toBeLessThan(80_000)
-    expect(seen.maxIframes).toBeLessThanOrEqual(PREVIEW_BOOTS)
+    expect(seen.maxIframes).toBeLessThanOrEqual(MAX_LIVE_MOUNTS)
   }, 100_000)
 
   it('a lost capture whose frame is culled before its retry is asked again, not marked missing', async () => {
@@ -117,7 +127,7 @@ describe.skipIf(!findBrowserPath())('RC-290 a journey of 25 mounted screens', ()
     const playback = (screen: string) =>
       page
         .frames()
-        .find((f) => f.url().includes(`screen=${screen}`))
+        .find((f) => f.url().includes(`screen=${screen}&`))
         ?.evaluate(() => (window as { lastPlayback?: { paused?: boolean } }).lastPlayback?.paused ?? null) ?? null
     const until = async (screen: string, paused: boolean | null) => {
       const t = Date.now()
@@ -125,8 +135,12 @@ describe.skipIf(!findBrowserPath())('RC-290 a journey of 25 mounted screens', ()
         await new Promise((r) => setTimeout(r, 100))
       expect(await playback(screen), screen).toBe(paused)
     }
+    /* RC-301: the page kept beside the focused one is the one focused before it */
+    await settled(page)
     await focus(page, 'Home', 0.5)
+    await clickMount(page, 'HomeConnecting')
     await page.waitForFunction(() => window.canvasPageHarness.readyMounts().includes('HomeConnecting'))
+    await clickMount(page, 'Home')
     await focus(page, 'Home', 4)
     await until('HomeConnecting', true)
     expect(await playback('Home')).toBeNull()
@@ -146,12 +160,13 @@ describe.skipIf(!findBrowserPath())('RC-290 a journey of 25 mounted screens', ()
     await showCanvasPage(page, journeyFrames(25, fake))
     await settled(page)
     await page.click('.stage', { offset: { x: 5, y: 5 } })
-    await page.keyboard.down('Control')
+    const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+    await page.keyboard.down(mod)
     await page.keyboard.press('KeyA')
-    await page.keyboard.up('Control')
+    await page.keyboard.up(mod)
     await page.waitForFunction(() => window.canvasPageHarness.selectedFrameIds().length === 25)
     const seen = await watch(page, 3_000)
-    expect(seen.maxIframes).toBeLessThanOrEqual(MAX_MOUNT_IFRAMES)
+    expect(seen.maxIframes).toBeLessThanOrEqual(MAX_LIVE_MOUNTS)
     expect(seen.blankIds).toEqual([])
   }, 90_000)
 })

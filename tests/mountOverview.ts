@@ -104,6 +104,56 @@ export async function watch(
   return { maxBlank, maxIframes, blankIds: [...blankIds] }
 }
 
+export interface PaintReport {
+  samples: number
+  /** animation frames in which some frame on screen showed neither its picture nor a painted page */
+  blankSamples: number
+  blankIds: string[]
+  /** most mount iframes, and most WebGL contexts they held, at one moment (hidden frames and other pages included) */
+  maxIframes: number
+  maxContexts: number
+}
+
+/** What the person sees, read on every animation frame for `ms`: unlike `watch`, a page that said ready but still shows
+ *  its boot cover is blank (the fixture's `boot`, RC-301). */
+export function watchPaint(page: Page, ms: number): Promise<PaintReport> {
+  return page.evaluate(
+    (ms) =>
+      new Promise<PaintReport>((resolve) => {
+        const out: PaintReport = { samples: 0, blankSamples: 0, blankIds: [], maxIframes: 0, maxContexts: 0 }
+        const ids = new Set<string>()
+        const end = performance.now() + ms
+        const shown = (el: Element) => {
+          const s = getComputedStyle(el)
+          return s.visibility === 'visible' && s.opacity === '1'
+        }
+        const tick = () => {
+          const stage = document.querySelector('.stage')!.getBoundingClientRect()
+          const pages = [...document.querySelectorAll<HTMLIFrameElement>('[data-mount-surface] iframe')]
+          const win = (f?: HTMLIFrameElement | null) => f?.contentWindow as { booted?: boolean; gl?: unknown } | null
+          let blank = false
+          for (const el of document.querySelectorAll<HTMLElement>('[data-mount-surface]')) {
+            const r = el.getBoundingClientRect()
+            if (r.right <= stage.left || r.left >= stage.right || r.bottom <= stage.top || r.top >= stage.bottom)
+              continue
+            const picture = [...el.querySelectorAll('img')].some((i) => i.complete && i.naturalWidth > 0 && shown(i))
+            if (picture || win(el.querySelector('iframe'))?.booted) continue
+            blank = true
+            ids.add(el.dataset.mountSurface!)
+          }
+          out.samples++
+          if (blank) out.blankSamples++
+          out.maxIframes = Math.max(out.maxIframes, pages.length)
+          out.maxContexts = Math.max(out.maxContexts, pages.filter((f) => win(f)?.gl).length)
+          if (performance.now() < end) requestAnimationFrame(tick)
+          else resolve({ ...out, blankIds: [...ids] })
+        }
+        requestAnimationFrame(tick)
+      }),
+    ms,
+  )
+}
+
 /** Wait until every on-screen mount frame is in a wanted state (by default: showing its picture, the overview's end state). */
 export async function settled(page: Page, ms = 45_000, want: SurfaceState[] = ['picture']): Promise<number> {
   const t0 = Date.now()
@@ -135,4 +185,11 @@ export async function focus(page: Page, id: string, zoom: number): Promise<void>
     y,
     zoom,
   )
+}
+
+/** Click the middle of frame `id`, and wait until it is the selection. */
+export async function clickMount(page: Page, id: string): Promise<void> {
+  const b = (await (await page.$(`[data-mount-surface="${id}"]`))!.boundingBox())!
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2)
+  await page.waitForFunction((id) => window.canvasPageHarness.selectedFrameId() === id, {}, id)
 }
