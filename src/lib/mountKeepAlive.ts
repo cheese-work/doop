@@ -84,7 +84,7 @@ export function mountSnapshotKey(frameId: string): string {
 const snapshots = new Map<string, { key: string; url: string }>()
 /** frames whose page could not give a picture, with why, keyed like a snapshot so a new build tries again (RC-290) */
 const missing = new Map<string, { key: string; why: MountMissing }>()
-export type MountMissing = 'unpublished' | 'timeout' | 'nopicture'
+export type MountMissing = 'unpublished' | 'signin' | 'timeout' | 'nopicture'
 const snapshotListeners = new Set<() => void>()
 
 function snapshotsChanged(): void {
@@ -109,6 +109,11 @@ export function markMountMissing(frameId: string, why: MountMissing): void {
   if (missing.get(frameId)?.key === key && missing.get(frameId)?.why === why) return
   missing.set(frameId, { key, why })
   snapshotsChanged()
+}
+
+/** Leaving the canvas, as a guest does to sign in: what was refused is asked again (RC-445). */
+export function forgetSignInMarks(): void {
+  for (const [frameId, m] of missing) if (m.why === 'signin') missing.delete(frameId)
 }
 
 /** The object URL of the last snapshot taken of this frame's current page and revision, or null. */

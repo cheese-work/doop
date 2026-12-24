@@ -1,6 +1,7 @@
 import { CAPTURE_PREFIX, pasteWebCapture } from '../lib/webCapture'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { canEditOpenCanvas, pickedSelectors, roleOf, useStore } from '../lib/store'
+import { forgetSignInMarks } from '../lib/mountKeepAlive'
 import { readPanelPrefs, writePanelPref } from '../lib/panelPrefs'
 import { followPageInUrl } from '../lib/pageUrl'
 import { MOD_KEY, PRESENT_SHORTCUT_HINT, isControlTarget, isMenuTarget, isTypingTarget, pressedKey } from '../lib/keys'
@@ -430,6 +431,7 @@ export function CanvasPage({
     connect(canvasId, guest)
     return () => {
       disconnect()
+      forgetSignInMarks()
       useStore.getState().setCanvas(null)
       useStore.getState().setPresences([])
       useStore.getState().setCanvasNotFound(false)
