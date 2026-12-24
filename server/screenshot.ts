@@ -84,6 +84,8 @@ export function launchBrowser(timeout?: number, protocolTimeout?: number): Promi
       '--disable-webrtc-multiple-routes',
       '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
       '--hide-scrollbars',
+      /* no host GPU: a person's own browser draws on theirs, ours render on the CPU */
+      '--disable-gpu',
       /* containers: no user namespaces for the sandbox, tiny /dev/shm */
       ...(env.CHROME_NO_SANDBOX ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
     ],

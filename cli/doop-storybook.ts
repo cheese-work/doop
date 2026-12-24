@@ -52,7 +52,7 @@ interface AnyPage {
 }
 
 interface PuppeteerLike {
-  launch(): Promise<{
+  launch(o: { args: string[] }): Promise<{
     newPage(): Promise<
       AnyPage & {
         setViewport(v: unknown): Promise<void>
@@ -68,7 +68,7 @@ async function openBrowser(): Promise<Browser> {
   try {
     const { chromium } = require('playwright') as {
       chromium: {
-        launch(): Promise<{
+        launch(o: { args: string[] }): Promise<{
           newPage(o: Record<string, unknown>): Promise<
             AnyPage & {
               emulateMedia(o: Record<string, unknown>): Promise<void>
@@ -78,7 +78,7 @@ async function openBrowser(): Promise<Browser> {
         }>
       }
     }
-    const browser = await chromium.launch()
+    const browser = await chromium.launch({ args: ['--disable-gpu'] })
     return {
       async tab() {
         const page = await browser.newPage({ viewport: VIEWPORT })
@@ -91,7 +91,7 @@ async function openBrowser(): Promise<Browser> {
   }
   try {
     const puppeteer = require('puppeteer') as PuppeteerLike
-    const browser = await puppeteer.launch()
+    const browser = await puppeteer.launch({ args: ['--disable-gpu'] })
     return {
       async tab() {
         const page = await browser.newPage()
@@ -113,7 +113,7 @@ async function openBrowser(): Promise<Browser> {
     }
     const executablePath = process.env.CHROME_PATH ?? INSTALLED_CHROMES.find((path) => existsSync(path))
     if (!executablePath) throw new Error('no Chrome')
-    const browser = await puppeteer.launch({ executablePath, headless: true })
+    const browser = await puppeteer.launch({ executablePath, headless: true, args: ['--disable-gpu'] })
     return {
       async tab() {
         const page = await browser.newPage()
