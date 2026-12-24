@@ -81,7 +81,8 @@ export function mountSnapshotKey(frameId: string): string {
   return `${useStore.getState().mountFrames[frameId]?.url ?? ''}|${mountRevOf(frameId)}`
 }
 
-const snapshots = new Map<string, { key: string; url: string }>()
+/** `dpr` is the ratio the page was drawing at; unset for the server's picture, which is never retaken */
+const snapshots = new Map<string, { key: string; url: string; dpr?: number }>()
 /** frames whose page could not give a picture, with why, keyed like a snapshot so a new build tries again (RC-290) */
 const missing = new Map<string, { key: string; why: MountMissing }>()
 export type MountMissing = 'unpublished' | 'timeout' | 'nopicture'
@@ -117,12 +118,31 @@ export function getMountSnapshotUrl(frameId: string): string | null {
   return snap && snap.key === mountSnapshotKey(frameId) ? snap.url : null
 }
 
+/** The picture was taken at a lower ratio than the screen's now, so it is blurry: still shown, and due a retake. */
+export function mountPictureStale(frameId: string): boolean {
+  const dpr = snapshots.get(frameId)?.dpr
+  return dpr !== undefined && dpr < window.devicePixelRatio - 0.01
+}
+
+/** A retake that gave no picture: the old one is kept as it is, and no page is booted for it again. */
+function keepMountPicture(frameId: string): void {
+  const snap = snapshots.get(frameId)
+  if (!snap) return
+  snapshots.set(frameId, { ...snap, dpr: undefined })
+  snapshotsChanged()
+}
+
 /** Keep a snapshot of `key`'s page. A picture of a page that is no longer the frame's current one is dropped. */
-export function setMountSnapshot(frameId: string, png: Blob | string, key = mountSnapshotKey(frameId)): void {
+export function setMountSnapshot(
+  frameId: string,
+  png: Blob | string,
+  key = mountSnapshotKey(frameId),
+  dpr = typeof png === 'string' ? undefined : window.devicePixelRatio,
+): void {
   if (key !== mountSnapshotKey(frameId)) return
   const old = snapshots.get(frameId)
   if (old?.url.startsWith('blob:')) URL.revokeObjectURL(old.url)
-  snapshots.set(frameId, { key, url: typeof png === 'string' ? png : URL.createObjectURL(png) })
+  snapshots.set(frameId, { key, url: typeof png === 'string' ? png : URL.createObjectURL(png), dpr })
   missing.delete(frameId)
   snapshotsChanged()
 }
@@ -141,18 +161,22 @@ export function clearMountSnapshots(): void {
  */
 export function captureMountSnapshot(frameId: string, retry = 0): void {
   const key = mountSnapshotKey(frameId)
+  const dpr = window.devicePixelRatio
   void requestMountSnapshot(frameId, 1, undefined, 'whenUncropped')
     .catch(() => null)
     .then((png) => {
       if (png) {
-        setMountSnapshot(frameId, png, key)
+        setMountSnapshot(frameId, png, key, dpr)
         return
       }
       /* RC-290: a page culled or rebuilt meanwhile is asked again when next ready; one that is up and gives no
          picture is retried, then marked so it frees its picture slot (a new build tries again) */
-      if (!answering(frameId, key) || getMountSnapshotUrl(frameId)) return
-      if (retry >= SNAPSHOT_RETRIES) markMountMissing(frameId, 'nopicture')
-      else
+      const stale = mountPictureStale(frameId)
+      if (!answering(frameId, key) || (getMountSnapshotUrl(frameId) && !stale)) return
+      if (retry >= SNAPSHOT_RETRIES) {
+        if (stale) keepMountPicture(frameId)
+        else markMountMissing(frameId, 'nopicture')
+      } else
         setTimeout(() => {
           if (answering(frameId, key)) captureMountSnapshot(frameId, retry + 1)
         }, SNAPSHOT_RETRY_MS)

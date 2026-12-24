@@ -2326,14 +2326,18 @@ function reloadSourceTarget(
  * old tree and revision go and the new page's first `mount:tree` (revision 1) is accepted rather than dropped as
  * older than the last one. The pick (`selectedId`, the canvas selection) stays and is matched to a node of the new tree; `selectedNode` goes until it is.
  */
-export function resetMountForReload(frameId: string, patch: Partial<MountFrameState> = {}): void {
+export function resetMountForReload(
+  frameId: string,
+  patch: Partial<MountFrameState> = {},
+  { keepEdits = false } = {},
+): void {
   const store = useStore.getState()
   if (!store.mountFrames[frameId]) return
   resetCropController(frameId)
   /* the new page holds no override, so a reset sent to the old one is never shown by a tree */
   pendingResets.delete(frameId)
   /* asked for on purpose, or a new build that may hold the edits as code: it starts clean */
-  dropFrameEdits((id) => id === frameId)
+  if (!keepEdits) dropFrameEdits((id) => id === frameId)
   store.patchMountFrame(frameId, {
     ...patch,
     appliedCrop: null,

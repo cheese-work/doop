@@ -50,6 +50,7 @@ import { useT } from '../lib/i18n'
 import { MOUNT_LOADING, mountLoadPhase, type MountLoadPhase } from '../lib/mountLoading'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
+import { useMountDprReload } from './useMountDprReload'
 
 /* the canvas's selection blue, shared with the frame's own hover and selection outlines */
 const SELECT_BLUE = '#3c82f6'
@@ -1374,6 +1375,7 @@ export function NeutralMountFrame({
   }, [register, selected, selectedNodeId, keepLiveIframe, ready, interact, frameId])
   const iframeElRef = useRef<HTMLIFrameElement | null>(null)
   useMountBuildRefresh(frameId, url, register, iframeElRef)
+  useMountDprReload(frameId, url, register, iframeElRef)
   /* the iframe loaded a JSON/plain-text error body instead of a page: show the card, never that body */
   const { failed: notPublished, latch: latchPreviewError } = usePreviewError(
     url,
