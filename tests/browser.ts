@@ -170,9 +170,10 @@ function rig(): { wsEndpoint: string; fixtureOrigin: string; builtDir: string } 
   return provided
 }
 
-export async function openBrowser(): Promise<TestBrowser> {
+/** `own` stands in for the shared browser, and is closed with the file's context. */
+export async function openBrowser(own?: Browser): Promise<TestBrowser> {
   const { wsEndpoint, fixtureOrigin } = rig()
-  const browser = await puppeteer.connect({ browserWSEndpoint: wsEndpoint })
+  const browser = await puppeteer.connect({ browserWSEndpoint: own?.wsEndpoint() ?? wsEndpoint })
   const context = await browser.createBrowserContext()
   return {
     async newPage() {
@@ -200,6 +201,7 @@ export async function openBrowser(): Promise<TestBrowser> {
     async close() {
       await context.close()
       await browser.disconnect()
+      await own?.close()
     },
   }
 }
@@ -229,16 +231,17 @@ export interface TestPages {
  * when it closes, and the next test starts on a page nothing has touched.
  *
  * A file whose tests need clipboard or other permissions passes them here;
- * they are granted once, to the file's browser context.
+ * they are granted once, to the file's browser context. `launch` gives the file
+ * a browser of its own in place of the shared one.
  */
-export function pagePerTest(options: { permissions?: Permission[] } = {}): TestPages {
+export function pagePerTest(options: { permissions?: Permission[]; launch?: () => Promise<Browser> } = {}): TestPages {
   let browser: TestBrowser | undefined
   let opened: Page[] = []
   /** the pages of this test Chromium gave up on, and why */
   let lost = new Map<Page, string>()
 
   beforeAll(async () => {
-    browser = await openBrowser()
+    browser = await openBrowser(await options.launch?.())
     if (options.permissions) await browser.grantPermissions(options.permissions)
   }, 60_000)
 

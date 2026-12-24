@@ -874,6 +874,9 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   group and the open retried once on a fresh launch; a render that fails like a browser failure
   runs a health probe outside the gate and is retried once if the probe kills the browser; a
   browser is recycled after 500 pages or an hour. DevTools commands time out at 60s, not 180s.
+  No server or host GPU: every Chrome this repo starts (the renderer, the Storybook CLI, the perf
+  scripts, the tests) runs with `--disable-gpu`; a person's own browser draws on theirs. The one opt-in is the perf
+  test's macOS-only client-GPU run (`tests/clientGpu.ts`, Mount overview). Tests: `noHostGpu.test.ts`.
   Screenshots are capped at 50M device px (`server/renderLimits.ts`; MCP says when it cropped).
   Every render waits for its fonts before capturing (`settleFonts` in `server/renderFonts.ts`,
   for `/i/`, MCP screenshots, inspection and PDF export): `load` does not cover a face from a
@@ -1181,7 +1184,8 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `mountOverviewBrowser.test.ts` (25 frames on the real canvas page), `mountOverviewRealBrowser.test.ts` (real SA004
   Compose through `DOOP_RC290_MOUNT_UPSTREAM`), and `mountPerfRealBrowser.test.ts` (`DOOP_RC290_PERF`: frame times,
   stalls and dropped frames for zoom and pan through 12%, 40%, 100% and 400% at 5/17/25 frames, cold and warm, as JSON
-  lines in `DOOP_RC290_REPORT`, to compare a base and a head on one machine).
+  lines in `DOOP_RC290_REPORT`, to compare a base and a head on one machine. It draws on the CPU like every test;
+  `DOOP_RC290_CLIENT_GPU=1`, macOS only, measures on the Mac's own GPU and fails if the renderer is software).
 - View options (`src/lib/viewOptions.ts`, per browser under `doop:view-options`): the zoom pill's
   menu opens on a field for a typed level (`150`, `150%`; `parseZoomPercent`) and switches the
   pixel grid (⇧'), other people's cursors (⌘⌥\ / Ctrl+Alt+\) and the comment pins (⇧C), each read
