@@ -1488,6 +1488,8 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   Inspector has a Fill section, as a Figma frame does, and it is the element panel's own
   (`FillSection` in `ElementPanel.tsx`: colour, opacity, token binding, image fill). It edits the
   background of the root element that paints the frame, read live through `doop:root-fill`:
+  With several frames selected, each keeps only its ring: the grips, rotate zones, size badge and mount toolbar show for
+  a sole selected frame (RC-449, `mountMultiSelectBrowser.test.ts`).
   `<body>`, whose paint covers the whole frame while `<html>` has none, unless `<html>` is painted
   and the body is not, or covers under half the frame (a centred column). A colour edit replaces a
   gradient over it (`background-image: none`) and a token set through the `background` shorthand
