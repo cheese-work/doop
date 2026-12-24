@@ -24,7 +24,7 @@ tempfile = "3"
 # Native "Save as" panel for PNG/JPG exports (the on_download handler in
 # main.rs); used directly rather than through tauri-plugin-dialog because the
 # download callback needs a synchronous answer on the UI thread.
-rfd = "0.16"
+rfd = "0.18"
 # Self-update from the signed feed in tauri.conf.json (src/updates.rs); tokio
 # only for the timer between scheduled checks.
 tauri-plugin-updater = "2"
