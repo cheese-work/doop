@@ -44,7 +44,7 @@ your computer. The web connector requires a server reachable from Claude's cloud
 ```sh
 bun install --frozen-lockfile
 bun run build:claude-extension
-bun run test tests/claudeExtension.test.ts tests/claudeConnection.test.ts tests/connectModal.test.tsx
+bun run test tests/claudeExtension.server.test.ts tests/claudeConnection.test.ts tests/connectModal.test.tsx
 ```
 
 The build writes `public/claude-extension/doop.mcpb`, a ZIP containing the manifest,

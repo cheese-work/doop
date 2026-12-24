@@ -51,11 +51,11 @@ import type { CustomTokenParam } from '../shared/customProvider.ts'
  * call, unchanged; providers that send none get none back.
  */
 
-export const OPENROUTER_URL = env.OPENROUTER_CHAT_URL
-export const GEMINI_OPENAI_URL = env.GEMINI_OPENAI_CHAT_URL
-export const DEEPSEEK_URL = env.DEEPSEEK_CHAT_URL
-export const KIMI_URL = env.KIMI_CHAT_URL
-export const KIMI_CODE_URL = env.KIMI_CODE_CHAT_URL
+const OPENROUTER_URL = env.OPENROUTER_CHAT_URL
+const GEMINI_OPENAI_URL = env.GEMINI_OPENAI_CHAT_URL
+const DEEPSEEK_URL = env.DEEPSEEK_CHAT_URL
+const KIMI_URL = env.KIMI_CHAT_URL
+const KIMI_CODE_URL = env.KIMI_CODE_CHAT_URL
 
 export const IMAGE_OMITTED_NOTE = '[image omitted — the selected model cannot view images]'
 

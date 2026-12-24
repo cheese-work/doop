@@ -5,7 +5,7 @@ import { componentPopoutUrl, findMountComponent, mountFrameHtml } from './neutra
 import { useStore } from './store'
 
 /** Gap between a frame and the preview popped out beside it, in canvas pixels. */
-export const POPOUT_GAP = 48
+const POPOUT_GAP = 48
 
 /** What a popped-out component frame is made of, before it is saved. Pure so its URL and place can be tested. */
 export function componentPopoutFrameInput(

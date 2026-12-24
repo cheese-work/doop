@@ -89,7 +89,7 @@ export async function resolveCommentDrop(
 
 async function probeFrame(frameId: string, x: number, y: number): Promise<CommentDropHit | null> {
   const reply = await requestFrame(frameId, 'doop:probe', { x, y })
-  const hit = reply?.hit as CommentDropHit | null | undefined
+  const hit = reply?.hit
   if (!hit || typeof hit.selector !== 'string') return null
   return {
     selector: hit.selector,

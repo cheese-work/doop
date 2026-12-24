@@ -8,7 +8,7 @@ import { Modal, ModalActions, ModalLede, ModalTitle } from './ui/modal'
 import { Textarea } from './ui/textarea'
 
 /** A short note to the Doop team: one field, sent as an email. */
-export function FeedbackModal({ onClose }: { onClose: () => void }) {
+function FeedbackModal({ onClose }: { onClose: () => void }) {
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [sent, setSent] = useState(false)

@@ -47,7 +47,7 @@ export function MetaTile({ size = 24, className }: { size?: number; className?: 
 }
 
 /** Meta's mark, from the BrandMark registry; the square it fills is `width`. */
-export function MetaLogo({ width = 16, className }: Pick<SVGProps<SVGSVGElement>, 'width' | 'height' | 'className'>) {
+function MetaLogo({ width = 16, className }: Pick<SVGProps<SVGSVGElement>, 'width' | 'height' | 'className'>) {
   return <BrandMark brand="meta" size={Number(width)} className={className} />
 }
 

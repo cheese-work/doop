@@ -31,6 +31,8 @@ declare global {
       pan: (dx: number, frames: number) => Promise<number[]>
       /** ids of the mount frames whose page said `mount:ready` */
       readyMounts: () => string[]
+      /** the canvas tool in use */
+      tool: () => string
     }
   }
 }

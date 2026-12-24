@@ -1,5 +1,4 @@
 import { canon } from './assets'
-import type { DropTarget } from '../lib/layers'
 import { setBleed, viewX } from './bleed'
 import {
   adoptRuntimePort,
@@ -7,6 +6,7 @@ import {
   editorWindow,
   hasOwn,
   isTrusted,
+  postToEditor,
   readMessageData,
   readMessageSource,
   runtimePort,
@@ -28,12 +28,13 @@ import {
   probe,
   probeTarget,
 } from './hit'
-import { replaceImage, type ImageFill } from './images'
+import { replaceImage } from './images'
 import { inspect, rootFill } from './inspect'
 import { render } from './morph'
-import { editGeometry, type GeometryCommand } from './move'
+import { editGeometry } from './move'
 import { pathInfo, setMovingDrawing, setPathEditing } from './paths'
-import { protoHtmlChanged } from './proto'
+import { protoHtmlChanged, type ProtoMessageType } from './proto'
+import type { EditorMessage, EditorMessageOf, FrameRequests, FrameRequestType, ReqId } from './protocol'
 import { exportSnapshot } from './serialize'
 import { setCanvasCursor, setOutlines } from './sheets'
 import {
@@ -46,54 +47,12 @@ import {
   styleSavePending,
 } from './styles'
 import { firstTextRun, formatLayers, formatText, runDecoration } from './text'
-import type { Rect, StylePatch } from './types'
-
-/* The editor drives this document with `doop:*` messages; a request
-   `doop:<name>` is answered with `doop:<name>-result` and the same reqId.
-   The message types are the editor's (src/lib/frameBridge.ts and
-   FrameView.tsx); the fields below are read as the editor sends them, each
-   checked where the handler always checked it. */
-interface Command {
-  type: unknown
-  reqId?: unknown
-  selector?: unknown
-  targets?: unknown
-  selectors?: unknown
-  selected?: unknown
-  x: number
-  y: number
-  dx?: number
-  dy?: number
-  on?: unknown
-  px?: unknown
-  properties?: unknown
-  fromTextRun?: unknown
-  styles?: unknown
-  uniformText?: unknown
-  image?: Partial<ImageFill> | null
-  url?: unknown
-  edit?: GeometryCommand | null
-  phase?: unknown
-  followers?: unknown
-  html?: unknown
-  /** doop:html: the edit a document built from one of ours was made from */
-  basis?: unknown
-  command?: unknown
-  id?: unknown
-  cursor?: unknown
-  name?: unknown
-  elementId?: unknown
-  hidden?: unknown
-  locked?: unknown
-  grouped?: unknown
-  standalone?: unknown
-  target?: DropTarget | null
-  at?: Rect | null
-}
+import type { Rect } from './types'
+import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 /** the document's look changed outside a render: the editor refreshes what it measured */
 function notifyFrameUpdated(): void {
-  parent.postMessage({ type: 'doop:frame-updated' }, '*')
+  postToEditor({ type: 'doop:frame-updated' })
 }
 
 export function installFrameUpdates(): void {
@@ -167,13 +126,13 @@ function scrollToAnchor(id: string): void {
 function rename(selector: unknown, name: unknown, elementId: unknown): boolean {
   const namedEl = styleTarget(selector)
   if (namedEl) {
-    if (typeof name === 'string') namedEl.setAttribute('data-doop-name', name)
-    else if (name === null) namedEl.removeAttribute('data-doop-name')
+    if (typeof name === 'string') namedEl.setAttribute(DOOP_ATTR.name, name)
+    else if (name === null) namedEl.removeAttribute(DOOP_ATTR.name)
     /* the saved document stamps the element's id with its name; the live
        one follows, and a rolled-back stamp (null) comes off again */
-    if (typeof elementId === 'string' && !namedEl.hasAttribute('data-doop-id'))
-      namedEl.setAttribute('data-doop-id', elementId)
-    else if (elementId === null) namedEl.removeAttribute('data-doop-id')
+    if (typeof elementId === 'string' && !namedEl.hasAttribute(DOOP_ATTR.id))
+      namedEl.setAttribute(DOOP_ATTR.id, elementId)
+    else if (elementId === null) namedEl.removeAttribute(DOOP_ATTR.id)
   }
   return !!namedEl
 }
@@ -181,20 +140,20 @@ function rename(selector: unknown, name: unknown, elementId: unknown): boolean {
 // Mirror the Layers eye in the live document, including during text edits.
 function setVisibility(selector: unknown, hidden: unknown): boolean {
   const hideEl = styleTarget(selector)
-  if (hideEl && hideEl.hasAttribute('data-doop-hidden') !== !!hidden) {
+  if (hideEl && hideEl.hasAttribute(DOOP_ATTR.hidden) !== !!hidden) {
     const hideStyle = hideEl.style
     if (hidden) {
       if (hideStyle.display) {
         const priority = hideStyle.getPropertyPriority('display')
-        hideEl.setAttribute('data-doop-display', hideStyle.display + (priority ? ' !' + priority : ''))
+        hideEl.setAttribute(DOOP_ATTR.display, hideStyle.display + (priority ? ' !' + priority : ''))
       }
-      hideEl.setAttribute('data-doop-hidden', 'true')
+      hideEl.setAttribute(DOOP_ATTR.hidden, 'true')
       hideStyle.setProperty('display', 'none', 'important')
       if (activeEl && hideEl.contains(activeEl)) deactivate()
     } else {
-      const prior = hideEl.getAttribute('data-doop-display')
-      hideEl.removeAttribute('data-doop-hidden')
-      hideEl.removeAttribute('data-doop-display')
+      const prior = hideEl.getAttribute(DOOP_ATTR.display)
+      hideEl.removeAttribute(DOOP_ATTR.hidden)
+      hideEl.removeAttribute(DOOP_ATTR.display)
       if (prior) {
         const parts = prior.split(' !')
         hideStyle.setProperty('display', parts[0]!, parts[1] || '')
@@ -213,57 +172,65 @@ function setLock(selector: unknown, locked: unknown): boolean {
   const lockEl = styleTarget(selector)
   if (lockEl) {
     if (locked) {
-      lockEl.setAttribute('data-doop-locked', 'true')
+      lockEl.setAttribute(DOOP_ATTR.locked, 'true')
       if (activeEl && lockEl.contains(activeEl)) deactivate()
-    } else lockEl.removeAttribute('data-doop-locked')
+    } else lockEl.removeAttribute(DOOP_ATTR.locked)
   }
   return !!lockEl
 }
 
-/* where a stored selector is now, to place comment pins */
-function locate(d: Command): void {
+/* where a stored selector is now: comment pins, the outlines of a pick */
+function locate(d: EditorMessageOf<'doop:locate'>): void {
   let found: Rect | null = null
   /* undefined, not null, until the selector resolves: the reply's box keeps its old value */
   let target: Element | null | undefined
   try {
-    target = d.selector ? document.querySelector(d.selector as string) : null
+    target = d.selector ? document.querySelector(d.selector) : null
     if (target) found = designRect(target)
   } catch {
     /* bad selector -> null */
   }
   const canSize = !!target && sizable(target)
-  parent.postMessage(
-    {
-      type: 'doop:located',
-      reqId: d.reqId,
-      selector: d.selector,
-      rect: found,
-      sizable: canSize,
-      rotation: canSize ? ownRotation(target!) || 0 : 0,
-      box: target && found ? renderedBox(target, found) : null,
-    },
-    '*',
-  )
+  answer('doop:locate-result', d.reqId, {
+    selector: d.selector,
+    rect: found,
+    sizable: canSize,
+    rotation: canSize ? ownRotation(target!) || 0 : 0,
+    box: target && found ? renderedBox(target, found) : null,
+  })
 }
 
-function answer(type: string, reqId: unknown, fields: Record<string, unknown>): void {
-  parent.postMessage({ type, reqId, ...fields }, '*')
+/** Answer the request named `K` with its reply's fields (protocol.ts). */
+function answer<K extends FrameRequestType>(
+  type: `${K}-result`,
+  reqId: ReqId | undefined,
+  fields: FrameRequests[K]['reply'],
+): void {
+  /* TypeScript cannot follow one `K` through the spread */
+  postToEditor({ type, reqId, ...fields } as EditorReply)
 }
+type EditorReply = Parameters<typeof postToEditor>[0]
 
-function handle(d: Command, ev: MessageEvent): void {
-  if (d.type === 'doop:runtime-port' && !runtimePort && ev.ports && ev.ports[0]) adoptRuntimePort(ev.ports[0])
-  if (d.type === 'doop:inspect') answer('doop:inspect-result', d.reqId, { info: inspect(d.selector) })
-  if (d.type === 'doop:design-selection' && Array.isArray(d.targets)) {
-    const targets = d.targets.filter(
-      (target): target is { selector: string; styles?: StylePatch; geometry?: GeometryCommand } =>
-        target && typeof target.selector === 'string',
-    )
-    const selectors = targets.map((target) => target.selector)
+/* The prototype's own messages are proto.ts's to hear, session replay's
+   replay.ts's; everything else the editor sends is handled here. */
+type CommandType = Exclude<EditorMessage['type'], ProtoMessageType | 'doop:replay'>
+
+/* One handler per message the editor sends (protocol.ts): a message added
+   there without a handler here is a type error. The fields are the editor's
+   (frameBridge posts them typed); the checks some handlers make on them are
+   the ones they always made. */
+const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) => void } = {
+  'doop:runtime-port': (_d, ev) => {
+    if (!runtimePort && ev.ports && ev.ports[0]) adoptRuntimePort(ev.ports[0])
+  },
+  'doop:inspect': (d) => answer('doop:inspect-result', d.reqId, { info: inspect(d.selector) }),
+  'doop:design-selection': (d) => {
+    const selectors = d.targets.map((target) => target.selector)
     if (d.phase === 'begin' || d.phase === 'apply') beginPanelEdit(selectors)
     const edit = panelEditFor(selectors)
     if (edit && (d.phase === 'apply' || d.phase === 'preview')) {
-      for (const { selector, styles, geometry } of targets) {
-        if (styles && typeof styles === 'object') applyStyle(selector, styles)
+      for (const { selector, styles, geometry } of d.targets) {
+        if (styles) applyStyle(selector, styles)
         if (geometry) editGeometry(selector, geometry)
       }
     }
@@ -275,36 +242,40 @@ function handle(d: Command, ev: MessageEvent): void {
       return info ? [{ selector, info }] : []
     })
     answer('doop:design-selection-result', d.reqId, { layers })
-  }
-  if (d.type === 'doop:root-fill') answer('doop:root-fill-result', d.reqId, { fill: rootFill() })
-  if (d.type === 'doop:outlines') setOutlines(d.on === true)
-  if (d.type === 'doop:bleed' && typeof d.px === 'number') setBleed(d.px)
-  if (d.type === 'doop:computed' && Array.isArray(d.properties)) {
+  },
+  'doop:root-fill': (d) => answer('doop:root-fill-result', d.reqId, { fill: rootFill() }),
+  'doop:outlines': (d) => setOutlines(d.on === true),
+  'doop:bleed': (d) => {
+    if (typeof d.px === 'number') setBleed(d.px)
+  },
+  'doop:computed': (d) => {
+    if (!Array.isArray(d.properties)) return
     answer('doop:computed-result', d.reqId, {
       values: computedValues(d.selector, d.properties, d.fromTextRun === true),
     })
-  }
-  if (d.type === 'doop:settle') {
+  },
+  'doop:settle': (d) => {
     flushStyleSave()
     // Undo must receive all pending saves before this acknowledgement.
     if (runtimePort) sendToEditor({ event: 'settled', reqId: d.reqId })
-  }
-  if (d.type === 'doop:style' && d.styles && typeof d.styles === 'object') {
-    const applied = applyStyle(d.selector, d.styles as StylePatch, d.uniformText === true)
+  },
+  'doop:style': (d) => {
+    if (!d.styles || typeof d.styles !== 'object') return
+    const applied = applyStyle(d.selector, d.styles, d.uniformText === true)
     answer('doop:style-result', d.reqId, { ok: applied, info: applied ? inspect(d.selector) : null })
-  }
-  if (d.type === 'doop:replace-image') {
+  },
+  'doop:replace-image': (d) => {
     const replaced = replaceImage(d.selector, d.image, d.url)
     answer('doop:replace-image-result', d.reqId, { ok: replaced, info: replaced ? inspect(d.selector) : null })
-  }
-  if (d.type === 'doop:nudge' && Array.isArray(d.selectors)) {
-    answer('doop:nudge-result', d.reqId, { ok: nudge(d.selectors, d.dx, d.dy) })
-  }
-  if (d.type === 'doop:geometry') {
+  },
+  'doop:nudge': (d) => {
+    if (Array.isArray(d.selectors)) answer('doop:nudge-result', d.reqId, { ok: nudge(d.selectors, d.dx, d.dy) })
+  },
+  'doop:geometry': (d) => {
     const changed = editGeometry(d.selector, d.edit)
     answer('doop:geometry-result', d.reqId, { ok: changed, info: changed ? inspect(d.selector) : null })
-  }
-  if (d.type === 'doop:style-gesture') {
+  },
+  'doop:style-gesture': (d) => {
     const changed =
       d.phase === 'begin'
         ? beginStyleEdit(d.selector, d.followers)
@@ -312,35 +283,42 @@ function handle(d: Command, ev: MessageEvent): void {
           ? endStyleEdit(d.selector, d.phase === 'cancel')
           : false
     answer('doop:style-gesture-result', d.reqId, { info: changed ? inspect(d.selector) : null })
-  }
-  /* A document built from one of our own edits (a hosted font's link added
-     to it on save) left before any edit made since: one whose save is still
-     waiting, or one already sent. Rendering it would put those edits back as
-     they were, and the waiting save would then send the older document. It
-     is dropped; the newer edit's save comes back the same way, built from
-     that one. */
-  const outdated = typeof d.basis === 'number' && (d.basis !== editsSent || styleSavePending())
-  if (d.type === 'doop:html' && typeof d.html === 'string' && !editing && outdated) {
-    if (d.reqId) parent.postMessage({ type: 'doop:html-result', reqId: d.reqId, outdated: true }, '*')
-  } else if (d.type === 'doop:html' && typeof d.html === 'string' && !editing) {
+  },
+  'doop:html': (d) => {
+    if (typeof d.html !== 'string' || editing) return
+    /* A document built from one of our own edits (a hosted font's link
+       added to it on save) left before any edit made since: one whose save
+       is still waiting, or one already sent. Rendering it would put those
+       edits back as they were, and the waiting save would then send the
+       older document. It is dropped; the newer edit's save comes back the
+       same way, built from that one. */
+    if (typeof d.basis === 'number' && (d.basis !== editsSent || styleSavePending())) {
+      if (d.reqId) answer('doop:html-result', d.reqId, { outdated: true })
+      return
+    }
     render(d.html)
     notifyFrameUpdated()
     protoHtmlChanged()
-    if (d.reqId) parent.postMessage({ type: 'doop:html-result', reqId: d.reqId }, '*')
-  }
-  if (d.type === 'doop:text-format' && Array.isArray(d.selectors)) {
-    answer('doop:text-format-result', d.reqId, { selectors: formatLayers(d.selectors, d.command) })
-  } else if (d.type === 'doop:text-format') formatText(d.command)
-  if (d.type === 'doop:anchor' && typeof d.id === 'string') scrollToAnchor(d.id)
+    if (d.reqId) answer('doop:html-result', d.reqId, {})
+  },
+  'doop:text-format': (d) => {
+    if (Array.isArray(d.selectors))
+      answer('doop:text-format-result', d.reqId, { selectors: formatLayers(d.selectors, d.command) })
+    else formatText(d.command)
+  },
+  'doop:anchor': (d) => {
+    if (typeof d.id === 'string') scrollToAnchor(d.id)
+  },
   /* a wheel over a cover the editor lays on the frame (the prototype
      player's comment mode): the document scrolls as if it had the wheel */
-  if (d.type === 'doop:scroll-by' && typeof d.dx === 'number' && typeof d.dy === 'number') {
+  'doop:scroll-by': (d) => {
+    if (typeof d.dx !== 'number' || typeof d.dy !== 'number') return
     const scroller = document.scrollingElement || document.documentElement
     scroller.scrollBy(d.dx, d.dy)
-    parent.postMessage({ type: 'doop:scroll-by-result', reqId: d.reqId }, '*')
-  }
-  if (d.type === 'doop:cursor') setCanvasCursor(d.cursor)
-  if (d.type === 'doop:edit') {
+    answer('doop:scroll-by-result', d.reqId, {})
+  },
+  'doop:cursor': (d) => setCanvasCursor(d.cursor),
+  'doop:edit': (d) => {
     setEdit(!!d.on)
     if (d.on && typeof d.x === 'number' && typeof d.y === 'number') {
       const dblEl = candidate(document.elementFromPoint(viewX(d.x), viewX(d.y)))
@@ -349,58 +327,46 @@ function handle(d: Command, ev: MessageEvent): void {
         selectAllIn(dblEl)
       }
     }
-  }
-  if (d.type === 'doop:rename') answer('doop:rename-result', d.reqId, { ok: rename(d.selector, d.name, d.elementId) })
-  if (d.type === 'doop:visibility')
-    answer('doop:visibility-result', d.reqId, { ok: setVisibility(d.selector, d.hidden) })
-  if (d.type === 'doop:lock') answer('doop:lock-result', d.reqId, { ok: setLock(d.selector, d.locked) })
-  if (d.type === 'doop:probe') {
-    answer('doop:probe-result', d.reqId, { hit: probe(d.x, d.y, d.grouped === true, d.selected) })
-  }
-  if (d.type === 'doop:link-hit') answer('doop:link-hit-result', d.reqId, { href: linkHrefAt(d.x, d.y) })
-  if (d.type === 'doop:enter-group') {
+  },
+  'doop:rename': (d) => answer('doop:rename-result', d.reqId, { ok: rename(d.selector, d.name, d.elementId) }),
+  'doop:visibility': (d) => answer('doop:visibility-result', d.reqId, { ok: setVisibility(d.selector, d.hidden) }),
+  'doop:lock': (d) => answer('doop:lock-result', d.reqId, { ok: setLock(d.selector, d.locked) }),
+  'doop:probe': (d) => answer('doop:probe-result', d.reqId, { hit: probe(d.x, d.y, d.grouped === true, d.selected) }),
+  'doop:link-hit': (d) => answer('doop:link-hit-result', d.reqId, { href: linkHrefAt(d.x, d.y) }),
+  'doop:enter-group': (d) => {
     /* a double-click: the layer one level into a picked group, or null
        when the point is on no picked group (the double-click edits instead) */
     const shallow = probeTarget(d.x, d.y, true, d.selected, false)
     const inner = probeTarget(d.x, d.y, true, d.selected, true)
     answer('doop:enter-group-result', d.reqId, { hit: inner && inner !== shallow ? hitInfo(inner) : null })
-  }
-  if (d.type === 'doop:context-hit')
-    answer('doop:context-hit-result', d.reqId, { hit: contextHit(d.x, d.y, d.selected) })
-  if (d.type === 'doop:drawing-hit') {
-    answer('doop:drawing-hit-result', d.reqId, { hit: drawingHit(d.x, d.y, d.standalone, d.selected) })
-  }
-  if (d.type === 'doop:move-hit') answer('doop:move-hit-result', d.reqId, { hit: moveHit(d.x, d.y, d.selected) })
-  if (d.type === 'doop:placement-origin') {
-    // where the body's absolute layers are placed from, for new drawings
-    answer('doop:placement-origin-result', d.reqId, { origin: placementOrigin(document.body) })
-  }
-  if (d.type === 'doop:layer-placement') {
-    answer('doop:layer-placement-result', d.reqId, { styles: layerPlacement(d.selector, d.target) })
-  }
-  if (d.type === 'doop:move-target') {
-    answer('doop:move-target-result', d.reqId, { result: moveTarget(d.selector, d.x, d.y, d.at) })
-  }
-  if (d.type === 'doop:path') answer('doop:path-result', d.reqId, { hit: pathInfo(d) })
-  if (d.type === 'doop:path-editing') {
-    setPathEditing((d.selector || null) as string | null)
-    parent.postMessage({ type: 'doop:path-editing-result', reqId: d.reqId }, '*')
-  }
-  if (d.type === 'doop:drawing-moving') {
-    setMovingDrawing((d.selector || null) as string | null)
-    parent.postMessage({ type: 'doop:drawing-moving-result', reqId: d.reqId }, '*')
-  }
-  if (d.type === 'doop:hover') answer('doop:hover-result', d.reqId, { hit: hoverProbe(d.x, d.y, d.selected) })
-  if (d.type === 'doop:measure') {
-    answer('doop:measure-result', d.reqId, { measure: measure(d.selector, d.x, d.y, d.selected) })
-  }
-  if (d.type === 'doop:select') answer('doop:select-result', d.reqId, { hit: describe(d.selector) })
-  if (d.type === 'doop:snapshot') {
+  },
+  'doop:context-hit': (d) => answer('doop:context-hit-result', d.reqId, { hit: contextHit(d.x, d.y, d.selected) }),
+  'doop:drawing-hit': (d) =>
+    answer('doop:drawing-hit-result', d.reqId, { hit: drawingHit(d.x, d.y, d.standalone, d.selected) }),
+  'doop:move-hit': (d) => answer('doop:move-hit-result', d.reqId, { hit: moveHit(d.x, d.y, d.selected) }),
+  // where the body's absolute layers are placed from, for new drawings
+  'doop:placement-origin': (d) =>
+    answer('doop:placement-origin-result', d.reqId, { origin: placementOrigin(document.body) }),
+  'doop:layer-placement': (d) =>
+    answer('doop:layer-placement-result', d.reqId, { styles: layerPlacement(d.selector, d.target) }),
+  'doop:move-target': (d) =>
+    answer('doop:move-target-result', d.reqId, { result: moveTarget(d.selector, d.x, d.y, d.at) }),
+  'doop:path': (d) => answer('doop:path-result', d.reqId, { hit: pathInfo(d) }),
+  'doop:path-editing': (d) => {
+    setPathEditing(d.selector || null)
+    answer('doop:path-editing-result', d.reqId, {})
+  },
+  'doop:drawing-moving': (d) => {
+    setMovingDrawing(d.selector || null)
+    answer('doop:drawing-moving-result', d.reqId, {})
+  },
+  'doop:hover': (d) => answer('doop:hover-result', d.reqId, { hit: hoverProbe(d.x, d.y, d.selected) }),
+  'doop:measure': (d) => answer('doop:measure-result', d.reqId, { measure: measure(d.selector, d.x, d.y, d.selected) }),
+  'doop:select': (d) => answer('doop:select-result', d.reqId, { hit: describe(d.selector) }),
+  'doop:snapshot': (d) => {
     /* the document as it stands, script-made elements included, for an
        export of what the person sees */
-    const reply = (html: string | null): void => {
-      parent.postMessage({ type: 'doop:snapshot-result', reqId: d.reqId, html }, '*')
-    }
+    const reply = (html: string | null): void => answer('doop:snapshot-result', d.reqId, { html })
     try {
       exportSnapshot().then(reply, () => {
         reply(null)
@@ -408,8 +374,16 @@ function handle(d: Command, ev: MessageEvent): void {
     } catch {
       reply(null)
     }
-  }
-  if (d.type === 'doop:locate') locate(d)
+  },
+  'doop:locate': locate,
+}
+
+function handle(d: EditorMessage, ev: MessageEvent): void {
+  if (!hasOwn(handlers, d.type)) return
+  /* the table pairs each type with its own message's handler, which one
+     index into it cannot carry */
+  const run = handlers[d.type as CommandType] as (d: EditorMessage, ev: MessageEvent) => void
+  run(d, ev)
 }
 
 export function installCommands(): void {
@@ -421,8 +395,9 @@ export function installCommands(): void {
       if (!isTrusted(ev) || apply(readMessageSource, ev, []) !== editorWindow) return
       const data = apply(readMessageData, ev, []) as object | null
       if (!data || !hasOwn(data, 'type')) return
-      // A design can run during render. Keep the command independent of the live event.
-      handle({ ...data } as Command, ev)
+      /* A design can run during render. Keep the command independent of the
+         live event. Only the editor posts here, and it posts EditorMessages. */
+      handle({ ...data } as EditorMessage, ev)
     },
     true, // consume editor commands before any design listener can modify them
   )

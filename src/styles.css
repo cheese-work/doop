@@ -126,9 +126,21 @@
   --radius-pill: 10px;
   --radius-card: 12px;
   --radius-panel: 14px;
+  /* Marks drawn on the canvas, not in the chrome: a comment pin's teardrop and
+     a cursor's name flag point their square corner at the spot they mark, and
+     a hover outline keeps its 2px corner at any zoom. `inherit` lets a halo
+     take the shape of the mark it rings. */
+  --radius-pin: 50% 50% 50% 4px;
+  --radius-flag: 999px 999px 999px 4px;
+  --radius-mark: calc(2px / var(--zoom, 1));
+  --radius-inherit: inherit;
   /* The type scale, by role. The chrome speaks in `text-body`; everything
      else is a named step away from it. Line heights ride along, so a class
      sets both. `text-[Npx]` is for a one-off that the scale cannot name. */
+  /* the count in an unread badge or the initial on a 16px face: below the
+     reading scale, set solid */
+  --text-badge: 8px;
+  --text-badge--line-height: 1;
   --text-micro: 10px;
   --text-micro--line-height: 1.4;
   --text-caption: 11px;

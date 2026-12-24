@@ -1,6 +1,7 @@
 import { copyFile, mkdir, rm } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { bundleCli, cliManifest } from './doop-cli-bundle.mjs'
+import { fileURLToPath } from 'node:url'
 
 /* The doop CLI as the npm package `@doop-design/cli`, written to cli/dist: the one-file bundle
    (the same build Doop serves at /cli/doop.mjs), its manifest (cli/package.json) and its
@@ -16,7 +17,7 @@ const { name, version } = await cliManifest()
 
 await rm(out, { recursive: true, force: true })
 await mkdir(out, { recursive: true })
-await bundleCli(new URL('doop.mjs', out).pathname)
+await bundleCli(fileURLToPath(new URL('doop.mjs', out)))
 await copyFile(new URL('cli/package.json', root), new URL('package.json', out))
 await copyFile(new URL('cli/README.md', root), new URL('README.md', out))
 /* the licence text ships with the package wherever the repository carries it */

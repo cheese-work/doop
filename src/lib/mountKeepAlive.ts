@@ -77,7 +77,7 @@ export function mountRevOf(frameId: string): string {
 }
 
 /** What a snapshot is a picture of: the page's URL and its build revision. Equal keys mean the same page. */
-export function mountSnapshotKey(frameId: string): string {
+function mountSnapshotKey(frameId: string): string {
   return `${useStore.getState().mountFrames[frameId]?.url ?? ''}|${mountRevOf(frameId)}`
 }
 
@@ -127,7 +127,7 @@ export function setMountSnapshot(frameId: string, png: Blob | string, key = moun
   snapshotsChanged()
 }
 
-export function clearMountSnapshots(): void {
+function clearMountSnapshots(): void {
   for (const snap of snapshots.values()) if (snap.url.startsWith('blob:')) URL.revokeObjectURL(snap.url)
   snapshots.clear()
   missing.clear()

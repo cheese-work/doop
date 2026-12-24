@@ -61,8 +61,8 @@ function same(file: Token, canvas: Token): boolean {
   const themes = (token: Token) =>
     JSON.stringify(
       Object.entries(token.themes ?? {})
-        .map(([theme, value]) => [theme, String(value)])
-        .sort(),
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([theme, value]) => [theme, String(value)]),
     )
   return (
     String(file.value) === String(canvas.value) &&

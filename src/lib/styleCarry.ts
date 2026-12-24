@@ -12,9 +12,7 @@
 
 import { componentsUsedBy, syncComponentHead } from '../../shared/frameCompose'
 import { useStore } from './store'
-
-export const CARRIED_ATTR = 'data-doop-carried'
-export const SCOPE_ATTR = 'data-doop-carried-scope'
+import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 const GENERIC_FONTS = new Set([
   'serif',
@@ -168,7 +166,7 @@ function pathSelector(els: Element[], index: number, scope: string): string {
     const parent = el.parentElement!
     steps.unshift(`:nth-child(${[...parent.children].indexOf(el) + 1})`)
   }
-  return [`[${SCOPE_ATTR}="${scope}"]`, ...steps].join(' > ')
+  return [`[${DOOP_ATTR.carriedScope}="${scope}"]`, ...steps].join(' > ')
 }
 
 /* the pseudo-classes of one compound, at its top level and whole:
@@ -251,10 +249,12 @@ function resolvePositional(pseudo: string, root: Element): string {
 
 /* a selector scoped by an earlier move: the wrapper comes off before the
    rule is judged and scoped again, or the new wrapper would demand both marks */
-const SCOPED =
-  /^:is\(\[data-doop-carried-scope="[^"]*"\], \[data-doop-carried-scope="[^"]*"\] \*\):is\((.*)\)((?:::?[\w-]+(?:\([^)]*\))?)?)$/
+const SCOPE = `\\[${DOOP_ATTR.carriedScope}="[^"]*"\\]`
+const SCOPED = new RegExp(`^:is\\(${SCOPE}, ${SCOPE} \\*\\):is\\((.*)\\)((?:::?[\\w-]+(?:\\([^)]*\\))?)?)$`)
 /* the root block of an earlier move's custom properties */
-const SCOPE_MARK = /^\[data-doop-carried-scope="[^"]*"\]$/
+const SCOPE_MARK = new RegExp(`^${SCOPE}$`)
+/* the move a scoped part names */
+const SCOPE_VALUE = new RegExp(`${DOOP_ATTR.carriedScope}="([^"]*)"`)
 
 /* the selector's parts with an earlier move's wrapper taken off — only
    where that move's mark is on the subtree or above it; a part scoped to
@@ -264,7 +264,7 @@ function unscope(selector: string, marks: Set<string>): string[] {
   for (const part of splitSelectors(selector)) {
     const m = SCOPED.exec(part)
     if (!m) parts.push(part)
-    else if (marks.has(/data-doop-carried-scope="([^"]*)"/.exec(part)?.[1] ?? '')) parts.push(`${m[1]}${m[2]}`)
+    else if (marks.has(SCOPE_VALUE.exec(part)?.[1] ?? '')) parts.push(`${m[1]}${m[2]}`)
   }
   return parts
 }
@@ -477,7 +477,7 @@ function stateful(compound: string): boolean {
 
 /* the selector, limited to the moved root and what is inside it */
 function scopeSelector(selector: string, scope: string): string {
-  const mark = `[${SCOPE_ATTR}="${scope}"]`
+  const mark = `[${DOOP_ATTR.carriedScope}="${scope}"]`
   return splitSelectors(selector)
     .map((part) => {
       const pseudo = TRAILING_PSEUDO_ELEMENT.exec(part)?.[1] ?? ''
@@ -604,7 +604,7 @@ function keepRules(
   parent?: string,
 ): string[] {
   const out: string[] = []
-  const rootMark = els[0]?.getAttribute(SCOPE_ATTR)
+  const rootMark = els[0]?.getAttribute(DOOP_ATTR.carriedScope)
   for (const rule of [...rules]) {
     const text = rule.cssText
     if (text.startsWith('@font-face')) deferred.fonts.push({ rule, wrappers })
@@ -641,7 +641,9 @@ function keepRules(
           /* a rule an earlier move pinned to the root's mark is pinned to
              the new one, which replaces it; marks deeper in the subtree stay */
           .map((part) =>
-            rootMark ? part.split(`[${SCOPE_ATTR}="${rootMark}"]`).join(`[${SCOPE_ATTR}="${scope}"]`) : part,
+            rootMark
+              ? part.split(`[${DOOP_ATTR.carriedScope}="${rootMark}"]`).join(`[${DOOP_ATTR.carriedScope}="${scope}"]`)
+              : part,
           )
           .join(', ')
         if (local) {
@@ -677,7 +679,7 @@ function keepRules(
 export function scopeMarkup(outerHtml: string, scope: string): string {
   const tpl = document.createElement('template')
   tpl.innerHTML = outerHtml
-  for (const el of tpl.content.children) el.setAttribute(SCOPE_ATTR, scope)
+  for (const el of tpl.content.children) el.setAttribute(DOOP_ATTR.carriedScope, scope)
   return tpl.innerHTML
 }
 
@@ -723,7 +725,9 @@ export function carriedCss(sourceHtml: string, selector: string, scope: string):
   const ancestors: Element[] = []
   for (let el = root.parentElement; el && el !== doc.documentElement; el = el.parentElement) ancestors.push(el)
   /* the marks of earlier moves this subtree is under: their rules are its */
-  const marks = new Set([...els, ...ancestors].map((el) => el.getAttribute(SCOPE_ATTR)).filter((m): m is string => !!m))
+  const marks = new Set(
+    [...els, ...ancestors].map((el) => el.getAttribute(DOOP_ATTR.carriedScope)).filter((m): m is string => !!m),
+  )
   const uses: Uses = {
     fonts: new Set(),
     animations: new Set(),
@@ -793,7 +797,7 @@ export function carriedCss(sourceHtml: string, selector: string, scope: string):
       byGroup.set(key, group)
     }
   const varBlocks = [...byGroup.values()].map(({ wrappers, lines }) =>
-    wrap(wrappers, `[${SCOPE_ATTR}="${scope}"] {\n${lines.join('\n')}\n}`),
+    wrap(wrappers, `[${DOOP_ATTR.carriedScope}="${scope}"] {\n${lines.join('\n')}\n}`),
   )
   out.unshift(...varBlocks)
   for (const { rule, wrappers } of deferred.keyframes) {
@@ -947,7 +951,8 @@ function topLevelRules(css: string): string[] {
 export function withCarriedCss(destHtml: string, css: string, scopes?: string | string[]): string {
   if (!css.trim()) return destHtml
   const doc = parse(destHtml)
-  for (const style of doc.querySelectorAll(`style[${CARRIED_ATTR}]`)) if (style.textContent === css) return destHtml
+  for (const style of doc.querySelectorAll(`style[${DOOP_ATTR.carried}]`))
+    if (style.textContent === css) return destHtml
   const marks = scopes === undefined ? [] : Array.isArray(scopes) ? scopes : [scopes]
   const suffix = marks[0] ?? 'carried'
   const existing = [...doc.querySelectorAll('style')].map((style) => style.textContent ?? '').join('\n')
@@ -969,7 +974,11 @@ export function withCarriedCss(destHtml: string, css: string, scopes?: string | 
     if (families.has(family.toLowerCase()) && !renamedFamilies.has(family))
       renamedFamilies.set(family, fresh(family, families))
   const inlineStyles = marks
-    .flatMap((mark) => [...doc.querySelectorAll(`[${SCOPE_ATTR}="${mark}"] [style], [${SCOPE_ATTR}="${mark}"][style]`)])
+    .flatMap((mark) => [
+      ...doc.querySelectorAll(
+        `[${DOOP_ATTR.carriedScope}="${mark}"] [style], [${DOOP_ATTR.carriedScope}="${mark}"][style]`,
+      ),
+    ])
     .map((el) => `{${el.getAttribute('style') ?? ''}}`)
     .join('\n')
   const fontVars = fontVariables(`${css}\n${inlineStyles}`)
@@ -980,7 +989,7 @@ export function withCarriedCss(destHtml: string, css: string, scopes?: string | 
   if (renamedAnimations.size || renamedFamilies.size)
     for (const mark of marks)
       /* every root wearing a scope: a paste of several layers marks each */
-      for (const root of doc.querySelectorAll(`[${SCOPE_ATTR}="${mark}"]`))
+      for (const root of doc.querySelectorAll(`[${DOOP_ATTR.carriedScope}="${mark}"]`))
         for (const el of [root, ...root.querySelectorAll('[style]')]) {
           const inline = el.getAttribute('style')
           if (!inline || !/animation|font|--/.test(inline)) continue
@@ -990,7 +999,7 @@ export function withCarriedCss(destHtml: string, css: string, scopes?: string | 
           el.setAttribute('style', next.slice(1, -1))
         }
   const style = doc.createElement('style')
-  style.setAttribute(CARRIED_ATTR, '')
+  style.setAttribute(DOOP_ATTR.carried, '')
   style.textContent = sheet
   doc.head.append(style)
   return serialize(doc)

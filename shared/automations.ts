@@ -13,7 +13,7 @@ export const automationQueuedBy = (name: string): string => `Automation · ${nam
 export const isAutomationCard = (card: { queuedBy?: string }): boolean =>
   card.queuedBy?.startsWith(automationQueuedBy('')) ?? false
 
-export type ScheduleKind = 'daily' | 'weekdays' | 'weekly'
+type ScheduleKind = 'daily' | 'weekdays' | 'weekly'
 
 export interface Schedule {
   kind: ScheduleKind
@@ -89,7 +89,7 @@ export interface AutomationRunState {
   dispatching?: boolean
 }
 
-export type RunStatus = 'running' | 'ok' | 'failed'
+type RunStatus = 'running' | 'ok' | 'failed'
 
 export interface AutomationRun {
   id: string
@@ -119,14 +119,14 @@ export interface Automation {
   updatedAt: number
 }
 
-export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const
-export const WEEKDAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const
+const WEEKDAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const
 
 export const MAX_STEPS = 6
 export const MAX_NAME = 80
 export const MAX_PROMPT = 4_000
 
-export const DEFAULT_SCHEDULE: Schedule = { kind: 'weekly', weekday: 1, hour: 9, minute: 0, tz: 'UTC' }
+const DEFAULT_SCHEDULE: Schedule = { kind: 'weekly', weekday: 1, hour: 9, minute: 0, tz: 'UTC' }
 
 export function normalizeTrigger(raw: unknown): AutomationTrigger | string {
   if (raw === undefined) return { type: 'schedule' }
@@ -144,7 +144,7 @@ function pad(n: number): string {
   return String(n).padStart(2, '0')
 }
 
-export function isValidTimeZone(tz: string): boolean {
+function isValidTimeZone(tz: string): boolean {
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: tz })
     return true
@@ -209,7 +209,7 @@ function offsetAt(at: number, tz: string): number {
 /** The instant a wall-clock time in `tz` happens. Around a DST jump a
  *  nonexistent time resolves to the instant an hour later; an ambiguous one
  *  to its first occurrence. */
-export function zonedTime(tz: string, year: number, month: number, day: number, hour: number, minute: number): number {
+function zonedTime(tz: string, year: number, month: number, day: number, hour: number, minute: number): number {
   const guess = Date.UTC(year, month - 1, day, hour, minute)
   const offset = offsetAt(guess, tz)
   const result = guess - offset
@@ -246,7 +246,7 @@ export function nextRunAt(schedule: Schedule, after: number): number {
 }
 
 /** The clock as the viewer's locale shows it; falls back to 24h where Intl is missing. */
-export function clockTime(hour: number, minute: number): string {
+function clockTime(hour: number, minute: number): string {
   try {
     return new Date(2000, 0, 1, hour, minute).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
   } catch {
@@ -259,14 +259,6 @@ export function describeSchedule(s: Schedule): string {
   if (s.kind === 'daily') return `Every day at ${time}`
   if (s.kind === 'weekdays') return `Weekdays at ${time}`
   return `Every ${WEEKDAYS[s.weekday] ?? 'Monday'} at ${time}`
-}
-
-/** "Mon 09:00" — the short form for list rows */
-export function shortSchedule(s: Schedule): string {
-  const time = clockTime(s.hour, s.minute)
-  if (s.kind === 'daily') return `Daily ${time}`
-  if (s.kind === 'weekdays') return `Weekdays ${time}`
-  return `${WEEKDAYS_SHORT[s.weekday] ?? 'Mon'} ${time}`
 }
 
 /* ------------------------------------------------------------------ */
@@ -390,7 +382,7 @@ export function incompleteReason(steps: Step[], trigger?: AutomationTrigger): st
 /* ------------------------------------------------------------------ */
 /* Examples                                                            */
 
-export type ExampleStep =
+type ExampleStep =
   | Omit<PullStep, 'id' | 'canvasId'>
   | Omit<AgentStep, 'id' | 'canvasId'>
   | Omit<SlackStep, 'id' | 'canvasId'>
@@ -522,7 +514,3 @@ export const AUTOMATION_EXAMPLES: AutomationExample[] = [
     ],
   },
 ]
-
-export function exampleById(id: string): AutomationExample | undefined {
-  return AUTOMATION_EXAMPLES.find((e) => e.id === id)
-}

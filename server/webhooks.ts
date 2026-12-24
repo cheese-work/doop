@@ -8,8 +8,11 @@ import { db } from './db/index.ts'
 import { webhooks as table } from './db/schema.ts'
 import { store } from './store.ts'
 import { hasDurableCanvasAccess } from './access.ts'
-import { canvasLink, commentLink, frameLink } from './links.ts'
+import { canvasLink, commentLink, frameLink, settingsLink } from './links.ts'
+import * as authSchema from './db/auth-schema.ts'
+import { mailerConfigured, sendMail } from './mailer.ts'
 import {
+  MAX_AGENT_WEBHOOKS_PER_CANVAS,
   WEBHOOK_EVENTS,
   type WebhookDeliveryResult,
   type WebhookEventType,
@@ -36,12 +39,21 @@ import type { AgentTask, Canvas, ElementComment, Frame } from '../shared/types.t
  * every delivery (DNS can change) — unless the operator opts in with
  * WEBHOOK_ALLOW_PRIVATE_URLS=true (a self-host whose n8n lives on the same
  * Docker network). Redirects are never followed for the same reason.
+ *
+ * Agents make hooks too (MCP `create_webhook`, server/mcpWebhooks.ts), with
+ * less reach than a person's: one canvas only (`canvasId`), at most
+ * MAX_AGENT_WEBHOOKS_PER_CANVAS of them there, marked with the agent's name
+ * (`createdByAgent`), and the owner is emailed when one is made. An agent
+ * reads text other people wrote, so a hook it was talked into must not
+ * stream every canvas the account can reach, nor go unnoticed. An agent
+ * sees, tests and removes only the hooks on the canvas it names; account-wide
+ * hooks are Settings' alone.
  */
 
 export const MAX_WEBHOOKS = 10
 export const RETRY_DELAYS_MS = [10_000, 60_000, 5 * 60_000]
 export const DISABLE_AFTER_FAILURES = 100
-export const TIMEOUT_MS = 10_000
+const TIMEOUT_MS = 10_000
 const USER_AGENT = 'doop-webhooks/1'
 const allowPrivate = () => env.WEBHOOK_ALLOW_PRIVATE_URLS
 
@@ -61,7 +73,7 @@ function swallow(p: Promise<unknown>) {
 
 function info(hook: WebhookRecord): WebhookInfo {
   const { userId: _userId, secret: _secret, ...rest } = hook
-  return rest
+  return { ...rest, canvasName: hook.canvasId ? (store.getCanvas(hook.canvasId)?.name ?? null) : null }
 }
 
 function normalizeEvents(list: unknown): WebhookEventType[] {
@@ -165,6 +177,17 @@ function owned(userId: string, id: string): WebhookRecord | undefined {
   return hook && hook.userId === userId ? hook : undefined
 }
 
+/** A hook an agent may act on: this account's, scoped to this canvas. */
+function onCanvas(userId: string, canvasId: string, id: string): WebhookRecord | undefined {
+  const hook = owned(userId, id)
+  return hook && hook.canvasId === canvasId ? hook : undefined
+}
+
+/** The account's hooks scoped to one canvas: what an agent working there sees. */
+export function listCanvasWebhooks(userId: string, canvasId: string): WebhookInfo[] {
+  return listWebhooks(userId).filter((h) => h.canvasId === canvasId)
+}
+
 export function listWebhooks(userId: string): WebhookInfo[] {
   return [...hooks.values()]
     .filter((h) => h.userId === userId)
@@ -201,19 +224,24 @@ function serialized<T>(key: string, work: () => Promise<T>): Promise<T> {
  *  settings page shows it once. Memory changes only after the row is
  *  written, here and in every other mutation below, so a failed write
  *  leaves the running server and the database agreeing. */
-export function createWebhook(
-  userId: string,
-  input: { url: string; events: unknown },
-): Promise<{ info: WebhookInfo; secret: string }> {
+export function createWebhook(userId: string, input: NewWebhook): Promise<{ info: WebhookInfo; secret: string }> {
   return serialized(userId, () => insertWebhook(userId, input))
 }
 
-async function insertWebhook(
-  userId: string,
-  input: { url: string; events: unknown },
-): Promise<{ info: WebhookInfo; secret: string }> {
+interface NewWebhook {
+  url: string
+  events: unknown
+  /** An agent's hook: the canvas it is scoped to and the agent's name. */
+  agent?: { canvasId: string; name: string }
+}
+
+async function insertWebhook(userId: string, input: NewWebhook): Promise<{ info: WebhookInfo; secret: string }> {
   if (listWebhooks(userId).length >= MAX_WEBHOOKS)
     throw new WebhookInputError(`you can have ${MAX_WEBHOOKS} webhooks — remove one you no longer use`)
+  if (input.agent && listCanvasWebhooks(userId, input.agent.canvasId).length >= MAX_AGENT_WEBHOOKS_PER_CANVAS)
+    throw new WebhookInputError(
+      `a canvas can have ${MAX_AGENT_WEBHOOKS_PER_CANVAS} webhooks made by agents — delete one with delete_webhook first`,
+    )
   const { url, events } = await checkedInput(input)
   if (!url || !events) throw new WebhookInputError('a URL and at least one event are required')
   const hook: WebhookRecord = {
@@ -228,10 +256,42 @@ async function insertWebhook(
     lastAt: null,
     lastError: null,
     failures: 0,
+    canvasId: input.agent?.canvasId ?? null,
+    createdByAgent: input.agent?.name ?? null,
   }
   await db.insert(table).values(hook)
   hooks.set(hook.id, hook)
+  if (input.agent) void emailAgentWebhook(userId, hook)
   return { info: info(hook), secret: hook.secret }
+}
+
+/** Tells the owner an agent made a hook on their account: where events now
+ *  go and how to remove it, since they may not have asked for it. */
+export function agentWebhookEmail(
+  person: { name: string; email: string },
+  hook: Pick<WebhookRecord, 'url' | 'events' | 'createdByAgent'>,
+  canvas: { id: string; name: string },
+) {
+  return {
+    to: person.email,
+    subject: `${hook.createdByAgent ?? 'An agent'} added a webhook to ${canvas.name || 'a canvas'}`,
+    text: `Hi ${person.name || 'there'},\n\nYour agent “${hook.createdByAgent ?? 'unknown'}” added a webhook on ${canvas.name || 'your canvas'} (${canvasLink(canvas.id)}). From now on doop sends these events on that canvas to ${hook.url}:\n\n  ${hook.events.join('\n  ')}\n\nIf you did not ask for this, remove it under Settings → Webhooks:\n${settingsLink('webhooks')}\n`,
+  }
+}
+
+async function emailAgentWebhook(userId: string, hook: WebhookRecord): Promise<void> {
+  if (!mailerConfigured || !hook.canvasId) return
+  try {
+    const canvas = store.getCanvas(hook.canvasId)
+    const [person] = await db
+      .select({ name: authSchema.user.name, email: authSchema.user.email })
+      .from(authSchema.user)
+      .where(eq(authSchema.user.id, userId))
+    if (!person || !canvas) return
+    await sendMail(agentWebhookEmail(person, hook, canvas))
+  } catch (err) {
+    console.error('[webhooks] agent webhook email failed', err)
+  }
 }
 
 export async function updateWebhook(
@@ -260,8 +320,9 @@ export async function updateWebhook(
   return info(hook)
 }
 
-export async function deleteWebhook(userId: string, id: string): Promise<boolean> {
-  const hook = owned(userId, id)
+/** With `canvasId`, only a hook scoped to that canvas: an agent's reach. */
+export async function deleteWebhook(userId: string, id: string, canvasId?: string): Promise<boolean> {
+  const hook = canvasId === undefined ? owned(userId, id) : onCanvas(userId, canvasId, id)
   if (!hook) return false
   await db.delete(table).where(eq(table.id, id))
   hooks.delete(id)
@@ -352,7 +413,7 @@ export function payloadFor(event: CanvasEvent): Record<string, unknown> {
   }
 }
 
-export function deliveryBody(canvas: Pick<Canvas, 'id' | 'name'>, event: CanvasEvent): Record<string, unknown> {
+function deliveryBody(canvas: Pick<Canvas, 'id' | 'name'>, event: CanvasEvent): Record<string, unknown> {
   return {
     id: `evt_${nanoid(12)}`,
     type: event.type,
@@ -479,7 +540,11 @@ export function onCanvasEvent(canvasId: string, event: CanvasEvent): void {
   const canvas = store.getCanvas(canvasId)
   if (!canvas) return
   const targets = [...hooks.values()].filter(
-    (h) => h.enabled && h.events.includes(event.type) && hasDurableCanvasAccess(h.userId, canvas),
+    (h) =>
+      h.enabled &&
+      (h.canvasId === null || h.canvasId === canvasId) &&
+      h.events.includes(event.type) &&
+      hasDurableCanvasAccess(h.userId, canvas),
   )
   if (!targets.length) return
   const body = deliveryBody(canvas, event)
@@ -488,8 +553,12 @@ export function onCanvasEvent(canvasId: string, event: CanvasEvent): void {
 
 /** A synchronous `ping`, so the settings page can show whether the other
  *  end answers before any real event happens. */
-export async function testWebhook(userId: string, id: string): Promise<WebhookDeliveryResult | undefined> {
-  const hook = owned(userId, id)
+export async function testWebhook(
+  userId: string,
+  id: string,
+  canvasId?: string,
+): Promise<WebhookDeliveryResult | undefined> {
+  const hook = canvasId === undefined ? owned(userId, id) : onCanvas(userId, canvasId, id)
   if (!hook) return undefined
   const ticket = nextTicket++
   const result = await post(hook, {

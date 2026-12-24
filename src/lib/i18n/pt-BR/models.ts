@@ -16,6 +16,8 @@ export const models: Catalog['models'] = {
   addConnection: 'Adicionar um agente',
   noConnections: 'Nada conectado ainda. Conecte uma abaixo e o Doop Agent roda nela.',
   chatgptShort: 'Sua assinatura do ChatGPT',
+  chatgptSignedOut: 'Desconectado — a OpenAI encerrou este login. Reconecte para usar de novo.',
+  reconnect: 'Reconectar',
   openaiKeyShort: 'Pague por token',
   openrouterKeyShort: 'Kimi, Qwen, GLM, DeepSeek e mais',
   geminiKeyShort: 'Gemini, mais imagens com Nano Banana',
@@ -24,11 +26,13 @@ export const models: Catalog['models'] = {
   kimiCodeShort: 'Sua assinatura do Kimi, com uma chave do Kimi Code',
   claudeKeyShort: 'Pague por token, roda no servidor do Doop',
   claudePlanShort: 'Sua assinatura do Claude, neste computador',
+  /* de um app de desktop que também roda na chave de API ou no provedor do Claude Code */
+  claudePlanAnyLoginShort: 'Sua assinatura do Claude ou chave de API, neste computador',
   downloadShort: 'Baixar o app',
   desktopOnly: 'Só no app de desktop',
   claudeCodeSettings: 'Configurações do Claude Code…',
   claudeCodeTitle: 'Claude Code',
-  claudeCodeLede: 'Qual Claude Code o Doop roda neste computador, e o modelo que ele pede.',
+  claudeCodeLede: 'Qual Claude Code o Doop roda neste computador, como ele faz login, e o modelo que ele pede.',
   claudeCodeWhich: 'Qual Claude Code',
   pinTitle: 'Fixar um modelo',
   pinLede: 'Um id de modelo exato no lugar do alias. Escolher um alias de novo desfaz.',
@@ -143,16 +147,34 @@ export const models: Catalog['models'] = {
   chooseCli: 'Escolher…',
   useDefault: 'Usar o padrão',
   installGuide: 'Guia de instalação',
+  /* o que paga as tarefas do Plano, ao lado de "Este computador" */
+  loginApiKey: 'Chave de API',
+  loginGateway: 'Gateway',
+  loginToken: 'Token de acesso',
+  loginBedrock: 'Amazon Bedrock',
+  loginVertex: 'Google Vertex AI',
+  loginFoundry: 'Microsoft Foundry',
+  loginAnthropicAws: 'Anthropic na AWS',
+  loginAnthropicGoogleCloud: 'Anthropic no Google Cloud',
+  loginMantle: 'Mantle',
+  loginProvider: 'Provedor de nuvem',
+  loginTitle: 'Login',
+  subscriptionOnly: 'Só a assinatura do Claude',
+  subscriptionOnlyHint:
+    'Nunca cobrar uma chave de API, gateway ou provedor de nuvem configurado no Claude Code. As tarefas rodam na sua assinatura do Claude, ou não rodam.',
   working: 'Trabalhando…',
   lastTaskFailed: 'A última tarefa falhou',
 
   /* ImageModelCard */
   imageNeedsOpenai:
-    'Precisa de uma assinatura do ChatGPT ou de uma chave de API da OpenAI conectada acima (ou de uma chave do servidor).',
+    'Precisa de uma assinatura do ChatGPT ou de uma chave de API da OpenAI conectada acima, ou de um provedor personalizado que o ofereça (ou de uma chave do servidor).',
   imageNeedsOpenaiKey:
-    'Precisa de uma chave de API da OpenAI conectada acima. Uma assinatura do ChatGPT não pode escolher o modelo de imagem.',
-  imageNeedsGemini: 'Precisa de uma chave de API do Gemini conectada acima (ou de uma chave do servidor).',
-  imageNeedsArk: 'Não configurado neste servidor (o operador define ARK_API_KEY).',
+    'Precisa de uma chave de API da OpenAI ou de um provedor personalizado que o ofereça. Uma assinatura do ChatGPT não pode escolher o modelo de imagem.',
+  imageNeedsGemini:
+    'Precisa de uma chave de API do Gemini conectada acima, ou de um provedor personalizado que o ofereça (ou de uma chave do servidor).',
+  imageNeedsArk:
+    'Precisa de um provedor personalizado que o ofereça, ou de uma chave do servidor (o operador define ARK_API_KEY).',
+  imageVia: 'Desenha pelo {name}, seu provedor personalizado.',
   imageGptBlurb: 'O ChatGPT escolhe o modelo (hoje o GPT Image 2). Também funciona com uma chave de API da OpenAI.',
   imageFamilyChatgpt: 'GPT Image pela assinatura do ChatGPT',
   imageFamilyApi: 'GPT Image API',
@@ -166,6 +188,9 @@ export const models: Catalog['models'] = {
   imageNanoBananaBlurb: 'O modelo de imagem do Google — cenas fotorrealistas, edição, 4K.',
   imageSeedreamProBlurb: 'O melhor modelo de imagem da ByteDance — qualidade rica, quase pictórica.',
   imageSeedreamLiteBlurb: 'Versão mais rápida e barata do Seedream.',
+  imageOwnTitle: 'Seu próprio provedor de imagens',
+  imageOwnShort: 'Qualquer endpoint com a OpenAI Images API',
+  imageOwnAction: 'Adicionar',
   imageModelTitle: 'Modelo de imagem',
 
   customRowTitle: 'Provedor personalizado',
@@ -205,6 +230,18 @@ export const models: Catalog['models'] = {
   customAddModel: 'Adicionar modelo',
   customModelsHint:
     'Cada modelo aparece sob este provedor no seletor de modelos. Ative Vê imagens só para modelos que aceitam imagens: o agente revisa seus designs por capturas de tela.',
+  customImageModels: 'Modelos de imagem',
+  customImageModelsHint:
+    'Os modelos de imagem do Doop que este endpoint oferece pela sua Images API (/images/generations). Cada um marcado pode ser escolhido em Modelo de imagem. Se o endpoint conhece um modelo por outro id, digite esse id.',
+  customImageModelId: 'Id de {name} neste endpoint',
+  customImageTitle: 'Provedor de imagens',
+  customImageLede:
+    'Conecte qualquer endpoint que ofereça os modelos de imagem do Doop pela OpenAI Images API: um gateway, um revendedor ou modelos que você hospeda. A chave fica guardada criptografada no servidor e nunca é mostrada de novo.',
+  customBaseUrlImagesHint: 'O Doop acrescenta /images/generations a ela.',
+  customChatModelsOptional: 'Modelos de chat (opcional)',
+  customImagesBadge: 'Imagens',
+  customDraws: 'Desenha {models}',
+  customAlsoDraws: '{host} · também desenha {models}',
   customAdvanced: 'Avançado',
   customHeaders: 'Cabeçalhos extras',
   customHeadersHint: 'Um por linha, como Nome: valor. Guardados criptografados.',

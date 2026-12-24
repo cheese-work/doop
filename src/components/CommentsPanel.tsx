@@ -10,6 +10,7 @@ import { pageThreads, threadState, type CommentThreadGroup, type ThreadState } f
 import { cn } from '@/lib/utils'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
+import { Pressable } from './ui/pressable'
 import { PanelBody } from './ui/panel'
 import { CheckIcon, LinkIcon } from './ui/icons'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/context-menu'
@@ -19,7 +20,7 @@ import { Disclosure } from './ui/collapsible'
 import { isResidentLimit } from './TeamAllowance'
 import { useT } from '../lib/i18n'
 
-const emptyNote = 'px-4 py-6 text-center text-[12px] leading-[1.45] text-ink-faint'
+const emptyNote = 'px-4 py-6 text-center text-label text-ink-faint'
 
 /** Every comment thread on the current page — pinned to a frame or to the
  *  canvas itself — open ones first. Clicking a thread flies to its pin and
@@ -77,18 +78,19 @@ function FilterTab({
   onClick: () => void
 }) {
   return (
-    <button
-      type="button"
+    <Pressable
+      layout="inline"
+      focus="ring"
       aria-pressed={active}
       onClick={onClick}
       className={cn(
-        'flex h-[26px] items-center gap-1.5 rounded-[7px] px-2 text-[12px] transition-colors',
+        'flex h-[26px] items-center gap-1.5 rounded-row px-2 text-label transition-colors',
         active ? 'bg-paper-deep font-medium text-ink' : 'text-ink-soft hover:bg-sub hover:text-ink',
       )}
     >
       {children}
-      <span className={cn('text-[11px] tabular-nums', active ? 'text-ink-soft' : 'text-ink-faint')}>{count}</span>
-    </button>
+      <span className={cn('text-caption tabular-nums', active ? 'text-ink-soft' : 'text-ink-faint')}>{count}</span>
+    </Pressable>
   )
 }
 
@@ -159,37 +161,37 @@ function ThreadRow({ thread }: { thread: CommentThreadGroup }) {
         {/* a resolved thread has no pin for a link to open */}
         <ContextMenuTrigger asChild disabled={resolved}>
           <div
-            role="button"
-            tabIndex={0}
             title={frame ? t('stage.goToFrame', { name: frame.name }) : t('stage.goToPin')}
             onClick={goToThread}
-            onKeyDown={(e) => {
-              if (e.target !== e.currentTarget) return
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                goToThread()
-              }
-            }}
-            className="grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-[2px] rounded-[8px] px-1.5 py-2 text-[12px] leading-[18px] hover:bg-sub focus-visible:bg-sub focus-visible:outline-none"
+            className="relative isolate grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-[2px] rounded-control px-1.5 py-2 text-label/4.5 hover:bg-sub has-focus-visible:bg-sub"
           >
+            {/* The row opens its thread on a click anywhere; this button,
+                behind the content, is the keyboard's way in. The comment
+                text holds links (MentionText), which cannot sit inside a
+                button, so the button lies under the content, not around it. */}
+            <Pressable
+              focus="none"
+              className="absolute inset-0 -z-10 rounded-control"
+              aria-label={`${root.from}: ${root.text}`}
+            />
             <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
               <span
                 aria-hidden
-                className="grid size-4 flex-none place-items-center rounded-full text-[8px] leading-none font-medium text-white"
+                className="grid size-4 flex-none place-items-center rounded-full text-badge font-medium text-white"
                 style={{ background: colorFor(root.from) }}
               >
                 {root.from.slice(0, 1).toUpperCase()}
               </span>
               <b className="truncate font-medium text-ink">{root.from}</b>
             </span>
-            <span className="text-[11px] text-ink-faint tabular-nums">{timeAgo(root.at)}</span>
+            <span className="text-caption text-ink-faint tabular-nums">{timeAgo(root.at)}</span>
             {/* open threads clamp (the pin shows the whole conversation); a
             resolved one has no pin to open, so it reads in full here */}
             <span className={cn('col-span-2 min-w-0 break-words pl-[22px] text-ink-soft', !resolved && 'line-clamp-3')}>
               <MentionText text={root.text} />
             </span>
             {(frame || resolved) && (
-              <span className="col-span-2 flex min-w-0 items-center gap-[7px] pl-[22px] text-[11px] text-ink-faint">
+              <span className="col-span-2 flex min-w-0 items-center gap-[7px] pl-[22px] text-caption text-ink-faint">
                 {resolved && (
                   <span className="grid size-3 flex-none place-items-center rounded-full bg-ink text-paper">
                     <CheckIcon className="size-[8px]" strokeWidth={2.4} />
@@ -244,7 +246,7 @@ function ThreadRow({ thread }: { thread: CommentThreadGroup }) {
               ref={fieldRef}
               variant="bare"
               inputSize="auto"
-              className="h-7 w-full min-w-0 rounded-[7px] bg-surface px-2.5 shadow-ring focus:shadow-elevation-1-focus md:text-[12px]"
+              className="h-7 w-full min-w-0 rounded-row bg-surface px-2.5 shadow-ring focus:shadow-elevation-1-focus md:text-label"
               placeholder={t('stage.replyPanelPlaceholder')}
               aria-label={t('stage.replyTo', { name: root.from })}
               value={draft}
@@ -263,7 +265,7 @@ function ThreadRow({ thread }: { thread: CommentThreadGroup }) {
           </div>
           <Button
             variant="bare"
-            className="h-7 flex-none gap-1 rounded-[7px] px-2 text-[12px] font-normal"
+            className="h-7 flex-none gap-1 rounded-row px-2 text-label font-normal"
             title={t('stage.markResolved')}
             onClick={resolve}
           >
@@ -272,7 +274,7 @@ function ThreadRow({ thread }: { thread: CommentThreadGroup }) {
           </Button>
         </div>
       )}
-      {failed && <div className="pl-[28px] text-[11px] leading-[1.4] text-accent-ink">{t('stage.replyFailed')}</div>}
+      {failed && <div className="pl-[28px] text-caption text-accent-ink">{t('stage.replyFailed')}</div>}
     </div>
   )
 }

@@ -61,7 +61,7 @@ const icons = hostedCopies({
 })
 
 /** One icon's SVG, from memory, the bucket or Iconify; null when Iconify has no such icon. */
-export async function iconSvg(url: string): Promise<Buffer | null> {
+async function iconSvg(url: string): Promise<Buffer | null> {
   return (await icons.get(url))?.body ?? null
 }
 

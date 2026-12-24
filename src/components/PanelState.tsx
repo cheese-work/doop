@@ -9,9 +9,9 @@ import { Note } from './ui/note'
 import { Skeleton } from './ui/skeleton'
 
 /** An action a state offers: the empty state's one button. */
-export type PanelAction = { label: string; onClick: () => void; icon?: ReactNode }
+type PanelAction = { label: string; onClick: () => void; icon?: ReactNode }
 
-export type PanelStatus = 'loading' | 'empty' | 'error' | 'ready'
+type PanelStatus = 'loading' | 'empty' | 'error' | 'ready'
 
 /* The skeleton bars of the approved lifecycle design: three rows, narrowing. */
 const BARS = ['w-2/5', 'w-full', 'w-7/10'] as const

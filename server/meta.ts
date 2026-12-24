@@ -32,7 +32,7 @@ export function metaEnabled(): boolean {
   return !!(env.META_APP_ID && env.META_APP_SECRET)
 }
 
-export function redirectUri(): string {
+function redirectUri(): string {
   return `${env.BETTER_AUTH_URL}/api/integrations/meta/callback`
 }
 
@@ -106,7 +106,7 @@ async function graph<T>(path: string, params: Record<string, string>, token?: st
 }
 
 /** Code → short-lived token → long-lived token. */
-export async function exchangeCode(code: string): Promise<{ token: string; expiresAt: number | null }> {
+async function exchangeCode(code: string): Promise<{ token: string; expiresAt: number | null }> {
   const appId = env.META_APP_ID ?? ''
   const appSecret = env.META_APP_SECRET ?? ''
   const short = await graph<{ access_token: string }>('/oauth/access_token', {
@@ -127,12 +127,12 @@ export async function exchangeCode(code: string): Promise<{ token: string; expir
   }
 }
 
-export interface AdAccount {
+interface AdAccount {
   id: string
   name: string
 }
 
-export async function fetchIdentity(token: string): Promise<{ name: string; accounts: AdAccount[] }> {
+async function fetchIdentity(token: string): Promise<{ name: string; accounts: AdAccount[] }> {
   const me = await graph<{ name?: string }>('/me', { fields: 'name' }, token)
   const accounts: AdAccount[] = []
   let after: string | undefined
@@ -345,7 +345,7 @@ export function toCreative(ad: GraphAd): AdCreative {
  *  64px previews; the full-size image lives behind the creative's image
  *  hash on the account's ad-image library. Creatives without a hash (video
  *  covers, some dynamic formats) get a re-sized thumbnail instead. */
-export async function resolveImages(token: string, accountId: string, ads: AdCreative[]): Promise<void> {
+async function resolveImages(token: string, accountId: string, ads: AdCreative[]): Promise<void> {
   const hashes = [...new Set(ads.map((a) => a.imageHash).filter((h): h is string => !!h))]
   const byHash = new Map<string, { url: string; width: number | null; height: number | null }>()
   for (let i = 0; i < hashes.length; i += 50) {
@@ -389,7 +389,7 @@ export async function resolveImages(token: string, accountId: string, ads: AdCre
   }
 }
 
-export async function fetchAds(token: string, accountId: string, filter: PullFilter): Promise<AdCreative[]> {
+async function fetchAds(token: string, accountId: string, filter: PullFilter): Promise<AdCreative[]> {
   const out: AdCreative[] = []
   let after: string | undefined
   while (out.length < MAX_ADS) {

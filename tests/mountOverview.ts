@@ -3,7 +3,7 @@ import { canvasFrame } from './canvasPageFixture'
 import type { Frame } from '../shared/types'
 
 /* RC-290: SA004's journey of mounted screens on the real canvas page, and what each frame on screen shows. Shared by
-   mountOverviewBrowser.test.ts (the fixture's fake mount) and mountOverviewRealBrowser.test.ts (the real Compose build). */
+   mountOverviewBrowser.browser.test.ts (the fixture's fake mount) and mountOverviewRealBrowser.browser.test.ts (the real Compose build). */
 
 /** SA004's journey.json positions (erus #125), one 411×826 frame per screen */
 const JOURNEY: [string, number, number][] = [
@@ -112,7 +112,10 @@ export async function settled(page: Page, ms = 45_000, want: SurfaceState[] = ['
     await new Promise((r) => setTimeout(r, 100))
   }
   throw new Error(
-    `still blank after ${ms} ms: ${(await surfaces(page)).filter((x) => x.state === 'blank').map((x) => x.id)}`,
+    `still blank after ${ms} ms: ${(await surfaces(page))
+      .filter((x) => x.state === 'blank')
+      .map((x) => x.id)
+      .join(', ')}`,
   )
 }
 

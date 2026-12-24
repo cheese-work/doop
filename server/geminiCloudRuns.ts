@@ -46,7 +46,7 @@ interface Run {
   tail: Promise<unknown>
 }
 
-export class GeminiCloudRuns {
+class GeminiCloudRuns {
   private runs = new Map<string, Run>()
 
   authorized(id: string, token: string): Run | undefined {

@@ -105,11 +105,11 @@ afterEach(() => {
 const button = (label: string) =>
   [...container.querySelectorAll('button')].find((b) => b.textContent?.trim() === label) as HTMLButtonElement
 function openMenu() {
-  act(() =>
+  act(() => {
     container
       .querySelector('[data-test-menu]')!
-      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 })),
-  )
+      .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 }))
+  })
 }
 const menuItem = (label: string) =>
   [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent?.startsWith(label)) as HTMLElement

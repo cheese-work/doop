@@ -24,6 +24,9 @@ export function CardFailureNotices() {
     for (const task of fresh) seen.current.add(task.id)
     const mine = fresh.filter((task) => userId && task.queuedByUserId === userId)
     if (!mine.length) return
+    /* a failure can be a connection whose sign-in lapsed: the composer's list
+       of connections reads again, so it can offer the reconnect */
+    useStore.getState().allowanceChanged()
     const first = mine[0]!
     useStore
       .getState()

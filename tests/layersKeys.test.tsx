@@ -116,7 +116,9 @@ describe('LayersPanel ⌫', () => {
     const picked = () => pickedSelectors(useStore.getState())
     /* picking the paragraph opens its parent's row */
     act(() => useStore.getState().pickElement({ frameId: 'f1', selector: P }))
-    act(() => row(DIV).dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true })))
+    act(() => {
+      row(DIV).dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }))
+    })
     expect(picked()).toEqual([P, DIV])
     expect(row(DIV).getAttribute('aria-selected')).toBe('true')
     expect(row(P).getAttribute('aria-selected')).toBe('true')
