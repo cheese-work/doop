@@ -21,6 +21,7 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
     /* RC-301: the frame focused before this one keeps its page while there is room: its last state gets captured, and
        going back to it is instant */
     let warm: string | null = null
+    let held: ReadonlySet<string> = new Set()
     function update(dropOnly = false) {
       const el = stage.current
       const s = useStore.getState()
@@ -40,7 +41,9 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
         needPicture,
         warm,
         live: s.viewport.zoom > 1 || s.following !== null,
+        held,
       })
+      held = new Set([...next].filter((id) => mounts.has(id) && (!dropOnly || held.has(id))))
       setCulled((prev) => {
         const far = new Set(frames.filter((f) => !next.has(f.id) || (dropOnly && prev.has(f.id))).map((f) => f.id))
         return sameSet(prev, far) ? prev : far

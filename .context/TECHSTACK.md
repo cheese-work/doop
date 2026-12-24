@@ -1170,7 +1170,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   a mount at rest is a picture at every zoom, and `MAX_LIVE_MOUNTS` (2) is the one budget for live pages, whatever they are
   for: the focused frame (`selectedId`) first, then the nearest mounts with no picture yet, in turn, to have one taken,
   then the frame focused before this one (`warm`, so its last state is captured and going back is instant), then, past 100%
-  or while following a peer, the nearest. Hidden frames take no slot, a select-all boots only the focused frame, and
+  or while following a peer, the nearest on the stage (one off it keeps a page it has, `held`, but none boots there). Hidden frames take no slot, a select-all boots only the focused frame, and
   `MAX_DESKTOP_LIVE_MOUNTS` and `MOUNT_BOOT_CONCURRENCY` are the same number, so kept hidden pages count too. The focused
   frame's page is never the one evicted. A Hand click on a picture focuses it (`Stage.startPan`), which brings its live page.
   The picture covers a booting page until `MOUNT_COVER_MS` after `mount:ready`, since the runtime only then fades its
