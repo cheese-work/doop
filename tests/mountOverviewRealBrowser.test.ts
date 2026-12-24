@@ -12,6 +12,7 @@ import { clickMount, focus, journeyFrames, settled, surfaces, watch } from './mo
    `sa004/<DOOP_RC290_MOUNT_BRANCH>`. Skipped without both, as in CI. */
 const UPSTREAM = process.env.DOOP_RC290_MOUNT_UPSTREAM?.trim()
 const BRANCH = process.env.DOOP_RC290_MOUNT_BRANCH?.trim()
+const EDITS_APP = process.env.DOOP_RC290_EDITS_APP?.trim()
 
 const percentile = (xs: number[], p: number) =>
   [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.floor(xs.length * p))]!
@@ -19,65 +20,71 @@ const percentile = (xs: number[], p: number) =>
 describe.skipIf(!UPSTREAM || !BRANCH || !findBrowserPath())('RC-290 real SA004 Compose journey', () => {
   const pages = pagePerTest()
 
-  /* the sandbox app's Checkout stands in Home's place: no SA004 screen declares an editable property yet */
-  it('an edit previewed on a real screen is drawn again after its page was closed (RC-301)', async () => {
-    const page: Page = await pages.open()
-    page.setDefaultTimeout(60_000)
-    await page.setViewport({ width: 1440, height: 900 })
-    await prepareCanvasPage(page, {}, {}, UPSTREAM)
-    await showCanvasPage(
-      page,
-      journeyFrames(
-        5,
-        (s) =>
-          `/api/mounts/apps/${s === 'Home' ? 'cooper-sandbox' : 'sa004'}/${BRANCH}/?screen=${s === 'Home' ? 'Checkout' : `Sa004${s}`}`,
-      ),
-    )
-    await settled(page, 120_000)
-    const open = async (id: string) => {
-      /* in the middle first: the inspector covers the neighbours */
-      await focus(page, id, 0.5)
-      await clickMount(page, id)
-      await page.waitForFunction(
-        (id) => window.canvasPageHarness.readyMounts().includes(id) && !!window.canvasPageHarness.mountNodes(id).length,
-        {},
-        id,
+  /* DOOP_RC290_EDITS_APP names an app of the same branch with a Checkout screen, which stands in Home's place: no SA004
+     screen declares an editable property yet */
+  it.skipIf(!EDITS_APP)(
+    'an edit previewed on a real screen is drawn again after its page was closed (RC-301)',
+    async () => {
+      const page: Page = await pages.open()
+      page.setDefaultTimeout(60_000)
+      await page.setViewport({ width: 1440, height: 900 })
+      await prepareCanvasPage(page, {}, {}, UPSTREAM)
+      await showCanvasPage(
+        page,
+        journeyFrames(
+          5,
+          (s) =>
+            `/api/mounts/apps/${s === 'Home' ? EDITS_APP : 'sa004'}/${BRANCH}/?screen=${s === 'Home' ? 'Checkout' : `Sa004${s}`}`,
+        ),
       )
-    }
-    /* the first colour the screen lets the host edit: what the open page says it is now */
-    const colour = () =>
-      page.evaluate(() => {
-        const walk = (nodes: MountNode[]): MountNode[] => nodes.flatMap((n) => [n, ...walk(n.children)])
-        for (const n of walk(window.canvasPageHarness.mountNodes('Home')))
-          for (const [key, p] of Object.entries(n.props))
-            if (p.kind === 'color' && p.editable && n.ownership === 'LOCAL') return { id: n.id, key, value: p.value }
-        return null
-      })
-    const shot = async (name: string) => {
-      const dir = process.env.DOOP_RC290_CAPTURE
-      /* clipped, not the element's own screenshot: that scrolls the stage and moves what the next click hits */
-      const clip = (await (await page.$('[data-mount-surface="Home"]'))!.boundingBox())!
-      if (dir) await page.screenshot({ path: `${dir}/rc301-${name}.png`, clip })
-    }
-    await open('Home')
-    const before = (await colour())!
-    await shot('before')
-    await page.evaluate((n) => window.canvasPageHarness.setProp('Home', n.id, n.key, '#FF00FF'), before)
-    await expect.poll(async () => String((await colour())!.value).toUpperCase()).toContain('FF00FF')
-    await new Promise((r) => setTimeout(r, 500))
-    await shot('edited')
-    await open('HomeConnecting')
-    await open('Onboarding')
-    await page.waitForFunction(() => !document.querySelector('[data-mount-surface="Home"] iframe'))
-    await focus(page, 'Home', 0.5)
-    await shot('picture')
-    await open('Home')
-    await expect
-      .poll(async () => String((await colour())!.value).toUpperCase(), { timeout: 10_000 })
-      .toContain('FF00FF')
-    await new Promise((r) => setTimeout(r, 1_000))
-    await shot('reopened')
-  }, 300_000)
+      await settled(page, 120_000)
+      const open = async (id: string) => {
+        /* in the middle first: the inspector covers the neighbours */
+        await focus(page, id, 0.5)
+        await clickMount(page, id)
+        await page.waitForFunction(
+          (id) =>
+            window.canvasPageHarness.readyMounts().includes(id) && !!window.canvasPageHarness.mountNodes(id).length,
+          {},
+          id,
+        )
+      }
+      /* the first colour the screen lets the host edit: what the open page says it is now */
+      const colour = () =>
+        page.evaluate(() => {
+          const walk = (nodes: MountNode[]): MountNode[] => nodes.flatMap((n) => [n, ...walk(n.children)])
+          for (const n of walk(window.canvasPageHarness.mountNodes('Home')))
+            for (const [key, p] of Object.entries(n.props))
+              if (p.kind === 'color' && p.editable && n.ownership === 'LOCAL') return { id: n.id, key, value: p.value }
+          return null
+        })
+      const shot = async (name: string) => {
+        const dir = process.env.DOOP_RC290_CAPTURE
+        /* clipped, not the element's own screenshot: that scrolls the stage and moves what the next click hits */
+        const clip = (await (await page.$('[data-mount-surface="Home"]'))!.boundingBox())!
+        if (dir) await page.screenshot({ path: `${dir}/rc301-${name}.png`, clip })
+      }
+      await open('Home')
+      const before = (await colour())!
+      await shot('before')
+      await page.evaluate((n) => window.canvasPageHarness.setProp('Home', n.id, n.key, '#FF00FF'), before)
+      await expect.poll(async () => String((await colour())!.value).toUpperCase()).toContain('FF00FF')
+      await new Promise((r) => setTimeout(r, 500))
+      await shot('edited')
+      await open('HomeConnecting')
+      await open('Onboarding')
+      await page.waitForFunction(() => !document.querySelector('[data-mount-surface="Home"] iframe'))
+      await focus(page, 'Home', 0.5)
+      await shot('picture')
+      await open('Home')
+      await expect
+        .poll(async () => String((await colour())!.value).toUpperCase(), { timeout: 10_000 })
+        .toContain('FF00FF')
+      await new Promise((r) => setTimeout(r, 1_000))
+      await shot('reopened')
+    },
+    300_000,
+  )
 
   for (const count of [5, 17, 25]) {
     it(`${count} frames: pictures at the opening zoom, live and tappable at 50%, no blank or lost context round trip`, async () => {
