@@ -7,7 +7,8 @@ import { currentPageCanvas } from './pages'
 import { useStore } from './store'
 import { elementPath, uniqueIdsIn } from './layers'
 import { bodyPlacementOrigin } from './frameBridge'
-import { carriedCss, newScope, renameInCss, SCOPE_ATTR, withCarriedCss } from './styleCarry'
+import { carriedCss, newScope, renameInCss, withCarriedCss } from './styleCarry'
+import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 export interface DrawingRect extends Point {
   width: number
@@ -43,12 +44,14 @@ export function movableDrawing(frame: Frame, selector?: string): HTMLElement | S
   const doc = parse(frame.html)
   let el: Element | null
   try {
-    el = selector ? (doc.querySelector(selector)?.closest('[data-doop-drawing]') ?? null) : doc.body.firstElementChild
+    el = selector
+      ? (doc.querySelector(selector)?.closest(`[${DOOP_ATTR.drawing}]`) ?? null)
+      : doc.body.firstElementChild
   } catch {
     return null
   }
-  if (!el || el.closest('[data-doop-locked], [data-doop-hidden]')) return null
-  if (selector) return el.matches('[data-doop-drawing]') ? (el as HTMLElement | SVGSVGElement) : null
+  if (!el || el.closest(`[${DOOP_ATTR.locked}], [${DOOP_ATTR.hidden}]`)) return null
+  if (selector) return el.matches(`[${DOOP_ATTR.drawing}]`) ? (el as HTMLElement | SVGSVGElement) : null
   if (!isCanvasElement(frame.html) || doc.body.children.length !== 1) return null
   return el as HTMLElement | SVGSVGElement
 }
@@ -104,7 +107,7 @@ export function placeDrawing(
 export function drawingPreview(sourceHtml: string, path: string, el: Element): string {
   const scope = newScope()
   const css = carriedCss(sourceHtml, path, scope)
-  el.setAttribute(SCOPE_ATTR, scope)
+  el.setAttribute(DOOP_ATTR.carriedScope, scope)
   const links = [...parse(sourceHtml).querySelectorAll('link[rel~="stylesheet"]')].map((link) => link.outerHTML)
   return withCarriedCss(
     `<!doctype html><html><head>${links.join('')}</head><body style="margin:0">${el.outerHTML}</body></html>`,
@@ -200,7 +203,7 @@ export function moveDrawing(
     // Keep the original markup, styling and SVG geometry when changing parents.
     const sourceDoc = parse(source.html)
     const original = selector
-      ? sourceDoc.querySelector(selector)?.closest('[data-doop-drawing]')
+      ? sourceDoc.querySelector(selector)?.closest(`[${DOOP_ATTR.drawing}]`)
       : sourceDoc.body.firstElementChild
     if (!original) return
     if (target?.id === source.id) {
@@ -232,12 +235,12 @@ export function moveDrawing(
     let css = carriedCss(source.html, elementPath(original), scope)
     original.remove()
     const sourceHtml = serialize(sourceDoc)
-    el.setAttribute(SCOPE_ATTR, scope)
+    el.setAttribute(DOOP_ATTR.carriedScope, scope)
     placeDrawing(el, rect, target, hit?.geometry, destinationOrigin)
     const destinationDoc = target ? parse(target.html) : parse(drawingDocument({ tool: 'frame', ...rect }))
     if (!target) {
       destinationDoc.body.style.background = ''
-      destinationDoc.body.setAttribute('data-doop-canvas-element', 'true')
+      destinationDoc.body.setAttribute(DOOP_ATTR.canvasElement, 'true')
     }
     /* an element with an id of its own keeps it (its carried rules name it)
        unless the destination already uses it; then it, and any descendant

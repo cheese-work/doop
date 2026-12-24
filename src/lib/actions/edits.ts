@@ -107,7 +107,7 @@ const notice = (text: string) => useStore.getState().pushNotice(text)
 type FramePatch = Partial<Pick<Frame, 'x' | 'y' | 'width' | 'height' | 'rotation'>>
 
 /** Patch several frames as one undo step and one save each. */
-export function patchFrames(changes: { frame: Frame; patch: FramePatch }[]) {
+function patchFrames(changes: { frame: Frame; patch: FramePatch }[]) {
   const real = changes.filter(({ frame, patch }) =>
     (Object.keys(patch) as (keyof FramePatch)[]).some((k) => frame[k] !== patch[k]),
   )
@@ -157,12 +157,12 @@ async function arrangeLayers(p: Picked, place: (boxes: Box[]) => Spot[], min = 2
   if (items.length < min) return false
   const spots = place(items.map(({ info }) => info.rect))
   await Promise.all(
-    items.map(({ selector, info }, i) => {
+    items.map(async ({ selector, info }, i) => {
       const dx = spots[i]!.x - info.rect.x
       const dy = spots[i]!.y - info.rect.y
-      if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return null
+      if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return
       /* `move` places the layer's box in frame px, the space the boxes were read in */
-      return editElementGeometry(p.frame.id, selector, { kind: 'move', x: spots[i]!.x, y: spots[i]!.y })
+      await editElementGeometry(p.frame.id, selector, { kind: 'move', x: spots[i]!.x, y: spots[i]!.y })
     }),
   )
   return true
@@ -642,11 +642,11 @@ export async function addAutoLayout(): Promise<boolean> {
          first child's leading and the last one's trailing margin stay */
       const last = children.length - 1
       await Promise.all(
-        children.map((child, i) => {
+        children.map(async (child, i) => {
           const patch: StylePatch = {}
           if (i > 0) patch[lead] = '0px'
           if (i < last) patch[trail] = '0px'
-          return Object.keys(patch).length ? styleElement(frame.id, child, patch) : null
+          if (Object.keys(patch).length) await styleElement(frame.id, child, patch)
         }),
       )
       return true
@@ -697,7 +697,7 @@ export function removeAutoLayout(): boolean {
 /* ---- styles on the picked layers ---- */
 
 /** The same inline styles on every picked layer, saved as one edit. */
-export function styleEach(styles: StylePatch | ((info: ElementInfo) => StylePatch | null)): boolean {
+function styleEach(styles: StylePatch | ((info: ElementInfo) => StylePatch | null)): boolean {
   const p = pickedLayers()
   if (!p || p.frame.locked) return false
   for (const selector of p.selectors) {

@@ -17,7 +17,7 @@ export interface PushBox {
 }
 
 /** a neighbour further away than this keeps only this much room once the frame reaches it */
-export const PUSH_MAX_GAP = 120
+const PUSH_MAX_GAP = 120
 
 const overlapsRow = (a: PushBox, b: PushBox) => a.y < b.y + b.height && b.y < a.y + a.height
 

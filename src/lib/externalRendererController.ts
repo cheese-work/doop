@@ -17,7 +17,7 @@ import { renderPreviewsSequentially } from './rendererSyncSequence'
 import { frameCenterPosition, stageViewportSize } from './framePlacement'
 import { useStore, type ExternalRendererStatus } from './store'
 
-export const EXTERNAL_RENDERER_POLL_MS = 2500
+const EXTERNAL_RENDERER_POLL_MS = 2500
 const SYNC_ALL_GRID_COLS = 3
 const SYNC_ALL_GRID_GAP = 40
 

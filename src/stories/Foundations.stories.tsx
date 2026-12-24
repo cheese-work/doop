@@ -53,6 +53,7 @@ const STEPS: { cls: string; px: string; role: string }[] = [
   { cls: 'text-label', px: '12', role: 'chrome labels' },
   { cls: 'text-caption', px: '11', role: 'timestamps, counts, section labels' },
   { cls: 'text-micro', px: '10', role: 'mono captions, key caps, badges' },
+  { cls: 'text-badge', px: '8', role: 'an unread count, the initial on a 16px face' },
 ]
 
 const FACES = [
@@ -136,6 +137,8 @@ const RADII = [
   ['rounded-pill', '10px', 'chips and pills'],
   ['rounded-card', '12px', 'cards and tiles'],
   ['rounded-panel', '14px', 'floating panels and modals'],
+  ['rounded-pin', '50% 50% 50% 4px', 'a comment pin on the canvas'],
+  ['rounded-flag', '999px 999px 999px 4px', "a cursor's name flag"],
 ] as const
 
 const SHADOWS = [

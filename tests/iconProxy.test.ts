@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { Request, Response } from 'express'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { until } from './support/until.ts'
 
 /* the bucket, in memory: what one test stores the next must not find on disk */
 const bucket = new Map<string, Buffer>()
@@ -102,10 +103,15 @@ describe('icons from Doop', () => {
       () => new Promise<globalThis.Response>((resolve) => releases.push(() => resolve(svgResponse()))),
     )
     const calls = Array.from({ length: 81 }, (_, i) => call('lucide', `burst-${i}.svg`))
-    await new Promise((resolve) => setTimeout(resolve, 20))
-    /* 16 run, 64 wait, the 81st is told to come back */
-    expect(releases).toHaveLength(16)
+    /* the 81st is refused as it arrives, so by its answer the 80 before it were let in or queued;
+       a 17th fetch starting instead is past the cap, and would leave the 81st queued */
+    let answered = false
+    void calls[80]!.then(() => (answered = true))
+    await until(() => answered || releases.length > 16, { what: 'the 81st call answered' })
+    expect(releases.length).toBeLessThanOrEqual(16)
     const refused = await calls[80]!
+    /* 16 run, 64 wait, the 81st is told to come back */
+    await vi.waitFor(() => expect(releases).toHaveLength(16))
     expect(refused.status).toBe(503)
     expect(refused.headers['Retry-After']).toBe('2')
     while (releases.length) {

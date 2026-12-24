@@ -27,28 +27,29 @@ const owners = (file: string) => projects.filter((p) => owns(p.test, file)).map(
 const testFiles = readdirSync('tests')
   .filter((name) => name.endsWith('.test.ts'))
   .map((name) => `tests/${name}`)
-const browserFiles = testFiles.filter((file) => file.endsWith('Browser.test.ts'))
+const browserFiles = testFiles.filter((file) => file.endsWith('.browser.test.ts'))
 
 describe('vitest groups (RC-341)', () => {
-  it('runs every browser file in exactly one project, never in the three-wide parallel one', () => {
+  it('runs every browser file in exactly one project, never in the three-wide unit or server one', () => {
     expect(browserFiles.length).toBeGreaterThan(50)
     for (const file of browserFiles) {
       const names = owners(file)
       expect(names, file).toHaveLength(1)
-      expect(names[0], file).not.toBe('parallel')
+      expect(['browser', 'clipboard'], file).toContain(names[0])
     }
   })
 
   it('runs the browser group after the rest of the suite, at most two files at a time', () => {
     const browser = project('browser')
     expect(browser?.maxWorkers).toBe(2)
-    expect(browser?.sequence?.groupOrder ?? 0).toBeGreaterThan(project('parallel')?.sequence?.groupOrder ?? 0)
+    for (const name of ['unit', 'server'])
+      expect(browser?.sequence?.groupOrder ?? 0).toBeGreaterThan(project(name)?.sequence?.groupOrder ?? 0)
   })
 
-  it('keeps the clipboard files one at a time and every other file in the parallel project (control)', () => {
+  it('keeps the clipboard files one at a time and every other file in the unit or server project (control)', () => {
     expect(project('clipboard')?.fileParallelism).toBe(false)
-    for (const file of testFiles.filter((f) => !f.endsWith('Browser.test.ts')))
-      expect(owners(file), file).toEqual(['parallel'])
-    expect(owners('tests/canvasClipboardBrowser.test.ts')).toEqual(['clipboard'])
+    for (const file of testFiles.filter((f) => !f.endsWith('.browser.test.ts')))
+      expect(owners(file), file).toEqual([file.endsWith('.server.test.ts') ? 'server' : 'unit'])
+    expect(owners('tests/canvasClipboard.browser.test.ts')).toEqual(['clipboard'])
   })
 })

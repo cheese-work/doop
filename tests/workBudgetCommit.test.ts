@@ -108,10 +108,10 @@ import {
 import { componentWriteNotes, runComponentTool, type ToolContext } from '../server/componentTools.ts'
 import { execTool, newRunState } from '../server/resident.ts'
 import { parse, runOperation, WorkBudgetError } from '../server/workBudget.ts'
-import { COMPONENT_ATTR } from '../shared/components.ts'
 import { canvasPages } from '../shared/pages.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
 import { restingHtml, wakingHtml } from '../server/frameRest.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 /** The modelled database's own parsing (a row made compact, a row read back) is not part of
  *  the operation under test: it is not counted, and never the parse that is made slow. */
@@ -170,7 +170,7 @@ function setup() {
   const badgeMain = actions.createFrame(library.id, { name: 'Badge', html: '' }, actor, { kind: 'new' })!
   actions.updateFrame(
     badgeMain.id,
-    { html: doc(`<b class="badge" ${COMPONENT_ATTR}="${badge.id}">New</b>`, '.badge { color: green }') },
+    { html: doc(`<b class="badge" ${DOOP_ATTR.component}="${badge.id}">New</b>`, '.badge { color: green }') },
     actor,
   )
   publishLibrary(library, undefined, 'Tester')
@@ -181,7 +181,7 @@ function setup() {
     mainFrame.id,
     {
       html: doc(
-        `<button class="btn" ${COMPONENT_ATTR}="${def.id}"><span data-doop-prop="label">Buy</span></button>`,
+        `<button class="btn" ${DOOP_ATTR.component}="${def.id}"><span data-doop-prop="label">Buy</span></button>`,
         '.btn { padding: 8px }',
       ),
     },
@@ -209,8 +209,11 @@ function setup() {
   const source = store.createCanvas('commit order source')
   const sourceMains = new Map<string, Frame>()
   for (const [name, markup] of [
-    ['Chip', `<span class="chip" ${COMPONENT_ATTR}="ID">Chip</span>`],
-    ['Panel', `<div class="panel" ${COMPONENT_ATTR}="ID"><h2>Panel</h2><doop-use component="Chip"></doop-use></div>`],
+    ['Chip', `<span class="chip" ${DOOP_ATTR.component}="ID">Chip</span>`],
+    [
+      'Panel',
+      `<div class="panel" ${DOOP_ATTR.component}="ID"><h2>Panel</h2><doop-use component="Chip"></doop-use></div>`,
+    ],
   ] as const) {
     const made = blankComponent({ name, by: 'Tester' })
     store.saveComponent(source.id, made)

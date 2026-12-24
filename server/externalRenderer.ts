@@ -10,8 +10,6 @@ import { rendererTimeoutMs } from '../shared/rendererTimeouts.ts'
 
 export const EXTERNAL_RENDERER_MAX_REQUEST_BYTES = 1024 * 1024
 export const EXTERNAL_RENDERER_MAX_RESPONSE_BYTES = 32 * 1024 * 1024
-export const EXTERNAL_RENDERER_TIMEOUT_MS = 10_000
-export const EXTERNAL_RENDERER_RENDER_TIMEOUT_MS = 30_000
 
 const ALLOWED_GET_PATHS = new Set(['/health', '/previews', '/tokens'])
 const ALLOWED_POST_PATHS = new Set(['/render', '/override'])
@@ -21,10 +19,10 @@ type ForwardSubpath = '/health' | '/previews' | '/tokens' | '/render' | '/overri
 /** Proof export is validated per route (`validateProofExportBody`) and has its own path segment pair. */
 const PROOF_EXPORT_PATH = '/proof/export'
 /** Frames are previewIds x themeModes; one request may ask for at most this many. */
-export const PROOF_EXPORT_MAX_FRAMES = 16
+const PROOF_EXPORT_MAX_FRAMES = 16
 const GIT_SHA_RE = /^[0-9a-f]{40}$/
 
-export interface RendererAddress {
+interface RendererAddress {
   address: string
   family: 4 | 6
 }
@@ -378,7 +376,7 @@ function sanitizePostBody(
 }
 
 /** Validates and copies only the known fields of a `/proof/export` body; unknown fields never reach the worker. */
-export function validateProofExportBody(
+function validateProofExportBody(
   rawBody: unknown,
 ): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
   if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {

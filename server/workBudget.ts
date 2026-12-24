@@ -124,10 +124,6 @@ export function runOperation<T>(name: string, canvasId: string | undefined, work
   return result
 }
 
-export function currentOperation(): Operation | undefined {
-  return context.getStore()
-}
-
 /** The canvas an operation turned out to be about, for one opened before that was known. */
 export function noteCanvas(canvasId: string) {
   const operation = context.getStore()

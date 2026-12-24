@@ -199,7 +199,7 @@
     FONT_URL.lastIndex = 0
     while ((m = FONT_URL.exec(css))) {
       var u = m[2]
-      if (/^data:/.test(u) || !/\.(woff2?|ttf|otf|eot)([?#]|$)/i.test(u)) continue
+      if (u.startsWith('data:') || !/\.(woff2?|ttf|otf|eot)([?#]|$)/i.test(u)) continue
       var abs = absUrl(u)
       if (abs && isSameOrigin(abs) && assetCache[abs] === undefined) jobs.push(toDataUri(abs, budget))
     }
@@ -219,7 +219,7 @@
     var jobs = []
     imgPairs.forEach(function (pair) {
       var src = pair.live.currentSrc || pair.live.src
-      if (!src || /^data:/.test(src)) return
+      if (!src || src.startsWith('data:')) return
       var abs = absUrl(src)
       if (!abs) return
       pair.clone.setAttribute('src', abs)
@@ -495,7 +495,7 @@
     if (!force && ((memo && memo.s) || capturedAtMutation[page] === mutationCount || (poked && memo))) {
       /* frozen screen, untouched DOM, or a poked-at DOM that must not
          replace a copy the server already has — only navigations flow */
-      sendEdges(page)
+      void sendEdges(page)
       return
     }
     capturing = true

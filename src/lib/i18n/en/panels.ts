@@ -217,6 +217,8 @@ export const panels = {
   promptSendTooltip: 'Send (Enter)',
   promptSend: 'Send',
   promptSent: 'The Doop Agent is on it — watch the canvas',
+  promptSignedOut: 'Your {name} sign-in expired. Reconnect it to keep the agent working.',
+  promptReconnect: 'Reconnect',
 
   modelAria: 'Model: {label}',
   modelNoAccount: 'Nothing connected yet — the Doop Agent runs on the server’s model when one is set up.',
@@ -386,6 +388,7 @@ export const panels = {
   protoMissingFrame: 'missing frame',
   protoStart: 'Start',
   protoCloseOverlay: 'Close overlay',
+  protoAnchorPreview: 'Where “{name}” opens: drag to move it',
   protoScriptElement: 'A script creates this element — wire it in the HTML',
   protoLinked: 'Click now goes to “{name}”',
   protoHandle: 'Drag onto a frame to link it',

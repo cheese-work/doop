@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { MountInspector } from '../src/components/MountInspector'
 import { useMountDrafts } from '../src/lib/mountDrafts'
-import { resetMountInspectorScrollForTests, type MountInspectorTab } from '../src/lib/mountInspectorView'
+import { clearMountInspectorScroll, type MountInspectorTab } from '../src/lib/mountInspectorView'
 import {
   MOUNT_PROTOCOL,
   applyMountMessage,
@@ -100,7 +100,7 @@ describe('RC-61 Code highlights Kotlin syntax safely while preserving editor sem
     act(() => root.unmount())
     container.remove()
     useMountDrafts.getState().reset()
-    resetMountInspectorScrollForTests()
+    clearMountInspectorScroll()
   })
 
   const renderCode = async (sourceOver: Record<string, unknown> = {}) => {

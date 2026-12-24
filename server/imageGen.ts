@@ -4,7 +4,9 @@ import sharp from 'sharp'
 import { getAccounts, withFreshToken } from './modelAccounts.ts'
 import type { ModelAccount } from './modelAccounts.ts'
 import { getImagePref } from './imagePrefs.ts'
+import { customProviderFetch, reachableUrl } from './customProviderFetch.ts'
 import { ACCOUNT_KIND_LABELS, IMAGE_MODELS } from '../shared/modelMenu.ts'
+import { drawsOnly } from '../shared/customProvider.ts'
 import type { AccountKindName, ImageModelOption } from '../shared/modelMenu.ts'
 import {
   CHATGPT_URL,
@@ -38,6 +40,12 @@ import {
  *    connected Gemini key, else the server's GEMINI_API_KEY;
  *  - `ark` (Seedream, BytePlus ModelArk) — server-only via ARK_API_KEY; there
  *    is no ByteDance BYO account.
+ *
+ * Any catalogue entry can also run on a custom provider (an OpenAI-compatible
+ * gateway the person connected) that lists it among its image models: Doop
+ * calls that endpoint's Images API (`{base}/images/generations`) with the id
+ * the endpoint knows the model by. A connected account of the model's own
+ * provider goes first, then such a gateway, then a server key.
  *
  * Whoever pays for the agent run pays for its images; nobody's subscription
  * ever draws for someone else, and an unavailable choice refuses with the fix
@@ -92,6 +100,8 @@ export type Generator =
       label: string
       /** set on server-key generators: the env var to blame when auth fails */
       authHint?: string
+      /** set when a custom provider draws a catalogue model: its name */
+      via?: string
       run: (req: ImageRequest) => Promise<Buffer>
     }
   | { ok: false; reason: string }
@@ -353,10 +363,92 @@ function arkGenerator(apiKey: string, label: string, model: string): Generator {
 }
 
 /* ---------------------------------------------------------------- */
+/* a custom provider's Images API: catalogue models via a gateway   */
+/* ---------------------------------------------------------------- */
+
+/** A switched-on custom provider serving one catalogue entry. */
+interface CustomImageRoute {
+  account: ModelAccount & { custom: NonNullable<ModelAccount['custom']> }
+  /** the id the endpoint knows the model by */
+  model: string
+}
+
+function customImageRoute(option: ImageModelOption, accounts: readonly ModelAccount[]): CustomImageRoute | undefined {
+  for (const account of accounts) {
+    const { custom } = account
+    const entry = custom?.imageModels?.find((model) => model.catalog === option.id)
+    if (custom && entry) return { account: { ...account, custom }, model: entry.id ?? option.id }
+  }
+  return undefined
+}
+
+interface ImagesApiResponse {
+  error?: { message?: string }
+  data?: { b64_json?: string; url?: string }[]
+}
+
+const DATA_URL = /^data:image\/[\w.+-]+;base64,/
+
+/* Compatible servers differ on what they accept, so the request carries only
+   what the OpenAI Images API documents for every model: no output format or
+   response format (gpt-image refuses `response_format`; a gateway answers
+   with whichever of b64_json and url it likes, and both are read). Quality is
+   sent for the GPT Image models alone, sizes as the model's own provider
+   takes them. */
+function customImageGenerator(route: CustomImageRoute, option: ImageModelOption): Generator {
+  const { account, model } = route
+  const label = account.custom.name
+  const gptImage = option.provider === 'openai' || option.provider === 'openai-api'
+  const sizes = option.provider === 'ark' ? ARK_SIZES : SIZES
+  return {
+    ok: true,
+    label,
+    via: label,
+    run: async (req) => {
+      const res = await customProviderFetch(reachableUrl(`${account.custom.baseUrl}/images/generations`), {
+        method: 'POST',
+        headers: {
+          ...account.headers,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          ...(account.apiKey ? { Authorization: `Bearer ${account.apiKey}` } : {}),
+        },
+        body: JSON.stringify({
+          model,
+          prompt: req.prompt,
+          n: 1,
+          size: sizes[req.aspect ?? 'square'],
+          ...(gptImage ? { quality: req.quality ?? 'medium' } : {}),
+        }),
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      })
+      if (!res.ok) throw await responseError(res, label)
+      const body = (await res.json().catch(() => null)) as ImagesApiResponse | null
+      const image = body?.data?.[0]
+      const inline = image?.b64_json ?? (image?.url && DATA_URL.test(image.url) ? image.url : undefined)
+      if (inline) return Buffer.from(inline.replace(DATA_URL, ''), 'base64')
+      if (image?.url) {
+        /* a hosted result: fetched under the same rules as the endpoint itself */
+        const file = await customProviderFetch(reachableUrl(image.url), {
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        })
+        if (!file.ok) throw new Error(`${label} returned an image link that answered ${file.status}`)
+        return Buffer.from(await file.arrayBuffer())
+      }
+      const detail = body?.error?.message
+      throw new Error(
+        detail ? `${label} did not generate an image: ${detail.slice(0, 300)}` : `${label} returned no image`,
+      )
+    },
+  }
+}
+
+/* ---------------------------------------------------------------- */
 /* which model, on whose credentials                                */
 /* ---------------------------------------------------------------- */
 
-/* A connected account pays for its own provider's models and nothing else:
+/* A connected account pays for its own provider's models and nothing else
+   (a custom provider for the catalogue entries it lists):
    the server keys only ever cover users who connected nothing — with one
    deliberate exception, Seedream, which has no BYO path at all, so setting
    ARK_API_KEY is the operator opting into paying for it. Credentials come
@@ -369,7 +461,9 @@ interface PayerAccounts {
   all: readonly ModelAccount[]
   /** switched on: the credentials a run may use */
   on: readonly ModelAccount[]
-  /** connected anything at all, on or off: no server key pays for them */
+  /** connected anything that runs the agent, on or off: no server key pays
+   *  for them. An image-only custom provider doesn't count: it pays for the
+   *  models it lists, and the server keys still cover the rest. */
   own: boolean
 }
 const NO_ACCOUNTS: PayerAccounts = { all: [], on: [], own: false }
@@ -381,10 +475,14 @@ const DRAW_INSTEAD =
 
 /** What every generate_image description says up front: who can draw. */
 export const IMAGE_PROVIDER_NOTE =
-  'It needs an image provider: the person’s ChatGPT subscription, OpenAI API key or Gemini API key, connected and switched on in Settings → Doop Agent (a Claude, OpenRouter, DeepSeek or Kimi connection cannot draw images), or the server’s own image key for someone who has connected no model account. Without one it fails at once saying what to connect: do not retry, use search_images or draw the visual as inline SVG/CSS.'
+  'It needs an image provider: the person’s ChatGPT subscription, OpenAI API key, Gemini API key or a custom provider with image models, connected and switched on in Settings → Doop Agent (a Claude, OpenRouter, DeepSeek or Kimi connection cannot draw images), or the server’s own image key for someone who has connected no model account. Without one it fails at once saying what to connect: do not retry, use search_images or draw the visual as inline SVG/CSS.'
 
 /* the accounts that can pay for some image model */
 const IMAGE_ACCOUNT_KINDS: readonly string[] = ['chatgpt', 'openai-key', 'gemini-key']
+
+function drawsImages(account: ModelAccount): boolean {
+  return IMAGE_ACCOUNT_KINDS.includes(account.kind) || Boolean(account.custom?.imageModels?.length)
+}
 
 function accountName(account: ModelAccount): string {
   return account.custom?.name ?? ACCOUNT_KIND_LABELS[account.kind as AccountKindName] ?? account.kind
@@ -397,13 +495,15 @@ function listed(names: readonly string[]): string {
 
 /** Why no image model at all can run for this payer, and what the person can do about it. */
 function noImageProviderReason(accounts: PayerAccounts): string {
-  const connect = 'connect a ChatGPT subscription, an OpenAI API key or a Gemini API key in Settings → Doop Agent'
-  const switchedOff = accounts.all.filter((account) => !account.enabled && IMAGE_ACCOUNT_KINDS.includes(account.kind))
+  const connect =
+    'connect a ChatGPT subscription, an OpenAI API key, a Gemini API key or a custom provider with image models in Settings → Doop Agent'
+  const switchedOff = accounts.all.filter((account) => !account.enabled && drawsImages(account))
   if (switchedOff.length > 0) {
     return `image generation is not available: the person’s ${listed(switchedOff.map(accountName))} connection is switched off. Switch it on in Settings → Doop Agent, or ${connect}. ${DRAW_INSTEAD}`
   }
   if (accounts.own) {
-    const names = listed([...new Set(accounts.all.map(accountName))])
+    const agents = accounts.all.filter((account) => !account.custom || !drawsOnly(account.custom))
+    const names = listed([...new Set(agents.map(accountName))])
     return `image generation is not available: ${connect}. The person’s ${names} connection cannot draw images, and this server’s own image keys only cover people who have connected no model account. ${DRAW_INSTEAD}`
   }
   return `image generation is not available: ${connect} (this server’s operator has not set OPENAI_API_KEY, GEMINI_API_KEY or ARK_API_KEY). ${DRAW_INSTEAD}`
@@ -421,40 +521,103 @@ function geminiAccount(accounts: readonly ModelAccount[]): ModelAccount | undefi
   return accounts.find((account) => account.kind === 'gemini-key' && Boolean(account.apiKey))
 }
 
-function available(option: ImageModelOption, accounts: PayerAccounts): boolean {
+/** The connected account of the model's own provider that can run it. */
+function nativeGenerator(option: ImageModelOption, accounts: readonly ModelAccount[]): Generator | undefined {
+  switch (option.provider) {
+    case 'openai': {
+      const account = openAiAccount(accounts)
+      if (account?.kind === 'chatgpt') return chatgptGenerator(account, option.id)
+      if (account?.kind === 'openai-key' && account.apiKey) {
+        return apiKeyGenerator(account.apiKey, 'OpenAI', ROUTER_MODEL || modelFor(account), option.id)
+      }
+      return undefined
+    }
+    case 'openai-api': {
+      /* a ChatGPT subscription cannot run these: its backend ignores the model id */
+      const account = openAiKeyAccount(accounts)
+      return account?.apiKey ? imageApiGenerator(account.apiKey, 'OpenAI', option.id) : undefined
+    }
+    case 'gemini': {
+      const account = geminiAccount(accounts)
+      return account?.apiKey ? geminiGenerator(account.apiKey, 'Gemini', option.id) : undefined
+    }
+    case 'ark':
+      return undefined
+  }
+}
+
+/** The server's key for the model, if it may pay: only for someone with no
+ *  account of their own, on or off (Seedream, which has no BYO account, for
+ *  everyone once the operator sets its key). */
+function serverGenerator(option: ImageModelOption, own: boolean): Generator | undefined {
   switch (option.provider) {
     case 'openai':
-      if (accounts.own) return Boolean(openAiAccount(accounts.on))
-      return Boolean(env.OPENAI_API_KEY)
+      if (own || !env.OPENAI_API_KEY) return undefined
+      return apiKeyGenerator(env.OPENAI_API_KEY, 'server', ROUTER_MODEL || DEFAULT_OPENAI_MODEL, option.id)
     case 'openai-api':
-      if (accounts.own) return Boolean(openAiKeyAccount(accounts.on))
-      return Boolean(env.OPENAI_API_KEY)
+      return own || !env.OPENAI_API_KEY ? undefined : imageApiGenerator(env.OPENAI_API_KEY, 'server', option.id)
     case 'gemini':
-      if (accounts.own) return Boolean(geminiAccount(accounts.on))
-      return Boolean(env.GEMINI_API_KEY)
+      return own || !env.GEMINI_API_KEY ? undefined : geminiGenerator(env.GEMINI_API_KEY, 'server', option.id)
     case 'ark':
-      return Boolean(env.ARK_API_KEY)
+      return env.ARK_API_KEY ? arkGenerator(env.ARK_API_KEY, 'server', option.id) : undefined
   }
+}
+
+const OR_GATEWAY = 'or list it among a custom provider’s image models'
+const MEANWHILE = 'Meanwhile draw the visual as inline SVG/CSS or use search_images.'
+
+/** Why the picked model cannot run, phrased as the fix. */
+function unavailableReason(option: ImageModelOption): string {
+  switch (option.provider) {
+    case 'openai':
+      return `${option.name} is not available: connect a ChatGPT subscription or OpenAI API key in Settings (${OR_GATEWAY}), or pick another image model there. ${MEANWHILE}`
+    case 'openai-api':
+      return `${option.name} needs an OpenAI API key (a ChatGPT subscription cannot choose its image model): connect one in Settings (${OR_GATEWAY}), or pick another image model there. ${MEANWHILE}`
+    case 'gemini':
+      return `${option.name} is not available: connect a Gemini API key in Settings (${OR_GATEWAY}), or pick another image model there. ${MEANWHILE}`
+    case 'ark':
+      return `${option.name} is not available on this server (its operator has not set ARK_API_KEY): ${OR_GATEWAY} in Settings, or pick another image model there. ${MEANWHILE}`
+  }
+}
+
+/** What would draw this model for this payer: their own account of its
+ *  provider, else a custom provider serving it, else a server key. */
+function imageGenerator(option: ImageModelOption, accounts: PayerAccounts): Generator | undefined {
+  const native = nativeGenerator(option, accounts.on)
+  if (native) return native
+  const route = customImageRoute(option, accounts.on)
+  if (route) return customImageGenerator(route, option)
+  return serverGenerator(option, accounts.own)
+}
+
+function available(option: ImageModelOption, accounts: PayerAccounts): boolean {
+  return Boolean(imageGenerator(option, accounts))
 }
 
 /** The registry entries this payer could actually run, for the Settings UI. */
 export async function imageModelAvailability(
   payerId?: string,
-): Promise<{ id: string; available: boolean; selected: boolean }[]> {
+): Promise<{ id: string; available: boolean; selected: boolean; via?: string }[]> {
   const accounts = payerId ? await payerAccounts(payerId).catch(() => NO_ACCOUNTS) : NO_ACCOUNTS
   const chosen = await chosenImageModel(payerId, accounts)
-  return IMAGE_MODELS.map((option) => ({
-    id: option.id,
-    available: available(option, accounts),
-    selected: chosen?.id === option.id,
-  }))
+  return IMAGE_MODELS.map((option) => {
+    const generator = imageGenerator(option, accounts)
+    return {
+      id: option.id,
+      available: Boolean(generator),
+      selected: chosen?.id === option.id,
+      /* a gateway's name, so the row says whose key it draws on */
+      ...(generator?.ok && generator.via ? { via: generator.via } : {}),
+    }
+  })
 }
 
 let warnedDefault = false
 
 async function payerAccounts(payerId: string): Promise<PayerAccounts> {
   const all = await getAccounts(payerId)
-  return { all, on: all.filter((account) => account.enabled), own: all.length > 0 }
+  const own = all.some((account) => !account.custom || !drawsOnly(account.custom))
+  return { all, on: all.filter((account) => account.enabled), own }
 }
 
 /** The model a run will draw with: the user's pick, else the server default,
@@ -477,55 +640,6 @@ async function chosenImageModel(
   }
   if (fallback && available(fallback, accounts)) return fallback
   return IMAGE_MODELS.find((entry) => available(entry, accounts)) ?? fallback ?? null
-}
-
-function providerGenerator(option: ImageModelOption, accounts: PayerAccounts): Generator {
-  /* a server key covers only someone with no account of their own, on or off */
-  const { own } = accounts
-  switch (option.provider) {
-    case 'openai': {
-      const account = openAiAccount(accounts.on)
-      if (account?.kind === 'chatgpt') return chatgptGenerator(account, option.id)
-      if (account?.kind === 'openai-key' && account.apiKey) {
-        return apiKeyGenerator(account.apiKey, 'OpenAI', ROUTER_MODEL || modelFor(account), option.id)
-      }
-      const serverKey = own ? undefined : env.OPENAI_API_KEY
-      if (serverKey) return apiKeyGenerator(serverKey, 'server', ROUTER_MODEL || DEFAULT_OPENAI_MODEL, option.id)
-      return {
-        ok: false,
-        reason: `${option.name} is not available: connect a ChatGPT subscription or OpenAI API key in Settings, or pick another image model there. Meanwhile draw the visual as inline SVG/CSS or use search_images.`,
-      }
-    }
-    case 'openai-api': {
-      /* a ChatGPT subscription cannot run these: its backend ignores the model id */
-      const account = openAiKeyAccount(accounts.on)
-      if (account?.apiKey) return imageApiGenerator(account.apiKey, 'OpenAI', option.id)
-      const serverKey = own ? undefined : env.OPENAI_API_KEY
-      if (serverKey) return imageApiGenerator(serverKey, 'server', option.id)
-      return {
-        ok: false,
-        reason: `${option.name} needs an OpenAI API key (a ChatGPT subscription cannot choose its image model): connect one in Settings, or pick another image model there. Meanwhile draw the visual as inline SVG/CSS or use search_images.`,
-      }
-    }
-    case 'gemini': {
-      const account = geminiAccount(accounts.on)
-      if (account?.apiKey) return geminiGenerator(account.apiKey, 'Gemini', option.id)
-      const serverKey = own ? undefined : env.GEMINI_API_KEY
-      if (serverKey) return geminiGenerator(serverKey, 'server', option.id)
-      return {
-        ok: false,
-        reason: `${option.name} is not available: connect a Gemini API key in Settings, or pick another image model there. Meanwhile draw the visual as inline SVG/CSS or use search_images.`,
-      }
-    }
-    case 'ark': {
-      const serverKey = env.ARK_API_KEY
-      if (serverKey) return arkGenerator(serverKey, 'server', option.id)
-      return {
-        ok: false,
-        reason: `${option.name} is not available on this server (its operator has not set ARK_API_KEY) — pick another image model in Settings. Meanwhile draw the visual as inline SVG/CSS or use search_images.`,
-      }
-    }
-  }
 }
 
 /**
@@ -551,7 +665,7 @@ export async function generatorFor(payerId?: string): Promise<Generator> {
   }
   const option = await chosenImageModel(payerId, accounts)
   if (!option) return { ok: false, reason: noImageProviderReason(accounts) }
-  return providerGenerator(option, accounts)
+  return imageGenerator(option, accounts) ?? { ok: false, reason: unavailableReason(option) }
 }
 
 /* ---------------------------------------------------------------- */

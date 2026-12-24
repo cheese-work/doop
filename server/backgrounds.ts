@@ -4,7 +4,6 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import Anthropic from '@anthropic-ai/sdk'
-import { eq } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 import sharp from 'sharp'
 import { db } from './db/index.ts'
@@ -31,7 +30,7 @@ import * as storage from './storage.ts'
  */
 
 export const BACKGROUND_TONES = ['light', 'dark'] as const
-export type BackgroundTone = (typeof BACKGROUND_TONES)[number]
+type BackgroundTone = (typeof BACKGROUND_TONES)[number]
 
 export const BACKGROUND_STYLES = [
   'gradient',
@@ -46,13 +45,13 @@ export const BACKGROUND_STYLES = [
   'texture',
   'abstract',
 ] as const
-export type BackgroundStyle = (typeof BACKGROUND_STYLES)[number]
+type BackgroundStyle = (typeof BACKGROUND_STYLES)[number]
 
 export const BACKGROUND_SLOTS = ['hero', 'section', 'card'] as const
-export type BackgroundSlot = (typeof BACKGROUND_SLOTS)[number]
+type BackgroundSlot = (typeof BACKGROUND_SLOTS)[number]
 
-export const TEXT_ZONES = ['left', 'right', 'center', 'top', 'bottom', 'anywhere', 'none'] as const
-export type TextZone = (typeof TEXT_ZONES)[number]
+const TEXT_ZONES = ['left', 'right', 'center', 'top', 'bottom', 'anywhere', 'none'] as const
+type TextZone = (typeof TEXT_ZONES)[number]
 
 /** What describes an image for search — the part a human or model fills in. */
 export interface BackgroundTags {
@@ -81,7 +80,7 @@ export interface BackgroundEntry extends BackgroundTags {
   created_at: number
 }
 
-export interface BackgroundSearchOptions {
+interface BackgroundSearchOptions {
   tone?: BackgroundTone
   style?: BackgroundStyle
   slot?: BackgroundSlot
@@ -95,7 +94,7 @@ export interface BackgroundResult extends BackgroundEntry {
   css: string
 }
 
-export const MAX_UPLOAD_BYTES = 40 * 1024 * 1024
+const MAX_UPLOAD_BYTES = 40 * 1024 * 1024
 const MIN_SOURCE_WIDTH = 1200
 const DISPLAY_WIDTH = 1600
 const THUMB_WIDTH = 320
@@ -165,7 +164,7 @@ export async function initBackgrounds(): Promise<void> {
 }
 
 /** Seed rows are older catalog entries, so the fields added since are defaulted. */
-export function parseSeed(json: string): BackgroundEntry[] {
+function parseSeed(json: string): BackgroundEntry[] {
   const parsed = JSON.parse(json) as unknown
   if (!Array.isArray(parsed)) throw new Error('backgrounds.json must be an array')
   return (parsed as Partial<BackgroundEntry>[]).map((e, i) => ({
@@ -198,11 +197,11 @@ function origin(publicOrigin: string): string {
   return (env.BACKGROUNDS_ORIGIN ?? publicOrigin).replace(/\/$/, '')
 }
 
-export function displayKey(id: string): string {
+function displayKey(id: string): string {
   return `bg/${id}.webp`
 }
 
-export function thumbKey(id: string): string {
+function thumbKey(id: string): string {
   return `bg/${id}-t.webp`
 }
 
@@ -212,7 +211,7 @@ export function keyForFile(file: string): string | null {
   return m ? `bg/${m[1]}${m[2] ?? ''}.webp` : null
 }
 
-export function urlsFor(entry: Pick<BackgroundEntry, 'id'>, publicOrigin: string) {
+function urlsFor(entry: Pick<BackgroundEntry, 'id'>, publicOrigin: string) {
   const base = origin(publicOrigin)
   return { image_url: `${base}/bg/${entry.id}.webp`, thumb_url: `${base}/bg/${entry.id}-t.webp` }
 }
@@ -495,7 +494,7 @@ function toHex(n: number): string {
   return Math.round(n).toString(16).padStart(2, '0')
 }
 
-export interface PreparedImage {
+interface PreparedImage {
   source: string
   width: number
   height: number
@@ -508,7 +507,7 @@ export interface PreparedImage {
 
 /** Decode, re-encode and measure an uploaded image. Throws on anything that
  *  is not a usable background (too small, not an image). */
-export async function prepareImage(bytes: Buffer): Promise<PreparedImage> {
+async function prepareImage(bytes: Buffer): Promise<PreparedImage> {
   if (bytes.length === 0) throw new Error('empty file')
   if (bytes.length > MAX_UPLOAD_BYTES) throw new Error('file exceeds the 40 MB limit')
   const source = createHash('sha1').update(bytes).digest('hex')
@@ -566,12 +565,12 @@ Describe the image for that search:
 - text_zone: the region where a headline would sit cleanly — left, right, center, top, bottom, anywhere (uniformly quiet), or none (too busy everywhere).
 - description: one plain sentence, under 20 words, as a designer would say it ("Soft teal aurora ribbon drifting across a near-black field").`
 
-export function taggingEnabled(): boolean {
+function taggingEnabled(): boolean {
   return Boolean(env.ANTHROPIC_API_KEY)
 }
 
 /** Ask the model to describe an image. Throws when tagging is off or refused. */
-export async function tagWithModel(jpeg: Buffer): Promise<BackgroundTags> {
+async function tagWithModel(jpeg: Buffer): Promise<BackgroundTags> {
   if (!taggingEnabled()) throw new Error('auto-tagging is off (ANTHROPIC_API_KEY is not set)')
   const client = new Anthropic()
   const response = await client.beta.messages.create({
@@ -598,7 +597,7 @@ export async function tagWithModel(jpeg: Buffer): Promise<BackgroundTags> {
 
 /** Placeholder tags for an upload nobody has described yet: searchable by
  *  filter only, and disabled until someone fills them in. */
-export function blankTags(prepared: Pick<PreparedImage, 'avg_color'>): BackgroundTags {
+function blankTags(prepared: Pick<PreparedImage, 'avg_color'>): BackgroundTags {
   const [r = 0, g = 0, b = 0] = [1, 3, 5].map((i) => parseInt(prepared.avg_color.slice(i, i + 2), 16))
   const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255
   return {
@@ -687,39 +686,4 @@ export async function createBackground(bytes: Buffer, opts: CreateOptions = {}):
   await db.insert(t.backgrounds).values(toRow(entry))
   await reload()
   return { status: 'created', entry, tagged, error }
-}
-
-export async function updateBackground(
-  id: string,
-  patch: Partial<BackgroundTags> & { enabled?: boolean },
-): Promise<BackgroundEntry | null> {
-  const current = catalog.find((e) => e.id === id)
-  if (!current) return null
-  const tags = normalizeTags({ ...current, ...patch })
-  const enabled = typeof patch.enabled === 'boolean' ? patch.enabled : current.enabled
-  await db
-    .update(t.backgrounds)
-    .set(toRow({ ...current, ...tags, enabled }))
-    .where(eq(t.backgrounds.id, id))
-  await reload()
-  return catalog.find((e) => e.id === id) ?? null
-}
-
-/** Re-run the model on a stored image and save what it says. */
-export async function retagBackground(id: string): Promise<BackgroundEntry | null> {
-  const current = catalog.find((e) => e.id === id)
-  if (!current) return null
-  const display = await storage.getObject(displayKey(id))
-  if (!display) throw new Error('image bytes are missing from storage')
-  const jpeg = await sharp(display).resize({ width: TAGGING_WIDTH }).jpeg({ quality: 80 }).toBuffer()
-  const tags = await tagWithModel(jpeg)
-  return updateBackground(id, { ...tags, enabled: true })
-}
-
-export async function deleteBackground(id: string): Promise<boolean> {
-  if (!catalog.some((e) => e.id === id)) return false
-  await db.delete(t.backgrounds).where(eq(t.backgrounds.id, id))
-  await reload()
-  await Promise.all([storage.deleteObject(displayKey(id)), storage.deleteObject(thumbKey(id))])
-  return true
 }

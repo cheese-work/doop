@@ -1,4 +1,5 @@
 import { editing } from './edit'
+import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 /* The runtime's own stylesheets. Each is adopted rather than a <style> tag:
    the morph would wipe a tag from <head>, and no save or export carries an
@@ -38,7 +39,7 @@ export function installSheets(): void {
   try {
     vSheet = new CSSStyleSheet()
     vSheet.replaceSync(
-      'html,body{overscroll-behavior-x:none}html:root,html:root>body{scrollbar-width:none!important}html:root::-webkit-scrollbar,html:root>body::-webkit-scrollbar{display:none!important}[data-v-path-hidden]{visibility:hidden!important}svg[data-doop-drawing="path"]{overflow:visible}',
+      `html,body{overscroll-behavior-x:none}html:root,html:root>body{scrollbar-width:none!important}html:root::-webkit-scrollbar,html:root>body::-webkit-scrollbar{display:none!important}[data-v-path-hidden]{visibility:hidden!important}svg[${DOOP_ATTR.drawing}="path"]{overflow:visible}`,
     )
     document.adoptedStyleSheets = document.adoptedStyleSheets.concat(vSheet)
   } catch {

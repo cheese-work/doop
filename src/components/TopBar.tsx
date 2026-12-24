@@ -87,13 +87,13 @@ export function TopBarTitle({
   const shownPlaceholder = placeholder ?? t('canvas.untitled')
   const [draft, setDraft] = useState<string | null>(null)
   const pillCls =
-    'h-7 rounded-[6px] px-1.5 font-sans text-[12.5px] font-medium hover:border-transparent hover:bg-paper-deep focus:border-transparent focus:bg-surface focus:shadow-elevation-1-focus md:text-[12.5px]'
+    'h-7 rounded-row px-1.5 font-sans text-body font-medium hover:border-transparent hover:bg-paper-deep focus:border-transparent focus:bg-surface focus:shadow-elevation-1-focus md:text-body'
   if (loading)
     return (
       <span
         className={cn(
           titleCls,
-          pill ? 'px-1.5 text-[12.5px] font-medium' : 'px-2 py-[5px] font-display text-[15px] font-semibold',
+          pill ? 'px-1.5 text-body font-medium' : 'px-2 py-[5px] font-display text-lead font-semibold',
         )}
       >
         …
@@ -105,7 +105,7 @@ export function TopBarTitle({
         className={cn(
           titleCls,
           'truncate',
-          pill ? 'px-1.5 text-[12.5px] font-medium' : 'px-2 py-[5px] font-display text-[15px] font-semibold',
+          pill ? 'px-1.5 text-body font-medium' : 'px-2 py-[5px] font-display text-lead font-semibold',
         )}
       >
         {value || shownPlaceholder}
@@ -152,7 +152,7 @@ export function BarPill({ className, ...props }: React.ComponentProps<'div'>) {
     <div
       data-slot="bar-pill"
       className={cn(
-        'flex h-9 min-w-0 items-center gap-0.5 rounded-[10px] bg-surface px-1 text-[12px] text-ink-soft shadow-ring',
+        'flex h-9 min-w-0 items-center gap-0.5 rounded-pill bg-surface px-1 text-label text-ink-soft shadow-ring',
         className,
       )}
       {...props}
@@ -162,15 +162,15 @@ export function BarPill({ className, ...props }: React.ComponentProps<'div'>) {
 
 /** A quiet text-and-icon action inside a BarPill. */
 export const barPillBtn =
-  'h-[30px] gap-[7px] rounded-[8px] px-2.5 text-[12px] font-medium text-ink hover:bg-paper-deep hover:text-ink [&_svg]:text-ink-soft'
+  'h-[30px] gap-[7px] rounded-control px-2.5 text-label font-medium text-ink hover:bg-paper-deep hover:text-ink [&_svg]:text-ink-soft'
 /** An icon-only action inside a BarPill. */
 export const barPillIconBtn =
-  'size-[30px] rounded-[8px] p-0 text-ink-soft hover:bg-paper-deep hover:text-ink disabled:opacity-40'
+  'size-[30px] rounded-control p-0 text-ink-soft hover:bg-paper-deep hover:text-ink disabled:opacity-40'
 
 /* the bar's button sizes, so every screen's actions line up */
-export const barGhostBtn = 'h-9 rounded-[10px] bg-surface px-3.5 text-[12.5px] font-medium hover:bg-paper-deep'
-export const barIconBtn = 'size-9 rounded-[10px] bg-surface hover:bg-paper-deep disabled:opacity-40'
-export const barPrimaryBtn = 'h-9 rounded-[10px] px-3.5 text-[12.5px] font-medium'
+export const barGhostBtn = 'h-9 rounded-pill bg-surface px-3.5 text-body font-medium hover:bg-paper-deep'
+export const barIconBtn = 'size-9 rounded-pill bg-surface hover:bg-paper-deep disabled:opacity-40'
+export const barPrimaryBtn = 'h-9 rounded-pill px-3.5 text-body font-medium'
 /** The primary action in the docked bar, where the pills are flat: the
  *  same 30px as the actions beside it. */
-export const barPrimaryCompactBtn = 'h-[30px] gap-[7px] rounded-[8px] px-2.5 text-[12px] font-medium'
+export const barPrimaryCompactBtn = 'h-[30px] gap-[7px] rounded-control px-2.5 text-label font-medium'

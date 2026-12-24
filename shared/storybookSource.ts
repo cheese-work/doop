@@ -18,7 +18,7 @@ export interface StorybookSourceComponent {
   fontRenames?: Record<string, string>
 }
 
-export type StorybookComponentOutcome = 'created' | 'updated' | 'unchanged' | 'skipped' | 'failed'
+type StorybookComponentOutcome = 'created' | 'updated' | 'unchanged' | 'skipped' | 'failed'
 
 export interface StorybookComponentResult {
   title: string

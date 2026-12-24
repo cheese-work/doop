@@ -22,6 +22,8 @@ const UPSTREAM_COLUMNS = [
   'components.render_rev',
   'component_revisions.render_rev',
   'workspaces.link_sharing',
+  'webhooks.canvas_id', // v0.17.0 (RC-265 S2): upstream 0066_agent_webhooks, filed here as 0082
+  'webhooks.created_by_agent', // v0.17.0
 ] // v0.16.0
 const UPSTREAM_INDEXES = ['skills_scope_handle_idx', 'storybook_sources_canvas_url_idx'] // v0.16.0
 

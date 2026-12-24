@@ -7,35 +7,85 @@ import { usePageCanvas } from '../lib/pages'
 import { inspectElement, onFrameChange, scanHotspots, type ScannedHotspot } from '../lib/frameBridge'
 import { elementInteractions, saveInteractions } from '../lib/prototype'
 import { isLayerLocked } from '../lib/layerEdits'
+import { layoutBadges, placeNode, type BadgeAnchor, type NodeSpot, type Rect } from '../lib/protoLabels'
 import {
   ArrowDownIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
+  CloseOverlayIcon,
   ExportIcon,
   FlowStartIcon,
-  XIcon,
   type IconProps,
 } from './ui/icons'
 import { t as translate, useT, type PlainMessageKey } from '@/lib/i18n'
 
-/** What a link without a connector says beside its hotspot: a glyph for the
- *  kind of jump and the place it lands — a name or URL from the design as
- *  `text`, or a word of the editor's own as a `message` translated on render. */
-type LinkLabel = { icon: ComponentType<IconProps> } & ({ text: string } | { message: PlainMessageKey })
+/** What a link without a connector says, as its action badge shows it: a
+ *  glyph for the kind of jump, and the place it lands for the tooltip — a
+ *  name or URL from the design as `text`, or a word of the editor's own as a
+ *  `message` translated on render. A `missing` target wears the failure tint. */
+type LinkLabel = { icon: ComponentType<IconProps>; missing?: boolean } & (
+  { text: string } | { message: PlainMessageKey }
+)
 
-type Rect = { x: number; y: number; width: number; height: number }
+/** A connector-less link's hotspot, waiting for its badge's place. */
+type LinkAnchor = BadgeAnchor & {
+  icon: ComponentType<IconProps>
+  missing: boolean
+  key: string
+  picked: boolean
+}
+
+/* where a hotspot's links leave from: the middle of its right (or left) edge */
+function linkStart(from: Rect, toRight = true) {
+  return { x: toRight ? from.x + from.width : from.x, y: from.y + from.height / 2 }
+}
 
 /* the connector from a hotspot's right (or left) edge into the target frame's
    near side, bent like Figma's prototype noodles; world coordinates */
-function connector(from: Rect, to: Rect): string {
+function connector(from: Rect, to: Rect): { d: string; start: { x: number; y: number } } {
   const toRight = to.x + to.width / 2 >= from.x + from.width / 2
-  const sx = toRight ? from.x + from.width : from.x
-  const sy = from.y + from.height / 2
+  const start = linkStart(from, toRight)
+  const { x: sx, y: sy } = start
   const tx = toRight ? to.x : to.x + to.width
   const ty = to.y + Math.min(80, to.height / 2)
   const bend = Math.max(60, Math.abs(tx - sx) / 3) * (toRight ? 1 : -1)
-  return `M ${sx} ${sy} C ${sx + bend} ${sy}, ${tx - bend} ${ty}, ${tx} ${ty}`
+  return { d: `M ${sx} ${sy} C ${sx + bend} ${sy}, ${tx - bend} ${ty}, ${tx} ${ty}`, start }
 }
+
+/* the short S-bend from a hotspot's node into its badge's left side */
+function badgeLead(from: { x: number; y: number }, to: { x: number; y: number }): string {
+  const bend = (to.x - from.x) / 2
+  return `M ${from.x} ${from.y} C ${from.x + bend} ${from.y}, ${to.x - bend} ${to.y}, ${to.x} ${to.y}`
+}
+
+/* the curve from a hotspot further left in a group sharing a badge: one
+   cubic noodle, like the connectors, that leaves the node heading up and
+   right, peaks at `peak` (above the hotspots between) and comes down into
+   the upper part of the badge's left side, just above where the rightmost
+   hotspot's curve comes in */
+function badgeArc(from: { x: number; y: number }, badge: Rect, peak: number): string {
+  const to = { x: badge.x, y: badge.y + badge.height / 3 }
+  const span = to.x - from.x
+  /* both handles at one height: the curve's middle lands on `peak` */
+  const lift = (8 * peak - from.y - to.y) / 6
+  return `M ${from.x} ${from.y} C ${from.x + span * 0.2} ${lift}, ${to.x - span * 0.3} ${lift}, ${to.x} ${to.y}`
+}
+
+/* The marks in screen px: the action badge's side, its distance from the
+   hotspot, how far its middle sits above the hotspot's, the space kept
+   between two badges, and the radius of the hollow node links leave from */
+const BADGE = 24
+const BADGE_GAP = 20
+const BADGE_LIFT = 10
+const BADGE_SPACE = 4
+const NODE = 4.5
+/* how far outside the hotspot's right edge the node's middle sits, so it
+   clears a label set tight to the box */
+const NODE_OFFSET = 6
+/* how far above a sharing group the curves from its left hotspots peak, and
+   how much higher each further-left one goes */
+const ARC_RISE = 10
+const ARC_STEP = 6
 
 function worldRect(frame: Frame, rect: Rect): Rect {
   /* clamp into the frame: a hotspot scrolled out of view still anchors on it */
@@ -114,7 +164,14 @@ function Connectors({ frames, startFrameId }: { frames: Frame[]; startFrameId?: 
   }, [selectedIds, picked, onPage])
 
   const links = useMemo(() => {
-    const out: { key: string; box: Rect; path: string | null; label: LinkLabel | null; picked: boolean }[] = []
+    const out: {
+      key: string
+      frame: Frame
+      box: Rect
+      path: ReturnType<typeof connector> | null
+      label: LinkLabel | null
+      picked: boolean
+    }[] = []
     for (const frame of frames) {
       for (const [n, spot] of (scans[frame.id] ?? []).entries()) {
         const box = worldRect(frame, spot.rect)
@@ -123,11 +180,11 @@ function Connectors({ frames, startFrameId }: { frames: Frame[]; startFrameId?: 
           const key = `${frame.id}:${n}:${m}`
           if (!showsLink(focus, frame.id, targetsFrame(interaction) ? interaction.target : undefined)) continue
           if (!targetsFrame(interaction)) {
-            out.push({ key, box, path: null, label: describe(interaction), picked: isPicked })
+            out.push({ key, frame, box, path: null, label: describe(interaction), picked: isPicked })
             continue
           }
           const target = onPage.get(interaction.target)
-          if (target) out.push({ key, box, path: connector(box, target), label: null, picked: isPicked })
+          if (target) out.push({ key, frame, box, path: connector(box, target), label: null, picked: isPicked })
           else {
             const elsewhere = byId.get(interaction.target)
             const page =
@@ -136,11 +193,12 @@ function Connectors({ frames, startFrameId }: { frames: Frame[]; startFrameId?: 
                 : undefined
             out.push({
               key,
+              frame,
               box,
               path: null,
               label: elsewhere
                 ? { icon: ArrowRightIcon, text: `${elsewhere.name}${page ? ` (${page.name})` : ''}` }
-                : { icon: ArrowRightIcon, message: 'panels.protoMissingFrame' },
+                : { icon: ArrowRightIcon, message: 'panels.protoMissingFrame', missing: true },
               picked: isPicked,
             })
           }
@@ -150,9 +208,50 @@ function Connectors({ frames, startFrameId }: { frames: Frame[]; startFrameId?: 
     return out
   }, [frames, scans, onPage, byId, fullCanvas, picked, focus])
 
+  /* every hotspot drawn, once each: badges and nodes keep clear of them */
+  const spots = useMemo(() => [...new Set(links.map((link) => link.box))], [links])
+
+  /* the links without a connector get an action badge beside their
+     hotspot, laid out so no two badges overlap */
+  const badges = useMemo(() => {
+    const anchors: LinkAnchor[] = []
+    for (const link of links) {
+      if (!link.label) continue
+      anchors.push({
+        column: link.frame.id,
+        text: 'message' in link.label ? t(link.label.message) : link.label.text,
+        box: link.box,
+        icon: link.label.icon,
+        missing: !!link.label.missing,
+        key: link.key,
+        picked: link.picked,
+      })
+    }
+    return layoutBadges(anchors, spots, {
+      size: BADGE / zoom,
+      gap: BADGE_GAP / zoom,
+      lift: BADGE_LIFT / zoom,
+      space: BADGE_SPACE / zoom,
+    })
+  }, [links, spots, zoom, t])
+
   const start = startFrameId ? onPage.get(startFrameId) : undefined
   const sourceFrame = picked ? onPage.get(picked.frameId) : undefined
   const stroke = 1.5 / zoom
+  const dotted = `${2 / zoom} ${2 / zoom}`
+  const nodeOf = (box: Rect) => placeNode(box, spots, { radius: NODE / zoom, offset: NODE_OFFSET / zoom, stroke })
+  const node = (at: NodeSpot, key?: string) => (
+    <circle
+      key={key}
+      cx={at.x}
+      cy={at.y}
+      r={at.r}
+      fill="white"
+      stroke="currentColor"
+      strokeWidth={stroke}
+      data-proto-node=""
+    />
+  )
 
   return (
     <>
@@ -174,15 +273,15 @@ function Connectors({ frames, startFrameId }: { frames: Frame[]; startFrameId?: 
               y={link.box.y}
               width={link.box.width}
               height={link.box.height}
-              rx={3 / zoom}
-              fill="currentColor"
-              fillOpacity={0.08}
+              fill="none"
               stroke="currentColor"
-              strokeWidth={stroke}
+              strokeWidth={1 / zoom}
+              strokeDasharray={dotted}
+              data-proto-hotspot=""
             />
             {link.path && (
               <path
-                d={link.path}
+                d={link.path.d}
                 fill="none"
                 stroke="currentColor"
                 strokeWidth={stroke * (link.picked ? 1.6 : 1)}
@@ -190,30 +289,64 @@ function Connectors({ frames, startFrameId }: { frames: Frame[]; startFrameId?: 
                 data-proto-connector=""
               />
             )}
-            {link.label && (
-              <link.label.icon
-                x={link.box.x + link.box.width + 6 / zoom}
-                y={link.box.y + link.box.height / 2 - 5.5 / zoom}
-                width={11 / zoom}
-                height={11 / zoom}
-              />
-            )}
-            {link.label && (
-              <text
-                x={link.box.x + link.box.width + 20 / zoom}
-                y={link.box.y + link.box.height / 2}
-                dominantBaseline="middle"
-                fill="currentColor"
-                fontSize={11 / zoom}
-                stroke="var(--surface)"
-                strokeWidth={3 / zoom}
-                paintOrder="stroke"
-              >
-                {'message' in link.label ? t(link.label.message) : link.label.text}
-              </text>
-            )}
+            {link.path &&
+              /* a connector to the right leaves from the node beside the edge,
+                 one to the left from the edge itself */
+              node(link.path.start.x > link.box.x ? nodeOf(link.box) : { ...link.path.start, r: NODE / zoom })}
           </g>
         ))}
+        {badges.map(({ x, y, anchors }) => {
+          const first = anchors[0]!
+          const label = first.text
+          /* every hotspot sharing the badge has its own node and curve
+             into it: the rightmost's a short S-bend, the others' arcs over
+             the group (each a little higher than the one to its right), so
+             no curve crosses a neighbouring hotspot */
+          const lead = anchors.reduce((a, b) => (b.box.x + b.box.width > a.box.x + a.box.width ? b : a))
+          const top = Math.min(...anchors.map((a) => a.box.y))
+          const size = BADGE / zoom
+          const icon = 14 / zoom
+          const entry = { x, y: y + size / 2 }
+          const byRight = [...anchors].sort((a, b) => b.box.x + b.box.width - (a.box.x + a.box.width))
+          return (
+            <g
+              key={anchors.map((a) => a.key).join(' ')}
+              opacity={!picked || anchors.some((a) => a.picked) ? 1 : 0.55}
+              className={first.missing ? 'text-accent-ink' : undefined}
+              data-proto-label={label}
+            >
+              {byRight.map((a, rank) => {
+                const from = nodeOf(a.box)
+                const peak = top - (ARC_RISE + (rank - 1) * ARC_STEP) / zoom
+                return (
+                  <path
+                    key={a.key}
+                    d={a === lead ? badgeLead(from, entry) : badgeArc(from, { x, y, width: size, height: size }, peak)}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={stroke}
+                    data-proto-leader=""
+                  />
+                )
+              })}
+              {anchors.map((a) => node(nodeOf(a.box), a.key))}
+              {/* like the rest of the overlay, the badge never takes a click: one
+                  near it acts on the design beneath */}
+              <g role="img" aria-label={label} data-proto-badge="">
+                <title>{label}</title>
+                <rect x={x} y={y} width={size} height={size} rx={5 / zoom} fill="currentColor" />
+                <first.icon
+                  x={x + (size - icon) / 2}
+                  y={y + (size - icon) / 2}
+                  width={icon}
+                  height={icon}
+                  color="white"
+                  strokeWidth={2}
+                />
+              </g>
+            </g>
+          )
+        })}
       </svg>
       {start && (
         <div
@@ -241,7 +374,7 @@ function describe(i: Interaction): LinkLabel | null {
     case 'back':
       return { icon: ArrowLeftIcon, message: 'common.back' }
     case 'close-overlay':
-      return { icon: XIcon, message: 'panels.protoCloseOverlay' }
+      return { icon: CloseOverlayIcon, message: 'panels.protoCloseOverlay' }
     case 'scroll-to':
       return { icon: ArrowDownIcon, text: i.target ?? '' }
     case 'url':
@@ -341,7 +474,7 @@ function ConnectHandle({ frame, selector, frames }: { frame: Frame; selector: st
             />
           )}
           <path
-            d={connector(box, { x: drag.x, y: drag.y, width: 0, height: 0 })}
+            d={connector(box, { x: drag.x, y: drag.y, width: 0, height: 0 }).d}
             fill="none"
             stroke="currentColor"
             strokeWidth={2 / zoom}

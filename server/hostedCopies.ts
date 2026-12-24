@@ -12,7 +12,7 @@ import * as storage from './storage.ts'
  */
 
 /** Too many images are being fetched from the source at once: try again shortly. */
-export class CopiesBusyError extends Error {
+class CopiesBusyError extends Error {
   constructor(provider: string) {
     super(`${provider} fetches are busy`)
   }

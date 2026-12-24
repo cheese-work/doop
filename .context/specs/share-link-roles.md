@@ -96,9 +96,9 @@ without a reply field. The server enforces all of it regardless.
 ## Tests
 
 `tests/canvasRole.test.ts` (access matrix, room message roles, stored values) and
-`tests/guestCanvas.test.ts` (signed-out guests: refusal, the view cap, what is withheld, silence,
-link off) and `tests/shareLinkRoles.test.ts` (real server: REST writes refused for view and comment links,
+`tests/guestCanvas.server.test.ts` (signed-out guests: refusal, the view cap, what is withheld, silence,
+link off) and `tests/shareLinkRoles.server.test.ts` (real server: REST writes refused for view and comment links,
 comments allowed for comment links, the @mention rule, WS drag/editing not relayed, MCP writes
 refused for a visitor's agent key, live role change and disconnect) and
-`tests/workspaceLinkSharing.test.ts` (the workspace switch: admins only, rooms closed, links and
+`tests/workspaceLinkSharing.server.test.ts` (the workspace switch: admins only, rooms closed, links and
 listings refused, a canvas moved in, switching back on).

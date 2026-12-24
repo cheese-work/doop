@@ -20,7 +20,7 @@ export const MOUNT_FRAME_DEFAULT_SIZE = { width: 390, height: 844 } as const
 export type MountedAppsResult = { kind: 'apps'; apps: MountedApp[] } | { kind: 'unavailable'; message: string }
 
 /** `<base>/apps/index.json`, the base's trailing slashes dropped. */
-export function mountIndexUrl(upstream: string): string {
+function mountIndexUrl(upstream: string): string {
   return `${upstream.trim().replace(/\/+$/, '')}/apps/index.json`
 }
 
@@ -80,7 +80,7 @@ export function mountFrameFromInput(input: { mountUrl: string; screen?: string }
 function screenOf(mountUrl: string): string | undefined {
   const query = mountUrl.split('#', 1)[0]!.split('?')[1] ?? ''
   for (const part of query.split('&')) {
-    if (!/^screen=/.test(part)) continue
+    if (!part.startsWith('screen=')) continue
     try {
       return decodeURIComponent(part.slice('screen='.length))
     } catch {
@@ -91,7 +91,7 @@ function screenOf(mountUrl: string): string | undefined {
 }
 
 /** `<upstream>/<mount path>/meta.json`: what the upstream publishes beside every built mount. */
-export function mountMetaUrl(upstream: string, mountUrl: string): string {
+function mountMetaUrl(upstream: string, mountUrl: string): string {
   const path = (mountUrl.split(/[?#]/, 1)[0] ?? '').slice(MOUNT_PATH_PREFIX.length).replace(/\/+$/, '')
   return `${upstream.trim().replace(/\/+$/, '')}/${path}/meta.json`
 }
