@@ -170,24 +170,18 @@ export async function listInstallationRepos(installationId: string): Promise<Ins
   return repos
 }
 
-/** One installation and the repos GitHub's user may reach through it. */
+/** One installation, the account it sits on, and the repos GitHub's user may
+ *  reach through it. */
 export interface InstallationGrant {
   installationId: string
+  /** the account's login ('' when GitHub names none) */
+  account: string
+  organization: boolean
+  /** the app was given all of the account's repos, not a selection */
+  allRepos: boolean
+  /** GitHub's screen for changing that selection */
+  manageUrl: string
   repos: InstallationRepo[]
-}
-
-/** Every repo across a pass's grants (a personal account and an org can
- *  each hold one), first installation first, each repo listed once. */
-export function listReposAcross(grants: InstallationGrant[]): InstallationRepo[] {
-  const seen = new Set<string>()
-  return grants
-    .flatMap((g) => g.repos)
-    .filter((r) => {
-      const key = r.fullName.toLowerCase()
-      if (seen.has(key)) return false
-      seen.add(key)
-      return true
-    })
 }
 
 /** The installation among `grants` through which the user may reach `repo`,
@@ -232,9 +226,24 @@ async function userPages<T>(token: string, path: string, pick: (body: unknown) =
 /** Installations of this app the user token can access. Installation ids
  *  are guessable integers, so this list is the only thing that may put an
  *  installation into a pass. */
-async function installationIdsOf(token: string): Promise<string[] | undefined> {
+async function installationsOf(token: string): Promise<Omit<InstallationGrant, 'repos'>[] | undefined> {
   return userPages(token, '/user/installations', (body) =>
-    (body as { installations: { id: number }[] }).installations.map((i) => String(i.id)),
+    (
+      body as {
+        installations: {
+          id: number
+          account?: { login?: string; type?: string } | null
+          repository_selection?: string
+          html_url?: string
+        }[]
+      }
+    ).installations.map((i) => ({
+      installationId: String(i.id),
+      account: i.account?.login ?? '',
+      organization: i.account?.type === 'Organization',
+      allRepos: i.repository_selection === 'all',
+      manageUrl: i.html_url ?? '',
+    })),
   )
 }
 
@@ -255,29 +264,33 @@ async function userReposIn(token: string, installationId: string): Promise<Insta
  *  when GitHub would not identify the user. */
 export async function userInstallationIds(code: string): Promise<string[] | undefined> {
   const token = await userToken(code)
-  return token ? installationIdsOf(token) : undefined
+  return token ? (await installationsOf(token))?.map((i) => i.installationId) : undefined
 }
 
-/** What the OAuth code's user may reach: every installation of theirs (or
- *  only those in `only`, for a fresh install naming one), each with the
- *  repos GitHub lets THIS user see through it. An installation whose listing
+/** What the OAuth code's user may reach: every installation of theirs, each
+ *  with the repos GitHub lets THIS user see through it. A fresh install names
+ *  one in `named`, which then comes first. An installation whose listing
  *  fails (removed since the installations were listed, a passing GitHub
  *  error) drops out so the others still open the picker; undefined when
- *  GitHub would not identify the user or no listing succeeded; empty when
- *  the user has no installation (or none of `only`). The callback's
- *  ownership proof — an installation the user cannot see never becomes a
- *  grant — and the only source of what a pass may list or bind. */
-export async function userAccess(code: string, only?: string[]): Promise<InstallationGrant[] | undefined> {
+ *  GitHub would not identify the user, no listing succeeded or the named one
+ *  failed; empty when the user has no installation, or cannot see `named`.
+ *  The callback's ownership proof — an installation the user cannot see never
+ *  becomes a grant — and the only source of what a pass may list or bind. */
+export async function userAccess(code: string, named?: string): Promise<InstallationGrant[] | undefined> {
   const token = await userToken(code)
   if (!token) return undefined
-  const ids = await installationIdsOf(token)
-  if (!ids) return undefined
-  const chosen = (only ? ids.filter((id) => only.includes(id)) : ids).slice(0, MAX_PASS_INSTALLATIONS)
-  const listed = await Promise.allSettled(chosen.map((id) => userReposIn(token, id)))
-  const grants = chosen.flatMap((installationId, i) => {
+  const all = await installationsOf(token)
+  if (!all) return undefined
+  if (named && !all.some((i) => i.installationId === named)) return []
+  const chosen = [...all]
+    .sort((a, b) => Number(b.installationId === named) - Number(a.installationId === named))
+    .slice(0, MAX_PASS_INSTALLATIONS)
+  const listed = await Promise.allSettled(chosen.map((i) => userReposIn(token, i.installationId)))
+  const grants = chosen.flatMap((installation, i) => {
     const r = listed[i]
-    return r?.status === 'fulfilled' && r.value ? [{ installationId, repos: r.value }] : []
+    return r?.status === 'fulfilled' && r.value ? [{ ...installation, repos: r.value }] : []
   })
+  if (named && grants[0]?.installationId !== named) return undefined
   return chosen.length && !grants.length ? undefined : grants
 }
 

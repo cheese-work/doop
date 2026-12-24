@@ -241,6 +241,16 @@ export interface InstallationRepo {
   private: boolean
 }
 
+/** One account the GitHub App sits on, with the repos this person may reach there. */
+export interface InstallationAccount {
+  installationId: string
+  account: string
+  organization: boolean
+  allRepos: boolean
+  manageUrl: string
+  repos: InstallationRepo[]
+}
+
 export interface RepoScreen {
   kind: 'page' | 'story' | 'component' | 'static'
   route: string
@@ -617,7 +627,7 @@ export const api = {
   startGithubInstall: (canvasId: string) =>
     req<{ url: string }>(`/api/canvases/${canvasId}/github/app/start`, { method: 'POST' }),
   listInstallationRepos: (canvasId: string, pass: string) =>
-    req<InstallationRepo[]>(`/api/canvases/${canvasId}/github/app/repos?pass=${encodeURIComponent(pass)}`),
+    req<InstallationAccount[]>(`/api/canvases/${canvasId}/github/app/repos?pass=${encodeURIComponent(pass)}`),
   deleteGithubConnection: (canvasId: string, connId: string) =>
     req(`/api/canvases/${canvasId}/github/${connId}`, { method: 'DELETE' }),
   analyzeGithub: (canvasId: string, connId: string) =>

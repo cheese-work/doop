@@ -49,4 +49,69 @@ describe.skipIf(!findBrowserPath())('github import step', { timeout: 30_000 }, (
     )
     expect(await page.$('[data-testid="github-app-unavailable"]')).toBeNull()
   })
+
+  const account = (installationId: string, login: string, repos: string[]) => ({
+    installationId,
+    account: login,
+    organization: login !== 'me',
+    allRepos: login === 'me',
+    manageUrl: `https://github.com/settings/installations/${installationId}`,
+    repos: repos.map((name) => ({ fullName: `${login}/${name}`, private: false })),
+  })
+
+  async function openPicker(accounts: unknown[]): Promise<void> {
+    await prepareCanvasPage(page, {
+      '/api/github/app': { enabled: true, slug: 'doop-import' },
+      '/api/canvases/c/github': [],
+      '/api/canvases/c/github/app/repos': accounts,
+    })
+    await showCanvasPage(
+      page,
+      [canvasFrame({ id: 'f', name: 'F', x: 0, y: 0, width: 200, height: 200 })],
+      '?ghInstall=pass',
+    )
+    await page.waitForSelector('[data-testid="github-account"]')
+  }
+
+  const accountTexts = () =>
+    page.$$eval('[data-testid="github-account"]', (els) => els.map((el) => el.textContent ?? ''))
+
+  it('groups repositories under each account and offers another organisation', async () => {
+    await openPicker([account('1', 'me', ['site']), account('2', 'acme', [])])
+    const [mine, acme] = await accountTexts()
+    expect(mine).toContain('me')
+    expect(mine).toContain('All repositories')
+    expect(mine).toContain('site')
+    expect(acme).toContain('Selected repositories')
+    expect(acme).toContain('No repositories')
+    const links = await page.$$eval('a', (els) => els.map((a) => [a.textContent, a.getAttribute('href')]))
+    expect(links).toContainEqual(['Connect another organisation', '/api/canvases/c/github/app/install'])
+    expect(links).toContainEqual(['Change access on GitHub', 'https://github.com/settings/installations/1'])
+    /* search is there however short the list is */
+    expect(await page.$('input[type="search"]')).not.toBeNull()
+  })
+
+  it('says "Connecting…" on the clicked repository only', async () => {
+    await openPicker([account('1', 'me', ['one', 'two'])])
+    await page.evaluate(() => {
+      const real = window.fetch
+      window.fetch = (input, init) => (init?.method === 'POST' ? new Promise<Response>(() => {}) : real(input, init))
+    })
+    await page.click('[data-slot="choice-row"]')
+    await page.waitForFunction(() => document.querySelector('[data-slot="choice-row"]:disabled'))
+    const rows = await page.$$eval('[data-slot="choice-row"]', (els) => els.map((el) => el.textContent ?? ''))
+    expect(rows[0]).toContain('Connecting…')
+    expect(rows[1]).not.toContain('Connecting…')
+  })
+
+  it('filters the list by typing', async () => {
+    const names = Array.from({ length: 9 }, (_, i) => `repo-${i}`)
+    await openPicker([account('1', 'me', names), account('2', 'acme', ['wanted'])])
+    await page.type('input[type="search"]', 'acme/want')
+    const texts = await accountTexts()
+    expect(texts).toHaveLength(1)
+    expect(texts[0]).toContain('wanted')
+    await page.type('input[type="search"]', 'zzz')
+    await page.waitForFunction(() => document.body.textContent?.includes('No repository matches'))
+  })
 })

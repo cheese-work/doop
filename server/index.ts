@@ -2431,7 +2431,7 @@ app.get('/api/github/app/setup', async (req, res) => {
   const oauth = githubApp.verifyOauthState(rawState)
   if (oauth) {
     try {
-      const grants = await githubApp.userAccess(code, [oauth.installationId])
+      const grants = await githubApp.userAccess(code, oauth.installationId)
       if (grants?.length) return succeed(oauth.canvasId, grants)
     } catch {
       /* fall through to the error redirect */
@@ -2451,7 +2451,7 @@ app.get('/api/github/app/setup', async (req, res) => {
   if (!code) return res.redirect(githubApp.oauthBounceUrl(githubApp.signOauthState(state.canvasId, installationId)))
 
   try {
-    const grants = await githubApp.userAccess(code, [installationId])
+    const grants = await githubApp.userAccess(code, installationId)
     if (grants?.length) return succeed(state.canvasId, grants)
   } catch {
     /* fall through to the error redirect */
@@ -2464,7 +2464,7 @@ app.get('/api/canvases/:id/github/app/repos', async (req, res) => {
   if (!c) return
   const grants = githubApp.redeemInstallPass(String(req.query.pass ?? ''), c.id)
   if (!grants) return res.status(400).json({ error: 'the GitHub install handoff expired — connect again' })
-  res.json(githubApp.listReposAcross(grants))
+  res.json(grants)
 })
 
 app.delete('/api/canvases/:id/github/:connId', async (req, res) => {
