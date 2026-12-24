@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { detectFramework, detectScreens, githubFrameMarker, matchSelection, wrapRepoHtml } from '../server/github.ts'
+import {
+  detectFramework,
+  detectNative,
+  detectScreens,
+  githubFrameMarker,
+  matchSelection,
+  wrapRepoHtml,
+} from '../server/github.ts'
 
 /**
  * The GitHub import source's pure core: screen enumeration from framework
@@ -17,6 +24,15 @@ describe('framework detection', () => {
     expect(detectFramework({ dependencies: { astro: '4' } })).toBe('astro')
     expect(detectFramework({ dependencies: { express: '4' } })).toBeNull()
     expect(detectFramework(null)).toBeNull()
+  })
+})
+
+describe('native app detection', () => {
+  it('names an Android or Xcode project that has no web framework', () => {
+    expect(detectNative(['app/src/main/AndroidManifest.xml', 'design/mock.html'], null)).toBe(true)
+    expect(detectNative(['ios/App.xcodeproj/project.pbxproj'], null)).toBe(true)
+    expect(detectNative(['android/app/src/main/AndroidManifest.xml'], 'next')).toBe(false)
+    expect(detectNative(['node_modules/x/android/AndroidManifest.xml', 'index.html'], null)).toBe(false)
   })
 })
 
@@ -247,6 +263,8 @@ describe('github connect by link', () => {
       }
       if (path === '/repos/acme/app') return ok({ default_branch: 'main' })
       if (path === '/repos/acme/app/branches/feature%2Flogin') return ok({ name: 'feature/login' })
+      if (path === '/repos/acme/app/git/trees/main')
+        return ok({ tree: [{ path: 'app/src/main/AndroidManifest.xml', type: 'blob' }], truncated: false })
       res.writeHead(404).end()
     })
     await new Promise<void>((resolve) => fake.listen(0, '127.0.0.1', resolve))
@@ -283,6 +301,19 @@ describe('github connect by link', () => {
     const res = await connect('https://github.com/acme/app/tree/feature/login/src/app')
     expect(await res.json()).toMatchObject({ repo: 'acme/app', branch: 'feature/login' })
   })
+
+  it('analysis says the repo is a native app, and whether anything can build an import', async () => {
+    const id = (await (await connect('acme/app')).json()).id as string
+    const analyze = async () => (await owner.post(`/api/canvases/${canvasId}/github/${id}/analyze`)).json()
+    expect(await analyze()).toMatchObject({ native: true, needsAgent: true })
+
+    linked.stop({ keepData: true })
+    linked = await startServer(
+      { GITHUB_API_URL: `http://127.0.0.1:${(fake.address() as AddressInfo).port}`, RESIDENT_TASK_LIMIT: '1' },
+      linked.dataDir,
+    )
+    expect((await analyze()).needsAgent).toBeUndefined()
+  }, 70_000)
 
   it('refuses a link to a branch the repo does not have', async () => {
     const res = await connect('https://github.com/acme/app/tree/nope')

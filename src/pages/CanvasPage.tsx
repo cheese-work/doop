@@ -1975,6 +1975,14 @@ function ImportModal({
                 : ''}
               {t('canvas.repoLede')}
             </ModalLede>
+            <div role="status" data-testid="github-review-status" className="mb-3">
+              <p className={importNoteCls}>
+                {t('canvas.repoConnected', { repo: repoReview.connection.repo })}{' '}
+                {t('canvas.repoFound', { count: repoReview.manifest.screens.length })} {t('canvas.repoNothingYet')}
+              </p>
+              {repoReview.manifest.native && <p className={importNoteCls}>{t('canvas.repoNative')}</p>}
+              {repoReview.manifest.needsAgent && <p className={importNoteCls}>{t('canvas.repoNeedsAgent')}</p>}
+            </div>
             <CheckboxCard
               checked={extractSystem}
               disabled={!!busy}

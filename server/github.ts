@@ -284,6 +284,16 @@ export interface RepoManifest {
   screens: RepoScreen[]
   /** the git tree listing or the screen list was cut short */
   truncated: boolean
+  /** an Android or Xcode project: its Compose or SwiftUI screens are not detected */
+  native?: boolean
+  /** set by the route when nothing could build an import for this person */
+  needsAgent?: boolean
+}
+
+export function detectNative(paths: string[], framework: string | null): boolean {
+  return (
+    !framework && paths.some((p) => !p.includes('node_modules/') && /(^|\/)AndroidManifest\.xml$|\.xcodeproj\//.test(p))
+  )
 }
 
 const MAX_SCREENS = 300
@@ -436,9 +446,11 @@ export async function analyzeConnection(conn: GithubConnection): Promise<RepoMan
   }
 
   const screens = detectScreens(paths, pkg)
+  const framework = detectFramework(pkg)
   return {
     connection: connectionInfo(conn),
-    framework: detectFramework(pkg),
+    framework,
+    ...(detectNative(paths, framework) ? { native: true } : {}),
     screens,
     truncated: tree.truncated || screens.length >= MAX_SCREENS,
   }
