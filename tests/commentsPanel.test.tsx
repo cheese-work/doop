@@ -158,23 +158,29 @@ it('sends only the latest pick of a shared name, and forgets picks once the repl
       input.setSelectionRange(text.length, text.length)
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
-  const key = (k: string) => act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })))
-  const settle = () => act(() => new Promise((r) => setTimeout(r, 40)))
+  const key = (k: string) =>
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }))
+    })
+  /* a pick puts the caret back on the next animation frame */
+  const nextFrame = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
 
   type('@sa')
   key('Enter') // the first Sam
-  await settle()
+  await nextFrame()
   type('@sa')
   key('ArrowDown')
   key('Enter') // the second Sam, in place of the first
-  await settle()
+  await nextFrame()
   expect(input.value).toBe('@Sam ')
   key('Enter')
-  await settle()
   expect(reply).toHaveBeenLastCalledWith('k', expect.any(String), ['s2'])
+  /* the mocked reply answers at once: let it finish, so the field (disabled while sending) takes input again */
+  await act(async () => {})
+  expect(input.disabled).toBe(false)
 
   type('@Sam again')
   key('Enter')
-  await settle()
   expect(reply).toHaveBeenLastCalledWith('k', expect.any(String), [])
+  await act(async () => {})
 })

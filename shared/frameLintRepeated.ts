@@ -8,18 +8,18 @@
    can nest to any depth. */
 
 import { parse, type DefaultTreeAdapterTypes as Tree } from 'parse5'
-import { COMPONENT_ATTR, INSTANCE_ATTR } from './components.ts'
+import { DOOP_ATTR } from './doopAttrs.ts'
 import type { PageFinding, PageFrameInput, PageRule } from './frameLint.ts'
 
 /** The most candidate subtrees one frame reports. A frame over it is `capped`; `evaluate` skips it and says so. */
 export const SUBTREE_HASH_CAP = 5000
 /** Identical subtrees needed on the page before the rule speaks. */
-export const REPEAT_THRESHOLD = 3
+const REPEAT_THRESHOLD = 3
 
 const SKIPPED_TAGS = new Set(['head', 'script', 'style', 'template', 'noscript'])
 const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
 
-export interface RepeatedEntry {
+interface RepeatedEntry {
   /** hash of the normalized subtree */
   hash: string
   /** index into `entries` of the nearest candidate ancestor, or -1 */
@@ -116,8 +116,8 @@ function walk(root: Tree.Document | Tree.DocumentFragment): Node[] {
       ownText,
       inComponent:
         (parent?.inComponent ?? false) ||
-        attr(item.el, COMPONENT_ATTR) !== undefined ||
-        attr(item.el, INSTANCE_ATTR) !== undefined,
+        attr(item.el, DOOP_ATTR.component) !== undefined ||
+        attr(item.el, DOOP_ATTR.instance) !== undefined,
       hash: '',
       descendants: 0,
       hasText: ownText,

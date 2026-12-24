@@ -2,6 +2,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { eq } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/pglite'
 import { migrate } from 'drizzle-orm/pglite/migrator'
+import { fileURLToPath } from 'node:url'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import type { Db } from '../server/db/index.ts'
 import * as schema from '../server/db/schema.ts'
@@ -74,7 +75,7 @@ describe('sealed columns', () => {
 
   beforeAll(async () => {
     await migrate(drizzle(client, { schema }), {
-      migrationsFolder: new URL('../server/db/migrations', import.meta.url).pathname,
+      migrationsFolder: fileURLToPath(new URL('../server/db/migrations', import.meta.url)),
     })
   }, 60_000)
   afterAll(() => client.close())
@@ -121,7 +122,11 @@ describe('sealed columns', () => {
     expect(sealedKeyId(await storedKey('u1'))).toBe('b')
     stubEnv('SECRETS_ENCRYPTION_KEYS', KEY_B)
     const rows = await db.select().from(schema.modelAccounts)
-    expect(rows.map((r) => r.apiKey).sort()).toEqual(['AIza-legacy', 'sk-legacy', 'sk-two'])
+    expect(rows.map((r) => r.apiKey ?? '').sort((a, b) => a.localeCompare(b))).toEqual([
+      'AIza-legacy',
+      'sk-legacy',
+      'sk-two',
+    ])
     expect(await resealSecrets(db)).toEqual({ resealed: 0, failed: 0 })
   })
 })

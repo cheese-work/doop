@@ -8,7 +8,7 @@
  * markup; an element that lost its id is simply stamped again next time.
  */
 
-export const ELEMENT_ID_ATTR = 'data-doop-id'
+import { DOOP_ATTR } from './doopAttrs.ts'
 
 /** A selector is free text in a public URL: long enough for any real one. */
 export const MAX_LAYER_SELECTOR_CHARS = 500
@@ -31,11 +31,11 @@ export function newElementId(): string {
 
 /** The CSS selector that finds a stamped element in a live document. */
 export function elementIdSelector(id: string): string {
-  return `[${ELEMENT_ID_ATTR}="${id}"]`
+  return `[${DOOP_ATTR.id}="${id}"]`
 }
 
 /** The id an element-id selector names, or null for any other selector. */
 export function elementIdOf(selector: string): string | null {
-  const match = new RegExp(`^\\[${ELEMENT_ID_ATTR}="([a-z0-9]{6})"\\]$`).exec(selector)
+  const match = new RegExp(`^\\[${DOOP_ATTR.id}="([a-z0-9]{6})"\\]$`).exec(selector)
   return match?.[1] ?? null
 }

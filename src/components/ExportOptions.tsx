@@ -6,7 +6,7 @@ import { Input } from './ui/input'
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from './ui/select'
 
 /** A layer's formats; a whole frame adds PDF. */
-export const IMAGE_FORMATS: readonly ExportPickFormat[] = ['png', 'jpg', 'svg']
+const IMAGE_FORMATS: readonly ExportPickFormat[] = ['png', 'jpg', 'svg']
 export const FRAME_FORMATS: readonly ExportPickFormat[] = [...IMAGE_FORMATS, 'pdf']
 
 const FORMAT_LABEL: Record<ExportPickFormat, string> = { png: 'PNG', jpg: 'JPG', svg: 'SVG', pdf: 'PDF' }

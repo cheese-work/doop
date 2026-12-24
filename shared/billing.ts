@@ -86,14 +86,6 @@ export function workspaceStatusFrom(stripeStatus: string): WorkspaceStatus {
   }
 }
 
-export const STATUS_LABELS: Record<WorkspaceStatus, string> = {
-  inactive: 'No plan yet',
-  trialing: 'Trial',
-  active: 'Active',
-  past_due: 'Payment failed',
-  canceled: 'Canceled',
-}
-
 /** "$20" / "$16.50" — whole dollars stay whole. */
 export function formatUsd(cents: number): string {
   const dollars = cents / 100

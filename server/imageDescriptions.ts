@@ -8,7 +8,7 @@ import { env } from './env.ts'
 import type { CanvasEvent } from './events.ts'
 import { getAsset, isDescribableImage } from './assets.ts'
 import { accountDescriber, serverDescriber, type AgentModel } from './agentModel.ts'
-import { getAccounts } from './modelAccounts.ts'
+import { getAccounts, runsAgent } from './modelAccounts.ts'
 import { getStoredDefault } from './agentDefaults.ts'
 import { getImageDescriptionMode, saveImageDescriptionMode } from './imageDescriptionPrefs.ts'
 import { store } from './store.ts'
@@ -83,7 +83,7 @@ export async function describerFor(
     for (const payerId of new Set([uploaderId, ...(ownerMode === 'account' ? [ownerId] : [])])) {
       if (!payerId) continue
       // A failed account lookup is a retryable error, not permission to bill someone else.
-      const accounts = (await getAccounts(payerId)).filter((account) => account.enabled)
+      const accounts = (await getAccounts(payerId)).filter((account) => account.enabled && runsAgent(account))
       const preferred = await getStoredDefault(payerId)
       const ordered = [
         ...accounts.filter((account) => account.kind === preferred),

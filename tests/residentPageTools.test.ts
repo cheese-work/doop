@@ -326,7 +326,10 @@ describe('the resident agent takes what an MCP agent takes', () => {
     expect(names.sort()).toEqual(['--color-brand', '--color-ink'])
 
     const none = await execTool(call('get_tokens', { name_pattern: '*shadow*' }), canvasId, actor(), newRunState())
-    expect(String(none.content)).toBe('no design tokens match that filter')
+    expect(JSON.parse(String(none.content))).toMatchObject({
+      tokens: [],
+      note: expect.stringContaining('No design tokens match'),
+    })
 
     const markdown = await execTool(
       call('get_tokens', { name_pattern: '*card', format: 'markdown' }),

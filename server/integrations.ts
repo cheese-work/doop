@@ -11,7 +11,7 @@ import { DESKTOP_CONNECT_PATH, isDesktopState, markDesktopState, unmarkDesktopSt
  */
 export const integrationsRouter = express.Router()
 
-export interface IntegrationsStatus {
+interface IntegrationsStatus {
   meta: meta.MetaConnectionInfo & { enabled: boolean }
   /** one key per extension (see server/extensions.ts) — the client side of
    *  each integration knows its own shape */

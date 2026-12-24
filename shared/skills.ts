@@ -9,15 +9,15 @@
 import type { AgentScope, Parsed } from './customAgents.ts'
 
 export const MAX_SKILLS = 50
-export const MAX_SKILLS_PER_RUN = 5
+const MAX_SKILLS_PER_RUN = 5
 export const MAX_SKILL_DESCRIPTION = 120
-export const MIN_SKILL_BODY = 20
+const MIN_SKILL_BODY = 20
 export const MAX_SKILL_BODY = 8000
 
 /** a lowercase word that may carry hyphens: brand-check */
 const HANDLE = '[a-z][a-z0-9-]{1,31}'
 const WHOLE_HANDLE = new RegExp(`^${HANDLE}$`)
-// eslint-disable-next-line no-control-regex
+// oxlint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f]/
 
 export interface Skill {

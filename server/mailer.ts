@@ -22,7 +22,22 @@ if (mailerConfigured) {
   })
 }
 
-export async function sendMail(opts: { to: string; subject: string; text: string; replyTo?: string }) {
+interface Mail {
+  to: string
+  subject: string
+  text: string
+  replyTo?: string
+}
+
+/* for tests only (DOOP_TEST_HOOKS): every mail, sent or logged, for GET /test/mail (never in production) */
+const testOutbox: Mail[] = []
+
+export function mailSentTo(address: string): Mail[] {
+  return testOutbox.filter((mail) => mail.to === address)
+}
+
+export async function sendMail(opts: Mail) {
+  if (env.DOOP_TEST_HOOKS) testOutbox.push(opts)
   if (!transport) {
     console.log(
       `[mail] SMTP not configured — logging instead\n  to: ${opts.to}\n  subject: ${opts.subject}\n  ${opts.text.replace(/\n/g, '\n  ')}`,

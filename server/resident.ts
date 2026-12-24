@@ -13,17 +13,7 @@ import { libraryBrief, MAX_FONT_BYTES } from '../shared/fonts.ts'
 import { addCanvasFont, uploadedFontResult } from './canvasFontUpload.ts'
 import { inlineDataRefusal, storedHtmlOf } from './inlineData.ts'
 import { webFontsBrief } from '../shared/webFonts.ts'
-import {
-  TOKEN_TYPES,
-  describeTokens,
-  tokensBrief,
-  NO_TOKENS_BRIEF,
-  tokensCss,
-  tokensMarkdown,
-  tokensNamed,
-  tokensTailwind,
-  type TokenResult,
-} from '../shared/designTokens.ts'
+import { tokensBrief, NO_TOKENS_BRIEF } from '../shared/designTokens.ts'
 import {
   type AgentTurnRequest,
   ModelAuthError,
@@ -33,7 +23,7 @@ import {
 } from './agentModel.ts'
 import { RESIDENT_TASK_LIMIT } from './allowance.ts'
 import * as actions from './actions.ts'
-import { captureFeature, captureTokenResults } from './featureEvents.ts'
+import { captureFeature } from './featureEvents.ts'
 import { inspectFrame, renderFrame } from './screenshot.ts'
 import { FIT_ON, fitNotes, fitWrittenFrame, readFitAxes, updateFrameMetaWithFit } from './frameFit.ts'
 import { AGENT_ROLES, DEFAULT_ROLE_ID, roleById, roleByAgentName, roleName } from '../shared/agents.ts'
@@ -72,7 +62,7 @@ import {
   unbalancedProblem,
   usageOf,
 } from './componentActions.ts'
-import { activeComponents } from '../shared/components.ts'
+import { activeComponents, type ComponentDef } from '../shared/components.ts'
 import { isAutomationCard } from '../shared/automations.ts'
 import { getUserName } from './auth.ts'
 import { settleForRead } from './propagation.ts'
@@ -105,8 +95,8 @@ import {
   PreviewQueryError,
   previewCombinations,
   previewDescription,
-  previewFrame,
   previewProps,
+  renderPreview,
 } from './componentPreview.ts'
 import {
   describeInspiration,
@@ -129,6 +119,7 @@ import { retryModelTurn } from './modelTurnRetry.ts'
 import { recordAgentFeedback } from './agentFeedback.ts'
 import { AGENT_IDEA_CATEGORIES, AGENT_ISSUE_CATEGORIES, type AgentFeedbackCategory } from '../shared/agentFeedback.ts'
 import { crashReason, failureDetail } from './runFailure.ts'
+import { WriteRefusedError } from './writeRefusal.ts'
 
 /**
  * The resident design team: a server-side Claude tool loop, run once per
@@ -450,7 +441,7 @@ export function createFrameInput(
     ...size,
     html: raw.html,
     ...(pageId ? { pageId } : {}),
-    ...(chosen ?? beside ?? {}),
+    ...(chosen ?? beside),
   }
 }
 
@@ -473,11 +464,6 @@ export function deliveredWork(
     runState.arrangeWrites > 0 ||
     runState.componentWrites > 0
   )
-}
-
-/** How many of a token call's results took. Exported for tests. */
-export function tokenWritesIn(results: readonly TokenResult[]): number {
-  return results.filter((r) => r.result !== 'error').length
 }
 
 /** What the run has changed on this canvas and not yet looked at (server/changeChecks.ts).
@@ -1031,7 +1017,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
 
           if (canceled()) return 'ran'
           if (res.stop_reason === 'refusal') {
-            actions.setAgentStatus(canvasId, actor, "Couldn't address that feedback")
+            actions.setAgentStatus(canvasId, actor, "Couldn't address that feedback", { failed: true })
             refused = true
             break
           }
@@ -1167,6 +1153,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
             : unavailableModel
               ? 'Model not available on your account — pick another in Settings'
               : 'Hit a snag — waiting for a retry'),
+        { failed: true },
       )
     }
 
@@ -1190,15 +1177,16 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
       uncheckedChanges(runState, canvasId, { seen: true }).length === 0
     if (cappedDone) finished = true
     const exhausted = capped && !cappedDone
-    if (exhausted) actions.setAgentStatus(canvasId, actor, 'Hit its limit — waiting for a retry')
+    if (exhausted) actions.setAgentStatus(canvasId, actor, 'Hit its limit — waiting for a retry', { failed: true })
     const noMutation = finished && requireMutation && !deliveredWork(runState) && !blockedWebsiteAccess
     const unverifiedMutation =
       finished && !blockedWebsiteAccess && cards.length > 0 && uncheckedChanges(runState, canvasId).length > 0
     if (blockedWebsiteAccess && !staleAccount) {
-      actions.setAgentStatus(canvasId, actor, 'Website blocked — needs screenshots')
+      actions.setAgentStatus(canvasId, actor, 'Website blocked — needs screenshots', { failed: true })
     }
-    if (noMutation) actions.setAgentStatus(canvasId, actor, 'Nothing changed — waiting for a retry')
-    if (unverifiedMutation) actions.setAgentStatus(canvasId, actor, 'Change not verified — waiting for a retry')
+    if (noMutation) actions.setAgentStatus(canvasId, actor, 'Nothing changed — waiting for a retry', { failed: true })
+    if (unverifiedMutation)
+      actions.setAgentStatus(canvasId, actor, 'Change not verified — waiting for a retry', { failed: true })
     console.log(
       `[resident] run end canvas=${canvasId} agent=${role.name} turns=${turnsUsed} finished=${finished} capped=${capped} refused=${refused} crashed=${crashed} mutations=${runState.mutatedFrames.size} sources=${runState.sourceFrames.size} deliverables=${deliverableFrames.length} tokenWrites=${runState.tokenWrites} arrangeWrites=${runState.arrangeWrites} componentWrites=${runState.componentWrites} verified=${runState.verifiedFrames.size}`,
     )
@@ -1236,7 +1224,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
       if (staleAccount) {
         reason =
           accountError ??
-          `${model.label} turned down the connected account. Reconnect it in Doop, then retry.${blockedWebsiteAccess ? ` ${blockedWebsiteAccess}` : ''}`
+          `${model.label} turned down the connected account. Reconnect it in Settings → Doop Agent, then retry.${blockedWebsiteAccess ? ` ${blockedWebsiteAccess}` : ''}`
       } else if (unavailableModel) {
         reason = `${model.label} is not available on your connected account yet. Pick another model in Settings, then retry.`
       } else if (blockedWebsiteAccess) {
@@ -1389,10 +1377,20 @@ function jsonSchemaOf(parameters: z.AnyZodObject): Anthropic.Tool['input_schema'
   return zodToJsonSchema(parameters, { strictUnions: true, pipeStrategy: 'input' }) as Anthropic.Tool['input_schema']
 }
 
+/** canvas_id on the reads that may look past the run's canvas (READS_ELSEWHERE): MCP names a canvas on every call,
+ *  a run names one only to read another. */
+const OTHER_CANVAS = z
+  .string()
+  .optional()
+  .describe(
+    'Another canvas to read instead of this one, by id: one the person you work for can view, such as a canvas they point you at as the style to follow. Leave it out for this canvas.',
+  )
+
 /** Each shared tool's parameters, with the Doop Agent's own wording where its run reads one differently. A shared
  *  tool left out, or a name that is not one, fails the type check. */
 const SHARED_PARAMETERS = {
   set_status: residentParameters(TOOL_SHAPES.set_status),
+  get_canvas: residentParameters(TOOL_SHAPES.get_canvas, { extend: { canvas_id: OTHER_CANVAS } }),
   create_frame: residentParameters(TOOL_SHAPES.create_frame, {
     required: ['width', 'height'],
     describe: {
@@ -1432,7 +1430,11 @@ const SHARED_PARAMETERS = {
     },
   }),
   get_reference: residentParameters(TOOL_SHAPES.get_reference, {
-    describe: { reference_id: 'Reference id from the pinned-references list in your request' },
+    describe: {
+      reference_id:
+        'Reference id from the pinned-references list in your request, or from get_canvas for another canvas',
+    },
+    extend: { canvas_id: OTHER_CANVAS },
   }),
   search_inspiration: residentParameters(TOOL_SHAPES.search_inspiration),
   save_decision: residentParameters(TOOL_SHAPES.save_decision, {
@@ -1461,7 +1463,7 @@ const SHARED_PARAMETERS = {
   report_issue: residentParameters(TOOL_SHAPES.report_issue),
   share_feedback: residentParameters(TOOL_SHAPES.share_feedback),
   set_guidelines: residentParameters(TOOL_SHAPES.set_guidelines),
-  get_tokens: residentParameters(TOOL_SHAPES.get_tokens),
+  get_tokens: residentParameters(TOOL_SHAPES.get_tokens, { extend: { canvas_id: OTHER_CANVAS } }),
   create_tokens: residentParameters(TOOL_SHAPES.create_tokens),
   set_tokens: residentParameters(TOOL_SHAPES.set_tokens),
   set_token_themes: residentParameters(TOOL_SHAPES.set_token_themes),
@@ -1489,6 +1491,12 @@ const TOOLS: Anthropic.Tool[] = [
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.set_status),
   },
   {
+    name: 'get_canvas',
+    description:
+      "Get a canvas: its name, its pages and its frames with page, position, size and approval (not the HTML), and what it designs with: tokens, components, fonts, style guide summaries and pinned references. Your request already lists this canvas's pages and frames; call it to see them again, or pass canvas_id to read another canvas the person you work for can view, such as one they point you at as the style to follow. Another canvas is read-only: look at its frames with screenshot_frame and inspect_frame, and read its tokens and references with get_tokens and get_reference given its canvas_id. Its tokens and components belong to it, so match its look with this canvas's own rather than naming them in a frame here.",
+    input_schema: jsonSchemaOf(SHARED_PARAMETERS.get_canvas),
+  },
+  {
     name: 'create_frame',
     description:
       'Add a new frame to the canvas — use this when a queued card asks for a new design rather than a change to an existing frame. Streams in live for viewers. ' +
@@ -1498,13 +1506,13 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'inspect_frame',
     description:
-      "Inspect the rendered page without relying on class names. Returns a compact semantic element outline, visible text, geometry, computed colors, typography, radii, shadows, and CSS variables, plus `problems`: content past the frame's edge, text cut off by its box, and text or controls overlapping (candidates to check against the screenshot; a deliberate overlap is fine). Pass selectors to report on those elements instead of the automatic outline. Use this before working with large frames, for cross-frame visual references and to pin down layout faults.",
+      "Inspect the rendered page without relying on class names. Returns a compact semantic element outline, visible text, geometry, computed colors, typography, radii, shadows, and CSS variables, plus `problems`: content past the frame's edge, text cut off by its box, and text or controls overlapping (candidates to check against the screenshot; a deliberate overlap is fine). Pass selectors to report on those elements instead of the automatic outline. Use this before working with large frames, for cross-frame visual references and to pin down layout faults. It also inspects a frame on another canvas the person you work for can view (get_canvas with its canvas_id lists them).",
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.inspect_frame),
   },
   {
     name: 'get_frame_html',
     description:
-      "Read a bounded portion of a frame's source HTML before a targeted edit. Use query to retrieve small snippets around matching text, or offset/limit to page through source. For full visual redesigns, prefer inspect_frame plus screenshots and replace the target with compact standalone HTML.",
+      "Read a bounded portion of a frame's source HTML before a targeted edit. Use query to retrieve small snippets around matching text, or offset/limit to page through source. For full visual redesigns, prefer inspect_frame plus screenshots and replace the target with compact standalone HTML. It also reads a frame on another canvas the person you work for can view.",
     input_schema: {
       type: 'object',
       properties: {
@@ -1616,7 +1624,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'get_reference',
     description:
-      'Read a pinned style reference — a design a human marked "more like this" — as a rendered screenshot plus its HTML. References are listed in your request when the canvas has them. Match the reference\'s palette, typography and spacing in what you design.',
+      'Read a pinned style reference — a design a human marked "more like this" — as a rendered screenshot plus its HTML. References are listed in your request when the canvas has them; pass canvas_id for one pinned on another canvas (get_canvas lists them). Match the reference\'s palette, typography and spacing in what you design.',
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.get_reference),
   },
   {
@@ -1669,7 +1677,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'get_tokens',
     description:
-      "This canvas's design tokens (CSS custom properties frames use as var(--name)), as JSON, a :root CSS block, a Tailwind v4 @theme block or markdown tables for a styleguide. Filter by type or a name glob.",
+      "This canvas's design tokens (CSS custom properties frames use as var(--name)), as JSON, a :root CSS block, a Tailwind v4 @theme block or markdown tables for a styleguide. Filter by type or a name glob. Pass canvas_id to read another canvas's tokens, to match its values here.",
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.get_tokens),
   },
   {
@@ -1729,7 +1737,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'screenshot_frame',
     description:
-      'Render a frame and SEE it as an image. Call this after every visual change to verify the feedback is actually addressed.',
+      'Render a frame and SEE it as an image. Call this after every visual change to verify the feedback is actually addressed. It also shows a frame on another canvas the person you work for can view (get_canvas with its canvas_id lists them).',
     input_schema: {
       type: 'object',
       properties: { frame_id: { type: 'string' } },
@@ -1809,6 +1817,61 @@ function canEditCanvas(userId: string, canvasId: string): boolean {
   return !!other && roleAllows(canvasRole(userId, other), 'edit')
 }
 
+/** Whose access a run reads other canvases with: the person who asked, else the account the run is billed to (an
+ *  automation nobody asked for). */
+function readerOf(runState: RunState): string | undefined {
+  return runState.requesterId ?? runState.payerId
+}
+
+/** The tools that may read a canvas other than the run's: one its reader can view, named by canvas_id or by a frame
+ *  on it. They only read; every other tool works on the run's canvas alone. */
+const READS_ELSEWHERE = new Set([
+  'get_canvas',
+  'get_tokens',
+  'get_reference',
+  'screenshot_frame',
+  'inspect_frame',
+  'get_frame_html',
+])
+
+/** What a read answers for a frame it may not look at, the same whether the frame is missing or out of reach. A frame
+ *  of another canvas is known once that canvas is read, which get_canvas does. */
+const FRAME_NOT_READABLE =
+  'frame not found on this canvas or on one the person you work for can view. For a frame on another canvas, call get_canvas with that canvas_id first, then use a frame id it lists.'
+
+/** The other canvas a call reads, if it reads one: the canvas it names, or the canvas of the frame it names. */
+function canvasReadElsewhere(tool: string, input: unknown, canvasId: string): string | undefined {
+  if (!READS_ELSEWHERE.has(tool) || typeof input !== 'object' || input === null) return undefined
+  const { canvas_id: named, frame_id: frameId } = input as Record<string, unknown>
+  const other =
+    typeof named === 'string' ? named : typeof frameId === 'string' ? store.getFrame(frameId)?.canvasId : undefined
+  return other && other !== canvasId ? other : undefined
+}
+
+/** A call that reads another canvas, run with that canvas in memory and held, as MCP holds the canvases a call names
+ *  (server/toolLoads.ts). The run's own canvas is held for its whole sweep. */
+async function withCanvasHeld(
+  otherId: string | undefined,
+  tool: string,
+  run: () => Promise<Anthropic.ToolResultBlockParam>,
+  fail: (msg: string) => Anthropic.ToolResultBlockParam,
+): Promise<Anthropic.ToolResultBlockParam> {
+  if (!otherId) return run()
+  try {
+    await store.load(otherId)
+  } catch {
+    /* a canvas that cannot be loaded: the read fails, never an empty canvas */
+    return fail(`canvas ${otherId} could not be read just now; try again shortly`)
+  }
+  const release = store.hold(otherId)
+  try {
+    await settleForRead(tool, [otherId])
+    return await run()
+  } finally {
+    release()
+  }
+}
+
 /** The resident agents' tool names; tests hold them to the MCP server's (agentToolParity.test.ts). */
 /** The tools a resident run is offered, as the model sees them. */
 export const RESIDENT_TOOLS: readonly Anthropic.Tool[] = TOOLS
@@ -1844,33 +1907,41 @@ export function describeFrameList(frames: Frame[], images: Map<string, FrameImag
 
 const MAX_SHOT_HEIGHT = 4000
 
-async function frameImageBlocks(
-  f: Frame,
-): Promise<NonNullable<Exclude<Anthropic.ToolResultBlockParam['content'], string>>> {
-  const cropped = f.height > MAX_SHOT_HEIGHT
-  const scale = Math.min(1, 7000 / f.width)
-  const big = Math.max(f.width, Math.min(f.height, MAX_SHOT_HEIGHT)) * scale > 2000
-  const buf = await renderFrame(f, scale, {
-    maxHeight: MAX_SHOT_HEIGHT,
-    ...(big ? { type: 'jpeg' as const, quality: 80 } : {}),
-  })
-  const blocks: NonNullable<Exclude<Anthropic.ToolResultBlockParam['content'], string>> = [
+type ImageBlocks = NonNullable<Exclude<Anthropic.ToolResultBlockParam['content'], string>>
+
+/** How the resident takes a picture of this size: at most 7000px wide, the top
+ *  MAX_SHOT_HEIGHT, and a JPEG once it is big. */
+function shotOf(size: { width: number; height: number }) {
+  const scale = Math.min(1, 7000 / size.width)
+  const big = Math.max(size.width, Math.min(size.height, MAX_SHOT_HEIGHT)) * scale > 2000
+  return { scale, big, opts: { maxHeight: MAX_SHOT_HEIGHT, ...(big ? { type: 'jpeg' as const, quality: 80 } : {}) } }
+}
+
+function imageBlocks(image: Buffer, big: boolean, note: string): ImageBlocks {
+  return [
     {
       type: 'image',
-      source: {
-        type: 'base64',
-        media_type: big ? 'image/jpeg' : 'image/png',
-        data: buf.toString('base64'),
-      },
+      source: { type: 'base64', media_type: big ? 'image/jpeg' : 'image/png', data: image.toString('base64') },
     },
+    ...(note ? [{ type: 'text' as const, text: note }] : []),
   ]
-  if (cropped) {
-    blocks.push({
-      type: 'text',
-      text: `Note: this frame is ${Math.round(f.height)}px tall — the screenshot shows only the top ${MAX_SHOT_HEIGHT}px.`,
-    })
-  }
-  return blocks
+}
+
+async function frameImageBlocks(f: Frame): Promise<ImageBlocks> {
+  const shot = shotOf(f)
+  const image = await renderFrame(f, shot.scale, shot.opts)
+  const note =
+    f.height > MAX_SHOT_HEIGHT
+      ? `Note: this frame is ${Math.round(f.height)}px tall — the screenshot shows only the top ${MAX_SHOT_HEIGHT}px.`
+      : ''
+  return imageBlocks(image, shot.big, note)
+}
+
+/** A component's preview sheet, its picture taken as `shotOf` would take one of the
+ *  size it lays out at. */
+async function previewImageBlocks(canvasId: string, def: ComponentDef, combos: Record<string, string>[]) {
+  const { image, choice, note } = await renderPreview(canvasId, def, combos, shotOf)
+  return imageBlocks(image, choice.big, note && `Note: ${note}`)
 }
 
 /** Runs one tool call of the resident's loop. Exported for tests. */
@@ -1896,12 +1967,31 @@ export async function execTool(
   })
 
   const toCheckBefore = uncheckedKey(uncheckedChanges(runState, canvasId))
+  /* a read of another canvas goes only where the person the run works for can look */
+  const elsewhere = checked.ok ? canvasReadElsewhere(block.name, block.input, canvasId) : undefined
+  const reader = readerOf(runState)
+  const outOfReach = !!elsewhere && !(reader && canReadCanvas(reader, elsewhere))
   /* one tool call is one operation, as over MCP: a work budget of its own (server/workBudget.ts) */
   const answered = !checked.ok
     ? fail(checked.error)
-    : await runOperation(`resident ${block.name}`, canvasId, () =>
-        runResidentTool(canvasId, block, actor, runState, input, ok, fail),
-      )
+    : outOfReach
+      ? fail(
+          typeof input.canvas_id === 'string'
+            ? `no canvas with id ${input.canvas_id} that the person you work for can view`
+            : FRAME_NOT_READABLE,
+        )
+      : await withCanvasHeld(
+          elsewhere,
+          block.name,
+          () =>
+            runOperation(`resident ${block.name}`, canvasId, () =>
+              runResidentTool(canvasId, block, actor, runState, input, elsewhere, ok, fail),
+            ).catch((error: unknown) => {
+              if (error instanceof WriteRefusedError) return fail(error.message)
+              throw error
+            }),
+          fail,
+        )
   /* a call that changed what is left to look at says what is left: the desktop harness
      has no turn of its own to be reminded in */
   return !answered.is_error && uncheckedKey(uncheckedChanges(runState, canvasId)) !== toCheckBefore
@@ -1931,9 +2021,16 @@ async function runResidentTool(
   actor: ReturnType<typeof actions.resolveActor>,
   runState: RunState,
   input: { frame_id: string } & Record<string, string>,
+  /** the other canvas this call may read, its reader's access checked (execTool) */
+  elsewhere: string | undefined,
   ok: (content: Anthropic.ToolResultBlockParam['content']) => Anthropic.ToolResultBlockParam,
   fail: (msg: string) => Anthropic.ToolResultBlockParam,
 ): Promise<Anthropic.ToolResultBlockParam> {
+  /** A frame a read may look at: on the run's canvas, or on the other canvas the call may read. */
+  const readableFrame = (frameId: string) => {
+    const f = store.getFrame(frameId)
+    return f && (f.canvasId === canvasId || f.canvasId === elsewhere) ? f : undefined
+  }
   /* a tool that throws answers with its error instead of failing the operation, so what it
      had changed by then is undone here (server/journal.ts) */
   const before = savepoint()
@@ -1941,10 +2038,6 @@ async function runResidentTool(
     /* a check right after a component change sees it, not the frame as it was queued */
     await settleForRead(block.name, [canvasId])
     switch (block.name) {
-      case 'set_status': {
-        actions.setAgentStatus(canvasId, actor, String(input.status ?? ''))
-        return ok('ok')
-      }
       case 'create_frame': {
         const raw = block.input as {
           name?: string
@@ -1993,8 +2086,8 @@ async function runResidentTool(
         )
       }
       case 'inspect_frame': {
-        const f = store.getFrame(input.frame_id)
-        if (!f || f.canvasId !== canvasId) return fail('frame not found on this canvas')
+        const f = readableFrame(input.frame_id)
+        if (!f) return fail(FRAME_NOT_READABLE)
         const asked = (input as Record<string, unknown>).selectors
         const selectors = Array.isArray(asked) ? asked.filter((x): x is string => typeof x === 'string') : undefined
         const inspection = await inspectFrame(f, { selectors })
@@ -2007,8 +2100,8 @@ async function runResidentTool(
         )
       }
       case 'get_frame_html': {
-        const f = store.getFrame(input.frame_id)
-        if (!f || f.canvasId !== canvasId) return fail('frame not found on this canvas')
+        const f = readableFrame(input.frame_id)
+        if (!f) return fail(FRAME_NOT_READABLE)
         if (typeof f.html !== 'string') return fail('frame HTML is unavailable; retry after the frame reloads')
         const raw = block.input as { query?: string; offset?: number; limit?: number }
         const approval = `Approval: ${JSON.stringify(f.approval ?? { status: 'draft' })}`
@@ -2307,7 +2400,9 @@ async function runResidentTool(
         const blocks: Blocks = [{ type: 'text', text: `Logo results for "${query}":` }]
         const brandBlocks: Blocks = []
         if (brands.length > 0) {
-          const thumbs = await Promise.all(brands.map((b) => b.thumb ?? imageSearch.fetchThumb(b.thumb_url)))
+          const thumbs = await Promise.all(
+            brands.map(async (b) => b.thumb ?? (await imageSearch.fetchThumb(b.thumb_url))),
+          )
           brands.forEach((b, i) => {
             const thumb = thumbs[i]
             if (thumb)
@@ -2400,7 +2495,8 @@ async function runResidentTool(
         )
       }
       case 'get_reference': {
-        const refs = store.getReferences(canvasId)
+        const refsOn = elsewhere ?? canvasId
+        const refs = store.getReferences(refsOn)
         const ref = refs.find((r) => r.id === input.reference_id)
         if (!ref) {
           const ids = refs.map((r) => `${r.id} ("${r.title}")`)
@@ -2413,7 +2509,7 @@ async function runResidentTool(
         /* whole as pinned: it keeps the tokens and component styles it had then */
         const snapshot: Frame = wholeDocument({
           id: `reference-${ref.id}`,
-          canvasId,
+          canvasId: refsOn,
           name: ref.title,
           x: 0,
           y: 0,
@@ -2464,18 +2560,6 @@ async function runResidentTool(
         blocks.push({ type: 'text', text: INSPIRATION_USAGE_NOTE })
         return ok(blocks)
       }
-      case 'save_decision': {
-        const decision = String(input.decision ?? '')
-        try {
-          const saved = actions.recordChatDecision(canvasId, decision, actor)
-          if (saved === undefined) return fail('canvas not found')
-          return ok(
-            saved ? 'saved to the canvas Memory' : 'already in Memory — this exact decision was recorded before',
-          )
-        } catch (e) {
-          return fail(e instanceof Error ? e.message : 'invalid decision')
-        }
-      }
       case 'reply_to_comment': {
         const awaiting = (block.input as { awaiting_answer?: unknown }).awaiting_answer === true
         const commentId = String(input.comment_id ?? '')
@@ -2521,14 +2605,6 @@ async function runResidentTool(
         runState.arrangeWrites += 1
         return ok(status === 'ready_for_dev' ? `marked ready for dev for ${name}` : 'moved back to draft')
       }
-      case 'resolve_comment': {
-        const id = String(input.comment_id ?? '')
-        const found = await actions.findComment(id)
-        if (!found || found.canvasId !== canvasId) return fail('no such comment on this canvas')
-        const already = found.resolvedAt !== undefined
-        await actions.resolveComment(id, actor.name)
-        return ok(already ? 'that thread was already resolved' : 'resolved')
-      }
       case 'report_issue':
       case 'share_feedback': {
         const issue = block.name === 'report_issue'
@@ -2546,87 +2622,6 @@ async function runResidentTool(
           userId: runState.payerId ?? store.getCanvas(canvasId)?.ownerId,
         })
         return saved.ok ? ok('sent to the Doop team — carry on with the task') : fail(saved.error)
-      }
-      case 'set_guidelines': {
-        const raw = block.input as { name?: string; markdown?: string; title?: string }
-        if (typeof raw.name !== 'string' || !raw.name.trim()) return fail('name must be a non-empty slug')
-        if (typeof raw.markdown !== 'string') return fail('markdown must be a string (empty string deletes the doc)')
-        const doc = actions.setGuideline(canvasId, raw.name, raw.markdown, actor, undefined, raw.title)
-        if (doc === undefined) return fail('canvas not found')
-        return ok(
-          doc
-            ? `saved design guide "${actions.guidelineTitle(doc)}" (${doc.name}, ${doc.markdown.length} chars) — every actor on this canvas now inherits it`
-            : `deleted design guide ${raw.name.trim().toLowerCase()}`,
-        )
-      }
-      case 'get_tokens': {
-        const raw = block.input as { types?: unknown; name_pattern?: unknown; format?: unknown }
-        const types = Array.isArray(raw.types) ? raw.types.filter((t): t is string => typeof t === 'string') : []
-        const all = store.getTokens(canvasId)
-        let tokens = all
-        const themes = store.getTokenThemes(canvasId)
-        if (types.length) tokens = tokens.filter((t) => types.includes(t.type))
-        if (typeof raw.name_pattern === 'string' && raw.name_pattern) tokens = tokensNamed(tokens, raw.name_pattern)
-        if (!all.length) return ok('no design tokens on this canvas yet — add some with create_tokens')
-        if (!tokens.length) return ok('no design tokens match that filter')
-        if (raw.format === 'css') return ok(tokensCss(tokens, themes))
-        if (raw.format === 'tailwind') return ok(tokensTailwind(tokens, themes))
-        if (raw.format === 'markdown') return ok(tokensMarkdown(tokens, themes))
-        return ok(JSON.stringify({ tokens: describeTokens(tokens), ...(themes.length ? { themes } : {}) }))
-      }
-      case 'create_tokens': {
-        const raw = block.input as { tokens?: unknown }
-        if (!Array.isArray(raw.tokens) || !raw.tokens.length) return fail('tokens must be a non-empty array')
-        const written = await runCanvasWrite(canvasId, { type: 'create-tokens', tokens: raw.tokens, actor })
-        if (!written) return fail('canvas not found')
-        captureTokenResults(runState.requesterId, canvasId, 'resident', written.results)
-        runState.tokenWrites += tokenWritesIn(written.results)
-        return ok(JSON.stringify({ results: written.results }))
-      }
-      case 'set_tokens': {
-        const raw = block.input as { tokens?: unknown }
-        if (!Array.isArray(raw.tokens) || !raw.tokens.length) return fail('tokens must be a non-empty array')
-        const edits = raw.tokens.map((entry: unknown) => {
-          const e = typeof entry === 'object' && entry !== null ? (entry as Record<string, unknown>) : {}
-          return {
-            name: typeof e.name === 'string' ? e.name : '',
-            ...(typeof e.new_name === 'string' ? { newName: e.new_name } : {}),
-            ...(typeof e.type === 'string' ? { type: e.type as (typeof TOKEN_TYPES)[number] } : {}),
-            ...(typeof e.value === 'string' || typeof e.value === 'number' ? { value: e.value } : {}),
-            ...(typeof e.themes === 'object' && e.themes !== null
-              ? { themes: e.themes as Record<string, string | number | null> }
-              : {}),
-            ...(typeof e.description === 'string' ? { description: e.description } : {}),
-            ...(e.delete === true ? { delete: true } : {}),
-          }
-        })
-        const written = await runCanvasWrite(canvasId, { type: 'set-tokens', edits, actor })
-        if (!written) return fail('canvas not found')
-        captureTokenResults(runState.requesterId, canvasId, 'resident', written.results)
-        runState.tokenWrites += tokenWritesIn(written.results)
-        return ok(JSON.stringify({ results: written.results }))
-      }
-      case 'set_token_themes': {
-        const raw = block.input as { themes?: unknown; renames?: unknown }
-        try {
-          const set = await runCanvasWrite(canvasId, {
-            type: 'set-token-themes',
-            themes: raw.themes,
-            renames: raw.renames,
-            actor,
-          })
-          if (!set) return fail('canvas not found')
-          runState.tokenWrites += 1
-          captureFeature(runState.requesterId, 'token_themes_set', 'resident', {
-            canvas_id: canvasId,
-            theme_count: set.themes.length,
-          })
-          return ok(`token themes are now ${set.themes.length ? set.themes.join(', ') : 'none'}`)
-        } catch (e) {
-          /* only a refusal of the list; anything else fails the tool call (below), undone */
-          if (e instanceof actions.TokenThemesError) return fail(e.message)
-          throw e
-        }
       }
       case 'update_frame': {
         const raw = block.input as Record<string, unknown>
@@ -2702,8 +2697,8 @@ async function runResidentTool(
         return ok(JSON.stringify(urls))
       }
       case 'screenshot_frame': {
-        const f = store.getFrame(input.frame_id)
-        if (!f || f.canvasId !== canvasId) return fail('frame not found on this canvas')
+        const f = readableFrame(input.frame_id)
+        if (!f) return fail(FRAME_NOT_READABLE)
         /* a text-only model cannot see the render — skip the (paid, slow)
            screenshot entirely and point it at the textual surfaces, while
            keeping the verified-frames bookkeeping coherent */
@@ -2721,7 +2716,7 @@ async function runResidentTool(
         try {
           const combos = previewCombinations(def, props.data)
           if (!runState.vision) return ok('Preview skipped: the selected model cannot view images.')
-          const blocks = await frameImageBlocks(previewFrame(canvasId, def, combos))
+          const blocks = await previewImageBlocks(canvasId, def, combos)
           noteComponentScreenshot(runState, def.id)
           return ok(blocks)
         } catch (e) {
@@ -2732,22 +2727,25 @@ async function runResidentTool(
       default: {
         const shared = sharedToolHandler(block.name)
         if (shared) {
-          const canvas = store.getCanvas(canvasId)
+          /* a shared read may be of another canvas (READS_ELSEWHERE); a write never is */
+          const canvas = store.getCanvas(elsewhere ?? canvasId)
           if (!canvas) return fail('canvas not found')
-          const outcome = shared.run(block.input as Record<string, unknown>, {
+          const outcome = await shared.run(block.input as Record<string, unknown>, {
             canvas,
             actor,
             userId: runState.requesterId,
             surface: 'resident',
+            reference: !!elsewhere,
           })
           if (!outcome.ok) return fail(outcome.error)
           if (outcome.arranged) runState.arrangeWrites += 1
-          return ok(JSON.stringify(outcome.data))
+          runState.tokenWrites += outcome.tokenWrites ?? 0
+          return ok(typeof outcome.data === 'string' ? outcome.data : JSON.stringify(outcome.data))
         }
         if (!COMPONENT_TOOL_NAMES.includes(block.name)) return fail(`unknown tool ${block.name}`)
         const canvas = store.getCanvas(canvasId)
         if (!canvas) return fail('canvas not found')
-        const reader = runState.requesterId ?? runState.payerId
+        const reader = readerOf(runState)
         const outcome = await runComponentTool(block.name, block.input as Record<string, unknown>, {
           canvas,
           actor,

@@ -94,7 +94,7 @@ function toAutomation(row: AutomationRow, last: RunRow | undefined): Automation 
   }
 }
 
-export async function listAutomations(ownerId: string): Promise<Automation[]> {
+async function listAutomations(ownerId: string): Promise<Automation[]> {
   const rows = await db
     .select()
     .from(automations)
@@ -112,7 +112,7 @@ async function getRow(ownerId: string, id: string): Promise<AutomationRow | unde
   return row ?? undefined
 }
 
-export async function getAutomation(ownerId: string, id: string): Promise<Automation | undefined> {
+async function getAutomation(ownerId: string, id: string): Promise<Automation | undefined> {
   const row = await getRow(ownerId, id)
   if (!row) return undefined
   const last = await lastRuns([row.id])
@@ -703,7 +703,7 @@ async function pruneRuns(automationId: string): Promise<void> {
  *  read — so with several server replicas on one database exactly one of
  *  them runs each occurrence, and a crash mid-run costs that occurrence
  *  rather than leaving a stuck row. */
-export async function tick(now = Date.now()): Promise<number> {
+async function tick(now = Date.now()): Promise<number> {
   const due = await db
     .select()
     .from(automations)

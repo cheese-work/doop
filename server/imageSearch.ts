@@ -123,7 +123,7 @@ export async function searchIcons(
 export const ICON_USAGE_NOTE =
   'Hotlink svg_url in <img src> or CSS. Monochrome icons render black by default — append ?color=%23<hex> (URL-encoded #) to recolor, and &height=<px> to size. For company/brand logos use search_logos instead.'
 
-export function logoSearchEnabled(): boolean {
+function logoSearchEnabled(): boolean {
   return Boolean(env.BRANDFETCH_CLIENT_ID)
 }
 
@@ -149,7 +149,7 @@ interface BrandfetchHit {
 /** Company-logo search via the Brandfetch brand-search API + Logo Link CDN
  *  (the successor to the retired Clearbit logo API — free client ID, URLs
  *  designed for hotlinking). Empty when BRANDFETCH_CLIENT_ID is unset. */
-export async function searchLogos(query: string, count = 5): Promise<LogoResult[]> {
+async function searchLogos(query: string, count = 5): Promise<LogoResult[]> {
   const clientId = env.BRANDFETCH_CLIENT_ID
   if (!clientId) return []
   const res = await fetch(`https://api.brandfetch.io/v2/search/${encodeURIComponent(query)}?c=${clientId}`, {

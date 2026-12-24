@@ -49,7 +49,7 @@ export type FrameTask = 'detach' | 'propagate'
 /* a frame both tasks wait on is detached first, so the propagation sees the result */
 const TASK_ORDER: readonly FrameTask[] = ['detach', 'propagate']
 
-export interface TouchedFrame {
+interface TouchedFrame {
   id: string
   name: string
   approvalLost: boolean
@@ -472,7 +472,7 @@ export function whenCanvasIdle(canvasId: string): Promise<DrainReports> {
 }
 
 /** Like whenCanvasIdle, but gives up after `ms`: false when work is still pending then. */
-export function settled(canvasIds: string[], ms: number): Promise<boolean> {
+function settled(canvasIds: string[], ms: number): Promise<boolean> {
   const busy = canvasIds.filter((id) => jobs.has(id))
   if (!busy.length) return Promise.resolve(true)
   return new Promise((resolve) => {
@@ -489,7 +489,7 @@ const READ_SETTLE_MS = 2000
 
 /** Tools an agent checks a change with (a frame's HTML, a screenshot, an export): they wait
  *  a moment for queued work on their canvas, so the check sees the change it follows. */
-export const SETTLING_TOOLS: ReadonlySet<string> = new Set([
+const SETTLING_TOOLS: ReadonlySet<string> = new Set([
   'get_frame',
   'get_frame_screenshot',
   'export_frame',
@@ -509,8 +509,4 @@ export function settleForRead(tool: string, canvasIds: string[]): Promise<boolea
 export function whenIdle(): Promise<void> {
   if (!jobs.size) return Promise.resolve()
   return new Promise((resolve) => idleWaiters.push(resolve))
-}
-
-export function stats() {
-  return { canvases: jobs.size, frames: [...jobs.keys()].reduce((total, id) => total + pendingFrames(id), 0) }
 }

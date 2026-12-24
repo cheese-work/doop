@@ -99,7 +99,7 @@ it('deleting a canvas waits for its queued writes, so no row comes back', async 
     expect([...tasks, ...feedbackRows]).toEqual([])
   })
   /* and stays gone once every queued write has had its turn */
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await persist.settleWrites(() => undefined)
   expect(await db.select().from(t.feedback).where(eq(t.feedback.canvasId, canvasId))).toEqual([])
   expect(await db.select().from(t.tasks).where(eq(t.tasks.canvasId, canvasId))).toEqual([])
 })

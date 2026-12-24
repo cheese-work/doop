@@ -131,6 +131,7 @@ import {
   Type,
   Upload,
   Unlink,
+  Unplug,
   User,
   Users,
   Bot,
@@ -139,6 +140,7 @@ import {
   Flag,
   MousePointerClick,
   SquareMousePointer,
+  SquareX,
   X,
   Braces,
   Blend,
@@ -268,6 +270,7 @@ export const AlignRightIcon = icon(AlignRight)
 export const AlignJustifyIcon = icon(AlignJustify)
 export const LinkIcon = icon(Link2)
 export const UnlinkIcon = icon(Unlink)
+export const UnplugIcon = icon(Unplug)
 /** Lucide dropped its brand marks; this is its last GitHub outline, kept on
  *  the same grid and stroke as the rest of the set. */
 export function GithubIcon(props: IconProps) {
@@ -407,6 +410,8 @@ export const PrototypeIcon = icon(MousePointerClick)
 export const EditModeIcon = icon(PencilRuler)
 export const PrototypeModeIcon = icon(Route)
 export const FlowStartIcon = icon(Flag)
+/** Close overlay: the boxed X of a prototype's close action. */
+export const CloseOverlayIcon = icon(SquareX)
 export const HotspotIcon = icon(SquareMousePointer)
 /** review comments: the square bubble */
 export const MessageSquareIcon = icon(MessageSquare)

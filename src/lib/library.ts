@@ -69,7 +69,7 @@ export function useCanvasLibrary(canvasId: string, canEdit: boolean) {
 
 const UPSELL_KEY = 'doop:library-upsell'
 /** The card comes back once, when a canvas has grown this many components. */
-export const UPSELL_RETURN_AT = 5
+const UPSELL_RETURN_AT = 5
 
 type UpsellMemory = { dismissed: number }
 

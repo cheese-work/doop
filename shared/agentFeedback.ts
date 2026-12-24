@@ -4,8 +4,8 @@ export const AGENT_ISSUE_CATEGORIES = ['bug', 'tool_error', 'confusing', 'missin
 export const AGENT_IDEA_CATEGORIES = ['idea', 'improvement', 'praise', 'other'] as const
 
 export type AgentFeedbackKind = 'issue' | 'feedback'
-export type AgentIssueCategory = (typeof AGENT_ISSUE_CATEGORIES)[number]
-export type AgentIdeaCategory = (typeof AGENT_IDEA_CATEGORIES)[number]
+type AgentIssueCategory = (typeof AGENT_ISSUE_CATEGORIES)[number]
+type AgentIdeaCategory = (typeof AGENT_IDEA_CATEGORIES)[number]
 export type AgentFeedbackCategory = AgentIssueCategory | AgentIdeaCategory
 
 export const MAX_AGENT_FEEDBACK_CHARS = 4000

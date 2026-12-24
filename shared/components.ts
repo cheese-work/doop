@@ -9,31 +9,9 @@
  * Spec: .context/specs/components.md.
  */
 
-export const COMPONENT_ATTR = 'data-doop-component'
-export const INSTANCE_ATTR = 'data-doop-instance'
-export const REV_ATTR = 'data-doop-rev'
-export const PROPS_ATTR = 'data-doop-props'
-export const OVERRIDES_ATTR = 'data-doop-overrides'
-/** A template element's stable key: what an override is pinned to. */
-export const PART_ATTR = 'data-doop-part'
-export const SLOT_ATTR = 'data-doop-slot'
-export const SLOT_SUGGEST_ATTR = 'data-doop-slot-suggest'
-/** `label` binds the text; `href:link,--accent:accent,style.color:ink` bind attributes and styles. */
-export const BIND_ATTR = 'data-doop-prop'
-/** `showIcon`, `!showIcon`, `tone=ghost` or `tone!=ghost`: the element exists only when this holds. */
-export const IF_ATTR = 'data-doop-if'
-/** The component's scoped CSS in the head of a frame that uses it. */
-export const CSS_ATTR = 'data-doop-component-css'
-/** A stylesheet link or framework script a component brought into a frame's head: never the frame's own. */
-export const HEAD_ATTR = 'data-doop-component-head'
-/** The stylesheet update_component writes in the frame holding the main. */
-export const SOURCE_CSS_ATTR = 'data-doop-component-source'
-export const USE_TAG = 'doop-use'
-/** A detached instance's root: `<component id>.<rev>`, what its own frozen stylesheet is scoped to. */
-export const DETACHED_ATTR = 'data-doop-detached-from'
-/** That stylesheet, in the head of the frame holding the detached element. Nothing regenerates it. */
-export const DETACHED_CSS_ATTR = 'data-doop-detached-css'
+import { DOOP_ATTR_PREFIX } from './doopAttrs.ts'
 
+export const USE_TAG = 'doop-use'
 export const MAX_COMPONENTS = 500
 export const MAX_COMPONENT_HISTORY = 20
 export const MAX_COMPONENT_NAME = 80
@@ -42,9 +20,13 @@ export const MAX_COMPONENT_DESCRIPTION = 1000
 export const MAX_NESTING_DEPTH = 8
 /** instances inside instances however they got there, slot content included: the render stops here */
 export const MAX_INSTANCE_DEPTH = 32
+/** the most a component's preview sheet grows to a side: an image model takes 8000px at most */
+export const MAX_PREVIEW_SIDE = 7000
+/** what a preview sheet posts to the page showing it, with the size it laid out at */
+export const PREVIEW_SIZE_MESSAGE = 'doop:preview-size'
 
 export const PROP_TYPES = ['text', 'image', 'link', 'enum', 'boolean'] as const
-export type ComponentPropType = (typeof PROP_TYPES)[number]
+type ComponentPropType = (typeof PROP_TYPES)[number]
 
 export interface ComponentProp {
   /** lowercase, since it doubles as an HTML attribute on `<doop-use>` */
@@ -241,7 +223,7 @@ export interface InstanceOverrides {
   parts?: Record<string, PartOverride>
 }
 
-export type ComponentIssueCode =
+type ComponentIssueCode =
   | 'unknown_component'
   | 'deleted_component'
   | 'unknown_prop'
@@ -257,6 +239,8 @@ export type ComponentIssueCode =
   | 'css_not_read'
   | 'empty_template'
   | 'unclosed_use'
+  | 'binding_carried'
+  | 'prop_unbound'
 
 /** Something an agent should hear about instead of finding out from a screenshot. */
 export interface ComponentIssue {
@@ -268,15 +252,6 @@ export interface ComponentIssue {
   inOverride?: boolean
 }
 
-/** One instance's identity as the editor needs it, read from the frame's markup. */
-export interface InstanceSummary {
-  instanceId: string
-  componentId: string
-  rev: number
-  props: Record<string, string>
-  overriddenParts: string[]
-}
-
 const PROP_NAME = /^[a-z][a-z0-9-]{0,39}$/
 /* a prop doubles as an attribute on `<doop-use>`, and these already mean something there */
 const RESERVED_PROP_NAMES = new Set(['component', 'id', 'class', 'style', 'overrides', 'slot'])
@@ -286,7 +261,7 @@ export function isPropName(value: unknown): value is string {
     typeof value === 'string' &&
     PROP_NAME.test(value) &&
     !RESERVED_PROP_NAMES.has(value) &&
-    !value.startsWith('data-doop-')
+    !value.startsWith(DOOP_ATTR_PREFIX)
   )
 }
 

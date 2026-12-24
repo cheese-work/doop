@@ -84,7 +84,7 @@ const menuItem = (active: boolean) =>
  * Lay a mounted frame out at another width. Frames beside it on its row move away to keep the room they had (as like
  * magnetic poles push apart), sliding there on this screen; widening and the moves are one undo step.
  */
-export function applyMountWidth(frame: Frame, width: number) {
+function applyMountWidth(frame: Frame, width: number) {
   if (frame.width === width) return
   const store = useStore.getState()
   const others = (store.canvas?.frames ?? [])

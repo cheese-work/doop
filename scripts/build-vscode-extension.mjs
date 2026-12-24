@@ -4,8 +4,9 @@
 import { build } from 'esbuild'
 import { execFileSync } from 'node:child_process'
 import { mkdir } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 
-const root = new URL('../vscode-extension/', import.meta.url).pathname
+const root = fileURLToPath(new URL('../vscode-extension/', import.meta.url))
 await build({
   entryPoints: [`${root}src/extension.ts`],
   outfile: `${root}out/extension.js`,

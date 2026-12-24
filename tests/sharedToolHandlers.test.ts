@@ -12,6 +12,8 @@ vi.mock('../server/db/persist.ts', () => ({
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},
+  saveNewComment: async () => undefined,
+  appendPageAuthor: () => {},
   saveActivity: () => {},
   saveDecision: () => {},
   saveProposal: () => {},
@@ -123,5 +125,92 @@ describe('an MCP agent and the Doop Agent get the same answer from a shared tool
     const refused = await both('set_prototype_start', { frame_id: 'nope' })
     expect(refused.mcp.error).toBe(true)
     expect(refused.run).toEqual(refused.mcp)
+  })
+
+  it('get_canvas', async () => {
+    const { mcp, run } = await both('get_canvas', {})
+    expect(mcp.body).toMatchObject({ id: canvasId, name: 'Shared', frames: [{ id: frameId, name: 'Home' }] })
+    expect(run).toEqual(mcp)
+    const onePage = await both('get_canvas', { page_id: pages()[0]!.id, approval_status: 'draft' })
+    expect(onePage.run).toEqual(onePage.mcp)
+    const refused = await both('get_canvas', { page_id: 'nope' })
+    expect(refused.mcp.error).toBe(true)
+    expect(refused.run).toEqual(refused.mcp)
+  })
+
+  it('set_status', async () => {
+    const { mcp, run } = await both('set_status', { status: 'Designing the hero' })
+    expect(mcp).toEqual({ error: false, body: { ok: true, status: 'Designing the hero' } })
+    expect(run).toEqual(mcp)
+  })
+
+  it('set_guidelines', async () => {
+    const saved = await both('set_guidelines', { name: 'brand', markdown: '# Brand\n\nInk on paper.' })
+    expect(saved.mcp.body).toMatchObject({ ok: true, name: 'brand' })
+    expect(saved.run).toEqual(saved.mcp)
+    /* each deletes a guide that is there */
+    await overMcp('set_guidelines', { name: 'tone', markdown: '# Tone' })
+    const deleted = await overMcp('set_guidelines', { name: 'brand', markdown: '' })
+    expect(deleted).toEqual({ error: false, body: { ok: true, deleted: true } })
+    expect(await inRun('set_guidelines', { name: 'tone', markdown: '' })).toEqual(deleted)
+    expect(store.getGuidelines(canvasId)).toEqual([])
+  })
+
+  it('get_tokens, create_tokens and set_tokens', async () => {
+    const empty = await both('get_tokens', {})
+    expect(empty.run).toEqual(empty.mcp)
+    const brand = (name: string) => ({ tokens: [{ name, type: 'color', value: '#0177d3' }] })
+    const created = {
+      mcp: await overMcp('create_tokens', brand('--a')),
+      run: await inRun('create_tokens', brand('--b')),
+    }
+    expect(created.mcp.error).toBe(false)
+    expect(created.run).toEqual(JSON.parse(JSON.stringify(created.mcp).replaceAll('--a', '--b')))
+    const darker = (name: string) => ({ tokens: [{ name, value: '#015ea8' }] })
+    const set = { mcp: await overMcp('set_tokens', darker('--a')), run: await inRun('set_tokens', darker('--b')) }
+    expect(set.mcp.error).toBe(false)
+    expect(set.run).toEqual(JSON.parse(JSON.stringify(set.mcp).replaceAll('--a', '--b')))
+    for (const format of [undefined, 'css', 'markdown']) {
+      const read = await both('get_tokens', format ? { format } : {})
+      expect(read.run, String(format)).toEqual(read.mcp)
+    }
+    const none = await both('get_tokens', { name_pattern: '--spacing-*' })
+    expect(none.run).toEqual(none.mcp)
+  })
+
+  it('set_token_themes', async () => {
+    const { mcp, run } = await both('set_token_themes', { themes: ['dark'] })
+    expect(mcp).toEqual({ error: false, body: { ok: true, themes: ['dark'] } })
+    expect(run).toEqual(mcp)
+    const refused = await both('set_token_themes', { themes: ['Dark Mode'] })
+    expect(refused.mcp.error).toBe(true)
+    expect(refused.run).toEqual(refused.mcp)
+  })
+
+  it('resolve_comment', async () => {
+    const pageId = pages()[0]!.id
+    const thread = async (text: string) =>
+      (await actions.addCanvasComment(canvasId, { pageId, x: 0, y: 0, text }, 'Ana'))!.id
+    const first = await thread('Tighter spacing?')
+    const second = await thread('Darker footer?')
+    const mcp = await overMcp('resolve_comment', { comment_id: first })
+    expect(mcp.body).toMatchObject({ ok: true, id: first, alreadyResolved: false })
+    expect(await inRun('resolve_comment', { comment_id: second })).toEqual({
+      ...mcp,
+      /* each answer names the agent that resolved it */
+      body: { ...(mcp.body as object), id: second, resolvedBy: actor().name, resolvedAt: expect.any(String) },
+    })
+    const refused = await both('resolve_comment', { comment_id: 'nope' })
+    expect(refused.mcp.error).toBe(true)
+    expect(refused.run).toEqual(refused.mcp)
+  })
+
+  it('save_decision', async () => {
+    const decision = 'Followed the editorial exemplar: its serif headings suit a bookshop'
+    const saved = await overMcp('save_decision', { decision })
+    expect(saved.body).toMatchObject({ ok: true })
+    expect(await inRun('save_decision', { decision: `${decision}, and the cream ground` })).toEqual(saved)
+    const again = await both('save_decision', { decision })
+    expect(again.run).toEqual(again.mcp)
   })
 })

@@ -68,7 +68,7 @@ describe('pickElement', () => {
       selectedIds: ['a'],
       selectedElement: null,
       elementPanelOpen: false,
-      elementPanelClosed: false,
+      propertiesClosed: false,
     })
   })
 
@@ -94,7 +94,7 @@ describe('pickElement', () => {
 
   it('keeps a panel the person closed closed when another element is picked', () => {
     useStore.getState().pickElement({ frameId: 'a', selector: '#hero' })
-    useStore.getState().closeElementPanel()
+    useStore.getState().closeProperties()
     useStore.getState().pickElement({ frameId: 'a', selector: '#cta' })
     expect(useStore.getState().selectedElement).toEqual({ frameId: 'a', selector: '#cta' })
     expect(useStore.getState().elementPanelOpen).toBe(false)
@@ -106,7 +106,7 @@ describe('pickElement', () => {
   })
 
   it('empties the slot on a pick when the panel is closed and the frame Inspector was showing', () => {
-    useStore.getState().closeElementPanel()
+    useStore.getState().closeProperties()
     useStore.getState().setInspectorOpen(true)
     useStore.getState().pickElement({ frameId: 'a', selector: '#hero' })
     expect(useStore.getState().elementPanelOpen).toBe(false)
@@ -116,13 +116,13 @@ describe('pickElement', () => {
   it('closing the panel closes the frame Inspector under it too', () => {
     useStore.getState().setInspectorOpen(true)
     useStore.getState().pickElement({ frameId: 'a', selector: '#hero' })
-    useStore.getState().closeElementPanel()
+    useStore.getState().closeProperties()
     expect(useStore.getState().inspectorOpen).toBe(false)
   })
 
   it('opens on picks again once the person reopens it', () => {
     useStore.getState().pickElement({ frameId: 'a', selector: '#hero' })
-    useStore.getState().closeElementPanel()
+    useStore.getState().closeProperties()
     useStore.getState().openElementPanel()
     expect(useStore.getState().elementPanelOpen).toBe(true)
     useStore.getState().pickElement(null)
@@ -139,5 +139,50 @@ describe('pickElement', () => {
     const cleared = useStore.getState()
     useStore.getState().pickElement(null)
     expect(useStore.getState()).toBe(cleared)
+  })
+})
+
+/* a click on a frame's name opens its Inspector; closing the slot from the
+   rail keeps it closed for the next frame's name too */
+describe('showInspector', () => {
+  beforeEach(() => {
+    useStore.setState({
+      selectedId: 'a',
+      selectedIds: ['a'],
+      selectedElement: null,
+      inspectorOpen: false,
+      elementPanelOpen: false,
+      propertiesClosed: false,
+    })
+  })
+
+  it('opens the Inspector', () => {
+    useStore.getState().showInspector()
+    expect(useStore.getState().inspectorOpen).toBe(true)
+  })
+
+  it('stays closed on another frame once the person closed it', () => {
+    useStore.getState().showInspector()
+    useStore.getState().closeProperties()
+    useStore.getState().select('b')
+    useStore.getState().showInspector()
+    expect(useStore.getState().inspectorOpen).toBe(false)
+  })
+
+  it('closing the Inspector keeps element picks from opening the element panel', () => {
+    useStore.getState().showInspector()
+    useStore.getState().closeProperties()
+    useStore.getState().pickElement({ frameId: 'a', selector: '#hero' })
+    expect(useStore.getState().elementPanelOpen).toBe(false)
+    expect(useStore.getState().inspectorOpen).toBe(false)
+  })
+
+  it('opens on clicks again once the rail reopens it', () => {
+    useStore.getState().closeProperties()
+    useStore.getState().openInspector()
+    expect(useStore.getState().inspectorOpen).toBe(true)
+    useStore.getState().select('b')
+    useStore.getState().showInspector()
+    expect(useStore.getState().inspectorOpen).toBe(true)
   })
 })

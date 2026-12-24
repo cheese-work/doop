@@ -7,6 +7,7 @@ import * as githubApp from './githubApp.ts'
 import { env } from './env.ts'
 import type { Frame } from '../shared/types.ts'
 import { branchCandidates, parseRepoRef } from '../shared/githubRepo.ts'
+import { placeInHead } from '../shared/htmlSlots.ts'
 
 /**
  * GitHub repo as an import source — a ONE-TIME, CODE-ONLY job: connect a
@@ -211,7 +212,7 @@ export async function deleteConnection(canvasId: string, id: string): Promise<bo
 /** The commit at the bound branch's head and when doop last read it from
  *  GitHub. A failed read keeps the last good head and says why, so Doop
  *  never shows a SHA it did not see. */
-export interface BranchHead {
+interface BranchHead {
   sha: string | null
   checkedAt: number | null
   error?: string
@@ -228,7 +229,7 @@ let reads = 0
 /** Reads overlap (several open tabs, a slow GitHub answer): a read that
  *  started earlier never replaces the head a later read already stored, and
  *  every caller gets the newest head known when its own read ends. */
-export async function branchHead(conn: GithubConnection): Promise<BranchHead> {
+async function branchHead(conn: GithubConnection): Promise<BranchHead> {
   const seq = ++reads
   try {
     const res = await gh(
@@ -264,7 +265,7 @@ export async function canvasBinding(canvasId: string): Promise<GithubBinding | n
 /* Screen detection — pure functions over the repo's file listing      */
 
 export type ScreenKind = 'page' | 'story' | 'component' | 'static'
-export type PixelSource = 'static' | 'placeholder'
+type PixelSource = 'static' | 'placeholder'
 
 export interface RepoScreen {
   kind: ScreenKind
@@ -311,8 +312,8 @@ function titleFromRoute(route: string): string {
 /** Framework from package.json dependencies; null when nothing recognizable. */
 export function detectFramework(pkg: Record<string, unknown> | null): string | null {
   const deps = {
-    ...((pkg?.dependencies as Record<string, string>) ?? {}),
-    ...((pkg?.devDependencies as Record<string, string>) ?? {}),
+    ...(pkg?.dependencies as Record<string, string> | undefined),
+    ...(pkg?.devDependencies as Record<string, string> | undefined),
   }
   if (deps.next) return 'next'
   if (deps['@sveltejs/kit']) return 'sveltekit'
@@ -365,7 +366,7 @@ export function detectScreens(paths: string[], pkg: Record<string, unknown> | nu
     m = p.match(new RegExp(`(?:^|/)pages/(.+)\\.(?:${PAGE_EXT})$`))
     if (m) {
       const rel = m[1]!
-      if (rel.startsWith('api/') || /^_/.test(rel.split('/').pop() ?? '')) continue
+      if (rel.startsWith('api/') || (rel.split('/').pop() ?? '').startsWith('_')) continue
       addPage('/' + rel.replace(/(?:^|\/)index$/, ''), p)
       continue
     }
@@ -556,8 +557,7 @@ function markerMeta(connId: string, screen: { kind: ScreenKind; route: string; s
 }
 
 function injectHead(html: string, inject: string): string {
-  const headMatch = html.match(/<head[^>]*>/i)
-  let out = headMatch ? html.replace(headMatch[0], (head) => head + inject) : inject + html
+  let out = placeInHead(html, inject)
   if (!/^\s*<!doctype/i.test(out)) out = '<!doctype html>\n' + out
   return out
 }

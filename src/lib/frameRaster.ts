@@ -16,7 +16,7 @@ import { loadFramePages } from './ws'
  * the caller falls back to the server's renderer.
  */
 
-export type RasterType = 'png' | 'jpeg'
+type RasterType = 'png' | 'jpeg'
 
 /** A box inside the frame, in frame pixels. */
 export interface ClipRect {
