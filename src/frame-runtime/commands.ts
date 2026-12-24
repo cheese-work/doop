@@ -14,7 +14,7 @@ import {
 } from './channel'
 import { isLocked, styleTarget } from './dom'
 import { layerPlacement, moveTarget, placementOrigin } from './drop'
-import { activate, activeEl, candidate, deactivate, editing, editsSent, selectAllIn, setEdit } from './edit'
+import { activate, activeEl, candidate, deactivate, editing, editsSent, placeCaret, selectAllIn, setEdit } from './edit'
 import { designRect, elementGeometry, ownRotation, renderedBox, sizable } from './geometry'
 import {
   contextHit,
@@ -22,13 +22,14 @@ import {
   drawingHit,
   hitInfo,
   hoverProbe,
+  textHoverProbe,
   linkHrefAt,
   measure,
   moveHit,
   probe,
   probeTarget,
 } from './hit'
-import { replaceImage } from './images'
+import { imageCropTarget, replaceImage, setCropEditing } from './images'
 import { inspect, rootFill } from './inspect'
 import { render } from './morph'
 import { editGeometry } from './move'
@@ -324,7 +325,9 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
       const dblEl = candidate(document.elementFromPoint(viewX(d.x), viewX(d.y)))
       if (dblEl) {
         activate(dblEl, d.x, d.y, true)
-        selectAllIn(dblEl)
+        /* the Text tool's click puts the caret where it landed; a double-click selects the whole text */
+        if (d.caret) placeCaret(d.x, d.y)
+        else selectAllIn(dblEl)
       }
     }
   },
@@ -356,11 +359,17 @@ const handlers: { [T in CommandType]: (d: EditorMessageOf<T>, ev: MessageEvent) 
     setPathEditing(d.selector || null)
     answer('doop:path-editing-result', d.reqId, {})
   },
+  'doop:image-crop-target': (d) => answer('doop:image-crop-target-result', d.reqId, { hit: imageCropTarget(d) }),
+  'doop:crop-editing': (d) => {
+    setCropEditing(d.selector || null, d.kind)
+    answer('doop:crop-editing-result', d.reqId, {})
+  },
   'doop:drawing-moving': (d) => {
     setMovingDrawing(d.selector || null)
     answer('doop:drawing-moving-result', d.reqId, {})
   },
-  'doop:hover': (d) => answer('doop:hover-result', d.reqId, { hit: hoverProbe(d.x, d.y, d.selected) }),
+  'doop:hover': (d) =>
+    answer('doop:hover-result', d.reqId, { hit: d.text ? textHoverProbe(d.x, d.y) : hoverProbe(d.x, d.y, d.selected) }),
   'doop:measure': (d) => answer('doop:measure-result', d.reqId, { measure: measure(d.selector, d.x, d.y, d.selected) }),
   'doop:select': (d) => answer('doop:select-result', d.reqId, { hit: describe(d.selector) }),
   'doop:snapshot': (d) => {

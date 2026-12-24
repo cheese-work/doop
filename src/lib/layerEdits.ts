@@ -238,7 +238,9 @@ export function deleteLayers(frame: Frame, selectors: string[]): boolean {
   if (standalone && selectors.includes(standalone)) {
     store.setSelectedElement(null)
     store.setElementPanelOpen(false)
-    deleteFramesTracked([frame])
+    /* undo brings back what goes here: the frame as the store holds it, not
+       the caller's copy, which can be from before a move (a Layers row's) */
+    deleteFramesTracked([store.canvas?.frames.find((f) => f.id === frame.id) ?? frame])
     return true
   }
   const html = removeElements(frame.html, selectors)

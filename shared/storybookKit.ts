@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { parseFragment, serializeOuter, type DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { comparableMarkup } from './attrAngles.ts'
 import type { ComponentCode, ComponentProp } from './components.ts'
 import type { DesignTokenInput } from './designTokens.ts'
 import type { ComponentCapture, CapturedProp } from './storybookAcquire.ts'
@@ -581,7 +582,9 @@ function buildComponent(capture: ComponentCapture, tokenNames: Set<string>): Kit
   ]
   return {
     ...built,
-    hash: hashOf({ ...built, fontFaces }),
+    /* of the markup in the form it is compared in (shared/attrAngles.ts), so a fingerprint kept
+       from an older serializer still says "unchanged" for a story that did not change */
+    hash: hashOf({ ...built, html: comparableMarkup(html), fontFaces }),
     fontFaces,
     notes,
     ...(capture.screenshot ? { screenshot: capture.screenshot } : {}),

@@ -1,3 +1,4 @@
+import { activityOf, saveActivity } from './support/activityLog.ts'
 import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { PGlite } from '@electric-sql/pglite'
@@ -17,12 +18,15 @@ import { Client, startServer, type Server } from './harness.ts'
  * (persistence mocked); the second half runs the real REST server.
  */
 
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/db/persist.ts', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
   const noop = () => {}
   return {
     ...Object.fromEntries(Object.keys(actual).map((key) => [key, noop])),
     inheritedAuthors: () => [],
+    readTasks: async () => ({ tasks: [], feedback: [] }),
+    saveActivity: (...args: Parameters<typeof saveActivity>) => saveActivity(...args),
     getFrameVersion: async () => undefined,
   }
 })
@@ -147,31 +151,31 @@ describe('setting the ledger', () => {
   it('refuses Archive, a Finished page and an unknown page, and writes nothing', () => {
     const canvas = seed([open('a'), finished(), archive()])
     const before = JSON.stringify(pagesOf(canvas))
-    const log = actions.getActivity(canvas.id).length
+    const log = activityOf(canvas.id).length
     expect(actions.setPageLedger(canvas.id, 'archive', true, actor)).toMatchObject({ ok: false, code: 'archive_page' })
     expect(actions.setPageLedger(canvas.id, 'fin', true, actor)).toMatchObject({ ok: false, code: 'page_finished' })
     expect(actions.setPageLedger(canvas.id, 'nope', true, actor)).toMatchObject({ ok: false, code: 'not_found' })
     expect(JSON.stringify(pagesOf(canvas))).toBe(before)
-    expect(actions.getActivity(canvas.id).length).toBe(log)
+    expect(activityOf(canvas.id).length).toBe(log)
     expect(broadcasts).toHaveLength(0)
   })
 
   it('a repeat set writes, broadcasts and logs nothing', () => {
     const canvas = seed([open('a'), open('b')])
     actions.setPageLedger(canvas.id, 'b', true, actor)
-    const log = actions.getActivity(canvas.id)
+    const log = activityOf(canvas.id)
     const sent = broadcasts.length
     const again = actions.setPageLedger(canvas.id, 'b', true, actor)
     expect(again).toMatchObject({ ok: true, changed: false })
     expect(broadcasts).toHaveLength(sent)
-    expect(actions.getActivity(canvas.id)).toEqual(log)
+    expect(activityOf(canvas.id)).toEqual(log)
     expect(log.map((a) => a.message)).toEqual([expect.stringContaining('marked “b” as the ledger')])
   })
 
   it('logs the clear', () => {
     const canvas = seed([ledger('led'), open('a')])
     actions.setPageLedger(canvas.id, 'led', false, actor)
-    expect(actions.getActivity(canvas.id)[0]?.message).toContain('cleared the ledger')
+    expect(activityOf(canvas.id)[0]?.message).toContain('cleared the ledger')
   })
 })
 
@@ -227,7 +231,7 @@ describe('page-list saves keep the ledger and normalize the order', () => {
   it('MCP: a save without the ledger page is refused and writes nothing', async () => {
     const canvas = seed([ledger(), open('a'), archive()])
     const before = JSON.stringify(pagesOf(canvas))
-    const log = actions.getActivity(canvas.id).length
+    const log = activityOf(canvas.id).length
     const out = await call(await connect(), 'set_canvas_pages', {
       canvas_id: canvas.id,
       expectedPages: plain(pagesOf(canvas)),
@@ -239,7 +243,7 @@ describe('page-list saves keep the ledger and normalize the order', () => {
     expect(out.isError).toBe(true)
     expect(out.text).toContain('ledger')
     expect(JSON.stringify(pagesOf(canvas))).toBe(before)
-    expect(actions.getActivity(canvas.id).length).toBe(log)
+    expect(activityOf(canvas.id).length).toBe(log)
     expect(broadcasts).toHaveLength(0)
   })
 })

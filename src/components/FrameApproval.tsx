@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { Frame } from '../../shared/types'
 import { setFramesApproval } from '../lib/frameApproval'
-import { useStore } from '../lib/store'
+import { canApproveOpenCanvas, useStore } from '../lib/store'
 import { getLocale, useT, type Translate } from '../lib/i18n'
 import { useFrameSaves } from '../lib/frameSaves'
 import { Badge } from './ui/badge'
@@ -49,6 +49,8 @@ export function FrameApprovalControl({
   const t = useT()
   const [saving, setSaving] = useState(false)
   const streaming = useStore((s) => !!s.streams[frame.id])
+  /* a workspace may keep sign-off to approvers: editors see it, but cannot change it */
+  const approver = useStore(canApproveOpenCanvas)
   const pendingSave = useFrameSaves((s) => !!s.pending[frame.id])
   const awaitingChanges = streaming || pendingSave || hasUnsavedChanges
   const ready = frame.approval?.status === 'ready_for_dev'
@@ -71,7 +73,7 @@ export function FrameApprovalControl({
             aria-label={t('stage.markAsApproved')}
             aria-busy={saving}
             checked={ready}
-            disabled={saving || (!ready && awaitingChanges)}
+            disabled={!approver || saving || (!ready && awaitingChanges)}
             onCheckedChange={(checked) => void save(checked ? 'ready_for_dev' : 'draft')}
           />
         </label>
@@ -82,7 +84,13 @@ export function FrameApprovalControl({
         </div>
       )}
       <p className="text-caption text-ink-faint">
-        {ready ? t('stage.approvalReady') : frame.approval ? t('stage.approvalChanged') : t('stage.approvalPrompt')}
+        {!approver
+          ? t('stage.approvalApproversOnly')
+          : ready
+            ? t('stage.approvalReady')
+            : frame.approval
+              ? t('stage.approvalChanged')
+              : t('stage.approvalPrompt')}
       </p>
       {saving && (
         <p role="status" className="text-caption text-ink-faint">
@@ -90,7 +98,7 @@ export function FrameApprovalControl({
         </p>
       )}
       {!ready && awaitingChanges && <p className="text-caption text-ink-faint">{t('stage.approvalWait')}</p>}
-      {frame.approval && !ready && (
+      {approver && frame.approval && !ready && (
         <Button
           size="inline"
           variant="bare"

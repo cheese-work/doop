@@ -148,7 +148,7 @@ const refused = (f: Awaited<ReturnType<typeof setup>>, pattern: RegExp) =>
   )
 
 beforeEach(() => {
-  for (const canvas of store.allCanvases()) store.deleteCanvas(erasureContext(), canvas.id)
+  for (const canvas of [...store.canvases.values()]) store.deleteCanvas(erasureContext(), canvas.id)
   setReconSources(undefined)
 })
 

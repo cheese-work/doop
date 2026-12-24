@@ -124,29 +124,27 @@ it('completes OAuth with Doop and reuses the sign-in after restarting the extens
     launches++
     expect(url.origin).toBe(server.base)
     expect(url.searchParams.get('code_challenge_method')).toBe('S256')
-    const response = await owner.get(url.pathname + url.search)
-    const approval = new URL(response.headers.get('location')!, server.base)
+    /* a second person opening the same link is asked for their own account, and denies:
+       no code, and nothing approved for the owner */
+    const strangers = new URL((await stranger.navigate(url.pathname + url.search)).location!, server.base)
+    expect(strangers.pathname).toBe('/oauth/consent')
+    const denied = await stranger.post('/api/mcp-consent', { accept: false, oauth_query: strangers.search.slice(1) })
+    expect(new URL(((await denied.json()) as { redirectURI: string }).redirectURI).searchParams.get('error')).toBe(
+      'access_denied',
+    )
+
+    const response = await owner.navigate(url.pathname + url.search)
+    const approval = new URL(response.location!, server.base)
     expect(approval.pathname).toBe('/oauth/consent')
-    const endpoint = `/api/mcp-consent/${approval.searchParams.get('consent_code')}`
-    expect(await (await owner.get(endpoint)).json()).toEqual({ name: 'Doop for Claude Desktop' })
-    expect((await stranger.get(endpoint)).status).toBe(404)
-    expect((await stranger.post(endpoint, { accept: true })).status).toBe(404)
-    const accepted = await owner.post(endpoint, { accept: true })
+    const oauthQuery = approval.search.slice(1)
+    const named = await owner.get(`/api/mcp-consent?oauth_query=${encodeURIComponent(oauthQuery)}`)
+    expect(await named.json()).toEqual({ name: 'Doop for Claude Desktop' })
+    const accepted = await owner.post('/api/mcp-consent', { accept: true, oauth_query: oauthQuery })
     expect(accepted.status).toBe(200)
     const { redirectURI } = (await accepted.json()) as { redirectURI: string }
     const callback = new URL(redirectURI)
     expect(callback.searchParams.has('code')).toBe(true)
     expect((await fetch(callback)).ok).toBe(true)
-    expect((await owner.post(endpoint, { accept: true })).status).toBe(404)
-
-    // A separate request can be denied without granting a reusable code.
-    const next = await owner.get(url.pathname + url.search)
-    const deniedCode = new URL(next.headers.get('location')!, server.base).searchParams.get('consent_code')
-    const denied = await owner.post(`/api/mcp-consent/${deniedCode}`, { accept: false })
-    expect(new URL(((await denied.json()) as { redirectURI: string }).redirectURI).searchParams.get('error')).toBe(
-      'access_denied',
-    )
-    expect((await owner.get(`/api/mcp-consent/${deniedCode}`)).status).toBe(404)
   }
   try {
     for (let run = 0; run < 2; run++) {

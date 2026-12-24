@@ -29,9 +29,11 @@ vi.mock('../server/db/persist.ts', () => {
     savePageCopy: db.savePageCopy,
     saveReference: noop,
     saveTask: noop,
+    readTasks: async () => ({ tasks: [], feedback: [] }),
   }
 })
 vi.mock('../server/resident.ts', () => ({ onFeedback: () => {} }))
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 
 import * as actions from '../server/actions.ts'
 import { buildMcpServer } from '../server/mcp.ts'
@@ -93,7 +95,7 @@ function unbound() {
 }
 
 beforeEach(() => {
-  for (const canvas of store.allCanvases()) store.deleteCanvas(sys, canvas.id)
+  for (const canvas of [...store.canvases.values()]) store.deleteCanvas(sys, canvas.id)
   setTaskIdentityVerifier(undefined)
 })
 afterEach(() => vi.useRealTimers())
@@ -360,7 +362,7 @@ describe('G1: the task identity comes from Multica, never from the client', () =
 describe('G1 through the actions layer and MCP', () => {
   const actor = actions.resolveActor({ name: 'Designer', kind: 'agent', multicaTaskId: 'task-a' })
 
-  it('actions.createFrame, updateFrame, deleteFrame, setCanvasPages, deleteCanvas throw policy_refused for an unvouched task', () => {
+  it('actions.createFrame, updateFrame, deleteFrame, setCanvasPages, deleteCanvas throw policy_refused for an unvouched task', async () => {
     const f = bound()
     expect(() => actions.createFrame(f.canvas.id, { name: 'n', pageId: f.pa }, actor, { kind: 'new' })).toThrow(
       PolicyRefused,
@@ -368,7 +370,7 @@ describe('G1 through the actions layer and MCP', () => {
     expect(() => actions.updateFrame(f.fa.id, { html: 'x' }, actor)).toThrow(PolicyRefused)
     expect(() => actions.deleteFrame(f.fa.id, actor)).toThrow(PolicyRefused)
     expect(() => actions.setCanvasPages(f.canvas.id, [{ id: f.pa, name: 'x' }], actor)).toThrow(PolicyRefused)
-    expect(() => actions.deleteCanvas(f.canvas.id, actor)).toThrow(PolicyRefused)
+    await expect(actions.deleteCanvas(f.canvas.id, actor)).rejects.toBeInstanceOf(PolicyRefused)
     expect(store.getFrame(f.fa.id)?.html).toBe('<p>a</p>')
   })
 
@@ -422,7 +424,8 @@ describe('N0: the compiler and a source scan keep new writers inside the store',
     const forbidden = [
       /\bcanvas\.frames\.(push|splice)\b/,
       /\bc\.frames\.(push|splice)\b/,
-      /\bcanvases\.(delete|set)\(/,
+      /* `person.canvases` is accessReads.ts's cache of what one person may open, not the canvases */
+      /(?<!\bperson\.)\bcanvases\.(delete|set)\(/,
       /\bpersist\.(saveFrame|saveCanvas|saveCanvasCopy|savePageCopy|deleteFrame|deleteCanvas)\b/,
     ]
     const offenders = files

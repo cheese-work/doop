@@ -29,14 +29,14 @@ runs:
         sudo apt-get install -y --no-install-recommends \
           libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
           libssl-dev libxdo-dev patchelf file
-    - uses: oven-sh/setup-bun@4bc047ad259df6fc24a6c9b0f9a0cb08cf17fbe5 # v2.0.1
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
     # pinned by commit like every other action; the toolchain to install
     # is then passed explicitly (the @stable ref only selected it by name)
     - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
       with:
         toolchain: stable
         targets: ${{ inputs.targets }}
-    - uses: Swatinem/rust-cache@f0deed1e0edfc6a9be95417288c0e1099b1eeec3 # v2.7.7
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: ${{ inputs.workspace }}
         # one cache per OS and crate instead of one per job, so the release

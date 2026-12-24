@@ -4,7 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /* Both surfaces write the canvas; these tests only compare what each answers, so
    persistence is stubbed. */
+/* access reads from the server's memory: there is no database here */
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/db/persist.ts', () => ({
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   refreshAssetRefs: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},
@@ -14,6 +17,8 @@ vi.mock('../server/db/persist.ts', () => ({
   saveComment: () => {},
   saveNewComment: async () => undefined,
   appendPageAuthor: () => {},
+  readComments: async () => [],
+  hasOpenAgentComments: async () => false,
   saveActivity: () => {},
   saveDecision: () => {},
   saveProposal: () => {},
@@ -71,6 +76,7 @@ beforeEach(async () => {
     () => {},
   )
   canvasId = store.createCanvas('Shared', OWNER).id
+  actions.setComments(canvasId, [])
   frameId = actions.createFrame(canvasId, { name: 'Home', width: 390, height: 844, html, x: 0, y: 0 }, actor(), {
     kind: 'new',
   })!.id
@@ -191,8 +197,7 @@ describe('an MCP agent and the Doop Agent get the same answer from a shared tool
     const pageId = pages()[0]!.id
     const thread = async (text: string) =>
       (await actions.addCanvasComment(canvasId, { pageId, x: 0, y: 0, text }, 'Ana'))!.id
-    const first = await thread('Tighter spacing?')
-    const second = await thread('Darker footer?')
+    const [first, second] = [await thread('Tighter spacing?'), await thread('Darker footer?')]
     const mcp = await overMcp('resolve_comment', { comment_id: first })
     expect(mcp.body).toMatchObject({ ok: true, id: first, alreadyResolved: false })
     expect(await inRun('resolve_comment', { comment_id: second })).toEqual({

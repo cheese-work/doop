@@ -14,20 +14,13 @@ const isTag = (node: Node): node is Element => 'tagName' in node
 const kids = (node: Node): Node[] => ('childNodes' in node ? (node.childNodes as Node[]) : [])
 const parentOf = (node: Node): Node | null => ('parentNode' in node ? ((node.parentNode as Node | null) ?? null) : null)
 
-function findAll(test: (el: Element) => boolean, nodes: Node[]): Element[] {
-  const found: Element[] = []
-  const stack = [...nodes].reverse()
-  for (let node = stack.pop(); node; node = stack.pop()) {
-    if (!isTag(node)) continue
-    if (test(node)) found.push(node)
-    stack.push(...[...kids(node)].reverse())
-  }
-  return found
+function textOf(node: Node): string {
+  if ('value' in node && typeof node.value === 'string') return node.value
+  return kids(node).map(textOf).join('')
 }
 
 const adapter: Options<Node, Element>['adapter'] = {
   isTag,
-  existsOne: (test, nodes) => findAll(test, nodes).length > 0,
   getAttributeValue: (el, name) => el.attrs.find((attr) => attr.name === name)?.value,
   getChildren: kids,
   getName: (el) => el.tagName,
@@ -36,20 +29,19 @@ const adapter: Options<Node, Element>['adapter'] = {
     const parent = parentOf(node)
     return parent ? kids(parent) : [node]
   },
-  getText: (node) => {
-    if ('value' in node && typeof node.value === 'string') return node.value
-    return kids(node)
-      .map((kid) => adapter!.getText(kid))
-      .join('')
-  },
+  getText: textOf,
   hasAttrib: (el, name) => el.attrs.some((attr) => attr.name === name),
   removeSubsets: (nodes) =>
     nodes.filter((node) => {
       for (let up = parentOf(node); up; up = parentOf(up)) if (nodes.includes(up)) return false
       return true
     }),
-  findAll,
-  findOne: (test, nodes) => findAll(test, nodes)[0] ?? null,
+}
+
+/* css-select 7 reads :empty as Selectors 4 words it, where white space alone leaves an element
+   empty. No browser does, and a frame is what a browser shows: any text at all fills it */
+const pseudos: Options<Node, Element>['pseudos'] = {
+  empty: (el) => kids(el).every((kid) => !isTag(kid) && textOf(kid) === ''),
 }
 
 /* selector lists inside a pseudo-class: a state in them is taken out the same way */
@@ -150,7 +142,7 @@ function closingParen(text: string, open: number): number {
 /** Does `el` meet `selector`, whatever state the page is in? False for one css-select cannot read. */
 export function elementIs(el: Element, selector: string): boolean {
   try {
-    return is(el, withoutStates(selector) || '*', { adapter, xmlMode: false })
+    return is(el, withoutStates(selector) || '*', { adapter, pseudos, xmlMode: false })
   } catch {
     return false
   }

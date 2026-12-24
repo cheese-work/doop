@@ -12,7 +12,7 @@ import { hostedCopies, sendCopy } from './hostedCopies.ts'
  * and kept in the bucket (server/hostedCopies.ts).
  */
 
-export const ICONIFY_ENDPOINT = 'https://api.iconify.design'
+const ICONIFY_ENDPOINT = 'https://api.iconify.design'
 const FETCH_TIMEOUT_MS = 10_000
 const MAX_ICON_BYTES = 256 * 1024
 const CACHE_LIMIT = 4000
@@ -51,6 +51,23 @@ export function upstreamFor(prefix: string, file: string, query: Record<string, 
   return `${ICONIFY_ENDPOINT}/${prefix}/${name}.svg${search}`
 }
 
+/**
+ * One Iconify API request (`/search?…`, `/<prefix>/<name>.svg?…`), asked of our own Iconify API
+ * (`ICONIFY_API_URL`, with `ICONIFY_API_KEY` as a Bearer token) or else Iconify's public one. The
+ * public API limits requests per IP, and every agent's search and every new icon leaves from this
+ * server's one address, so a busy instance drew 429s that agents saw as Doop's.
+ */
+export function iconifyFetch(
+  pathAndQuery: string,
+  timeoutMs: number,
+  init: Omit<RequestInit, 'signal'> = {},
+): Promise<globalThis.Response> {
+  const headers = new Headers(init.headers)
+  if (env.ICONIFY_API_URL && env.ICONIFY_API_KEY) headers.set('authorization', `Bearer ${env.ICONIFY_API_KEY}`)
+  const host = env.ICONIFY_API_URL ?? ICONIFY_ENDPOINT
+  return fetch(`${host}${pathAndQuery}`, { ...init, headers, signal: AbortSignal.timeout(timeoutMs) })
+}
+
 const icons = hostedCopies({
   provider: 'iconify',
   maxBytes: MAX_ICON_BYTES,
@@ -58,6 +75,11 @@ const icons = hostedCopies({
   maxActive: MAX_ACTIVE,
   maxWaiting: MAX_WAITING,
   timeoutMs: FETCH_TIMEOUT_MS,
+  /* the source URL names api.iconify.design (it is the bucket key), whichever API serves it */
+  fetch: (url, { signal: _whole, ...init }) => {
+    const { pathname, search } = new URL(url)
+    return iconifyFetch(pathname + search, FETCH_TIMEOUT_MS, init)
+  },
 })
 
 /** One icon's SVG, from memory, the bucket or Iconify; null when Iconify has no such icon. */

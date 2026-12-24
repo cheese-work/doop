@@ -2,12 +2,14 @@ import { env } from '../env.ts'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { PGlite } from '@electric-sql/pglite'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import * as schema from './schema.ts'
 
 /**
  * DATABASE_URL set   -> real Postgres (production: Railway/Fly managed PG)
  * DATABASE_URL unset -> PGlite, an embedded Postgres persisted to ./data/pg
+ *                       (a directory from an older PGlite is upgraded first: pgliteUpgrade.ts)
  * Same dialect, same schema, same queries either way.
  *
  * Schema changes: edit schema.ts / auth-schema.ts, then `npx drizzle-kit
@@ -19,6 +21,7 @@ import * as schema from './schema.ts'
 export type Db = NodePgDatabase<typeof schema>
 
 export let db: Db
+let pgliteClient: PGlite | undefined
 
 /* resolved from this file, not process.cwd() — the server may be launched
    from anywhere (tests spawn it from a temp working directory) */
@@ -46,11 +49,19 @@ export async function initDb(): Promise<void> {
     const { PGlite } = await import('@electric-sql/pglite')
     const { drizzle } = await import('drizzle-orm/pglite')
     const dir = path.join(process.cwd(), 'data', 'pg')
+    /* a directory PGlite 0.5 wrote (PostgreSQL 18) is copied into a current one first, and kept */
+    const { upgradePgliteDir } = await import('./pgliteUpgrade.ts')
+    await upgradePgliteDir(dir)
     fs.mkdirSync(dir, { recursive: true }) // PGlite's own mkdir isn't recursive
-    const client = new PGlite(dir)
-    const pgliteDb = drizzle(client, { schema })
+    pgliteClient = new PGlite(dir)
+    const pgliteDb = drizzle(pgliteClient, { schema })
     const { migrate } = await import('drizzle-orm/pglite/migrator')
     await migrate(pgliteDb, { migrationsFolder: MIGRATIONS })
     db = pgliteDb as unknown as Db
   }
+}
+
+/** Checkpoint and close the embedded database before the process exits. */
+export async function closeDb(): Promise<void> {
+  await pgliteClient?.close()
 }

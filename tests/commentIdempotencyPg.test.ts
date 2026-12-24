@@ -57,15 +57,15 @@ describe.skipIf(!PG_URL)('reply idempotency on PostgreSQL', () => {
     unstubAllEnvs()
   })
 
-  const emptyLogs = () =>
+  const emptyLogs = () => {
     actions.hydrateLogs({
       tasks: new Map(),
       feedback: new Map(),
-      comments: new Map([[CANVAS.id, []]]),
-      activity: new Map(),
       decisions: new Map(),
       proposals: new Map(),
     })
+    actions.setComments(CANVAS.id, [])
+  }
 
   beforeEach(async () => {
     vi.restoreAllMocks()
@@ -111,7 +111,7 @@ describe.skipIf(!PG_URL)('reply idempotency on PostgreSQL', () => {
     expect(first).not.toHaveProperty('replay')
     expect(await count()).toBe(2)
     expect(await events()).toBe(2)
-    expect(actions.getComments(CANVAS.id)).toHaveLength(2)
+    expect(await actions.comments(CANVAS.id)).toHaveLength(2)
   })
 
   it('same key and different text is a conflict that leaves the first reply unchanged', async () => {

@@ -1,5 +1,5 @@
 /**
- * Live refresh of a hosted Compose mount (CHE-12866): `/api/mounts/apps/<app>/<branch>/…` serves the Wasm
+ * Live refresh of a hosted Compose mount (CHE-12866): `GET /api/mounts/apps/<app>/<branch>/…` serves the Wasm
  * build GitHub/X99 published, and its `meta.json` carries the `buildId` of that build. When the id advances the
  * mount iframe reloads with `?v=<buildId>` so the browser never keeps the old bundle.
  */

@@ -13,7 +13,7 @@ type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean
  *  gate and the result shapes every other tool answers with. */
 export interface WebhookToolContext {
   ownerId: string | undefined
-  canvasFor: (canvasId: string, need: CanvasRole) => Canvas | undefined
+  canvasFor: (canvasId: string, need: CanvasRole) => Promise<Canvas | undefined>
   noCanvas: (canvasId: string) => ToolResult
   arrive: (canvasId: string, agentName?: string) => void
   text: (data: unknown) => ToolResult
@@ -47,10 +47,10 @@ export function registerWebhookTools(server: McpServer, ctx: WebhookToolContext)
     .describe('Your display name; the hook is labelled with it in Settings → Webhooks')
 
   /** The canvas a hook may be scoped to: one the account edits and keeps. */
-  const hookCanvas = (canvasId: string): { canvas: Canvas; userId: string } | ToolResult => {
-    const canvas = canvasFor(canvasId, 'edit')
+  const hookCanvas = async (canvasId: string): Promise<{ canvas: Canvas; userId: string } | ToolResult> => {
+    const canvas = await canvasFor(canvasId, 'edit')
     if (!canvas || !ownerId) return noCanvas(canvasId)
-    if (!hasDurableCanvasAccess(ownerId, canvas)) return err(NOT_DURABLE)
+    if (!(await hasDurableCanvasAccess(ownerId, canvas))) return err(NOT_DURABLE)
     return { canvas, userId: ownerId }
   }
   const failed = (e: unknown) => {
@@ -75,7 +75,7 @@ export function registerWebhookTools(server: McpServer, ctx: WebhookToolContext)
       },
     },
     async ({ canvas_id, url, events, agent_name }) => {
-      const target = hookCanvas(canvas_id)
+      const target = await hookCanvas(canvas_id)
       if ('content' in target) return target
       arrive(canvas_id, agent_name)
       try {
@@ -105,8 +105,8 @@ export function registerWebhookTools(server: McpServer, ctx: WebhookToolContext)
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: { canvas_id: z.string(), agent_name: agentName },
     },
-    ({ canvas_id, agent_name }) => {
-      const target = hookCanvas(canvas_id)
+    async ({ canvas_id, agent_name }) => {
+      const target = await hookCanvas(canvas_id)
       if ('content' in target) return target
       arrive(canvas_id, agent_name)
       return text({ webhooks: listCanvasWebhooks(target.userId, canvas_id) })
@@ -123,7 +123,7 @@ export function registerWebhookTools(server: McpServer, ctx: WebhookToolContext)
       inputSchema: { canvas_id: z.string(), webhook_id: z.string(), agent_name: agentName },
     },
     async ({ canvas_id, webhook_id, agent_name }) => {
-      const target = hookCanvas(canvas_id)
+      const target = await hookCanvas(canvas_id)
       if ('content' in target) return target
       arrive(canvas_id, agent_name)
       const result = await testWebhook(target.userId, webhook_id, canvas_id)
@@ -140,7 +140,7 @@ export function registerWebhookTools(server: McpServer, ctx: WebhookToolContext)
       inputSchema: { canvas_id: z.string(), webhook_id: z.string(), agent_name: agentName },
     },
     async ({ canvas_id, webhook_id, agent_name }) => {
-      const target = hookCanvas(canvas_id)
+      const target = await hookCanvas(canvas_id)
       if ('content' in target) return target
       arrive(canvas_id, agent_name)
       if (!(await deleteWebhook(target.userId, webhook_id, canvas_id)))

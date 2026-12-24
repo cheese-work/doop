@@ -17,7 +17,7 @@ export class SlackError extends Error {
   }
 }
 
-const envelope = z.object({ ok: z.boolean(), error: z.string().optional() }).passthrough()
+const envelope = z.object({ ok: z.boolean(), error: z.string().optional() }).loose()
 
 /** One Web API call with a bot token. `schema` validates the `ok: true` body. */
 export async function slackApi<T>(

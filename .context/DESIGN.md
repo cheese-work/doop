@@ -106,11 +106,12 @@ White system (Doop UI v2, canvas guideline `doop-ui-system`): neutral greys, no 
 
 ## Component index (`src/components/ui`)
 
-Screens compose these; they do not draw their own buttons, fields, sizes, weights or colours (an
-ESLint `no-restricted-syntax` rule in `eslint.config.js` holds `src/pages/**`, `src/components/**`
+Screens compose these; they do not draw their own buttons, fields, sizes, weights or colours (a
+`no-restricted-syntax` rule in `.oxlintrc.json` holds `src/pages/**`, `src/components/**`
 and `src/integrations/**` to it, banning raw elements and `role="button"` divs, arbitrary and
 stock Tailwind type sizes and radii, `leading-[…]` / `tracking-[…]`, weights past `font-semibold`
-and hex colours; only the not-yet-migrated editor chrome, listed in `LEGACY_CHROME`, is exempt).
+and hex colours; outside `src/components/ui` only the fork-only editor chrome listed in that override's
+`excludeFiles` is exempt).
 Each has a story.
 
 - `Button` - the ring button, one black `primary` per screen (`variant="brand"` is the accent
@@ -159,8 +160,9 @@ Each has a story.
   brand row itself, a rail toggle plus wordmark, whenever an `AppRail` is mounted, and the rail
   opens as a left drawer that closes on any pick) - surfaces and content. The rail is built from
   the same parts: `DashSidebar variant="rail"` (borderless, `bg-sub`, 236px), `DashSidebarBrand`
-  (the Disc-D home button, with the rail's own controls as children), `DashSectionLabel
-density="rail"` (the group caption with its chevron) and `DashNavItem density="rail"` (the 31px
+  (the Disc-D home button, with the rail's own controls as children), `DashSection` (a group
+  that folds under its caption, the chevron turning aside; folded groups are kept per browser under
+  `doop-rail-sections`, `src/lib/railSections.ts`), `DashSectionLabel density="rail"` (a static group caption, no chevron) and `DashNavItem density="rail"` (the 31px
   row; `as="div"` for a static row such as an agent, `count` for a mono number, `trailing` for
   anything else). `DashHeader variant="bare"` drops the fill and the rule on the rail pages.
   Home, Automations, Integrations, Community and Workspace all mount `AppRail`; Settings and Admin

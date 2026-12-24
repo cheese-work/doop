@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
+import { comparableMarkup } from '../../shared/attrAngles.ts'
 import { FrameConflict, createFrame, readFrameHtml, writeFrameHtml, type FrameMeta, type Written } from './api.ts'
 import { numberFlag, type Context, type Outcome } from './context.ts'
 import { CliError, EXIT, usage } from './errors.ts'
@@ -50,6 +51,13 @@ function sizeOf(frame: { width: number; height: number }): string {
   return `${Math.round(frame.width)}×${Math.round(frame.height)}`
 }
 
+/** Is the canvas's HTML still what this file was last pulled or pushed as? A server that has
+ *  since come to write `<` and `>` in attribute values as `&lt;` and `&gt;` (a newer serializer:
+ *  shared/attrAngles.ts) sends the same frame as other text, which is no change to it. */
+function unchangedSince(html: string, tracked: TrackedFrame): boolean {
+  return hashOf(html) === tracked.hash || hashOf(comparableMarkup(html)) === tracked.hash
+}
+
 /* ------------------------------------------------------------------ */
 /* pull                                                                */
 
@@ -74,7 +82,7 @@ function pullOne(project: Project, doc: FrameDoc, force: boolean): { file: strin
     return { file, outcome: 'up to date' }
   }
   if (tracked && localHash === tracked.hash) return write()
-  if (tracked && remoteHash === tracked.hash) return { file, outcome: 'local changes kept' }
+  if (tracked && unchangedSince(doc.html, tracked)) return { file, outcome: 'local changes kept' }
   return { file, outcome: 'conflict' }
 }
 
@@ -171,7 +179,7 @@ async function replaceFrame(
   } catch (error) {
     if (!(error instanceof FrameConflict)) throw error
     const current = await readFrame(context, tracked.id)
-    if (hashOf(current.html) !== tracked.hash) return { conflict: current }
+    if (!unchangedSince(current.html, tracked)) return { conflict: current }
     return writeFrameHtml(context.connection, tracked.id, html, current.version).catch((again: unknown) => {
       if (again instanceof FrameConflict) return { conflict: again.frame }
       throw again

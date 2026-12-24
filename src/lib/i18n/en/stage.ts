@@ -31,6 +31,10 @@ export const stage = {
   pathPoint: 'Path point {n}',
   savingPath: 'Saving path…',
   pathHint: 'Drag points or handles · click the outline to add a point · Alt to release snapping',
+  cropZoom: 'Crop zoom',
+  cropImageHandle: 'Resize image crop',
+  cropBoxHandle: 'Adjust crop area',
+  cropSaveFailed: 'Couldn’t save the crop. Please try again.',
   makeCorner: 'Make corner',
   makeCurve: 'Make curve',
   deletePoint: 'Delete point',
@@ -90,6 +94,9 @@ export const stage = {
   unlockFrames: 'Unlock {count} frames',
   deleteFrames: 'Delete {count} frames',
   framesCount: '{count} frames',
+  setAsThumbnail: 'Set as thumbnail',
+  removeThumbnail: 'Remove as thumbnail',
+  thumbnailFailed: 'Could not change the thumbnail',
   copyAsPng: 'Copy as PNG',
   copyImageUrl: 'Copy image URL',
   imageUrlCopied: 'Image URL copied',
@@ -111,6 +118,7 @@ export const stage = {
   approvalPrompt: 'Approve this screen to let your team and agents know it’s ready to build.',
   saving: 'Saving…',
   approvalWait: 'Wait for changes to finish saving before approving.',
+  approvalApproversOnly: 'Only approvers can approve frames here.',
 
   /* comments */
   commentOnElement: 'Leave a comment on this element…',

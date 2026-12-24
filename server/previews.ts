@@ -4,6 +4,7 @@ import * as thumbs from './thumbs.ts'
 import { store } from './store.ts'
 import { stampRender } from './frameCompose.ts'
 import { renderStamp, stampCurrent, type RenderStamp } from './styleVersion.ts'
+import { rateLimiter } from './rateLimit.ts'
 
 /**
  * Everything behind GET /i/<frameId>.<ext> except HTTP: the in-process
@@ -34,8 +35,7 @@ const IMG_CACHE_MAX = 200
    cheap and never metered. The budget is per IP because its purpose is
    anonymous hotlink abuse — authenticated users bypass it (verified by the
    caller, and only checked when the budget is actually exhausted). */
-const renderHits = new Map<string, number[]>()
-const RENDERS_PER_MIN = env.PREVIEW_RENDERS_PER_MIN
+const renders = rateLimiter({ limit: env.PREVIEW_RENDERS_PER_MIN, windowMs: 60_000 })
 
 export interface ImageRequest {
   ext: 'png' | 'jpg'
@@ -131,12 +131,7 @@ function remember(key: string, pending: Promise<Buffer>, stamp: RenderStamp) {
 }
 
 async function consumeRenderBudget(ip: string, isAuthenticated: () => Promise<boolean>): Promise<boolean> {
-  const now = Date.now()
-  const hits = (renderHits.get(ip) ?? []).filter((t) => now - t < 60_000)
-  if (hits.length >= RENDERS_PER_MIN) return isAuthenticated()
-  hits.push(now)
-  renderHits.set(ip, hits)
-  return true
+  return renders.take(ip) || isAuthenticated()
 }
 
 /* lazy so dev never pays for puppeteer-core until the first render;

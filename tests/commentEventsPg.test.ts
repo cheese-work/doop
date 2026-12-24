@@ -69,11 +69,10 @@ describe.skipIf(!PG_URL)('comment events on PostgreSQL', () => {
     actions.hydrateLogs({
       tasks: new Map(),
       feedback: new Map(),
-      comments: new Map([[CANVAS.id, []]]),
-      activity: new Map(),
       decisions: new Map(),
       proposals: new Map(),
     })
+    actions.setComments(CANVAS.id, [])
     vi.spyOn(store, 'getFrame').mockImplementation((id) => (id === FRAME.id ? FRAME : undefined))
     vi.spyOn(store, 'getCanvas').mockImplementation((id) => (id === CANVAS.id ? CANVAS : undefined))
     vi.spyOn(actions, 'heartbeatAgent').mockImplementation(() => {})
@@ -138,7 +137,7 @@ describe.skipIf(!PG_URL)('comment events on PostgreSQL', () => {
 
     expect((await pool.query('select count(*)::int as n from comments')).rows[0].n).toBe(0)
     expect((await pool.query('select count(*)::int as n from comment_events')).rows[0].n).toBe(0)
-    expect(actions.getComments(CANVAS.id)).toEqual([])
+    expect(await actions.comments(CANVAS.id)).toEqual([])
   })
 
   it('stops listing an event once it is acknowledged', async () => {
@@ -209,7 +208,7 @@ describe.skipIf(!PG_URL)('comment events on PostgreSQL', () => {
     const reply = (await replying)!
     await resolving
 
-    expect(actions.getComments(CANVAS.id).filter((c) => !c.resolvedAt)).toEqual([])
+    expect((await actions.comments(CANVAS.id)).filter((c) => !c.resolvedAt)).toEqual([])
     await vi.waitFor(async () => {
       const { rows } = await pool.query('select id from comments where resolved_at is null')
       expect(rows.map((r) => r.id)).not.toContain(reply.id)

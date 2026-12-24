@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { buildKit, cleanRules, cssEscape, darkSelector, kitTokens, tokenType } from '../shared/storybookKit.ts'
 import { groupComponents, parseStoryIndex, storybookBase, storyUrl } from '../shared/storybookIndex.ts'
@@ -210,6 +211,32 @@ describe('building a component from captures', () => {
     const changed = capture()
     changed.base.vars['--ring-offset'] = '4px'
     expect(buildKit([changed]).components[0]!.hash).not.toBe(component.hash)
+  })
+
+  it('gives a story with < and > in its attributes the hash parse5 8.0 gave it, so a sync after the upgrade sends nothing', () => {
+    /* the capture tests/fixtures/parse5-8.0/canvas.json was built from, on parse5 8.0.1 */
+    const chip: ComponentCapture = {
+      title: 'UI/Chip',
+      name: 'Chip',
+      storyId: 'ui-chip--default',
+      props: [],
+      texts: [],
+      base: story('<span class="chip [&>svg]:size-3 data-[x=1]>b:p-1" title="a<b">Chip<svg></svg></span>', [
+        '.chip { display: inline-flex; }',
+      ]),
+      variants: [],
+      warnings: [],
+    }
+    const kept = (
+      JSON.parse(readFileSync(new URL('./fixtures/parse5-8.0/canvas.json', import.meta.url), 'utf8')) as {
+        kit: { html: string; hash: string }[]
+      }
+    ).kit[0]!
+    const built = buildKit([chip]).components[0]!
+    /* the markup is written as the serializer writes it now; the hash is of the markup */
+    expect(kept.html).toContain('class="sb-root chip [&amp;>svg]:size-3 data-[x=1]>b:p-1" title="a<b"')
+    expect(built.html).toContain('class="sb-root chip [&amp;&gt;svg]:size-3 data-[x=1]&gt;b:p-1" title="a&lt;b"')
+    expect(built.hash).toBe(kept.hash)
   })
 
   it('says when a variant changes the markup, and keeps only its root’s classes', () => {

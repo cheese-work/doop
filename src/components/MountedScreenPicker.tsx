@@ -27,7 +27,7 @@ function Notice({ testId, title, children }: { testId: string; title: string; ch
 }
 
 /**
- * Insert Mounted Screen: pick a published `<app> / <branch>` (the host's `/api/mounts/apps/index.json`),
+ * Insert Mounted Screen: pick a published `<app> / <branch>` (the host's `GET /api/mounts/apps/index.json`),
  * optionally name the screen and a viewport, and the mount lands on the active page as a frame.
  */
 export function MountedScreenPicker({ onClose }: { onClose: () => void }) {

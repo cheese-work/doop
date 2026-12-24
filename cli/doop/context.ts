@@ -35,6 +35,10 @@ export const OPTIONS = {
   prune: { type: 'boolean' },
   skill: { type: 'boolean' },
   'no-browser': { type: 'boolean' },
+  device: { type: 'boolean' },
+  file: { type: 'string' },
+  refresh: { type: 'boolean' },
+  id: { type: 'string', multiple: true },
 } as const
 
 export interface Flags {
@@ -69,6 +73,10 @@ export interface Flags {
   prune?: boolean
   skill?: boolean
   'no-browser'?: boolean
+  device?: boolean
+  file?: string
+  refresh?: boolean
+  id?: string[]
 }
 
 /** What a command hands back: `text` for a reader, `data` for `--json`. */

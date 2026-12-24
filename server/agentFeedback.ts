@@ -11,6 +11,7 @@ import {
   type AgentFeedbackReport,
   type AgentFeedbackSource,
 } from '../shared/agentFeedback.ts'
+import { rateLimiter } from './rateLimit.ts'
 
 /**
  * Agents talking to the Doop team. Issues (report_issue) are where Doop got
@@ -23,19 +24,7 @@ import {
 /* an agent stuck in a loop could otherwise report the same failure on every
    turn; issues and feedback share the one budget */
 const REPORTS_PER_HOUR = 20
-const HOUR_MS = 60 * 60 * 1000
-const recent = new Map<string, number[]>()
-
-function underLimit(key: string, now: number): boolean {
-  const hits = (recent.get(key) ?? []).filter((t) => now - t < HOUR_MS)
-  if (hits.length >= REPORTS_PER_HOUR) {
-    recent.set(key, hits)
-    return false
-  }
-  hits.push(now)
-  recent.set(key, hits)
-  return true
-}
+const reports = rateLimiter({ limit: REPORTS_PER_HOUR, windowMs: 60 * 60 * 1000 })
 
 export interface AgentFeedbackInput {
   kind: AgentFeedbackKind
@@ -58,7 +47,7 @@ export async function recordAgentFeedback(input: AgentFeedbackInput): Promise<Re
     return { ok: false, error: `message is longer than ${MAX_AGENT_FEEDBACK_CHARS} characters` }
   const now = Date.now()
   const limitKey = input.userId ?? `${input.source}:${input.agentName ?? 'anonymous'}`
-  if (!underLimit(limitKey, now))
+  if (!reports.take(limitKey, now))
     return { ok: false, error: `feedback limit reached (${REPORTS_PER_HOUR} reports an hour) — carry on with the task` }
 
   const row = {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { KeyInput } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
-import { drawingPage, layerFrame, page, saved, seedFrames, visibleDrawing } from './drawingPage'
+import { drawingPage, holdReplies, layerFrame, page, saved, seedFrames, visibleDrawing } from './drawingPage'
 
 /* two loose rectangles and two stacked 22px apart */
 const SHAPES =
@@ -119,6 +119,32 @@ describe.skipIf(!findBrowserPath())('grouping drawn layers', { timeout: 30_000 }
   const COLUMN = `<div data-doop-name="Group" data-doop-drawing="group" style="display: flex; flex-direction: column; align-items: start; gap: 22px; position: absolute; left: 205px; top: 25px; width: max-content">
     <div id="d" data-doop-drawing="rectangle" style="width: 51px; height: 62px; background: #ddd; flex-shrink: 0;"></div>
     <div id="c" data-doop-drawing="rectangle" style="width: 51px; height: 62px; background: #ddd; flex-shrink: 0;"></div></div>`
+
+  /* the group is picked with no click before it, so only the browser's own
+     double-click goes in, and it does while the second press's hit test, asked
+     with the group still picked, has yet to answer */
+  it('stays in a group a double-click went into when the press answers late', async () => {
+    await seedFrames([layerFrame(COLUMN)])
+    await page.evaluate(() => window.drawingHarness.viewport({ x: 0, y: 0, zoom: 1 }))
+    const frameEl = (await page.waitForSelector('iframe[title="Layers"]'))!
+    const iframe = (await frameEl.contentFrame())!
+    await iframe.waitForSelector('#c')
+    const group = await iframe.$eval('#c', (el) => {
+      const index = [...document.body.children].indexOf(el.parentElement!) + 1
+      return `body:nth-of-type(1) > div:nth-of-type(${index})`
+    })
+    await page.evaluate((selector) => window.drawingHarness.pick({ frameId: 'layers', selector }), group)
+    const picked = () => page.evaluate(() => window.drawingHarness.state().selectedElement?.selector ?? null)
+    const outer = (await frameEl.boundingBox())!
+    const inner = await iframe.$eval('#c', (el) => el.getBoundingClientRect().toJSON() as DOMRect)
+    await holdReplies('doop:move-hit-result')
+    await page.mouse.click(outer.x + inner.x + 10, outer.y + inner.y + 10, { count: 2 })
+    await expect.poll(picked).toBe('#c')
+    await page.waitForFunction(() => !!window.heldReplies?.events.length)
+    await page.evaluate(() => window.releaseReplies())
+    await page.waitForFunction(() => window.heldReplies!.delivered > 0)
+    expect(await picked()).toBe('#c')
+  })
 
   /* a press on a layer inside a group drags the group: pick the layer first */
   async function dragLayer(selector: string, by: [number, number]) {

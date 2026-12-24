@@ -17,6 +17,10 @@ import { AssetPreviewFrame } from './AssetPreviewFrame'
 
 const MAX_GUIDELINE_CHARS = 24_000
 const MAX_TITLE_CHARS = 80
+/* One array for "none": a selector must answer the same reference for the same state
+ * (zustand 5 reads it through useSyncExternalStore), and a fresh `[]` each call never settles. */
+const NO_GUIDELINES: GuidelineDoc[] = []
+const NO_REFERENCES: MemoryReference[] = []
 
 /* Timestamp/author line under a modal heading. */
 const meta = 'mt-1.5 text-caption text-ink-faint'
@@ -49,8 +53,8 @@ function slugify(title: string): string {
  *  feedback) — plus pending distiller proposals to accept or dismiss. */
 export function MemoryPanel() {
   const canvasId = useStore((s) => s.canvas?.id)
-  const docs = useStore((s) => s.canvas?.guidelines ?? [])
-  const references = useStore((s) => s.canvas?.references ?? [])
+  const docs = useStore((s) => s.canvas?.guidelines ?? NO_GUIDELINES)
+  const references = useStore((s) => s.canvas?.references ?? NO_REFERENCES)
   const decisions = useStore((s) => s.decisions)
   const proposals = useStore((s) => s.proposals)
   /* view and comment links read Memory; they do not curate it */

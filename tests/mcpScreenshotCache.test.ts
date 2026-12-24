@@ -4,7 +4,14 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import type { Canvas, Frame } from '../shared/types'
 
 const mocks = vi.hoisted(() => ({ renderFrame: vi.fn() }))
+/* access reads from the server's memory: there is no database here */
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/screenshot.ts', () => ({ renderFrame: mocks.renderFrame }))
+/* the canvas has no tasks to read */
+vi.mock('../server/db/persist.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../server/db/persist.ts')>()),
+  readTasks: async () => ({ tasks: [], feedback: [] }),
+}))
 
 import { buildMcpServer } from '../server/mcp.ts'
 import { getImage } from '../server/previews.ts'

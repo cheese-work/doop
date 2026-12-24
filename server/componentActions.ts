@@ -1,4 +1,5 @@
 import { serializeOuter, type DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { findInComparable } from '../shared/attrAngles.ts'
 import { canvasPages, COMPONENTS_PAGE, defaultWritePageId } from '../shared/pages.ts'
 import {
   MAX_COMPONENTS,
@@ -77,8 +78,10 @@ import {
   publishable,
   publishedOn,
   publishLibrary as writeLibrary,
+  serves,
   snapshotClosure,
   unpublishLibrary as dropLibrary,
+  workspaceCanvases,
   type LibraryChangeEntry,
 } from './componentLibrary.ts'
 import { env } from './env.ts'
@@ -405,11 +408,23 @@ export type FrameEdit =
 export function editFrameHtml(frame: Frame, find: string, replace: string): FrameEdit {
   const compact = compactFrameHtml(frame)
   const composed = composedHtml(frame.canvasId, frame.html)
-  for (const form of new Set([compact, frame.html, composed])) {
+  const forms = new Set([compact, frame.html, composed])
+  for (const form of forms) {
     const count = form.split(find).length - 1
     if (count > 1) return { problem: 'ambiguous', count }
     if (count === 0) continue
     const html = form.replace(find, () => replace)
+    const lost = form === composed && sourceHtml(frame.canvasId, html) === sourceHtml(frame.canvasId, form)
+    return lost && find !== replace ? { problem: 'supplied' } : { html }
+  }
+  /* not there as written: the text may hold `<` and `>` in an attribute value where the frame
+     holds `&lt;` and `&gt;` (copied before the markup was serialized again, or typed as the
+     class is written in code). The same markup, so it is found (shared/attrAngles.ts) */
+  for (const form of forms) {
+    const found = findInComparable(form, find)
+    if (!found) continue
+    if (found.count > 1) return { problem: 'ambiguous', count: found.count }
+    const html = form.slice(0, found.start) + replace + form.slice(found.end)
     const lost = form === composed && sourceHtml(frame.canvasId, html) === sourceHtml(frame.canvasId, form)
     return lost && find !== replace ? { problem: 'supplied' } : { html }
   }
@@ -1876,12 +1891,18 @@ export function libraryStatus(canvas: Canvas): LibraryStatus {
 }
 
 /** The workspace's canvases using what this library publishes, and which of their
- *  links are behind its latest publication: where a publish still has to be pulled. */
-export function libraryConsumers(canvas: Canvas) {
-  if (!canvas.workspaceId) return []
+ *  links are behind its latest publication: where a publish still has to be pulled.
+ *  Only canvases it still serves: one past the private folder it moved into is not.
+ *  Every canvas of the workspace is read to ask (componentLibrary `workspaceCanvases`). */
+export async function libraryConsumers(canvas: Canvas) {
+  return canvas.workspaceId ? consumersAmong(canvas, await workspaceCanvases(canvas.workspaceId)) : []
+}
+
+/** `libraryConsumers` among canvases already read. */
+export function consumersAmong(canvas: Canvas, others: readonly Canvas[]) {
   const snapshots = publishedOn(canvas.id)
-  return store.allCanvases().flatMap((other) => {
-    if (other.id === canvas.id || other.workspaceId !== canvas.workspaceId) return []
+  return others.flatMap((other) => {
+    if (other.id === canvas.id || !serves(canvas, other)) return []
     const linked = activeComponents(other.components).filter(
       (def) => def.source?.library && def.source.canvasId === canvas.id,
     )
@@ -1975,10 +1996,11 @@ export const unpublishFromLibrary = atomic(function unpublishFromLibrary(
 /* ---- update everywhere: the one way a publication is pushed ---- */
 
 export interface LibraryUpdateOptions {
-  /** may the acting account change that canvas? one it may not is skipped and reported */
-  canEdit: (canvasId: string) => boolean
+  /** may the acting account change that canvas? one it may not is skipped and reported. Asked
+   *  as each canvas is reached, so access lost during the walk counts */
+  canEdit: (canvasId: string) => boolean | Promise<boolean>
   /** may it open that canvas? one it may not is reported without its id and name */
-  canRead: (canvasId: string) => boolean
+  canRead: (canvasId: string) => boolean | Promise<boolean>
   /** who is acting: where a workspace keeps publishing to its owner and admins,
    *  sending a library's changes to every canvas is theirs too */
   publisherId: string | undefined

@@ -16,7 +16,24 @@ import { describe, expect, it } from 'vitest'
 const FORK_BASELINE = { idx: 75, tag: '0075_comment_annotation', when: 1797253821002 }
 
 /* Upstream schema that each sync stage must bring to an already-migrated fork database. */
-const UPSTREAM_TABLES = ['skills', 'component_revisions', 'storybook_sources'] // v0.16.0
+const UPSTREAM_TABLES = [
+  'skills',
+  'component_revisions',
+  'storybook_sources', // v0.16.0
+  'jwks', // v0.18.0 (RC-480): upstream 0067-0073, filed here as 0083-0089
+  'oauth_client',
+  'oauth_client_assertion',
+  'oauth_client_consent',
+  'oauth_client_resource',
+  'oauth_opaque_access_token',
+  'oauth_refresh_token',
+  'oauth_resource',
+  'cli_agent_preferences',
+  'folders',
+  'folder_grants',
+  'user_groups',
+  'user_group_members',
+]
 const UPSTREAM_COLUMNS = [
   'tasks.agent_key',
   'components.render_rev',
@@ -24,8 +41,25 @@ const UPSTREAM_COLUMNS = [
   'workspaces.link_sharing',
   'webhooks.canvas_id', // v0.17.0 (RC-265 S2): upstream 0066_agent_webhooks, filed here as 0082
   'webhooks.created_by_agent', // v0.17.0
-] // v0.16.0
-const UPSTREAM_INDEXES = ['skills_scope_handle_idx', 'storybook_sources_canvas_url_idx'] // v0.16.0
+  'canvas_members.role', // v0.18.0
+  'canvases.folder_id',
+  'canvases.thumbnail_frame_id',
+  'canvases.preview_frame_id',
+  'workspaces.approvals',
+  'workspaces.personal_canvases',
+  'assets.describe_skipped',
+]
+const UPSTREAM_INDEXES = [
+  'skills_scope_handle_idx',
+  'storybook_sources_canvas_url_idx', // v0.16.0
+  'activity_canvas_at_idx', // v0.18.0
+  'tasks_open_idx',
+  'folders_workspace_idx',
+  'user_group_members_user_idx',
+  'user_groups_workspace_idx',
+]
+/* from here on the sync renumbers upstream DDL, so each statement must survive running twice */
+const RERUNNABLE_FROM = 83
 
 type Entry = { idx: number; tag: string; when: number }
 type Journal = { entries: Entry[] }
@@ -95,6 +129,22 @@ describe('upstream sync migrations (RC-266)', () => {
       })
       .map((entry) => entry.tag)
     expect(stale).toEqual([])
+  })
+
+  it('runs the renumbered upstream DDL a second time without an error', { timeout: 120_000 }, async () => {
+    const journal = await readJournal()
+    const client = new PGlite()
+    try {
+      await migrate(drizzle(client), { migrationsFolder: MIGRATIONS })
+      const before = await describeSchema(client)
+      for (const entry of journal.entries.filter((candidate) => candidate.idx >= RERUNNABLE_FROM)) {
+        const sql = await readFile(path.join(MIGRATIONS, `${entry.tag}.sql`), 'utf8')
+        for (const statement of sql.split('--> statement-breakpoint')) await client.exec(statement)
+      }
+      expect(await describeSchema(client)).toEqual(before)
+    } finally {
+      await client.close()
+    }
   })
 
   it(

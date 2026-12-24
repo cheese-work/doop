@@ -22,15 +22,15 @@ import {
   prepareFrameHtml,
   referencesComponent,
   bumpRevision,
-  rederiveFromMains,
   refuseUnclosedUses,
 } from './components.ts'
-import { isDeleted, isHollow, wireComponent, type ComponentDef, type ComponentIssue } from '../shared/components.ts'
+import { isDeleted, wireComponent, type ComponentDef, type ComponentIssue } from '../shared/components.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
 import { FrameLockedError, MAX_PAGES, PageLimitError, PurgeInProgressError, store } from './store.ts'
 import type { FrameOrigin, PurgeLease } from './store.ts'
 import type { PurgeReceipt } from './db/purge.ts'
 import * as persist from './db/persist.ts'
+import { accessWrite } from './accessReads.ts'
 import * as thumbs from './thumbs.ts'
 import { colorFor, type CommentAnnotation, type SourceRef } from '../shared/types.ts'
 import { agentKeyOf, isAgentsTask } from '../shared/agentIdentity.ts'
@@ -70,10 +70,14 @@ import {
   applyRename,
   renameInComponents,
   renameTokenRefs,
+  restylesNoFrame,
+  valuesOf,
   type MarkAdvance,
+  type RestyleCause,
   type TokenRename,
 } from './tokenRenames.ts'
 import { withCanvasFaces, withCanvasFacesMidStream, withCanvasStyles } from './canvasFaces.ts'
+import { fontsForCanvas } from './fonts.ts'
 import { composedHtml, sameStored, storedHtml } from './frameCompose.ts'
 import { htmlLoaded } from './frameHtml.ts'
 import { sameAtRest, storesCompactly } from './frameRest.ts'
@@ -100,7 +104,14 @@ import {
   type TokenType,
 } from '../shared/designTokens.ts'
 import { emitCanvasEvent } from './events.ts'
-import { PolicyRefused, systemContext, writeContextFor } from './writePolicy.ts'
+import {
+  assertWritable,
+  erasureContext,
+  PolicyRefused,
+  systemContext,
+  writeContextFor,
+  type WriteContext,
+} from './writePolicy.ts'
 import { PageFinishedError, beginRestore, endRestore, isFrameFinished, refuseFinishedFrame } from './pageState.ts'
 import type {
   Actor,
@@ -138,13 +149,16 @@ type AgentTouch = (
 ) => void
 
 let send: Broadcast = () => {}
+/* the canvases with a room open (server/index.ts): a notice for many canvases goes to those only */
+let openRooms: () => Iterable<string> = () => []
 /* presence is a heartbeat, not a write: it is never queued, so a tool call that takes long
    shows its agent alive from its first moment */
 let agentTouch: AgentTouch = () => {}
 
-export function wire(b: Broadcast, t: AgentTouch) {
+export function wire(b: Broadcast, t: AgentTouch, rooms: () => Iterable<string> = () => []) {
   send = b
   agentTouch = t
+  openRooms = rooms
 }
 
 /* ------------------------------------------------------------------ */
@@ -259,70 +273,30 @@ function dropKey<K, V>(map: Map<K, V>, key: K) {
   })
 }
 
-const activityLog = new Map<string, ActivityItem[]>() // canvasId -> items (newest first)
-
-/** Fill the log maps from the database at boot. */
+/** Fill the log maps from the database at boot. Tasks and feedback are not among them: each
+ *  canvas's are read when it opens (`loadTasks`); given here, they are those canvases' whole
+ *  logs (a test's fixture). */
 export function hydrateLogs(data: {
-  tasks: Map<string, AgentTask[]>
-  feedback: Map<string, TaskFeedback[]>
-  comments: Map<string, ElementComment[]>
-  activity: Map<string, ActivityItem[]>
+  tasks?: Map<string, AgentTask[]>
+  feedback?: Map<string, TaskFeedback[]>
   decisions: Map<string, DesignDecision[]>
   proposals: Map<string, MemoryProposal[]>
 }) {
-  for (const [canvasId, list] of data.tasks) taskLog.set(canvasId, list)
-  for (const [canvasId, list] of data.feedback) feedbackLog.set(canvasId, list)
-  for (const [canvasId, list] of data.comments) commentLog.set(canvasId, list)
-  for (const [canvasId, list] of data.activity) activityLog.set(canvasId, list)
+  const now = Date.now()
+  for (const [canvasId, list] of data.tasks ?? []) {
+    taskLog.set(canvasId, list)
+    tasksUsed.set(canvasId, now)
+  }
+  for (const [canvasId, list] of data.feedback ?? []) {
+    feedbackLog.set(canvasId, list)
+    tasksUsed.set(canvasId, now)
+  }
   for (const [canvasId, list] of data.decisions) decisionLog.set(canvasId, list)
   for (const [canvasId, list] of data.proposals) proposalLog.set(canvasId, list)
-  failInterruptedWork()
 }
 
-/** Work that was mid-flight when the process last died (deploy, crash,
- *  dev restart): no agent will ever finish it, so at boot it becomes a
- *  visible, retryable failure instead of sitting "in progress" forever. */
-function failInterruptedWork() {
-  const reason = 'Interrupted by a server restart. Retry when you are ready.'
-  const now = Date.now()
-  for (const [canvasId, list] of taskLog) {
-    for (const t of list) {
-      if (t.endedAt || t.failedAt || !t.agentName) continue
-      if (t.queuedBy) {
-        /* a claimed card whose run died — retryable */
-        t.failedAt = now
-        t.failureReason = reason
-      } else {
-        /* a live status row from the dead process — just close it out */
-        t.endedAt = now
-      }
-      persist.saveTask(canvasId, t)
-    }
-  }
-  for (const [, list] of feedbackLog) {
-    for (const f of list) {
-      if (f.deliveredAt && !f.completedAt && !f.failedAt) {
-        f.failedAt = now
-        f.failureReason = reason
-        persist.saveFeedback(f)
-      }
-    }
-  }
-  for (const [, list] of commentLog) {
-    for (const c of list) {
-      if (c.claimedBy && !c.resolvedAt && !c.failedAt) {
-        c.failedAt = now
-        c.failureReason = reason
-        persist.saveComment(c)
-      }
-    }
-  }
-}
-
-export function getActivity(canvasId: string): ActivityItem[] {
-  return activityLog.get(canvasId) ?? []
-}
-
+/** One line of a canvas's activity: stored, and sent to its room, once the operation commits.
+ *  Nothing keeps it in memory: what is shown later is read back (`persist.readActivity`). */
 function logActivity(canvasId: string, actor: Actor, message: string, frameId?: string) {
   const item: ActivityItem = {
     id: nanoid(8),
@@ -333,7 +307,6 @@ function logActivity(canvasId: string, actor: Actor, message: string, frameId?: 
     frameId,
     at: Date.now(),
   }
-  prepend(activityLog, canvasId, item)
   stored.saveActivity(canvasId, item)
   broadcast(canvasId, { type: 'activity', item })
 }
@@ -449,7 +422,7 @@ function stageAgent(task: AgentTask, roster: Roster): string {
 }
 
 /** Distinct resident agents with work waiting, in the order work arrived. */
-export function pendingWorkAgents(canvasId: string): string[] {
+function pendingWorkAgentsNow(canvasId: string): string[] {
   const names: string[] = []
   const add = (name: string) => {
     if (!names.includes(name)) names.push(name)
@@ -472,6 +445,25 @@ export function pendingWorkAgents(canvasId: string): string[] {
       add(addressee(c.targetAgent, roster) ?? DEFAULT_ROLE_NAME)
   }
   return names
+}
+
+/** Of these canvases, the ones where a resident agent may find work: a card, feedback or an agent
+ *  comment waiting in the table, or work in memory. Asked without opening them. */
+export async function canvasesWithWaitingWork(canvasIds: readonly string[]): Promise<string[]> {
+  const waiting = await Promise.all([
+    persist.canvasesWithWaitingCards(canvasIds),
+    persist.canvasesWithWaitingFeedback(canvasIds),
+    persist.canvasesWithWaitingComments(canvasIds),
+  ])
+  return canvasIds.filter((id) => waiting.some((set) => set.has(id)) || pendingWorkAgentsNow(id).length > 0)
+}
+
+/** Canvases with an unfinished task, in the table or in memory: what a Live Activity follows. */
+export async function canvasesWithOpenTasks(): Promise<Set<string>> {
+  const open = await persist.canvasesWithOpenTasks()
+  for (const [canvasId, list] of taskLog)
+    if (list.some((t) => t.endedAt == null && t.failedAt == null)) open.add(canvasId)
+  return open
 }
 
 /** The oldest claimable item's requester and the connection it asked for. */
@@ -510,7 +502,7 @@ function feedbackRunner(f: TaskFeedback): RunnerPick | undefined {
  * usable model this sweep, so one stalled requester never blocks everyone
  * behind them.
  */
-export function nextWork(canvasId: string, agentName: string, skip?: ReadonlySet<string>): NextWork | undefined {
+function nextWorkNow(canvasId: string, agentName: string, skip?: ReadonlySet<string>): NextWork | undefined {
   return oldestWork(canvasId, agentName, (work) => !!skip?.has(work.key))
 }
 
@@ -567,7 +559,7 @@ function feedbackFor(f: TaskFeedback, agent: Pick<Actor, 'name' | 'agentKey'>, r
 
 /** The requester behind the oldest work, for callers that bill but do not
  *  run; `skip` holds requesters (not work keys) who cannot pay. */
-export function nextWorkPayer(canvasId: string, agentName: string, skip?: ReadonlySet<string>): string | undefined {
+function nextWorkPayerNow(canvasId: string, agentName: string, skip?: ReadonlySet<string>): string | undefined {
   return oldestWork(canvasId, agentName, (work) => !!skip?.has(work.payer))?.payer
 }
 
@@ -579,15 +571,135 @@ export function nextWorkPayer(canvasId: string, agentName: string, skip?: Readon
 
 const taskLog = new Map<string, AgentTask[]>() // canvasId -> tasks (newest first)
 
-export function getTasks(canvasId: string): AgentTask[] {
+/* A canvas's tasks and feedback are in memory while it is open: read when something first opens
+   it (`loadTasks`, through store.loadContent) or first asks for them, changed there and written
+   through, and dropped once it has been left alone (`evictTasks`). Changing an open canvas's never
+   waits on the database. Other modules reach them only through the exports at the end of this
+   file, each of which loads them first (`onTasks`); the `…Now` functions here assume they are
+   loaded and are never exported. */
+
+/** canvases whose tasks and feedback are in memory -> when something last asked for them */
+const tasksUsed = new Map<string, number>()
+const tasksReading = new Map<string, Promise<void>>()
+
+/** The canvas's tasks and feedback in memory: read from the database the first time, shared
+ *  by concurrent calls, kept until the canvas is left alone. Undefined when they are in memory
+ *  already (which counts as asking for them), for a caller that goes on at once when it can. */
+function tasksGate(canvasId: string): Promise<void> | undefined {
+  if (tasksUsed.has(canvasId)) {
+    tasksUsed.set(canvasId, Date.now())
+    return undefined
+  }
+  if (!store.getCanvas(canvasId)) return undefined
+  let reading = tasksReading.get(canvasId)
+  if (!reading) {
+    reading = persist
+      .readTasks(canvasId)
+      .then((read) => {
+        if (!tasksUsed.has(canvasId) && store.getCanvas(canvasId)) takeTasks(canvasId, read)
+      })
+      .finally(() => tasksReading.delete(canvasId))
+    tasksReading.set(canvasId, reading)
+  }
+  return reading
+}
+
+function loadTasks(canvasId: string): Promise<void> {
+  return tasksGate(canvasId) ?? Promise.resolve()
+}
+
+/** The tasks and feedback read for a canvas, joined to what memory gained meanwhile (a card
+ *  queued, a status posted before the read came back): those records stay the same objects,
+ *  since runs hold on to the cards they claimed, and the lists stay the same arrays. */
+function takeTasks(canvasId: string, read: { tasks: AgentTask[]; feedback: TaskFeedback[] }) {
+  const join = <T extends { id: string }>(log: Map<string, T[]>, stored: T[], at: (record: T) => number) => {
+    const list = log.get(canvasId) ?? []
+    const ids = new Set(list.map((record) => record.id))
+    const joined = [...list, ...stored.filter((record) => !ids.has(record.id))].sort((a, b) => at(b) - at(a))
+    list.length = 0
+    list.push(...joined)
+    log.set(canvasId, list)
+    return list
+  }
+  trimTaskLog(join(taskLog, read.tasks, (task) => task.startedAt))
+  join(feedbackLog, read.feedback, (feedback) => feedback.at).splice(FEEDBACK_LOG_CAP)
+  tasksUsed.set(canvasId, Date.now())
+}
+
+/** Drop the tasks and feedback of canvases `idle` passes (nobody has asked for them for a
+ *  while and nothing has the canvas open), unless one of their writes has not landed. One given
+ *  up is saved again from memory, which is its only copy, and the canvas waits for it. */
+function evictTasks(idle: (canvasId: string, usedAt: number) => boolean) {
+  for (const [canvasId, usedAt] of tasksUsed) {
+    if (store.getCanvas(canvasId) && !idle(canvasId, usedAt)) continue
+    if (store.getCanvas(canvasId) && persist.taskWritesPending(canvasId)) {
+      const lost = persist.lostTaskWrites(canvasId)
+      for (const task of tasksNow(canvasId)) if (lost.tasks.includes(task.id)) persist.saveTask(canvasId, task)
+      for (const feedback of feedbackNow(canvasId))
+        if (lost.feedback.includes(feedback.id)) persist.saveFeedback(feedback)
+      continue
+    }
+    taskLog.delete(canvasId)
+    feedbackLog.delete(canvasId)
+    tasksUsed.delete(canvasId)
+  }
+}
+
+/** How many canvases have their tasks in memory, for `/healthz/store`. */
+export function tasksInMemory(): number {
+  return tasksUsed.size
+}
+
+/** A canvas's tasks, newest first, as memory holds them (`loadTasks` first). */
+function tasksNow(canvasId: string): AgentTask[] {
   return taskLog.get(canvasId) ?? []
 }
 
-/** Which canvas a task lives on — routes that take a bare task id resolve it
- *  here so the canvas access check can run before mutating. */
-export function taskCanvasId(taskId: string): string | undefined {
-  for (const [canvasId, list] of taskLog) if (list.some((t) => t.id === taskId)) return canvasId
-  return undefined
+/** A canvas's tasks when they are in memory, else undefined. */
+function tasksIfLoaded(canvasId: string): AgentTask[] | undefined {
+  return tasksUsed.has(canvasId) ? tasksNow(canvasId) : undefined
+}
+
+/** An agent that worked on a canvas: the user whose token it connected under, and when it last
+ *  started a task there. */
+export interface CanvasAgent {
+  name: string
+  owner: string | undefined
+  lastAt: number
+}
+
+/** For the home list, per canvas: the agents that worked on it among its newest tasks, most
+ *  recent first, and its tasks that include every unfinished one. From memory for an open
+ *  canvas, from the table for the others, which stay closed. */
+export async function agentWorkOf(
+  canvasIds: readonly string[],
+): Promise<Map<string, { agents: CanvasAgent[]; active: AgentTask[] }>> {
+  const work = new Map<string, { agents: CanvasAgent[]; active: AgentTask[] }>()
+  const closed = canvasIds.filter((id) => !tasksUsed.has(id))
+  const stored = await persist.readTaskSummaries(closed)
+  for (const id of closed) work.set(id, { agents: [], active: stored.open.get(id) ?? [] })
+  for (const { canvasId, ...agent } of stored.agents.sort((a, b) => b.lastAt - a.lastAt)) {
+    const agents = work.get(canvasId)?.agents
+    if (agents && !agents.some((seen) => seen.name === agent.name)) agents.push(agent)
+  }
+  for (const id of canvasIds) {
+    const tasks = tasksIfLoaded(id)
+    if (!tasks) continue
+    const agents: CanvasAgent[] = []
+    for (const task of tasks) {
+      /* unclaimed board cards have no agent yet */
+      if (task.agentName && !agents.some((seen) => seen.name === task.agentName))
+        agents.push({ name: task.agentName, owner: task.owner, lastAt: task.startedAt })
+    }
+    work.set(id, { agents, active: tasks })
+  }
+  return work
+}
+
+/** A canvas's tasks, newest first, read from the table when the canvas is not open, without
+ *  opening it: for a look from outside the canvas (a Live Activity). */
+export async function tasksOf(canvasId: string): Promise<AgentTask[]> {
+  return tasksIfLoaded(canvasId) ?? (await persist.readTasks(canvasId)).tasks
 }
 
 /** Say what an agent is doing next to its face, without logging a task: for
@@ -601,7 +713,7 @@ export function narrateAgent(canvasId: string, actor: Actor, status: string) {
  *  `failed` is a status saying why a run stopped ("Hit a snag — waiting for
  *  a retry"): its row closes as a failure at once, so the clear at the end
  *  of the run cannot close it as done work. */
-export function setAgentStatus(canvasId: string, actor: Actor, status: string, options: { failed?: boolean } = {}) {
+function setAgentStatusNow(canvasId: string, actor: Actor, status: string, options: { failed?: boolean } = {}) {
   const clean = status.trim()
   agentTouch(canvasId, actor, undefined, clean || null)
 
@@ -655,7 +767,7 @@ export function setAgentStatus(canvasId: string, actor: Actor, status: string, o
 /** Open a task with `total` countable steps for `actor`. Unlike
  *  setAgentStatus, later updates rewrite this one task instead of closing it
  *  and opening another — forty steps are one job, not forty tasks. */
-export function startProgressTask(canvasId: string, actor: Actor, status: string, total: number): AgentTask {
+function startProgressTaskNow(canvasId: string, actor: Actor, status: string, total: number): AgentTask {
   const task: AgentTask = {
     id: nanoid(8),
     agentName: actor.name,
@@ -677,7 +789,7 @@ export function startProgressTask(canvasId: string, actor: Actor, status: string
 /** Move a progress task along: new wording, more steps done, or both. Also
  *  the job's heartbeat — presence would otherwise expire mid-import and fail
  *  the task as "disconnected". */
-export function advanceProgressTask(
+function advanceProgressTaskNow(
   canvasId: string,
   taskId: string,
   patch: { status?: string; done?: number; total?: number; frameId?: string },
@@ -704,7 +816,7 @@ function progressAgent(task: AgentTask) {
 }
 
 /** Close a progress task: done, or failed with the reason as its last word. */
-export function finishProgressTask(canvasId: string, taskId: string, outcome: { status: string; failed?: boolean }) {
+function finishProgressTaskNow(canvasId: string, taskId: string, outcome: { status: string; failed?: boolean }) {
   const task = (taskLog.get(canvasId) ?? []).find((t) => t.id === taskId)
   if (!task || task.endedAt) return
   const now = Date.now()
@@ -727,21 +839,15 @@ export function finishProgressTask(canvasId: string, taskId: string, outcome: { 
 /* ------------------------------------------------------------------ */
 
 const feedbackLog = new Map<string, TaskFeedback[]>() // canvasId -> entries (newest first)
+const FEEDBACK_LOG_CAP = 100
 
-export function getFeedback(canvasId: string): TaskFeedback[] {
+/** A canvas's feedback, newest first, as memory holds it (`loadTasks` first). */
+function feedbackNow(canvasId: string): TaskFeedback[] {
   return feedbackLog.get(canvasId) ?? []
 }
 
-/** Look a feedback entry up by id (it carries its canvasId) for access checks. */
-export function findFeedback(feedbackId: string): TaskFeedback | undefined {
-  for (const list of feedbackLog.values()) {
-    const fb = list.find((f) => f.id === feedbackId)
-    if (fb) return fb
-  }
-  return undefined
-}
-
-export function addTaskFeedback(
+function addTaskFeedbackNow(
+  canvasId: string,
   taskId: string,
   from: string,
   text: string,
@@ -749,42 +855,39 @@ export function addTaskFeedback(
 ): TaskFeedback | undefined {
   const clean = text.trim()
   if (!clean) return undefined
-  for (const [canvasId, tasks] of taskLog) {
-    const task = tasks.find((t) => t.id === taskId)
-    if (!task) continue
-    /* a reply goes back to the agent whose work it is about — unless that was
-       an outside agent, in which case it stays open to whoever shows up */
-    const target = roleByAgentName(task.agentName, canvasRoster(canvasId))?.name
-    const fb: TaskFeedback = {
-      id: nanoid(8),
-      taskId,
-      canvasId,
-      agentName: task.agentName,
-      ...(task.agentKey ? { agentKey: task.agentKey } : {}),
-      ...(target ? { targetAgent: target } : {}),
-      from,
-      ...(fromUserId ? { fromUserId } : {}),
-      ...(task.runner ? { runner: task.runner } : {}),
-      text: clean,
-      at: Date.now(),
-    }
-    prepend(feedbackLog, canvasId, fb)
-    stored.saveFeedback(fb)
-    broadcast(canvasId, { type: 'feedback', feedback: fb })
-    /* resident Doop agent picks feedback up instantly (no-op without an API
-       key). Dynamic import: resident depends on this module. Feedback on an
-       outside agent's work is that agent's for a minute: the residents hear
-       again when it is open to them. */
-    kickResident(canvasId)
-    if (fb.agentKey) afterCommit(() => setTimeout(() => kickResident(canvasId), OWNER_FIRST_MS).unref())
-    logActivity(
-      canvasId,
-      resolveActor({ name: from, kind: 'user' }),
-      `left feedback on ${task.agentName}’s task: “${clean}”`,
-    )
-    return fb
+  const task = tasksNow(canvasId).find((t) => t.id === taskId)
+  if (!task) return undefined
+  /* a reply goes back to the agent whose work it is about — unless that was
+     an outside agent, in which case it stays open to whoever shows up */
+  const target = roleByAgentName(task.agentName, canvasRoster(canvasId))?.name
+  const fb: TaskFeedback = {
+    id: nanoid(8),
+    taskId,
+    canvasId,
+    agentName: task.agentName,
+    ...(task.agentKey ? { agentKey: task.agentKey } : {}),
+    ...(target ? { targetAgent: target } : {}),
+    from,
+    ...(fromUserId ? { fromUserId } : {}),
+    ...(task.runner ? { runner: task.runner } : {}),
+    text: clean,
+    at: Date.now(),
   }
-  return undefined
+  prepend(feedbackLog, canvasId, fb)
+  stored.saveFeedback(fb)
+  broadcast(canvasId, { type: 'feedback', feedback: fb })
+  /* resident Doop agent picks feedback up instantly (no-op without an API
+     key). Dynamic import: resident depends on this module. Feedback on an
+     outside agent's work is that agent's for a minute: the residents hear
+     again when it is open to them. */
+  kickResident(canvasId)
+  if (fb.agentKey) afterCommit(() => setTimeout(() => kickResident(canvasId), OWNER_FIRST_MS).unref())
+  logActivity(
+    canvasId,
+    resolveActor({ name: from, kind: 'user' }),
+    `left feedback on ${task.agentName}’s task: “${clean}”`,
+  )
+  return fb
 }
 
 /** How long feedback on an outside agent's task waits for that agent before
@@ -800,7 +903,7 @@ function awaitingOwner(f: TaskFeedback, now: number): boolean {
 
 /** The feedback takeFeedbackFor would claim, left unclaimed: what read-only
  *  tools mention without assigning anything. */
-export function openFeedbackFor(
+function openFeedbackForNow(
   canvasId: string,
   agent: Pick<Actor, 'name' | 'agentKey'>,
   payer?: string,
@@ -822,7 +925,7 @@ export function openFeedbackFor(
  *  plus untargeted feedback — that part stays a canvas-level queue where the
  *  first identified agent call wins, after the agent whose work it is about
  *  has had first pick (OWNER_FIRST_MS). */
-export function takeFeedbackFor(
+function takeFeedbackForNow(
   canvasId: string,
   agent: Pick<Actor, 'name' | 'agentKey'>,
   payer?: string,
@@ -833,7 +936,7 @@ export function takeFeedbackFor(
 
 /** takeFeedbackFor for a resident run: the claim is marked in-process, which
  *  is what restart recovery fails as interrupted. */
-export function takeResidentFeedbackFor(
+function takeResidentFeedbackForNow(
   canvasId: string,
   agentName: string,
   payer?: string,
@@ -851,7 +954,7 @@ function claimFeedback(
   payer?: string,
   runner?: string,
 ): TaskFeedback[] {
-  const pending = openFeedbackFor(canvasId, agent, payer, runner)
+  const pending = openFeedbackForNow(canvasId, agent, payer, runner)
   for (const f of pending) {
     edit(f).deliveredAt = Date.now()
     f.claimedBy = agent.name
@@ -862,58 +965,54 @@ function claimFeedback(
   return pending
 }
 
-export function failTaskFeedback(feedbackId: string, reason: string): TaskFeedback | undefined {
-  for (const [canvasId, list] of feedbackLog) {
-    const feedback = list.find((f) => f.id === feedbackId)
-    if (!feedback) continue
-    edit(feedback).failedAt = Date.now()
-    feedback.failureReason = reason
-    stored.saveFeedback(feedback)
-    broadcast(canvasId, { type: 'feedback', feedback })
-    return feedback
-  }
-  return undefined
+/** A canvas's feedback entry, by id. */
+function feedbackOn(canvasId: string, feedbackId: string): TaskFeedback | undefined {
+  return feedbackLog.get(canvasId)?.find((f) => f.id === feedbackId)
 }
 
-export function completeTaskFeedback(feedbackId: string): TaskFeedback | undefined {
-  for (const [canvasId, list] of feedbackLog) {
-    const feedback = list.find((f) => f.id === feedbackId)
-    if (!feedback) continue
-    edit(feedback).completedAt = Date.now()
-    delete feedback.failedAt
-    delete feedback.failureReason
-    stored.saveFeedback(feedback)
-    broadcast(canvasId, { type: 'feedback', feedback })
-    /* addressed feedback is a settled design decision — capture it into Memory */
-    captureDecision(canvasId, {
-      text: feedback.text,
-      source: 'feedback',
-      from: feedback.from,
-      agentName: feedback.claimedBy,
-    })
-    return feedback
-  }
-  return undefined
+function failTaskFeedbackNow(canvasId: string, feedbackId: string, reason: string): TaskFeedback | undefined {
+  const feedback = feedbackOn(canvasId, feedbackId)
+  if (!feedback) return undefined
+  edit(feedback).failedAt = Date.now()
+  feedback.failureReason = reason
+  stored.saveFeedback(feedback)
+  broadcast(canvasId, { type: 'feedback', feedback })
+  return feedback
 }
 
-export function retryTaskFeedback(feedbackId: string, by: string): TaskFeedback | undefined {
-  for (const [canvasId, list] of feedbackLog) {
-    const feedback = list.find((f) => f.id === feedbackId)
-    if (!feedback) continue
-    if (!feedback.failedAt) return feedback
-    edit(feedback)
-    delete feedback.deliveredAt
-    delete feedback.claimedBy
-    delete feedback.completedAt
-    delete feedback.failedAt
-    delete feedback.failureReason
-    stored.saveFeedback(feedback)
-    broadcast(canvasId, { type: 'feedback', feedback })
-    logActivity(canvasId, resolveActor({ name: by, kind: 'user' }), 'retried agent feedback')
-    kickResident(canvasId)
-    return feedback
-  }
-  return undefined
+function completeTaskFeedbackNow(canvasId: string, feedbackId: string): TaskFeedback | undefined {
+  const feedback = feedbackOn(canvasId, feedbackId)
+  if (!feedback) return undefined
+  edit(feedback).completedAt = Date.now()
+  delete feedback.failedAt
+  delete feedback.failureReason
+  stored.saveFeedback(feedback)
+  broadcast(canvasId, { type: 'feedback', feedback })
+  /* addressed feedback is a settled design decision — capture it into Memory */
+  captureDecision(canvasId, {
+    text: feedback.text,
+    source: 'feedback',
+    from: feedback.from,
+    agentName: feedback.claimedBy,
+  })
+  return feedback
+}
+
+function retryTaskFeedbackNow(canvasId: string, feedbackId: string, by: string): TaskFeedback | undefined {
+  const feedback = feedbackOn(canvasId, feedbackId)
+  if (!feedback) return undefined
+  if (!feedback.failedAt) return feedback
+  edit(feedback)
+  delete feedback.deliveredAt
+  delete feedback.claimedBy
+  delete feedback.completedAt
+  delete feedback.failedAt
+  delete feedback.failureReason
+  stored.saveFeedback(feedback)
+  broadcast(canvasId, { type: 'feedback', feedback })
+  logActivity(canvasId, resolveActor({ name: by, kind: 'user' }), 'retried agent feedback')
+  kickResident(canvasId)
+  return feedback
 }
 
 /* ------------------------------------------------------------------ */
@@ -922,18 +1021,109 @@ export function retryTaskFeedback(feedbackId: string, by: string): TaskFeedback 
 /* resident agent; the rest are notes for the humans in the room.      */
 /* ------------------------------------------------------------------ */
 
+/*
+ * A canvas's comments are in memory while the canvas is in use, not from boot, and dropped by
+ * `evictIdleComments` once the canvas has been left alone. Code outside this module reaches them
+ * only through what reads them first when they are not in memory: `comments` (a canvas's),
+ * `comment` (one, by id) and the changes below (post, reply, resolve, move, retry), so it can
+ * never see a canvas's comments as missing. Once read, everything works on memory,
+ * synchronously, so posting or resolving on an open canvas never waits on the database; inside
+ * this module `loadedComments` / `loadedComment` read what is in memory, after a load.
+ */
 const commentLog = new Map<string, ElementComment[]>() // canvasId -> entries (newest first)
+/** canvases with their comments in memory -> when something last asked for them; and the reads in flight */
+const commentsUsed = new Map<string, number>()
+const commentsReading = new Map<string, Promise<void>>()
 
-export function getComments(canvasId: string): ElementComment[] {
+/** The canvas's comments in memory, read from the database the first time something needs
+ *  them and shared by concurrent calls. */
+function loadComments(canvasId: string): Promise<void> {
+  if (commentLog.has(canvasId)) {
+    commentsUsed.set(canvasId, Date.now())
+    return Promise.resolve()
+  }
+  let reading = commentsReading.get(canvasId)
+  if (!reading) {
+    reading = persist
+      .readComments(canvasId)
+      .then((list) => {
+        /* a canvas deleted while it was read keeps nothing */
+        if (commentLog.has(canvasId) || !store.getCanvas(canvasId)) return
+        commentLog.set(canvasId, list)
+        commentsUsed.set(canvasId, Date.now())
+      })
+      .finally(() => commentsReading.delete(canvasId))
+    commentsReading.set(canvasId, reading)
+  }
+  return reading
+}
+
+/** A canvas's comments, newest first, read first when they are not in memory. */
+async function canvasComments(canvasId: string): Promise<ElementComment[]> {
+  await loadComments(canvasId)
+  return loadedComments(canvasId)
+}
+
+/** A comment by its id alone, its canvas's comments read first when they are not in memory. */
+async function locateComment(commentId: string): Promise<ElementComment | undefined> {
+  const loaded = loadedComment(commentId)
+  if (loaded) {
+    commentsUsed.set(loaded.canvasId, Date.now())
+    return loaded
+  }
+  const canvasId = await persist.readCommentCanvas(commentId)
+  if (!canvasId) return undefined
+  await loadComments(canvasId)
+  return loadedComment(commentId)
+}
+
+/** The canvas's comments in memory when one of them asks an agent for work nobody has taken:
+ *  what a resident sweep looks for, without reading every canvas's comments it is asked about. */
+export async function loadAgentComments(canvasId: string): Promise<void> {
+  if (commentLog.has(canvasId) || (await persist.hasOpenAgentComments(canvasId))) await loadComments(canvasId)
+}
+
+/** Drop the comments of canvases nobody has asked for them for `idleMs`, once the canvas itself
+ *  is idle (no page in memory, nothing reading, holding or using it) and none of its comment
+ *  writes is on its way or given up (memory would be the only copy). Returns how many canvases'
+ *  comments were dropped. */
+export function evictIdleComments(idleMs: number, now = Date.now()): number {
+  let dropped = 0
+  for (const [canvasId, usedAt] of commentsUsed) {
+    if (now - usedAt < idleMs || store.isBusy(canvasId) || persist.commentWritePending(canvasId)) continue
+    commentLog.delete(canvasId)
+    commentsUsed.delete(canvasId)
+    dropped++
+  }
+  return dropped
+}
+
+/** For tests: a canvas's comments in memory, as reading them would leave them. */
+export function setComments(canvasId: string, list: ElementComment[]) {
+  commentLog.set(canvasId, list)
+  commentsUsed.set(canvasId, Date.now())
+}
+
+/** Canvases with their comments in memory, for `/healthz/store`. */
+export function commentsInMemory(): number {
+  return commentLog.size
+}
+
+export { canvasComments as comments, locateComment as comment }
+
+/** The canvas's comments in memory, newest first: for code here that runs after `loadComments`. */
+function loadedComments(canvasId: string): ElementComment[] {
   return commentLog.get(canvasId) ?? []
 }
 
 /** Does any comment, root or reply, still point at this frame? "Delete forever" refuses while one does (CHE-9399). */
 export function commentsOnFrame(canvasId: string, frameId: string): boolean {
-  return (commentLog.get(canvasId) ?? []).some((c) => c.frameId === frameId)
+  return loadedComments(canvasId).some((c) => c.frameId === frameId)
 }
 
-function findInMemory(commentId: string): ElementComment | undefined {
+/** A comment by id among the canvases whose comments are in memory: for code here that runs
+ *  after `locateComment`. */
+function loadedComment(commentId: string): ElementComment | undefined {
   for (const list of commentLog.values()) {
     const c = list.find((x) => x.id === commentId)
     if (c) return c
@@ -944,12 +1134,14 @@ function findInMemory(commentId: string): ElementComment | undefined {
 /** Look a comment up by id (it carries its canvasId) for access checks. Falls
  *  back to the stored row when the id is outside the in-memory window. */
 export async function findComment(commentId: string): Promise<ElementComment | undefined> {
-  return findInMemory(commentId) ?? (await persist.findCommentRow(commentId))
+  return loadedComment(commentId) ?? (await persist.findCommentRow(commentId))
 }
 
 /** Load a thread that left the window back into memory and tell the room, so a
  *  reply or a resolve acts on a thread the UI shows. */
 async function restoreThread(comment: ElementComment) {
+  /* comments are read on demand: the canvas's window first, so the thread alone never stands for it */
+  await loadComments(comment.canvasId)
   const thread = await persist.loadCommentThread(comment.id)
   const list = commentLog.get(comment.canvasId) ?? []
   const missing = thread.filter((c) => !list.some((x) => x.id === c.id))
@@ -1156,6 +1348,7 @@ export async function addElementComment(
 ): Promise<ElementComment | undefined> {
   const frame = store.getFrame(frameId)
   if (!frame || !input.text.trim()) return undefined
+  await loadComments(frame.canvasId)
   const anchor = await frameAnchor(frame, input, from)
   /* a frame deleted while its element was being stamped takes no comment */
   if (!store.getFrame(frameId)) return undefined
@@ -1200,7 +1393,8 @@ export async function backfillElementIds(
 ): Promise<{ stamped: number; lost: number; failed: number }> {
   const byFrame = new Map<string, Array<{ comment: ElementComment; selector: string }>>()
   for (const [commentId, selector] of legacy) {
-    const comment = findInMemory(commentId) ?? (await persist.findCommentRow(commentId))
+    /* its canvas's comments are read for it, and dropped again once the canvas is idle */
+    const comment = (await locateComment(commentId)) ?? (await persist.findCommentRow(commentId))
     if (!comment?.frameId || !store.getFrame(comment.frameId)) continue
     const list = byFrame.get(comment.frameId) ?? []
     list.push({ comment, selector })
@@ -1276,7 +1470,7 @@ export async function backfillElementIds(
    A thread moved meanwhile has another anchor and keeps it. */
 function settleAnchor(snapshot: ElementComment, elementId?: string): Promise<boolean> {
   return withThreadLock(snapshot.parentId ?? snapshot.id, async () => {
-    const live = findInMemory(snapshot.id)
+    const live = loadedComment(snapshot.id)
     const current = live ?? (await persist.findCommentRow(snapshot.id))
     if (!current || !sameAnchor(current, snapshot)) return false
     if (elementId) current.elementId = elementId
@@ -1352,7 +1546,7 @@ export const moveComment = atomic(async function moveComment(
   by: string,
   { canEdit = false }: { canEdit?: boolean } = {},
 ): Promise<ElementComment | 'edit_required' | undefined> {
-  const found = findInMemory(commentId)
+  const found = await locateComment(commentId)
   if (!found) return undefined
   /* under the thread's lock, so a reply being saved joins the log before the move reads it */
   return withThreadLock(found.parentId ?? found.id, () => moveThread(commentId, input, by, canEdit))
@@ -1364,9 +1558,9 @@ async function moveThread(
   by: string,
   canEdit: boolean,
 ): Promise<ElementComment | 'edit_required' | undefined> {
-  const found = findInMemory(commentId)
+  const found = loadedComment(commentId)
   if (!found) return undefined
-  const root = found.parentId ? findInMemory(found.parentId) : found
+  const root = found.parentId ? loadedComment(found.parentId) : found
   if (!root) return undefined
   const canvas = store.getCanvas(root.canvasId)
   if (!canvas) return undefined
@@ -1429,12 +1623,13 @@ async function moveThread(
 /** A comment pinned to a point on the canvas (world coordinates on one of
  *  its pages) rather than to an element — a note about the layout, a gap
  *  between frames, or a spot where something should go. */
-export function addCanvasComment(
+export async function addCanvasComment(
   canvasId: string,
   input: { pageId: string; x: number; y: number; text: string; mentions?: ResolvedMentions },
   from: string,
   fromUserId?: string,
 ): Promise<ElementComment | undefined> {
+  await loadComments(canvasId)
   const canvas = store.getCanvas(canvasId)
   if (!canvas || !canvasPages(canvas).some((page) => page.id === input.pageId)) return Promise.resolve(undefined)
   if (!Number.isFinite(input.x) || !Number.isFinite(input.y)) return Promise.resolve(undefined)
@@ -1487,7 +1682,7 @@ export async function replyToComment(
     if (!open) return undefined
     const anchor = replyAnchor(open)
     if (!anchor) return undefined
-    if (!findInMemory(open.root.id)) await restoreThread(open.root)
+    if (!loadedComment(open.root.id)) await restoreThread(open.root)
     return postComment(
       open.root.canvasId,
       anchor,
@@ -1575,7 +1770,9 @@ async function postComment(
   /* @Doop, @brand, @a11y… — whichever resident agent is mentioned picks it
      up; a person's name (`@Brand Smith`) is not an agent's */
   const mentioned = mentionedRole(mentions?.roleText ?? clean, canvasRoster(canvasId))
-  const list = commentLog.get(canvasId) ?? []
+  const list = commentLog.get(canvasId)
+  /* with the canvas's comments not in memory, this one would stand for all of them */
+  if (!list) throw new Error(`the comments of canvas ${canvasId} are not in memory: loadComments first`)
   /* strictly increasing per canvas: thread order is reconstructed from `at`
      after a restart, so two messages must never share a timestamp */
   const at = Math.max(Date.now(), (commentClock.get(canvasId) ?? 0) + 1, (list[0]?.at ?? 0) + 1)
@@ -1678,7 +1875,8 @@ export function failComment(commentId: string, reason: string): ElementComment |
   return undefined
 }
 
-export function retryComment(commentId: string, by: string): ElementComment | undefined {
+export async function retryComment(commentId: string, by: string): Promise<ElementComment | undefined> {
+  await locateComment(commentId)
   for (const [canvasId, list] of commentLog) {
     const comment = list.find((c) => c.id === commentId)
     if (!comment || comment.resolvedAt) continue
@@ -1740,7 +1938,7 @@ async function closeComment(
   const row = await findComment(commentId)
   if (!row) return undefined
   if (row.resolvedAt) return row
-  if (!findInMemory(commentId)) await restoreThread(row)
+  if (!loadedComment(commentId)) await restoreThread(row)
   for (const [canvasId, list] of commentLog) {
     const c = list.find((x) => x.id === commentId)
     if (!c) continue
@@ -1792,7 +1990,7 @@ const MAX_REPLY_CHARS = 4000
 /** Keep a run's closing words on the cards and feedback it worked on: the
  *  agent's answer in the Agents tab's chat. A later stage of a pipeline card
  *  replaces its earlier stage's answer. */
-export function recordWorkReply(canvasId: string, work: { cardIds: string[]; feedbackIds: string[] }, text: string) {
+function recordWorkReplyNow(canvasId: string, work: { cardIds: string[]; feedbackIds: string[] }, text: string) {
   const clean = text.trim()
   if (!clean) return
   const reply = clean.length > MAX_REPLY_CHARS ? `${clean.slice(0, MAX_REPLY_CHARS - 1)}…` : clean
@@ -1811,7 +2009,7 @@ export function recordWorkReply(canvasId: string, work: { cardIds: string[]; fee
 }
 
 /** True if the agent has an explicitly announced (non-auto) task open. */
-export function hasAnnouncedTask(canvasId: string, actor: Actor): boolean {
+function hasAnnouncedTaskNow(canvasId: string, actor: Actor): boolean {
   return (taskLog.get(canvasId) ?? []).some((t) => isAgentsTask(t, actor) && !t.endedAt && !t.auto)
 }
 
@@ -1868,7 +2066,7 @@ function endAutoTask(canvasId: string, actor: Actor) {
 
 /** Close an agent's open tasks, e.g. when its presence expires. Only that
  *  agent's: another one sharing its name keeps working. */
-export function endAgentTasks(canvasId: string, agent: Pick<Actor, 'name' | 'agentKey'>) {
+function endAgentTasksNow(canvasId: string, agent: Pick<Actor, 'name' | 'agentKey'>) {
   const agentName = agent.name
   for (const t of taskLog.get(canvasId) ?? []) {
     if (isAgentsTask(t, agent) && !t.endedAt) {
@@ -1897,7 +2095,7 @@ export function endAgentTasks(canvasId: string, agent: Pick<Actor, 'name' | 'age
  *  a pasted document from being stored, broadcast and prompted verbatim. */
 export const MAX_CARD_CHARS = 4_000
 
-export function addQueuedCard(
+function addQueuedCardNow(
   canvasId: string,
   title: string,
   from: string,
@@ -1958,7 +2156,7 @@ export function addQueuedCard(
 }
 
 /** Publish a board card already committed by a durable integration job. */
-export function publishQueuedCard(canvasId: string, card: AgentTask): void {
+function publishQueuedCardNow(canvasId: string, card: AgentTask): void {
   const list = taskLog.get(canvasId) ?? []
   if (list.some((task) => task.id === card.id)) return
   enqueueCards(canvasId, [card])
@@ -2020,7 +2218,7 @@ export interface RepoImportInput {
 /** What an import would queue, after removing screens already waiting or in
  *  flight from the same connection. Pure — the route checks this BEFORE
  *  spending the requester's allowance, so a no-op re-import costs nothing. */
-export function planRepoCards(
+function planRepoCardsNow(
   canvasId: string,
   input: RepoImportInput,
 ): { kind: RepoCardKind; title: string; payload: RepoCardPayload }[] {
@@ -2049,8 +2247,8 @@ export function planRepoCards(
   return wanted
 }
 
-export function addRepoCards(canvasId: string, input: RepoImportInput, from: string, fromUserId: string): AgentTask[] {
-  const wanted = planRepoCards(canvasId, input)
+function addRepoCardsNow(canvasId: string, input: RepoImportInput, from: string, fromUserId: string): AgentTask[] {
+  const wanted = planRepoCardsNow(canvasId, input)
   if (!wanted.length) return []
   const actor = resolveActor({ name: from, kind: 'user' })
   const cards: AgentTask[] = []
@@ -2101,7 +2299,7 @@ export function isOutsideCard(card: AgentTask): boolean {
 
 /** The outside repo cards `userId` queued on a canvas that still wait for an
  *  agent, oldest first: they are that person's, for their own agent alone. */
-export function waitingOutsideCards(canvasId: string, userId: string | undefined): AgentTask[] {
+function waitingOutsideCardsNow(canvasId: string, userId: string | undefined): AgentTask[] {
   if (!userId) return []
   return (taskLog.get(canvasId) ?? [])
     .filter(
@@ -2112,7 +2310,7 @@ export function waitingOutsideCards(canvasId: string, userId: string | undefined
 
 /** The outside repo card `cardId`, when `agent` (connected by `userId`)
  *  holds it open. */
-export function outsideCardOf(
+function outsideCardOfNow(
   canvasId: string,
   cardId: string,
   agent: Actor,
@@ -2129,7 +2327,7 @@ export function outsideCardOf(
  * more from the queue, design systems first (each one grounds the screens of
  * its repo). Oldest first otherwise.
  */
-export function takeOutsideRepoCards(
+function takeOutsideRepoCardsNow(
   canvasId: string,
   agent: Actor,
   userId: string | undefined,
@@ -2149,7 +2347,7 @@ export function takeOutsideRepoCards(
         isAgentsTask(t, agent),
     )
     .reverse()
-  const waiting = waitingOutsideCards(canvasId, userId).sort(
+  const waiting = waitingOutsideCardsNow(canvasId, userId).sort(
     (a, b) => Number(b.kind === 'design-system') - Number(a.kind === 'design-system') || a.startedAt - b.startedAt,
   )
   const claimed = waiting.slice(0, Math.max(0, limit - held.length))
@@ -2170,8 +2368,8 @@ export function takeOutsideRepoCards(
 /** `userId` connected a Doop Agent plan and imported again: the cards they
  *  queued that still wait for their own agent go to the Doop Agent instead.
  *  Cards an agent already holds, and other people's, stay. Returns how many moved. */
-export function handRepoCardsToDoop(canvasId: string, connectionId: string, userId: string): number {
-  const moved = waitingOutsideCards(canvasId, userId).filter((c) => c.payload?.connectionId === connectionId)
+function handRepoCardsToDoopNow(canvasId: string, connectionId: string, userId: string): number {
+  const moved = waitingOutsideCardsNow(canvasId, userId).filter((c) => c.payload?.connectionId === connectionId)
   for (const c of moved) {
     const { outside: _outside, ...payload } = c.payload!
     edit(c).payload = payload
@@ -2186,7 +2384,7 @@ export function handRepoCardsToDoop(canvasId: string, connectionId: string, user
  *  stage is invisible here — that is what keeps a pipeline in order. */
 /** `runner` (a `runnerKey`) narrows the claim to cards sent to one
  *  connection; unset takes them all. */
-export function takeQueuedCardsFor(canvasId: string, agentName: string, payer?: string, runner?: string): AgentTask[] {
+function takeQueuedCardsForNow(canvasId: string, agentName: string, payer?: string, runner?: string): AgentTask[] {
   const roster = canvasRoster(canvasId)
   const pending = (taskLog.get(canvasId) ?? []).filter(
     (t) =>
@@ -2211,13 +2409,13 @@ export function takeQueuedCardsFor(canvasId: string, agentName: string, payer?: 
 
 /** An agent finished its stage: hand the card to the next agent in the
  *  pipeline, or complete it if that was the last one. */
-export function advanceCard(canvasId: string, cardId: string, by: Actor): AgentTask | undefined {
+function advanceCardNow(canvasId: string, cardId: string, by: Actor): AgentTask | undefined {
   const card = (taskLog.get(canvasId) ?? []).find((t) => t.id === cardId && t.queuedBy)
   /* a card stopped while its run went on stays stopped */
   if (!card || card.endedAt || card.failedAt) return card
   const pipeline = pipelineOf(card)
   const next = (card.stage ?? 0) + 1
-  if (next >= pipeline.length) return completeCard(canvasId, cardId)
+  if (next >= pipeline.length) return completeCardNow(canvasId, cardId)
 
   edit(card).stage = next
   card.agentName = ''
@@ -2231,7 +2429,7 @@ export function advanceCard(canvasId: string, cardId: string, by: Actor): AgentT
   return card
 }
 
-export function completeCard(canvasId: string, cardId: string): AgentTask | undefined {
+function completeCardNow(canvasId: string, cardId: string): AgentTask | undefined {
   const card = (taskLog.get(canvasId) ?? []).find((t) => t.id === cardId && t.queuedBy)
   if (!card || card.endedAt) return card
   edit(card).endedAt = Date.now()
@@ -2244,7 +2442,7 @@ export function completeCard(canvasId: string, cardId: string): AgentTask | unde
 /** An unsuccessful card stays paused until a human explicitly retries it.
  *  Failing it again before that retry changes nothing — the first reason
  *  stands, and the failure is announced once. */
-export function failCard(canvasId: string, cardId: string, reason: string): AgentTask | undefined {
+function failCardNow(canvasId: string, cardId: string, reason: string): AgentTask | undefined {
   const card = (taskLog.get(canvasId) ?? []).find((t) => t.id === cardId && t.queuedBy)
   if (!card || card.endedAt || card.failedAt) return card
   edit(card).failedAt = Date.now()
@@ -2259,15 +2457,15 @@ export function failCard(canvasId: string, cardId: string, reason: string): Agen
 
 /** A person stops a card, waiting or mid-run. It pauses like any failed card,
  *  so Retry starts it over. */
-export function stopCard(canvasId: string, cardId: string, by: string): AgentTask | undefined {
+function stopCardNow(canvasId: string, cardId: string, by: string): AgentTask | undefined {
   const card = (taskLog.get(canvasId) ?? []).find((t) => t.id === cardId && t.queuedBy)
   if (!card || card.endedAt || card.failedAt) return card
-  failCard(canvasId, cardId, `Stopped by ${by}.`)
+  failCardNow(canvasId, cardId, `Stopped by ${by}.`)
   logActivity(canvasId, resolveActor({ name: by, kind: 'user' }), `stopped a card: “${card.status}”`)
   return card
 }
 
-export function retryCard(canvasId: string, cardId: string, by: string): AgentTask | undefined {
+function retryCardNow(canvasId: string, cardId: string, by: string): AgentTask | undefined {
   const card = (taskLog.get(canvasId) ?? []).find((t) => t.id === cardId && t.queuedBy)
   if (!card || card.endedAt) return card
   if (!card.failedAt) return card
@@ -2864,12 +3062,15 @@ export function broadcastComponent(canvasId: string, component: ComponentDef, ac
   broadcast(canvasId, { type: 'component', id: component.id, component: wireComponent(component), actor })
 }
 
-/** A library published or withdrew something: every canvas of its workspace hears,
- *  the library canvas included (its own panel shows what is still unpublished). */
+/** A library published or withdrew something: every open canvas of its workspace hears,
+ *  the library canvas included (its own panel shows what is still unpublished). A canvas
+ *  nobody has open reads its libraries when it is opened. */
 export function broadcastLibrary(library: Pick<Canvas, 'id' | 'workspaceId'>, actor: Actor) {
-  for (const canvas of store.allCanvases()) {
-    if (canvas.id === library.id || (library.workspaceId && canvas.workspaceId === library.workspaceId))
-      broadcast(canvas.id, { type: 'library', actor })
+  for (const canvasId of openRooms()) {
+    const hears =
+      canvasId === library.id ||
+      (!!library.workspaceId && store.getCanvas(canvasId)?.workspaceId === library.workspaceId)
+    if (hears) broadcast(canvasId, { type: 'library', actor })
   }
 }
 
@@ -2880,11 +3081,13 @@ export function announceTeam(canvasId: string) {
   if (canvas) broadcast(canvas.id, { type: 'team', team: teamOfCanvas(canvas) })
 }
 
-/** A workspace's (or a person's own) custom agents changed: every canvas
+/** A workspace's (or a person's own) custom agents changed: every open canvas
  *  that takes its agents from there gets the new list, so its mention picker
  *  and its automation steps offer what the team now has. */
 export function broadcastCustomAgents(scope: { workspaceId: string } | { ownerId: string }) {
-  for (const canvas of store.allCanvases()) {
+  for (const canvasId of openRooms()) {
+    const canvas = store.getCanvas(canvasId)
+    if (!canvas) continue
     const hears =
       'workspaceId' in scope
         ? canvas.workspaceId === scope.workspaceId
@@ -3034,75 +3237,6 @@ propagation.registerFrameTask('propagate', {
   frame: propagateIntoFrame,
   drained: propagationDrained,
 })
-
-/**
- * Give hollow definitions their markup back from their mains, as the next write of each main
- * would: rows that lost it when an older write landed last, before writes to a component row
- * were queued (2026-11-11). One canvas at a time, after boot; nothing to do once every
- * definition is whole. Instances need no update (they were rendered from what the main
- * holds), and the main's frame is written only when the pass marked it up (part keys), as an
- * annotation that leaves sign-off standing.
- */
-export async function healHollowComponents(): Promise<{
-  healed: number
-  noMain: number
-  failed: number
-}> {
-  const counts = { healed: 0, noMain: 0, failed: 0 }
-  const hollowOn = (canvas: Canvas) =>
-    (canvas.components ?? []).filter((def) => isHollow(def) && !isDeleted(def) && !def.source?.library)
-  for (const listed of store.allCanvases()) {
-    const waiting = hollowOn(listed).length
-    if (!waiting) continue
-    try {
-      await store.withCanvas(listed.id, async (canvas) => {
-        if (canvas) healCanvas(canvas, counts)
-      })
-    } catch (err) {
-      /* this canvas could not be read: the rest still get theirs, and the next boot tries again */
-      counts.failed += waiting
-      console.error(`[components] healing hollow definitions on ${listed.id}: the canvas did not load`, err)
-    }
-  }
-  return counts
-}
-
-function healCanvas(canvas: Canvas, counts: { healed: number; noMain: number; failed: number }) {
-  const byFrame = new Map<Frame, Set<string>>()
-  for (const def of canvas.components ?? []) {
-    if (!isHollow(def) || isDeleted(def) || def.source?.library) continue
-    const main = canvas.frames.find((frame) => frame.html.includes(`${DOOP_ATTR.component}="${def.id}"`))
-    if (!main) {
-      counts.noMain++
-      continue
-    }
-    byFrame.set(main, (byFrame.get(main) ?? new Set()).add(def.id))
-  }
-  for (const [frame, ids] of byFrame) {
-    try {
-      transaction(() => healFromMain(canvas, frame, ids))
-    } catch (err) {
-      console.error(`[components] healing ${[...ids].join(', ')} from frame ${frame.id} failed:`, err)
-    }
-    for (const id of ids) {
-      if (isHollow(store.getComponents(canvas.id).find((def) => def.id === id))) counts.failed++
-      else counts.healed++
-    }
-  }
-}
-
-/** The definitions only: the frame is written just where a main needed part keys, as an
- *  annotation, since nothing in it looks different. */
-function healFromMain(canvas: Canvas, frame: Frame, ids: ReadonlySet<string>) {
-  const actor = resolveActor({ name: frame.updatedBy, kind: 'user' })
-  const { html, saved } = rederiveFromMains(canvas, frame.id, ids, actor.name)
-  for (const def of saved) broadcastComponent(canvas.id, def, actor)
-  if (html === frame.html) return
-  /* a Finished main keeps its markup as it is (CHE-9398 L4); the definition above is still healed */
-  if (isFrameFinished(canvas, frame)) return
-  const next = store.updateFrame(systemContext(), frame.id, { html }, frame.updatedBy, { annotation: true })
-  if (next) broadcast(canvas.id, { type: 'frame:updated', frame: next, actor })
-}
 
 function appendFrameHtmlWrite(
   frameId: string,
@@ -4017,9 +4151,24 @@ export function unarchiveFrame(frameId: string, pageId: string | undefined, acto
 }
 export const archiveFrames = logsRefusal(archiveFramesWrite, 2)
 
-/** Remove a canvas with everything attached to it; viewers are told to leave. */
-export const deleteCanvas = atomic(function deleteCanvas(canvasId: string, actor: Actor): boolean {
-  const c = store.deleteCanvas(writeContextFor(actor), canvasId)
+/** Remove a canvas with everything attached to it; viewers are told to leave. Its row and invites
+ *  go first, awaited (`persist.deleteCanvasRow`), so nobody keeps access to it; when Postgres does
+ *  not take that, nothing changes and the error goes to the caller (AccessNotSaved). */
+export async function deleteCanvas(canvasId: string, actor: Actor): Promise<boolean> {
+  const canvas = store.getCanvas(canvasId)
+  if (!canvas) return false
+  /* the write policy (lock, project binding) answers before anything is deleted */
+  assertWritable(writeContextFor(actor), 'delete_canvas', { canvas })
+  await accessWrite(persist.deleteCanvasRow(canvasId))
+  /* allowed above and the row is gone: a lock taken meanwhile must not leave a copy here
+     that would write the row back */
+  return dropCanvas(canvasId, erasureContext())
+}
+
+/** A canvas whose row is deleted already: the copy this server holds goes, and its viewers are told
+ *  to leave. False when the server does not hold it. */
+export const dropCanvas = atomic(function dropCanvas(canvasId: string, ctx: WriteContext): boolean {
+  const c = store.deleteCanvas(ctx, canvasId)
   forgetLibrary(canvasId)
   if (!c) return false
   for (const f of c.frames) {
@@ -4030,11 +4179,27 @@ export const deleteCanvas = atomic(function deleteCanvas(canvasId: string, actor
   dropKey(taskLog, canvasId)
   dropKey(feedbackLog, canvasId)
   dropKey(commentLog, canvasId)
-  dropKey(activityLog, canvasId)
   dropKey(decisionLog, canvasId)
   dropKey(proposalLog, canvasId)
   return true
 })
+
+/** "Set as thumbnail": the frame the canvas is previewed by on dashboards, or
+ *  null to go back to the default (its first frame). Undefined when the canvas
+ *  or the frame on it is gone. */
+export function setCanvasThumbnail(canvasId: string, frameId: string | null, actor: Actor) {
+  const canvas = store.setThumbnail(canvasId, frameId)
+  if (!canvas) return undefined
+  broadcast(canvasId, { type: 'canvas:thumbnail', frameId, actor })
+  const frame = frameId ? store.getFrame(frameId) : undefined
+  logActivity(
+    canvasId,
+    actor,
+    frame ? `set “${frame.name}” as the canvas thumbnail` : 'reset the canvas thumbnail',
+    frame?.id,
+  )
+  return canvas
+}
 
 export function renameCanvas(canvasId: string, name: string, actor: Actor) {
   /* the same name changes nothing, so nobody is told it did */
@@ -4274,14 +4439,16 @@ function refuseLockedLookChange(canvasId: string, looks: ReadonlyMap<string, str
   }
 }
 
-function restyleTokenFrames(
-  canvasId: string,
-  actor: Actor,
-  rename?: TokenRename,
-  marks: readonly MarkAdvance[] = [],
-): number {
+/** Rewrite every frame whose source the canvas's tokens (and, on a rename, the rename and the
+ *  instance marks it moved) change, as an annotation. Runs in one step on the event loop, so a
+ *  write that names no font reads no frame (`restylesNoFrame`). Returns how many frames changed. */
+function restyleTokenFrames(canvasId: string, actor: Actor, cause: RestyleCause): number {
   const canvas = store.getCanvas(canvasId)
   if (!canvas) return 0
+  const supplies = { tokens: canvas.tokens ?? [], fonts: fontsForCanvas(canvas) }
+  if (restylesNoFrame(cause, supplies, env.DOOP_LEAN_FRAME_STORAGE)) return 0
+  const [rename, marks]: [TokenRename | undefined, readonly MarkAdvance[]] =
+    'rename' in cause ? [cause.rename, cause.marks] : [undefined, []]
   /* plan every frame first: a locked frame that would change refuses the whole
      restyle before any frame is written, so the caller can undo its token write */
   const plan: { frame: Frame; html: string }[] = []
@@ -4416,7 +4583,7 @@ export const createTokens = atomic(function createTokens(
     store.setTokens(canvasId, accepted, actor.name)
     /* frames that already name the token (a recreate, an agent that wrote
        var() first) start resolving it now */
-    const restyled = restyleTokenFrames(canvasId, actor)
+    const restyled = restyleTokenFrames(canvasId, actor, { values: accepted.flatMap(valuesOf) })
     refuseLockedLookChange(canvasId, looks)
     broadcast(canvasId, {
       type: 'tokens',
@@ -4446,6 +4613,8 @@ export const setTokens = atomic(function setTokens(
   const looks = lockedLooks(canvasId)
   const results: TokenResult[] = []
   const renames: TokenRename[] = []
+  /* every value this batch sets, each theme's included: what a font could come from */
+  const written: string[] = []
   let touched = 0
   for (const edit of edits) {
     const tokens = store.getTokens(canvasId)
@@ -4530,6 +4699,7 @@ export const setTokens = atomic(function setTokens(
           description: t.description,
         }))
       if (referencing.length) store.setTokens(canvasId, referencing, actor.name)
+      written.push(...referencing.flatMap(valuesOf))
       renames.push({ kind: 'token', from: name, to: newName })
     }
     store.setTokens(
@@ -4546,14 +4716,18 @@ export const setTokens = atomic(function setTokens(
       ],
       actor.name,
     )
+    written.push(...valuesOf({ value, themes }))
     results.push({ name: newName, result: 'updated' })
     touched++
   }
   if (touched) {
     let restyled = 0
     for (const rename of renames)
-      restyled += restyleTokenFrames(canvasId, actor, rename, renameInCanvasComponents(canvasId, rename, actor))
-    restyled += restyleTokenFrames(canvasId, actor)
+      restyled += restyleTokenFrames(canvasId, actor, {
+        rename,
+        marks: renameInCanvasComponents(canvasId, rename, actor),
+      })
+    restyled += restyleTokenFrames(canvasId, actor, { values: written })
     refuseLockedLookChange(canvasId, looks)
     broadcast(canvasId, {
       type: 'tokens',
@@ -4627,10 +4801,14 @@ export const setTokenThemes = atomic(function setTokenThemes(
   for (const move of moves) {
     store.renameTokenTheme(canvasId, move.from, move.to, actor.name)
     const rename: TokenRename = { kind: 'theme', ...move }
-    restyled += restyleTokenFrames(canvasId, actor, rename, renameInCanvasComponents(canvasId, rename, actor))
+    restyled += restyleTokenFrames(canvasId, actor, {
+      rename,
+      marks: renameInCanvasComponents(canvasId, rename, actor),
+    })
   }
   if (!same) store.setTokenThemes(canvasId, names, actor.name)
-  restyled += restyleTokenFrames(canvasId, actor)
+  /* a theme that leaves takes values out of the token block, and nothing else changes */
+  restyled += restyleTokenFrames(canvasId, actor, { values: [] })
   refuseLockedLookChange(canvasId, looks)
   broadcast(canvasId, { type: 'tokens', tokens: store.getTokens(canvasId), themes: names, actor })
   logActivity(
@@ -5002,3 +5180,59 @@ async function applyPageSnapshot(canvasId: string, snapshotId: string, target: P
   touch(canvasId, actor, null)
   return { safetySnapshot: safety, restored, skipped }
 }
+
+/* ------------------------------------------------------------------ */
+/* The way in from outside this module: every read and change of a     */
+/* canvas's tasks and feedback first has them in memory (`loadTasks`), */
+/* so a caller cannot see an empty board because nothing loaded it.    */
+/* ------------------------------------------------------------------ */
+
+/** `run` once the canvas's tasks and feedback are in memory. */
+function onTasks<A extends unknown[], R>(run: (canvasId: string, ...args: A) => R) {
+  return async (canvasId: string, ...args: A): Promise<R> => {
+    await loadTasks(canvasId)
+    return run(canvasId, ...args)
+  }
+}
+
+/** A canvas's tasks, newest first. */
+export const tasks = onTasks(tasksNow)
+/** A canvas's feedback, newest first. */
+export const feedback = onTasks(feedbackNow)
+/** One of a canvas's tasks, by id. */
+export const task = onTasks((canvasId: string, taskId: string) => tasksNow(canvasId).find((t) => t.id === taskId))
+export const pendingWorkAgents = onTasks(pendingWorkAgentsNow)
+export const nextWork = onTasks(nextWorkNow)
+export const nextWorkPayer = onTasks(nextWorkPayerNow)
+export const setAgentStatus = onTasks(setAgentStatusNow)
+export const startProgressTask = onTasks(startProgressTaskNow)
+export const advanceProgressTask = onTasks(advanceProgressTaskNow)
+export const finishProgressTask = onTasks(finishProgressTaskNow)
+export const addTaskFeedback = onTasks(addTaskFeedbackNow)
+export const openFeedbackFor = onTasks(openFeedbackForNow)
+export const takeFeedbackFor = onTasks(takeFeedbackForNow)
+export const takeResidentFeedbackFor = onTasks(takeResidentFeedbackForNow)
+export const failTaskFeedback = onTasks(failTaskFeedbackNow)
+export const completeTaskFeedback = onTasks(completeTaskFeedbackNow)
+export const retryTaskFeedback = onTasks(retryTaskFeedbackNow)
+export const recordWorkReply = onTasks(recordWorkReplyNow)
+export const hasAnnouncedTask = onTasks(hasAnnouncedTaskNow)
+export const endAgentTasks = onTasks(endAgentTasksNow)
+export const addQueuedCard = onTasks(addQueuedCardNow)
+export const publishQueuedCard = onTasks(publishQueuedCardNow)
+export const planRepoCards = onTasks(planRepoCardsNow)
+export const addRepoCards = onTasks(addRepoCardsNow)
+export const waitingOutsideCards = onTasks(waitingOutsideCardsNow)
+export const outsideCardOf = onTasks(outsideCardOfNow)
+export const takeOutsideRepoCards = onTasks(takeOutsideRepoCardsNow)
+export const handRepoCardsToDoop = onTasks(handRepoCardsToDoopNow)
+export const takeQueuedCardsFor = onTasks(takeQueuedCardsForNow)
+export const advanceCard = onTasks(advanceCardNow)
+export const completeCard = onTasks(completeCardNow)
+export const failCard = onTasks(failCardNow)
+export const stopCard = onTasks(stopCardNow)
+export const retryCard = onTasks(retryCardNow)
+
+/** Wired by server/index.ts: a canvas's tasks are read with its content and let go with it
+ *  (store.keepPerCanvas). */
+export const tasksKeeper = { load: tasksGate, evict: evictTasks }

@@ -11,12 +11,15 @@ import { DesktopHandoff } from './pages/DesktopHandoff'
 import { EditorConnect } from './pages/EditorConnect'
 import { EDITOR_CONNECT_PATH } from '../shared/editorConnect'
 import { CliConnect } from './pages/CliConnect'
-import { CLI_CONNECT_PATH } from '../shared/cliConnect'
+import { CliDevice } from './pages/CliDevice'
+import { CLI_CONNECT_PATH, CLI_DEVICE_PATH } from '../shared/cliConnect'
 import { DesktopSignIn } from './pages/DesktopSignIn'
 import { DesktopConnect } from './pages/DesktopConnect'
 import { DESKTOP_CONNECT_PATH } from '../shared/desktopConnect'
 import { DesktopCodexSetup } from './pages/DesktopCodexSetup'
 import { CODEX_SETUP_PATH } from './lib/codexConnection'
+import { DesktopVibeSetup } from './pages/DesktopVibeSetup'
+import { VIBE_SETUP_PATH } from './lib/vibeConnection'
 import { OAuthConsent } from './pages/OAuthConsent'
 import { DESKTOP_HANDOFF_PATH, DESKTOP_SIGNIN_PATH } from './lib/desktopAuth'
 import { Admin } from './pages/Admin'
@@ -84,6 +87,8 @@ export function App() {
      the page would show its not-found screen. End the impersonation and
      arrive as the admin instead. */
   const canvasId = path.match(/^\/c\/([^/]+)/)?.[1]
+  /* /c/<id>/proto: the prototype player, full page */
+  const prototypeOf = path.match(/^\/c\/([^/]+)\/proto\/?$/)?.[1]
   /* the support chat bubble stays off the editor, where it would cover the
      zoom bar; every other page keeps it */
   useEffect(() => setSupportWidgetVisible(!canvasId), [canvasId])
@@ -174,18 +179,22 @@ export function App() {
 
   /* signed out on a canvas link: the canvas itself, read-only, as long as
      the owner shared it by link (server: guestCanvasRole); a private one
-     refuses the join and lands on the sign-in form below. The prototype
-     player stays behind sign-in. */
-  if (!session && canvasId && !path.includes('/proto') && !signInRequired && !guestAuth)
+     refuses the join and lands on the sign-in form below. Its prototype
+     link plays the same way, as a shared Figma prototype does. */
+  if (!session && canvasId && !signInRequired && !guestAuth)
     return (
       <ShellDragBar>
-        <CanvasPage
-          canvasId={canvasId}
-          key={canvasId}
-          guest
-          onSignUp={() => setGuestAuth('signup')}
-          onSignIn={() => setGuestAuth('signin')}
-        />
+        {prototypeOf ? (
+          <PrototypePage canvasId={prototypeOf} key={prototypeOf} guest />
+        ) : (
+          <CanvasPage
+            canvasId={canvasId}
+            key={canvasId}
+            guest
+            onSignUp={() => setGuestAuth('signup')}
+            onSignIn={() => setGuestAuth('signin')}
+          />
+        )}
       </ShellDragBar>
     )
 
@@ -207,20 +216,22 @@ export function App() {
      session back and reloads. */
   if (path.startsWith('/admin') && (!me || returningToAdmin)) return <div className="auth-page" />
 
-  /* /c/<id>/proto: the prototype player, full page */
-  const prototypeOf = path.match(/^\/c\/([^/]+)\/proto\/?$/)?.[1]
   const screen = prototypeOf ? (
     <PrototypePage canvasId={prototypeOf} key={prototypeOf} />
   ) : canvasId ? (
     <CanvasPage canvasId={canvasId} key={canvasId} />
   ) : path === CODEX_SETUP_PATH ? (
     <DesktopCodexSetup key={route} />
+  ) : path === VIBE_SETUP_PATH ? (
+    <DesktopVibeSetup key={route} />
   ) : path === DESKTOP_HANDOFF_PATH ? (
     <DesktopHandoff />
   ) : path === EDITOR_CONNECT_PATH ? (
     <EditorConnect email={session.user.email} />
   ) : path === CLI_CONNECT_PATH ? (
     <CliConnect email={session.user.email} />
+  ) : path === CLI_DEVICE_PATH ? (
+    <CliDevice email={session.user.email} />
   ) : path === '/oauth/consent' ? (
     <OAuthConsent email={session.user.email} />
   ) : path.startsWith('/admin') ? (

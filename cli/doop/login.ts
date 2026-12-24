@@ -4,12 +4,18 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { hostname } from 'node:os'
 import { createInterface } from 'node:readline/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
 import {
+  CLI_DEVICE_CODE_PATH,
+  CLI_DEVICE_PATH,
+  CLI_DEVICE_TOKEN_PATH,
   CLI_EXCHANGE_PATH,
   CLI_SIGN_OUT_PATH,
   cliConnectURL,
   cliMachineName,
   type CliConnectRequest,
+  type CliDeviceGrant,
+  type CliDeviceTokenError,
 } from '../../shared/cliConnect.ts'
 import { CliError, EXIT } from './errors.ts'
 
@@ -17,8 +23,10 @@ import { CliError, EXIT } from './errors.ts'
  * `doop login` without a key: the person approves this CLI in their browser, and the server
  * hands it an agent key named after this machine (shared/cliConnect.ts has the whole flow).
  * The CLI listens on a port of the loopback address for the browser to come back to; with
- * `--no-browser`, or where it cannot listen, the person pastes the code the page shows. In CI
- * it refuses at once: nobody is there to approve.
+ * `--no-browser`, or where it cannot listen, the person pastes the code the page shows. With
+ * `--device` it listens for nothing: it prints a code to type on the approval page on any
+ * device and polls until the person approves. In CI it refuses at once: nobody is there to
+ * approve.
  * Everything said along the way goes to stderr, so stdout stays the command's answer.
  */
 
@@ -126,19 +134,40 @@ async function pasteCode(): Promise<string> {
   }
 }
 
-async function exchange(server: string, code: string, verifier: string): Promise<SignedIn> {
-  let response: Response
+type Answer = Partial<SignedIn> & Partial<CliDeviceGrant> & { error?: string }
+
+/** POSTs `body` as JSON to `path` on `server`: whether it went through, and whatever JSON came
+ *  back (none from a server from before the route, which answers with its app's page). With
+ *  `timeoutMs`, a request and its answer that take longer are given up as unreachable. */
+async function postJson(
+  server: string,
+  path: string,
+  body: unknown,
+  timeoutMs?: number,
+): Promise<{ ok: boolean; status: number; body: Answer }> {
   try {
-    response = await fetch(`${server}${CLI_EXCHANGE_PATH}`, {
+    const response = await fetch(`${server}${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code, verifier }),
+      body: JSON.stringify(body),
+      ...(timeoutMs !== undefined && { signal: AbortSignal.timeout(timeoutMs) }),
     })
+    const text = await response.text()
+    let parsed: Answer = {}
+    try {
+      parsed = JSON.parse(text) as Answer
+    } catch {
+      /* not JSON: an older server's app page */
+    }
+    return { ok: response.ok, status: response.status, body: parsed }
   } catch (error) {
     throw new CliError(`could not reach ${server}: ${error instanceof Error ? error.message : String(error)}`)
   }
-  const body = (await response.json().catch(() => ({}))) as Partial<SignedIn> & { error?: string }
-  if (response.ok && body.key && body.user) return { key: body.key, user: body.user }
+}
+
+async function exchange(server: string, code: string, verifier: string): Promise<SignedIn> {
+  const { ok, body } = await postJson(server, CLI_EXCHANGE_PATH, { code, verifier })
+  if (ok && body.key && body.user) return { key: body.key, user: body.user }
   /* a server from before this sign-in answers the path with its app's page */
   if (!body.error)
     throw new CliError(
@@ -173,14 +202,18 @@ function listen(): Promise<Server | null> {
   })
 }
 
-export async function browserLogin(server: string, env: NodeJS.ProcessEnv, noBrowser: boolean): Promise<SignedIn> {
-  /* nobody is there to approve in a pipeline, and waiting five minutes for them stalls it */
+/** Nobody is there to approve in a pipeline, and waiting minutes for them stalls it. */
+function refuseInCi(env: NodeJS.ProcessEnv): void {
   if (env.CI)
     throw new CliError(
       'there is nobody to approve a browser sign-in in CI',
       EXIT.auth,
       'make an agent key in Settings → Agent keys and set DOOP_API_KEY, or run `doop login --key <key>`',
     )
+}
+
+export async function browserLogin(server: string, env: NodeJS.ProcessEnv, noBrowser: boolean): Promise<SignedIn> {
+  refuseInCi(env)
   const verifier = randomBytes(32).toString('base64url')
   const request: CliConnectRequest = {
     state: randomBytes(16).toString('hex'),
@@ -189,7 +222,11 @@ export async function browserLogin(server: string, env: NodeJS.ProcessEnv, noBro
   }
   const listener = noBrowser ? null : await listen()
   if (!listener) {
-    if (!noBrowser) say('This machine gave the CLI no port to hear the browser on: paste the code instead.')
+    if (!noBrowser)
+      say(
+        'This machine gave the CLI no port to hear the browser on: paste the code instead ' +
+          '(or run `doop login --device` to approve from any device with nothing to paste).',
+      )
     say(`Open this link on any device, sign in and approve:\n\n  ${cliConnectURL(server, request)}\n`)
     say('Then paste the code it shows here.')
     return exchange(server, await pasteCode(), verifier)
@@ -197,11 +234,80 @@ export async function browserLogin(server: string, env: NodeJS.ProcessEnv, noBro
   try {
     const url = cliConnectURL(server, { ...request, port: (listener.address() as AddressInfo).port })
     say(`Approve the doop CLI in your browser to finish signing in:\n\n  ${url}\n`)
-    say('Waiting for the approval… (no browser on this machine? run `doop login --no-browser`)')
+    say('Waiting for the approval… (no browser on this machine? run `doop login --device`)')
     openBrowser(url, env)
     return await waitForKey(listener, request.state, (code) => exchange(server, code, verifier))
   } finally {
     listener.close()
     listener.closeAllConnections()
   }
+}
+
+/** the longest one poll for the key may take, its answer read included */
+const POLL_TIMEOUT_MS = 20_000
+
+/** Polls for the key until the person approves on the page, as RFC 8628 §3.4 has a device do:
+ *  every `interval` seconds, five more after each `slow_down`, until the grant expires. */
+async function pollForKey(server: string, grant: CliDeviceGrant): Promise<SignedIn> {
+  const deadline = Date.now() + grant.expires_in * 1000
+  let interval = grant.interval
+  while (Date.now() < deadline) {
+    await sleep(interval * 1000)
+    const left = deadline - Date.now()
+    if (left <= 0) break
+    /* a dropped connection, a stalled one or a server mid-deploy is not the end of a ten-minute
+       wait: the next poll may well get through, and the person may be approving right now. A
+       poll never runs past the grant's lifetime, nor long enough to hold up the polls after it */
+    const answer = await postJson(
+      server,
+      CLI_DEVICE_TOKEN_PATH,
+      { device_code: grant.device_code },
+      Math.min(left, POLL_TIMEOUT_MS),
+    ).catch(() => null)
+    if (!answer || answer.status >= 500) continue
+    const { ok, body } = answer
+    if (ok && body.key && body.user) return { key: body.key, user: body.user }
+    const error = body.error as CliDeviceTokenError | undefined
+    if (error === 'authorization_pending') continue
+    if (error === 'slow_down') {
+      interval += 5
+      continue
+    }
+    if (error === 'access_denied')
+      throw new CliError(
+        'the sign-in was cancelled in the browser',
+        EXIT.auth,
+        'run `doop login --device` to start again',
+      )
+    /* before its time is up the server has forgotten the sign-in: it restarted, most likely */
+    if (error === 'expired_token' && Date.now() < deadline - interval * 1000)
+      throw new CliError(
+        `${server} no longer knows this sign-in (it may have restarted)`,
+        EXIT.auth,
+        'run `doop login --device` for a new code',
+      )
+    if (error === 'expired_token') break
+    throw new CliError(body.error ?? `${server} could not finish the sign-in`, EXIT.auth)
+  }
+  throw new CliError('nobody approved the sign-in in time', EXIT.timeout, 'run `doop login --device` for a new code')
+}
+
+/** `doop login --device`: the person approves on any device by typing the code printed here,
+ *  and nothing has to come back to this terminal by hand (shared/cliConnect.ts). */
+export async function deviceLogin(server: string, env: NodeJS.ProcessEnv): Promise<SignedIn> {
+  refuseInCi(env)
+  const { ok, body } = await postJson(server, CLI_DEVICE_CODE_PATH, {
+    name: cliMachineName(hostname().replace(/\.local$/, '')),
+  })
+  const { device_code, user_code, expires_in, interval } = body
+  if (!ok || !device_code || !user_code || !expires_in || !interval)
+    throw new CliError(
+      body.error ?? `${server} has no device sign-in for the CLI`,
+      EXIT.auth,
+      'run `doop login --no-browser` to paste a code instead',
+    )
+  say(`Open this page on any device, sign in and enter the code:\n\n  ${new URL(CLI_DEVICE_PATH, server).href}\n`)
+  say(`  ${user_code}\n`)
+  say(`Waiting for the approval… (the code works for ${Math.round(expires_in / 60)} minutes)`)
+  return pollForKey(server, { device_code, user_code, expires_in, interval })
 }

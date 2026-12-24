@@ -1,15 +1,30 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest'
 import {
+  clampImagePan,
+  coverImageRect,
   croppedBox,
+  cropToShellPatch,
+  cropToStylePatch,
+  cropZoomFactor,
   imageHtml,
   imageResizeMode,
   imageShellBox,
   imageShellSrc,
   imageShellStyle,
+  initialCropImageRect,
   keepsRatio,
+  parseBackgroundSize,
+  parseObjectViewBox,
+  parsePosition,
   pictureBox,
+  resizeCropBox,
+  resizeCropImage,
   resizedImage,
+  sliderToZoom,
+  snapPanToCenter,
+  zoomCropImage,
+  zoomToSlider,
 } from '../src/lib/imageCrop'
 import { resizeFrameRect } from '../src/lib/frameResize'
 
@@ -151,5 +166,206 @@ describe('resizing from the centre', () => {
       width: 200,
       height: 80,
     })
+  })
+})
+
+describe('image position helpers', () => {
+  it('parses CSS object-position and background-position values', () => {
+    expect(parsePosition(undefined)).toEqual({ x: 50, y: 50 })
+    expect(parsePosition('center')).toEqual({ x: 50, y: 50 })
+    expect(parsePosition('left top')).toEqual({ x: 0, y: 0 })
+    expect(parsePosition('top left')).toEqual({ x: 0, y: 0 })
+    expect(parsePosition('right bottom')).toEqual({ x: 100, y: 100 })
+    expect(parsePosition('25% 75%')).toEqual({ x: 25, y: 75 })
+    expect(parsePosition('20%')).toEqual({ x: 20, y: 50 })
+    expect(parsePosition('bottom')).toEqual({ x: 50, y: 100 })
+    expect(parsePosition('right 10% bottom 20%')).toEqual({ x: 90, y: 80 })
+    // Pixel offset converted against box/drawn difference: box=200, drawn=400, -100px => 50%
+    expect(parsePosition('-100px -50px', { width: 200, height: 200 }, { width: 400, height: 300 })).toEqual({
+      x: 50,
+      y: 50,
+    })
+  })
+})
+
+describe('crop mode math & CSS round-trip', () => {
+  const box = { width: 400, height: 300 }
+  const natural = { width: 800, height: 400 } // 2:1 landscape
+
+  it('parses object-view-box inset values', () => {
+    expect(parseObjectViewBox('none')).toBeNull()
+    expect(parseObjectViewBox('inset(0% 0% 0% 0%)')).toBeNull()
+    expect(parseObjectViewBox('inset(10%)')).toEqual({ top: 10, right: 10, bottom: 10, left: 10 })
+    expect(parseObjectViewBox('inset(10% 20%)')).toEqual({ top: 10, right: 20, bottom: 10, left: 20 })
+    expect(parseObjectViewBox('inset(5% 10% 15% 20%)')).toEqual({ top: 5, right: 10, bottom: 15, left: 20 })
+    expect(parseObjectViewBox('inset(50% 0% 50% 0%)')).toBeNull()
+  })
+
+  it('parses background-size values into pixel dimensions', () => {
+    expect(parseBackgroundSize('cover', box, natural)).toEqual({ width: 600, height: 300 })
+    expect(parseBackgroundSize('contain', box, natural)).toEqual({ width: 400, height: 200 })
+    expect(parseBackgroundSize('225% auto', box, natural)).toEqual({ width: 900, height: 450 })
+    expect(parseBackgroundSize('auto 150%', box, natural)).toEqual({ width: 900, height: 450 })
+    expect(parseBackgroundSize('500px 250px', box, natural)).toEqual({ width: 500, height: 250 })
+  })
+
+  it('computes cover rect and clamps pan without exposing gaps', () => {
+    const cover = coverImageRect(box, natural, { x: 50, y: 50 })
+    expect(cover).toEqual({ x: -100, y: 0, width: 600, height: 300 })
+    expect(clampImagePan({ ...cover, x: 50, y: 20 }, { x: 0, y: 0, ...box })).toEqual({
+      x: 0,
+      y: 0,
+      width: 600,
+      height: 300,
+    })
+    expect(clampImagePan({ ...cover, x: -300, y: -20 }, { x: 0, y: 0, ...box })).toEqual({
+      x: -200,
+      y: 0,
+      width: 600,
+      height: 300,
+    })
+  })
+
+  it('round-trips img crop (cover pan only, and zoomed object-view-box)', () => {
+    // Pan-only cover: no object-view-box needed
+    const panned = { x: -150, y: 0, width: 600, height: 300 }
+    const panPatch = cropToStylePatch('img', box, panned, natural)
+    expect(panPatch).toEqual({
+      'object-fit': 'cover',
+      'object-position': '75% 50%',
+      'object-view-box': null,
+    })
+    expect(
+      initialCropImageRect({
+        kind: 'img',
+        box,
+        natural,
+        size: String(panPatch['object-fit']),
+        position: String(panPatch['object-position']),
+      }),
+    ).toEqual(panned)
+
+    // Zoomed crop: object-view-box + fallback object-position
+    const zoomed = { x: -125, y: -75, width: 900, height: 450 }
+    const zoomPatch = cropToStylePatch('img', box, zoomed, natural)
+    expect(zoomPatch['object-fit']).toBe('cover')
+    expect(zoomPatch['object-view-box']).toBe('inset(16.67% 41.67% 16.67% 13.89%)')
+    const reopened = initialCropImageRect({
+      kind: 'img',
+      box,
+      natural,
+      size: String(zoomPatch['object-fit']),
+      position: String(zoomPatch['object-position']),
+      viewBox: String(zoomPatch['object-view-box']),
+    })
+    expect(reopened.x).toBeCloseTo(zoomed.x, 0)
+    expect(reopened.y).toBeCloseTo(zoomed.y, 0)
+    expect(reopened.width).toBeCloseTo(zoomed.width, 0)
+    expect(reopened.height).toBeCloseTo(zoomed.height, 0)
+  })
+
+  it('round-trips background-image crop (cover pan only, and zoomed background-size)', () => {
+    const panned = { x: -50, y: 0, width: 600, height: 300 }
+    const panPatch = cropToStylePatch('background', box, panned, natural)
+    expect(panPatch).toEqual({
+      'background-size': 'cover',
+      'background-position': '25% 50%',
+      'background-repeat': 'no-repeat',
+    })
+
+    const zoomed = { x: -125, y: -75, width: 900, height: 450 }
+    const zoomPatch = cropToStylePatch('background', box, zoomed, natural)
+    expect(zoomPatch).toEqual({
+      'background-size': '225% auto',
+      'background-position': '25% 50%',
+      'background-repeat': 'no-repeat',
+    })
+    const reopened = initialCropImageRect({
+      kind: 'background',
+      box,
+      natural,
+      size: String(zoomPatch['background-size']),
+      repeat: String(zoomPatch['background-repeat']),
+      position: String(zoomPatch['background-position']),
+    })
+    expect(reopened.x).toBeCloseTo(zoomed.x, 1)
+    expect(reopened.y).toBeCloseTo(zoomed.y, 1)
+    expect(reopened.width).toBeCloseTo(zoomed.width, 1)
+    expect(reopened.height).toBeCloseTo(zoomed.height, 1)
+  })
+
+  it('scales image from handles while preserving ratio and covering box', () => {
+    const boxRect = { x: 0, y: 0, ...box }
+    const start = coverImageRect(box, natural)
+    // Pull SE handle outward by 200px: width grows from 600 to 800, height to 400
+    const grown = resizeCropImage('se', start, boxRect, natural, { dx: 200, dy: 0 })
+    expect(grown.width).toBeCloseTo(800, 1)
+    expect(grown.height).toBeCloseTo(400, 1)
+    expect(grown.x).toBeLessThanOrEqual(0)
+    expect(grown.x + grown.width).toBeGreaterThanOrEqual(box.width)
+    // Pulling SE handle inward past cover clamps at minimum cover size (600x300)
+    const shrunk = resizeCropImage('se', grown, boxRect, natural, { dx: -500, dy: 0 })
+    expect(shrunk.width).toBeCloseTo(600, 1)
+    expect(shrunk.height).toBeCloseTo(300, 1)
+  })
+
+  it('crops a standalone image shell box and writes frame + percentage html patch', () => {
+    const frame = { x: 100, y: 50, width: 400, height: 200, rotation: 0, html: shell(PASTED) }
+    const startBox = { x: 0, y: 0, width: 400, height: 200 }
+    const image = { x: 0, y: 0, width: 400, height: 200 }
+    const cropped = resizeCropBox('e', startBox, image, { dx: -100, dy: 0 })
+    expect(cropped).toEqual({ x: 0, y: 0, width: 300, height: 200 })
+
+    const patch = cropToShellPatch(frame, cropped, image)
+    expect(patch.x).toBe(100)
+    expect(patch.y).toBe(50)
+    expect(patch.width).toBe(300)
+    expect(patch.height).toBe(200)
+    const readBack = imageShellBox(patch.html!, { width: 300, height: 200 })
+    expect(readBack).toMatchObject({ left: 0, top: 0, height: 1, fit: 'cover' })
+    expect(readBack?.width).toBeCloseTo(4 / 3, 5)
+
+    // Squished (`object-fit: fill`) standalone image preserves stretched fit when cropped
+    const stretchedPatch = cropToShellPatch(frame, cropped, image, 'fill')
+    expect(imageShellBox(stretchedPatch.html!, { width: 300, height: 200 })).toMatchObject({ fit: 'fill' })
+  })
+
+  it('zooms crop image around the box center and clamps pan', () => {
+    const boxRect = { x: 0, y: 0, ...box }
+    const start = coverImageRect(box, natural, { x: 50, y: 50 })
+    expect(cropZoomFactor(start, box, natural)).toBeCloseTo(1, 4)
+
+    const zoomed = zoomCropImage(start, boxRect, natural, 2)
+    expect(cropZoomFactor(zoomed, box, natural)).toBeCloseTo(2, 4)
+    expect(zoomed.width).toBeCloseTo(1200, 1)
+    expect(zoomed.height).toBeCloseTo(600, 1)
+    // Center of box (200, 150) remains at center of image (0.5, 0.5)
+    expect((200 - zoomed.x) / zoomed.width).toBeCloseTo(0.5, 4)
+    expect((150 - zoomed.y) / zoomed.height).toBeCloseTo(0.5, 4)
+
+    // Zooming below 1 clamps to cover
+    const back = zoomCropImage(zoomed, boxRect, natural, 0.5)
+    expect(cropZoomFactor(back, box, natural)).toBeCloseTo(1, 4)
+  })
+
+  it('snaps a panned picture to the box centre on each axis within tolerance', () => {
+    const box = { x: 0, y: 0, width: 100, height: 100 }
+    // picture centre at (54, 130), box centre at (50, 50): x is within 6, y is not
+    const snap = snapPanToCenter({ x: -96, y: -20, width: 300, height: 300 }, box, 6)
+    expect(snap).toEqual({ image: { x: -100, y: -20, width: 300, height: 300 }, x: true, y: false })
+    // an axis the picture only just covers has nowhere to go, so it draws no line
+    expect(snapPanToCenter({ x: -96, y: 0, width: 300, height: 100 }, box, 6)).toMatchObject({ x: true, y: false })
+    expect(snapPanToCenter({ x: -96, y: -20, width: 300, height: 300 }, box, -1)).toMatchObject({ x: false, y: false })
+  })
+
+  it('maps the zoom slider logarithmically over the whole range the handles zoom', () => {
+    expect(zoomToSlider(1)).toBe(0)
+    expect(zoomToSlider(5)).toBeLessThan(1)
+    expect(zoomToSlider(20)).toBe(1)
+    expect(zoomToSlider(40)).toBe(1)
+    expect(sliderToZoom(0)).toBe(1)
+    expect(sliderToZoom(1)).toBeCloseTo(20)
+    expect(sliderToZoom(zoomToSlider(8))).toBeCloseTo(8)
+    expect(sliderToZoom(zoomToSlider(1.15))).toBeCloseTo(1.15)
   })
 })

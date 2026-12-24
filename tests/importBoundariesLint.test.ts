@@ -1,20 +1,14 @@
-import { spawnSync } from 'node:child_process'
-import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { rm, symlink } from 'node:fs/promises'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
-import ts from 'typescript'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { type Diagnostic, lint, scratchRepo } from './lintHarness.ts'
 
 /**
  * The layer-boundary rule (scripts/lint-import-boundaries.mjs), run the way `bun run lint` runs
  * it: this repo's .oxlintrc.json and oxlint, over probe files laid out like the repo in a scratch
- * directory. It runs through oxlint rather than on its own because JS plugins are an alpha oxlint
- * API: an upgrade that stopped loading or calling the rule would otherwise pass lint in silence.
- * The probes import files that need not exist; the rule only resolves paths.
+ * directory (tests/lintHarness.ts says why). The probes import files that need not exist; the rule
+ * only resolves paths.
  */
-
-const root = fileURLToPath(new URL('../', import.meta.url))
 
 /** probe file -> its source -> how many imports the rule reports in it */
 const PROBES: [string, string, number][] = [
@@ -45,54 +39,21 @@ const PROBES: [string, string, number][] = [
   ['scripts/tool.ts', "import { db } from '../server/db/index.ts'", 0],
 ]
 
-interface Diagnostic {
-  code: string
-  filename: string
-  message: string
-}
-
 /** The rule's reports for the probes, oxlint run from `cwd`. */
-function lint(cwd: string): Diagnostic[] {
-  const oxlint = path.join(root, 'node_modules/oxlint/bin/oxlint')
-  const run = spawnSync(process.execPath, [oxlint, '-c', '.oxlintrc.json', '-f', 'json', '.'], {
-    cwd,
-    encoding: 'utf8',
-  })
-  if (!run.stdout) throw new Error(`oxlint printed nothing: ${run.stderr}`)
-  return (JSON.parse(run.stdout) as { diagnostics: Diagnostic[] }).diagnostics
-    .filter((d) => d.code === 'boundaries(layers)')
-    .map((d) => ({ ...d, filename: d.filename.split(path.sep).join('/') }))
-}
+const boundaries = (cwd: string) => lint(cwd).filter((d) => d.code === 'boundaries(layers)')
 
 let scratch = ''
 let diagnostics: Diagnostic[] = []
 let linkedDiagnostics: Diagnostic[] = []
 
 beforeAll(async () => {
-  scratch = await mkdtemp(path.join(tmpdir(), 'doop-import-boundaries-'))
+  scratch = await scratchRepo(PROBES)
   const dir = path.join(scratch, 'repo')
-  await mkdir(path.join(dir, 'scripts'), { recursive: true })
-  /* the repo's own config, minus what needs the real project: type-aware rules want its
-     tsconfig, and the schema path its node_modules. The file carries comments, which oxlint
-     accepts and JSON.parse does not, so TypeScript's config reader parses it. */
-  const configPath = path.join(root, '.oxlintrc.json')
-  const parsed = ts.parseConfigFileTextToJson(configPath, await readFile(configPath, 'utf8'))
-  if (parsed.error) throw new Error(ts.flattenDiagnosticMessageText(parsed.error.messageText, '\n'))
-  const { $schema: _schema, options: _options, ...config } = parsed.config as Record<string, unknown>
-  await writeFile(path.join(dir, '.oxlintrc.json'), JSON.stringify(config))
-  await copyFile(
-    path.join(root, 'scripts/lint-import-boundaries.mjs'),
-    path.join(dir, 'scripts/lint-import-boundaries.mjs'),
-  )
-  for (const [file, source] of PROBES) {
-    await mkdir(path.join(dir, path.dirname(file)), { recursive: true })
-    await writeFile(path.join(dir, file), `${source}\n`)
-  }
-  diagnostics = lint(dir)
+  diagnostics = boundaries(dir)
   /* the same checkout opened through a link (a junction on Windows, which needs no rights) */
   const linked = path.join(scratch, 'linked')
   await symlink(dir, linked, 'junction')
-  linkedDiagnostics = lint(linked)
+  linkedDiagnostics = boundaries(linked)
 }, 60_000)
 
 afterAll(async () => {

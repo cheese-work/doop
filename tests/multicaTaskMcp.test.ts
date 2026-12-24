@@ -9,6 +9,7 @@ import type { Canvas } from '../shared/types.ts'
 
 vi.mock('../server/db/persist.ts', () => ({
   saveTask: () => {},
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   saveFeedback: () => {},
   saveActivity: () => {},
   saveFrame: () => {},
@@ -17,6 +18,7 @@ vi.mock('../server/db/persist.ts', () => ({
   saveCanvas: () => {},
 }))
 vi.mock('../server/resident.ts', () => ({ onFeedback: () => {} }))
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 
 const OWNER_ID = 'owner-1'
 const RUN = '01a1d675-3408-7b02-9816-b361c7e895fc'
@@ -50,7 +52,7 @@ it('a set_status task stores the Multica task id the call carried', async () => 
       name: 'set_status',
       arguments: { canvas_id: 'c1', status: 'Sketching', agent_name: 'Ana' },
     })
-    const task = actions.getTasks('c1').find((t) => t.agentName === 'Ana')
+    const task = (await actions.tasks('c1')).find((t) => t.agentName === 'Ana')
     expect(task?.multicaTaskId).toBe(RUN)
   } finally {
     await close()
@@ -78,7 +80,7 @@ it('an inferred task stores it too', async () => {
       arguments: { canvas_id: 'c1', name: 'Hero', html: '<p>x</p>', agent_name: 'Bo' },
     })
     expect(frame).toHaveBeenCalled()
-    const task = actions.getTasks('c1').find((t) => t.agentName === 'Bo')
+    const task = (await actions.tasks('c1')).find((t) => t.agentName === 'Bo')
     expect(task?.auto).toBe(true)
     expect(task?.multicaTaskId).toBe(RUN)
   } finally {
@@ -97,7 +99,7 @@ it('a call without a valid id stores none', async () => {
         name: 'set_status',
         arguments: { canvas_id: 'c1', status: `Work ${agent}`, agent_name: agent },
       })
-      expect(actions.getTasks('c1').find((t) => t.agentName === agent)?.multicaTaskId).toBeUndefined()
+      expect((await actions.tasks('c1')).find((t) => t.agentName === agent)?.multicaTaskId).toBeUndefined()
     } finally {
       await close()
     }

@@ -146,6 +146,9 @@ const STALE_GRACE_MS = 400
 const HTML_SAVE_DELAY_MS = 700
 /* the corner radius slider's span; a typed value may go past it */
 const RADIUS_SLIDE = [0, 100] as const
+/* One array for "none": a selector must answer the same reference for the same state
+ * (zustand 5 reads it through useSyncExternalStore), and a fresh `[]` each call never settles. */
+const NO_TOKENS: DesignToken[] = []
 
 type Tab = 'design' | 'html'
 
@@ -455,8 +458,7 @@ export function ElementPanel({
                 />
               </PropertyScrubContext.Provider>
             ) : standIn ? (
-              /* React 18 does not know `inert`, so it goes on by hand */
-              <div aria-busy="true" ref={(el) => el?.setAttribute('inert', '')}>
+              <div aria-busy="true" inert>
                 <DesignTab
                   key={`${standIn.frameId}:${standIn.selector}`}
                   frame={frame}
@@ -864,7 +866,7 @@ function useTokenFields<T extends PaintInfo>(
   selection: T[],
   apply: (patch: (info: T) => StylePatch) => void,
 ) {
-  const tokens = useStore((state) => state.canvas?.tokens ?? [])
+  const tokens = useStore((state) => state.canvas?.tokens ?? NO_TOKENS)
   const bound = (property: string) =>
     commonValue(selection, (info) =>
       boundToken(info.vector ? { inline: { ...info.inline, ...info.vector.inline } } : info, property, tokens),

@@ -160,9 +160,15 @@ export function startStallWatchdog(options: StallWatchdogOptions = {}): StallWat
       end(registry, operation)
       const took = Date.now() - operation.startedAt
       if (stopped || !slowMs || took < slowMs || operation.quiet) return
-      console.log(
-        `[slow-op] ${labelOf(operation)} took ${took} ms (${Math.round(operation.parsedBytes / 1024)} KB parsed in ${Math.round(operation.parseMs)} ms; worst event-loop delay meanwhile ${Math.round(worstDelaySince(operation.startedAt))} ms)`,
-      )
+      /* on the next round of timers, not now: an operation that ends in the turn a block
+         ends in (everything that waited on it does) is here before the delay monitor's
+         own timer has measured that block, and would be filed with the delay before it */
+      setTimeout(() => {
+        if (stopped) return
+        console.log(
+          `[slow-op] ${labelOf(operation)} took ${took} ms (${Math.round(operation.parsedBytes / 1024)} KB parsed in ${Math.round(operation.parseMs)} ms; worst event-loop delay meanwhile ${Math.round(worstDelaySince(operation.startedAt))} ms)`,
+        )
+      }, 0)
     },
   })
 

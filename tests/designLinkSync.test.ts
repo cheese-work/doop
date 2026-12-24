@@ -40,7 +40,7 @@ const CONFIG = { apiUrl: 'https://multica.test', token: 'tok', workspaceId: 'ws-
 
 beforeEach(() => {
   resetDesignLinkFreshness()
-  for (const canvas of store.allCanvases()) store.deleteCanvas(systemContext(), canvas.id)
+  for (const canvas of [...store.canvases.values()]) store.deleteCanvas(systemContext(), canvas.id)
 })
 
 function twoPages() {

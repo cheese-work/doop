@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { posthog } from '../lib/posthog'
 import { navigate } from '../App'
 import { cn } from '@/lib/utils'
@@ -7,7 +7,14 @@ import { EffortSlider } from './ConnectionTable'
 import { DoopMark } from './Logo'
 import { useAgentModels } from './ModelAccount'
 import { useAgentRunners, useRunnerPick } from '../lib/runnerPick'
-import { resolveRunnerPick, type AgentRunner, type RunnerOption, type RunnerProvider } from '../../shared/agentRunner'
+import {
+  resolveRunnerPick,
+  runnerEfforts,
+  type AgentRunner,
+  type RunnerOption,
+  type RunnerProvider,
+} from '../../shared/agentRunner'
+import { isLocalProvider } from '../../shared/localAgent'
 import { useT, type PlainMessageKey } from '@/lib/i18n'
 import {
   DropdownMenu,
@@ -24,6 +31,7 @@ import { MenuButton } from './ui/menu-button'
 /* the brand mark each connection's models wear in the picker */
 const PROVIDER_MARK: Partial<Record<RunnerProvider, Brand>> = {
   'claude-local': 'claude',
+  'opencode-local': 'opencode',
   'anthropic-key': 'claude',
   chatgpt: 'openai',
   'openai-key': 'openai',
@@ -32,6 +40,8 @@ const PROVIDER_MARK: Partial<Record<RunnerProvider, Brand>> = {
   'deepseek-key': 'deepseek',
   'kimi-key': 'kimi',
   'kimi-code': 'kimi',
+  'mistral-key': 'mistral',
+  'mistral-sub': 'mistral',
 }
 
 /* the effort ids stay as sent to the server; only their names are translated */
@@ -79,21 +89,35 @@ export function ModelPicker({ disabled = false }: { disabled?: boolean }) {
   const resolved = resolveRunnerPick(runners, stored)
   /* the picked account's live catalog, asked for once the menu opens; the
      other connections show their curated menus */
-  const liveKind = resolved && resolved.runner.provider !== 'claude-local' ? resolved.runner.provider : undefined
+  const liveKind = resolved && !isLocalProvider(resolved.runner.provider) ? resolved.runner.provider : undefined
   const catalog = useAgentModels(liveKind, open)
+  /* The live catalog is also the metadata used when the composer submits a
+     task. Keep that external store current when a model's efforts change. */
+  useEffect(() => {
+    if (liveKind !== 'mistral-sub' || !catalog?.live) return
+    useRunnerPick.setState((state) =>
+      state.runners
+        ? {
+            runners: {
+              ...state.runners,
+              runners: state.runners.runners.map((runner) =>
+                runner.provider === liveKind ? { ...runner, models: catalog.models } : runner,
+              ),
+            },
+          }
+        : state,
+    )
+  }, [liveKind, catalog])
   const modelsOf = (runner: AgentRunner): RunnerOption[] =>
     runner.provider === liveKind && catalog?.live ? catalog.models : runner.models
 
   const label = resolved ? modelName(modelsOf(resolved.runner), resolved.pick.model ?? '') : 'Doop Agent'
   const mark = resolved ? PROVIDER_MARK[resolved.runner.provider] : undefined
   /* the effort reads after the model, lighter, as in Settings */
+  const efforts = resolved ? runnerEfforts(resolved.runner, resolved.pick.model ?? resolved.runner.model) : undefined
   const effortId = resolved?.pick.effort
   const effortKey = effortId ? EFFORT_NAMES[effortId] : undefined
-  const effortLabel = effortId
-    ? effortKey
-      ? t(effortKey)
-      : resolved?.runner.efforts?.find((e) => e.id === effortId)?.name
-    : undefined
+  const effortLabel = effortId ? (effortKey ? t(effortKey) : efforts?.find((e) => e.id === effortId)?.name) : undefined
 
   function choose(runner: AgentRunner, model: string) {
     const effort = resolved?.runner.provider === runner.provider ? resolved.pick.effort : runner.effort
@@ -157,11 +181,11 @@ export function ModelPicker({ disabled = false }: { disabled?: boolean }) {
             {catalog?.error && liveKind && (
               <DropdownMenuCaption className="pb-2 text-ink-faint">{catalog.error}</DropdownMenuCaption>
             )}
-            {resolved?.runner.efforts && (
+            {resolved && !!efforts?.length && (
               <>
                 <DropdownMenuSeparator />
                 <EffortSlider
-                  efforts={resolved.runner.efforts.map((e) => {
+                  efforts={efforts.map((e) => {
                     const name = EFFORT_NAMES[e.id]
                     const blurb = effortBlurbs[e.id]
                     return {

@@ -144,3 +144,113 @@ it('says so with nothing connected, and carries no pick', async () => {
   expect(document.body.textContent).toContain('Nothing connected yet')
   expect(document.body.textContent).toContain('Connect a model…')
 })
+
+it('switches effort choices with the composer model, including none', async () => {
+  mocks.runners.mockResolvedValue({
+    default: 'mistral-sub',
+    runners: [
+      {
+        provider: 'mistral-sub',
+        name: 'Le Chat',
+        model: 'large',
+        effort: 'medium',
+        models: [
+          { id: 'large', name: 'Large', blurb: '', efforts: ['low', 'medium', 'high'] },
+          { id: 'text', name: 'Text model', blurb: '', efforts: ['none', 'high'] },
+          { id: 'plain', name: 'Plain model', blurb: '', efforts: [] },
+        ],
+        efforts: [
+          { id: 'low', name: 'Low', blurb: '' },
+          { id: 'medium', name: 'Medium', blurb: '' },
+          { id: 'high', name: 'High', blurb: '' },
+        ],
+      },
+    ],
+  })
+  await act(async () => root.render(<ModelPicker />))
+  await settle()
+  await open()
+  await pickItem('Text model')
+  expect(currentRunnerPick()).toEqual({ provider: 'mistral-sub', model: 'text', effort: 'high' })
+  await open()
+  const slider = document.querySelector<HTMLInputElement>('input[type="range"][aria-label="Reasoning effort"]')!
+  expect(slider.max).toBe('1')
+  expect(slider.getAttribute('aria-valuetext')).toBe('High')
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    setter.call(slider, '0')
+    slider.dispatchEvent(new Event('input', { bubbles: true }))
+    slider.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await act(async () => slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })))
+  expect(currentRunnerPick()).toEqual({ provider: 'mistral-sub', model: 'text', effort: 'none' })
+  await pickItem('Plain model')
+  expect(currentRunnerPick()).toEqual({ provider: 'mistral-sub', model: 'plain' })
+  await open()
+  expect(document.querySelector('input[type="range"][aria-label="Reasoning effort"]')).toBeNull()
+})
+
+it('uses a refreshed catalog’s effort metadata for newly listed models and submitted picks', async () => {
+  mocks.runners.mockResolvedValue({
+    default: 'mistral-sub',
+    runners: [
+      {
+        provider: 'mistral-sub',
+        name: 'Le Chat',
+        model: 'large',
+        effort: 'medium',
+        models: [{ id: 'large', name: 'Large', blurb: '', efforts: ['low', 'medium', 'high'] }],
+        efforts: [{ id: 'medium', name: 'Medium', blurb: '' }],
+      },
+    ],
+  })
+  mocks.models.mockResolvedValue({
+    live: true,
+    models: [
+      { id: 'large', name: 'Large', blurb: '', efforts: ['low', 'medium', 'high'] },
+      { id: 'new-model', name: 'New model', blurb: '', efforts: ['none'] },
+    ],
+  })
+  await act(async () => root.render(<ModelPicker />))
+  await settle()
+  await open()
+  await settle()
+  await pickItem('New model')
+  expect(currentRunnerPick()).toEqual({ provider: 'mistral-sub', model: 'new-model', effort: 'none' })
+  await open()
+  const slider = document.querySelector<HTMLInputElement>('input[type="range"][aria-label="Reasoning effort"]')!
+  expect(slider.max).toBe('0')
+  expect(slider.getAttribute('aria-valuetext')).toBe('None')
+})
+
+it('ignores a previous sign-in’s pending catalog after reconnection', async () => {
+  const { useStore } = await import('../src/lib/store')
+  const runner = {
+    provider: 'mistral-sub',
+    name: 'Le Chat',
+    model: 'large',
+    models: [{ id: 'large', name: 'Large', blurb: '' }],
+  }
+  mocks.runners.mockResolvedValue({ default: 'mistral-sub', runners: [runner] })
+  let finishOld!: (value: unknown) => void
+  mocks.models
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishOld = resolve
+      }),
+    )
+    .mockResolvedValue({
+      live: true,
+      models: [{ id: 'new-account', name: 'New account model', blurb: '', efforts: ['none'] }],
+    })
+  await act(async () => root.render(<ModelPicker />))
+  await settle()
+  await open()
+  expect(mocks.models).toHaveBeenCalledOnce()
+  await act(async () => useStore.setState((state) => ({ allowanceVersion: state.allowanceVersion + 1 })))
+  await settle()
+  expect(mocks.models).toHaveBeenCalledTimes(2)
+  await act(async () => finishOld({ live: true, models: [{ id: 'old-account', name: 'Old model', blurb: '' }] }))
+  expect(useRunnerPick.getState().runners?.runners[0]?.models.map((m) => m.id)).toEqual(['new-account'])
+  expect(radio('Old model')).toBeUndefined()
+})

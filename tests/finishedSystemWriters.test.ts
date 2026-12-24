@@ -33,7 +33,7 @@ const propagation = await import('../server/propagation.ts')
 const { createComponentFromHtml } = await import('../server/componentActions.ts')
 const { store, FrameLockedError } = await import('../server/store.ts')
 const { PageFinishedError } = await import('../server/pageState.ts')
-const { setLockOwners, systemContext } = await import('../server/writePolicy.ts')
+const { setLockOwners } = await import('../server/writePolicy.ts')
 
 const human: Actor = { name: 'Kevin', kind: 'user', color: '#2743ee' }
 setLockOwners(['kevin-id'])
@@ -199,13 +199,10 @@ describe('element id backfill', () => {
     actions.hydrateLogs({
       tasks: new Map(),
       feedback: new Map(),
-      comments: new Map([
-        [s.canvasId, [comment('k-open', open.id, s.canvasId), comment('k-done', done.id, s.canvasId)]],
-      ]),
-      activity: new Map(),
       decisions: new Map(),
       proposals: new Map(),
     })
+    actions.setComments(s.canvasId, [comment('k-open', open.id, s.canvasId), comment('k-done', done.id, s.canvasId)])
     const before = snap(done.id)
     const counts = await actions.backfillElementIds(
       new Map([
@@ -218,35 +215,5 @@ describe('element id backfill', () => {
     expect((await actions.findComment('k-done'))!.elementId).toBeUndefined()
     expect((await actions.findComment('k-open'))!.elementId).toMatch(/^[a-z0-9]{6}$/)
     expect(store.getFrame(open.id)!.html).toContain('data-doop-id')
-  })
-})
-
-describe('heal from main', () => {
-  it('writes no frame on a Finished page', async () => {
-    const s = setup()
-    const def = createComponentFromHtml(
-      s.canvasId,
-      { name: 'Btn', html: '<button class="b">Buy</button>' },
-      human,
-    ).component
-    const main = store.getFrame(def.mainFrameId!)!
-    /* the main moves to the Finished page; the definition goes hollow, as a boot after a lost write loads it */
-    store.updateFrame(systemContext(), main.id, { pageId: 'fin' }, 'Kevin', { annotation: true })
-    s.finish()
-    const filled = store.getComponents(s.canvasId).find((d) => d.id === def.id)!
-    store.saveComponent(s.canvasId, {
-      ...filled,
-      template: '',
-      css: '',
-      rawCss: '',
-      props: [],
-      slots: [],
-      rev: 0,
-      mainFrameId: null,
-      history: [],
-    })
-    const before = snap(main.id)
-    await actions.healHollowComponents()
-    expect(snap(main.id)).toEqual(before)
   })
 })

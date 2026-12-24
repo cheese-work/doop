@@ -20,6 +20,7 @@ type Fixture = {
   mountStage: (prototypeMode: boolean) => void
   selectFrame: (id: string | null) => void
   pickElement: (el: { frameId: string; selector: string } | null) => void
+  setViewport: (viewport: { x: number; y: number; zoom: number }) => void
 }
 
 const doc = (body: string) =>
@@ -553,6 +554,116 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     expect(cancelNode.right).toBeLessThanOrEqual(primarySpot!.left + 1)
   })
 
+  /* a screen taller than the player sits in the player's scroller, and a
+     document a little longer than its frame scrolls first: a real gesture
+     stays with that document once it starts there, so what it leaves over has
+     to be handed on, or the screen stops a few px down */
+  it('scrolls a tall screen on with the wheel its own document has no use for', async () => {
+    /* 2140px of content in a 2000px frame; the list keeps its scroll to itself */
+    const tall: Canvas = {
+      ...CANVAS,
+      frames: [
+        {
+          ...frame(
+            'home',
+            `<button>Top</button>
+             <div id="list" style="height:200px;overflow-y:auto;overscroll-behavior:contain"><div style="height:260px"></div></div>
+             <div style="height:1840px"></div>`,
+          ),
+          height: 2000,
+        },
+      ],
+    }
+    const scrolled = () => page.$eval('[data-proto-screen="home"]', (el) => el.scrollTop)
+    const relayed = () =>
+      page.evaluate(() => (window as unknown as Fixture).messages.filter((m) => m.type === 'doop:proto-wheel').length)
+    try {
+      await page.evaluate(() => localStorage.setItem('doop:proto-scaling', 'actual'))
+      await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), tall)
+      await page.evaluate(() => (window as unknown as Fixture).play('home'))
+      const home = await screen('home')
+      const overflow = await home.evaluate(() => document.documentElement.scrollHeight - innerHeight)
+      expect(overflow).toBe(100)
+      /* below the list, on the page itself */
+      await page.mouse.move(500, BAR + 400)
+      /* the relay is on a moment after the HTML lands; until then the browser
+         chains the wheel itself. The document takes what it can first, and a
+         relayed wheel then moves the screen by its own distance, once (not
+         again by the browser's chaining) */
+      for (let attempt = 0; ; attempt++) {
+        if (attempt === 40) throw new Error('no wheel was handed to the player')
+        const [before, count] = [await scrolled(), await relayed()]
+        await page.mouse.wheel({ deltaY: 60 })
+        await sleep(50)
+        if ((await relayed()) === count) continue
+        expect((await relayed()) - count).toBe(1)
+        expect(await home.evaluate(() => scrollY)).toBe(overflow)
+        expect((await scrolled()) - before).toBe(60)
+        break
+      }
+
+      /* over the contained list, at its end and past it: nothing is handed on */
+      await page.evaluate(() => document.querySelector('[data-proto-screen="home"]')!.scrollTo(0, 0))
+      await page.mouse.move(500, BAR + 60 + 100 - overflow)
+      const [before, count] = [await scrolled(), await relayed()]
+      for (let turn = 0; turn < 4; turn++) {
+        await page.mouse.wheel({ deltaY: 60 })
+        await sleep(50)
+      }
+      expect(await home.$eval('#list', (el) => el.scrollTop)).toBe(60)
+      expect(await relayed()).toBe(count)
+      expect(await scrolled()).toBe(before)
+    } finally {
+      await page.evaluate(() => localStorage.removeItem('doop:proto-scaling'))
+    }
+  })
+
+  it("steps the prototype with a mouse's Back button and leaves the browser's history alone", async () => {
+    /* presenting over the editor: the history behind the player is the app's
+       (in the desktop shell, the tab opened before), not the prototype's */
+    await page.evaluate(() => {
+      history.pushState({}, '', '#opened')
+      history.pushState({}, '', '#later')
+      history.back()
+    })
+    await page.waitForFunction(() => location.hash === '#opened')
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), CANVAS)
+    await page.evaluate(() => (window as unknown as Fixture).play('home'))
+
+    /* over the screen, where its own document hears the button */
+    await clickUntil(await screen('home'), '#go', async () => (await current()) === 'DETAIL')
+    await screen('detail')
+    await page.waitForFunction(() => !document.querySelector('iframe[data-doop-proto-frame="home"]'))
+    for (let attempt = 0; (await current()) !== 'HOME'; attempt++) {
+      if (attempt === 40) throw new Error('the Back button never stepped the prototype')
+      await page.mouse.click(500, BAR + 300, { button: 'back' })
+      await sleep(50)
+    }
+    expect(await page.evaluate(() => location.hash)).toBe('#opened')
+
+    await clickUntil(await screen('home'), '#go', async () => (await current()) === 'DETAIL')
+    await page.waitForFunction(() => !document.querySelector('iframe[data-doop-proto-frame="home"]'))
+    /* the step travels on the runtime's private port: a design's own script
+       cannot ask for one */
+    await (
+      await screen('detail')
+    ).evaluate(() => parent.postMessage({ type: 'doop:proto-step', direction: 'back' }, '*'))
+    await (await screen('detail')).evaluate(() => parent.postMessage({ event: 'side-button', direction: 'back' }, '*'))
+    await sleep(150)
+    expect(await current()).toBe('DETAIL')
+
+    /* over the player's own bar */
+    await page.mouse.click(500, BAR / 2, { button: 'back' })
+    await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'HOME')
+
+    /* on the first screen there is nowhere to go, and Forward has no step */
+    await page.mouse.click(500, BAR / 2, { button: 'back' })
+    await page.mouse.click(500, BAR / 2, { button: 'forward' })
+    await sleep(100)
+    expect(await current()).toBe('HOME')
+    expect(await page.evaluate(() => location.hash)).toBe('#opened')
+  })
+
   it('keeps interactions inert in a frame the editor drives', async () => {
     await page.evaluate(() => (window as unknown as Fixture).addRawFrame())
     const handle = await page.waitForSelector('iframe#raw')
@@ -851,6 +962,31 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       expect(await page.$$('[data-proto-anchor-preview]')).toHaveLength(1)
     })
 
+    /* the preview's label and the connect handle are sized in screen px
+       through --zoom, so they keep their size at any zoom without a render */
+    it('keeps the anchor preview label and the connect handle at their screen size at 25%, 100% and 400%', async () => {
+      await page.evaluate(() => (window as unknown as Fixture).mountStage(true))
+      await page.waitForSelector('iframe[data-doop-frame]')
+      await page.evaluate(() => (window as unknown as Fixture).pickElement({ frameId: 'home', selector: '#drop' }))
+      await page.waitForSelector('[data-proto-handle]')
+      const labels: number[] = []
+      for (const zoom of [0.25, 1, 4]) {
+        await page.evaluate((zoom) => (window as unknown as Fixture).setViewport({ x: 40, y: 40, zoom }), zoom)
+        await nextFrames(page)
+        const preview = await box('[data-proto-anchor-preview="dropmenu"]')
+        const handle = await box('[data-proto-handle]')
+        labels.push((await box('[data-proto-anchor-preview="dropmenu"] > span')).height)
+        expect(preview.width).toBeCloseTo(160 * zoom, 0)
+        expect(handle.width).toBeCloseTo(14, 0)
+        expect(handle.height).toBeCloseTo(14, 0)
+        /* centred on #drop's right edge, half way down it (160 and 30 world px
+           from the frame's corner); the preview's box starts 64 below that corner */
+        expect(Math.abs(handle.left + 7 - preview.left - 160 * zoom)).toBeLessThan(1 + zoom)
+        expect(Math.abs(handle.top + 7 - preview.top - (30 - 64) * zoom)).toBeLessThan(1 + zoom)
+      }
+      expect(Math.max(...labels) - Math.min(...labels)).toBeLessThan(0.5)
+    })
+
     it('opens an overlay with no settings centred over a scrim that closes it, as before', async () => {
       const home = await screen('home')
       await clickUntil(home, '#modal', async () => !!(await page.$('[data-proto-overlay="dropmenu"]')))
@@ -911,6 +1047,27 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       await walk('forward', 'DETAIL')
       await walk('forward', 'HOME')
       expect(await page.$eval('[aria-label="Back"]', (el) => (el as HTMLButtonElement).disabled)).toBe(false)
+    })
+
+    it("goes back with a mouse's Back button after Restart in the desktop app, where the screens are still behind", async () => {
+      await page.evaluate(() => {
+        ;(window as unknown as { __DOOP_DESKTOP__: string }).__DOOP_DESKTOP__ = '1.0.0'
+      })
+      const home = await start(true)
+      await clickUntil(home, '#go', async () => (await current()) === 'DETAIL')
+      await clickUntil(await screen('detail'), '#again', async () => (await current()) === 'HOME')
+      await page.click('[aria-label="Restart prototype"]')
+      await page.waitForSelector('[aria-label="Back"]:disabled')
+      await page.mouse.click(500, BAR / 2, { button: 'back' })
+      await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'DETAIL')
+      /* and on the first screen it stays: Back there would switch tabs */
+      await page.mouse.click(500, BAR / 2, { button: 'back' })
+      await page.waitForFunction(() => document.querySelector('[data-proto-current]')?.textContent === 'HOME')
+      const path = await page.evaluate(() => location.href)
+      await page.mouse.click(500, BAR / 2, { button: 'back' })
+      await sleep(150)
+      expect(await page.evaluate(() => location.href)).toBe(path)
+      expect(await current()).toBe('HOME')
     })
 
     it('reverts a press navigation released on the outgoing screen', async () => {
@@ -1746,6 +1903,36 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
         ),
       )
       expect(await shown()).toEqual([true, true])
+    })
+
+    it('hands the keys to the screen stepped to when the step is pressed as the last screen appears', async () => {
+      await page.evaluate((canvas) => {
+        const w = window as unknown as Fixture
+        w.seed(canvas)
+        w.play('home')
+      }, CANVAS)
+      await screen('home')
+      await page.click('[aria-label="Next frame"]')
+      await page.waitForFunction(() => document.activeElement?.matches('iframe[data-doop-proto-frame="detail"]'))
+      /* Previous is pressed in the turn MENU is put on screen, which is before
+         the player has switched MENU on: a mutation observer answers the render
+         that shows it, ahead of that render's effects. MENU's switch then ran
+         as the screen being left and took the step's hand-off with it, so no
+         screen took the keys. */
+      await page.evaluate(() => {
+        const stage = document.querySelector('[data-proto-stage]')!
+        const shown = new MutationObserver(() => {
+          if (document.querySelector('[data-proto-screen="menu"]')?.getAttribute('data-proto-role') !== 'still') return
+          shown.disconnect()
+          document.querySelector<HTMLElement>('[aria-label="Previous frame"]')!.click()
+          document.body.setAttribute('data-stepped-back', '')
+        })
+        shown.observe(stage, { subtree: true, attributes: true, attributeFilter: ['data-proto-role'] })
+      })
+      await page.click('[aria-label="Next frame"]')
+      await page.waitForSelector('body[data-stepped-back]')
+      await page.waitForFunction(() => document.querySelector('[data-proto-count]')?.textContent === '2 / 3')
+      await page.waitForFunction(() => document.activeElement?.matches('iframe[data-doop-proto-frame="detail"]'))
     })
 
     it('pins a comment to the element clicked in comment mode, without playing it', async () => {

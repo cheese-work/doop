@@ -8,6 +8,7 @@ import { MenuButton } from '@/components/ui/menu-button'
 import { Pressable } from '@/components/ui/pressable'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { Slider } from '@/components/ui/slider'
 import { StepSlider } from '@/components/ui/step-slider'
 import { Toolbar, ToolbarControl, ToolbarDot } from '@/components/ui/toolbar'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -314,6 +315,14 @@ function StepSliderDemo() {
 }
 
 export const StepSliders: Story = { name: 'StepSlider', render: () => <StepSliderDemo /> }
+
+/* a continuous value along a track: the crop bar's zoom */
+function SliderDemo() {
+  const [share, setShare] = useState(0.3)
+  return <Slider label="Zoom" valueText={`${Math.round(share * 100)}%`} value={share} onValueChange={setShare} />
+}
+
+export const Sliders: Story = { name: 'Slider', render: () => <SliderDemo /> }
 
 /** The canvas editor's floating toolbar. `vertical` is the 40px column pinned
  *  to the editor's sides (and the automation editor's collapsed Runs panel);

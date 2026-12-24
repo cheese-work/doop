@@ -20,11 +20,11 @@ const fields = {
   /** the stacking order the Layers panel sets */
   z: finite,
 }
-const coerced = { hidden: z.unknown(), locked: z.unknown() }
+const coerced = { hidden: z.unknown().optional(), locked: z.unknown().optional() }
 
 /** A field a new frame may leave out, or send as null (a NaN arrives as null): the store
  *  gives it its default, as it always has. */
-const orDefault = <Field extends z.ZodTypeAny>(field: Field) => field.nullish().transform((value) => value ?? undefined)
+const orDefault = <Field extends z.ZodType>(field: Field) => field.nullish().transform((value) => value ?? undefined)
 
 /** A new frame: `hidden`, `locked` and `z` let undo bring a deleted frame back as it was. A
  *  null `pageId` is still a 400, as it was. */
@@ -48,4 +48,4 @@ export const framePatchSchema = z
   .object({ ...fields, rotation: finite.nullable() })
   .partial()
   .extend(coerced)
-  .passthrough()
+  .loose()

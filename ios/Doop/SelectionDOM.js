@@ -1,4 +1,3 @@
-/* global DOMParser */
 // Runs in an isolated WKWebView world against an inert DOMParser document.
 // Frame scripts are never loaded or executed. ID remapping mirrors src/lib/layers.ts.
 globalThis.doopEditSelection = function (html, selector, action, markup) {

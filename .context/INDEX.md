@@ -7,7 +7,7 @@
   (auto-imported).
 - [@RELEASE.md](RELEASE.md) - Docker self-host path and the Tauri desktop DMG release pipeline
   (auto-imported).
-- [@CODESTYLE.md](CODESTYLE.md) - ESLint/Prettier/commitlint crib sheet (auto-imported).
+- [@CODESTYLE.md](CODESTYLE.md) - oxlint/Prettier/commitlint crib sheet (auto-imported).
 
 ## Subfolders
 

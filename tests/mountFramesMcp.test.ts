@@ -13,6 +13,7 @@ vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
   inheritedAuthors: () => [],
   saveTask: () => {},
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   saveFeedback: () => {},
   saveComment: () => {},
   saveActivity: () => {},
@@ -26,6 +27,7 @@ vi.mock('../server/db/persist.ts', () => ({
   listFrameVersions: async () => [],
 }))
 vi.mock('../server/resident.ts', () => ({ onFeedback: () => {} }))
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/distill.ts', () => ({ onDecision: () => {} }))
 
 const actions = await import('../server/actions.ts')

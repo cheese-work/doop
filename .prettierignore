@@ -33,3 +33,8 @@ android/.kotlin/
 android/**/build/
 scripts/upstream-watch/legacy-before.md
 scripts/upstream-watch/legacy-after.md
+# designs as a tool exported them: kept as written
+tests/fixtures/paper/*.jsx
+
+# The canvas bench's local copy of a real canvas (scripts/bench-canvas/capture.ts), never committed
+scripts/bench-canvas/fixtures/

@@ -4,8 +4,9 @@ import { geminiCloudWorkerFor } from './geminiCloudRuns.ts'
 import { desc, eq, sql } from 'drizzle-orm'
 import { db } from './db/index.ts'
 import { residentUsage } from './db/schema.ts'
-import { oauthAccessToken, oauthApplication } from './db/auth-schema.ts'
+import { oauthAccessToken, oauthClient } from './db/auth-schema.ts'
 import type { AccountKind } from './modelAccounts.ts'
+import type { LocalProvider } from '../shared/localAgent.ts'
 
 /**
  * Free-tier metering for the resident design team. Anything that triggers
@@ -35,7 +36,7 @@ export interface Allowance {
   /** the user connected a model account the Doop Agent can run on */
   byoModel: boolean
   /** which kind, for the UI copy */
-  byoKind?: AccountKind | 'claude-local' | 'gemini-cloud'
+  byoKind?: AccountKind | LocalProvider | 'gemini-cloud'
   /** the default account's email, so the UI can name what is connected */
   byoEmail?: string
   /** a custom provider's name, which no label table knows */
@@ -58,17 +59,17 @@ async function hasOwnAgent(userId: string): Promise<boolean> {
 }
 
 /** The client of the agent this person connected most recently ("Claude
- *  Code (doop)", "Cursor"…), from its OAuth application, for opening that
+ *  Code (doop)", "Cursor"…), from its OAuth client, for opening that
  *  agent with a prompt. Undefined when none ever connected. */
 export async function latestAgentClient(userId: string): Promise<string | undefined> {
   const [row] = await db
-    .select({ name: oauthApplication.name })
+    .select({ name: oauthClient.name })
     .from(oauthAccessToken)
-    .innerJoin(oauthApplication, eq(oauthApplication.clientId, oauthAccessToken.clientId))
+    .innerJoin(oauthClient, eq(oauthClient.clientId, oauthAccessToken.clientId))
     .where(eq(oauthAccessToken.userId, userId))
     .orderBy(desc(oauthAccessToken.createdAt))
     .limit(1)
-  return row?.name
+  return row?.name ?? undefined
 }
 
 async function usedCount(userId: string): Promise<number> {

@@ -401,9 +401,9 @@ describe('T12u the finalizer', () => {
     await expect(l.outcome).resolves.toBe('purged')
     expect(l.receipt).toEqual(receiptOf(f))
     throwOnPurged = false
-    expect(actions.getActivity(canvasId).filter((a) => a.message === `deleted frame “${f.name}” forever`)).toHaveLength(
-      1,
-    )
+    expect(
+      (await persist.readActivity(canvasId, 500)).filter((a) => a.message === `deleted frame “${f.name}” forever`),
+    ).toHaveLength(1)
     l.release() // after the commit a release is a no-op
     await expect(l.outcome).resolves.toBe('purged')
   })
@@ -423,8 +423,8 @@ describe('T12u the finalizer', () => {
 })
 
 describe('T12u finalizer: receipt, rollback and boundary', () => {
-  const activityOf = (f: Frame) =>
-    actions.getActivity(canvasId).filter((a) => a.message === `deleted frame “${f.name}” forever`)
+  const activityOf = async (f: Frame) =>
+    (await persist.readActivity(canvasId, 500)).filter((a) => a.message === `deleted frame “${f.name}” forever`)
 
   it('a receipt set before COMMIT is not a completion marker: the finalizer still finishes once', async () => {
     const f = await makeTrashed('pre-commit receipt')
@@ -435,9 +435,9 @@ describe('T12u finalizer: receipt, rollback and boundary', () => {
     expect(store.purgeFinalized(l)).toBe(true)
     expect(store.getDeletedFrame(f.id)).toBeUndefined()
     await expect(l.outcome).resolves.toBe('purged')
-    expect(activityOf(f)).toHaveLength(1)
+    expect(await activityOf(f)).toHaveLength(1)
     actions.finishCommitted(l, receiptOf(f))
-    expect(activityOf(f)).toHaveLength(1)
+    expect(await activityOf(f)).toHaveLength(1)
   })
 
   it('a finalizer inside an outer transaction that is rolled back keeps its activity line and its outcome', async () => {
@@ -451,7 +451,7 @@ describe('T12u finalizer: receipt, rollback and boundary', () => {
     ).toThrow('outer failed')
     expect(store.getDeletedFrame(f.id)).toBeUndefined()
     await expect(l.outcome).resolves.toBe('purged')
-    expect(activityOf(f)).toHaveLength(1)
+    expect(await activityOf(f)).toHaveLength(1)
   })
 
   it('beginPurge outside any write boundary throws before any change', async () => {
@@ -521,7 +521,7 @@ describe('T14a beginPurge refuses frames with comments', () => {
     const f = await makeTrashed('memory comments')
     expect(actions.commentsOnFrame(canvasId, f.id)).toBe(false)
     const root = (await actions.addCanvasComment(canvasId, { pageId, x: 1, y: 1, text: 'note' }, 'Ada'))!
-    const list = actions.getComments(canvasId)
+    const list = await actions.comments(canvasId)
     const onFrame = { ...root, id: 'synthetic-root', frameId: f.id } satisfies ElementComment
     list.push(onFrame)
     try {

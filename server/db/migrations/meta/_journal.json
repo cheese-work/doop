@@ -575,6 +575,55 @@
       "when": 1797832807000,
       "tag": "0082_agent_webhooks",
       "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1797832808000,
+      "tag": "0083_oauth_provider",
+      "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1797832809000,
+      "tag": "0084_cli_agent_preferences",
+      "breakpoints": true
+    },
+    {
+      "idx": 85,
+      "version": "7",
+      "when": 1797832810000,
+      "tag": "0085_activity_canvas_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1797832811000,
+      "tag": "0086_tasks_by_canvas",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1797832812000,
+      "tag": "0087_folders_and_groups",
+      "breakpoints": true
+    },
+    {
+      "idx": 88,
+      "version": "7",
+      "when": 1797832813000,
+      "tag": "0088_canvas_previews",
+      "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1797832814000,
+      "tag": "0089_describe_skipped",
+      "breakpoints": true
     }
   ]
 }

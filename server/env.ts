@@ -6,6 +6,7 @@ import {
   DEFAULT_GEMINI_MODEL,
   DEFAULT_KIMI_CODE_MODEL,
   DEFAULT_KIMI_MODEL,
+  DEFAULT_MISTRAL_MODEL,
   DEFAULT_OPENROUTER_MODEL,
 } from '../shared/modelMenu.ts'
 import { FALLBACK_LOCALE, LOCALES } from '../shared/locales.ts'
@@ -177,8 +178,10 @@ const schema = {
   WEBHOOK_ALLOW_PRIVATE_URLS: bool({ default: false }),
 
   /* ------------------------------------------------ resident agents */
-  DOOP_AGENT_PROVIDER: str({ choices: ['anthropic', 'azure'], default: 'anthropic' }),
+  DOOP_AGENT_PROVIDER: str({ choices: ['anthropic', 'azure', 'mistral'], default: 'anthropic' }),
   ANTHROPIC_API_KEY: str({ default: undefined }),
+  /* Mistral La Plateforme key for the free tier when DOOP_AGENT_PROVIDER=mistral */
+  MISTRAL_API_KEY: str({ default: undefined }),
   AZURE_OPENAI_ENDPOINT: str({ default: undefined }),
   AZURE_OPENAI_API_KEY: str({ default: undefined }),
   AZURE_OPENAI_DEPLOYMENT: str({ default: undefined }),
@@ -228,8 +231,8 @@ const schema = {
   STALL_LOG_MS: nonNegativeInt({ default: 5000 }),
   STALL_EXIT_MS: nonNegativeInt({ default: 60_000, devDefault: 0 }),
   SLOW_OP_LOG_MS: nonNegativeInt({ default: 2000 }),
-  /* how long a shutdown (SIGTERM) may spend writing what the server has waiting before it
-     exits anyway (server/index.ts); the platform's stop grace must be above this. */
+  /* bounds the whole shutdown, including pending writes and closing PGlite.
+     The platform's stop grace must be above this. */
   SHUTDOWN_LIMIT_MS: positiveInt({ default: 15_000 }),
   DOOP_AGENT_MODEL: str({ default: 'claude-opus-5-5' }),
   DOOP_DISTILL_MODEL: str({ default: 'claude-haiku-5-5' }),
@@ -240,6 +243,7 @@ const schema = {
   DOOP_AGENT_DEEPSEEK_MODEL: str({ default: DEFAULT_DEEPSEEK_MODEL }),
   DOOP_AGENT_KIMI_MODEL: str({ default: DEFAULT_KIMI_MODEL }),
   DOOP_AGENT_KIMI_CODE_MODEL: str({ default: DEFAULT_KIMI_CODE_MODEL }),
+  DOOP_AGENT_MISTRAL_MODEL: str({ default: DEFAULT_MISTRAL_MODEL }),
   /* JSON; parsed and shape-checked where it is used so a parse error never
      echoes the worker secrets it contains */
   DOOP_GEMINI_CLOUD_WORKERS: str({ default: undefined }),
@@ -250,6 +254,19 @@ const schema = {
   CHATGPT_OAUTH_CALLBACK_PORT: port({ default: 1455 }),
   CHATGPT_AUTH_USER_AGENT: str({ default: 'doop/0.1 (+https://doop.design)' }),
   CHATGPT_DEVICE_URL: str({ default: undefined }),
+  /* Le Chat subscriptions (kind 'mistral-sub'): OIDC against Mistral's Hydra
+     issuer, with the Mistral Vibe CLI's public client by default until
+     Mistral issues Doop its own — the same arrangement the ChatGPT flow has
+     with the Codex CLI's client. The browser sign-in redirects to a loopback
+     port; 8766 is the one the Vibe client has registered. */
+  MISTRAL_OAUTH_ISSUER: origin({ default: 'https://auth.mistral.ai' }),
+  /* the Mistral Vibe CLI's public OIDC client; overridable if Mistral ever
+     issues Doop its own */
+  MISTRAL_OAUTH_CLIENT_ID: str({ default: '829da7e7-628f-4795-829a-8cca609c76d4' }),
+  /* pin a workspace other than the first the account belongs to */
+  MISTRAL_OAUTH_WORKSPACE_ID: str({ default: undefined }),
+  MISTRAL_OAUTH_REDIRECT_URI: str({ default: 'http://127.0.0.1:8766/callback' }),
+  MISTRAL_OAUTH_CALLBACK_PORT: port({ default: 8766 }),
   CHATGPT_RESPONSES_URL: str({ default: 'https://chatgpt.com/backend-api/codex/responses' }),
   /* the Codex backend's model catalog; it answers for a Codex CLI version it
      knows, so the pin moves with the CLI releases */
@@ -270,6 +287,9 @@ const schema = {
   /* Kimi Code, a membership's coding quota; China's is
      https://api.kimi.com/coding/v1/chat/completions */
   KIMI_CODE_CHAT_URL: str({ default: 'https://api.kimi.ai/coding/v1/chat/completions' }),
+  MISTRAL_CHAT_URL: str({ default: 'https://api.mistral.ai/v1/chat/completions' }),
+  /* the management API the sign-in's tenant discovery reads */
+  MISTRAL_API_URL: str({ default: 'https://api.mistral.ai/v1' }),
   /* custom providers (Settings → Doop Agent → Custom provider): any OpenAI-
      or Anthropic-compatible endpoint a person names. Off switches the feature
      off and takes existing ones out of use. Their URLs are user input, so they
@@ -329,6 +349,10 @@ const schema = {
   GITHUB_API_URL: origin({ default: 'https://api.github.com' }),
   GITHUB_OAUTH_TOKEN_URL: str({ default: 'https://github.com/login/oauth/access_token' }),
   PEXELS_API_KEY: str({ default: undefined }),
+  /* an Iconify API of our own (github.com/iconify/api), asked in place of api.iconify.design */
+  ICONIFY_API_URL: origin({ default: undefined }),
+  /* sent to ICONIFY_API_URL as `Authorization: Bearer …`, for a proxy in front of it that admits only Doop */
+  ICONIFY_API_KEY: str({ default: undefined }),
   BRANDFETCH_CLIENT_ID: str({ default: undefined }),
   ONEPAGELOVE_API_KEY: str({ default: undefined }),
   CONTEXT_DEV_API_KEY: str({ default: undefined }),

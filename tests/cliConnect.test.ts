@@ -3,6 +3,8 @@ import {
   cliCallbackURL,
   cliConnectURL,
   cliMachineName,
+  formatUserCode,
+  normalizeUserCode,
   parseCliConnect,
   parseCliConnectQuery,
 } from '../shared/cliConnect.ts'
@@ -68,5 +70,18 @@ describe('cliMachineName', () => {
     expect(cliMachineName('')).toBe('this computer')
     /* cut between characters, never through one */
     expect(cliMachineName(`${'x'.repeat(39)}🙂tail`)).toBe(`${'x'.repeat(39)}🙂`)
+  })
+})
+
+describe('device sign-in user codes', () => {
+  it('reads a code however it was typed', () => {
+    expect(formatUserCode('WDJBMJHT')).toBe('WDJB-MJHT')
+    for (const typed of ['WDJB-MJHT', 'wdjb-mjht', ' wdjb mjht ', 'WDJBMJHT'])
+      expect(normalizeUserCode(typed), typed).toBe('WDJBMJHT')
+  })
+
+  it('refuses what cannot be a code: another length, a vowel or digit, not text', () => {
+    for (const bad of ['WDJB-MJH', 'WDJB-MJHTX', 'WDJB-MJHA', 'WDJB-MJH1', '', undefined, 12345678])
+      expect(normalizeUserCode(bad), String(bad)).toBeNull()
   })
 })

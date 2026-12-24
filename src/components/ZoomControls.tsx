@@ -33,7 +33,7 @@ export function ZoomControls({
   onFit,
   onFitSelection,
 }: {
-  labelRef: RefObject<HTMLSpanElement>
+  labelRef: RefObject<HTMLSpanElement | null>
   /** ⌘. has hidden the chrome: display:none, so the label ref stays mounted */
   hidden: boolean
   /** Mobile-only control (e.g. Select|Interact) placed beside the zoom pill above the bottom toolbar. */

@@ -1,3 +1,4 @@
+import { activityOf, saveActivity } from './support/activityLog.ts'
 import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { PGlite } from '@electric-sql/pglite'
@@ -24,12 +25,15 @@ const fake = vi.hoisted(() => ({
   beforeSave: null as null | (() => Promise<void>),
 }))
 
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/db/persist.ts', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
   const noop = () => {}
   return {
     ...Object.fromEntries(Object.keys(actual).map((key) => [key, noop])),
     inheritedAuthors: () => [],
+    readTasks: async () => ({ tasks: [], feedback: [] }),
+    saveActivity: (...args: Parameters<typeof saveActivity>) => saveActivity(...args),
     saveFrameNow: async () => {},
     listFrameVersions: async () => [],
     getFrameVersion: async () => undefined,
@@ -149,7 +153,7 @@ function state(canvasId = 'c1') {
     frames: canvas.frames.map((f) => ({ ...f })),
     pages: canvas.pages,
     trash: store.listTrash(canvasId).frames.map((f) => ({ ...f })),
-    activity: actions.getActivity(canvasId).length,
+    activity: activityOf(canvasId).length,
     broadcasts: broadcasts.length,
     snapshots: fake.snaps.size,
   })
@@ -230,13 +234,13 @@ describe('a Finished page refuses frame writes over MCP and in the store', () =>
   it('a locked frame on a Finished page still answers the lock refusal first', async () => {
     expect(() => store.updateFrame(sys, 'f3', { name: 'x' }, 'T')).toThrow(FrameLockedError)
     const before = state()
-    const logged = actions.getActivity('c1').length
+    const logged = activityOf('c1').length
     const out = await call(await connect(), 'update_frame', { frame_id: 'f3', name: 'x' })
     expect(out.isError).toBe(true)
     expect(out.text).toContain('is locked')
     /* the frame and page stay as they were; the one change is the "edit refused" line (S1, CHE-9308) */
-    expect(actions.getActivity('c1')).toHaveLength(logged + 1)
-    expect(actions.getActivity('c1')[0]?.message).toMatch(/^edit refused on /)
+    expect(activityOf('c1')).toHaveLength(logged + 1)
+    expect(activityOf('c1')[0]?.message).toMatch(/^edit refused on /)
     expect(JSON.parse(state())).toMatchObject({
       ...JSON.parse(before),
       activity: logged + 1,

@@ -24,8 +24,11 @@ import { CommentThreadLayer } from './FrameLabelLayer'
    frames (element comments, FrameView) and the canvas itself (canvas
    comments, CanvasComments). It is not capped like other counter-scaled
    chrome: it is screen UI the user reads and types in, so it keeps its size
-   at every zoom, the way Figma's comment pins do. */
-export const PIN_SCALE = '[transform:translate(-50%,-50%)_scale(calc(1/var(--zoom,1)))]'
+   at every zoom, the way Figma's comment pins do. Centred and scaled with
+   `translate` and `scale`, not `transform`: the pin's pop-in animates
+   `transform`, which then adds to the centring instead of dropping it, so a
+   thread opened while the pin pops hangs where it stays. */
+export const PIN_SCALE = '-translate-x-1/2 -translate-y-1/2 [scale:calc(1/var(--zoom,1))]'
 
 /** A thread's pin, coloured by its author and reflecting the newest agent
  *  request in the thread (a speech bubble for a note, a spark while an agent is on it, ! when it failed). The
@@ -95,8 +98,8 @@ export function CommentPin({
       anchor.style.height = `${p.height}px`
     }
     place()
-    /* the pin's pop-in animates its transform, which drops its centring
-       while it runs: a thread opened mid-pop is placed again once it ends */
+    /* the pin's pop-in lifts it a few px while it runs: a thread opened
+       mid-pop is placed again once it ends */
     let live = true
     for (const a of pin.getAnimations()) void a.finished.then(() => live && place()).catch(() => {})
     let raf = 0

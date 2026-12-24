@@ -54,7 +54,7 @@ import { Input } from './ui/input'
 const SELECT_BLUE = '#3c82f6'
 
 /**
- * Derive a pre-rendered server 2x PNG backdrop URL for same-origin `/api/mounts/<app>/?screen=X` or `?preview=X`
+ * Derive a pre-rendered server 2x PNG backdrop URL for same-origin `GET /api/mounts/<app>/?screen=X` or `?preview=X`
  * mounts so initial overview paint is instant (<100ms), Safari (macOS + iOS) renders all Compose frames cleanly
  * without requiring WasmGC/WebGL on load, and async composeResources icons are guaranteed 100% loaded.
  */
@@ -171,7 +171,7 @@ function quantizedTileScale(zoom: number): number {
 }
 
 /**
- * On-demand high-DPI vector crop tile from X99 (`/api/mounts/<app>/tile?...`) whenever a frame is displaying
+ * On-demand high-DPI vector crop tile from X99 (`GET /api/mounts/<app>/tile?...`) whenever a frame is displaying
  * its static 2x backdrop at zoom (> 105% on constrained WebKit, > 220% on desktop, up to 1600%). Keeps
  * iPhone/Safari & unselected frames razor-sharp with zero Wasm/WebGL RAM on the client.
  */
@@ -937,7 +937,7 @@ function useModKeyHeld(): boolean {
 export const MOUNT_BUILD_POLL_MS = 15_000
 
 /**
- * Follow the build of a hosted mount (`/api/mounts/apps/<app>/<branch>/…`): `meta.json`'s `buildId` is read on an
+ * Follow the build of a hosted mount (`GET /api/mounts/apps/<app>/<branch>/…`): `meta.json`'s `buildId` is read on an
  * interval while the tab is visible and again on focus. The first answer is the baseline; when it later advances
  * the id goes to the store, which reloads the iframe with `?v=<buildId>`. Only the frame that owns the bridge polls.
  * A manual refresh (`reloadNonce`) checks at once and reloads the iframe even when the build has not moved.

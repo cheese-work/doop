@@ -1,0 +1,155 @@
+{
+  "serializer": "<a title=\"<>\">x</a>",
+  "components": [
+    {
+      "id": "c40pgha2za",
+      "name": "Button",
+      "description": "",
+      "template": "<button class=\"btn [&amp;>svg]:size-4\" data-rule=\"{&quot;if&quot;:&quot;a>b&quot;,&quot;then&quot;:&quot;<i>&quot;}\" data-doop-part=\"qpzq\"><span data-doop-prop=\"label\" data-doop-part=\"llfx\">Buy</span><svg viewBox=\"0 0 1 1\" data-doop-part=\"tmdu\"></svg></button>",
+      "css": ":where([data-doop-instance=\"c40pgha2za\"]) .btn, .btn:where([data-doop-instance=\"c40pgha2za\"]) { padding: 8px }",
+      "rawCss": ".btn { padding: 8px }",
+      "head": [],
+      "props": [
+        {
+          "name": "label",
+          "type": "text"
+        }
+      ],
+      "slots": [],
+      "rev": 1,
+      "mainFrameId": "zcAb2j1Txo",
+      "history": [],
+      "createdAt": 1796250539668,
+      "updatedAt": 1796250539755,
+      "updatedBy": "Kevin"
+    },
+    {
+      "id": "cur8t21vsi",
+      "name": "Card",
+      "description": "",
+      "template": "<div class=\"card group-data-[state=open]>p:block\" data-doop-part=\"cmpf\"><h2 data-doop-prop=\"title\" data-doop-part=\"dftk\">Title</h2><div class=\"body [&amp;>p]:m-0\" data-doop-slot=\"body\" data-doop-part=\"xulr\"><p data-doop-part=\"lxid\">Default</p></div><doop-use component=\"c40pgha2za\" data-doop-part=\"plle\" label=\"Inside\"></doop-use></div>",
+      "css": ":where([data-doop-instance=\"cur8t21vsi\"]) .card, .card:where([data-doop-instance=\"cur8t21vsi\"]) { border: 1px solid }",
+      "rawCss": ".card { border: 1px solid }",
+      "head": [],
+      "props": [
+        {
+          "name": "title",
+          "type": "text"
+        }
+      ],
+      "slots": [
+        {
+          "name": "body",
+          "suggested": []
+        }
+      ],
+      "rev": 1,
+      "mainFrameId": "lj73F8MeAr",
+      "history": [],
+      "createdAt": 1796250539770,
+      "updatedAt": 1796250539798,
+      "updatedBy": "Kevin"
+    },
+    {
+      "id": "cyvbz6f87d",
+      "name": "Shelf",
+      "description": "",
+      "template": "<section class=\"shelf\" data-doop-part=\"iytt\"><doop-use component=\"cur8t21vsi\" data-doop-part=\"zeke\" title=\"On shelf\"></doop-use></section>",
+      "css": "",
+      "rawCss": "",
+      "head": [],
+      "props": [],
+      "slots": [],
+      "rev": 1,
+      "mainFrameId": "Rm6HfGYWk_",
+      "history": [],
+      "createdAt": 1796250539802,
+      "updatedAt": 1796250539812,
+      "updatedBy": "Kevin"
+    },
+    {
+      "id": "c5bgqyipa4",
+      "name": "Rack",
+      "description": "",
+      "template": "<div class=\"rack\" data-doop-part=\"iixe\"><doop-use component=\"cyvbz6f87d\" data-doop-part=\"daod\" overrides=\"{&quot;zeke&quot;:{&quot;use&quot;:{&quot;parts&quot;:{&quot;xulr&quot;:{&quot;slot&quot;:&quot;<p class=\\&quot;[&amp;amp;>b]:font-bold\\&quot; title=\\&quot;x &amp;amp; y\\&quot;>Filled <b>in</b> &amp;gt; &amp;amp;</p>&quot;}},&quot;props&quot;:{&quot;title&quot;:&quot;On shelf&quot;}}}}\"></doop-use></div>",
+      "css": "",
+      "rawCss": "",
+      "head": [],
+      "props": [],
+      "slots": [],
+      "rev": 2,
+      "mainFrameId": "BGXEOfAwgE",
+      "history": [
+        {
+          "rev": 1,
+          "template": "<div class=\"rack\" data-doop-part=\"iixe\"><doop-use component=\"cyvbz6f87d\" data-doop-part=\"daod\"></doop-use></div>",
+          "rawCss": "",
+          "head": [],
+          "props": [],
+          "savedAt": 1796250539833,
+          "savedBy": "Kevin"
+        }
+      ],
+      "createdAt": 1796250539819,
+      "updatedAt": 1796250539856,
+      "updatedBy": "Kevin"
+    }
+  ],
+  "frames": [
+    {
+      "id": "zcAb2j1Txo",
+      "name": "Button",
+      "html": "<!doctype html>\n<html>\n<head>\n\n<style data-doop-component-source=\"c40pgha2za\">\n.btn { padding: 8px }\n</style>\n</head>\n<body style=\"margin:0;padding:24px;background:transparent\">\n<button class=\"btn [&amp;>svg]:size-4\" data-rule=\"{&quot;if&quot;:&quot;a>b&quot;,&quot;then&quot;:&quot;<i>&quot;}\" data-doop-component=\"c40pgha2za\" data-doop-part=\"qpzq\"><span data-doop-prop=\"label\" data-doop-part=\"llfx\">Buy</span><svg viewBox=\"0 0 1 1\" data-doop-part=\"tmdu\"></svg></button>\n</body>\n</html>",
+      "rest": "<!doctype html>\n<html>\n<head>\n\n<style data-doop-component-source=\"c40pgha2za\">\n.btn { padding: 8px }\n</style>\n</head>\n<body style=\"margin:0;padding:24px;background:transparent\">\n<button class=\"btn [&amp;>svg]:size-4\" data-rule=\"{&quot;if&quot;:&quot;a>b&quot;,&quot;then&quot;:&quot;<i>&quot;}\" data-doop-component=\"c40pgha2za\" data-doop-part=\"qpzq\"><span data-doop-prop=\"label\" data-doop-part=\"llfx\">Buy</span><svg viewBox=\"0 0 1 1\" data-doop-part=\"tmdu\"></svg></button>\n</body>\n</html>",
+      "compact": "<!doctype html>\n<html>\n<head>\n\n<style data-doop-component-source=\"c40pgha2za\">\n.btn { padding: 8px }\n</style>\n</head>\n<body style=\"margin:0;padding:24px;background:transparent\">\n<button class=\"btn [&amp;>svg]:size-4\" data-rule=\"{&quot;if&quot;:&quot;a>b&quot;,&quot;then&quot;:&quot;<i>&quot;}\" data-doop-component=\"c40pgha2za\" data-doop-part=\"qpzq\"><span data-doop-prop=\"label\" data-doop-part=\"llfx\">Buy</span><svg viewBox=\"0 0 1 1\" data-doop-part=\"tmdu\"></svg></button>\n</body>\n</html>"
+    },
+    {
+      "id": "lj73F8MeAr",
+      "name": "Card",
+      "html": "<!doctype html>\n<html>\n<head>\n\n<style data-doop-component-source=\"cur8t21vsi\">\n.card { border: 1px solid }\n</style>\n</head>\n<body style=\"margin:0;padding:24px;background:transparent\">\n<div class=\"card group-data-[state=open]>p:block\" data-doop-component=\"cur8t21vsi\" data-doop-part=\"cmpf\"><h2 data-doop-prop=\"title\" data-doop-part=\"dftk\">Title</h2><div class=\"body [&amp;>p]:m-0\" data-doop-slot=\"body\" data-doop-part=\"xulr\"><p data-doop-part=\"lxid\">Default</p></div><button class=\"btn [&amp;>svg]:size-4\" data-rule=\"{&quot;if&quot;:&quot;a>b&quot;,&quot;then&quot;:&quot;<i>&quot;}\" data-doop-part=\"plle\" data-doop-instance=\"c40pgha2za\" data-doop-rev=\"1\" data-doop-id=\"cxdx2x\" data-doop-props=\"{&quot;label&quot;:&quot;Inside&quot;}\"><span data-doop-part=\"llfx\">Inside</span><svg viewBox=\"0 0 1 1\" data-doop-part=\"tmdu\"></svg></button></div>\n</body>\n</html>",
+      "rest": "<!doctype html>\n<html>\n<head>\n\n<style data-doop-component-source=\"cur8t21vsi\">\n.card { border: 1px solid }\n</style>\n</head>\n<body style=\"margin:0;padding:24px;background:transparent\">\n<div class=\"card group-data-[state=open]>p:block\" data-doop-component=\"cur8t21vsi\" data-doop-part=\"cmpf\"><h2 data-doop-prop=\"title\" data-doop-part=\"dftk\">Title</h2><div class=\"body [&amp;>p]:m-0\" data-doop-slot=\"body\" data-doop-part=\"xulr\"><p data-doop-part=\"lxid\">Default</p></div><doop-use component=\"c40pgha2za\" data-doop-part=\"plle\" id=\"cxdx2x\" label=\"Inside\"></doop-use></div>\n</body>\n</html>",
+      "compact": "<!doctype html>\n<html>\n<head>\n\n<style data-doop-component-source=\"cur8t21vsi\">\n.card { border: 1px solid }\n</style>\n</head>\n<body style=\"margin:0;padding:24px;background:transparent\">\n<div class=\"card group-data-[state=open]>p:block\" data-doop-component=\"cur8t21vsi\" data-doop-part=\"cmpf\"><h2 data-doop-prop=\"title\" data-doop-part=\"dftk\">Title</h2><div class=\"body [&amp;>p]:m-0\" data-doop-slot=\"body\" data-doop-part=\"xulr\"><p data-doop-part=\"lxid\">Default</p></div><doop-use component=\"Button\" data-doop-part=\"plle\" id=\"cxdx2x\" label=\"Inside\"></doop-use></div>\n</body>\n</html>"
+    },
+    {
+      "id": "Rm6HfGYWk_",
+      "name": "Shelf",
+      "html": "<!doctype html>\n<html>\n<head>\n\n<style data-doop-component-source=\"cyvbz6f87d\">\n\n</style>\n</head>\n<body style=\"margin:0;padding:24px;background:transparent\">\n<section class=\"shelf\" data-doop-component=\"cyvbz6f87d\" data-doop-part=\"iytt\"><div class=\"card group-data-[state=open]>p:block\" data-doop-part=\"zeke\" data-doop-instance=\"cur8t21vsi\" data-doop-rev=\"1\" data-doop-id=\"1kfctb\" data-doop-props=\"{&quot;title&quot;:&quot;On shelf&quot;}\"><h2 data-doop-part=\"dftk\">On shelf</h2><div class=\"body [&amp;>p]:m-0\" data-doop-slot=\"body\" data-doop-part=\"xulr\"><p data-doop-part=\"lxid\">Default</p></div><button class=\"btn [&amp;>svg]:size-4\" data-rule=\"{&quot;if&quot;:&quot;a>b&quot;,&quot;then&quot;:&quot;<i>&quot;}\" data-doop-part=\"plle\" data-doop-instance=\"c40pgha2za\" data-doop-rev=\"1\" data-doop-id=\"vbkb6c\" data-doop-props=\"{&quot;label&quot;:&quot;Inside&quot;}\"><span data-doop-part=\"llfx\">Inside</span><svg viewBox=\"0 0 1 1\" data-doop-part=\"tmdu\"></svg></button></div></section>\n</body>\n</html>",
+      "rest": "<!doctype html>\n<html>\n<head>\n\n<style data-doop-component-source=\"cyvbz6f87d\">\n\n</style>\n</head>\n<body style=\"margin:0;padding:24px;background:transparent\">\n<section class=\"shelf\" data-doop-component=\"cyvbz6f87d\" data-doop-part=\"iytt\"><doop-use component=\"cur8t21vsi\" data-doop-part=\"zeke\" id=\"1kfctb\" title=\"On shelf\"></doop-use></section>\n</body>\n</html>",
+      "compact": "<!doctype html>\n<html>\n<head>\n\n<style data-doop-component-source=\"cyvbz6f87d\">\n\n</style>\n</head>\n<body style=\"margin:0;padding:24px;background:transparent\">\n<section class=\"shelf\" data-doop-component=\"cyvbz6f87d\" data-doop-part=\"iytt\"><doop-use component=\"Card\" data-doop-part=\"zeke\" id=\"1kfctb\" title=\"On shelf\"><template slot=\"body\"><p data-doop-part=\"lxid\">Default</p></template></doop-use></section>\n</body>\n</html>"
+    },
+    {
+      "id": "BGXEOfAwgE",
+      "name": "Rack",
+      "html": "<!doctype html>\n<html>\n<head>\n\n<style data-doop-component-source=\"c5bgqyipa4\">\n\n</style>\n</head>\n<body style=\"margin:0;padding:24px;background:transparent\">\n<div class=\"rack\" data-doop-component=\"c5bgqyipa4\" data-doop-part=\"iixe\"><section class=\"shelf\" data-doop-part=\"daod\" data-doop-instance=\"cyvbz6f87d\" data-doop-rev=\"1\" data-doop-id=\"19if1h\"><div class=\"card group-data-[state=open]>p:block\" data-doop-part=\"zeke\" data-doop-instance=\"cur8t21vsi\" data-doop-rev=\"1\" data-doop-id=\"fkogpx\" data-doop-props=\"{&quot;title&quot;:&quot;On shelf&quot;}\"><h2 data-doop-part=\"dftk\">On shelf</h2><div class=\"body [&amp;>p]:m-0\" data-doop-slot=\"body\" data-doop-part=\"xulr\"><p class=\"[&>b]:font-bold\" title=\"x &amp; y\">Filled <b>in</b> &gt; &amp;</p></div><button class=\"btn [&amp;>svg]:size-4\" data-rule=\"{&quot;if&quot;:&quot;a>b&quot;,&quot;then&quot;:&quot;<i>&quot;}\" data-doop-part=\"plle\" data-doop-instance=\"c40pgha2za\" data-doop-rev=\"1\" data-doop-id=\"0oziy5\" data-doop-props=\"{&quot;label&quot;:&quot;Inside&quot;}\"><span data-doop-part=\"llfx\">Inside</span><svg viewBox=\"0 0 1 1\" data-doop-part=\"tmdu\"></svg></button></div></section></div>\n</body>\n</html>",
+      "rest": "<!doctype html>\n<html>\n<head>\n\n<style data-doop-component-source=\"c5bgqyipa4\">\n\n</style>\n</head>\n<body style=\"margin:0;padding:24px;background:transparent\">\n<div class=\"rack\" data-doop-component=\"c5bgqyipa4\" data-doop-part=\"iixe\"><doop-use component=\"cyvbz6f87d\" data-doop-part=\"daod\" id=\"19if1h\" overrides=\"{&quot;zeke&quot;:{&quot;use&quot;:{&quot;parts&quot;:{&quot;xulr&quot;:{&quot;slot&quot;:&quot;&lt;p class=\\&quot;[&amp;amp;>b]:font-bold\\&quot; title=\\&quot;x &amp;amp; y\\&quot;>Filled &lt;b>in&lt;/b> &amp;gt; &amp;amp;&lt;/p>&quot;}},&quot;props&quot;:{&quot;title&quot;:&quot;On shelf&quot;}}}}\"></doop-use></div>\n</body>\n</html>",
+      "compact": "<!doctype html>\n<html>\n<head>\n\n<style data-doop-component-source=\"c5bgqyipa4\">\n\n</style>\n</head>\n<body style=\"margin:0;padding:24px;background:transparent\">\n<div class=\"rack\" data-doop-component=\"c5bgqyipa4\" data-doop-part=\"iixe\"><doop-use component=\"Shelf\" data-doop-part=\"daod\" id=\"19if1h\" overrides=\"{&quot;zeke&quot;:{&quot;use&quot;:{&quot;parts&quot;:{&quot;xulr&quot;:{&quot;slot&quot;:&quot;&lt;p class=\\&quot;[&amp;amp;>b]:font-bold\\&quot; title=\\&quot;x &amp;amp; y\\&quot;>Filled &lt;b>in&lt;/b> &amp;gt; &amp;amp;&lt;/p>&quot;}},&quot;props&quot;:{&quot;title&quot;:&quot;On shelf&quot;}}}}\"></doop-use></div>\n</body>\n</html>"
+    },
+    {
+      "id": "PSY0NnuQCW",
+      "name": "Page",
+      "html": "<!doctype html>\n<html><head><style></style></head>\n<body>\n<main class=\"[&>section]:p-4\" x-show=\"n > 1\"><button class=\"btn [&amp;>svg]:size-4\" data-rule=\"{&quot;if&quot;:&quot;a>b&quot;,&quot;then&quot;:&quot;<i>&quot;}\" data-doop-instance=\"c40pgha2za\" data-doop-rev=\"1\" data-doop-id=\"8ispah\" data-doop-props=\"{&quot;label&quot;:&quot;One&quot;}\"><span data-doop-part=\"llfx\">One</span><svg viewBox=\"0 0 1 1\" data-doop-part=\"tmdu\"></svg></button><div class=\"card group-data-[state=open]>p:block\" data-doop-instance=\"cur8t21vsi\" data-doop-rev=\"1\" data-doop-id=\"i6cf7p\" data-doop-props=\"{&quot;title&quot;:&quot;T&quot;}\"><h2 data-doop-part=\"dftk\">T</h2><div class=\"body [&amp;>p]:m-0\" data-doop-slot=\"body\" data-doop-part=\"xulr\"><p class=\"[&amp;>b]:font-bold\" title=\"Tom &amp; Jerry&nbsp;'s\">Mine <b>x</b> &amp; &gt;</p></div><button class=\"btn [&amp;>svg]:size-4\" data-rule=\"{&quot;if&quot;:&quot;a>b&quot;,&quot;then&quot;:&quot;<i>&quot;}\" data-doop-part=\"plle\" data-doop-instance=\"c40pgha2za\" data-doop-rev=\"1\" data-doop-id=\"vr3a5a\" data-doop-props=\"{&quot;label&quot;:&quot;Inside&quot;}\"><span data-doop-part=\"llfx\">Inside</span><svg viewBox=\"0 0 1 1\" data-doop-part=\"tmdu\"></svg></button></div></main>\n</body></html>",
+      "rest": "<!doctype html>\n<html><head><style></style></head>\n<body>\n<main class=\"[&>section]:p-4\" x-show=\"n > 1\"><doop-use component=\"c40pgha2za\" id=\"8ispah\" label=\"One\"></doop-use><doop-use component=\"cur8t21vsi\" id=\"i6cf7p\" title=\"T\"><template slot=\"body\"><p class=\"[&amp;>b]:font-bold\" title=\"Tom &amp; Jerry&nbsp;'s\">Mine <b>x</b> &amp; &gt;</p></template></doop-use></main>\n</body></html>",
+      "compact": "<!doctype html>\n<html><head><style></style></head>\n<body>\n<main class=\"[&>section]:p-4\" x-show=\"n > 1\"><doop-use component=\"Button\" id=\"8ispah\" label=\"One\"></doop-use><doop-use component=\"Card\" id=\"i6cf7p\" title=\"T\"><template slot=\"body\"><p class=\"[&amp;>b]:font-bold\" title=\"Tom &amp; Jerry&nbsp;'s\">Mine <b>x</b> &amp; &gt;</p></template></doop-use></main>\n</body></html>"
+    },
+    {
+      "id": "BxBDUT5lbV",
+      "name": "Racks",
+      "html": "<!doctype html>\n<html><head><style></style></head>\n<body>\n<div class=\"rack\" data-doop-instance=\"c5bgqyipa4\" data-doop-rev=\"2\" data-doop-id=\"uu9pso\"><section class=\"shelf\" data-doop-part=\"daod\" data-doop-instance=\"cyvbz6f87d\" data-doop-rev=\"1\" data-doop-id=\"v4ysoz\"><div class=\"card group-data-[state=open]>p:block\" data-doop-part=\"zeke\" data-doop-instance=\"cur8t21vsi\" data-doop-rev=\"1\" data-doop-id=\"yt8qel\" data-doop-props=\"{&quot;title&quot;:&quot;On shelf&quot;}\"><h2 data-doop-part=\"dftk\">On shelf</h2><div class=\"body [&amp;>p]:m-0\" data-doop-slot=\"body\" data-doop-part=\"xulr\"><p class=\"[&amp;>b]:font-bold\" title=\"x &amp; y\">Filled <b>in</b> &gt; &amp;</p></div><button class=\"btn [&amp;>svg]:size-4\" data-rule=\"{&quot;if&quot;:&quot;a>b&quot;,&quot;then&quot;:&quot;<i>&quot;}\" data-doop-part=\"plle\" data-doop-instance=\"c40pgha2za\" data-doop-rev=\"1\" data-doop-id=\"vxfqtj\" data-doop-props=\"{&quot;label&quot;:&quot;Inside&quot;}\"><span data-doop-part=\"llfx\">Inside</span><svg viewBox=\"0 0 1 1\" data-doop-part=\"tmdu\"></svg></button></div></section></div>\n</body></html>",
+      "rest": "<!doctype html>\n<html><head><style></style></head>\n<body>\n<doop-use component=\"c5bgqyipa4\" id=\"uu9pso\"></doop-use>\n</body></html>",
+      "compact": "<!doctype html>\n<html><head><style></style></head>\n<body>\n<doop-use component=\"Rack\" id=\"uu9pso\"></doop-use>\n</body></html>"
+    },
+    {
+      "id": "2ZvcWtPy3p",
+      "name": "Over",
+      "html": "<!doctype html>\n<html><head><style></style></head>\n<body>\n<div class=\"card group-data-[state=open]>p:block\" data-doop-instance=\"cur8t21vsi\" data-doop-rev=\"1\" data-doop-id=\"5wbl0x\" data-doop-props=\"{&quot;title&quot;:&quot;T&quot;}\" data-doop-overrides=\"{&quot;cmpf&quot;:{&quot;html&quot;:&quot;<div class=\\&quot;body [&amp;amp;>p]:m-0\\&quot; data-doop-slot=\\&quot;body\\&quot; data-doop-part=\\&quot;xulr\\&quot;><p data-doop-part=\\&quot;lxid\\&quot;>Default</p></div><em class=\\&quot;[&amp;amp;>i]:x\\&quot; title=\\&quot;a &amp;amp; b\\&quot;>new</em><h2 data-doop-part=\\&quot;dftk\\&quot;>T</h2><doop-use component=\\&quot;c40pgha2za\\&quot; id=\\&quot;00t9vf\\&quot; label=\\&quot;Inside\\&quot;></doop-use>&quot;}}\"><div class=\"body [&amp;>p]:m-0\" data-doop-slot=\"body\" data-doop-part=\"xulr\"><p data-doop-part=\"lxid\">Default</p></div><em class=\"[&amp;>i]:x\" title=\"a &amp; b\">new</em><h2 data-doop-part=\"dftk\">T</h2><button class=\"btn [&amp;>svg]:size-4\" data-rule=\"{&quot;if&quot;:&quot;a>b&quot;,&quot;then&quot;:&quot;<i>&quot;}\" data-doop-instance=\"c40pgha2za\" data-doop-rev=\"1\" data-doop-id=\"00t9vf\" data-doop-props=\"{&quot;label&quot;:&quot;Inside&quot;}\"><span data-doop-part=\"llfx\">Inside</span><svg viewBox=\"0 0 1 1\" data-doop-part=\"tmdu\"></svg></button></div>\n</body></html>",
+      "rest": "<!doctype html>\n<html><head><style></style></head>\n<body>\n<doop-use component=\"cur8t21vsi\" id=\"5wbl0x\" title=\"T\" overrides=\"{&quot;cmpf&quot;:{&quot;html&quot;:&quot;&lt;div class=\\&quot;body [&amp;amp;>p]:m-0\\&quot; data-doop-slot=\\&quot;body\\&quot; data-doop-part=\\&quot;xulr\\&quot;>&lt;p data-doop-part=\\&quot;lxid\\&quot;>Default&lt;/p>&lt;/div>&lt;em class=\\&quot;[&amp;amp;>i]:x\\&quot; title=\\&quot;a &amp;amp; b\\&quot;>new&lt;/em>&lt;h2 data-doop-part=\\&quot;dftk\\&quot;>T&lt;/h2>&lt;doop-use component=\\&quot;c40pgha2za\\&quot; id=\\&quot;00t9vf\\&quot; label=\\&quot;Inside\\&quot;>&lt;/doop-use>&quot;}}\"><template slot=\"body\"><p data-doop-part=\"lxid\">Default</p></template></doop-use>\n</body></html>",
+      "compact": "<!doctype html>\n<html><head><style></style></head>\n<body>\n<doop-use component=\"Card\" id=\"5wbl0x\" title=\"T\" overrides=\"{&quot;cmpf&quot;:{&quot;html&quot;:&quot;&lt;div class=\\&quot;body [&amp;amp;>p]:m-0\\&quot; data-doop-slot=\\&quot;body\\&quot; data-doop-part=\\&quot;xulr\\&quot;>&lt;p data-doop-part=\\&quot;lxid\\&quot;>Default&lt;/p>&lt;/div>&lt;em class=\\&quot;[&amp;amp;>i]:x\\&quot; title=\\&quot;a &amp;amp; b\\&quot;>new&lt;/em>&lt;h2 data-doop-part=\\&quot;dftk\\&quot;>T&lt;/h2>&lt;doop-use component=\\&quot;c40pgha2za\\&quot; id=\\&quot;00t9vf\\&quot; label=\\&quot;Inside\\&quot;>&lt;/doop-use>&quot;}}\"><template slot=\"body\"><p data-doop-part=\"lxid\">Default</p></template></doop-use>\n</body></html>"
+    }
+  ],
+  "kit": [
+    {
+      "html": "<span class=\"sb-root chip [&amp;>svg]:size-3 data-[x=1]>b:p-1\" title=\"a<b\">Chip<svg></svg></span>",
+      "hash": "8c45defc1a146ec1"
+    }
+  ]
+}

@@ -35,6 +35,9 @@ final class CanvasModel: ObservableObject {
     @Published var focusedCommentID: String?
     /// A comment being written at a spot the person long-pressed, shown as a draft pin.
     @Published var commentDraft: CommentDraft?
+    /// Where the open thread's pin (or the draft pin) sits on screen, for the card beside it.
+    /// Its own object, so a camera move redraws the card alone, not the canvas screen.
+    let commentAnchor = CommentAnchor()
     /// A frame the canvas should glide to and fit; the canvas clears it once there.
     @Published var flyToFrameID: String?
     /// A thread picked in the Comments list: the canvas moves to its pin, then clears this.
@@ -721,4 +724,30 @@ private func upsert<T: Identifiable>(_ item: T, into collection: inout [T]) {
 /// Up to two initials of a name, as pins and comment rows show it.
 func commentInitials(_ name: String) -> String {
     name.split(separator: " ").prefix(2).compactMap { $0.first.map(String.init) }.joined().uppercased()
+}
+
+/// Where the open comment card's pin is: its bottom-left corner (the spot commented
+/// on) in window coordinates, moving with the camera; `pinless` for a thread with no
+/// pin to sit at (resolved, or its element gone); nil while no card is open or the
+/// canvas has not placed it yet.
+@MainActor
+final class CommentAnchor: ObservableObject {
+    enum Place: Equatable {
+        case at(CGPoint)
+        case pinless
+    }
+
+    @Published private(set) var place: Place?
+    private var latest: Place?
+
+    /// Published on the next turn of the main queue: the canvas reports from inside
+    /// SwiftUI's update pass too, where publishing is not allowed.
+    func move(to place: Place?) {
+        guard place != latest else { return }
+        latest = place
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.latest == place, self.place != place else { return }
+            self.place = place
+        }
+    }
 }
