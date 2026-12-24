@@ -562,6 +562,15 @@
             sessionStorage.setItem(dropKey, '1')
             return
           }
+          /* `sized`: a PNG the size of the screen at the asked scale (RC-448) */
+          if (params.has('sized')) {
+            var drawn = document.createElement('canvas')
+            drawn.width = innerWidth * m.scale
+            drawn.height = innerHeight * m.scale
+            var data = drawn.toDataURL('image/png').split(',')[1]
+            post({ type: 'mount:snapshot', reqId: m.reqId, png: data, width: drawn.width, height: drawn.height })
+            return
+          }
           /* a 1x1 PNG */
           post({
             type: 'mount:snapshot',

@@ -148,6 +148,7 @@ import { handleMcpRequest } from './mcp.ts'
 import { mountAgentApi } from './agentApi.ts'
 import { createImportedWebpageFrame } from './webpageImport.ts'
 import { RendererBusyError } from './renderBrowser.ts'
+import { MountNotRenderableError } from './mountRender.ts'
 import { getAsset, reconcileAssetRefs, beginTicketUpload, endTicketUpload, createAsset } from './assets.ts'
 import * as ingest from './ingest.ts'
 import { configurePins, loadPins } from './framePins.ts'
@@ -814,6 +815,7 @@ function sendRenderFailure(res: express.Response, error: unknown, fallback = 're
     res.set('Retry-After', '10')
     return res.status(503).json({ error: error.message })
   }
+  if (error instanceof MountNotRenderableError) return res.status(422).json({ error: error.message })
   return res.status(500).json({ error: error instanceof Error ? error.message : fallback })
 }
 
@@ -4650,6 +4652,7 @@ app.get('/api/canvases/:id/export.pdf', async (req, res) => {
     res.set('Cache-Control', 'no-store')
     return res.send(buf)
   } catch (e) {
+    if (e instanceof MountNotRenderableError) return res.status(422).json({ error: e.message })
     if (e instanceof pdf.PdfRendererUnavailableError) return res.status(503).json({ error: e.message })
     return sendRenderFailure(res, e, 'PDF export failed')
   }

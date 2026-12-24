@@ -1,3 +1,4 @@
+import { subscribeWokenMounts, wokenMounts } from '../lib/mountWake'
 import {
   useCallback,
   useEffect,
@@ -1328,6 +1329,8 @@ export function NeutralMountFrame({
   }, [needsColdSlot, cacheKey])
   const coldSlotGranted = needsColdSlot && coldSlotKey === cacheKey
 
+  /* an export waiting on this frame asks for a slot again */
+  const woken = useSyncExternalStore(subscribeWokenMounts, () => wokenMounts().has(frameId))
   /* On desktop, keep up to MAX_DESKTOP_LIVE_MOUNTS frames live continuously across Select/Unselect and V <-> H
      switches without EVER unmounting the iframe (no flicker, no animation reset, no Pause loss, no 16-frame boot spike).
      On constrained iOS WebKit, keep the strict OOM cap (live only for the selected frame in Hand/Interact mode). */
@@ -1336,7 +1339,7 @@ export function NeutralMountFrame({
     /* culling already keeps only the nearest mounts: one off the stage keeps its live page, paused (offStage above),
        so nothing re-boots when it comes back (RC-290) */
     register && !isHidden && !constrainedWebKit,
-    selected,
+    selected || woken,
   )
   /* on desktop the live-slot budget is the only way to a live page, for a selected frame too (RC-290) */
   const keepLiveIframe =

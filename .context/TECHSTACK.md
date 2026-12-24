@@ -1166,6 +1166,11 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   the roster whenever they go idle and come back as the same `agent:<name>` clientId, so an agent
   follow outlives that (`followedAgent` keeps it named; the pill says it is idle) and ends only on a
   camera move of our own, Esc, the pill's ✕ or another canvas. Tests: `follow.test.ts`.
+- Mount export (RC-448): the server's renderer draws only a mount's stub, so every server render of a mount fails
+  (`server/mountRender.ts`; `allowBlankMount` for thumbnails alone). The browser exports it: `captureMount`
+  (`src/lib/mountCapture.ts`) captures the live page, waking a resting one (`mountWake.ts` holds a live slot), else
+  saves the picture at rest at its own scale and says so, else says why. Tests: `mountServerExport.test.ts`,
+  `mountFrameExport.test.ts`, `mountExportBrowser.test.ts`.
 - Mount overview (RC-290, RC-301, `src/lib/frameCulling.ts`, `useCulledFrames.ts`, snapshots in `src/lib/mountKeepAlive.ts`):
   a mount at rest is a picture at every zoom, and `MAX_LIVE_MOUNTS` (2) is the one budget for live pages, whatever they are
   for: the focused frame (`selectedId`) first, then the nearest mounts with no picture yet, in turn, to have one taken,

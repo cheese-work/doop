@@ -288,6 +288,11 @@ export const panels: Catalog['panels'] = {
   exportDownloadPdf: 'Baixar PDF',
   exportDownloadPdfPages: { one: 'Baixar PDF ({count} página)', other: 'Baixar PDF ({count} páginas)' },
   exportFailed: 'Não foi possível exportar o {label}',
+  exportMountNotLoaded:
+    'Não foi possível exportar o {label}: a tela ao vivo não carregou. Abra o frame, espere ela aparecer e tente de novo.',
+  exportMountNoAnswer: 'Não foi possível exportar o {label}: a tela ao vivo não respondeu.',
+  exportMountError: 'Não foi possível exportar o {label}: {reason}',
+  exportMountPicture: 'a tela ao vivo não carregou, então esta é a imagem dela em repouso',
   exportTimedOut: 'A exportação do {label} demorou demais — tente de novo',
   exportSaveFailed: 'Não foi possível salvar “{name}”',
   exportReady: '“{name}” está pronto',
@@ -318,6 +323,7 @@ export const panels: Catalog['panels'] = {
   exportScaleCustom: 'Personalizada…',
   exportScaleCustomLabel: 'Escala personalizada, de 0,1 a 4',
   exportFormat: 'Formato',
+  exportMountDensity: 'a tela ao vivo desenha em {scale}, então este arquivo é {scale}',
   exportScaledDown: 'exportado em {scale}, o máximo que este frame permite',
   exportSvgFailed:
     'Não foi possível exportar o SVG — uma imagem ou incorporação deste frame não pode ser lida aqui. Tente PNG.',
