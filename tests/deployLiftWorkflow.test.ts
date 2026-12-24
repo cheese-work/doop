@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 /* Text assertions on the `lift` job of `cd-deploy.yml` (CHE-5551, train S3b, plan CHE-5474 C-10.7; folded into the one
-   workflow the C00 runner group allows, CHE-10091): dispatch only, an allowlisted dispatcher, one C00 job under the
-   deploy lock, approved natively in the GitHub environment doop-lift (RC-273, no Multica decision), no human-typed
-   command, no value inlined into a script. */
+   workflow the C00 runner group allows, CHE-10091): dispatch only, one C00 job under the deploy lock, authorized by the
+   dispatcher being the repository owner (RC-339: no GitHub Environment approval, which a private repo on GitHub Team
+   cannot enforce, and no approvals API), no human-typed command, no value inlined into a script. */
 const deploy = readFileSync('.github/workflows/cd-deploy.yml', 'utf8')
 
 /* The text of one top-level job, up to the next job or end of file. */
@@ -33,7 +33,7 @@ describe('cd-deploy.yml lift mode: triggers', () => {
     expect(lift).toMatch(/^ {4}if: .*github\.event_name == 'workflow_dispatch'.*inputs\.mode == 'lift'/m)
   })
 
-  it('takes no lift input: the approval is the Approve click on the run, not an id typed into the dispatch (RC-273)', () => {
+  it('takes no lift input: the owner dispatching the run is the authorization, not an id typed into the dispatch (RC-339)', () => {
     expect(on).not.toMatch(/decision|approval/i)
   })
 
@@ -68,9 +68,12 @@ describe('cd-deploy.yml lift job', () => {
     expect(lift).toMatch(/^ {4}permissions:\n {6}contents: read\n(?! {6})/m)
   })
 
-  it('names the dispatchers as a repository variable and takes the approver lift-admit read back', () => {
-    expect(lift).toContain('vars.DOOP_LIFT_DISPATCHERS')
-    expect(lift).toContain('APPROVER: ${{ needs.lift-admit.outputs.approver }}')
+  it('is authorized by the owner alone: no dispatcher variable, no approver, no environment (RC-339)', () => {
+    const code = lift.replace(/^\s*#.*$/gm, '')
+    expect(code).not.toMatch(/DOOP_LIFT_DISPATCHERS|DOOP_LIFT_APPROVER|APPROVER|needs\.lift-admit\.outputs|doop-lift/)
+    expect(deploy.replace(/^\s*#.*$/gm, '')).not.toMatch(
+      /DOOP_LIFT_DISPATCHERS|DOOP_LIFT_APPROVER|APPROVALS_TOKEN|doop-lift/,
+    )
   })
 
   it('never inlines an input, a variable or a secret into a script: values go through env', () => {
@@ -104,11 +107,11 @@ describe('cd-deploy.yml lift job: step order', () => {
     expect(lift.indexOf('actions/checkout@v4')).toBeLessThan(lift.indexOf('Admit the dispatcher'))
   })
 
-  it('admits by the actor and the triggering login against the allowlist, before any secret is read', () => {
+  it('admits by the actor and the triggering login being the owner, before any secret is read', () => {
     const s = step('Admit the dispatcher')
     expect(s).toContain('ACTOR: ${{ github.actor }}')
     expect(s).toContain('TRIGGER: ${{ github.triggering_actor }}')
-    expect(s).toContain('DISPATCHERS: ${{ vars.DOOP_LIFT_DISPATCHERS }}')
+    expect(s).not.toContain('DISPATCHERS')
     expect(s).toContain('run: node scripts/deploy-lift.mjs admit')
     expect(s).not.toContain('secrets.')
   })
@@ -130,8 +133,8 @@ describe('cd-deploy.yml lift job: step order', () => {
     for (const v of [
       'REPO: ${{ github.repository }}',
       'RUN_ID: ${{ github.run_id }}',
+      'ACTOR: ${{ github.actor }}',
       'LIFTER: ${{ github.triggering_actor }}',
-      'APPROVER: ${{ needs.lift-admit.outputs.approver }}',
       'HEALTHZ_URL:',
     ])
       expect(s).toContain(v)
@@ -158,43 +161,27 @@ describe('cd-deploy.yml lift job: the train switch stays off', () => {
   })
 })
 
-/* RC-273: Cheese approves a lift with one native Approve click. The hosted lift-admit job waits in environment doop-lift
-   (required reviewer), reads the approval back, and only then runs the busy check, so a lift that waited hours for the
-   click still checks for an older CD deploy run right before the C00 job is queued (FP-04). */
-describe('cd-deploy.yml lift-admit: the native approval (RC-273)', () => {
-  const admitSteps = [...admit.matchAll(/^ {6}- name: (.+)$/gm)].map((m) => m[1] ?? '')
-  const admitStep = (name: string) => admit.split(/^ {6}- /m).find((p) => p.startsWith(`name: ${name}\n`)) ?? ''
+/* RC-339: no Environment approval. `cheese-work/doop` is private on GitHub Team, where required reviewers do not work,
+   so the `doop-lift` wait could never hold a run and the approvals read refused every lift (run 50966756828). lift-admit
+   is now only the busy check (FP-04), hosted, right before the C00 job is queued. */
+describe('cd-deploy.yml lift-admit: the busy check, with no approval wait (RC-339)', () => {
+  const body = admit.replace(/^\s*#.*\n/gm, '')
 
-  it('waits in the doop-lift environment, hosted, never on the C00 runner or in its lock group', () => {
-    expect(admit).toMatch(/^ {4}environment: doop-lift$/m)
-    expect(admit).toMatch(/^ {4}runs-on: ubuntu-latest$/m)
-    expect(admit).not.toMatch(/cheese-c00-deploy|c00-deploy-doop/)
+  it('is hosted, never on the C00 runner or in its lock group, and has no environment', () => {
+    expect(body).toMatch(/^ {4}runs-on: ubuntu-latest$/m)
+    expect(body).not.toMatch(/cheese-c00-deploy|c00-deploy-doop|^ {4}environment:/m)
   })
 
-  it('reads the approval back with the read-only workflow token: contents and actions read, no secret', () => {
-    expect(admit).toMatch(/^ {4}permissions:\n {6}contents: read\n {6}actions: read\n(?! {6})/m)
-    expect(admit).not.toContain('secrets.')
-    const s = admitStep('Read back the approval')
-    expect(s).toMatch(/^ {8}id: approval$/m)
-    for (const v of [
-      'REPO: ${{ github.repository }}',
-      'RUN_ID: ${{ github.run_id }}',
-      "APPROVER: ${{ vars.DOOP_LIFT_APPROVER || 'congvc-dev' }}",
-      'APPROVALS_TOKEN: ${{ github.token }}',
-    ])
-      expect(s).toContain(v)
-    expect(s).toContain('run: node scripts/deploy-lift.mjs approve')
+  it('never calls the approvals API and holds no approver output', () => {
+    expect(body).not.toMatch(/approvals|APPROVER|APPROVALS_TOKEN|approver|deploy-lift\.mjs approve|outputs:/)
+    expect(body).not.toContain('secrets.')
   })
 
-  it('reads the approval back before the busy check, so the busy check is the last thing before the C00 job', () => {
-    expect(admitSteps.indexOf('Read back the approval')).toBeGreaterThanOrEqual(0)
-    expect(admitSteps.indexOf('Read back the approval')).toBeLessThan(
-      admitSteps.indexOf('Refuse while an older CD deploy run is unfinished'),
-    )
-  })
-
-  it('hands the approver login on to the lift job as a job output', () => {
-    expect(admit).toMatch(/^ {4}outputs:\n {6}approver: \$\{\{ steps\.approval\.outputs\.approver \}\}$/m)
+  it('reads the run list with the read-only workflow token for the busy check, and only that', () => {
+    expect(body).toMatch(/^ {4}permissions:\n {6}contents: read\n {6}actions: read\n(?! {6})/m)
+    const names = [...body.matchAll(/^ {6}- name: (.+)$/gm)].map((m) => m[1])
+    expect(names).toEqual(['Refuse while an older CD deploy run is unfinished'])
+    expect(body).toContain('run: node scripts/deploy-gate.mjs lift-admit')
   })
 
   it('never inlines a value into a script', () => {
@@ -206,7 +193,7 @@ describe('cd-deploy.yml lift-admit: the native approval (RC-273)', () => {
    denied dispatch fails at once instead of leaving a lift waiting in doop-lift (a waiting lift is an unfinished CD
    deploy run, and the trains skip as busy behind it). P1: the marker is captured before the approval and the lift is
    bound to that exact value. */
-describe('cd-deploy.yml lift-request and lift-marker: admit first, then capture, then wait (RC-273)', () => {
+describe('cd-deploy.yml lift-request and lift-marker: admit the owner first, then capture, then check busy (RC-273, RC-339)', () => {
   const request = job(deploy, 'lift-request').replace(/^\s*#.*\n/gm, '')
   const marker = job(deploy, 'lift-marker').replace(/^\s*#.*\n/gm, '')
   const jobNames = [...deploy.matchAll(/^ {2}([a-z][a-z0-9-]*):\n/gm)].map((m) => m[1] ?? '')
@@ -224,28 +211,26 @@ describe('cd-deploy.yml lift-request and lift-marker: admit first, then capture,
     return seen
   }
 
-  it('lift-request admits the dispatcher, hosted, with no environment, no needs and no secret', () => {
+  it('lift-request admits the owner, hosted, with no environment, no needs and no secret', () => {
     expect(request).toMatch(/^ {4}runs-on: ubuntu-latest$/m)
     expect(request).not.toMatch(/environment:|cheese-c00-deploy|c00-deploy-doop|secrets\.|^ {4}needs:/m)
     expect(request).toMatch(/^ {4}permissions:\n {6}contents: read\n(?! {6})/m)
-    for (const v of [
-      'ACTOR: ${{ github.actor }}',
-      'TRIGGER: ${{ github.triggering_actor }}',
-      'DISPATCHERS: ${{ vars.DOOP_LIFT_DISPATCHERS }}',
-    ])
+    for (const v of ['ACTOR: ${{ github.actor }}', 'TRIGGER: ${{ github.triggering_actor }}'])
       expect(request).toContain(v)
+    expect(request).not.toContain('DISPATCHERS')
     expect(request).toContain('run: node scripts/deploy-lift.mjs admit')
     expect(request).toMatch(/^ {4}if: .*github\.event_name == 'workflow_dispatch'.*inputs\.mode == 'lift'/m)
   })
 
-  it('a denied dispatch cannot leave a waiting lift: the job gated on doop-lift depends on lift-request', () => {
-    const gated = jobNames.filter((n) => /^ {4}environment: doop-lift$/m.test(job(deploy, n)))
-    expect(gated).toEqual(['lift-admit'])
-    for (const n of gated) expect([...ancestors(n)], n).toContain('lift-request')
+  it('no lift job waits on an Environment (only the train readback delay does), and every lift job sits behind the owner admission', () => {
+    expect(
+      jobNames.filter((n) => /^ {4}environment:/m.test(job(deploy, n))).filter((n) => n !== 'readback-delay'),
+    ).toEqual([])
+    for (const n of ['lift-marker', 'lift-admit', 'lift']) expect([...ancestors(n)], n).toContain('lift-request')
     expect([...ancestors('lift')]).toEqual(expect.arrayContaining(['lift-request', 'lift-marker', 'lift-admit']))
   })
 
-  it('lift-marker captures the marker read only on C00, outside the lock group, before the approval wait', () => {
+  it('lift-marker captures the marker read only on C00, outside the lock group, before the busy check', () => {
     expect(needsOf('lift-marker')).toEqual(['lift-request'])
     expect(needsOf('lift-admit')).toEqual(['lift-marker'])
     expect(marker).toMatch(/^ {4}runs-on: \[self-hosted, cheese-c00-deploy\]$/m)

@@ -4,24 +4,26 @@ import {
   TEXT_STYLE_PROPERTIES,
   type TextFormatCommand,
 } from '../lib/richText'
+import { postToEditor } from './channel'
 import { isLocked, LOCKED, styleTarget } from './dom'
 import { cssPath } from './geometry'
 import { activeEl, dropPendingTextSave, editing, hasOwnText, postEdited } from './edit'
 import { patchStyle } from './styles'
 import type { StylePatch } from './types'
+import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 /* Rich text inside the text being edited: the formatting bar's commands,
    the Design panel's styles on a selected run, list shortcuts and paste.
    Shares the edited element and the save path with edit.ts. */
 
 /** an inline run's style as it was before an edit touched it */
-export interface RunStyle {
+interface RunStyle {
   el: HTMLElement
   cssText: string
 }
 
 /** a formatting tag a layer-wide value turned into a span */
-export interface RenamedRun {
+interface RenamedRun {
   el: Element
   span: HTMLElement
 }
@@ -84,7 +86,7 @@ export function postTextState(): void {
   TEXT_FORMAT_COMMANDS.forEach((command) => {
     state[command] = document.queryCommandState(command)
   })
-  parent.postMessage({ type: 'doop:text-state', state }, '*')
+  postToEditor({ type: 'doop:text-state', state })
   // The Design panel shows the selected run's styles: tell it when the run changes.
   const key = range.collapsed
     ? ''
@@ -97,7 +99,7 @@ export function postTextState(): void {
       range.endOffset
   if (key !== lastTextSelection) {
     lastTextSelection = key
-    parent.postMessage({ type: 'doop:text-selection' }, '*')
+    postToEditor({ type: 'doop:text-selection' })
   }
 }
 
@@ -129,8 +131,7 @@ function textNodesIn(el: Node, range: Range | null): Text[] {
    item of it): such an element is one text layer, as a drawing text, an
    edited paragraph or a bulleted list is. */
 export function isTextBlock(el: Element): boolean {
-  if (hasOwnText(el) || el.hasAttribute('data-doop-text') || el.getAttribute('data-doop-drawing') === 'text')
-    return true
+  if (hasOwnText(el) || el.hasAttribute(DOOP_ATTR.text) || el.getAttribute(DOOP_ATTR.drawing) === 'text') return true
   const children = el.querySelectorAll('*')
   if (!children.length || !textNodesIn(el, null).length) return false
   const list = /^(UL|OL)$/.test(el.tagName)
@@ -215,7 +216,7 @@ export function styleTextRange(el: HTMLElement, styles: StylePatch): void {
     startNode.nodeType === 3 && range.startOffset > 0 && startNode.nodeValue![range.startOffset - 1] === ' '
   if (padStart) range.setStart(startNode, range.startOffset - 1)
   const partial: (string | null)[] = []
-  Array.prototype.forEach.call(el.querySelectorAll('[data-doop-id]'), (node: Element) => {
+  Array.prototype.forEach.call(el.querySelectorAll(`[${DOOP_ATTR.id}]`), (node: Element) => {
     if (!range.intersectsNode(node)) return
     const whole = document.createRange()
     whole.selectNode(node)
@@ -223,7 +224,7 @@ export function styleTextRange(el: HTMLElement, styles: StylePatch): void {
       range.compareBoundaryPoints(Range.START_TO_START, whole) > 0 ||
       range.compareBoundaryPoints(Range.END_TO_END, whole) < 0
     ) {
-      partial.push(node.getAttribute('data-doop-id'))
+      partial.push(node.getAttribute(DOOP_ATTR.id))
     }
   })
   let host: Node = range.commonAncestorContainer
@@ -262,10 +263,10 @@ export function styleTextRange(el: HTMLElement, styles: StylePatch): void {
       host.removeChild(chain)
     }
     if (!run.getAttribute('style')) run.removeAttribute('style')
-    run.setAttribute('data-doop-run', '')
+    run.setAttribute(DOOP_ATTR.run, '')
   })
-  fragment.querySelectorAll('[data-doop-id]').forEach((node) => {
-    if (partial.indexOf(node.getAttribute('data-doop-id')) !== -1) node.removeAttribute('data-doop-id')
+  fragment.querySelectorAll(`[${DOOP_ATTR.id}]`).forEach((node) => {
+    if (partial.indexOf(node.getAttribute(DOOP_ATTR.id)) !== -1) node.removeAttribute(DOOP_ATTR.id)
   })
   const holder = document.createElement('div')
   holder.appendChild(fragment)
@@ -277,9 +278,9 @@ export function styleTextRange(el: HTMLElement, styles: StylePatch): void {
   document.execCommand('insertHTML', false, holder.innerHTML)
   restoreSpaces(el, text)
   textSnapshots.set(el, el.textContent!)
-  const runs = el.querySelectorAll('[data-doop-run]')
+  const runs = el.querySelectorAll(`[${DOOP_ATTR.run}]`)
   runs.forEach((run) => {
-    run.removeAttribute('data-doop-run')
+    run.removeAttribute(DOOP_ATTR.run)
   })
   dropPendingTextSave()
   if (runs.length) {
@@ -290,7 +291,7 @@ export function styleTextRange(el: HTMLElement, styles: StylePatch): void {
     selection.addRange(selected)
     textRange = selected.cloneRange()
   }
-  el.setAttribute('data-doop-text', '')
+  el.setAttribute(DOOP_ATTR.text, '')
 }
 
 /* insertHTML keeps a space at the insertion's edge from collapsing by making
@@ -470,7 +471,7 @@ export function formatText(command: unknown): void {
   // Native commands preserve the browser's undo stack, including typed text.
   document.execCommand(command, false, undefined)
   /* read again: the command's input event runs listeners that may end the edit */
-  activeEl!.setAttribute('data-doop-text', '')
+  activeEl!.setAttribute(DOOP_ATTR.text, '')
   styleLists(activeEl!, command, selection)
   dropPendingTextSave()
   postEdited(true)
@@ -492,7 +493,7 @@ function styleLists(el: Element, command: string, selection: Selection): void {
    Figma does): each is made editable for the one command over all its text,
    so a mixed layer becomes uniform and a uniform one toggles off. Answers
    the layers' selectors, since a paragraph turned list changes tag. */
-export function formatLayers(selectors: unknown[], command: unknown): unknown[] | null {
+export function formatLayers(selectors: string[], command: unknown): string[] | null {
   if (editing || !isTextCommand(command)) return null
   let changed = false
   let retagged = false
@@ -518,7 +519,7 @@ export function formatLayers(selectors: unknown[], command: unknown): unknown[] 
     el.blur()
     if (editable === null) el.removeAttribute('contenteditable')
     else el.setAttribute('contenteditable', editable)
-    el.setAttribute('data-doop-text', '')
+    el.setAttribute(DOOP_ATTR.text, '')
     changed = true
     const normalized = normalizeTextParagraph(el, paragraphStyleDiff(el))
     if (normalized !== el) retagged = true
@@ -588,12 +589,13 @@ function lineBefore(node: Text, offset: number): Range | null {
 export function prepareText(el: Element): void {
   // Pre-wrapped newlines are separate visual lines, but native list commands
   // only understand DOM line breaks. Convert before editing/undo begins.
-  if (!/^pre/.test(getComputedStyle(el).whiteSpace)) return
+  if (!getComputedStyle(el).whiteSpace.startsWith('pre')) return
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
   const nodes: Node[] = []
   while (walker.nextNode()) nodes.push(walker.currentNode)
   nodes.forEach((node) => {
-    if (node.nodeValue!.indexOf('\n') === -1 || !/^pre/.test(getComputedStyle(node.parentElement!).whiteSpace)) return
+    if (node.nodeValue!.indexOf('\n') === -1 || !getComputedStyle(node.parentElement!).whiteSpace.startsWith('pre'))
+      return
     const fragment = document.createDocumentFragment()
     node.nodeValue!.split('\n').forEach((line, index) => {
       if (index) fragment.appendChild(document.createElement('br'))
@@ -647,8 +649,8 @@ export function normalizeTextParagraph<T extends Element>(
 export function serializeText(root: Element): void {
   // Normalize the saved clone while native undo is active; deactivate
   // reconciles the live host when the editing session ends.
-  const live = document.querySelectorAll('p[data-doop-text]')
-  root.querySelectorAll('p[data-doop-text]').forEach((paragraph, index) => {
+  const live = document.querySelectorAll(`p[${DOOP_ATTR.text}]`)
+  root.querySelectorAll(`p[${DOOP_ATTR.text}]`).forEach((paragraph, index) => {
     if (paragraph.querySelector('ul,ol,div,p')) normalizeTextParagraph(paragraph, paragraphStyleDiff(live[index]!))
   })
 }

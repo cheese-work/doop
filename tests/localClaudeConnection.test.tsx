@@ -6,8 +6,11 @@ const mocks = vi.hoisted(() => ({
   refresh: vi.fn(),
   select: vi.fn(),
   disconnect: vi.fn(),
+  subscriptionOnly: vi.fn(),
   /* whether the shell offers Choose… for a Claude Code it did not find */
   canChoose: false,
+  /* whether the shell has the "Claude subscription only" switch */
+  canLogin: false,
   /* what the row reads: the server preference and the desktop's own status */
   state: {
     preference: { enabled: false, model: 'claude-opus-5' },
@@ -22,6 +25,8 @@ vi.mock('../src/lib/localAgent', () => ({
   hasLocalClaude: () => true,
   canInstallClaude: () => true,
   canChooseClaude: () => mocks.canChoose,
+  canChooseLogin: () => mocks.canLogin,
+  setSubscriptionOnly: mocks.subscriptionOnly,
   refreshLocalAgent: mocks.refresh,
   selectLocalAgent: mocks.select,
   disconnectLocalAgent: mocks.disconnect,
@@ -35,6 +40,7 @@ const button = (label: string) => Array.from(container.querySelectorAll('button'
 beforeEach(async () => {
   vi.resetAllMocks()
   mocks.canChoose = false
+  mocks.canLogin = false
   mocks.state = {
     preference: { enabled: false, model: 'claude-opus-5' },
     native: { installed: true, connected: true, enabled: false },
@@ -72,6 +78,35 @@ it.each([
   expect(button('Refresh')).toBeDefined()
   await act(async () => button('Refresh')!.click())
   expect(button('Refresh')).toBeUndefined()
+})
+
+it('shows the subscription-only switch on a row it keeps from connecting, so it can be turned off', async () => {
+  mocks.canLogin = true
+  mocks.state = {
+    preference: { enabled: false, model: 'claude-opus-5' },
+    native: { installed: true, connected: false, enabled: false, subscriptionOnly: true },
+  } as typeof mocks.state
+  act(() => root.unmount())
+  root = createRoot(container)
+  await act(async () => root.render(<LocalClaudeRow />))
+  const only = container.querySelector<HTMLElement>('[role="switch"]')!
+  expect(only.closest('label')!.textContent).toContain('Claude subscription only')
+  expect(only.getAttribute('aria-checked')).toBe('true')
+  await act(async () => only.click())
+  expect(mocks.subscriptionOnly).toHaveBeenCalledExactlyOnceWith('alice', false)
+})
+
+it('keeps the subscription-only switch off a disconnected row while it is off', async () => {
+  mocks.canLogin = true
+  mocks.state = {
+    preference: { enabled: false, model: 'claude-opus-5' },
+    native: { installed: true, connected: false, enabled: false, subscriptionOnly: false },
+  } as typeof mocks.state
+  act(() => root.unmount())
+  root = createRoot(container)
+  await act(async () => root.render(<LocalClaudeRow />))
+  expect(container.textContent).toContain('Your Claude subscription or API key, on this computer')
+  expect(container.textContent).not.toContain('Claude subscription only')
 })
 
 it('points at Choose… before installing when the shell can pick a Claude Code it did not find', async () => {
@@ -118,6 +153,58 @@ describe('a connected Plan', () => {
       'Which Claude Code Doop runs on this computer',
     )
     expect(document.body.textContent).not.toMatch(/\bMac\b/)
+  })
+
+  it.each([
+    [{ authMethod: 'api_key_helper', apiProvider: 'firstParty' }, 'This computer · API key'],
+    [{ authMethod: 'api_key', apiProvider: 'firstParty', plan: 'max' }, 'This computer · API key'],
+    [{ authMethod: 'oauth_token', apiProvider: 'firstParty', gateway: true }, 'This computer · Gateway'],
+    [{ authMethod: 'third_party', apiProvider: 'bedrock' }, 'This computer · Amazon Bedrock'],
+    [{ authMethod: 'claude.ai', apiProvider: 'firstParty', plan: 'max' }, 'This computer · Max'],
+    [{ authMethod: 'third_party', apiProvider: 'anthropicAws' }, 'This computer · Anthropic on AWS'],
+    [{ authMethod: 'third_party', apiProvider: 'gateway' }, 'This computer · Gateway'],
+    [{ authMethod: 'third_party', apiProvider: 'somethingNew' }, 'This computer · Cloud provider'],
+  ])('names what pays for its tasks: %o', async (login, line) => {
+    mocks.canLogin = true
+    mocks.state = { ...on, native: { ...on.native, ...login } } as typeof on
+    await mount({ isDefault: false, onMakeDefault: vi.fn() })
+    expect(container.textContent).toContain(line)
+  })
+
+  it('names only the plan for a desktop app that runs every task on the subscription', async () => {
+    /* an older shell's check read the key helper from settings, but its runs never use it */
+    mocks.state = { ...on, native: { ...on.native, authMethod: 'api_key_helper', plan: 'max' } } as typeof on
+    await mount({ isDefault: false, onMakeDefault: vi.fn() })
+    expect(container.textContent).toContain('This computer · Max')
+    expect(container.textContent).not.toContain('API key')
+  })
+
+  it('closes the Claude Code settings modal when the switch leaves the row unconnected, for good', async () => {
+    mocks.canLogin = true
+    mocks.state = on
+    await mount({ isDefault: false, onMakeDefault: vi.fn() })
+    await pick(openMenu('More for Claude Plan')('Claude Code settings…')!)
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    /* subscription only, and no subscription signed in */
+    mocks.state = { ...on, native: { ...on.native, connected: false, subscriptionOnly: true } } as typeof on
+    await act(async () => root.render(<LocalClaudeRow isDefault={false} onMakeDefault={vi.fn()} />))
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    mocks.state = on
+    await act(async () => root.render(<LocalClaudeRow isDefault={false} onMakeDefault={vi.fn()} />))
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+  })
+
+  it('turns API billing off with the subscription-only switch in the Claude Code settings modal', async () => {
+    mocks.canLogin = true
+    mocks.state = on
+    await mount({ isDefault: false, onMakeDefault: vi.fn() })
+    await pick(openMenu('More for Claude Plan')('Claude Code settings…')!)
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+    expect(dialog.textContent).toContain('Claude subscription only')
+    const only = dialog.querySelector<HTMLElement>('[role="switch"]')!
+    expect(only.getAttribute('aria-checked')).toBe('false')
+    await act(async () => only.click())
+    expect(mocks.subscriptionOnly).toHaveBeenCalledExactlyOnceWith('alice', true)
   })
 
   it('removes the connection with Disconnect in its menu, and the pane hears about it', async () => {
@@ -182,7 +269,9 @@ describe('a connected Plan', () => {
     /* off: still connected, cannot be the default, and its switch brings it back */
     expect(button('Connect')).toBeUndefined()
     expect(openMenu('More for Claude Plan')('Make default')?.getAttribute('aria-disabled')).toBe('true')
-    act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
     await act(async () => toggle().click())
     expect(mocks.select).toHaveBeenCalledExactlyOnceWith('alice', { enabled: true, model: 'claude-opus-5' })
     mocks.select.mockClear()

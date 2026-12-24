@@ -33,6 +33,7 @@ function render(value: string, github: Ctx): string {
       })
       .replace(/!=/g, '!==')
       .replace(/([^!=])==/g, '$1===')
+    // oxlint-disable-next-line typescript/no-implied-eval -- evaluates the workflow's own ${{ }} expression to test it
     return String(new Function(`return (${js})`)())
   })
 }

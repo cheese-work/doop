@@ -1,5 +1,6 @@
 import { build } from 'esbuild'
 import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 
 /* The doop CLI (cli/doop.ts) as one dependency-free file, for the two places it ships from:
    Doop's own /cli/doop.mjs (scripts/build-doop-cli.mjs) and the npm package
@@ -15,7 +16,7 @@ export async function cliManifest() {
 export async function bundleCli(outfile) {
   const { version } = await cliManifest()
   await build({
-    entryPoints: [new URL('cli/doop.ts', root).pathname],
+    entryPoints: [fileURLToPath(new URL('cli/doop.ts', root))],
     outfile,
     bundle: true,
     platform: 'node',

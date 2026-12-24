@@ -44,7 +44,9 @@ function deferredRenders() {
   return resolvers
 }
 
-const tick = () => new Promise((r) => setTimeout(r, 25))
+/* thumbs sets no timers and every mock here answers in promise callbacks, so one turn of the event loop
+   runs all the work started so far: a count read after it is final, not a guess */
+const tick = () => new Promise((r) => setImmediate(r))
 
 beforeEach(() => {
   mocks.renderFrame.mockReset()

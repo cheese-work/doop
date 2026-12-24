@@ -1,5 +1,5 @@
 # ---- build the client ----
-FROM oven/bun:1 AS build
+FROM oven/bun:1.4.5 AS build
 WORKDIR /app
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
@@ -24,7 +24,7 @@ RUN bun run build
 # ---- runtime dependencies ----
 # Installed by bun, but into a plain node_modules the Node runtime below reads
 # directly — bun is the package manager here, not the runtime.
-FROM oven/bun:1 AS deps
+FROM oven/bun:1.4.5 AS deps
 WORKDIR /app
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile --production

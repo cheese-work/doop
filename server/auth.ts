@@ -17,6 +17,15 @@ import { mcpConsentGuard, mcpSignInRedirect } from './mcpConsent.ts'
 import { SIGN_IN_PATH } from '../shared/signInPath.ts'
 import { createHash } from 'node:crypto'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
+import {
+  announceEmailChange,
+  completedEmailChange,
+  confirmationMail,
+  emailChangeGuard,
+  readEmailChange,
+  verificationMail,
+  withLanding,
+} from './emailChange.ts'
 
 /**
  * better-auth on our own database: email/password + cookie sessions now;
@@ -313,9 +322,9 @@ const APPLE_ISSUER = 'https://appleid.apple.com'
  *
  * Owned here rather than left to better-auth's built-in check (which does
  * the same, against a hardcoded key URL) so the suite can stand up its own
- * keys and drive the real endpoint; see tests/appleSignIn.test.ts.
+ * keys and drive the real endpoint; see tests/appleSignIn.server.test.ts.
  */
-export function appleIdentityTokenVerifier(
+function appleIdentityTokenVerifier(
   audience: string,
   jwksUrl = env.APPLE_JWKS_URL,
 ): (token: string, nonce: string | undefined) => Promise<boolean> {
@@ -585,13 +594,23 @@ function buildAuth() {
       /* the moment ownership is proven is the moment ADMIN_EMAILS may act on
          it — without this, a listed admin would stay unprivileged until the
          next restart picked them up in syncAdmins */
-      afterEmailVerification: async (user) => {
+      afterEmailVerification: async (user, request) => {
+        /* the same moment ends a change of sign-in email (server/emailChange.ts),
+           which better-auth has already written: the old address hears of it
+           first, whatever the role and invite work below does, and the new
+           address, proven now, takes that role and those invites */
+        const changed = await completedEmailChange(request)
+        if (changed) announceEmailChange(user, changed.from)
         if (mayPromote({ email: user.email, emailVerified: true })) await promote(user.id, user.email)
         /* a verified address is the moment a workspace invite may be honoured */
         await acceptInvites(user.id, user.email)
         joinDefaultWorkspace(user.id, defaultWorkspaceId())
       },
-      sendVerificationEmail: async ({ user, url }) => {
+      sendVerificationEmail: async ({ user, url, token }) => {
+        /* the new address's link of an email change, where `user` already
+           carries that address */
+        const change = await readEmailChange(token, env.BETTER_AUTH_SECRET)
+        if (change) return sendMail(verificationMail(user, change, withLanding(url, 'done')))
         await sendMail({
           to: user.email,
           subject: 'Verify your doop email',
@@ -599,10 +618,19 @@ function buildAuth() {
         })
       },
     },
-    /* self-service account deletion (POST /api/auth/delete-user with the
-       password; the iOS app needs it for App Store rule 5.1.1(v)). The user's
-       own data goes first so nothing is left pointing at a vanished account. */
     user: {
+      /* the sign-in email of a verified account with a password: the current
+         address approves, the new one verifies, guarded by emailChangeGuard
+         below (server/emailChange.ts). Never updateEmailWithoutVerification. */
+      changeEmail: {
+        enabled: true,
+        sendChangeEmailConfirmation: async ({ user, newEmail, url }) => {
+          await sendMail(confirmationMail(user, newEmail, withLanding(url, 'confirmed')))
+        },
+      },
+      /* self-service account deletion (POST /api/auth/delete-user with the
+         password; the iOS app needs it for App Store rule 5.1.1(v)). The user's
+         own data goes first so nothing is left pointing at a vanished account. */
       deleteUser: {
         enabled: true,
         beforeDelete: async (user) => {
@@ -677,6 +705,8 @@ function buildAuth() {
       /* after mcp(): turns the redirect its sign-in hook sends into one the
          email form's fetch can follow (see server/mcpConsent.ts) */
       mcpSignInRedirect(),
+      /* password, domain and signed-in checks around changing the sign-in email */
+      emailChangeGuard({ allowedDomains: SIGNUP_EMAIL_DOMAINS }),
       admin({ impersonationSessionDuration: 15 * 60 }),
       /* oneTimeToken: how a Google / Microsoft / SSO sign-in finished in the
          system browser reaches the desktop app (src/lib/desktopAuth.ts). The

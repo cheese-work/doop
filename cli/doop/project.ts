@@ -15,7 +15,7 @@ import { CliError, EXIT, usage } from './errors.ts'
  *   Per checkout, so `.doop/.gitignore` keeps it out of the repository.
  */
 
-export const DEFAULT_SERVER = 'https://doop.design'
+const DEFAULT_SERVER = 'https://doop.design'
 export const PROJECT_DIR = '.doop'
 /** what is per checkout or generated: the state, screenshots and expanded frames */
 const GITIGNORE = 'state.json\ncomments-seen.json\nshots/\nexpanded/\n'

@@ -2,6 +2,7 @@ import { env } from './env.ts'
 import { parsePublicHttpUrl } from './publicUrl.ts'
 import { WebsiteCaptureUnavailableError } from './websiteAccess.ts'
 import { MAX_FRAME_HTML_BYTES } from './limits.ts'
+import { placeInHead } from '../shared/htmlSlots.ts'
 
 const CONTEXT_HTML_ENDPOINT = 'https://api.context.dev/v1/web/scrape/html'
 const CONTEXT_SITEMAP_ENDPOINT = 'https://api.context.dev/v1/web/scrape/sitemap'
@@ -234,7 +235,5 @@ export function prepareContextHtmlForRendering(html: string, finalUrl: string): 
     .replace(/<base\b[^>]*>/gi, '')
     .replace(/<meta\b[^>]*\bhttp-equiv\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)[^>]*>/gi, '')
     .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript\s*>/gi, '')
-  const head = prepared.match(/<head\b[^>]*>/i)
-  if (head) return prepared.replace(head[0], (tag) => tag + base)
-  return base + prepared
+  return placeInHead(prepared, base)
 }

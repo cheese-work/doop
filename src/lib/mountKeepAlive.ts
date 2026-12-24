@@ -77,7 +77,7 @@ export function mountRevOf(frameId: string): string {
 }
 
 /** What a snapshot is a picture of: the page's URL and its build revision. Equal keys mean the same page. */
-export function mountSnapshotKey(frameId: string): string {
+function mountSnapshotKey(frameId: string): string {
   return `${useStore.getState().mountFrames[frameId]?.url ?? ''}|${mountRevOf(frameId)}`
 }
 
@@ -86,10 +86,8 @@ const snapshots = new Map<string, { key: string; url: string }>()
 const missing = new Map<string, { key: string; why: MountMissing }>()
 export type MountMissing = 'unpublished' | 'timeout' | 'nopicture'
 const snapshotListeners = new Set<() => void>()
-let snapshotVersion = 0
 
 function snapshotsChanged(): void {
-  snapshotVersion++
   for (const fn of snapshotListeners) fn()
 }
 
@@ -99,16 +97,13 @@ export function subscribeMountSnapshots(listener: () => void): () => void {
   return () => snapshotListeners.delete(listener)
 }
 
-export const mountSnapshotsVersion = (): number => snapshotVersion
-
 /** Why this frame's current page and revision could not give a picture, or null. */
 export function mountMissing(frameId: string): MountMissing | null {
   const m = missing.get(frameId)
   return m && m.key === mountSnapshotKey(frameId) ? m.why : null
 }
 
-/** The frame's page has no build (`unpublished`), never said ready (`timeout`) or gave no picture (`nopicture`): it
- *  shows that, and boots no picture. */
+/** The page has no build, never said ready or gave no picture: the frame shows that and boots no picture. */
 export function markMountMissing(frameId: string, why: MountMissing): void {
   const key = mountSnapshotKey(frameId)
   if (missing.get(frameId)?.key === key && missing.get(frameId)?.why === why) return
@@ -153,11 +148,9 @@ export function captureMountSnapshot(frameId: string, retry = 0): void {
         setMountSnapshot(frameId, png, key)
         return
       }
-      /* RC-290: only a failure of this revision's page while it is still up and ready counts: one culled or rebuilt
-         meanwhile is asked again when it is next ready */
+      /* RC-290: a page culled or rebuilt meanwhile is asked again when next ready; one that is up and gives no
+         picture is retried, then marked so it frees its picture slot (a new build tries again) */
       if (!answering(frameId, key) || getMountSnapshotUrl(frameId)) return
-      /* a page that answers with no picture must not hold its picture slot: a few tries per revision, then it is
-         marked, which frees the slot for the next frame; a new build tries again */
       if (retry >= SNAPSHOT_RETRIES) markMountMissing(frameId, 'nopicture')
       else
         setTimeout(() => {

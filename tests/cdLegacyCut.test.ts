@@ -5,9 +5,10 @@ import { describe, expect, it } from 'vitest'
 /* RC-273 (CHE-13435 Batch 2C): two pieces of V1 CD friction are cut out of doop for good.
    1. The 15-minute `cd-freshness-watch.yml` watcher (307 of 338 runs red) is gone; `cd-live-revision.yml` is the one
       freshness check, and the X99 timer that only dispatched the removed watcher is gone with it.
-   2. The lift no longer reads a V1 Multica decision: the `lift` job's approval is GitHub's own environment protection
-      (`doop-lift`, required reviewer), read back from the run's approvals. Nothing in the CD workflows, the deploy
-      scripts or deploy/cd may name the Multica decision API again. */
+   2. The lift no longer reads a V1 Multica decision. RC-339: nor does it wait for a GitHub Environment approval, which
+      a private repo on GitHub Team cannot enforce (`doop-lift` has no protection rules): the owner dispatching the run
+      is the authorization. Nothing in the CD workflows, the deploy scripts or deploy/cd may name the Multica decision
+      API again. */
 const files = (dir: string): string[] =>
   existsSync(dir)
     ? readdirSync(dir).flatMap((n) => {
@@ -50,11 +51,11 @@ describe('RC-273: zero V1 Multica decision API in doop CD', () => {
     expect(readFileSync(f, 'utf8')).not.toMatch(V1)
   })
 
-  it('the lift is approved natively: lift-admit waits in environment doop-lift and reads the run approvals back', () => {
+  it('the lift is authorized by the owner dispatching it: no environment wait, no approvals read (RC-339)', () => {
     const deploy = readFileSync('.github/workflows/cd-deploy.yml', 'utf8')
     const admit = /^ {2}lift-admit:\n([\s\S]*?)(?=^ {2}[a-z][a-z0-9-]*:\n|(?![\s\S]))/m.exec(deploy)?.[1] ?? ''
-    expect(admit).toMatch(/^ {4}environment: doop-lift$/m)
-    expect(admit).toContain('node scripts/deploy-lift.mjs approve')
-    expect(readFileSync('scripts/deploy-lift.mjs', 'utf8')).toContain('/actions/runs/${runId}/approvals')
+    expect(admit).not.toMatch(/^ {4}environment:/m)
+    expect(deploy).not.toContain('deploy-lift.mjs approve')
+    expect(readFileSync('scripts/deploy-lift.mjs', 'utf8')).not.toContain('/approvals')
   })
 })

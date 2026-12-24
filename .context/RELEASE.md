@@ -51,8 +51,8 @@ the message and post nothing. To preview a post, or to announce a release by han
 
 Self-hosting is `docker compose up` (`docker-compose.yml` + `Dockerfile`) - builds the app image locally, runs it
 on port 4400 alongside a `postgres:16-alpine` container, and applies DB migrations at boot
-(`server/db/index.ts`). CI (`ci.yml`) validates every push/PR to `main` (typecheck, lint,
-format:check, build, test) but does not build or push a container image.
+(`server/db/index.ts`). CI (`ci.yml`) validates every PR and, called by `image.yml`, every push to `cheese/main`
+(typecheck, lint, format:check, build, test); CI itself does not build or push a container image.
 The CI build uses `bun run --bun build` to match the `oven/bun` Docker build stage,
 where `node` commands run with Bun. Extension tests also build with both runtimes
 and run the Bun-built archive under Node, including its nested runtime dependencies.
@@ -76,13 +76,13 @@ migration inventory to it. `deploy`, `readback-confirm` and `rollback` run on th
 in concurrency group `c00-deploy-doop`; `c00.sh apply` also takes a host `flock`. The train ships off: repo
 variable `DOOP_DEPLOY_TRAIN` absent or not `on` means every scheduled run skips. The suspension marker
 (one file on the C00 host) is armed by a train run before its first change, restored only by that run's passing
-confirm, and written `suspended:*` (never clear) by recovery, drill and rollback, via `scripts/deploy-marker.mjs` on
+confirm (a train run's armed value, or a recovery run's own `suspended:*`, RC-339), and written `suspended:*` by drill and rollback, via `scripts/deploy-marker.mjs` on
 the C00 runner; no GitHub App, token or repo variable takes part (CHE-9877). Setup and rules:
 [`deploy/cd/README.md`](../deploy/cd/README.md).
 
-Lifting a suspension is mode `lift` of `cd-deploy.yml` (S3b; the `lift` job, so the C00 runner group needs no second workflow entry): dispatch with `mode=lift`, and Cheese approves
-the run with one native Approve click in GitHub environment `doop-lift` (RC-273; the approval is read back before the
-C00 job runs). It lifts only the marker captured before the approval, proves quiescence and health on C00, and writes `clear:*`
+Lifting a suspension is mode `lift` of `cd-deploy.yml` (S3b; the `lift` job, so the C00 runner group needs no second workflow entry): dispatch with `mode=lift`; only the repository owner
+`congvc-dev` may (RC-339: no Environment approval, no approvals API call; a private repo on GitHub Team does not enforce required
+reviewers). It lifts only the marker captured at the start, proves quiescence and health on C00, and writes `clear:*`
 with evidence. It never turns the train on.
 
 ## Desktop app (Tauri: macOS DMG + Windows NSIS installer + Linux AppImage/.deb/.rpm)
@@ -157,6 +157,18 @@ in `.github/actions/setup-desktop`:
   desktop app; ⌘, (Ctrl+,) opens Settings (`SETTINGS_SHORTCUT`, `shellShortcutTarget`); read
   by physical key, from text fields and frames too. Web-only, no desktop release needed.
   Tests: `desktopTabShortcuts.test.ts`.
+- New canvas shortcut, shell only (a browser keeps the chord for its own new window and never shows
+  the page the key): ⌘N (Ctrl+N on Windows and Linux) makes a canvas and opens it from any page,
+  fields and frames included (`NEW_CANVAS_SHORTCUT` in `src/lib/actions/registry.ts`,
+  `newCanvasFromShortcut` in `src/lib/desktop.ts`). The page on screen claims the key
+  (`claimNewCanvas`): an open canvas makes it the way File → New canvas does, in that canvas's
+  workspace, or in the account's own space when they are not a member of it (`createCanvasBeside`),
+  and not while presenting; Home makes it the way its New canvas button does, in the workspace on
+  screen, with the upgrade wall for a workspace without a plan. Any other page gets a canvas of the
+  account's own in a new tab (`openNewCanvas`, the tab strip's +), which takes a signed-in account.
+  A press while a canvas is still being made is dropped. File → New canvas shows the chord in the
+  canvas menu, the palette, the shortcuts sheet and the macOS menu bar. Web-only, no desktop
+  release needed. Tests: `desktopNewCanvasShortcut.test.ts`, `createCanvasBeside.test.ts`.
 - Desktop app version is tracked separately from the root `package.json` and bumped by
   release-please (see above); merging its release PR tags `desktop-vX.Y.Z` and builds it.
 - The macOS app is the Chromium (CEF) build in `desktop/src-tauri-chromium`; Windows and Linux
@@ -196,7 +208,7 @@ OAuth requests for consent open `/oauth/consent`. The approval screen resolves t
 from a code bound to the signed-in account; `/api/mcp-consent/:code` handles approval and
 denial through better-auth. This also supports other MCP clients that request consent.
 
-`tests/claudeExtension.test.ts` extracts the actual archive outside the repository and checks
+`tests/claudeExtension.server.test.ts` extracts the actual archive outside the repository and checks
 tools, resources, OAuth and reconnecting against a fresh Doop server. Before releasing,
 also install it in Claude Desktop on macOS and Windows. Installation, build and release
 notes live in [`claude-extension/README.md`](../claude-extension/README.md). No directory

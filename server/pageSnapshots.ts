@@ -11,7 +11,7 @@ import type { Canvas, Frame, SnapshotFrame } from '../shared/types.ts'
 /** Thrown for a request the caller can fix (unknown page or snapshot). */
 export class SnapshotError extends Error {}
 
-export const hashHtml = (html: string) => createHash('sha256').update(html).digest('hex')
+const hashHtml = (html: string) => createHash('sha256').update(html).digest('hex')
 
 export function stateOf(frame: Frame, deleted: boolean): SnapshotFrame {
   return {

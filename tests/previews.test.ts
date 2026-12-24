@@ -79,7 +79,7 @@ describe('getImage', () => {
       0.5, // 640 / 1280
       expect.objectContaining({ type: 'jpeg', quality: 70, maxHeight: 1200 }),
     )
-    await new Promise((r2) => setTimeout(r2, 10))
+    /* the thumb is persisted before the image is answered */
     expect(mocks.putObject).toHaveBeenCalledWith(`thumb/${f.id}.jpg`, expect.anything(), 'image/jpeg')
   })
 

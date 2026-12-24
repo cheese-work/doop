@@ -38,6 +38,8 @@
           selectedIds: useStore.getState().selectedIds,
           selectedElement: useStore.getState().selectedElement,
           selectedElements: useStore.getState().selectedElements,
+          snapGuides: useStore.getState().snapGuides,
+          notice: useStore.getState().notice?.text ?? null,
         }),
         undo,
         redo,

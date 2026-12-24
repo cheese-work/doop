@@ -21,6 +21,7 @@ import { commentCursorStyle } from '../lib/commentCursor'
 import { CommentComposer, CommentPin, CommentThread } from './CommentPopovers'
 import { CommentThreadLayer } from './FrameLabelLayer'
 import { isResidentLimit } from './TeamAllowance'
+import { askFrameWindow } from '../lib/frameBridge'
 
 /** What the frame runtime answers a `doop:probe` with, as far as a comment needs. */
 interface ProbeHit {
@@ -39,8 +40,6 @@ interface Compose {
 }
 
 const COMPOSER_WIDTH = 240
-const LOCATE_REQ = 'proto-comment:'
-let probeRequests = 0
 
 /**
  * Comments on the screen a prototype shows, as the canvas has them: the
@@ -92,9 +91,8 @@ export function PrototypeComments({
   })
   /* each scroll the surface passed on: pins are located again */
   const [scrolls, setScrolls] = useState(0)
-  const pending = useRef<{ reqId: number; point: { x: number; y: number }; client: { x: number; y: number } } | null>(
-    null,
-  )
+  /* the click whose hit test is in flight; a newer click replaces it */
+  const pending = useRef<{ point: { x: number; y: number }; client: { x: number; y: number } } | null>(null)
 
   /* leaving comment mode puts away what it opened */
   const [wasCommenting, setWasCommenting] = useState(commenting)
@@ -106,42 +104,6 @@ export function PrototypeComments({
     }
   }
 
-  /* the runtime's answers: where each pinned element is, and what a click hit */
-  useEffect(() => {
-    function onMsg(ev: MessageEvent) {
-      const win = iframeRef.current?.contentWindow
-      if (!win || ev.source !== win) return
-      const data = ev.data as {
-        type?: string
-        reqId?: unknown
-        hit?: ProbeHit | null
-        rect?: { x: number; y: number } | null
-      } | null
-      if (data?.type === 'doop:located' && typeof data.reqId === 'string' && data.reqId.startsWith(LOCATE_REQ)) {
-        const id = data.reqId.slice(LOCATE_REQ.length)
-        const rect = data.rect
-        setPinPos((m) => ({ ...m, [id]: rect ? { x: rect.x, y: rect.y } : null }))
-      }
-      if (data?.type === 'doop:scroll-by-result') setScrolls((n) => n + 1)
-      const asked = pending.current
-      if (data?.type === 'doop:probe-result' && asked && data.reqId === asked.reqId) {
-        const { point, client } = asked
-        pending.current = null
-        /* comment mode ended while the screen looked: the click lands nowhere */
-        if (!commentingRef.current) return
-        const layer = layerRef.current
-        const hit = data.hit ?? {
-          selector: FRAME_COMMENT_SELECTOR,
-          snippet: '',
-          rect: { x: point.x, y: point.y, width: 0, height: 0 },
-        }
-        setCompose({ hit, point, at: composerSpot(layer, client) })
-      }
-    }
-    window.addEventListener('message', onMsg)
-    return () => window.removeEventListener('message', onMsg)
-  }, [iframeRef])
-
   /* keep pins on their elements while they show: ask again when comment
      mode starts, once a document is shown, after a scroll, and when the
      comment set or the document's size changes */
@@ -151,10 +113,11 @@ export function PrototypeComments({
     if (!win || !rendered || !commenting) return
     for (const c of rootsRef.current) {
       if (!isElementComment(c)) continue
-      win.postMessage(
-        { type: 'doop:locate', reqId: `${LOCATE_REQ}${c.id}`, selector: elementIdSelector(c.elementId) },
-        '*',
-      )
+      void askFrameWindow(win, 'doop:locate', { selector: elementIdSelector(c.elementId) }).then((reply) => {
+        if (!reply) return
+        const { rect } = reply
+        setPinPos((m) => ({ ...m, [c.id]: rect ? { x: rect.x, y: rect.y } : null }))
+      })
     }
   }, [iframeRef, rendered, commenting, scrolls, commentKey, width, height])
 
@@ -169,10 +132,30 @@ export function PrototypeComments({
     const win = iframeRef.current?.contentWindow
     if (!box || !win) return
     const point = { x: (e.clientX - box.left) / scale, y: (e.clientY - box.top) / scale }
-    const reqId = ++probeRequests
-    pending.current = { reqId, point, client: { x: e.clientX, y: e.clientY } }
+    const asked = { point, client: { x: e.clientX, y: e.clientY } }
+    pending.current = asked
     /* not grouped: a comment pins to what is under the pointer */
-    win.postMessage({ type: 'doop:probe', reqId, x: point.x, y: point.y, grouped: false, selected: [] }, '*')
+    void askFrameWindow(win, 'doop:probe', { x: point.x, y: point.y, grouped: false, selected: [] }).then((reply) => {
+      if (!reply || pending.current !== asked) return
+      pending.current = null
+      /* comment mode ended while the screen looked: the click lands nowhere */
+      if (!commentingRef.current) return
+      const hit: ProbeHit = reply.hit ?? {
+        selector: FRAME_COMMENT_SELECTOR,
+        snippet: '',
+        rect: { x: point.x, y: point.y, width: 0, height: 0 },
+      }
+      setCompose({ hit, point, at: composerSpot(layerRef.current, asked.client) })
+    })
+  }
+
+  /** Scroll the screen by what the cover took; its pins are located again once it has. */
+  function scrollScreen(dx: number, dy: number) {
+    const win = iframeRef.current?.contentWindow
+    if (!win) return
+    void askFrameWindow(win, 'doop:scroll-by', { dx, dy }).then((reply) => {
+      if (reply) setScrolls((n) => n + 1)
+    })
   }
 
   function submit(text: string, mentions: string[]) {
@@ -216,12 +199,7 @@ export function PrototypeComments({
           onClick={onSurfaceClick}
           /* the cover takes the wheel from the screen: hand it on, so a long
              screen still scrolls to what is below the fold */
-          onWheel={(e) =>
-            iframeRef.current?.contentWindow?.postMessage(
-              { type: 'doop:scroll-by', dx: e.deltaX / scale, dy: e.deltaY / scale },
-              '*',
-            )
-          }
+          onWheel={(e) => scrollScreen(e.deltaX / scale, e.deltaY / scale)}
         />
       )}
       {commenting && (

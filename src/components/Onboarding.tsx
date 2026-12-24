@@ -15,7 +15,7 @@ import { useT } from '../lib/i18n'
 const obHint = 'text-body text-ink-soft'
 /* the copy-this-command affordance inside a step */
 const obCopy =
-  'self-start rounded-md border-line bg-paper-deep px-[9px] py-1 font-mono text-[11.5px] font-normal text-ink shadow-none hover:translate-x-0 hover:translate-y-0 hover:border-ink-soft hover:bg-paper-deep hover:shadow-none'
+  'self-start rounded-row border-line bg-paper-deep px-[9px] py-1 font-mono text-caption font-normal text-ink shadow-none hover:translate-x-0 hover:translate-y-0 hover:border-ink-soft hover:bg-paper-deep hover:shadow-none'
 
 /**
  * Getting-started checklist, whose whole point is getting an agent of their

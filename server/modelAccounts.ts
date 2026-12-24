@@ -2,7 +2,7 @@ import { env } from './env.ts'
 import type { RunnerPick } from '../shared/agentRunner.ts'
 import http from 'node:http'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { and, asc, eq, like, sql } from 'drizzle-orm'
+import { and, asc, eq, isNull, like, sql } from 'drizzle-orm'
 import { db } from './db/index.ts'
 import { modelAccounts } from './db/schema.ts'
 import {
@@ -24,11 +24,12 @@ import {
   isCustomProviderKind,
   parseCustomHeaders,
   parseCustomProviderConfig,
+  drawsOnly,
   type CustomModel,
   type CustomProviderConfig,
   type CustomProviderKind,
 } from '../shared/customProvider.ts'
-import { effortFor, modelFor } from './openaiAgent.ts'
+import { ModelConfigurationError, effortFor, modelFor } from './openaiAgent.ts'
 
 /**
  * "Bring your own model": a user connects their ChatGPT subscription (or an
@@ -122,7 +123,7 @@ export interface ModelAccount {
 
 /** A custom provider as Settings shows it: the description, which headers
  *  are set and whether there is a key, never their values. */
-export interface CustomProviderStatus extends CustomProviderConfig {
+interface CustomProviderStatus extends CustomProviderConfig {
   headerNames: string[]
   hasKey: boolean
 }
@@ -138,10 +139,12 @@ export interface AccountStatus {
   /** the reasoning effort in effect, resolved; only the OpenAI kinds have one */
   effort?: string
   connectedAt: number
+  /** ChatGPT: OpenAI refused to refresh the sign-in; it runs nothing until reconnected */
+  signedOut?: true
   custom?: CustomProviderStatus
 }
 
-export function isBuiltinAccountKind(value: unknown): value is BuiltinAccountKind {
+function isBuiltinAccountKind(value: unknown): value is BuiltinAccountKind {
   return typeof value === 'string' && ACCOUNT_KINDS.includes(value)
 }
 
@@ -167,7 +170,7 @@ export function chatgptConnectEnabled(): boolean {
  *  way out so a row written by another build can never run half-valid. */
 function customOf(row: typeof modelAccounts.$inferSelect): Pick<ModelAccount, 'custom' | 'headers'> | null {
   if (!customProvidersEnabled()) return null
-  const config = parseCustomProviderConfig(row.custom)
+  const config = parseCustomProviderConfig(row.custom, { stored: true })
   if (!config.ok) {
     console.warn(`[doop-agent] ignoring custom provider ${row.kind} for user ${row.userId}: ${config.error}`)
     return null
@@ -239,6 +242,12 @@ export async function getAccount(userId: string, kind: AccountKind): Promise<Mod
   return row ? toAccount(row) : null
 }
 
+/** A ChatGPT connection whose sign-in OpenAI refused: its dead tokens were
+ *  dropped, and only connecting again brings it back. */
+export function isSignedOut(account: ModelAccount): boolean {
+  return account.kind === 'chatgpt' && !account.refreshToken
+}
+
 export function statusOf(account: ModelAccount): AccountStatus {
   return {
     kind: account.kind,
@@ -249,6 +258,7 @@ export function statusOf(account: ModelAccount): AccountStatus {
     model: accountModelFor(account),
     ...(takesReasoningEffort(account.kind) ? { effort: effortFor(account) } : {}),
     connectedAt: account.connectedAt,
+    ...(isSignedOut(account) ? { signedOut: true as const } : {}),
     ...(account.custom
       ? {
           custom: {
@@ -339,8 +349,14 @@ export function accountModelFor(account: PolicySubject & Pick<ModelAccount, 'mod
 }
 
 /** Whether the picker may set this id on this account. */
-export function isKnownAccountModel(account: PolicySubject, model: string): boolean {
+function isKnownAccountModel(account: PolicySubject, model: string): boolean {
   return policyFor(account).isKnown(model)
+}
+
+/** Whether this account can run the agent: every one but a custom provider
+ *  that only draws images. */
+export function runsAgent(account: Pick<ModelAccount, 'custom'>): boolean {
+  return !account.custom || !drawsOnly(account.custom)
 }
 
 /** The custom provider model this account resolves to, with its flags. */
@@ -568,8 +584,21 @@ interface TokenResponse {
   refresh_token?: string
   id_token?: string
   expires_in?: number
-  error?: string
+  /* a string most of the time, an object some of the time */
+  error?: unknown
   error_description?: string
+}
+
+/** OpenAI's token endpoint refused a request: its status, and OpenAI's own
+ *  name for why (`invalid_grant`, `invalid_client`, …) when it gave one. */
+class TokenRequestError extends Error {
+  readonly status: number
+  readonly code: string | undefined
+  constructor(message: string, status: number, code: string | undefined) {
+    super(message)
+    this.status = status
+    this.code = code
+  }
 }
 
 async function tokenRequest(form: Record<string, string>): Promise<TokenResponse> {
@@ -592,9 +621,22 @@ async function tokenRequest(form: Record<string, string>): Promise<TokenResponse
   if (!res.ok || body.error) {
     /* OpenAI returns error/error_description as a string most of the time and
        as an object some of the time; either way the user needs words */
-    throw new Error(describe(body.error_description) || describe(body.error) || `OpenAI rejected this (${res.status})`)
+    throw new TokenRequestError(
+      describe(body.error_description) || describe(body.error) || `OpenAI rejected this (${res.status})`,
+      res.status,
+      errorCode(body.error),
+    )
   }
   return body
+}
+
+/** The string itself, or an error object's `code` (else its `type`). */
+function errorCode(value: unknown): string | undefined {
+  if (typeof value === 'string') return value
+  if (!value || typeof value !== 'object') return undefined
+  const record = value as Record<string, unknown>
+  const code = record.code ?? record.type
+  return typeof code === 'string' ? code : undefined
 }
 
 function describe(value: unknown): string {
@@ -712,7 +754,7 @@ async function exchangeAndSave(
  * when Doop and the browser share a machine.
  */
 
-export const DEVICE_VERIFICATION_URL = env.CHATGPT_DEVICE_URL ?? `${ISSUER}/codex/device`
+const DEVICE_VERIFICATION_URL = env.CHATGPT_DEVICE_URL ?? `${ISSUER}/codex/device`
 /* the device endpoints sit under /api/accounts, and the code they hand back was
    minted against this redirect — not the loopback one the browser flow uses */
 const DEVICE_API = '/api/accounts'
@@ -1104,44 +1146,105 @@ export async function updateCustomProvider(
    spend the single-use refresh token */
 const refreshing = new Map<string, Promise<RefreshedTokens>>()
 const REFRESH_MARGIN_MS = 120_000
+const DAY_MS = 86_400_000
+
+/** What the card says once OpenAI will not refresh the sign-in any more. */
+const CHATGPT_SIGNED_OUT = 'Your ChatGPT sign-in has expired. Reconnect ChatGPT in Settings → Doop Agent, then retry.'
+
+/* token errors about our client, not the person's sign-in: fixed on our side,
+   they must not have signed anyone out meanwhile */
+const CLIENT_ERRORS = new Set(['invalid_client', 'unauthorized_client', 'unsupported_grant_type', 'invalid_scope'])
 
 /** A ChatGPT account with a live access token, refreshing it if it is close
- *  to expiry. Throws when the connection has gone stale for good — the caller
- *  surfaces that as "reconnect your ChatGPT account". */
+ *  to expiry. Throws ModelConfigurationError once OpenAI has refused the
+ *  sign-in: only connecting again helps. */
 export async function withFreshToken(account: ModelAccount): Promise<ModelAccount> {
   if (account.kind !== 'chatgpt') return account
-  if (!account.refreshToken) throw new Error('ChatGPT connection is missing its refresh token — reconnect it')
-  if ((account.expiresAt ?? 0) - REFRESH_MARGIN_MS > Date.now() && account.accessToken) return account
+  if (!account.refreshToken) throw new ModelConfigurationError(CHATGPT_SIGNED_OUT)
+  if (isLive(account)) return account
   /* callers racing one refresh share only the new credentials: each keeps its
      own model and effort, since two tasks may run different picks */
-  return { ...account, ...(await refreshedTokens(account)) }
+  return { ...account, ...(await refreshedTokens(account.userId)) }
+}
+
+function isLive(account: ModelAccount): account is ModelAccount & { accessToken: string; expiresAt: number } {
+  return !!account.accessToken && (account.expiresAt ?? 0) - REFRESH_MARGIN_MS > Date.now()
 }
 
 /** One refresh per user at a time; its credentials, nothing else. */
-function refreshedTokens(account: ModelAccount): Promise<RefreshedTokens> {
-  const inFlight = refreshing.get(account.userId)
+function refreshedTokens(userId: string): Promise<RefreshedTokens> {
+  const inFlight = refreshing.get(userId)
   if (inFlight) return inFlight
-  const task = (async () => {
-    const tokens = await tokenRequest({
-      grant_type: 'refresh_token',
-      client_id: CLIENT_ID,
-      refresh_token: account.refreshToken!,
-      scope: 'openid profile email',
-    })
+  const task = (async (): Promise<RefreshedTokens> => {
+    /* the caller's account is a snapshot, often read when its run started: a
+       refresh since (an earlier turn of the run) has spent its refresh token,
+       and OpenAI refuses a spent one a few minutes on. The row has the
+       current pair, often with an access token still live. */
+    const stored = await getAccount(userId, 'chatgpt')
+    if (!stored?.refreshToken) throw new ModelConfigurationError(CHATGPT_SIGNED_OUT)
+    if (isLive(stored)) {
+      return {
+        accessToken: stored.accessToken,
+        refreshToken: stored.refreshToken,
+        expiresAt: stored.expiresAt,
+        ...(stored.accountId ? { accountId: stored.accountId } : {}),
+        ...(stored.plan ? { plan: stored.plan } : {}),
+      }
+    }
+    let tokens: TokenResponse
+    try {
+      tokens = await tokenRequest({
+        grant_type: 'refresh_token',
+        client_id: CLIENT_ID,
+        refresh_token: stored.refreshToken,
+        scope: 'openid profile email',
+      })
+    } catch (err) {
+      /* OpenAI refusing the grant (expired, revoked, spent) is final; its own
+         trouble, the network and our client's config may pass on a retry */
+      const refused =
+        err instanceof TokenRequestError &&
+        (err.status === 400 || err.status === 401) &&
+        !(err.code && CLIENT_ERRORS.has(err.code))
+      if (!refused) throw err
+      await signOut(stored)
+      const days = (from: number | undefined) =>
+        from == null ? '?' : Math.max(0, Math.floor((Date.now() - from) / DAY_MS))
+      console.warn(
+        `[model-accounts] OpenAI refused the ChatGPT sign-in of user=${userId} status=${err.status} code=${err.code ?? '-'} connectedDays=${days(stored.connectedAt)} pastExpiryDays=${days(stored.expiresAt)}: ${err.message}`,
+      )
+      throw new ModelConfigurationError(CHATGPT_SIGNED_OUT, { cause: err })
+    }
     if (!tokens.access_token) throw new Error('OpenAI did not return a refreshed access token')
     const claims = readIdToken(tokens.id_token)
     const auth = claims['https://api.openai.com/auth'] ?? {}
     const fresh: RefreshedTokens = {
       accessToken: tokens.access_token,
       /* rotation is optional — keep the current token when none comes back */
-      refreshToken: tokens.refresh_token || account.refreshToken!,
+      refreshToken: tokens.refresh_token || stored.refreshToken,
       expiresAt: Date.now() + (tokens.expires_in ?? 3600) * 1000,
       ...(auth.chatgpt_account_id ? { accountId: auth.chatgpt_account_id } : {}),
       ...(auth.chatgpt_plan_type ? { plan: auth.chatgpt_plan_type } : {}),
     }
-    await saveRefreshedTokens(account.userId, fresh)
+    await saveRefreshedTokens(userId, fresh)
     return fresh
-  })().finally(() => refreshing.delete(account.userId))
-  refreshing.set(account.userId, task)
+  })().finally(() => refreshing.delete(userId))
+  refreshing.set(userId, task)
   return task
+}
+
+/** Drop the dead tokens of a sign-in OpenAI refused: a ChatGPT row without
+ *  them is what signed out means (isSignedOut). Only while the row still
+ *  holds the refused pair, so a reconnect in between keeps its new one. */
+async function signOut(refused: ModelAccount): Promise<void> {
+  await db
+    .update(modelAccounts)
+    .set({ accessToken: null, refreshToken: null, expiresAt: null, updatedAt: Date.now() })
+    .where(
+      and(
+        eq(modelAccounts.userId, refused.userId),
+        eq(modelAccounts.kind, 'chatgpt'),
+        refused.expiresAt == null ? isNull(modelAccounts.expiresAt) : eq(modelAccounts.expiresAt, refused.expiresAt),
+      ),
+    )
 }

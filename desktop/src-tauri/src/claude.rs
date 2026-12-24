@@ -1,5 +1,7 @@
-//! Direct Claude CLI transport. Never reads or exports Claude credentials.
-//! Claude Code, its installer and the login shell asked where it lives are
+//! Direct Claude CLI transport. Of Claude Code's own setup it reads only the
+//! login entries of its user settings (see `run_settings`), handed to the
+//! Claude Code it starts in a file only this user can read and never sent
+//! anywhere else. Claude Code, its installer and the login shell asked where it lives are
 //! host programs, started without an AppImage's environment (src/host_env.rs).
 use crate::host_env;
 use serde_json::{json, Value};
@@ -11,7 +13,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, PoisonError,
     },
     time::{Duration, Instant},
 };
@@ -317,17 +319,19 @@ fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
     options.open(path)
 }
 
+/// A file name no other call in this process, nor a process before it, has
+/// used: the pid, a counter and the time.
+fn unique_name(prefix: &str, extension: &str) -> String {
+    static NAMES: AtomicUsize = AtomicUsize::new(0);
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    format!("{prefix}-{}-{}-{nonce}.{extension}", std::process::id(), NAMES.fetch_add(1, Ordering::SeqCst))
+}
+
 /// Runs `shell -l -i -c SHELL_PROBE` into a file rather than a pipe: a
 /// start-up file that leaves a background process holding stdout would
 /// otherwise keep the read open past the timeout.
 fn probe_shell(shell: &Path, timeout: Duration) -> ShellView {
-    static PROBES: AtomicUsize = AtomicUsize::new(0);
-    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let file = std::env::temp_dir().join(format!(
-        "doop-shell-{}-{}-{nonce}.txt",
-        std::process::id(),
-        PROBES.fetch_add(1, Ordering::SeqCst)
-    ));
+    let file = std::env::temp_dir().join(unique_name("doop-shell", "txt"));
     let Ok(out) = create_private(&file) else {
         return ShellView::default();
     };
@@ -498,28 +502,31 @@ fn resolved(app: &AppHandle, fresh: bool) -> Result<Claude, String> {
 
 /// A command for a Claude Code already resolved: one probe per action, the
 /// path, version and PATH then carried through the checks and the spawn.
-fn command_at(claude: &Claude) -> Command {
+fn command_at(claude: &Claude, login: Login) -> Command {
     let mut cmd = host_env::command(&claude.path);
     quiet(&mut cmd, claude.env_path.as_deref());
+    login_environment(&mut cmd, login);
     cmd
 }
 
 /// The one resolve a sign-in or run makes, refusing a Claude Code below the
 /// floor; the UI has already said what to do about it.
-fn supported_command(app: &AppHandle) -> Result<Command, String> {
+fn supported_claude(app: &AppHandle) -> Result<Claude, String> {
     let claude = resolved(app, false)?;
     if supported(claude.version) {
-        return Ok(command_at(&claude));
+        return Ok(claude);
     }
     let found = claude.version.map(version_text).unwrap_or_else(|| "an unknown version".into());
     Err(format!("Claude Code {found} at {} is older than the {MIN_CLAUDE_VERSION_TEXT} Doop needs. Run `claude update`, then Refresh.", claude.path.display()))
 }
 
-/// Piped, stdin-less, API-key-free, under the login shell's PATH when known
-/// and (on Windows) without a console window: every Claude Code process this
-/// shell starts, probes included.
+/// Piped, stdin-less, under the login shell's PATH when known and (on
+/// Windows) without a console window: every Claude Code process this shell
+/// starts, probes included. A Claude Code that finds `CLAUDECODE` set takes
+/// itself for a session nested in another and refuses to start, so the app
+/// launched from a Claude Code terminal never passes it on.
 fn quiet(cmd: &mut Command, env_path: Option<&OsStr>) {
-    subscription_environment(cmd);
+    cmd.env_remove("CLAUDECODE");
     if let Some(path) = env_path {
         cmd.env("PATH", path);
     }
@@ -533,21 +540,214 @@ fn quiet(cmd: &mut Command, env_path: Option<&OsStr>) {
     }
 }
 
-/// An explicit subscription mode must not accidentally spend an inherited API key.
-fn subscription_environment(cmd: &mut Command) {
-    for key in [
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "ANTHROPIC_BASE_URL",
-        "CLAUDE_CODE_OAUTH_TOKEN",
-        "CLAUDE_CODE_USE_BEDROCK",
-        "CLAUDE_CODE_USE_VERTEX",
-        "CLAUDE_CODE_USE_FOUNDRY",
-        "CLAUDE_CONFIG_DIR",
-        "CLAUDECODE",
-    ] {
-        cmd.env_remove(key);
+/// Which login a Claude Code process may use. By default whatever this
+/// computer's Claude Code is set up with, as `claude -p` in a terminal would
+/// pick it: a Claude subscription, an API key or key helper, a gateway, or a
+/// cloud provider, each paid by its own account. "Claude subscription only",
+/// a switch in Settings kept in `login.json`, keeps API keys and providers
+/// out of the environment and the settings, and a check or run goes ahead
+/// only on a Claude subscription sign-in (`is_subscription`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Login {
+    Own,
+    SubscriptionOnly,
+}
+
+impl Login {
+    fn read(app: &AppHandle) -> Result<Login, String> {
+        Ok(read_login(&login_file(app)?, !enabled_users(app)?.is_empty()))
     }
+}
+
+fn login_file(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(directory(app)?.join("login.json"))
+}
+
+// Held while the switch is saved, so settling it (`settle_login`) sees any
+// choice saved before it and never writes over one.
+static SAVING_LOGIN: Mutex<()> = Mutex::new(());
+
+fn save_login(app: &AppHandle, login: Login) -> Result<(), String> {
+    let _saving = SAVING_LOGIN.lock().unwrap_or_else(PoisonError::into_inner);
+    write_login(&login_file(app)?, login).map_err(|e| e.to_string())
+}
+
+/// Saves `login` only while no choice is saved. A status check settling the
+/// switch (`claude_status`), or a first connection, then never undoes one
+/// made since it looked: by the switch, or by another check.
+fn settle_login(app: &AppHandle, login: Login) -> Result<(), String> {
+    let _saving = SAVING_LOGIN.lock().unwrap_or_else(PoisonError::into_inner);
+    settle_login_at(&login_file(app)?, login).map_err(|e| e.to_string())
+}
+
+fn settle_login_at(file: &Path, login: Login) -> std::io::Result<()> {
+    if file.try_exists()? {
+        return Ok(());
+    }
+    write_login(file, login)
+}
+
+fn write_login(file: &Path, login: Login) -> std::io::Result<()> {
+    write_whole(file, &json!({"subscriptionOnly": login == Login::SubscriptionOnly}))
+}
+
+/// `login.json` holds the switch once it is decided. With none, the default,
+/// except on a computer whose Plan was connected before the switch existed:
+/// its runs only ever used the subscription, so they stay on it until its
+/// next status check decides (`claude_status`). A file that cannot be read,
+/// or says neither on nor off, counts as on: a guard on billing fails closed.
+fn read_login(file: &Path, connected_before: bool) -> Login {
+    let bytes = match std::fs::read(file) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !connected_before => return Login::Own,
+        Err(_) => return Login::SubscriptionOnly,
+    };
+    match serde_json::from_slice::<Value>(&bytes).map(|saved| saved["subscriptionOnly"].clone()) {
+        Ok(Value::Bool(false)) => Login::Own,
+        _ => Login::SubscriptionOnly,
+    }
+}
+
+/// Whether `auth status` reports a Claude subscription sign-in, the only
+/// login "Claude subscription only" lets a check or run use. What the
+/// environment cannot carry under it (`login_environment`) still reaches
+/// Claude Code another way: a Console key it stored itself, a company
+/// policy's key or provider. Each bills an API account, so each is refused.
+fn is_subscription(auth: &Value) -> bool {
+    auth["authMethod"] == "claude.ai" && auth["apiProvider"].as_str().is_none_or(|provider| provider == "firstParty")
+}
+
+/// What a Plan connected before the switch existed settles on, from its
+/// first readable status report under subscription only: it ran only on a
+/// subscription, and stays on one while that still signs Claude Code in, so
+/// nobody starts paying for an API key unasked; otherwise it opens up to the
+/// rest of its Claude Code setup, which is how a Plan that never got past
+/// "Not logged in" starts working. The report decides, not the exit status
+/// (signed out exits 1); one that is not JSON (an outdated Claude Code)
+/// settles nothing.
+fn settled_login(auth: &Value) -> Option<Login> {
+    auth.is_object().then(|| if is_subscription(auth) { Login::SubscriptionOnly } else { Login::Own })
+}
+
+/// The environment variables "Claude subscription only" removes: an API key,
+/// a gateway and its token, a subscription token (`claude setup-token`, which
+/// would outrank the sign-in the check looks for), and every provider switch
+/// (`CLAUDE_CODE_USE_BEDROCK`, `_VERTEX`, `_FOUNDRY`, `_ANTHROPIC_AWS` and
+/// those to come), read from `env` by prefix so a new one is never missed.
+fn subscription_only_removes(env: impl Iterator<Item = OsString>) -> Vec<OsString> {
+    let fixed = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN"];
+    let providers = env.filter(|key| key.to_str().is_some_and(|key| key.starts_with("CLAUDE_CODE_USE_")));
+    fixed.into_iter().map(OsString::from).chain(providers).collect()
+}
+
+fn login_environment(cmd: &mut Command, login: Login) {
+    if login == Login::SubscriptionOnly {
+        for key in subscription_only_removes(std::env::vars_os().map(|(key, _)| key)) {
+            cmd.env_remove(key);
+        }
+    }
+}
+
+/// The user settings entries that sign Claude Code in: a key helper, the AWS
+/// and GCP credential helpers, and `env`. The whole `env` passes, not only its
+/// key: reaching the model can take a gateway's address and headers, a proxy,
+/// a company CA, a provider's region and model ids, as the person's own
+/// Claude Code is given them.
+const LOGIN_SETTINGS: [&str; 5] = ["apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "env"];
+
+/// The `--settings` every Claude Code check and run gets: hooks off and, for
+/// the default login, the login entries of the person's user settings. Those
+/// processes load no settings file themselves (`--setting-sources ""`), so
+/// the rest of the person's setup (hooks, plugins, permissions, CLAUDE.md)
+/// stays out of Doop's runs; a managed (company) policy applies regardless.
+/// Only string values pass, since a settings value Claude Code rejects would
+/// cost the whole file, `disableAllHooks` included.
+fn run_settings(login: Login, user: Option<&Value>) -> Value {
+    let mut settings = json!({"disableAllHooks": true});
+    let Some(user) = user.filter(|_| login == Login::Own) else {
+        return settings;
+    };
+    for key in LOGIN_SETTINGS {
+        let value = match &user[key] {
+            Value::String(text) => json!(text),
+            Value::Object(env) if key == "env" => {
+                Value::Object(env.iter().filter(|(_, v)| v.is_string()).map(|(k, v)| (k.clone(), v.clone())).collect())
+            }
+            _ => continue,
+        };
+        settings[key] = value;
+    }
+    settings
+}
+
+/// Claude Code's user settings, read only for the default login: in the
+/// `CLAUDE_CONFIG_DIR` the app was started with (that login keeps it), else
+/// in `~/.claude`. Missing or unreadable counts as none.
+fn user_settings(login: Login) -> Option<Value> {
+    if login != Login::Own {
+        return None;
+    }
+    let dir = match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => PathBuf::from(std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?).join(".claude"),
+    };
+    serde_json::from_slice(&std::fs::read(dir.join("settings.json")).ok()?).ok()
+}
+
+/// Whether the default login reaches the model through a gateway: an
+/// `ANTHROPIC_BASE_URL` in the app's environment or the settings' `env`.
+fn gateway(login: Login, settings: &Value) -> bool {
+    login == Login::Own
+        && (std::env::var_os("ANTHROPIC_BASE_URL").is_some_and(|url| !url.is_empty())
+            || settings["env"]["ANTHROPIC_BASE_URL"].as_str().is_some_and(|url| !url.is_empty()))
+}
+
+/// Writes the settings where only this user can read them and never over a
+/// file already there: they may hold an API key, which on a command line any
+/// process on the computer could list.
+fn write_settings(path: &Path, settings: &Value) -> Result<(), String> {
+    create_private(path)
+        .and_then(|mut file| file.write_all(settings.to_string().as_bytes()))
+        .map_err(|e| format!("Could not write Claude Code's settings for Doop: {e}"))
+}
+
+const STATUS_SETTINGS: &str = "status-settings";
+
+/// A check stopped mid-way (the app quit) leaves its settings file behind,
+/// key and all; one older than any check can take is removed before the next.
+fn sweep_status_settings(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let age = entry.metadata().and_then(|meta| meta.modified()).ok().and_then(|time| time.elapsed().ok());
+        if age.is_some_and(|age| age > Duration::from_secs(60))
+            && entry.file_name().to_string_lossy().starts_with(STATUS_SETTINGS)
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// `claude auth status` started exactly as a run is: the login's environment,
+/// no settings files, the run's settings. Whether it exited cleanly, what it
+/// reported (Null when not JSON) and the settings it was given.
+fn check_login(app: &AppHandle, claude: &Claude, login: Login) -> Result<(bool, Value, Value), String> {
+    let settings = run_settings(login, user_settings(login).as_ref());
+    let dir = directory(app)?;
+    sweep_status_settings(&dir);
+    let settings_path = dir.join(unique_name(STATUS_SETTINGS, "json"));
+    write_settings(&settings_path, &settings)?;
+    let mut cmd = command_at(claude, login);
+    cmd.current_dir(&dir).args(["--setting-sources", ""]).arg("--settings").arg(&settings_path).args(["auth", "status"]);
+    let mut output = String::new();
+    let ok = cmd.spawn().map_err(|e| e.to_string()).and_then(|child| {
+        collect(child, Duration::from_secs(20), Arc::new(AtomicBool::new(false)), |line| {
+            if output.len() < 32_000 {
+                output.push_str(line);
+            }
+        })
+    });
+    let _ = std::fs::remove_file(&settings_path);
+    Ok((ok?, serde_json::from_str(&output).unwrap_or(Value::Null), settings))
 }
 
 fn directory(app: &AppHandle) -> Result<PathBuf, String> {
@@ -641,22 +841,41 @@ fn collect(
 }
 
 /// `fresh` (the Refresh button; absent from pages older than it) asks the
-/// login shell again instead of keeping its first answer.
+/// login shell again instead of keeping its first answer. The check runs
+/// with a run's own environment, setting sources and settings, so it finds
+/// the login a run would and never calls connected what a run cannot use.
 #[tauri::command]
 pub async fn claude_status(app: AppHandle, user_id: String, fresh: Option<bool>) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        // With no run going, every job folder left is one a crash abandoned.
+        if let Ok(active) = app.state::<ClaudeState>().active.lock() {
+            if active.is_none() {
+                remove_abandoned_jobs(&directory(&app)?);
+            }
+        }
         let enabled = enabled_users(&app)?.contains(&user_id);
         let Ok(claude) = resolved(&app, fresh.unwrap_or(false)) else { return Ok(json!({"installed": false, "connected": false, "enabled": enabled})); };
-        let mut cmd = command_at(&claude);
-        cmd.current_dir(directory(&app)?).args(["auth", "status"]);
-        let mut output = String::new();
-        let ok = collect(cmd.spawn().map_err(|e| e.to_string())?, Duration::from_secs(20), Arc::new(AtomicBool::new(false)), |line| { if output.len() < 32_000 { output.push_str(line); } })?;
-        let auth: Value = serde_json::from_str(&output).unwrap_or(Value::Null);
+        let undecided = !login_file(&app)?.exists();
+        let mut login = Login::read(&app)?;
+        let (mut ok, mut auth, mut settings) = check_login(&app, &claude, login)?;
+        if let Some(settled) = settled_login(&auth).filter(|_| undecided && login == Login::SubscriptionOnly) {
+            settle_login(&app, settled)?;
+            // The switch, or another check, may have saved a choice while this
+            // check ran; that one stands, and this check reports on it.
+            let saved = Login::read(&app)?;
+            if saved != login {
+                login = saved;
+                (ok, auth, settings) = check_login(&app, &claude, login)?;
+            }
+        }
         // Below the floor, or so old that `auth status` answers with usage text
         // or a crash rather than JSON: nothing from here can work, say so.
         let outdated = !supported(claude.version) || !auth.is_object();
-        Ok(json!({"installed": true, "connected": !outdated && ok && auth["loggedIn"] == true, "enabled": enabled,
+        let usable = login == Login::Own || is_subscription(&auth);
+        Ok(json!({"installed": true, "connected": !outdated && ok && auth["loggedIn"] == true && usable, "enabled": enabled,
             "email": auth["email"], "plan": auth["subscriptionType"], "authMethod": auth["authMethod"],
+            "apiProvider": auth["apiProvider"], "gateway": gateway(login, &settings),
+            "subscriptionOnly": login == Login::SubscriptionOnly,
             "outdated": outdated, "cliPath": claude.path.to_string_lossy(), "minVersion": MIN_CLAUDE_VERSION_TEXT,
             "cliVersion": claude.version.map(version_text), "cliSource": claude.source.name(),
             "chosenMissing": claude.chosen_missing.map(|p| p.to_string_lossy().into_owned())}))
@@ -680,14 +899,25 @@ fn read_chosen(file: &Path) -> Option<PathBuf> {
     saved["path"].as_str().map(PathBuf::from)
 }
 
-/// Saves the pick whole or not at all: written beside the file, then renamed
-/// over it, so a crash mid-write leaves the previous pick in place.
 fn write_chosen(file: &Path, path: &str) -> std::io::Result<()> {
+    write_whole(file, &json!({"path": path}))
+}
+
+/// Saves a choice whole or not at all: written beside the file, then renamed
+/// over it, so a crash mid-write leaves the previous one in place.
+fn write_whole(file: &Path, value: &Value) -> std::io::Result<()> {
     let staged = file.with_extension("json.tmp");
-    std::fs::write(&staged, json!({"path": path}).to_string())?;
+    std::fs::write(&staged, value.to_string())?;
     std::fs::rename(&staged, file).inspect_err(|_| {
         let _ = std::fs::remove_file(&staged);
     })
+}
+
+/// The "Claude subscription only" switch (see `Login`). Off is saved too:
+/// a missing file means undecided, which `read_login` settles otherwise.
+#[tauri::command]
+pub fn claude_subscription_only(app: AppHandle, enabled: bool) -> Result<(), String> {
+    save_login(&app, if enabled { Login::SubscriptionOnly } else { Login::Own })
 }
 
 /// Picks the Claude Code to run. The path comes from the native file panel,
@@ -728,9 +958,13 @@ pub async fn claude_connect(app: AppHandle, user_id: String, enabled: bool) -> R
         let mut users = enabled_users(&app)?;
         if enabled && !users.contains(&user_id) {
             let accepted = rfd::MessageDialog::new().set_title("Use local Claude for Doop?")
-                .set_description("Doop will run your installed Claude CLI on this computer for this Doop account's canvas tasks, using your Claude login and usage limits. Only Doop canvas tools are enabled. Tasks run while this desktop app is open.")
+                .set_description("Doop will run your installed Claude CLI on this computer for this Doop account's canvas tasks, signed in the way your Claude Code is: your Claude subscription and its usage limits, or an API key, gateway or cloud provider, which bills its own account. Only Doop canvas tools are enabled. Tasks run while this desktop app is open.")
                 .set_buttons(rfd::MessageButtons::OkCancel).show();
             if accepted != rfd::MessageDialogResult::Ok { return Err("Connection cancelled".into()); }
+            // The first connection on this computer agreed to the dialog above, so it
+            // starts on the default login; one made before the switch existed is
+            // settled by its next status check instead (`claude_status`).
+            if users.is_empty() { settle_login(&app, Login::Own)?; }
             users.insert(user_id);
         } else if !enabled { users.remove(&user_id); }
         std::fs::write(directory(&app)?.join("connections.json"), serde_json::to_vec(&users).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
@@ -783,7 +1017,7 @@ pub async fn claude_install(app: AppHandle) -> Result<(), String> {
             Duration::from_secs(600), Arc::new(AtomicBool::new(false)), |_| {})
             .map_err(|_| "Installation did not finish in time. Refresh to check, or use the installation guide.")?;
         if !ok { return Err("Installation failed. Check your internet connection or use the installation guide.".into()); }
-        let mut verify = command_at(&resolved(&app, true)?);
+        let mut verify = command_at(&resolved(&app, true)?, Login::read(&app)?);
         verify.arg("--version");
         let ok = collect(verify.spawn().map_err(|e| e.to_string())?,
             Duration::from_secs(20), Arc::new(AtomicBool::new(false)), |_| {})?;
@@ -795,7 +1029,7 @@ pub async fn claude_install(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn claude_login(app: AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mut cmd = supported_command(&app)?;
+        let mut cmd = command_at(&supported_claude(&app)?, Login::read(&app)?);
         cmd.current_dir(directory(&app)?).args(["auth", "login"]);
         let ok = collect(
             cmd.spawn().map_err(|e| e.to_string())?,
@@ -903,8 +1137,7 @@ fn run_cli(app: &AppHandle, job: &Value, cancel: Arc<AtomicBool>) -> Result<Valu
     // No turn limit: the 30-minute timeout below, and the server's, end a run that never does.
     let dir = directory(app)?.join(id);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let config = dir.join("mcp.json");
-    let system_path = dir.join("system.txt");
+    let [config, system_path, settings_path] = RUN_FILES.map(|file| dir.join(file));
     let result = (|| {
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create_new(true);
@@ -925,7 +1158,16 @@ fn run_cli(app: &AppHandle, job: &Value, cancel: Arc<AtomicBool>) -> Result<Valu
             .map_err(|e| e.to_string())?
             .write_all(system.as_bytes())
             .map_err(|e| e.to_string())?;
-        let mut cmd = supported_command(app)?;
+        let login = Login::read(app)?;
+        let claude = supported_claude(app)?;
+        // The status check that let this run start may be minutes old; a
+        // subscription-only run checks again rather than bill whatever signs
+        // Claude Code in now.
+        if login == Login::SubscriptionOnly && !is_subscription(&check_login(app, &claude, login)?.1) {
+            return Err("Claude subscription only is on, and Claude Code is not signed in to a Claude subscription. Sign in, or turn it off in Claude Code settings, then retry.".into());
+        }
+        write_settings(&settings_path, &run_settings(login, user_settings(login).as_ref()))?;
+        let mut cmd = command_at(&claude, login);
         cmd.current_dir(&dir)
             .args([
                 "-p",
@@ -943,9 +1185,9 @@ fn run_cli(app: &AppHandle, job: &Value, cancel: Arc<AtomicBool>) -> Result<Valu
                 "--permission-mode",
                 "dontAsk",
                 "--disable-slash-commands",
-                "--settings",
-                "{\"disableAllHooks\":true}",
             ])
+            .arg("--settings")
+            .arg(&settings_path)
             .arg("--mcp-config")
             .arg(&config)
             .arg("--system-prompt-file")
@@ -995,10 +1237,33 @@ fn run_cli(app: &AppHandle, job: &Value, cancel: Arc<AtomicBool>) -> Result<Valu
         }
         Ok(result)
     })();
-    let _ = std::fs::remove_file(config);
-    let _ = std::fs::remove_file(system_path);
-    let _ = std::fs::remove_dir(dir);
+    remove_job(&dir);
     result
+}
+
+/// What a run writes into its job folder: its MCP config, which holds the
+/// run's token, its system prompt, and its settings, which may hold a key.
+const RUN_FILES: [&str; 3] = ["mcp.json", "system.txt", "settings.json"];
+
+/// Removes a job folder and what its run wrote. Anything else in it keeps
+/// the folder, so nothing a run did not write is ever deleted.
+fn remove_job(dir: &Path) {
+    for file in RUN_FILES {
+        let _ = std::fs::remove_file(dir.join(file));
+    }
+    let _ = std::fs::remove_dir(dir);
+}
+
+/// A run the app stopped mid-way (a crash, a forced quit) skips its cleanup
+/// and leaves its job folder behind, key copy and all. Only for a caller
+/// holding `ClaudeState::active` with no run in it, so no folder is in use.
+fn remove_abandoned_jobs(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) && valid_id(&entry.file_name().to_string_lossy()) {
+            remove_job(&entry.path());
+        }
+    }
 }
 
 /// The job's result from Claude Code's closing `result` event. An API error
@@ -1303,6 +1568,171 @@ mod tests {
         assert!(!file.with_extension("json.tmp").exists());
         std::fs::write(&file, "{\"pa").unwrap();
         assert_eq!(read_chosen(&file), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_subscription_only_switch_is_off_only_when_saved_off_or_never_needed() {
+        let dir = std::env::temp_dir().join(format!("doop-login-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("login.json");
+        // a computer that never connected starts on the default
+        assert_eq!(read_login(&file, false), Login::Own);
+        // one connected before the switch existed stays on the subscription until it is decided
+        assert_eq!(read_login(&file, true), Login::SubscriptionOnly);
+        write_whole(&file, &json!({"subscriptionOnly": false})).unwrap();
+        assert_eq!(read_login(&file, true), Login::Own);
+        write_whole(&file, &json!({"subscriptionOnly": true})).unwrap();
+        assert_eq!(read_login(&file, false), Login::SubscriptionOnly);
+        // a guard on billing fails closed
+        std::fs::write(&file, "{\"subscriptionOnly\": fal").unwrap();
+        assert_eq!(read_login(&file, false), Login::SubscriptionOnly);
+        std::fs::write(&file, "{}").unwrap();
+        assert_eq!(read_login(&file, false), Login::SubscriptionOnly);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_a_claude_subscription_sign_in_counts_as_one() {
+        assert!(is_subscription(&json!({"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max"})));
+        assert!(is_subscription(&json!({"loggedIn": true, "authMethod": "claude.ai"})));
+        // a Console key Claude Code stored itself
+        assert!(!is_subscription(&json!({"loggedIn": true, "authMethod": "api_key", "apiKeySource": "/login managed key"})));
+        assert!(!is_subscription(&json!({"loggedIn": true, "authMethod": "api_key_helper"})));
+        assert!(!is_subscription(&json!({"loggedIn": true, "authMethod": "oauth_token"})));
+        assert!(!is_subscription(&json!({"loggedIn": true, "authMethod": "third_party", "apiProvider": "anthropicAws"})));
+        assert!(!is_subscription(&json!({"loggedIn": false, "authMethod": "none"})));
+        assert!(!is_subscription(&Value::Null));
+    }
+
+    #[test]
+    fn a_plan_connected_before_the_switch_keeps_a_working_subscription_and_opens_up_otherwise() {
+        let max = json!({"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max"});
+        assert_eq!(settled_login(&max), Some(Login::SubscriptionOnly));
+        // the customer this was built for: a company key in settings.json and no subscription
+        let signed_out = json!({"loggedIn": false, "authMethod": "none", "apiProvider": "firstParty"});
+        assert_eq!(settled_login(&signed_out), Some(Login::Own));
+        let console = json!({"loggedIn": true, "authMethod": "api_key", "apiKeySource": "/login managed key"});
+        assert_eq!(settled_login(&console), Some(Login::Own));
+        // an outdated Claude Code answers with text, which decides nothing
+        assert_eq!(settled_login(&Value::Null), None);
+    }
+
+    #[test]
+    fn settling_the_switch_never_writes_over_a_saved_choice() {
+        let dir = std::env::temp_dir().join(format!("doop-settle-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("login.json");
+        settle_login_at(&file, Login::Own).unwrap();
+        assert_eq!(read_login(&file, true), Login::Own);
+        // the switch turned on while a check that settles the other way was still running
+        write_login(&file, Login::SubscriptionOnly).unwrap();
+        settle_login_at(&file, Login::Own).unwrap();
+        assert_eq!(read_login(&file, true), Login::SubscriptionOnly);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_job_folder_a_crash_left_behind_is_removed_and_nothing_else() {
+        let dir = std::env::temp_dir().join(format!("doop-jobs-test-{}", std::process::id()));
+        let abandoned = dir.join("0123abcd-0000-4000-8000-0123456789ab");
+        let with_more = dir.join("4567cdef-0000-4000-8000-0123456789ab");
+        let not_a_job = dir.join("not-a-job");
+        for folder in [&abandoned, &with_more, &not_a_job] {
+            std::fs::create_dir_all(folder).unwrap();
+            for file in RUN_FILES {
+                std::fs::write(folder.join(file), "{}").unwrap();
+            }
+        }
+        std::fs::write(with_more.join("notes.txt"), "").unwrap();
+        std::fs::write(dir.join("login.json"), "{}").unwrap();
+        remove_abandoned_jobs(&dir);
+        assert!(!abandoned.exists());
+        assert!(!with_more.join("settings.json").exists());
+        assert!(with_more.join("notes.txt").exists());
+        assert!(not_a_job.join("settings.json").exists());
+        assert!(dir.join("login.json").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn subscription_only_removes_every_key_and_provider_switch() {
+        let env = ["PATH", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_MAX_OUTPUT_TOKENS", "CLAUDE_CONFIG_DIR"];
+        let removed = subscription_only_removes(env.into_iter().map(OsString::from));
+        let removed: Vec<_> = removed.iter().map(|key| key.to_str().unwrap()).collect();
+        assert_eq!(
+            removed,
+            [
+                "ANTHROPIC_API_KEY",
+                "ANTHROPIC_AUTH_TOKEN",
+                "ANTHROPIC_BASE_URL",
+                "CLAUDE_CODE_OAUTH_TOKEN",
+                "CLAUDE_CODE_USE_BEDROCK",
+                "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_status_settings_file_left_behind_is_swept_and_a_fresh_one_kept() {
+        let dir = std::env::temp_dir().join(format!("doop-sweep-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = dir.join(unique_name(STATUS_SETTINGS, "json"));
+        let fresh = dir.join(unique_name(STATUS_SETTINGS, "json"));
+        let other = dir.join("cli.json");
+        for file in [&old, &fresh, &other] {
+            std::fs::write(file, "{}").unwrap();
+        }
+        let long_ago = std::time::SystemTime::now() - Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(long_ago).unwrap();
+        std::fs::File::options().write(true).open(&other).unwrap().set_modified(long_ago).unwrap();
+        sweep_status_settings(&dir);
+        assert!(!old.exists());
+        assert!(fresh.exists());
+        assert!(other.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn runs_get_only_the_login_entries_of_the_users_settings() {
+        let user = json!({
+            "apiKeyHelper": "~/bin/company-key",
+            "awsAuthRefresh": "aws sso login",
+            "env": {"ANTHROPIC_BASE_URL": "https://llm.example.com", "MAX_THINKING_TOKENS": 4, "DISABLE_TELEMETRY": "1"},
+            "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "say done"}]}]},
+            "permissions": {"allow": ["Bash"]},
+            "model": "opus",
+        });
+        let own = run_settings(Login::Own, Some(&user));
+        assert_eq!(
+            own,
+            json!({
+                "disableAllHooks": true,
+                "apiKeyHelper": "~/bin/company-key",
+                "awsAuthRefresh": "aws sso login",
+                "env": {"ANTHROPIC_BASE_URL": "https://llm.example.com", "DISABLE_TELEMETRY": "1"},
+            })
+        );
+        assert!(gateway(Login::Own, &own));
+        let only = run_settings(Login::SubscriptionOnly, Some(&user));
+        assert_eq!(only, json!({"disableAllHooks": true}));
+        assert!(!gateway(Login::SubscriptionOnly, &own));
+        assert_eq!(run_settings(Login::Own, None), json!({"disableAllHooks": true}));
+        // a helper that is not a command is left to the person's own Claude Code to reject
+        assert_eq!(run_settings(Login::Own, Some(&json!({"apiKeyHelper": ["x"]}))), json!({"disableAllHooks": true}));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn settings_are_written_for_this_user_only_and_never_over_a_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("doop-settings-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(unique_name("status-settings", "json"));
+        write_settings(&file, &json!({"env": {"ANTHROPIC_API_KEY": "sk-test"}})).unwrap();
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(write_settings(&file, &json!({})).is_err());
+        assert_ne!(unique_name("status-settings", "json"), unique_name("status-settings", "json"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

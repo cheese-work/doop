@@ -35,7 +35,7 @@ function originOf(call: string): string {
     .replace(/, req\.user!\.id$/, '')
     /* the canvas write entry hands on the command's origin, then its user id */
     .replace(/, command\.origin, command\.userId$/, ', origin')
-  if (/\{ kind: 'new' \}$/.test(tail)) return 'new'
+  if (tail.endsWith("{ kind: 'new' }")) return 'new'
   if (/\{ kind: 'copy'/.test(tail)) return 'copy'
   if (/\borigin$/.test(tail)) return 'origin'
   return `unknown: ${tail.slice(-60)}`

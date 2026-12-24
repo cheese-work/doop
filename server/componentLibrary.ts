@@ -115,7 +115,7 @@ export function findInLibraries(canvas: Pick<Canvas, 'id' | 'workspaceId'>, ref:
   return librariesForCanvas(canvas).flatMap((library) => library.components.filter((entry) => matches(entry, ref)))
 }
 
-export function publishedSnapshot(canvasId: string, componentId: string): LibraryComponent | undefined {
+function publishedSnapshot(canvasId: string, componentId: string): LibraryComponent | undefined {
   return publishedOn(canvasId).find((entry) => entry.id === componentId)
 }
 

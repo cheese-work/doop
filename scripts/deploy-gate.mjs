@@ -508,7 +508,8 @@ export async function dockerRunning(container = process.env.C00_CONTAINER || 'do
 // ---------------------------------------------------------------------------------------------
 // CLI for D2: node scripts/deploy-gate.mjs decide | resolve | admit | lift-admit | recheck <mode> --op <op> --expect <v>
 // Inputs come from env (never from the command line, never inlined into a workflow script). Results go to
-// $GITHUB_OUTPUT. A skip exits 0 with go=false; a refusal, an unreadable fact or any error exits 1.
+// $GITHUB_OUTPUT. A skip exits 0 with go=false; a refusal, an unreadable fact or any error exits 1. One skip exits 1
+// too: a pre-arm on a suspended marker (RC-339), which no later run can get past without a lift.
 const ghWith = (token) => async (path) => {
   const res = await fetchWithRateLimit(
     () =>
@@ -543,6 +544,25 @@ const emit = (fields) => {
 const settle = (out, fields = {}) => {
   emit({ go: out.go, skip: out.skip, reason: out.reason, ...fields })
   if (!out.go && !out.skip) throw new Error(out.reason)
+}
+
+// RC-339. A suspended (or absent) marker stops every train until Cheese lifts it, so a pre-arm that meets one must not
+// end green: it changes nothing, writes its outputs (the evidence records skip_reason=suspended), then fails the step
+// with an annotation and a summary naming the lift. Rollback does not run: the job never armed (`attempted` unset).
+const LIFT_HINT =
+  'The repository owner dispatches cd-deploy.yml with mode=lift; no approval step (deploy/cd/README.md).'
+function failSuspended(reason, env) {
+  console.log(
+    `::error title=Deploy train suspended::${reason}. Nothing deploys until the marker is lifted. ${LIFT_HINT}`,
+  )
+  if (env.GITHUB_STEP_SUMMARY) {
+    appendFileSync(
+      env.GITHUB_STEP_SUMMARY,
+      `### Deploy train suspended\n\n${reason}. Nothing was changed on C00, and nothing deploys until the marker is ` +
+        `lifted.\n\n${LIFT_HINT}\n`,
+    )
+  }
+  throw new Error(`${reason}: the deploy train is suspended until a lift (mode=lift)`)
 }
 
 const flag = (args, name) => {
@@ -670,12 +690,14 @@ async function cli(argv, env) {
       firstParent: gitFirstParent,
       quiescent: () => c00Quiescent(),
     })
-    return settle(out, {
+    settle(out, {
       skip_reason: out.skipReason ?? '',
       action: out.action ?? '',
       predecessor_digest: out.predecessorDigest ?? '',
       predecessor_sha: out.predecessorSha ?? '',
     })
+    if (op === 'pre-arm' && out.skip && out.skipReason === 'suspended') failSuspended(out.reason, env)
+    return
   }
   throw new Error(`unknown command '${command}'`)
 }

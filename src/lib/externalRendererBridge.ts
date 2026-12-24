@@ -34,7 +34,7 @@ export interface NonEditableOverrideBadge {
   reason: string
 }
 
-export type OverrideResult =
+type OverrideResult =
   { ok: true; response: OverrideResponse } | { ok: false; badge: NonEditableOverrideBadge; response: OverrideResponse }
 
 export type ExternalRendererBridgeErrorCode = 'TIMEOUT' | 'NETWORK_ERROR' | 'HTTP_ERROR' | 'INVALID_SCHEMA'
@@ -233,7 +233,7 @@ export function createExternalRendererBridgeClient(
         headers: {
           Accept: 'application/json',
           ...(init.body !== undefined ? { 'Content-Type': 'application/json; charset=utf-8' } : {}),
-          ...init.headers,
+          ...(init.headers as Record<string, string> | undefined), // callers pass plain records
         },
       })
     } catch (err) {

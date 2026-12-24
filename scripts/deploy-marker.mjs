@@ -8,7 +8,8 @@
 //   suspended:<nonce>:<run id>:<sha>:<reason>            nobody runs until a lift (S3b) writes clear
 //
 // arm       train, before the first change: clear -> armed (this run's own value)
-// restore   train, after a passing confirm only: this run's own armed -> a new clear
+// restore   after a passing confirm only: this run's own armed (train) or this run's own `suspended:*` with the reason
+//           `recovery` (RC-339) -> a new clear. A drill's or a rollback's suspension is never restored.
 // suspend   recovery, drill, rollback, adoption: -> suspended. Never clear. Over this run's own value
 //           (armed for a train run, suspended for recovery and drill; MARKER_EXPECT) or over whatever stands (--any).
 // Absent or unreadable reads as suspended everywhere else, so every failure here leaves the train stopped. A
@@ -93,9 +94,23 @@ export async function arm({ store, runId, sha }) {
   return writeMarker({ store, expected: now, next: `armed:${nonce()}:${runId}:${sha}` })
 }
 
-/** The arming run, after a passing confirm: its own armed value -> a new clear. Nobody else restores. */
-export async function restore({ store, expected }) {
-  if (kindOf(expected) !== 'armed') throw new Error('restore needs this run’s own armed value')
+/** A suspension a recovery run wrote over its own run id: `suspended:<nonce>:<run id>:<sha>:recovery`. */
+const recoveryOf = (value, runId) => {
+  const [, , id, , reason] = value.split(':')
+  return id === String(runId ?? '') && reason === 'recovery'
+}
+
+/**
+ * The run that holds the marker, after a passing confirm: its own armed value (a train run) or its own recovery
+ * suspension (RC-339) -> a new clear, so later merges deploy on the train with no manual lift. Nobody else restores,
+ * and a marker another run replaced since is refused by writeMarker.
+ */
+export async function restore({ store, expected, runId }) {
+  const kind = kindOf(expected)
+  if (kind === 'suspended') {
+    if (!/^\d+$/.test(String(runId ?? ''))) throw new Error('restore of a recovery suspension needs this run’s run id')
+    if (!recoveryOf(expected, runId)) throw new Error('restore needs this run’s own recovery suspension')
+  } else if (kind !== 'armed') throw new Error('restore needs this run’s own armed value or recovery suspension')
   return writeMarker({ store, expected, next: `clear:${nonce()}:restore` })
 }
 
