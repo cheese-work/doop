@@ -16,7 +16,7 @@ import {
  */
 
 /** One iframe's worth of build: `id` is what `meta.json` reported (null when it could not be read), `key` the iframe. */
-export interface PreviewBuild {
+interface PreviewBuild {
   id: string | null
   key: number
 }
@@ -241,7 +241,7 @@ export function sourceExcerpt(
 
 /* ---- native viewportCrop slicing for Compose/Wasm mounts in Present (RC-194) ---- */
 
-export const PREVIEW_MAX_BACKING_PX = 4096
+const PREVIEW_MAX_BACKING_PX = 4096
 const BOX_FLOOR_SLACK = 1e-6
 
 export type PreviewRect = { left: number; top: number; right: number; bottom: number }

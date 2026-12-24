@@ -55,7 +55,7 @@ export { FrameLockedError }
 export const MAX_PAGES = 100
 
 /** Pages, and frames wherever they are: what a write or a drawing reads. */
-export type PageScope = { pages: readonly string[]; frames: readonly string[] }
+type PageScope = { pages: readonly string[]; frames: readonly string[] }
 
 /** What `store.hold` keeps in memory: the whole canvas, or a scope's pages. */
 export type HoldScope = 'all' | PageScope

@@ -99,10 +99,10 @@ export function FrameHistoryModal({ frame, onClose }: { frame: Frame; onClose: (
           </Badge>
         )}
       </div>
-      {error && <p className="mt-2.5 text-[13px] text-accent-ink">{error}</p>}
+      {error && <p className="mt-2.5 text-body text-accent-ink">{error}</p>}
       {picked ? (
         <>
-          <div className="mt-1.5 flex items-center gap-1.5 text-[11.5px] text-ink-faint">
+          <div className="mt-1.5 flex items-center gap-1.5 text-caption text-ink-faint">
             {picked.label} <Author name={picked.name} kind={picked.kind} /> ·{' '}
             {new Date(picked.at).toLocaleString(getLocale())}
           </div>
@@ -126,7 +126,7 @@ export function FrameHistoryModal({ frame, onClose }: { frame: Frame; onClose: (
       ) : (
         <>
           <ModalLede>{t('panels.historyLede')}</ModalLede>
-          <div className="mt-3.5 overflow-hidden rounded-[12px] border border-line bg-surface">
+          <div className="mt-3.5 overflow-hidden rounded-card border border-line bg-surface">
             <ListRow className="border-b-0" onClick={() => setSelected('current')}>
               <ListTitle>{t('panels.historyCurrent')}</ListTitle>
               <ListSummary>
@@ -180,7 +180,7 @@ function VersionPreview({ title, version }: { title: string; version: Shown }) {
   const scale = Math.min(1, w / version.width)
   return (
     <div
-      className="mt-3.5 overflow-auto rounded-[12px] border border-line bg-surface"
+      className="mt-3.5 overflow-auto rounded-card border border-line bg-surface"
       style={{ height: Math.min(version.height * scale, window.innerHeight * 0.55) }}
     >
       <AssetPreviewFrame

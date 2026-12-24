@@ -635,6 +635,17 @@
       ]
     },
     {
+      "group": "/api/mcp-connections",
+      "calls": [
+        {
+          "kind": "read",
+          "method": "GET",
+          "path": "/api/mcp-connections"
+        }
+      ],
+      "noWrite": "a connection exists only after an MCP client has been authorized over OAuth, which the sandbox has no client for"
+    },
+    {
       "group": "/api/version",
       "calls": [
         {

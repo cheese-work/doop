@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 vi.mock('../server/db/persist.ts', () => ({
   saveCanvas: () => {},
@@ -21,7 +22,6 @@ const { changeInstances, createComponentFromHtml, updateComponent } = await impo
 const { forgetKeptReferences, restingHtml, wakingHtml } = await import('../server/frameRest.ts')
 const { forgetKeptTemplates } = await import('../server/componentEngine.ts')
 const { parse, runOperation, usage } = await import('../server/workBudget.ts')
-const { INSTANCE_ATTR } = await import('../shared/components.ts')
 const { stubEnv, unstubAllEnvs } = await import('./envStub.ts')
 type Actor = import('../shared/types.ts').Actor
 
@@ -78,7 +78,7 @@ describe('compact storage on a heavy page', () => {
           .getFrame(frame.id)!
           .html.matchAll(
             new RegExp(
-              `<button class="btn" type="button" ${INSTANCE_ATTR}="${button.id}" data-doop-rev="\\d+" data-doop-id="([^"]+)"`,
+              `<button class="btn" type="button" ${DOOP_ATTR.instance}="${button.id}" data-doop-rev="\\d+" data-doop-id="([^"]+)"`,
               'g',
             ),
           ),
@@ -93,7 +93,7 @@ describe('compact storage on a heavy page', () => {
     await propagation.whenIdle()
     const defs = () => store.getComponents(canvas.id)
     const rendered = frames.map((frame) => store.getFrame(frame.id)!.html)
-    const instances = rendered.reduce((sum, html) => sum + html.split(` ${INSTANCE_ATTR}="`).length - 1, 0)
+    const instances = rendered.reduce((sum, html) => sum + html.split(` ${DOOP_ATTR.instance}="`).length - 1, 0)
 
     /* storing: every instance new to the server (a restart, then every frame saved) */
     forgetKeptReferences()

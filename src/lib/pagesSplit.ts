@@ -18,7 +18,7 @@ export const LAYERS_EXTRA_VAR = '--layers-extra'
 /** Fired on the rail when `LAYERS_EXTRA_VAR` changes, so the split's range follows without the Pages section moving. */
 export const LAYERS_EXTRA_EVENT = 'layers-extra'
 /** how far one arrow press moves the split */
-export const PAGES_KEY_STEP_PX = 10
+const PAGES_KEY_STEP_PX = 10
 
 const STORAGE_KEY = 'doop:layers-pages-split'
 

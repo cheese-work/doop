@@ -1,6 +1,7 @@
 import { px } from './cssValues'
 import { patchStyle } from './styles'
 import type { StylePatch } from './types'
+import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 /* A vector layer paints with SVG's fill and stroke, not the box's
    background and border: the Design panel's Fill and Stroke write these,
@@ -37,7 +38,7 @@ export function vectorShapes(el: Element | null): SVGElement[] {
     for (let c = node.firstElementChild; c; c = c.nextElementSibling) {
       const name = c.tagName.toLowerCase()
       if (VECTOR_SHAPE.test(name)) shapes.push(c as SVGElement)
-      else if (!VECTOR_SKIP.test(name) && !(c.hasAttribute && c.hasAttribute('data-doop-defs'))) walk(c)
+      else if (!VECTOR_SKIP.test(name) && !(c.hasAttribute && c.hasAttribute(DOOP_ATTR.defs))) walk(c)
     }
   })(el)
   return shapes

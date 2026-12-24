@@ -289,7 +289,10 @@ function mainRulesetDesired(ctx, snap) {
 const mainRulesetOk = (ctx, rs) =>
   includes(rs).includes(`refs/heads/${ctx.config.newBranch}`) &&
   rs.enforcement === 'active' &&
-  same([...contextsOf(rs)].sort(), [...CONTEXTS].sort()) &&
+  same(
+    [...contextsOf(rs)].sort((a, b) => a.localeCompare(b)),
+    [...CONTEXTS].sort((a, b) => a.localeCompare(b)),
+  ) &&
   KEEP_RULES.every((t) => ruleTypes(rs).has(t))
 
 function lockDesired(ctx, snap) {
@@ -554,7 +557,11 @@ export async function apply(ctx) {
       {
         read: async () => (await get(ctx, group)).selected_workflows ?? [],
         satisfied: (list) => wanted.every((e) => list.includes(e)),
-        untouched: (list) => same([...list].sort(), [...snap.group.selected_workflows].sort()),
+        untouched: (list) =>
+          same(
+            [...list].sort((a, b) => a.localeCompare(b)),
+            [...snap.group.selected_workflows].sort((a, b) => a.localeCompare(b)),
+          ),
         write: (list) =>
           put(ctx, 'PATCH', group, {
             restricted_to_workflows: true,

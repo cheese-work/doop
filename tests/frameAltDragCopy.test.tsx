@@ -68,7 +68,7 @@ afterEach(() => {
 const pointer = (type: string, init: PointerEventInit) =>
   new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, ...init })
 
-it('an ⌥⇧ drag of a frame creates its copy with the source page as the origin', async () => {
+it('an ⌥ drag of a frame creates its copy, on release, with the source page as the origin', async () => {
   act(() =>
     root.render(
       <TooltipProvider>
@@ -79,14 +79,16 @@ it('an ⌥⇧ drag of a frame creates its copy with the source page as the origi
   const title = container.querySelector<HTMLElement>('[data-frame-title]')!
   expect(title).not.toBeNull()
   act(() => {
-    title.dispatchEvent(pointer('pointerdown', { altKey: true, shiftKey: true, clientX: 10, clientY: 10 }))
+    title.dispatchEvent(pointer('pointerdown', { altKey: true, clientX: 10, clientY: 10 }))
   })
   act(() => {
-    window.dispatchEvent(pointer('pointermove', { altKey: true, shiftKey: true, clientX: 60, clientY: 40 }))
+    window.dispatchEvent(pointer('pointermove', { altKey: true, clientX: 60, clientY: 40 }))
+  })
+  /* upstream v0.17.0: the copy is made when the drag is let go, with ⌥ still held */
+  expect(createFrame).not.toHaveBeenCalled()
+  await act(async () => {
+    window.dispatchEvent(pointer('pointerup', { altKey: true, clientX: 60, clientY: 40 }))
   })
   expect(createFrame).toHaveBeenCalledTimes(1)
   expect(createFrame.mock.calls[0]![2]).toEqual([{ canvasId: 'c1', pageId: 'first' }])
-  act(() => {
-    window.dispatchEvent(pointer('pointerup', { clientX: 60, clientY: 40 }))
-  })
 })

@@ -217,6 +217,8 @@ export const panels: Catalog['panels'] = {
   promptSendTooltip: 'Enviar (Enter)',
   promptSend: 'Enviar',
   promptSent: 'O Doop Agent já está nisso — acompanhe o canvas',
+  promptSignedOut: 'Seu login no {name} expirou. Reconecte para o agente continuar trabalhando.',
+  promptReconnect: 'Reconectar',
 
   modelAria: 'Modelo: {label}',
   modelNoAccount: 'Nada conectado ainda — o Doop Agent usa o modelo do servidor quando houver um configurado.',
@@ -383,6 +385,7 @@ export const panels: Catalog['panels'] = {
   protoMissingFrame: 'frame ausente',
   protoStart: 'Início',
   protoCloseOverlay: 'Fechar sobreposição',
+  protoAnchorPreview: 'Onde “{name}” abre: arraste para mover',
   protoScriptElement: 'Um script cria este elemento — conecte-o no HTML',
   protoLinked: 'O clique agora leva a “{name}”',
   protoHandle: 'Arraste até um frame para vinculá-lo',

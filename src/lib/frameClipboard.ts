@@ -10,6 +10,7 @@ import { ELEMENT_CLIP_KEY, FRAME_CLIP_KEY as CLIP_KEY } from './clipboardKeys'
 import { stageViewportSize } from './framePlacement'
 import { importSvgInBrowser, looksLikeSvg } from './svgImport'
 import { importPdf, isPdfFile } from './pdfImport'
+import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 /** One copied frame, positioned relative to the top-left of the copied group
  *  so a multi-frame paste keeps the frames' layout. */
@@ -180,9 +181,9 @@ function imageElementHtml(url: string, name: string): string {
   const doc = new DOMParser().parseFromString('<!doctype html><html><head></head><body></body></html>', 'text/html')
   doc.documentElement.style.cssText = 'width:100%;height:100%;margin:0;'
   doc.body.style.cssText = 'width:100%;height:100%;margin:0;'
-  doc.body.setAttribute('data-doop-canvas-element', 'true')
+  doc.body.setAttribute(DOOP_ATTR.canvasElement, 'true')
   const img = doc.createElement('img')
-  img.setAttribute('data-doop-drawing', 'image')
+  img.setAttribute(DOOP_ATTR.drawing, 'image')
   img.setAttribute('data-name', name)
   img.src = url
   img.alt = name
@@ -283,7 +284,7 @@ function fileStem(name: string): string {
 /* ---- files from the clipboard or a drop: bitmaps become pictures, SVGs editable shapes ---- */
 
 /** An SVG on the clipboard or in a drop, by type or by name. */
-export function isSvgFile(file: File): boolean {
+function isSvgFile(file: File): boolean {
   return file.type === 'image/svg+xml' || /\.svg$/i.test(file.name)
 }
 

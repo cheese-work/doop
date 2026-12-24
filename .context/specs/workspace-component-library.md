@@ -243,9 +243,9 @@ publishing to its owner and admins, update-everywhere is theirs too.
 
 ## Tests
 
-`libraryPlan.test.ts` (billing on: a personal canvas, a live plan, a lapsed one and its return),
-`workspaceLibrary.test.ts` (the real server: publish, resolve on write, tokens, updates, access,
-the 402, the publish setting and its 403), `libraryUpdateEverywhere.test.ts` (the real server
+`libraryPlan.server.test.ts` (billing on: a personal canvas, a live plan, a lapsed one and its return),
+`workspaceLibrary.server.test.ts` (the real server: publish, resolve on write, tokens, updates, access,
+the 402, the publish setting and its 403), `libraryUpdateEverywhere.server.test.ts` (the real server
 after a restart: who is behind, the dry run, canvases loaded to be updated, withdrawn sign-off, a
 caller who may not edit), `libraryTools.test.ts` (the agent tools over MCP; the publish setting
 with the role lookup mocked), `librarySection.test.tsx` (the panel, the card, its drag payload,

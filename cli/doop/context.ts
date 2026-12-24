@@ -81,7 +81,7 @@ export interface Outcome {
   exitCode?: number
 }
 
-export interface FrameSummary {
+interface FrameSummary {
   id: string
   name: string
   pageId?: string
@@ -94,7 +94,7 @@ export interface FrameSummary {
   hidden?: boolean
 }
 
-export interface CanvasInfo {
+interface CanvasInfo {
   id: string
   name: string
   pages: { id: string; name: string }[]

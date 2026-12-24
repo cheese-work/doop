@@ -1,6 +1,6 @@
 /** Persisted Design | Code tab preference and same-scope scroll memory for the mount Inspector. */
 export type MountInspectorTab = 'design' | 'code'
-export const MOUNT_INSPECTOR_TAB_KEY = 'doop:mount-inspector-tab'
+const MOUNT_INSPECTOR_TAB_KEY = 'doop:mount-inspector-tab'
 let scrollScope: string | null = null
 let designScroll: { top: number; left: number } | null = null
 let codeScroll: { key: string; top: number; left: number } | null = null
@@ -27,7 +27,6 @@ export function saveMountInspectorScroll(key: string, top: number, left: number)
 export function clearMountInspectorScroll(): void {
   scrollScope = designScroll = codeScroll = null
 }
-export const resetMountInspectorScrollForTests = clearMountInspectorScroll
 export function syncCodeScroll(key: string | null): void {
   if (key && codeScroll && codeScroll.key !== key) codeScroll = null
 }

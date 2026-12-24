@@ -116,12 +116,12 @@ in every frame and in aliasing tokens.
   button (`UnlinkIcon`, Lucide's `Unlink`) beside it detaches the field to the literal (`FieldToken`). The runtime's `inline` map also reports the shorthands the panel
   edits (`border-radius`, `border-color`, …), since a `var()` on a shorthand is invisible
   through its longhands. The unit span of a `NumberField` / `TextField` carries `data-unit`,
-  which `elementPanelBrowser.test.ts` scrubs by.
+  which `elementPanel.browser.test.ts` scrubs by.
 
 ## Tests
 
 `designTokens.test.ts` (the block, aliases, exports), `designTokenWrites.test.ts` (frame writes,
-propagation as an annotation, rename, delete, duplicate), `designTokensHttp.test.ts` (REST, roles,
+propagation as an annotation, rename, delete, duplicate), `designTokens.server.test.ts` (REST, roles,
 exports, themes, MCP, restart). `agentToolParity.test.ts` holds MCP and resident tools in step.
 
 ## Not yet

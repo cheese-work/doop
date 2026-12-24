@@ -1,4 +1,4 @@
-export type SyntaxTokenKind = 'plain' | 'keyword' | 'string' | 'comment' | 'annotation' | 'number' | 'type'
+type SyntaxTokenKind = 'plain' | 'keyword' | 'string' | 'comment' | 'annotation' | 'number' | 'type'
 export interface SyntaxToken {
   kind: SyntaxTokenKind
   text: string

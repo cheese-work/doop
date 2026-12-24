@@ -11,7 +11,7 @@ import { commentThread } from './actions.ts'
  *  good (the owner, invited members, the members of its workspace). Share-link
  *  visitors are not listed: a link is not a membership, and their names would
  *  reach everyone else holding it. */
-export function mentionableIds(canvas: Canvas): string[] {
+function mentionableIds(canvas: Canvas): string[] {
   const ids = new Set<string>()
   if (canvas.ownerId) ids.add(canvas.ownerId)
   for (const id of canvas.memberIds ?? []) ids.add(id)
@@ -85,7 +85,7 @@ export function threadAuthorIds(comment: ElementComment): string[] {
 }
 
 /** The ids a request sent as its picks, if they are a short list of strings. */
-export function pickedIds(value: unknown): string[] {
+function pickedIds(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   return value.filter((v): v is string => typeof v === 'string' && v.length > 0 && v.length <= 64).slice(0, 20)
 }

@@ -12,6 +12,19 @@ import { promisify } from 'node:util'
 
 const run = promisify(execFile)
 
+/* On Windows `npm`, and the `doop` a global install makes, are `.cmd` shims, which only a shell
+   runs (Node refuses to spawn one without), and a global install puts its shims in the prefix
+   itself rather than in `prefix/bin`. The shell gets one command line, so a word with a space
+   is quoted; only such a word: a quoted bare `npm` makes cmd look for the shim's own files
+   under the working directory. */
+const windows = process.platform === 'win32'
+const quoted = (word: string) => (/[\s"]/.test(word) ? `"${word}"` : word)
+const shimmed = (command: string, args: string[], options: { cwd?: string } = {}) =>
+  windows ? run(quoted(command), args.map(quoted), { ...options, shell: true }) : run(command, args, options)
+const npm = (args: string[], options: { cwd?: string } = {}) => shimmed('npm', args, options)
+const installedBin = (prefix: string, name: string) =>
+  windows ? join(prefix, `${name}.cmd`) : join(prefix, 'bin', name)
+
 interface Manifest {
   name: string
   repository: { url: string }
@@ -38,7 +51,7 @@ describe('the doop CLI package', () => {
     /* npm's trusted publishing holds this against the repository of publish-cli.yml */
     expect(manifest.repository.url).toBe('git+https://github.com/doop-design/doop.git')
 
-    const { stdout } = await run('npm', ['pack', '--dry-run', '--json'], { cwd: 'cli/dist' })
+    const { stdout } = await npm(['pack', '--dry-run', '--json'], { cwd: 'cli/dist' })
     const [packed] = JSON.parse(stdout) as [{ files: { path: string }[] }]
     const expected = ['README.md', 'doop.mjs', 'package.json', ...(existsSync('LICENSE') ? ['LICENSE'] : [])]
     expect(packed.files.map((file) => file.path).sort()).toEqual(expected.sort())
@@ -47,11 +60,11 @@ describe('the doop CLI package', () => {
   it('installs a `doop` command that runs', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'doop-cli-npm-'))
     try {
-      const { stdout: tarball } = await run('npm', ['pack', '--pack-destination', dir], { cwd: 'cli/dist' })
-      await run('npm', ['install', '--global', '--prefix', join(dir, 'prefix'), join(dir, tarball.trim())])
-      const doop = join(dir, 'prefix', 'bin', 'doop')
-      expect((await run(doop, ['--version'])).stdout.trim()).toBe(manifest.version)
-      expect((await run(doop, ['help'])).stdout).toContain('design on a Doop canvas from the shell')
+      const { stdout: tarball } = await npm(['pack', '--pack-destination', dir], { cwd: 'cli/dist' })
+      await npm(['install', '--global', '--prefix', join(dir, 'prefix'), join(dir, tarball.trim())])
+      const doop = installedBin(join(dir, 'prefix'), 'doop')
+      expect((await shimmed(doop, ['--version'])).stdout.trim()).toBe(manifest.version)
+      expect((await shimmed(doop, ['help'])).stdout).toContain('design on a Doop canvas from the shell')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

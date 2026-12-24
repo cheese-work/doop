@@ -30,7 +30,7 @@ interface FrameDoc extends FrameMeta {
   html: string
 }
 
-export async function readFrame(context: Context, id: string): Promise<FrameDoc> {
+async function readFrame(context: Context, id: string): Promise<FrameDoc> {
   const { html, frame } = await readFrameHtml(context.connection, id)
   return { ...frame, html }
 }
