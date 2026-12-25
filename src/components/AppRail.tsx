@@ -21,6 +21,7 @@ import { DashNavItem, DashSectionLabel, DashSidebar, DashSidebarBrand } from './
 import { Dot } from './ui/dot'
 import { IconButton } from './ui/icon-button'
 import { Button } from './ui/button'
+import { Pressable } from './ui/pressable'
 import { Sheet, SheetContent, SheetTitle } from './ui/sheet'
 import {
   BlocksIcon,
@@ -647,11 +648,15 @@ export function RailFooter({ inDrawer = false }: { inDrawer?: boolean }) {
         </Button>
       )}
       <AccountMenu named side="top" align="start" />
-      {build && (
-        <p className="mt-2 px-1 font-mono text-caption text-ink-faint" title={build.commit}>
-          {build.label}
-        </p>
-      )}
+      <Pressable
+        focus="ring"
+        className="mt-2 rounded-row px-1 text-caption text-ink-faint hover:text-ink"
+        title={build?.commit}
+        onClick={() => navigate('/changelog')}
+      >
+        <span className="underline underline-offset-2">{t('changelog.title')}</span>
+        {build && <span className="block font-mono">{build.label}</span>}
+      </Pressable>
     </div>
   )
 }

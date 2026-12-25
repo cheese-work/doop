@@ -28,3 +28,6 @@ storybook-static/
 
 # Playwright MCP snapshots, logs and screenshots
 .playwright-mcp/
+
+# written by scripts/changelog-data.mjs at image build
+public/changelog.json
