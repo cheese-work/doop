@@ -4767,6 +4767,7 @@ function joinAsGuest(
     comments: [],
     decisions: [],
     proposals: [],
+    streams: actions.openStreams(canvas.frames),
     selfColor: presence.color,
     serverBuild: BUILD_ID,
   })
@@ -4897,6 +4898,7 @@ wss.on('connection', (ws, upgradeReq) => {
         comments: actions.getComments(msg.canvasId),
         decisions: actions.getDecisions(msg.canvasId),
         proposals: actions.getProposals(msg.canvasId),
+        streams: actions.openStreams(canvas.frames),
         selfColor: presence.color,
         serverBuild: BUILD_ID,
       })

@@ -2,6 +2,7 @@
    of booting. Only `moveBefore` moves an iframe without reloading it (losing its WebGL context): without, none are kept. */
 import { MAX_LIVE_MOUNTS } from './frameCulling'
 import { mountMetaUrl } from './mountBuild'
+import { isTabAsleep, subscribeTabSleep } from './tabSleep'
 
 type Movable = Element & { moveBefore(node: Node, child: Node | null): void }
 
@@ -52,6 +53,9 @@ export function dropParkedMountPages(keep = 0): void {
     el.remove()
   }
 }
+
+/* RC-607: a sleeping tab keeps no spare pages */
+subscribeTabSleep(() => isTabAsleep() && dropParkedMountPages())
 
 /** Before a new page boots: every mount page in the document, kept ones included, stays within the live cap. */
 export function makeRoomForMountPage(): void {

@@ -1180,6 +1180,10 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   frame's HTML, and pins every page while it is in the room. Tests: `pageLoadingHttp.test.ts`,
   `pageLoadingBrowser.test.ts` (fixture `tests/fixtures/pageLoading.html`, the room played by the test), `pageWaits.test.ts`, `deletePageLoading.test.ts`,
   `inspectorPageLoading.test.tsx`.
+- Hidden tab (RC-607, `src/lib/tabSleep.ts`): 30 s after the tab is hidden it leaves the room, so the server sends it
+  nothing, and on return it joins again over the canvas still on screen. A mount page is let go only when a picture can
+  stand in and it holds nothing a new page would lack (`src/lib/mountPageWork.ts`); parked pages are dropped. `ws.ts`
+  imports `tabSleep.ts`, so that file imports only React. Test (the hidden-tab budget): `hiddenTab.test.tsx`.
 - Automations (`shared/automations.ts`, `server/automations.ts`) support schedules and
   approval triggers scoped to one canvas. The five-second worker groups up to ten signed-off
   frames per run. `automation_approvals` retains dispatch receipts independently of the

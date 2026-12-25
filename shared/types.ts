@@ -839,6 +839,8 @@ export type ServerMessage =
       comments: ElementComment[]
       decisions: DesignDecision[]
       proposals: MemoryProposal[]
+      /** frames an agent is writing right now: their `frame:streaming` went out before this join */
+      streams?: { frameId: string; actor: Actor }[]
       selfColor: string
       /** id of the client bundle the server is serving; 'dev' outside production */
       serverBuild: string

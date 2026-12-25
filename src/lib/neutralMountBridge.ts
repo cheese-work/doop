@@ -2213,6 +2213,12 @@ function applyOptimisticStack(
   store.patchMountFrame(frameId, { nodes, selectedNode })
 }
 
+/** True while a stack change sent to the page has no answer yet: no tree or acknowledgement holds it (RC-607). */
+export function hasUnconfirmedStackEdit(frameId: string): boolean {
+  if ([...optimisticStacks.keys()].some((key) => key.startsWith(`${frameId}:`))) return true
+  return [...pending.values()].some((asked) => asked.frameId === frameId && asked.key.startsWith('stack.'))
+}
+
 /**
  * The node a stack edit may change, or null: fails closed for a view-only visitor and for a node that is not LOCAL (a shared or
  * repeated one, drill-in included), since one change would reach every instance (RC-197).

@@ -63,6 +63,8 @@ import {
   type MountMissing,
 } from '../lib/mountKeepAlive'
 import { MAX_LIVE_MOUNTS } from '../lib/frameCulling'
+import { mountPageHoldsWork } from '../lib/mountPageWork'
+import { isTabAsleep, useTabAsleep } from '../lib/tabSleep'
 import { cn } from '@/lib/utils'
 import { useT } from '../lib/i18n'
 import { authClient } from '../lib/auth'
@@ -987,11 +989,15 @@ export function NeutralMountFrame({
     selected || woken,
   )
   /* on desktop the live-slot budget is the only way to a live page, for a selected frame too (RC-290) */
+  /* RC-607: a sleeping tab lets the page go when a picture can stand in and nothing would be lost. The slot is kept,
+     so the same frames boot again on return. */
+  const letGo = useTabAsleep() && register && !!backdropUrl && !mountPageHoldsWork(frameId)
   const keepLiveIframe =
-    !register ||
-    desktopLiveGranted ||
-    (constrainedWebKit &&
-      ((interact && selected) || (selected && allowSelectedIframe) || (!backdropUrl && coldSlotGranted)))
+    !letGo &&
+    (!register ||
+      desktopLiveGranted ||
+      (constrainedWebKit &&
+        ((interact && selected) || (selected && allowSelectedIframe) || (!backdropUrl && coldSlotGranted))))
 
   /* Retry host:requestTree shortly after mount boot if nodes are still empty (e.g. after switching canvases/tabs
      when Wasm finishes booting after iframe.onLoad), so Layers never gets stuck showing "empty frame". */
@@ -1055,7 +1061,7 @@ export function NeutralMountFrame({
         iframeElRef.current = null
         unlisten.current()
         const win = prev.contentWindow
-        const keep = register && canSwitchMountScreen(win)
+        const keep = register && !isTabAsleep() && canSwitchMountScreen(win)
         if (keep) {
           sendToMount(frameId, { type: 'host:setPlayback', paused: true })
           prev.removeAttribute('data-mount-frame')
