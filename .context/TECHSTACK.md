@@ -1259,7 +1259,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   then the frame focused before this one (`warm`, so its last state is captured and going back is instant), then, past 100%
   or while following a peer, the nearest. Only the focused frame boots off the stage: a proxied page is isolated, Chrome
   draws it no frame there, so it would never say ready and would keep its slot (RC-549). One off the stage keeps a page
-  that is up (`held`). Hidden frames take no slot, a select-all boots only the focused frame, and
+  that is up (`held`). An export of one off the stage moves its frame onto the stage, unseen, until the PNG is taken (`useWakeSpot`). Hidden frames take no slot, a select-all boots only the focused frame, and
   `MAX_DESKTOP_LIVE_MOUNTS` and `MOUNT_BOOT_CONCURRENCY` are the same number, so kept hidden pages count too. The focused
   frame's page is never the one evicted. A Hand click on a picture focuses it (`Stage.startPan`), which brings its live page.
   The picture covers a booting page until `MOUNT_COVER_MS` after `mount:ready`, since the runtime only then fades its

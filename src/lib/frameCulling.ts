@@ -35,6 +35,18 @@ export interface MountCulling {
   held?: ReadonlySet<string>
 }
 
+export function isOnStage(
+  f: { x: number; y: number; width: number; height: number },
+  viewport: { x: number; y: number; zoom: number },
+  stage: { width: number; height: number },
+): boolean {
+  const left = f.x * viewport.zoom + viewport.x
+  const top = f.y * viewport.zoom + viewport.y
+  return (
+    left < stage.width && left + f.width * viewport.zoom > 0 && top < stage.height && top + f.height * viewport.zoom > 0
+  )
+}
+
 /** Ids of the frames that should hold an iframe: those whose screen rect is
  *  within MARGIN stages of the stage and at least MIN_LIVE_WIDTH wide, the
  *  MAX_LIVE_FRAMES nearest the stage centre, plus `keep` (the selection). A mount
@@ -73,14 +85,9 @@ export function framesToMount(
     const dx = left + (f.width * viewport.zoom) / 2 - cx
     const dy = top + (f.height * viewport.zoom) / 2 - cy
     const c = { id: f.id, dist: dx * dx + dy * dy }
-    const onStage =
-      left < stage.width &&
-      left + f.width * viewport.zoom > 0 &&
-      top < stage.height &&
-      top + f.height * viewport.zoom > 0
     /* a page booted off the stage is seen by nobody, and a pan at 400% swapped the two neighbours, a boot each time.
        An isolated one never even says ready there, since Chrome draws it no frame, and would keep its slot (RC-549) */
-    const worthBooting = onStage || !!held?.has(f.id)
+    const worthBooting = isOnStage(f, viewport, stage) || !!held?.has(f.id)
     if (f.id === warm && worthBooting) before = f.id
     if (needPicture?.has(f.id)) {
       if (worthBooting) previews.push(c)
