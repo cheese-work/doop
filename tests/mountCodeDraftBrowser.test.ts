@@ -40,7 +40,7 @@ describe.skipIf(!UPSTREAM || !findBrowserPath())('RC-199 Code drafts through the
   }, 60_000)
   afterAll(async () => {
     await web?.close()
-    server?.stop()
+    await server?.stop()
   })
 
   const save = async (name: string) => {
