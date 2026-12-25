@@ -73,8 +73,8 @@ it('deletes only the canvases nobody else can reach, and leaves the rest', async
   expect(rig.workspaces.get('ws1')?.has('alice')).toBe(false)
   expect(rig.workspaces.get('ws1')?.has('bob')).toBe(true)
   // Slack and Linear OAuth handoffs, live activity update tokens, push-to-start tokens,
-  // the person's own custom agents and their changes to the built-in ones, their own skills
-  expect(rig.dbDeletes).toBe(7)
+  // the person's own custom agents and their changes to the built-in ones, their own skills, GitHub sign-in
+  expect(rig.dbDeletes).toBe(8)
 })
 
 it('disconnects the Slack and Linear agents, so no installation outlives its installer', async () => {

@@ -45,6 +45,20 @@ export function GithubSection({
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(installError)
   const [forbidden, setForbidden] = useState(false)
+  const [pass, setPass] = useState<string | null>(null)
+  const [remembered, setRemembered] = useState(false)
+
+  /* a remembered sign-in gives the list straight away; otherwise the pass
+     GitHub's redirect brought back, if this is that visit */
+  useEffect(() => {
+    api
+      .resumeGithub(canvasId)
+      .then((r) => {
+        setRemembered(!!r.pass)
+        setPass(r.pass ?? installPass)
+      })
+      .catch(() => setPass(installPass))
+  }, [canvasId, installPass])
 
   useEffect(() => {
     api
@@ -63,14 +77,25 @@ export function GithubSection({
       .catch(() => setAppEnabled(false))
   }, [canvasId])
 
-  /* back from GitHub: swap the pass for the repo list */
+  /* swap the pass for the repo list */
   useEffect(() => {
-    if (!installPass) return
+    if (!pass) return
     api
-      .listInstallationRepos(canvasId, installPass)
+      .listInstallationRepos(canvasId, pass)
       .then(setAccounts)
       .catch((e) => failed(e, translate('canvas.errListRepos')))
-  }, [canvasId, installPass])
+  }, [canvasId, pass])
+
+  function forgetGithub() {
+    api
+      .forgetGithubLogin()
+      .then(() => {
+        setRemembered(false)
+        setPass(null)
+        setAccounts(null)
+      })
+      .catch((e) => failed(e, t('canvas.errDisconnectGithub')))
+  }
 
   function failed(caught: unknown, fallback: string) {
     setError(caught instanceof ApiError ? String(caught.body.error ?? fallback) : fallback)
@@ -113,8 +138,8 @@ export function GithubSection({
   }
 
   async function connectInstalledRepo(fullName: string) {
-    if (busy || !installPass) return
-    await connectAndAnalyze({ repo: fullName, pass: installPass }, 'app')
+    if (busy || !pass) return
+    await connectAndAnalyze({ repo: fullName, pass }, 'app')
   }
 
   async function connectRepo() {
@@ -225,6 +250,7 @@ export function GithubSection({
             busy={!!busy}
             onConnect={connectInstalledRepo}
             onRefresh={startInstall}
+            onForget={remembered ? forgetGithub : undefined}
           />
         )}
         {appEnabled && !accounts && (

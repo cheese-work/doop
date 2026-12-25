@@ -16,6 +16,7 @@ export function GithubRepoPicker({
   busy,
   onConnect,
   onRefresh,
+  onForget,
 }: {
   canvasId: string
   accounts: InstallationAccount[]
@@ -24,6 +25,8 @@ export function GithubRepoPicker({
   busy: boolean
   onConnect: (fullName: string) => void
   onRefresh: () => void
+  /** set when the sign-in is remembered: drop it */
+  onForget?: () => void
 }) {
   const t = useT()
   const [query, setQuery] = useState('')
@@ -121,6 +124,11 @@ export function GithubRepoPicker({
       >
         {t('canvas.refreshRepos')}
       </Button>
+      {onForget && (
+        <Button variant="bare" size="inline" className="self-start text-ink-faint" disabled={busy} onClick={onForget}>
+          {t('canvas.disconnectGithub')}
+        </Button>
+      )}
     </div>
   )
 }

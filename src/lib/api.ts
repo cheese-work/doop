@@ -664,6 +664,10 @@ export const api = {
     req<{ url: string }>(`/api/canvases/${canvasId}/github/app/start`, { method: 'POST' }),
   listInstallationRepos: (canvasId: string, pass: string) =>
     req<InstallationAccount[]>(`/api/canvases/${canvasId}/github/app/repos?pass=${encodeURIComponent(pass)}`),
+  /** A pass from the remembered GitHub sign-in, or null when there is none. */
+  resumeGithub: (canvasId: string) =>
+    req<{ pass: string | null }>(`/api/canvases/${canvasId}/github/app/resume`, { method: 'POST' }),
+  forgetGithubLogin: () => req('/api/github/app/login', { method: 'DELETE' }),
   deleteGithubConnection: (canvasId: string, connId: string) =>
     req(`/api/canvases/${canvasId}/github/${connId}`, { method: 'DELETE' }),
   analyzeGithub: (canvasId: string, connId: string) =>

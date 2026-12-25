@@ -293,6 +293,8 @@ export const canvas: Catalog['canvas'] = {
   noMatch: 'Nenhum repositório corresponde.',
   missingRepo:
     'Falta uma organização? Conecte outra. Falta um repositório? Altere o acesso no GitHub e atualize a lista.',
+  disconnectGithub: 'Desconectar o GitHub',
+  errDisconnectGithub: 'Não foi possível desconectar o GitHub. Tente novamente.',
   refreshRepos: 'Atualizar lista',
   openingGithub: 'Abrindo o GitHub…',
   connectGithub: 'Conectar GitHub',
