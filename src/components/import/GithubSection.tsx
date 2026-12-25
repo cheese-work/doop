@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react'
-import { api, ApiError, type GithubConnectionInfo, type InstallationRepo, type RepoManifest } from '../../lib/api'
+import { api, ApiError, type GithubConnectionInfo, type InstallationAccount, type RepoManifest } from '../../lib/api'
 import { AppIcon } from '../ui/brand-mark'
 import { ImportStepFooter, ImportStepHeader } from '../ImportSources'
 import { posthog } from '../../lib/posthog'
 import { Button } from '../ui/button'
-import { GithubIcon, XIcon } from '../ui/icons'
+import { XIcon } from '../ui/icons'
 import { MetaLine } from '../ui/tile'
 import { ChoiceList, ChoiceRow } from '../ui/choice-list'
 import { Input } from '../ui/input'
 import { Field } from '../ui/field'
-import { Note } from '../ui/note'
+import { GithubRepoPicker } from '../GithubRepoPicker'
 import { t as translate, useT } from '../../lib/i18n'
 import { errorNoteCls } from './notes'
 
@@ -38,13 +38,27 @@ export function GithubSection({
   /* env vars the server lacks when the App is off — said out loud, so the token form reads as the way forward */
   const [appGaps, setAppGaps] = useState<string[]>([])
   const [showTokenForm, setShowTokenForm] = useState(false)
-  const [pickerRepos, setPickerRepos] = useState<InstallationRepo[] | null>(null)
+  const [accounts, setAccounts] = useState<InstallationAccount[] | null>(null)
   const [repo, setRepo] = useState('')
   const [token, setToken] = useState('')
   /* 'connecting', or the id of the connection being opened */
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(installError)
   const [forbidden, setForbidden] = useState(false)
+  const [pass, setPass] = useState<string | null>(null)
+  const [remembered, setRemembered] = useState(false)
+
+  /* a remembered sign-in gives the list straight away; otherwise the pass
+     GitHub's redirect brought back, if this is that visit */
+  useEffect(() => {
+    api
+      .resumeGithub(canvasId)
+      .then((r) => {
+        setRemembered(!!r.pass)
+        setPass(r.pass ?? installPass)
+      })
+      .catch(() => setPass(installPass))
+  }, [canvasId, installPass])
 
   useEffect(() => {
     api
@@ -63,14 +77,25 @@ export function GithubSection({
       .catch(() => setAppEnabled(false))
   }, [canvasId])
 
-  /* back from GitHub: swap the pass for the repo list */
+  /* swap the pass for the repo list */
   useEffect(() => {
-    if (!installPass) return
+    if (!pass) return
     api
-      .listInstallationRepos(canvasId, installPass)
-      .then(setPickerRepos)
+      .listInstallationRepos(canvasId, pass)
+      .then(setAccounts)
       .catch((e) => failed(e, translate('canvas.errListRepos')))
-  }, [canvasId, installPass])
+  }, [canvasId, pass])
+
+  function forgetGithub() {
+    api
+      .forgetGithubLogin()
+      .then(() => {
+        setRemembered(false)
+        setPass(null)
+        setAccounts(null)
+      })
+      .catch((e) => failed(e, t('canvas.errDisconnectGithub')))
+  }
 
   function failed(caught: unknown, fallback: string) {
     setError(caught instanceof ApiError ? String(caught.body.error ?? fallback) : fallback)
@@ -113,8 +138,8 @@ export function GithubSection({
   }
 
   async function connectInstalledRepo(fullName: string) {
-    if (busy || !installPass) return
-    await connectAndAnalyze({ repo: fullName, pass: installPass }, 'app')
+    if (busy || !pass) return
+    await connectAndAnalyze({ repo: fullName, pass }, 'app')
   }
 
   async function connectRepo() {
@@ -152,11 +177,6 @@ export function GithubSection({
     api.deleteGithubConnection(canvasId, connId).catch(console.error)
     setConnections((c) => c?.filter((x) => x.id !== connId) ?? null)
   }
-
-  /* the picker offers what this canvas has not connected yet */
-  const unconnectedRepos = pickerRepos?.filter(
-    (r) => !connections?.some((conn) => conn.repo.toLowerCase() === r.fullName.toLowerCase()),
-  )
 
   if (forbidden) {
     return (
@@ -222,37 +242,18 @@ export function GithubSection({
             </ChoiceList>
           </div>
         )}
-        {unconnectedRepos && (
-          <div className="flex flex-col gap-1.5 rounded-card border border-line bg-paper p-2.5">
-            <b className="text-label text-ink-soft">{t('canvas.pickRepo')}</b>
-            {unconnectedRepos.map((r) => (
-              <div key={r.fullName} className="flex items-center gap-2 text-body">
-                <GithubIcon width={13} height={13} className="shrink-0 text-ink-faint" />
-                <span className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-label">
-                  {r.fullName}
-                  {r.private && <span className="ml-1.5 text-micro text-ink-faint">{t('canvas.private')}</span>}
-                </span>
-                <Button size="sm" className="px-2.5" disabled={!!busy} onClick={() => connectInstalledRepo(r.fullName)}>
-                  {busy === 'connecting' ? t('canvas.connecting') : t('canvas.connect')}
-                </Button>
-              </div>
-            ))}
-            {!unconnectedRepos.length && <Note>{t('canvas.allConnected')}</Note>}
-            <div className="flex items-center gap-3 pt-1">
-              <Button variant="bare" size="inline" className="text-ink-faint" asChild>
-                <a href={`/api/canvases/${canvasId}/github/app/install`} target="_blank" rel="noreferrer">
-                  {t('canvas.addRepos')}
-                </a>
-              </Button>
-              {/* asks GitHub again rather than re-reading the pass: an
-                  installation made in the other tab is only in a new one */}
-              <Button variant="bare" size="inline" className="text-ink-faint" disabled={!!busy} onClick={startInstall}>
-                {t('canvas.refreshRepos')}
-              </Button>
-            </div>
-          </div>
+        {accounts && (
+          <GithubRepoPicker
+            canvasId={canvasId}
+            accounts={accounts}
+            connected={connections?.map((c) => c.repo) ?? []}
+            busy={!!busy}
+            onConnect={connectInstalledRepo}
+            onRefresh={startInstall}
+            onForget={remembered ? forgetGithub : undefined}
+          />
         )}
-        {appEnabled && !pickerRepos && (
+        {appEnabled && !accounts && (
           <Button variant="primary" className="justify-center self-start" disabled={!!busy} onClick={startInstall}>
             {busy === 'connecting' ? t('canvas.openingGithub') : t('canvas.connectGithub')}
           </Button>

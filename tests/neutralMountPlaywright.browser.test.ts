@@ -83,15 +83,19 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
     const initialLines = await page.locator('[data-testid="mount-source-line-number"]').count()
     expect(initialLines).toBeGreaterThanOrEqual(3)
 
+    /* The fixture refuses FAIL, so the live apply leaves this draft unsent */
     /* Type multi-line source so editor can scroll and verify gutter scroll sync + active line update */
-    const manyLines = Array.from({ length: 100 }, (_, i) => `row ${i + 1}${i === 1 ? ' updated' : ''}`).join('\n')
+    const manyLines = Array.from(
+      { length: 100 },
+      (_, i) => `row ${i + 1}${i === 0 ? ' FAIL' : i === 1 ? ' updated' : ''}`,
+    ).join('\n')
     await editor.fill(manyLines)
     expect(await page.locator('[data-testid="mount-tab-code-dirty"]').count()).toBe(1)
     expect(await page.locator('[data-testid="mount-source-line-number"]').count()).toBe(100)
 
     /* Move caret to line 1 with real keyboard input -> active line highlight updates to 1 */
     await editor.focus()
-    await page.keyboard.press('Control+Home')
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowUp' : 'Control+Home')
     await expect
       .poll(async () => page.locator('[data-testid="mount-source-highlight"]').getAttribute('data-line'))
       .toBe('1')
@@ -118,8 +122,8 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
     await page.locator('[data-testid="mount-tab-code"]').click()
     expect(await editor.inputValue()).toBe(manyLines)
 
-    /* Apply source -> mount:sourceApplied returns diff -> collapsible Diff preview appears */
-    await page.locator('[data-testid="mount-source-apply"]').click()
+    /* Fixed source applies as typed -> mount:sourceApplied returns diff -> collapsible Diff preview appears */
+    await editor.fill(manyLines.replace(' FAIL', ''))
     await page.locator('[data-testid="mount-source-diff"]').waitFor()
     expect(await page.locator('[data-testid="mount-tab-code-dirty"]').count()).toBe(0)
     expect(await page.locator('[data-testid="mount-source-diff"]').textContent()).toContain('+row 2 updated')
@@ -237,6 +241,7 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
     await expect.poll(async () => (await stack()).map((item) => item.id)).toEqual(['stack-shadow', 'stack-spacing'])
     expect(await page.evaluate(() => window.mountHarness.state().mount?.selectedId)).toBe('title')
 
+    await page.locator('[data-testid="mount-stack-actions-stack-shadow"]').click()
     await page.locator('[data-testid="mount-stack-toggle-stack-shadow"]').click()
     await expect.poll(async () => (await stack()).find((item) => item.id === 'stack-shadow')?.enabled).toBe(false)
 
@@ -250,6 +255,7 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
     expect(await page.evaluate(() => window.mountHarness.state().mount?.selectedId)).toBe('title')
 
     const added = (await addedItem())!
+    await page.locator(`[data-testid="mount-stack-actions-${added.id}"]`).click()
     await page.locator(`[data-testid="mount-stack-remove-${added.id}"]`).click()
     await expect.poll(async () => (await stack()).some((item) => item.id === added.id)).toBe(false)
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 'p1e-stack-final.png') })

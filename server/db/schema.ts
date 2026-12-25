@@ -529,6 +529,14 @@ export const githubConnections = pgTable(
   (t) => [index('github_connections_canvas_idx').on(t.canvasId)],
 )
 
+/** One person's remembered GitHub sign-in (server/githubLogin.ts). */
+export const githubLogins = pgTable('github_logins', {
+  userId: text('user_id').primaryKey(),
+  accessToken: sealedText('access_token').notNull(),
+  refreshToken: sealedText('refresh_token'),
+  expiresAt: bigint('expires_at', { mode: 'number' }),
+})
+
 export const tasks = pgTable(
   'tasks',
   {

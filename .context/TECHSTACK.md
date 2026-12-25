@@ -91,6 +91,10 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   the revision moved is dropped), and the ready mount is asked for its source again: the open component's own file when the
   selection is inside it, else the selected node, else the open file (the Code tab never keeps the old build's text; unsent
   drafts stay in the draft store). A layer, rectangle or arrow annotation (CHE-12867) is sent with its layer's id path (`mount:<rootId> > … > <nodeId>`) as the selector and the top-level `sourceRef` of the layer it is about (the clicked layer, the arrow's target, or the layer a box covers best), so `get_comments` hands an agent the Kotlin line for all three kinds; a layer the mount gave no `File.kt:line` keeps its selector and no `sourceRef`; a sourced Comment-tool hit (`mountCommentHit`) still sends no selector. Tests: `mountComment.test.tsx`, `mountCompileMcp.test.ts`, `mountBuildRefresh.test.tsx`.
+- Mount source live apply (RC-436, `src/lib/mountLiveApply.ts`): typing in the Code tab sends `host:applySource` 150 ms after
+  the last key, one at a time (each carries the last answer's sha), and waits out IME composition. A refused text is not
+  resent against the same sha, and its reason shows only once typing pauses. Read-only sources and drafts restored from
+  storage are never sent on their own; the Apply button remains for those and for retry. Test: `mountLiveApply.test.tsx`.
 - Mount modifier stack (RC-197, `StackSection` in `MountInspector.tsx`, stack actions in `neutralMountBridge.ts`): a node's
   `stack` is its ordered modifier chain; items the mount marks `preview: true` were added from Design and wear the live dot (labelled Preview)
   (the source is unchanged). Add, toggle, remove and move fail closed for a view-only visitor and a node that is not LOCAL; an
@@ -99,7 +103,10 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `host:undoStack` only while the node reports `stackUndo` steps, and asks for a tree (`host:requestTree`) when it overtakes a stack change no tree has shown yet, since a mount frame that ends as it was sends none; `stackCode` (the mount's read-only code for its preview items) shows
   under the stack. A `mount:propApplied` shows the mount's stored value unless a tree arrived after the request (that tree, e.g. an
   Undo, wins) and clears only the draft it answers; one slider drag sends one `gesture` id with each `host:setProp`. Item arguments are ordinary editable props
-  (`stack.<itemId>.<arg>` in the Compose mount). Tests: the RC-197 cases in `neutralMountBridge.test.ts` and `mountInspector.test.tsx`.
+  (`stack.<itemId>.<arg>` in the Compose mount). A closed row is one line (RC-477, `MountStackRow.tsx`): name plus the values
+  that differ from their defaults, truncated, colours as swatches; opening it lists every value with Copy, and move, hide and
+  remove sit in the row's ⋯ menu. Tests: the RC-197 cases in `neutralMountBridge.test.ts` and `mountInspector.test.tsx`,
+  `mountStackRow.browser.test.ts`.
 - Insert Mounted Screen (CHE-12926): the Layers header button and the stage context menu open `MountedScreenPicker`
   (`store.mountPickerOpen`), which lists `GET /api/mounts/apps/index.json` (`src/lib/mountedScreens.ts`; empty,
   not-configured and error states with Retry) and inserts a frame at the viewport centre, `390x844` or a chosen preset,
@@ -1216,6 +1223,17 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   the roster whenever they go idle and come back as the same `agent:<name>` clientId, so an agent
   follow outlives that (`followedAgent` keeps it named; the pill says it is idle) and ends only on a
   camera move of our own, Esc, the pill's ✕ or another canvas. Tests: `follow.test.ts`.
+- Mount export (RC-448): the server's renderer draws only a mount's stub, so every server render of a mount fails
+  (`server/mountRender.ts`; `allowBlankMount` for thumbnails alone). The browser exports it: `captureMount`
+  (`src/lib/mountCapture.ts`) captures the live page, waking a resting one (`mountWake.ts` holds a live slot), else
+  saves the picture at rest at its own scale and says so, else says why. Tests: `mountServerExport.test.ts`,
+  `mountFrameExport.test.ts`, `mountExport.browser.test.ts`.
+- Export dialog (RC-448, `ExportModal.tsx`, `src/lib/bulkExport.ts`): format first (PNG, WebP, PDF); the top bar,
+  `export`, `export-pdf` (PDF preselected) and a frame menu over several frames open it. One image downloads alone,
+  several as a ZIP named after the frames, rendered one at a time (mounts have few live slots). WebP is the PNG through
+  the browser's encoder (`src/lib/imageEncode.ts`), disabled where it cannot write one. A PDF holding a live screen is
+  refused before the download; mount rows show the keep-alive picture or "no picture yet". Tests: `bulkExport.test.ts`,
+  `exportModal.test.tsx`, `mountExport.browser.test.ts`.
 - Mount overview (RC-290, RC-301, `src/lib/frameCulling.ts`, `useCulledFrames.ts`, snapshots in `src/lib/mountKeepAlive.ts`):
   a mount at rest is a picture at every zoom, and `MAX_LIVE_MOUNTS` (2) is the one budget for live pages, whatever they are
   for: the focused frame (`selectedId`) first, then the nearest mounts with no picture yet, in turn, to have one taken,

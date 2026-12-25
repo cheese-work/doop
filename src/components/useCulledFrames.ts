@@ -1,3 +1,4 @@
+import { subscribeWokenMounts, wokenMounts } from '../lib/mountWake'
 import { useEffect, useState, type RefObject } from 'react'
 import { useStore } from '../lib/store'
 import { currentPageCanvas } from '../lib/pages'
@@ -39,6 +40,7 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
       )
       /* of the selected mounts only the focused one is kept: a select-all must not boot every page past the cap */
       const keep = new Set(s.selectedIds.filter((id) => !mounts.has(id) || id === s.selectedId))
+      for (const id of wokenMounts().keys()) keep.add(id)
       const next = framesToMount(frames, s.viewport, { width: el.clientWidth, height: el.clientHeight }, keep, {
         mounts,
         needPicture,
@@ -82,6 +84,7 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
       if (performance.now() - lastMove < CAMERA_SETTLE_MS) settle = window.setTimeout(update, CAMERA_SETTLE_MS)
       else update()
     })
+    const unsubWoken = subscribeWokenMounts(() => update())
     const resize = () => update()
     window.addEventListener('resize', resize)
     const offDpr = onDevicePixelRatioChange(() => (dropParkedMountPages(), update()))
@@ -89,6 +92,7 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
       window.clearTimeout(settle)
       unsub()
       unsubSnapshots()
+      unsubWoken()
       window.removeEventListener('resize', resize)
       offDpr()
       dropParkedMountPages()
