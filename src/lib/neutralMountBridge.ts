@@ -1305,7 +1305,8 @@ function startSnapshot(frameId: string, scale: number, timeoutMs: number) {
     }
     cancel = () => settle(null)
     pendingSnapshots.set(reqId, { frameId, settle })
-    if (!sendToMount(frameId, { type: 'host:captureSnapshot', reqId, scale })) settle(null)
+    /* RC-447: mid-switch the page still draws the screen it is leaving */
+    if (switches.has(frameId) || !sendToMount(frameId, { type: 'host:captureSnapshot', reqId, scale })) settle(null)
   })
   return { promise, cancel }
 }
