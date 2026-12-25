@@ -87,6 +87,96 @@ describe.skipIf(!UPSTREAM || !BRANCH || !findBrowserPath())('RC-290 real SA004 C
     300_000,
   )
 
+  /* RC-447: from the click on another screen to its live page on the frame, kept pages included in the count */
+  it('25 frames: another screen is interactive on a page already warm', async () => {
+    const page: Page = await pages.open()
+    page.setDefaultTimeout(60_000)
+    await page.setViewport({ width: 1440, height: 900 })
+    const lost: string[] = []
+    page.on('console', (m) => {
+      if (/too many active webgl contexts|context lost|contextlost/i.test(m.text())) lost.push(m.text())
+    })
+    await prepareCanvasPage(page, {}, {}, UPSTREAM)
+    await showCanvasPage(
+      page,
+      journeyFrames(25, (s) => `/api/mounts/apps/sa004/${BRANCH}/?screen=Sa004${s}`),
+    )
+    await settled(page, 300_000)
+    await page.evaluate(() => {
+      const w = window as unknown as { maxPages: number }
+      w.maxPages = 0
+      const tick = () => {
+        const n = document.querySelectorAll('iframe[data-testid="neutral-extension-mount"]').length
+        w.maxPages = Math.max(w.maxPages, n)
+        requestAnimationFrame(tick)
+      }
+      tick()
+    })
+    const screens = ['Home', 'Settings', 'ServerList', 'Home', 'Usage', 'Premium', 'Speed', 'HomeConnected']
+    const switches: { id: string; ms: number; warm: boolean }[] = []
+    for (const id of screens) {
+      await focus(page, id, 0.5)
+      await new Promise((r) => setTimeout(r, 1_500))
+      await page.evaluate((id) => {
+        /* every page alive before the click is marked, so the frame's page says whether it is one of them */
+        for (const f of document.querySelectorAll<HTMLIFrameElement>('iframe[data-mount-page]'))
+          (f.contentWindow as unknown as { kept: boolean }).kept = true
+        const w = window as unknown as { switched: Promise<{ ms: number; warm: boolean }> }
+        w.switched = new Promise((resolve) => {
+          const clicked = () => {
+            const t0 = performance.now()
+            const tick = () => {
+              const f = document.querySelector<HTMLIFrameElement>(`[data-mount-surface="${id}"] iframe`)
+              if (
+                f &&
+                window.canvasPageHarness.readyMounts().includes(id) &&
+                getComputedStyle(f).visibility === 'visible'
+              )
+                resolve({
+                  ms: Math.round(performance.now() - t0),
+                  warm: !!(f.contentWindow as unknown as { kept?: boolean }).kept,
+                })
+              else requestAnimationFrame(tick)
+            }
+            tick()
+          }
+          window.addEventListener('pointerdown', clicked, { once: true, capture: true })
+        })
+      }, id)
+      await clickMount(page, id)
+      const measured = await page.evaluate(
+        () => (window as unknown as { switched: Promise<{ ms: number; warm: boolean }> }).switched,
+      )
+      switches.push({ id, ...measured })
+    }
+    const report = {
+      switches,
+      maxPages: await page.evaluate(() => (window as unknown as { maxPages: number }).maxPages),
+      lostContexts: lost.length,
+    }
+    if (process.env.DOOP_RC290_REPORT) appendFileSync(process.env.DOOP_RC290_REPORT, `${JSON.stringify(report)}\n`)
+    /* DOOP_RC290_CAPTURE: what the person sees 200 ms after selecting a screen, on a wide and a phone-width window */
+    const capture = process.env.DOOP_RC290_CAPTURE
+    for (const [width, id] of capture
+      ? ([
+          [1440, 'ServerListVip'],
+          [390, 'SpeedHistory'],
+        ] as const)
+      : []) {
+      await page.setViewport({ width, height: 900 })
+      /* nothing selected: on a narrow window the inspector would take the click */
+      await page.keyboard.press('Escape')
+      await page.keyboard.press('Escape')
+      await focus(page, id, 0.5)
+      await new Promise((r) => setTimeout(r, 1_500))
+      await clickMount(page, id)
+      await new Promise((r) => setTimeout(r, 200))
+      await page.screenshot({ path: `${capture}/rc447-${width}.png` })
+    }
+    expect(report.maxPages).toBeLessThanOrEqual(MAX_LIVE_MOUNTS)
+    expect(lost).toEqual([])
+  }, 600_000)
+
   for (const count of [5, 17, 25]) {
     it(`${count} frames: pictures at the opening zoom, live and tappable at 50%, no blank or lost context round trip`, async () => {
       const page: Page = await pages.open()

@@ -41,7 +41,7 @@ export { detectMountUrl }
 export type MountOwnership = 'LOCAL' | 'SHARED_COMPONENT' | 'REPEATED_INSTANCE' | 'SHARED_TOKEN' | 'COMPUTED'
 export type MountPropGroup = 'size_space' | 'visual' | 'typography' | 'text_layout'
 type MountPropKind = 'text' | 'number' | 'color' | 'select'
-type MountCapability = 'env' | 'playback' | 'viewportCrop' | 'session' | 'insert'
+type MountCapability = 'env' | 'playback' | 'viewportCrop' | 'session' | 'setScreen' | 'insert'
 export type MountTheme = 'light' | 'dark'
 type MountStackCategory = 'standard' | 'custom'
 type MountStackArg = string | number | boolean | null
@@ -331,6 +331,8 @@ export interface MountFrameState {
    *  src/lib/mountScreens.ts matches them across frames */
   startScreen: string | null
   screen: string | null
+  /** RC-447: the page was handed over already drawn (`mount:firstPaint`), so no cover waits for its first paint */
+  painted?: boolean
   /** preview nodes handed to an agent, by node id: the request comment and whom it names */
   wiring: Record<string, { commentId: string; agent: string }>
 }
@@ -354,6 +356,9 @@ export type MountToHost =
   | { type: 'mount:state'; components?: MountComponent[] }
   /** the screen the mount moved to (a tap that navigated); `label` is its human name */
   | { type: 'mount:screen'; preview: string; label?: string }
+  /** capability `setScreen`: the screen `host:setScreen` asked for is drawn, or was refused and nothing changed */
+  | { type: 'mount:firstPaint'; reqId: string }
+  | { type: 'mount:screenRefused'; reqId: string }
   /** capability `session`: what the screen shows in this client right now, opaque to the host */
   | { type: 'mount:session'; session: string }
   | ({ type: 'mount:source'; reqId?: string } & MountSource)
@@ -414,11 +419,13 @@ export type HostToMount =
   | { type: 'host:setViewportCrop'; crop: MountViewportCrop | null }
   /** only to a mount that advertises `session`: show this session (a peer's, while following), or its initial state on `null` */
   | { type: 'host:setSession'; session: string | null }
+  /** only to a mount that advertises `setScreen`: show another of its screens in the same page (RC-303) */
+  | { type: 'host:setScreen'; reqId: string; screen: string }
 
 const OWNERSHIPS: readonly string[] = ['LOCAL', 'SHARED_COMPONENT', 'REPEATED_INSTANCE', 'SHARED_TOKEN', 'COMPUTED']
 const GROUPS: readonly string[] = ['size_space', 'visual', 'typography', 'text_layout']
 const KINDS: readonly string[] = ['text', 'number', 'color', 'select']
-const CAPABILITIES: readonly MountCapability[] = ['env', 'playback', 'viewportCrop', 'session', 'insert']
+const CAPABILITIES: readonly MountCapability[] = ['env', 'playback', 'viewportCrop', 'session', 'setScreen', 'insert']
 const MAX_NODES = 5000
 const MAX_DEPTH = 64
 const MAX_SOURCE_CHARS = 1_000_000
@@ -888,6 +895,11 @@ export function parseMountMessage(data: unknown): MountToHost | null {
         typeof data.label === 'string' && data.label && data.label.length <= MAX_SCREEN_CHARS ? data.label : undefined
       return { type: 'mount:screen', preview: data.preview, ...(label ? { label } : {}) }
     }
+    case 'mount:firstPaint':
+    case 'mount:screenRefused':
+      return typeof data.reqId === 'string'
+        ? { type: data.drawn === false ? 'mount:screenRefused' : data.type, reqId: data.reqId } // no frame drawn: failed
+        : null
     case 'mount:session': {
       if (typeof data.session !== 'string' || data.session.length > MAX_MOUNT_SESSION_CHARS) return null
       return { type: 'mount:session', session: data.session }
@@ -1293,7 +1305,8 @@ function startSnapshot(frameId: string, scale: number, timeoutMs: number) {
     }
     cancel = () => settle(null)
     pendingSnapshots.set(reqId, { frameId, settle })
-    if (!sendToMount(frameId, { type: 'host:captureSnapshot', reqId, scale })) settle(null)
+    /* RC-447: mid-switch the page still draws the screen it is leaving */
+    if (switches.has(frameId) || !sendToMount(frameId, { type: 'host:captureSnapshot', reqId, scale })) settle(null)
   })
   return { promise, cancel }
 }
@@ -1866,7 +1879,52 @@ export function registerMountWindow(frameId: string, win: Window | null): void {
   }
   if (win) windows.set(frameId, win)
   else windows.delete(frameId)
+  switches.get(frameId)?.cancel()
   resetCropController(frameId)
+}
+
+type MountReady = Extract<MountToHost, { type: 'mount:ready' }>
+const readyOf = new WeakMap<object, MountReady>()
+/** frames whose page is switching to their screen; until it has, what it says is about the screen it is leaving */
+const switches = new Map<string, { reqId: string; settle: (drawn: boolean) => void; cancel: () => void }>()
+const MOUNT_SWITCH_TIMEOUT_MS = 3_000 // longer than the page's own 2 s wait for that first paint
+
+/** A session is state the host sets per frame, and `setScreen` does not say what becomes of it: those pages reload. */
+export function canSwitchMountScreen(win: Window | null): boolean {
+  const caps = win ? readyOf.get(win)?.capabilities : undefined
+  return !!caps?.includes('setScreen') && !caps.includes('session')
+}
+
+/** Show `screen` in the warm page `win`, now this frame's. `done(false)`: it did not, so load the frame's page. */
+export function switchMountScreen(frameId: string, win: Window, screen: string, done: (drawn: boolean) => void): void {
+  registerMountWindow(frameId, win)
+  const ready = readyOf.get(win)
+  const st = useStore.getState().mountFrames[frameId]
+  if (!ready || !st) return done(false)
+  useStore.getState().patchMountFrame(frameId, { ready: false })
+  const reqId = `screen-${++reqCounter}`
+  const cancel = () => {
+    clearTimeout(timer)
+    switches.delete(frameId)
+  }
+  const settle = (drawn: boolean) => {
+    cancel()
+    if (drawn) {
+      applyMountMessage(frameId, { ...ready, preview: screen, components: undefined })
+      useStore.getState().patchMountFrame(frameId, { painted: true })
+    } else readyOf.delete(win)
+    done(drawn)
+  }
+  const timer = setTimeout(() => settle(false), MOUNT_SWITCH_TIMEOUT_MS)
+  switches.set(frameId, { reqId, settle, cancel })
+  /* the last frame's pause, theme and crop are still the page's: a paused page refuses, and this frame's own are
+     applied from the start values once it is ready */
+  sendToMount(frameId, { type: 'host:setPlayback', paused: false, rate: 1 })
+  const env = st.env.theme !== 'light' || Math.abs(st.env.fontScale - 1) > 0.001 ? st.env : ready.env
+  if (ready.capabilities?.includes('env'))
+    sendToMount(frameId, { type: 'host:setEnv', theme: env?.theme ?? 'light', fontScale: env?.fontScale ?? 1 })
+  if (ready.capabilities?.includes('viewportCrop')) sendToMount(frameId, { type: 'host:setViewportCrop', crop: null })
+  sendToMount(frameId, { type: 'host:setScreen', reqId, screen })
 }
 
 /** The frame has a page mounted that can answer (RC-290: a capture that failed with no page is not the page's fault). */
@@ -2394,6 +2452,8 @@ export function resetMountForReload(
 ): void {
   const store = useStore.getState()
   if (!store.mountFrames[frameId]) return
+  readyOf.delete(windows.get(frameId)!) // a WeakMap takes a missing window
+  switches.get(frameId)?.cancel()
   resetCropController(frameId)
   dropSourceRequests(frameId)
   /* the new page holds no override, so a reset sent to the old one is never shown by a tree */
@@ -2474,6 +2534,12 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
     st = emptyMountState(detected)
     store.setMountFrame(frameId, st)
   }
+  const swap = switches.get(frameId)
+  if (swap) {
+    if ((msg.type === 'mount:firstPaint' || msg.type === 'mount:screenRefused') && msg.reqId === swap.reqId)
+      swap.settle(msg.type === 'mount:firstPaint')
+    return
+  }
   switch (msg.type) {
     case 'mount:ready': {
       dropSourceRequests(frameId)
@@ -2488,6 +2554,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       requeueLiveEdits(frameId, st.url)
       store.patchMountFrame(frameId, {
         ready: true,
+        painted: false,
         /* a new document counts its trees from the start: the old page's count must not drop them */
         revision: -1,
         liveEdited: false,
@@ -2700,6 +2767,7 @@ function onMessage(ev: MessageEvent): void {
   const frameId = frameOfSource(ev.source)
   if (!frameId) return
   const msg = parseMountMessage(ev.data)
+  if (msg?.type === 'mount:ready') readyOf.set(ev.source!, msg)
   if (msg) applyMountMessage(frameId, msg)
 }
 
@@ -2747,6 +2815,7 @@ export function resetMountBridgeForTests(): void {
   pendingResets.clear()
   resetLiveApplyForTests()
   latestSourceReq.clear()
+  for (const s of [...switches.values()]) s.cancel()
   for (const { settle } of [...pendingSnapshots.values()]) settle(null)
   pendingSnapshots.clear()
   for (const id of [...cropRecords.keys()]) resetCropController(id)
