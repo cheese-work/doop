@@ -5,10 +5,12 @@ import { createRoot, type Root } from 'react-dom/client'
 import type { Frame } from '../shared/types'
 import { MAX_PDF_FRAMES } from '../shared/pdfLimits'
 import { ExportModal } from '../src/components/ExportModal'
-import { downloadFramesPdf } from '../src/lib/frameExport'
+import { downloadFramesPdf, trySave } from '../src/lib/frameExport'
+import { zipFramePngs } from '../src/lib/bulkExport'
 
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
-vi.mock('../src/lib/frameExport', () => ({ downloadFramesPdf: vi.fn(async () => {}) }))
+vi.mock('../src/lib/frameExport', () => ({ downloadFramesPdf: vi.fn(async () => {}), trySave: vi.fn(() => true) }))
+vi.mock('../src/lib/bulkExport', () => ({ zipFramePngs: vi.fn() }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -77,4 +79,19 @@ it('holds a PDF over the frame limit on the checklist until enough frames are un
   await click(action())
   expect(vi.mocked(downloadFramesPdf).mock.calls[0]?.[1]).toHaveLength(MAX_PDF_FRAMES)
   expect(onClose).toHaveBeenCalledOnce()
+})
+
+it('downloads the checked frames as a ZIP, past the PDF limit, and stays open to list failures', async () => {
+  const zip = new Blob(['zip'])
+  vi.mocked(zipFramePngs).mockResolvedValue({ zip, failed: [{ name: 'F0', message: 'did not load' }], notes: [] })
+  const many = Array.from({ length: MAX_PDF_FRAMES + 2 }, (_, i) => ({ ...base, id: `f${i}`, name: `F${i}` }))
+  const dialog = await open(many)
+  const button = (label: string) =>
+    Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent?.startsWith(label))
+  await click(button('PNG (ZIP)'))
+  await click(button('Download ZIP'))
+  expect(vi.mocked(zipFramePngs).mock.calls[0]?.[0]).toHaveLength(MAX_PDF_FRAMES + 2)
+  expect(trySave).toHaveBeenCalledWith(zip, 'frames.zip')
+  expect(dialog.textContent).toContain('F0: did not load')
+  expect(onClose).not.toHaveBeenCalled()
 })
