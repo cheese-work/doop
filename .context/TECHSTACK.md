@@ -99,7 +99,10 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `host:undoStack` only while the node reports `stackUndo` steps, and asks for a tree (`host:requestTree`) when it overtakes a stack change no tree has shown yet, since a mount frame that ends as it was sends none; `stackCode` (the mount's read-only code for its preview items) shows
   under the stack. A `mount:propApplied` shows the mount's stored value unless a tree arrived after the request (that tree, e.g. an
   Undo, wins) and clears only the draft it answers; one slider drag sends one `gesture` id with each `host:setProp`. Item arguments are ordinary editable props
-  (`stack.<itemId>.<arg>` in the Compose mount). Tests: the RC-197 cases in `neutralMountBridge.test.ts` and `mountInspector.test.tsx`.
+  (`stack.<itemId>.<arg>` in the Compose mount). A closed row is one line (RC-477, `MountStackRow.tsx`): name plus the values
+  that differ from their defaults, truncated, colours as swatches; opening it lists every value with Copy, and move, hide and
+  remove sit in the row's ⋯ menu. Tests: the RC-197 cases in `neutralMountBridge.test.ts` and `mountInspector.test.tsx`,
+  `mountStackRow.browser.test.ts`.
 - Insert Mounted Screen (CHE-12926): the Layers header button and the stage context menu open `MountedScreenPicker`
   (`store.mountPickerOpen`), which lists `GET /api/mounts/apps/index.json` (`src/lib/mountedScreens.ts`; empty,
   not-configured and error states with Retry) and inserts a frame at the viewport centre, `390x844` or a chosen preset,
