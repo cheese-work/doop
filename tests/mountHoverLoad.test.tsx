@@ -11,7 +11,7 @@ const { useStore } = await import('../src/lib/store')
 const { FrameView } = await import('../src/components/FrameView')
 const { TooltipProvider } = await import('../src/components/ui/tooltip')
 const { wokenMounts } = await import('../src/lib/mountWake')
-const { markMountMissing } = await import('../src/lib/mountKeepAlive')
+const { markMountMissing, mountMissing } = await import('../src/lib/mountKeepAlive')
 const { MOUNT_LOADING } = await import('../src/lib/mountLoading')
 
 const mount = (id: string): Frame => ({
@@ -137,6 +137,14 @@ describe('RC-631 a resting pointer boots the mount under it', () => {
     expect(pill()).toContain('Loading layers…')
     act(() => void vi.advanceTimersByTime(MOUNT_LOADING.failMs + 1000))
     expect(pill()).not.toContain('Loading layers…')
+    /* a ready page drew fine, so it is not missing and a late tree still counts */
+    expect(mountMissing(frame.id)).toBe(ready ? null : 'timeout')
+    if (ready) {
+      act(() => useStore.setState({ mountFrames: { [frame.id]: { ...emptyMountState(url), ready, revision: 0 } } }))
+      expect(mountMissing(frame.id)).toBeNull()
+      expect(pill()).not.toContain('Loading layers…')
+      expect(surface(frame.id).textContent).not.toContain('Preview did not load')
+    }
     vi.unstubAllGlobals()
   })
 

@@ -106,6 +106,7 @@ import {
   subscribeMountSnapshots,
   suspendMountFrame,
 } from '../lib/mountKeepAlive'
+import { MOUNT_LOADING } from '../lib/mountLoading'
 import { useMountBootSlot } from '../lib/useMountBootSlot'
 import { frameHitPoint, mountSelector, sendToMount, startMountInlineTextEdit } from '../lib/neutralMountBridge'
 import { FRAME_COMMENT_SELECTOR, isElementComment, isFrameComment, elementCommentPosition } from '../../shared/comments'
@@ -604,7 +605,19 @@ export const FrameView = memo(function FrameView({
     }
   }, [mountReady])
   const layersReady = useStore((s) => mountLayersReady(s.mountFrames[frame.id]))
-  const loadingLayers = !!mountUrl && keepMount && !layersReady && !missing && !frame.locked && !hideSelectInspection
+  /* RC-645: a ready page may never send a tree (or send it late): past the load ceiling only the label ends */
+  const treeless = useStore((s) => !!s.mountFrames[frame.id]?.ready) && !layersReady
+  const [treeGivenUp, setTreeGivenUp] = useState(false)
+  useEffect(() => {
+    if (!treeless) return
+    const timer = window.setTimeout(() => setTreeGivenUp(true), MOUNT_LOADING.failMs)
+    return () => {
+      window.clearTimeout(timer)
+      setTreeGivenUp(false)
+    }
+  }, [treeless])
+  const loadingLayers =
+    !!mountUrl && keepMount && !layersReady && !treeGivenUp && !missing && !frame.locked && !hideSelectInspection
   useEffect(() => () => dropHoverWake(frame.id), [frame.id])
   /* a resting mouse or pen boots the page, unless the camera moved, the tool changed or the frame was locked since */
   function restForLayers(pointerType: string, buttons: number) {

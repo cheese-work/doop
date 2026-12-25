@@ -56,7 +56,6 @@ import {
 import {
   getMountSnapshotUrl,
   markMountMissing,
-  mountLayersReady,
   mountMissing,
   subscribeMountSnapshots,
   mountRevOf,
@@ -1035,15 +1034,14 @@ export function NeutralMountFrame({
   useEffect(() => {
     if (register && previewError) markMountMissing(frameId, previewError)
   }, [register, previewError, frameId])
-  /* RC-290, RC-645: a live page with no tree past the load ceiling (never ready, or ready and silent) is marked, so
-     culling stops booting it for a picture and "Loading layers…" ends, whether or not a backdrop covers it */
-  const layersPending = useStore((s) => !mountLayersReady(s.mountFrames[frameId]))
+  /* RC-290, RC-645: a live page not ready past the load ceiling is marked, so culling stops booting it for a picture
+     and "Loading layers…" ends, whether or not a backdrop covers it. A ready page drew fine and is never marked. */
   const marked = useSyncExternalStore(subscribeMountSnapshots, () => mountMissing(frameId))
   useEffect(() => {
-    if (!register || !keepLiveIframe || !layersPending || marked) return
+    if (!register || !keepLiveIframe || ready || marked) return
     const timer = window.setTimeout(() => markMountMissing(frameId, 'timeout'), MOUNT_LOADING.failMs)
     return () => window.clearTimeout(timer)
-  }, [register, keepLiveIframe, layersPending, marked, frameId, url, rev])
+  }, [register, keepLiveIframe, ready, marked, frameId, url, rev])
   const handlers = useRef({ onLoad, latchPreviewError })
   useEffect(() => void (handlers.current = { onLoad, latchPreviewError }), [onLoad, latchPreviewError])
   const loadedSrc = useRef('')
