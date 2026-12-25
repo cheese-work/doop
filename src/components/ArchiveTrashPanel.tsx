@@ -230,138 +230,145 @@ export function ArchiveTrashPanel({ actionSlot }: { actionSlot: HTMLElement | nu
       {shown && (
         <div
           data-slot="archive-trash-panel"
-          className="flex max-h-[30vh] flex-col overflow-y-auto border-t border-line-soft px-3.5 pt-1.5 pb-2"
+          className="flex max-h-[30vh] flex-col border-t border-line-soft px-3.5 pt-1.5 pb-2"
         >
-          <PanelState
-            status={status}
-            loadingLabel={t('panels.archiveTrashLoading')}
-            error={t('panels.archiveTrashError')}
-            onRetry={() => void resync(true)}
-            offline={t('panels.archiveTrashOffline')}
-          >
-            {result && (
-              <Note role="status" size="sm" tone={result.tone}>
-                {result.text}
-              </Note>
-            )}
-            {archived.length > 0 && (
-              <section aria-label={t('panels.archiveTitle')} className="flex flex-col gap-1">
-                <div className="flex h-6 items-center">
-                  <span className={sectionHeading}>
-                    {t('panels.archiveTitle')} · {archived.length}
-                  </span>
-                </div>
-                {archived.map((frame) => {
-                  const originId = frame.archiveOrigin?.pageId
-                  const origin = livePages.find((p) => p.id === originId)
-                  const originLabel = origin
-                    ? t('panels.archiveRestoreTo', { page: origin.name })
-                    : t('panels.archiveRestoreToPage')
-                  return (
-                    <div
-                      key={frame.id}
-                      data-archive-row={frame.id}
-                      className="flex flex-col gap-1 rounded-row px-2 py-1 hover:bg-sub"
-                    >
-                      <div className="flex items-center gap-1">
-                        <div className="flex min-w-0 flex-1 flex-col">
-                          <span className="truncate text-body text-ink">{frame.name}</span>
-                          {frame.archiveOrigin && (
-                            <Note>{t('panels.archiveArchivedBy', { name: frame.archiveOrigin.by })}</Note>
-                          )}
-                        </div>
-                        <Button
-                          size="icon-sm"
-                          variant="bare"
-                          className={ROW_ACTION}
-                          disabled={locked}
-                          aria-label={originLabel}
-                          title={originLabel}
-                          onClick={() => (origin ? void restoreArchived(frame) : setPicker(frame.id))}
-                        >
-                          <HistoryIcon />
-                        </Button>
-                        {origin && (
+          {/* above the scroller: a Restore that fails from far down the list must still be read */}
+          {result && (
+            <Note role="status" size="sm" tone={result.tone} className="flex-none">
+              {result.text}
+            </Note>
+          )}
+          <div className="flex min-h-0 flex-col overflow-y-auto">
+            <PanelState
+              status={status}
+              loadingLabel={t('panels.archiveTrashLoading')}
+              error={t('panels.archiveTrashError')}
+              onRetry={() => void resync(true)}
+              offline={t('panels.archiveTrashOffline')}
+            >
+              {archived.length > 0 && (
+                <section aria-label={t('panels.archiveTitle')} className="flex flex-col gap-1">
+                  <div className="flex h-6 items-center">
+                    <span className={sectionHeading}>
+                      {t('panels.archiveTitle')} · {archived.length}
+                    </span>
+                  </div>
+                  {archived.map((frame) => {
+                    const originId = frame.archiveOrigin?.pageId
+                    const origin = livePages.find((p) => p.id === originId)
+                    const originLabel = origin
+                      ? t('panels.archiveRestoreTo', { page: origin.name })
+                      : t('panels.archiveRestoreToPage')
+                    return (
+                      <div
+                        key={frame.id}
+                        data-archive-row={frame.id}
+                        className="flex flex-col gap-1 rounded-row px-2 py-1 hover:bg-sub"
+                      >
+                        <div className="flex items-center gap-1">
+                          <div className="flex min-w-0 flex-1 flex-col">
+                            <span className="truncate text-body text-ink">{frame.name}</span>
+                            {frame.archiveOrigin && (
+                              <Note>{t('panels.archiveArchivedBy', { name: frame.archiveOrigin.by })}</Note>
+                            )}
+                          </div>
                           <Button
                             size="icon-sm"
                             variant="bare"
                             className={ROW_ACTION}
                             disabled={locked}
-                            aria-label={t('panels.archiveRestoreToPage')}
-                            title={t('panels.archiveRestoreToPage')}
-                            onClick={() => setPicker(frame.id)}
+                            aria-label={originLabel}
+                            title={originLabel}
+                            onClick={() => (origin ? void restoreArchived(frame) : setPicker(frame.id))}
                           >
-                            <FolderIcon />
+                            <HistoryIcon />
                           </Button>
-                        )}
-                        <Button
-                          size="icon-sm"
-                          variant="bare"
-                          className={ROW_ACTION}
-                          disabled={locked}
-                          aria-label={t('panels.archiveMoveToTrash')}
-                          title={t('panels.archiveMoveToTrash')}
-                          onClick={() => void moveToTrash(frame)}
-                        >
-                          <TrashIcon />
-                        </Button>
-                      </div>
-                      {picker === frame.id && (
-                        <div role="listbox" aria-label={t('panels.archivePickPage')} className="flex flex-col gap-0.5">
-                          {livePages.map((page) => (
+                          {origin && (
                             <Button
-                              key={page.id}
-                              role="option"
-                              aria-selected={false}
-                              size="sm"
+                              size="icon-sm"
                               variant="bare"
-                              className="justify-start"
+                              className={ROW_ACTION}
                               disabled={locked}
-                              onClick={() => void restoreArchived(frame, page.id)}
+                              aria-label={t('panels.archiveRestoreToPage')}
+                              title={t('panels.archiveRestoreToPage')}
+                              onClick={() => setPicker(frame.id)}
                             >
-                              {page.name}
+                              <FolderIcon />
                             </Button>
-                          ))}
+                          )}
+                          <Button
+                            size="icon-sm"
+                            variant="bare"
+                            className={ROW_ACTION}
+                            disabled={locked}
+                            aria-label={t('panels.archiveMoveToTrash')}
+                            title={t('panels.archiveMoveToTrash')}
+                            onClick={() => void moveToTrash(frame)}
+                          >
+                            <TrashIcon />
+                          </Button>
                         </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </section>
-            )}
-            {rows.length > 0 && (
-              <section aria-label={t('panels.trashTitle')} className="flex flex-col gap-1">
-                <div className="flex h-6 items-center">
-                  <span className={sectionHeading}>
-                    {t('panels.trashTitle')} · {rows.length}
-                  </span>
-                </div>
-                {rows.map((frame) => (
-                  <div
-                    key={frame.id}
-                    data-trash-row={frame.id}
-                    className="flex min-h-10 items-center gap-2 rounded-row px-2 py-1"
-                  >
-                    <div className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-body text-ink">{frame.name}</span>
-                      <Note>{trashMeta(frame)}</Note>
-                    </div>
-                    <Button
-                      size="icon-sm"
-                      variant="bare"
-                      className={ROW_ACTION}
-                      disabled={locked || !!frame.purging}
-                      aria-label={t('panels.trashRestoreFrame', { frame: frame.name })}
-                      title={t('panels.trashRestoreFrame', { frame: frame.name })}
-                      onClick={() => void restoreTrashed(frame)}
-                    >
-                      <HistoryIcon />
-                    </Button>
+                        {picker === frame.id && (
+                          <div
+                            role="listbox"
+                            aria-label={t('panels.archivePickPage')}
+                            className="flex flex-col gap-0.5"
+                          >
+                            {livePages.map((page) => (
+                              <Button
+                                key={page.id}
+                                role="option"
+                                aria-selected={false}
+                                size="sm"
+                                variant="bare"
+                                className="justify-start"
+                                disabled={locked}
+                                onClick={() => void restoreArchived(frame, page.id)}
+                              >
+                                {page.name}
+                              </Button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </section>
+              )}
+              {rows.length > 0 && (
+                <section aria-label={t('panels.trashTitle')} className="flex flex-col gap-1">
+                  <div className="flex h-6 items-center">
+                    <span className={sectionHeading}>
+                      {t('panels.trashTitle')} · {rows.length}
+                    </span>
                   </div>
-                ))}
-              </section>
-            )}
-          </PanelState>
+                  {rows.map((frame) => (
+                    <div
+                      key={frame.id}
+                      data-trash-row={frame.id}
+                      className="flex min-h-10 items-center gap-2 rounded-row px-2 py-1"
+                    >
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate text-body text-ink">{frame.name}</span>
+                        <Note>{trashMeta(frame)}</Note>
+                      </div>
+                      <Button
+                        size="icon-sm"
+                        variant="bare"
+                        className={ROW_ACTION}
+                        disabled={locked || !!frame.purging}
+                        aria-label={t('panels.trashRestoreFrame', { frame: frame.name })}
+                        title={t('panels.trashRestoreFrame', { frame: frame.name })}
+                        onClick={() => void restoreTrashed(frame)}
+                      >
+                        <HistoryIcon />
+                      </Button>
+                    </div>
+                  ))}
+                </section>
+              )}
+            </PanelState>
+          </div>
         </div>
       )}
       {actionSlot &&

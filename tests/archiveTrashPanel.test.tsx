@@ -224,6 +224,16 @@ describe('Archive and Trash (U2)', () => {
     expect(button('Pricing')).toBeTruthy()
   })
 
+  it('keeps a failed Restore message outside the scrolling list, so it stays on screen', async () => {
+    useStore.getState().setCanvas(canvasWith([archived]))
+    mocks.unarchiveFrame.mockRejectedValue(new mocks.MockApiError(409, JSON.stringify({ code: 'other' })))
+    await mount(<ArchiveTrashPanel actionSlot={heading} />)
+    await click(button('Restore to Home'))
+    const note = container.querySelector('[role="status"]') as HTMLElement
+    expect(note.textContent).toBeTruthy()
+    expect(note.closest('.overflow-y-auto')).toBeNull()
+  })
+
   it('a reply lost before commit: re-fetches, and the row stays', async () => {
     useStore.getState().setCanvas(canvasWith([archived]))
     mocks.unarchiveFrame.mockRejectedValue(new TypeError('Failed to fetch'))
