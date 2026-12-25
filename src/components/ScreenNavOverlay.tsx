@@ -3,7 +3,11 @@ import type { Frame } from '../../shared/types'
 import * as nav from '../../shared/screenNav'
 import { useStore } from '../lib/store'
 import { usePageCanvas } from '../lib/pages'
+import { usePaper } from '../lib/paper'
 import { Pressable } from './ui/pressable'
+
+/* below this zoom a chip's words are too small to read */
+const READABLE_ZOOM = 0.5
 
 /* a middle press is the stage's pan */
 const keep = (e: Press) => void (e.button === 0 && e.stopPropagation())
@@ -29,6 +33,9 @@ function useHovered(frames: Frame[]): string | null {
 export function ScreenNavOverlay() {
   const canvas = usePageCanvas()
   const zoom = useStore((s) => s.viewport.zoom)
+  /* a page with its own colour takes its ink from that colour, not from the theme */
+  const paper = usePaper()
+  const ink = !paper.background ? 'text-ink' : paper.tone === 'dark' ? 'text-white' : 'text-black'
   const selectedIds = useStore((s) => s.selectedIds)
   /* only Select takes the pointer: a comment or a pan must reach what is under a control */
   const hit = useStore((s) => (s.tool === 'select' && !s.panMode ? 'pointer-events-auto' : 'pointer-events-none'))
@@ -81,7 +88,7 @@ export function ScreenNavOverlay() {
         return (
           <div
             key={title}
-            className="pointer-events-none absolute z-[7] origin-bottom-left truncate text-label font-semibold text-ink"
+            className={`${ink} pointer-events-none absolute z-[7] origin-bottom-left truncate text-label font-semibold`}
             style={{
               left,
               top: Math.min(...members.map((f) => f.y)) - 24 * px,
@@ -100,18 +107,32 @@ export function ScreenNavOverlay() {
           className="pointer-events-none absolute z-[7] flex flex-wrap-reverse content-start justify-end gap-1 p-2"
           style={{ left: x, top: y, width, height }}
         >
-          {view.chips.get(id)?.map((c, n) => (
-            <Pressable
-              key={n}
-              layout="inline"
-              className={`${hit} rounded-pill bg-brand px-3 py-1 text-heading text-white`}
-              onPointerDown={keep}
-              onClick={() => go(c.to)}
-              data-nav-chip=""
-            >
-              → {c.label ?? names.get(c.to)}
-            </Pressable>
-          ))}
+          {zoom < READABLE_ZOOM
+            ? view.chips.has(id) && (
+                <Pressable
+                  layout="inline"
+                  className={`${hit} origin-bottom-right rounded-pill bg-brand px-2 text-label text-white`}
+                  style={{ transform: `scale(${px})` }}
+                  aria-label={`${view.chips.get(id)!.length} links from ${names.get(id)}`}
+                  onPointerDown={keep}
+                  onClick={() => go(id)}
+                  data-nav-count=""
+                >
+                  → {view.chips.get(id)!.length}
+                </Pressable>
+              )
+            : view.chips.get(id)?.map((c, n) => (
+                <Pressable
+                  key={n}
+                  layout="inline"
+                  className={`${hit} rounded-pill bg-brand px-3 py-1 text-heading text-white`}
+                  onPointerDown={keep}
+                  onClick={() => go(c.to)}
+                  data-nav-chip=""
+                >
+                  → {c.label ?? names.get(c.to)}
+                </Pressable>
+              ))}
         </div>
       ))}
       {view.nodes.map(({ from, choice, at }) => {

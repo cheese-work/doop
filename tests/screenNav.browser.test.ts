@@ -63,6 +63,26 @@ describe.skipIf(!findBrowserPath())('screen navigation overlay', () => {
     if (process.env.SCREEN_NAV_SHOT) await page.screenshot({ path: `${process.env.SCREEN_NAV_SHOT}-rest.png` })
   })
 
+  const zoomTo = (zoom: number) => page.evaluate((z) => window.canvasPageHarness.setViewport(400, 400, z), zoom)
+
+  it('counts the links of a screen too small to read them', async () => {
+    await zoomTo(0.16)
+    await page.waitForSelector('[data-nav-count]')
+    expect(await count('[data-nav-chip]')).toBe(0)
+    expect(await page.$eval('[data-nav-count]', (el) => el.textContent)).toBe('→ 1')
+    /* screen-sized, not frame-sized */
+    expect(await page.$eval('[data-nav-count]', (el) => el.getBoundingClientRect().height)).toBeGreaterThan(14)
+    if (process.env.SCREEN_NAV_SHOT) await page.screenshot({ path: `${process.env.SCREEN_NAV_SHOT}-far.png` })
+  })
+
+  it('keeps a group title readable on a dark page', async () => {
+    await showCanvasPage(page, frames, '', { pages: [{ id: 'c:page1', name: 'Map', background: '#17171b' }] })
+    await page.waitForFunction(() => {
+      const title = document.querySelector('[data-nav-group]')
+      return !!title && getComputedStyle(title).color === 'rgb(255, 255, 255)'
+    })
+  })
+
   it('shows every link of a hovered screen', async () => {
     const box = (await page.$$eval('[data-frame-surface]', (els) =>
       els[1]!.getBoundingClientRect().toJSON(),
