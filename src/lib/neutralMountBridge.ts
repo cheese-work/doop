@@ -31,7 +31,7 @@ export { detectMountUrl }
 export type MountOwnership = 'LOCAL' | 'SHARED_COMPONENT' | 'REPEATED_INSTANCE' | 'SHARED_TOKEN' | 'COMPUTED'
 export type MountPropGroup = 'size_space' | 'visual' | 'typography' | 'text_layout'
 type MountPropKind = 'text' | 'number' | 'color' | 'select'
-type MountCapability = 'env' | 'playback' | 'viewportCrop' | 'session'
+type MountCapability = 'env' | 'playback' | 'viewportCrop' | 'session' | 'insert'
 export type MountTheme = 'light' | 'dark'
 type MountStackCategory = 'standard' | 'custom'
 type MountStackArg = string | number | boolean | null
@@ -319,8 +319,8 @@ export interface MountFrameState {
    *  src/lib/mountScreens.ts matches them across frames */
   startScreen: string | null
   screen: string | null
-  /** nodes a person handed to an agent with `Wire with Agent` */
-  wired: string[]
+  /** preview nodes handed to an agent, by node id: the request comment and whom it names */
+  wiring: Record<string, { commentId: string; agent: string }>
 }
 
 export type MountToHost =
@@ -406,7 +406,7 @@ export type HostToMount =
 const OWNERSHIPS: readonly string[] = ['LOCAL', 'SHARED_COMPONENT', 'REPEATED_INSTANCE', 'SHARED_TOKEN', 'COMPUTED']
 const GROUPS: readonly string[] = ['size_space', 'visual', 'typography', 'text_layout']
 const KINDS: readonly string[] = ['text', 'number', 'color', 'select']
-const CAPABILITIES: readonly MountCapability[] = ['env', 'playback', 'viewportCrop', 'session']
+const CAPABILITIES: readonly MountCapability[] = ['env', 'playback', 'viewportCrop', 'session', 'insert']
 const MAX_NODES = 5000
 const MAX_DEPTH = 64
 const MAX_SOURCE_CHARS = 1_000_000
@@ -1013,7 +1013,7 @@ export function emptyMountState(url: string): MountFrameState {
     pendingCrop: null,
     cropDenied: false,
     liveEdited: false,
-    wired: [],
+    wiring: {},
   }
 }
 
@@ -2458,6 +2458,8 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         /* a new document counts its trees from the start: the old page's count must not drop them */
         revision: -1,
         liveEdited: false,
+        /* its preview inserts are gone, and their node ids get reused */
+        wiring: {},
         /* a new document starts from its initial session; it reports that next */
         session: null,
         startScreen: msg.preview || null,
