@@ -1,4 +1,4 @@
-import { readingOrder } from '../../shared/frameOrder'
+import { useState } from 'react'
 import type { Frame } from '../../shared/types'
 import {
   downloadElementExport,
@@ -10,6 +10,8 @@ import {
 } from '../lib/frameExport'
 import { setExportSettings, useExportSettings } from '../lib/exportSettings'
 import { ExportOptions } from './ExportOptions'
+import { ExportModal } from './ExportModal'
+import { canEncodeWebp } from '../lib/imageEncode'
 import { AppIcon } from './ui/brand-mark'
 import { Button } from './ui/button'
 import { ChoiceList, ChoiceRow } from './ui/choice-list'
@@ -27,8 +29,7 @@ export function FrameExportModal({
   onClose,
 }: {
   frame: Frame
-  /** the selection the menu acts on; the PDF binds all of it, a page per
-   *  frame in reading order */
+  /** the selection the menu acts on; more than one opens the frame checklist */
   groupFrames?: Frame[]
   /** one element of the frame instead of the whole of it: no PDF */
   element?: ElementTarget
@@ -36,11 +37,13 @@ export function FrameExportModal({
 }) {
   const t = useT()
   const settings = useExportSettings()
+  const [webp] = useState(canEncodeWebp)
 
   /* the row picked is remembered as the format, so the Inspector's Export
      starts from it too */
   function download(format: FrameExportFormat) {
-    setExportSettings({ format })
+    /* the Inspector's picker has no WebP to start from */
+    if (format !== 'webp') setExportSettings({ format })
     trackExport(format, 1, element ? 'element_menu' : 'frame_menu', element ? 'element' : 'frame')
     if (element) void downloadElementExport(frame, element, format, settings.scale)
     else void downloadFrameExport(frame, format, settings.scale)
@@ -49,8 +52,8 @@ export function FrameExportModal({
 
   function downloadPdf() {
     setExportSettings({ format: 'pdf' })
-    trackExport('pdf', groupFrames.length, 'frame_menu')
-    void downloadFramesPdf(frame.canvasId, readingOrder(groupFrames))
+    trackExport('pdf', 1, 'frame_menu')
+    void downloadFramesPdf(frame.canvasId, [frame])
     onClose()
   }
 
@@ -60,6 +63,11 @@ export function FrameExportModal({
     trackExport('html', 1, 'frame_menu')
     downloadFrameHtml(frame)
     onClose()
+  }
+
+  /* several frames: the one dialog that zips them and binds them */
+  if (!element && groupFrames.length > 1) {
+    return <ExportModal frames={groupFrames} initialSelection={[]} onClose={onClose} />
   }
 
   const downloadMark = <ImportIcon size="rail" />
@@ -87,6 +95,15 @@ export function FrameExportModal({
           trailing={downloadMark}
           onClick={() => download('jpg')}
         />
+        {webp && (
+          <ChoiceRow
+            icon={<AppIcon brand="webp" />}
+            title={t('panels.frameExportWebp')}
+            description={t('panels.frameExportWebpHint')}
+            trailing={downloadMark}
+            onClick={() => download('webp')}
+          />
+        )}
         <ChoiceRow
           icon={<AppIcon brand="svg" />}
           title={t('panels.frameExportSvg')}
@@ -97,12 +114,8 @@ export function FrameExportModal({
         {!element && (
           <ChoiceRow
             icon={<AppIcon brand="pdf" />}
-            title={
-              groupFrames.length > 1
-                ? t('panels.frameExportPdfGroup', { count: groupFrames.length })
-                : t('panels.exportDownloadPdf')
-            }
-            description={groupFrames.length > 1 ? t('panels.frameExportPdfGroupHint') : t('panels.frameExportPdfHint')}
+            title={t('panels.exportDownloadPdf')}
+            description={t('panels.frameExportPdfHint')}
             trailing={downloadMark}
             onClick={downloadPdf}
           />

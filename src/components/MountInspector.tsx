@@ -47,24 +47,14 @@ import { cn } from '@/lib/utils'
 import { MAX_HIGHLIGHT_CHARS, isKotlinLanguage, tokenizeKotlin } from '../lib/codeSyntax'
 import { LayerKindIcon } from './LayerKindIcon'
 import { MountComponentDrillIn } from './MountComponents'
+import { MountStackRow } from './MountStackRow'
 import { popOutMountComponent } from '../lib/mountComponents'
 import { PanelBody, PanelClose, PanelHeader, PanelTab, PanelTabPanel, PanelTabs, PanelTabsRoot } from './ui/panel'
 import { Input } from './ui/input'
 import { NumberField, PropertyScrubContext, SelectField } from './ui/property-field'
 import { Button } from './ui/button'
 import { Textarea } from './ui/textarea'
-import {
-  ArrowDownIcon,
-  ArrowUpIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  EyeClosedIcon,
-  EyeIcon,
-  HistoryIcon,
-  LockIcon,
-  PlusIcon,
-  XIcon,
-} from './ui/icons'
+import { ChevronDownIcon, ChevronRightIcon, HistoryIcon, LockIcon, PlusIcon } from './ui/icons'
 import * as Popover from '@radix-ui/react-popover'
 import Color from 'colorjs.io'
 
@@ -832,18 +822,6 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   )
 }
 
-const UNKEYED_SINGLE_STACK_ARGS = new Set(['value', 'all', 'size', 'shape', 'alignment', 'color', 'brush'])
-
-function formatStackArgs(name: string, args: Record<string, unknown>): string {
-  const entries = Object.entries(args)
-  if (entries.length === 0) return ''
-  if (entries.length === 1) {
-    const [k, v] = entries[0]!
-    if (k === name || UNKEYED_SINGLE_STACK_ARGS.has(k)) return `(${String(v)})`
-  }
-  return `(${entries.map(([k, v]) => `${k}=${String(v)}`).join(', ')})`
-}
-
 function StackSection({
   frameId,
   node,
@@ -956,114 +934,43 @@ function StackSection({
         <>
           <div className="flex flex-col gap-1">
             {items.map((item, index) => (
-              <div
-                key={item.id}
-                data-testid={`mount-stack-item-${item.id}`}
-                draggable={canReorder && item.editable}
-                onDragStart={(event) => {
-                  if (!canReorder) return
-                  setDraggedId(item.id)
-                  event.dataTransfer.effectAllowed = 'move'
-                  event.dataTransfer.setData('text/plain', item.id)
+              <MountStackRow
+                key={`${node.id}:${item.id}`}
+                item={item}
+                position={index + 1}
+                canDrag={canReorder && item.editable}
+                dragged={draggedId === item.id}
+                dragHandlers={{
+                  onDragStart: (event) => {
+                    if (!canReorder) return
+                    setDraggedId(item.id)
+                    event.dataTransfer.effectAllowed = 'move'
+                    event.dataTransfer.setData('text/plain', item.id)
+                  },
+                  onDragEnd: () => setDraggedId(null),
+                  onDragOver: (event) => {
+                    if (canReorder && item.editable && draggedId && draggedId !== item.id) event.preventDefault()
+                  },
+                  onDrop: (event) => {
+                    if (!canReorder) return
+                    event.preventDefault()
+                    const sourceId = draggedId || event.dataTransfer.getData('text/plain')
+                    const from = items.findIndex((candidate) => candidate.id === sourceId)
+                    if (from >= 0 && from !== index) ordered(from, index)
+                    setDraggedId(null)
+                  },
                 }}
-                onDragEnd={() => setDraggedId(null)}
-                onDragOver={(event) => {
-                  if (canReorder && item.editable && draggedId && draggedId !== item.id) event.preventDefault()
-                }}
-                onDrop={(event) => {
-                  if (!canReorder) return
-                  event.preventDefault()
-                  const sourceId = draggedId || event.dataTransfer.getData('text/plain')
-                  const from = items.findIndex((candidate) => candidate.id === sourceId)
-                  if (from >= 0 && from !== index) ordered(from, index)
-                  setDraggedId(null)
-                }}
-                className={`flex min-w-0 items-center gap-1 rounded-control border border-line-soft bg-sub px-1.5 py-1 ${draggedId === item.id ? 'opacity-50' : ''}`}
-              >
-                <span
-                  aria-hidden="true"
-                  className={
-                    canReorder && item.editable
-                      ? 'cursor-grab select-none px-1 text-ink-faint'
-                      : 'select-none px-1 text-micro tabular-nums text-ink-faint'
-                  }
-                >
-                  {canReorder && item.editable ? '⠿' : `${index + 1}.`}
-                </span>
-                {item.preview && (
-                  /* the live dot the Design values wear for a preview override: the chip keeps its width for the call */
-                  <span
-                    data-testid={`mount-stack-preview-${item.id}`}
-                    role="img"
-                    aria-label="Preview"
-                    title="Added in the preview only: the Kotlin source is unchanged"
-                    className="size-1.5 flex-none rounded-full bg-brand"
-                  />
-                )}
-                <span
-                  data-testid={`mount-stack-chip-${item.id}`}
-                  className={`min-w-0 flex-1 break-words text-caption ${item.enabled ? 'text-ink' : 'text-ink-faint line-through'}`}
-                  title={item.sourceRef ?? `${item.name}${formatStackArgs(item.name, item.args)}`}
-                >
-                  {item.name}
-                  {formatStackArgs(item.name, item.args)}
-                </span>
-                {item.category === 'custom' && (
-                  <span
-                    data-testid={`mount-stack-custom-${item.id}`}
-                    title={item.sourceRef ? `Source: ${item.sourceRef}` : 'Project item'}
-                    className="flex-none rounded-tag bg-brand/10 px-1 py-0.5 text-micro leading-none text-brand"
-                  >
-                    Custom
-                  </span>
-                )}
-
-                <Button
-                  data-testid={`mount-stack-move-up-${item.id}`}
-                  variant="bare"
-                  size="icon-sm"
-                  aria-label={`Move ${item.name} up`}
-                  title="Move up"
-                  disabled={!movable(index, index - 1)}
-                  onClick={() => ordered(index, index - 1)}
-                >
-                  <ArrowUpIcon size={12} />
-                </Button>
-                <Button
-                  data-testid={`mount-stack-move-down-${item.id}`}
-                  variant="bare"
-                  size="icon-sm"
-                  aria-label={`Move ${item.name} down`}
-                  title="Move down"
-                  disabled={!movable(index, index + 1)}
-                  onClick={() => ordered(index, index + 1)}
-                >
-                  <ArrowDownIcon size={12} />
-                </Button>
-                <Button
-                  data-testid={`mount-stack-toggle-${item.id}`}
-                  variant="bare"
-                  size="icon-sm"
-                  aria-label={`${item.enabled ? 'Disable' : 'Enable'} ${item.name}`}
-                  aria-pressed={item.enabled}
-                  title={item.enabled ? 'Disable' : 'Enable'}
-                  disabled={readOnly || !item.editable}
-                  onClick={() => toggleMountStackItem(frameId, node.id, item.id, !item.enabled)}
-                >
-                  {item.enabled ? <EyeIcon size={12} /> : <EyeClosedIcon size={12} />}
-                </Button>
-                <Button
-                  data-testid={`mount-stack-remove-${item.id}`}
-                  variant="bare"
-                  size="icon-sm"
-                  aria-label={`Remove ${item.name}`}
-                  title="Remove"
-                  disabled={readOnly || !item.editable}
-                  onClick={() => removeMountStackItem(frameId, node.id, item.id)}
-                >
-                  <XIcon size={12} />
-                </Button>
-              </div>
+                actions={
+                  readOnly || !item.editable
+                    ? undefined
+                    : {
+                        onMoveUp: movable(index, index - 1) ? () => ordered(index, index - 1) : undefined,
+                        onMoveDown: movable(index, index + 1) ? () => ordered(index, index + 1) : undefined,
+                        onToggle: () => toggleMountStackItem(frameId, node.id, item.id, !item.enabled),
+                        onRemove: () => removeMountStackItem(frameId, node.id, item.id),
+                      }
+                }
+              />
             ))}
             {items.length === 0 && <div className="py-1 text-caption text-ink-faint">No items</div>}
           </div>

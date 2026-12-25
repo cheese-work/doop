@@ -1245,8 +1245,16 @@ export type MountSnapshotMode =
   /** backdrop queue: answer null at once while cropped */
   | 'skipIfCropped'
 
+const snapshotErrors = new Map<string, string>()
+
+/** What the mount said when it refused its last capture. */
+export function mountSnapshotError(frameId: string): string | undefined {
+  return snapshotErrors.get(frameId)
+}
+
 /** One capture, asked of the mount now. `cancel` settles it null. */
 function startSnapshot(frameId: string, scale: number, timeoutMs: number) {
+  snapshotErrors.delete(frameId)
   let cancel: () => void = () => {}
   const promise = new Promise<Blob | null>((resolve) => {
     const reqId = `snap-${++reqCounter}`
@@ -2404,8 +2412,10 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
   if (msg.type === 'mount:snapshot' || msg.type === 'mount:snapshotError') {
     const asked = pendingSnapshots.get(msg.reqId)
     /* only the window that was asked may answer */
-    if (asked && asked.frameId === frameId)
+    if (asked && asked.frameId === frameId) {
+      if (msg.type === 'mount:snapshotError') snapshotErrors.set(frameId, msg.message)
       asked.settle(msg.type === 'mount:snapshot' ? base64ToBlob(msg.png, 'image/png') : null)
+    }
     return
   }
   const store = useStore.getState()

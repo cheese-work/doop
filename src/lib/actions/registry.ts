@@ -12,7 +12,6 @@ import { currentPageCanvas } from '../pages'
 import { readingOrder } from '../../../shared/frameOrder'
 import { redo, undo } from '../history'
 import { runViewCommand } from '../viewMenu'
-import { downloadFramesPdf } from '../frameExport'
 import { duplicateFrames, hasFrameClip, pasteFramesOver, replaceFramesWithClip } from '../frameClipboard'
 import { hasElementClip, pasteLayer, replaceWithClip } from '../elementClipboard'
 import {
@@ -86,7 +85,7 @@ export interface ActionHost {
   contactSupport(): void
   openFind(mode: 'find' | 'replace'): void
   findStep(dir: 1 | -1): void
-  openExport(): void
+  openExport(format?: 'pdf'): void
   openImport(): void
   openVersionHistory(): void
   openLink(): void
@@ -322,10 +321,7 @@ export const ACTIONS: readonly CanvasAction[] = [
     menu: 'file',
     section: 3,
     enabled: () => pdfFrames().length > 0,
-    run: () => {
-      const canvasId = h()?.canvasId
-      if (canvasId) void downloadFramesPdf(canvasId, pdfFrames())
-    },
+    run: () => h()?.openExport('pdf'),
   },
 
   /* ---- Edit ---- */

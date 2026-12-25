@@ -72,6 +72,41 @@
         },
       ]
       var addedStackCounter = 0
+      /* RC-477: `?mods=long` swaps in the six modifiers of the owner's screenshot and one long value the panel cannot
+         shorten by itself; `&readonly=1` makes them read-only, as rows a mount cannot edit are */
+      if (new URLSearchParams(location.search).get('mods') === 'long') {
+        var editable = new URLSearchParams(location.search).get('readonly') !== '1'
+        var circle = { cornerRadius: 84, shape: 'Circle' }
+        stackItems = [
+          ['size', { value: 168 }],
+          [
+            'shadow',
+            Object.assign({ elevation: 14, clip: true, ambientColor: '#000000', spotColor: '#000000' }, circle),
+          ],
+          ['graphicsLayer', Object.assign({ clip: true }, circle)],
+          ['background', { alpha: 1, brush: 'Linear gradient #34343C → #2A2A31', shape: 'Rectangle' }],
+          ['border', Object.assign({ border: '#FFFFFF1F', width: 1, color: '#FFFFFF1F' }, circle)],
+          ['clickable', { enabled: true, role: 'Button' }],
+          [
+            'drawWithCache',
+            {
+              onBuildDrawCache:
+                'CacheDrawScope.() -> DrawResult@app.RecordButtonDefaults.glowRingWithPulseAndHalo(radius=84.0.dp, tint=Color(0x1FFFFFFF))',
+            },
+          ],
+        ].map(function (entry) {
+          return {
+            id: 'mod-' + entry[0],
+            catalogId: entry[0],
+            name: entry[0],
+            category: 'standard',
+            args: entry[1],
+            enabled: true,
+            sourceRef: 'app/RecordScreen.kt:42',
+            editable: editable,
+          }
+        })
+      }
       var stackCatalog = {
         label: 'Modifiers',
         items: [
@@ -562,6 +597,20 @@
           const dropKey = 'dropsnap:' + params.get('screen')
           if (params.has('dropsnap') && !sessionStorage.getItem(dropKey)) {
             sessionStorage.setItem(dropKey, '1')
+            return
+          }
+          /* `sized`: a PNG the size of the screen at the asked scale (RC-448) */
+          if (params.has('sized')) {
+            var drawn = document.createElement('canvas')
+            drawn.width = innerWidth * m.scale
+            drawn.height = innerHeight * m.scale
+            var paint = drawn.getContext('2d')
+            paint.fillStyle = '#181a20'
+            paint.fillRect(0, 0, drawn.width, drawn.height)
+            paint.fillStyle = '#ff2222'
+            paint.fillRect(drawn.width / 4, drawn.height / 4, drawn.width / 2, drawn.height / 2)
+            var data = drawn.toDataURL('image/png').split(',')[1]
+            post({ type: 'mount:snapshot', reqId: m.reqId, png: data, width: drawn.width, height: drawn.height })
             return
           }
           /* a 1x1 PNG */
