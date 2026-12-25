@@ -20,7 +20,9 @@ import {
   emptyMountState,
   findMountNode,
   installMountBridge,
+  mountPageBackground,
   registerMountCanvasSync,
+  registerMountPageError,
   registerMountWindow,
   requestMountSnapshot,
   resetMountForReload,
@@ -1432,6 +1434,12 @@ export function NeutralMountFrame({
   useEffect(() => {
     if (register && previewError) markMountMissing(frameId, previewError)
   }, [register, previewError, frameId])
+  /* an isolated page says itself that the mount answered with an error */
+  useEffect(() => {
+    if (!register) return
+    registerMountPageError(frameId, latchPreviewError)
+    return () => registerMountPageError(frameId, null)
+  }, [register, frameId, latchPreviewError])
   const markTimeout = useCallback(() => markMountMissing(frameId, 'timeout'), [frameId])
   const ref = useCallback(
     (el: HTMLIFrameElement | null) => {
@@ -1450,8 +1458,11 @@ export function NeutralMountFrame({
      zoom out exposes before any backdrop exists shows that colour, never the bare canvas */
   const [mountPaper, setMountPaper] = useState('white')
   useEffect(() => {
-    const doc = ready ? iframeElRef.current?.contentDocument : null
-    const bg = doc?.body ? doc.defaultView?.getComputedStyle(doc.body).backgroundColor : undefined
+    const el = ready ? iframeElRef.current : null
+    const doc = el?.contentDocument
+    const bg = doc?.body
+      ? doc.defaultView?.getComputedStyle(doc.body).backgroundColor
+      : mountPageBackground(el?.contentWindow)
     if (bg && bg !== 'rgba(0, 0, 0, 0)') setMountPaper(bg)
   }, [ready])
   const [rawPortalTileActive, setPortalTileActive] = useState(false)

@@ -1,6 +1,7 @@
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import express, { type Request, type RequestHandler, type Response } from 'express'
+import { MOUNT_PAGE_PROTOCOL, mountPageBridge } from '../shared/mountPage.ts'
 import { env } from './env.ts'
 import { issueMountTicket, verifyMountTicket } from './mountTicket.ts'
 
@@ -148,6 +149,11 @@ function accepts(req: Request, res: Response, methods: ReadonlySet<string>) {
   return false
 }
 
+const privateCache = (value: string) => {
+  const shared = value.replace(/\bpublic\b/, 'private')
+  return /\b(private|no-store)\b/.test(shared) ? shared : `private, ${shared}`
+}
+
 export const mountProxy = express.Router()
 
 mountProxy.use((req, res) => {
@@ -161,6 +167,23 @@ mountProxy.use((req, res) => {
   }
   proxy(req, res, target, false)
 })
+
+/** Doop cannot read an isolated page, so every mounted page carries the code that reports to it. */
+const bridgeTag = (failed: boolean) =>
+  `<script>(${mountPageBridge.toString()})(${JSON.stringify(MOUNT_PAGE_PROTOCOL)}, ${failed})</script>`
+
+function withBridge(html: string) {
+  const at = /<head(\s[^>]*)?>/i.exec(html)
+  const cut = at ? at.index + at[0].length : 0
+  return html.slice(0, cut) + bridgeTag(false) + html.slice(cut)
+}
+
+/** Sends the page with the bridge in it, or a stand-in that says the screen failed to load. */
+function sendPage(res: Response, status: number, html: string) {
+  for (const name of ['content-length', 'content-encoding', 'etag', 'last-modified', 'accept-ranges'])
+    res.removeHeader(name)
+  res.status(status).type('html').send(html)
+}
 
 /** The same upstream files for the isolated page, which has a ticket instead of a session. Read-only. */
 export const mountFiles = express.Router()
@@ -182,6 +205,11 @@ function proxy(req: Request, res: Response, target: string, ticketed: boolean) {
   const upstream = new URL(base + target)
   const send = upstream.protocol === 'https:' ? httpsRequest : httpRequest
   const headers = headersFrom(req.headers, REQUEST_HEADERS)
+  /* a page is rewritten, so it must arrive whole and uncompressed */
+  const page = ticketed && req.method === 'GET' && isNavigation(req)
+  if (page)
+    for (const name of ['accept-encoding', 'if-match', 'if-modified-since', 'if-none-match', 'if-range', 'range'])
+      delete headers[name]
   /* the upstream's compile gate wants its own bearer token; only that route gets it, and never the caller's own
      Authorization (not in REQUEST_HEADERS), so a Doop credential cannot leak upstream and the token cannot leak to a mount */
   if (env.MOUNT_COMPILE_TOKEN && req.method === 'POST' && target.split('?')[0] === '/compile-check') {
@@ -201,6 +229,7 @@ function proxy(req: Request, res: Response, target: string, ticketed: boolean) {
 
   const fail = (message: string) => {
     if (res.headersSent) return res.destroy()
+    if (page) return sendPage(res, 502, bridgeTag(true))
     res.status(502).json({ error: message })
   }
   const upstreamReq = send(
@@ -223,7 +252,19 @@ function proxy(req: Request, res: Response, target: string, ticketed: boolean) {
         res.set('Cache-Control', 'private')
       }
       /* a ticket expires; a shared cache would outlive it */
-      if (ticketed) res.set('Cache-Control', String(res.get('Cache-Control')).replace(/\bpublic\b/, 'private'))
+      if (ticketed) res.set('Cache-Control', privateCache(String(res.get('Cache-Control'))))
+      const type = String(upstreamRes.headers['content-type'] ?? '')
+      if (page && (status >= 400 || /^(application\/json|text\/plain)/i.test(type))) {
+        upstreamRes.resume()
+        return sendPage(res, status, bridgeTag(true))
+      }
+      if (page && status === 200 && /^text\/html/i.test(type)) {
+        const chunks: Buffer[] = []
+        upstreamRes.on('data', (chunk: Buffer) => chunks.push(chunk))
+        upstreamRes.on('error', () => res.destroy())
+        upstreamRes.on('end', () => sendPage(res, status, withBridge(Buffer.concat(chunks).toString())))
+        return
+      }
       if (req.method === 'HEAD') {
         upstreamRes.resume()
         return res.end()

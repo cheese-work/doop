@@ -42,6 +42,10 @@ window.probeResult = result
 window.parent.postMessage({ probeResult: result }, '*')
 `
 
+/* a page that knows nothing of Doop: what Doop learns about it comes from what the proxy adds */
+const CANVAS_PAGE = `<!doctype html><html><head></head><body style="margin:0;background:rgb(1, 2, 3)">
+<canvas width="300" height="200" style="width:150px;height:100px"></canvas></body></html>`
+
 type ProbeResult = Record<
   'cookie' | 'storage' | 'apiRead' | 'apiWrite' | 'socket' | 'parent' | 'serviceWorker',
   unknown
@@ -56,6 +60,8 @@ function upstreamHandler(req: IncomingMessage, res: ServerResponse) {
     res.writeHead(200, { 'Content-Type': 'application/javascript' }).end(PROBE)
   } else if (path === '/apps/demo/main/sw.js') {
     res.writeHead(200, { 'Content-Type': 'application/javascript' }).end('')
+  } else if (path === '/apps/demo/main/canvas.html') {
+    res.writeHead(200, { 'Content-Type': 'text/html' }).end(CANVAS_PAGE)
   } else {
     res.writeHead(404).end()
   }
@@ -139,4 +145,50 @@ describe.each([
   it('cannot reach the parent page', () =>
     expect(result.parent).toBe(how === 'tab' ? 'no parent' : 'blocked: SecurityError'))
   it('cannot register a service worker', () => expect(result.serviceWorker).toBe('blocked: SecurityError'))
+})
+
+describe('what an isolated mount page tells Doop', () => {
+  /** Frames `file`, answers its first report with `post`, and gives back the first message `done` accepts. */
+  async function report(file: string, post: object | null, done: 'received' | 'first') {
+    const page = await signedInPage()
+    return page.evaluate(
+      (src, post, done) =>
+        new Promise<Record<string, unknown>>((resolve) => {
+          const frame = document.createElement('iframe')
+          frame.sandbox.value = 'allow-scripts allow-same-origin allow-forms'
+          let posted = false
+          addEventListener('message', (e) => {
+            if (e.source !== frame.contentWindow || e.data?.protocol !== 'doop-page/v1') return
+            /* the report sent while the page is still parsing has nothing to show yet */
+            if (e.data.type !== 'page:error' && !e.data.canvas) return
+            if (done === 'first' || 'received' in e.data) return resolve(e.data)
+            if (!posted) frame.contentWindow!.postMessage(post, '*')
+            posted = true
+          })
+          frame.src = src
+          document.body.append(frame)
+        }),
+      `${server.base}/api/mounts/apps/demo/main/${file}`,
+      post,
+      done,
+    )
+  }
+
+  it('reports its canvas and background', async () => {
+    expect(await report('canvas.html', null, 'first')).toMatchObject({
+      type: 'page:state',
+      canvas: { width: 300, height: 200, clientWidth: 150, clientHeight: 100 },
+      background: 'rgb(1, 2, 3)',
+    })
+  })
+
+  it('confirms the crop it drew', async () => {
+    const crop = { x: 1, y: 2, width: 30, height: 20, scale: 2 }
+    const post = { type: 'host:setViewportCrop', crop }
+    expect(await report('canvas.html', post, 'received')).toMatchObject({ received: crop })
+  })
+
+  it('says that the mount answered with an error', async () => {
+    expect(await report('missing.html', null, 'first')).toMatchObject({ type: 'page:error' })
+  })
 })
