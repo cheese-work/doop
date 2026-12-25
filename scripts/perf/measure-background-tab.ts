@@ -254,6 +254,40 @@ async function editFrames(base: string, cookie: string, canvasId: string, name: 
   return edits
 }
 
+/** Shows the tab again and times what it takes to be usable: the room's state, then the mount pages it had. A tab
+ *  that never left the room gets no new state, which reads as null. `minIframes` under the count before the return
+ *  would mean the canvas was cleared on the way back. */
+async function comeBack(page: Page, counts: Counts, mountPagesBefore: number) {
+  const count = () =>
+    page.evaluate(() => ({
+      iframes: document.querySelectorAll('iframe').length,
+      mountPages: document.querySelectorAll('iframe[data-mount-page]').length,
+    }))
+  const asleep = await count()
+  const inits = counts['socketIn init'] ?? 0
+  /* animation frames do not run in a hidden tab, so this starts with the first one painted on return */
+  await page.evaluate(() => {
+    const w = window as unknown as { __minIframes: number }
+    w.__minIframes = Number.POSITIVE_INFINITY
+    const watch = () => {
+      w.__minIframes = Math.min(w.__minIframes, document.querySelectorAll('iframe').length)
+      requestAnimationFrame(watch)
+    }
+    requestAnimationFrame(watch)
+  })
+  const start = Date.now()
+  await page.bringToFront()
+  let stateMs: number | null = null
+  let mountPagesMs: number | null = null
+  while (Date.now() - start < 10_000 && (stateMs === null || mountPagesMs === null)) {
+    if (stateMs === null && (counts['socketIn init'] ?? 0) > inits) stateMs = Date.now() - start
+    if (mountPagesMs === null && (await count()).mountPages >= mountPagesBefore) mountPagesMs = Date.now() - start
+    await sleep(10)
+  }
+  const minIframes = await page.evaluate(() => (window as unknown as { __minIframes: number }).__minIframes)
+  return { asleep, mountPagesBefore, stateMs, mountPagesMs, minIframes }
+}
+
 interface Options {
   visibleSeconds: number
   hiddenMarks: number[]
@@ -263,6 +297,7 @@ async function measureWindows(
   sample: () => Promise<Sample>,
   page: Page,
   behind: Page,
+  counts: Counts,
   edit: (name: string, ms: number) => Promise<number>,
   { visibleSeconds, hiddenMarks }: Options,
 ) {
@@ -276,6 +311,7 @@ async function measureWindows(
     log(`${name}: ${end.visibility}, renderer ${windows.at(-1)!.cpuPerMinute.renderer} CPU s/min`)
   }
   await measure('visible', visibleSeconds * 1000)
+  const mountPagesBefore = windows[0]!.end.mountPages
   await behind.bringToFront()
   await sleep(1000)
   const state = await page.evaluate(() => document.visibilityState)
@@ -287,11 +323,12 @@ async function measureWindows(
   }
   for (const name of ['Board 1', 'app screen 1'])
     await measure(`hidden, ${name} edited every 5 s`, 60_000, () => edit(name, 60_000))
-  await page.bringToFront()
+  const returned = await comeBack(page, counts, mountPagesBefore)
+  log(`return: ${JSON.stringify(returned)}`)
   await sleep(10_000)
   for (const name of ['Board 1', 'app screen 1'])
     await measure(`visible, ${name} edited every 5 s`, 60_000, () => edit(name, 60_000))
-  return windows
+  return { windows, returned }
 }
 
 async function measureRun(options: Options) {
@@ -337,10 +374,11 @@ async function measureRun(options: Options) {
         const sample = () => takeSample(browser, page, meter, counts)
         const renderer = async () => (await fetch(`${base}/healthz/renderer`)).json() as Promise<unknown>
         const rendersBefore = await renderer()
-        const windows = await measureWindows(
+        const { windows, returned } = await measureWindows(
           sample,
           page,
           behind,
+          counts,
           (name, ms) => editFrames(base, cookie, canvasId, name, ms),
           options,
         )
@@ -348,6 +386,7 @@ async function measureRun(options: Options) {
           serverAloneCpuPerMinute: serverAlone,
           settled,
           windows,
+          returned,
           rendersBefore,
           rendersAfter: await renderer(),
           load: loadavg().map(round),
