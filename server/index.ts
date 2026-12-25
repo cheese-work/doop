@@ -834,12 +834,13 @@ if (env.DOOP_TEST_HOOKS) {
 /* match PostHog's domains never see a request to block. Mounted       */
 /* before express.json — replay payloads are compressed binary and     */
 /* must pass through untouched. Cookies are stripped: our auth session */
-/* must not leak to a third party.                                     */
+/* must not leak to a third party, nor may Referer: it is the page     */
+/* address, which can hold a reset or invite token.                    */
 /* ------------------------------------------------------------------ */
 
 const PH_INGEST = env.POSTHOG_INGEST_HOST
 const PH_ASSETS = env.POSTHOG_ASSETS_HOST
-const PH_DROP_HEADERS = new Set(['host', 'connection', 'cookie', 'content-length', 'accept-encoding'])
+const PH_DROP_HEADERS = new Set(['host', 'connection', 'cookie', 'referer', 'content-length', 'accept-encoding'])
 
 app.use('/relay', async (req, res) => {
   /* /static/* is PostHog's CDN (lazy bundles, toolbar); everything else

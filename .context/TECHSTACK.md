@@ -618,6 +618,13 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `GET /api/analytics-config` (`analyticsConfig` in `server/analytics.ts`: `VITE_POSTHOG_KEY`, else
   `POSTHOG_KEY`, else null and the app sends nothing) and through that server's `/relay`.
   `$os = iOS` without `$lib = posthog-ios` is mobile Safari. Tests: `analyticsConfig.test.ts`.
+- What may leave (RC-557): no session replay, autocapture, person properties or `/flags` in the
+  browser, and `/relay` drops `Cookie` and `Referer`. `src/lib/analyticsFilter.ts` drops any event it does not name, so a new browser event is
+  added there; browser and server properties pass `shared/analyticsAllowlist.ts` (no emails, URLs or
+  free text), and `$exception` keeps its stack without the message. The one exception to "no typed
+  text" is a support message a person sends on purpose; `src/lib/posthog.ts` takes the page URL off
+  the widget's requests. Tests: `telemetryPrivacy.browser.test.ts`, `posthogRelay.server.test.ts`,
+  `analyticsAllowlist.test.ts`.
 - `ws` 8.18.0 - WebSocket server for realtime multiplayer (cursors, presence, frame edits,
   activity feed) over one room per canvas.
 - Storybook import (`.context/specs/storybook-import.md`, an extension: `server/storybook/`,
@@ -812,7 +819,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `src/components/FeedbackModal.tsx`): a signed-in person writes a short note (up to 2,000 characters)
   and `POST /api/product-feedback` emails it to `FEEDBACK_EMAIL` through `sendMail`, with the sender as
   Reply-To and the page they were on; nothing is stored, five notes an hour per account, PostHog gets
-  `product_feedback_sent` (length and page, never the text). Unset `FEEDBACK_EMAIL`, `/api/me` carries
+  `product_feedback_sent` (length only, never the text). Unset `FEEDBACK_EMAIL`, `/api/me` carries
   `feedback: false` and no button shows. Entry points all call `openFeedback()`, shown by the one
   `FeedbackHost` in `App`: the rail's Feedback row, the account menu, the canvas Help menu and the
   `feedback` action (main menu, ⌘K). Agents have their own channel (Agent feedback, above). Tests:
