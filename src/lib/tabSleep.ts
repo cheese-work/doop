@@ -1,12 +1,8 @@
 /* RC-607: a tab hidden for a while goes to sleep. It leaves the room, so nothing arrives to render, and lets its live
    mount pages go; on return it joins again, which brings the current state. */
 import { useSyncExternalStore } from 'react'
-import { isFrameExporting } from './frameExport'
-import type { MountNode } from './neutralMountBridge'
-import { useStore } from './store'
-import { wokenMounts } from './mountWake'
 
-export const SLEEP_AFTER_MS = 30_000
+const SLEEP_AFTER_MS = 30_000
 
 let asleep = false
 const listeners = new Set<() => void>()
@@ -45,21 +41,4 @@ export function watchTabSleep(busy: () => boolean): () => void {
     window.clearTimeout(timer)
     setAsleep(false)
   }
-}
-
-const hasStackSteps = (nodes: readonly MountNode[]): boolean =>
-  nodes.some((node) => !!node.stackUndo || hasStackSteps(node.children ?? []))
-
-/** True while the frame's live page holds something a new page would not have: it then stays alive through sleep. */
-export function mountPageHoldsWork(frameId: string): boolean {
-  if (isFrameExporting(frameId) || wokenMounts().has(frameId)) return true
-  const mount = useStore.getState().mountFrames[frameId]
-  if (!mount) return false
-  return (
-    mount.liveEdited ||
-    mount.sourceLive !== null ||
-    mount.sourceStatus === 'applying' ||
-    mount.inlineEdit !== null ||
-    hasStackSteps(mount.nodes)
-  )
 }

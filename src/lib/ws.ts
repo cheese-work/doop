@@ -37,12 +37,14 @@ const PAGE_WAIT_MS = 30_000
 let stopSleepWatch: (() => void) | null = null
 
 export function connect(canvasId: string, guest = false) {
+  /* end an earlier watch with no canvas to wake, so only one socket is opened below */
+  currentCanvasId = null
+  stopSleepWatch?.()
   currentCanvasId = canvasId
   joinedAsGuest = guest
   /* a fresh attempt for a (possibly different) id — any not-found from a
      previous canvas must not leak into this one */
   useStore.getState().setCanvasNotFound(false)
-  stopSleepWatch?.()
   open()
   /* a page something is waiting on (an export, an undo) is still being read: stay for it */
   stopSleepWatch = watchTabSleep(() => awaited.size > 0)

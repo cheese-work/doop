@@ -61,7 +61,8 @@ import {
   type MountMissing,
 } from '../lib/mountKeepAlive'
 import { MAX_LIVE_MOUNTS } from '../lib/frameCulling'
-import { isTabAsleep, mountPageHoldsWork, useTabAsleep } from '../lib/tabSleep'
+import { mountPageHoldsWork } from '../lib/mountPageWork'
+import { isTabAsleep, useTabAsleep } from '../lib/tabSleep'
 import { cn } from '@/lib/utils'
 import { useT } from '../lib/i18n'
 import { authClient } from '../lib/auth'
