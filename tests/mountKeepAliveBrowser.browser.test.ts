@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import type { ElementHandle, Page } from 'puppeteer-core'
+import type { Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
-import { fixtureUrl, pagePerTest } from './browser'
+import { fixtureUrl, pagePerTest, inMount } from './browser'
 import { MAX_LIVE_MOUNTS } from '../src/lib/frameCulling'
 import type { Frame } from '../shared/types'
 
@@ -54,22 +54,16 @@ describe.skipIf(!findBrowserPath())('hidden mount frames stay alive', { timeout:
       frame(fixtureUrl('neutralMountPage.html')) as never,
     )
     await page.waitForSelector('[data-testid="neutral-extension-mount"]')
-    await page.waitForFunction(() => {
-      const el = document.querySelector<HTMLIFrameElement>('[data-testid="neutral-extension-mount"]')
-      return !!(el?.contentWindow as (Window & { pageLoadId?: number }) | null)?.pageLoadId
-    })
+    await booted()
   })
 
-  const iframe = async () =>
-    (await page.$('[data-testid="neutral-extension-mount"]')) as ElementHandle<HTMLIFrameElement>
-  const playbackLog = async () =>
-    (await iframe()).evaluate((el) =>
-      ((el.contentWindow as unknown as { playbackLog?: { paused?: boolean }[] }).playbackLog ?? []).map(
-        (m) => m.paused,
-      ),
-    )
-  const pageLoadId = async () =>
-    (await iframe()).evaluate((el) => (el.contentWindow as unknown as { pageLoadId: number }).pageLoadId)
+  const MOUNT = '[data-testid="neutral-extension-mount"]'
+  type Page_ = { pageLoadId?: number; captures?: number; playbackLog?: { paused?: boolean }[] }
+  const playbackLog = () => inMount(page, MOUNT, () => ((window as Page_).playbackLog ?? []).map((m) => m.paused))
+  const pageLoadId = () => inMount(page, MOUNT, () => (window as Page_).pageLoadId)
+  const booted = () => expect.poll(pageLoadId, { timeout: 15_000 }).toBeTruthy()
+  const paused = (value: boolean) =>
+    expect.poll(async () => (await playbackLog())?.at(-1), { timeout: 10_000 }).toBe(value)
 
   it('toggling hidden keeps the same iframe element and page, pauses on hide and resumes on show', async () => {
     const before = await pageLoadId()
@@ -82,11 +76,7 @@ describe.skipIf(!findBrowserPath())('hidden mount frames stay alive', { timeout:
     })
 
     await page.evaluate(() => (window as unknown as HarnessWindow).mountHarness.setHidden(true))
-    await page.waitForFunction(() => {
-      const el = document.querySelector<HTMLIFrameElement>('[data-testid="neutral-extension-mount"]')
-      const log = (el?.contentWindow as unknown as { playbackLog?: { paused?: boolean }[] })?.playbackLog ?? []
-      return log.at(-1)?.paused === true
-    })
+    await paused(true)
     const hidden = await page.evaluate(() => {
       const el = document.querySelector('[data-testid="neutral-extension-mount"]')!
       const wrapper = el.closest('[aria-hidden="true"]')
@@ -110,11 +100,7 @@ describe.skipIf(!findBrowserPath())('hidden mount frames stay alive', { timeout:
     ).toBe(true)
     await page.evaluate(() => (window as unknown as HarnessWindow).mountHarness.setMounted(true))
     await page.evaluate(() => (window as unknown as HarnessWindow).mountHarness.setHidden(false))
-    await page.waitForFunction(() => {
-      const el = document.querySelector<HTMLIFrameElement>('[data-testid="neutral-extension-mount"]')
-      const log = (el?.contentWindow as unknown as { playbackLog?: { paused?: boolean }[] })?.playbackLog ?? []
-      return log.at(-1)?.paused === false
-    })
+    await paused(false)
     const shown = await page.evaluate(() => {
       const el = document.querySelector('[data-testid="neutral-extension-mount"]')!
       return {
@@ -132,10 +118,7 @@ describe.skipIf(!findBrowserPath())('hidden mount frames stay alive', { timeout:
 
   it('takes a snapshot when hidden, and answers a snapshot request with real PNG bytes', async () => {
     await page.evaluate(() => (window as unknown as HarnessWindow).mountHarness.setHidden(true))
-    await page.waitForFunction(() => {
-      const el = document.querySelector<HTMLIFrameElement>('[data-testid="neutral-extension-mount"]')
-      return ((el?.contentWindow as unknown as { captures?: number })?.captures ?? 0) >= 1
-    })
+    await expect.poll(() => inMount(page, MOUNT, () => (window as Page_).captures ?? 0)).toBeGreaterThanOrEqual(1)
     const size = await page.evaluate(() => (window as unknown as HarnessWindow).mountHarness.snapshotSize('f', 2))
     expect(size).toBeGreaterThan(50)
   })
@@ -146,10 +129,7 @@ describe.skipIf(!findBrowserPath())('hidden mount frames stay alive', { timeout:
       frame(fixtureUrl('neutralMountPage.html')) as never,
       plain as never,
     )
-    await page.waitForFunction(() => {
-      const el = document.querySelector<HTMLIFrameElement>('[data-testid="neutral-extension-mount"]')
-      return !!(el?.contentWindow as (Window & { pageLoadId?: number }) | null)?.pageLoadId
-    })
+    await booted()
     const before = await pageLoadId()
     await page.evaluate(() => {
       const w = window as unknown as HarnessWindow
@@ -160,11 +140,7 @@ describe.skipIf(!findBrowserPath())('hidden mount frames stay alive', { timeout:
     })
 
     await page.evaluate(() => (window as unknown as HarnessWindow).mountHarness.setPage('p2'))
-    await page.waitForFunction(() => {
-      const el = document.querySelector<HTMLIFrameElement>('[data-testid="neutral-extension-mount"]')
-      const log = (el?.contentWindow as unknown as { playbackLog?: { paused?: boolean }[] })?.playbackLog ?? []
-      return log.at(-1)?.paused === true
-    })
+    await paused(true)
     const away = await page.evaluate(() => {
       const el = document.querySelector('[data-testid="neutral-extension-mount"]')!
       const wrapper = el.closest('[aria-hidden="true"]')
@@ -196,11 +172,7 @@ describe.skipIf(!findBrowserPath())('hidden mount frames stay alive', { timeout:
     expect(back.same).toBe(true)
     expect(back.visibility).toBe('visible')
     expect(back.ms).toBeLessThan(100)
-    await page.waitForFunction(() => {
-      const el = document.querySelector<HTMLIFrameElement>('[data-testid="neutral-extension-mount"]')
-      const log = (el?.contentWindow as unknown as { playbackLog?: { paused?: boolean }[] })?.playbackLog ?? []
-      return log.at(-1)?.paused === false
-    })
+    await paused(false)
     expect(await page.evaluate(() => (window as unknown as HarnessWindow).__loads)).toBe(0)
     /* the very same page: it never booted again, so it never said mount:ready again */
     expect(await pageLoadId()).toBe(before)

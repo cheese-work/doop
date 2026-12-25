@@ -84,13 +84,3 @@ export function describeMount(mountUrl: string): string {
     return mountUrl
   }
 }
-
-/** True when a loaded mount frame's document is a JSON or plain-text answer (an error body), not an HTML page. */
-export function mountDocumentIsError(doc: Document | null | undefined): boolean {
-  try {
-    const type = doc?.contentType?.toLowerCase() ?? ''
-    return type.startsWith('application/json') || type.startsWith('text/plain')
-  } catch {
-    return false
-  }
-}

@@ -22,7 +22,6 @@ import {
   installMountBridge,
   mountPageBackground,
   registerMountCanvasSync,
-  registerMountPageError,
   registerMountWindow,
   requestMountSnapshot,
   resetMountForReload,
@@ -35,17 +34,11 @@ import {
   type MountNode,
   type MountViewportCrop,
 } from '../lib/neutralMountBridge'
+import { MOUNT_PAGE_PROTOCOL } from '../../shared/mountPage'
 import { installMountFollow } from '../lib/mountFollow'
 import { computeMountViewportCrop, mountCropNeedsResend, mountVisiblePart } from '../lib/mountViewportCrop'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom, isConstrainedWebKit } from '../lib/layoutZoom'
-import {
-  describeMount,
-  fetchBuildId,
-  mountDocumentIsError,
-  mountMetaUrl,
-  probePreview,
-  withBuildId,
-} from '../lib/mountBuild'
+import { describeMount, fetchBuildId, mountMetaUrl, probePreview, withBuildId } from '../lib/mountBuild'
 import {
   getMountSnapshotUrl,
   markMountMissing,
@@ -595,24 +588,9 @@ function releaseColdMountSlot(key: string) {
   window.setTimeout(pumpColdMountQueue, delay)
 }
 
-/** Actively drop WebGL contexts and clear iframe document on unmount so WebKit reclaims GPU/Wasm memory immediately. */
+/** Ends the page on unmount so WebKit reclaims its memory at once: the page's bridge drops the WebGL contexts on `pagehide`. */
 function releaseMountIframe(el: HTMLIFrameElement | null) {
   if (!el) return
-  try {
-    const doc = el.contentDocument
-    if (doc) {
-      for (const canvas of doc.querySelectorAll('canvas')) {
-        const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl')
-        if (gl && 'getExtension' in gl) {
-          ;(gl as WebGLRenderingContext).getExtension('WEBGL_lose_context')?.loseContext()
-        }
-        canvas.width = 1
-        canvas.height = 1
-      }
-    }
-  } catch {
-    /* cross-origin mount: skip direct canvas teardown */
-  }
   try {
     el.src = 'about:blank'
   } catch {
@@ -1436,10 +1414,14 @@ export function NeutralMountFrame({
   }, [register, previewError, frameId])
   /* an isolated page says itself that the mount answered with an error */
   useEffect(() => {
-    if (!register) return
-    registerMountPageError(frameId, latchPreviewError)
-    return () => registerMountPageError(frameId, null)
-  }, [register, frameId, latchPreviewError])
+    const onPageError = (event: MessageEvent) => {
+      const data = event.data as { protocol?: unknown; type?: unknown } | null
+      if (data?.protocol !== MOUNT_PAGE_PROTOCOL || data.type !== 'page:error') return
+      if (event.source && event.source === iframeElRef.current?.contentWindow) latchPreviewError()
+    }
+    window.addEventListener('message', onPageError)
+    return () => window.removeEventListener('message', onPageError)
+  }, [latchPreviewError])
   const markTimeout = useCallback(() => markMountMissing(frameId, 'timeout'), [frameId])
   const ref = useCallback(
     (el: HTMLIFrameElement | null) => {
@@ -1454,15 +1436,12 @@ export function NeutralMountFrame({
     },
     [frameId, register],
   )
-  /* RC-52: under a live crop the viewport paints the mount page's background (same-origin; else white), so an edge a
+  /* RC-52: under a live crop the viewport paints the mount page's background (as it reports it; else white), so an edge a
      zoom out exposes before any backdrop exists shows that colour, never the bare canvas */
   const [mountPaper, setMountPaper] = useState('white')
   useEffect(() => {
     const el = ready ? iframeElRef.current : null
-    const doc = el?.contentDocument
-    const bg = doc?.body
-      ? doc.defaultView?.getComputedStyle(doc.body).backgroundColor
-      : mountPageBackground(el?.contentWindow)
+    const bg = mountPageBackground(el?.contentWindow)
     if (bg && bg !== 'rgba(0, 0, 0, 0)') setMountPaper(bg)
   }, [ready])
   const [rawPortalTileActive, setPortalTileActive] = useState(false)
@@ -1607,13 +1586,9 @@ export function NeutralMountFrame({
               data-mount-crop={crop ? `${crop.x},${crop.y},${crop.width},${crop.height}@${crop.scale}` : undefined}
               title={title}
               src={withBuildId(url, buildId)}
-              sandbox="allow-scripts allow-same-origin allow-forms"
+              sandbox="allow-scripts allow-forms"
               className={cn('block border-none bg-white', className)}
               onLoad={(e) => {
-                if (mountDocumentIsError(e.currentTarget.contentDocument)) {
-                  latchPreviewError()
-                  return
-                }
                 if (register) {
                   registerMountWindow(frameId, e.currentTarget.contentWindow)
                   sendToMount(frameId, { type: 'host:requestTree' })

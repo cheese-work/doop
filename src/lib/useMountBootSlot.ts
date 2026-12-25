@@ -35,13 +35,13 @@ export function useMountBootSlot(frame: Frame, want: boolean, selected: boolean,
     requestMountBoot(frame.id, hidden ? HIDDEN_DISTANCE : distanceFromCentre(frame, selected))
     return () => forgetMountBoot(frame.id)
     // the frame's box only orders the queue: a move must not re-queue a booted frame
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [frame.id, want])
   useEffect(() => {
     if (!want) return
     setMountBootHidden(frame.id, hidden, distanceFromCentre(frame, selected))
     // only a change of visibility re-orders the queue, as with the box above
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [frame.id, want, hidden])
   useEffect(() => {
     if (ready) finishMountBoot(frame.id, true)

@@ -4,7 +4,6 @@ import {
   computeCanvasScaleCompensation,
   installMountBridge,
   mountPageBackground,
-  registerMountPageError,
   registerMountWindow,
   resetMountBridgeForTests,
 } from '../src/lib/neutralMountBridge'
@@ -41,12 +40,5 @@ describe('an isolated mount page (RC-549)', () => {
     expect(mountPageBackground(win)).toBe('')
     say({ ...state, dpr: 'two', background: 'rgb(9, 9, 9)' })
     expect(mountPageBackground(win)).toBe('')
-  })
-
-  it('passes on that the mount answered with an error', () => {
-    const onError = vi.fn()
-    registerMountPageError('iso', onError)
-    say({ type: 'page:error' })
-    expect(onError).toHaveBeenCalledOnce()
   })
 })

@@ -26,6 +26,8 @@ export type MountPageMessage =
       received?: unknown
     }
   | { protocol: typeof MOUNT_PAGE_PROTOCOL; type: 'page:error' }
+  /** `path` under the page's app/branch; the bytes, or null, come back over the message's port */
+  | { protocol: typeof MOUNT_PAGE_PROTOCOL; type: 'page:wasm'; path: string }
 
 /**
  * @isolated - sent into the mounted page as source text, so it may use only its arguments and browser globals.
@@ -35,6 +37,35 @@ export function mountPageBridge(protocol: string, failed: boolean) {
   const send = (message: Record<string, unknown>) => window.parent.postMessage({ protocol, ...message }, '*')
   if (window.parent === window) return
   if (failed) return send({ type: 'page:error' })
+
+  /* a sandboxed page keeps no HTTP cache between loads: Doop's page fetches the app's wasm and hands it over */
+  const scope = /^\/api\/mount-files\/[^/]+\/apps\/[^/]+\/[^/]+\//.exec(window.location.pathname)?.[0]
+  const nativeFetch = window.fetch.bind(window)
+  const fromDoop = (path: string) =>
+    new Promise<ArrayBuffer | null>((resolve) => {
+      const { port1, port2 } = new MessageChannel()
+      const giveUp = window.setTimeout(() => resolve(null), 3000)
+      port1.onmessage = (event) => {
+        window.clearTimeout(giveUp)
+        if (event.data === 'fetching') return
+        port1.close()
+        resolve(event.data)
+      }
+      window.parent.postMessage({ protocol, type: 'page:wasm', path }, '*', [port2])
+    })
+  if (scope) {
+    window.fetch = async (input, init) => {
+      const request = input instanceof Request ? input : null
+      const url = new URL(request ? request.url : String(input), document.baseURI)
+      const wasm =
+        (init?.method ?? request?.method ?? 'GET') === 'GET' &&
+        url.origin === window.location.origin &&
+        url.pathname.startsWith(scope) &&
+        url.pathname.endsWith('.wasm')
+      const body = wasm ? await fromDoop(url.pathname.slice(scope.length)) : null
+      return body ? new Response(body, { headers: { 'content-type': 'application/wasm' } }) : nativeFetch(input, init)
+    }
+  }
 
   let canvas: HTMLCanvasElement | null = null
   let crop: { value: unknown } | null = null
