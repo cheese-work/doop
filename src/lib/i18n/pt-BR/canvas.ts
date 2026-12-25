@@ -30,7 +30,6 @@ export const canvas: Catalog['canvas'] = {
   autoSaved: '— Salvo automaticamente',
   reconnecting: '— Reconectando…',
   repoSynced: 'Sincronizado {when}',
-  repoNeverSynced: 'Nunca sincronizado',
   repoHeadChecked: 'topo verificado {when}',
   repoNoHead: 'topo ainda não lido',
   repoUnavailable: 'GitHub indisponível ({status}). O Doop tenta de novo em até um minuto.',

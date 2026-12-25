@@ -104,6 +104,7 @@ import {
   ImportIcon,
 } from './ui/icons'
 import { useT } from '@/lib/i18n'
+import { useLayersExtra } from '@/lib/pagesSplit'
 import { libraryAttention, useLibraryStatus } from '../lib/library'
 import { Dot } from './ui/dot'
 import { FrameKindIcon, useFrameKind } from './FrameKindIcon'
@@ -299,6 +300,8 @@ export function LayersPanel({
   /* which of the panel's two faces shows: the layer tree, or the design
      tokens; in the store so the collapsed rail can open straight onto one */
   const tab = useStore((s) => s.layersTab)
+  const reserveRef = useLayersExtra()
+  const [archiveSlot, setArchiveSlot] = useState<HTMLElement | null>(null)
   const setTab = useStore((s) => s.setLayersTab)
   /* view and comment links browse the tree; nothing in it moves or changes */
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
@@ -900,6 +903,7 @@ export function LayersPanel({
               {t('panels.layersTitle')}
             </span>
             <span className="flex gap-1">
+              <span ref={setArchiveSlot} className="contents" />
               <Tooltip label={t('panels.layersCollapseAll')} side="bottom">
                 <Button
                   variant="bare"
@@ -1000,10 +1004,13 @@ export function LayersPanel({
               <div aria-hidden className="pointer-events-none mx-1.5 h-0.5 rounded-full bg-brand" />
             )}
           </PanelBody>
-          <ArchiveTrashPanel />
         </>
       )}
-      {canvasId && <RepoBinding canvasId={canvasId} />}
+      {/* what sits under the tree, measured as one so the Pages split leaves room for all of it (RC-344) */}
+      <div ref={reserveRef} className="flex flex-none flex-col">
+        {tab === 'layers' && <ArchiveTrashPanel actionSlot={archiveSlot} />}
+        {canvasId && <RepoBinding canvasId={canvasId} />}
+      </div>
     </Panel>
   )
 }

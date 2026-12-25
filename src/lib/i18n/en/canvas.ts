@@ -31,7 +31,6 @@ export const canvas = {
   autoSaved: '— Auto-saved',
   reconnecting: '— Reconnecting…',
   repoSynced: 'Synced {when}',
-  repoNeverSynced: 'Never synced',
   repoHeadChecked: 'head checked {when}',
   repoNoHead: 'head not read yet',
   repoUnavailable: 'GitHub unavailable ({status}). Doop retries within a minute.',
