@@ -2627,7 +2627,7 @@ export async function canvasesWithWaitingFeedback(canvasIds: readonly string[]):
  * At boot, before anything reads a canvas's tasks: work the last process left half done ends
  * the way a person can see. A status task still open closes (no agent of that process will
  * post again); a board card an agent had claimed pauses as failed for a person to retry.
- * Feedback an agent had taken and not finished fails too, retryable.
+ * Feedback a resident run had taken and not finished fails too, retryable.
  */
 export async function settleInterruptedWork(now = Date.now()): Promise<void> {
   const stopped = 'The agent stopped before finishing. Retry when you are ready.'
@@ -2659,19 +2659,16 @@ export async function settleInterruptedWork(now = Date.now()): Promise<void> {
     writes.push(
       db.update(t.tasks).set({ failedAt: now, failureReason: stopped }).where(inArray(t.tasks.id, claimedCards)),
     )
-  /* a resident run's claim (or, from before claims recorded it, a built-in agent's) is this
-     process's own run; any other claim was an outside agent's, cut off from this server */
-  const resident = takenFeedback.filter(
-    (row) => row.claimedByResident ?? roleByAgentName(row.claimedBy ?? undefined, AGENT_ROLES) != null,
-  )
-  const outside = takenFeedback.filter((row) => !resident.includes(row))
-  const failFeedback = (rows: { id: string }[], failureReason: string) => {
-    const ids = rows.map((row) => row.id)
-    if (ids.length)
-      writes.push(db.update(t.feedback).set({ failedAt: now, failureReason }).where(inArray(t.feedback.id, ids)))
-  }
-  failFeedback(resident, stopped)
-  failFeedback(outside, 'Interrupted by a server restart. Retry when you are ready.')
+  /* only resident runs are in-process. Feedback claimed by an outside MCP agent may still be
+     in flight elsewhere, so it is left alone; a claim from before claimedByResident was
+     recorded could only be resident under a built-in's name */
+  const resident = takenFeedback
+    .filter((row) => row.claimedByResident ?? roleByAgentName(row.claimedBy ?? undefined, AGENT_ROLES) != null)
+    .map((row) => row.id)
+  if (resident.length)
+    writes.push(
+      db.update(t.feedback).set({ failedAt: now, failureReason: stopped }).where(inArray(t.feedback.id, resident)),
+    )
   await Promise.all(writes)
 }
 
