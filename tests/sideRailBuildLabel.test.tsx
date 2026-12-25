@@ -49,3 +49,27 @@ it('shows the cached stamp in the canvas help menu', async () => {
   container.remove()
   vi.unstubAllGlobals()
 })
+
+it('offers a guest no changelog link, which would only open sign-in', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false }))
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const rail = (guest: boolean) => (
+    <SideRail
+      style={{}}
+      guest={guest}
+      agentsOpen
+      inspectorOpen
+      inspectorAvailable={false}
+      onToggleAgents={() => {}}
+      onToggleInspector={() => {}}
+    />
+  )
+  await act(async () => root.render(rail(false)))
+  expect(container.querySelector('a[href="/changelog"]')).not.toBeNull()
+  await act(async () => root.render(rail(true)))
+  expect(container.querySelector('a[href="/changelog"]')).toBeNull()
+  expect(container.querySelector('a[href="/docs"]')).not.toBeNull()
+  act(() => root.unmount())
+  vi.unstubAllGlobals()
+})

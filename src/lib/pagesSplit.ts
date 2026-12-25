@@ -11,9 +11,9 @@ export const PAGES_BASE_MIN_PX = 62
 export const PAGES_MOVE_PICKER_PX = 40
 /** Room for the rail header, Layers heading, one row and the search footer. */
 export const LAYERS_MIN_PX = 144
-/** The CSS variable the rail carries for what the fork shows under the Layers tree (the Archive and Trash
- *  panel): the Layers side keeps that much room on top of `LAYERS_MIN_PX`, so the tree is never squeezed
- *  to nothing under a large split. Set and cleared by the panel itself (`useLayersExtra`). */
+/** The CSS variable the rail carries for what sits under the Layers tree (the Archive and Trash panel and the
+ *  bound-repo footer): the Layers side keeps that much room on top of `LAYERS_MIN_PX`, so the tree is never
+ *  squeezed to nothing and the footer never clips under a large split. Set and cleared by `useLayersExtra`. */
 export const LAYERS_EXTRA_VAR = '--layers-extra'
 /** Fired on the rail when `LAYERS_EXTRA_VAR` changes, so the split's range follows without the Pages section moving. */
 export const LAYERS_EXTRA_EVENT = 'layers-extra'
