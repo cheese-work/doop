@@ -279,6 +279,8 @@ export interface RepoManifest {
   native?: boolean
   /** nothing could build an import for this person yet */
   needsAgent?: boolean
+  /** the Gemini cloud pilot is selected for this person, and it cannot import */
+  geminiPilot?: boolean
 }
 
 /** An import queues board cards — nothing lands on the canvas until the

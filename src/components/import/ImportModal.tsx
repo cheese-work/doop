@@ -317,10 +317,15 @@ export function ImportModal({
             <div role="status" data-testid="github-review-status" className="mb-3">
               <p className={importNoteCls}>
                 {t('canvas.repoConnected', { repo: repoReview.connection.repo })}{' '}
-                {t('canvas.repoFound', { count: repoReview.manifest.screens.length })} {t('canvas.repoNothingYet')}
+                {t('canvas.repoFound', { count: visibleScreens.length })}
+                {!repoReview.connection.frames && ` ${t('canvas.repoNothingYet')}`}
               </p>
               {repoReview.manifest.native && <p className={importNoteCls}>{t('canvas.repoNative')}</p>}
+              {['react-native', 'flutter'].includes(repoReview.manifest.framework ?? '') && (
+                <p className={importNoteCls}>{t('canvas.repoCrossPlatform')}</p>
+              )}
               {repoReview.manifest.needsAgent && <p className={importNoteCls}>{t('canvas.repoNeedsAgent')}</p>}
+              {repoReview.manifest.geminiPilot && <p className={importNoteCls}>{t('canvas.repoGeminiPilot')}</p>}
             </div>
             <CheckboxCard
               checked={extractSystem}

@@ -194,6 +194,9 @@ export const canvas = {
   repoNothingYet: 'Nothing is on the canvas until you choose what to import.',
   repoNative:
     "This looks like a native app. Its Compose or SwiftUI screens aren't detected by this import. Compose screens come from the app's published Compose preview.",
+  repoCrossPlatform: "This is a React Native or Flutter app. Its mobile screens aren't detected by this import.",
+  repoGeminiPilot:
+    'Repository imports are unavailable while the Gemini cloud pilot is selected. Ask your operator to disable the pilot.',
   repoNeedsAgent:
     'No AI is connected yet. You can choose now, but Doop will ask you to connect a plan or your own agent before anything is built.',
   repoLede:
