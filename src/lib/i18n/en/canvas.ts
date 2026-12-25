@@ -189,6 +189,13 @@ export const canvas = {
   /* import: repository review */
   repoTitle: 'Import the design system',
   repoFramework: 'A {framework} app.',
+  repoConnected: '{repo} is connected.',
+  repoFound: { one: '{count} screen found.', other: '{count} screens found.' },
+  repoNothingYet: 'Nothing is on the canvas until you choose what to import.',
+  repoNative:
+    "This looks like a native app. Its Compose or SwiftUI screens aren't detected by this import. Compose screens come from the app's published Compose preview.",
+  repoNeedsAgent:
+    'No AI is connected yet. You can choose now, but Doop will ask you to connect a plan or your own agent before anything is built.',
   repoLede:
     "Doop distills the repo's design system into a style guide pinned to this canvas — every agent follows it from then on. Each component or page you pick becomes a card on the board: Doop sketches it from the source and lands it as a frame. Whole pages are optional.",
   extractTitle: 'Extract the design system into a style guide',

@@ -182,6 +182,13 @@ export const canvas: Catalog['canvas'] = {
 
   repoTitle: 'Importar o design system',
   repoFramework: 'Um app {framework}.',
+  repoConnected: '{repo} está conectado.',
+  repoFound: { one: '{count} tela encontrada.', other: '{count} telas encontradas.' },
+  repoNothingYet: 'Nada aparece no canvas até você escolher o que importar.',
+  repoNative:
+    'Parece um app nativo. Telas em Compose ou SwiftUI não são detectadas por esta importação. Telas Compose vêm do preview Compose publicado pelo app.',
+  repoNeedsAgent:
+    'Nenhuma IA está conectada ainda. Você pode escolher agora, mas o Doop vai pedir um plano ou o seu próprio agente antes de criar qualquer coisa.',
   repoLede:
     'O Doop destila o design system do repositório em um guia de estilo fixado neste canvas — todo agente o segue a partir daí. Cada componente ou página que você escolher vira um card no quadro: o Doop o esboça a partir do código-fonte e o entrega como frame. Páginas inteiras são opcionais.',
   extractTitle: 'Extrair o design system para um guia de estilo',

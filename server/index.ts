@@ -2362,7 +2362,11 @@ app.post('/api/canvases/:id/github/:connId/analyze', async (req, res) => {
   const conn = await github.getConnection(c.id, req.params.connId)
   if (!conn) return res.status(404).json({ error: 'connection not found' })
   try {
-    res.json(await github.analyzeConnection(conn))
+    const [manifest, buildable] = await Promise.all([
+      github.analyzeConnection(conn),
+      allowance.canBuildImport(req.user!.id),
+    ])
+    res.json(buildable ? manifest : { ...manifest, needsAgent: true })
   } catch (e) {
     res.status(400).json({ error: e instanceof Error ? e.message : 'repository analysis failed' })
   }

@@ -275,6 +275,10 @@ export interface RepoManifest {
   framework: string | null
   screens: RepoScreen[]
   truncated: boolean
+  /** an Android or Xcode project: its Compose or SwiftUI screens are not detected */
+  native?: boolean
+  /** nothing could build an import for this person yet */
+  needsAgent?: boolean
 }
 
 /** An import queues board cards — nothing lands on the canvas until the
