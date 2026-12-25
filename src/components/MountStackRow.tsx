@@ -45,15 +45,15 @@ function formatStackCall(name: string, args: MountStackItem['args']): string {
   return `${name}(${entries.map(([key, value]) => `${key}=${value}`).join(', ')})`
 }
 
-/* the arguments worth a closed row: no standard defaults, one colour for the `border` / `color` pair, and no corner
-   radius beside a circle, which already says it */
+/* the arguments worth a closed row: no standard defaults, no `color` repeating the value under the modifier's own
+   name (`border`, `background`), and no corner radius beside a circle, which already says it */
 function notableArgs({ name, category, args }: MountStackItem): [string, StackArg][] {
   const standard = category === 'standard'
   return Object.entries(args).filter(([key, value]) => {
     if (standard && (DEFAULT_ARGS[key] === value || (name === 'shadow' && key === 'clip' && value === true)))
       return false
     if (key === 'cornerRadius' && args.shape === 'Circle') return false
-    return !(key === 'color' && value === args.border)
+    return !(key === 'color' && name !== 'color' && value === args[name])
   })
 }
 
