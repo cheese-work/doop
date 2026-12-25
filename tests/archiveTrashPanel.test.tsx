@@ -82,6 +82,8 @@ const trashed: Frame = {
 }
 
 let container: HTMLDivElement
+/** the Layers heading, where the panel puts its "Archive selected" */
+let heading: HTMLDivElement
 let root: Root
 
 async function flush() {
@@ -116,15 +118,34 @@ beforeEach(() => {
   mocks.canvasTrash.mockResolvedValue({ frames: [], pages: [] })
   container = document.createElement('div')
   document.body.appendChild(container)
+  heading = document.createElement('div')
+  document.body.appendChild(heading)
   root = createRoot(container)
   useStore.setState({ connected: true, selectedIds: [], activePageId: 'p1' })
 })
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  heading.remove()
 })
 
 describe('Archive and Trash (U2)', () => {
+  it('takes no room while both are empty and nothing is selected', async () => {
+    act(() => useStore.getState().setCanvas(canvasWith([live])))
+    await mount(<ArchiveTrashPanel actionSlot={heading} />)
+    expect(container.textContent).toBe('')
+    expect(container.querySelector('[data-slot="archive-trash-panel"]')).toBeNull()
+  })
+
+  it('keeps Archive selected in the heading: disabled until a frame is picked, with no block under the tree', async () => {
+    act(() => useStore.getState().setCanvas(canvasWith([live])))
+    await mount(<ArchiveTrashPanel actionSlot={heading} />)
+    expect((button('Archive selected') as HTMLButtonElement).disabled).toBe(true)
+    act(() => useStore.setState({ selectedIds: ['f1'] }))
+    expect((button('Archive selected') as HTMLButtonElement).disabled).toBe(false)
+    expect(container.textContent).toBe('')
+  })
+
   it('lists the Archive page last, with its count', async () => {
     useStore.getState().setCanvas(canvasWith([archived, { ...archived, id: 'f2' }]))
     await mount(<PagesPanel canvasId="c1" />)
@@ -138,7 +159,7 @@ describe('Archive and Trash (U2)', () => {
     useStore.setState({ selectedIds: ['f1'] })
     mocks.archiveFrames.mockResolvedValue({ pages, frames: [archived] })
     mocks.unarchiveFrame.mockResolvedValue({ frame: live, changed: true })
-    await mount(<ArchiveTrashPanel />)
+    await mount(<ArchiveTrashPanel actionSlot={heading} />)
     await click(button('Archive selected'))
     expect(mocks.archiveFrames).toHaveBeenCalledWith('c1', ['f1'])
     await click(button('Undo'))
@@ -149,7 +170,7 @@ describe('Archive and Trash (U2)', () => {
     useStore.getState().setCanvas(canvasWith([live]))
     useStore.setState({ selectedIds: ['f1'] })
     mocks.archiveFrames.mockResolvedValue({ pages, frames: [archived] })
-    await mount(<ArchiveTrashPanel />)
+    await mount(<ArchiveTrashPanel actionSlot={heading} />)
     await click(button('Archive selected'))
     const toast = document.body.querySelector('[data-slot="toast"]')
     expect(toast).not.toBeNull()
@@ -162,7 +183,7 @@ describe('Archive and Trash (U2)', () => {
     useStore.getState().setCanvas(canvasWith([live]))
     useStore.setState({ selectedIds: ['f1'] })
     mocks.archiveFrames.mockResolvedValue({ pages, frames: [archived] })
-    await mount(<ArchiveTrashPanel />)
+    await mount(<ArchiveTrashPanel actionSlot={heading} />)
     await click(button('Archive selected'))
     act(() => useStore.setState({ connected: false }))
     const undo = button('Undo') as HTMLButtonElement
@@ -175,7 +196,7 @@ describe('Archive and Trash (U2)', () => {
     useStore.getState().setCanvas(canvasWith([live]))
     useStore.setState({ selectedIds: ['f1'] })
     mocks.archiveFrames.mockResolvedValue({ pages, frames: [archived] })
-    await mount(<ArchiveTrashPanel />)
+    await mount(<ArchiveTrashPanel actionSlot={heading} />)
     await click(button('Archive selected'))
     const toast = document.body.querySelector('[data-slot="toast"]') as HTMLElement
     const undo = button('Undo') as HTMLButtonElement
@@ -188,7 +209,7 @@ describe('Archive and Trash (U2)', () => {
   it('Restore to a chosen page sends that pageId', async () => {
     useStore.getState().setCanvas(canvasWith([archived]))
     mocks.unarchiveFrame.mockResolvedValue({ frame: { ...live, pageId: 'p2' }, changed: true })
-    await mount(<ArchiveTrashPanel />)
+    await mount(<ArchiveTrashPanel actionSlot={heading} />)
     await click(button('Restore to page…'))
     await click(button('Pricing'))
     expect(mocks.unarchiveFrame).toHaveBeenCalledWith('f1', 'p2')
@@ -197,17 +218,27 @@ describe('Archive and Trash (U2)', () => {
   it('opens the page picker when the origin page is gone (409 origin_missing)', async () => {
     useStore.getState().setCanvas(canvasWith([archived]))
     mocks.unarchiveFrame.mockRejectedValue(new mocks.MockApiError(409, JSON.stringify({ code: 'origin_missing' })))
-    await mount(<ArchiveTrashPanel />)
+    await mount(<ArchiveTrashPanel actionSlot={heading} />)
     await click(button('Restore to Home'))
     expect(container.querySelector('[role="listbox"]')).not.toBeNull()
     expect(button('Pricing')).toBeTruthy()
+  })
+
+  it('keeps a failed Restore message outside the scrolling list, so it stays on screen', async () => {
+    useStore.getState().setCanvas(canvasWith([archived]))
+    mocks.unarchiveFrame.mockRejectedValue(new mocks.MockApiError(409, JSON.stringify({ code: 'other' })))
+    await mount(<ArchiveTrashPanel actionSlot={heading} />)
+    await click(button('Restore to Home'))
+    const note = container.querySelector('[role="status"]') as HTMLElement
+    expect(note.textContent).toBeTruthy()
+    expect(note.closest('.overflow-y-auto')).toBeNull()
   })
 
   it('a reply lost before commit: re-fetches, and the row stays', async () => {
     useStore.getState().setCanvas(canvasWith([archived]))
     mocks.unarchiveFrame.mockRejectedValue(new TypeError('Failed to fetch'))
     mocks.getCanvas.mockResolvedValue(canvasWith([archived]))
-    await mount(<ArchiveTrashPanel />)
+    await mount(<ArchiveTrashPanel actionSlot={heading} />)
     const trashCalls = mocks.canvasTrash.mock.calls.length
     await click(button('Restore to Home'))
     expect(mocks.canvasTrash.mock.calls.length).toBe(trashCalls + 1)
@@ -220,7 +251,7 @@ describe('Archive and Trash (U2)', () => {
     useStore.getState().setCanvas(canvasWith([archived]))
     mocks.unarchiveFrame.mockRejectedValue(new TypeError('Failed to fetch'))
     mocks.getCanvas.mockResolvedValue(canvasWith([live]))
-    await mount(<ArchiveTrashPanel />)
+    await mount(<ArchiveTrashPanel actionSlot={heading} />)
     await click(button('Restore to Home'))
     expect(mocks.getCanvas).toHaveBeenCalledWith('c1')
     expect(container.querySelector('[data-archive-row="f1"]')).toBeNull()
@@ -231,7 +262,7 @@ describe('Archive and Trash (U2)', () => {
     useStore.getState().setCanvas(canvasWith([archived]))
     mocks.canvasTrash.mockResolvedValue({ frames: [trashed], pages: [] })
     mocks.restoreFrame.mockResolvedValue({ ...trashed, deletedAt: undefined })
-    await mount(<ArchiveTrashPanel />)
+    await mount(<ArchiveTrashPanel actionSlot={heading} />)
     const row = container.querySelector('[data-trash-row="t1"]')
     expect(row?.textContent).toMatch(/Deleted · Nov 27, 2026/)
     expect(container.textContent).not.toMatch(/Deleted by/)
@@ -247,14 +278,14 @@ describe('Archive and Trash (U2)', () => {
   it('Trash names the deleter only when the server sends deletedBy', async () => {
     useStore.getState().setCanvas(canvasWith([archived]))
     mocks.canvasTrash.mockResolvedValue({ frames: [{ ...trashed, deletedBy: 'Cara' }], pages: [] })
-    await mount(<ArchiveTrashPanel />)
+    await mount(<ArchiveTrashPanel actionSlot={heading} />)
     expect(container.textContent).toMatch(/Deleted by Cara · Nov 27, 2026/)
     expect(container.textContent).not.toMatch(/Ben/)
   })
 
   it('Archive row actions are compact icon buttons with names and phone-size targets', async () => {
     useStore.getState().setCanvas(canvasWith([archived]))
-    await mount(<ArchiveTrashPanel />)
+    await mount(<ArchiveTrashPanel actionSlot={heading} />)
     const row = container.querySelector('[data-archive-row="f1"]') as HTMLElement
     const actions = [...row.querySelectorAll<HTMLButtonElement>('button')]
     expect(actions.map((b) => b.getAttribute('aria-label'))).toEqual([

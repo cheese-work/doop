@@ -4,7 +4,9 @@ import { db } from './db/index.ts'
 import { githubConnections } from './db/schema.ts'
 import { sanitizeSnapshotHtml } from './ingest.ts'
 import * as githubApp from './githubApp.ts'
+import * as screenBuilds from './screenBuilds.ts'
 import { env } from './env.ts'
+import type { BuildChoices } from '../shared/mountApps.ts'
 import type { Frame } from '../shared/types.ts'
 import { branchCandidates, parseRepoRef } from '../shared/githubRepo.ts'
 import { placeInHead } from '../shared/htmlSlots.ts'
@@ -262,6 +264,96 @@ export async function canvasBinding(canvasId: string): Promise<GithubBinding | n
 }
 
 /* ------------------------------------------------------------------ */
+/* Screen builds (RC-503)                                              */
+
+type ScreenBuilder = typeof screenBuilds.requestBuild
+
+/** The one place a screen build is started from: queued here, taken by the builder polling `screenBuilds.ts`. */
+function screenBuilder(): ScreenBuilder | null {
+  return screenBuilds.screenBuildsOn() ? screenBuilds.requestBuild : null
+}
+
+/** The commit a person's pick names, asked of GitHub: the client never says which commit is built. */
+async function buildTarget(auth: string, repo: string, pick: { branch?: unknown; pull?: unknown }) {
+  const { branch, pull } = pick
+  const isPull = Number.isSafeInteger(pull) && Number(pull) > 0
+  if (!isPull && (typeof branch !== 'string' || !branch))
+    throw new screenBuilds.BuildRefused(400, 'choose a branch or a pull request')
+  const res = await gh(
+    auth,
+    `/repos/${repo}/${isPull ? `pulls/${Number(pull)}` : `branches/${encodeURIComponent(String(branch))}`}`,
+  )
+  if (res.status === 404) throw new screenBuilds.BuildRefused(404, 'GitHub has no such branch or pull request')
+  if (!res.ok) throw new Error(`GitHub API error ${res.status}`)
+  let target: { branch: unknown; sha: unknown }
+  if (isPull) {
+    const { state, head } = (await res.json()) as PullItem & { state: string }
+    if (state !== 'open') throw new screenBuilds.BuildRefused(409, 'that pull request is not open')
+    /* a fork's code is not the bound repository's */
+    if (head.repo?.full_name.toLowerCase() !== repo.toLowerCase())
+      throw new screenBuilds.BuildRefused(403, 'a pull request from a fork is never built')
+    target = { branch: head.ref, sha: head.sha }
+  } else {
+    const found = (await res.json()) as BranchItem
+    /* GitHub redirects a renamed branch, so the answer has to be the one asked for */
+    target = { branch: found.name === branch ? found.name : undefined, sha: found.commit?.sha }
+  }
+  if (typeof target.branch !== 'string' || typeof target.sha !== 'string' || !/^[0-9a-f]{40}$/.test(target.sha))
+    throw new screenBuilds.BuildRefused(404, 'GitHub has no such branch or pull request')
+  return { branch: target.branch, sha: target.sha }
+}
+
+/** A person's request to build a branch or pull request of the canvas's repository. */
+export async function requestScreenBuild(canvasId: string, pick: { branch?: unknown; pull?: unknown }) {
+  const builder = screenBuilder()
+  const [conn] = builder ? await listConnections(canvasId) : []
+  if (!builder || !conn) throw new screenBuilds.BuildRefused(404, 'no build can be started for this canvas')
+  return builder({ repo: conn.repo, ...(await buildTarget(await connectionAuth(conn), conn.repo, pick)) })
+}
+
+/** The builds this server remembers for the canvas's repository. */
+export async function screenBuildJobs(canvasId: string) {
+  const [conn] = screenBuilds.screenBuildsOn() ? await listConnections(canvasId) : []
+  return conn ? screenBuilds.buildJobs(conn.repo) : []
+}
+
+interface BranchItem {
+  name: string
+  commit: { sha: string }
+}
+
+interface PullItem {
+  number: number
+  title: string
+  head: { ref: string; sha: string; repo: { full_name: string } | null }
+}
+
+/** Branches and open pull requests of the canvas's bound repository. */
+export async function buildChoices(canvasId: string): Promise<BuildChoices | null> {
+  const [conn] = await listConnections(canvasId)
+  if (!conn) return null
+  const auth = await connectionAuth(conn)
+  // ponytail: first 100 branches and pull requests; paginate when a repository has more
+  const [branches, pulls] = await Promise.all([
+    ghJson<BranchItem[]>(auth, `/repos/${conn.repo}/branches?per_page=100`),
+    gh(auth, `/repos/${conn.repo}/pulls?state=open&per_page=100`),
+  ])
+  if (!pulls.ok && pulls.status !== 403 && pulls.status !== 404) throw new Error(`GitHub API error ${pulls.status}`)
+  const items = pulls.ok ? ((await pulls.json()) as PullItem[]) : []
+  return {
+    repo: conn.repo,
+    branch: conn.branch,
+    branches: branches.map((b) => ({ name: b.name, sha: b.commit.sha })),
+    /* a fork's code is not the bound repository's, so it is never offered to the builder */
+    pulls: items
+      .filter((p) => p.head.repo?.full_name.toLowerCase() === conn.repo.toLowerCase())
+      .map((p) => ({ number: p.number, title: p.title, branch: p.head.ref, sha: p.head.sha })),
+    ...(!pulls.ok && { pullsError: 'The GitHub connection may not read pull requests.' }),
+    builderConnected: screenBuilder() !== null,
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Screen detection — pure functions over the repo's file listing      */
 
 export type ScreenKind = 'page' | 'story' | 'component' | 'static'
@@ -289,6 +381,8 @@ export interface RepoManifest {
   native?: boolean
   /** set by the route when nothing could build an import for this person */
   needsAgent?: boolean
+  /** set by the route when the Gemini cloud pilot, which cannot import, is selected for this person */
+  geminiPilot?: boolean
 }
 
 export function detectNative(paths: string[], framework: string | null): boolean {
@@ -320,9 +414,16 @@ export function detectFramework(pkg: Record<string, unknown> | null): string | n
   if (deps.astro) return 'astro'
   if (deps.nuxt || deps.nuxt3) return 'nuxt'
   if (deps['@remix-run/react']) return 'remix'
+  if (deps['react-native']) return 'react-native'
   if (deps['react-router-dom'] || deps.react) return 'react'
   if (deps.vue) return 'vue'
   return null
+}
+
+/** `detectFramework`, plus Flutter: it has no package.json, but ships an AndroidManifest.xml as a Kotlin app does. */
+export function appFramework(paths: string[], pkg: Record<string, unknown> | null): string | null {
+  const flutter = () => detectNative(paths, null) && paths.some((p) => /(^|\/)pubspec\.yaml$/.test(p))
+  return detectFramework(pkg) ?? (flutter() ? 'flutter' : null)
 }
 
 /** Next.js app-router path → route: drop route groups and parallel slots. */
@@ -447,7 +548,7 @@ export async function analyzeConnection(conn: GithubConnection): Promise<RepoMan
   }
 
   const screens = detectScreens(paths, pkg)
-  const framework = detectFramework(pkg)
+  const framework = appFramework(paths, pkg)
   return {
     connection: connectionInfo(conn),
     framework,

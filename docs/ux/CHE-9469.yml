@@ -28,7 +28,7 @@ pages:
       - page-menu-restore: '"Restore" on a Finished page'
       - drag-limits: 'a page cannot be dropped above the ledger or onto Finished rows'
       - state-loading: 'PanelState loading, "Reading pages…" (U0 state-loading)'
-      - state-empty: 'PanelState empty, "No ledger page", the hint and "Mark Baseline as ledger" (the first open page when none is named Baseline); editors only (U0 state-empty)'
+      - state-empty: 'nothing shown while no ledger page is marked (RC-344); the page menu marks one; editors only'
       - state-error-changed: 'PanelState error, "Could not move to Finished (409). The page changed." and Reload pages (U0 state-error)'
       - state-error-busy: 'PanelState error, "A restore is running. Try again." and Try again'
       - state-error-lost: 'PanelState error after a lost reply: the canvas is read again first, then "No reply came back, and the page was not changed." or Reload pages'

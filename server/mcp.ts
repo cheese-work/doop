@@ -1640,7 +1640,7 @@ export function buildMcpServer(
           startedAt,
           signal: extra.signal,
         })
-        capture(ownerId ?? agent_name, 'frame_lint_run', frameLintRunProperties(assembled.result))
+        capture(ownerId ?? 'ownerless-agent', 'frame_lint_run', frameLintRunProperties(assembled.result))
         return text(assembled.text)
       } catch (e) {
         if (e instanceof FrameLintInputError) return err(e.message)
@@ -2156,7 +2156,7 @@ export function buildMcpServer(
         const image = await imageGen.generateImage(ownerId, { prompt, aspect, quality })
         const asset = await assets.createAsset(image.buf, { canvasId: canvas_id, ownerId, uploadedBy: agent_name })
         const url = `${env.BETTER_AUTH_URL}/a/${asset.id}.${asset.ext}`
-        capture(ownerId ?? agent_name, 'image_generated', {
+        capture(ownerId ?? 'ownerless-agent', 'image_generated', {
           canvas_id,
           aspect,
           quality,
