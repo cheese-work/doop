@@ -17,6 +17,8 @@ export const DOOP_ATTR = {
   name: 'data-doop-name',
   /** a locked layer: the stage will not hover, pick or edit it or anything inside it */
   locked: 'data-doop-locked',
+  /** a screen's navigation table, on an inert JSON script: the canvas draws it as an overlay */
+  nav: 'data-doop-nav',
   /** a layer hidden with the Layers panel's eye, switched off with an inline display */
   hidden: 'data-doop-hidden',
   /** the inline display a hidden layer had (with ` !important` when it had it), put back on show */

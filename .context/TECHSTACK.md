@@ -122,7 +122,8 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   Switching branch (RC-619, `shared/mountSwitch.ts`, MCP `switch_mount_branch`) rewrites one app's frames on a page in
   place: ids, geometry and comments stay, a default name follows the branch, a screen the target build does not list
   becomes a plain message (`<meta name="doop-missing-screen">`, not a mount) that switching back restores, and new
-  screens are reported, never added. So `upsert_mount_frame` will not add a second branch of an app already on the page
+  screens are reported, never added. A page showing two branches of the app is not merged into one without
+  `mergeBranches`. So `upsert_mount_frame` will not add a second branch of an app already on the page
   unless `allowSecondBranch`. Tests: `mountSwitch.test.ts`.
   `shared/mountApps.ts` owns the marker (`<meta name="doop-extension-mount" content="/api/mounts/…">`, which is
   what `detectMountUrl` reads), the index parser and `isSafeMountPath`: a mount url must be a same-origin `/api/mounts/`
@@ -1201,6 +1202,12 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
 
 ## 4. Canvas Drawing
 
+- Screen navigation (RC-667, `shared/screenNav.ts`, `ScreenNavOverlay.tsx`): a frame states its links in its own HTML,
+  `<script type="application/json" data-doop-nav>{"group","links":[{"to","label","main"}],"choices":[{"question","options"}]}</script>`
+  (`to` is a frame id), and the stage draws them over the page's visible frames: never as frames, never in Layers.
+  At rest only `main` links between neighbours get a curve (no two meet, none runs under a screen), every other link is
+  a chip on its screen and each choice a node (both take the pointer only in Select, not while panning); hovering or selecting a screen draws all of its links and fades the rest.
+  Tests: `screenNav.test.ts`, `screenNav.browser.test.ts`.
 - Canvas zoom: the camera runs from 8% to 1600% (`MAX_ZOOM`, mirrored by `FOLLOW_MAX_ZOOM`).
   `Stage.tsx` lays the `.world` out at CSS zoom k, the settled camera zoom clamped
   to 1-16, and its transform carries only the camera's movement since (`scale(zoom / k)`).

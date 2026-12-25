@@ -678,6 +678,46 @@ describe('switch_mount_branch (RC-619)', () => {
     }
   })
 
+  it('writes the missing-screen page and brings the screen back on the way back', async () => {
+    const { client, close, id } = await setup()
+    try {
+      const listed = answer.body as { branch: string; screens: string[] }[]
+      listed[1]!.screens = ['Home']
+      const gone = await call(client, 'switch_mount_branch', { canvas_id: 'c1', app: 'shop', branch: 'next' })
+      expect(gone.parsed).toMatchObject({ switched: 1, missing: [{ frameId: id, screen: 'Cart' }] })
+      expect(framesNow()[0]!.html).toContain('Screen “Cart” is not in shop / next.')
+      expect(detectMountUrl(framesNow()[0]!.html)).toBeNull()
+
+      const back = await call(client, 'switch_mount_branch', { canvas_id: 'c1', app: 'shop', branch: 'design-cart' })
+      expect(back.parsed).toMatchObject({ switched: 1, missing: [] })
+      expect(framesNow()[0]!.id).toBe(id)
+      expect(detectMountUrl(framesNow()[0]!.html)).toBe(`${MOUNT}?screen=Cart`)
+    } finally {
+      await close()
+    }
+  })
+
+  it('will not merge two branches shown side by side unless told to', async () => {
+    const { client, close } = await setup()
+    try {
+      const added = { canvasId: 'c1', title: 'Cart next', mountUrl: NEXT, screen: 'Cart', allowSecondBranch: true }
+      await call(client, 'upsert_mount_frame', added)
+      const before = framesNow().map((f) => f.html)
+      const args = { canvas_id: 'c1', app: 'shop', branch: 'next' }
+
+      const r = await call(client, 'switch_mount_branch', args)
+      expect(r.isError).toBe(true)
+      expect(r.raw).toMatch(/design-cart \(1 frame\), next \(1 frame\).*mergeBranches/s)
+      expect(framesNow().map((f) => f.html)).toEqual(before)
+
+      const merged = await call(client, 'switch_mount_branch', { ...args, mergeBranches: true })
+      expect(merged.parsed).toMatchObject({ ok: true, switched: 1 })
+      expect(framesNow().map((f) => detectMountUrl(f.html))).toEqual([`${NEXT}?screen=Cart`, `${NEXT}?screen=Cart`])
+    } finally {
+      await close()
+    }
+  })
+
   it('changes no frame when one of them is locked', async () => {
     const { client, close, id } = await setup()
     try {
