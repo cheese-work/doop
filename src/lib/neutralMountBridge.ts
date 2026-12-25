@@ -2485,11 +2485,11 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       /* an answer to an older request (the selection moved on) never replaces the newer one */
       if (msg.reqId !== undefined && latestSourceReq.get(frameId) !== msg.reqId) return
       const sameFile = st.source?.filePath === msg.filePath
-      /* the file changed under the editor (not by a send still out): what was typed waits for Apply */
+      /* another file opened (the editor may be closed, so this cannot be left to it), or this one changed other than
+         by a send still out: what was typed waits for Apply */
       if (
-        sameFile &&
-        st.source?.sha256 !== msg.sha256 &&
-        ![...pendingSource.values()].some((p) => p.frameId === frameId)
+        !sameFile ||
+        (st.source?.sha256 !== msg.sha256 && ![...pendingSource.values()].some((p) => p.frameId === frameId))
       )
         cancelSourceApply(frameId)
       store.patchMountFrame(frameId, {

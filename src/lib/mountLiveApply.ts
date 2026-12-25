@@ -42,6 +42,14 @@ const refused = new Map<string, { sha256: string; reasons: Map<string, string> }
 const sourceOf = (frameId: string) => useStore.getState().mountFrames[frameId]?.source ?? null
 const draftOf = (frameId: string, filePath: string) =>
   useMountDrafts.getState().sources[mountSourceKey(frameId, filePath)]
+/** The text an Esc is putting back in this file. One kept for another file is never read or dropped by it. */
+const restoringIn = (frameId: string, filePath: string): string | undefined => {
+  const waiting = restoring.get(frameId)
+  return waiting?.filePath === filePath ? waiting.content : undefined
+}
+const restoreDone = (frameId: string, filePath: string): void => {
+  if (restoring.get(frameId)?.filePath === filePath) restoring.delete(frameId)
+}
 const isOut = (frameId: string, filePath?: string) =>
   [...pendingSource.values()].some((p) => p.frameId === frameId && (!filePath || p.filePath === filePath))
 
@@ -98,13 +106,13 @@ function flush(frameId: string): void {
   if (draft === undefined) return
   /* typed back to the source: nothing is unsent, so nothing may resurface when the source changes */
   if (draft === source.content) {
-    restoring.delete(frameId)
+    restoreDone(frameId, source.filePath)
     return useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
   }
   const known = refused.get(mountSourceKey(frameId, source.filePath))
   const reason = known?.sha256 === source.sha256 ? known.reasons.get(draft) : undefined
   if (reason !== undefined) showRefusal(frameId, entry.filePath, draft, reason)
-  else if (!entry.send(frameId, draft, true)) restoring.delete(frameId)
+  else if (!entry.send(frameId, draft, true)) restoreDone(frameId, source.filePath)
 }
 
 /**
@@ -116,12 +124,13 @@ export function discardSourceDraft(frameId: string, send: Send): void {
   const source = sourceOf(frameId)
   if (!source) return
   const drafts = useMountDrafts.getState()
-  const waiting = restoring.get(frameId)
-  if (!waiting && !isOut(frameId, source.filePath)) return drafts.clearSourceDraft(frameId, source.filePath)
+  const waiting = restoringIn(frameId, source.filePath)
+  if (waiting === undefined && !isOut(frameId, source.filePath))
+    return drafts.clearSourceDraft(frameId, source.filePath)
   for (const sent of pendingSource.values())
     if (sent.frameId === frameId && sent.filePath === source.filePath) sent.discarded = true
-  if (waiting && draftOf(frameId, source.filePath) === waiting.content) return
-  const content = waiting?.content ?? source.content
+  if (waiting !== undefined && draftOf(frameId, source.filePath) === waiting) return
+  const content = waiting ?? source.content
   restoring.set(frameId, { filePath: source.filePath, content })
   drafts.setSourceDraft(frameId, source.filePath, content, source)
   queueSourceApply(frameId, send)
@@ -129,7 +138,7 @@ export function discardSourceDraft(frameId: string, send: Send): void {
 
 /** The mount applied what was sent: an Esc is done unless this is the text it discarded. Call before the draft goes. */
 export function sourceConfirmed({ frameId, filePath, content, discarded }: SentSource): void {
-  if (!discarded || draftOf(frameId, filePath) === content) restoring.delete(frameId)
+  if (!discarded || draftOf(frameId, filePath) === content) restoreDone(frameId, filePath)
 }
 
 /** After an answer: send what was typed while it was out. */
@@ -151,7 +160,7 @@ function showRefusal(frameId: string, filePath: string, content: string, message
 /** The mount refused what was sent. A click on Apply hears at once; a live send waits for a pause in typing. */
 export function sourceRefused(sent: SentSource, message: string): void {
   const { frameId, filePath, content, baseSha256 } = sent
-  if (restoring.get(frameId)?.content === content) restoring.delete(frameId)
+  if (restoringIn(frameId, filePath) === content) restoreDone(frameId, filePath)
   const key = mountSourceKey(frameId, filePath)
   let known = refused.get(key)
   if (known?.sha256 !== baseSha256) refused.set(key, (known = { sha256: baseSha256, reasons: new Map() }))
@@ -174,13 +183,9 @@ export function cancelSourceApply(frameId: string): void {
 
 /** The editor closed or moved to another file. Closing it does not call off an Esc the mount has yet to answer. */
 export function leaveSourceEditor(frameId: string): void {
-  const waiting = restoring.get(frameId)
-  if (
-    waiting &&
-    sourceOf(frameId)?.filePath === waiting.filePath &&
-    draftOf(frameId, waiting.filePath) === waiting.content
-  )
-    return
+  const source = sourceOf(frameId)
+  const waiting = source ? restoringIn(frameId, source.filePath) : undefined
+  if (source && waiting !== undefined && draftOf(frameId, source.filePath) === waiting) return
   cancelSourceApply(frameId)
 }
 

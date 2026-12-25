@@ -58,17 +58,22 @@ describe('live apply of a mounted file', () => {
         message: 'line 1: a value is missing here',
       }),
     )
-  const render = async (over: Record<string, unknown> = {}) => {
-    useStore.setState({
-      mountFrames: { f1: { ...emptyMountState('https://x.test'), ready: true, source: file(over) } },
-    })
-    await act(async () =>
+  const openEditor = () =>
+    act(async () =>
       root.render(
         <TooltipProvider>
           <MountSourceEditor frameId="f1" />
         </TooltipProvider>,
       ),
     )
+  const closeEditor = () => act(async () => root.render(null))
+  const open = (over: Record<string, unknown> = {}) =>
+    act(async () => applyMountMessage('f1', { type: 'mount:source', ...file(over) }))
+  const render = async (over: Record<string, unknown> = {}) => {
+    useStore.setState({
+      mountFrames: { f1: { ...emptyMountState('https://x.test'), ready: true, source: file(over) } },
+    })
+    await openEditor()
   }
 
   beforeEach(() => {
@@ -392,5 +397,73 @@ describe('live apply of a mounted file', () => {
     await type('v123')
     await wait(150)
     expect(sent().at(-1)).toMatchObject({ content: 'v123', baseSha256: 'h1' })
+  })
+
+  /* the Code tab closes on an Esc still waiting, and the selection moves to a layer of b.kt */
+  const escThenOtherFile = async () => {
+    await render()
+    await type('v1')
+    await wait(150)
+    await escape()
+    await closeEditor()
+    await open({ filePath: 'b.kt', content: 'b0', sha256: 'hb' })
+  }
+  const draftB = () => useMountDrafts.getState().sources[mountSourceKey('f1', 'b.kt')]
+
+  it('Esc in another file never puts the first file there, with nothing typed in it', async () => {
+    await escThenOtherFile()
+    await applied('h1')
+    await openEditor()
+    await escape()
+    await wait(2000)
+    expect(sent()).toHaveLength(1)
+    expect(draftB()).toBeUndefined()
+    expect(area().value).toBe('b0')
+  })
+
+  it('Esc in another file with an edit of its own goes back to the text of that file', async () => {
+    await escThenOtherFile()
+    await applied('h1')
+    await openEditor()
+    await type('b1')
+    await wait(150)
+    expect(sent().at(-1)).toMatchObject({ content: 'b1', baseSha256: 'hb' })
+    await escape()
+    expect(area().value).toBe('b0')
+    expect(draftB()).toBe('b0')
+  })
+
+  it.each([
+    ['nothing typed', false],
+    ['an edit', true],
+  ])('back on the first file after %s in another, the text Esc kept waits for Apply', async (_, typed) => {
+    await escThenOtherFile()
+    await applied('h1')
+    await openEditor()
+    if (typed) await type('b1')
+    await open({ content: 'v1', sha256: 'h1' })
+    await wait(2000)
+    expect(sent()).toHaveLength(1)
+    expect(area().value).toBe('v0')
+    expect(draftB()).toBe(typed ? 'b1' : undefined)
+    await act(async () => q('mount-source-apply')!.click())
+    expect(sent().at(-1)).toMatchObject({ content: 'v0', baseSha256: 'h1' })
+    await applied('h2')
+    expect(draft()).toBeUndefined()
+    expect(status()).toBe('Applied')
+  })
+
+  it('back on the first file before the mount answers, the text Esc kept waits for Apply', async () => {
+    await escThenOtherFile()
+    await open()
+    await openEditor()
+    await applied('h1')
+    await wait(2000)
+    expect(sent()).toHaveLength(1)
+    expect(area().value).toBe('v0')
+    expect(q('mount-source-apply')).not.toBeNull()
+    await escape()
+    expect(area().value).toBe('v1')
+    expect(draft()).toBeUndefined()
   })
 })

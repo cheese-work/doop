@@ -96,8 +96,8 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   resent against the same sha (last 5 kept), and its reason shows only once typing pauses. Read-only sources are never
   sent; a draft typed on another or unknown sha (stored in `bases` beside the draft) waits for the Apply button, which
   also serves retry. Esc while a send is out sends the text from before it once the mount answers; until the mount confirms
-  or refuses that text, another Esc goes back to the same one and closing the Code tab does not call it off. Test:
-  `mountLiveApply.test.tsx`.
+  or refuses that text, another Esc goes back to the same one and closing the Code tab does not call it off. Opening
+  another file does: that text stays an unsent draft of its own file, with Apply. Test: `mountLiveApply.test.tsx`.
 - Mount modifier stack (RC-197, `StackSection` in `MountInspector.tsx`, stack actions in `neutralMountBridge.ts`): a node's
   `stack` is its ordered modifier chain; items the mount marks `preview: true` were added from Design and wear the live dot (labelled Preview)
   (the source is unchanged). Add, toggle, remove and move fail closed for a view-only visitor and a node that is not LOCAL; an
