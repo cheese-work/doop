@@ -44,7 +44,7 @@ export function parseReleases(markdown) {
     } else if (line.startsWith('* ') && releases.length) {
       const bullet = line
         .slice(2)
-        .replace(/,? closes .*$/, '')
+        .replace(/,? closes \[#.*$/, '')
         .replace(/\s*\(\[[^\]]*\]\([^)]*\)\)/g, '')
         .replace(/^\*\*([^*]+):\*\*/, '$1:')
       const text = noteText(bullet)
@@ -73,8 +73,9 @@ function notesFor(shas, pulls) {
  * commits: first-parent SHAs, the commit being built first. deploys: [{ sha, at }]. pulls: [{ sha, title, body }],
  * `sha` the merge commit. Each deploy lists the commits since the one before it; the oldest record has no base, so
  * it is not listed.
- * ponytail: a deploy confirmed after this image was built is unknown to it, so its commits show under this build;
- * to close that, write the file at deploy time instead.
+ * ponytail: a deploy confirmed after this image was built is unknown to it, so its commits show under this build.
+ * `previousKnown` is true only when no commit lies between a deploy and the one listed before it; write the file
+ * at deploy time instead to know the previous deploy in every case.
  */
 export function buildDeploys({ commits, deploys, pulls, label, now }) {
   const position = new Map(commits.map((sha, i) => [sha, i]))
@@ -91,6 +92,7 @@ export function buildDeploys({ commits, deploys, pulls, label, now }) {
     sha: mark.sha,
     label: mark.label ?? null,
     at: mark.at,
+    previousKnown: position.get(marks[i + 1].sha) === position.get(mark.sha) + 1,
     ...notesFor(commits.slice(position.get(mark.sha), position.get(marks[i + 1].sha)), bySha),
   }))
 }
@@ -102,6 +104,13 @@ const lines = (out) => out.split('\n').filter(Boolean)
 const DEPLOYS_QUERY = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){
   deployments(environments:["c00-doop"],first:100,orderBy:{field:CREATED_AT,direction:DESC}){
     nodes{commitOid createdAt description statuses(first:10){nodes{state}}}}}}`
+
+/** The records of deploys that succeeded, dated by their confirmation where they say it. */
+export function confirmedDeploys(nodes) {
+  return nodes
+    .filter((n) => n.statuses.nodes.some((s) => s.state === 'SUCCESS'))
+    .map((n) => ({ sha: n.commitOid, at: /confirmed (\d{4}-[\d-]+T[\d:.]+Z)/.exec(n.description)?.[1] ?? n.createdAt }))
+}
 
 function readDeploys(repo) {
   const [owner, name] = repo.split('/')
@@ -115,9 +124,7 @@ function readDeploys(repo) {
     '-f',
     `name=${name}`,
   ])
-  return JSON.parse(out)
-    .data.repository.deployments.nodes.filter((n) => n.statuses.nodes.some((s) => s.state === 'SUCCESS'))
-    .map((n) => ({ sha: n.commitOid, at: /confirmed (\d{4}-[\d-]+T[\d:.]+Z)/.exec(n.description)?.[1] ?? n.createdAt }))
+  return confirmedDeploys(JSON.parse(out).data.repository.deployments.nodes)
 }
 
 function readPulls(repo) {
