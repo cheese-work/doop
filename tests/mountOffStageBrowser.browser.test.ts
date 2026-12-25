@@ -99,3 +99,18 @@ it('keeps the live slots for mounts on the stage, so every frame brought there g
   await page.evaluate(() => window.canvasPageHarness.setViewport(200 - 2844, 60, 1))
   await shown('ConnectedResult')
 }, 90_000)
+
+it('exports a mount that is off the stage from its live page', async () => {
+  const [first] = journeyFrames(1, (screen) => `/api/mounts/apps/demo/main/?screen=${screen}&boot=300&raf`)
+  const far = { ...first!, id: 'Far', name: 'Far', x: 20_000 }
+  await page.evaluate((f) => window.canvasPageHarness.seed([f], {}), far)
+  await page.evaluate(() => window.canvasPageHarness.setViewport(200, 60, 1))
+  expect(await page.evaluate(() => window.canvasPageHarness.exportMount('Far'))).toMatchObject({
+    png: true,
+    atRest: false,
+  })
+  /* and the frame is back where it belongs */
+  expect(await page.$eval('[data-mount-surface="Far"]', (el) => el.getBoundingClientRect().left > innerWidth)).toBe(
+    true,
+  )
+}, 90_000)
