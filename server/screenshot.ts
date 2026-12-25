@@ -10,6 +10,7 @@ import { withHostedIcons } from './iconProxy.ts'
 import { withHostedPhotos } from './photoProxy.ts'
 import { designPx, renderedHeight } from './renderLimits.ts'
 import { LayerNotFoundError } from './layerExport.ts'
+import { assertServerRenderable } from './mountRender.ts'
 import { settleFonts } from './renderFonts.ts'
 import {
   createRenderer,
@@ -960,6 +961,8 @@ export interface RenderOptions extends PageOptions {
    *  matches (a layer export); rejects with LayerNotFoundError when nothing
    *  visible matches */
   layer?: string
+  /** the dashboard tile only: it may show a mount frame's empty page */
+  allowBlankMount?: boolean
 }
 
 export function renderFrame(
@@ -968,6 +971,13 @@ export function renderFrame(
   scale: number = 1,
   opts: RenderOptions = {},
 ): Promise<Buffer> {
+  if (!opts.allowBlankMount) {
+    try {
+      assertServerRenderable(frame)
+    } catch (e) {
+      return Promise.reject(e)
+    }
+  }
   return renderer.withPage(
     'rendering the frame',
     RENDER_TIMEOUT_MS,

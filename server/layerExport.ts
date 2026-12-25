@@ -3,6 +3,7 @@ import { elementIdSelector, isElementId, MAX_LAYER_SELECTOR_CHARS } from '../sha
 import type { Frame } from '../shared/types.ts'
 import { env } from './env.ts'
 import { hasElementId } from './elementIds.ts'
+import { assertServerRenderable } from './mountRender.ts'
 
 /**
  * One layer of a frame as an image: the frame rendered whole, then cut to
@@ -57,6 +58,11 @@ export type LayerExport =
  *  only checked when the image renders, since it may match an element a
  *  script made. */
 export function layerExport(frame: Frame, ref: LayerRef, req: LayerExportRequest = {}): LayerExport {
+  try {
+    assertServerRenderable(frame)
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
   if ('elementId' in ref) {
     if (!isElementId(ref.elementId))
       return { ok: false, error: `element_id must be a data-doop-id value ([a-z0-9]{6}), got "${ref.elementId}"` }

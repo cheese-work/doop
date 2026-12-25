@@ -13,6 +13,7 @@ import { requestMountSnapshot } from '../src/lib/neutralMountBridge'
 import { rasterizeFrame } from '../src/lib/frameRaster'
 import { api } from '../src/lib/api'
 import { useStore } from '../src/lib/store'
+import { wakeMount, wokenMounts } from '../src/lib/mountWake'
 
 /* the live page answers (or not); the browser's own render and the server must never be asked for a mount */
 vi.mock('../src/lib/neutralMountBridge', async (importOriginal) => ({
@@ -96,6 +97,89 @@ describe('a live mount frame', () => {
     }
     expect(fetch).toHaveBeenCalledExactlyOnceWith('/snapshots/Live.png')
     expect(clicked).toHaveLength(1)
+  })
+
+  it('names a picture at rest by its own scale, not the one asked for, and says it is one (RC-448)', async () => {
+    vi.mocked(requestMountSnapshot).mockResolvedValue(null)
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(async () => ({ width: 200, height: 100 })),
+    )
+    setMountSnapshot('mf', '/snapshots/Live.png')
+    vi.mocked(fetch).mockResolvedValue(new Response(png()))
+    try {
+      await downloadFrameExport(mountFrame, 'png', 2)
+    } finally {
+      clearMountSnapshots()
+    }
+    expect(clicked.map((a) => a.download)).toEqual(['Live screen.png'])
+    expect(useStore.getState().notice?.text).toMatch(/at rest/)
+  })
+
+  it('wakes a mount at rest on the open page and saves its live PNG (RC-448)', async () => {
+    vi.mocked(requestMountSnapshot).mockImplementation(async () => (wokenMounts().has('mf') ? png() : null))
+    useStore.setState({
+      canvas: { id: 'canvas', name: 'c', frames: [mountFrame] } as never,
+      mountFrames: { mf: { ready: true } } as never,
+    })
+    try {
+      await downloadFrameExport(mountFrame, 'png', 3)
+    } finally {
+      useStore.setState({ canvas: null, mountFrames: {} })
+    }
+    expect(clicked.map((a) => a.download)).toEqual(['Live screen@3x.png'])
+    expect(wokenMounts().size).toBe(0)
+  })
+
+  it('keeps a woken mount live until every export of it is done (RC-448)', async () => {
+    vi.useFakeTimers()
+    /* the page only answers while something keeps it awake, as culling does */
+    vi.mocked(requestMountSnapshot).mockImplementation(async () =>
+      wokenMounts().has('mf') && useStore.getState().mountFrames.mf?.ready ? png() : null,
+    )
+    useStore.setState({ canvas: { id: 'canvas', name: 'c', frames: [mountFrame] } as never, mountFrames: {} })
+    try {
+      const first = downloadFrameExport(mountFrame, 'png')
+      await vi.advanceTimersByTimeAsync(100)
+      const second = downloadFrameExport(mountFrame, 'png')
+      await vi.advanceTimersByTimeAsync(100)
+      useStore.setState({ mountFrames: { mf: { ready: true } } as never })
+      await vi.advanceTimersByTimeAsync(2000)
+      await Promise.all([first, second])
+    } finally {
+      vi.useRealTimers()
+      useStore.setState({ canvas: null, mountFrames: {} })
+    }
+    expect(clicked).toHaveLength(2)
+    expect(fetch).not.toHaveBeenCalled()
+    expect(wokenMounts().size).toBe(0)
+  })
+
+  it('a release called twice drops only its own lease (RC-448)', () => {
+    const first = wakeMount('mf')
+    const second = wakeMount('mf')
+    first()
+    first()
+    expect(wokenMounts().has('mf')).toBe(true)
+    second()
+    expect(wokenMounts().size).toBe(0)
+  })
+
+  it('names a live PNG by the density the mount drew, not the one asked for (RC-448)', async () => {
+    vi.mocked(requestMountSnapshot).mockResolvedValue(png())
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(async () => ({ width: mountFrame.width, height: mountFrame.height })),
+    )
+    await downloadFrameExport(mountFrame, 'png', 2)
+    expect(clicked.map((a) => a.download)).toEqual(['Live screen.png'])
+    expect(useStore.getState().notice?.text).toMatch(/draws at 1x/)
+  })
+
+  it('says the live screen did not load when there is no picture either (RC-448)', async () => {
+    vi.mocked(requestMountSnapshot).mockResolvedValue(null)
+    await downloadFrameExport(mountFrame, 'png')
+    expect(useStore.getState().notice?.text).toMatch(/did not load/)
   })
 
   it('is told from a plain one by its declared mount', () => {
