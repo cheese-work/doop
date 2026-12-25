@@ -5,13 +5,15 @@ import { agentKeyOf, isAgentsTask } from '../shared/agentIdentity.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
 import { SourceRefSchema } from '../shared/comments.ts'
 import { DEFAULT_COMPILE_TOOL_NAME, extraCompileToolNames, registerMountCompileTool } from './mountCompile.ts'
+import { registerMountSwitchTool } from './mountSwitchTool.ts'
+import { mountNames, otherMountBranch } from '../shared/mountSwitch.ts'
 import { fetchMountedApps, MOUNT_FRAME_DEFAULT_SIZE, mountFrameFromInput, verifyMountPublished } from './mountFrames.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { db } from './db/index.ts'
 import * as authSchema from './db/auth-schema.ts'
-import { ARCHIVE_PAGE_ID, canvasPages, defaultWritePageId, MAX_CANVAS_NAME } from '../shared/pages.ts'
+import { ARCHIVE_PAGE_ID, canvasPages, defaultWritePageId, MAX_CANVAS_NAME, pageFrames } from '../shared/pages.ts'
 import { normalizePageBackground } from '../shared/pageBackground.ts'
 import { MULTICA_TASK_HEADER, parseMulticaTaskId } from '../shared/pageIssue.ts'
 import { attestPage } from './designAttestations.ts'
@@ -2380,6 +2382,15 @@ export function buildMcpServer(
   for (const name of [DEFAULT_COMPILE_TOOL_NAME, ...extraCompileToolNames(env.MOUNT_COMPILE_TOOL_NAMES)])
     registerMountCompileTool(server, { err, text }, { name })
 
+  registerMountSwitchTool(server, {
+    err,
+    text,
+    canvasForEdit: (id) => canvasFor(id, 'edit'),
+    noCanvas,
+    defaultPageId: defaultWritePageId,
+    actorFrom,
+  })
+
   server.registerTool(
     'list_mounted_apps',
     {
@@ -2424,10 +2435,27 @@ export function buildMcpServer(
         height: z.number().positive().optional().describe('Default 844'),
         x: z.number().optional(),
         y: z.number().optional(),
+        allowSecondBranch: z
+          .boolean()
+          .optional()
+          .describe('Add this branch beside another branch of the same app already on the page'),
         agent_name: agentName.optional(),
       },
     },
-    async ({ canvasId, pageId, frameId, title, mountUrl, screen, width, height, x, y, agent_name }) => {
+    async ({
+      canvasId,
+      pageId,
+      frameId,
+      title,
+      mountUrl,
+      screen,
+      width,
+      height,
+      x,
+      y,
+      allowSecondBranch,
+      agent_name,
+    }) => {
       const canvas = await canvasFor(canvasId, 'edit')
       if (!canvas) return noCanvas(canvasId)
       const built = mountFrameFromInput({ mountUrl, screen })
@@ -2443,6 +2471,15 @@ export function buildMcpServer(
       if (frameId === undefined) {
         const targetPageId = pageId ?? defaultWritePageId(canvas)
         if (!targetPageId) return err(NO_OPEN_PAGE)
+        const names = mountNames(built.mountUrl)
+        if (names && !allowSecondBranch) {
+          await store.loadPages(canvasId, [targetPageId])
+          const shown = otherMountBranch(pageFrames(canvas, targetPageId), names.app, names.branch)
+          if (shown)
+            return err(
+              `this page already shows ${names.app} / ${shown}, so no frame was added. Call switch_mount_branch to move those screens to ${names.branch} in place, or pass allowSecondBranch: true to compare both side by side.`,
+            )
+        }
         try {
           frame = actions.createFrame(
             canvasId,

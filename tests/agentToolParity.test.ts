@@ -87,6 +87,7 @@ const MISSING = [
   'verify_mount_compile', // the pre-push compile gate (CHE-12866); resident agents do not push Kotlin to git
   'list_mounted_apps', // mount host tools (CHE-12926): the resident agent has no mount host to read
   'upsert_mount_frame',
+  'switch_mount_branch',
   'list_linear_issues', // integration tools, registered by their connections
   'get_linear_issue',
   /* a Storybook import is a job a person or a connected agent starts (and the CLI, with an agent

@@ -68,6 +68,7 @@ import { TOOLS, isDrawingTool, resolvePointerAction, toolForKey, type Tool } fro
 import { useCanvasDrawing } from './CanvasDrawing'
 import { CommentThreadLayer, FrameLabelLayer } from './FrameLabelLayer'
 import { useCulledFrames } from './useCulledFrames'
+import { useMountPrefetch } from '../lib/mountPrefetch'
 import { pixelGridLines } from './PixelGrid'
 import { isConstrainedWebKit, layoutZoomFor } from '../lib/layoutZoom'
 import { useT, type PlainMessageKey } from '../lib/i18n'
@@ -232,6 +233,7 @@ export function Stage({
   const ref = useRef<HTMLDivElement>(null)
   /* frames far from the camera, too small to read or over the live cap hold no iframe */
   const culledFrames = useCulledFrames(ref)
+  useMountPrefetch()
   /* RC-318: zoom and pan smoothness, collected only once this browser turned it on (doopGesturePerf.enable()) */
   useEffect(() => (ref.current ? installGesturePerf(ref.current) : undefined), [])
   /* read by the fit callbacks, which outlive a render */
@@ -1472,10 +1474,6 @@ export function Stage({
               style={pixelGridLines(1)}
               ref={pixelGridRef}
             />
-            {/* screen-space Retina tile host for constrained WebKit: sits BEHIND .world so all
-                Doop selection rings, layer outlines, element toolbars, and comment pins/composers
-                inside .world naturally stack ON TOP of zoomed tiles */}
-            <div data-testid="screen-tile-host" className="pointer-events-none absolute inset-0 z-[0]" />
             {/* `world` is likewise a behaviour hook: pan hit-testing checks
             classList.contains('world') to tell background from frame */}
             <div

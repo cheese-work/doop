@@ -607,9 +607,120 @@ describe('upsert_mount_frame', () => {
         title: 'Main',
         mountUrl: '/api/mounts/apps/shop/main/',
         screen: 'Anything',
+        allowSecondBranch: true,
       })
       expect(unlisted.isError).toBe(false)
       expect(store.getCanvas('c1')!.frames).toHaveLength(2)
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe('switch_mount_branch (RC-619)', () => {
+  const NEXT = '/api/mounts/apps/shop/next/'
+  async function setup() {
+    await configure(await startUpstream())
+    answer = {
+      status: 200,
+      body: [
+        { app: 'shop', branch: 'design-cart', screens: ['Cart'] },
+        { app: 'shop', branch: 'next', screens: ['Cart', 'Home'] },
+      ],
+    }
+    routes = {
+      '/apps/shop/design-cart/meta.json': { status: 200, body: {} },
+      '/apps/shop/next/meta.json': { status: 200, body: {} },
+    }
+    const session = await connect()
+    const made = await call(session.client, 'upsert_mount_frame', {
+      canvasId: 'c1',
+      title: 'Cart',
+      mountUrl: MOUNT,
+      screen: 'Cart',
+    })
+    const id = (made.parsed.frame as { id: string }).id
+    return { ...session, id }
+  }
+  const framesNow = () => store.getCanvas('c1')!.frames
+
+  it('will not add a second branch of an app already on the page: it offers the switch instead', async () => {
+    const { client, close } = await setup()
+    try {
+      const args = { canvasId: 'c1', title: 'Cart', mountUrl: NEXT, screen: 'Cart' }
+      const r = await call(client, 'upsert_mount_frame', args)
+      expect(r.isError).toBe(true)
+      expect(r.raw).toMatch(/already shows shop \/ design-cart.*switch_mount_branch/s)
+      expect(framesNow()).toHaveLength(1)
+
+      const anyway = await call(client, 'upsert_mount_frame', { ...args, allowSecondBranch: true })
+      expect(anyway.isError).toBe(false)
+      expect(framesNow()).toHaveLength(2)
+    } finally {
+      await close()
+    }
+  })
+
+  it('switches the same frame in place and reports the new screens without adding them', async () => {
+    const { client, close, id } = await setup()
+    try {
+      const before = { ...framesNow()[0]! }
+      const r = await call(client, 'switch_mount_branch', { canvas_id: 'c1', app: 'shop', branch: 'next' })
+      expect(r.parsed).toMatchObject({ ok: true, switched: 1, missing: [], newScreens: ['Home'] })
+      expect(framesNow()).toHaveLength(1)
+      const after = framesNow()[0]!
+      expect(after).toMatchObject({ id, x: before.x, y: before.y, width: before.width, height: before.height })
+      expect(detectMountUrl(after.html)).toBe(`${NEXT}?screen=Cart`)
+    } finally {
+      await close()
+    }
+  })
+
+  it('changes no frame when one of them is locked', async () => {
+    const { client, close, id } = await setup()
+    try {
+      const second = await call(client, 'upsert_mount_frame', {
+        canvasId: 'c1',
+        title: 'Cart again',
+        mountUrl: MOUNT,
+        screen: 'Cart',
+      })
+      const locked = (second.parsed.frame as { id: string }).id
+      await call(client, 'update_frame', { frame_id: locked, locked: true })
+      const before = framesNow().map((f) => f.html)
+
+      const r = await call(client, 'switch_mount_branch', { canvas_id: 'c1', app: 'shop', branch: 'next' })
+      expect(r.isError).toBe(true)
+      expect(framesNow().map((f) => f.html)).toEqual(before)
+      expect(store.getCanvas('c1')!.frames.find((f) => f.id === id)!.html).toContain('design-cart')
+    } finally {
+      await close()
+    }
+  })
+
+  it('says a branch is not built and changes nothing', async () => {
+    const { client, close } = await setup()
+    try {
+      const html = framesNow()[0]!.html
+      const r = await call(client, 'switch_mount_branch', { canvas_id: 'c1', app: 'shop', branch: 'nope' })
+      expect(r.isError).toBe(true)
+      expect(r.raw).toMatch(/shop \/ nope is not built/)
+      routes['/apps/shop/next/meta.json'] = { status: 404, body: {} }
+      const unbuilt = await call(client, 'switch_mount_branch', { canvas_id: 'c1', app: 'shop', branch: 'next' })
+      expect(unbuilt.isError).toBe(true)
+      expect(framesNow()[0]!.html).toBe(html)
+    } finally {
+      await close()
+    }
+  })
+
+  it('refuses a canvas this account cannot write', async () => {
+    await configure(await startUpstream())
+    const { client, close } = await connect()
+    try {
+      const r = await call(client, 'switch_mount_branch', { canvas_id: 'nope', app: 'shop', branch: 'next' })
+      expect(r.isError).toBe(true)
+      expect(hits).toEqual([])
     } finally {
       await close()
     }

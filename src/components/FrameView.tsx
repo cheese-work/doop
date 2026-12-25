@@ -9,6 +9,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
+import { cancelHoverRest, dropHoverWake, restOnMount } from '../lib/mountWake'
 import { createPortal, flushSync } from 'react-dom'
 import type { CommentAnnotation, ElementComment, Frame, SourceRef } from '../../shared/types'
 import { canCommentOpenCanvas, canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
@@ -99,6 +100,7 @@ import {
 import { SameScreenChip, SameScreenOutline } from './SameScreen'
 import { isTypingTarget } from '../lib/keys'
 import {
+  mountLayersReady,
   captureMountSnapshot,
   getMountSnapshotUrl,
   mountMissing,
@@ -106,6 +108,7 @@ import {
   subscribeMountSnapshots,
   suspendMountFrame,
 } from '../lib/mountKeepAlive'
+import { MOUNT_LOADING } from '../lib/mountLoading'
 import { useMountBootSlot } from '../lib/useMountBootSlot'
 import { frameHitPoint, mountSelector, sendToMount, startMountInlineTextEdit } from '../lib/neutralMountBridge'
 import { FRAME_COMMENT_SELECTOR, isElementComment, isFrameComment, elementCommentPosition } from '../../shared/comments'
@@ -609,6 +612,32 @@ export const FrameView = memo(function FrameView({
       window.clearTimeout(timer)
     }
   }, [mountReady])
+  const layersReady = useStore((s) => mountLayersReady(s.mountFrames[frame.id]))
+  /* RC-645: a ready page may never send a tree (or send it late): past the load ceiling only the label ends */
+  const treeless = useStore((s) => !!s.mountFrames[frame.id]?.ready) && !layersReady
+  const [treeGivenUp, setTreeGivenUp] = useState(false)
+  useEffect(() => {
+    if (!treeless) return
+    const timer = window.setTimeout(() => setTreeGivenUp(true), MOUNT_LOADING.failMs)
+    return () => {
+      window.clearTimeout(timer)
+      setTreeGivenUp(false)
+    }
+  }, [treeless])
+  const loadingLayers =
+    !!mountUrl && keepMount && !layersReady && !treeGivenUp && !missing && !frame.locked && !hideSelectInspection
+  useEffect(() => () => dropHoverWake(frame.id), [frame.id])
+  /* a resting mouse or pen boots the page, unless the camera moved, the tool changed or the frame was locked since */
+  function restForLayers(pointerType: string, buttons: number) {
+    if (!mountUrl) return
+    const { viewport } = useStore.getState()
+    if (tool !== 'select' || pointerType === 'touch' || buttons) return cancelHoverRest()
+    restOnMount(frame.id, () => {
+      const s = useStore.getState()
+      const locked = s.canvas?.frames.find((f) => f.id === frame.id)?.locked
+      return s.viewport === viewport && s.tool === 'select' && !locked
+    })
+  }
   /* hide pauses the live page, show resumes it; the iframe itself is never touched */
   const wasHidden = useRef(hidden)
   useEffect(() => {
@@ -3132,6 +3161,7 @@ export const FrameView = memo(function FrameView({
             }}
             onPointerDown={(e) => {
               linkPress.current = null
+              cancelHoverRest()
               if (
                 onFollowLink &&
                 !editing &&
@@ -3197,6 +3227,7 @@ export const FrameView = memo(function FrameView({
                  at the pointer's spot, which the gesture has moved */
               const at = designPoint(e, e.currentTarget, frame.rotation)
               hoverAt.current = at
+              cancelHoverRest()
               /* the Hand only pans, the Zoom only zooms, and a locked frame has nothing to pick: no
                  element outlines in either case */
               if (
@@ -3212,10 +3243,12 @@ export const FrameView = memo(function FrameView({
                 tool === 'zoom'
               )
                 return
+              restForLayers(e.pointerType, e.buttons)
               sendHover(at.x, at.y)
             }}
             onPointerLeave={() => {
               linkPress.current = null
+              cancelHoverRest()
               leaveHover()
             }}
           >
@@ -3285,6 +3318,15 @@ export const FrameView = memo(function FrameView({
                     </>
                   ))}
                 <PixelGrid layoutZoom={layoutZoom} />
+                {loadingLayers && (
+                  <Badge
+                    shape="pill"
+                    role="status"
+                    className={cn('pointer-events-none absolute left-2 top-2 z-[6] origin-top-left', COUNTER_SCALE)}
+                  >
+                    {t('preview.loadingLayers')}
+                  </Badge>
+                )}
               </div>
             ) : externalFrame ? (
               <div data-testid="external-renderer-surface" className="relative size-full">

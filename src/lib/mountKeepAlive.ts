@@ -234,3 +234,8 @@ export function resetMountKeepAliveForTests(): void {
   resumeOnShow.clear()
   clearMountSnapshots()
 }
+
+/** A page says ready before it sends its tree, and there is nothing to pick until the tree is here (RC-631). */
+export function mountLayersReady(st: { ready: boolean; revision: number } | undefined): boolean {
+  return !!st?.ready && st.revision >= 0
+}

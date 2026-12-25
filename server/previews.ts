@@ -1,6 +1,7 @@
 import { env } from './env.ts'
 import type { Frame } from '../shared/types.ts'
 import * as thumbs from './thumbs.ts'
+import { assertServerRenderable } from './mountRender.ts'
 import { store } from './store.ts'
 import { stampRender } from './frameCompose.ts'
 import { renderStamp, stampCurrent, type RenderStamp } from './styleVersion.ts'
@@ -66,6 +67,8 @@ export async function getImage(frame: Frame, req: ImageRequest): Promise<ImageRe
      instantly even when stale (thumbs revalidates in the background), and
      costs no Chromium boot — so it isn't metered either */
   if (!pending && preview) {
+    /* before the stored thumb: one saved for a mount is blank */
+    assertServerRenderable(await store.renderSource(frame))
     const stored = await thumbs.getStored(frame)
     if (stored) {
       pending = Promise.resolve(stored)
