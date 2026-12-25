@@ -51,7 +51,7 @@ export function ScreenNavOverlay() {
     }
     return out
   }, [frames])
-  const view = useMemo(() => nav.defaultView(frames, tables), [frames, tables])
+  const view = useMemo(() => nav.defaultView(frames, tables, 1 / zoom), [frames, tables, zoom])
   const hovered = useHovered(frames)
   const focus = useMemo(() => new Set(hovered ? [hovered] : selectedIds), [hovered, selectedIds])
   const focused = useMemo(() => nav.focusArrows(frames, tables, focus), [frames, tables, focus])
@@ -83,17 +83,36 @@ export function ScreenNavOverlay() {
           <path d="M0 0 8 4 0 8Z" fill="currentColor" />
         </marker>
         <g data-nav-main="">{view.arrows.map((a) => path(a, `${a.from} ${a.to}`, focused.length ? 0.15 : 1))}</g>
+        {view.nodes.map(
+          ({ from, choice, stem }) =>
+            stem && (
+              <line
+                key={`${from} ${choice.question}`}
+                x1={stem[0].x}
+                y1={stem[0].y}
+                x2={stem[1].x}
+                y2={stem[1].y}
+                stroke="currentColor"
+                strokeWidth={1.5 * px}
+                opacity={focused.length ? 0.15 : 1}
+                data-nav-stem=""
+              />
+            ),
+        )}
         <g data-nav-focus="">{focused.map((a, n) => path(a, `${n}`, 1))}</g>
       </svg>
       {[...groups].map(([title, members]) => {
-        const left = Math.min(...members.map((f) => f.x))
+        const minX = Math.min(...members.map((f) => f.x))
+        const top = Math.min(...members.map((f) => f.y))
+        /* 7px a letter is what a semibold label takes, near enough to miss an arrow by */
+        const left = minX + nav.titleLeft(view.arrows, minX, top, title.length * 7, px)
         return (
           <div
             key={title}
             className={`${ink} pointer-events-none absolute z-[7] origin-bottom-left truncate text-label font-semibold`}
             style={{
               left,
-              top: Math.min(...members.map((f) => f.y)) - 24 * px,
+              top: top - 24 * px,
               maxWidth: (Math.max(...members.map((f) => f.x + f.width)) - left) * zoom,
               transform: `translateY(-100%) scale(${px})`,
             }}

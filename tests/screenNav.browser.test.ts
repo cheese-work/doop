@@ -93,6 +93,35 @@ describe.skipIf(!findBrowserPath())('screen navigation overlay', () => {
     expect(counts!.filter((c) => !inside(c))).toEqual([])
   })
 
+  it('gives every node a line that shows beside it at the opening zoom', async () => {
+    const asks = (to: string, main: boolean) => ({
+      links: [],
+      choices: [{ question: 'Ready?', options: [{ to, main }] }],
+    })
+    await showCanvasPage(page, [
+      screen('up', 'Up', 0, 0, asks('down', true)),
+      screen('down', 'Down', 0, 1200, asks('up', false)),
+      screen('near', 'Near', 480, 1200, asks('down', true)),
+    ])
+    await zoomTo(0.116)
+    await page.waitForFunction(() => document.querySelectorAll('[data-nav-node]').length === 3)
+    const bare = await page.$$eval('[data-nav-node]', (nodes) => {
+      const lines = [...document.querySelectorAll<SVGGeometryElement>('[data-nav-stem], [data-nav-main] path')]
+      return nodes.filter((node) => {
+        const box = node.getBoundingClientRect()
+        const gap = (p: DOMPoint) =>
+          Math.hypot(Math.max(box.left - p.x, 0, p.x - box.right), Math.max(box.top - p.y, 0, p.y - box.bottom))
+        return !lines.some((line) => {
+          const gaps = Array.from({ length: 41 }, (_, i) =>
+            gap(line.getPointAtLength((line.getTotalLength() * i) / 40).matrixTransform(line.getScreenCTM()!)),
+          )
+          return gaps.includes(0) && Math.max(...gaps) >= 4
+        })
+      }).length
+    })
+    expect(bare).toBe(0)
+  })
+
   it('keeps a group title readable on a dark page', async () => {
     await showCanvasPage(page, frames, '', { pages: [{ id: 'c:page1', name: 'Map', background: '#17171b' }] })
     await page.waitForFunction(() => {
