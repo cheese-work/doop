@@ -56,6 +56,9 @@ import {
 import {
   getMountSnapshotUrl,
   markMountMissing,
+  mountLayersReady,
+  mountMissing,
+  subscribeMountSnapshots,
   mountRevOf,
   setMountSnapshot,
   type MountMissing,
@@ -288,20 +291,9 @@ function isSurfaceOnStage(surface: HTMLElement): boolean {
 
 /** The frame's loading line: loading, then still loading, then (only past a long ceiling) failed with Retry. The clock
     starts when the page starts loading (`running`) and restarts with every new load (`loadKey`). */
-function MountLoadingMessage({
-  running,
-  onRetry,
-  onFailed,
-}: {
-  running: boolean
-  onRetry: () => void
-  onFailed: () => void
-}) {
+function MountLoadingMessage({ running, onRetry }: { running: boolean; onRetry: () => void }) {
   const t = useT()
   const [phase, setPhase] = useState<MountLoadPhase>('loading')
-  useEffect(() => {
-    if (running && phase === 'failed') onFailed()
-  }, [running, phase, onFailed])
   useEffect(() => {
     if (!running) return
     const started = Date.now()
@@ -341,14 +333,11 @@ function MountLoading({
   running,
   loadKey,
   onRetry,
-  onFailed,
 }: {
   ready: boolean
   running: boolean
   loadKey: string
   onRetry: () => void
-  /** the page never said ready: culling stops booting it for a picture, and the frame says so (RC-290) */
-  onFailed: () => void
 }) {
   return (
     <div
@@ -361,7 +350,7 @@ function MountLoading({
         ready ? 'invisible opacity-0' : 'opacity-100',
       )}
     >
-      {!ready && <MountLoadingMessage key={loadKey} running={running} onRetry={onRetry} onFailed={onFailed} />}
+      {!ready && <MountLoadingMessage key={loadKey} running={running} onRetry={onRetry} />}
     </div>
   )
 }
@@ -1046,7 +1035,15 @@ export function NeutralMountFrame({
   useEffect(() => {
     if (register && previewError) markMountMissing(frameId, previewError)
   }, [register, previewError, frameId])
-  const markTimeout = useCallback(() => markMountMissing(frameId, 'timeout'), [frameId])
+  /* RC-290, RC-645: a live page with no tree past the load ceiling (never ready, or ready and silent) is marked, so
+     culling stops booting it for a picture and "Loading layers…" ends, whether or not a backdrop covers it */
+  const layersPending = useStore((s) => !mountLayersReady(s.mountFrames[frameId]))
+  const marked = useSyncExternalStore(subscribeMountSnapshots, () => mountMissing(frameId))
+  useEffect(() => {
+    if (!register || !keepLiveIframe || !layersPending || marked) return
+    const timer = window.setTimeout(() => markMountMissing(frameId, 'timeout'), MOUNT_LOADING.failMs)
+    return () => window.clearTimeout(timer)
+  }, [register, keepLiveIframe, layersPending, marked, frameId, url, rev])
   const handlers = useRef({ onLoad, latchPreviewError })
   useEffect(() => void (handlers.current = { onLoad, latchPreviewError }), [onLoad, latchPreviewError])
   const loadedSrc = useRef('')
@@ -1281,7 +1278,6 @@ export function NeutralMountFrame({
           ready={ready}
           running={keepLiveIframe}
           loadKey={`${url}|${rev}`}
-          onFailed={markTimeout}
           onRetry={() =>
             useStore.getState().patchMountFrame(frameId, {
               reloadNonce: (useStore.getState().mountFrames[frameId]?.reloadNonce ?? 0) + 1,

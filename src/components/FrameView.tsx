@@ -98,6 +98,7 @@ import {
 import { SameScreenChip, SameScreenOutline } from './SameScreen'
 import { isTypingTarget } from '../lib/keys'
 import {
+  mountLayersReady,
   captureMountSnapshot,
   getMountSnapshotUrl,
   mountMissing,
@@ -602,19 +603,19 @@ export const FrameView = memo(function FrameView({
       window.clearTimeout(timer)
     }
   }, [mountReady])
-  /* RC-631: a page says ready before it sends its tree, and there is nothing to pick until the tree is here */
-  const layersReady = useStore((s) => {
-    const st = s.mountFrames[frame.id]
-    return !!st?.ready && st.revision >= 0
-  })
+  const layersReady = useStore((s) => mountLayersReady(s.mountFrames[frame.id]))
   const loadingLayers = !!mountUrl && keepMount && !layersReady && !missing && !frame.locked && !hideSelectInspection
   useEffect(() => () => dropHoverWake(frame.id), [frame.id])
-  /* a resting mouse or pen boots the page, unless the camera has moved under it since */
+  /* a resting mouse or pen boots the page, unless the camera moved, the tool changed or the frame was locked since */
   function restForLayers(pointerType: string, buttons: number) {
     if (!mountUrl) return
     const { viewport } = useStore.getState()
     if (tool !== 'select' || pointerType === 'touch' || buttons) return cancelHoverRest()
-    restOnMount(frame.id, () => useStore.getState().viewport === viewport)
+    restOnMount(frame.id, () => {
+      const s = useStore.getState()
+      const locked = s.canvas?.frames.find((f) => f.id === frame.id)?.locked
+      return s.viewport === viewport && s.tool === 'select' && !locked
+    })
   }
   /* hide pauses the live page, show resumes it; the iframe itself is never touched */
   const wasHidden = useRef(hidden)

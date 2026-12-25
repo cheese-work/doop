@@ -12,6 +12,7 @@ const { FrameView } = await import('../src/components/FrameView')
 const { TooltipProvider } = await import('../src/components/ui/tooltip')
 const { wokenMounts } = await import('../src/lib/mountWake')
 const { markMountMissing } = await import('../src/lib/mountKeepAlive')
+const { MOUNT_LOADING } = await import('../src/lib/mountLoading')
 
 const mount = (id: string): Frame => ({
   id,
@@ -92,6 +93,51 @@ describe('RC-631 a resting pointer boots the mount under it', () => {
     pointer('pointermove', 'a')
     rest()
     expect(wokenMounts().size).toBe(0)
+  })
+
+  it('RC-645: does not boot when the tool changes or the frame is locked during the rest', () => {
+    render(false)
+    pointer('pointermove', 'a')
+    act(() => useStore.setState({ tool: 'hand' }))
+    rest()
+    expect(wokenMounts().size).toBe(0)
+    act(() => useStore.setState({ tool: 'select' }))
+    pointer('pointermove', 'a')
+    act(() => useStore.getState().upsertFrame({ ...FRAMES[0]!, locked: true, updatedAt: 2 }))
+    rest()
+    expect(wokenMounts().size).toBe(0)
+  })
+
+  it.each([
+    ['never says ready, under a cached backdrop', '/api/mounts/apps/x/b/?screen=S', false],
+    ['says ready and never sends its tree', 'https://x.test/silent', true],
+  ])('RC-645: stops saying the layers are loading when the page %s', async (_, url, ready) => {
+    /* a stored picture at the static snapshot URL covers the page, as a cached backdrop does */
+    vi.stubGlobal(
+      'Image',
+      class {
+        onload?: () => void
+        set src(_url: string) {
+          queueMicrotask(() => this.onload?.())
+        }
+      },
+    )
+    const frame = { ...mount(ready ? 'silent' : 'covered'), html: mount('a').html.replace('https://x.test/m', url) }
+    act(() => useStore.getState().setCanvas({ ...useStore.getState().canvas!, id: frame.id, frames: [frame] }))
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <FrameView frame={frame} layoutZoom={1} mounted />
+        </TooltipProvider>,
+      ),
+    )
+    if (ready)
+      act(() => useStore.setState({ mountFrames: { [frame.id]: { ...emptyMountState(url), ready, revision: -1 } } }))
+    const pill = () => surface(frame.id).textContent
+    expect(pill()).toContain('Loading layers…')
+    act(() => void vi.advanceTimersByTime(MOUNT_LOADING.failMs + 1000))
+    expect(pill()).not.toContain('Loading layers…')
+    vi.unstubAllGlobals()
   })
 
   it('says the layers are loading until they can be selected, and never beside a missing mount', () => {
