@@ -75,6 +75,24 @@ describe.skipIf(!findBrowserPath())('screen navigation overlay', () => {
     if (process.env.SCREEN_NAV_SHOT) await page.screenshot({ path: `${process.env.SCREEN_NAV_SHOT}-far.png` })
   })
 
+  it('keeps counts inside screens narrower than them and off the title below', async () => {
+    const below = screen('mine', 'My space', 0, 1200, { group: 'Browse and create', links: [{ to: 'home' }] })
+    await showCanvasPage(page, [...frames, below])
+    await zoomTo(0.09)
+    await page.waitForFunction(() => document.querySelectorAll('[data-nav-group]').length === 2)
+    await page.waitForSelector('[data-nav-count]')
+    const rects = (selector: string) =>
+      page.$$eval(selector, (els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect))
+    const [counts, titles, screens] = await Promise.all(
+      ['[data-nav-count]', '[data-nav-group]', '[data-frame-surface]'].map(rects),
+    )
+    const meets = (a: DOMRect, b: DOMRect) => a.x < b.right && b.x < a.right && a.y < b.bottom && b.y < a.bottom
+    expect(counts!.filter((c) => titles!.some((t) => meets(c, t)))).toEqual([])
+    const inside = (c: DOMRect) =>
+      screens!.some((s) => c.x >= s.x && c.right <= s.right && c.y >= s.y && c.bottom <= s.bottom)
+    expect(counts!.filter((c) => !inside(c))).toEqual([])
+  })
+
   it('keeps a group title readable on a dark page', async () => {
     await showCanvasPage(page, frames, '', { pages: [{ id: 'c:page1', name: 'Map', background: '#17171b' }] })
     await page.waitForFunction(() => {

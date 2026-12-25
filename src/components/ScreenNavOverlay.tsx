@@ -8,6 +8,8 @@ import { Pressable } from './ui/pressable'
 
 /* below this zoom a chip's words are too small to read */
 const READABLE_ZOOM = 0.5
+/* a screen drawn narrower than this has room for the number alone */
+const ARROW_WIDTH = 48
 
 /* a middle press is the stage's pan */
 const keep = (e: Press) => void (e.button === 0 && e.stopPropagation())
@@ -104,21 +106,23 @@ export function ScreenNavOverlay() {
       {frames.map(({ id, x, y, width, height }) => (
         <div
           key={id}
-          className="pointer-events-none absolute z-[7] flex flex-wrap-reverse content-start justify-end gap-1 p-2"
+          /* a count hangs from the top: grown from the bottom it would reach the next group's title */
+          className={`pointer-events-none absolute z-[7] flex ${zoom < READABLE_ZOOM ? 'flex-wrap' : 'flex-wrap-reverse'} content-start justify-end gap-1 p-2`}
           style={{ left: x, top: y, width, height }}
         >
           {zoom < READABLE_ZOOM
             ? view.chips.has(id) && (
                 <Pressable
                   layout="inline"
-                  className={`${hit} origin-bottom-right rounded-pill bg-brand px-2 text-label text-white`}
+                  className={`${hit} origin-top-right rounded-pill bg-brand ${width * zoom < ARROW_WIDTH ? 'px-1' : 'px-2'} text-label text-white`}
                   style={{ transform: `scale(${px})` }}
                   aria-label={`${view.chips.get(id)!.length} links from ${names.get(id)}`}
                   onPointerDown={keep}
                   onClick={() => go(id)}
                   data-nav-count=""
                 >
-                  → {view.chips.get(id)!.length}
+                  {width * zoom < ARROW_WIDTH ? '' : '→ '}
+                  {view.chips.get(id)!.length}
                 </Pressable>
               )
             : view.chips.get(id)?.map((c, n) => (
