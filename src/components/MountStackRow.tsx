@@ -24,7 +24,8 @@ type StackArg = MountStackItem['args'][string]
 /* arguments that read on their own: the closed row writes their value without the key */
 const UNKEYED_ARGS = new Set(['value', 'all', 'size', 'shape', 'alignment', 'color', 'brush', 'border', 'role'])
 
-/* what Compose fills in when the code says nothing: the closed row leaves these out, the open row shows them */
+/* what Compose fills in when the code says nothing: a standard modifier's closed row leaves these out, the open row
+   shows them. A project's own modifier may mean something else by the same name */
 const DEFAULT_ARGS: Record<string, StackArg> = {
   alpha: 1,
   shape: 'Rectangle',
@@ -44,17 +45,15 @@ function formatStackCall(name: string, args: MountStackItem['args']): string {
   return `${name}(${entries.map(([key, value]) => `${key}=${value}`).join(', ')})`
 }
 
-/* the arguments worth a closed row: no defaults, no repeat (`border` and `color` carry one colour), and no corner
+/* the arguments worth a closed row: no standard defaults, one colour for the `border` / `color` pair, and no corner
    radius beside a circle, which already says it */
-function notableArgs({ name, args }: MountStackItem): [string, StackArg][] {
-  const texts = new Set<StackArg>()
+function notableArgs({ name, category, args }: MountStackItem): [string, StackArg][] {
+  const standard = category === 'standard'
   return Object.entries(args).filter(([key, value]) => {
-    if (DEFAULT_ARGS[key] === value || (name === 'shadow' && key === 'clip' && value === true)) return false
+    if (standard && (DEFAULT_ARGS[key] === value || (name === 'shadow' && key === 'clip' && value === true)))
+      return false
     if (key === 'cornerRadius' && args.shape === 'Circle') return false
-    if (typeof value !== 'string') return true
-    if (texts.has(value)) return false
-    texts.add(value)
-    return true
+    return !(key === 'color' && value === args.border)
   })
 }
 

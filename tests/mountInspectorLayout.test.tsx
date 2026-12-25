@@ -289,7 +289,7 @@ describe('CHE-12503 ergonomic Inspector', () => {
           catalogId: 'compose.padding',
           name: 'padding',
           category: 'standard',
-          args: { top: '6 dp', bottom: '4 dp' },
+          args: { top: '6 dp', bottom: '6 dp' },
           enabled: true,
           editable: false,
         },
@@ -298,6 +298,15 @@ describe('CHE-12503 ergonomic Inspector', () => {
           catalogId: 'compose.clickable',
           name: 'clickable',
           category: 'standard',
+          args: { enabled: true },
+          enabled: true,
+          editable: false,
+        },
+        {
+          id: 'm3',
+          catalogId: 'app.pressable',
+          name: 'pressable',
+          category: 'custom',
           args: { enabled: true },
           enabled: true,
           editable: false,
@@ -313,10 +322,11 @@ describe('CHE-12503 ergonomic Inspector', () => {
     expect(fill.textContent).toContain('Unavailable (LinearGradient)')
     expect(q('mount-prop-fill-swatch')).toBeNull()
     /* read-only modifier stack preserves exact order and disables drag/move controls */
-    expect(['m0', 'm1', 'm2'].map((id) => q(`mount-stack-chip-${id}`)!.textContent)).toEqual([
+    expect(['m0', 'm1', 'm2', 'm3'].map((id) => q(`mount-stack-chip-${id}`)!.textContent)).toEqual([
       'fillMaxWidth',
-      'padding top 6 dp · bottom 4 dp',
+      'padding top 6 dp · bottom 6 dp',
       'clickable',
+      'pressable enabled',
     ])
     expect(q('mount-stack-item-m1')!.getAttribute('draggable')).toBe('false')
     expect(q('mount-stack-actions-m1')).toBeNull()
