@@ -3,6 +3,7 @@ import { navigate } from './lib/navigate'
 import { useEffect, useRef, useState } from 'react'
 import { Home } from './pages/Home'
 import { Community } from './pages/Community'
+import { Changelog } from './pages/Changelog'
 import { Settings } from './pages/Settings'
 import { CanvasPage } from './pages/CanvasPage'
 import { PrototypePage } from './pages/PrototypePage'
@@ -227,6 +228,8 @@ export function App() {
     <Admin />
   ) : path.startsWith('/settings') ? (
     <Settings />
+  ) : path === '/changelog' ? (
+    <Changelog />
   ) : path.startsWith('/community') ? (
     <Community />
   ) : path.startsWith('/integrations') ? (

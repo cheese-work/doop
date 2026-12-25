@@ -2,11 +2,11 @@
 // that the wrapper relies on: a fast-forward-only ref update, an active deletion rule blocking a ref delete, an active
 // update rule blocking a ref update, and a 404 for a missing resource. Nothing here talks to the network.
 
-export const sha = (c: string) => c.repeat(40)
+const sha = (c: string) => c.repeat(40)
 export const M = sha('1')
 export const U = sha('2')
 export const OLD_TIP_A = sha('3')
-export const UPSTREAM = sha('4')
+const UPSTREAM = sha('4')
 export const V = sha('5')
 export const STRANGER = sha('6')
 

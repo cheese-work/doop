@@ -986,7 +986,13 @@ final class CanvasView: UIView, UIGestureRecognizerDelegate {
             if let drag, let frame = frames[drag.id] {
                 let target = frame.rect.origin
                 if gesture.state == .ended, hypot(translation.x, translation.y) > 3 {
-                    Task { await model.moveFrame(drag.id, x: target.x, y: target.y) }
+                    // A refused move (editing disabled mid-drag, connection lost) puts the frame back.
+                    let origin = drag.origin
+                    Task { [weak self] in
+                        guard let self, !(await self.model.moveFrame(drag.id, x: target.x, y: target.y)) else { return }
+                        self.frames[drag.id]?.move(to: origin)
+                        self.drawChrome()
+                    }
                 } else {
                     frame.move(to: drag.origin)
                 }

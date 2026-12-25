@@ -1,9 +1,12 @@
+import { subscribeWokenMounts, wokenMounts } from '../lib/mountWake'
 import { useEffect, useState, type RefObject } from 'react'
 import { useStore } from '../lib/store'
 import { currentPageCanvas } from '../lib/pages'
 import { framesToMount } from '../lib/frameCulling'
 import { detectMountUrl } from '../lib/neutralMountBridge'
-import { getMountSnapshotUrl, mountMissing, subscribeMountSnapshots } from '../lib/mountKeepAlive'
+import { onDevicePixelRatioChange } from '../lib/devicePixelRatio'
+import { getMountSnapshotUrl, mountMissing, mountPictureStale, subscribeMountSnapshots } from '../lib/mountKeepAlive'
+import { dropParkedMountPages } from '../lib/mountPagePool'
 
 /** A camera change this soon after the last one is the same gesture still going (RC-290). */
 const CAMERA_SETTLE_MS = 150
@@ -18,24 +21,34 @@ const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b
 export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlySet<string> {
   const [culled, setCulled] = useState<ReadonlySet<string>>(new Set())
   useEffect(() => {
+    /* RC-301: the frame focused before this one keeps its page while there is room: its last state gets captured, and
+       going back to it is instant */
+    let warm: string | null = null
+    let held: ReadonlySet<string> = new Set()
     function update(dropOnly = false) {
       const el = stage.current
       const s = useStore.getState()
       const frames = currentPageCanvas()?.frames
       if (!el || !frames) return
-      /* RC-290: mounts have their own live cap, and one with no picture yet boots to have it taken */
+      /* RC-301: mounts share one live budget, and one with no picture yet boots to have it taken */
       const mounts = new Set(frames.filter((f) => detectMountUrl(f.html)).map((f) => f.id))
       const needPicture = new Set(
         frames
-          .filter((f) => mounts.has(f.id) && !f.hidden && !getMountSnapshotUrl(f.id) && !mountMissing(f.id))
+          .filter((f) => mounts.has(f.id) && !f.hidden && !mountMissing(f.id))
+          .filter((f) => !getMountSnapshotUrl(f.id) || mountPictureStale(f.id))
           .map((f) => f.id),
       )
       /* of the selected mounts only the focused one is kept: a select-all must not boot every page past the cap */
       const keep = new Set(s.selectedIds.filter((id) => !mounts.has(id) || id === s.selectedId))
+      for (const id of wokenMounts().keys()) keep.add(id)
       const next = framesToMount(frames, s.viewport, { width: el.clientWidth, height: el.clientHeight }, keep, {
         mounts,
         needPicture,
+        warm,
+        live: s.viewport.zoom > 1 || s.following !== null,
+        held,
       })
+      held = new Set([...next].filter((id) => mounts.has(id) && (!dropOnly || held.has(id))))
       setCulled((prev) => {
         const far = new Set(frames.filter((f) => !next.has(f.id) || (dropOnly && prev.has(f.id))).map((f) => f.id))
         return sameSet(prev, far) ? prev : far
@@ -52,7 +65,9 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
         s.canvas !== prev.canvas ||
         s.activePageId !== prev.activePageId ||
         s.selectedIds !== prev.selectedIds ||
-        s.selectedId !== prev.selectedId
+        s.selectedId !== prev.selectedId ||
+        s.following !== prev.following
+      if (s.selectedId !== prev.selectedId && prev.selectedId) warm = prev.selectedId
       if (!other && s.viewport === prev.viewport) return
       const now = performance.now()
       const moving = !other && now - lastMove < CAMERA_SETTLE_MS
@@ -69,13 +84,18 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
       if (performance.now() - lastMove < CAMERA_SETTLE_MS) settle = window.setTimeout(update, CAMERA_SETTLE_MS)
       else update()
     })
+    const unsubWoken = subscribeWokenMounts(() => update())
     const resize = () => update()
     window.addEventListener('resize', resize)
+    const offDpr = onDevicePixelRatioChange(() => (dropParkedMountPages(), update()))
     return () => {
       window.clearTimeout(settle)
       unsub()
       unsubSnapshots()
+      unsubWoken()
       window.removeEventListener('resize', resize)
+      offDpr()
+      dropParkedMountPages()
     }
   }, [stage])
   return culled

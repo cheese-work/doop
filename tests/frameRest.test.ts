@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Actor, Canvas, Frame, FrameVersion, ServerMessage } from '../shared/types.ts'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 /* The database, as far as this file needs one: a frame's row holds it at rest, as the real
    persist layer writes it (server/frameRest.ts), and a read gives the row back. */
@@ -52,14 +53,10 @@ const { changeInstances, createComponentFromHtml, deleteComponent, detachAllInst
   await import('../server/componentActions.ts')
 const { sourceHtml, stampRender } = await import('../server/frameCompose.ts')
 const { forgetKeptReferences, restingHtml, storesCompactly, wakingHtml } = await import('../server/frameRest.ts')
-const { LOST_USE_ATTR, forgetKeptTemplates, lostUsePlaceholder, reviveLostUses } =
-  await import('../server/componentEngine.ts')
+const { forgetKeptTemplates, lostUsePlaceholder, reviveLostUses } = await import('../server/componentEngine.ts')
 const { renderStamp, stampCurrent } = await import('../server/styleVersion.ts')
 const { transaction } = await import('../server/journal.ts')
 const { runOperation, usage } = await import('../server/workBudget.ts')
-const { COMPONENT_ATTR, DETACHED_ATTR, INSTANCE_ATTR, OVERRIDES_ATTR, PART_ATTR } =
-  await import('../shared/components.ts')
-const { ELEMENT_ID_ATTR } = await import('../shared/elementId.ts')
 const { canvasPages } = await import('../shared/pages.ts')
 type ComponentDef = import('../shared/components.ts').ComponentDef
 
@@ -111,7 +108,7 @@ function setup(name = 'at rest') {
 const instanceIds = (source: string, componentId: string) =>
   [
     ...source.matchAll(
-      new RegExp(`${INSTANCE_ATTR}="${componentId}" data-doop-rev="\\d+" ${ELEMENT_ID_ATTR}="([^"]+)"`, 'g'),
+      new RegExp(`${DOOP_ATTR.instance}="${componentId}" data-doop-rev="\\d+" ${DOOP_ATTR.id}="([^"]+)"`, 'g'),
     ),
   ].map((match) => match[1]!)
 
@@ -152,7 +149,7 @@ describe('a frame at rest', () => {
     const button = def(canvas.id, 'Button')
     const card = def(canvas.id, 'Card')
 
-    expect(stored).not.toContain(INSTANCE_ATTR)
+    expect(stored).not.toContain(DOOP_ATTR.instance)
     expect(stored.length).toBeLessThan(html(page.id).length / 2)
     expect(stored).toMatch(new RegExp(`<doop-use component="${button.id}" id="[a-z0-9]+" label="One"></doop-use>`))
     expect(stored).toContain(`<doop-use component="${card.id}"`)
@@ -170,7 +167,9 @@ describe('a frame at rest', () => {
     )
     const button = def(canvas.id, 'Button')
     const [first, second] = instanceIds(html(page.id), button.id)
-    const parts = [...button.template.matchAll(new RegExp(`${PART_ATTR}="([^"]+)"`, 'g'))].map((match) => match[1]!)
+    const parts = [...button.template.matchAll(new RegExp(`${DOOP_ATTR.part}="([^"]+)"`, 'g'))].map(
+      (match) => match[1]!,
+    )
     const [rootPart, labelPart, iconPart] = parts
     changeInstances(
       canvas.id,
@@ -196,9 +195,9 @@ describe('a frame at rest', () => {
       human,
     )
     expect(html(page.id)).toContain('title="mine"')
-    expect(html(page.id)).toContain(OVERRIDES_ATTR)
+    expect(html(page.id)).toContain(DOOP_ATTR.overrides)
     const stored = expectLossless(page.id)
-    expect(stored).not.toContain(INSTANCE_ATTR)
+    expect(stored).not.toContain(DOOP_ATTR.instance)
     expect(stored).toContain(`component="${card.id}"`)
     expect(awake(canvas.id, stored)).toContain('<em>Re</em>written')
     expect(awake(canvas.id, stored)).not.toMatch(new RegExp(`${first}"[^>]*>.*?class="ico"[^<]*<\\/i>.*?${second}`))
@@ -226,12 +225,12 @@ describe('a frame at rest', () => {
     const reordered = html(page.id).replace(/(<h2[^>]*>T<\/h2>)(<div class="body"[\s\S]*?<\/div>)/, '$2$1')
     actions.updateFrame(page.id, { html: reordered }, human)
     const rendered = html(page.id)
-    expect(rendered).toMatch(new RegExp(`${OVERRIDES_ATTR}="[^"]*<doop-use component=`))
+    expect(rendered).toMatch(new RegExp(`${DOOP_ATTR.overrides}="[^"]*<doop-use component=`))
     /* read as stored written out: nothing in it is a reference to expand */
     expect(awake(canvas.id, rendered)).toBe(rendered)
     expect(upToDate(canvas, page.id, rendered)).toBe(rendered)
     const stored = expectLossless(page.id)
-    expect(stored).not.toContain(INSTANCE_ATTR)
+    expect(stored).not.toContain(DOOP_ATTR.instance)
   })
 
   it('keeps element ids stamped inside an instance, where comments and links point', async () => {
@@ -241,10 +240,10 @@ describe('a frame at rest', () => {
     const inNested = await actions.ensureElementId(page.id, 'body > div > button > i', 'Kevin')
     expect(inButton && inNested).toBeTruthy()
     const stored = atRest(page.id)
-    expect(stored).not.toContain(INSTANCE_ATTR)
+    expect(stored).not.toContain(DOOP_ATTR.instance)
     const back = awake(canvas.id, stored)
-    expect(back).toMatch(new RegExp(`<span [^>]*${ELEMENT_ID_ATTR}="${inButton!.id}"[^>]*>A</span>`))
-    expect(back).toMatch(new RegExp(`<i [^>]*${ELEMENT_ID_ATTR}="${inNested!.id}"`))
+    expect(back).toMatch(new RegExp(`<span [^>]*${DOOP_ATTR.id}="${inButton!.id}"[^>]*>A</span>`))
+    expect(back).toMatch(new RegExp(`<i [^>]*${DOOP_ATTR.id}="${inNested!.id}"`))
     /* a stamp is an annotation that passes no reconcile: read back, the instance is what the
        next write of the frame would have made of it (the id held as an override), no more */
     expect(back).toBe(upToDate(canvas, page.id, html(page.id)))
@@ -256,13 +255,13 @@ describe('a frame at rest', () => {
     const card = def(canvas.id, 'Card')
     const button = def(canvas.id, 'Button')
     const main = store.getFrame(card.mainFrameId!)!
-    expect(main.html).toContain(`${COMPONENT_ATTR}="${card.id}"`)
+    expect(main.html).toContain(`${DOOP_ATTR.component}="${card.id}"`)
     const nested = instanceIds(main.html, button.id)[0]!
     const stored = expectLossless(main.id)
     /* the main itself is the component: written out. The Button in it is a reference */
-    expect(stored).toContain(`${COMPONENT_ATTR}="${card.id}"`)
+    expect(stored).toContain(`${DOOP_ATTR.component}="${card.id}"`)
     expect(stored).toMatch(
-      new RegExp(`<doop-use component="${button.id}" ${PART_ATTR}="[a-z]+" id="${nested}" label="Inside">`),
+      new RegExp(`<doop-use component="${button.id}" ${DOOP_ATTR.part}="[a-z]+" id="${nested}" label="Inside">`),
     )
   })
 
@@ -271,9 +270,9 @@ describe('a frame at rest', () => {
     const page = frame('<doop-use component="Button" label="Kept"></doop-use><doop-use component="Button"></doop-use>')
     const [first] = instanceIds(html(page.id), def(canvas.id, 'Button').id)
     changeInstances(canvas.id, page.id, [{ instanceId: first!, detach: true }], human)
-    expect(html(page.id)).toContain(DETACHED_ATTR)
+    expect(html(page.id)).toContain(DOOP_ATTR.detachedFrom)
     const stored = expectLossless(page.id)
-    expect(stored).toContain(DETACHED_ATTR)
+    expect(stored).toContain(DOOP_ATTR.detachedFrom)
     expect(stored).toContain('>Kept</span>')
   })
 
@@ -302,7 +301,7 @@ describe('a frame at rest', () => {
       const cardReference = /<doop-use component="[^"]+" id="[^"]+"><\/doop-use>(?=\s*<\/body>)/.exec(storedBefore)
       return cardReference![0]
     })
-    expect(mixed).toContain(INSTANCE_ATTR)
+    expect(mixed).toContain(DOOP_ATTR.instance)
     expect(mixed).toContain('<doop-use')
     expect(awake(canvas.id, mixed)).toBe(expected)
   })
@@ -366,7 +365,9 @@ describe('the round trip, for frames made at random through the real write paths
     for (const page of frames) {
       const button = def(canvas.id, 'Button')
       const ids = instanceIds(html(page.id), button.id)
-      const parts = [...button.template.matchAll(new RegExp(`${PART_ATTR}="([^"]+)"`, 'g'))].map((match) => match[1]!)
+      const parts = [...button.template.matchAll(new RegExp(`${DOOP_ATTR.part}="([^"]+)"`, 'g'))].map(
+        (match) => match[1]!,
+      )
       for (const instanceId of ids) {
         const roll = next()
         if (roll < 0.25) changeInstances(canvas.id, page.id, [{ instanceId, props: { label: pick(words) } }], human)
@@ -439,11 +440,11 @@ describe('a definition that is damaged or gone', () => {
     expect(restingHtml(rendered, all, { stored: (each) => each.name !== 'Button' })).toBe(rendered)
     const onlyButton = restingHtml(rendered, all, { stored: (each) => each.name !== 'Card' })
     expect(onlyButton).toContain(`<doop-use component="${button.id}"`)
-    expect(onlyButton).toContain(`${INSTANCE_ATTR}="${def(canvas.id, 'Card').id}"`)
+    expect(onlyButton).toContain(`${DOOP_ATTR.instance}="${def(canvas.id, 'Card').id}"`)
     /* no element id: read back it would get a new one, and whatever named the old one lose it */
     forgetKeptReferences()
-    const anonymous = rendered.replace(new RegExp(` ${ELEMENT_ID_ATTR}="[^"]+"`), '')
-    expect(restingHtml(anonymous, all).split(INSTANCE_ATTR).length).toBe(2)
+    const anonymous = rendered.replace(new RegExp(` ${DOOP_ATTR.id}="[^"]+"`), '')
+    expect(restingHtml(anonymous, all).split(DOOP_ATTR.instance).length).toBe(2)
     /* deleted: its instances keep their markup byte for byte, at rest too. The Card built
        from it keeps rendering as it did, so the Card's instance is still a reference */
     deleteComponent(canvas.id, 'Button', human)
@@ -465,7 +466,7 @@ describe('a definition that is damaged or gone', () => {
     const broken = wakingHtml(stored, without(canvas, 'Button'), 'canvas c frame f', report)
     expect(report.lost).toBe(1)
     expect(logged.mock.calls.join('\n')).toContain('could not be rendered')
-    expect(broken).toContain(LOST_USE_ATTR)
+    expect(broken).toContain(DOOP_ATTR.lostUse)
     expect(broken).toContain('Missing component')
     expect(broken).toContain('<p>before</p>')
     expect(broken).not.toContain('<doop-use')
@@ -474,7 +475,10 @@ describe('a definition that is damaged or gone', () => {
     /* saved while broken, by the server or after a browser sent the document back: the row
        holds the reference again, never the placeholder and never nothing */
     expect(restingHtml(broken, without(canvas, 'Button'))).toBe(stored)
-    const roundTripped = broken.replace(`<div ${LOST_USE_ATTR}=`, `<div data-doop-id="abc123" ${LOST_USE_ATTR}=`)
+    const roundTripped = broken.replace(
+      `<div ${DOOP_ATTR.lostUse}=`,
+      `<div data-doop-id="abc123" ${DOOP_ATTR.lostUse}=`,
+    )
     expect(restingHtml(roundTripped, without(canvas, 'Button'))).toContain(reference)
     stubEnv('DOOP_COMPACT_FRAME_STORAGE', 'false')
     expect(awake(canvas.id, restingHtml(broken, without(canvas, 'Button')))).toBe(html(page.id))
@@ -503,13 +507,13 @@ describe('a definition that is damaged or gone', () => {
     expect(report).toEqual({ lost: 0, revived: [button.id] })
     expect(logged.mock.calls.join('\n')).toContain('has lost its markup')
     expect(back).toContain('>Kept</span>')
-    expect(back).toContain(`${INSTANCE_ATTR}="${button.id}"`)
+    expect(back).toContain(`${DOOP_ATTR.instance}="${button.id}"`)
     /* written out from then on: a hollow component's instance is never a reference */
     expect(restingHtml(back, hollowed(button.history))).toBe(back)
 
     /* nothing kept to render from: the placeholder */
     const lost = wakingHtml(stored, hollowed([]), 'canvas c frame f')
-    expect(lost).toContain(LOST_USE_ATTR)
+    expect(lost).toContain(DOOP_ATTR.lostUse)
     expect(restingHtml(lost, hollowed([]))).toBe(stored)
   })
 
@@ -528,8 +532,8 @@ describe('a definition that is damaged or gone', () => {
     const stored = atRest(page.id)
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const broken = wakingHtml(stored, without(canvas, 'Button'), 'canvas c frame f')
-    expect(broken).toContain(LOST_USE_ATTR)
-    expect(broken).not.toContain(INSTANCE_ATTR)
+    expect(broken).toContain(DOOP_ATTR.lostUse)
+    expect(broken).not.toContain(DOOP_ATTR.instance)
     expect(restingHtml(broken, without(canvas, 'Button'))).toBe(stored)
     expect(awake(canvas.id, broken)).toBe(html(page.id))
     /* a reference lost inside slot content is kept there, and the instance around it renders */
@@ -538,8 +542,8 @@ describe('a definition that is damaged or gone', () => {
       `<p>slot</p>${lostUsePlaceholder('<doop-use component="Gone"></doop-use>', 'Gone')}`,
     )
     const back = awake(canvas.id, inSlot)
-    expect(back).toContain(`${INSTANCE_ATTR}="${def(canvas.id, 'Card').id}"`)
-    expect(back).toContain(LOST_USE_ATTR)
+    expect(back).toContain(`${DOOP_ATTR.instance}="${def(canvas.id, 'Card').id}"`)
+    expect(back).toContain(DOOP_ATTR.lostUse)
     expect(reviveLostUses(restingHtml(back, defsOf(canvas.id)))).toContain('<doop-use component="Gone"></doop-use>')
   })
 })
@@ -586,12 +590,12 @@ describe('what reading and storing cost', () => {
     unstubAllEnvs()
     /* the page is read, the frame's reference kept as a placeholder, and nothing is stored for it */
     expect(logged.mock.calls.join('\n')).toContain('reading it failed')
-    expect(html(page.id)).toContain(LOST_USE_ATTR)
+    expect(html(page.id)).toContain(DOOP_ATTR.lostUse)
     expect(rows.frames.get(page.id)).toBe(row)
     expect(restingHtml(html(page.id), defsOf(canvas.id))).toBe(row)
     store.evictIdle(0, Date.now() + 1)
     await store.load(canvas.id)
-    expect(html(page.id)).toContain(INSTANCE_ATTR)
+    expect(html(page.id)).toContain(DOOP_ATTR.instance)
   })
 })
 
@@ -673,7 +677,7 @@ describe('a main that changes its markup', () => {
     const { canvas, frame } = setup()
     const page = frame('<doop-use component="Button" label="A"></doop-use>')
     /* without an element id the instance is not a reference at rest */
-    const anonymous = html(page.id).replace(new RegExp(` ${ELEMENT_ID_ATTR}="[^"]+"`), '')
+    const anonymous = html(page.id).replace(new RegExp(` ${DOOP_ATTR.id}="[^"]+"`), '')
     store.updateFrame({ kind: 'system' }, page.id, { html: anonymous }, 'Kevin', { annotation: true })
     await propagation.whenIdle()
     const before = store.getFrame(page.id)!.updatedAt
@@ -697,7 +701,7 @@ describe('a main that changes its markup', () => {
     expect(rows.saved).toContain(open.id)
     expect(rows.saved).not.toContain(closed.id)
     expect(store.getFrame(open.id)!.updatedAt).toBeGreaterThan(before)
-    expect(rows.frames.get(open.id)).toContain(INSTANCE_ATTR)
+    expect(rows.frames.get(open.id)).toContain(DOOP_ATTR.instance)
     /* the frame that was not in memory was stored written out, at the old markup: read, it is current */
     expect(rows.frames.get(closed.id)).not.toContain('btn fresh')
     await store.loadPages(canvas.id, [second.id])
@@ -717,8 +721,8 @@ describe('a main that changes its markup', () => {
     await propagation.whenIdle()
     expect(rows.saved).toEqual(expect.arrayContaining([open.id, closed.id]))
     for (const id of [open.id, closed.id]) {
-      expect(html(id)).toContain(DETACHED_ATTR)
-      expect(rows.frames.get(id)).toContain(DETACHED_ATTR)
+      expect(html(id)).toContain(DOOP_ATTR.detachedFrom)
+      expect(rows.frames.get(id)).toContain(DOOP_ATTR.detachedFrom)
       expect(rows.frames.get(id)).not.toContain('<doop-use')
     }
     release()
@@ -739,7 +743,7 @@ describe('what a review of compact storage found', () => {
     const rendered = html(page.id)
     const card = def(canvas.id, 'Card')
     const chip = def(canvas.id, 'Chip')
-    expect(rendered).toContain(`${INSTANCE_ATTR}="${chip.id}"`)
+    expect(rendered).toContain(`${DOOP_ATTR.instance}="${chip.id}"`)
     forgetKeptReferences()
     const waiting = restingHtml(rendered, defsOf(canvas.id), { stored: (each) => each.name !== 'Chip' })
     expect(waiting).not.toContain(`<doop-use component="${card.id}"`)
@@ -812,13 +816,13 @@ describe('what a review of compact storage found', () => {
     const all = canvas.components!
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const broken = wakingHtml(atRest(page.id), without(canvas, 'Button'), 'canvas c frame f')
-    expect(broken).toContain(LOST_USE_ATTR)
+    expect(broken).toContain(DOOP_ATTR.lostUse)
     /* the Card is there, the Button its template nests is not: a write leaves the placeholder
        alone, where rendering the rest would record the Button as hidden for good */
     canvas.components = without(canvas, 'Button')
     const written = transaction(() => prepareFrameHtml(canvas, page.id, broken, 'Tester', broken).html)
     canvas.components = all
-    expect(written).toContain(LOST_USE_ATTR)
+    expect(written).toContain(DOOP_ATTR.lostUse)
     expect(written).not.toContain('hidden')
     /* repaired: the same document renders whole on its next write */
     const repaired = transaction(() => prepareFrameHtml(canvas, page.id, written, 'Tester', written).html)
@@ -839,7 +843,7 @@ describe('what a review of compact storage found', () => {
   it('still expands a reference that follows text a stray `<` and an apostrophe make look like an open tag', () => {
     const { frame } = setup('stray tag')
     const page = frame(`<pre>if (a<b) print('don't')</pre><doop-use component="Button" label="After"></doop-use>`)
-    expect(html(page.id)).toContain(INSTANCE_ATTR)
+    expect(html(page.id)).toContain(DOOP_ATTR.instance)
     expect(html(page.id)).not.toContain('<doop-use')
     expectLossless(page.id)
   })

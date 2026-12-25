@@ -18,6 +18,7 @@ function evaluate(expr: string, name: string, event: Record<string, unknown>): u
     .replace(/github\.event((?:\.[a-z_]+)+)/g, (_m, p: string) => `event${p.replace(/\./g, '?.')}`)
     .replace(/==/g, '===')
     .replace(/!===/g, '!==')
+  // oxlint-disable-next-line typescript/no-implied-eval -- evaluates the workflow's own ${{ }} expression to test it
   return new Function('name', 'event', `return (${js})`)(name, event)
 }
 const jobBody = (wf: string, job: string) =>

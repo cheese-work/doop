@@ -529,6 +529,14 @@ export const githubConnections = pgTable(
   (t) => [index('github_connections_canvas_idx').on(t.canvasId)],
 )
 
+/** One person's remembered GitHub sign-in (server/githubLogin.ts). */
+export const githubLogins = pgTable('github_logins', {
+  userId: text('user_id').primaryKey(),
+  accessToken: sealedText('access_token').notNull(),
+  refreshToken: sealedText('refresh_token'),
+  expiresAt: bigint('expires_at', { mode: 'number' }),
+})
+
 export const tasks = pgTable(
   'tasks',
   {
@@ -1297,6 +1305,11 @@ export const webhooks = pgTable(
     lastError: text('last_error'),
     /** consecutive failed deliveries; the hook pauses itself past a ceiling */
     failures: integer('failures').notNull().default(0),
+    /** null = every canvas the owner can reach (made in Settings); set = only
+     *  this canvas's events (every hook an agent makes over MCP) */
+    canvasId: text('canvas_id'),
+    /** the agent_name of the MCP agent that made it; null when a person did */
+    createdByAgent: text('created_by_agent'),
   },
   (t) => [index('webhooks_user_idx').on(t.userId)],
 )

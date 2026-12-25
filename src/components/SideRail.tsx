@@ -12,6 +12,7 @@ import {
   CommentIcon,
   GearIcon,
   HelpIcon,
+  HistoryIcon,
   MegaphoneIcon,
   PulseIcon,
   SlidersIcon,
@@ -130,6 +131,11 @@ export function SideRail({
                 <BookOpenIcon /> {t('canvas.docs')}
               </a>
             </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <a href="/changelog" target="_blank" rel="noopener noreferrer">
+                <HistoryIcon /> {t('changelog.title')}
+              </a>
+            </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => openSupportChat()}>
               <CommentIcon /> {t('canvas.contactSupport')}
             </DropdownMenuItem>
@@ -168,7 +174,7 @@ export function SideRail({
  *  agent works or a message waits. Someone who cannot edit gets comments
  *  only: the agents, the activity feed and memory are the editors' tools. The desktop island stacks them; on phones
  *  they run along the top-right corner as their own island. */
-export function PanelTabButtons({
+function PanelTabButtons({
   onOpen,
   tooltipSide = 'left',
 }: {

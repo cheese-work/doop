@@ -10,7 +10,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
-import type { Frame } from '../../shared/types'
+import type { ElementComment, Frame } from '../../shared/types'
 import type { WireComponentDef } from '../../shared/components'
 import { canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
 import {
@@ -81,6 +81,7 @@ import {
 import { TokensSection } from './TokensPanel'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
+import { Pressable } from './ui/pressable'
 import { Tooltip } from './ui/tooltip'
 import { Toolbar, ToolbarControl } from './ui/toolbar'
 import { ContextMenu, ContextMenuTrigger } from './ui/context-menu'
@@ -107,6 +108,7 @@ import { libraryAttention, useLibraryStatus } from '../lib/library'
 import { Dot } from './ui/dot'
 import { FrameKindIcon, useFrameKind } from './FrameKindIcon'
 import { MountComponentList } from './MountComponents'
+import { wiredNodeIds } from '../lib/mountLibrary'
 import { RepoBinding } from './RepoBinding'
 import {
   findMountNode,
@@ -119,9 +121,9 @@ import {
 /* the tree indents 16px per level; frame rows sit at depth 0 */
 const INDENT = 16
 
-const sectionBtn = 'size-5 rounded-[5px] text-ink-faint hover:bg-paper-deep hover:text-ink'
+const sectionBtn = 'size-5 rounded-tag text-ink-faint hover:bg-paper-deep hover:text-ink'
 const editorChip =
-  'inline-flex h-4 flex-none items-center gap-[3px] rounded-full px-1.5 text-[10px] font-medium leading-none text-white'
+  'inline-flex h-4 flex-none items-center gap-[3px] rounded-full px-1.5 text-micro font-medium leading-none text-white'
 
 function rowKey(frameId: string, selector: string) {
   return `${frameId}|${selector}`
@@ -229,6 +231,7 @@ function visibleRows(
   expanded: Set<string>,
   externalRendererFramesById: Record<string, ExternalRendererFrameState>,
   mountFrames: Record<string, MountFrameState>,
+  comments: readonly ElementComment[],
 ): VisibleRow[] {
   const rows: VisibleRow[] = []
   for (const frame of [...frames].reverse()) {
@@ -237,7 +240,7 @@ function visibleRows(
     const baseTree = externalFrame
       ? externalRendererLayerNodes(externalFrame)
       : mount
-        ? mountLayerNodes(mount.nodes)
+        ? mountLayerNodes(mount.nodes, wiredNodeIds(mount.wiring, comments))
         : frameTree(frame)
     const tree = query ? filterLayers(baseTree, query) : null
     if (query && !frame.name.toLowerCase().includes(query) && tree?.length === 0) continue
@@ -311,6 +314,7 @@ export function LayersPanel({
   const frames = useMemo(() => pageCanvas?.frames ?? [], [pageCanvas])
   const externalRendererFramesById = useStore((s) => s.externalRendererFramesById)
   const mountFrames = useStore((s) => s.mountFrames)
+  const comments = useStore((s) => s.comments)
   const selectedId = useStore((s) => s.selectedId)
   const selectedIds = useStore((s) => s.selectedIds)
   const selectedElement = useStore((s) => s.selectedElement)
@@ -390,8 +394,8 @@ export function LayersPanel({
 
   const q = query.trim().toLowerCase()
   const rows = useMemo(
-    () => visibleRows(frames, q, expanded, externalRendererFramesById, mountFrames),
-    [frames, q, expanded, externalRendererFramesById, mountFrames],
+    () => visibleRows(frames, q, expanded, externalRendererFramesById, mountFrames, comments),
+    [frames, q, expanded, externalRendererFramesById, mountFrames, comments],
   )
   useEffect(() => {
     rowsRef.current = rows
@@ -872,7 +876,7 @@ export function LayersPanel({
               <Button
                 variant="bare"
                 size="icon-sm"
-                className="size-7 shrink-0 rounded-[7px] text-ink-faint hover:bg-paper-deep hover:text-ink"
+                className="size-7 shrink-0 rounded-row text-ink-faint hover:bg-paper-deep hover:text-ink"
                 aria-label={t('panels.layersCollapsePanel')}
                 onClick={() => setLayersOpen(false)}
               >
@@ -952,10 +956,10 @@ export function LayersPanel({
             }}
           >
             {frames.length === 0 && (
-              <div className="px-3 py-6 text-center text-[12px] text-ink-faint">{t('panels.layersEmpty')}</div>
+              <div className="px-3 py-6 text-center text-label text-ink-faint">{t('panels.layersEmpty')}</div>
             )}
             {frames.length > 0 && rows.length === 0 && (
-              <div className="px-3 py-6 text-center text-[12px] text-ink-faint">
+              <div className="px-3 py-6 text-center text-label text-ink-faint">
                 {t('panels.layersNoMatch', { query: query.trim() })}
               </div>
             )}
@@ -1224,7 +1228,7 @@ function FrameRow({
           drop is drawn as one line between the row and the caption, at the
           indent the layer will take */}
       {row.empty && (
-        <div data-row-key={row.key} className="relative rounded-[7px] py-1 pl-[46px] text-[11px] text-ink-faint">
+        <div data-row-key={row.key} className="relative rounded-row py-1 pl-[46px] text-caption text-ink-faint">
           {drop === 'inside' && (
             <span
               aria-hidden
@@ -1462,7 +1466,7 @@ function Row({
       role="treeitem"
       aria-selected={selected}
       className={cn(
-        'group relative flex h-7 cursor-default select-none items-center gap-[5px] whitespace-nowrap rounded-[7px] pr-1.5 text-[12px] text-ink-soft hover:bg-sub',
+        'group relative flex h-7 cursor-default select-none items-center gap-[5px] whitespace-nowrap rounded-row pr-1.5 text-label text-ink-soft hover:bg-sub',
         selected && 'bg-paper-deep font-medium text-ink hover:bg-paper-deep [&_[data-icon]]:text-ink',
         /* room under the floating eye and lock, the strip's whole width, so
            neither the name nor a trailing badge runs beneath them: the strip
@@ -1529,7 +1533,7 @@ function Row({
       )}
       {/* the class or id that names the element, as a quiet right-hand tag */}
       {detail && (
-        <span className="min-w-0 max-w-[45%] flex-none truncate text-[11px] font-normal text-ink-faint group-hover:hidden">
+        <span className="min-w-0 max-w-[45%] flex-none truncate text-caption font-normal text-ink-faint group-hover:hidden">
           {detail.replace(/^\./, '')}
         </span>
       )}
@@ -1543,7 +1547,7 @@ function Row({
         <span
           className={cn(
             /* 56px: 8 + 20 + 2 + 20 + 6, the row's reserved padding above */
-            'absolute top-0 right-0 flex h-full flex-none items-center gap-0.5 rounded-r-[7px] bg-inherit pr-1.5 pl-2',
+            'absolute top-0 right-0 flex h-full flex-none items-center gap-0.5 rounded-r-row bg-inherit pr-1.5 pl-2',
             !hidden && !locked && 'invisible group-focus-within:visible group-hover:visible',
           )}
         >
@@ -1590,12 +1594,13 @@ function RowToggle({
 }) {
   /* no tooltip: the icon says it, and a bubble on every row-end hover is noise */
   return (
-    <button
-      type="button"
+    <Pressable
+      layout="inline"
+      focus="ring"
       aria-label={label}
       aria-pressed={on}
       className={cn(
-        'grid size-5 flex-none place-items-center rounded-[5px] text-ink-faint opacity-0 hover:bg-ink/10 hover:text-ink focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100',
+        'grid size-5 flex-none place-items-center rounded-tag text-ink-faint opacity-0 hover:bg-ink/10 hover:text-ink focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100',
         on && 'opacity-100',
         selected && 'text-ink-soft',
       )}
@@ -1610,7 +1615,7 @@ function RowToggle({
       }}
     >
       {icon}
-    </button>
+    </Pressable>
   )
 }
 

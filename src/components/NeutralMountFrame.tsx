@@ -1,6 +1,8 @@
+import { subscribeWokenMounts, wokenMounts } from '../lib/mountWake'
 import {
   useCallback,
   useEffect,
+  useInsertionEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -10,7 +12,9 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { useStore } from '../lib/store'
+import { useWiring } from '../lib/mountLibrary'
 import {
+  canSwitchMountScreen,
   cancelMountInlineTextEdit,
   commitMountInlineTextEdit,
   computeCanvasScaleCompensation,
@@ -25,8 +29,8 @@ import {
   sendToMount,
   setMountOffStage,
   setMountViewportCrop,
+  switchMountScreen,
   updateMountInlineTextEdit,
-  type MountBadge,
   type MountBounds,
   type MountInlineEdit,
   type MountNode,
@@ -43,13 +47,28 @@ import {
   probePreview,
   withBuildId,
 } from '../lib/mountBuild'
-import { getMountSnapshotUrl, markMountMissing, mountRevOf, setMountSnapshot } from '../lib/mountKeepAlive'
-import { MAX_MOUNT_IFRAMES } from '../lib/frameCulling'
+import {
+  dropParkedMountPages,
+  mountBuildsRead,
+  makeRoomForMountPage,
+  parkMountPage,
+  takeMountPage,
+} from '../lib/mountPagePool'
+import {
+  getMountSnapshotUrl,
+  markMountMissing,
+  mountRevOf,
+  setMountSnapshot,
+  type MountMissing,
+} from '../lib/mountKeepAlive'
+import { MAX_LIVE_MOUNTS } from '../lib/frameCulling'
 import { cn } from '@/lib/utils'
 import { useT } from '../lib/i18n'
+import { authClient } from '../lib/auth'
 import { MOUNT_LOADING, mountLoadPhase, type MountLoadPhase } from '../lib/mountLoading'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
+import { useMountDprReload } from './useMountDprReload'
 
 /* the canvas's selection blue, shared with the frame's own hover and selection outlines */
 const SELECT_BLUE = '#3c82f6'
@@ -584,6 +603,15 @@ function releaseColdMountSlot(key: string) {
   window.setTimeout(pumpColdMountQueue, delay)
 }
 
+function applyStyle(el: HTMLElement, was: CSSProperties, now: CSSProperties) {
+  const [before, after] = [was, now] as Record<string, unknown>[]
+  for (const key of Object.keys({ ...was, ...now })) {
+    const v = after![key]
+    if (v !== before![key])
+      Object.assign(el.style, { [key]: typeof v === 'number' && key !== 'zoom' ? `${v}px` : (v ?? '') })
+  }
+}
+
 /** Actively drop WebGL contexts and clear iframe document on unmount so WebKit reclaims GPU/Wasm memory immediately. */
 function releaseMountIframe(el: HTMLIFrameElement | null) {
   if (!el) return
@@ -744,39 +772,74 @@ function MountLoading({
   )
 }
 
-/** Shown in place of the iframe when the host has no build for the mount, so the canvas never shows raw `{"error":"not_found"}`. */
-function MountNotPublished({ url }: { url: string }) {
+/** A refused preview (RC-445): a guest gets the sign-in form, a lapsed session a reload that asks for it. */
+export function MountSignIn() {
+  const t = useT()
+  return (
+    <Button
+      size="sm"
+      className="pointer-events-auto mt-1"
+      /* a press on Sign in is not a press on the frame: it neither selects nor starts a drag */
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation()
+        void authClient.getSession().then(({ data }) => {
+          if (data) location.reload()
+          else useStore.getState().setSignInRequired(true)
+        })
+      }}
+    >
+      {t('auth.signIn')}
+    </Button>
+  )
+}
+
+type PreviewError = Extract<MountMissing, 'unpublished' | 'signin' | 'timeout'>
+
+/** Shown in place of the iframe when the preview is an error, so the canvas never shows raw `{"error":"not_found"}`. */
+function MountPreviewError({ url, why }: { url: string; why: PreviewError }) {
+  const t = useT()
+  const target = describeMount(url)
   return (
     <div
       data-testid="mount-not-published"
       role="alert"
       className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-sub p-4 text-center text-caption text-ink-soft"
     >
-      <p className="font-medium text-ink">Preview not published yet for {describeMount(url)}</p>
-      <p>Check the CI build, or choose another published screen.</p>
+      <p className="font-medium text-ink">
+        {why === 'signin'
+          ? t('preview.signInToSee')
+          : why === 'unpublished'
+            ? t('preview.notPublished', { target })
+            : t('preview.notLoaded', { target })}
+      </p>
+      {why === 'signin' ? <MountSignIn /> : <p>{t('preview.notPublishedHint')}</p>}
     </div>
   )
 }
 
 /**
- * Whether the preview itself is an error (CHE-13350): its url is asked once per frame url and build revision (a 404/410
- * of any type, or a JSON/plain-text body), and the iframe's load reports a JSON/plain-text document too (`latch`). The
- * latch is keyed by url and revision, so a manual refresh or a new build tries the frame again; while it holds the
- * preview is asked every poll interval and the latch clears once it answers a page. `meta.json` plays no part: a legacy
- * HTML-only mount has none and still works. An unreachable host never latches.
+ * Whether the preview itself is an error (CHE-13350): its url is asked once per frame url and build revision (a 401/403,
+ * a 404/410 of any type, or a JSON/plain-text body), and the iframe's load reports a JSON/plain-text document too
+ * (`latch`; it has no status, so it reads "did not load" until the probe says why). The latch is keyed by url and
+ * revision, so a manual refresh or a new build tries the frame again; while it holds the preview is asked every poll
+ * interval and the latch clears once it answers a page. `meta.json` plays no part: a legacy HTML-only mount has none and
+ * still works. An unreachable host never latches.
  */
 function usePreviewError(url: string, rev: string, buildId: string | null, enabled: boolean) {
   const key = `${url}|${rev}`
-  const [latched, setLatched] = useState<string | null>(null)
-  const failed = latched === key
+  const [latched, setLatched] = useState<{ key: string; why: PreviewError } | null>(null)
+  const why = latched?.key === key ? latched.why : null
+  const failed = why !== null
   useEffect(() => {
     if (!enabled) return
     const ctl = new AbortController()
     const ask = () =>
       void probePreview(withBuildId(url, buildId), fetch, ctl.signal).then((state) => {
-        if (ctl.signal.aborted) return
-        if (state === 'missing') setLatched(key)
-        else if (state === 'serves') setLatched((cur) => (cur === key ? null : cur))
+        if (ctl.signal.aborted || state === 'unknown') return
+        if (state === 'serves') return setLatched((cur) => (cur?.key === key ? null : cur))
+        const next = state === 'auth' ? 'signin' : 'unpublished'
+        setLatched((cur) => (cur?.key === key && cur.why === next ? cur : { key, why: next }))
       })
     ask()
     const timer = failed ? window.setInterval(ask, MOUNT_BUILD_POLL_MS) : 0
@@ -785,7 +848,7 @@ function usePreviewError(url: string, rev: string, buildId: string | null, enabl
       window.clearInterval(timer)
     }
   }, [enabled, key, url, buildId, failed])
-  return { failed, latch: () => setLatched(key) }
+  return { why, latch: () => setLatched((cur) => (cur?.key === key ? cur : { key, why: 'timeout' })) }
 }
 
 /** Keep the store's mount entry in step with the frame's HTML: created synchronously in layout so fast cached iframes never drop mount:ready/mount:tree on canvas switch. */
@@ -805,8 +868,8 @@ export function useMountDetection(frameId: string, html: string): string | null 
   return url
 }
 
-/** Every mount culling keeps (frameCulling: live, picture boots, focus), so none is left without its live page */
-export const MAX_DESKTOP_LIVE_MOUNTS = MAX_MOUNT_IFRAMES
+/** The same budget culling gives out, so hidden frames and other pages' kept pages count against it too (RC-301) */
+export const MAX_DESKTOP_LIVE_MOUNTS = MAX_LIVE_MOUNTS
 const desktopLiveSlots = new Map<string, number>()
 const desktopLiveListeners = new Set<() => void>()
 let desktopLiveSeq = 0
@@ -862,11 +925,13 @@ export function acquireDesktopLiveSlot(
     if (changed) notifyDesktopLiveSlots()
     return true
   }
+  /* the focused frame's page is never the one let go */
+  const focusedKey = `${useStore.getState().selectedId}|`
   while (allowEvict && desktopLiveSlots.size >= MAX_DESKTOP_LIVE_MOUNTS) {
     let oldestKey: string | null = null
     let oldestSeq = Infinity
     for (const [k, seq] of desktopLiveSlots) {
-      if (pinnedKeys?.has(k)) continue
+      if (pinnedKeys?.has(k) || k.startsWith(focusedKey)) continue
       if (seq < oldestSeq) {
         oldestSeq = seq
         oldestKey = k
@@ -955,13 +1020,19 @@ function useMountBuildRefresh(
     async (signal?: AbortSignal): Promise<boolean> => {
       if (!metaUrl) return false
       const id = await fetchBuildId(metaUrl, fetch, signal)
-      if (!id || signal?.aborted || id === seen.current) return false
-      const advanced = seen.current !== null
+      if (!id || signal?.aborted) return false
+      const el = iframe.current // may be a kept page (RC-447), on an older build than this frame last saw
+      const baseline = el?.getAttribute('data-mount-build') ?? seen.current
       seen.current = id
+      mountBuildsRead.set(metaUrl, id)
+      if (id === baseline) return false
+      const advanced = baseline !== null
+      if (advanced) el?.setAttribute('data-mount-build', id) // it reloads now, after this read
       if (advanced) resetMountForReload(frameId, { buildId: id })
+      if (advanced) dropParkedMountPages() // the ones booted before the publish carry no `v`
       return advanced
     },
-    [metaUrl, frameId],
+    [metaUrl, frameId, iframe],
   )
   useEffect(() => {
     seen.current = null
@@ -986,12 +1057,13 @@ function useMountBuildRefresh(
   useEffect(() => {
     if (!enabled || reloadNonce === handledNonce.current) return
     handledNonce.current = reloadNonce
+    dropParkedMountPages()
     void check().then((advanced) => {
       const el = iframe.current
       if (advanced || !el) return
       /* the build did not move (or there is no meta.json): reload the page as it is */
       resetMountForReload(frameId)
-      el.setAttribute('src', el.getAttribute('src') ?? url)
+      el.setAttribute('src', withBuildId(url, useStore.getState().mountFrames[frameId]?.buildId ?? null))
     })
   }, [enabled, reloadNonce, check, frameId, iframe, url])
 }
@@ -1326,6 +1398,8 @@ export function NeutralMountFrame({
   }, [needsColdSlot, cacheKey])
   const coldSlotGranted = needsColdSlot && coldSlotKey === cacheKey
 
+  /* an export waiting on this frame asks for a slot again */
+  const woken = useSyncExternalStore(subscribeWokenMounts, () => wokenMounts().has(frameId))
   /* On desktop, keep up to MAX_DESKTOP_LIVE_MOUNTS frames live continuously across Select/Unselect and V <-> H
      switches without EVER unmounting the iframe (no flicker, no animation reset, no Pause loss, no 16-frame boot spike).
      On constrained iOS WebKit, keep the strict OOM cap (live only for the selected frame in Hand/Interact mode). */
@@ -1334,7 +1408,7 @@ export function NeutralMountFrame({
     /* culling already keeps only the nearest mounts: one off the stage keeps its live page, paused (offStage above),
        so nothing re-boots when it comes back (RC-290) */
     register && !isHidden && !constrainedWebKit,
-    selected,
+    selected || woken,
   )
   /* on desktop the live-slot budget is the only way to a live page, for a selected frame too (RC-290) */
   const keepLiveIframe =
@@ -1372,8 +1446,9 @@ export function NeutralMountFrame({
   }, [register, selected, selectedNodeId, keepLiveIframe, ready, interact, frameId])
   const iframeElRef = useRef<HTMLIFrameElement | null>(null)
   useMountBuildRefresh(frameId, url, register, iframeElRef)
+  useMountDprReload(frameId, url, register, iframeElRef)
   /* the iframe loaded a JSON/plain-text error body instead of a page: show the card, never that body */
-  const { failed: notPublished, latch: latchPreviewError } = usePreviewError(
+  const { why: previewError, latch: latchPreviewError } = usePreviewError(
     url,
     rev,
     buildId,
@@ -1381,21 +1456,82 @@ export function NeutralMountFrame({
   )
   /* RC-290: a frame with no build says so wherever it is culled, and culling stops booting it for a picture */
   useEffect(() => {
-    if (register && notPublished) markMountMissing(frameId, 'unpublished')
-  }, [register, notPublished, frameId])
+    if (register && previewError) markMountMissing(frameId, previewError)
+  }, [register, previewError, frameId])
   const markTimeout = useCallback(() => markMountMissing(frameId, 'timeout'), [frameId])
-  const ref = useCallback(
-    (el: HTMLIFrameElement | null) => {
-      if (iframeElRef.current && iframeElRef.current !== el) {
-        releaseMountIframe(iframeElRef.current)
+  const handlers = useRef({ onLoad, latchPreviewError })
+  useEffect(() => void (handlers.current = { onLoad, latchPreviewError }), [onLoad, latchPreviewError])
+  const loadedSrc = useRef('')
+  const appliedStyle = useRef<CSSProperties>({})
+  const unlisten = useRef<() => void>(() => {})
+  /* The iframe is made here, not by React, so it can be kept for another screen (RC-447, src/lib/mountPagePool.ts) */
+  const hostRef = useCallback(
+    (host: HTMLDivElement | null) => {
+      const prev = iframeElRef.current
+      if (prev) {
+        iframeElRef.current = null
+        unlisten.current()
+        const win = prev.contentWindow
+        const keep = register && canSwitchMountScreen(win)
+        if (keep) {
+          sendToMount(frameId, { type: 'host:setPlayback', paused: true })
+          prev.removeAttribute('data-mount-frame')
+        }
+        if (!keep || !parkMountPage(prev, releaseMountIframe)) {
+          releaseMountIframe(prev)
+          prev.remove()
+        }
+        if (register) {
+          registerMountWindow(frameId, null)
+          useStore.getState().patchMountFrame(frameId, { ready: false })
+        }
       }
+      if (!host) return
+      const buildId = useStore.getState().mountFrames[frameId]?.buildId ?? null
+      const src = withBuildId(url, buildId)
+      const taken = register ? takeMountPage(src, host) : null
+      const el = taken ?? document.createElement('iframe')
       iframeElRef.current = el
-      if (register) {
-        registerMountWindow(frameId, el?.contentWindow ?? null)
-        useStore.getState().patchMountFrame(frameId, { ready: false })
+      appliedStyle.current = {}
+      loadedSrc.current = withBuildId(url, buildId)
+      const load = () => {
+        el.style.visibility = ''
+        /* a page taken over that reloads on its own boots the screen it was first loaded with: load this frame's */
+        const want = loadedSrc.current
+        if (el.getAttribute('src') !== want) return el.setAttribute('src', want)
+        if (mountDocumentIsError(el.contentDocument)) return handlers.current.latchPreviewError()
+        if (register) {
+          registerMountWindow(frameId, el.contentWindow)
+          sendToMount(frameId, { type: 'host:requestTree' })
+        }
+        handlers.current.onLoad?.()
       }
+      el.addEventListener('load', load)
+      unlisten.current = () => el.removeEventListener('load', load)
+      el.dataset.mountFrame = frameId
+      if (!taken) {
+        makeRoomForMountPage()
+        el.dataset.mountPage = ''
+        const read = mountBuildsRead.get(mountMetaUrl(url) ?? '')
+        if (read) el.dataset.mountBuild = read
+        el.dataset.testid = 'neutral-extension-mount'
+        el.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms')
+        el.setAttribute('src', src)
+        host.appendChild(el)
+        if (register) {
+          registerMountWindow(frameId, el.contentWindow)
+          useStore.getState().patchMountFrame(frameId, { ready: false })
+        }
+        return
+      }
+      el.style.visibility = 'hidden' // until it has drawn this screen: the frame's picture stays in view
+      const screen = new URL(url, window.location.origin).searchParams.get('screen')!
+      switchMountScreen(frameId, el.contentWindow!, screen, (drawn) => {
+        el.style.visibility = ''
+        if (!drawn) el.setAttribute('src', src)
+      })
     },
-    [frameId, register],
+    [frameId, register, url],
   )
   /* RC-52: under a live crop the viewport paints the mount page's background (same-origin; else white), so an edge a
      zoom out exposes before any backdrop exists shows that colour, never the bare canvas */
@@ -1494,6 +1630,26 @@ export function NeutralMountFrame({
     transformOrigin: '0 0',
     ...style,
   }
+  const dress = () => {
+    const el = iframeElRef.current
+    if (!el) return
+    el.title = title
+    el.className = cn('block border-none bg-white', className)
+    const box = crop ? `${crop.x},${crop.y},${crop.width},${crop.height}@${crop.scale}` : undefined
+    if (el.dataset.mountCrop !== box) {
+      if (box) el.dataset.mountCrop = box
+      else delete el.dataset.mountCrop
+    }
+    applyStyle(el, appliedStyle.current, iframeStyle)
+    appliedStyle.current = iframeStyle
+    const src = withBuildId(url, buildId)
+    if (src === loadedSrc.current) return
+    loadedSrc.current = src
+    el.setAttribute('src', src)
+  }
+  /* as React would, on changes only and with its DOM writes: the zooms above and on the iframe change together (RC-249) */
+  useInsertionEffect(dress)
+  useLayoutEffect(dress) // for a page attached in this commit
   return (
     <>
       {/* always the iframe's parent, so the iframe never moves or reloads across selection or V/H tool switches.
@@ -1524,8 +1680,9 @@ export function NeutralMountFrame({
             style={{ width, height }}
           />
         )}
-        {keepLiveIframe && !notPublished && (
+        {keepLiveIframe && !previewError && (
           <div
+            ref={hostRef}
             data-testid="mount-crop-wrapper"
             style={
               crop
@@ -1539,30 +1696,7 @@ export function NeutralMountFrame({
                   }
                 : { width, height }
             }
-          >
-            <iframe
-              ref={ref}
-              data-testid="neutral-extension-mount"
-              data-mount-frame={frameId}
-              data-mount-crop={crop ? `${crop.x},${crop.y},${crop.width},${crop.height}@${crop.scale}` : undefined}
-              title={title}
-              src={withBuildId(url, buildId)}
-              sandbox="allow-scripts allow-same-origin allow-forms"
-              className={cn('block border-none bg-white', className)}
-              onLoad={(e) => {
-                if (mountDocumentIsError(e.currentTarget.contentDocument)) {
-                  latchPreviewError()
-                  return
-                }
-                if (register) {
-                  registerMountWindow(frameId, e.currentTarget.contentWindow)
-                  sendToMount(frameId, { type: 'host:requestTree' })
-                }
-                onLoad?.()
-              }}
-              style={iframeStyle}
-            />
-          </div>
+          />
         )}
       </div>
       {/* Crisp 2x PNG backdrop sits above the iframe (opacity 1 when idle/unmounted/loading, 0 when live iframe is settled). */}
@@ -1607,8 +1741,8 @@ export function NeutralMountFrame({
             }}
           />
         ))}
-      {notPublished && <MountNotPublished url={url} />}
-      {register && !backdropUrl && !notPublished && (
+      {previewError && <MountPreviewError url={url} why={previewError} />}
+      {register && !backdropUrl && !previewError && (
         <MountLoading
           ready={ready}
           running={keepLiveIframe}
@@ -1623,31 +1757,6 @@ export function NeutralMountFrame({
       )}
     </>
   )
-}
-
-/** The mount's badge icon: sanitized path data drawn as inline SVG, with its label as the tooltip. */
-export function MountBadgeIcon({ badge, size = 12 }: { badge: MountBadge; size?: number }) {
-  return (
-    <span
-      data-testid="mount-badge"
-      title={badge.label}
-      aria-label={badge.label}
-      role="img"
-      className="inline-flex shrink-0 items-center text-ink-faint"
-    >
-      <svg width={size} height={size} viewBox={badge.viewBox} aria-hidden="true">
-        {badge.paths.map((p, i) => (
-          <path key={i} d={p.d} fill={p.fill ?? 'currentColor'} stroke={p.stroke ?? 'none'} />
-        ))}
-      </svg>
-    </span>
-  )
-}
-
-/** The badge of a mounted frame, or nothing. */
-export function MountFrameBadge({ frameId, size }: { frameId: string; size?: number }) {
-  const badge = useStore((s) => s.mountFrames[frameId]?.badge ?? null)
-  return badge ? <MountBadgeIcon badge={badge} size={size} /> : null
 }
 
 export { MountControlBar } from './MountControlBar'
@@ -1832,6 +1941,7 @@ export function MountOverlay({ frameId }: { frameId: string }) {
   const interact = useStore((s) => s.tool === 'hand' && !s.panMode && !s.following)
   const layerHover = useStore((s) => (s.hoveredLayer?.frameId === frameId ? s.hoveredLayer.selector : null))
   const modHeld = useModKeyHeld()
+  const wiring = useWiring(frameId, st?.selectedId ?? null)
   if (!st || interact) return null
   /* Clear selection box & rulers immediately whenever this frame loses focus.
      Resolve live node bounds from st.nodes first so animated elements update bounding boxes & rulers continuously. */
@@ -1884,6 +1994,14 @@ export function MountOverlay({ frameId }: { frameId: string }) {
           >
             {Math.round(selected.bounds.width)} × {Math.round(selected.bounds.height)}
           </span>
+          {selected.wiredStatus === 'unwired' && wiring.status !== 'wired' && (
+            <span
+              data-testid="mount-unwired-badge"
+              className="absolute left-0 bottom-full whitespace-nowrap rounded-tag bg-warning px-1 py-px text-micro font-medium leading-none text-warning-ink"
+            >
+              ⚠ Unwired — Preview only
+            </span>
+          )}
         </div>
       )}
       {st.inlineEdit && inlineNode && (

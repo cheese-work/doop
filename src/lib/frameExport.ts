@@ -1,3 +1,4 @@
+import { captureMount, pngScale, type MountCapture } from './mountCapture'
 import { pdfRenderBudgetMs } from '../../shared/pdfLimits'
 import {
   DEFAULT_EXPORT_SCALE,
@@ -10,7 +11,8 @@ import { MAX_LAYER_SELECTOR_CHARS } from '../../shared/elementId'
 import type { Frame } from '../../shared/types'
 import { isDesktopShell } from './shell'
 import { inspectElement } from './frameBridge'
-import { detectMountUrl, requestMountSnapshot } from './neutralMountBridge'
+import { reencodePng } from './imageEncode'
+import { detectMountUrl } from './neutralMountBridge'
 import { composeFrame } from './frameCompose'
 import { clipToFrame, cropRaster, frameSvg, rasterizeFrame, type ClipRect } from './frameRaster'
 import { useSyncExternalStore } from 'react'
@@ -18,9 +20,9 @@ import { useStore } from './store'
 import { api } from './api'
 import { t } from './i18n'
 
-export type FrameExportFormat = 'png' | 'jpg' | 'svg'
+export type FrameExportFormat = 'png' | 'jpg' | 'webp' | 'svg'
 /** the formats with a pixel density, which the server can render too */
-export type RasterFormat = Exclude<FrameExportFormat, 'svg'>
+type RasterFormat = Exclude<FrameExportFormat, 'svg' | 'webp'>
 
 /** One element inside a frame, by the selector the live document answers
  *  to; `name` is what the Layers panel calls it, for the file name. */
@@ -29,18 +31,18 @@ export interface ElementTarget {
   name: string
 }
 
-export const FORMAT_LABEL: Record<FrameExportFormat, string> = { png: 'PNG', jpg: 'JPG', svg: 'SVG' }
+const FORMAT_LABEL: Record<FrameExportFormat, string> = { png: 'PNG', jpg: 'JPG', webp: 'WebP', svg: 'SVG' }
 
 /* Blob URLs are revoked late: in the desktop shell the save panel opens
    before WebKit reads the blob, and the person may take a while to pick. */
 const BLOB_URL_LIFETIME_MS = 10 * 60_000
 
-export function frameExportUrl(frame: Frame, format: RasterFormat, scale = DEFAULT_EXPORT_SCALE): string {
+function frameExportUrl(frame: Frame, format: RasterFormat, scale = DEFAULT_EXPORT_SCALE): string {
   return `/i/${frame.id}.${format}?scale=${scale}&download`
 }
 
 /** Frames of one canvas as one multi-page PDF, a page per frame in the order given. */
-export function framesPdfUrl(canvasId: string, frames: readonly Frame[]): string {
+function framesPdfUrl(canvasId: string, frames: readonly Frame[]): string {
   const ids = frames.map((frame) => encodeURIComponent(frame.id)).join(',')
   return `/api/canvases/${encodeURIComponent(canvasId)}/export.pdf?frames=${ids}`
 }
@@ -76,7 +78,7 @@ function saveBlob(blob: Blob, fileName: string) {
 
 /** Starting a download can throw (a blocked blob URL, a sandboxed page);
  *  the export must still settle and report. */
-function trySave(blob: Blob, fileName: string): boolean {
+export function trySave(blob: Blob, fileName: string): boolean {
   try {
     saveBlob(blob, fileName)
     return true
@@ -194,38 +196,36 @@ export function isMountFrame(frame: Pick<Frame, 'html'>): boolean {
   return detectMountUrl(frame.html) !== null
 }
 
-/** The PNG of what the mount shows right now, or null when it did not answer in time. */
 async function mountPng(frame: Frame, scale: number): Promise<Blob | null> {
-  return requestMountSnapshot(frame.id, scale, undefined, 'fullFrame')
+  return (await captureMount(frame, scale)).png
 }
 
-/** A PNG re-encoded as JPEG, on white (JPEG has no alpha). */
-async function pngToJpeg(png: Blob): Promise<Blob> {
-  const bitmap = await createImageBitmap(png)
-  const canvas = document.createElement('canvas')
-  canvas.width = bitmap.width
-  canvas.height = bitmap.height
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('no 2d canvas')
-  ctx.fillStyle = '#fff'
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
-  ctx.drawImage(bitmap, 0, 0)
-  return new Promise((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('encode failed'))), 'image/jpeg', JPG_QUALITY),
-  )
+function mountFailure(label: string, failed: MountCapture & { png: null }): string {
+  if (failed.reason === 'error') return t('panels.exportMountError', { label, reason: failed.detail })
+  return t(failed.reason === 'noAnswer' ? 'panels.exportMountNoAnswer' : 'panels.exportMountNotLoaded', { label })
 }
 
 /** Export of a live mount frame: its own snapshot, at the requested scale. No server fallback, since the server cannot run the mount. */
 async function mountExport(frame: Frame, format: FrameExportFormat, wanted: number): Promise<Fetched> {
   if (format === 'svg') return { ok: false, message: t('panels.exportSvgFailed') }
   const label = FORMAT_LABEL[format]
-  const scale = fitExportScale(frame, wanted)
-  const fileName = `${exportName(frame)}${exportScaleSuffix(scale)}.${format}`
-  const png = await mountPng(frame, scale)
-  if (!png) return { ok: false, message: t('panels.exportFailed', { label }) }
+  const fitted = fitExportScale(frame, wanted)
+  const shot = await captureMount(frame, fitted)
+  if (!shot.png) return { ok: false, message: mountFailure(label, shot) }
+  /* a mount draws at its own density, whatever was asked: name the file by what is in it */
+  const drawn = await pngScale(shot.png, frame)
+  const scale = drawn ?? (shot.atRest ? undefined : fitted)
+  const suffix = scale === undefined ? '' : exportScaleSuffix(scale)
+  const fileName = `${exportName(frame)}${suffix}.${format}`
   try {
-    const blob = format === 'jpg' ? await pngToJpeg(png) : png
-    const note = scale === wanted ? undefined : t('panels.exportScaledDown', { scale: formatExportScale(scale) })
+    const blob = format === 'jpg' ? await reencodePng(shot.png, 'image/jpeg', JPG_QUALITY) : shot.png
+    const note = shot.atRest
+      ? t('panels.exportMountPicture')
+      : scale !== undefined && scale < fitted
+        ? t('panels.exportMountDensity', { scale: formatExportScale(scale) })
+        : fitted === wanted
+          ? undefined
+          : t('panels.exportScaledDown', { scale: formatExportScale(fitted) })
     return { ok: true, blob, fileName, ...(note ? { note } : {}) }
   } catch {
     return { ok: false, message: t('panels.exportFailed', { label }) }
@@ -264,6 +264,7 @@ async function fetchExport(
   wanted: number,
   element?: ElementTarget,
 ): Promise<Fetched> {
+  if (format === 'webp') return webpExport(frame, wanted, element)
   const clip = element ? await measureElement(frame, element.selector) : undefined
   if (clip === null) return { ok: false, message: t('panels.exportElementMissing') }
   if (!element && isMountFrame(frame)) return mountExport(frame, format, wanted)
@@ -292,6 +293,23 @@ async function fetchExport(
     fileName: fileName || `${exportName(frame, element)}${exportScaleSuffix(scale)}.${format}`,
     note: scale === wanted ? undefined : t('panels.exportScaledDown', { scale: formatExportScale(scale) }),
   }
+}
+
+/** WebP is the PNG, from whichever renderer drew it, through this browser's encoder. */
+async function webpExport(frame: Frame, wanted: number, element?: ElementTarget): Promise<Fetched> {
+  const png = await fetchExport(frame, 'png', wanted, element)
+  if (!png.ok) return png
+  try {
+    const blob = await reencodePng(png.blob, 'image/webp', JPG_QUALITY)
+    return { ...png, blob, fileName: png.fileName.replace(/\.png$/i, '') + '.webp' }
+  } catch {
+    return { ok: false, message: t('panels.exportWebpUnsupported') }
+  }
+}
+
+/** One frame's image without saving or announcing it: what a batch of exports is built from. */
+export function renderFrameExport(frame: Frame, format: FrameExportFormat, scale: number): Promise<Fetched> {
+  return fetchExport(frame, format, scale)
 }
 
 /** An SVG has no server fallback: the server's Chromium paints pixels, and
@@ -492,7 +510,7 @@ async function copyPng(frame: Frame, wanted: number, element?: ElementTarget): P
 
 /** The permanent address of a live mount's picture: its snapshot, uploaded like any pasted image, so a link or an
  *  agent sees what the mount really rendered. Null when the mount did not answer or the upload failed. */
-export async function uploadMountSnapshot(frame: Frame, scale = DEFAULT_EXPORT_SCALE): Promise<string | null> {
+async function uploadMountSnapshot(frame: Frame, scale = DEFAULT_EXPORT_SCALE): Promise<string | null> {
   const png = await mountPng(frame, fitExportScale(frame, scale))
   if (!png) return null
   try {

@@ -23,7 +23,8 @@ You can also build a shell that opens your instance by default, without
 patching anything:
 
 ```sh
-DOOP_APP_URL=https://doop.example.com bun run build
+DOOP_APP_URL=https://doop.example.com bun run build            # Windows, Linux
+DOOP_APP_URL=https://doop.example.com bun run build:chromium   # macOS
 ```
 
 The URL is baked in at compile time (`src-tauri/src/main.rs`); the in-shell
@@ -36,7 +37,7 @@ finished sign-in returns through a `doop://auth?token=…` link (deep-link
 plugin, scheme in `tauri.conf.json`) that the page redeems for a session — see
 `src/lib/desktopAuth.ts`. macOS only routes `doop://` to an installed bundle, so
 `tauri dev` cannot receive it. To test locally, build a `.app` with
-`bunx tauri build --debug --bundles app` (a debug build still targets
+`bun run build:chromium --debug --bundles app` (a debug build still targets
 localhost:4300) and launch it. A built bundle treats localhost as a remote
 origin, so temporarily add `http://localhost:4300` to `remote.urls` in
 `capabilities/default.json` for that test or the page gets no IPC (no events,
@@ -93,6 +94,11 @@ bun run dev    # opens the shell against the local vite server (localhost:4300)
 ```
 
 `bun run dev` expects the dev server in the repo root to be running.
+
+On macOS, use `bun run dev:chromium` and `bun run build:chromium` instead
+(see [Chromium shell](#chromium-shell-the-macos-app)). `dev` and `build` run the
+Tauri 2 shell in `src-tauri/`, which ships only on Windows and Linux and quits
+at launch on macOS.
 
 On Linux, also install the WebKitGTK build dependencies from
 [Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/#linux), e.g. on
@@ -230,7 +236,7 @@ policy; an existing CLI login is not a promise of unlimited usage.
 ## Build
 
 ```sh
-bun run build  # macOS: .app + .dmg; Windows: NSIS .exe; Linux: AppImage, .deb, .rpm (in src-tauri/target/release/bundle/)
+bun run build  # Windows: NSIS .exe; Linux: AppImage, .deb, .rpm (in src-tauri/target/release/bundle/); macOS: use build:chromium
 ```
 
 On Linux, finish the AppImage with

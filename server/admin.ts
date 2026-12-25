@@ -1,5 +1,5 @@
 import express from 'express'
-import { inArray, count } from 'drizzle-orm'
+import { eq, inArray, count } from 'drizzle-orm'
 import { store } from './store.ts'
 import { isAdmin } from './access.ts'
 import { db } from './db/index.ts'
@@ -13,8 +13,10 @@ import { isInstanceSettingsPatch } from '../shared/instanceSettings.ts'
 
 /**
  * Instance-admin surface, mounted at /api/admin (so already behind the
- * session gate in index.ts). Read-only by design: it lists what exists, and
- * the way in to a specific canvas is impersonation — better-auth's own
+ * session gate in index.ts). It lists what exists; its few writes are the
+ * instance's own settings and support fixes that run the app's own write
+ * paths (adding an account to a workspace). The way in to a specific canvas
+ * is impersonation — better-auth's own
  * /api/auth/admin/impersonate-user — not a privileged read here. That keeps
  * canAccessCanvas the single answer to "may this user see this canvas",
  * which matters because MCP shares it.
@@ -125,4 +127,34 @@ adminRouter.patch('/instance-settings', async (req, res) => {
   const result = await updateInstanceSettings(req.body, req.user!.id, loadOidcConfig() !== null)
   if ('refusal' in result) return res.status(409).json({ refusal: result.refusal })
   res.json(await instanceSettingsView())
+})
+
+/** Every workspace on the instance, for the "add to workspace" picker. */
+adminRouter.get('/workspaces', (_req, res) => {
+  res.json(workspaces.listAll())
+})
+
+/** Put an account in a workspace, for support: an instance admin is not a
+ *  member of the workspace, so its own members route would refuse them. It
+ *  runs the same addMember as that route, so the access, the member's canvas
+ *  list and the Stripe seat count all follow at once, and keeps its plan gate
+ *  (402 for a workspace that cannot grow). A banned account is refused (409):
+ *  a seat would be billed for someone who cannot sign in. Body: { userId, role? }. */
+adminRouter.post('/workspaces/:id/members', async (req, res) => {
+  const ws = workspaces.getWorkspace(req.params.id)
+  if (!ws) return res.status(404).json({ error: 'workspace not found' })
+  if (!workspaces.isActive(ws)) return workspaces.planRequired(res, ws)
+  const userId = typeof req.body?.userId === 'string' ? req.body.userId : ''
+  const role = req.body?.role === 'admin' ? 'admin' : 'member'
+  const [user] = userId
+    ? await db
+        .select({ id: authSchema.user.id, banned: authSchema.user.banned })
+        .from(authSchema.user)
+        .where(eq(authSchema.user.id, userId))
+    : []
+  if (!user) return res.status(404).json({ error: 'account not found' })
+  if (user.banned) return res.status(409).json({ error: 'account is banned' })
+  if (!workspaces.addMember(ws.id, user.id, role, req.user!.id))
+    return res.status(409).json({ error: 'already a member' })
+  res.json({ ok: true })
 })

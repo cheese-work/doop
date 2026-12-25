@@ -12,16 +12,22 @@ const apiPort = Number(process.env.PORT || 4400)
 const webPort = Number(process.env.VITE_PORT || 4300)
 const api = `http://localhost:${apiPort}`
 
+/* Test files are sorted into projects by name, and each project starts only what its files need:
+   a run of unit files starts no server template and no Chromium. A file that starts a server is
+   named *.server.test.ts, one that drives Chromium *.browser.test.ts (a browser file may start a
+   server too); tests/harness.ts and tests/browser.ts refuse a file in the wrong project. */
+const notTests = ['**/node_modules/**', '**/.claude/**']
+const serverTests = 'tests/**/*.server.test.{ts,tsx}'
+const browserTests = 'tests/**/*.browser.test.{ts,tsx}'
 const clipboardTests = [
-  'tests/canvasClipboardBrowser.test.ts',
-  'tests/elementContextMenuBrowser.test.ts',
-  'tests/pageCanvasBrowser.test.ts',
+  'tests/canvasClipboard.browser.test.ts',
+  'tests/elementContextMenu.browser.test.ts',
+  'tests/pageCanvas.browser.test.ts',
 ]
 
 /* RC-341: files that drive the shared Chromium. They run as their own group, after the rest of the suite and at
    most two at a time, so a 4-vCPU CI runner never has three browser files and the server tests contending at once.
    Under that load their fixed 5s and 15s waits ran out at random (Image shards 1, 2 and 4). */
-const browserTests = ['tests/**/*Browser.test.ts']
 const BROWSER_MAX_WORKERS = 2
 
 export default defineConfig({
@@ -29,27 +35,40 @@ export default defineConfig({
   test: {
     /* agent worktrees live under .claude/ inside the repo; their copies of the
        suite must not run as ours */
-    exclude: ['**/node_modules/**', '**/.claude/**'],
+    exclude: notTests,
     setupFiles: ['tests/setup.ts'],
+    /* runs on every invocation; the projects below carry the setup that costs */
     globalSetup: ['tests/globalSetup.ts'],
     /* an expect.poll in a browser test reads the page through several round
        trips (a frame's iframe, then its document); on a loaded runner one read
        alone has outlasted vitest's 1s default, and the poll failed without
        ever seeing an answer. 15s, the bound of every other page wait. */
     expect: { poll: { timeout: 15_000 } },
+    /* vitest runs a project's globalSetup only when one of its files is selected; the template
+       and Chromium are started once per run whichever projects ask (runSetup() in
+       tests/globalSetup.server.ts) */
     projects: [
-      { test: { name: 'parallel', exclude: [...clipboardTests, ...browserTests] } },
       {
         test: {
           name: 'browser',
-          include: browserTests,
-          exclude: clipboardTests,
+          include: [browserTests],
+          exclude: [...notTests, ...clipboardTests],
+          globalSetup: ['tests/globalSetup.browser.ts'],
           maxWorkers: BROWSER_MAX_WORKERS,
           sequence: { groupOrder: 1 },
         },
       },
       // Browser contexts share the system clipboard, so these files must run one at a time.
-      { test: { name: 'clipboard', include: clipboardTests, fileParallelism: false } },
+      {
+        test: {
+          name: 'clipboard',
+          include: clipboardTests,
+          fileParallelism: false,
+          globalSetup: ['tests/globalSetup.browser.ts'],
+        },
+      },
+      { test: { name: 'server', include: [serverTests], globalSetup: ['tests/globalSetup.server.ts'] } },
+      { test: { name: 'unit', exclude: [...notTests, serverTests, browserTests] } },
     ],
     /* seven files drive a real Chromium; closing one under a full parallel
        run can outlast the 10s default */

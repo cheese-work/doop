@@ -65,6 +65,8 @@ import { FIRST_CANVAS_PATH, SIGNUP_PARAM, parseSignupMethod } from '../shared/fi
 import { localAgentRouter, handleLocalAgentMcp, wake as wakeUserWork } from './localAgent.ts'
 import { handleGeminiCloudMcp } from './geminiCloudMcp.ts'
 import { analyticsConfig } from './analytics.ts'
+import { mailSentTo } from './mailer.ts'
+import { emailChangeAvailable } from './emailChange.ts'
 import { geminiCloudWorkerFor } from './geminiCloudRuns.ts'
 import http from 'node:http'
 import { createHash, timingSafeEqual } from 'node:crypto'
@@ -133,6 +135,7 @@ import { extensions } from './extensions.ts'
 import * as workspaces from './workspaces.ts'
 import { uploadCap } from './entitlements.ts'
 import { startStallWatchdog } from './stallWatchdog.ts'
+import { startMemoryLog } from './memoryLog.ts'
 import { beginOperation, endOperation, withinOperation, WorkBudgetError } from './workBudget.ts'
 import { afterCommit, openTransaction, outsideOperation, transaction, type OpenTransaction } from './journal.ts'
 import * as billing from './billing.ts'
@@ -148,6 +151,7 @@ import { handleMcpRequest } from './mcp.ts'
 import { mountAgentApi } from './agentApi.ts'
 import { createImportedWebpageFrame } from './webpageImport.ts'
 import { RendererBusyError } from './renderBrowser.ts'
+import { MountNotRenderableError } from './mountRender.ts'
 import { getAsset, reconcileAssetRefs, beginTicketUpload, endTicketUpload, createAsset } from './assets.ts'
 import * as ingest from './ingest.ts'
 import { configurePins, loadPins } from './framePins.ts'
@@ -155,6 +159,7 @@ import { startPinReconcile } from './pinReconcile.ts'
 import { PolicyRefused, setLockOwners, writeContextFor } from './writePolicy.ts'
 import { PageFinishedError } from './pageState.ts'
 import * as agentKeys from './agentKeys.ts'
+import * as mcpConnections from './mcpConnections.ts'
 import { mountEditorPublicRoutes, mountEditorSessionRoutes } from './editorConnect.ts'
 import { mountCliPublicRoutes, mountCliSessionRoutes } from './cliConnect.ts'
 import * as backgrounds from './backgrounds.ts'
@@ -163,6 +168,7 @@ import { servePhoto } from './photoProxy.ts'
 import * as storage from './storage.ts'
 import * as github from './github.ts'
 import * as githubApp from './githubApp.ts'
+import { forgetGithubLogin, githubLoginToken, saveGithubLogin } from './githubLogin.ts'
 import { seed } from './seed.ts'
 import * as allowance from './allowance.ts'
 import { bridgeRouter } from './bridgeRoutes.ts'
@@ -172,21 +178,12 @@ import { productFeedbackEnabled, productFeedbackRouter } from './productFeedback
 import { serverTierInfo } from './agentModel.ts'
 import { imageModelAvailability, serverImageGenEnabled } from './imageGen.ts'
 import { setImagePref } from './imagePrefs.ts'
-import { accountsView, listRunners, menuFor } from './agentRunners.ts'
-import { CustomProviderError, discoverCustomModels, takeProbeSlot, testCustomProvider } from './customProviders.ts'
-import { CustomProviderUrlError, customProvidersEnabled, reachableUrl } from './customProviderFetch.ts'
-import {
-  isCustomProviderKind,
-  normalizeBaseUrl,
-  parseCustomHeaders,
-  parseCustomKey,
-  parseCustomProviderConfig,
-  CUSTOM_API_TYPES,
-} from '../shared/customProvider.ts'
+import { accountsView, listRunners } from './agentRunners.ts'
+import { customProvidersEnabled } from './customProviderFetch.ts'
+import { customProvidersRouter, modelAccountsRouter } from './routes/modelAccounts.ts'
 import { setStoredDefault } from './agentDefaults.ts'
 import { exceedsCardTargetLimit, MAX_CARD_TARGETS } from '../shared/cardScope.ts'
 import { isRunnerProvider } from '../shared/agentRunner.ts'
-import { modelCatalogFor } from './modelCatalog.ts'
 import { mentionedRole } from '../shared/agents.ts'
 import { hydrateCustomAgents, rosterFor, teamOfCanvas } from './customAgents.ts'
 import { customAgentsRouter } from './customAgentRoutes.ts'
@@ -324,16 +321,64 @@ process.on('unhandledRejection', (reason) => {
   console.error('[unhandled-rejection]', reason)
 })
 
-/* flush debounced frame writes before the process dies — with a hard-exit
-   timeout so a wedged DB can never keep the process (and the port) alive */
-for (const sig of ['SIGINT', 'SIGTERM'] as const) {
-  process.once(sig, () => {
-    setTimeout(() => process.exit(0), 1500).unref()
-    persist
-      .flush((id) => store.getFrame(id) ?? store.getDeletedFrame(id))
-      .catch((err) => console.error('flush on shutdown failed', err))
-      .finally(() => process.exit(0))
+/* Shutdown (a deploy's SIGTERM): stop taking connections and requests, let the requests already
+   running finish, write everything the server has waiting, then exit. SHUTDOWN_LIMIT_MS bounds
+   the wait, so a wedged database or request can never keep the process (and the port) alive; one
+   [shutdown] line says what was waiting and what is still not stored, or that the limit ran out. */
+let shuttingDown = false
+/* closes the doors once the HTTP and WebSocket servers exist (set where they are made) */
+let stopIntake = () => {}
+/* the requests being answered (the first middleware adds them), for a shutdown to wait for */
+const requestsInFlight = new Set<http.ServerResponse>()
+/* A GET event stream lasts as long as its reader stays, so it is not waited for. A request that
+   answers with one (an MCP tool call) is, as is any request still awaiting its own durable write
+   (a canvas copy), which the write queues do not know about. */
+const openRequests = () =>
+  [...requestsInFlight].filter(
+    (res) => !(res.req.method === 'GET' && String(res.getHeader('content-type') ?? '').includes('text/event-stream')),
+  ).length
+const requestsFinished = () =>
+  new Promise<void>((resolve) => {
+    const check = () => (openRequests() ? setTimeout(check, 50) : resolve())
+    check()
   })
+const describeWrites = (w: ReturnType<typeof persist.pendingWrites>) =>
+  `${w.frames} frames, ${w.versions} versions, ${w.components} components, ${w.background} background writes, ${w.awaited} awaited writes`
+function shutDown(): void {
+  if (shuttingDown) return
+  shuttingDown = true
+  const started = Date.now()
+  setTimeout(() => {
+    console.log(
+      `[shutdown] the ${env.SHUTDOWN_LIMIT_MS} ms limit ran out; ${openRequests()} requests open, not stored: ${describeWrites(persist.pendingWrites())}`,
+    )
+    process.exit(0)
+  }, env.SHUTDOWN_LIMIT_MS)
+  stopIntake()
+  const getFrame = (id: string) => store.getFrame(id) ?? store.getDeletedFrame(id)
+  /* what the requests that finish meanwhile changed is written by a second flush after them */
+  Promise.all([persist.flush(getFrame), requestsFinished()])
+    .then(async ([waiting]) => {
+      await persist.flush(getFrame)
+      /* a write that failed its last try is still not stored: a dirty frame, above all */
+      console.log(
+        `[shutdown] done in ${Date.now() - started} ms; had waiting: ${describeWrites(waiting)}; not stored: ${describeWrites(persist.pendingWrites())}`,
+      )
+    })
+    .catch((err) => console.error('[shutdown] flush failed', err))
+    .finally(() => process.exit(0))
+}
+for (const sig of ['SIGINT', 'SIGTERM'] as const) process.once(sig, shutDown)
+/* for tests only (tests/harness.ts spawns the server with an IPC channel): a `shutdown` message
+   stops the server the way SIGTERM does. On Windows a signal cannot be caught, so `kill()` ends
+   the process without the flush and a test restarting on the same database lost its writes. A
+   harness that goes away (its channel closes) takes the server with it, rather than leave it
+   holding the port and the data directory. */
+if (env.DOOP_TEST_HOOKS && process.channel) {
+  process.on('message', (message) => {
+    if (message === 'shutdown') shutDown()
+  })
+  process.once('disconnect', shutDown)
 }
 
 /* ------------------------------------------------- realtime rooms */
@@ -521,12 +566,12 @@ function forPages(conn: Conn, msg: ServerMessage, composed?: (frame: WireFrame) 
 }
 
 /** The canvas as `init` sends it: every frame's metadata, and the HTML of the
- *  frames on `pageId` (every page, for a join from before page loading) where
- *  the whole page is in memory. Those pages are listed in `loadedPageIds`; the
+ *  frames on `pageId` (`'all'`: every page, for a join from before page loading;
+ *  `'none'`: no page) where the whole page is in memory. Those pages are listed in `loadedPageIds`; the
  *  browser asks for any other with `page:load`. */
 function canvasForInit(
   canvas: Canvas,
-  pageId: string | 'all',
+  pageId: string,
   conn: Pick<Conn, 'composes' | 'sent' | 'canvasId'>,
 ): { canvas: WireCanvas; loadedPageIds: string[] } {
   const asked = pageId === 'all' ? canvasPages(canvas).map((page) => page.id) : [pageId]
@@ -691,6 +736,31 @@ app.set('trust proxy', 1)
 /* Express 5 defaults to the simple query parser; keep Express 4's (qs: `a[b]=1` is an object) */
 app.set('query parser', 'extended')
 
+/* a server shutting down takes no new request, not even a health check: a request on a
+   connection kept alive is refused and the connection closed, so the client's retry reaches
+   the server taking over */
+app.use((_req, res, next) => {
+  if (shuttingDown) {
+    res.set('Connection', 'close').set('Retry-After', '1').status(503).json({ error: 'the server is restarting' })
+    return
+  }
+  /* A request is done once its handler answers. A client that goes away mid-handler closes the
+     response first while the handler is still at work, perhaps awaiting a write of its own: it
+     stays counted until the handler answers (`res.end` still runs then), or a minute at most */
+  requestsInFlight.add(res)
+  const done = () => requestsInFlight.delete(res)
+  const end = res.end.bind(res)
+  res.end = ((...args: Parameters<typeof end>) => {
+    done()
+    return end(...args)
+  }) as typeof res.end
+  res.once('close', () => {
+    if (res.writableEnded) done()
+    else setTimeout(done, 60_000).unref()
+  })
+  next()
+})
+
 /* the revision is read once: it is baked into the image and cannot change under a running process */
 const revision = readRevision()
 /* Which build is running: stamped at image build time (image.yml build args, Dockerfile ENV; the build stamp is
@@ -741,6 +811,22 @@ app.get('/healthz/renderer', async (_req, res) => {
   const { rendererStatus } = await import('./screenshot.ts')
   res.json(rendererStatus())
 })
+
+/* for tests only (tests/harness.ts sets DOOP_TEST_HOOKS): answers once the database writes the
+   server has waiting have landed, so a test restarts on stored state instead of guessing how long
+   the frame debounce and the writes behind it take (persist.settleWrites) */
+if (env.DOOP_TEST_HOOKS) {
+  app.post('/test/settle-writes', async (_req, res) => {
+    await persist.settleWrites((id) => store.getFrame(id))
+    res.json({ ok: true })
+  })
+  /* the mail sent to one address, oldest first, so a test can open the links in it. Never in
+     production: reset and verification links are in it, so it would hand out any account */
+  if (!env.isProduction)
+    app.get('/test/mail', (req, res) => {
+      res.json(mailSentTo(String(req.query.to ?? '')))
+    })
+}
 
 /* ------------------------------------------------------------------ */
 /* PostHog relay: the client sends analytics + session-replay traffic  */
@@ -814,6 +900,7 @@ function sendRenderFailure(res: express.Response, error: unknown, fallback = 're
     res.set('Retry-After', '10')
     return res.status(503).json({ error: error.message })
   }
+  if (error instanceof MountNotRenderableError) return res.status(422).json({ error: error.message })
   return res.status(500).json({ error: error instanceof Error ? error.message : fallback })
 }
 
@@ -1381,6 +1468,8 @@ app.get('/api/me', async (req, res) => {
     billing: billing.billingEnabled(),
     /* whether a note from the Feedback button has somewhere to go */
     feedback: productFeedbackEnabled(),
+    /* whether the sign-in email can be changed: its links need somewhere to go */
+    emailChange: emailChangeAvailable(),
     /* the SPA cannot infer this: impersonation swaps the session cookie
        outright, so everything else on this response describes the person
        being viewed, not the admin doing the viewing */
@@ -1636,10 +1725,11 @@ app.put('/api/agent-runners/default', async (req, res) => {
   if (!isRunnerProvider(provider)) return res.status(400).json({ error: 'unknown connection' })
   try {
     const userId = req.user!.id
+    const account = provider === 'claude-local' ? null : await modelAccounts.getAccount(userId, provider)
     const usable =
       provider === 'claude-local'
         ? (await getLocalAgentPreference(userId)).enabled
-        : (await modelAccounts.getAccount(userId, provider))?.enabled
+        : account?.enabled && modelAccounts.runsAgent(account)
     if (!usable) return res.status(400).json({ error: 'connect and switch that on first' })
     await setStoredDefault(userId, provider)
     res.json(await accountsView(userId))
@@ -1649,266 +1739,16 @@ app.put('/api/agent-runners/default', async (req, res) => {
   }
 })
 
-/* ---- the user's own model account: what keeps the Doop Agent running once
-   the free tasks are gone. Tokens live server-side and are never returned. */
-
-/* Every account route answers with the whole Settings view (every account,
-   on or off, and the default): the client re-renders straight from it. */
-app.get('/api/model-account', (req, res) => {
-  accountsView(req.user!.id)
-    .then((view) => res.json(view))
-    .catch(() => res.status(500).json({ error: 'account status unavailable' }))
-})
-
-app.get('/api/model-account/models', async (req, res) => {
-  try {
-    const kind: unknown = req.query.kind
-    if (!modelAccounts.isAccountKind(kind)) return res.status(400).json({ error: 'unknown account kind' })
-    const account = await modelAccounts.getAccount(req.user!.id, kind)
-    if (!account) return res.json({ models: [], live: false })
-    /* a ChatGPT token may have lapsed since the last run; a refresh that
-       fails leaves the stale token to be refused, which the catalog reports
-       as "reconnect" rather than this route failing outright */
-    const live = await Promise.race([
-      modelAccounts.withFreshToken(account).catch(() => account),
-      /* the refresh has no timeout of its own; a stalled token endpoint
-         must not hold the picker past the catalog's own budget */
-      new Promise<typeof account>((resolve) => setTimeout(resolve, 8_000, account).unref()),
-    ])
-    res.json(await modelCatalogFor(live, menuFor(account)))
-  } catch {
-    res.status(500).json({ error: 'models unavailable' })
-  }
-})
-
-/* one account's model tier, (OpenAI kinds) how hard it thinks, or whether
-   it is switched on — one field per request, the view comes back either way */
-app.patch('/api/model-account/:kind', async (req, res) => {
-  const kind = req.params.kind
-  if (!modelAccounts.isAccountKind(kind)) return res.status(400).json({ error: 'unknown account kind' })
-  try {
-    const userId = req.user!.id
-    const { model, effort, enabled } = (req.body ?? {}) as { model?: unknown; effort?: unknown; enabled?: unknown }
-    if (typeof enabled === 'boolean') await modelAccounts.setAccountEnabled(userId, kind, enabled)
-    else if (effort !== undefined) await modelAccounts.setAccountEffort(userId, kind, String(effort))
-    else await modelAccounts.setAccountModel(userId, kind, String(model ?? ''))
-    res.json(await accountsView(userId))
-    /* switching one on can make queued work runnable */
-    if (enabled === true) wakeUserWork(userId)
-  } catch (e) {
-    res.status(400).json({ error: e instanceof Error ? e.message : 'could not change that account' })
-  }
-})
-
-/* OpenAI's only registered redirect is a loopback URL, so the browser's
-   callback is reachable by us exactly when the browser is on this machine.
-   A forwarded request came through a proxy and is by definition not. */
-function isSameMachine(req: express.Request): boolean {
-  if (req.headers['x-forwarded-for'] || req.headers['forwarded']) return false
-  const ip = req.socket.remoteAddress ?? ''
-  return ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1'
-}
-
-/* step 1 of the ChatGPT flow: hand back the OpenAI authorize URL to open.
-   `catching` tells the client we will pick the redirect up ourselves, so it
-   can poll instead of asking the user to copy anything. */
-app.post('/api/model-account/chatgpt/authorize', async (req, res) => {
-  if (!modelAccounts.chatgptConnectEnabled()) {
-    return res.status(404).json({ error: 'ChatGPT connections are disabled on this server' })
-  }
-  const started = modelAccounts.beginChatgptAuth(req.user!.id)
-  const catching = isSameMachine(req) ? await modelAccounts.startCallbackCatcher() : false
-  res.json({ ...started, catching })
-})
-
-/* step 2: the user pastes the redirect URL they landed on; we do the code
-   exchange server-side, so the browser never handles a token */
-app.post('/api/model-account/chatgpt', async (req, res) => {
-  if (!modelAccounts.chatgptConnectEnabled()) {
-    return res.status(404).json({ error: 'ChatGPT connections are disabled on this server' })
-  }
-  try {
-    await modelAccounts.completeChatgptAuth(req.user!.id, String(req.body?.redirect ?? ''))
-    res.json(await accountsView(req.user!.id))
-  } catch (e) {
-    res.status(400).json({ error: e instanceof Error ? e.message : 'could not connect that ChatGPT account' })
-  }
-})
-
-/* device flow: no redirect URI at all, so it works wherever Doop is hosted.
-   We poll OpenAI in the background; the browser polls the status below. */
-app.post('/api/model-account/chatgpt/device', async (req, res) => {
-  if (!modelAccounts.chatgptConnectEnabled()) {
-    return res.status(404).json({ error: 'ChatGPT connections are disabled on this server' })
-  }
-  try {
-    res.json(await modelAccounts.beginDeviceAuth(req.user!.id))
-  } catch (e) {
-    res.status(400).json({ error: e instanceof Error ? e.message : 'could not start a device sign-in' })
-  }
-})
-
-app.get('/api/model-account/chatgpt/device', (req, res) => {
-  res.json(modelAccounts.deviceAuthStatus(req.user!.id) ?? { status: 'none' })
-})
-
-app.delete('/api/model-account/chatgpt/device', (req, res) => {
-  modelAccounts.cancelDeviceAuth(req.user!.id)
-  res.json({ ok: true })
-})
-
-/* each key connects beside whatever else is connected: nothing is switched
-   off, and the default changes only when the person marks another one */
-const KEY_CONNECTS = {
-  'openai-key': modelAccounts.connectApiKey,
-  'anthropic-key': modelAccounts.connectAnthropicKey,
-  'openrouter-key': modelAccounts.connectOpenRouterKey,
-  'gemini-key': modelAccounts.connectGeminiKey,
-  'deepseek-key': modelAccounts.connectDeepSeekKey,
-  'kimi-key': modelAccounts.connectKimiKey,
-  'kimi-code': modelAccounts.connectKimiCodeKey,
-} as const
-for (const [kind, connect] of Object.entries(KEY_CONNECTS)) {
-  app.post(`/api/model-account/${kind}`, async (req, res) => {
-    try {
-      await connect(req.user!.id, String(req.body?.apiKey ?? ''))
-      res.json(await accountsView(req.user!.id))
-      wakeUserWork(req.user!.id)
-    } catch (e) {
-      res.status(400).json({ error: e instanceof Error ? e.message : 'could not save that API key' })
-    }
-  })
-}
-
-/* ---- custom providers: any OpenAI- or Anthropic-compatible endpoint, by
-   its base URL. One is a model account of kind `custom:<id>`, so switching it
-   on or off, picking its model, making it the default and disconnecting it
-   are the routes above; these create and edit it, and help set it up. */
-
-app.use('/api/custom-providers', (_req, res, next) => {
-  if (!customProvidersEnabled()) return res.status(404).json({ error: 'custom providers are off on this server' })
-  next()
-})
-
-/** The key and headers a request carries: a field left out is undefined, so
- *  an edit keeps the stored one; an empty key clears it. */
-function customSecrets(body: Record<string, unknown>): { apiKey?: string; headers?: Record<string, string> } {
-  const secrets: { apiKey?: string; headers?: Record<string, string> } = {}
-  if (body.apiKey !== undefined) {
-    const key = parseCustomKey(body.apiKey)
-    if (!key.ok) throw new CustomProviderError(key.error)
-    secrets.apiKey = key.value
-  }
-  if (body.headers !== undefined) {
-    const headers = parseCustomHeaders(body.headers)
-    if (!headers.ok) throw new CustomProviderError(headers.error)
-    secrets.headers = headers.value
-  }
-  return secrets
-}
-
-/** A validated provider description whose URL this server may reach. */
-function customConfig(body: unknown) {
-  const config = parseCustomProviderConfig(body)
-  if (!config.ok) throw new CustomProviderError(config.error)
-  reachableUrl(config.value.baseUrl)
-  return config.value
-}
-
-/** The secrets a set-up request should use: what it carries, else (for a
- *  provider being edited) what is stored for it. */
-async function probeSecrets(userId: string, body: Record<string, unknown>) {
-  const given = customSecrets(body)
-  const stored = isCustomProviderKind(body.kind) ? await modelAccounts.getAccount(userId, body.kind) : null
-  const apiKey = given.apiKey ?? stored?.apiKey
-  const headers = given.headers ?? stored?.headers
-  return { ...(apiKey ? { apiKey } : {}), ...(headers ? { headers } : {}) }
-}
-
-function customFailure(res: express.Response, error: unknown, fallback: string) {
-  if (error instanceof CustomProviderError || error instanceof CustomProviderUrlError) {
-    return res.status(400).json({ error: error.message })
-  }
-  /* the provider's own error text (a 400 body, a refused model) is what the
-     person needs to fix their endpoint; never a stack */
-  const message = error instanceof Error ? error.message.slice(0, 500) : fallback
-  return res.status(400).json({ error: message || fallback })
-}
-
-app.post('/api/custom-providers', async (req, res) => {
-  try {
-    const body = (req.body ?? {}) as Record<string, unknown>
-    const config = customConfig(body)
-    await modelAccounts.connectCustomProvider(req.user!.id, config, customSecrets(body))
-    res.json(await accountsView(req.user!.id))
-    wakeUserWork(req.user!.id)
-  } catch (error) {
-    customFailure(res, error, 'could not add that provider')
-  }
-})
-
-app.put('/api/custom-providers/:kind', async (req, res) => {
-  const kind = req.params.kind
-  if (!isCustomProviderKind(kind)) return res.status(400).json({ error: 'unknown provider' })
-  try {
-    const body = (req.body ?? {}) as Record<string, unknown>
-    await modelAccounts.updateCustomProvider(req.user!.id, kind, customConfig(body), customSecrets(body))
-    res.json(await accountsView(req.user!.id))
-    wakeUserWork(req.user!.id)
-  } catch (error) {
-    customFailure(res, error, 'could not save that provider')
-  }
-})
-
-/* the endpoint's own model list, to fill the form's rows */
-app.post('/api/custom-providers/models', async (req, res) => {
-  const userId = req.user!.id
-  if (!takeProbeSlot(userId)) return res.status(429).json({ error: 'Too many requests. Wait a few minutes.' })
-  try {
-    const body = (req.body ?? {}) as Record<string, unknown>
-    const apiType = CUSTOM_API_TYPES.find((type) => type === body.apiType)
-    if (!apiType) throw new CustomProviderError('Pick the API type')
-    const baseUrl = normalizeBaseUrl(typeof body.baseUrl === 'string' ? body.baseUrl : '')
-    if (!baseUrl.ok) throw new CustomProviderError(baseUrl.error)
-    const models = await discoverCustomModels({
-      config: { apiType, baseUrl: baseUrl.value },
-      ...(await probeSecrets(userId, body)),
-    })
-    res.json({ models })
-  } catch (error) {
-    customFailure(res, error, 'could not list that endpoint’s models')
-  }
-})
-
-/* one short turn that has to call a tool: the agent cannot work without it */
-app.post('/api/custom-providers/test', async (req, res) => {
-  const userId = req.user!.id
-  if (!takeProbeSlot(userId)) return res.status(429).json({ error: 'Too many requests. Wait a few minutes.' })
-  try {
-    const body = (req.body ?? {}) as Record<string, unknown>
-    const config = customConfig(body)
-    const model = config.models.find((option) => option.id === body.model) ?? config.models[0]
-    if (!model) throw new CustomProviderError('Add a model to test')
-    await testCustomProvider({ config, ...(await probeSecrets(userId, body)) }, model)
-    res.json({ ok: true, model: model.id })
-  } catch (error) {
-    customFailure(res, error, 'the test turn failed')
-  }
-})
-
-app.delete('/api/model-account/:kind', async (req, res) => {
-  const kind = req.params.kind
-  if (!modelAccounts.isAccountKind(kind)) return res.status(400).json({ error: 'unknown account kind' })
-  await modelAccounts.disconnect(req.user!.id, kind)
-  res.json(await accountsView(req.user!.id))
-})
+app.use('/api/model-account', modelAccountsRouter)
+app.use('/api/custom-providers', customProvidersRouter)
 
 /* ---- which image model generate_image draws with (the shared registry;
    entries the payer cannot run are shown but disabled) */
 
 app.get('/api/image-model', (req, res) => {
   imageModelAvailability(req.user!.id)
-    .then((models) => res.json({ models }))
+    /* whether the card may offer to add an image provider of one's own */
+    .then((models) => res.json({ models, customProviders: customProvidersEnabled() }))
     .catch(() => res.status(500).json({ error: 'image models unavailable' }))
 })
 
@@ -1920,7 +1760,7 @@ app.put('/api/image-model', async (req, res) => {
     if (!entry) throw new Error('unknown image model')
     if (!entry.available) throw new Error('that image model is not available on your account or this server')
     await setImagePref(req.user!.id, model)
-    res.json({ models: await imageModelAvailability(req.user!.id) })
+    res.json({ models: await imageModelAvailability(req.user!.id), customProviders: customProvidersEnabled() })
   } catch (e) {
     res.status(400).json({ error: e instanceof Error ? e.message : 'could not change the image model' })
   }
@@ -1944,6 +1784,20 @@ app.post('/api/agent-keys', async (req, res) => {
 app.delete('/api/agent-keys/:id', async (req, res) => {
   if (!(await agentKeys.deleteAgentKey(req.user!.id, req.params.id)))
     return res.status(404).json({ error: 'agent key not found' })
+  res.json({ ok: true })
+})
+
+/* ---- Connected agents: the MCP clients this person authorized over OAuth
+   (server/mcpConnections.ts). Disconnect deletes the client's tokens and
+   consent for this account only; the next /mcp call it makes is refused. */
+
+app.get('/api/mcp-connections', async (req, res) => {
+  res.json(await mcpConnections.listMcpConnections(req.user!.id))
+})
+
+app.delete('/api/mcp-connections/:clientId', async (req, res) => {
+  if (!(await mcpConnections.disconnectMcpClient(req.user!.id, req.params.clientId)))
+    return res.status(404).json({ error: 'connected agent not found' })
   res.json({ ok: true })
 })
 
@@ -2411,13 +2265,20 @@ app.get('/api/github/app/setup', async (req, res) => {
       `/c/${encodeURIComponent(canvasId)}?ghInstall=${encodeURIComponent(githubApp.issueInstallPass(canvasId, grants))}`,
     )
 
+  /* remember the sign-in only for the person who started it: a link carrying
+     someone else's state must not file their GitHub account under this one */
+  const keepFor = (userId: string) =>
+    req.user!.id === userId && !req.impersonatedBy
+      ? (token: githubApp.UserToken) => saveGithubLogin(userId, token)
+      : undefined
+
   /* return leg of Connect's authorize step: the installations this GitHub
      user already has go straight to the repo picker; none, on to install */
   const find = githubApp.verifyFindState(rawState)
   if (find) {
     if (!code) return fail(find.canvasId, 'GitHub authorization was cancelled — connect again when you’re ready')
     try {
-      const grants = await githubApp.userAccess(code)
+      const grants = await githubApp.userAccess(code, undefined, keepFor(find.userId))
       if (grants?.length) return succeed(find.canvasId, grants)
       if (grants) return res.redirect(githubApp.installUrl(githubApp.signInstallState(find.canvasId, find.userId)))
     } catch {
@@ -2431,7 +2292,7 @@ app.get('/api/github/app/setup', async (req, res) => {
   const oauth = githubApp.verifyOauthState(rawState)
   if (oauth) {
     try {
-      const grants = await githubApp.userAccess(code, [oauth.installationId])
+      const grants = await githubApp.userAccess(code, oauth.installationId, keepFor(oauth.userId))
       if (grants?.length) return succeed(oauth.canvasId, grants)
     } catch {
       /* fall through to the error redirect */
@@ -2448,10 +2309,13 @@ app.get('/api/github/app/setup', async (req, res) => {
   /* app already installed on that account: GitHub showed the configure
      screen and returned WITHOUT an OAuth code — bounce through authorize
      (instant for an already-authorized user) purely to get one */
-  if (!code) return res.redirect(githubApp.oauthBounceUrl(githubApp.signOauthState(state.canvasId, installationId)))
+  if (!code)
+    return res.redirect(
+      githubApp.oauthBounceUrl(githubApp.signOauthState(state.canvasId, installationId, state.userId)),
+    )
 
   try {
-    const grants = await githubApp.userAccess(code, [installationId])
+    const grants = await githubApp.userAccess(code, installationId, keepFor(state.userId))
     if (grants?.length) return succeed(state.canvasId, grants)
   } catch {
     /* fall through to the error redirect */
@@ -2464,7 +2328,27 @@ app.get('/api/canvases/:id/github/app/repos', async (req, res) => {
   if (!c) return
   const grants = githubApp.redeemInstallPass(String(req.query.pass ?? ''), c.id)
   if (!grants) return res.status(400).json({ error: 'the GitHub install handoff expired — connect again' })
-  res.json(githubApp.listReposAcross(grants))
+  res.json(grants)
+})
+
+/* A remembered sign-in becomes a pass for this canvas, built from what GitHub
+   says now. No pass means "show Connect GitHub". */
+app.post('/api/canvases/:id/github/app/resume', async (req, res) => {
+  const c = requireDurableCanvas(req, res, req.params.id)
+  if (!c) return
+  if (!githubApp.appEnabled() || req.impersonatedBy) return res.json({ pass: null })
+  try {
+    const token = await githubLoginToken(req.user!.id)
+    const grants = token ? await githubApp.accessOf(token) : undefined
+    res.json({ pass: grants?.length ? githubApp.issueInstallPass(c.id, grants) : null })
+  } catch {
+    res.json({ pass: null })
+  }
+})
+
+app.delete('/api/github/app/login', async (req, res) => {
+  await forgetGithubLogin(req.user!.id)
+  res.json({ ok: true })
 })
 
 app.delete('/api/canvases/:id/github/:connId', async (req, res) => {
@@ -2480,7 +2364,11 @@ app.post('/api/canvases/:id/github/:connId/analyze', async (req, res) => {
   const conn = await github.getConnection(c.id, req.params.connId)
   if (!conn) return res.status(404).json({ error: 'connection not found' })
   try {
-    res.json(await github.analyzeConnection(conn))
+    const [manifest, buildable] = await Promise.all([
+      github.analyzeConnection(conn),
+      allowance.canBuildImport(req.user!.id),
+    ])
+    res.json(buildable ? manifest : { ...manifest, needsAgent: true })
   } catch (e) {
     res.status(400).json({ error: e instanceof Error ? e.message : 'repository analysis failed' })
   }
@@ -4650,6 +4538,7 @@ app.get('/api/canvases/:id/export.pdf', async (req, res) => {
     res.set('Cache-Control', 'no-store')
     return res.send(buf)
   } catch (e) {
+    if (e instanceof MountNotRenderableError) return res.status(422).json({ error: e.message })
     if (e instanceof pdf.PdfRendererUnavailableError) return res.status(503).json({ error: e.message })
     return sendRenderFailure(res, e, 'PDF export failed')
   }
@@ -4755,6 +4644,15 @@ const wss = new WebSocketServer({
     clientNoContextTakeover: true,
   },
 })
+
+/* On shutdown: no new connection, and every open socket closed as a restart (1012), so its
+   browser stops sending edits here and reconnects to the server taking over */
+stopIntake = () => {
+  server.close()
+  server.closeIdleConnections()
+  wss.close()
+  for (const ws of wss.clients) ws.close(1012, 'server restarting')
+}
 
 /* A signed-out visitor on a link-shared canvas watches it as a guest
    (guestCanvasRole): view only, silent like a view-as session (no presence,
@@ -5143,6 +5041,8 @@ server.listen({ port: PORT, host: HOST }, () => {
   )
   /* from here on a blocked event loop is noticed from outside it (server/stallWatchdog.ts) */
   startStallWatchdog()
+  /* and what it holds against what it has loaded, every few minutes (production) */
+  startMemoryLog(env.MEMORY_LOG_MS)
   /* automations fire from here: one tick a minute over the due rows */
   startScheduler()
   startMcpTokenPrune()

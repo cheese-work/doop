@@ -3,13 +3,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import puppeteer, { type Browser, type Page } from 'puppeteer-core'
 import type { Frame } from '../shared/types.ts'
+import { placeInHead } from '../shared/htmlSlots.ts'
 import { composedHtml, isWholeDocument } from './frameCompose.ts'
 import { guardPublicPageRequests } from './publicUrl.ts'
 import { withHostedIcons } from './iconProxy.ts'
 import { withHostedPhotos } from './photoProxy.ts'
 import { designPx, renderedHeight } from './renderLimits.ts'
 import { LayerNotFoundError } from './layerExport.ts'
-import { installNameShim } from './pageShim.ts'
+import { assertServerRenderable } from './mountRender.ts'
 import { settleFonts } from './renderFonts.ts'
 import {
   createRenderer,
@@ -84,6 +85,8 @@ export function launchBrowser(timeout?: number, protocolTimeout?: number): Promi
       '--disable-webrtc-multiple-routes',
       '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
       '--hide-scrollbars',
+      /* no host GPU: a person's own browser draws on theirs, ours render on the CPU */
+      '--disable-gpu',
       /* containers: no user namespaces for the sandbox, tiny /dev/shm */
       ...(env.CHROME_NO_SANDBOX ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
     ],
@@ -127,6 +130,13 @@ export function connectRemoteBrowser(url: string, token: string | undefined): Pr
 
 const remoteBrowserUrl = env.REMOTE_BROWSER_URL
 
+/* A local Chromium holds some 350 MB across its processes once it has rendered
+   anything (#424); closed when idle, the next render launches it again */
+function idleTuning(): { idleCloseMs?: number; closeTimeoutMs?: number } {
+  if (remoteBrowserUrl) return { idleCloseMs: REMOTE_IDLE_CLOSE_MS, closeTimeoutMs: REMOTE_CLOSE_TIMEOUT_MS }
+  return env.RENDER_IDLE_CLOSE_MS > 0 ? { idleCloseMs: env.RENDER_IDLE_CLOSE_MS } : {}
+}
+
 const renderer = createRenderer({
   launch: () =>
     remoteBrowserUrl
@@ -134,7 +144,7 @@ const renderer = createRenderer({
       : launchBrowser(undefined, PROTOCOL_TIMEOUT_MS),
   tuning: {
     maxConcurrent: Math.max(1, env.RENDER_CONCURRENCY),
-    ...(remoteBrowserUrl ? { idleCloseMs: REMOTE_IDLE_CLOSE_MS, closeTimeoutMs: REMOTE_CLOSE_TIMEOUT_MS } : {}),
+    ...idleTuning(),
   },
 })
 
@@ -225,13 +235,7 @@ export async function loadFrameInto(page: Page, frame: RenderableFrame, fitting 
   if (!/^\s*<!doctype/i.test(html)) html = `<!doctype html>${html}`
   if (!/<base\s/i.test(html)) {
     const baseTag = `<base href="${assetOrigin.replace(/"/g, '&quot;')}/">`
-    /* never ahead of the doctype, which would put the page in quirks mode */
-    /* <head>, never <header> */
-    html = /<head(?=[\s>])[^>]*>/i.test(html)
-      ? html.replace(/<head(?=[\s>])([^>]*)>/i, `<head$1>${baseTag}`)
-      : /<html[^>]*>/i.test(html)
-        ? html.replace(/<html([^>]*)>/i, `<html$1><head>${baseTag}</head>`)
-        : html.replace(/^\s*<!doctype[^>]*>/i, (doctype) => doctype + baseTag)
+    html = placeInHead(html, baseTag)
   }
   let loaded = true
   try {
@@ -309,7 +313,6 @@ const MAX_PROBLEMS = 30
 async function inspectOn(page: Page, frame: Frame, options: InspectOptions): Promise<FrameInspection> {
   await loadFrameInto(page, frame)
   {
-    await installNameShim(page)
     const inspection = await page.evaluate(
       ({ asked, frameWidth, frameHeight, maxProblems }) => {
         const MAX_ELEMENTS = 64
@@ -733,7 +736,6 @@ const FOLLOW_PROBE_PX = 200
 export function measureContent<T>(frame: Frame, settle: (probe: ContentProbe) => Promise<T>): Promise<T> {
   return renderer.withPage('measuring the frame', RENDER_TIMEOUT_MS, async (page) => {
     await loadFrameInto(page, frame, true)
-    await installNameShim(page)
     let released: { width: number; rule: string } | undefined
     const layOut = async (width: number, height: number, release: boolean) => {
       await page.evaluate(holdRelease, release, released?.rule ?? '')
@@ -763,6 +765,7 @@ export function measureContent<T>(frame: Frame, settle: (probe: ContentProbe) =>
   })
 }
 
+/** @isolated - runs in the frame's page: how far the document still overflows its viewport. */
 function documentOverflow() {
   const root = document.scrollingElement
   if (!root) throw new Error('The frame has no document scrollport.')
@@ -782,7 +785,7 @@ export function freshFrameOverflow(frame: Frame) {
   })
 }
 
-/** Runs in the frame's page: switches the height release (`contentExtent` installs it) on or off
+/** @isolated - runs in the frame's page: switches the height release (`contentExtent` installs it) on or off
  *  and sets it to `rule`, ahead of a viewport change, so the frame's resize handlers run against
  *  the layout measured. */
 function holdRelease(on: boolean, rule: string): void {
@@ -797,7 +800,7 @@ function releaseRule(released: string[]): string {
   return released.length ? `${released.join(',')}{height:auto!important;max-height:none!important}` : ''
 }
 
-/** Runs in the frame's page: the root's and body's heights. */
+/** @isolated - runs in the frame's page: the root's and body's heights. */
 function rootHeights(): { html: number; body: number } {
   return {
     html: document.documentElement.getBoundingClientRect().height,
@@ -805,7 +808,7 @@ function rootHeights(): { html: number; body: number } {
   }
 }
 
-/** Runs in the frame's page before each measure. The frame's own resize, ResizeObserver and
+/** @isolated - runs in the frame's page before each measure. The frame's own resize, ResizeObserver and
  *  matchMedia handlers run in the frames after a viewport change, so a layout built from
  *  innerHeight is read once they have; fonts are awaited, and animations finished, since
  *  mid-animation boxes (an entrance sliding up) measure where they will not stay. */
@@ -821,7 +824,7 @@ async function settleDocument(): Promise<void> {
   }
 }
 
-/** Runs in the frame's page. Measuring the height, `rule` lets the root and body whose height
+/** @isolated - runs in the frame's page. Measuring the height, `rule` lets the root and body whose height
  *  follows the viewport go of it (a body at 100vh or 100% would hold the frame at its current
  *  height); a min-height stays, since a px one is the design's own
  *  floor and a vh one is found by settleHeight's 1px probe. With `hug`, the root shrinks to fit
@@ -958,6 +961,8 @@ export interface RenderOptions extends PageOptions {
    *  matches (a layer export); rejects with LayerNotFoundError when nothing
    *  visible matches */
   layer?: string
+  /** the dashboard tile only: it may show a mount frame's empty page */
+  allowBlankMount?: boolean
 }
 
 export function renderFrame(
@@ -966,6 +971,13 @@ export function renderFrame(
   scale: number = 1,
   opts: RenderOptions = {},
 ): Promise<Buffer> {
+  if (!opts.allowBlankMount) {
+    try {
+      assertServerRenderable(frame)
+    } catch (e) {
+      return Promise.reject(e)
+    }
+  }
   return renderer.withPage(
     'rendering the frame',
     RENDER_TIMEOUT_MS,
@@ -975,6 +987,39 @@ export function renderFrame(
     },
     { priority: opts.priority },
   )
+}
+
+export interface GrownRender<T> {
+  image: Buffer
+  /** the frame at the size it was rendered at */
+  frame: Frame
+  /** the size its document laid out at, before `maxSide` */
+  laidOut: { width: number; height: number }
+  /** what `choose` picked for that size */
+  choice: T
+}
+
+/** Renders a frame whose size is only a floor (a component's preview sheet) at the
+ *  size its document lays out at, up to `maxSide` a side, with the scale and options
+ *  `choose` picks for that size: measured at the frame's own size once its fonts
+ *  have settled, and captured on the same page. */
+export function renderGrown<T extends { scale: number; opts?: RenderOptions }>(
+  frame: Frame,
+  maxSide: number,
+  choose: (grown: Frame) => T,
+): Promise<GrownRender<T>> {
+  return renderer.withPage('rendering the frame', RENDER_TIMEOUT_MS, async (page) => {
+    await loadFrameInto(page, frame)
+    const laidOut = await page.evaluate(() => ({
+      width: document.documentElement.scrollWidth,
+      height: document.documentElement.scrollHeight,
+    }))
+    const grow = (floor: number, size: number) => Math.max(floor, Math.min(size, maxSide))
+    const grown = { ...frame, width: grow(frame.width, laidOut.width), height: grow(frame.height, laidOut.height) }
+    const choice = choose(grown)
+    const image = await screenshotOn(page, grown, choice.scale, choice.opts ?? {})
+    return { image, frame: grown, laidOut, choice }
+  })
 }
 
 interface Clip {

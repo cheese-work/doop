@@ -16,7 +16,7 @@ const pinSvg = (fill: string): string =>
 
 /** The CSS `cursor` value for a comment pin of this colour, crosshair where a
  *  browser shows no image cursors. */
-export function commentCursor(fill: string): string {
+function commentCursor(fill: string): string {
   return `url("data:image/svg+xml,${encodeURIComponent(pinSvg(fill))}") 12 12, crosshair`
 }
 

@@ -93,7 +93,7 @@ async function main() {
         await importOne(file, opts)
       } catch (e) {
         failed++
-        console.error(`fail  ${path.basename(file)}: ${e instanceof Error ? e.message : e}`)
+        console.error(`fail  ${path.basename(file)}: ${e instanceof Error ? e.message : String(e)}`)
       }
     }
   }

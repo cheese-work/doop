@@ -13,9 +13,9 @@ export interface Rect {
   height: number
 }
 
-export type FlexAlign = 'start' | 'center' | 'end'
+type FlexAlign = 'start' | 'center' | 'end'
 
-export interface FlexPlan {
+interface FlexPlan {
   kind: 'flex'
   direction: 'row' | 'column'
   gap: number
@@ -27,7 +27,7 @@ export interface FlexPlan {
   y: number
 }
 
-export interface PinnedPlan {
+interface PinnedPlan {
   kind: 'pinned'
   x: number
   y: number

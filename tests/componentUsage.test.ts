@@ -37,8 +37,8 @@ import * as propagation from '../server/propagation.ts'
 import { blankComponent } from '../server/components.ts'
 import { catalog, componentDetail, usageOf } from '../server/componentActions.ts'
 import { usageScans } from '../server/componentUsage.ts'
-import { COMPONENT_ATTR, INSTANCE_ATTR } from '../shared/components.ts'
 import type { Actor, Canvas } from '../shared/types.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 const OWNER = 'owner-usage'
 const actor = { name: 'Tester', kind: 'user', color: '#000', clientId: 'x' } as unknown as Actor
@@ -48,7 +48,7 @@ const framed = (id: string) => store.getFrame(id)!.html
 
 /** Usage as it was computed before the index: one split of every frame per component. */
 function oldUsageOf(canvas: Canvas, id: string) {
-  const marker = ` ${INSTANCE_ATTR}="${id}"`
+  const marker = ` ${DOOP_ATTR.instance}="${id}"`
   const frames = canvas.frames.flatMap((frame) => {
     const instances = frame.html.split(marker).length - 1
     return instances
@@ -68,14 +68,14 @@ function fixture() {
     actions.updateFrame(frame.id, { html: doc(markup(def.id)) }, actor)
     return { def, frame }
   }
-  const button = make('Button', (id) => `<button class="btn" ${COMPONENT_ATTR}="${id}"><span>Buy</span></button>`)
-  const tag = make('Tag', (id) => `<span class="tag" ${COMPONENT_ATTR}="${id}">New</span>`)
+  const button = make('Button', (id) => `<button class="btn" ${DOOP_ATTR.component}="${id}"><span>Buy</span></button>`)
+  const tag = make('Tag', (id) => `<span class="tag" ${DOOP_ATTR.component}="${id}">New</span>`)
   const card = make(
     'Card',
-    (id) => `<div class="card" ${COMPONENT_ATTR}="${id}"><h2>T</h2><doop-use component="Button"></doop-use></div>`,
+    (id) => `<div class="card" ${DOOP_ATTR.component}="${id}"><h2>T</h2><doop-use component="Button"></doop-use></div>`,
   )
-  const row = make('Row', (id) => `<li class="row" ${COMPONENT_ATTR}="${id}"><span>Row</span></li>`)
-  const unused = make('Unused', (id) => `<i ${COMPONENT_ATTR}="${id}">x</i>`)
+  const row = make('Row', (id) => `<li class="row" ${DOOP_ATTR.component}="${id}"><span>Row</span></li>`)
+  const unused = make('Unused', (id) => `<i ${DOOP_ATTR.component}="${id}">x</i>`)
   const bodies = [
     `<doop-use component="Button"></doop-use><doop-use component="Button"></doop-use>`,
     `<doop-use component="Card"></doop-use><doop-use component="Tag"></doop-use>`,

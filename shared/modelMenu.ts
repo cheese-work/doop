@@ -385,7 +385,7 @@ export const DESCRIBER_ANTHROPIC_MODEL = 'claude-haiku-5-5'
  * and the server's `DOOP_AGENT_OPENAI_EFFORT` is what runs until they pick.
  * The picker offers these four; the env var also admits `none` and `max`.
  */
-export const REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const
+const REASONING_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
 
 export const REASONING_EFFORT_OPTIONS: { id: ReasoningEffort; name: string; blurb: string }[] = [

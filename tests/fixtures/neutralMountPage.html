@@ -72,6 +72,41 @@
         },
       ]
       var addedStackCounter = 0
+      /* RC-477: `?mods=long` swaps in the six modifiers of the owner's screenshot and one long value the panel cannot
+         shorten by itself; `&readonly=1` makes them read-only, as rows a mount cannot edit are */
+      if (new URLSearchParams(location.search).get('mods') === 'long') {
+        var editable = new URLSearchParams(location.search).get('readonly') !== '1'
+        var circle = { cornerRadius: 84, shape: 'Circle' }
+        stackItems = [
+          ['size', { value: 168 }],
+          [
+            'shadow',
+            Object.assign({ elevation: 14, clip: true, ambientColor: '#000000', spotColor: '#000000' }, circle),
+          ],
+          ['graphicsLayer', Object.assign({ clip: true }, circle)],
+          ['background', { alpha: 1, brush: 'Linear gradient #34343C → #2A2A31', shape: 'Rectangle' }],
+          ['border', Object.assign({ border: '#FFFFFF1F', width: 1, color: '#FFFFFF1F' }, circle)],
+          ['clickable', { enabled: true, role: 'Button' }],
+          [
+            'drawWithCache',
+            {
+              onBuildDrawCache:
+                'CacheDrawScope.() -> DrawResult@app.RecordButtonDefaults.glowRingWithPulseAndHalo(radius=84.0.dp, tint=Color(0x1FFFFFFF))',
+            },
+          ],
+        ].map(function (entry) {
+          return {
+            id: 'mod-' + entry[0],
+            catalogId: entry[0],
+            name: entry[0],
+            category: 'standard',
+            args: entry[1],
+            enabled: true,
+            sourceRef: 'app/RecordScreen.kt:42',
+            editable: editable,
+          }
+        })
+      }
       var stackCatalog = {
         label: 'Modifiers',
         items: [
@@ -289,6 +324,8 @@
           })
         return run.length
       }
+      /* RC-449: `&bootdpr=1` reads devicePixelRatio once, at boot, as Skiko does */
+      var bootDpr = new URLSearchParams(location.search).get('bootdpr') === '1' ? window.devicePixelRatio : 0
       var mountCanvas = null
       var canvasNeedsResize = false
       var canvasResizeQueued = false
@@ -296,7 +333,7 @@
       var canvasPendingH = 0
       function drawCanvas(crop, keepSize) {
         if (!mountCanvas) return
-        var dpr = Math.max(1, window.devicePixelRatio || 1)
+        var dpr = bootDpr || Math.max(1, window.devicePixelRatio || 1)
         if (!keepSize && canvasNeedsResize && canvasPendingW > 0 && canvasPendingH > 0) {
           canvasNeedsResize = false
           var bw = Math.max(1, Math.round(canvasPendingW * dpr))
@@ -397,7 +434,27 @@
           return
         }
         if (!m || m.protocol !== P) return
-        if (m.type === 'host:requestTree') post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
+        /* RC-303 (capability `setScreen`): another screen in the same page. `&refuse=<screen>` refuses that one,
+           `&reloadOn=<screen>` reloads the document instead of answering (a page recovering on its own),
+           `&undrawn=<screen>` switches to it and says no frame was drawn. */
+        if (m.type === 'host:setScreen' && capabilities && capabilities.indexOf('setScreen') >= 0) {
+          if (new URLSearchParams(location.search).get('reloadOn') === m.screen) return location.reload()
+          var refused = playbackState.paused || new URLSearchParams(location.search).get('refuse') === m.screen
+          if (refused) return post({ type: 'mount:screenRefused', reqId: m.reqId, screen: m.screen, reason: 'refused' })
+          /* as the Compose runtime: live overrides and the selection are dropped, the screen starts fresh */
+          Object.keys(overrides).forEach(function (id) {
+            nodes[id].el.style.padding = originals[id] + 'px'
+          })
+          overrides = {}
+          if (selectedId) select(null)
+          window.screenShown = m.screen
+          var drawn = new URLSearchParams(location.search).get('undrawn') === m.screen ? false : undefined
+          post({ type: 'mount:screen', reqId: m.reqId, preview: m.screen, screen: m.screen, label: m.screen })
+          requestAnimationFrame(function () {
+            post({ type: 'mount:firstPaint', reqId: m.reqId, screen: m.screen, elapsedMs: 1, drawn: drawn })
+          })
+        } else if (m.type === 'host:requestTree')
+          post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
         else if (m.type === 'host:reorderStack' && m.nodeId === 'title') {
           window.lastStackMessage = m
           var byId = {}
@@ -562,6 +619,20 @@
             sessionStorage.setItem(dropKey, '1')
             return
           }
+          /* `sized`: a PNG the size of the screen at the asked scale (RC-448) */
+          if (params.has('sized')) {
+            var drawn = document.createElement('canvas')
+            drawn.width = innerWidth * m.scale
+            drawn.height = innerHeight * m.scale
+            var paint = drawn.getContext('2d')
+            paint.fillStyle = '#181a20'
+            paint.fillRect(0, 0, drawn.width, drawn.height)
+            paint.fillStyle = '#ff2222'
+            paint.fillRect(drawn.width / 4, drawn.height / 4, drawn.width / 2, drawn.height / 2)
+            var data = drawn.toDataURL('image/png').split(',')[1]
+            post({ type: 'mount:snapshot', reqId: m.reqId, png: data, width: drawn.width, height: drawn.height })
+            return
+          }
           /* a 1x1 PNG */
           post({
             type: 'mount:snapshot',
@@ -601,6 +672,7 @@
         }
       })
       window.pageLoadId = Math.random()
+      window.screenShown = new URLSearchParams(location.search).get('screen') || 'fixture'
       window.cropLog = []
       /* the crop and capture messages in the order they arrived: an export is null, captureSnapshot, crop */
       window.wireLog = []
@@ -623,34 +695,57 @@
         session = '{"claimed":true}'
         post({ type: 'mount:session', session: session })
       })
-      if (!new URLSearchParams(location.search).has('neverReady'))
-        post({
-          type: 'mount:ready',
-          preview: new URLSearchParams(location.search).get('screen') || 'fixture',
-          viewport: { width: 400, height: 300 },
-          badge: {
-            label: 'Fixture runtime',
-            viewBox: '0 0 12 12',
-            paths: [{ d: 'M6 1L11 6L6 11L1 6Z', fill: 'currentColor' }],
-          },
-          capabilities: capabilities,
-          stackCatalog: stackCatalog,
-          env: capabilities && capabilities.indexOf('env') >= 0 ? envState : undefined,
-          playback: capabilities && capabilities.indexOf('playback') >= 0 ? playbackState : undefined,
-          sessionPresets:
-            capabilities && capabilities.indexOf('session') >= 0
-              ? [
-                  { label: 'Not claimed', session: '{"claimed":false}' },
-                  { label: 'Claimed', session: '{"claimed":true}' },
-                ]
-              : undefined,
-        })
-      if (
-        capabilities &&
-        capabilities.indexOf('session') >= 0 &&
-        !new URLSearchParams(location.search).has('neverReady')
-      )
-        post({ type: 'mount:session', session: session })
+      /* `boot=<ms>`: boots as the Compose runtime does (erus index.html, Mount.kt): it holds a WebGL context, says ready
+         after `ms`, and only then fades its "Loading" cover out over 150 ms. `booted` is true once the screen shows. */
+      var bootMs = new URLSearchParams(location.search).get('boot')
+      if (bootMs === null) {
+        window.booted = true
+        sayReady()
+      } else {
+        window.gl = document.createElement('canvas').getContext('webgl2')
+        var cover = document.createElement('div')
+        cover.textContent = 'Loading Compose preview…'
+        cover.style.cssText = 'position:fixed;inset:0;background:#f6f5f8;transition:opacity 150ms ease-out'
+        document.body.appendChild(cover)
+        setTimeout(function () {
+          cover.style.opacity = '0'
+          cover.style.pointerEvents = 'none'
+          sayReady()
+          setTimeout(function () {
+            window.booted = true
+          }, 150)
+        }, +bootMs)
+      }
+      function sayReady() {
+        if (!new URLSearchParams(location.search).has('neverReady'))
+          post({
+            type: 'mount:ready',
+            preview: new URLSearchParams(location.search).get('screen') || 'fixture',
+            viewport: { width: 400, height: 300 },
+            badge: {
+              label: 'Fixture runtime',
+              viewBox: '0 0 12 12',
+              paths: [{ d: 'M6 1L11 6L6 11L1 6Z', fill: 'currentColor' }],
+            },
+            capabilities: capabilities,
+            stackCatalog: stackCatalog,
+            env: capabilities && capabilities.indexOf('env') >= 0 ? envState : undefined,
+            playback: capabilities && capabilities.indexOf('playback') >= 0 ? playbackState : undefined,
+            sessionPresets:
+              capabilities && capabilities.indexOf('session') >= 0
+                ? [
+                    { label: 'Not claimed', session: '{"claimed":false}' },
+                    { label: 'Claimed', session: '{"claimed":true}' },
+                  ]
+                : undefined,
+          })
+        if (
+          capabilities &&
+          capabilities.indexOf('session') >= 0 &&
+          !new URLSearchParams(location.search).has('neverReady')
+        )
+          post({ type: 'mount:session', session: session })
+      }
     </script>
   </body>
 </html>

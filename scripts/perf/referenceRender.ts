@@ -87,7 +87,7 @@ export async function renderReference(
         await Promise.all(
           [...document.images].map((img) =>
             img.complete
-              ? 0
+              ? Promise.resolve()
               : new Promise((r) => {
                   img.addEventListener('load', r)
                   img.addEventListener('error', r)

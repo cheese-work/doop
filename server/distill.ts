@@ -74,7 +74,7 @@ Rewrite it as ONE short, general style preference for this project's design memo
    standing rule on its own; "nudge this button left" is not), so the bar
    lives in the judge prompt, not in a counter. Decisions are only consumed
    when a rule IS proposed, so slow-building patterns keep their evidence. */
-export function maybeDistill(canvasId: string) {
+function maybeDistill(canvasId: string) {
   if (!getClient() || running.has(canvasId)) return
   if (actions.undistilledDecisions(canvasId).length === 0) return
   /* one open proposal at a time — a stack of pending cards reads as spam */

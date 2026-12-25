@@ -7,7 +7,7 @@
  */
 
 /** One component this run changed, and the frames that show it. */
-export interface ComponentCheck {
+interface ComponentCheck {
   name: string
   /** its main and every frame holding an instance, as the change left them */
   frameIds: Set<string>

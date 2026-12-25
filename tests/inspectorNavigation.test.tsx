@@ -15,7 +15,7 @@ const { Inspector } = await import('../src/components/Inspector')
 const { MobilePanelTabs, SideRail } = await import('../src/components/SideRail')
 const { useStore } = await import('../src/lib/store')
 const { useMountDrafts } = await import('../src/lib/mountDrafts')
-const { resetMountInspectorScrollForTests } = await import('../src/lib/mountInspectorView')
+const { clearMountInspectorScroll } = await import('../src/lib/mountInspectorView')
 const { emptyMountState, registerMountWindow, resetMountBridgeForTests } = await import('../src/lib/neutralMountBridge')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -139,7 +139,7 @@ function seedMountState() {
 beforeEach(() => {
   localStorage.clear()
   useMountDrafts.getState().reset()
-  resetMountInspectorScrollForTests()
+  clearMountInspectorScroll()
   useStore.getState().setMountInspectorTab('design')
   container = document.createElement('div')
   document.body.append(container)

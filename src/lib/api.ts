@@ -197,6 +197,15 @@ export interface AgentKeyInfo {
   lastUsedAt: number | null
 }
 
+/** An MCP client this person authorized over OAuth (Claude Code, Cursor…)
+ *  that still holds a live token. */
+export interface McpConnectionInfo {
+  clientId: string
+  name: string
+  connectedAt: number
+  lastUsedAt: number
+}
+
 /** The flow map of a canvas's synced app(s): link hotspots between frames
  *  and how often users actually navigated each pair. */
 export interface SyncFlow {
@@ -236,9 +245,19 @@ export interface GithubBinding extends Omit<GithubConnectionInfo, 'frames'> {
   error?: string
 }
 
-export interface InstallationRepo {
+interface InstallationRepo {
   fullName: string
   private: boolean
+}
+
+/** One account the GitHub App sits on, with the repos this person may reach there. */
+export interface InstallationAccount {
+  installationId: string
+  account: string
+  organization: boolean
+  allRepos: boolean
+  manageUrl: string
+  repos: InstallationRepo[]
 }
 
 export interface RepoScreen {
@@ -256,6 +275,10 @@ export interface RepoManifest {
   framework: string | null
   screens: RepoScreen[]
   truncated: boolean
+  /** an Android or Xcode project: its Compose or SwiftUI screens are not detected */
+  native?: boolean
+  /** nothing could build an import for this person yet */
+  needsAgent?: boolean
 }
 
 /** An import queues board cards — nothing lands on the canvas until the
@@ -270,7 +293,7 @@ export interface GithubImportResult {
   handedOver?: number
 }
 
-export interface DiscoveredPage {
+interface DiscoveredPage {
   url: string
   title: string
 }
@@ -300,7 +323,7 @@ export interface Allowance {
 /** A built-in provider, or a custom one a person added (`custom:<id>`). */
 export type ModelAccountKind = BuiltinModelAccountKind | CustomProviderKind
 
-export type BuiltinModelAccountKind =
+type BuiltinModelAccountKind =
   | 'chatgpt'
   | 'openai-key'
   | 'anthropic-key'
@@ -349,11 +372,13 @@ export interface ModelAccountStatus {
   /** the reasoning effort in effect; only the OpenAI kinds have one */
   effort?: string
   connectedAt: number
+  /** ChatGPT: OpenAI refused to refresh the sign-in; it runs nothing until reconnected */
+  signedOut?: true
   /** a custom provider's description: never its key or header values */
   custom?: CustomProviderStatus
 }
 
-export interface CustomProviderStatus extends CustomProviderConfig {
+interface CustomProviderStatus extends CustomProviderConfig {
   headerNames: string[]
   hasKey: boolean
 }
@@ -384,6 +409,14 @@ export interface ImageModelStatus {
   id: string
   available: boolean
   selected: boolean
+  /** the custom provider that would draw it, when one does */
+  via?: string
+}
+
+export interface ImageModels {
+  models: ImageModelStatus[]
+  /** false when the server has switched custom providers off */
+  customProviders?: boolean
 }
 
 export interface WebsiteImportResult {
@@ -459,6 +492,20 @@ export class ApiError extends Error {
 export function paywalledWorkspace(err: unknown): string | null {
   if (!(err instanceof ApiError) || err.status !== 402) return null
   return typeof err.body.workspaceId === 'string' ? err.body.workspaceId : null
+}
+
+/** A new canvas made from an open one: in that canvas's workspace, or in the
+ *  account's own space when the workspace is not theirs to add to (a canvas
+ *  shared from a team they are not in), as a duplicate lands. A workspace
+ *  without a plan still answers with its paywall. */
+export async function createCanvasBeside(workspaceId: string | undefined): Promise<ClientCanvas> {
+  if (!workspaceId) return api.createCanvas('Untitled canvas')
+  try {
+    return await api.createCanvas('Untitled canvas', workspaceId)
+  } catch (err) {
+    if (!(err instanceof ApiError) || err.status !== 404) throw err
+    return api.createCanvas('Untitled canvas')
+  }
 }
 
 export function errorMessage(err: unknown, fallback: string): string {
@@ -606,6 +653,9 @@ export const api = {
   createAgentKey: (name: string) =>
     req<AgentKeyInfo & { secret: string }>('/api/agent-keys', { method: 'POST', body: JSON.stringify({ name }) }),
   deleteAgentKey: (keyId: string) => req(`/api/agent-keys/${keyId}`, { method: 'DELETE' }),
+  listMcpConnections: () => req<McpConnectionInfo[]>('/api/mcp-connections'),
+  disconnectMcpClient: (clientId: string) =>
+    req(`/api/mcp-connections/${encodeURIComponent(clientId)}`, { method: 'DELETE' }),
   /* GitHub repos connected as import sources */
   listGithubConnections: (canvasId: string) => req<GithubConnectionInfo[]>(`/api/canvases/${canvasId}/github`),
   githubBinding: (canvasId: string) =>
@@ -617,7 +667,11 @@ export const api = {
   startGithubInstall: (canvasId: string) =>
     req<{ url: string }>(`/api/canvases/${canvasId}/github/app/start`, { method: 'POST' }),
   listInstallationRepos: (canvasId: string, pass: string) =>
-    req<InstallationRepo[]>(`/api/canvases/${canvasId}/github/app/repos?pass=${encodeURIComponent(pass)}`),
+    req<InstallationAccount[]>(`/api/canvases/${canvasId}/github/app/repos?pass=${encodeURIComponent(pass)}`),
+  /** A pass from the remembered GitHub sign-in, or null when there is none. */
+  resumeGithub: (canvasId: string) =>
+    req<{ pass: string | null }>(`/api/canvases/${canvasId}/github/app/resume`, { method: 'POST' }),
+  forgetGithubLogin: () => req('/api/github/app/login', { method: 'DELETE' }),
   deleteGithubConnection: (canvasId: string, connId: string) =>
     req(`/api/canvases/${canvasId}/github/${connId}`, { method: 'DELETE' }),
   analyzeGithub: (canvasId: string, connId: string) =>
@@ -983,9 +1037,9 @@ export const api = {
   /** one turn that must call a tool, on `model` */
   testCustomProvider: (input: CustomProviderInput & { model: string; kind?: CustomProviderKind }) =>
     req<{ ok: true; model: string }>('/api/custom-providers/test', { method: 'POST', body: JSON.stringify(input) }),
-  imageModels: () => req<{ models: ImageModelStatus[] }>('/api/image-model'),
+  imageModels: () => req<ImageModels>('/api/image-model'),
   setImageModel: (model: string) =>
-    req<{ models: ImageModelStatus[] }>('/api/image-model', { method: 'PUT', body: JSON.stringify({ model }) }),
+    req<ImageModels>('/api/image-model', { method: 'PUT', body: JSON.stringify({ model }) }),
   addCard: (
     canvasId: string,
     title: string,
@@ -1151,9 +1205,16 @@ export interface AdminInstanceSettings {
     github: boolean
     apple: boolean
   }
-  workspaces: { id: string; name: string; memberCount: number }[]
+  workspaces: AdminWorkspace[]
   /** has an admin signed in through SSO yet? (the auto-redirect guard) */
   ssoAdminSignedIn: boolean
+}
+
+/** A workspace as the admin pickers list it. */
+export interface AdminWorkspace {
+  id: string
+  name: string
+  memberCount: number
 }
 
 /** Instance-admin surface. Every route 404s for non-admins, so a failure here
@@ -1165,6 +1226,13 @@ export const adminApi = {
     req<AdminInstanceSettings>('/api/admin/instance-settings', { method: 'PATCH', body: JSON.stringify(patch) }),
   stats: () => req<AdminStats>('/api/admin/stats'),
   users: () => req<AdminUser[]>('/api/admin/users'),
+  workspaces: () => req<AdminWorkspace[]>('/api/admin/workspaces'),
+  /** runs the workspace's own addMember: access, canvas list and seats follow at once */
+  addWorkspaceMember: (workspaceId: string, userId: string, role: 'admin' | 'member') =>
+    req<{ ok: true }>(`/api/admin/workspaces/${encodeURIComponent(workspaceId)}/members`, {
+      method: 'POST',
+      body: JSON.stringify({ userId, role }),
+    }),
   agentFeedback: (query: { kind?: AgentFeedbackKind; q?: string; before?: AdminAgentFeedback }) => {
     const params = new URLSearchParams()
     if (query.kind) params.set('kind', query.kind)
@@ -1188,17 +1256,9 @@ export const adminApi = {
 
 export {
   EXTERNAL_RENDERER_SCHEMA_VERSION as RENDERER_SCHEMA_VERSION,
-  HealthResponseSchema,
-  PreviewCatalogEntrySchema,
-  PreviewsResponseSchema,
   RenderResponseSchema,
-  TokenPayloadSchema,
-  type HealthResponse,
   type PreviewCatalogEntry,
-  type PreviewsResponse,
-  type RenderResponse,
   type ThemeMode,
-  type TokenPayload,
 } from './externalRendererContract'
 export {
   ExternalRendererBridgeError as RendererBridgeError,
@@ -1210,5 +1270,4 @@ export {
 export {
   externalRendererFrameStateFromRender as rendererFrameStateFromRender,
   externalRendererSelectorForNode as rendererSelectorForNode,
-  type ExternalRendererFrameState as RendererFrameState,
 } from './externalRendererUi'
