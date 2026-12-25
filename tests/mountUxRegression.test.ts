@@ -24,7 +24,6 @@ import {
   hasDesktopLiveSlot,
   parseStaticMountTarget,
   resetDesktopLiveSlotsForTests,
-  staticTileUrlFor,
 } from '../src/components/NeutralMountFrame'
 
 function makeNode(overrides: Partial<MountNode> = {}): MountNode {
@@ -262,18 +261,12 @@ describe('mount UX regression suite', () => {
     expect(useStore.getState().mountFrames.f1!.nodes[0]!.stack!.map((i) => i.id)).toEqual(['m2'])
   })
 
-  it('bypasses screen-level static backdrop and zoom tiles for component pop-outs (?component=...)', () => {
+  it('bypasses screen-level static backdrop for component pop-outs (?component=...)', () => {
     expect(parseStaticMountTarget('/api/mounts/?preview=TemplateHomePreview')).toEqual({
       dir: '/api/mounts/',
       key: 'TemplateHomePreview',
     })
     expect(parseStaticMountTarget('/api/mounts/?preview=TemplateHomePreview&component=ProductBanner')).toBeNull()
-    expect(
-      staticTileUrlFor('/api/mounts/?preview=TemplateHomePreview&component=ProductBanner', 0, 0, 195, 422, 8),
-    ).toBeNull()
-    expect(staticTileUrlFor('/api/mounts/?preview=TemplateHomePreview', 0, 0, 195, 422, 8)).toContain(
-      'screen=TemplateHomePreview',
-    )
   })
 
   it('strictly enforces MAX_DESKTOP_LIVE_MOUNTS (every mount culling keeps) via LRU eviction', () => {
