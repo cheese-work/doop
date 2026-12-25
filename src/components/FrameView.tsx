@@ -474,6 +474,8 @@ export const FrameView = memo(function FrameView({
     setPathEdit(null)
   }, [])
   const selected = useStore((s) => s.selectedIds.includes(frame.id))
+  /* toolbar, size badge, grips and rotate zones act on one frame: a multi-selection keeps only the outlines */
+  const soleSelected = useStore((s) => s.selectedIds.length === 1 && s.selectedIds[0] === frame.id)
   const contextMenuOpen = useStore((s) => s.ctxMenu?.frameId === frame.id)
   /* space held: the shield stays up even in edit mode, so the press reaches
      the Stage and pans instead of vanishing into the editable iframe */
@@ -2764,7 +2766,7 @@ export const FrameView = memo(function FrameView({
         >
           {labelLayer &&
             !hidden &&
-            selected &&
+            soleSelected &&
             !shapeMoving &&
             !editing &&
             !pathEdit &&
@@ -3228,7 +3230,7 @@ export const FrameView = memo(function FrameView({
             className="pointer-events-none absolute inset-0"
             style={{ zIndex: lifted ? SELECTION_CHROME_Z : undefined }}
           >
-            {mountUrl && selected && !stream && <MountControlBar frameId={frame.id} />}
+            {mountUrl && soleSelected && !stream && <MountControlBar frameId={frame.id} />}
             {mountUrl && !hidden && <SameScreenOutline frameId={frame.id} />}
             {mountUrl && !hidden && !stream && <SameScreenChip frameId={frame.id} />}
             {/* the frame's selection ring (not over an agent's stream, which has
@@ -3588,7 +3590,7 @@ export const FrameView = memo(function FrameView({
 
             {/* the frame's grips: only with Select, and never over a picked
               element's own grips, which sit under this layer */}
-            {selected &&
+            {soleSelected &&
               tool === 'select' &&
               (!wantedSel || shellPicked) &&
               !elementMove.moving &&
