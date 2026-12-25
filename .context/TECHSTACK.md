@@ -1199,7 +1199,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `<script type="application/json" data-doop-nav>{"group","links":[{"to","label","main"}],"choices":[{"question","options"}]}</script>`
   (`to` is a frame id), and the stage draws them over the page's visible frames: never as frames, never in Layers.
   At rest only `main` links between neighbours get a curve (no two meet, none runs under a screen), every other link is
-  a chip on its screen and each choice a node; hovering or selecting a screen draws all of its links and fades the rest.
+  a chip on its screen and each choice a node (both take the pointer only in Select, not while panning); hovering or selecting a screen draws all of its links and fades the rest.
   Tests: `screenNav.test.ts`, `screenNav.browser.test.ts`.
 - Canvas zoom: the camera runs from 8% to 1600% (`MAX_ZOOM`, mirrored by `FOLLOW_MAX_ZOOM`).
   `Stage.tsx` lays the `.world` out at CSS zoom k, the settled camera zoom clamped

@@ -1,6 +1,10 @@
 /* Navigation of a page of mounted screens (drawn by ScreenNavOverlay). A live app has no wiring to
  * scan, so each frame states its links: <script type="application/json" data-doop-nav>{…}</script> */
 
+import { DOOP_ATTR } from './doopAttrs.ts'
+
+const TABLE = new RegExp(`<script\\b[^>]*\\b${DOOP_ATTR.nav}\\b[^>]*>([\\s\\S]*?)</script>`, 'i')
+
 /* `to` is a frame id; `main` marks the path drawn by default */
 export type NavLink = { to: string; label?: string; main?: boolean }
 type NavChoice = { question: string; options: NavLink[] }
@@ -22,7 +26,7 @@ const links = (v: unknown): NavLink[] =>
   })
 
 export function readScreenNav(html: string): ScreenNav | null {
-  const body = /<script\b[^>]*\bdata-doop-nav\b[^>]*>([\s\S]*?)<\/script>/i.exec(html)?.[1]
+  const body = TABLE.exec(html)?.[1]
   let data: unknown
   try {
     data = JSON.parse(body ?? 'null')

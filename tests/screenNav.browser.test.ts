@@ -45,7 +45,8 @@ describe.skipIf(!findBrowserPath())('screen navigation overlay', () => {
     page = await pages.open()
     page.setDefaultTimeout(10_000)
     await page.setViewport({ width: 1600, height: 1000 })
-    await prepareCanvasPage(page)
+    /* the comment composer reads these as lists */
+    await prepareCanvasPage(page, { '/api/canvases/c/people': [], '/api/canvases/c/skills': { skills: [] } })
     await page.goto(fixtureUrl('canvasPage.html'))
     await showCanvasPage(page, frames)
     await page.waitForSelector('[data-nav-main] path')
@@ -83,5 +84,45 @@ describe.skipIf(!findBrowserPath())('screen navigation overlay', () => {
       before,
     )
     expect(await count('[data-nav-option]')).toBe(0)
+  })
+
+  const centre = (selector: string) =>
+    page.$eval(selector, (el) => {
+      const { x, y, width, height } = el.getBoundingClientRect()
+      return { x: x + width / 2, y: y + height / 2 }
+    })
+  const viewport = () => page.evaluate(() => window.canvasPageHarness.viewport())
+  const drag = async (selector: string, button: 'left' | 'middle' = 'left') => {
+    const from = await centre(selector)
+    const before = await viewport()
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down({ button })
+    await page.mouse.move(from.x + 90, from.y, { steps: 5 })
+    await page.mouse.up({ button })
+    return (await viewport()).x - before.x
+  }
+
+  it.each(['[data-nav-chip]', '[data-nav-node]'])('leaves a Comment click on %s to the canvas', async (control) => {
+    await page.keyboard.press('c')
+    const at = await centre(control)
+    const before = await viewport()
+    await page.mouse.click(at.x, at.y)
+    await page.waitForSelector('textarea[placeholder^="Leave a comment"]')
+    expect(await viewport()).toEqual(before)
+  })
+
+  it.each(['[data-nav-chip]', '[data-nav-node]'])('pans from %s with Hand, Space and middle drag', async (control) => {
+    expect(await drag(control, 'middle')).toBeCloseTo(90)
+    await page.keyboard.down('Space')
+    expect(await drag(control)).toBeCloseTo(90)
+    await page.keyboard.up('Space')
+    await page.keyboard.press('h')
+    expect(await drag(control)).toBeCloseTo(90)
+  })
+
+  it('still navigates on a Select click of a chip', async () => {
+    const before = await viewport()
+    await page.click('[data-nav-chip]')
+    await page.waitForFunction((x) => Math.abs(window.canvasPageHarness.viewport().x - x) > 50, {}, before.x)
   })
 })

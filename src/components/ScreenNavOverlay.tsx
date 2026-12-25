@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState, type SyntheticEvent } from 'react'
+import { useEffect, useMemo, useState, type PointerEvent as Press } from 'react'
 import type { Frame } from '../../shared/types'
 import * as nav from '../../shared/screenNav'
 import { useStore } from '../lib/store'
 import { usePageCanvas } from '../lib/pages'
 import { Pressable } from './ui/pressable'
 
-const keep = (e: SyntheticEvent) => e.stopPropagation()
+/* a middle press is the stage's pan */
+const keep = (e: Press) => void (e.button === 0 && e.stopPropagation())
 const go = (frameId: string) => useStore.getState().requestFocusFrame(frameId)
 
 function useHovered(frames: Frame[]): string | null {
@@ -29,6 +30,8 @@ export function ScreenNavOverlay() {
   const canvas = usePageCanvas()
   const zoom = useStore((s) => s.viewport.zoom)
   const selectedIds = useStore((s) => s.selectedIds)
+  /* only Select takes the pointer: a comment or a pan must reach what is under a control */
+  const hit = useStore((s) => (s.tool === 'select' && !s.panMode ? 'pointer-events-auto' : 'pointer-events-none'))
   const [open, setOpen] = useState<string | null>(null)
   const frames = useMemo(() => (canvas?.frames ?? []).filter((f) => !f.hidden), [canvas])
   const tables = useMemo(() => {
@@ -101,7 +104,7 @@ export function ScreenNavOverlay() {
             <Pressable
               key={n}
               layout="inline"
-              className="pointer-events-auto rounded-pill bg-brand px-3 py-1 text-heading text-white"
+              className={`${hit} rounded-pill bg-brand px-3 py-1 text-heading text-white`}
               onPointerDown={keep}
               onClick={() => go(c.to)}
               data-nav-chip=""
@@ -116,13 +119,13 @@ export function ScreenNavOverlay() {
         return (
           <div
             key={key}
-            className="absolute z-[8] size-0"
+            className={`${hit} absolute z-[8] size-0`}
             style={{ left: at.x, top: at.y, transform: `scale(${px})` }}
             onPointerDown={keep}
           >
             <Pressable
               layout="inline"
-              className="absolute size-4 -translate-1/2 rotate-45 rounded-mark border-2 border-surface bg-brand"
+              className="absolute size-4 -translate-1/2 rotate-45 rounded-tag border-2 border-surface bg-brand"
               title={choice.question}
               aria-label={choice.question}
               aria-expanded={open === key}
