@@ -2036,7 +2036,10 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `DOOP_BUILD_POLLER_KEY` (32+ characters) are both set; leave off until RC-549 is solved. A signed-in owner or
   member picks a branch or same-repository pull request, the server asks GitHub for the commit, and a builder on
   another machine polls `POST /api/service/screen-builds/next` and reports to `/:id`. Its key opens those two routes
-  only. The queue is in memory. Tests: `screenBuilds.test.ts`, `screenBuilds.server.test.ts`.
+  only. The queue is in memory. The branch last picked on a canvas is then followed (RC-647): every
+  `DOOP_BUILD_WATCH_MS` (60 s) the server asks GitHub for its head and queues a new commit, or a branch moved back,
+  without a click. `github_connections.build_sha` keeps the last ended build, so a failed one is not retried, also
+  after a restart; only the canvas's newest connection is followed. Tests: `screenBuilds.test.ts`, `screenBuilds.server.test.ts`.
 
 - Reading a failed auth call (`src/lib/authError.ts`): only our own API sends a string
   `error.code`, so `authErrorCode` is what `AuthPage.tsx` matches on and `authErrorMessage`

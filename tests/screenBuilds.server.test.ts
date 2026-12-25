@@ -105,3 +105,118 @@ describe('screen builds (RC-503)', () => {
     expect(await (await poll('next')).json()).toEqual({ job: null })
   })
 })
+
+describe('screen builds follow a push (RC-647)', () => {
+  const [A, B] = ['1'.repeat(40), '2'.repeat(40)]
+  const WATCH = { DOOP_SCREEN_BUILDS: 'true', DOOP_BUILD_POLLER_KEY: KEY, DOOP_BUILD_WATCH_MS: '50' }
+  let head = A
+  let devHead = A
+  let reads = 0
+  let hub: HttpServer
+  let env: Record<string, string>
+  let watched: Server
+  let user: Client
+  let jobs: string
+
+  const service = (path: string, body: unknown = {}) =>
+    fetch(`${watched.base}/api/service/screen-builds/${path}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+  const take = async () => (await (await service('next')).json()).job
+  const end = async (id: string, state: 'ready' | 'failed', reason?: string) =>
+    expect((await service(id, { state, reason })).status).toBe(200)
+  /** Waits until the server has asked for the head a few more times, so what a look leads to has happened. */
+  const looks = async () => {
+    const from = reads
+    await expect.poll(() => reads - from, { timeout: 10_000 }).toBeGreaterThanOrEqual(3)
+  }
+  /** Moves the branch and answers the one job that follows from it. */
+  const push = async (sha: string) => {
+    head = sha
+    await looks()
+    const job = await take()
+    expect(job).toMatchObject({ branch: 'main', sha })
+    expect(await take()).toBeNull()
+    return job
+  }
+
+  beforeAll(async () => {
+    hub = createServer((req, res) => {
+      const path = (req.url ?? '').replace('/repos/sample-org/shop', '')
+      if (path === '/branches/main') reads++
+      const sha = { '/branches/main': head, '/branches/dev': devHead }[path]
+      const body = sha ? { name: path.slice('/branches/'.length), commit: { sha } } : { default_branch: 'main' }
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+    })
+    await new Promise<void>((resolve) => hub.listen(0, '127.0.0.1', resolve))
+    env = { ...WATCH, GITHUB_API_URL: `http://127.0.0.1:${(hub.address() as AddressInfo).port}` }
+    watched = await startServer(env)
+    user = await new Client(watched).signUp('follow-owner@test.dev', 'Owner')
+    const id = (await (await user.post('/api/canvases', { name: 'follow' })).json()).id
+    await user.post(`/api/canvases/${id}/github`, { repo: 'sample-org/shop', token: TOKEN })
+    jobs = `/api/canvases/${id}/github/builds`
+  }, 70_000)
+
+  afterAll(async () => {
+    await watched?.stop()
+    hub?.close()
+  })
+
+  it('builds each new head of a branch a person asked for once, and leaves a failure alone', async () => {
+    expect(reads).toBe(0)
+    expect((await user.post(jobs, { branch: 'main' })).status).toBe(200)
+    await end((await take()).id, 'ready')
+    await looks()
+    expect(await take()).toBeNull()
+
+    await end((await push(B)).id, 'ready')
+    const back = await push(A)
+    await end(back.id, 'failed', 'Compile error.')
+    await looks()
+    expect(await take()).toBeNull()
+    expect((await (await user.get(jobs)).json()).jobs.at(-1)).toMatchObject({
+      sha: A,
+      state: 'failed',
+      reason: 'Compile error.',
+    })
+  }, 60_000)
+
+  it('keeps following after a restart without building the ended head again', async () => {
+    await watched.stop({ keepData: true })
+    watched = await startServer(env, watched.dataDir)
+    await looks()
+    expect(await take()).toBeNull()
+    await end((await push(B)).id, 'ready')
+  }, 70_000)
+
+  it('builds a commit two followed branches share once for each, not over and over', async () => {
+    const id = (await (await user.post('/api/canvases', { name: 'follow-dev' })).json()).id
+    await user.post(`/api/canvases/${id}/github`, { repo: 'sample-org/shop', token: TOKEN })
+    expect((await user.post(`/api/canvases/${id}/github/builds`, { branch: 'dev' })).status).toBe(200)
+    await end((await take()).id, 'ready')
+
+    for (const [sha, state] of [
+      ['3'.repeat(40), 'ready'],
+      ['4'.repeat(40), 'failed'],
+    ] as const) {
+      head = devHead = sha
+      await looks()
+      const built = [await take(), await take()]
+      expect(built.map((job) => `${job?.branch} ${job?.sha}`).sort()).toEqual([`dev ${sha}`, `main ${sha}`])
+      for (const job of built) await end(job.id, state)
+      await looks()
+      expect(await take()).toBeNull()
+    }
+  }, 70_000)
+
+  it('asks GitHub nothing while screen builds are off', async () => {
+    await watched.stop({ keepData: true })
+    watched = await startServer({ ...env, DOOP_SCREEN_BUILDS: 'false' }, watched.dataDir)
+    const from = reads
+    head = A
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    expect(reads).toBe(from)
+  }, 70_000)
+})

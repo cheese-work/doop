@@ -280,6 +280,8 @@ const schema = {
      viewer) is solved. The key is what the builder on another machine presents to take jobs and report them */
   DOOP_SCREEN_BUILDS: bool({ default: false }),
   DOOP_BUILD_POLLER_KEY: secret(32)({ default: undefined }),
+  /* how often GitHub is asked for new commits on branches people asked to build (RC-647) */
+  DOOP_BUILD_WATCH_MS: positiveInt({ default: 60_000 }),
   DOOP_CUSTOM_PROVIDER_PRIVATE_HOSTS: bool({ default: false }),
 
   /* ------------------------------------------------ image generation */
