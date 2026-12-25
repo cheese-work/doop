@@ -58,7 +58,7 @@ export function ScreenNavOverlay() {
       d={nav.curvePath(a.curve)}
       fill="none"
       stroke="currentColor"
-      strokeWidth={2 * px}
+      strokeWidth={1.5 * px}
       opacity={opacity}
       markerEnd="url(#nav-arrow)"
     />
@@ -67,7 +67,7 @@ export function ScreenNavOverlay() {
   return (
     <div data-screen-nav="">
       <svg className="pointer-events-none absolute top-0 left-0 z-[7] overflow-visible text-brand" width={1} height={1}>
-        <marker id="nav-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto">
+        <marker id="nav-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="4" markerHeight="4" orient="auto">
           <path d="M0 0 8 4 0 8Z" fill="currentColor" />
         </marker>
         <g data-nav-main="">{view.arrows.map((a) => path(a, `${a.from} ${a.to}`, focused.length ? 0.15 : 1))}</g>
