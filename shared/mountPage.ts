@@ -122,12 +122,15 @@ export function mountPageBridge(protocol: string, failed: boolean) {
   window.addEventListener('resize', () => raf(report))
   window.addEventListener('load', report)
   /* the frame is going away: give the GPU memory back now (WebKit keeps it otherwise) */
-  window.addEventListener('pagehide', () => {
-    for (const el of document.querySelectorAll('canvas')) {
+  const release = (root: Document | ShadowRoot) => {
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) release(el.shadowRoot)
+      if (!(el instanceof HTMLCanvasElement)) continue
       const gl = el.getContext('webgl2') ?? el.getContext('webgl')
       gl?.getExtension('WEBGL_lose_context')?.loseContext()
       el.width = el.height = 1
     }
-  })
+  }
+  window.addEventListener('pagehide', () => release(document))
   report()
 }

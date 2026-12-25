@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import type { ElementHandle, Page } from 'puppeteer-core'
 import sharp from 'sharp'
 import { findBrowserPath } from '../server/screenshot'
+import { MOUNT_PAGE_PROTOCOL, mountPageBridge } from '../shared/mountPage'
 import { fixtureUrl, pagePerTest } from './browser'
 import type { Frame } from '../shared/types'
 import type { MountFrameState } from '../src/lib/neutralMountBridge'
@@ -760,7 +761,8 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
 /* A mount URL that is not a `.html` file: the shape of a real Compose mount (`/api/mounts/<app>/?screen=<key>`), which
    is what `isHtmlVectorMount` and `parseStaticMountTarget` take for a screen with a server backdrop and deep-zoom
    tiles. The Chromium rig serves only files, so the page intercepts that route: the document is the built mount
-   fixture, and the tile and snapshot requests get a counted 1x1 PNG. */
+   fixture, and the snapshot request gets a counted 1x1 PNG. Tile
+   requests are counted too: there must be none (RC-631). */
 describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mount/v1)', { timeout: 60_000 }, () => {
   const MOUNT_ROUTE = '/api/mounts/fixture/'
   const MOUNT_URL = `${MOUNT_ROUTE}?screen=Home`
@@ -821,6 +823,8 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
     return (await (await page.$(`[data-testid="${testId}"]`))!.boundingBox())!
   }
 
+  let mountHeaders: Record<string, string> = {}
+
   beforeEach(async () => {
     served = { tiles: [], snapshots: [] }
     snapshotMissing = false
@@ -844,7 +848,8 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
         if (snapshotMissing) return void request.respond({ status: 404, body: 'not found' })
         return void request.respond({ status: 200, contentType: 'image/png', body: snapshotPng })
       }
-      if (rest === '') return void request.respond({ status: 200, contentType: 'text/html', body: mountHtml })
+      if (rest === '')
+        return void request.respond({ status: 200, contentType: 'text/html', headers: mountHeaders, body: mountHtml })
       return void request.respond({ status: 404, body: 'not found' })
     })
     await page.goto(fixtureUrl('neutralMount.html'))
@@ -864,16 +869,45 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
     expect(served.snapshots.length).toBeGreaterThan(0)
   })
 
-  it('without viewportCrop, 334% falls back to server tiles and posts no crop (today)', async () => {
+  it('RC-549: an isolated mount keeps being cropped: crop, second crop, clear', async () => {
+    /* a page Doop cannot read, as the server serves mounts: sandboxed by header, telling its canvas in messages */
+    mountHtml = `<!doctype html><html><head><script>(${String(mountPageBridge)})('${MOUNT_PAGE_PROTOCOL}', false)</script></head>
+      <body style="margin:0"><canvas style="width:100vw;height:100vh"></canvas><script>
+        const canvas = document.querySelector('canvas')
+        const draw = (crop) => {
+          canvas.width = crop ? Math.round(crop.width * crop.scale) : innerWidth
+          canvas.height = crop ? Math.round(crop.height * crop.scale) : innerHeight
+        }
+        const post = (m) => parent.postMessage({ protocol: 'doop-mount/v1', ...m }, '*')
+        addEventListener('message', (e) => {
+          if (e.data.type === 'host:setViewportCrop') requestAnimationFrame(() => draw(e.data.crop))
+        })
+        draw(null)
+        post({ type: 'mount:ready', preview: 'Home', viewport: { width: 400, height: 300 }, capabilities: ['viewportCrop'] })
+      </script></body></html>`
+    mountHeaders = { 'content-security-policy': 'sandbox allow-scripts allow-forms' }
+    onTestFinished(() => {
+      mountHtml = ''
+      mountHeaders = {}
+    })
+    await openMount()
+    const applied = () =>
+      page.$eval('[data-testid="neutral-extension-mount"]', (el) => el.getAttribute('data-mount-crop'))
+    await zoomTo(2)
+    await expect.poll(applied).toMatch(/@/)
+    const first = await applied()
+    await zoomTo(6)
+    await expect.poll(applied).not.toBe(first)
+    expect(await applied()).toMatch(/@/)
+    await zoomTo(1)
+    await expect.poll(applied).toBeNull()
+  })
+
+  it('without viewportCrop, 334% asks the server for no tile and posts no crop', async () => {
     await openMount()
     await page.evaluate(() => window.mountHarness.setZoom(3.34))
-    /* the 100% load already asked for a scale=4 tile; only the zoomed one (scale=12 from 250% to 400%) proves the
-       fallback ran at 334% */
-    const zoomedTile = () =>
-      served.tiles.find((search) => search.includes('screen=Home') && search.includes('scale=12'))
-    const deadline = Date.now() + 10_000
-    while (!zoomedTile() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50))
-    expect(zoomedTile(), `tiles asked for: ${served.tiles.join(' | ')}`).toBeDefined()
+    await new Promise((r) => setTimeout(r, 500))
+    expect(served.tiles).toEqual([])
     expect(await mountDoc(() => (window as unknown as { cropLog: unknown[] }).cropLog)).toEqual([])
   })
 

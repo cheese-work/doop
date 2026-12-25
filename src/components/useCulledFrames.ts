@@ -6,6 +6,7 @@ import { framesToMount } from '../lib/frameCulling'
 import { detectMountUrl } from '../lib/neutralMountBridge'
 import { onDevicePixelRatioChange } from '../lib/devicePixelRatio'
 import { getMountSnapshotUrl, mountMissing, mountPictureStale, subscribeMountSnapshots } from '../lib/mountKeepAlive'
+import { dropParkedMountPages } from '../lib/mountPagePool'
 
 /** A camera change this soon after the last one is the same gesture still going (RC-290). */
 const CAMERA_SETTLE_MS = 150
@@ -45,7 +46,8 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
         needPicture,
         warm,
         live: s.viewport.zoom > 1 || s.following !== null,
-        held,
+        /* a page still booting is not kept off the stage: an isolated one never gets ready there (RC-549) */
+        held: new Set([...held].filter((id) => s.mountFrames[id]?.ready)),
       })
       held = new Set([...next].filter((id) => mounts.has(id) && (!dropOnly || held.has(id))))
       setCulled((prev) => {
@@ -86,7 +88,7 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
     const unsubWoken = subscribeWokenMounts(() => update())
     const resize = () => update()
     window.addEventListener('resize', resize)
-    const offDpr = onDevicePixelRatioChange(() => update())
+    const offDpr = onDevicePixelRatioChange(() => (dropParkedMountPages(), update()))
     return () => {
       window.clearTimeout(settle)
       unsub()
@@ -94,6 +96,7 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
       unsubWoken()
       window.removeEventListener('resize', resize)
       offDpr()
+      dropParkedMountPages()
     }
   }, [stage])
   return culled

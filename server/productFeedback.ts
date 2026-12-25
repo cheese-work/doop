@@ -67,7 +67,7 @@ productFeedbackRouter.post('/', async (req, res, next) => {
     return res.status(429).json({ error: 'that is a lot of feedback in one hour; try again later' })
   try {
     await sendMail(productFeedbackEmail(user, feedback, to))
-    capture(user.id, 'product_feedback_sent', { length: feedback.message.length, page: feedback.page })
+    capture(user.id, 'product_feedback_sent', { length: feedback.message.length })
     res.json({ ok: true })
   } catch (e) {
     next(e)

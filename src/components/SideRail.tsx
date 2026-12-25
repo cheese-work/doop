@@ -131,11 +131,13 @@ export function SideRail({
                 <BookOpenIcon /> {t('canvas.docs')}
               </a>
             </DropdownMenuItem>
-            <DropdownMenuItem asChild>
-              <a href="/changelog" target="_blank" rel="noopener noreferrer">
-                <HistoryIcon /> {t('changelog.title')}
-              </a>
-            </DropdownMenuItem>
+            {!guest && (
+              <DropdownMenuItem asChild>
+                <a href="/changelog" target="_blank" rel="noopener noreferrer">
+                  <HistoryIcon /> {t('changelog.title')}
+                </a>
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onSelect={() => openSupportChat()}>
               <CommentIcon /> {t('canvas.contactSupport')}
             </DropdownMenuItem>

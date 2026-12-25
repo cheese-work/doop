@@ -1,6 +1,7 @@
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import express, { type Request, type RequestHandler, type Response } from 'express'
+import { placeInHead } from '../shared/htmlSlots.ts'
 import { MOUNT_PAGE_PROTOCOL, mountPageBridge } from '../shared/mountPage.ts'
 import { env } from './env.ts'
 import { issueMountTicket, verifyMountTicket } from './mountTicket.ts'
@@ -172,11 +173,7 @@ mountProxy.use((req, res) => {
 const bridgeTag = (failed: boolean) =>
   `<script>(${mountPageBridge.toString()})(${JSON.stringify(MOUNT_PAGE_PROTOCOL)}, ${failed})</script>`
 
-function withBridge(html: string) {
-  const at = /<head(\s[^>]*)?>/i.exec(html)
-  const cut = at ? at.index + at[0].length : 0
-  return html.slice(0, cut) + bridgeTag(false) + html.slice(cut)
-}
+const withBridge = (html: string) => placeInHead(html, bridgeTag(false))
 
 /** Sends the page with the bridge in it, or a stand-in that says the screen failed to load. */
 function sendPage(res: Response, status: number, html: string) {

@@ -25,6 +25,9 @@ function json(status: number, body: unknown) {
   )
 }
 
+/** the host: the index, and no `meta.json` for any build */
+const index = (url: string) => (url.endsWith('index.json') ? json(200, INDEX) : json(404, {}))
+
 describe('loadMountedApps', () => {
   it('reads /api/mounts/apps/index.json into entries', async () => {
     const fetchImpl = vi.fn(() => json(200, INDEX))
@@ -98,7 +101,7 @@ describe('MountedScreenPicker', () => {
 
   beforeEach(() => {
     onClose.mockReset()
-    fetchMock = vi.fn(() => json(200, INDEX))
+    fetchMock = vi.fn(index)
     vi.stubGlobal('fetch', fetchMock)
     useStore.setState({ canvas: { id: 'c1', frames: [] } as never, selectedId: null, activePageId: null })
     container = document.createElement('div')
@@ -147,17 +150,84 @@ describe('MountedScreenPicker', () => {
     expect(rows[1]!.querySelectorAll('[data-testid="mounted-screen-chip"]')).toHaveLength(0)
   })
 
-  it('inserts that screen of that branch when a screen is clicked', async () => {
-    const create = vi.spyOn(api, 'createFrame').mockResolvedValue(created)
-    await open()
+  const click = async (el: Element | null | undefined) => {
     await act(async () => {
-      qa('[data-testid="mounted-screen-chip"]')[1]!.click()
+      ;(el as HTMLElement).click()
     })
-    expect(create).toHaveBeenCalledTimes(1)
-    const sent = create.mock.calls[0]![1]
-    expect(sent).toMatchObject({ name: 'shop / design-cart · ShortDrama', width: 390, height: 844 })
-    expect(detectMountUrl(sent.html!)).toBe('/api/mounts/apps/shop/design-cart/?screen=ShortDrama')
+  }
+  const insertButton = () => qa('[data-testid="mounted-app-insert"]')[0]!
+  const chips = () => qa('[data-testid="mounted-screen-chip"]')
+  /** every create answers a frame of its own, as the server does */
+  const createEach = () => {
+    let n = 0
+    return vi.spyOn(api, 'createFrame').mockImplementation((_canvas, input) => {
+      n += 1
+      return Promise.resolve({ ...created, ...input, id: `new${n}` } as Frame)
+    })
+  }
+
+  it('inserts the screens that were chosen, in build order, and selects them', async () => {
+    const create = createEach()
+    await open()
+    await click(chips()[1])
+    await click(chips()[0])
+    expect(create).not.toHaveBeenCalled()
+    expect(insertButton().textContent).toBe('Insert 2 screens')
+    await click(insertButton())
+    expect(create.mock.calls.map((c) => c[1].name)).toEqual([
+      'shop / design-cart · Cart',
+      'shop / design-cart · ShortDrama',
+    ])
+    expect(detectMountUrl(create.mock.calls[1]![1].html!)).toBe('/api/mounts/apps/shop/design-cart/?screen=ShortDrama')
+    const [a, b] = create.mock.calls.map((c) => c[1])
+    expect(b!.x).toBeGreaterThan(a!.x! + a!.width!)
+    expect([...useStore.getState().selectedIds]).toEqual(['new1', 'new2'])
     expect(onClose).toHaveBeenCalled()
+  })
+
+  it('chooses every screen at once, and clears them again', async () => {
+    createEach()
+    await open()
+    const all = () => q('[data-testid="mounted-choose-all"]')
+    await click(all())
+    expect(chips().map((c) => c.getAttribute('aria-pressed'))).toEqual(['true', 'true'])
+    await click(all())
+    expect(chips().map((c) => c.getAttribute('aria-pressed'))).toEqual(['false', 'false'])
+    expect(insertButton().textContent).toBe('Insert')
+  })
+
+  it('reads the screen names from the build when the index leaves them out', async () => {
+    fetchMock.mockImplementation((url: string) =>
+      url.endsWith('/main/meta.json') ? json(200, { screens: ['Home'], sha: 'abc1234def' }) : index(url),
+    )
+    await open()
+    const row = qa('[data-testid="mounted-app-row"]')[1]!
+    expect(row.querySelector('[data-testid="mounted-screen-chip"]')!.textContent).toBe('Home')
+    expect(row.textContent).toContain('abc1234')
+  })
+
+  it('offers only the default screen for a build with an empty screen list', async () => {
+    fetchMock.mockImplementation((url: string) =>
+      url.endsWith('index.json')
+        ? json(200, [{ app: 'shop', branch: 'main', screens: [] }])
+        : json(200, { screens: [] }),
+    )
+    const create = createEach()
+    await open()
+    expect(chips()).toHaveLength(0)
+    expect(q('[data-testid="mounted-choose-all"]')).toBeNull()
+    await click(insertButton())
+    expect(detectMountUrl(create.mock.calls[0]![1].html!)).toBe('/api/mounts/apps/shop/main/')
+  })
+
+  it('keeps only the screens that did not land chosen, so a retry adds none twice', async () => {
+    vi.spyOn(api, 'createFrame').mockResolvedValueOnce(created).mockRejectedValue(new Error('locked'))
+    await open()
+    await click(q('[data-testid="mounted-choose-all"]'))
+    await click(insertButton())
+    expect(onClose).not.toHaveBeenCalled()
+    expect(q('[data-testid="mounted-insert-error"]')!.textContent).toMatch(/inserted 1 of 2/i)
+    expect(chips().map((c) => c.getAttribute('aria-pressed'))).toEqual(['false', 'true'])
   })
 
   it('inserts the clicked branch as a 390x844 mount frame on the canvas, selects it and closes', async () => {
@@ -210,14 +280,19 @@ describe('MountedScreenPicker', () => {
   })
 
   it('shows an error with Retry when the mount host fails, and Retry loads again', async () => {
-    fetchMock.mockImplementationOnce(() => json(502, { error: 'mount upstream unavailable' }))
+    let down = true
+    fetchMock.mockImplementation((url: string) => {
+      if (!down || !url.endsWith('/index.json')) return index(url)
+      down = false
+      return json(502, { error: 'mount upstream is down' })
+    })
     await open()
     expect(q('[data-testid="mounted-apps-error"]')!.textContent).toMatch(/502|unavailable/i)
     await act(async () => {
       q('[data-testid="mounted-apps-retry"]')!.click()
     })
     await act(async () => {})
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('index.json'))).toHaveLength(2)
     expect(qa('[data-testid="mounted-app-row"]')).toHaveLength(2)
   })
 
@@ -229,5 +304,124 @@ describe('MountedScreenPicker', () => {
     })
     expect(onClose).not.toHaveBeenCalled()
     expect(q('[data-testid="mounted-insert-error"]')!.textContent).toMatch(/couldn.t insert/i)
+  })
+
+  describe('the repository of the canvas (RC-503)', () => {
+    const CHOICES = {
+      repo: 'tevo-studio/shop',
+      branch: 'main',
+      branches: [{ name: 'main', sha: 'b'.repeat(40) }],
+      pulls: [{ number: 7, title: 'Cart', branch: 'design-cart', sha: 'c'.repeat(40) }],
+      builderConnected: false,
+    }
+    /** the host with a repository connected and a sample `status.json` per branch */
+    const connected = (statuses: Record<string, unknown>) => (url: string) => {
+      if (url.endsWith('/github/build-choices')) return json(200, { choices: CHOICES })
+      const branch = /_builds\/status\/tevo-studio-shop\/(.+)\/status\.json$/.exec(url)?.[1]
+      if (branch) return statuses[branch] ? json(200, statuses[branch]) : json(404, {})
+      return index(url)
+    }
+    const section = () => q('[data-testid="repo-build"]')!.textContent
+    const state = () => q('[data-testid="build-state"]')!.textContent
+    const names = () => qa('[data-testid="mounted-app-name"]').map((n) => n.textContent)
+
+    const pick = async (label: string) => {
+      await act(async () => {
+        q('[data-testid="repo-build"] [role="combobox"]')!.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+        )
+      })
+      await act(async () => {
+        qa('[role="option"]')
+          .find((o) => o.textContent === label)!
+          .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      })
+      await act(async () => {})
+    }
+
+    it('says no builder is connected and offers the published build of the branch first', async () => {
+      fetchMock.mockImplementation(connected({}))
+      await open()
+      expect(section()).toContain('Build from tevo-studio/shop')
+      expect(state()).toContain('Not built yet')
+      expect(section()).toContain('No builder is connected')
+      expect(q('[data-testid="build-start"]')).toBeNull()
+      expect(section()).toContain('Last published build of this branch: shop, listed first below.')
+      expect(names()).toEqual(['shop / main', 'shop / design-cart'])
+    })
+
+    it('shows a picked pull request’s state, reason and commit', async () => {
+      fetchMock.mockImplementation(
+        connected({ 'design-cart': { state: 'failed', reason: 'No screens found.', sha: 'a'.repeat(40) } }),
+      )
+      await open()
+      await pick('#7 Cart')
+      expect(state()).toContain('Build failed · aaaaaaa')
+      expect(state()).toContain('No screens found.')
+      expect(state()).toContain('The branch is now at ccccccc.')
+      expect(names()).toEqual(['shop / design-cart', 'shop / main'])
+    })
+
+    /** a connected builder: a POST queues a job, and `jobs` is what the next read answers */
+    function builder(refusal?: string) {
+      const host = { jobs: [] as object[], posted: [] as unknown[] }
+      const plain = connected({})
+      fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+        if (url.endsWith('/github/build-choices')) return json(200, { choices: { ...CHOICES, builderConnected: true } })
+        if (!url.endsWith('/github/builds')) return plain(url)
+        if (init?.method !== 'POST') return json(200, { jobs: host.jobs })
+        host.posted.push(JSON.parse(String(init.body)))
+        if (refusal) return json(403, { error: refusal })
+        const job = { branch: 'main', sha: 'b'.repeat(40), state: 'queued', updatedAt: '2026-12-25T01:00:00.000Z' }
+        host.jobs = [job]
+        return json(200, { job })
+      })
+      return host
+    }
+    const button = () => q('[data-testid="build-start"]') as HTMLButtonElement
+    const press = () =>
+      act(async () => {
+        button().click()
+      })
+
+    it('asks for a build, follows the job, and reads what is published once it ends', async () => {
+      const host = builder()
+      await open()
+      vi.useFakeTimers()
+      await press()
+      expect(host.posted).toEqual([{ branch: 'main' }])
+      expect(state()).toContain('Waiting to build · bbbbbbb')
+      expect(button().disabled).toBe(true)
+
+      const reads = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('apps/index.json')).length
+      const before = reads()
+      host.jobs = [{ ...host.jobs[0], state: 'failed', reason: 'Compile error.' }]
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000)
+      })
+      vi.useRealTimers()
+      expect(state()).toContain('Build failed · bbbbbbb')
+      expect(state()).toContain('Compile error.')
+      expect(button().disabled).toBe(false)
+      expect(reads()).toBeGreaterThan(before)
+    })
+
+    it('asks by number for a pull request and shows why it was not taken', async () => {
+      const host = builder('a pull request from a fork is never built')
+      await open()
+      await pick('#7 Cart')
+      await press()
+      expect(host.posted).toEqual([{ pull: 7 }])
+      expect(q('[data-testid="build-refused"]')!.textContent).toBe('a pull request from a fork is never built')
+    })
+
+    it('shows nothing for a canvas with no repository', async () => {
+      fetchMock.mockImplementation((url: string) =>
+        url.endsWith('/github/build-choices') ? json(200, { choices: null }) : index(url),
+      )
+      await open()
+      expect(q('[data-testid="repo-build"]')).toBeNull()
+      expect(qa('[data-testid="mounted-app-row"]')).toHaveLength(2)
+    })
   })
 })
