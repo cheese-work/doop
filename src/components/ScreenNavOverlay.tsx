@@ -1,0 +1,155 @@
+import { useEffect, useMemo, useState, type SyntheticEvent } from 'react'
+import type { Frame } from '../../shared/types'
+import * as nav from '../../shared/screenNav'
+import { useStore } from '../lib/store'
+import { usePageCanvas } from '../lib/pages'
+import { Pressable } from './ui/pressable'
+
+const keep = (e: SyntheticEvent) => e.stopPropagation()
+const go = (frameId: string) => useStore.getState().requestFocusFrame(frameId)
+
+function useHovered(frames: Frame[]): string | null {
+  const [hovered, setHovered] = useState<string | null>(null)
+  useEffect(() => {
+    const move = (e: PointerEvent) => {
+      const stage = document.querySelector('.stage')?.getBoundingClientRect()
+      const { x: vx, y: vy, zoom } = useStore.getState().viewport
+      const x = (e.clientX - (stage?.left ?? 0) - vx) / zoom
+      const y = (e.clientY - (stage?.top ?? 0) - vy) / zoom
+      const under = frames.find((f) => x >= f.x && x <= f.x + f.width && y >= f.y && y <= f.y + f.height)
+      setHovered(under?.id ?? null)
+    }
+    window.addEventListener('pointermove', move)
+    return () => window.removeEventListener('pointermove', move)
+  }, [frames])
+  return hovered
+}
+
+export function ScreenNavOverlay() {
+  const canvas = usePageCanvas()
+  const zoom = useStore((s) => s.viewport.zoom)
+  const selectedIds = useStore((s) => s.selectedIds)
+  const [open, setOpen] = useState<string | null>(null)
+  const frames = useMemo(() => (canvas?.frames ?? []).filter((f) => !f.hidden), [canvas])
+  const tables = useMemo(() => {
+    const out = new Map<string, nav.ScreenNav>()
+    for (const f of frames) {
+      const table = nav.readScreenNav(f.html)
+      if (table) out.set(f.id, table)
+    }
+    return out
+  }, [frames])
+  const view = useMemo(() => nav.defaultView(frames, tables), [frames, tables])
+  const hovered = useHovered(frames)
+  const focus = useMemo(() => new Set(hovered ? [hovered] : selectedIds), [hovered, selectedIds])
+  const focused = useMemo(() => nav.focusArrows(frames, tables, focus), [frames, tables, focus])
+  if (!tables.size) return null
+
+  const names = new Map(frames.map((f) => [f.id, f.name]))
+  const groups = new Map<string, Frame[]>()
+  for (const f of frames) {
+    const group = tables.get(f.id)?.group
+    if (group) groups.set(group, [...(groups.get(group) ?? []), f])
+  }
+  const px = 1 / zoom
+  const path = (a: nav.NavArrow, key: string, opacity: number) => (
+    <path
+      key={key}
+      d={nav.curvePath(a.curve)}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2 * px}
+      opacity={opacity}
+      markerEnd="url(#nav-arrow)"
+    />
+  )
+
+  return (
+    <div data-screen-nav="">
+      <svg className="pointer-events-none absolute top-0 left-0 z-[7] overflow-visible text-brand" width={1} height={1}>
+        <marker id="nav-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto">
+          <path d="M0 0 8 4 0 8Z" fill="currentColor" />
+        </marker>
+        <g data-nav-main="">{view.arrows.map((a) => path(a, `${a.from} ${a.to}`, focused.length ? 0.15 : 1))}</g>
+        <g data-nav-focus="">{focused.map((a, n) => path(a, `${n}`, 1))}</g>
+      </svg>
+      {[...groups].map(([title, members]) => {
+        const left = Math.min(...members.map((f) => f.x))
+        return (
+          <div
+            key={title}
+            className="pointer-events-none absolute z-[7] origin-bottom-left truncate text-label font-semibold text-ink"
+            style={{
+              left,
+              top: Math.min(...members.map((f) => f.y)) - 24 * px,
+              maxWidth: (Math.max(...members.map((f) => f.x + f.width)) - left) * zoom,
+              transform: `translateY(-100%) scale(${px})`,
+            }}
+            data-nav-group=""
+          >
+            {title}
+          </div>
+        )
+      })}
+      {frames.map(({ id, x, y, width, height }) => (
+        <div
+          key={id}
+          className="pointer-events-none absolute z-[7] flex flex-wrap-reverse content-start justify-end gap-1 p-2"
+          style={{ left: x, top: y, width, height }}
+        >
+          {view.chips.get(id)?.map((c, n) => (
+            <Pressable
+              key={n}
+              layout="inline"
+              className="pointer-events-auto rounded-pill bg-brand px-3 py-1 text-heading text-white"
+              onPointerDown={keep}
+              onClick={() => go(c.to)}
+              data-nav-chip=""
+            >
+              → {c.label ?? names.get(c.to)}
+            </Pressable>
+          ))}
+        </div>
+      ))}
+      {view.nodes.map(({ from, choice, at }) => {
+        const key = `${from} ${choice.question}`
+        return (
+          <div
+            key={key}
+            className="absolute z-[8] size-0"
+            style={{ left: at.x, top: at.y, transform: `scale(${px})` }}
+            onPointerDown={keep}
+          >
+            <Pressable
+              layout="inline"
+              className="absolute size-4 -translate-1/2 rotate-45 rounded-mark border-2 border-surface bg-brand"
+              title={choice.question}
+              aria-label={choice.question}
+              aria-expanded={open === key}
+              onClick={() => setOpen(open === key ? null : key)}
+              data-nav-node=""
+            />
+            {open === key && (
+              <div className="absolute top-3 left-0 w-max max-w-72 -translate-x-1/2 rounded-card bg-surface p-1 text-label text-ink shadow-pop">
+                <div className="px-2 py-1 font-semibold">{choice.question}</div>
+                {choice.options.map((o, n) => (
+                  <Pressable
+                    key={n}
+                    className="rounded-row px-2 py-1 hover:bg-paper-deep"
+                    onClick={() => {
+                      setOpen(null)
+                      go(o.to)
+                    }}
+                    data-nav-option=""
+                  >
+                    {o.label && `${o.label} `}→ {names.get(o.to)}
+                  </Pressable>
+                ))}
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
