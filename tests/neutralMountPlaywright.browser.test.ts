@@ -237,6 +237,7 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
     await expect.poll(async () => (await stack()).map((item) => item.id)).toEqual(['stack-shadow', 'stack-spacing'])
     expect(await page.evaluate(() => window.mountHarness.state().mount?.selectedId)).toBe('title')
 
+    await page.locator('[data-testid="mount-stack-actions-stack-shadow"]').click()
     await page.locator('[data-testid="mount-stack-toggle-stack-shadow"]').click()
     await expect.poll(async () => (await stack()).find((item) => item.id === 'stack-shadow')?.enabled).toBe(false)
 
@@ -244,10 +245,13 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
     await page.locator('[data-testid="mount-stack-search"]').fill('Project')
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 'p1e-stack-picker.png') })
     await page.locator('[data-testid="mount-stack-picker-item-custom-shadow"]').click()
-    await expect.poll(async () => (await stack()).some((item) => item.catalogId === 'custom-shadow')).toBe(true)
+    // The optimistic `opt-` id is replaced once the mount answers, detaching its row: wait for the mount's id.
+    const addedItem = async () => (await stack()).find((item) => item.id.startsWith('stack-added-'))
+    await expect.poll(async () => (await addedItem())?.catalogId).toBe('custom-shadow')
     expect(await page.evaluate(() => window.mountHarness.state().mount?.selectedId)).toBe('title')
 
-    const added = (await stack()).find((item) => item.catalogId === 'custom-shadow' && item.id !== 'stack-shadow')!
+    const added = (await addedItem())!
+    await page.locator(`[data-testid="mount-stack-actions-${added.id}"]`).click()
     await page.locator(`[data-testid="mount-stack-remove-${added.id}"]`).click()
     await expect.poll(async () => (await stack()).some((item) => item.id === added.id)).toBe(false)
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 'p1e-stack-final.png') })
