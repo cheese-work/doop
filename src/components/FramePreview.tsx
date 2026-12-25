@@ -67,8 +67,11 @@ export function FrameThumb({
   size = 'sm',
   empty = THUMB_EMPTY[size],
   className,
+  src,
 }: {
   frameId?: string | null
+  /** a picture to show instead of the server's, null when there is none yet */
+  src?: string | null
   size?: FrameThumbSize
   /** what an empty well says; defaults per size, `null` for a plain blank */
   empty?: ReactNode
@@ -84,7 +87,13 @@ export function FrameThumb({
       )}
       aria-hidden
     >
-      <FramePreview frameId={frameId} empty={empty} className="text-micro" />
+      {src === undefined ? (
+        <FramePreview frameId={frameId} empty={empty} className="text-micro" />
+      ) : src ? (
+        <img src={src} alt="" className="h-full w-full object-cover object-top" />
+      ) : (
+        <span className="text-center text-micro text-ink-faint">{empty}</span>
+      )}
     </span>
   )
 }

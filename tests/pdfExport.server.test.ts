@@ -7,6 +7,7 @@ import {
   pageSizeFor,
   pdfRendererAvailable,
   renderFramePdfPage,
+  renderFramesPdf,
   selectPdfFrames,
   takePdfExportSlot,
 } from '../server/pdfExport.ts'
@@ -347,4 +348,16 @@ describe('GET /api/canvases/:id/export.pdf', () => {
     },
     60_000,
   )
+})
+
+describe.skipIf(!findBrowserPath())('RC-448 a PDF page is a picture, not a blank sheet', () => {
+  it('draws an HTML frame in more than one colour', async () => {
+    const frame = { id: 'f', name: 'F', x: 0, y: 0, width: 200, height: 200, html: doc('Hello', '#c00') } as Frame
+    const pdf = await renderFramesPdf([frame])
+    expect(Buffer.from(pdf.subarray(0, 5)).toString()).toBe('%PDF-')
+    const mupdf = await import('mupdf')
+    const page = mupdf.Document.openDocument(pdf, 'application/pdf').loadPage(0)
+    const pixels = page.toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceRGB, false).getPixels()
+    expect(new Set(pixels).size).toBeGreaterThan(1)
+  }, 60_000)
 })
