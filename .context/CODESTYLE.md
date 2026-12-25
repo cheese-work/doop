@@ -90,6 +90,8 @@ string. A new attribute gets its entry there first. Spelled out on purpose: test
   `@commitlint/config-conventional`).
 - PRs land on `main` as a squash merge, so CI lints the **PR title**, not individual commit
   messages - see `.github/workflows/ci.yml`'s `commit-message` job.
+- That job runs `scripts/ci/lint-pr-title.sh`: on PRs Dependabot opened, `Bump` is lowercased before linting, since
+  Dependabot chooses the case itself and cannot be configured. Tests: `lintPrTitle.test.ts`.
 
 ## TypeScript
 
