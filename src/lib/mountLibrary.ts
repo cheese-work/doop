@@ -3,7 +3,7 @@ import { framePageId } from '../../shared/pages'
 import type { ElementComment } from '../../shared/types'
 import { api } from './api'
 import { agentHandle, chatThread, failureOf } from './bridgeChat'
-import { findMountComponent, findMountNode, type MountNode } from './neutralMountBridge'
+import { findMountComponent, findMountNode, type MountFrameState, type MountNode } from './neutralMountBridge'
 import { useStore } from './store'
 
 /** The modifiers every mounted runtime can apply, offered by the Library panel. */
@@ -106,6 +106,11 @@ export function useWiring(frameId: string, nodeId: string | null) {
   const request = useStore((s) => (nodeId ? s.mountFrames[frameId]?.wiring[nodeId] : undefined))
   const status = useStore((s) => (request ? wiringStatus(s.comments, request) : null))
   return { request, status }
+}
+
+/** The inserted nodes whose request thread is resolved, so no surface still calls them Unwired. */
+export function wiredNodeIds(wiring: MountFrameState['wiring'], comments: readonly ElementComment[]) {
+  return new Set(Object.keys(wiring).filter((id) => wiringStatus(comments, wiring[id]!) === 'wired'))
 }
 
 /** Where a sent request stands, read from its comment thread. Only resolving it (not as won't-fix or moved) means wired. */

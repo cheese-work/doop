@@ -1157,16 +1157,16 @@ export function groupMountProps(node: MountNode): { id: MountPropGroup; label: s
   })).filter((g) => g.keys.length > 0)
 }
 
-export function mountLayerNodes(nodes: readonly MountNode[]): LayerNode[] {
+export function mountLayerNodes(nodes: readonly MountNode[], wired?: ReadonlySet<string>): LayerNode[] {
   return nodes.map((node) => ({
     selector: mountSelector(node.id),
     tag: node.kind,
     label: node.name,
-    detail: node.wiredStatus === 'unwired' ? `${node.kind} · ⚠ Unwired` : node.kind,
+    detail: node.wiredStatus === 'unwired' && !wired?.has(node.id) ? `${node.kind} · ⚠ Unwired` : node.kind,
     kind: node.kind === 'text' ? 'text' : node.kind === 'image' ? 'image' : 'box',
     hidden: false,
     locked: false,
-    children: mountLayerNodes(node.children),
+    children: mountLayerNodes(node.children, wired),
   }))
 }
 

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { TooltipProvider } from '../src/components/ui/tooltip'
 import { MountLibrary, MountUnwiredBanner } from '../src/components/MountLibrary'
 import { api } from '../src/lib/api'
-import { MOUNT_MODIFIERS, buildWiringPayload } from '../src/lib/mountLibrary'
+import { MOUNT_MODIFIERS, buildWiringPayload, wiredNodeIds } from '../src/lib/mountLibrary'
 import {
   MOUNT_PROTOCOL,
   applyMountMessage,
@@ -281,6 +281,11 @@ describe('mount library (RC-399)', () => {
       act(() => useStore.setState({ comments: [comment({ resolvedAt: 2, resolvedBy: 'DevBot' })] }))
       expect(badge()).not.toBeNull()
       expect(container.textContent).not.toContain('Unwired')
+      const state = useStore.getState().mountFrames.f1!
+      const wired = wiredNodeIds(state.wiring, useStore.getState().comments)
+      /* only the confirmed preview loses its Layers mark; the other one keeps it */
+      const rows = mountLayerNodes(state.nodes, wired)[0]!.children
+      expect(rows.filter((r) => r.detail.includes('Unwired')).map((r) => r.label)).toEqual(['p0'])
     })
 
     it.each([
