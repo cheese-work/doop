@@ -67,7 +67,7 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
     const ctl = new AbortController()
     load(ctl.signal)
     return () => ctl.abort()
-  }, [load])
+  }, [load, repo?.settled])
 
   function retry() {
     setState(null)

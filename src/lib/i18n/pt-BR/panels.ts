@@ -439,6 +439,7 @@ export const panels: Catalog['panels'] = {
   archiveTrashCount: 'Arquivo, {count}',
   buildFrom: 'Compilar a partir de {repo}',
   buildPick: 'Branch ou pull request',
+  buildStart: 'Compilar telas',
   buildNever: 'Ainda não compilado',
   buildQueued: 'Aguardando compilação',
   buildBuilding: 'Compilando',

@@ -103,6 +103,10 @@ describe('canvas ↔ GitHub repo/branch binding', () => {
     expect(choices).toMatchObject({ pulls: [], pullsError: expect.stringContaining('may not read pull requests') })
 
     expect((await stranger.get(path)).status).toBeGreaterThanOrEqual(403)
+
+    /* builds are off by default: nothing to ask for and no door for a builder */
+    expect((await owner.post(`/api/canvases/${id}/github/builds`, { branch: 'main' })).status).toBe(404)
+    expect((await owner.post('/api/service/screen-builds/next', {})).status).toBe(404)
   })
 
   it('reports no binding for a canvas with no repo connected', async () => {

@@ -345,6 +345,7 @@ describe('MountedScreenPicker', () => {
       expect(section()).toContain('Build from tevo-studio/shop')
       expect(state()).toContain('Not built yet')
       expect(section()).toContain('No builder is connected')
+      expect(q('[data-testid="build-start"]')).toBeNull()
       expect(section()).toContain('Last published build of this branch: shop, listed first below.')
       expect(names()).toEqual(['shop / main', 'shop / design-cart'])
     })
@@ -359,6 +360,59 @@ describe('MountedScreenPicker', () => {
       expect(state()).toContain('No screens found.')
       expect(state()).toContain('The branch is now at ccccccc.')
       expect(names()).toEqual(['shop / design-cart', 'shop / main'])
+    })
+
+    /** a connected builder: a POST queues a job, and `jobs` is what the next read answers */
+    function builder(refusal?: string) {
+      const host = { jobs: [] as object[], posted: [] as unknown[] }
+      const plain = connected({})
+      fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+        if (url.endsWith('/github/build-choices')) return json(200, { choices: { ...CHOICES, builderConnected: true } })
+        if (!url.endsWith('/github/builds')) return plain(url)
+        if (init?.method !== 'POST') return json(200, { jobs: host.jobs })
+        host.posted.push(JSON.parse(String(init.body)))
+        if (refusal) return json(403, { error: refusal })
+        const job = { branch: 'main', sha: 'b'.repeat(40), state: 'queued', updatedAt: '2026-12-25T01:00:00.000Z' }
+        host.jobs = [job]
+        return json(200, { job })
+      })
+      return host
+    }
+    const button = () => q('[data-testid="build-start"]') as HTMLButtonElement
+    const press = () =>
+      act(async () => {
+        button().click()
+      })
+
+    it('asks for a build, follows the job, and reads what is published once it ends', async () => {
+      const host = builder()
+      await open()
+      vi.useFakeTimers()
+      await press()
+      expect(host.posted).toEqual([{ branch: 'main' }])
+      expect(state()).toContain('Waiting to build · bbbbbbb')
+      expect(button().disabled).toBe(true)
+
+      const reads = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('apps/index.json')).length
+      const before = reads()
+      host.jobs = [{ ...host.jobs[0], state: 'failed', reason: 'Compile error.' }]
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5_000)
+      })
+      vi.useRealTimers()
+      expect(state()).toContain('Build failed · bbbbbbb')
+      expect(state()).toContain('Compile error.')
+      expect(button().disabled).toBe(false)
+      expect(reads()).toBeGreaterThan(before)
+    })
+
+    it('asks by number for a pull request and shows why it was not taken', async () => {
+      const host = builder('a pull request from a fork is never built')
+      await open()
+      await pick('#7 Cart')
+      await press()
+      expect(host.posted).toEqual([{ pull: 7 }])
+      expect(q('[data-testid="build-refused"]')!.textContent).toBe('a pull request from a fork is never built')
     })
 
     it('shows nothing for a canvas with no repository', async () => {
