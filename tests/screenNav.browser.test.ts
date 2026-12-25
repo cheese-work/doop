@@ -1,0 +1,128 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import type { Page } from 'puppeteer-core'
+import { findBrowserPath } from '../server/screenshot'
+import { fixtureUrl, pagePerTest } from './browser'
+import { canvasFrame, prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
+
+/* a page of mounted screens draws its navigation over the canvas */
+describe.skipIf(!findBrowserPath())('screen navigation overlay', () => {
+  const pages = pagePerTest()
+  let page: Page
+
+  const screen = (id: string, name: string, x: number, y: number, nav: object) => ({
+    ...canvasFrame({
+      id,
+      name,
+      x,
+      y,
+      width: 390,
+      height: 844,
+    }),
+    html: `<body style="margin:0;background:#dbe7ff;font:40px sans-serif;padding:24px">${name}<script type="application/json" data-doop-nav>${JSON.stringify(nav)}</script></body>`,
+  })
+  const frames = [
+    screen('home', 'Home', 0, 0, {
+      group: 'Face swap',
+      links: [{ to: 'pick', label: 'Upload', main: true }],
+    }),
+    screen('pick', 'Pick a face', 480, 0, {
+      group: 'Face swap',
+      links: [{ to: 'home', label: 'Back' }],
+      choices: [
+        {
+          question: 'Face found?',
+          options: [
+            { to: 'result', label: 'Yes', main: true },
+            { to: 'home', label: 'No' },
+          ],
+        },
+      ],
+    }),
+    screen('result', 'Result', 960, 0, { group: 'Face swap', links: [] }),
+  ]
+
+  beforeEach(async () => {
+    page = await pages.open()
+    page.setDefaultTimeout(10_000)
+    await page.setViewport({ width: 1600, height: 1000 })
+    /* the comment composer reads these as lists */
+    await prepareCanvasPage(page, { '/api/canvases/c/people': [], '/api/canvases/c/skills': { skills: [] } })
+    await page.goto(fixtureUrl('canvasPage.html'))
+    await showCanvasPage(page, frames)
+    await page.waitForSelector('[data-nav-main] path')
+  })
+
+  const count = (selector: string) => page.$$eval(selector, (els) => els.length)
+
+  it('shows the main path, the group title, a chip and a node, and adds no frame', async () => {
+    expect(await count('[data-nav-main] path')).toBe(2)
+    expect(await count('[data-nav-chip]')).toBe(1)
+    expect(await count('[data-nav-node]')).toBe(1)
+    expect(await page.$eval('[data-nav-group]', (el) => el.textContent)).toBe('Face swap')
+    expect(await count('[data-frame-surface]')).toBe(3)
+    if (process.env.SCREEN_NAV_SHOT) await page.screenshot({ path: `${process.env.SCREEN_NAV_SHOT}-rest.png` })
+  })
+
+  it('shows every link of a hovered screen', async () => {
+    const box = (await page.$$eval('[data-frame-surface]', (els) =>
+      els[1]!.getBoundingClientRect().toJSON(),
+    )) as DOMRect
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 3)
+    await page.waitForFunction(() => document.querySelectorAll('[data-nav-focus] path').length === 4)
+    if (process.env.SCREEN_NAV_SHOT) await page.screenshot({ path: `${process.env.SCREEN_NAV_SHOT}-hover.png` })
+  })
+
+  it('opens a node and pans to the screen chosen', async () => {
+    await page.click('[data-nav-node]')
+    await page.waitForSelector('[data-nav-option]')
+    if (process.env.SCREEN_NAV_SHOT) await page.screenshot({ path: `${process.env.SCREEN_NAV_SHOT}-node.png` })
+    const before = await page.$eval('[data-nav-group]', (el) => el.getBoundingClientRect().x)
+    await page.click('[data-nav-option]')
+    await page.waitForFunction(
+      (x) => Math.abs(document.querySelector('[data-nav-group]')!.getBoundingClientRect().x - x) > 50,
+      {},
+      before,
+    )
+    expect(await count('[data-nav-option]')).toBe(0)
+  })
+
+  const centre = (selector: string) =>
+    page.$eval(selector, (el) => {
+      const { x, y, width, height } = el.getBoundingClientRect()
+      return { x: x + width / 2, y: y + height / 2 }
+    })
+  const viewport = () => page.evaluate(() => window.canvasPageHarness.viewport())
+  const drag = async (selector: string, button: 'left' | 'middle' = 'left') => {
+    const from = await centre(selector)
+    const before = await viewport()
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down({ button })
+    await page.mouse.move(from.x + 90, from.y, { steps: 5 })
+    await page.mouse.up({ button })
+    return (await viewport()).x - before.x
+  }
+
+  it.each(['[data-nav-chip]', '[data-nav-node]'])('leaves a Comment click on %s to the canvas', async (control) => {
+    await page.keyboard.press('c')
+    const at = await centre(control)
+    const before = await viewport()
+    await page.mouse.click(at.x, at.y)
+    await page.waitForSelector('textarea[placeholder^="Leave a comment"]')
+    expect(await viewport()).toEqual(before)
+  })
+
+  it.each(['[data-nav-chip]', '[data-nav-node]'])('pans from %s with Hand, Space and middle drag', async (control) => {
+    expect(await drag(control, 'middle')).toBeCloseTo(90)
+    await page.keyboard.down('Space')
+    expect(await drag(control)).toBeCloseTo(90)
+    await page.keyboard.up('Space')
+    await page.keyboard.press('h')
+    expect(await drag(control)).toBeCloseTo(90)
+  })
+
+  it('still navigates on a Select click of a chip', async () => {
+    const before = await viewport()
+    await page.click('[data-nav-chip]')
+    await page.waitForFunction((x) => Math.abs(window.canvasPageHarness.viewport().x - x) > 50, {}, before.x)
+  })
+})
