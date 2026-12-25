@@ -278,7 +278,6 @@ export const panels: Catalog['panels'] = {
 
   exportNothing: 'Nada para exportar ainda',
   exportNothingLede: 'Adicione um frame a esta página primeiro.',
-  exportPdfTitle: 'Exportar como PDF',
   exportPdfLede: 'Uma página vetorial por frame, no tamanho dele, na ordem abaixo.',
   exportSelectAll: 'Selecionar tudo',
   exportClear: 'Limpar',
@@ -287,10 +286,14 @@ export const panels: Catalog['panels'] = {
   exportPdfMax: { one: 'Um PDF comporta no máximo {count} frame.', other: 'Um PDF comporta no máximo {count} frames.' },
   exportUncheck: { one: 'Desmarque {count} frame para baixar.', other: 'Desmarque {count} frames para baixar.' },
   exportPdfHint: 'O texto continua selecionável. Um documento longo pode levar alguns segundos por página.',
-  exportZipTitle: 'Exportar como PNG',
-  exportZipLede: 'Um PNG por frame, com o nome do frame, em um único arquivo ZIP.',
+  exportAsTitle: 'Exportar como {label}',
+  exportImageLede: 'Uma imagem por frame, com o nome do frame. Vários frames vêm em um arquivo ZIP.',
+  exportWebpUnsupported: 'Este navegador não grava WebP. Escolha PNG.',
+  exportPdfLive: 'Um PDF não inclui telas ao vivo. Escolha PNG ou WebP, ou desmarque-as.',
+  exportNoPicture: 'sem imagem ainda',
+  exportDownloadImage: 'Baixar {label}',
   exportZipHint: 'Os frames são renderizados um de cada vez. Uma tela ao vivo pode levar até um minuto.',
-  exportDownloadZip: { one: 'Baixar ZIP ({count} PNG)', other: 'Baixar ZIP ({count} PNGs)' },
+  exportDownloadZip: { one: 'Baixar ZIP ({count} arquivo {label})', other: 'Baixar ZIP ({count} arquivos {label})' },
   exportZipProgress: 'Exportando {done} de {total}…',
   exportZipFailed: 'Fora do ZIP:',
   exportZipNotes: 'No ZIP, com uma observação:',
@@ -323,6 +326,8 @@ export const panels: Catalog['panels'] = {
   frameExportPngHint: 'Imagem sem perdas na escala acima',
   frameExportJpg: 'Baixar JPG',
   frameExportJpgHint: 'Imagem comprimida na escala acima, um arquivo menor',
+  frameExportWebp: 'Baixar WebP',
+  frameExportWebpHint: 'Imagem menor na escala acima',
   frameExportSvg: 'Baixar SVG',
   frameExportSvgHint:
     'O HTML do frame em um SVG: abre em qualquer navegador, não como formas no Illustrator ou no Figma',
@@ -336,8 +341,6 @@ export const panels: Catalog['panels'] = {
   exportScaledDown: 'exportado em {scale}, o máximo que este frame permite',
   exportSvgFailed:
     'Não foi possível exportar o SVG — uma imagem ou incorporação deste frame não pode ser lida aqui. Tente PNG.',
-  frameExportPdfGroup: { one: 'Baixar PDF de {count} frame', other: 'Baixar PDF de {count} frames' },
-  frameExportPdfGroupHint: 'Uma página vetorial por frame, de cima para baixo e depois da esquerda para a direita',
   frameExportPdfHint: 'Página vetorial do tamanho do frame, com texto selecionável',
 
   historyTitle: '“{name}” — histórico de versões',

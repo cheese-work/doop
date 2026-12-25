@@ -25,9 +25,10 @@ function unused(fileName: string, taken: Set<string>): string {
   return candidate
 }
 
-/** PNGs of many frames in one ZIP. One at a time: a mount needs one of the few live slots. */
-export async function zipFramePngs(
+/** Images of many frames in one ZIP. One at a time: a mount needs one of the few live slots. */
+export async function zipFrameImages(
   frames: readonly Frame[],
+  format: 'png' | 'webp',
   scale: number,
   { onProgress, signal }: { onProgress?: (done: number) => void; signal?: AbortSignal } = {},
 ): Promise<BulkExport> {
@@ -40,7 +41,7 @@ export async function zipFramePngs(
     if (signal?.aborted) break
     onProgress?.(index)
     try {
-      const result = await renderFrameExport(frame, 'png', scale)
+      const result = await renderFrameExport(frame, format, scale)
       if (!result.ok) failed.push({ name: frame.name, message: result.message })
       else {
         zip.file(unused(result.fileName, taken), await result.blob.arrayBuffer())
