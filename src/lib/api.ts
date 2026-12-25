@@ -1,5 +1,6 @@
 import { useStore } from './store'
 import { frameHtmlReady } from './pages'
+import type { BuildChoices } from '../../shared/mountApps'
 import type { InstanceSettings, InstanceSettingsPatch } from '../../shared/instanceSettings'
 import { beginFrameSave } from './frameSaves'
 import { COMPOSES_HEADER } from '../../shared/frameCompose'
@@ -662,6 +663,8 @@ export const api = {
   listGithubConnections: (canvasId: string) => req<GithubConnectionInfo[]>(`/api/canvases/${canvasId}/github`),
   githubBinding: (canvasId: string) =>
     req<{ binding: GithubBinding | null }>(`/api/canvases/${canvasId}/github/binding`),
+  githubBuildChoices: (canvasId: string) =>
+    req<{ choices: BuildChoices | null }>(`/api/canvases/${canvasId}/github/build-choices`),
   connectGithub: (canvasId: string, input: { repo: string; token?: string; pass?: string; branch?: string }) =>
     req<GithubConnectionInfo>(`/api/canvases/${canvasId}/github`, { method: 'POST', body: JSON.stringify(input) }),
   githubAppInfo: () =>

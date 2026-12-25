@@ -4,11 +4,14 @@
  * document the MCP `upsert_mount_frame` writes, so a designer and an agent produce identical frames.
  */
 import {
+  buildStatusPath,
   MOUNT_INDEX_PATH,
   mountMarkerHtml,
   mountUrlWithScreen,
+  parseBuildStatus,
   parseMountIndex,
   withBuildScreens,
+  type BuildStatus,
   type MountedApp,
 } from '../../shared/mountApps'
 import { canvasPages, pageFrames } from '../../shared/pages'
@@ -149,4 +152,13 @@ export async function insertMountedScreens(
     if (created.length > 1) now.requestFlyTo(first.id)
   }
   return created
+}
+
+/** A branch's build state on the mount host; null when it was never built. */
+export async function loadBuildStatus(repo: string, branch: string, signal?: AbortSignal): Promise<BuildStatus | null> {
+  const res = await fetch(buildStatusPath(repo, branch), { cache: 'no-store', signal })
+  if (res.status === 404) return null
+  const status = res.ok ? parseBuildStatus(await res.json(), Date.now()) : undefined
+  if (!status) throw new Error(`build status could not be read (HTTP ${res.status})`)
+  return status
 }

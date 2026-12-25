@@ -5,6 +5,7 @@ import { githubConnections } from './db/schema.ts'
 import { sanitizeSnapshotHtml } from './ingest.ts'
 import * as githubApp from './githubApp.ts'
 import { env } from './env.ts'
+import type { BuildChoices } from '../shared/mountApps.ts'
 import type { Frame } from '../shared/types.ts'
 import { branchCandidates, parseRepoRef } from '../shared/githubRepo.ts'
 import { placeInHead } from '../shared/htmlSlots.ts'
@@ -259,6 +260,52 @@ export async function canvasBinding(canvasId: string): Promise<GithubBinding | n
   const [conn] = await listConnections(canvasId)
   if (!conn) return null
   return { ...connectionInfo(conn), ...(await branchHead(conn)) }
+}
+
+/* ------------------------------------------------------------------ */
+/* Screen builds (RC-503)                                              */
+
+type ScreenBuilder = (target: { repo: string; branch: string; sha: string }) => Promise<void>
+
+/** The one place a screen build is started from. No trigger is chosen yet, so no builder is connected. */
+function screenBuilder(): ScreenBuilder | null {
+  return null
+}
+
+interface BranchItem {
+  name: string
+  commit: { sha: string }
+}
+
+interface PullItem {
+  number: number
+  title: string
+  head: { ref: string; sha: string; repo: { full_name: string } | null }
+}
+
+/** Branches and open pull requests of the canvas's bound repository. */
+export async function buildChoices(canvasId: string): Promise<BuildChoices | null> {
+  const [conn] = await listConnections(canvasId)
+  if (!conn) return null
+  const auth = await connectionAuth(conn)
+  // ponytail: first 100 branches and pull requests; paginate when a repository has more
+  const [branches, pulls] = await Promise.all([
+    ghJson<BranchItem[]>(auth, `/repos/${conn.repo}/branches?per_page=100`),
+    gh(auth, `/repos/${conn.repo}/pulls?state=open&per_page=100`),
+  ])
+  if (!pulls.ok && pulls.status !== 403 && pulls.status !== 404) throw new Error(`GitHub API error ${pulls.status}`)
+  const items = pulls.ok ? ((await pulls.json()) as PullItem[]) : []
+  return {
+    repo: conn.repo,
+    branch: conn.branch,
+    branches: branches.map((b) => ({ name: b.name, sha: b.commit.sha })),
+    /* a fork's code is not the bound repository's, so it is never offered to the builder */
+    pulls: items
+      .filter((p) => p.head.repo?.full_name.toLowerCase() === conn.repo.toLowerCase())
+      .map((p) => ({ number: p.number, title: p.title, branch: p.head.ref, sha: p.head.sha })),
+    ...(!pulls.ok && { pullsError: 'The GitHub connection may not read pull requests.' }),
+    builderConnected: screenBuilder() !== null,
+  }
 }
 
 /* ------------------------------------------------------------------ */

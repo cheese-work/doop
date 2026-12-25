@@ -280,7 +280,12 @@ describe('MountedScreenPicker', () => {
   })
 
   it('shows an error with Retry when the mount host fails, and Retry loads again', async () => {
-    fetchMock.mockImplementationOnce(() => json(502, { error: 'mount upstream unavailable' }))
+    let down = true
+    fetchMock.mockImplementation((url: string) => {
+      if (!down || !url.endsWith('/index.json')) return index(url)
+      down = false
+      return json(502, { error: 'mount upstream is down' })
+    })
     await open()
     expect(q('[data-testid="mounted-apps-error"]')!.textContent).toMatch(/502|unavailable/i)
     await act(async () => {
@@ -299,5 +304,70 @@ describe('MountedScreenPicker', () => {
     })
     expect(onClose).not.toHaveBeenCalled()
     expect(q('[data-testid="mounted-insert-error"]')!.textContent).toMatch(/couldn.t insert/i)
+  })
+
+  describe('the repository of the canvas (RC-503)', () => {
+    const CHOICES = {
+      repo: 'tevo-studio/shop',
+      branch: 'main',
+      branches: [{ name: 'main', sha: 'b'.repeat(40) }],
+      pulls: [{ number: 7, title: 'Cart', branch: 'design-cart', sha: 'c'.repeat(40) }],
+      builderConnected: false,
+    }
+    /** the host with a repository connected and a sample `status.json` per branch */
+    const connected = (statuses: Record<string, unknown>) => (url: string) => {
+      if (url.endsWith('/github/build-choices')) return json(200, { choices: CHOICES })
+      const branch = /_builds\/status\/tevo-studio-shop\/(.+)\/status\.json$/.exec(url)?.[1]
+      if (branch) return statuses[branch] ? json(200, statuses[branch]) : json(404, {})
+      return index(url)
+    }
+    const section = () => q('[data-testid="repo-build"]')!.textContent
+    const state = () => q('[data-testid="build-state"]')!.textContent
+    const names = () => qa('[data-testid="mounted-app-name"]').map((n) => n.textContent)
+
+    const pick = async (label: string) => {
+      await act(async () => {
+        q('[data-testid="repo-build"] [role="combobox"]')!.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+        )
+      })
+      await act(async () => {
+        qa('[role="option"]')
+          .find((o) => o.textContent === label)!
+          .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      })
+      await act(async () => {})
+    }
+
+    it('says no builder is connected and offers the published build of the branch first', async () => {
+      fetchMock.mockImplementation(connected({}))
+      await open()
+      expect(section()).toContain('Build from tevo-studio/shop')
+      expect(state()).toContain('Not built yet')
+      expect(section()).toContain('No builder is connected')
+      expect(section()).toContain('Last published build of this branch: shop')
+      expect(names()).toEqual(['shop / main', 'shop / design-cart'])
+    })
+
+    it('shows a picked pull request’s state, reason and commit', async () => {
+      fetchMock.mockImplementation(
+        connected({ 'design-cart': { state: 'failed', reason: 'No screens found.', sha: 'a'.repeat(40) } }),
+      )
+      await open()
+      await pick('#7 Cart')
+      expect(state()).toContain('Build failed · aaaaaaa')
+      expect(state()).toContain('No screens found.')
+      expect(state()).toContain('The branch is now at ccccccc.')
+      expect(names()).toEqual(['shop / design-cart', 'shop / main'])
+    })
+
+    it('shows nothing for a canvas with no repository', async () => {
+      fetchMock.mockImplementation((url: string) =>
+        url.endsWith('/github/build-choices') ? json(200, { choices: null }) : index(url),
+      )
+      await open()
+      expect(q('[data-testid="repo-build"]')).toBeNull()
+      expect(qa('[data-testid="mounted-app-row"]')).toHaveLength(2)
+    })
   })
 })

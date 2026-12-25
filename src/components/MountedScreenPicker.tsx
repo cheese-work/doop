@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { MountedApp } from '../../shared/mountApps'
+import { publishedBuildOf, type MountedApp } from '../../shared/mountApps'
+import { useRepoBuild } from '../hooks/use-repo-build'
 import {
   MOUNT_SCREEN_PRESETS,
   insertMountedScreens,
@@ -7,6 +8,7 @@ import {
   type MountedAppsState,
 } from '../lib/mountedScreens'
 import { useStore } from '../lib/store'
+import { RepoBuildSection } from './RepoBuildSection'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Modal, ModalLede, ModalTitle } from './ui/modal'
@@ -40,6 +42,19 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
   const [insertError, setInsertError] = useState<string | null>(null)
   /** the chosen screen names, per build (`mountUrl`) */
   const [chosen, setChosen] = useState<Record<string, string[]>>({})
+  const canvasId = useStore((s) => s.canvas?.id)
+  const { repo, error: repoError } = useRepoBuild(canvasId)
+  const published =
+    repo && state?.status === 'ok'
+      ? publishedBuildOf(
+          state.apps,
+          repo.choices.repo,
+          repo.target.branch,
+          typeof repo.status === 'object' ? (repo.status ?? undefined) : undefined,
+        )
+      : undefined
+  const apps =
+    state?.status !== 'ok' ? [] : published ? [published, ...state.apps.filter((a) => a !== published)] : state.apps
 
   const choose = (app: MountedApp, names: string[]) => setChosen((all) => ({ ...all, [app.mountUrl]: names }))
 
@@ -107,6 +122,15 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
         </div>
       </div>
 
+      <div className="mt-4">
+        {repo && <RepoBuildSection repo={repo} published={published} />}
+        {repoError && (
+          <p data-testid="repo-build-error" role="alert" className="text-body text-accent-ink">
+            {repoError}
+          </p>
+        )}
+      </div>
+
       {state === null && (
         <p data-testid="mounted-apps-loading" role="status" className="mt-4 text-body text-ink-soft">
           Loading published screens…
@@ -136,7 +160,7 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
       )}
       {state?.status === 'ok' && (
         <ul className="mt-4 grid max-h-96 gap-1 overflow-y-auto" aria-label="Published app branches">
-          {state.apps.map((app) => {
+          {apps.map((app) => {
             const picked = app.screens.filter((name) => chosen[app.mountUrl]?.includes(name))
             const all = picked.length === app.screens.length
             const many = picked.length > 1 ? `${picked.length} screens` : '1 screen'
