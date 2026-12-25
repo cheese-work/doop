@@ -13,7 +13,7 @@ import { requestMountSnapshot } from '../src/lib/neutralMountBridge'
 import { rasterizeFrame } from '../src/lib/frameRaster'
 import { api } from '../src/lib/api'
 import { useStore } from '../src/lib/store'
-import { wokenMounts } from '../src/lib/mountWake'
+import { wakeMount, wokenMounts } from '../src/lib/mountWake'
 
 /* the live page answers (or not); the browser's own render and the server must never be asked for a mount */
 vi.mock('../src/lib/neutralMountBridge', async (importOriginal) => ({
@@ -128,6 +128,40 @@ describe('a live mount frame', () => {
       useStore.setState({ canvas: null, mountFrames: {} })
     }
     expect(clicked.map((a) => a.download)).toEqual(['Live screen@3x.png'])
+    expect(wokenMounts().size).toBe(0)
+  })
+
+  it('keeps a woken mount live until every export of it is done (RC-448)', async () => {
+    vi.useFakeTimers()
+    /* the page only answers while something keeps it awake, as culling does */
+    vi.mocked(requestMountSnapshot).mockImplementation(async () =>
+      wokenMounts().has('mf') && useStore.getState().mountFrames.mf?.ready ? png() : null,
+    )
+    useStore.setState({ canvas: { id: 'canvas', name: 'c', frames: [mountFrame] } as never, mountFrames: {} })
+    try {
+      const first = downloadFrameExport(mountFrame, 'png')
+      await vi.advanceTimersByTimeAsync(100)
+      const second = downloadFrameExport(mountFrame, 'png')
+      await vi.advanceTimersByTimeAsync(100)
+      useStore.setState({ mountFrames: { mf: { ready: true } } as never })
+      await vi.advanceTimersByTimeAsync(2000)
+      await Promise.all([first, second])
+    } finally {
+      vi.useRealTimers()
+      useStore.setState({ canvas: null, mountFrames: {} })
+    }
+    expect(clicked).toHaveLength(2)
+    expect(fetch).not.toHaveBeenCalled()
+    expect(wokenMounts().size).toBe(0)
+  })
+
+  it('a release called twice drops only its own lease (RC-448)', () => {
+    const first = wakeMount('mf')
+    const second = wakeMount('mf')
+    first()
+    first()
+    expect(wokenMounts().has('mf')).toBe(true)
+    second()
     expect(wokenMounts().size).toBe(0)
   })
 
