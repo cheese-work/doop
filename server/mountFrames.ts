@@ -99,6 +99,22 @@ function screenOf(mountUrl: string): string | undefined {
   return undefined
 }
 
+/** A mount's `meta.json`; undefined when the host cannot say. */
+export async function readMountMeta(options: ProbeOptions, mountUrl: string): Promise<unknown> {
+  const upstream = options.upstreamUrl?.trim()
+  if (!upstream || !isSafeMountPath(mountUrl)) return undefined
+  try {
+    const res = await (options.fetchImpl ?? fetch)(mountMetaUrl(upstream, mountUrl), {
+      headers: { Accept: 'application/json' },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(options.timeoutMs),
+    })
+    return res.ok ? await res.json() : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** `<upstream>/<mount path>/meta.json`: what the upstream publishes beside every built mount. */
 function mountMetaUrl(upstream: string, mountUrl: string): string {
   const path = (mountUrl.split(/[?#]/, 1)[0] ?? '').slice(MOUNT_PATH_PREFIX.length).replace(/\/+$/, '')

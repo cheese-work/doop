@@ -32,7 +32,7 @@ function decode(value: string): string {
 }
 
 /** What a frame mounts, or mounted before its screen went missing; null for any other frame. */
-function mountRef(html: string): MountRef | null {
+export function mountRef(html: string): MountRef | null {
   const live = detectMountUrl(html)
   const url = live ?? new RegExp(`<meta name="${MISSING_META}" content="([^"]*)">`).exec(html)?.[1]
   const [, app, branch, query = ''] = MOUNT_URL.exec(url ?? '') ?? []

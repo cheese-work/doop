@@ -113,6 +113,10 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   optionally with `?screen=`. MCP parity: `list_mounted_apps` (`server/mountFrames.ts`, reads
   `${MOUNT_UPSTREAM_URL}/apps/index.json`, redirects not followed, fails closed) and `upsert_mount_frame`
   (`{ canvasId, pageId?, frameId?, title, mountUrl, screen?, width?, height?, x?, y? }`, creates or updates in place).
+  Screen source (RC-636, `server/mountSource.ts`): MCP `get_canvas` pages, `get_frame` and `list_mounted_apps`
+  name the repository, branch and commit behind a mount, from its `meta.json` (`sha`, and optionally `branch` and
+  `sources: {screen: "path:line"}`) checked against GitHub. A repository is named only to a durable member of a
+  canvas connected to it that has the built commit; anything else is `unknown`. Tests: `mountSourceMcp.test.ts`.
   Switching branch (RC-619, `shared/mountSwitch.ts`, MCP `switch_mount_branch`) rewrites one app's frames on a page in
   place: ids, geometry and comments stay, a default name follows the branch, a screen the target build does not list
   becomes a plain message (`<meta name="doop-missing-screen">`, not a mount) that switching back restores, and new

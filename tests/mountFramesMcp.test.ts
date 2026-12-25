@@ -159,6 +159,8 @@ describe('list_mounted_apps', () => {
             mountUrl: MOUNT,
             updatedAt: '2026-12-15T01:00:00Z',
             screens: ['Cart', 'ShortDrama'],
+            repository: 'unknown',
+            branchName: 'unknown',
           },
           {
             app: 'shop',
@@ -167,6 +169,8 @@ describe('list_mounted_apps', () => {
             updatedAt: null,
             screens: ['Home'],
             sha: 'abc123',
+            repository: 'unknown',
+            branchName: 'unknown',
           },
         ],
       })

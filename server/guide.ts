@@ -31,7 +31,8 @@ export const GUIDE_TOPIC_SUMMARIES: Record<GuideTopic, string> = {
   redesigns: 'redesigning an existing site or page: import, audit, two directions',
   'comments-and-agents': "comment threads, and the built-in Doop Agent's roles",
   export: 'images and PDF of a frame or one element',
-  'imported-frames': 'frames imported from a GitHub repo or synced from a live app',
+  'imported-frames':
+    'frames imported from a GitHub repo, synced from a live app, or mounting a built app screen (Compose)',
 }
 
 /** The check a frame-writing tool's description asks for, at the moment the HTML is written:
@@ -859,6 +860,26 @@ captured it remembers that and stops sending that screen, reloads included. To c
 again, delete the frame, then on that page in the app run window.doopSync.capture() in the
 browser console (a plain revisit sends nothing). Content marked data-doop-mask arrives
 masked and data-doop-sync-ignore never arrives. Design changes in a separate frame.
+
+## Mounted app screens (Compose)
+
+A frame whose HTML holds only a mount marker (/api/mounts/apps/<app>/<folder>/?screen=…)
+shows a screen of a built app, such as a Compose Wasm build. The frame's HTML is not the
+screen's code.
+
+- **Where the source is:** get_frame answers source with repository, branch, commit,
+  screen, file and line; get_canvas lists a source per app and branch on each page.
+  unknown means it could not be established: do not work it out from the folder name.
+  An unknown repository usually means no canvas of this account is connected to it.
+- **How to change it:** check out that repository at that branch, edit the code of the
+  screen (file and line when given, else search for the screen's name), commit and push.
+  When branchExists is false, find where that work went (its pull request or the default
+  branch) before editing.
+- **How to see the change:** the frame shows the published build, so it changes once the
+  branch has been built and published again. commit and builtAt say which build you see;
+  commitsNotInBuild above 0 means the branch has moved past it.
+- **An HTML copy is not a change to the screen.** set_frame_html or a redrawn frame
+  replaces the mount with a mock-up and leaves the app as it was.
 `,
 }
 
