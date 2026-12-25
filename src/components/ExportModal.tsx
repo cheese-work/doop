@@ -1,8 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Frame } from '../../shared/types'
 import { readingOrder } from '../../shared/frameOrder'
 import { MAX_PDF_FRAMES } from '../../shared/pdfLimits'
-import { downloadFramesPdf } from '../lib/frameExport'
+import { downloadFramesPdf, trySave } from '../lib/frameExport'
+import { zipFramePngs, type BulkExport, type FrameNote } from '../lib/bulkExport'
+import { setExportSettings, useExportSettings } from '../lib/exportSettings'
+import { ExportOptions } from './ExportOptions'
+import { Segmented, SegmentedItem } from './ui/segmented'
 import { ImportStepHeader } from './ImportSources'
 import { Button } from './ui/button'
 import { FrameThumb } from './FramePreview'
@@ -17,9 +21,9 @@ import { trackExport } from '../lib/exportEvents'
 /**
  * The top bar's Export: the page's frames as a checklist (the canvas
  * selection pre-checked, or every frame when nothing is selected), bound
- * into one PDF, a vector page per frame. The pages follow reading order,
- * which the checklist shows and numbers; the outcome lands in the canvas
- * toast. A frame's own PNG and JPG live in its context menu.
+ * into one PDF, a vector page per frame, or into a ZIP of PNGs. Both follow
+ * the reading order the checklist shows. The PDF's outcome lands in the
+ * canvas toast; the ZIP keeps the modal open for progress and failures.
  */
 export function ExportModal({
   frames,
@@ -40,7 +44,14 @@ export function ExportModal({
   const listed = readingOrder(frames)
   const chosen = listed.filter((frame) => selected.has(frame.id))
   /* the server refuses a longer PDF: keep the checklist open until it fits */
-  const overPdfLimit = chosen.length > MAX_PDF_FRAMES
+  const [kind, setKind] = useState<'pdf' | 'zip'>('pdf')
+  const overPdfLimit = kind === 'pdf' && chosen.length > MAX_PDF_FRAMES
+  const settings = useExportSettings()
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
+  const [report, setReport] = useState<Pick<BulkExport, 'failed' | 'notes'> | null>(null)
+  const abort = useRef<AbortController | null>(null)
+  /* closing the modal gives up on the ZIP: no download after the person left */
+  useEffect(() => () => abort.current?.abort(), [])
   const extra = chosen.length - MAX_PDF_FRAMES
   const t = useT()
 
@@ -53,9 +64,30 @@ export function ExportModal({
     })
   }
 
+  async function runZip() {
+    const controller = new AbortController()
+    abort.current = controller
+    const total = chosen.length
+    trackExport('png', total, 'export_modal')
+    setReport(null)
+    setProgress({ done: 0, total })
+    const { zip, failed, notes } = await zipFramePngs(chosen, settings.scale, {
+      signal: controller.signal,
+      onProgress: (done) => setProgress({ done, total }),
+    })
+    if (controller.signal.aborted) return
+    setProgress(null)
+    if (zip && !trySave(zip, 'frames.zip')) {
+      failed.push({ name: 'frames.zip', message: t('panels.exportSaveFailed', { name: 'frames.zip' }) })
+    }
+    if (failed.length || notes.length) setReport({ failed, notes })
+    else onClose()
+  }
+
   function run() {
     const [first] = chosen
     if (!first || overPdfLimit) return
+    if (kind === 'zip') return void runZip()
     trackExport('pdf', chosen.length, 'export_modal')
     void downloadFramesPdf(first.canvasId, chosen)
     onClose()
@@ -79,9 +111,25 @@ export function ExportModal({
     <Modal size="lg" onClose={onClose}>
       <ImportStepHeader
         icon={<AppIcon brand="pdf" size={40} />}
-        title={t('panels.exportPdfTitle')}
-        lede={t('panels.exportPdfLede')}
+        title={t(kind === 'pdf' ? 'panels.exportPdfTitle' : 'panels.exportZipTitle')}
+        lede={t(kind === 'pdf' ? 'panels.exportPdfLede' : 'panels.exportZipLede')}
       />
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <Segmented
+          value={kind}
+          onValueChange={(next) => next && setKind(next as 'pdf' | 'zip')}
+          disabled={!!progress}
+          aria-label={t('panels.exportFormat')}
+        >
+          <SegmentedItem value="pdf">PDF</SegmentedItem>
+          <SegmentedItem value="zip">PNG (ZIP)</SegmentedItem>
+        </Segmented>
+        {kind === 'zip' && (
+          <div className="w-32">
+            <ExportOptions value={settings} onChange={setExportSettings} withFormat={false} />
+          </div>
+        )}
+      </div>
       <SelectionBar
         className="mt-5"
         count={chosen.length}
@@ -121,18 +169,45 @@ export function ExportModal({
       <p className={cn('mt-2 px-0.5 text-caption', overPdfLimit ? 'text-accent-ink' : 'text-ink-faint')}>
         {overPdfLimit
           ? `${t('panels.exportPdfMax', { count: MAX_PDF_FRAMES })} ${t('panels.exportUncheck', { count: extra })}`
-          : t('panels.exportPdfHint')}
+          : t(kind === 'pdf' ? 'panels.exportPdfHint' : 'panels.exportZipHint')}
       </p>
+      <p className="mt-2 px-0.5 text-caption text-ink" role="status">
+        {progress && t('panels.exportZipProgress', { done: progress.done + 1, total: progress.total })}
+      </p>
+      {report && (
+        <div className="mt-1 max-h-32 overflow-y-auto px-0.5 text-caption" role="alert">
+          <ReportList title={t('panels.exportZipFailed')} items={report.failed} className="text-accent-ink" />
+          <ReportList title={t('panels.exportZipNotes')} items={report.notes} className="text-ink-soft" />
+        </div>
+      )}
       <ModalActions>
         <Button variant="ghost" onClick={onClose}>
           {t('common.cancel')}
         </Button>
-        <Button variant="primary" disabled={!chosen.length || overPdfLimit} onClick={run}>
-          {chosen.length > 1
-            ? t('panels.exportDownloadPdfPages', { count: chosen.length })
-            : t('panels.exportDownloadPdf')}
+        <Button variant="primary" disabled={!chosen.length || overPdfLimit || !!progress} onClick={run}>
+          {kind === 'zip'
+            ? t('panels.exportDownloadZip', { count: chosen.length })
+            : chosen.length > 1
+              ? t('panels.exportDownloadPdfPages', { count: chosen.length })
+              : t('panels.exportDownloadPdf')}
         </Button>
       </ModalActions>
     </Modal>
+  )
+}
+
+function ReportList({ title, items, className }: { title: string; items: FrameNote[]; className: string }) {
+  if (!items.length) return null
+  return (
+    <div className={className}>
+      <p className="font-medium">{title}</p>
+      <ul>
+        {items.map((item, index) => (
+          <li key={index}>
+            {item.name}: {item.message}
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }

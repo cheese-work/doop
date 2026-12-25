@@ -50,6 +50,7 @@ import { getUserName, isBanned } from './auth.ts'
 import { capture, captureThrottled } from './analytics.ts'
 import { captureFeature } from './featureEvents.ts'
 import { inspectFrame, renderFrame } from './screenshot.ts'
+import { assertServerRenderable } from './mountRender.ts'
 import { imagesForFrames } from './assets.ts'
 import { renderedHeight } from './renderLimits.ts'
 import {
@@ -2041,6 +2042,11 @@ export function buildMcpServer(
       const f = await frameFor(frame_id, 'view')
       if (!f) return noFrame(frame_id)
       if (format === 'pdf') return exportPdf(f, frame_ids ?? [])
+      try {
+        assertServerRenderable(f)
+      } catch (e) {
+        return err((e as Error).message)
+      }
       const ext = format === 'jpg' ? 'jpg' : 'png'
       const q = ext === 'jpg' ? `&quality=${quality ?? 90}` : ''
       const requested = fitExportScale(f, parseExportScale(scale ?? DEFAULT_EXPORT_SCALE) ?? DEFAULT_EXPORT_SCALE)

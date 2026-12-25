@@ -1,4 +1,5 @@
 import { PDFDocument } from 'pdf-lib'
+import { assertServerRenderable } from './mountRender.ts'
 import type { Canvas, Frame } from '../shared/types.ts'
 import { readingOrder } from '../shared/frameOrder.ts'
 import { canvasPages, pageFrames } from '../shared/pages.ts'
@@ -138,6 +139,7 @@ export async function mapLimited<T, R>(items: readonly T[], limit: number, run: 
 export async function renderFramesPdf(frames: readonly Frame[]): Promise<Buffer> {
   if (!frames.length) throw new Error('No frames to export')
   if (frames.length > MAX_PDF_FRAMES) throw new Error(`A PDF holds at most ${MAX_PDF_FRAMES} frames`)
+  frames.forEach(assertServerRenderable)
   if (!pdfRendererAvailable()) throw new PdfRendererUnavailableError()
   /* snapshots: an edit landing mid-render must not mix two versions */
   const snapshots = frames.map((frame) => ({ ...frame }))
