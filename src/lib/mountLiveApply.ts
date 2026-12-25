@@ -7,8 +7,8 @@
 import { mountSourceKey, useMountDrafts } from './mountDrafts'
 import { useStore } from './store'
 
-export const SOURCE_APPLY_DEBOUNCE_MS = 150
-export const SOURCE_REFUSAL_QUIET_MS = 800
+const SOURCE_APPLY_DEBOUNCE_MS = 150
+const SOURCE_REFUSAL_QUIET_MS = 800
 
 type Send = (frameId: string, content: string, auto: boolean) => boolean
 interface Live {
