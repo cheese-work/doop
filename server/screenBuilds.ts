@@ -100,6 +100,13 @@ export function requestBuild({ repo, branch, sha }: { repo: string; branch: stri
   return jobView(job)
 }
 
+/** The newest job of one branch, the one whose build its frames show or will. */
+export function latestBuild(repo: string, branch: string): BuildJob | undefined {
+  return buildJobs(repo)
+    .filter((job) => job.branch === branch)
+    .at(-1)
+}
+
 export function buildJobs(repo: string): BuildJob[] {
   expire()
   return [...jobs.values()].filter((job) => job.repo.toLowerCase() === repo.toLowerCase()).map(jobView)

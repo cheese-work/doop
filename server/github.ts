@@ -40,13 +40,18 @@ export interface GithubConnection {
   createdBy: string
   createdAt: number
   lastSyncedAt: number | null
+  /** the branch whose new commits are built without asking, and its commit whose build ended (RC-647) */
+  buildBranch: string | null
+  buildSha: string | null
 }
 
 /** What API responses expose — everything but the token. */
-export type GithubConnectionInfo = Omit<GithubConnection, 'token'> & { via: 'app' | 'token' }
+export type GithubConnectionInfo = Omit<GithubConnection, 'token' | 'buildBranch' | 'buildSha'> & {
+  via: 'app' | 'token'
+}
 
 export function connectionInfo(conn: GithubConnection): GithubConnectionInfo {
-  const { token: _token, ...info } = conn
+  const { token: _token, buildBranch: _buildBranch, buildSha: _buildSha, ...info } = conn
   return { ...info, via: conn.installationId ? 'app' : 'token' }
 }
 
@@ -178,6 +183,8 @@ export async function createConnection(input: {
     createdBy: input.createdBy,
     createdAt: Date.now(),
     lastSyncedAt: null,
+    buildBranch: null,
+    buildSha: null,
   }
   await db.insert(githubConnections).values(row)
   return row
@@ -308,7 +315,55 @@ export async function requestScreenBuild(canvasId: string, pick: { branch?: unkn
   const builder = screenBuilder()
   const [conn] = builder ? await listConnections(canvasId) : []
   if (!builder || !conn) throw new screenBuilds.BuildRefused(404, 'no build can be started for this canvas')
-  return builder({ repo: conn.repo, ...(await buildTarget(await connectionAuth(conn), conn.repo, pick)) })
+  const target = await buildTarget(await connectionAuth(conn), conn.repo, pick)
+  const job = builder({ repo: conn.repo, ...target })
+  await db
+    .update(githubConnections)
+    .set({ buildBranch: target.branch, buildSha: null })
+    .where(eq(githubConnections.id, conn.id))
+  return job
+}
+
+/**
+ * One look at every branch a person asked to build (RC-647): a commit whose build is not the branch's newest one is
+ * queued, so a push, or a branch moved back, reaches the frames without a click. A polled ref rather than a webhook,
+ * which would take another GitHub App permission.
+ */
+export async function refreshScreenBuilds(canvasExists: (canvasId: string) => boolean): Promise<void> {
+  const builder = screenBuilder()
+  if (!builder) return
+  const newest = new Map<string, GithubConnection>()
+  for (const conn of await db.select().from(githubConnections).orderBy(desc(githubConnections.createdAt)))
+    if (!newest.has(conn.canvasId)) newest.set(conn.canvasId, conn)
+  for (const conn of newest.values()) {
+    const { buildBranch: branch } = conn
+    if (!branch || !canvasExists(conn.canvasId)) continue
+    try {
+      await followBranch(builder, conn, branch)
+    } catch (e) {
+      /* a deleted branch or a full queue is asked again next time; anything else is worth a line */
+      if (!(e instanceof screenBuilds.BuildRefused))
+        console.warn(`[screen-builds] could not follow ${conn.repo} ${branch}:`, e)
+    }
+  }
+}
+
+async function followBranch(builder: ScreenBuilder, conn: GithubConnection, branch: string): Promise<void> {
+  const { sha } = await buildTarget(await connectionAuth(conn), conn.repo, { branch })
+  const job = screenBuilds.latestBuild(conn.repo, branch)
+  let ended = conn.buildSha
+  if (job?.sha !== sha) {
+    /* no job but an ended build of this commit: the server restarted since, and a failed one must not loop */
+    if (!job && ended === sha) return
+    builder({ repo: conn.repo, branch, sha })
+    ended = null
+  } else if (job.state === 'ready' || job.state === 'failed') ended = sha
+  if (ended === conn.buildSha) return
+  /* not over a person's click on another branch since this look began */
+  await db
+    .update(githubConnections)
+    .set({ buildSha: ended })
+    .where(and(eq(githubConnections.id, conn.id), eq(githubConnections.buildBranch, branch)))
 }
 
 /** The builds this server remembers for the canvas's repository. */
