@@ -51,6 +51,25 @@ describe('RC-631 mount prefetch', () => {
     expect(links()).toEqual([])
   })
 
+  it('RC-645: asks again after a failed fetch, three times in all', async () => {
+    const ok = globalThis.fetch
+    let online = false
+    vi.stubGlobal('fetch', async (input: string | URL) => {
+      if (!online && String(input).endsWith('index.html')) return new Response('', { status: 500 })
+      return ok(input)
+    })
+    await prefetchMounts(['/api/mounts/apps/flaky/b/'])
+    online = true
+    await prefetchMounts(['/api/mounts/apps/flaky/b/'])
+    expect(links()).toEqual([`/api/mounts/apps/flaky/b/${WASM}`])
+
+    online = false
+    for (let i = 0; i < 5; i++) await prefetchMounts(['/api/mounts/apps/down/b/'])
+    online = true
+    await prefetchMounts(['/api/mounts/apps/down/b/'])
+    expect(links()).toHaveLength(1)
+  })
+
   it('stays quiet when the app cannot be read', async () => {
     vi.stubGlobal('fetch', async () => Promise.reject(new TypeError('offline')))
     await expect(prefetchMounts(['/api/mounts/apps/gone/b/'])).resolves.toBeUndefined()

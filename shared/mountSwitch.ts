@@ -1,0 +1,123 @@
+/**
+ * Switching a page's mounted screens to another published branch of the same app, in place (RC-619). Only a frame's
+ * HTML (and its default name) changes, so ids, positions, sizes, comments and links stay. A screen the target build
+ * does not list becomes a plain message that remembers what it showed, so a later switch brings it back.
+ */
+import { detectMountUrl, mountMarkerHtml, mountUrlWithScreen, type MountedApp } from './mountApps.ts'
+
+const MISSING_META = 'doop-missing-screen'
+const MOUNT_URL = /^\/api\/mounts\/apps\/([^/?#]+)\/([^/?#]+)\/?(?:\?([^#]*))?/
+
+interface SwitchFrame {
+  id: string
+  name: string
+  html: string
+}
+
+interface MountRef {
+  url: string
+  app: string
+  branch: string
+  query: string
+  screen: string | undefined
+  missing: boolean
+}
+
+function decode(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
+/** What a frame mounts, or mounted before its screen went missing; null for any other frame. */
+function mountRef(html: string): MountRef | null {
+  const live = detectMountUrl(html)
+  const url = live ?? new RegExp(`<meta name="${MISSING_META}" content="([^"]*)">`).exec(html)?.[1]
+  const [, app, branch, query = ''] = MOUNT_URL.exec(url ?? '') ?? []
+  if (!url || !app || !branch) return null
+  const screen = new URLSearchParams(query).get('screen') ?? undefined
+  return { url, app: decode(app), branch: decode(branch), query, screen, missing: !live }
+}
+
+/** `Sa004Home` and `Home` are one screen of `sa004`. */
+function screenKey(screen: string, app: string): string {
+  const flat = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
+  const name = flat(screen)
+  const prefix = flat(app)
+  return name.startsWith(prefix) && name !== prefix ? name.slice(prefix.length) : name
+}
+
+function findScreen(screens: string[], wanted: string, app: string): string | undefined {
+  if (screens.includes(wanted)) return wanted
+  return screens.find((s) => screenKey(s, app) === screenKey(wanted, app))
+}
+
+const defaultName = (app: string, branch: string, screen: string | undefined) =>
+  screen ? `${app} / ${branch} · ${screen}` : `${app} / ${branch}`
+
+const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
+
+function missingHtml(url: string, message: string): string {
+  return `<!doctype html><html><head><meta name="${MISSING_META}" content="${url}"></head><body style="margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;box-sizing:border-box;font:16px/1.5 system-ui,sans-serif;text-align:center;background:#f7f7f7;color:#111"><p>${escapeHtml(message)}</p></body></html>`
+}
+
+interface MountSwitchPlan {
+  /** how many of the frames belong to the app */
+  found: number
+  changes: { frameId: string; patch: { html: string; name?: string } }[]
+  missing: { frameId: string; screen: string }[]
+  /** screens of the target build that no frame shows: offered, never added */
+  added: string[]
+}
+
+/**
+ * The writes that move `frames` to `target`. A build that lists no screens cannot say what is missing, so every
+ * frame keeps its screen name.
+ */
+export function planMountSwitch(frames: SwitchFrame[], target: MountedApp): MountSwitchPlan {
+  const plan: MountSwitchPlan = { found: 0, changes: [], missing: [], added: [] }
+  const shown = new Set<string>()
+  for (const frame of frames) {
+    const ref = mountRef(frame.html)
+    if (!ref || ref.app !== target.app) continue
+    plan.found++
+    const listed = ref.screen && findScreen(target.screens, ref.screen, ref.app)
+    if (listed) shown.add(listed)
+    if (ref.branch === target.branch && !ref.missing) continue
+    const gone = !!ref.screen && !listed && target.screens.length > 0
+    const screen = listed || ref.screen
+    /* a missing screen keeps the name it was asked for, so switching back finds it */
+    const query = ref.query ? `?${ref.query}` : ''
+    const url = mountUrlWithScreen(target.mountUrl + query, gone ? ref.screen : screen)
+    const name =
+      frame.name === defaultName(ref.app, ref.branch, ref.screen)
+        ? defaultName(target.app, target.branch, screen)
+        : undefined
+    if (gone) plan.missing.push({ frameId: frame.id, screen: ref.screen! })
+    const html = gone
+      ? missingHtml(url, `Screen “${ref.screen}” is not in ${target.app} / ${target.branch}.`)
+      : ref.missing
+        ? mountMarkerHtml(url)
+        : frame.html.replaceAll(ref.url, url)
+    plan.changes.push({ frameId: frame.id, patch: { html, ...(name && { name }) } })
+  }
+  plan.added = target.screens.filter((s) => !shown.has(s))
+  return plan
+}
+
+/** The branch of `app` these frames already show, when it is not `branch`. */
+export function otherMountBranch(frames: SwitchFrame[], app: string, branch: string): string | undefined {
+  for (const frame of frames) {
+    const ref = mountRef(frame.html)
+    if (ref && ref.app === app && ref.branch !== branch) return ref.branch
+  }
+  return undefined
+}
+
+/** The app and branch a mount url names; null for any other url. */
+export function mountNames(mountUrl: string): { app: string; branch: string } | null {
+  const [, app, branch] = MOUNT_URL.exec(mountUrl) ?? []
+  return app && branch ? { app: decode(app), branch: decode(branch) } : null
+}

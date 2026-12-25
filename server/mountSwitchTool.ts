@@ -1,0 +1,69 @@
+/** MCP `switch_mount_branch` (RC-619): a page's mounted screens move to another published branch, in place. */
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { z } from 'zod'
+import { planMountSwitch } from '../shared/mountSwitch.ts'
+import { pageFrames } from '../shared/pages.ts'
+import type { Actor, Canvas } from '../shared/types.ts'
+import * as actions from './actions.ts'
+import { env } from './env.ts'
+import type { McpToolHelpers } from './extensions.ts'
+import { fetchMountedApps, verifyMountPublished } from './mountFrames.ts'
+
+export function registerMountSwitchTool(
+  server: McpServer,
+  helpers: Pick<McpToolHelpers, 'err' | 'text'> & {
+    canvasForEdit: (canvasId: string) => Canvas | undefined
+    noCanvas: (canvasId: string) => ReturnType<McpToolHelpers['err']>
+    defaultPageId: (canvas: Canvas) => string | undefined
+    actorFrom: (agentName?: string) => Actor
+  },
+): void {
+  const { err, text, canvasForEdit, noCanvas, defaultPageId, actorFrom } = helpers
+  server.registerTool(
+    'switch_mount_branch',
+    {
+      title: 'Switch a page’s mounted screens to another branch',
+      description:
+        "Move every mounted screen of one app on a page to another published branch IN PLACE: same frame ids, positions, sizes, comments and links, no new frames. Use this instead of adding frames or a page per branch. A screen the branch does not have keeps its frame with a message saying so (`missing`); screens only the branch has are listed in `newScreens` and not added. Calling it with the previous branch switches back. A branch that is not built is an error and nothing changes. A build that lists no screens can't report missing or new ones.",
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+      inputSchema: {
+        canvas_id: z.string(),
+        pageId: z.string().optional().describe('Page from get_canvas; defaults to the first open page'),
+        app: z.string().trim().min(1).max(200).describe('App name, as list_mounted_apps gives it'),
+        branch: z.string().trim().min(1).max(200).describe('Target branch, as list_mounted_apps gives it'),
+        agent_name: z.string().optional(),
+      },
+    },
+    async ({ canvas_id, pageId, app, branch, agent_name }) => {
+      const canvas = canvasForEdit(canvas_id)
+      if (!canvas) return noCanvas(canvas_id)
+      const probe = { upstreamUrl: env.MOUNT_UPSTREAM_URL, timeoutMs: env.MOUNT_UPSTREAM_TIMEOUT_MS }
+      const listed = await fetchMountedApps(probe)
+      if (listed.kind === 'unavailable') return err(listed.message)
+      const target = listed.apps.find((a) => a.app === app && a.branch === branch)
+      if (!target) {
+        const branches = listed.apps.filter((a) => a.app === app).map((a) => a.branch)
+        return err(
+          `${app} / ${branch} is not built, so nothing was changed. Published branches of ${app}: ${branches.join(', ') || 'none'}.`,
+        )
+      }
+      const published = await verifyMountPublished(probe, target.mountUrl)
+      if (!published.ok) return err(`${app} / ${branch} is not built, so nothing was changed. ${published.error}`)
+      const page = pageId ?? defaultPageId(canvas)
+      const plan = planMountSwitch(page ? pageFrames(canvas, page) : [], target)
+      if (!plan.found) return err(`this page has no mounted screens of ${app}, so there is nothing to switch`)
+      const actor = actorFrom(agent_name)
+      for (const { frameId, patch } of plan.changes) actions.updateFrame(frameId, patch, actor, { replace: true })
+      return text({
+        ok: true,
+        app,
+        branch,
+        ...(target.sha && { sha: target.sha }),
+        switched: plan.changes.length,
+        missing: plan.missing,
+        newScreens: plan.added,
+        ...(target.screens.length ? {} : { note: 'This build lists no screens, so missing ones were not checked.' }),
+      })
+    },
+  )
+}
