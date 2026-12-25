@@ -10,9 +10,9 @@ import {
   type ReactNode,
 } from 'react'
 import { mountDraftKey, mountSourceKey, useMountDrafts } from '../lib/mountDrafts'
+import { applyFormattedSource, useFormattedSource } from '../lib/mountFormat'
 import { restoreMountInspectorScroll, saveMountInspectorScroll, syncCodeScroll } from '../lib/mountInspectorView'
 import {
-  applyMountSource,
   findMountNode,
   isOwnershipRefusal,
   mountEditRefusal,
@@ -40,7 +40,7 @@ import {
   shortFieldLabel,
 } from '../lib/mountInspectorLayout'
 import { cn } from '@/lib/utils'
-import { MAX_HIGHLIGHT_CHARS, isKotlinLanguage, tokenizeKotlin } from '../lib/codeSyntax'
+import { MAX_HIGHLIGHT_CHARS, isKotlinLanguage, tokenizeKotlin } from '../../shared/kotlinSyntax'
 import { LayerKindIcon } from './LayerKindIcon'
 import { MountComponentDrillIn } from './MountComponents'
 import { MountStackRow } from './MountStackRow'
@@ -492,7 +492,8 @@ function syncCodeLayers(
 
 /** The mounted file, with synced line numbers, active line highlight, syntax coloring, and collapsible applied diff preview. */
 export function MountSourceEditor({ frameId }: { frameId: string }) {
-  const source = useStore((s) => s.mountFrames[frameId]?.source ?? null)
+  const file = useStore((s) => s.mountFrames[frameId]?.source ?? null)
+  const source = useFormattedSource(frameId, file)
   const selectedId = useStore((s) => s.mountFrames[frameId]?.selectedId ?? null)
   const selectedName = useStore((s) => s.mountFrames[frameId]?.selectedNode?.name ?? null)
   const status = useStore((s) => s.mountFrames[frameId]?.sourceStatus ?? 'idle')
@@ -664,7 +665,10 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
             readOnly={source.readOnly}
             value={shown}
             onChange={(e) => {
-              useMountDrafts.getState().setSourceDraft(frameId, source.filePath, e.target.value)
+              const { setSourceDraft, clearSourceDraft } = useMountDrafts.getState()
+              /* back to what is shown is no draft, so nothing reads as unsent */
+              if (e.target.value === source.content) clearSourceDraft(frameId, source.filePath)
+              else setSourceDraft(frameId, source.filePath, e.target.value)
               syncCursor(e.currentTarget)
             }}
             onClick={(e) => syncCursor(e.currentTarget)}
@@ -693,7 +697,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
           variant="brand"
           size="pill"
           disabled={source.readOnly || !dirty || status === 'applying'}
-          onClick={() => applyMountSource(frameId, shown)}
+          onClick={() => void applyFormattedSource(frameId)}
         >
           Apply
         </Button>

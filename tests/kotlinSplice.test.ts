@@ -1,0 +1,115 @@
+import { describe, expect, it } from 'vitest'
+import { mapLines, sameCode, spliceFormatted } from '../shared/kotlinSplice'
+
+/* hand-laid: the second call and the padding in `Footer` are not what a formatter would write */
+const FILE = `package demo
+
+@Composable
+fun Screen(items: List<String>) {
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Title( "Kept   as typed" ,size=1 )
+        Text(text = "Pay", color = Color.Red)
+        Spacer(Modifier.height(8.dp))
+    }
+}
+
+fun Footer( )   = Unit
+`
+
+const PAY = 'Text(text = "Pay", color = Color.Red)'
+const LONG = 'Text(text = "Pay now", color = Color.Red, maxLines = 1, style = typography.labelLarge)'
+const LONG_FORMATTED = `Text(
+            text = "Pay now",
+            color = Color.Red,
+            maxLines = 1,
+            style = typography.labelLarge,
+        )`
+
+/* what a formatter answers: the whole file laid out again, the changed call included */
+const reformatted = (changed: string) =>
+  changed
+    .replace('Title( "Kept   as typed" ,size=1 )', 'Title("Kept   as typed", size = 1)')
+    .replace('fun Footer( )   = Unit', 'fun Footer() = Unit')
+    .replace('Modifier.fillMaxSize().padding(16.dp)', 'Modifier\n        .fillMaxSize()\n        .padding(16.dp)')
+
+describe('spliceFormatted', () => {
+  it('takes only the changed call from the formatter and keeps every other byte', () => {
+    const changed = FILE.replace(PAY, LONG)
+    const formatted = reformatted(changed).replace(LONG, LONG_FORMATTED)
+    expect(spliceFormatted(FILE, changed, formatted)).toBe(FILE.replace(PAY, LONG_FORMATTED))
+  })
+
+  it('formats an added statement and keeps the rest', () => {
+    const changed = FILE.replace(PAY, `${PAY}\n        Icon( Icons.Add,null )`)
+    const formatted = reformatted(changed).replace('Icon( Icons.Add,null )', 'Icon(Icons.Add, null)')
+    expect(spliceFormatted(FILE, changed, formatted)).toBe(FILE.replace(PAY, `${PAY}\n        Icon(Icons.Add, null)`))
+  })
+
+  it('removes a deleted statement and its line only', () => {
+    const changed = FILE.replace(`        ${PAY}\n`, '')
+    expect(spliceFormatted(FILE, changed, reformatted(changed))).toBe(changed)
+  })
+
+  it('formats the changed head of a call without its trailing lambda body', () => {
+    const changed = FILE.replace('padding(16.dp)', 'padding(24.dp)')
+    const formatted = changed.replace(
+      'Column(modifier = Modifier.fillMaxSize().padding(24.dp)) {',
+      'Column(\n        modifier = Modifier\n            .fillMaxSize()\n            .padding(24.dp),\n    ) {',
+    )
+    const result = spliceFormatted(FILE, changed, reformatted(formatted))
+    expect(result).toContain('            .padding(24.dp),\n    ) {')
+    expect(result).toContain('Title( "Kept   as typed" ,size=1 )')
+    expect(result).toContain('fun Footer( )   = Unit')
+  })
+
+  it('lays a one-line block out again with its braces', () => {
+    const file = 'fun a() {\n    x?.let { Text(it) }\n    b( 1 )\n}\n'
+    const changed = file.replace('Text(it)', 'Text(it, maxLines = 1)')
+    const laidOut = 'x?.let {\n        Text(\n            it,\n            maxLines = 1,\n        )\n    }'
+    const formatted = changed.replace('x?.let { Text(it, maxLines = 1) }', laidOut).replace('b( 1 )', 'b(1)')
+    expect(spliceFormatted(file, changed, formatted)).toBe(file.replace('x?.let { Text(it) }', laidOut))
+  })
+
+  it('re-indents the taken code to where it stands, not where the formatter put it', () => {
+    const changed = FILE.replace(PAY, LONG)
+    const shallow = changed.replace(/^ {8}/gm, '  ').replace(LONG, LONG_FORMATTED.replace(/^ {8}/gm, '  '))
+    expect(spliceFormatted(FILE, changed, shallow)).toContain('\n        Text(\n      ')
+  })
+
+  it('never touches the text of a multiline string', () => {
+    const file = 'fun a() {\n    b(1)\n}\n'
+    const changed = file.replace('b(1)', 'b(1, """x\n  y""")')
+    const formatted = 'fun a() {\n  b(\n    1,\n    """x\n  y""",\n  )\n}\n'
+    expect(spliceFormatted(file, changed, formatted)).toContain('"""x\n  y"""')
+  })
+
+  it('keeps CRLF files in CRLF', () => {
+    const file = FILE.replace(/\n/g, '\r\n')
+    const changed = file.replace(PAY, LONG)
+    const formatted = FILE.replace(PAY, LONG_FORMATTED)
+    expect(spliceFormatted(file, changed, formatted)).toBe(FILE.replace(PAY, LONG_FORMATTED).replace(/\n/g, '\r\n'))
+  })
+
+  it('writes the typed text when the formatter answer changes the code', () => {
+    const changed = FILE.replace(PAY, LONG)
+    expect(spliceFormatted(FILE, changed, changed.replace('maxLines = 1', 'maxLines = 2'))).toBe(changed)
+  })
+
+  it('leaves the file alone when only its layout was changed', () => {
+    const changed = FILE.replace(PAY, 'Text(\n    text = "Pay",\n    color = Color.Red,\n)')
+    expect(spliceFormatted(FILE, changed, changed)).toBe(FILE)
+  })
+})
+
+describe('sameCode and mapLines', () => {
+  it('ignores layout and trailing commas, not string content', () => {
+    expect(sameCode('a(b, c)', 'a(\n  b,\n  c,\n)')).toBe(true)
+    expect(sameCode('a("x y")', 'a("x  y")')).toBe(false)
+  })
+
+  it('finds the selected lines in the formatted text', () => {
+    const formatted = FILE.replace(PAY, 'Text(\n            text = "Pay",\n            color = Color.Red,\n        )')
+    expect(mapLines(FILE, formatted, 7, 7)).toEqual([7, 10])
+    expect(mapLines(FILE, formatted, 8, 8)).toEqual([11, 11])
+  })
+})
