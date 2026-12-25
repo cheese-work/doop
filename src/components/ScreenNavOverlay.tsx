@@ -102,14 +102,17 @@ export function ScreenNavOverlay() {
         <g data-nav-focus="">{focused.map((a, n) => path(a, `${n}`, 1))}</g>
       </svg>
       {[...groups].map(([title, members]) => {
-        const left = Math.min(...members.map((f) => f.x))
+        const minX = Math.min(...members.map((f) => f.x))
+        const top = Math.min(...members.map((f) => f.y))
+        /* 7px a letter is what a semibold label takes, near enough to miss an arrow by */
+        const left = minX + nav.titleLeft(view.arrows, minX, top, title.length * 7, px)
         return (
           <div
             key={title}
             className={`${ink} pointer-events-none absolute z-[7] origin-bottom-left truncate text-label font-semibold`}
             style={{
               left,
-              top: Math.min(...members.map((f) => f.y)) - 24 * px,
+              top: top - 24 * px,
               maxWidth: (Math.max(...members.map((f) => f.x + f.width)) - left) * zoom,
               transform: `translateY(-100%) scale(${px})`,
             }}

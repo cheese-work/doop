@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { defaultView, focusArrows, readScreenNav, type Box, type NavArrow, type ScreenNav } from '../shared/screenNav'
+import {
+  defaultView,
+  focusArrows,
+  readScreenNav,
+  type Box,
+  type NavArrow,
+  type ScreenNav,
+  titleLeft,
+} from '../shared/screenNav'
 
 /* four compact rows of phone screens, as the page is laid out */
 const boxes: Box[] = Array.from({ length: 20 }, (_, n) => ({
@@ -110,14 +118,47 @@ describe('frame names and lone nodes', () => {
     expect(Math.min(start.y, end.y)).toBe(844)
   })
 
-  it('ties a node without an arrow to its screen with a stem', () => {
-    const choices = [{ question: 'Done?', options: [{ to: 'low' }] }]
-    const [node] = defaultView(two, new Map([['top', { links: [], choices }]]), px).nodes
+  /* a node's line is its stem: from a screen edge inwards, so it never lands on a neighbour or a name */
+  const inside = (p: { x: number; y: number }, b: Box) =>
+    p.x >= b.x && p.x <= b.x + b.width && p.y >= b.y && p.y <= b.y + b.height
+  const ask = (to: string, main: boolean) => ({ question: `${to} ${main}?`, options: [{ to, main }] })
+  const view = (choices: ReturnType<typeof ask>[], scale: number, boxes = two) =>
+    defaultView(boxes, new Map([['top', { links: [], choices }]]), scale)
+
+  it('ties a node without an arrow to its screen edge with a stem', () => {
+    const [node] = view([ask('low', false)], px).nodes
     const [from, to] = node!.stem!
-    expect(from.y).toBe(844)
+    expect(from.x).toBe(390)
     expect(to).toEqual(node!.at)
-    expect(to.y - from.y).toBe(20 * px)
-    expect(from.x).toBeGreaterThan(0)
-    expect(from.x).toBeLessThan(390)
+    expect(from.x - to.x).toBe(20 * px)
+    expect(inside(to, two[0]!)).toBe(true)
+  })
+
+  it('keeps several lone nodes apart and on their screen', () => {
+    const ats = view([ask('a', false), ask('b', false), ask('c', false)], px).nodes.map((n) => n.at)
+    expect(ats.every((at) => inside(at, two[0]!))).toBe(true)
+    expect(ats[0]!.y - ats[1]!.y).toBe(24 * px)
+    expect(ats[1]!.y - ats[2]!.y).toBe(24 * px)
+  })
+
+  it('moves a node off an arrow too short to show around it', () => {
+    const { arrows, nodes } = view([ask('low', true)], 1000 / 116)
+    const [start] = arrows[0]!.curve
+    expect(nodes[0]!.stem![0]).toEqual(start)
+    expect(nodes[0]!.at.y).toBe(844 - (20 * 1000) / 116)
+    expect(view([ask('low', true)], 1).nodes[0]!.stem).toBeUndefined()
+  })
+
+  it('keeps an arrow whose rows are closer than a name is tall', () => {
+    const close: Box[] = [two[0]!, { ...two[1]!, y: 1044 }]
+    expect(view([ask('low', true)], 1000 / 80, close).arrows).toHaveLength(1)
+  })
+
+  it('starts a group title beside an arrow that would cross it', () => {
+    const { arrows } = view([ask('low', true)], px)
+    const x = arrows[0]!.curve[3].x
+    expect(titleLeft(arrows, 0, 1200, 120, px)).toBe(x + 8 * px)
+    expect(titleLeft(arrows, 0, 1200, 10, px)).toBe(0)
+    expect(titleLeft(arrows, 0, 5000, 120, px)).toBe(0)
   })
 })

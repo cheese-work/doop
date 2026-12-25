@@ -53,19 +53,24 @@ function hull(points: Curve): Rect {
 }
 
 const BOW = 14 // how far a main-path curve bows off the straight line, at most
-/* screen pixels: what a frame's name takes above it, and how far a lone node hangs under its screen */
+/* screen pixels: a frame's name strip, a node's stem, the space between stacked nodes, and the
+ * shortest arrow that still shows on both sides of a node */
 const NAME = 24
 const STEM = 20
+const APART = 24
+const ROOM = 40
 
 /** A short curve between the facing edges of neighbours, over clear ground; null when the two
  *  overlap, or are further apart than a screen across or half a screen down. A curve between rows
- *  stops above the lower screen's name, `name` world units tall. */
-function neighbourCurve(a: Box, b: Box, boxes: Box[], name: number): Curve | null {
+ *  stops above the lower screen's name, but keeps a few screen pixels of itself. */
+function neighbourCurve(a: Box, b: Box, boxes: Box[], px: number): Curve | null {
   const top = Math.max(a.y, b.y)
   const bottom = Math.min(a.y + a.height, b.y + b.height)
   const left = Math.max(a.x, b.x)
   const right = Math.min(a.x + a.width, b.x + b.width)
   const across = bottom > top
+  const rows = Math.max(a.y, b.y) - Math.min(a.y + a.height, b.y + b.height)
+  const name = Math.min(NAME * px, Math.max(rows - 4 * px, rows / 2))
   if (!across && right <= left) return null
   const forward = across ? b.x > a.x : b.y > a.y
   const start = across
@@ -98,33 +103,60 @@ export function defaultView(boxes: Box[], tables: Tables, px = 1) {
   const nodes: { from: string; choice: NavChoice; at: Point; stem?: [Point, Point] }[] = []
   const draw = (from: Box, link: NavLink): NavArrow | undefined => {
     const to = byId.get(link.to)
-    const curve = to && link.main ? neighbourCurve(from, to, boxes, NAME * px) : null
+    const curve = to && link.main ? neighbourCurve(from, to, boxes, px) : null
     if (!curve || arrows.some((a) => overlaps(hull(a.curve), hull(curve)))) return
     const arrow = { from: from.id, to: link.to, curve }
     arrows.push(arrow)
     return arrow
   }
+  const lone: { box: Box; choice: NavChoice }[] = []
+  /* a node's line is a stem from a screen edge inwards, so it reaches no neighbour and no name */
+  const stemmed = (from: string, choice: NavChoice, root: Point, at: Point) =>
+    nodes.push({ from, choice, at, stem: [root, at] })
   for (const box of boxes) {
     const table = tables.get(box.id)
     if (!table) continue
-    let loose = 0
     for (const choice of table.choices) {
       const main = choice.options.find((o) => o.main)
       const arrow = main && draw(box, main)
-      if (arrow) {
-        nodes.push({ from: box.id, choice, at: middle(arrow.curve) })
-        continue
-      }
-      /* else hung under its screen, right of where an arrow leaves */
-      const x = box.x + box.width * (0.75 - 0.25 * loose++)
-      const root = { x, y: box.y + box.height }
-      const at = { x, y: root.y + STEM * px }
-      nodes.push({ from: box.id, choice, at, stem: [root, at] })
+      if (!arrow) lone.push({ box, choice })
+      else if (length(arrow.curve) >= ROOM * px) nodes.push({ from: box.id, choice, at: middle(arrow.curve) })
+      else stemmed(box.id, choice, arrow.curve[0], inwards(arrow.curve, STEM * px))
     }
     const rest = table.links.filter((l) => byId.has(l.to) && !draw(box, l))
     if (rest.length) chips.set(box.id, rest)
   }
+  /* a choice with no arrow climbs its screen's right edge, into the first free place */
+  for (const { box, choice } of lone) {
+    const x = box.x + box.width
+    let y = box.y + box.height - STEM * px
+    const taken = () =>
+      nodes.some((n) => Math.abs(n.at.x - (x - STEM * px)) < APART * px && Math.abs(n.at.y - y) < APART * px)
+    while (taken() && y - APART * px > box.y) y -= APART * px
+    stemmed(box.id, choice, { x, y }, { x: x - STEM * px, y })
+  }
   return { arrows, chips, nodes }
+}
+
+/** How far right of `minX` a group's title starts, so that no arrow into the row at `top` runs
+ *  through it; `width` is the title's in screen pixels. */
+export function titleLeft(arrows: NavArrow[], minX: number, top: number, width: number, px: number) {
+  const ends = arrows
+    .flatMap((a) => [a.curve[0], a.curve[3]])
+    .filter((p) => p.y < top && p.y >= top - (NAME + STEM) * px)
+    .map((p) => p.x)
+    .sort((a, b) => a - b)
+  let left = minX
+  for (const x of ends) if (x >= left - 8 * px && x <= left + (width + 8) * px) left = x + 8 * px
+  return left - minX
+}
+
+const length = ([a, , , d]: Curve) => Math.hypot(d.x - a.x, d.y - a.y)
+
+/** The point `by` behind a curve's start, on the screen it leaves. */
+function inwards([a, , , d]: Curve, by: number): Point {
+  const scale = by / length([a, a, d, d])
+  return { x: a.x - (d.x - a.x) * scale, y: a.y - (d.y - a.y) * scale }
 }
 
 export function focusArrows(boxes: Box[], tables: Tables, focus: ReadonlySet<string>): NavArrow[] {
