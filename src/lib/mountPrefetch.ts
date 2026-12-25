@@ -16,22 +16,22 @@ const LINK_WAIT_MS = 30_000
 const done = new Set<string>()
 let queue = Promise.resolve()
 
-/** The script an app's page starts with: `cooper.js`, else the first one `index.html` names. */
-async function entryScript(page: URL): Promise<{ url: URL; text: string } | null> {
+/** The wasm named by the scripts an app's `index.html` starts, as same-origin paths. */
+async function appWasm(page: URL): Promise<Set<string>> {
   const read = async (url: URL) => {
-    if (url.origin !== location.origin || !isSafeMountPath(url.pathname)) return null
+    if (url.origin !== location.origin || !isSafeMountPath(url.pathname)) return ''
     const res = await fetch(url.pathname)
-    return res.ok ? res.text() : null
+    return res.ok ? res.text() : ''
   }
-  const cooper = new URL('cooper.js', page)
-  const text = await read(cooper)
-  if (text !== null) return { url: cooper, text }
   const index = new URL('index.html', page)
-  const src = /<script\b[^>]*\bsrc=["']([^"']+)["']/i.exec((await read(index)) ?? '')?.[1]
-  if (!src) return null
-  const url = new URL(src, index)
-  const named = await read(url)
-  return named === null ? null : { url, text: named }
+  const found = new Set<string>()
+  for (const [, src] of (await read(index)).matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["']/gi)) {
+    const script = new URL(src!, index)
+    for (const name of (await read(script)).match(/[0-9a-f]{16,}\.wasm/g) ?? []) {
+      found.add(new URL(name, script).pathname)
+    }
+  }
+  return found
 }
 
 function prefetch(href: string): Promise<void> {
@@ -51,9 +51,7 @@ async function prefetchApp(mountUrl: string): Promise<void> {
   const key = `${new URL('.', page).pathname}@${meta ? await fetchBuildId(meta) : ''}`
   if (done.has(key)) return
   done.add(key)
-  const script = await entryScript(page)
-  const names = new Set(script?.text.match(/[0-9a-f]{16,}\.wasm/g))
-  await Promise.all([...names].map((name) => prefetch(new URL(name, script!.url).pathname)))
+  await Promise.all([...(await appWasm(page))].map(prefetch))
 }
 
 /** Prefetches each app behind these mount URLs, one app at a time. Never rejects. */

@@ -13,9 +13,9 @@ beforeEach(() => {
     const path = new URL(String(input), location.origin).pathname
     asked.push(path)
     if (path.endsWith('/meta.json')) return Response.json({ buildId: build })
-    if (path.endsWith('/plain/b/index.html')) return new Response('<script src="main.js"></script>')
-    if (path.endsWith('/plain/b/cooper.js')) return new Response('', { status: 404 })
-    if (path.endsWith('.js')) return new Response(`load("${WASM}")`)
+    if (path.endsWith('index.html')) return new Response('<script src="ui.js"></script><script src="main.js"></script>')
+    if (path.endsWith('main.js')) return new Response(`load("${WASM}")`)
+    if (path.endsWith('.js')) return new Response('')
     return new Response('', { status: 404 })
   })
   /* a prefetch link reports it is done as soon as it is added */
@@ -33,7 +33,7 @@ afterEach(() => {
 })
 
 describe('RC-631 mount prefetch', () => {
-  it('prefetches the wasm once per app and build', async () => {
+  it('prefetches the wasm of every script index.html names, once per app and build', async () => {
     const urls = ['/api/mounts/apps/a/b/?screen=One', '/api/mounts/apps/a/b/?screen=Two']
     await prefetchMounts(urls)
     await prefetchMounts(urls)
@@ -41,11 +41,6 @@ describe('RC-631 mount prefetch', () => {
     build = '2'
     await prefetchMounts(urls)
     expect(links()).toHaveLength(2)
-  })
-
-  it('reads the script index.html names when there is no cooper.js', async () => {
-    await prefetchMounts(['/api/mounts/apps/plain/b/'])
-    expect(links()).toEqual([`/api/mounts/apps/plain/b/${WASM}`])
   })
 
   it('asks for nothing on an unsafe path or with data saving on', async () => {
