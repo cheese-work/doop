@@ -4,8 +4,6 @@ import { MAX_LIVE_MOUNTS } from './frameCulling'
 
 type Movable = Element & { moveBefore(node: Node, child: Node | null): void }
 
-const canKeepMountPages = () => typeof Element !== 'undefined' && 'moveBefore' in Element.prototype
-
 /** Pages with the same key serve each other: the page URL without its screen. Null: no screen to switch. */
 export function mountPageKey(src: string): string | null {
   const u = new URL(src, window.location.origin)
@@ -19,7 +17,7 @@ let lot: HTMLDivElement | null = null
 
 /** Keep `el` for the next frame that can use it. False: it cannot be kept, and the caller lets it go. */
 export function parkMountPage(el: HTMLIFrameElement, release: (el: HTMLIFrameElement) => void): boolean {
-  const key = canKeepMountPages() && el.isConnected ? mountPageKey(el.getAttribute('src') ?? '') : null
+  const key = 'moveBefore' in Element.prototype && el.isConnected ? mountPageKey(el.getAttribute('src') ?? '') : null
   if (!key) return false
   if (!lot?.isConnected) {
     lot = document.createElement('div')
@@ -35,7 +33,7 @@ export function parkMountPage(el: HTMLIFrameElement, release: (el: HTMLIFrameEle
 
 /** A kept page for `src`, moved into `host`; null when there is none. */
 export function takeMountPage(src: string, host: Element): HTMLIFrameElement | null {
-  const key = canKeepMountPages() && host.isConnected ? mountPageKey(src) : null
+  const key = host.isConnected ? mountPageKey(src) : null
   const i = key ? parked.findIndex((p) => p.key === key) : -1
   if (i < 0) return null
   const [{ el }] = parked.splice(i, 1) as [(typeof parked)[number]]

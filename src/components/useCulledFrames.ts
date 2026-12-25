@@ -3,7 +3,8 @@ import { useStore } from '../lib/store'
 import { currentPageCanvas } from '../lib/pages'
 import { framesToMount } from '../lib/frameCulling'
 import { detectMountUrl } from '../lib/neutralMountBridge'
-import { getMountSnapshotUrl, mountMissing, subscribeMountSnapshots } from '../lib/mountKeepAlive'
+import { onDevicePixelRatioChange } from '../lib/devicePixelRatio'
+import { getMountSnapshotUrl, mountMissing, mountPictureStale, subscribeMountSnapshots } from '../lib/mountKeepAlive'
 import { dropParkedMountPages } from '../lib/mountPagePool'
 
 /** A camera change this soon after the last one is the same gesture still going (RC-290). */
@@ -32,7 +33,8 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
       const mounts = new Set(frames.filter((f) => detectMountUrl(f.html)).map((f) => f.id))
       const needPicture = new Set(
         frames
-          .filter((f) => mounts.has(f.id) && !f.hidden && !getMountSnapshotUrl(f.id) && !mountMissing(f.id))
+          .filter((f) => mounts.has(f.id) && !f.hidden && !mountMissing(f.id))
+          .filter((f) => !getMountSnapshotUrl(f.id) || mountPictureStale(f.id))
           .map((f) => f.id),
       )
       /* of the selected mounts only the focused one is kept: a select-all must not boot every page past the cap */
@@ -82,11 +84,13 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
     })
     const resize = () => update()
     window.addEventListener('resize', resize)
+    const offDpr = onDevicePixelRatioChange(() => (dropParkedMountPages(), update()))
     return () => {
       window.clearTimeout(settle)
       unsub()
       unsubSnapshots()
       window.removeEventListener('resize', resize)
+      offDpr()
       dropParkedMountPages()
     }
   }, [stage])

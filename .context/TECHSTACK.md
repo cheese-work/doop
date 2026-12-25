@@ -1244,6 +1244,10 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   stalls and dropped frames for zoom and pan through 12%, 40%, 100% and 400% at 5/17/25 frames, cold and warm, as JSON
   lines in `DOOP_RC290_REPORT`, to compare a base and a head on one machine. It draws on the CPU like every test;
   `DOOP_RC290_CLIENT_GPU=1`, macOS only, measures on the Mac's own GPU and fails if the renderer is software).
+  A `devicePixelRatio` change (RC-449, `src/lib/devicePixelRatio.ts`): Skiko reads the ratio once, at boot, so
+  `useMountDprReload` boots each live page again (same URL and build revision, applied edits kept) behind its picture, and
+  pictures taken at a lower ratio than the current one are retaken in turn through the same queue (`mountPictureStale`);
+  going down a ratio retakes none. Tests: `mountDprBrowser.browser.test.ts`.
 - View options (`src/lib/viewOptions.ts`, per browser under `doop:view-options`): the zoom pill's
   menu opens on a field for a typed level (`150`, `150%`; `parseZoomPercent`) and switches the
   pixel grid (⇧'), other people's cursors (⌘⌥\ / Ctrl+Alt+\) and the comment pins (⇧C), each read
@@ -1554,6 +1558,8 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   anywhere else on it moves the value by the share of the width travelled (never jumping to the
   pointer); a click still types, mouse and pen only. Tests: `inspectorScrub.test.tsx`,
   `valueSlide.test.tsx`.
+  With several frames selected, each keeps only its ring: the grips, rotate zones, size badge and mount toolbar show for
+  a sole selected frame (RC-449, `mountMultiSelectBrowser.browser.test.ts`).
 - Frame fill (`FrameFillSection` in `Inspector.tsx`, `rootFill` in `src/frame-runtime/inspect.ts`): the frame
   Inspector has a Fill section, as a Figma frame does, and it is the element panel's own
   (`FillSection` in `ElementPanel.tsx`: colour, opacity, token binding, image fill). It edits the

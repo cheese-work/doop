@@ -125,6 +125,48 @@ describe.skipIf(!findBrowserPath())('RC-447 warm page reuse', () => {
     await expect.poll(visibility).toBe('visible')
   }, 60_000)
 
+  /* headless evaluates media queries only when it draws a frame, which a screenshot makes it do */
+  const setDpr = async (deviceScaleFactor: number) => {
+    await page.setViewport({ width: 1440, height: 900, deviceScaleFactor })
+    await page.screenshot()
+  }
+  const documents = () =>
+    page.$$eval('iframe[data-testid="neutral-extension-mount"]', (els) =>
+      els.map((el) => ((el as HTMLIFrameElement).contentWindow as { pageLoadId?: number } | null)?.pageLoadId),
+    )
+
+  it('never shows a screen in a page parked at another devicePixelRatio', async () => {
+    await show('&caps=setScreen')
+    await open('Home')
+    const before = await documents()
+    expect(before.length).toBe(2)
+    await setDpr(2)
+    /* every picture is taken again, each by a page the pool hands out */
+    await new Promise((r) => setTimeout(r, 2_000))
+    await settled(page, 45_000, ['picture', 'live'])
+    await expect.poll(async () => (await documents()).filter((id) => before.includes(id))).toEqual([])
+  }, 60_000)
+
+  it('boots a taken page again on its own screen when devicePixelRatio changes', async () => {
+    await show('&caps=setScreen')
+    await open('Home')
+    await open('HomeConnecting')
+    await open('Onboarding')
+    await page.$eval('[data-mount-surface="Onboarding"] iframe', (el) => {
+      const loads: (string | null)[] = []
+      Object.assign(window, { loads })
+      el.addEventListener('load', () => {
+        const { search } = (el as HTMLIFrameElement).contentWindow!.location
+        loads.push(new URLSearchParams(search).get('screen'))
+      })
+    })
+    await setDpr(2)
+    const loads = () => page.evaluate(() => (window as unknown as { loads: string[] }).loads)
+    await expect.poll(loads).not.toEqual([])
+    await new Promise((r) => setTimeout(r, 1_000))
+    expect(await loads()).toEqual(['Onboarding'])
+  }, 60_000)
+
   it('an edit previewed on a screen is there again after its page served another', async () => {
     await show('&caps=setScreen')
     const title = () =>

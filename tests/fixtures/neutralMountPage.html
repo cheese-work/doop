@@ -289,6 +289,8 @@
           })
         return run.length
       }
+      /* RC-449: `&bootdpr=1` reads devicePixelRatio once, at boot, as Skiko does */
+      var bootDpr = new URLSearchParams(location.search).get('bootdpr') === '1' ? window.devicePixelRatio : 0
       var mountCanvas = null
       var canvasNeedsResize = false
       var canvasResizeQueued = false
@@ -296,7 +298,7 @@
       var canvasPendingH = 0
       function drawCanvas(crop, keepSize) {
         if (!mountCanvas) return
-        var dpr = Math.max(1, window.devicePixelRatio || 1)
+        var dpr = bootDpr || Math.max(1, window.devicePixelRatio || 1)
         if (!keepSize && canvasNeedsResize && canvasPendingW > 0 && canvasPendingH > 0) {
           canvasNeedsResize = false
           var bw = Math.max(1, Math.round(canvasPendingW * dpr))

@@ -858,9 +858,8 @@ export function parseMountMessage(data: unknown): MountToHost | null {
     }
     case 'mount:firstPaint':
     case 'mount:screenRefused':
-      /* `drawn: false`: the page switched but drew no frame, which is a switch that failed */
       return typeof data.reqId === 'string'
-        ? { type: data.drawn === false ? 'mount:screenRefused' : data.type, reqId: data.reqId }
+        ? { type: data.drawn === false ? 'mount:screenRefused' : data.type, reqId: data.reqId } // no frame drawn: failed
         : null
     case 'mount:session': {
       if (typeof data.session !== 'string' || data.session.length > MAX_MOUNT_SESSION_CHARS) return null
@@ -1836,8 +1835,6 @@ export function registerMountWindow(frameId: string, win: Window | null): void {
   resetCropController(frameId)
 }
 
-/* ---- warm page hand-over (RC-447) ---- */
-
 type MountReady = Extract<MountToHost, { type: 'mount:ready' }>
 /** what each live page said when it got ready: a frame taking the page over gets ready from it */
 const readyOf = new WeakMap<object, MountReady>()
@@ -2370,7 +2367,11 @@ function reloadSourceTarget(
  * old tree and revision go and the new page's first `mount:tree` (revision 1) is accepted rather than dropped as
  * older than the last one. The pick (`selectedId`, the canvas selection) stays and is matched to a node of the new tree; `selectedNode` goes until it is.
  */
-export function resetMountForReload(frameId: string, patch: Partial<MountFrameState> = {}): void {
+export function resetMountForReload(
+  frameId: string,
+  patch: Partial<MountFrameState> = {},
+  { keepEdits = false } = {},
+): void {
   const store = useStore.getState()
   if (!store.mountFrames[frameId]) return
   const win = windows.get(frameId)
@@ -2380,7 +2381,7 @@ export function resetMountForReload(frameId: string, patch: Partial<MountFrameSt
   /* the new page holds no override, so a reset sent to the old one is never shown by a tree */
   pendingResets.delete(frameId)
   /* asked for on purpose, or a new build that may hold the edits as code: it starts clean */
-  dropFrameEdits((id) => id === frameId)
+  if (!keepEdits) dropFrameEdits((id) => id === frameId)
   store.patchMountFrame(frameId, {
     ...patch,
     appliedCrop: null,
