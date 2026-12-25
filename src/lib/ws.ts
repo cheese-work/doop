@@ -338,6 +338,15 @@ function handle(msg: ServerMessage) {
       const joining = socket
       {
         const firstJoin = s.canvas?.id !== msg.canvas.id
+        /* a save made while this tab was away (asleep, or cut off) arrives only here, never as `frame:updated`:
+           record it, so an undo does not write over it. A frame deleted meanwhile is gone from the canvas,
+           which undo already refuses. */
+        if (!firstJoin) {
+          const held = new Map(s.canvas!.frames.map((frame) => [frame.id, frame.updatedAt]))
+          for (const frame of msg.canvas.frames) {
+            if (frame.updatedAt > (held.get(frame.id) ?? Infinity)) noteTheirSave(frame.id, frame.updatedAt)
+          }
+        }
         /* a server from before page loading sends every page whole */
         s.setCanvas(msg.canvas, msg.loadedPageIds ?? canvasPages(msg.canvas).map((page) => page.id))
         /* drops a tool the role does not allow, e.g. on a rejoin after the

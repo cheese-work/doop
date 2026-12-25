@@ -66,6 +66,7 @@ const { addMountStackItem, emptyMountState, setMountProp, toggleMountStackItem }
   await import('../src/lib/neutralMountBridge')
 const { useStore } = await import('../src/lib/store')
 const { connect, disconnect, loadFramePages } = await import('../src/lib/ws')
+const { savedByOthersSince } = await import('../src/lib/theirSaves')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -177,6 +178,17 @@ describe('hidden tab budget', () => {
     expect(shownHtml()).toBe('<p>now</p>')
     expect(blanks).toBe(0)
     unsubscribe()
+  })
+
+  /* `init` is the only word of it: the room sent no `frame:updated` while the tab was away (RC-607) */
+  it('records that someone else saved a frame while the tab slept', async () => {
+    connect('c')
+    await vi.advanceTimersByTimeAsync(0)
+    await init('<p>before</p>')
+    await turn('hidden', 30_000)
+    await turn('visible')
+    await init('', { frames: [{ ...frame('<p>theirs</p>'), updatedAt: 2 }] })
+    expect(savedByOthersSince('home', 1)).toBe(true)
   })
 
   it('stays in the room when the tab is shown again within 30 s', async () => {
