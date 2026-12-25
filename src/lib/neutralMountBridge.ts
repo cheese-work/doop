@@ -41,7 +41,7 @@ export { detectMountUrl }
 export type MountOwnership = 'LOCAL' | 'SHARED_COMPONENT' | 'REPEATED_INSTANCE' | 'SHARED_TOKEN' | 'COMPUTED'
 export type MountPropGroup = 'size_space' | 'visual' | 'typography' | 'text_layout'
 type MountPropKind = 'text' | 'number' | 'color' | 'select'
-type MountCapability = 'env' | 'playback' | 'viewportCrop' | 'session'
+type MountCapability = 'env' | 'playback' | 'viewportCrop' | 'session' | 'insert'
 export type MountTheme = 'light' | 'dark'
 type MountStackCategory = 'standard' | 'custom'
 type MountStackArg = string | number | boolean | null
@@ -165,6 +165,10 @@ export interface MountComponent {
   internalNodeIds: string[]
   /** prop keys the component exposes for editing; empty means every editable prop */
   editableProps: string[]
+  /** fully qualified name, for an agent wiring the component into source */
+  fqn?: string
+  /** fixture props a preview insert starts with */
+  defaultProps?: Record<string, MountStackArg>
   /** the mount restricted editableProps but no valid key survived the cap: refuse every shared edit */
   noSharedEdits?: true
 }
@@ -181,6 +185,10 @@ export interface MountNode {
   props: Record<string, MountProp>
   children: MountNode[]
   stack?: MountStackItem[]
+  /** `unwired`: inserted in preview only, not yet in source */
+  wiredStatus?: 'wired' | 'unwired'
+  /** the library component this node renders, when it is one */
+  componentId?: string
   /** the mount's own code for the stack items it previews, read-only */
   stackCode?: string
   /** how many stack changes the mount can step back with `host:undoStack` */
@@ -323,6 +331,8 @@ export interface MountFrameState {
    *  src/lib/mountScreens.ts matches them across frames */
   startScreen: string | null
   screen: string | null
+  /** preview nodes handed to an agent, by node id: the request comment and whom it names */
+  wiring: Record<string, { commentId: string; agent: string }>
 }
 
 export type MountToHost =
@@ -362,6 +372,13 @@ export type MountToHost =
 
 export type HostToMount =
   | { type: 'host:requestTree' }
+  | {
+      type: 'host:insertPreviewComponent'
+      parentNodeId: string
+      insertIndex: number
+      componentId: string
+      defaultProps: Record<string, MountStackArg>
+    }
   | { type: 'host:hitTest'; x: number; y: number; mode: 'hover' | 'select' }
   | { type: 'host:select'; nodeId: string | null }
   | {
@@ -401,7 +418,7 @@ export type HostToMount =
 const OWNERSHIPS: readonly string[] = ['LOCAL', 'SHARED_COMPONENT', 'REPEATED_INSTANCE', 'SHARED_TOKEN', 'COMPUTED']
 const GROUPS: readonly string[] = ['size_space', 'visual', 'typography', 'text_layout']
 const KINDS: readonly string[] = ['text', 'number', 'color', 'select']
-const CAPABILITIES: readonly MountCapability[] = ['env', 'playback', 'viewportCrop', 'session']
+const CAPABILITIES: readonly MountCapability[] = ['env', 'playback', 'viewportCrop', 'session', 'insert']
 const MAX_NODES = 5000
 const MAX_DEPTH = 64
 const MAX_SOURCE_CHARS = 1_000_000
@@ -597,6 +614,8 @@ export function parseMountNode(v: unknown, budget = { left: MAX_NODES }, depth =
     children,
   }
   if (typeof v.sourceRef === 'string') node.sourceRef = v.sourceRef
+  if (v.wiredStatus === 'wired' || v.wiredStatus === 'unwired') node.wiredStatus = v.wiredStatus
+  if (typeof v.componentId === 'string' && v.componentId) node.componentId = v.componentId
   const stack = parseStack(v.stack)
   if (stack) node.stack = stack
   if (typeof v.stackCode === 'string') node.stackCode = v.stackCode
@@ -631,7 +650,15 @@ function parseMountComponent(v: unknown): MountComponent | null {
   const instanceNodeIds = strings(v.instanceNodeIds, MAX_COMPONENT_IDS)
   const instanceCount =
     num(v.instanceCount) && v.instanceCount >= 0 ? Math.floor(v.instanceCount) : Math.max(1, instanceNodeIds.length)
+  const defaultProps: Record<string, MountStackArg> = {}
+  if (isObj(v.defaultProps)) {
+    for (const [k, x] of Object.entries(v.defaultProps).slice(0, 50)) {
+      if (x === null || ['string', 'number', 'boolean'].includes(typeof x)) defaultProps[k] = x as MountStackArg
+    }
+  }
   return {
+    ...(typeof v.fqn === 'string' && v.fqn ? { fqn: v.fqn.slice(0, MAX_TEXT) } : {}),
+    ...(Object.keys(defaultProps).length ? { defaultProps } : {}),
     id: v.id,
     name: v.name.slice(0, MAX_TEXT),
     sourceFile: typeof v.sourceFile === 'string' ? v.sourceFile.slice(0, MAX_TEXT) : '',
@@ -999,6 +1026,7 @@ export function emptyMountState(url: string): MountFrameState {
     pendingCrop: null,
     cropDenied: false,
     liveEdited: false,
+    wiring: {},
   }
 }
 
@@ -1142,16 +1170,16 @@ export function groupMountProps(node: MountNode): { id: MountPropGroup; label: s
   })).filter((g) => g.keys.length > 0)
 }
 
-export function mountLayerNodes(nodes: readonly MountNode[]): LayerNode[] {
+export function mountLayerNodes(nodes: readonly MountNode[], wired?: ReadonlySet<string>): LayerNode[] {
   return nodes.map((node) => ({
     selector: mountSelector(node.id),
     tag: node.kind,
     label: node.name,
-    detail: node.kind,
+    detail: node.wiredStatus === 'unwired' && !wired?.has(node.id) ? `${node.kind} · ⚠ Unwired` : node.kind,
     kind: node.kind === 'text' ? 'text' : node.kind === 'image' ? 'image' : 'box',
     hidden: false,
     locked: false,
-    children: mountLayerNodes(node.children),
+    children: mountLayerNodes(node.children, wired),
   }))
 }
 
@@ -2203,6 +2231,27 @@ export function addMountStackItem(frameId: string, nodeId: string, catalogId: st
   return sendStackEdit(frameId, { type: 'host:addStackItem', nodeId, catalogId })
 }
 
+/** Ask the mount to render a reported component live, as the `insertIndex`th child of `parentNodeId`. Fails closed. */
+export function insertMountComponent(
+  frameId: string,
+  componentId: string,
+  parentNodeId: string,
+  insertIndex: number,
+): boolean {
+  const st = useStore.getState().mountFrames[frameId]
+  const component = st ? findMountComponent(st.components, componentId) : null
+  const parent = st ? findMountNode(st.nodes, parentNodeId) : null
+  if (!component || !parent) return false
+  const index = Math.max(0, Math.min(Math.floor(insertIndex), parent.children.length))
+  return sendToMount(frameId, {
+    type: 'host:insertPreviewComponent',
+    parentNodeId,
+    insertIndex: index,
+    componentId,
+    defaultProps: { ...component.defaultProps },
+  })
+}
+
 export function removeMountStackItem(frameId: string, nodeId: string, itemId: string): boolean {
   const node = stackEditTarget(frameId, nodeId)
   const item = node?.stack?.find((candidate) => candidate.id === itemId)
@@ -2442,6 +2491,8 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         /* a new document counts its trees from the start: the old page's count must not drop them */
         revision: -1,
         liveEdited: false,
+        /* its preview inserts are gone, and their node ids get reused */
+        wiring: {},
         /* a new document starts from its initial session; it reports that next */
         session: null,
         startScreen: msg.preview || null,

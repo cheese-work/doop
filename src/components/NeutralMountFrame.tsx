@@ -11,6 +11,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { useStore } from '../lib/store'
+import { useWiring } from '../lib/mountLibrary'
 import {
   cancelMountInlineTextEdit,
   commitMountInlineTextEdit,
@@ -1855,6 +1856,7 @@ export function MountOverlay({ frameId }: { frameId: string }) {
   const interact = useStore((s) => s.tool === 'hand' && !s.panMode && !s.following)
   const layerHover = useStore((s) => (s.hoveredLayer?.frameId === frameId ? s.hoveredLayer.selector : null))
   const modHeld = useModKeyHeld()
+  const wiring = useWiring(frameId, st?.selectedId ?? null)
   if (!st || interact) return null
   /* Clear selection box & rulers immediately whenever this frame loses focus.
      Resolve live node bounds from st.nodes first so animated elements update bounding boxes & rulers continuously. */
@@ -1907,6 +1909,14 @@ export function MountOverlay({ frameId }: { frameId: string }) {
           >
             {Math.round(selected.bounds.width)} × {Math.round(selected.bounds.height)}
           </span>
+          {selected.wiredStatus === 'unwired' && wiring.status !== 'wired' && (
+            <span
+              data-testid="mount-unwired-badge"
+              className="absolute left-0 bottom-full whitespace-nowrap rounded-tag bg-warning px-1 py-px text-micro font-medium leading-none text-warning-ink"
+            >
+              ⚠ Unwired — Preview only
+            </span>
+          )}
         </div>
       )}
       {st.inlineEdit && inlineNode && (
