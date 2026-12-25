@@ -107,6 +107,11 @@ describe('sameCode and mapLines', () => {
     expect(sameCode('a("x y")', 'a("x  y")')).toBe(false)
   })
 
+  it('ignores how deep a block comment is indented, not what it says', () => {
+    expect(sameCode('/**\n * Doc.\n */\nval a = 1', '  /**\n   * Doc.\n   */\n  val a = 1')).toBe(true)
+    expect(sameCode('/* a b */', '/* a  b */')).toBe(false)
+  })
+
   it('finds the selected lines in the formatted text', () => {
     const formatted = FILE.replace(PAY, 'Text(\n            text = "Pay",\n            color = Color.Red,\n        )')
     expect(mapLines(FILE, formatted, 7, 7)).toEqual([7, 10])

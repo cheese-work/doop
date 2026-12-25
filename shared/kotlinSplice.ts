@@ -29,10 +29,10 @@ const MAX_DIFF_CELLS = 4_000_000
 
 function significant(source: string): Token[] {
   const out: Token[] = []
-  const push = (text: string, start: number) => {
+  const push = (text: string, start: number, end = start + text.length) => {
     /* a trailing comma says nothing, so adding or dropping one is not a change */
     if (CLOSERS.has(text) && out[out.length - 1]?.text === ',') out.pop()
-    out.push({ text, start, end: start + text.length })
+    out.push({ text, start, end })
   }
   let offset = 0
   for (const { kind, text } of tokenizeKotlin(source)) {
@@ -40,6 +40,9 @@ function significant(source: string): Token[] {
       for (const piece of text.matchAll(PIECE)) {
         if (piece[0].trim()) push(piece[0], offset + piece.index)
       }
+    } else if (kind === 'comment') {
+      /* a block comment is re-indented with the code around it */
+      push(text.replace(/\r?\n[ \t]*/g, '\n'), offset, offset + text.length)
     } else push(text, offset)
     offset += text.length
   }
