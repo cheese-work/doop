@@ -14,6 +14,7 @@ import { cancelSourceApply } from '../lib/mountLiveApply'
 import { restoreMountInspectorScroll, saveMountInspectorScroll, syncCodeScroll } from '../lib/mountInspectorView'
 import {
   applyMountSource,
+  discardMountSource,
   holdMountSource,
   queueMountSource,
   findMountNode,
@@ -684,7 +685,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
             readOnly={source.readOnly}
             value={shown}
             onChange={(e) => {
-              useMountDrafts.getState().setSourceDraft(frameId, source.filePath, e.target.value)
+              useMountDrafts.getState().setSourceDraft(frameId, source.filePath, e.target.value, source)
               syncCursor(e.currentTarget)
               if (!composing.current) queueMountSource(frameId)
             }}
@@ -702,7 +703,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
             onKeyDown={(e) => {
               if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
                 e.stopPropagation()
-                useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
+                discardMountSource(frameId)
               }
             }}
             onScroll={(e) =>

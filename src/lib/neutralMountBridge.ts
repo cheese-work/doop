@@ -14,6 +14,7 @@ import { canEditOpenCanvas, useStore } from './store'
 import { mountDraftKey, useMountDrafts } from './mountDrafts'
 import {
   cancelSourceApply,
+  discardSourceDraft,
   dropSourceRequests,
   holdSourceApply,
   pendingSource,
@@ -2292,6 +2293,9 @@ export const queueMountSource = (frameId: string): void => queueSourceApply(fram
 /** An IME composition is under way: send nothing until it ends and `queueMountSource` runs. */
 export const holdMountSource = (frameId: string): void => void holdSourceApply(frameId, applyMountSource)
 
+/** Esc in the source editor. */
+export const discardMountSource = (frameId: string): void => discardSourceDraft(frameId, applyMountSource)
+
 function frameOfSource(source: MessageEventSource | null): string | null {
   if (!source) return null
   for (const [frameId, win] of windows) if (win === source) return frameId
@@ -2499,6 +2503,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       const asked = pendingSource.get(msg.reqId)
       pendingSource.delete(msg.reqId)
       if (!asked) return
+      useMountDrafts.getState().rebaseSourceDraft(frameId, asked.filePath, msg.sha256)
       /* the mount confirmed this text: it is now the source, and only a draft of exactly it goes */
       const cur = st.source
       /* the editor moved to another file while this was out: that file is left alone */

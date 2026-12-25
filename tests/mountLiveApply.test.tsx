@@ -190,4 +190,103 @@ describe('live apply of a mounted file', () => {
     expect(sent()).toHaveLength(0)
     expect(draft()).toBe('v2')
   })
+
+  const escape = () =>
+    act(async () => void area().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+
+  it('Esc with a send out does not bring the text back, and puts the mount back to the text before it', async () => {
+    await render()
+    await type('v1')
+    await wait(150)
+    await type('v12')
+    await escape()
+    expect(area().value).toBe('v0')
+    await wait(500)
+    await applied('h1')
+    expect(area().value).toBe('v0')
+    expect(sent().at(-1)).toMatchObject({ content: 'v0', baseSha256: 'h1' })
+    await applied('h2')
+    expect(sent()).toHaveLength(2)
+    expect(area().value).toBe('v0')
+    expect(draft()).toBeUndefined()
+    expect(status()).toBe('Applied')
+  })
+
+  it('Esc with a send out that is then refused leaves clean source and no error', async () => {
+    await render()
+    await type('v =')
+    await wait(150)
+    await escape()
+    await refuse()
+    await wait(2000)
+    expect(sent()).toHaveLength(1)
+    expect(area().value).toBe('v0')
+    expect(draft()).toBeUndefined()
+    expect(status()).not.toContain('missing')
+  })
+
+  it.each([
+    ['another', 'h0'],
+    ['an unknown', undefined],
+  ])('a draft typed on %s digest is not sent by the next key, only by Apply', async (_, typedOn) => {
+    useMountDrafts
+      .getState()
+      .setSourceDraft('f1', 'a.kt', 'old draft', typedOn ? { content: 'v0', sha256: typedOn } : undefined)
+    await render({ content: 'new build', sha256: 'h9' })
+    await type('old draft!')
+    await wait(2000)
+    expect(sent()).toHaveLength(0)
+    await act(async () => q('mount-source-apply')!.click())
+    expect(sent()).toMatchObject([{ content: 'old draft!', baseSha256: 'h9' }])
+    /* applied on purpose: typing goes live again */
+    await type('old draft!?')
+    await applied('h10')
+    await wait(150)
+    expect(sent().at(-1)).toMatchObject({ content: 'old draft!?', baseSha256: 'h10' })
+  })
+
+  it('a refusal whose text was discarded before the pause ended is not shown', async () => {
+    await render()
+    await type('v =')
+    await wait(150)
+    await refuse()
+    await escape()
+    await wait(800)
+    expect(status()).not.toContain('missing')
+  })
+
+  it('keeps only the last few refused texts', async () => {
+    await render()
+    for (let i = 0; i < 6; i++) {
+      await type(`bad ${i}`)
+      await wait(150)
+      await refuse()
+    }
+    await type('bad 1')
+    await wait(150)
+    expect(sent()).toHaveLength(6)
+    await type('bad 0')
+    await wait(150)
+    expect(sent()).toHaveLength(7)
+  })
+
+  it('an apply answered after the editor moved to another file leaves that file alone', async () => {
+    await render()
+    await type('v1')
+    await wait(150)
+    await type('v12')
+    await act(async () => applyMountMessage('f1', { type: 'mount:source', ...file({ filePath: 'b.kt' }) }))
+    await applied('h1')
+    await wait(2000)
+    expect(sent()).toHaveLength(1)
+    expect(area().value).toBe('v0')
+    expect(useStore.getState().mountFrames.f1!.source).toMatchObject({ filePath: 'b.kt', sha256: 'h0' })
+    expect(draft()).toBe('v12')
+
+    /* back on the file: what was typed on top of the applied text still goes live */
+    await act(async () => applyMountMessage('f1', { type: 'mount:source', ...file({ content: 'v1', sha256: 'h1' }) }))
+    await type('v123')
+    await wait(150)
+    expect(sent().at(-1)).toMatchObject({ content: 'v123', baseSha256: 'h1' })
+  })
 })
