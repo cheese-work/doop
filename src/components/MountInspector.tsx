@@ -48,6 +48,7 @@ import { LayerKindIcon } from './LayerKindIcon'
 import { MountComponentDrillIn } from './MountComponents'
 import { MountStackRow } from './MountStackRow'
 import { popOutMountComponent } from '../lib/mountComponents'
+import { MountLibrary, MountUnwiredBanner } from './MountLibrary'
 import { PanelBody, PanelClose, PanelHeader, PanelTab, PanelTabPanel, PanelTabs, PanelTabsRoot } from './ui/panel'
 import { Input } from './ui/input'
 import { NumberField, PropertyScrubContext, SelectField } from './ui/property-field'
@@ -1549,6 +1550,7 @@ export function MountInspector({
           </div>
         </div>
         <MountComponentDrillIn frameId={frameId} />
+        <MountUnwiredBanner frameId={frameId} nodeId={nodeId} />
         <PanelTabPanel value="design">
           <MountScrollScope scrollKey={`${frameId}:${nodeId}|design`} targetSelector='[data-slot="panel-body"]'>
             <PanelBody>
@@ -1574,6 +1576,7 @@ export function MountInspector({
             </PanelBody>
           </MountScrollScope>
         </PanelTabPanel>
+        <MountLibrary frameId={frameId} />
       </PanelTabsRoot>
     </div>
   )
