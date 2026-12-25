@@ -2,7 +2,7 @@ import type { Page } from 'puppeteer-core'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { findBrowserPath } from '../server/screenshot'
 import { LAYERS_EXTRA_VAR, LAYERS_MIN_PX, PAGES_BASE_MIN_PX, pagesMinPx } from '../src/lib/pagesSplit'
-import { pagePerTest } from './browser'
+import { nextFrames, pagePerTest } from './browser'
 import { canvasFrame, openCanvasPage, showCanvasPage } from './canvasPageFixture'
 
 /* enough pages to outgrow both the Pages list's 30vh default and the largest split an 800px window allows.
@@ -25,28 +25,13 @@ describe.skipIf(!findBrowserPath())('the Pages and Layers split', () => {
   let page: Page
 
   /* fork: page writes pause while the room is down (the panel shows its offline line and no move picker), so
-     every canvas here is shown with the room connected, and measured once the Archive and Trash panel under the
-     tree has read its lists: the room the rail keeps for it changes when it does. */
+     every canvas here is shown with the room connected. The empty Archive and Trash lists take no room under the
+     tree (RC-344), so there is nothing to wait for beyond the render that connecting causes. */
   const connect = async () => {
     await page.evaluate(() =>
       (window as unknown as { canvasPageHarness: { connect: () => void } }).canvasPageHarness.connect(),
     )
-    /* the panel redraws before the rail hears its new height (a ResizeObserver, next frame), so wait for both:
-       reading in between measures a Pages section that is about to move */
-    await page.waitForFunction(
-      (extraVar) => {
-        const panel = document.querySelector('[data-slot="archive-trash-panel"]')
-        /* a viewer gets no such panel */
-        if (!panel) return true
-        if (panel.textContent?.includes('Reading Archive and Trash')) return false
-        if (panel.querySelector('[data-testid="panel-state-offline"]')) return false
-        const rail = panel.closest('[data-slot="panel"]')!
-        const reserve = parseFloat(getComputedStyle(rail).getPropertyValue(extraVar)) || 0
-        return Math.abs(reserve - panel.getBoundingClientRect().height) <= 1
-      },
-      {},
-      LAYERS_EXTRA_VAR,
-    )
+    await nextFrames(page)
   }
   const show = async (...args: Parameters<typeof showCanvasPage>) => {
     await showCanvasPage(...args)
