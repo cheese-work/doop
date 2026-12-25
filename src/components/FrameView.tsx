@@ -88,6 +88,7 @@ import { FrameKindIcon, useFrameKind } from './FrameKindIcon'
 import {
   MountControlBar,
   MountOverlay,
+  MountSignIn,
   NeutralMountFrame,
   getMountBackdropUrl,
   useMountDetection,
@@ -3093,7 +3094,14 @@ export const FrameView = memo(function FrameView({
                       data-mount-missing={missing}
                       className="grid size-full place-items-center bg-sub p-4 text-center text-caption text-ink-soft"
                     >
-                      {missing === 'unpublished' ? 'Build missing' : 'Preview did not load'} · {frame.name}
+                      {missing === 'signin' ? (
+                        <div className="flex flex-col items-center">
+                          {t('preview.signInToSee')}
+                          <MountSignIn />
+                        </div>
+                      ) : (
+                        `${missing === 'unpublished' ? 'Build missing' : 'Preview did not load'} · ${frame.name}`
+                      )}
                     </div>
                   ) : (
                     <>
