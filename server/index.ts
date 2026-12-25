@@ -186,6 +186,7 @@ import { servePhoto } from './photoProxy.ts'
 import * as storage from './storage.ts'
 import * as github from './github.ts'
 import * as githubApp from './githubApp.ts'
+import * as screenBuilds from './screenBuilds.ts'
 import { forgetGithubLogin, githubLoginToken, saveGithubLogin } from './githubLogin.ts'
 import { seed } from './seed.ts'
 import * as allowance from './allowance.ts'
@@ -1043,12 +1044,13 @@ if (env.DOOP_TEST_HOOKS) {
 /* match PostHog's domains never see a request to block. Mounted       */
 /* before express.json — replay payloads are compressed binary and     */
 /* must pass through untouched. Cookies are stripped: our auth session */
-/* must not leak to a third party.                                     */
+/* must not leak to a third party, nor may Referer: it is the page     */
+/* address, which can hold a reset or invite token.                    */
 /* ------------------------------------------------------------------ */
 
 const PH_INGEST = env.POSTHOG_INGEST_HOST
 const PH_ASSETS = env.POSTHOG_ASSETS_HOST
-const PH_DROP_HEADERS = new Set(['host', 'connection', 'cookie', 'content-length', 'accept-encoding'])
+const PH_DROP_HEADERS = new Set(['host', 'connection', 'cookie', 'referer', 'content-length', 'accept-encoding'])
 
 app.use('/relay', async (req, res) => {
   /* /static/* is PostHog's CDN (lazy bundles, toolbar); everything else
@@ -1510,6 +1512,21 @@ app.get('/api/service/design-attestations/:id', async (req, res) => {
   const view = await readServiceAttestation(req.params.id)
   if (!view) return res.status(404).json({ error: 'attestation not found' })
   res.json(view)
+})
+/* RC-503: the screen builder takes jobs and reports how they ended with its own key, which opens nothing else.
+   Before the session gate; off or without a key, the routes do not exist. */
+app.use('/api/service/screen-builds', (req, res, next) => {
+  if (!screenBuilds.screenBuildsOn()) return res.status(404).json({ error: 'not found' })
+  if (!screenBuilds.isBuilderKey(req.headers.authorization)) return res.status(401).json({ error: 'unauthorized' })
+  next()
+})
+app.post('/api/service/screen-builds/next', (_req, res) => res.json({ job: screenBuilds.takeBuild() }))
+app.post('/api/service/screen-builds/:id', (req, res) => {
+  const { state, reason } = (req.body ?? {}) as { state?: unknown; reason?: unknown }
+  if (state !== 'ready' && state !== 'failed') return res.status(400).json({ error: 'state must be ready or failed' })
+  if (!screenBuilds.reportBuild(req.params.id, state, typeof reason === 'string' ? reason : undefined))
+    return res.status(404).json({ error: 'no build of that id is waiting for a result' })
+  res.json({ ok: true })
 })
 app.use('/api', async (req, res, next) => {
   try {
@@ -2505,6 +2522,35 @@ app.get('/api/canvases/:id/github/binding', async (req, res) => {
   res.json({ binding: await github.canvasBinding(c.id) })
 })
 
+/* What the picker may build: the bound repository's branches and pull requests (RC-503). */
+app.get('/api/canvases/:id/github/build-choices', async (req, res) => {
+  const c = await requireDurableCanvas(req, res, req.params.id)
+  if (!c) return
+  try {
+    res.json({ choices: await github.buildChoices(c.id) })
+  } catch (e) {
+    res.status(502).json({ error: e instanceof Error ? e.message : 'could not read the repository' })
+  }
+})
+
+/* A build starts only from a signed-in person's click: owners and members (who all edit), never a share link. */
+app.post('/api/canvases/:id/github/builds', async (req, res) => {
+  const c = await requireDurableCanvas(req, res, req.params.id)
+  if (!c) return
+  try {
+    res.json({ job: await github.requestScreenBuild(c.id, req.body ?? {}) })
+  } catch (e) {
+    const status = e instanceof screenBuilds.BuildRefused ? e.status : 502
+    res.status(status).json({ error: e instanceof Error ? e.message : 'could not start the build' })
+  }
+})
+
+app.get('/api/canvases/:id/github/builds', async (req, res) => {
+  const c = await requireDurableCanvas(req, res, req.params.id)
+  if (!c) return
+  res.json({ jobs: await github.screenBuildJobs(c.id) })
+})
+
 app.post('/api/canvases/:id/github', async (req, res) => {
   const c = await requireDurableCanvas(req, res, req.params.id)
   if (!c) return
@@ -2703,11 +2749,11 @@ app.post('/api/canvases/:id/github/:connId/analyze', async (req, res) => {
   const conn = await github.getConnection(c.id, req.params.connId)
   if (!conn) return res.status(404).json({ error: 'connection not found' })
   try {
-    const [manifest, buildable] = await Promise.all([
+    const [manifest, blocker] = await Promise.all([
       github.analyzeConnection(conn),
-      allowance.canBuildImport(req.user!.id),
+      allowance.importBlocker(req.user!.id),
     ])
-    res.json(buildable ? manifest : { ...manifest, needsAgent: true })
+    res.json({ ...manifest, ...blocker })
   } catch (e) {
     res.status(400).json({ error: e instanceof Error ? e.message : 'repository analysis failed' })
   }

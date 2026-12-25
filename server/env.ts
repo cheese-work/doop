@@ -296,6 +296,10 @@ const schema = {
      are reached only over public addresses unless PRIVATE_HOSTS is on, for a
      self-hosted instance whose models run on its own network */
   DOOP_CUSTOM_PROVIDERS: bool({ default: true }),
+  /* RC-503: the Build button. Both must be set, and the flag stays off until RC-549 (mount code can act as the
+     viewer) is solved. The key is what the builder on another machine presents to take jobs and report them */
+  DOOP_SCREEN_BUILDS: bool({ default: false }),
+  DOOP_BUILD_POLLER_KEY: secret(32)({ default: undefined }),
   DOOP_CUSTOM_PROVIDER_PRIVATE_HOSTS: bool({ default: false }),
 
   /* ------------------------------------------------ image generation */

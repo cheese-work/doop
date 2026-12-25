@@ -146,6 +146,7 @@ describe('list_mounted_apps', () => {
         { app: 'shop', branch: 'main' },
       ],
     }
+    routes = { '/apps/shop/main/meta.json': { status: 200, body: { screens: ['Home'], sha: 'abc123' } } }
     await configure(base)
     const { client, close } = await connect()
     try {
@@ -161,10 +162,18 @@ describe('list_mounted_apps', () => {
             updatedAt: '2026-12-15T01:00:00Z',
             screens: ['Cart', 'ShortDrama'],
           },
-          { app: 'shop', branch: 'main', mountUrl: '/api/mounts/apps/shop/main/', updatedAt: null, screens: [] },
+          {
+            app: 'shop',
+            branch: 'main',
+            mountUrl: '/api/mounts/apps/shop/main/',
+            updatedAt: null,
+            screens: ['Home'],
+            sha: 'abc123',
+          },
         ],
       })
-      expect(hits).toEqual(['GET /apps/index.json'])
+      // only the build the index lists without screens is asked for its own meta.json
+      expect(hits).toEqual(['GET /apps/index.json', 'GET /apps/shop/main/meta.json'])
     } finally {
       await close()
     }

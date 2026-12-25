@@ -133,7 +133,7 @@ export function announceEmailChange(user: Person & { id: string }, oldEmail: str
   sendMail(changedNotice(user, oldEmail)).catch((error: unknown) =>
     console.error('[email change] the notice to the old address failed', error),
   )
-  capture(user.id, 'account_email_changed', { $set: { email: user.email } })
+  capture(user.id, 'account_email_changed')
 }
 
 function refusal(code: string, message: string, details: Record<string, unknown> = {}): APIError {

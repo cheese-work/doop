@@ -71,10 +71,8 @@ export async function recordAgentFeedback(input: AgentFeedbackInput): Promise<Re
       source: row.source,
       category: row.category,
       tool: row.tool,
-      agent_name: row.agentName,
       client: row.client,
       canvas_id: row.canvasId,
-      message: row.message,
     })
   }
   return { ok: true, id: row.id }

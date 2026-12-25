@@ -225,10 +225,11 @@ function exceptionList(error: unknown, handled: boolean): ExceptionEntry[] {
 }
 
 function exceptionEntry(error: unknown, handled: boolean): ExceptionEntry {
-  const frames = error instanceof Error && error.stack ? stackFrames(error.stack) : []
+  const frames = error instanceof Error && error.stack ? stackFrames(stackWithoutMessage(error)) : []
   return {
     type: errorName(error),
-    value: errorMessage(error),
+    /* where it broke, never what it said: a message can quote a frame or a field (RC-557) */
+    value: '',
     /* synthetic: something other than an Error was thrown, so there is no stack of its own */
     mechanism: { handled, synthetic: !(error instanceof Error) },
     ...(frames.length ? { stacktrace: { type: 'raw', frames } } : {}),
@@ -239,7 +240,7 @@ function errorName(error: unknown): string {
   return error instanceof Error ? error.name || 'Error' : 'Error'
 }
 
-/** The message, cut short. A failed query's message carries its parameters (drizzle's
+/** The message, cut short, to tell one error from another here: it is never sent. A failed query's message carries its parameters (drizzle's
  *  `Failed query: … params: …`), which can be anything a person typed: they are dropped. */
 function errorMessage(error: unknown): string {
   const text = error instanceof Error ? error.message : typeof error === 'string' ? error : describeThrown(error)
@@ -248,6 +249,12 @@ function errorMessage(error: unknown): string {
 
 function describeThrown(value: unknown): string {
   return `Non-error thrown: ${value === null ? 'null' : typeof value}`
+}
+
+/* the head of a stack repeats the message, whose lines could read as frames */
+function stackWithoutMessage({ stack = '', message }: Error): string {
+  const at = stack.indexOf(message)
+  return at < 0 ? '' : stack.slice(at + message.length)
 }
 
 const FRAME_WITH_FUNCTION = /^\s*at (?:async )?(.+?) \((.+?)(?::(\d+))?(?::(\d+))?\)$/

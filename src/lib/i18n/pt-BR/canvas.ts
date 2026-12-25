@@ -30,7 +30,6 @@ export const canvas: Catalog['canvas'] = {
   autoSaved: '— Salvo automaticamente',
   reconnecting: '— Reconectando…',
   repoSynced: 'Sincronizado {when}',
-  repoNeverSynced: 'Nunca sincronizado',
   repoHeadChecked: 'topo verificado {when}',
   repoNoHead: 'topo ainda não lido',
   repoUnavailable: 'GitHub indisponível ({status}). O Doop tenta de novo em até um minuto.',
@@ -187,6 +186,10 @@ export const canvas: Catalog['canvas'] = {
   repoNothingYet: 'Nada aparece no canvas até você escolher o que importar.',
   repoNative:
     'Parece um app nativo. Telas em Compose ou SwiftUI não são detectadas por esta importação. Telas Compose vêm do preview Compose publicado pelo app.',
+  repoCrossPlatform:
+    'Este é um app React Native ou Flutter. As telas mobile dele não são detectadas por esta importação.',
+  repoGeminiPilot:
+    'Importações de repositório não estão disponíveis enquanto o piloto Gemini na nuvem está selecionado. Peça ao operador para desativar o piloto.',
   repoNeedsAgent:
     'Nenhuma IA está conectada ainda. Você pode escolher agora, mas o Doop vai pedir um plano ou o seu próprio agente antes de criar qualquer coisa.',
   repoLede:
@@ -202,6 +205,7 @@ export const canvas: Catalog['canvas'] = {
   hidePages: 'ocultar páginas',
   showPages: { one: 'mostrar {count} página (opcional)', other: 'mostrar {count} páginas (opcionais)' },
   repoTruncated: 'A listagem do repositório foi cortada — repositórios muito grandes mostram só uma parte.',
+  repoCompose: 'Escolher telas Compose',
   repoImporting: 'O Doop está importando — o guia de estilo e os esboços aparecem no canvas…',
   repoImport: 'Importar {items}',
   repoPieceSystem: 'design system',

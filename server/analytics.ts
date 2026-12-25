@@ -1,3 +1,4 @@
+import { allowedProperties } from '../shared/analyticsAllowlist.ts'
 import { env } from './env.ts'
 /* Server-side PostHog capture — for events that happen where posthog-js
  * can't see them (MCP agents, background work). Events use the user's id
@@ -28,12 +29,22 @@ export function analyticsConfig(): AnalyticsConfig {
   return { posthogKey: env.VITE_POSTHOG_KEY ?? env.POSTHOG_KEY ?? null }
 }
 
+/* what only an `$exception` carries (server/errorReports.ts): a stack without its message, and where it was caught */
+const EXCEPTION_PROPERTIES = new Set(
+  '$exception_list $exception_level $lib $process_person_profile where route handled occurrences_suppressed'.split(' '),
+)
+
 export function capture(distinctId: string, event: string, properties: Record<string, unknown> = {}) {
   if (!PH_KEY) return
   fetch(`${PH_INGEST}/capture/`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ api_key: PH_KEY, event, distinct_id: distinctId, properties }),
+    body: JSON.stringify({
+      api_key: PH_KEY,
+      event,
+      distinct_id: distinctId,
+      properties: allowedProperties(properties, (name) => event === '$exception' && EXCEPTION_PROPERTIES.has(name)),
+    }),
   }).catch(() => {}) /* analytics must never take a request down with it */
 }
 

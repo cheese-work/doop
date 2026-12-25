@@ -86,7 +86,7 @@ describe('reportError', () => {
     const [exception] = sent!.properties.$exception_list
     expect(exception).toMatchObject({
       type: 'TypeError',
-      value: 'copy is not iterable',
+      value: '',
       mechanism: { handled: true, synthetic: false },
     })
     const frames = exception!.stacktrace!.frames
@@ -172,13 +172,18 @@ describe('reportError', () => {
     expect(posted[0]!.properties).not.toHaveProperty('route')
   })
 
-  it('cuts a long message short and drops a failed query’s parameters', async () => {
+  it('sends the stack and never the message', async () => {
     const { reportError } = await load()
-    reportError(new Error(`Failed query: insert into frames\nparams: <p>private design</p>`), { where: 'db.write' })
-    reportError(new Error('x'.repeat(5000)), { where: 'db.write' })
+    reportError(
+      new Error(`Failed query: insert into frames\nparams: <p>private design</p>\n    at private (design.ts:1:1)`),
+      {
+        where: 'db.write',
+      },
+    )
 
-    expect(posted[0]!.properties.$exception_list[0]!.value).toBe('Failed query: insert into frames')
-    expect(posted[1]!.properties.$exception_list[0]!.value).toHaveLength(500)
+    expect(posted[0]!.properties.$exception_list[0]!.value).toBe('')
+    expect(posted[0]!.properties.$exception_list[0]!.stacktrace!.frames.length).toBeGreaterThan(0)
+    expect(JSON.stringify(posted)).not.toContain('private')
   })
 
   it('sends the cause under the error', async () => {
@@ -196,7 +201,7 @@ describe('reportError', () => {
     expect(posted).toHaveLength(2)
     expect(posted[0]!.properties.$exception_list[0]).toEqual({
       type: 'Error',
-      value: 'Non-error thrown: object',
+      value: '',
       mechanism: { handled: false, synthetic: true },
     })
   })

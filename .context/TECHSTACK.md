@@ -124,7 +124,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   read that started earlier never replaces a head a later one stored, so overlapping reads end on the newest. `RepoBinding.tsx`
   is the Layers panel's footer (the canvas bar has no room at laptop widths), layout A of the approved design (canvas
   `adlL0H0xq0` v1797850027692): a row each for the repo, the branch, the short SHA with "head checked <ago>", and "Synced
-  <ago>" from `lastSyncedAt` (the last repo import), "Never synced" until one lands, each led by a glyph so the text shares
+  <ago>" from `lastSyncedAt` (the last repo import), no sync row until one lands, each led by a glyph so the text shares
   one lane; long names wrap, never cut. A failed read says whether GitHub is down (5xx) or refused (4xx) and that Doop
   retries. It re-reads every 60 s while visible and on focus, dropping an answer older than one already shown. Tests:
   `githubBinding.server.test.ts`, `repoBinding.test.tsx`, `repoBindingBrowser.browser.test.ts` (the bar unchanged and the footer whole and
@@ -726,6 +726,13 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `GET /api/analytics-config` (`analyticsConfig` in `server/analytics.ts`: `VITE_POSTHOG_KEY`, else
   `POSTHOG_KEY`, else null and the app sends nothing) and through that server's `/relay`.
   `$os = iOS` without `$lib = posthog-ios` is mobile Safari. Tests: `analyticsConfig.test.ts`.
+- What may leave (RC-557): no session replay, autocapture, person properties or `/flags` in the
+  browser, and `/relay` drops `Cookie` and `Referer`. `src/lib/analyticsFilter.ts` drops any event it does not name, so a new browser event is
+  added there; browser and server properties pass `shared/analyticsAllowlist.ts` (no emails, URLs or
+  free text), and `$exception` keeps its stack without the message. The one exception to "no typed
+  text" is a support message a person sends on purpose; `src/lib/posthog.ts` takes the page URL off
+  the widget's requests. Tests: `telemetryPrivacy.browser.test.ts`, `posthogRelay.server.test.ts`,
+  `analyticsAllowlist.test.ts`.
 - `ws` 8.23.1 - WebSocket server for realtime multiplayer (cursors, presence, frame edits,
   activity feed) over one room per canvas.
 - Storybook import (`.context/specs/storybook-import.md`, an extension: `server/storybook/`,
@@ -939,7 +946,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `src/components/FeedbackModal.tsx`): a signed-in person writes a short note (up to 2,000 characters)
   and `POST /api/product-feedback` emails it to `FEEDBACK_EMAIL` through `sendMail`, with the sender as
   Reply-To and the page they were on; nothing is stored, five notes an hour per account, PostHog gets
-  `product_feedback_sent` (length and page, never the text). Unset `FEEDBACK_EMAIL`, `/api/me` carries
+  `product_feedback_sent` (length only, never the text). Unset `FEEDBACK_EMAIL`, `/api/me` carries
   `feedback: false` and no button shows. Entry points all call `openFeedback()`, shown by the one
   `FeedbackHost` in `App`: the rail's Feedback row, the account menu, the canvas Help menu and the
   `feedback` action (main menu, ⌘K). Agents have their own channel (Agent feedback, above). Tests:
@@ -2194,6 +2201,12 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   passed are swept, so the map follows recent callers. `retryAfter` says when a slot frees (the
   upload refusal's "Retry in Ns"). Tests: `rateLimit.test.ts`, `rate-limit-wiring.test.ts`.
 
+- Screen build trigger (RC-503, `server/screenBuilds.ts`): off unless `DOOP_SCREEN_BUILDS=true` and
+  `DOOP_BUILD_POLLER_KEY` (32+ characters) are both set; leave off until RC-549 is solved. A signed-in owner or
+  member picks a branch or same-repository pull request, the server asks GitHub for the commit, and a builder on
+  another machine polls `POST /api/service/screen-builds/next` and reports to `/:id`. Its key opens those two routes
+  only. The queue is in memory. Tests: `screenBuilds.test.ts`, `screenBuilds.server.test.ts`.
+
 - Reading a failed auth call (`src/lib/authError.ts`): only our own API sends a string
   `error.code`, so `authErrorCode` is what `AuthPage.tsx` matches on and `authErrorMessage`
   is what it shows. Railway's edge answers in its own shape whenever it cannot reach the
@@ -2504,7 +2517,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
 - Unexpected failures (`server/errorReports.ts`, `shared/routePattern.ts`, `src/lib/apiFailures.ts`): `reportError`
   logs an error a request ran into, or a background failure that loses work (a row write given up), with its
   route, person and canvas, and with `POSTHOG_KEY` set sends it to PostHog error tracking as `$exception`: name,
-  message cut short and stack, never a body, header, query string or frame HTML. The route is the pattern
+  and stack without the message (RC-557), never a body, header, query string or frame HTML. The route is the pattern
   (`/api/canvases/:id/pages/:id/duplicate`, `routePattern`, whose list of fixed paths a test holds to every path
   the browser calls and every router mount). A refusal (a 4xx, a spent work budget, a busy renderer) is not
   reported, one error repeating is reported once per five minutes, and all of them at most 60 a minute. The
