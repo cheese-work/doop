@@ -267,11 +267,12 @@ async function comeBack(page: Page, counts: Counts, mountPagesBefore: number) {
   const inits = counts['socketIn init'] ?? 0
   /* animation frames do not run in a hidden tab, so this starts with the first one painted on return */
   await page.evaluate(() => {
-    const w = window as unknown as { __minIframes: number }
+    const w = window as unknown as { __minIframes: number; __returned?: boolean }
     w.__minIframes = Number.POSITIVE_INFINITY
     const watch = () => {
       w.__minIframes = Math.min(w.__minIframes, document.querySelectorAll('iframe').length)
-      requestAnimationFrame(watch)
+      /* a loop left running would be measured with the windows that follow */
+      if (!w.__returned) requestAnimationFrame(watch)
     }
     requestAnimationFrame(watch)
   })
@@ -284,7 +285,11 @@ async function comeBack(page: Page, counts: Counts, mountPagesBefore: number) {
     if (mountPagesMs === null && (await count()).mountPages >= mountPagesBefore) mountPagesMs = Date.now() - start
     await sleep(10)
   }
-  const minIframes = await page.evaluate(() => (window as unknown as { __minIframes: number }).__minIframes)
+  const minIframes = await page.evaluate(() => {
+    const w = window as unknown as { __minIframes: number; __returned?: boolean }
+    w.__returned = true
+    return w.__minIframes
+  })
   return { asleep, mountPagesBefore, stateMs, mountPagesMs, minIframes }
 }
 
