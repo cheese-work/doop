@@ -43,7 +43,8 @@ function mountRef(html: string): MountRef | null {
 
 /** `Sa004Home` and `Home` are one screen of `sa004`. */
 function screenKey(screen: string, app: string): string {
-  const flat = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
+  /* a separator between two digits stays: `Price-1.5` is not `Price-15`. Letters of any script stay too */
+  const flat = (s: string) => s.toLowerCase().replace(/(?<!\d)[\s._-]+|[\s._-]+(?!\d)/g, '')
   const name = flat(screen)
   const prefix = flat(app)
   return name.startsWith(prefix) && name !== prefix ? name.slice(prefix.length) : name
@@ -56,6 +57,13 @@ function findScreen(screens: string[], wanted: string, app: string): string | un
 
 const defaultName = (app: string, branch: string, screen: string | undefined) =>
   screen ? `${app} / ${branch} · ${screen}` : `${app} / ${branch}`
+
+/** The frame's query on the target's mount url, which may carry its own; the target's wins for the same key. */
+function withQuery(mountUrl: string, query: string): string {
+  const taken = new URLSearchParams(mountUrl.split('?')[1])
+  const kept = query.split('&').filter((p) => p && !taken.has(new URLSearchParams(p).keys().next().value!))
+  return kept.length ? `${mountUrl}${mountUrl.includes('?') ? '&' : '?'}${kept.join('&')}` : mountUrl
+}
 
 const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
 
@@ -89,8 +97,7 @@ export function planMountSwitch(frames: SwitchFrame[], target: MountedApp): Moun
     const gone = !!ref.screen && !listed && target.screens.length > 0
     const screen = listed || ref.screen
     /* a missing screen keeps the name it was asked for, so switching back finds it */
-    const query = ref.query ? `?${ref.query}` : ''
-    const url = mountUrlWithScreen(target.mountUrl + query, gone ? ref.screen : screen)
+    const url = mountUrlWithScreen(withQuery(target.mountUrl, ref.query), gone ? ref.screen : screen)
     const name =
       frame.name === defaultName(ref.app, ref.branch, ref.screen)
         ? defaultName(target.app, target.branch, screen)
@@ -107,13 +114,19 @@ export function planMountSwitch(frames: SwitchFrame[], target: MountedApp): Moun
   return plan
 }
 
-/** The branch of `app` these frames already show, when it is not `branch`. */
-export function otherMountBranch(frames: SwitchFrame[], app: string, branch: string): string | undefined {
+/** How many of these frames show each branch of `app`. */
+export function mountBranches(frames: SwitchFrame[], app: string): Map<string, number> {
+  const branches = new Map<string, number>()
   for (const frame of frames) {
     const ref = mountRef(frame.html)
-    if (ref && ref.app === app && ref.branch !== branch) return ref.branch
+    if (ref && ref.app === app) branches.set(ref.branch, (branches.get(ref.branch) ?? 0) + 1)
   }
-  return undefined
+  return branches
+}
+
+/** The branch of `app` these frames already show, when it is not `branch`. */
+export function otherMountBranch(frames: SwitchFrame[], app: string, branch: string): string | undefined {
+  return [...mountBranches(frames, app).keys()].find((shown) => shown !== branch)
 }
 
 /** Each app these frames mount, with the branches of it they show (a screen missing from a branch counts). */

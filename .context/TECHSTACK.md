@@ -116,8 +116,10 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   Switching branch (RC-619, `shared/mountSwitch.ts`, MCP `switch_mount_branch`) rewrites one app's frames on a page in
   place: ids, geometry and comments stay, a default name follows the branch, a screen the target build does not list
   becomes a plain message (`<meta name="doop-missing-screen">`, not a mount) that switching back restores, and new
-  screens are reported, never added. In the browser (`MountBranchControl`, the picker's offer) a switch that would merge two branches shown on a page is
-  confirmed first (`MountMergeConfirm`), and offered screens that cannot be created stay offered with an error. So `upsert_mount_frame` will not add a second branch of an app already on the page
+  screens are reported, never added. A page showing two branches of the app is not merged into one without
+  `mergeBranches`; in the browser (`MountBranchControl`, the picker's offer) such a switch is confirmed first
+  (`MountMergeConfirm`), and offered screens that cannot be created stay offered with an error. So
+  `upsert_mount_frame` will not add a second branch of an app already on the page
   unless `allowSecondBranch`. Tests: `mountSwitch.test.ts`.
   `shared/mountApps.ts` owns the marker (`<meta name="doop-extension-mount" content="/api/mounts/…">`, which is
   what `detectMountUrl` reads), the index parser and `isSafeMountPath`: a mount url must be a same-origin `/api/mounts/`
