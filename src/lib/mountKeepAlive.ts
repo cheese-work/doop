@@ -81,10 +81,11 @@ function mountSnapshotKey(frameId: string): string {
   return `${useStore.getState().mountFrames[frameId]?.url ?? ''}|${mountRevOf(frameId)}`
 }
 
-const snapshots = new Map<string, { key: string; url: string }>()
+/** `dpr` is the ratio the page was drawing at; unset for the server's picture, which is never retaken */
+const snapshots = new Map<string, { key: string; url: string; dpr?: number }>()
 /** frames whose page could not give a picture, with why, keyed like a snapshot so a new build tries again (RC-290) */
 const missing = new Map<string, { key: string; why: MountMissing }>()
-export type MountMissing = 'unpublished' | 'timeout' | 'nopicture'
+export type MountMissing = 'unpublished' | 'signin' | 'timeout' | 'nopicture'
 const snapshotListeners = new Set<() => void>()
 
 function snapshotsChanged(): void {
@@ -111,18 +112,45 @@ export function markMountMissing(frameId: string, why: MountMissing): void {
   snapshotsChanged()
 }
 
+/** Leaving the canvas, as a guest does to sign in: what was refused is asked again (RC-445). */
+export function forgetSignInMarks(): void {
+  for (const [frameId, m] of missing) if (m.why === 'signin') missing.delete(frameId)
+}
+
 /** The object URL of the last snapshot taken of this frame's current page and revision, or null. */
 export function getMountSnapshotUrl(frameId: string): string | null {
   const snap = snapshots.get(frameId)
   return snap && snap.key === mountSnapshotKey(frameId) ? snap.url : null
 }
 
+/** The picture was taken at a lower ratio than the screen's now, so it is blurry: still shown, and due a retake. */
+export function mountPictureStale(frameId: string): boolean {
+  const dpr = snapshots.get(frameId)?.dpr
+  return dpr !== undefined && dpr < window.devicePixelRatio - 0.01
+}
+
+/** A retake that gave no picture: the old one is kept as it is, and no page is booted for it again. */
+function keepMountPicture(frameId: string): void {
+  const snap = snapshots.get(frameId)
+  if (!snap) return
+  snapshots.set(frameId, { ...snap, dpr: undefined })
+  snapshotsChanged()
+}
+
 /** Keep a snapshot of `key`'s page. A picture of a page that is no longer the frame's current one is dropped. */
-export function setMountSnapshot(frameId: string, png: Blob | string, key = mountSnapshotKey(frameId)): void {
-  if (key !== mountSnapshotKey(frameId)) return
+export function setMountSnapshot(
+  frameId: string,
+  png: Blob | string,
+  key = mountSnapshotKey(frameId),
+  dpr = typeof png === 'string' ? undefined : window.devicePixelRatio,
+): void {
+  if (key !== mountSnapshotKey(frameId)) {
+    if (typeof png === 'string' && png.startsWith('blob:')) URL.revokeObjectURL(png)
+    return
+  }
   const old = snapshots.get(frameId)
   if (old?.url.startsWith('blob:')) URL.revokeObjectURL(old.url)
-  snapshots.set(frameId, { key, url: typeof png === 'string' ? png : URL.createObjectURL(png) })
+  snapshots.set(frameId, { key, url: typeof png === 'string' ? png : URL.createObjectURL(png), dpr })
   missing.delete(frameId)
   snapshotsChanged()
 }
@@ -141,22 +169,36 @@ export function clearMountSnapshots(): void {
  */
 export function captureMountSnapshot(frameId: string, retry = 0): void {
   const key = mountSnapshotKey(frameId)
+  const dpr = window.devicePixelRatio
   void requestMountSnapshot(frameId, 1, undefined, 'whenUncropped')
     .catch(() => null)
-    .then((png) => {
+    .then(async (png) => {
       if (png) {
-        setMountSnapshot(frameId, png, key)
+        /* a retake replaces a picture on screen: decoded first, so the swap never shows an empty one (RC-449) */
+        setMountSnapshot(frameId, mountPictureStale(frameId) ? await decodedUrl(png) : png, key, dpr)
         return
       }
       /* RC-290: a page culled or rebuilt meanwhile is asked again when next ready; one that is up and gives no
          picture is retried, then marked so it frees its picture slot (a new build tries again) */
-      if (!answering(frameId, key) || getMountSnapshotUrl(frameId)) return
-      if (retry >= SNAPSHOT_RETRIES) markMountMissing(frameId, 'nopicture')
-      else
+      const stale = mountPictureStale(frameId)
+      if (!answering(frameId, key) || (getMountSnapshotUrl(frameId) && !stale)) return
+      if (retry >= SNAPSHOT_RETRIES) {
+        if (stale) keepMountPicture(frameId)
+        else markMountMissing(frameId, 'nopicture')
+      } else
         setTimeout(() => {
           if (answering(frameId, key)) captureMountSnapshot(frameId, retry + 1)
         }, SNAPSHOT_RETRY_MS)
     })
+}
+
+/** An object URL of `png` that an <img> can show at once. */
+async function decodedUrl(png: Blob): Promise<string> {
+  const url = URL.createObjectURL(png)
+  const image = new Image()
+  image.src = url
+  await image.decode().catch(() => {})
+  return url
 }
 
 const SNAPSHOT_RETRIES = 1

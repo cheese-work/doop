@@ -70,6 +70,13 @@ interface OriginCopies {
 
 type Press = ReactPointerEvent<HTMLDivElement>
 type Fallback = (press: Press, move: PointerEvent | null, released: boolean) => void
+/** a released, unmoved press; the selector is filled in once the frame answers */
+interface Click {
+  selector?: string
+  at: number
+  x: number
+  y: number
+}
 
 export interface ElementMoveHit {
   selector: string
@@ -104,7 +111,7 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
   const hiddenBy = useRef<object | null>(null)
   const ended = useRef(new WeakSet<object>())
   const finishing = useRef<Promise<void>>(Promise.resolve())
-  const lastClick = useRef<{ selector: string; at: number; x: number; y: number } | null>(null)
+  const lastClick = useRef<Click | null>(null)
   useEffect(() => () => cleanup.current?.(), [])
 
   /* the drawing follows the pointer as a copy over the canvas (it may leave
@@ -795,11 +802,34 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
        through the turns of the frame it left and the frame it lands in */
     const dropRect = (start: DrawingRect, moved: DrawingRect) =>
       standalone && !target ? moved : turnedDropRect(start, moved, frame, target ?? undefined)
+    /* this press as a click, and the one it follows closely enough to make a
+       double-click. Both are settled at the release, hit test or not: the
+       next press cancels a gesture whose frame has not answered yet */
+    let click: Click | null = null
+    let first: Click | null = null
+    function noteClick(ev: PointerEvent) {
+      if (moved || gesture.pinching || press.shiftKey) {
+        lastClick.current = null
+        return
+      }
+      const previous = lastClick.current
+      const paired =
+        !!previous &&
+        ev.timeStamp - previous.at < 400 &&
+        Math.hypot(ev.clientX - previous.x, ev.clientY - previous.y) < 4
+      click = { at: ev.timeStamp, x: ev.clientX, y: ev.clientY }
+      first = paired ? previous : null
+      /* cleared only once a double-click fires: a second click cancelled by a
+         third leaves the third one to fire it */
+      lastClick.current = click
+    }
     function onUp(ev: PointerEvent) {
       if (ev.pointerId !== pointerId || closed) return
+      const releasing = !released
       released = ev
       onMove(ev)
       if (closed) return
+      if (releasing) noteClick(ev)
       if (!hit && !layer) return
       const complete = moved && !gesture.pinching && !closed
       if (layer && dropOut && complete) {
@@ -840,9 +870,10 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
             : landDrawing(bounds, rect)
           : undefined
       cancel(complete && !!layer, landed?.then(shown))
+      const clicked = hit?.selector ?? layer?.selector
+      if (click) click.selector = clicked
       // A Shift press remains a selection toggle until it actually drags.
       if (!complete && press.shiftKey) {
-        lastClick.current = null
         fallback(press, null, true)
         return
       }
@@ -854,20 +885,11 @@ export function useElementMove(frame: Frame, layoutZoom: number) {
       /* a drawn shape's click is its own, picked by the press (pickHit) with
          no probe after it, which would pick a group back after a double-click
          went into it */
-      const clicked = hit?.selector ?? layer?.selector
-      if (!clicked) return
-      const previous = lastClick.current
-      lastClick.current = complete ? null : { selector: clicked, at: ev.timeStamp, x: ev.clientX, y: ev.clientY }
-      if (
-        !complete &&
-        !gesture.pinching &&
-        previous?.selector === clicked &&
-        ev.timeStamp - previous.at < 400 &&
-        Math.hypot(ev.clientX - previous.x, ev.clientY - previous.y) < 4
-      ) {
-        lastClick.current = null
-        onDoubleClick?.(clicked, pickedHere)
-      }
+      /* shapes side by side are two clicks; a first click the frame never
+         answered has no selector to compare */
+      if (!clicked || !first || (first.selector && first.selector !== clicked)) return
+      lastClick.current = null
+      onDoubleClick?.(clicked, pickedHere)
     }
     /** until the source, and the frame it went into, show what was saved */
     async function shown(into: string | undefined) {

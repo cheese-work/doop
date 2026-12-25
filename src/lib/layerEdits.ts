@@ -7,6 +7,7 @@ import { t } from './i18n'
 import { api, ApiError, errorMessage } from './api'
 import { formatElementText, inspectElement, nudgeElements, requestFrame } from './frameBridge'
 import { isCanvasElement } from './drawing'
+import { detectMountUrl } from './neutralMountBridge'
 import { copyFrames, duplicateFrames } from './frameClipboard'
 import { writeCanvasClipboard } from './canvasClipboard'
 import { carriedCss, joinCarriedSheets, newScope, renameInCss, scopeMarkup, withCarriedCss } from './styleCarry'
@@ -746,11 +747,12 @@ function withoutElementIds(markup: string): string {
 }
 
 /** Whether a layer from another frame may be dropped into `frame`: not a
- *  locked one, and not a standalone drawing that still holds its shape (it
+ *  locked one, not a mount frame (it shows the live app, never its own
+ *  markup), and not a standalone drawing that still holds its shape (it
  *  is that one shape, not a box for others). A standalone whose shape was
  *  dragged out is left behind empty, and takes a layer back. */
 export function takesLayers(frame: Frame, hasLayers: boolean): boolean {
-  return !frame.locked && !(hasLayers && isCanvasElement(frame.html))
+  return !frame.locked && !detectMountUrl(frame.html) && !(hasLayers && isCanvasElement(frame.html))
 }
 
 /** A standalone element is a frame holding one top-level layer with the
@@ -793,7 +795,8 @@ export function transferLayer(pressed: Frame, selector: string, over: Frame, tar
   if (!moved || !emptied) return false
   /* the frame's own CSS for the subtree comes along, or the layer would land unstyled */
   const css = renameInCss(carriedCss(source.html, selector, scope), moved.renamed)
-  const placed = { ...moved, html: withCarriedCss(moved.html, css, scope) }
+  const styled = withCarriedCss(moved.html, css, scope)
+  const placed = { ...moved, html: shell ? keepShellHidden(styled, moved.selector, source) : styled }
   const destAfter = { ...dest, html: placed.html }
   const sourceAfter = shell ? null : { ...source, html: emptied }
   const store = useStore.getState()
@@ -909,6 +912,7 @@ export function transferLayers(
       const placed = markup === null ? null : placeElement(html, at, markup)
       if (!placed) return false
       html = withCarriedCss(placed.html, renameInCss(carriedCss(src.before.html, sel, scope), placed.renamed), scope)
+      if (src.shell) html = keepShellHidden(html, placed.selector, src.before)
       placedSelectors.push(placed.selector)
     }
   }
@@ -980,6 +984,12 @@ export function transferLayers(
     ),
   )
   return true
+}
+
+/* a hidden standalone is flagged on its shell, which the move into a frame
+   deletes: the layer takes the flag along */
+function keepShellHidden(html: string, selector: string, shell: Frame): string {
+  return shell.hidden ? (setElementsHidden(html, [selector], true) ?? html) : html
 }
 
 /* the standalone's root with its shell-relative size made absolute */
