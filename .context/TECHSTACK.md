@@ -1224,9 +1224,12 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   (`src/lib/mountCapture.ts`) captures the live page, waking a resting one (`mountWake.ts` holds a live slot), else
   saves the picture at rest at its own scale and says so, else says why. Tests: `mountServerExport.test.ts`,
   `mountFrameExport.test.ts`, `mountExport.browser.test.ts`.
-- Bulk PNG export (RC-448, `src/lib/bulkExport.ts`): the Export dialog's "PNG (ZIP)" renders the ticked frames one at
-  a time in the browser (mounts have few live slots), zips them under the frame names and lists what failed. Tests:
-  `bulkExport.test.ts`, `exportModal.test.tsx`.
+- Export dialog (RC-448, `ExportModal.tsx`, `src/lib/bulkExport.ts`): format first (PNG, WebP, PDF); the top bar,
+  `export`, `export-pdf` (PDF preselected) and a frame menu over several frames open it. One image downloads alone,
+  several as a ZIP named after the frames, rendered one at a time (mounts have few live slots). WebP is the PNG through
+  the browser's encoder (`src/lib/imageEncode.ts`), disabled where it cannot write one. A PDF holding a live screen is
+  refused before the download; mount rows show the keep-alive picture or "no picture yet". Tests: `bulkExport.test.ts`,
+  `exportModal.test.tsx`, `mountExport.browser.test.ts`.
 - Mount overview (RC-290, RC-301, `src/lib/frameCulling.ts`, `useCulledFrames.ts`, snapshots in `src/lib/mountKeepAlive.ts`):
   a mount at rest is a picture at every zoom, and `MAX_LIVE_MOUNTS` (2) is the one budget for live pages, whatever they are
   for: the focused frame (`selectedId`) first, then the nearest mounts with no picture yet, in turn, to have one taken,

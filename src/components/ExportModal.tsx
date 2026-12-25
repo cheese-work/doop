@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Frame } from '../../shared/types'
 import { readingOrder } from '../../shared/frameOrder'
 import { MAX_PDF_FRAMES } from '../../shared/pdfLimits'
-import { downloadFramesPdf, trySave } from '../lib/frameExport'
-import { zipFramePngs, type BulkExport, type FrameNote } from '../lib/bulkExport'
+import { downloadFrameExport, downloadFramesPdf, isMountFrame, trySave } from '../lib/frameExport'
+import { canEncodeWebp } from '../lib/imageEncode'
+import { getMountSnapshotUrl, subscribeMountSnapshots } from '../lib/mountKeepAlive'
+import { zipFrameImages, type BulkExport, type FrameNote } from '../lib/bulkExport'
 import { setExportSettings, useExportSettings } from '../lib/exportSettings'
 import { ExportOptions } from './ExportOptions'
 import { Segmented, SegmentedItem } from './ui/segmented'
@@ -18,22 +20,29 @@ import { useT } from '@/lib/i18n'
 import { cn } from '@/lib/utils'
 import { trackExport } from '../lib/exportEvents'
 
+export type ExportModalFormat = 'png' | 'webp' | 'pdf'
+
+const LABEL: Record<ExportModalFormat, string> = { png: 'PNG', webp: 'WebP', pdf: 'PDF' }
+
 /**
- * The top bar's Export: the page's frames as a checklist (the canvas
- * selection pre-checked, or every frame when nothing is selected), bound
- * into one PDF, a vector page per frame, or into a ZIP of PNGs. Both follow
- * the reading order the checklist shows. The PDF's outcome lands in the
- * canvas toast; the ZIP keeps the modal open for progress and failures.
+ * The one export dialog of many frames: the format first, then the frames as
+ * a checklist (the canvas selection pre-checked, or every frame when nothing
+ * is selected). PNG and WebP give one file for one frame and a ZIP for
+ * several, a PDF binds a vector page per frame; all follow the reading order
+ * the checklist shows. A single download and the PDF report in the canvas
+ * toast; the ZIP keeps the modal open for progress and failures.
  */
 export function ExportModal({
   frames,
   initialSelection,
+  initialFormat = 'png',
   onClose,
 }: {
   /** every frame on the current page, in layer order */
   frames: Frame[]
   /** frame ids checked when the modal opens; empty checks them all */
   initialSelection: string[]
+  initialFormat?: ExportModalFormat
   onClose: () => void
 }) {
   const [selected, setSelected] = useState<Set<string>>(
@@ -44,8 +53,13 @@ export function ExportModal({
   const listed = readingOrder(frames)
   const chosen = listed.filter((frame) => selected.has(frame.id))
   /* the server refuses a longer PDF: keep the checklist open until it fits */
-  const [kind, setKind] = useState<'pdf' | 'zip'>('pdf')
-  const overPdfLimit = kind === 'pdf' && chosen.length > MAX_PDF_FRAMES
+  const [format, setFormat] = useState<ExportModalFormat>(initialFormat)
+  const [webp] = useState(canEncodeWebp)
+  const pdf = format === 'pdf'
+  const overPdfLimit = pdf && chosen.length > MAX_PDF_FRAMES
+  /* the server prints the PDF and cannot run a live screen: say so before the download, not after */
+  const liveInPdf = pdf && chosen.some(isMountFrame)
+  const blocked = overPdfLimit || liveInPdf
   const settings = useExportSettings()
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [report, setReport] = useState<Pick<BulkExport, 'failed' | 'notes'> | null>(null)
@@ -64,14 +78,14 @@ export function ExportModal({
     })
   }
 
-  async function runZip() {
+  async function runZip(image: 'png' | 'webp') {
     const controller = new AbortController()
     abort.current = controller
     const total = chosen.length
-    trackExport('png', total, 'export_modal')
+    trackExport(image, total, 'export_modal')
     setReport(null)
     setProgress({ done: 0, total })
-    const { zip, failed, notes } = await zipFramePngs(chosen, settings.scale, {
+    const { zip, failed, notes } = await zipFrameImages(chosen, image, settings.scale, {
       signal: controller.signal,
       onProgress: (done) => setProgress({ done, total }),
     })
@@ -86,10 +100,11 @@ export function ExportModal({
 
   function run() {
     const [first] = chosen
-    if (!first || overPdfLimit) return
-    if (kind === 'zip') return void runZip()
-    trackExport('pdf', chosen.length, 'export_modal')
-    void downloadFramesPdf(first.canvasId, chosen)
+    if (!first || blocked) return
+    if (format !== 'pdf' && chosen.length > 1) return void runZip(format)
+    trackExport(format, chosen.length, 'export_modal')
+    if (format === 'pdf') void downloadFramesPdf(first.canvasId, chosen)
+    else void downloadFrameExport(first, format, settings.scale)
     onClose()
   }
 
@@ -110,26 +125,30 @@ export function ExportModal({
   return (
     <Modal size="lg" onClose={onClose}>
       <ImportStepHeader
-        icon={<AppIcon brand="pdf" size={40} />}
-        title={t(kind === 'pdf' ? 'panels.exportPdfTitle' : 'panels.exportZipTitle')}
-        lede={t(kind === 'pdf' ? 'panels.exportPdfLede' : 'panels.exportZipLede')}
+        icon={<AppIcon brand={format} size={40} />}
+        title={t('panels.exportAsTitle', { label: LABEL[format] })}
+        lede={t(pdf ? 'panels.exportPdfLede' : 'panels.exportImageLede')}
       />
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <Segmented
-          value={kind}
-          onValueChange={(next) => next && setKind(next as 'pdf' | 'zip')}
+          value={format}
+          onValueChange={(next) => next && setFormat(next as ExportModalFormat)}
           disabled={!!progress}
           aria-label={t('panels.exportFormat')}
         >
+          <SegmentedItem value="png">PNG</SegmentedItem>
+          <SegmentedItem value="webp" disabled={!webp}>
+            WebP
+          </SegmentedItem>
           <SegmentedItem value="pdf">PDF</SegmentedItem>
-          <SegmentedItem value="zip">PNG (ZIP)</SegmentedItem>
         </Segmented>
-        {kind === 'zip' && (
+        {!pdf && (
           <div className="w-32">
             <ExportOptions value={settings} onChange={setExportSettings} withFormat={false} />
           </div>
         )}
       </div>
+      {!webp && <p className="mt-2 px-0.5 text-caption text-ink-faint">{t('panels.exportWebpUnsupported')}</p>}
       <SelectionBar
         className="mt-5"
         count={chosen.length}
@@ -154,7 +173,7 @@ export function ExportModal({
             className="relative grid min-h-[60px] cursor-pointer grid-cols-[20px_64px_minmax(0,1fr)] items-center gap-3 border-b border-line-soft px-4 py-2.5 transition-colors last:border-b-0 hover:bg-sub"
           >
             <Checkbox checked={selected.has(frame.id)} onChange={() => toggle(frame.id)} />
-            <FrameThumb frameId={frame.id} />
+            <Thumb frame={frame} />
             <span className="min-w-0">
               <span className="block truncate text-copy font-medium text-ink">
                 {frame.name || t('panels.exportUntitled')}
@@ -166,10 +185,12 @@ export function ExportModal({
           </label>
         ))}
       </div>
-      <p className={cn('mt-2 px-0.5 text-caption', overPdfLimit ? 'text-accent-ink' : 'text-ink-faint')}>
+      <p className={cn('mt-2 px-0.5 text-caption', blocked ? 'text-accent-ink' : 'text-ink-faint')}>
         {overPdfLimit
           ? `${t('panels.exportPdfMax', { count: MAX_PDF_FRAMES })} ${t('panels.exportUncheck', { count: extra })}`
-          : t(kind === 'pdf' ? 'panels.exportPdfHint' : 'panels.exportZipHint')}
+          : liveInPdf
+            ? t('panels.exportPdfLive')
+            : t(pdf ? 'panels.exportPdfHint' : 'panels.exportZipHint')}
       </p>
       <p className="mt-2 px-0.5 text-caption text-ink" role="status">
         {progress && t('panels.exportZipProgress', { done: progress.done + 1, total: progress.total })}
@@ -184,16 +205,26 @@ export function ExportModal({
         <Button variant="ghost" onClick={onClose}>
           {t('common.cancel')}
         </Button>
-        <Button variant="primary" disabled={!chosen.length || overPdfLimit || !!progress} onClick={run}>
-          {kind === 'zip'
-            ? t('panels.exportDownloadZip', { count: chosen.length })
-            : chosen.length > 1
+        <Button variant="primary" disabled={!chosen.length || blocked || !!progress} onClick={run}>
+          {pdf
+            ? chosen.length > 1
               ? t('panels.exportDownloadPdfPages', { count: chosen.length })
-              : t('panels.exportDownloadPdf')}
+              : t('panels.exportDownloadPdf')
+            : chosen.length > 1
+              ? t('panels.exportDownloadZip', { count: chosen.length, label: LABEL[format] })
+              : t('panels.exportDownloadImage', { label: LABEL[format] })}
         </Button>
       </ModalActions>
     </Modal>
   )
+}
+
+/** A live screen's server render is blank, so its row shows the picture this browser holds of it. */
+function Thumb({ frame }: { frame: Frame }) {
+  const t = useT()
+  const picture = useSyncExternalStore(subscribeMountSnapshots, () => getMountSnapshotUrl(frame.id))
+  if (!isMountFrame(frame)) return <FrameThumb frameId={frame.id} />
+  return <FrameThumb src={picture} empty={t('panels.exportNoPicture')} />
 }
 
 function ReportList({ title, items, className }: { title: string; items: FrameNote[]; className: string }) {

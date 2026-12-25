@@ -2,7 +2,7 @@
 import { expect, it, vi } from 'vitest'
 import JSZip from 'jszip'
 import type { Frame } from '../shared/types'
-import { zipFramePngs } from '../src/lib/bulkExport'
+import { zipFrameImages } from '../src/lib/bulkExport'
 import { renderFrameExport } from '../src/lib/frameExport'
 
 vi.mock('../src/lib/frameExport', () => ({ renderFrameExport: vi.fn() }))
@@ -17,8 +17,9 @@ it('zips one PNG per frame, keeps names apart and lists what failed or is only a
     return { ok: true, blob: new Blob([f.id]), fileName: 'Home@2x.png', ...(note ? { note } : {}) }
   })
   const progress = vi.fn()
-  const result = await zipFramePngs(
+  const result = await zipFrameImages(
     ['a', 'b', 'c', 'd', 'e'].map((id) => frame(id, id.toUpperCase())),
+    'png',
     2,
     { onProgress: progress },
   )
@@ -37,7 +38,7 @@ it('stops when the person closes the modal, and makes no ZIP when nothing render
   const abort = new AbortController()
   abort.abort()
   vi.mocked(renderFrameExport).mockClear()
-  const result = await zipFramePngs([frame('a', 'A')], 1, { signal: abort.signal })
+  const result = await zipFrameImages([frame('a', 'A')], 'png', 1, { signal: abort.signal })
   expect(renderFrameExport).not.toHaveBeenCalled()
   expect(result.zip).toBeNull()
 })
