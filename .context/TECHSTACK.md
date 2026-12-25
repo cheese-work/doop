@@ -619,10 +619,11 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `POSTHOG_KEY`, else null and the app sends nothing) and through that server's `/relay`.
   `$os = iOS` without `$lib = posthog-ios` is mobile Safari. Tests: `analyticsConfig.test.ts`.
 - What may leave (RC-557): no session replay, autocapture, person properties or `/flags` in the
-  browser. `src/lib/analyticsFilter.ts` drops any event it does not name, so a new browser event is
+  browser, and `/relay` drops `Cookie` and `Referer`. `src/lib/analyticsFilter.ts` drops any event it does not name, so a new browser event is
   added there; browser and server properties pass `shared/analyticsAllowlist.ts` (no emails, URLs or
-  free text), and `$exception` keeps its stack without the message. The support widget still sends
-  what a person types into it, with the page URL. Tests: `telemetryPrivacy.browser.test.ts`,
+  free text), and `$exception` keeps its stack without the message. The one exception to "no typed
+  text" is a support message a person sends on purpose; `src/lib/posthog.ts` takes the page URL off
+  the widget's requests. Tests: `telemetryPrivacy.browser.test.ts`, `posthogRelay.server.test.ts`,
   `analyticsAllowlist.test.ts`.
 - `ws` 8.18.0 - WebSocket server for realtime multiplayer (cursors, presence, frame edits,
   activity feed) over one room per canvas.

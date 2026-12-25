@@ -8,6 +8,7 @@ vi.mock('posthog-js/dist/module.no-external', () => ({
   default: {
     init: vi.fn(),
     resetPersonPropertiesForFlags: vi.fn(),
+    _send_request: vi.fn(),
     conversations: { isAvailable: () => true, show: vi.fn(), hide: vi.fn() },
   },
 }))

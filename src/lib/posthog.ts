@@ -45,8 +45,9 @@ if (!key) {
     capture_heatmaps: false,
     disable_surveys: true,
     /* /flags carries person properties and URLs past before_send; the app
-       reads no flags */
-    advanced_disable_flags: true,
+       reads no flags. Not advanced_disable_flags: that also stops the remote
+       config, without which the support widget never mounts */
+    advanced_disable_feature_flags: true,
     save_referrer: false,
     save_campaign_params: false,
     before_send: sanitizeEvent,
@@ -55,6 +56,7 @@ if (!key) {
   /* a browser that identified before RC-557 still stores its email and name,
      which the support widget would read */
   posthog.resetPersonPropertiesForFlags()
+  keepPageAddressOutOfSupport()
 
   /* The desktop shell marks every page it loads (src/lib/shell.ts). Register
      the shell version and platform as super properties so every event and
@@ -67,6 +69,21 @@ if (!key) {
       desktop_app_version: shellVersion(),
       desktop_app_platform: desktopPlatform(),
     })
+  }
+}
+
+/* The support widget sends its own requests, past before_send, with the page
+   address on them. What a person types into it is theirs to send; the address,
+   which can hold an invite or reset token, is not (RC-557). */
+function keepPageAddressOutOfSupport() {
+  const send = posthog._send_request.bind(posthog)
+  posthog._send_request = (options) => {
+    const data = options.data as Record<string, unknown> | undefined
+    if (data) {
+      delete data.session_context
+      for (const field of ['current_url', 'request_url']) if (field in data) data[field] = location.origin
+    }
+    send(options)
   }
 }
 

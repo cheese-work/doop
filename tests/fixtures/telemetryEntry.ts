@@ -4,6 +4,8 @@ import { captureCaughtError, posthog } from '../../src/lib/posthog'
 
 const email = 'sentinel-email@private.example'
 
+Object.assign(window, { posthog })
+
 history.pushState({}, '', '/c/sentinel-url?invite=sentinel-url')
 document.title = 'sentinel-canvas-name'
 document.body.innerHTML = `

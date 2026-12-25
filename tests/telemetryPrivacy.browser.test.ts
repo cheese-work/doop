@@ -1,6 +1,7 @@
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { gunzipSync } from 'node:zlib'
+import type { PostHog } from 'posthog-js'
 import { build } from 'vite'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { pagePerTest } from './browser.ts'
@@ -23,6 +24,7 @@ const REMOTE_CONFIG = {
   heatmaps: true,
   supportedCompression: ['gzip-js'],
   hasFeatureFlags: true,
+  conversations: { enabled: true, widgetEnabled: true, token: 'widget-token' },
 }
 
 /** A request body as text, whichever way posthog-js packed it. */
@@ -70,7 +72,7 @@ afterAll(() => {
   collector.close()
 })
 
-it('sends allowed events and no page content, typed text, email, URL or recording', async () => {
+it('sends allowed events and no page content, typed text, email, URL or recording, and keeps support', async () => {
   const page = await session.open()
   /* posthog-js drops everything from a browser it takes for a bot */
   await page.setUserAgent({
@@ -81,6 +83,18 @@ it('sends allowed events and no page content, typed text, email, URL or recordin
   await page.click('#canvas')
   await page.type('#typed', 'sentinel-typed-text')
   await vi.waitFor(() => expect(received.join('\n')).toContain('canvas_renamed'), { timeout: 15_000 })
+  await page.waitForSelector('#ph-conversations-widget-container', { timeout: 15_000 })
+  /* a support message is the one text a person sends on purpose; the page they
+     are on still stays behind. The collector's answer is no ticket, so both reject. */
+  await page.evaluate(async () => {
+    const { posthog } = window as unknown as { posthog: PostHog }
+    /* the fixture identified with an email, which the app no longer does and
+       clears at boot from browsers that did */
+    posthog.resetPersonPropertiesForFlags()
+    const { conversations } = posthog
+    await conversations.sendMessage('help please', undefined, true)?.catch(() => {})
+    await conversations.requestRestoreLink('help@example.test')?.catch(() => {})
+  })
   /* one more round of the SDK's 3s batch and 2s replay flush */
   await new Promise((done) => setTimeout(done, 5_000))
 
@@ -90,4 +104,6 @@ it('sends allowed events and no page content, typed text, email, URL or recordin
   expect(sent).not.toContain('/flags')
   expect(sent).toContain('"source":"home"')
   expect(sent).toContain('$exception')
+  expect(sent).toContain('help please')
+  expect(sent).toContain('/widget/restore/request')
 }, 60_000)
