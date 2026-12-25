@@ -53,10 +53,14 @@ function hull(points: Curve): Rect {
 }
 
 const BOW = 14 // how far a main-path curve bows off the straight line, at most
+/* screen pixels: what a frame's name takes above it, and how far a lone node hangs under its screen */
+const NAME = 24
+const STEM = 20
 
 /** A short curve between the facing edges of neighbours, over clear ground; null when the two
- *  overlap, or are further apart than a screen across or half a screen down. */
-function neighbourCurve(a: Box, b: Box, boxes: Box[]): Curve | null {
+ *  overlap, or are further apart than a screen across or half a screen down. A curve between rows
+ *  stops above the lower screen's name, `name` world units tall. */
+function neighbourCurve(a: Box, b: Box, boxes: Box[], name: number): Curve | null {
   const top = Math.max(a.y, b.y)
   const bottom = Math.min(a.y + a.height, b.y + b.height)
   const left = Math.max(a.x, b.x)
@@ -66,12 +70,14 @@ function neighbourCurve(a: Box, b: Box, boxes: Box[]): Curve | null {
   const forward = across ? b.x > a.x : b.y > a.y
   const start = across
     ? { x: forward ? a.x + a.width : a.x, y: (top + bottom) / 2 }
-    : { x: (left + right) / 2, y: forward ? a.y + a.height : a.y }
+    : { x: (left + right) / 2, y: forward ? a.y + a.height : a.y - name }
   const end = across
     ? { x: forward ? b.x : b.x + b.width, y: start.y }
-    : { x: start.x, y: forward ? b.y : b.y + b.height }
+    : { x: start.x, y: forward ? b.y - name : b.y + b.height }
   const gap = (across ? end.x - start.x : end.y - start.y) * (forward ? 1 : -1)
-  if (gap <= 0 || gap > (across ? Math.min(a.width, b.width) : Math.min(a.height, b.height) / 2)) return null
+  /* neighbours are judged by their screens alone, so zoom never changes who counts as one */
+  const apart = gap + (across ? 0 : name)
+  if (gap <= 0 || apart > (across ? Math.min(a.width, b.width) : Math.min(a.height, b.height) / 2)) return null
   const bow = Math.min(BOW, gap / 4)
   const at = (t: number) => ({
     x: start.x + (end.x - start.x) * t + (across ? 0 : bow),
@@ -83,15 +89,16 @@ function neighbourCurve(a: Box, b: Box, boxes: Box[]): Curve | null {
 }
 
 /** What a page shows with nothing selected: the main path between neighbours, no two curves
- *  meeting; every other link a chip on its screen; each if/else choice a node. */
-export function defaultView(boxes: Box[], tables: Tables) {
+ *  meeting; every other link a chip on its screen; each if/else choice a node. `px` is the size
+ *  of a screen pixel in world units. */
+export function defaultView(boxes: Box[], tables: Tables, px = 1) {
   const byId = new Map(boxes.map((b) => [b.id, b]))
   const arrows: NavArrow[] = []
   const chips = new Map<string, NavLink[]>()
-  const nodes: { from: string; choice: NavChoice; at: Point }[] = []
+  const nodes: { from: string; choice: NavChoice; at: Point; stem?: [Point, Point] }[] = []
   const draw = (from: Box, link: NavLink): NavArrow | undefined => {
     const to = byId.get(link.to)
-    const curve = to && link.main ? neighbourCurve(from, to, boxes) : null
+    const curve = to && link.main ? neighbourCurve(from, to, boxes, NAME * px) : null
     if (!curve || arrows.some((a) => overlaps(hull(a.curve), hull(curve)))) return
     const arrow = { from: from.id, to: link.to, curve }
     arrows.push(arrow)
@@ -104,11 +111,15 @@ export function defaultView(boxes: Box[], tables: Tables) {
     for (const choice of table.choices) {
       const main = choice.options.find((o) => o.main)
       const arrow = main && draw(box, main)
-      /* on its main arrow, else beside the screen, one under the other */
-      const at = arrow
-        ? middle(arrow.curve)
-        : { x: box.x + box.width + BOW, y: box.y + box.height * (0.25 + 0.15 * loose++) }
-      nodes.push({ from: box.id, choice, at })
+      if (arrow) {
+        nodes.push({ from: box.id, choice, at: middle(arrow.curve) })
+        continue
+      }
+      /* else hung under its screen, right of where an arrow leaves */
+      const x = box.x + box.width * (0.75 - 0.25 * loose++)
+      const root = { x, y: box.y + box.height }
+      const at = { x, y: root.y + STEM * px }
+      nodes.push({ from: box.id, choice, at, stem: [root, at] })
     }
     const rest = table.links.filter((l) => byId.has(l.to) && !draw(box, l))
     if (rest.length) chips.set(box.id, rest)

@@ -91,3 +91,33 @@ describe('readScreenNav', () => {
     expect(readScreenNav(block('{'))).toBeNull()
   })
 })
+
+describe('frame names and lone nodes', () => {
+  const two: Box[] = [
+    { id: 'top', x: 0, y: 0, width: 390, height: 844 },
+    { id: 'low', x: 0, y: 1200, width: 390, height: 844 },
+  ]
+  const link = (to: string) => ({ group: 'G', links: [{ to, main: true }], choices: [] })
+  const px = 6 // world units in a screen pixel: 16% zoom
+
+  it.each([
+    ['down', 'top', 'low'],
+    ['up', 'low', 'top'],
+  ])('keeps an arrow going %s off the name above the lower screen', (_, from, to) => {
+    const [arrow] = defaultView(two, new Map([[from, link(to)]]), px).arrows
+    const [start, , , end] = arrow!.curve
+    expect(Math.max(start.y, end.y)).toBe(1200 - 24 * px)
+    expect(Math.min(start.y, end.y)).toBe(844)
+  })
+
+  it('ties a node without an arrow to its screen with a stem', () => {
+    const choices = [{ question: 'Done?', options: [{ to: 'low' }] }]
+    const [node] = defaultView(two, new Map([['top', { links: [], choices }]]), px).nodes
+    const [from, to] = node!.stem!
+    expect(from.y).toBe(844)
+    expect(to).toEqual(node!.at)
+    expect(to.y - from.y).toBe(20 * px)
+    expect(from.x).toBeGreaterThan(0)
+    expect(from.x).toBeLessThan(390)
+  })
+})
