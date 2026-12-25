@@ -390,6 +390,19 @@ export function ImportModal({
                 {showPages ? t('canvas.hidePages') : t('canvas.showPages', { count: pageCount })}
               </Button>
             )}
+            {/* Compose screens are not read from the source: they come from the app's published build */}
+            {!repoReview.manifest.screens.length && (
+              <Button
+                className="mt-2 self-start"
+                disabled={!!busy}
+                onClick={() => {
+                  onClose()
+                  useStore.getState().setMountPickerOpen(true)
+                }}
+              >
+                {t('canvas.repoCompose')}
+              </Button>
+            )}
             {repoReview.manifest.truncated && <p className={importNoteCls}>{t('canvas.repoTruncated')}</p>}
             {busy === 'importing' && (
               <p className={cn(importNoteCls, 'text-accent-ink')}>{t('canvas.repoImporting')}</p>

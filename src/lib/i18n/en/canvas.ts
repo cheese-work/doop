@@ -202,6 +202,7 @@ export const canvas = {
   hidePages: 'hide pages',
   showPages: { one: 'show {count} page (optional)', other: 'show {count} pages (optional)' },
   repoTruncated: 'The repository listing was cut short — very large repos show a subset.',
+  repoCompose: 'Choose Compose screens',
   repoImporting: 'Doop is importing — the style guide and sketches fill in on the canvas…',
   repoImport: 'Import {items}',
   repoPieceSystem: 'design system',

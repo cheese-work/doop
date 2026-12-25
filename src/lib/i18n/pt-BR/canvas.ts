@@ -195,6 +195,7 @@ export const canvas: Catalog['canvas'] = {
   hidePages: 'ocultar páginas',
   showPages: { one: 'mostrar {count} página (opcional)', other: 'mostrar {count} páginas (opcionais)' },
   repoTruncated: 'A listagem do repositório foi cortada — repositórios muito grandes mostram só uma parte.',
+  repoCompose: 'Escolher telas Compose',
   repoImporting: 'O Doop está importando — o guia de estilo e os esboços aparecem no canvas…',
   repoImport: 'Importar {items}',
   repoPieceSystem: 'design system',

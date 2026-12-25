@@ -25,6 +25,9 @@ function json(status: number, body: unknown) {
   )
 }
 
+/** the host: the index, and no `meta.json` for any build */
+const index = (url: string) => (url.endsWith('index.json') ? json(200, INDEX) : json(404, {}))
+
 describe('loadMountedApps', () => {
   it('reads /api/mounts/apps/index.json into entries', async () => {
     const fetchImpl = vi.fn(() => json(200, INDEX))
@@ -98,7 +101,7 @@ describe('MountedScreenPicker', () => {
 
   beforeEach(() => {
     onClose.mockReset()
-    fetchMock = vi.fn(() => json(200, INDEX))
+    fetchMock = vi.fn(index)
     vi.stubGlobal('fetch', fetchMock)
     useStore.setState({ canvas: { id: 'c1', frames: [] } as never, selectedId: null, activePageId: null })
     container = document.createElement('div')
@@ -147,17 +150,84 @@ describe('MountedScreenPicker', () => {
     expect(rows[1]!.querySelectorAll('[data-testid="mounted-screen-chip"]')).toHaveLength(0)
   })
 
-  it('inserts that screen of that branch when a screen is clicked', async () => {
-    const create = vi.spyOn(api, 'createFrame').mockResolvedValue(created)
-    await open()
+  const click = async (el: Element | null | undefined) => {
     await act(async () => {
-      qa('[data-testid="mounted-screen-chip"]')[1]!.click()
+      ;(el as HTMLElement).click()
     })
-    expect(create).toHaveBeenCalledTimes(1)
-    const sent = create.mock.calls[0]![1]
-    expect(sent).toMatchObject({ name: 'shop / design-cart · ShortDrama', width: 390, height: 844 })
-    expect(detectMountUrl(sent.html!)).toBe('/api/mounts/apps/shop/design-cart/?screen=ShortDrama')
+  }
+  const insertButton = () => qa('[data-testid="mounted-app-insert"]')[0]!
+  const chips = () => qa('[data-testid="mounted-screen-chip"]')
+  /** every create answers a frame of its own, as the server does */
+  const createEach = () => {
+    let n = 0
+    return vi.spyOn(api, 'createFrame').mockImplementation((_canvas, input) => {
+      n += 1
+      return Promise.resolve({ ...created, ...input, id: `new${n}` } as Frame)
+    })
+  }
+
+  it('inserts the screens that were chosen, in build order, and selects them', async () => {
+    const create = createEach()
+    await open()
+    await click(chips()[1])
+    await click(chips()[0])
+    expect(create).not.toHaveBeenCalled()
+    expect(insertButton().textContent).toBe('Insert 2 screens')
+    await click(insertButton())
+    expect(create.mock.calls.map((c) => c[1].name)).toEqual([
+      'shop / design-cart · Cart',
+      'shop / design-cart · ShortDrama',
+    ])
+    expect(detectMountUrl(create.mock.calls[1]![1].html!)).toBe('/api/mounts/apps/shop/design-cart/?screen=ShortDrama')
+    const [a, b] = create.mock.calls.map((c) => c[1])
+    expect(b!.x).toBeGreaterThan(a!.x! + a!.width!)
+    expect([...useStore.getState().selectedIds]).toEqual(['new1', 'new2'])
     expect(onClose).toHaveBeenCalled()
+  })
+
+  it('chooses every screen at once, and clears them again', async () => {
+    createEach()
+    await open()
+    const all = () => q('[data-testid="mounted-choose-all"]')
+    await click(all())
+    expect(chips().map((c) => c.getAttribute('aria-pressed'))).toEqual(['true', 'true'])
+    await click(all())
+    expect(chips().map((c) => c.getAttribute('aria-pressed'))).toEqual(['false', 'false'])
+    expect(insertButton().textContent).toBe('Insert')
+  })
+
+  it('reads the screen names from the build when the index leaves them out', async () => {
+    fetchMock.mockImplementation((url: string) =>
+      url.endsWith('/main/meta.json') ? json(200, { screens: ['Home'], sha: 'abc1234def' }) : index(url),
+    )
+    await open()
+    const row = qa('[data-testid="mounted-app-row"]')[1]!
+    expect(row.querySelector('[data-testid="mounted-screen-chip"]')!.textContent).toBe('Home')
+    expect(row.textContent).toContain('abc1234')
+  })
+
+  it('offers only the default screen for a build with an empty screen list', async () => {
+    fetchMock.mockImplementation((url: string) =>
+      url.endsWith('index.json')
+        ? json(200, [{ app: 'shop', branch: 'main', screens: [] }])
+        : json(200, { screens: [] }),
+    )
+    const create = createEach()
+    await open()
+    expect(chips()).toHaveLength(0)
+    expect(q('[data-testid="mounted-choose-all"]')).toBeNull()
+    await click(insertButton())
+    expect(detectMountUrl(create.mock.calls[0]![1].html!)).toBe('/api/mounts/apps/shop/main/')
+  })
+
+  it('keeps only the screens that did not land chosen, so a retry adds none twice', async () => {
+    vi.spyOn(api, 'createFrame').mockResolvedValueOnce(created).mockRejectedValue(new Error('locked'))
+    await open()
+    await click(q('[data-testid="mounted-choose-all"]'))
+    await click(insertButton())
+    expect(onClose).not.toHaveBeenCalled()
+    expect(q('[data-testid="mounted-insert-error"]')!.textContent).toMatch(/inserted 1 of 2/i)
+    expect(chips().map((c) => c.getAttribute('aria-pressed'))).toEqual(['false', 'true'])
   })
 
   it('inserts the clicked branch as a 390x844 mount frame on the canvas, selects it and closes', async () => {
@@ -217,7 +287,7 @@ describe('MountedScreenPicker', () => {
       q('[data-testid="mounted-apps-retry"]')!.click()
     })
     await act(async () => {})
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('index.json'))).toHaveLength(2)
     expect(qa('[data-testid="mounted-app-row"]')).toHaveLength(2)
   })
 
