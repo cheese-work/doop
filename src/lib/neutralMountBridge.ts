@@ -21,6 +21,7 @@ import {
   queueSourceApply,
   resetLiveApplyForTests,
   sendQueuedSource,
+  sourceConfirmed,
   sourceRefused,
 } from './mountLiveApply'
 import {
@@ -2513,6 +2514,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       const asked = pendingSource.get(msg.reqId)
       pendingSource.delete(msg.reqId)
       if (!asked) return
+      sourceConfirmed(asked)
       useMountDrafts.getState().rebaseSourceDraft(frameId, asked.filePath, msg.sha256)
       /* the mount confirmed this text: it is now the source, and only a draft of exactly it goes */
       const cur = st.source

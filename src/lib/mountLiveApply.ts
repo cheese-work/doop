@@ -27,11 +27,15 @@ export interface SentSource {
   content: string
   baseSha256: string
   auto: boolean
+  /** Esc was pressed while it was out: its answer is not what the person wants to keep */
+  discarded?: boolean
 }
 
 /** reqId → the source text that was sent, so `mount:sourceApplied` can confirm exactly it */
 export const pendingSource = new Map<string, SentSource>()
 const live = new Map<string, Live>()
+/** frame → the text an Esc is putting back, until the mount confirms or refuses it */
+const restoring = new Map<string, { filePath: string; content: string }>()
 /** source key → the digest, and the texts the mount refused against it with its reason */
 const refused = new Map<string, { sha256: string; reasons: Map<string, string> }>()
 
@@ -93,24 +97,39 @@ function flush(frameId: string): void {
   const draft = draftOf(frameId, source.filePath)
   if (draft === undefined) return
   /* typed back to the source: nothing is unsent, so nothing may resurface when the source changes */
-  if (draft === source.content) return useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
+  if (draft === source.content) {
+    restoring.delete(frameId)
+    return useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
+  }
   const known = refused.get(mountSourceKey(frameId, source.filePath))
   const reason = known?.sha256 === source.sha256 ? known.reasons.get(draft) : undefined
   if (reason !== undefined) showRefusal(frameId, entry.filePath, draft, reason)
-  else entry.send(frameId, draft, true)
+  else if (!entry.send(frameId, draft, true)) restoring.delete(frameId)
 }
 
 /**
  * Esc: drop what is unsent. A text of this file still out will be applied by the mount, so the text from before it
- * becomes the draft and goes after the answer, on its new digest.
+ * becomes the draft and goes after the answer, on its new digest. Until the mount answers that one, Esc keeps going
+ * back to the same text: a second press changes nothing.
  */
 export function discardSourceDraft(frameId: string, send: Send): void {
   const source = sourceOf(frameId)
   if (!source) return
   const drafts = useMountDrafts.getState()
-  if (!isOut(frameId, source.filePath)) return drafts.clearSourceDraft(frameId, source.filePath)
-  drafts.setSourceDraft(frameId, source.filePath, source.content, source)
+  const waiting = restoring.get(frameId)
+  if (!waiting && !isOut(frameId, source.filePath)) return drafts.clearSourceDraft(frameId, source.filePath)
+  for (const sent of pendingSource.values())
+    if (sent.frameId === frameId && sent.filePath === source.filePath) sent.discarded = true
+  if (waiting && draftOf(frameId, source.filePath) === waiting.content) return
+  const content = waiting?.content ?? source.content
+  restoring.set(frameId, { filePath: source.filePath, content })
+  drafts.setSourceDraft(frameId, source.filePath, content, source)
   queueSourceApply(frameId, send)
+}
+
+/** The mount applied what was sent: an Esc is done unless this is the text it discarded. Call before the draft goes. */
+export function sourceConfirmed({ frameId, filePath, content, discarded }: SentSource): void {
+  if (!discarded || draftOf(frameId, filePath) === content) restoring.delete(frameId)
 }
 
 /** After an answer: send what was typed while it was out. */
@@ -132,6 +151,7 @@ function showRefusal(frameId: string, filePath: string, content: string, message
 /** The mount refused what was sent. A click on Apply hears at once; a live send waits for a pause in typing. */
 export function sourceRefused(sent: SentSource, message: string): void {
   const { frameId, filePath, content, baseSha256 } = sent
+  if (restoring.get(frameId)?.content === content) restoring.delete(frameId)
   const key = mountSourceKey(frameId, filePath)
   let known = refused.get(key)
   if (known?.sha256 !== baseSha256) refused.set(key, (known = { sha256: baseSha256, reasons: new Map() }))
@@ -148,7 +168,20 @@ export function sourceRefused(sent: SentSource, message: string): void {
 /** Stop sending by itself (another file or frame): the draft stays and Apply offers it. */
 export function cancelSourceApply(frameId: string): void {
   stopTimers(live.get(frameId))
+  restoring.delete(frameId)
   if (live.delete(frameId)) useStore.getState().patchMountFrame(frameId, { sourceLive: null })
+}
+
+/** The editor closed or moved to another file. Closing it does not call off an Esc the mount has yet to answer. */
+export function leaveSourceEditor(frameId: string): void {
+  const waiting = restoring.get(frameId)
+  if (
+    waiting &&
+    sourceOf(frameId)?.filePath === waiting.filePath &&
+    draftOf(frameId, waiting.filePath) === waiting.content
+  )
+    return
+  cancelSourceApply(frameId)
 }
 
 /** A new document: it never answers what the old one was asked, and may accept what the old one refused. */
@@ -170,6 +203,7 @@ export function dropSourceRequests(frameId: string): void {
 export function resetLiveApplyForTests(): void {
   for (const entry of live.values()) stopTimers(entry)
   live.clear()
+  restoring.clear()
   pendingSource.clear()
   refused.clear()
 }

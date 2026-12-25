@@ -95,7 +95,8 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   the last key, one at a time (each carries the last answer's sha), and waits out IME composition. A refused text is not
   resent against the same sha (last 5 kept), and its reason shows only once typing pauses. Read-only sources are never
   sent; a draft typed on another or unknown sha (stored in `bases` beside the draft) waits for the Apply button, which
-  also serves retry. Esc while a send is out sends the text from before it once the mount answers. Test:
+  also serves retry. Esc while a send is out sends the text from before it once the mount answers; until the mount confirms
+  or refuses that text, another Esc goes back to the same one and closing the Code tab does not call it off. Test:
   `mountLiveApply.test.tsx`.
 - Mount modifier stack (RC-197, `StackSection` in `MountInspector.tsx`, stack actions in `neutralMountBridge.ts`): a node's
   `stack` is its ordered modifier chain; items the mount marks `preview: true` were added from Design and wear the live dot (labelled Preview)

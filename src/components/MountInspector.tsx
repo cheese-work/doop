@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from 'react'
 import { mountDraftKey, mountSourceKey, useMountDrafts } from '../lib/mountDrafts'
-import { cancelSourceApply } from '../lib/mountLiveApply'
+import { leaveSourceEditor } from '../lib/mountLiveApply'
 import { restoreMountInspectorScroll, saveMountInspectorScroll, syncCodeScroll } from '../lib/mountInspectorView'
 import {
   applyMountSource,
@@ -551,7 +551,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   }, [line, source?.filePath])
 
   /* another file or frame: nothing typed in the one left behind is sent later by itself */
-  useEffect(() => () => cancelSourceApply(frameId), [frameId, source?.filePath])
+  useEffect(() => () => leaveSourceEditor(frameId), [frameId, source?.filePath])
 
   /* a syntax layer that mounts after a scroll starts where the textarea already is */
   useEffect(() => {
