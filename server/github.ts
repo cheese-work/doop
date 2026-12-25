@@ -4,6 +4,7 @@ import { db } from './db/index.ts'
 import { githubConnections } from './db/schema.ts'
 import { sanitizeSnapshotHtml } from './ingest.ts'
 import * as githubApp from './githubApp.ts'
+import * as screenBuilds from './screenBuilds.ts'
 import { env } from './env.ts'
 import type { BuildChoices } from '../shared/mountApps.ts'
 import type { Frame } from '../shared/types.ts'
@@ -265,11 +266,55 @@ export async function canvasBinding(canvasId: string): Promise<GithubBinding | n
 /* ------------------------------------------------------------------ */
 /* Screen builds (RC-503)                                              */
 
-type ScreenBuilder = (target: { repo: string; branch: string; sha: string }) => Promise<void>
+type ScreenBuilder = typeof screenBuilds.requestBuild
 
-/** The one place a screen build is started from. No trigger is chosen yet, so no builder is connected. */
+/** The one place a screen build is started from: queued here, taken by the builder polling `screenBuilds.ts`. */
 function screenBuilder(): ScreenBuilder | null {
-  return null
+  return screenBuilds.screenBuildsOn() ? screenBuilds.requestBuild : null
+}
+
+/** The commit a person's pick names, asked of GitHub: the client never says which commit is built. */
+async function buildTarget(auth: string, repo: string, pick: { branch?: unknown; pull?: unknown }) {
+  const { branch, pull } = pick
+  const isPull = Number.isSafeInteger(pull) && Number(pull) > 0
+  if (!isPull && (typeof branch !== 'string' || !branch))
+    throw new screenBuilds.BuildRefused(400, 'choose a branch or a pull request')
+  const res = await gh(
+    auth,
+    `/repos/${repo}/${isPull ? `pulls/${Number(pull)}` : `branches/${encodeURIComponent(String(branch))}`}`,
+  )
+  if (res.status === 404) throw new screenBuilds.BuildRefused(404, 'GitHub has no such branch or pull request')
+  if (!res.ok) throw new Error(`GitHub API error ${res.status}`)
+  let target: { branch: unknown; sha: unknown }
+  if (isPull) {
+    const { state, head } = (await res.json()) as PullItem & { state: string }
+    if (state !== 'open') throw new screenBuilds.BuildRefused(409, 'that pull request is not open')
+    /* a fork's code is not the bound repository's */
+    if (head.repo?.full_name.toLowerCase() !== repo.toLowerCase())
+      throw new screenBuilds.BuildRefused(403, 'a pull request from a fork is never built')
+    target = { branch: head.ref, sha: head.sha }
+  } else {
+    const found = (await res.json()) as BranchItem
+    /* GitHub redirects a renamed branch, so the answer has to be the one asked for */
+    target = { branch: found.name === branch ? found.name : undefined, sha: found.commit?.sha }
+  }
+  if (typeof target.branch !== 'string' || typeof target.sha !== 'string' || !/^[0-9a-f]{40}$/.test(target.sha))
+    throw new screenBuilds.BuildRefused(404, 'GitHub has no such branch or pull request')
+  return { branch: target.branch, sha: target.sha }
+}
+
+/** A person's request to build a branch or pull request of the canvas's repository. */
+export async function requestScreenBuild(canvasId: string, pick: { branch?: unknown; pull?: unknown }) {
+  const builder = screenBuilder()
+  const [conn] = builder ? await listConnections(canvasId) : []
+  if (!builder || !conn) throw new screenBuilds.BuildRefused(404, 'no build can be started for this canvas')
+  return builder({ repo: conn.repo, ...(await buildTarget(await connectionAuth(conn), conn.repo, pick)) })
+}
+
+/** The builds this server remembers for the canvas's repository. */
+export async function screenBuildJobs(canvasId: string) {
+  const [conn] = screenBuilds.screenBuildsOn() ? await listConnections(canvasId) : []
+  return conn ? screenBuilds.buildJobs(conn.repo) : []
 }
 
 interface BranchItem {

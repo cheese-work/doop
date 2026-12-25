@@ -436,6 +436,7 @@ export const panels = {
   archiveTrashCount: 'Archive, {count}',
   buildFrom: 'Build from {repo}',
   buildPick: 'Branch or pull request',
+  buildStart: 'Build screens',
   buildNever: 'Not built yet',
   buildQueued: 'Waiting to build',
   buildBuilding: 'Building',

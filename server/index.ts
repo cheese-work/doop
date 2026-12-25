@@ -168,6 +168,7 @@ import { servePhoto } from './photoProxy.ts'
 import * as storage from './storage.ts'
 import * as github from './github.ts'
 import * as githubApp from './githubApp.ts'
+import * as screenBuilds from './screenBuilds.ts'
 import { forgetGithubLogin, githubLoginToken, saveGithubLogin } from './githubLogin.ts'
 import { seed } from './seed.ts'
 import * as allowance from './allowance.ts'
@@ -1282,6 +1283,21 @@ app.get('/api/service/design-attestations/:id', async (req, res) => {
   if (!view) return res.status(404).json({ error: 'attestation not found' })
   res.json(view)
 })
+/* RC-503: the screen builder takes jobs and reports how they ended with its own key, which opens nothing else.
+   Before the session gate; off or without a key, the routes do not exist. */
+app.use('/api/service/screen-builds', (req, res, next) => {
+  if (!screenBuilds.screenBuildsOn()) return res.status(404).json({ error: 'not found' })
+  if (!screenBuilds.isBuilderKey(req.headers.authorization)) return res.status(401).json({ error: 'unauthorized' })
+  next()
+})
+app.post('/api/service/screen-builds/next', (_req, res) => res.json({ job: screenBuilds.takeBuild() }))
+app.post('/api/service/screen-builds/:id', (req, res) => {
+  const { state, reason } = (req.body ?? {}) as { state?: unknown; reason?: unknown }
+  if (state !== 'ready' && state !== 'failed') return res.status(400).json({ error: 'state must be ready or failed' })
+  if (!screenBuilds.reportBuild(req.params.id, state, typeof reason === 'string' ? reason : undefined))
+    return res.status(404).json({ error: 'no build of that id is waiting for a result' })
+  res.json({ ok: true })
+})
 app.use('/api', async (req, res, next) => {
   try {
     const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })
@@ -2175,6 +2191,24 @@ app.get('/api/canvases/:id/github/build-choices', async (req, res) => {
   } catch (e) {
     res.status(502).json({ error: e instanceof Error ? e.message : 'could not read the repository' })
   }
+})
+
+/* A build starts only from a signed-in person's click: owners and members (who all edit), never a share link. */
+app.post('/api/canvases/:id/github/builds', async (req, res) => {
+  const c = requireDurableCanvas(req, res, req.params.id)
+  if (!c) return
+  try {
+    res.json({ job: await github.requestScreenBuild(c.id, req.body ?? {}) })
+  } catch (e) {
+    const status = e instanceof screenBuilds.BuildRefused ? e.status : 502
+    res.status(status).json({ error: e instanceof Error ? e.message : 'could not start the build' })
+  }
+})
+
+app.get('/api/canvases/:id/github/builds', async (req, res) => {
+  const c = requireDurableCanvas(req, res, req.params.id)
+  if (!c) return
+  res.json({ jobs: await github.screenBuildJobs(c.id) })
 })
 
 app.post('/api/canvases/:id/github', async (req, res) => {

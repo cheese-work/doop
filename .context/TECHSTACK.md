@@ -1992,6 +1992,12 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   social sign-in tokens itself (`account.encryptOAuthTokens`). Sync-key secrets, APNs tokens and
   MCP OAuth tokens stay plaintext (looked up by value). Tests: `secretBox.test.ts`.
 
+- Screen build trigger (RC-503, `server/screenBuilds.ts`): off unless `DOOP_SCREEN_BUILDS=true` and
+  `DOOP_BUILD_POLLER_KEY` (32+ characters) are both set; leave off until RC-549 is solved. A signed-in owner or
+  member picks a branch or same-repository pull request, the server asks GitHub for the commit, and a builder on
+  another machine polls `POST /api/service/screen-builds/next` and reports to `/:id`. Its key opens those two routes
+  only. The queue is in memory. Tests: `screenBuilds.test.ts`, `screenBuilds.server.test.ts`.
+
 - Reading a failed auth call (`src/lib/authError.ts`): only our own API sends a string
   `error.code`, so `authErrorCode` is what `AuthPage.tsx` matches on and `authErrorMessage`
   is what it shows. Railway's edge answers in its own shape whenever it cannot reach the

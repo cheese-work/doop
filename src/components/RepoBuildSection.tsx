@@ -2,6 +2,7 @@ import type { BuildState, MountedApp } from '../../shared/mountApps'
 import type { RepoBuild } from '../hooks/use-repo-build'
 import { useT } from '../lib/i18n'
 import type { PlainMessageKey } from '../lib/i18n'
+import { Button } from './ui/button'
 import { Note } from './ui/note'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 
@@ -12,11 +13,14 @@ const STATE_LABEL: Record<BuildState, PlainMessageKey> = {
   failed: 'panels.buildFailed',
 }
 
-/** Choose a branch or pull request of the canvas's repository and see where its build stands (RC-503). */
+/** Choose a branch or pull request of the canvas's repository, see where its build stands and ask for one (RC-503). */
 export function RepoBuildSection({ repo, published }: { repo: RepoBuild; published?: MountedApp }) {
   const t = useT()
-  const { choices, targets, target, pick, status } = repo
-  const built = status && status !== 'unreadable' ? status : undefined
+  const { choices, targets, target, pick, status, job } = repo
+  const file = status && status !== 'unreadable' ? status : undefined
+  const built: { state: BuildState; sha?: string; reason?: string; stopped?: boolean } | undefined = job ?? file
+  /* this commit is already waiting, building or built */
+  const covered = !!target.sha && built?.sha === target.sha && built.state !== 'failed'
   const sha = built?.sha?.slice(0, 7)
   const head = target.sha?.slice(0, 7)
 
@@ -36,10 +40,10 @@ export function RepoBuildSection({ repo, published }: { repo: RepoBuild; publish
         </SelectContent>
       </Select>
       {choices.pullsError && <Note className="block">{t('panels.buildNoPulls')}</Note>}
-      {status !== undefined && (
+      {(job || status !== undefined) && (
         <div data-testid="build-state" className="text-body">
           <span className={built?.state === 'failed' ? 'text-accent-ink font-medium' : 'font-medium'}>
-            {status === 'unreadable'
+            {status === 'unreadable' && !job
               ? t('panels.buildUnreadable')
               : t(built ? STATE_LABEL[built.state] : 'panels.buildNever')}
           </span>
@@ -48,6 +52,16 @@ export function RepoBuildSection({ repo, published }: { repo: RepoBuild; publish
           {built?.reason && <div className="break-words">{built.reason}</div>}
           {head && head !== sha && <div className="text-ink-faint">{t('panels.buildHead', { sha: head })}</div>}
         </div>
+      )}
+      {choices.builderConnected && (
+        <Button data-testid="build-start" disabled={repo.asking || covered} onClick={repo.build}>
+          {t('panels.buildStart')}
+        </Button>
+      )}
+      {repo.refused && (
+        <p data-testid="build-refused" role="alert" className="text-body text-accent-ink">
+          {repo.refused}
+        </p>
       )}
       {!choices.builderConnected && (
         <Note className="block">

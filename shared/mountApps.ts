@@ -211,6 +211,16 @@ export interface BuildStatus {
   stopped?: boolean
 }
 
+/** A build a person asked for, as long as this server remembers it. */
+export interface BuildJob {
+  /** the branch it was asked for; a pull request's own branch */
+  branch: string
+  sha: string
+  state: BuildState
+  reason?: string
+  updatedAt: string
+}
+
 /** What a canvas's repository offers to build: its branches and its own open pull requests. */
 export interface BuildChoices {
   repo: string
