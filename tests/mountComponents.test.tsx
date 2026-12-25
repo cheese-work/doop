@@ -18,9 +18,11 @@ import {
   parseMountMessage,
   registerMountWindow,
   resetMountBridgeForTests,
+  resetMountForReload,
   setMountProp,
   type MountComponent,
   type MountNode,
+  type MountToHost,
 } from '../src/lib/neutralMountBridge'
 import { useStore } from '../src/lib/store'
 import type { Frame } from '../shared/types'
@@ -134,6 +136,16 @@ describe('CHE-12418 neutral components[] parsing', () => {
         editableProps: [],
       },
     ])
+  })
+
+  it('does not scan component node ids beyond the input cap', () => {
+    const internalNodeIds = [...Array.from({ length: 5000 }, () => null), 'late-node']
+    const parsed = parseMountMessage({
+      protocol: MOUNT_PROTOCOL,
+      type: 'mount:state',
+      components: [{ id: 'bounded', name: 'Bounded', internalNodeIds }],
+    }) as { components: MountComponent[] }
+    expect(parsed.components[0]?.internalNodeIds).toEqual([])
   })
 
   it('keeps the previous list when a message omits components, and replaces it when present', () => {
@@ -326,6 +338,83 @@ describe('CHE-12418 Components used panel, drill-in & pop-out', () => {
     /* a shared token is never lifted, and a node outside the component stays locked */
     expect(setMountProp('f1', 'badge-label', 'padding', 1)).not.toBeNull()
     expect(mountEditRefusal(node('card-body'), 'padding', null)?.ownership).toBe('SHARED_COMPONENT')
+  })
+
+  /* RC-293 P1: the editableProps cap must never widen a restricted list into "everything" ([] means unrestricted) */
+  const drillWith = (editableProps: unknown[] | undefined) => {
+    const { editableProps: _omit, ...rest } = RAW_COMPONENTS[0]!
+    const raw = editableProps === undefined ? rest : { ...rest, editableProps }
+    applyMountMessage('f1', parseMountMessage({ protocol: MOUNT_PROTOCOL, type: 'mount:state', components: [raw] })!)
+    act(() => {
+      useStore.getState().patchMountFrame('f1', { componentId: 'card', refusal: null })
+    })
+  }
+
+  it('refuses every shared edit when the exposed property sits past the 200-entry cap', () => {
+    drillWith([...Array.from({ length: 200 }, () => ''), 'padding'])
+    expect(setMountProp('f1', 'card-title', 'opacity', 0.5)).not.toBeNull()
+    expect(setMountProp('f1', 'card-title', 'padding', 12)).not.toBeNull()
+    expect(sent().some((m) => m.type === 'host:setProp')).toBe(false)
+  })
+
+  it('still allows the exposed property in the 200th slot and only that one (control)', () => {
+    drillWith([...Array.from({ length: 199 }, () => ''), 'padding'])
+    expect(setMountProp('f1', 'card-title', 'opacity', 0.5)?.reason).toContain('does not expose')
+    expect(setMountProp('f1', 'card-title', 'padding', 12)).toBeNull()
+    expect(sent().filter((m) => m.type === 'host:setProp')).toEqual([
+      expect.objectContaining({ nodeId: 'card-title', key: 'padding', shared: true, componentId: 'card' }),
+    ])
+  })
+
+  /* reopen every component that holds the node (a rebuilt list may name it differently) and try a shared edit */
+  const tryEveryComponent = () => {
+    for (const c of useStore.getState().mountFrames.f1!.components) {
+      if (!c.internalNodeIds.includes('card-title')) continue
+      act(() => {
+        useStore.getState().patchMountFrame('f1', { componentId: c.id, refusal: null })
+      })
+      setMountProp('f1', 'card-title', 'opacity', 0.5)
+      setMountProp('f1', 'card-title', 'padding', 12)
+    }
+    return sent().filter((m) => m.type === 'host:setProp')
+  }
+  const tree = (revision: number): MountToHost => ({
+    type: 'mount:tree',
+    revision,
+    nodes: [node('card-title'), node('card-body')],
+  })
+  const pastCap = [...Array.from({ length: 200 }, () => ''), 'padding']
+
+  it('keeps the restriction through a new tree, then reopening: no shared write', () => {
+    drillWith(pastCap)
+    applyMountMessage('f1', tree(2))
+    expect(tryEveryComponent()).toEqual([])
+  })
+
+  it('keeps the restriction through Refresh preview, then reopening: no shared write', () => {
+    drillWith(pastCap)
+    const { editableProps: _omit, ...rest } = RAW_COMPONENTS[0]!
+    resetMountForReload('f1')
+    applyMountMessage(
+      'f1',
+      parseMountMessage({
+        protocol: MOUNT_PROTOCOL,
+        type: 'mount:ready',
+        preview: 'p',
+        viewport: { width: 1, height: 1 },
+        components: [{ ...rest, editableProps: pastCap }],
+      })!,
+    )
+    applyMountMessage('f1', tree(1))
+    expect(tryEveryComponent()).toEqual([])
+  })
+
+  it('keeps an omitted or explicitly empty editableProps list as "all editable props"', () => {
+    for (const editableProps of [undefined, []]) {
+      drillWith(editableProps)
+      expect(useStore.getState().mountFrames.f1!.components[0]?.editableProps).toEqual([])
+      expect(setMountProp('f1', 'card-title', 'opacity', 0.5)).toBeNull()
+    }
   })
 
   it('Design properties are enabled in the drill-in and a LOCAL edit carries no shared flag', async () => {

@@ -310,7 +310,7 @@ describe('cd-watch', () => {
       const fake = join(dir, 'gh')
       writeFileSync(
         fake,
-        `#!/usr/bin/env bash\necho "$*" >> "${log}"\ncase "$*" in *deployments*|*/issues\\?*) echo '[]';; *) echo '{"total_count":0,"workflow_runs":[]}';; esac\n`,
+        `#!/usr/bin/env bash\necho "$*" >> "${log}"\ncase "$*" in *deployments*) echo '[]';; *) echo '{"total_count":0,"workflow_runs":[]}';; esac\n`,
       )
       chmodSync(fake, 0o755)
       const child = spawn('node', ['scripts/cd-watch.mjs', command], {
@@ -398,7 +398,15 @@ describe('ci.yml', () => {
     )
   })
 
-  it('keeps the push filter on cheese/main until Step 6', () => {
-    expect(ci).toMatch(/push:\n {4}branches: \[cheese\/main\]/)
+  /* RC-339. image.yml already runs this exact suite (`uses: ./.github/workflows/ci.yml`) on every push to cheese/main,
+     so a standalone CI push run was the same suite twice per merge. CI keeps its PR and workflow_call triggers only. */
+  it("runs on PRs and as image.yml's called suite, never as a second push run", () => {
+    const on = /^on:\n((?: {2}.*\n|\n)+?)(?=^\S)/m.exec(ci)?.[1] ?? ''
+    expect(on).not.toMatch(/^ {2}push:/m)
+    expect(on).toMatch(/^ {2}pull_request:/m)
+    expect(on).toMatch(/^ {2}workflow_call:/m)
+    const image = read('.github/workflows/image.yml')
+    expect(image).toMatch(/^on:\n {2}push:\n {4}branches: \[cheese\/main\]/m)
+    expect(image).toMatch(/^ {4}uses: \.\/\.github\/workflows\/ci\.yml$/m)
   })
 })

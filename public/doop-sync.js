@@ -87,6 +87,29 @@
     return page.length > 280 ? page.slice(0, 280) : page
   }
 
+  /* A sheet's url()s are relative to the sheet, not the page: a bundler's
+     /_next/static/css/a.css points at ../media/font.woff2. Resolve them while
+     the sheet is still known; once its rules join the snapshot's <style>,
+     only the page's base is left. cssText writes most url()s as url("…"),
+     but a custom property keeps its value as authored, so all three forms
+     are read. Strings are matched first and returned whole, so text that
+     only reads like url(…) is never rewritten. */
+  var CSS_URL_RE =
+    /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|url\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|((?:[^"'()\s\\]|\\.)+))\s*\)/gi
+  function absolutizeCssUrls(css, base) {
+    return css.replace(CSS_URL_RE, function (all, dq, sq, bare) {
+      var raw = dq != null ? dq : sq != null ? sq : bare
+      if (raw == null) return all
+      var u = raw.replace(/\\(.)/g, '$1')
+      if (!u || /^(data:|blob:|#)/i.test(u)) return all
+      try {
+        return 'url("' + new URL(u, base).href.replace(/["\\]/g, '\\$&') + '")'
+      } catch (e) {
+        return all
+      }
+    })
+  }
+
   function absUrl(u) {
     try {
       return new URL(u, document.baseURI).href
@@ -121,7 +144,7 @@
         var rules = sheet.cssRules
         var text = ''
         for (var r = 0; r < rules.length; r++) text += rules[r].cssText + '\n'
-        css += text
+        css += sheet.href ? absolutizeCssUrls(text, sheet.href) : text
       } catch (e) {
         if (sheet.href) links.push(sheet.href)
       }
@@ -176,7 +199,7 @@
     FONT_URL.lastIndex = 0
     while ((m = FONT_URL.exec(css))) {
       var u = m[2]
-      if (/^data:/.test(u) || !/\.(woff2?|ttf|otf|eot)([?#]|$)/i.test(u)) continue
+      if (u.startsWith('data:') || !/\.(woff2?|ttf|otf|eot)([?#]|$)/i.test(u)) continue
       var abs = absUrl(u)
       if (abs && isSameOrigin(abs) && assetCache[abs] === undefined) jobs.push(toDataUri(abs, budget))
     }
@@ -196,7 +219,7 @@
     var jobs = []
     imgPairs.forEach(function (pair) {
       var src = pair.live.currentSrc || pair.live.src
-      if (!src || /^data:/.test(src)) return
+      if (!src || src.startsWith('data:')) return
       var abs = absUrl(src)
       if (!abs) return
       pair.clone.setAttribute('src', abs)
@@ -472,7 +495,7 @@
     if (!force && ((memo && memo.s) || capturedAtMutation[page] === mutationCount || (poked && memo))) {
       /* frozen screen, untouched DOM, or a poked-at DOM that must not
          replace a copy the server already has — only navigations flow */
-      sendEdges(page)
+      void sendEdges(page)
       return
     }
     capturing = true

@@ -149,7 +149,7 @@ describe('buildEvidence (C-12)', () => {
 
 /* CHE-9955. Why a run did not deploy, from the gate's `skip_reason` (decide or pre-arm): one of a fixed set, else `other`. */
 describe('skip_reason in the evidence', () => {
-  it.each(['busy', 'armed', 'suspended', 'unreadable', 'current', 'off', 'other'])('keeps %s', (reason) => {
+  it.each(['busy', 'armed', 'suspended', 'unreadable', 'current', 'off', 'upstream', 'other'])('keeps %s', (reason) => {
     expect(buildEvidence({ ...base, SKIP_REASON: reason }).skip_reason).toBe(reason)
   })
   it.each(['Busy', 'busy\nforged: 1', 'maintenance', '<script>', ' busy', 'x'.repeat(300)])(

@@ -14,7 +14,8 @@ function matchFor(s: State, frameId: string) {
   const states: Record<string, ScreenState> = {}
   for (const f of frames) {
     const m = s.mountFrames[f.id]
-    if (m?.ready) states[f.id] = { startScreen: m.startScreen, screen: m.screen }
+    /* the target may be at rest, a picture whose page has gone: the screen it starts on is still known (RC-301) */
+    if (m && (m.ready || f.id !== frameId)) states[f.id] = { startScreen: m.startScreen, screen: m.screen }
   }
   return sameScreenMatch(frameId, frames, states)
 }

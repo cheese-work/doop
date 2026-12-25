@@ -21,20 +21,55 @@ export const MIN_FRAME_SIZE = 1
 
 /** The rect a drag on `handle` asks for, in whole world px: the size grows
  *  along the handle's axes (Shift keeps the aspect ratio), and a west or
- *  north edge moves so the opposite edge stays where it was. */
+ *  north edge moves so the opposite edge stays where it was. From the centre
+ *  (⌥, as in Figma) the opposite edges move as far the other way, so the
+ *  centre stays where it was. */
 export function resizeFrameRect(
   handle: ResizeHandle,
   orig: FrameRect,
   delta: ResizeDelta,
-  { keepRatio = false }: { keepRatio?: boolean } = {},
+  { keepRatio = false, fromCenter = false }: { keepRatio?: boolean; fromCenter?: boolean } = {},
 ): FrameRect {
+  if (fromCenter) {
+    const size = resizedSize(handle, orig, { dx: delta.dx * 2, dy: delta.dy * 2 }, { keepRatio })
+    const width = Math.max(MIN_FRAME_SIZE, size.width)
+    const height = Math.max(MIN_FRAME_SIZE, size.height)
+    return {
+      x: Math.round(orig.x + (orig.width - width) / 2),
+      y: Math.round(orig.y + (orig.height - height) / 2),
+      width,
+      height,
+    }
+  }
   const size = resizedSize(handle, orig, delta, { keepRatio })
   return {
-    x: handle.includes('w') ? orig.x + orig.width - size.width : orig.x,
-    y: handle.includes('n') ? orig.y + orig.height - size.height : orig.y,
+    ...anchored(handle, orig, size, keepRatio),
     width: Math.max(MIN_FRAME_SIZE, size.width),
     height: Math.max(MIN_FRAME_SIZE, size.height),
   }
+}
+
+/** Where a resized box sits: a west or north pull keeps the opposite edge
+ *  still. An edge grip with the ratio kept also changes the other axis, which
+ *  then grows or shrinks about the opposite edge's centre, as in Figma. */
+function anchored(
+  handle: ResizeHandle,
+  orig: FrameRect,
+  size: { width: number; height: number },
+  keepRatio: boolean,
+): { x: number; y: number } {
+  const edge = handle.length === 1
+  const x = handle.includes('w')
+    ? orig.x + orig.width - size.width
+    : edge && keepRatio && !movesWidth(handle)
+      ? Math.round(orig.x + (orig.width - size.width) / 2)
+      : orig.x
+  const y = handle.includes('n')
+    ? orig.y + orig.height - size.height
+    : edge && keepRatio && !movesHeight(handle)
+      ? Math.round(orig.y + (orig.height - size.height) / 2)
+      : orig.y
+  return { x, y }
 }
 
 /** Which edge of each axis a handle drags, if any: the snapping edge. */
@@ -63,8 +98,7 @@ export function keepRatioAfterSnap(
   const width = lead === 'width' ? snapped.width : Math.max(MIN_FRAME_SIZE, Math.round(snapped.height * ratio))
   const height = lead === 'height' ? snapped.height : Math.max(MIN_FRAME_SIZE, Math.round(snapped.width / ratio))
   return {
-    x: handle.includes('w') ? orig.x + orig.width - width : orig.x,
-    y: handle.includes('n') ? orig.y + orig.height - height : orig.y,
+    ...anchored(handle, orig, { width, height }, true),
     width,
     height,
     guides: snapped.guides.filter((g) => g.axis === (lead === 'width' ? 'v' : 'h')),

@@ -635,6 +635,17 @@
       ]
     },
     {
+      "group": "/api/mcp-connections",
+      "calls": [
+        {
+          "kind": "read",
+          "method": "GET",
+          "path": "/api/mcp-connections"
+        }
+      ],
+      "noWrite": "a connection exists only after an MCP client has been authorized over OAuth, which the sandbox has no client for"
+    },
+    {
       "group": "/api/version",
       "calls": [
         {
@@ -1078,6 +1089,115 @@
         }
       ],
       "noWrite": "signed provider webhooks"
+    },
+    {
+      "group": "/api/analytics-config",
+      "calls": [
+        {
+          "kind": "read",
+          "method": "GET",
+          "path": "/api/analytics-config",
+          "auth": false
+        }
+      ],
+      "noWrite": "read-only server configuration; there is nothing to write"
+    },
+    {
+      "group": "/api/cli",
+      "calls": [
+        {
+          "kind": "contract",
+          "method": "POST",
+          "path": "/api/cli/connect",
+          "expect": [400],
+          "contract": "a connect request that is not from the doop CLI is refused with 400",
+          "body": {}
+        }
+      ],
+      "noWrite": "a CLI key is minted only in the browser hand-off with a running doop CLI"
+    },
+    {
+      "group": "/api/editor",
+      "calls": [
+        {
+          "kind": "contract",
+          "method": "POST",
+          "path": "/api/editor/connect",
+          "expect": [400],
+          "contract": "a connect request that is not from an editor extension is refused with 400",
+          "body": {}
+        }
+      ],
+      "noWrite": "an editor key is minted only in the browser hand-off with a running editor extension"
+    },
+    {
+      "group": "/api/product-feedback",
+      "calls": [
+        {
+          "kind": "contract",
+          "method": "POST",
+          "path": "/api/product-feedback",
+          "expect": [400, 404],
+          "contract": "an empty message is refused (400), or 404 where no feedback address is set up",
+          "body": {}
+        }
+      ],
+      "noWrite": "feedback is sent as an email to the team; the sandbox must not send one"
+    },
+    {
+      "group": "/api/skills",
+      "calls": [
+        {
+          "kind": "write",
+          "method": "POST",
+          "path": "/api/skills",
+          "body": {
+            "handle": "deploy-smoke",
+            "description": "Written by the deploy smoke run",
+            "body": "Check that the deploy answers every route group."
+          }
+        },
+        {
+          "kind": "read",
+          "method": "GET",
+          "path": "/api/skills",
+          "expectJson": {
+            "0.handle": "deploy-smoke"
+          }
+        },
+        {
+          "kind": "write",
+          "method": "DELETE",
+          "path": "/api/skills/deploy-smoke"
+        }
+      ]
+    },
+    {
+      "group": "/api/v1",
+      "calls": [
+        {
+          "kind": "contract",
+          "method": "GET",
+          "path": "/api/v1/frames/none/html",
+          "expect": [401],
+          "contract": "the agent API refuses a call without an agent key with 401"
+        }
+      ],
+      "noWrite": "the agent API writes with an agent key, which the smoke user does not hold"
+    },
+    {
+      "group": "/c",
+      "calls": [
+        {
+          "kind": "contract",
+          "method": "GET",
+          "path": "/c/none",
+          "expect": [200, 404],
+          "contract": "the canvas page shell with its app banner; a server without a built client answers 404",
+          "auth": false
+        }
+      ],
+      "noWrite": "the canvas page shell is read-only; there is nothing to write"
     }
   ]
 }

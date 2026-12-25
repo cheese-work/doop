@@ -4,27 +4,48 @@
    enough on screen to read, and among the nearest few get an iframe; the rest
    keep their box and show the stored preview image. */
 
-type Box = { id: string; x: number; y: number; width: number; height: number }
+type Box = { id: string; x: number; y: number; width: number; height: number; hidden?: boolean }
 
 /** How far past the stage edge a frame still mounts, in stage sizes: a pan
  *  reveals a loaded frame, not a blank one. */
 const MARGIN = 1
 
 /** A frame narrower than this on screen (px) is not readable live: it shows its preview. */
-export const MIN_LIVE_WIDTH = 160
+const MIN_LIVE_WIDTH = 160
 
 /** At most this many frames hold an iframe at once, nearest the stage centre first.
  *  The selection is extra: it always keeps its iframe. */
-export const MAX_LIVE_FRAMES = 24
+const MAX_LIVE_FRAMES = 24
+
+/** Mount frames that hold a live page at once, whatever the zoom and for whatever reason (RC-301): each costs a WebGL
+ *  context, 80 to 150 MB and a share of the main thread. Every other mount shows its picture. */
+export const MAX_LIVE_MOUNTS = 2
+
+export interface MountCulling {
+  /** the frames that are mounts: they count against MAX_LIVE_MOUNTS instead of MAX_LIVE_FRAMES, `keep` included */
+  mounts?: ReadonlySet<string>
+  /** mounts with no picture yet: the near ones boot in turn, in the room `keep` leaves, to have one taken */
+  needPicture?: ReadonlySet<string>
+  /** the mount focused before this one: it stays live while there is room, so its last state is captured */
+  warm?: string | null
+  /** the nearest mounts take the room left: the picture is not enough (past 100%, or following a peer's session).
+   *  A page then boots only for a frame on the stage, a missing picture or not */
+  live?: boolean
+  /** the mounts that have a page now: `live` keeps one of them off the stage, but boots none there */
+  held?: ReadonlySet<string>
+}
 
 /** Ids of the frames that should hold an iframe: those whose screen rect is
  *  within MARGIN stages of the stage and at least MIN_LIVE_WIDTH wide, the
- *  MAX_LIVE_FRAMES nearest the stage centre, plus `keep` (the selection). */
+ *  MAX_LIVE_FRAMES nearest the stage centre, plus `keep` (the selection). A mount
+ *  at rest shows its picture instead: only `keep`, then the nearest without a
+ *  picture, then `warm`, then (`live`) the nearest on the stage or `held` hold one of MAX_LIVE_MOUNTS. */
 export function framesToMount(
   frames: Box[],
   viewport: { x: number; y: number; zoom: number },
   stage: { width: number; height: number },
   keep: ReadonlySet<string>,
+  { mounts, needPicture, warm, live: wantLive, held }: MountCulling = {},
 ): Set<string> {
   if (stage.width <= 0 || stage.height <= 0) return new Set(frames.map((f) => f.id))
   const mx = stage.width * MARGIN
@@ -32,6 +53,8 @@ export function framesToMount(
   const cx = stage.width / 2
   const cy = stage.height / 2
   const candidates: { id: string; dist: number }[] = []
+  const readable: { id: string; dist: number }[] = []
+  const previews: { id: string; dist: number }[] = []
   const mounted = new Set<string>()
   for (const f of frames) {
     const left = f.x * viewport.zoom + viewport.x
@@ -41,14 +64,33 @@ export function framesToMount(
       left + f.width * viewport.zoom > -mx &&
       top < stage.height + my &&
       top + f.height * viewport.zoom > -my
-    if (keep.has(f.id)) mounted.add(f.id)
-    else if (near && f.width * viewport.zoom >= MIN_LIVE_WIDTH) {
-      const dx = left + (f.width * viewport.zoom) / 2 - cx
-      const dy = top + (f.height * viewport.zoom) / 2 - cy
-      candidates.push({ id: f.id, dist: dx * dx + dy * dy })
+    /* a hidden frame draws nothing: it takes no live or picture slot from a frame on screen */
+    if (keep.has(f.id) || !near || f.hidden) {
+      if (keep.has(f.id)) mounted.add(f.id)
+      continue
     }
+    const dx = left + (f.width * viewport.zoom) / 2 - cx
+    const dy = top + (f.height * viewport.zoom) / 2 - cy
+    const c = { id: f.id, dist: dx * dx + dy * dy }
+    const onStage =
+      left < stage.width &&
+      left + f.width * viewport.zoom > 0 &&
+      top < stage.height &&
+      top + f.height * viewport.zoom > 0
+    /* a page booted off the stage is seen by nobody, and a pan at 400% swapped the two neighbours, a boot each time */
+    const worthBooting = onStage || !!held?.has(f.id)
+    if (needPicture?.has(f.id)) {
+      if (!wantLive || worthBooting) previews.push(c)
+    } else if (f.width * viewport.zoom < MIN_LIVE_WIDTH) continue
+    else if (!mounts?.has(f.id)) candidates.push(c)
+    else if (worthBooting) readable.push(c)
   }
-  candidates.sort((a, b) => a.dist - b.dist)
-  for (const c of candidates.slice(0, MAX_LIVE_FRAMES)) mounted.add(c.id)
+  const nearest = (list: { id: string; dist: number }[]) => list.sort((a, b) => a.dist - b.dist).map((c) => c.id)
+  const queue = nearest(previews)
+  if (warm && frames.some((f) => f.id === warm && !f.hidden)) queue.push(warm)
+  if (wantLive) queue.push(...nearest(readable))
+  const room = MAX_LIVE_MOUNTS - [...mounted].filter((id) => mounts?.has(id)).length
+  const booted = [...new Set(queue)].filter((id) => !mounted.has(id)).slice(0, Math.max(0, room))
+  for (const id of [...nearest(candidates).slice(0, MAX_LIVE_FRAMES), ...booted]) mounted.add(id)
   return mounted
 }

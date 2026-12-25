@@ -21,6 +21,8 @@ vi.mock('../src/lib/api', () => ({
   api: {
     addComment: (frameId: string, input: Record<string, unknown>) => addComment(frameId, input),
     addCanvasComment: vi.fn(() => Promise.resolve({})),
+    /* the @-mention list each composer reads (upstream people mentions) */
+    canvasPeople: vi.fn(() => Promise.resolve([])),
     replyComment: vi.fn(() => Promise.resolve({})),
     resolveComment: vi.fn(() => Promise.resolve({})),
     retryComment: vi.fn(() => Promise.resolve({})),
@@ -452,11 +454,11 @@ describe('annotating a mount frame', () => {
       drag([300, 400], [30, 110])
       type('Half written')
       expect(draftShape()).not.toBeNull()
-      act(() => void pin().click())
+      act(() => pin().click())
       /* only the open thread's reply field is left, empty */
       expect(typed()).toBe('')
       expect(draftShape()).toBeNull()
-      act(() => void pin().click())
+      act(() => pin().click())
       expect(typed()).toBe('Half written')
       expect(draftShape()).not.toBeNull()
     })
@@ -465,7 +467,7 @@ describe('annotating a mount frame', () => {
       act(() => useStore.getState().setComments([saved]))
       act(() => useStore.getState().setTool('arrow'))
       drag([300, 400], [30, 110])
-      act(() => void pin().click())
+      act(() => pin().click())
       act(() => useStore.getState().setTool('comment'))
       drag([5, 5], [5, 5])
       await post('Plain frame note')
@@ -552,12 +554,12 @@ describe('annotating a mount frame', () => {
       act(() => useStore.getState().setTool('arrow'))
       drag([300, 400], [30, 110])
       type('Half written')
-      act(() => void pin().click())
+      act(() => pin().click())
       expect(typed()).toBe('')
       act(() => useStore.getState().setTool('comment'))
       drag([30, 110], [30, 110])
       expect(typed()).toBe('')
-      act(() => void pin().click())
+      act(() => pin().click())
       expect(typed()).toBe('Half written')
       expect(draftShape()).not.toBeNull()
     })
@@ -570,8 +572,8 @@ describe('annotating a mount frame', () => {
       drag([300, 400], [30, 110])
       await post('Sent text')
       /* open another pin, come back, and edit the draft before the first post answers */
-      act(() => void pin().click())
-      act(() => void pin().click())
+      act(() => pin().click())
+      act(() => pin().click())
       expect(typed()).toBe('Sent text')
       type('Sent text, then more')
       await act(async () => {
@@ -589,12 +591,12 @@ describe('annotating a mount frame', () => {
       act(() => useStore.getState().setTool('arrow'))
       drag([300, 400], [30, 110])
       await post('Sent text')
-      act(() => void pin().click())
+      act(() => pin().click())
       await act(async () => {
         land()
         await Promise.resolve()
       })
-      act(() => void pin().click())
+      act(() => pin().click())
       expect(container.querySelector('[data-testid="mount-annotation-draft-arrow"]')).toBeNull()
       expect(typed() ?? '').not.toBe('Sent text')
     })
@@ -604,7 +606,7 @@ describe('annotating a mount frame', () => {
       act(() => useStore.getState().setTool('arrow'))
       drag([300, 400], [30, 110])
       type('Half written')
-      act(() => void pin().click())
+      act(() => pin().click())
       expect(draftShape()).toBeNull()
       act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
       expect(typed()).toBe('Half written')
@@ -620,11 +622,11 @@ describe('annotating a mount frame', () => {
       act(() => useStore.getState().setTool('arrow'))
       drag([300, 400], [30, 110])
       type('Half written')
-      act(() => void pin().click())
+      act(() => pin().click())
       const resolve = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
         (b) => b.textContent?.trim() === 'Resolve',
       )!
-      act(() => void resolve.click())
+      act(() => resolve.click())
       expect(typed()).toBe('Half written')
       expect(draftShape()).not.toBeNull()
     })
@@ -762,13 +764,13 @@ describe('annotating a mount frame', () => {
 
     it('a note set aside behind a thread on A survives a gesture on B', () => {
       act(() => useStore.getState().setComments([saved]))
-      act(() => void container.querySelector<HTMLElement>('[title^="Designer: thread on A"]')!.click())
+      act(() => container.querySelector<HTMLElement>('[title^="Designer: thread on A"]')!.click())
       expect(draftArrow()).toBeNull()
       act(() => useStore.getState().setTool('comment'))
       dragOn(1, [30, 110], [30, 110])
       expect(useStore.getState().selectedIds).toEqual(['mf'])
       expect(container.querySelector('[data-testid="mount-annotation-draft-arrow"]')).toBeNull()
-      act(() => void container.querySelector<HTMLElement>('[title^="Designer: thread on A"]')!.click())
+      act(() => container.querySelector<HTMLElement>('[title^="Designer: thread on A"]')!.click())
       expect(typed()).toBe('Note on A')
       expect(draftArrow()).not.toBeNull()
     })
@@ -811,12 +813,12 @@ describe('annotating a mount frame', () => {
 
     it('titles leave a note set aside behind a thread alone, and work after it is discarded', () => {
       act(() => useStore.getState().setComments([saved]))
-      act(() => void container.querySelector<HTMLElement>('[title^="Designer: thread on A"]')!.click())
+      act(() => container.querySelector<HTMLElement>('[title^="Designer: thread on A"]')!.click())
       act(() => useStore.getState().setTool('comment'))
       press(title(0))
       press(title(1))
       expect(useStore.getState().selectedIds).toEqual(['mf'])
-      act(() => void container.querySelector<HTMLElement>('[title^="Designer: thread on A"]')!.click())
+      act(() => container.querySelector<HTMLElement>('[title^="Designer: thread on A"]')!.click())
       expect(typed()).toBe('Note on A')
       expect(draftArrow()).not.toBeNull()
       act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
@@ -896,7 +898,7 @@ describe('annotating a mount frame', () => {
       expect(rect()!.hasAttribute('data-highlighted')).toBe(true)
       act(() => void pin.dispatchEvent(new PointerEvent('pointerout', { bubbles: true })))
       expect(rect()!.hasAttribute('data-highlighted')).toBe(false)
-      act(() => void pin.click())
+      act(() => pin.click())
       expect(rect()!.hasAttribute('data-highlighted')).toBe(true)
     })
   })

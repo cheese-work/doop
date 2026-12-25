@@ -127,7 +127,7 @@ afterEach(() => {
 describe('Archive and Trash (U2)', () => {
   it('lists the Archive page last, with its count', async () => {
     useStore.getState().setCanvas(canvasWith([archived, { ...archived, id: 'f2' }]))
-    await mount(<PagesPanel />)
+    await mount(<PagesPanel canvasId="c1" />)
     const ids = [...container.querySelectorAll<HTMLElement>('[data-page-id]')].map((el) => el.dataset.pageId)
     expect(ids).toEqual(['p1', 'p2', 'archive'])
     expect(container.querySelector('[data-page-id="archive"] [data-testid="archive-count"]')?.textContent).toBe('2')

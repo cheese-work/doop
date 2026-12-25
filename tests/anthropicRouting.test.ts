@@ -12,6 +12,7 @@ vi.mock('../server/modelAccounts.ts', () => ({
     return account ? [{ enabled: true, connectedAt: 1, ...account }] : []
   },
   withFreshToken: vi.fn(),
+  runsAgent: () => true,
   accountModelFor: (account: { model: string }) => account.model,
   accountWithPick: (account: unknown) => account,
 }))

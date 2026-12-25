@@ -45,12 +45,36 @@ describe('D1 image.yml: build and manifest only', () => {
 })
 
 describe('D2 cd-deploy.yml: triggers (C-2, C-3)', () => {
-  it('is classed deploy, and runs on the 8-hour schedule and on dispatch only', () => {
+  it('is classed deploy, and runs on a finished Image run, the 8-hour schedule (fallback) and dispatch only', () => {
     expect(d2).toMatch(/^# ci-policy: class=deploy$/m)
     expect(d2).toMatch(/schedule:\s*\n\s*- cron: '17 23,7,15 \* \* \*'/)
     expect(d2).toContain('workflow_dispatch:')
     expect(d2).not.toMatch(/^\s+push:/m)
     expect(d2).not.toContain('pull_request')
+  })
+
+  /* RC-268: a green D1 image deploys at once instead of waiting for the next slot. A finished Image run starts D2; the
+     gate decides whether it was a green push to the deploy branch (`decideRun`, tests/deployTrain.test.ts). No branch
+     filter: the deploy branch is the default branch, never a literal here (CHE-11272, tests/branchAware.test.ts). */
+  it('starts when an Image run completes', () => {
+    const on = d2.slice(d2.indexOf('\non:\n'), d2.indexOf('\npermissions:'))
+    expect(on).toMatch(/^ {2}workflow_run:\n {4}workflows: \['Image'\]\n {4}types: \[completed\]\n {2}schedule:/m)
+    expect(d1).toMatch(/^name: Image$/m)
+  })
+
+  it('hands the finished D1 run to the gate as data in env, never inlined into a script', () => {
+    const decide = job(d2, 'resolve').slice(job(d2, 'resolve').indexOf('- id: decide'))
+    const step = decide.slice(0, decide.indexOf('- id: pick'))
+    for (const [k, v] of [
+      ['UPSTREAM_CONCLUSION', 'github.event.workflow_run.conclusion'],
+      ['UPSTREAM_EVENT', 'github.event.workflow_run.event'],
+      ['UPSTREAM_BRANCH', 'github.event.workflow_run.head_branch'],
+      ['UPSTREAM_REPO', 'github.event.workflow_run.head_repository.full_name'],
+    ])
+      expect(step).toContain(`${k}: \${{ ${v} }}`)
+    expect(step).toContain('run: node scripts/deploy-gate.mjs decide')
+    expect(job(d2, 'resolve')).toContain('DOOP_DEPLOY_BRANCH: ${{ github.event.repository.default_branch }}')
+    expect(d2).not.toMatch(/run:.*\$\{\{ github\.event\.workflow_run/)
   })
 
   it('takes mode, candidate_sha, schedule_backup and fault as dispatch inputs', () => {
@@ -315,7 +339,7 @@ describe('D2 suspension marker wiring (CHE-5545, C-10.1 to C-10.3)', () => {
     const arm = at(deploy, 'deploy-marker.mjs')
     expect(arm).toBeGreaterThan(at(deploy, '--op pre-arm'))
     for (const later of ['docker login', 'c00.sh apply', 'c00.sh readback']) expect(arm).toBeLessThan(at(deploy, later))
-    // A train run arms; recovery and drill suspend. Neither can write clear.
+    // A train run arms; recovery and drill suspend. Neither writes clear here: only a passing confirm restores (RC-339).
     expect(deploy).toMatch(/deploy-marker\.mjs arm/)
     expect(deploy).toMatch(/deploy-marker\.mjs suspend/)
     expect(deploy).not.toMatch(/deploy-marker\.mjs restore/)
@@ -338,13 +362,17 @@ describe('D2 suspension marker wiring (CHE-5545, C-10.1 to C-10.3)', () => {
     expect(rollback).toMatch(/MARKER_EXPECT: \$\{\{ needs\.deploy\.outputs\.marker \}\}/)
   })
 
-  it('only a passing confirm of a train run restores; the restore is its last step and never runs after a failure', () => {
+  it('only a passing confirm of a train or recovery run restores; the restore is its last step and never runs after a failure', () => {
     const restore = at(confirm, 'deploy-marker.mjs restore')
     expect(restore).toBeGreaterThan(at(confirm, 'c00.sh confirm'))
     const step = confirm.slice(confirm.lastIndexOf('- name:', restore))
-    expect(step).toMatch(/if: \$\{\{ env\.DEPLOY_MODE == 'train' \}\}/)
+    // RC-339: a recovery run restores too (its own `suspended:*` with the reason recovery); a drill never does.
+    expect(step).toMatch(/if: \$\{\{ env\.DEPLOY_MODE == 'train' \|\| env\.DEPLOY_MODE == 'recovery' \}\}/)
+    expect(step).not.toMatch(/drill/)
     expect(step).not.toMatch(/always\(\)|failure\(\)|cancelled\(\)|continue-on-error/)
     expect(step).toContain('MARKER_EXPECT')
+    // The recovery restore is bound to this run: the marker script checks the run id inside the suspension.
+    expect(step).toContain('RUN_ID: ${{ github.run_id }}')
     expect(confirm.slice(restore + 1)).not.toContain('\n      - name:')
   })
 

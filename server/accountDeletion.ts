@@ -1,8 +1,9 @@
 import { eq } from 'drizzle-orm'
 import { db } from './db/index.ts'
-import { linearOAuthStates, liveActivities, liveActivityStarters, slackOAuthStates } from './db/schema.ts'
+import { githubLogins, linearOAuthStates, liveActivities, liveActivityStarters, slackOAuthStates } from './db/schema.ts'
 import { forgetLibrary } from './componentLibrary.ts'
 import { dropPersonalAgents } from './customAgents.ts'
+import { dropPersonalSkills } from './skills.ts'
 import { store } from './store.ts'
 import { erasureContext } from './writePolicy.ts'
 import { removeMember as leaveWorkspace, workspaceIdsFor } from './workspaces.ts'
@@ -23,6 +24,7 @@ export async function purgeUserData(userId: string): Promise<{ deletedCanvases: 
   await linear.disconnectAgent(userId)
   await db.delete(slackOAuthStates).where(eq(slackOAuthStates.userId, userId))
   await db.delete(linearOAuthStates).where(eq(linearOAuthStates.userId, userId))
+  await db.delete(githubLogins).where(eq(githubLogins.userId, userId))
   let deletedCanvases = 0
   for (const canvas of store.allCanvases()) {
     const others = (canvas.memberIds ?? []).filter((id) => id !== userId)
@@ -38,5 +40,6 @@ export async function purgeUserData(userId: string): Promise<{ deletedCanvases: 
   await db.delete(liveActivities).where(eq(liveActivities.userId, userId))
   await db.delete(liveActivityStarters).where(eq(liveActivityStarters.userId, userId))
   await dropPersonalAgents(userId)
+  await dropPersonalSkills(userId)
   return { deletedCanvases }
 }

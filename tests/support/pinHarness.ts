@@ -22,7 +22,7 @@ export const EVENTS = ['E1', 'E2', 'E3', 'E4', 'E5'] as const
 export type Event = (typeof EVENTS)[number]
 
 /** the steps done when a stop point is reached; the last one is the step the stop point follows */
-export const PATH: Record<Point, Step[]> = {
+const PATH: Record<Point, Step[]> = {
   G1: ['P2'],
   G2: ['P2', 'P3'],
   G3: ['P2', 'P3', 'P4'],
@@ -38,7 +38,7 @@ export const PATH: Record<Point, Step[]> = {
 }
 const HAPPY: Step[] = ['P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'K1', 'K2', 'K4', 'K5']
 
-export const SECRET = 'shared-secret'
+const SECRET = 'shared-secret'
 export const WEEK = 7 * 24 * 3600 * 1000
 
 export async function pinWorld() {
@@ -469,5 +469,5 @@ export async function pinWorld() {
     cheese,
   }
 }
-export type PinWorld = Awaited<ReturnType<typeof pinWorld>>
+type PinWorld = Awaited<ReturnType<typeof pinWorld>>
 export type Scenario = Awaited<ReturnType<PinWorld['scenario']>>

@@ -1,3 +1,4 @@
+import { subscribeWokenMounts, wokenMounts } from '../lib/mountWake'
 import {
   useCallback,
   useEffect,
@@ -10,6 +11,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { useStore } from '../lib/store'
+import { useWiring } from '../lib/mountLibrary'
 import {
   cancelMountInlineTextEdit,
   commitMountInlineTextEdit,
@@ -23,9 +25,9 @@ import {
   requestMountSnapshot,
   resetMountForReload,
   sendToMount,
+  setMountOffStage,
   setMountViewportCrop,
   updateMountInlineTextEdit,
-  type MountBadge,
   type MountBounds,
   type MountInlineEdit,
   type MountNode,
@@ -42,12 +44,21 @@ import {
   probePreview,
   withBuildId,
 } from '../lib/mountBuild'
-import { mountRevOf } from '../lib/mountKeepAlive'
+import {
+  getMountSnapshotUrl,
+  markMountMissing,
+  mountRevOf,
+  setMountSnapshot,
+  type MountMissing,
+} from '../lib/mountKeepAlive'
+import { MAX_LIVE_MOUNTS } from '../lib/frameCulling'
 import { cn } from '@/lib/utils'
 import { useT } from '../lib/i18n'
+import { authClient } from '../lib/auth'
 import { MOUNT_LOADING, mountLoadPhase, type MountLoadPhase } from '../lib/mountLoading'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
+import { useMountDprReload } from './useMountDprReload'
 
 /* the canvas's selection blue, shared with the frame's own hover and selection outlines */
 const SELECT_BLUE = '#3c82f6'
@@ -94,6 +105,33 @@ export function getMountBackdropUrl(frameId: string, mountUrl: string): string |
   if (cached) return cached
   const staticUrl = staticBackdropUrlFor(mountUrl, rev)
   return staticUrl && staticBackdropProbe.get(staticUrl) === 'ok' ? staticUrl : null
+}
+
+/** The server's picture of the frame's screen (`<mount dir>/snapshots/<Screen>.png`), asked once per url and revision
+ *  while the frame has none: it becomes the frame's snapshot, so it shows without booting (CHE-13184, RC-290). */
+export function useMountServerSnapshot(frameId: string, mountUrl: string | null): void {
+  const buildId = useStore((s) => s.mountFrames[frameId]?.buildId ?? null)
+  const reloadNonce = useStore((s) => s.mountFrames[frameId]?.reloadNonce ?? 0)
+  const rev = buildId || reloadNonce ? `${buildId ?? ''}.${reloadNonce}` : ''
+  const staticUrl = mountUrl ? staticBackdropUrlFor(mountUrl, rev) : null
+  useEffect(() => {
+    if (!staticUrl || staticBackdropProbe.get(staticUrl) === 'missing') return
+    const take = () => {
+      if (!getMountSnapshotUrl(frameId)) setMountSnapshot(frameId, staticUrl)
+    }
+    if (staticBackdropProbe.get(staticUrl) === 'ok') return take()
+    let alive = true
+    const img = new Image()
+    img.onload = () => {
+      staticBackdropProbe.set(staticUrl, 'ok')
+      if (alive) take()
+    }
+    img.onerror = () => staticBackdropProbe.set(staticUrl, 'missing')
+    img.src = staticUrl
+    return () => {
+      alive = false
+    }
+  }, [frameId, staticUrl])
 }
 
 function staticBackdropUrlFor(mountUrl: string, rev = ''): string | null {
@@ -625,29 +663,32 @@ function enqueueBackdropCapture(frameId: string, key: string, onReady: (url: str
   pumpBackdropQueue()
 }
 
-function isSurfaceOnStage(surface: HTMLElement | null): boolean {
-  const frameEl = surface?.parentElement
+function isSurfaceOnStage(surface: HTMLElement): boolean {
+  const frameEl = surface.parentElement
   if (!frameEl) return true
   const rect = frameEl.getBoundingClientRect()
   if (rect.width <= 0 || rect.height <= 0) return false
-  const stageEl = frameEl.closest('.stage')
-  const stageRect = stageEl
-    ? stageEl.getBoundingClientRect()
-    : { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
-  const margin = 80
-  return (
-    rect.right > stageRect.left - margin &&
-    rect.left < stageRect.right + margin &&
-    rect.bottom > stageRect.top - margin &&
-    rect.top < stageRect.bottom + margin
-  )
+  const stage = frameEl.closest('.stage')?.getBoundingClientRect()
+  const { left, top, right, bottom } = stage ?? { left: 0, top: 0, right: innerWidth, bottom: innerHeight }
+  return rect.right > left - 80 && rect.left < right + 80 && rect.bottom > top - 80 && rect.top < bottom + 80
 }
 
 /** The frame's loading line: loading, then still loading, then (only past a long ceiling) failed with Retry. The clock
     starts when the page starts loading (`running`) and restarts with every new load (`loadKey`). */
-function MountLoadingMessage({ running, onRetry }: { running: boolean; onRetry: () => void }) {
+function MountLoadingMessage({
+  running,
+  onRetry,
+  onFailed,
+}: {
+  running: boolean
+  onRetry: () => void
+  onFailed: () => void
+}) {
   const t = useT()
   const [phase, setPhase] = useState<MountLoadPhase>('loading')
+  useEffect(() => {
+    if (running && phase === 'failed') onFailed()
+  }, [running, phase, onFailed])
   useEffect(() => {
     if (!running) return
     const started = Date.now()
@@ -687,11 +728,14 @@ function MountLoading({
   running,
   loadKey,
   onRetry,
+  onFailed,
 }: {
   ready: boolean
   running: boolean
   loadKey: string
   onRetry: () => void
+  /** the page never said ready: culling stops booting it for a picture, and the frame says so (RC-290) */
+  onFailed: () => void
 }) {
   return (
     <div
@@ -704,44 +748,79 @@ function MountLoading({
         ready ? 'invisible opacity-0' : 'opacity-100',
       )}
     >
-      {!ready && <MountLoadingMessage key={loadKey} running={running} onRetry={onRetry} />}
+      {!ready && <MountLoadingMessage key={loadKey} running={running} onRetry={onRetry} onFailed={onFailed} />}
     </div>
   )
 }
 
-/** Shown in place of the iframe when the host has no build for the mount, so the canvas never shows raw `{"error":"not_found"}`. */
-function MountNotPublished({ url }: { url: string }) {
+/** A refused preview (RC-445): a guest gets the sign-in form, a lapsed session a reload that asks for it. */
+export function MountSignIn() {
+  const t = useT()
+  return (
+    <Button
+      size="sm"
+      className="pointer-events-auto mt-1"
+      /* a press on Sign in is not a press on the frame: it neither selects nor starts a drag */
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation()
+        void authClient.getSession().then(({ data }) => {
+          if (data) location.reload()
+          else useStore.getState().setSignInRequired(true)
+        })
+      }}
+    >
+      {t('auth.signIn')}
+    </Button>
+  )
+}
+
+type PreviewError = Extract<MountMissing, 'unpublished' | 'signin' | 'timeout'>
+
+/** Shown in place of the iframe when the preview is an error, so the canvas never shows raw `{"error":"not_found"}`. */
+function MountPreviewError({ url, why }: { url: string; why: PreviewError }) {
+  const t = useT()
+  const target = describeMount(url)
   return (
     <div
       data-testid="mount-not-published"
       role="alert"
       className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-sub p-4 text-center text-caption text-ink-soft"
     >
-      <p className="font-medium text-ink">Preview not published yet for {describeMount(url)}</p>
-      <p>Check the CI build, or choose another published screen.</p>
+      <p className="font-medium text-ink">
+        {why === 'signin'
+          ? t('preview.signInToSee')
+          : why === 'unpublished'
+            ? t('preview.notPublished', { target })
+            : t('preview.notLoaded', { target })}
+      </p>
+      {why === 'signin' ? <MountSignIn /> : <p>{t('preview.notPublishedHint')}</p>}
     </div>
   )
 }
 
 /**
- * Whether the preview itself is an error (CHE-13350): its url is asked once per frame url and build revision (a 404/410
- * of any type, or a JSON/plain-text body), and the iframe's load reports a JSON/plain-text document too (`latch`). The
- * latch is keyed by url and revision, so a manual refresh or a new build tries the frame again; while it holds the
- * preview is asked every poll interval and the latch clears once it answers a page. `meta.json` plays no part: a legacy
- * HTML-only mount has none and still works. An unreachable host never latches.
+ * Whether the preview itself is an error (CHE-13350): its url is asked once per frame url and build revision (a 401/403,
+ * a 404/410 of any type, or a JSON/plain-text body), and the iframe's load reports a JSON/plain-text document too
+ * (`latch`; it has no status, so it reads "did not load" until the probe says why). The latch is keyed by url and
+ * revision, so a manual refresh or a new build tries the frame again; while it holds the preview is asked every poll
+ * interval and the latch clears once it answers a page. `meta.json` plays no part: a legacy HTML-only mount has none and
+ * still works. An unreachable host never latches.
  */
 function usePreviewError(url: string, rev: string, buildId: string | null, enabled: boolean) {
   const key = `${url}|${rev}`
-  const [latched, setLatched] = useState<string | null>(null)
-  const failed = latched === key
+  const [latched, setLatched] = useState<{ key: string; why: PreviewError } | null>(null)
+  const why = latched?.key === key ? latched.why : null
+  const failed = why !== null
   useEffect(() => {
     if (!enabled) return
     const ctl = new AbortController()
     const ask = () =>
       void probePreview(withBuildId(url, buildId), fetch, ctl.signal).then((state) => {
-        if (ctl.signal.aborted) return
-        if (state === 'missing') setLatched(key)
-        else if (state === 'serves') setLatched((cur) => (cur === key ? null : cur))
+        if (ctl.signal.aborted || state === 'unknown') return
+        if (state === 'serves') return setLatched((cur) => (cur?.key === key ? null : cur))
+        const next = state === 'auth' ? 'signin' : 'unpublished'
+        setLatched((cur) => (cur?.key === key && cur.why === next ? cur : { key, why: next }))
       })
     ask()
     const timer = failed ? window.setInterval(ask, MOUNT_BUILD_POLL_MS) : 0
@@ -750,7 +829,7 @@ function usePreviewError(url: string, rev: string, buildId: string | null, enabl
       window.clearInterval(timer)
     }
   }, [enabled, key, url, buildId, failed])
-  return { failed, latch: () => setLatched(key) }
+  return { why, latch: () => setLatched((cur) => (cur?.key === key ? cur : { key, why: 'timeout' })) }
 }
 
 /** Keep the store's mount entry in step with the frame's HTML: created synchronously in layout so fast cached iframes never drop mount:ready/mount:tree on canvas switch. */
@@ -770,7 +849,8 @@ export function useMountDetection(frameId: string, html: string): string | null 
   return url
 }
 
-export const MAX_DESKTOP_LIVE_MOUNTS = 12
+/** The same budget culling gives out, so hidden frames and other pages' kept pages count against it too (RC-301) */
+export const MAX_DESKTOP_LIVE_MOUNTS = MAX_LIVE_MOUNTS
 const desktopLiveSlots = new Map<string, number>()
 const desktopLiveListeners = new Set<() => void>()
 let desktopLiveSeq = 0
@@ -826,11 +906,13 @@ export function acquireDesktopLiveSlot(
     if (changed) notifyDesktopLiveSlots()
     return true
   }
+  /* the focused frame's page is never the one let go */
+  const focusedKey = `${useStore.getState().selectedId}|`
   while (allowEvict && desktopLiveSlots.size >= MAX_DESKTOP_LIVE_MOUNTS) {
     let oldestKey: string | null = null
     let oldestSeq = Infinity
     for (const [k, seq] of desktopLiveSlots) {
-      if (pinnedKeys?.has(k)) continue
+      if (pinnedKeys?.has(k) || k.startsWith(focusedKey)) continue
       if (seq < oldestSeq) {
         oldestSeq = seq
         oldestKey = k
@@ -1164,7 +1246,6 @@ export function NeutralMountFrame({
     (staticUrl && staticProbeState === 'ok' ? staticUrl : null)
   const staticPending = Boolean(staticUrl && !backdropUrl && staticProbeState === undefined)
   const [surface, setSurface] = useState<HTMLDivElement | null>(null)
-  const [onStage, setOnStage] = useState(true)
   const zoomCoverRef = useRef<HTMLImageElement | null>(null)
 
   /* Probe pre-rendered 2x server snapshot once per URL so overview loads in <100ms with zero Wasm boot and full icons. */
@@ -1203,8 +1284,9 @@ export function NeutralMountFrame({
 
   const constrainedWebKit = isConstrainedWebKit()
   const allowSelectedIframe = !constrainedWebKit || !backdropUrl
-  /* Track stage intersection on settled moves without masking live frames behind a static PNG during pan/zoom,
-     so Compose animations (shaders, videos, transitions) keep running smoothly while panning and zooming. */
+  /* RC-290: a live page culling keeps just off the stage stops drawing (its last frame stays) until it is back, so
+     the pages held live around the view cost nothing while you pan or zoom. A pause the person chose is theirs. */
+  const [onStage, setOnStage] = useState(true)
   useEffect(() => {
     if (!surface) return
     const check = () => setOnStage(isSurfaceOnStage(surface))
@@ -1220,6 +1302,12 @@ export function NeutralMountFrame({
       window.clearTimeout(timer)
     }
   }, [surface])
+  const offStage = register && ready && !onStage && !selected
+  useEffect(() => {
+    if (!offStage) return
+    setMountOffStage(frameId, true)
+    return () => setMountOffStage(frameId, false)
+  }, [offStage, frameId])
 
   /* Capture/refresh full-frame PNG backdrop only when no server snapshot exists or after a live edit revision changes.
      Wait past async composeResources fetch settle (900ms) so vector icons are never missing from cached backdrops.
@@ -1261,7 +1349,7 @@ export function NeutralMountFrame({
      mount supports it, else by high-DPI server crop tiles (`useStaticZoomTile`). */
 
   /* Acquire a serialized cold-mount slot only when no static server snapshot is available. */
-  const needsColdSlot = register && !staticPending && !backdropUrl && !selected && !interact
+  const needsColdSlot = register && constrainedWebKit && !staticPending && !backdropUrl && !selected && !interact
   const [coldSlotKey, setColdSlotKey] = useState<string | null>(null)
   useEffect(() => {
     if (!needsColdSlot) return
@@ -1284,20 +1372,24 @@ export function NeutralMountFrame({
   }, [needsColdSlot, cacheKey])
   const coldSlotGranted = needsColdSlot && coldSlotKey === cacheKey
 
+  /* an export waiting on this frame asks for a slot again */
+  const woken = useSyncExternalStore(subscribeWokenMounts, () => wokenMounts().has(frameId))
   /* On desktop, keep up to MAX_DESKTOP_LIVE_MOUNTS frames live continuously across Select/Unselect and V <-> H
      switches without EVER unmounting the iframe (no flicker, no animation reset, no Pause loss, no 16-frame boot spike).
      On constrained iOS WebKit, keep the strict OOM cap (live only for the selected frame in Hand/Interact mode). */
   const desktopLiveGranted = useDesktopLiveSlot(
     cacheKey,
-    register && !isHidden && !constrainedWebKit && (onStage || selected),
-    selected,
+    /* culling already keeps only the nearest mounts: one off the stage keeps its live page, paused (offStage above),
+       so nothing re-boots when it comes back (RC-290) */
+    register && !isHidden && !constrainedWebKit,
+    selected || woken,
   )
+  /* on desktop the live-slot budget is the only way to a live page, for a selected frame too (RC-290) */
   const keepLiveIframe =
     !register ||
     desktopLiveGranted ||
-    (constrainedWebKit && interact && selected) ||
-    (selected && allowSelectedIframe) ||
-    (!backdropUrl && coldSlotGranted)
+    (constrainedWebKit &&
+      ((interact && selected) || (selected && allowSelectedIframe) || (!backdropUrl && coldSlotGranted)))
 
   /* Retry host:requestTree shortly after mount boot if nodes are still empty (e.g. after switching canvases/tabs
      when Wasm finishes booting after iframe.onLoad), so Layers never gets stuck showing "empty frame". */
@@ -1328,13 +1420,19 @@ export function NeutralMountFrame({
   }, [register, selected, selectedNodeId, keepLiveIframe, ready, interact, frameId])
   const iframeElRef = useRef<HTMLIFrameElement | null>(null)
   useMountBuildRefresh(frameId, url, register, iframeElRef)
+  useMountDprReload(frameId, url, register, iframeElRef)
   /* the iframe loaded a JSON/plain-text error body instead of a page: show the card, never that body */
-  const { failed: notPublished, latch: latchPreviewError } = usePreviewError(
+  const { why: previewError, latch: latchPreviewError } = usePreviewError(
     url,
     rev,
     buildId,
     register && (url.startsWith('/') || mountMetaUrl(url) !== null),
   )
+  /* RC-290: a frame with no build says so wherever it is culled, and culling stops booting it for a picture */
+  useEffect(() => {
+    if (register && previewError) markMountMissing(frameId, previewError)
+  }, [register, previewError, frameId])
+  const markTimeout = useCallback(() => markMountMissing(frameId, 'timeout'), [frameId])
   const ref = useCallback(
     (el: HTMLIFrameElement | null) => {
       if (iframeElRef.current && iframeElRef.current !== el) {
@@ -1475,7 +1573,7 @@ export function NeutralMountFrame({
             style={{ width, height }}
           />
         )}
-        {keepLiveIframe && !notPublished && (
+        {keepLiveIframe && !previewError && (
           <div
             data-testid="mount-crop-wrapper"
             style={
@@ -1558,12 +1656,13 @@ export function NeutralMountFrame({
             }}
           />
         ))}
-      {notPublished && <MountNotPublished url={url} />}
-      {register && !backdropUrl && !notPublished && (
+      {previewError && <MountPreviewError url={url} why={previewError} />}
+      {register && !backdropUrl && !previewError && (
         <MountLoading
           ready={ready}
           running={keepLiveIframe}
           loadKey={`${url}|${rev}`}
+          onFailed={markTimeout}
           onRetry={() =>
             useStore.getState().patchMountFrame(frameId, {
               reloadNonce: (useStore.getState().mountFrames[frameId]?.reloadNonce ?? 0) + 1,
@@ -1573,31 +1672,6 @@ export function NeutralMountFrame({
       )}
     </>
   )
-}
-
-/** The mount's badge icon: sanitized path data drawn as inline SVG, with its label as the tooltip. */
-export function MountBadgeIcon({ badge, size = 12 }: { badge: MountBadge; size?: number }) {
-  return (
-    <span
-      data-testid="mount-badge"
-      title={badge.label}
-      aria-label={badge.label}
-      role="img"
-      className="inline-flex shrink-0 items-center text-ink-faint"
-    >
-      <svg width={size} height={size} viewBox={badge.viewBox} aria-hidden="true">
-        {badge.paths.map((p, i) => (
-          <path key={i} d={p.d} fill={p.fill ?? 'currentColor'} stroke={p.stroke ?? 'none'} />
-        ))}
-      </svg>
-    </span>
-  )
-}
-
-/** The badge of a mounted frame, or nothing. */
-export function MountFrameBadge({ frameId, size }: { frameId: string; size?: number }) {
-  const badge = useStore((s) => s.mountFrames[frameId]?.badge ?? null)
-  return badge ? <MountBadgeIcon badge={badge} size={size} /> : null
 }
 
 export { MountControlBar } from './MountControlBar'
@@ -1782,6 +1856,7 @@ export function MountOverlay({ frameId }: { frameId: string }) {
   const interact = useStore((s) => s.tool === 'hand' && !s.panMode && !s.following)
   const layerHover = useStore((s) => (s.hoveredLayer?.frameId === frameId ? s.hoveredLayer.selector : null))
   const modHeld = useModKeyHeld()
+  const wiring = useWiring(frameId, st?.selectedId ?? null)
   if (!st || interact) return null
   /* Clear selection box & rulers immediately whenever this frame loses focus.
      Resolve live node bounds from st.nodes first so animated elements update bounding boxes & rulers continuously. */
@@ -1834,6 +1909,14 @@ export function MountOverlay({ frameId }: { frameId: string }) {
           >
             {Math.round(selected.bounds.width)} × {Math.round(selected.bounds.height)}
           </span>
+          {selected.wiredStatus === 'unwired' && wiring.status !== 'wired' && (
+            <span
+              data-testid="mount-unwired-badge"
+              className="absolute left-0 bottom-full whitespace-nowrap rounded-tag bg-warning px-1 py-px text-micro font-medium leading-none text-warning-ink"
+            >
+              ⚠ Unwired — Preview only
+            </span>
+          )}
         </div>
       )}
       {st.inlineEdit && inlineNode && (

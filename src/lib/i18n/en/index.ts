@@ -1,4 +1,5 @@
 import { common } from './common'
+import { changelog } from './changelog'
 import { settings } from './settings'
 import { shell } from './shell'
 import { home } from './home'
@@ -10,6 +11,7 @@ import { agentKeys } from './agentKeys'
 import { webhooks } from './webhooks'
 import { fonts } from './fonts'
 import { agents } from './agents'
+import { skills } from './skills'
 import { models } from './models'
 import { canvas } from './canvas'
 import { stage } from './stage'
@@ -39,6 +41,7 @@ export const en = {
   webhooks,
   fonts,
   agents,
+  skills,
   models,
   canvas,
   stage,
@@ -47,6 +50,7 @@ export const en = {
   automations,
   workspace,
   community,
+  changelog,
   admin,
   ui,
   components,

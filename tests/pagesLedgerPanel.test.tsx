@@ -73,7 +73,12 @@ const click = async (el: Element) => {
 const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
 const item = (label: string) => {
   const el = items().find((candidate) => candidate.textContent?.startsWith(label))
-  if (!el) throw new Error(`menu item ${label} not rendered: ${items().map((i) => i.textContent)}`)
+  if (!el)
+    throw new Error(
+      `menu item ${label} not rendered: ${items()
+        .map((i) => i.textContent)
+        .join(', ')}`,
+    )
   return el
 }
 const isDisabled = (el: HTMLElement) => el.hasAttribute('data-disabled') || el.getAttribute('aria-disabled') === 'true'
@@ -118,7 +123,7 @@ beforeEach(() => {
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
-  act(() => root.render(<PagesPanel />))
+  act(() => root.render(<PagesPanel canvasId="c1" />))
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -254,7 +259,8 @@ describe('A5 drag and Move selection', () => {
     } as unknown as Canvas['frames'][number]
     act(() => {
       useStore.getState().setCanvas(canvasWith(PAGES, [frame]))
-      useStore.setState({ selectedIds: ['f1'], selectedId: 'f1' })
+      /* on the frame's own page: the list leaves out the open page, so this does not hang on what an earlier test opened */
+      useStore.setState({ selectedIds: ['f1'], selectedId: 'f1', activePageId: 'flows' })
     })
     const trigger = container.querySelector<HTMLElement>('[role="combobox"]')!
     act(() => trigger.focus())

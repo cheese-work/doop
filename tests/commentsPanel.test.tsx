@@ -65,3 +65,122 @@ it.each(['frame', 'canvas'])('reads resolved %s replies in chronological order',
   expect(replies[1]?.textContent).toContain('Bob')
   expect(container.querySelector('input')).toBeNull()
 })
+
+it('picks a person to @mention from the reply field and highlights mentions', async () => {
+  const { api } = await import('../src/lib/api')
+  vi.spyOn(api, 'canvasPeople').mockResolvedValue([
+    { id: 'u1', name: 'Ada Lovelace' },
+    { id: 'u2', name: 'Bob' },
+  ])
+  useStore.setState({
+    canvas: {
+      id: 'c2',
+      pages: [{ id: 'p', name: 'Page' }],
+      frames: [{ id: 'f', pageId: 'p', name: 'Hero' }],
+    } as Canvas,
+    activePageId: 'p',
+    comments: [{ id: 'k', canvasId: 'c2', frameId: 'f', from: 'Bob', text: 'Ping @Ada Lovelace', at: 1, snippet: '' }],
+  })
+  await act(async () => root.render(<CommentsPanel />))
+  const mention = [...container.querySelectorAll('span.text-brand')].map((el) => el.textContent)
+  expect(mention).toContain('@Ada Lovelace')
+
+  const input = container.querySelector('input')!
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  act(() => {
+    input.focus()
+    setValue.call(input, 'thanks @ad')
+    input.setSelectionRange(10, 10)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const options = [...container.querySelectorAll('[role="option"]')].map((el) => el.textContent)
+  expect(options[0]).toContain('Ada Lovelace')
+  expect(options.some((o) => o?.includes('Bob'))).toBe(false)
+  act(() => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  })
+  expect(input.value).toBe('thanks @Ada Lovelace ')
+  expect(container.querySelector('[role="listbox"]')).toBeNull()
+})
+
+it('offers a comment-only visitor people, not agents, and closes the list on blur', async () => {
+  const { api } = await import('../src/lib/api')
+  vi.spyOn(api, 'canvasPeople').mockResolvedValue([{ id: 'u1', name: 'Dora' }])
+  useStore.setState({
+    canvas: {
+      id: 'c3',
+      role: 'comment',
+      pages: [{ id: 'p', name: 'Page' }],
+      frames: [{ id: 'f', pageId: 'p', name: 'Hero' }],
+    } as Canvas,
+    activePageId: 'p',
+    comments: [{ id: 'k', canvasId: 'c3', frameId: 'f', from: 'Bob', text: 'Hi', at: 1, snippet: '' }],
+  })
+  await act(async () => root.render(<CommentsPanel />))
+  const input = container.querySelector('input')!
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  act(() => {
+    input.focus()
+    setValue.call(input, '@d')
+    input.setSelectionRange(2, 2)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const options = [...container.querySelectorAll('[role="option"]')].map((el) => el.textContent)
+  expect(options).toEqual(['DODora'])
+  expect(input.getAttribute('aria-activedescendant')).toBeTruthy()
+  act(() => input.blur())
+  expect(container.querySelector('[role="listbox"]')).toBeNull()
+})
+
+it('sends only the latest pick of a shared name, and forgets picks once the reply is sent', async () => {
+  const { api } = await import('../src/lib/api')
+  vi.spyOn(api, 'canvasPeople').mockResolvedValue([
+    { id: 's1', name: 'Sam' },
+    { id: 's2', name: 'Sam' },
+  ])
+  const reply = vi.spyOn(api, 'replyComment').mockResolvedValue(undefined as never)
+  useStore.setState({
+    canvas: {
+      id: 'c4',
+      pages: [{ id: 'p', name: 'Page' }],
+      frames: [{ id: 'f', pageId: 'p', name: 'Hero' }],
+    } as Canvas,
+    activePageId: 'p',
+    comments: [{ id: 'k', canvasId: 'c4', frameId: 'f', from: 'Bob', text: 'Hi', at: 1, snippet: '' }],
+  })
+  await act(async () => root.render(<CommentsPanel />))
+  const input = container.querySelector('input')!
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  const type = (text: string) =>
+    act(() => {
+      input.focus()
+      setValue.call(input, text)
+      input.setSelectionRange(text.length, text.length)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  const key = (k: string) =>
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }))
+    })
+  /* a pick puts the caret back on the next animation frame */
+  const nextFrame = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+
+  type('@sa')
+  key('Enter') // the first Sam
+  await nextFrame()
+  type('@sa')
+  key('ArrowDown')
+  key('Enter') // the second Sam, in place of the first
+  await nextFrame()
+  expect(input.value).toBe('@Sam ')
+  key('Enter')
+  expect(reply).toHaveBeenLastCalledWith('k', expect.any(String), ['s2'])
+  /* the mocked reply answers at once: let it finish, so the field (disabled while sending) takes input again */
+  await act(async () => {})
+  expect(input.disabled).toBe(false)
+
+  type('@Sam again')
+  key('Enter')
+  expect(reply).toHaveBeenLastCalledWith('k', expect.any(String), [])
+  await act(async () => {})
+})

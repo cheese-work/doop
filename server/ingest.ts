@@ -6,9 +6,12 @@ import { db } from './db/index.ts'
 import { syncEdges, syncKeys, syncLinks } from './db/schema.ts'
 import { FrameLockedError, store } from './store.ts'
 import { PageFinishedError } from './pageState.ts'
+import { sourceHtml } from './frameCompose.ts'
 import * as actions from './actions.ts'
+import { runImportWrite } from './canvasWrites.ts'
 import type { Frame } from '../shared/types.ts'
 import { MAX_FRAME_HTML_BYTES } from './limits.ts'
+import { placeInHead } from '../shared/htmlSlots.ts'
 
 /**
  * Design sync: a PostHog-style snippet (public/doop-sync.js) embedded in an
@@ -93,7 +96,7 @@ const SYNC_PAGE_META = 'doop-sync-page'
 /** Which key/page a synced frame belongs to: `<keyId>/<page>` or undefined.
  *  The marker carries the key's public id, never its secret — frame HTML is
  *  readable by everyone on the canvas. */
-export function syncFrameMarker(html: string): string | undefined {
+function syncFrameMarker(html: string): string | undefined {
   const encoded = html.match(
     new RegExp(`<meta\\s+name=["']${SYNC_PAGE_META}["']\\s+content=["']([^"']+)["']`, 'i'),
   )?.[1]
@@ -138,9 +141,7 @@ export function wrapSnapshotHtml(html: string, marker: string, baseUrl: string |
     `<meta name="${SYNC_PAGE_META}" content="${encodeURIComponent(marker)}">` +
     `<meta http-equiv="Content-Security-Policy" content="${SNAPSHOT_CSP}">` +
     (baseUrl ? `<base href="${escapeAttr(baseUrl)}">` : '')
-  const headMatch = out.match(/<head[^>]*>/i)
-  if (headMatch) out = out.replace(headMatch[0], headMatch[0] + inject)
-  else out = inject + out
+  out = placeInHead(out, inject)
   if (!/^\s*<!doctype/i.test(out)) out = '<!doctype html>\n' + out
   return out
 }
@@ -349,7 +350,9 @@ export async function handleIngest(req: express.Request, res: express.Response) 
       res.set('X-Doop-Synced', '1')
       return res.json({ ok: true, frameId: existing.id, frozen: true })
     }
-    if (existing.html === wrapped) {
+    /* by source: what the canvas supplies to the frame (token values, under the older
+       storage form) is not the app's content */
+    if (sourceHtml(canvas.id, existing.html) === sourceHtml(canvas.id, wrapped)) {
       /* content matches, but this capture may still carry fresher hotspots —
          e.g. the first upload from a snippet version that reports links */
       await saveLinks(key.id, page, links)
@@ -363,7 +366,12 @@ export async function handleIngest(req: express.Request, res: express.Response) 
     pageLastWrite.set(marker, Date.now())
     /* geometry the user may have arranged stays; content and height track the app */
     try {
-      actions.updateFrame(existing.id, { html: wrapped, name: title.slice(0, 80), height }, actor)
+      await runImportWrite('design sync', canvas.id, {
+        type: 'write-frame',
+        frameId: existing.id,
+        patch: { html: wrapped, name: title.slice(0, 80), height },
+        actor,
+      })
     } catch (e) {
       /* a locked screen keeps the design it has: the sync skips it; so does a Finished page */
       if (e instanceof PageFinishedError) return res.json({ ok: true, frameId: existing.id, finished: true })
@@ -387,12 +395,12 @@ export async function handleIngest(req: express.Request, res: express.Response) 
     y = 120
   }
   pageLastWrite.set(marker, Date.now())
-  const frame = actions.createFrame(
-    canvas.id,
-    { name: title.slice(0, 80), x, y, width, height, html: wrapped },
+  const frame = await runImportWrite('design sync', canvas.id, {
+    type: 'create-frame',
+    input: { name: title.slice(0, 80), x, y, width, height, html: wrapped },
     actor,
-    { kind: 'new' },
-  )
+    origin: { kind: 'new' },
+  })
   if (!frame) return res.status(410).json({ error: 'canvas vanished mid-sync' })
   await saveLinks(key.id, page, links)
   res.json({ ok: true, frameId: frame.id, created: true })

@@ -10,9 +10,12 @@ import {
   type ReactNode,
 } from 'react'
 import { mountDraftKey, mountSourceKey, useMountDrafts } from '../lib/mountDrafts'
+import { cancelSourceApply } from '../lib/mountLiveApply'
 import { restoreMountInspectorScroll, saveMountInspectorScroll, syncCodeScroll } from '../lib/mountInspectorView'
 import {
   applyMountSource,
+  holdMountSource,
+  queueMountSource,
   findMountNode,
   isOwnershipRefusal,
   mountEditRefusal,
@@ -43,24 +46,15 @@ import { cn } from '@/lib/utils'
 import { MAX_HIGHLIGHT_CHARS, isKotlinLanguage, tokenizeKotlin } from '../lib/codeSyntax'
 import { LayerKindIcon } from './LayerKindIcon'
 import { MountComponentDrillIn } from './MountComponents'
+import { MountStackRow } from './MountStackRow'
 import { popOutMountComponent } from '../lib/mountComponents'
+import { MountLibrary, MountUnwiredBanner } from './MountLibrary'
 import { PanelBody, PanelClose, PanelHeader, PanelTab, PanelTabPanel, PanelTabs, PanelTabsRoot } from './ui/panel'
 import { Input } from './ui/input'
 import { NumberField, PropertyScrubContext, SelectField } from './ui/property-field'
 import { Button } from './ui/button'
 import { Textarea } from './ui/textarea'
-import {
-  ArrowDownIcon,
-  ArrowUpIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  EyeClosedIcon,
-  EyeIcon,
-  HistoryIcon,
-  LockIcon,
-  PlusIcon,
-  XIcon,
-} from './ui/icons'
+import { ChevronDownIcon, ChevronRightIcon, HistoryIcon, LockIcon, PlusIcon } from './ui/icons'
 import * as Popover from '@radix-ui/react-popover'
 import Color from 'colorjs.io'
 
@@ -510,6 +504,8 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   const diff = useStore((s) => s.mountFrames[frameId]?.sourceDiff ?? null)
   /* RC-199: a view-only visitor reads the code; only an editor may draft or apply it */
   const viewOnly = useStore((s) => !canEditOpenCanvas(s))
+  const liveFile = useStore((s) => s.mountFrames[frameId]?.sourceLive ?? null)
+  const composing = useRef(false)
   const draft = useMountDrafts((s) => (source ? s.sources[mountSourceKey(frameId, source.filePath)] : undefined))
   const area = useRef<HTMLTextAreaElement>(null)
   const gutterInner = useRef<HTMLDivElement>(null)
@@ -538,22 +534,27 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
     setSeenScope(caretScope)
     setCursor(null)
   }
-  const [collapsedDiff, setCollapsedDiff] = useState<string | null>(null)
+  /* stays shut while live edits bring one diff after another */
+  const [diffShut, setDiffShut] = useState(false)
   /* the file and digest the open Reset confirmation is about; Confirm acts only while both still match and the visitor can edit */
   const [confirmReset, setConfirmReset] = useState<{ filePath: string; sha256: string } | null>(null)
   const cursorLine = cursor?.key === anchorKey ? cursor.line : null
-  const diffOpen = diff !== null && collapsedDiff !== diff
+  const diffOpen = diff !== null && !diffShut
 
   useEffect(() => {
     if (!source) requestMountSource(frameId, selectedId ? { nodeId: selectedId } : {})
   }, [frameId, selectedId, source])
 
   useEffect(() => {
-    if (line && area.current) {
+    /* not under the person's caret: a live apply brings the range back while they type */
+    if (line && area.current && document.activeElement !== area.current) {
       area.current.scrollTop = Math.max(0, (line - 3) * CODE_LINE_HEIGHT)
       syncCodeLayers(area.current, gutterInner.current, highlightTrack.current, codeLayer.current)
     }
   }, [line, source?.filePath])
+
+  /* another file or frame: nothing typed in the one left behind is sent later by itself */
+  useEffect(() => () => cancelSourceApply(frameId), [frameId, source?.filePath])
 
   /* a syntax layer that mounts after a scroll starts where the textarea already is */
   useEffect(() => {
@@ -680,12 +681,21 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
             onChange={(e) => {
               useMountDrafts.getState().setSourceDraft(frameId, source.filePath, e.target.value)
               syncCursor(e.currentTarget)
+              if (!composing.current) queueMountSource(frameId)
+            }}
+            onCompositionStart={() => {
+              composing.current = true
+              holdMountSource(frameId)
+            }}
+            onCompositionEnd={() => {
+              composing.current = false
+              queueMountSource(frameId)
             }}
             onClick={(e) => syncCursor(e.currentTarget)}
             onKeyUp={(e) => syncCursor(e.currentTarget)}
             onSelect={(e) => syncCursor(e.currentTarget)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape') {
+              if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
                 e.stopPropagation()
                 useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
               }
@@ -702,15 +712,19 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
         </div>
       </div>
       <div className="mt-1.5 flex items-center gap-1.5">
-        <Button
-          data-testid="mount-source-apply"
-          variant="brand"
-          size="pill"
-          disabled={locked || !dirty || status === 'applying'}
-          onClick={() => applyMountSource(frameId, shown)}
-        >
-          Apply
-        </Button>
+        {/* typed edits send themselves: this is for a draft nobody typed here, or a retry. A view-only visitor sees it off (RC-199) */}
+        {!source.readOnly &&
+          (viewOnly || (dirty && status !== 'applying' && (status === 'error' || liveFile !== source.filePath))) && (
+            <Button
+              data-testid="mount-source-apply"
+              variant="brand"
+              size="pill"
+              disabled={viewOnly}
+              onClick={() => applyMountSource(frameId, shown)}
+            >
+              Apply
+            </Button>
+          )}
         <Button
           data-testid="mount-source-reset"
           variant="bare"
@@ -790,7 +804,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
             size="inline"
             data-testid="mount-source-diff-toggle"
             aria-expanded={diffOpen}
-            onClick={() => setCollapsedDiff((prev) => (prev === diff ? null : diff))}
+            onClick={() => setDiffShut((shut) => !shut)}
             className="flex w-full items-center justify-between px-2 py-1 text-left text-caption font-medium text-ink-soft hover:text-ink"
           >
             <span>Diff</span>
@@ -823,18 +837,6 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
       )}
     </div>
   )
-}
-
-const UNKEYED_SINGLE_STACK_ARGS = new Set(['value', 'all', 'size', 'shape', 'alignment', 'color', 'brush'])
-
-function formatStackArgs(name: string, args: Record<string, unknown>): string {
-  const entries = Object.entries(args)
-  if (entries.length === 0) return ''
-  if (entries.length === 1) {
-    const [k, v] = entries[0]!
-    if (k === name || UNKEYED_SINGLE_STACK_ARGS.has(k)) return `(${String(v)})`
-  }
-  return `(${entries.map(([k, v]) => `${k}=${String(v)}`).join(', ')})`
 }
 
 function StackSection({
@@ -949,114 +951,43 @@ function StackSection({
         <>
           <div className="flex flex-col gap-1">
             {items.map((item, index) => (
-              <div
-                key={item.id}
-                data-testid={`mount-stack-item-${item.id}`}
-                draggable={canReorder && item.editable}
-                onDragStart={(event) => {
-                  if (!canReorder) return
-                  setDraggedId(item.id)
-                  event.dataTransfer.effectAllowed = 'move'
-                  event.dataTransfer.setData('text/plain', item.id)
+              <MountStackRow
+                key={`${node.id}:${item.id}`}
+                item={item}
+                position={index + 1}
+                canDrag={canReorder && item.editable}
+                dragged={draggedId === item.id}
+                dragHandlers={{
+                  onDragStart: (event) => {
+                    if (!canReorder) return
+                    setDraggedId(item.id)
+                    event.dataTransfer.effectAllowed = 'move'
+                    event.dataTransfer.setData('text/plain', item.id)
+                  },
+                  onDragEnd: () => setDraggedId(null),
+                  onDragOver: (event) => {
+                    if (canReorder && item.editable && draggedId && draggedId !== item.id) event.preventDefault()
+                  },
+                  onDrop: (event) => {
+                    if (!canReorder) return
+                    event.preventDefault()
+                    const sourceId = draggedId || event.dataTransfer.getData('text/plain')
+                    const from = items.findIndex((candidate) => candidate.id === sourceId)
+                    if (from >= 0 && from !== index) ordered(from, index)
+                    setDraggedId(null)
+                  },
                 }}
-                onDragEnd={() => setDraggedId(null)}
-                onDragOver={(event) => {
-                  if (canReorder && item.editable && draggedId && draggedId !== item.id) event.preventDefault()
-                }}
-                onDrop={(event) => {
-                  if (!canReorder) return
-                  event.preventDefault()
-                  const sourceId = draggedId || event.dataTransfer.getData('text/plain')
-                  const from = items.findIndex((candidate) => candidate.id === sourceId)
-                  if (from >= 0 && from !== index) ordered(from, index)
-                  setDraggedId(null)
-                }}
-                className={`flex min-w-0 items-center gap-1 rounded-control border border-line-soft bg-sub px-1.5 py-1 ${draggedId === item.id ? 'opacity-50' : ''}`}
-              >
-                <span
-                  aria-hidden="true"
-                  className={
-                    canReorder && item.editable
-                      ? 'cursor-grab select-none px-1 text-ink-faint'
-                      : 'select-none px-1 text-micro tabular-nums text-ink-faint'
-                  }
-                >
-                  {canReorder && item.editable ? '⠿' : `${index + 1}.`}
-                </span>
-                {item.preview && (
-                  /* the live dot the Design values wear for a preview override: the chip keeps its width for the call */
-                  <span
-                    data-testid={`mount-stack-preview-${item.id}`}
-                    role="img"
-                    aria-label="Preview"
-                    title="Added in the preview only: the Kotlin source is unchanged"
-                    className="size-1.5 flex-none rounded-full bg-brand"
-                  />
-                )}
-                <span
-                  data-testid={`mount-stack-chip-${item.id}`}
-                  className={`min-w-0 flex-1 break-words text-caption ${item.enabled ? 'text-ink' : 'text-ink-faint line-through'}`}
-                  title={item.sourceRef ?? `${item.name}${formatStackArgs(item.name, item.args)}`}
-                >
-                  {item.name}
-                  {formatStackArgs(item.name, item.args)}
-                </span>
-                {item.category === 'custom' && (
-                  <span
-                    data-testid={`mount-stack-custom-${item.id}`}
-                    title={item.sourceRef ? `Source: ${item.sourceRef}` : 'Project item'}
-                    className="flex-none rounded-tag bg-brand/10 px-1 py-0.5 text-micro leading-none text-brand"
-                  >
-                    Custom
-                  </span>
-                )}
-
-                <Button
-                  data-testid={`mount-stack-move-up-${item.id}`}
-                  variant="bare"
-                  size="icon-sm"
-                  aria-label={`Move ${item.name} up`}
-                  title="Move up"
-                  disabled={!movable(index, index - 1)}
-                  onClick={() => ordered(index, index - 1)}
-                >
-                  <ArrowUpIcon size={12} />
-                </Button>
-                <Button
-                  data-testid={`mount-stack-move-down-${item.id}`}
-                  variant="bare"
-                  size="icon-sm"
-                  aria-label={`Move ${item.name} down`}
-                  title="Move down"
-                  disabled={!movable(index, index + 1)}
-                  onClick={() => ordered(index, index + 1)}
-                >
-                  <ArrowDownIcon size={12} />
-                </Button>
-                <Button
-                  data-testid={`mount-stack-toggle-${item.id}`}
-                  variant="bare"
-                  size="icon-sm"
-                  aria-label={`${item.enabled ? 'Disable' : 'Enable'} ${item.name}`}
-                  aria-pressed={item.enabled}
-                  title={item.enabled ? 'Disable' : 'Enable'}
-                  disabled={readOnly || !item.editable}
-                  onClick={() => toggleMountStackItem(frameId, node.id, item.id, !item.enabled)}
-                >
-                  {item.enabled ? <EyeIcon size={12} /> : <EyeClosedIcon size={12} />}
-                </Button>
-                <Button
-                  data-testid={`mount-stack-remove-${item.id}`}
-                  variant="bare"
-                  size="icon-sm"
-                  aria-label={`Remove ${item.name}`}
-                  title="Remove"
-                  disabled={readOnly || !item.editable}
-                  onClick={() => removeMountStackItem(frameId, node.id, item.id)}
-                >
-                  <XIcon size={12} />
-                </Button>
-              </div>
+                actions={
+                  readOnly || !item.editable
+                    ? undefined
+                    : {
+                        onMoveUp: movable(index, index - 1) ? () => ordered(index, index - 1) : undefined,
+                        onMoveDown: movable(index, index + 1) ? () => ordered(index, index + 1) : undefined,
+                        onToggle: () => toggleMountStackItem(frameId, node.id, item.id, !item.enabled),
+                        onRemove: () => removeMountStackItem(frameId, node.id, item.id),
+                      }
+                }
+              />
             ))}
             {items.length === 0 && <div className="py-1 text-caption text-ink-faint">No items</div>}
           </div>
@@ -1519,6 +1450,10 @@ function Body({
   )
 }
 
+/** The person moving the pane themselves, which ends holding a restored place. `focusin` covers a Tab from
+ *  outside the pane: its keydown never reaches the pane, but the browser scrolls the focused control into view. */
+const TAKE_SCROLL_EVENTS = ['wheel', 'pointerdown', 'keydown', 'touchstart', 'focusin'] as const
+
 /** Preserves vertical + horizontal scroll for an active Inspector tab pane across switches and reopen. */
 export function MountScrollScope({
   scrollKey,
@@ -1530,20 +1465,37 @@ export function MountScrollScope({
   children: ReactNode
 }) {
   const ref = useRef<HTMLDivElement>(null)
-  useLayoutEffect(
-    () => restoreMountInspectorScroll(ref.current, scrollKey, targetSelector),
-    [scrollKey, targetSelector],
-  )
+  useLayoutEffect(() => {
+    restoreMountInspectorScroll(ref.current, scrollKey, targetSelector)
+  }, [scrollKey, targetSelector])
   useEffect(() => {
     const root = ref.current
     if (!root || !scrollKey) return
-    restoreMountInspectorScroll(root, scrollKey, targetSelector)
+    const place = restoreMountInspectorScroll(root, scrollKey, targetSelector)
+    /* RC-300: the panel animates its width when the tab changes (Code is wider than Design), so the pane
+       reflows after the restore and scroll anchoring moves it. Until the person takes the scroll, every
+       resize of the pane puts the restored place back. */
+    const pane = place ? root.querySelector<HTMLElement>(targetSelector) : null
+    const hold =
+      pane && place
+        ? new ResizeObserver(() => {
+            pane.scrollTop = place.top
+            pane.scrollLeft = place.left
+          })
+        : null
+    if (pane) hold?.observe(pane)
+    const letGo = () => hold?.disconnect()
     const onScroll = (event: Event) => {
       const el = event.target as HTMLElement | null
       if (el?.matches?.(targetSelector)) saveMountInspectorScroll(scrollKey, el.scrollTop, el.scrollLeft)
     }
     root.addEventListener('scroll', onScroll, true)
-    return () => root.removeEventListener('scroll', onScroll, true)
+    for (const type of TAKE_SCROLL_EVENTS) root.addEventListener(type, letGo, { capture: true, passive: true })
+    return () => {
+      hold?.disconnect()
+      root.removeEventListener('scroll', onScroll, true)
+      for (const type of TAKE_SCROLL_EVENTS) root.removeEventListener(type, letGo, { capture: true })
+    }
   }, [scrollKey, targetSelector])
   return (
     <div ref={ref} className="flex min-h-0 flex-1 flex-col">
@@ -1615,6 +1567,7 @@ export function MountInspector({
           </div>
         </div>
         <MountComponentDrillIn frameId={frameId} />
+        <MountUnwiredBanner frameId={frameId} nodeId={nodeId} />
         <PanelTabPanel value="design">
           <MountScrollScope scrollKey={`${frameId}:${nodeId}|design`} targetSelector='[data-slot="panel-body"]'>
             <PanelBody>
@@ -1640,6 +1593,7 @@ export function MountInspector({
             </PanelBody>
           </MountScrollScope>
         </PanelTabPanel>
+        <MountLibrary frameId={frameId} />
       </PanelTabsRoot>
     </div>
   )

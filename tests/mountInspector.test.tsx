@@ -104,6 +104,21 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     })
   }
 
+  const menuItem = (id: string, action: string) =>
+    document.querySelector<HTMLElement>(`[data-testid="mount-stack-${action}-${id}"]`)
+
+  async function openActions(id: string) {
+    const trigger = container.querySelector(`[data-testid="mount-stack-actions-${id}"]`)
+    await act(async () => {
+      trigger!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
+  }
+
+  async function choose(id: string, action: 'move-up' | 'move-down' | 'toggle' | 'remove') {
+    await openActions(id)
+    await act(async () => menuItem(id, action)!.click())
+  }
+
   it('requires explicit shared edit opt-in and can lock again', async () => {
     const shared = makeNode({ ownership: 'SHARED_COMPONENT', usedInCount: 4 })
     useStore.getState().patchMountFrame('f1', { nodes: [shared], selectedNode: shared })
@@ -165,7 +180,7 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
       'second edited',
     )
 
-    /* Apply source and receive mount:sourceApplied with diff -> collapsible Diff preview renders */
+    /* A draft nobody typed here waits for Apply; mount:sourceApplied with diff -> collapsible Diff preview renders */
     click(container.querySelector('[data-testid="mount-source-apply"]'))
     const reqId = post.mock.calls.at(-1)![0].reqId as string
     await act(async () => {
@@ -424,15 +439,15 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     })
 
     expect(container.querySelector('[data-testid="mount-stack-section"]')?.textContent).toContain('Modifiers')
-    expect(container.querySelector('[data-testid="mount-stack-chip-stack-1"]')?.textContent).toContain('Spacing(8)')
+    expect(container.querySelector('[data-testid="mount-stack-chip-stack-1"]')?.textContent).toBe('Spacing 8')
     expect(container.querySelector('[data-testid="mount-stack-custom-stack-1"]')).toBeNull()
 
-    click(container.querySelector('[data-testid="mount-stack-move-down-stack-1"]'))
+    await choose('stack-1', 'move-down')
     expect(post.mock.calls.at(-1)![0]).toMatchObject({
       type: 'host:reorderStack',
       itemIds: ['stack-2', 'stack-1'],
     })
-    click(container.querySelector('[data-testid="mount-stack-toggle-stack-1"]'))
+    await choose('stack-1', 'toggle')
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:toggleStackItem', enabled: false })
 
     click(container.querySelector('[data-testid="mount-stack-add"]'))
@@ -447,7 +462,7 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:addStackItem', catalogId: 'custom-shadow' })
     expect(useStore.getState().selectedElement).toBeNull()
 
-    click(container.querySelector('[data-testid="mount-stack-remove-stack-1"]'))
+    await choose('stack-1', 'remove')
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:removeStackItem', itemId: 'stack-1' })
   })
 
@@ -499,10 +514,11 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     expect(el('mount-stack-preview-p1')?.getAttribute('aria-label')).toBe('Preview')
     expect(el('mount-stack-preview-m0')).toBeNull()
     expect(el('mount-stack-refusal')?.textContent).toContain('padding is set in Kotlin')
-    expect(el('mount-stack-move-down-m0')!.disabled).toBe(true)
-    expect(el('mount-stack-move-up-p1')!.disabled).toBe(true)
-    expect(el('mount-stack-toggle-m0')!.disabled).toBe(true)
-    click(el('mount-stack-move-down-p1'))
+    /* an authored item offers no action; p1 cannot move above it */
+    expect(el('mount-stack-actions-m0')).toBeNull()
+    await openActions('p1')
+    expect(menuItem('p1', 'move-up')!.hasAttribute('data-disabled')).toBe(true)
+    await act(async () => menuItem('p1', 'move-down')!.click())
     expect(post.mock.calls.at(-1)![0]).toMatchObject({ type: 'host:reorderStack', itemIds: ['m0', 'p2', 'p1'] })
 
     const canvas = useStore.getState().canvas
@@ -510,8 +526,7 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     try {
       await paint()
       expect(el('mount-stack-add')!.disabled).toBe(true)
-      for (const id of ['toggle-p1', 'remove-p1', 'move-down-p1', 'move-up-p2'])
-        expect(el(`mount-stack-${id}`)!.disabled).toBe(true)
+      for (const id of ['p1', 'p2']) expect(el(`mount-stack-actions-${id}`)).toBeNull()
     } finally {
       useStore.setState({ canvas })
     }
@@ -554,7 +569,7 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     }
     const el = (id: string) => container.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)
     await paint(makeNode({ stack: [p1], stackCode: 'Modifier.padding(16.dp)', stackUndo: 2 }))
-    expect(el('mount-stack-chip-p1')?.textContent).toBe('padding(16.dp)')
+    expect(el('mount-stack-chip-p1')?.textContent).toBe('padding 16.dp')
     const code = el('mount-stack-code')!
     expect(code.textContent).toBe('Modifier.padding(16.dp)')
     expect(code.tagName).toBe('PRE')
@@ -614,10 +629,21 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
       new PointerEvent(type, { pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, clientX, bubbles: true })
     const sets = () => post.mock.calls.map((c) => c[0]).filter((m) => m.type === 'host:setProp')
     const drag = (end: 'pointerup' | 'Escape') => {
-      act(() => label.dispatchEvent(pointer('pointerdown', 150)))
-      for (const x of [170, 190, 210]) act(() => label.dispatchEvent(pointer('pointermove', x)))
-      if (end === 'pointerup') act(() => label.dispatchEvent(pointer('pointerup', 210)))
-      else act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+      act(() => {
+        label.dispatchEvent(pointer('pointerdown', 150))
+      })
+      for (const x of [170, 190, 210])
+        act(() => {
+          label.dispatchEvent(pointer('pointermove', x))
+        })
+      if (end === 'pointerup')
+        act(() => {
+          label.dispatchEvent(pointer('pointerup', 210))
+        })
+      else
+        act(() => {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        })
     }
     post.mockClear()
     drag('pointerup')
@@ -637,7 +663,9 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '12')
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
     act(() => input.blur())
     expect(sets().length).toBeGreaterThan(0)
     expect(sets().every((m) => m.gesture === undefined)).toBe(true)
@@ -761,7 +789,8 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     expect(desktopLiveSlotCount()).toBe(MAX_DESKTOP_LIVE_MOUNTS)
     expect(grantedIds()).toHaveLength(MAX_DESKTOP_LIVE_MOUNTS)
     expect(container.querySelector('[data-testid="slot-k-1"]')?.getAttribute('data-granted')).toBe('false')
-    expect(container.querySelector('[data-testid="slot-k-13"]')?.getAttribute('data-granted')).toBe('true')
+    const last = thirteen.at(-1)
+    expect(container.querySelector(`[data-testid="slot-${last}"]`)?.getAttribute('data-granted')).toBe('true')
 
     /* Unmounting one active frame frees a slot so the evicted frame re-acquires cleanly without ping-pong. */
     await act(async () => {

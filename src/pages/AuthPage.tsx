@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { authClient } from '../lib/auth'
 import { authErrorCode, authErrorMessage } from '../lib/authError'
 import { BrandMark } from '../components/ui/brand-mark'
@@ -7,6 +7,8 @@ import { beginBrowserSignIn, supportsBrowserSignIn } from '../lib/desktop'
 import type { DesktopSignInProvider, ProviderRedirects } from '../lib/desktopAuth'
 import { safeRelativeTarget } from '../lib/safeTarget'
 import { CODEX_SETUP_PATH } from '../lib/codexConnection'
+import { EDITOR_CONNECT_PATH } from '../../shared/editorConnect'
+import { CLI_CONNECT_PATH } from '../../shared/cliConnect'
 import { signupLanding } from '../../shared/firstCanvas'
 import { isDesktopShell } from '../lib/shell'
 import { posthog } from '../lib/posthog'
@@ -17,8 +19,10 @@ import { ArrowRightIcon } from '../components/ui/icons'
 import { Input } from '../components/ui/input'
 import { Field } from '../components/ui/field'
 import { Callout } from '../components/ui/callout'
-import { useT, type PlainMessageKey } from '../lib/i18n'
+import { useT, type PlainMessageKey, type Translate } from '../lib/i18n'
+import { emailChangeAwaitsSignIn, landingMessage, readEmailChangeLanding } from '../lib/emailChange'
 import type { LoginPolicy } from '../../shared/instanceSettings'
+import { SIGN_IN_PATH, withoutSignInError } from '../../shared/signInPath'
 
 /* If login interrupted an MCP OAuth authorize redirect, send the browser
    back into the flow so the agent connection completes. */
@@ -45,7 +49,12 @@ async function accountExists(email: string): Promise<boolean> {
 }
 
 function interruptedTarget(): string | null {
-  if (location.pathname === '/oauth/consent' || location.pathname === CODEX_SETUP_PATH)
+  if (
+    location.pathname === '/oauth/consent' ||
+    location.pathname === CODEX_SETUP_PATH ||
+    location.pathname === EDITOR_CONNECT_PATH ||
+    location.pathname === CLI_CONNECT_PATH
+  )
     return location.pathname + location.search
   const params = new URLSearchParams(location.search)
   const target = safeRelativeTarget(params.get('redirect_to') || params.get('redirect_uri'))
@@ -86,6 +95,10 @@ interface ProviderStart extends ProviderRedirects {
 /* The providers' marks at the 18px their sign-in guidelines draw them, from the registry. */
 function MicrosoftMark() {
   return <BrandMark brand="microsoft" size={18} className="shrink-0" />
+}
+
+function GithubMark() {
+  return <BrandMark brand="github" size={18} className="shrink-0" />
 }
 
 function AppleMark() {
@@ -131,7 +144,9 @@ type SsoError = { text: string } | { key: PlainMessageKey }
 function ssoErrorFromUrl(): SsoError | null {
   const params = new URLSearchParams(location.search)
   const code = params.get('error')
-  if (!code) return null
+  /* an email-change link's error is its own, and stays for Settings to show
+     after sign-in (emailChangeLine) */
+  if (!code || readEmailChangeLanding(location.search)) return null
   if (code.startsWith(SIGNUP_RESTRICTED_PREFIX)) return { text: code.replaceAll('_', ' ') }
   const description = params.get('error_description')
   if (description) return { text: description }
@@ -164,6 +179,7 @@ interface OidcClientConfig extends LoginPolicy {
   displayName?: string
   google: boolean
   microsoft: boolean
+  github: boolean
   /** the browser "Sign in with Apple" (the iOS app's native one is appleNative, not shown here) */
   apple: boolean
 }
@@ -172,6 +188,7 @@ const UNCONFIGURED: OidcClientConfig = {
   enabled: false,
   google: false,
   microsoft: false,
+  github: false,
   apple: false,
   emailPasswordSignup: true,
   ssoAutoRedirect: false,
@@ -198,7 +215,14 @@ function useOidcConfig(): OidcClientConfig {
    not open one unasked. Read once, at mount: the error code is taken off
    the address bar right after it is shown, and the policy arrives later. */
 function cardWantedByUrl(): boolean {
-  return ssoErrorFromUrl() !== null || new URLSearchParams(location.search).has('manual')
+  return (
+    ssoErrorFromUrl() !== null ||
+    new URLSearchParams(location.search).has('manual') ||
+    /* an email-change link: its line must be read, and only a password
+       account changes its email, so the provider is not the way in */
+    readEmailChangeLanding(location.search) !== null ||
+    emailChangeAwaitsSignIn(location.search)
+  )
 }
 
 function shouldAutoRedirect(config: OidcClientConfig, cardWanted: boolean): boolean {
@@ -212,9 +236,25 @@ function shouldAutoRedirect(config: OidcClientConfig, cardWanted: boolean): bool
    gone before anyone read it. A page load (the sign-in landing) resets it. */
 let browserSignInNotice: string | null = null
 
+/* An email-change link opened signed out (server/emailChange.ts): the link
+   held until this sign-in, or, when it did not work, why. */
+function emailChangeLine(t: Translate): { text: string; failed: boolean } | null {
+  const landing = readEmailChangeLanding(location.search)
+  if (landing) {
+    const { key, failed } = landingMessage(landing)
+    return { text: t(key), failed }
+  }
+  if (emailChangeAwaitsSignIn(location.search)) return { text: t('account.emailChangeSignIn'), failed: false }
+  return null
+}
+
 /** `initialMode` opens the form on sign-up or sign-in, for a guest on a
  *  shared canvas who pressed one of the two (src/components/AccessBanner.tsx). */
-export function AuthPage({ initialMode }: { initialMode?: 'signin' | 'signup' } = {}) {
+export function AuthPage({
+  initialMode,
+  inSheet = false,
+}: { initialMode?: 'signin' | 'signup'; inSheet?: boolean } = {}) {
+  const Screen = inSheet ? Fragment : AuthScreen
   const t = useT()
   const oidc = useOidcConfig()
   /* better-auth lands password-reset links on /auth/reset?token=… */
@@ -223,13 +263,17 @@ export function AuthPage({ initialMode }: { initialMode?: 'signin' | 'signup' } 
   const [name, setNameField] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [emailChange] = useState(() => emailChangeLine(t))
   const [error, setError] = useState<string | null>(() => {
+    if (emailChange?.failed) return emailChange.text
     const sso = ssoErrorFromUrl()
     if (!sso) return null
     return 'key' in sso ? t(sso.key) : sso.text
   })
   /* informational state (not an error): "check your email" and friends */
-  const [notice, setNotice] = useState<string | null>(browserSignInNotice)
+  const [notice, setNotice] = useState<string | null>(
+    () => browserSignInNotice ?? (emailChange && !emailChange.failed ? emailChange.text : null),
+  )
   /* signin failed on an unverified email — offer a resend */
   const [unverified, setUnverified] = useState(false)
   /* set when the error's real fix is the other mode: signin with an unknown
@@ -247,7 +291,7 @@ export function AuthPage({ initialMode }: { initialMode?: 'signin' | 'signup' } 
 
   /* the SSO error code has been shown; keep it out of the address bar */
   useEffect(() => {
-    if (ssoErrorFromUrl()) history.replaceState(null, '', location.pathname)
+    if (ssoErrorFromUrl()) history.replaceState(null, '', location.pathname + withoutSignInError(location.search))
   }, [])
 
   /* the provider round trip starts the moment the policy says so: once,
@@ -259,7 +303,7 @@ export function AuthPage({ initialMode }: { initialMode?: 'signin' | 'signup' } 
     if (!autoRedirect || redirecting) return
     setRedirecting(true)
     void ssoSignIn()
-    // eslint-disable-next-line react/exhaustive-deps -- the start is a one-off per page load, not a reaction to ssoSignIn changing
+    // oxlint-disable-next-line react/exhaustive-deps -- the start is a one-off per page load, not a reaction to ssoSignIn changing
   }, [autoRedirect, redirecting])
 
   /* Both providers leave for the IdP and come back with a session (or an
@@ -288,7 +332,10 @@ export function AuthPage({ initialMode }: { initialMode?: 'signin' | 'signup' } 
         setNotice(browserSignInNotice)
         return
       }
-      const res = await start({ ...ssoRedirects(provider), errorCallbackURL: '/auth' })
+      const res = await start({
+        ...ssoRedirects(provider),
+        errorCallbackURL: SIGN_IN_PATH + withoutSignInError(location.search),
+      })
       if (res.error) setError(authErrorMessage(res.error, startFailed, t('auth.unreachable')))
     } catch {
       setError(t(NETWORK_ERROR))
@@ -301,7 +348,7 @@ export function AuthPage({ initialMode }: { initialMode?: 'signin' | 'signup' } 
     return providerSignIn('oidc', (opts) => authClient.signIn.oauth2({ providerId: 'oidc', ...opts }))
   }
 
-  function socialSignIn(provider: 'google' | 'microsoft' | 'apple') {
+  function socialSignIn(provider: 'google' | 'microsoft' | 'github' | 'apple') {
     return providerSignIn(provider, (opts) => authClient.signIn.social({ provider, ...opts }))
   }
 
@@ -339,7 +386,7 @@ export function AuthPage({ initialMode }: { initialMode?: 'signin' | 'signup' } 
           /* a platform error must not be reported as an expired link */
           setError(authErrorMessage(res.error, t('auth.resetLinkInvalid'), t('auth.unreachable')))
         } else {
-          history.replaceState(null, '', '/auth')
+          history.replaceState(null, '', SIGN_IN_PATH)
           switchMode('signin')
           setNotice(t('auth.passwordUpdated'))
         }
@@ -400,13 +447,17 @@ export function AuthPage({ initialMode }: { initialMode?: 'signin' | 'signup' } 
 
   if (autoRedirect && !error) {
     return (
-      <AuthScreen>
-        <AuthCard title={t('auth.redirectingTo', { provider: oidc.displayName ?? '' })} align="center">
+      <Screen>
+        <AuthCard
+          inSheet={inSheet}
+          title={t('auth.redirectingTo', { provider: oidc.displayName ?? '' })}
+          align="center"
+        >
           <AuthCardText>{t('auth.taglineSignin')}</AuthCardText>
           <Button
             variant="link"
             size="sm"
-            className="p-1.5 text-[13px] font-normal text-ink-faint hover:text-ink"
+            className="p-1.5 text-body font-normal text-ink-faint hover:text-ink"
             onClick={() => {
               /* keep the rest of the query: an interrupted MCP connect or a
                  redirect_to must survive the switch to the card */
@@ -418,90 +469,107 @@ export function AuthPage({ initialMode }: { initialMode?: 'signin' | 'signup' } 
             {t('auth.signInAnotherWay')}
           </Button>
         </AuthCard>
-      </AuthScreen>
+      </Screen>
     )
   }
 
   return (
-    <AuthScreen>
-      <ServerSettings />
-      <AuthCard as="form" title={t(TITLES[mode])} onSubmit={submit}>
-        <AuthCardText className="mb-2">
-          {mode === 'forgot' ? (
-            t('auth.forgotBlurb')
-          ) : mode === 'reset' ? (
-            t('auth.resetBlurb')
-          ) : (
+    <Screen>
+      {!inSheet && <ServerSettings />}
+      <AuthCard inSheet={inSheet} as="form" title={t(TITLES[mode])} onSubmit={submit}>
+        {(!inSheet || mode === 'forgot' || mode === 'reset') && (
+          <AuthCardText className="mb-2">
+            {mode === 'forgot' ? (
+              t('auth.forgotBlurb')
+            ) : mode === 'reset' ? (
+              t('auth.resetBlurb')
+            ) : (
+              <>
+                {t('auth.taglineBefore')} <em className="not-italic text-brand">{t('auth.taglineEmphasis')}</em>
+                {t('auth.taglineAfter')} {mode === 'signin' ? t('auth.taglineSignin') : t('auth.taglineSignup')}
+              </>
+            )}
+          </AuthCardText>
+        )}
+        {(oidc.enabled || oidc.google || oidc.microsoft || oidc.github || oidc.apple) &&
+          (mode === 'signin' || mode === 'signup') && (
             <>
-              {t('auth.taglineBefore')} <em className="not-italic text-brand">{t('auth.taglineEmphasis')}</em>
-              {t('auth.taglineAfter')} {mode === 'signin' ? t('auth.taglineSignin') : t('auth.taglineSignup')}
+              {oidc.google && (
+                <Button
+                  variant="default"
+                  size="lg"
+                  block
+                  className="border-line"
+                  type="button"
+                  onClick={() => socialSignIn('google')}
+                  disabled={busy}
+                >
+                  <GoogleMark />
+                  {t(mode === 'signup' ? 'auth.signUpWith' : 'auth.signInWith', { provider: 'Google' })}
+                </Button>
+              )}
+              {oidc.microsoft && (
+                <Button
+                  variant="default"
+                  size="lg"
+                  block
+                  className="border-line"
+                  type="button"
+                  onClick={() => socialSignIn('microsoft')}
+                  disabled={busy}
+                >
+                  <MicrosoftMark />
+                  {t(mode === 'signup' ? 'auth.signUpWith' : 'auth.signInWith', { provider: 'Microsoft' })}
+                </Button>
+              )}
+              {oidc.github && (
+                <Button
+                  variant="default"
+                  size="lg"
+                  block
+                  className="border-line"
+                  type="button"
+                  onClick={() => socialSignIn('github')}
+                  disabled={busy}
+                >
+                  <GithubMark />
+                  {t(mode === 'signup' ? 'auth.signUpWith' : 'auth.signInWith', { provider: 'GitHub' })}
+                </Button>
+              )}
+              {oidc.apple && (
+                <Button
+                  variant="default"
+                  size="lg"
+                  block
+                  className="border-line"
+                  type="button"
+                  onClick={() => socialSignIn('apple')}
+                  disabled={busy}
+                >
+                  <AppleMark />
+                  {t(mode === 'signup' ? 'auth.signUpWith' : 'auth.signInWith', { provider: 'Apple' })}
+                </Button>
+              )}
+              {oidc.enabled && (
+                <Button
+                  variant="default"
+                  size="lg"
+                  block
+                  className="border-line"
+                  type="button"
+                  onClick={ssoSignIn}
+                  disabled={busy}
+                >
+                  {t(mode === 'signup' ? 'auth.signUpWith' : 'auth.signInWith', { provider: oidc.displayName ?? '' })}
+                </Button>
+              )}
+              <div className="flex items-center gap-3 text-caption uppercase tracking-wide text-ink-faint">
+                <span className="h-px flex-1 bg-line" />
+                {t('auth.or')}
+                <span className="h-px flex-1 bg-line" />
+              </div>
             </>
           )}
-        </AuthCardText>
-        {(oidc.enabled || oidc.google || oidc.microsoft || oidc.apple) && (mode === 'signin' || mode === 'signup') && (
-          <>
-            {oidc.google && (
-              <Button
-                variant="default"
-                size="lg"
-                block
-                className="border-line"
-                type="button"
-                onClick={() => socialSignIn('google')}
-                disabled={busy}
-              >
-                <GoogleMark />
-                {t(mode === 'signup' ? 'auth.signUpWith' : 'auth.signInWith', { provider: 'Google' })}
-              </Button>
-            )}
-            {oidc.microsoft && (
-              <Button
-                variant="default"
-                size="lg"
-                block
-                className="border-line"
-                type="button"
-                onClick={() => socialSignIn('microsoft')}
-                disabled={busy}
-              >
-                <MicrosoftMark />
-                {t(mode === 'signup' ? 'auth.signUpWith' : 'auth.signInWith', { provider: 'Microsoft' })}
-              </Button>
-            )}
-            {oidc.apple && (
-              <Button
-                variant="default"
-                size="lg"
-                block
-                className="border-line"
-                type="button"
-                onClick={() => socialSignIn('apple')}
-                disabled={busy}
-              >
-                <AppleMark />
-                {t(mode === 'signup' ? 'auth.signUpWith' : 'auth.signInWith', { provider: 'Apple' })}
-              </Button>
-            )}
-            {oidc.enabled && (
-              <Button
-                variant="default"
-                size="lg"
-                block
-                className="border-line"
-                type="button"
-                onClick={ssoSignIn}
-                disabled={busy}
-              >
-                {t(mode === 'signup' ? 'auth.signUpWith' : 'auth.signInWith', { provider: oidc.displayName ?? '' })}
-              </Button>
-            )}
-            <div className="flex items-center gap-3 text-[11px] uppercase tracking-wide text-ink-faint">
-              <span className="h-px flex-1 bg-line" />
-              {t('auth.or')}
-              <span className="h-px flex-1 bg-line" />
-            </div>
-          </>
-        )}
         {mode === 'signup' && (
           <Field label={t('auth.nameLabel')} labelVariant="form">
             <Input
@@ -594,13 +662,13 @@ export function AuthPage({ initialMode }: { initialMode?: 'signin' | 'signup' } 
           <Button
             variant="link"
             size="sm"
-            className="p-1.5 text-[13px] font-normal text-ink-faint hover:text-ink"
+            className="p-1.5 text-body font-normal text-ink-faint hover:text-ink"
             onClick={() => switchMode(mode === 'signin' ? 'signup' : 'signin')}
           >
             {t(mode === 'signin' ? 'auth.noAccountSignUp' : 'auth.haveAccountSignIn')}
           </Button>
         )}
       </AuthCard>
-    </AuthScreen>
+    </Screen>
   )
 }

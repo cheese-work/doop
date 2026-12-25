@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { framesToMount } from '../src/lib/frameCulling.ts'
+import { MAX_LIVE_MOUNTS, framesToMount } from '../src/lib/frameCulling.ts'
 
 const stage = { width: 400, height: 800 }
 const frame = (id: string, x: number, y = 0, width = 2200, height = 5500) => ({ id, x, y, width, height })
@@ -76,5 +76,112 @@ describe('framesToMount', () => {
     })
     const ids = framesToMount(frames, { x: 0, y: 0, zoom: 0.025 }, { width: 1600, height: 900 }, new Set())
     expect(ids.size).toBeLessThanOrEqual(24)
+  })
+})
+
+/* RC-290: a live Compose mount holds a WebGL context and Chrome keeps 16 per page, so mounts have their own cap; a mount
+   too small to read live but with no picture yet boots briefly, a couple at a time, so its picture can be taken. */
+describe('framesToMount with mounts (RC-290)', () => {
+  const phones = (n: number) =>
+    Array.from({ length: n }, (_, i) => frame(`m${i}`, (i % 5) * 711, Math.floor(i / 5) * 1146, 411, 826))
+  const all = (n: number) => new Set(phones(n).map((f) => f.id))
+  const big = { width: 1440, height: 900 }
+
+  const view = { x: 0, y: 0, zoom: 0.5 }
+
+  it('at rest keeps no mount live once it has its picture, and HTML frames keep their own cap (RC-301)', () => {
+    const frames = [...phones(25), ...Array.from({ length: 5 }, (_, i) => frame(`h${i}`, i * 500, 0, 400, 400))]
+    for (const zoom of [0.14, 0.5, 1]) {
+      const ids = framesToMount(frames, { x: 0, y: 0, zoom }, big, new Set(), { mounts: all(25) })
+      expect([...ids].filter((id) => id.startsWith('m'))).toEqual([])
+    }
+    const html = framesToMount(frames, view, big, new Set(), { mounts: all(25) })
+    expect([...html].filter((id) => id.startsWith('h'))).toHaveLength(5)
+  })
+
+  it('keeps the focused mount and the one before it, and a missing picture outranks the latter', () => {
+    const keep = new Set(['m24'])
+    const opts = { mounts: all(25), warm: 'm3' }
+    expect([...framesToMount(phones(25), view, big, keep, opts)].sort()).toEqual(['m24', 'm3'])
+    const ids = framesToMount(phones(25), view, big, keep, { ...opts, needPicture: new Set(['m0', 'm1']) })
+    expect(ids.size).toBe(MAX_LIVE_MOUNTS)
+    expect(ids.has('m24')).toBe(true)
+    expect(ids.has('m3')).toBe(false)
+    /* the page before it is hidden, or gone from this page */
+    const hidden = phones(25).map((f) => (f.id === 'm3' ? { ...f, hidden: true } : f))
+    expect([...framesToMount(hidden, view, big, keep, opts)]).toEqual(['m24'])
+    expect([...framesToMount(phones(2), view, big, new Set(), opts)]).toEqual([])
+  })
+
+  it('gives the room left to the nearest mounts when a picture is not enough (`live`)', () => {
+    const opts = { mounts: all(25), live: true }
+    expect(framesToMount(phones(25), view, big, new Set(), opts).size).toBe(MAX_LIVE_MOUNTS)
+    const ids = framesToMount(phones(25), view, big, new Set(['m24']), opts)
+    expect(ids.size).toBe(MAX_LIVE_MOUNTS)
+    expect(ids.has('m24')).toBe(true)
+  })
+
+  it('boots no live page off the stage, and keeps one that is already live there', () => {
+    /* 400%: the middle phone fills the stage, its neighbours are off both sides (RC-301: a pan swapped them) */
+    const row = [frame('left', 0, 0, 400, 800), frame('mid', 700, 0, 400, 800), frame('right', 1400, 0, 400, 800)]
+    const at = (dx: number, held?: ReadonlySet<string>, needPicture?: ReadonlySet<string>) =>
+      [
+        ...framesToMount(row, { x: -2900 + dx, y: 0, zoom: 4 }, { width: 1400, height: 800 }, new Set(), {
+          mounts: new Set(['left', 'mid', 'right']),
+          live: true,
+          held,
+          needPicture,
+        }),
+      ].sort()
+    expect(at(0)).toEqual(['mid'])
+    expect(at(-60)).toEqual(['mid'])
+    expect(at(0, new Set(['mid', 'left']))).toEqual(['left', 'mid'])
+    expect(at(-60, new Set(['mid', 'left']))).toEqual(['left', 'mid'])
+    /* panned until the right one shows: the stage comes first */
+    expect(at(-2000, new Set(['mid', 'left']))).toEqual(['mid', 'right'])
+    /* a missing picture is no reason to boot off the stage there either; a boot already running keeps its page */
+    expect(at(0, undefined, new Set(['left']))).toEqual(['mid'])
+    expect(at(0, undefined, new Set(['mid', 'left']))).toEqual(['mid'])
+    expect(at(0, new Set(['left']), new Set(['left']))).toEqual(['left', 'mid'])
+  })
+
+  it('at 12% boots mounts that still need a picture, nearest first, and none that has one', () => {
+    const needPicture = new Set(['m3', 'm12', 'm24'])
+    const ids = framesToMount(phones(25), { x: 100, y: 50, zoom: 0.12 }, big, new Set(), {
+      mounts: all(25),
+      needPicture,
+    })
+    expect(ids.size).toBe(MAX_LIVE_MOUNTS)
+    expect([...ids].every((id) => needPicture.has(id))).toBe(true)
+  })
+
+  it('rotates every near mount through the budget until each has a picture, a focused one included', () => {
+    const need = new Set(all(25))
+    for (let round = 0; round < 25; round++) {
+      const ids = framesToMount(phones(25), view, big, new Set(['m0']), { mounts: all(25), needPicture: need })
+      expect(ids.size).toBeLessThanOrEqual(MAX_LIVE_MOUNTS)
+      for (const id of ids) need.delete(id)
+    }
+    const near = phones(25).filter((f) => framesToMount([f], view, big, new Set()).has(f.id))
+    expect(near.filter((f) => need.has(f.id))).toEqual([])
+  })
+
+  it('gives no live or picture slot to a hidden frame', () => {
+    /* ReviewMan, RC-290 @ d99ad051: the two nearest mounts hidden took both picture boots and the rest stayed blank */
+    const view = { x: 100, y: 50, zoom: 0.12 }
+    const opts = { mounts: all(25), needPicture: all(25) }
+    const nearest = framesToMount(phones(25), view, big, new Set(), opts)
+    const frames = phones(25).map((f) => (nearest.has(f.id) ? { ...f, hidden: true } : f))
+    const ids = framesToMount(frames, view, big, new Set(), opts)
+    expect(ids.size).toBe(MAX_LIVE_MOUNTS)
+    expect([...ids].filter((id) => nearest.has(id))).toEqual([])
+  })
+
+  it('boots no picture for a mount far off the stage', () => {
+    const ids = framesToMount(phones(25), { x: -100_000, y: 0, zoom: 0.12 }, big, new Set(), {
+      mounts: all(25),
+      needPicture: all(25),
+    })
+    expect(ids.size).toBe(0)
   })
 })

@@ -7,7 +7,7 @@
  * recently hidden. Past that cap the oldest is released, and the last snapshot taken when it was
  * hidden stands in for it until its page has loaded again.
  */
-import { sendToMount, requestMountSnapshot, setMountPlayback } from './neutralMountBridge'
+import { hasMountWindow, sendToMount, requestMountSnapshot, setMountPlayback } from './neutralMountBridge'
 import { useStore } from './store'
 
 /** The most hidden mount frames that keep a live iframe at once. */
@@ -77,11 +77,45 @@ export function mountRevOf(frameId: string): string {
 }
 
 /** What a snapshot is a picture of: the page's URL and its build revision. Equal keys mean the same page. */
-export function mountSnapshotKey(frameId: string): string {
+function mountSnapshotKey(frameId: string): string {
   return `${useStore.getState().mountFrames[frameId]?.url ?? ''}|${mountRevOf(frameId)}`
 }
 
-const snapshots = new Map<string, { key: string; url: string }>()
+/** `dpr` is the ratio the page was drawing at; unset for the server's picture, which is never retaken */
+const snapshots = new Map<string, { key: string; url: string; dpr?: number }>()
+/** frames whose page could not give a picture, with why, keyed like a snapshot so a new build tries again (RC-290) */
+const missing = new Map<string, { key: string; why: MountMissing }>()
+export type MountMissing = 'unpublished' | 'signin' | 'timeout' | 'nopicture'
+const snapshotListeners = new Set<() => void>()
+
+function snapshotsChanged(): void {
+  for (const fn of snapshotListeners) fn()
+}
+
+/** Called whenever a frame gains or loses its picture, or is found missing (useSyncExternalStore). */
+export function subscribeMountSnapshots(listener: () => void): () => void {
+  snapshotListeners.add(listener)
+  return () => snapshotListeners.delete(listener)
+}
+
+/** Why this frame's current page and revision could not give a picture, or null. */
+export function mountMissing(frameId: string): MountMissing | null {
+  const m = missing.get(frameId)
+  return m && m.key === mountSnapshotKey(frameId) ? m.why : null
+}
+
+/** The page has no build, never said ready or gave no picture: the frame shows that and boots no picture. */
+export function markMountMissing(frameId: string, why: MountMissing): void {
+  const key = mountSnapshotKey(frameId)
+  if (missing.get(frameId)?.key === key && missing.get(frameId)?.why === why) return
+  missing.set(frameId, { key, why })
+  snapshotsChanged()
+}
+
+/** Leaving the canvas, as a guest does to sign in: what was refused is asked again (RC-445). */
+export function forgetSignInMarks(): void {
+  for (const [frameId, m] of missing) if (m.why === 'signin') missing.delete(frameId)
+}
 
 /** The object URL of the last snapshot taken of this frame's current page and revision, or null. */
 export function getMountSnapshotUrl(frameId: string): string | null {
@@ -89,17 +123,40 @@ export function getMountSnapshotUrl(frameId: string): string | null {
   return snap && snap.key === mountSnapshotKey(frameId) ? snap.url : null
 }
 
+/** The picture was taken at a lower ratio than the screen's now, so it is blurry: still shown, and due a retake. */
+export function mountPictureStale(frameId: string): boolean {
+  const dpr = snapshots.get(frameId)?.dpr
+  return dpr !== undefined && dpr < window.devicePixelRatio - 0.01
+}
+
+/** A retake that gave no picture: the old one is kept as it is, and no page is booted for it again. */
+function keepMountPicture(frameId: string): void {
+  const snap = snapshots.get(frameId)
+  if (!snap) return
+  snapshots.set(frameId, { ...snap, dpr: undefined })
+  snapshotsChanged()
+}
+
 /** Keep a snapshot of `key`'s page. A picture of a page that is no longer the frame's current one is dropped. */
-export function setMountSnapshot(frameId: string, png: Blob, key = mountSnapshotKey(frameId)): void {
+export function setMountSnapshot(
+  frameId: string,
+  png: Blob | string,
+  key = mountSnapshotKey(frameId),
+  dpr = typeof png === 'string' ? undefined : window.devicePixelRatio,
+): void {
   if (key !== mountSnapshotKey(frameId)) return
   const old = snapshots.get(frameId)
-  if (old) URL.revokeObjectURL(old.url)
-  snapshots.set(frameId, { key, url: URL.createObjectURL(png) })
+  if (old?.url.startsWith('blob:')) URL.revokeObjectURL(old.url)
+  snapshots.set(frameId, { key, url: typeof png === 'string' ? png : URL.createObjectURL(png), dpr })
+  missing.delete(frameId)
+  snapshotsChanged()
 }
 
 export function clearMountSnapshots(): void {
-  for (const snap of snapshots.values()) URL.revokeObjectURL(snap.url)
+  for (const snap of snapshots.values()) if (snap.url.startsWith('blob:')) URL.revokeObjectURL(snap.url)
   snapshots.clear()
+  missing.clear()
+  snapshotsChanged()
 }
 
 /**
@@ -107,12 +164,34 @@ export function clearMountSnapshots(): void {
  * shimmer. The answer is kept only for the page and revision it was asked of: a build or Refresh that lands while
  * the capture is in flight makes it late, and it is ignored.
  */
-export function captureMountSnapshot(frameId: string): void {
+export function captureMountSnapshot(frameId: string, retry = 0): void {
   const key = mountSnapshotKey(frameId)
-  void requestMountSnapshot(frameId, 1, undefined, 'whenUncropped').then((png) => {
-    if (png) setMountSnapshot(frameId, png, key)
-  })
+  const dpr = window.devicePixelRatio
+  void requestMountSnapshot(frameId, 1, undefined, 'whenUncropped')
+    .catch(() => null)
+    .then((png) => {
+      if (png) {
+        setMountSnapshot(frameId, png, key, dpr)
+        return
+      }
+      /* RC-290: a page culled or rebuilt meanwhile is asked again when next ready; one that is up and gives no
+         picture is retried, then marked so it frees its picture slot (a new build tries again) */
+      const stale = mountPictureStale(frameId)
+      if (!answering(frameId, key) || (getMountSnapshotUrl(frameId) && !stale)) return
+      if (retry >= SNAPSHOT_RETRIES) {
+        if (stale) keepMountPicture(frameId)
+        else markMountMissing(frameId, 'nopicture')
+      } else
+        setTimeout(() => {
+          if (answering(frameId, key)) captureMountSnapshot(frameId, retry + 1)
+        }, SNAPSHOT_RETRY_MS)
+    })
 }
+
+const SNAPSHOT_RETRIES = 1
+const SNAPSHOT_RETRY_MS = 1_000
+const answering = (frameId: string, key: string) =>
+  key === mountSnapshotKey(frameId) && hasMountWindow(frameId) && !!useStore.getState().mountFrames[frameId]?.ready
 
 /* ---- hide / show ---- */
 

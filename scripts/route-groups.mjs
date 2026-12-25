@@ -6,7 +6,11 @@ import { join } from 'node:path'
 
 // The Gemini cloud worker is its own process with its own `app`; its routes are not the server's.
 const SEPARATE_PROCESS = new Set(['geminiCloudWorker.ts'])
-const CALL = /\bapp\.(?:get|post|put|patch|delete|all|use)\(\s*(?:\[\s*)?(['"`])(\/[^'"`]*)\1/g
+// `app.put<{ token: string }>(` names its params' type first (Express 5), so a type argument may sit before `(`
+const CALL = /\bapp\.(?:get|post|put|patch|delete|all|use)(?:<[^()]*?>)?\(\s*(?:\[\s*)?(['"`])(\/[^'"`]*)\1/g
+
+/* `/test/*` is mounted only under DOOP_TEST_HOOKS (the integration harness), never by the deployed image: no group */
+const TEST_HOOK = /^\/test(?:\/|$)/
 
 const walk = (dir) =>
   readdirSync(dir).flatMap((name) => {
@@ -24,9 +28,12 @@ export function groupOf(path) {
 export function routeGroups(serverDir = 'server') {
   const groups = new Set()
   for (const file of walk(serverDir)) {
-    for (const m of readFileSync(file, 'utf8').matchAll(CALL)) groups.add(groupOf(m[2]))
+    for (const m of readFileSync(file, 'utf8').matchAll(CALL)) {
+      /* Express 5's catch-all (`/{*splat}`, the SPA fallback) is no group, as Express 4's `*` never was */
+      if (!m[2].startsWith('/{') && !TEST_HOOK.test(m[2])) groups.add(groupOf(m[2]))
+    }
   }
-  return [...groups].sort()
+  return [...groups].sort((a, b) => a.localeCompare(b))
 }
 
 const listed = (routes) => new Set((routes?.groups ?? []).map((g) => g.group))

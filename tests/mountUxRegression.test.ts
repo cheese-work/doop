@@ -16,6 +16,7 @@ import {
   type MountStackItem,
 } from '../src/lib/neutralMountBridge'
 import { useStore } from '../src/lib/store'
+import { MAX_LIVE_MOUNTS } from '../src/lib/frameCulling'
 import {
   MAX_DESKTOP_LIVE_MOUNTS,
   acquireDesktopLiveSlot,
@@ -275,25 +276,39 @@ describe('mount UX regression suite', () => {
     )
   })
 
-  it('strictly enforces MAX_DESKTOP_LIVE_MOUNTS (12) via LRU eviction across 13+ frame requests', () => {
+  it('strictly enforces MAX_DESKTOP_LIVE_MOUNTS (every mount culling keeps) via LRU eviction', () => {
+    const n = MAX_DESKTOP_LIVE_MOUNTS
+    expect(n).toBe(MAX_LIVE_MOUNTS)
     resetDesktopLiveSlotsForTests()
-    for (let i = 1; i <= MAX_DESKTOP_LIVE_MOUNTS; i++) {
+    for (let i = 1; i <= n; i++) {
       expect(acquireDesktopLiveSlot(`frame-${i}`, true)).toBe(true)
     }
-    expect(desktopLiveSlotCount()).toBe(MAX_DESKTOP_LIVE_MOUNTS)
+    expect(desktopLiveSlotCount()).toBe(n)
     expect(hasDesktopLiveSlot('frame-1')).toBe(true)
 
-    // 13th request must evict oldest (frame-1) so active count never exceeds 12
-    expect(acquireDesktopLiveSlot('frame-13', true)).toBe(true)
-    expect(desktopLiveSlotCount()).toBe(MAX_DESKTOP_LIVE_MOUNTS)
+    // one request past the cap must evict the oldest (frame-1) so the active count never exceeds it
+    expect(acquireDesktopLiveSlot(`frame-${n + 1}`, true)).toBe(true)
+    expect(desktopLiveSlotCount()).toBe(n)
     expect(hasDesktopLiveSlot('frame-1')).toBe(false)
-    expect(hasDesktopLiveSlot('frame-13')).toBe(true)
+    expect(hasDesktopLiveSlot(`frame-${n + 1}`)).toBe(true)
 
-    // Pinning all 12 active slots refuses a 14th request rather than exceeding the cap
+    // Pinning every active slot refuses one more request rather than exceeding the cap
     const pinned = new Set<string>()
-    for (let i = 2; i <= 13; i++) pinned.add(`frame-${i}`)
-    expect(acquireDesktopLiveSlot('frame-14', true, pinned)).toBe(false)
+    for (let i = 2; i <= n + 1; i++) pinned.add(`frame-${i}`)
+    expect(acquireDesktopLiveSlot(`frame-${n + 2}`, true, pinned)).toBe(false)
+    expect(desktopLiveSlotCount()).toBe(n)
+    expect(hasDesktopLiveSlot(`frame-${n + 2}`)).toBe(false)
+  })
+
+  it('never lets go of the focused frame for another page, however long it has been live (RC-301)', () => {
+    resetDesktopLiveSlotsForTests()
+    useStore.setState({ selectedId: 'focus' })
+    expect(acquireDesktopLiveSlot('focus|/a', true)).toBe(true)
+    for (let i = 0; i < MAX_DESKTOP_LIVE_MOUNTS + 2; i++) {
+      expect(acquireDesktopLiveSlot(`f${i}|/a`, true)).toBe(true)
+      expect(hasDesktopLiveSlot('focus|/a')).toBe(true)
+    }
     expect(desktopLiveSlotCount()).toBe(MAX_DESKTOP_LIVE_MOUNTS)
-    expect(hasDesktopLiveSlot('frame-14')).toBe(false)
+    useStore.setState({ selectedId: null })
   })
 })

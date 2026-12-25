@@ -7,7 +7,7 @@
 import { getMulticaPort, releasePin, type MulticaStatus } from './framePins.ts'
 import { allPins, type Pin, type PinState } from './pinState.ts'
 
-export const T_RECONCILE_MS = 120_000
+const T_RECONCILE_MS = 120_000
 export type ReconcileOutcome = {
   cardRequestId: string
   state: PinState
@@ -16,13 +16,16 @@ export type ReconcileOutcome = {
   aborted?: boolean
   status?: MulticaStatus
 }
-export type StuckPin = { cardRequestId: string; state: PinState; ageMs: number }
+type StuckPin = { cardRequestId: string; state: PinState; ageMs: number }
 
 /** Test seam: runs between the `ref_status` read and the A2 call, where a slow publisher can still open the card. */
 export const reconcileHooks: { afterRead?: (cardRequestId: string, status: MulticaStatus) => Promise<void> | void } = {}
 
 const stuck = new Map<string, StuckPin>()
-/** The "ghim treo" list: pins Multica could not be asked about, with their age. Not a timeout; it never releases. */
+/**
+ * The "ghim treo" list: pins Multica could not be asked about, with their age. Not a timeout; it never releases.
+ * @public tests/pinInterleave.test.ts reads it through a dynamic import, which knip does not follow.
+ */
 export const stuckPins = (): StuckPin[] => [...stuck.values()]
 
 const final = (s: MulticaStatus): boolean => s === 'decided' || s === 'void'

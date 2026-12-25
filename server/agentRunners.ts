@@ -12,6 +12,8 @@ import { readConnections } from './agentDefaults.ts'
 import {
   accountModelFor,
   chatgptConnectEnabled,
+  isSignedOut,
+  runsAgent,
   statusOf,
   takesReasoningEffort,
   type AccountStatus,
@@ -34,7 +36,7 @@ import type { ModelOption } from '../shared/modelMenu.ts'
 import { RUNNER_NAMES, type AgentRunner, type AgentRunners, type RunnerProvider } from '../shared/agentRunner.ts'
 
 /** the curated menu each built-in account kind's picker opens with */
-export const MODEL_MENUS: Record<BuiltinAccountKind, ModelOption[]> = {
+const MODEL_MENUS: Record<BuiltinAccountKind, ModelOption[]> = {
   chatgpt: AGENT_MODELS.map((m) => ({ ...m, vision: true })),
   'openai-key': AGENT_MODELS.map((m) => ({ ...m, vision: true })),
   'anthropic-key': ANTHROPIC_MODELS,
@@ -73,12 +75,13 @@ export async function listRunners(userId: string): Promise<AgentRunners> {
     })
   }
   for (const account of connections.accounts) {
-    if (!account.enabled) continue
+    if (!account.enabled || !runsAgent(account)) continue
     const effort = takesReasoningEffort(account.kind) ? effortFor(account) : undefined
     runners.push({
       provider: account.kind,
       name: nameOf(account),
       ...(account.email ? { email: account.email } : {}),
+      ...(isSignedOut(account) ? { signedOut: true as const } : {}),
       model: accountModelFor(account),
       ...(effort ? { effort } : {}),
       models: menuFor(account).map(({ id, name, blurb }) => ({ id, name, blurb })),
