@@ -1,6 +1,6 @@
 import { eq } from 'drizzle-orm'
 import { db } from './db/index.ts'
-import { linearOAuthStates, liveActivities, liveActivityStarters, slackOAuthStates } from './db/schema.ts'
+import { githubLogins, linearOAuthStates, liveActivities, liveActivityStarters, slackOAuthStates } from './db/schema.ts'
 import { forgetLibrary } from './componentLibrary.ts'
 import { dropPersonalAgents } from './customAgents.ts'
 import { dropPersonalSkills } from './skills.ts'
@@ -24,6 +24,7 @@ export async function purgeUserData(userId: string): Promise<{ deletedCanvases: 
   await linear.disconnectAgent(userId)
   await db.delete(slackOAuthStates).where(eq(slackOAuthStates.userId, userId))
   await db.delete(linearOAuthStates).where(eq(linearOAuthStates.userId, userId))
+  await db.delete(githubLogins).where(eq(githubLogins.userId, userId))
   let deletedCanvases = 0
   for (const canvas of store.allCanvases()) {
     const others = (canvas.memberIds ?? []).filter((id) => id !== userId)

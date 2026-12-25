@@ -182,6 +182,13 @@ export const canvas: Catalog['canvas'] = {
 
   repoTitle: 'Importar o design system',
   repoFramework: 'Um app {framework}.',
+  repoConnected: '{repo} está conectado.',
+  repoFound: { one: '{count} tela encontrada.', other: '{count} telas encontradas.' },
+  repoNothingYet: 'Nada aparece no canvas até você escolher o que importar.',
+  repoNative:
+    'Parece um app nativo. Telas em Compose ou SwiftUI não são detectadas por esta importação. Telas Compose vêm do preview Compose publicado pelo app.',
+  repoNeedsAgent:
+    'Nenhuma IA está conectada ainda. Você pode escolher agora, mas o Doop vai pedir um plano ou o seu próprio agente antes de criar qualquer coisa.',
   repoLede:
     'O Doop destila o design system do repositório em um guia de estilo fixado neste canvas — todo agente o segue a partir daí. Cada componente ou página que você escolher vira um card no quadro: o Doop o esboça a partir do código-fonte e o entrega como frame. Páginas inteiras são opcionais.',
   extractTitle: 'Extrair o design system para um guia de estilo',
@@ -280,8 +287,21 @@ export const canvas: Catalog['canvas'] = {
   private: 'privado',
   connecting: 'Conectando…',
   connect: 'Conectar',
-  allConnected: 'Todos os repositórios instalados estão conectados.',
-  addRepos: 'Adicionar repositórios no GitHub',
+  allConnected: 'Todos os repositórios daqui estão conectados.',
+  connectAccount: 'Conectar outra organização',
+  personalAccount: 'Conta pessoal',
+  organisation: 'Organização',
+  unnamedAccount: 'Conta do GitHub',
+  accessAll: 'Todos os repositórios',
+  accessSelected: 'Repositórios selecionados',
+  changeAccess: 'Alterar acesso no GitHub',
+  noRepos: 'Nenhum repositório desta conta. Altere o acesso no GitHub para adicionar.',
+  filterRepos: 'Filtrar repositórios',
+  noMatch: 'Nenhum repositório corresponde.',
+  missingRepo:
+    'Falta uma organização? Conecte outra. Falta um repositório? Altere o acesso no GitHub e atualize a lista.',
+  disconnectGithub: 'Desconectar o GitHub',
+  errDisconnectGithub: 'Não foi possível desconectar o GitHub. Tente novamente.',
   refreshRepos: 'Atualizar lista',
   openingGithub: 'Abrindo o GitHub…',
   connectGithub: 'Conectar GitHub',
