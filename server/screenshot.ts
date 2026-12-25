@@ -304,7 +304,8 @@ export interface InspectOptions {
 
 /** A compact, rendered representation for agents. It intentionally relies on
  * visible text, semantics, geometry and computed styles rather than classes. */
-export function inspectFrame(frame: Frame, options: InspectOptions = {}): Promise<FrameInspection> {
+export async function inspectFrame(frame: Frame, options: InspectOptions = {}): Promise<FrameInspection> {
+  assertServerRenderable(frame)
   return renderer.withPage('inspecting the frame', RENDER_TIMEOUT_MS, (page) => inspectOn(page, frame, options))
 }
 
@@ -733,7 +734,8 @@ const FOLLOW_PROBE_PX = 200
  *  They are read again whenever the width changes, since a width media query can fix a height
  *  that followed the viewport. A width is hugged with nothing let go of, as the canvas lays the
  *  design out. */
-export function measureContent<T>(frame: Frame, settle: (probe: ContentProbe) => Promise<T>): Promise<T> {
+export async function measureContent<T>(frame: Frame, settle: (probe: ContentProbe) => Promise<T>): Promise<T> {
+  assertServerRenderable(frame)
   return renderer.withPage('measuring the frame', RENDER_TIMEOUT_MS, async (page) => {
     await loadFrameInto(page, frame, true)
     let released: { width: number; rule: string } | undefined
@@ -777,7 +779,8 @@ function documentOverflow() {
 
 /** A new page starts at the candidate size before any design scripts execute. No fit styles
  * are installed. The search page has already released its renderer slot. */
-export function freshFrameOverflow(frame: Frame) {
+export async function freshFrameOverflow(frame: Frame) {
+  assertServerRenderable(frame)
   return renderer.withPage('verifying the fitted frame', RENDER_TIMEOUT_MS, async (page) => {
     await loadFrameInto(page, frame, true)
     await page.evaluate(settleDocument)
@@ -961,8 +964,6 @@ export interface RenderOptions extends PageOptions {
    *  matches (a layer export); rejects with LayerNotFoundError when nothing
    *  visible matches */
   layer?: string
-  /** the dashboard tile only: it may show a mount frame's empty page */
-  allowBlankMount?: boolean
 }
 
 export function renderFrame(
@@ -971,12 +972,10 @@ export function renderFrame(
   scale: number = 1,
   opts: RenderOptions = {},
 ): Promise<Buffer> {
-  if (!opts.allowBlankMount) {
-    try {
-      assertServerRenderable(frame)
-    } catch (e) {
-      return Promise.reject(e)
-    }
+  try {
+    assertServerRenderable(frame)
+  } catch (e) {
+    return Promise.reject(e)
   }
   return renderer.withPage(
     'rendering the frame',

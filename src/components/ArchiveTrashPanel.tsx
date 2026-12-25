@@ -4,14 +4,14 @@ import { ARCHIVE_PAGE_ID, canvasPages } from '../../shared/pages'
 import type { ClientCanvas, Frame } from '../../shared/types'
 import { ApiError, api } from '@/lib/api'
 import { getLocale, useT } from '@/lib/i18n'
-import { useLayersExtra } from '@/lib/pagesSplit'
 import { canEditOpenCanvas, useStore } from '@/lib/store'
 import { PanelState } from './PanelState'
-import { sectionHeading } from './PagesPanel'
+import { sectionBtn, sectionHeading } from './PagesPanel'
 import { Button } from './ui/button'
-import { FolderIcon, HistoryIcon, TrashIcon } from './ui/icons'
+import { ArchiveIcon, FolderIcon, HistoryIcon, TrashIcon } from './ui/icons'
 import { Note } from './ui/note'
 import { Toast, ToastAction } from './ui/toast'
+import { Tooltip } from './ui/tooltip'
 
 type Result = { tone: 'muted' | 'error' | 'success'; text: string }
 type TrashFrame = Frame & { purging?: true }
@@ -47,7 +47,9 @@ const pageName = (pageId: string | null | undefined) => {
 
 /** The Archive and Trash sections of the Layers tab (CHE-9394, screen A2). After every reconnect and
  *  every ambiguous reply it re-reads the trash and the page list before it shows a result. */
-export function ArchiveTrashPanel() {
+/** `actionSlot` is the Layers heading: "Archive selected" keeps its place there, so picking a frame never moves
+ *  or covers anything in the tree. */
+export function ArchiveTrashPanel({ actionSlot }: { actionSlot: HTMLElement | null }) {
   const t = useT()
   const canvas = useStore((s) => s.canvas)
   const connected = useStore((s) => s.connected)
@@ -59,8 +61,6 @@ export function ArchiveTrashPanel() {
   const [picker, setPicker] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState<string[] | null>(null)
-  /* the rail keeps this panel's height under the Layers tree, so a large Pages split never squeezes the tree */
-  const reserveRef = useLayersExtra()
   const canvasId = canvas?.id
   const active = !!canvasId && !readOnly
 
@@ -219,145 +219,174 @@ export function ArchiveTrashPanel() {
   const rows = trash ?? []
   /* a result stays on screen even when the last row it names has just left */
   const nothing = !archived.length && !rows.length && !result
-  const status = loadFailed ? 'error' : trash === null ? 'loading' : nothing ? 'empty' : 'ready'
-  const selectAction = archivable.length
-    ? { label: t('panels.archiveSelected'), onClick: () => void archiveSelected() }
-    : undefined
+  const status = loadFailed ? 'error' : trash === null ? 'loading' : 'ready'
+  /* empty lists take no room under the tree (RC-344): no block until there is a row or a problem */
+  const shown = !nothing || loadFailed
+
+  const archiveLabel = t('panels.archiveSelected')
 
   return (
-    <div ref={reserveRef} data-slot="archive-trash-panel" className="flex flex-col px-3.5 pb-3">
-      <PanelState
-        status={status}
-        loadingLabel={t('panels.archiveTrashLoading')}
-        empty={{ title: t('panels.archiveTrashEmpty'), hint: t('panels.archiveTrashEmptyHint'), action: selectAction }}
-        error={t('panels.archiveTrashError')}
-        onRetry={() => void resync(true)}
-        offline={t('panels.archiveTrashOffline')}
-      >
-        {result && (
-          <Note role="status" size="sm" tone={result.tone}>
-            {result.text}
-          </Note>
-        )}
-        <section aria-label={t('panels.archiveTitle')} className="flex flex-col gap-1">
-          <div className="flex h-6 items-center justify-between">
-            <span className={sectionHeading}>
-              {t('panels.archiveTitle')} · {archived.length}
-            </span>
-            {selectAction && (
-              <Button size="sm" variant="bare" disabled={locked} onClick={selectAction.onClick}>
-                {selectAction.label}
-              </Button>
-            )}
-          </div>
-          {archived.map((frame) => {
-            const originId = frame.archiveOrigin?.pageId
-            const origin = livePages.find((p) => p.id === originId)
-            const originLabel = origin
-              ? t('panels.archiveRestoreTo', { page: origin.name })
-              : t('panels.archiveRestoreToPage')
-            return (
-              <div
-                key={frame.id}
-                data-archive-row={frame.id}
-                className="flex flex-col gap-1 rounded-row px-2 py-1 hover:bg-sub"
-              >
-                <div className="flex items-center gap-1">
-                  <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-body text-ink">{frame.name}</span>
-                    {frame.archiveOrigin && (
-                      <Note>{t('panels.archiveArchivedBy', { name: frame.archiveOrigin.by })}</Note>
-                    )}
-                  </div>
-                  <Button
-                    size="icon-sm"
-                    variant="bare"
-                    className={ROW_ACTION}
-                    disabled={locked}
-                    aria-label={originLabel}
-                    title={originLabel}
-                    onClick={() => (origin ? void restoreArchived(frame) : setPicker(frame.id))}
-                  >
-                    <HistoryIcon />
-                  </Button>
-                  {origin && (
-                    <Button
-                      size="icon-sm"
-                      variant="bare"
-                      className={ROW_ACTION}
-                      disabled={locked}
-                      aria-label={t('panels.archiveRestoreToPage')}
-                      title={t('panels.archiveRestoreToPage')}
-                      onClick={() => setPicker(frame.id)}
-                    >
-                      <FolderIcon />
-                    </Button>
-                  )}
-                  <Button
-                    size="icon-sm"
-                    variant="bare"
-                    className={ROW_ACTION}
-                    disabled={locked}
-                    aria-label={t('panels.archiveMoveToTrash')}
-                    title={t('panels.archiveMoveToTrash')}
-                    onClick={() => void moveToTrash(frame)}
-                  >
-                    <TrashIcon />
-                  </Button>
-                </div>
-                {picker === frame.id && (
-                  <div role="listbox" aria-label={t('panels.archivePickPage')} className="flex flex-col gap-0.5">
-                    {livePages.map((page) => (
-                      <Button
-                        key={page.id}
-                        role="option"
-                        aria-selected={false}
-                        size="sm"
-                        variant="bare"
-                        className="justify-start"
-                        disabled={locked}
-                        onClick={() => void restoreArchived(frame, page.id)}
-                      >
-                        {page.name}
-                      </Button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )
-          })}
-        </section>
-        <section aria-label={t('panels.trashTitle')} className="flex flex-col gap-1">
-          <div className="flex h-6 items-center">
-            <span className={sectionHeading}>
-              {t('panels.trashTitle')} · {rows.length}
-            </span>
-          </div>
-          {rows.map((frame) => (
-            <div
-              key={frame.id}
-              data-trash-row={frame.id}
-              className="flex min-h-10 items-center gap-2 rounded-row px-2 py-1"
+    <>
+      {shown && (
+        <div
+          data-slot="archive-trash-panel"
+          className="flex max-h-[30vh] flex-col border-t border-line-soft px-3.5 pt-1.5 pb-2"
+        >
+          {/* above the scroller: a Restore that fails from far down the list must still be read */}
+          {result && (
+            <Note role="status" size="sm" tone={result.tone} className="flex-none">
+              {result.text}
+            </Note>
+          )}
+          <div className="flex min-h-0 flex-col overflow-y-auto">
+            <PanelState
+              status={status}
+              loadingLabel={t('panels.archiveTrashLoading')}
+              error={t('panels.archiveTrashError')}
+              onRetry={() => void resync(true)}
+              offline={t('panels.archiveTrashOffline')}
             >
-              <div className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-body text-ink">{frame.name}</span>
-                <Note>{trashMeta(frame)}</Note>
-              </div>
-              <Button
-                size="icon-sm"
-                variant="bare"
-                className={ROW_ACTION}
-                disabled={locked || !!frame.purging}
-                aria-label={t('panels.trashRestoreFrame', { frame: frame.name })}
-                title={t('panels.trashRestoreFrame', { frame: frame.name })}
-                onClick={() => void restoreTrashed(frame)}
-              >
-                <HistoryIcon />
-              </Button>
-            </div>
-          ))}
-        </section>
-      </PanelState>
+              {archived.length > 0 && (
+                <section aria-label={t('panels.archiveTitle')} className="flex flex-col gap-1">
+                  <div className="flex h-6 items-center">
+                    <span className={sectionHeading}>
+                      {t('panels.archiveTitle')} · {archived.length}
+                    </span>
+                  </div>
+                  {archived.map((frame) => {
+                    const originId = frame.archiveOrigin?.pageId
+                    const origin = livePages.find((p) => p.id === originId)
+                    const originLabel = origin
+                      ? t('panels.archiveRestoreTo', { page: origin.name })
+                      : t('panels.archiveRestoreToPage')
+                    return (
+                      <div
+                        key={frame.id}
+                        data-archive-row={frame.id}
+                        className="flex flex-col gap-1 rounded-row px-2 py-1 hover:bg-sub"
+                      >
+                        <div className="flex items-center gap-1">
+                          <div className="flex min-w-0 flex-1 flex-col">
+                            <span className="truncate text-body text-ink">{frame.name}</span>
+                            {frame.archiveOrigin && (
+                              <Note>{t('panels.archiveArchivedBy', { name: frame.archiveOrigin.by })}</Note>
+                            )}
+                          </div>
+                          <Button
+                            size="icon-sm"
+                            variant="bare"
+                            className={ROW_ACTION}
+                            disabled={locked}
+                            aria-label={originLabel}
+                            title={originLabel}
+                            onClick={() => (origin ? void restoreArchived(frame) : setPicker(frame.id))}
+                          >
+                            <HistoryIcon />
+                          </Button>
+                          {origin && (
+                            <Button
+                              size="icon-sm"
+                              variant="bare"
+                              className={ROW_ACTION}
+                              disabled={locked}
+                              aria-label={t('panels.archiveRestoreToPage')}
+                              title={t('panels.archiveRestoreToPage')}
+                              onClick={() => setPicker(frame.id)}
+                            >
+                              <FolderIcon />
+                            </Button>
+                          )}
+                          <Button
+                            size="icon-sm"
+                            variant="bare"
+                            className={ROW_ACTION}
+                            disabled={locked}
+                            aria-label={t('panels.archiveMoveToTrash')}
+                            title={t('panels.archiveMoveToTrash')}
+                            onClick={() => void moveToTrash(frame)}
+                          >
+                            <TrashIcon />
+                          </Button>
+                        </div>
+                        {picker === frame.id && (
+                          <div
+                            role="listbox"
+                            aria-label={t('panels.archivePickPage')}
+                            className="flex flex-col gap-0.5"
+                          >
+                            {livePages.map((page) => (
+                              <Button
+                                key={page.id}
+                                role="option"
+                                aria-selected={false}
+                                size="sm"
+                                variant="bare"
+                                className="justify-start"
+                                disabled={locked}
+                                onClick={() => void restoreArchived(frame, page.id)}
+                              >
+                                {page.name}
+                              </Button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </section>
+              )}
+              {rows.length > 0 && (
+                <section aria-label={t('panels.trashTitle')} className="flex flex-col gap-1">
+                  <div className="flex h-6 items-center">
+                    <span className={sectionHeading}>
+                      {t('panels.trashTitle')} · {rows.length}
+                    </span>
+                  </div>
+                  {rows.map((frame) => (
+                    <div
+                      key={frame.id}
+                      data-trash-row={frame.id}
+                      className="flex min-h-10 items-center gap-2 rounded-row px-2 py-1"
+                    >
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate text-body text-ink">{frame.name}</span>
+                        <Note>{trashMeta(frame)}</Note>
+                      </div>
+                      <Button
+                        size="icon-sm"
+                        variant="bare"
+                        className={ROW_ACTION}
+                        disabled={locked || !!frame.purging}
+                        aria-label={t('panels.trashRestoreFrame', { frame: frame.name })}
+                        title={t('panels.trashRestoreFrame', { frame: frame.name })}
+                        onClick={() => void restoreTrashed(frame)}
+                      >
+                        <HistoryIcon />
+                      </Button>
+                    </div>
+                  ))}
+                </section>
+              )}
+            </PanelState>
+          </div>
+        </div>
+      )}
+      {actionSlot &&
+        createPortal(
+          <Tooltip label={archiveLabel} side="bottom">
+            <Button
+              variant="bare"
+              size="icon-sm"
+              className={sectionBtn}
+              disabled={locked || !archivable.length}
+              aria-label={archiveLabel}
+              onClick={() => void archiveSelected()}
+            >
+              <ArchiveIcon className="size-3.5" />
+            </Button>
+          </Tooltip>,
+          actionSlot,
+        )}
       {/* on the page, not in the panel: a panel's own stacking context would sit under the Agents panel, and an open sheet makes the body inert, hence pointer-events-auto */}
       {toast &&
         createPortal(
@@ -372,6 +401,6 @@ export function ArchiveTrashPanel() {
           </Toast>,
           document.body,
         )}
-    </div>
+    </>
   )
 }

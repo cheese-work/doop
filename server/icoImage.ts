@@ -1,4 +1,4 @@
-import sharp from 'sharp'
+import sharp, { type Sharp, type SharpOptions } from 'sharp'
 
 /** Windows icon (.ico): what favicon services such as DuckDuckGo's serve, and the one web image format
  *  libvips cannot read. An entry is either a whole PNG or a headerless BMP (a DIB) with a 1-bit mask. */
@@ -106,7 +106,7 @@ function decodeDib(dib: Buffer): { data: Buffer; width: number; height: number }
 }
 
 /** sharp over any web image, ICO included: the icon's largest, deepest entry. */
-export function readImage(buf: Buffer, options?: sharp.SharpOptions): sharp.Sharp {
+export function readImage(buf: Buffer, options?: SharpOptions): Sharp {
   if (!isIco(buf)) return sharp(buf, options)
   const [best] = entries(buf).sort((a, b) => b.width * b.height - a.width * a.height || b.bitCount - a.bitCount)
   const bytes = buf.subarray(best!.offset, best!.offset + best!.size)
