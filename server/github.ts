@@ -289,6 +289,8 @@ export interface RepoManifest {
   native?: boolean
   /** set by the route when nothing could build an import for this person */
   needsAgent?: boolean
+  /** set by the route when the Gemini cloud pilot, which cannot import, is selected for this person */
+  geminiPilot?: boolean
 }
 
 export function detectNative(paths: string[], framework: string | null): boolean {
@@ -320,9 +322,16 @@ export function detectFramework(pkg: Record<string, unknown> | null): string | n
   if (deps.astro) return 'astro'
   if (deps.nuxt || deps.nuxt3) return 'nuxt'
   if (deps['@remix-run/react']) return 'remix'
+  if (deps['react-native']) return 'react-native'
   if (deps['react-router-dom'] || deps.react) return 'react'
   if (deps.vue) return 'vue'
   return null
+}
+
+/** `detectFramework`, plus Flutter: it has no package.json, but ships an AndroidManifest.xml as a Kotlin app does. */
+export function appFramework(paths: string[], pkg: Record<string, unknown> | null): string | null {
+  const flutter = () => detectNative(paths, null) && paths.some((p) => /(^|\/)pubspec\.yaml$/.test(p))
+  return detectFramework(pkg) ?? (flutter() ? 'flutter' : null)
 }
 
 /** Next.js app-router path → route: drop route groups and parallel slots. */
@@ -447,7 +456,7 @@ export async function analyzeConnection(conn: GithubConnection): Promise<RepoMan
   }
 
   const screens = detectScreens(paths, pkg)
-  const framework = detectFramework(pkg)
+  const framework = appFramework(paths, pkg)
   return {
     connection: connectionInfo(conn),
     framework,

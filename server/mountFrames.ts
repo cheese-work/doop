@@ -11,6 +11,7 @@ import {
   mountUrlWithScreen,
   parseMountIndex,
   parseScreens,
+  withBuildScreens,
   type MountedApp,
 } from '../shared/mountApps.ts'
 
@@ -52,7 +53,15 @@ export async function fetchMountedApps(options: {
     if (body === undefined) {
       return { kind: 'unavailable', message: 'the mount index answered with a body that is not valid JSON.' }
     }
-    return { kind: 'apps', apps: parseMountIndex(body) }
+    const apps = await withBuildScreens(parseMountIndex(body), async (app) => {
+      const meta = await fetchImpl(mountMetaUrl(upstream, app.mountUrl), {
+        headers: { Accept: 'application/json' },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(options.timeoutMs),
+      })
+      return meta.ok ? meta.json() : undefined
+    })
+    return { kind: 'apps', apps }
   } catch (e) {
     return {
       kind: 'unavailable',

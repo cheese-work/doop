@@ -41,8 +41,10 @@ export interface MountedApp {
   mountUrl: string
   /** when the branch was last published, as the index reported it; null when it did not say */
   updatedAt: string | null
-  /** the screen names registered in the published build (CHE-13350); [] when the index did not say */
+  /** the screen names registered in the published build (CHE-13350); [] when neither the index nor the build said */
   screens: string[]
+  /** the commit the build was made from, when the publisher recorded it */
+  sha?: string
 }
 
 const SAFE_CHARS = /^[A-Za-z0-9\-._~!$&()*+,;=:@%/?#]+$/
@@ -123,12 +125,15 @@ function entry(app: unknown, branch: unknown, raw: Record<string, unknown>): Mou
   const b = nonEmpty(branch)
   if (!a || !b) return null
   const given = typeof raw.mountUrl === 'string' ? raw.mountUrl.trim() : ''
+  const meta = isObj(raw.meta) ? raw.meta : {}
+  const sha = nonEmpty(meta.sha ?? raw.sha)
   return {
     app: a,
     branch: b,
     mountUrl: isSafeMountPath(given) ? given : mountAppUrl(a, b),
     updatedAt: nonEmpty(raw.updatedAt),
-    screens: parseScreens(raw.screens ?? (isObj(raw.meta) ? raw.meta.screens : undefined)),
+    screens: parseScreens(raw.screens ?? meta.screens),
+    ...(sha && { sha }),
   }
 }
 
@@ -169,4 +174,24 @@ export function parseMountIndex(raw: unknown): MountedApp[] {
     }
   }
   return out
+}
+
+/**
+ * The live index leaves `screens` out, so a build it lists without any is asked for its own `meta.json`
+ * (`readMeta`). A build that cannot be read keeps its entry.
+ */
+// ponytail: one request per build without screens; drop when the publisher writes them into index.json
+export function withBuildScreens(
+  apps: MountedApp[],
+  readMeta: (app: MountedApp) => Promise<unknown>,
+): Promise<MountedApp[]> {
+  return Promise.all(
+    apps.map(async (app) => {
+      if (app.screens.length || !isSafeMountPath(app.mountUrl)) return app
+      const meta = await readMeta(app).catch(() => undefined)
+      if (!isObj(meta)) return app
+      const sha = app.sha ?? nonEmpty(meta.sha)
+      return { ...app, screens: parseScreens(meta.screens), ...(sha && { sha }) }
+    }),
+  )
 }

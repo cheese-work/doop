@@ -132,30 +132,54 @@ describe.skipIf(!findBrowserPath())('github import step', { timeout: 30_000 }, (
     await page.waitForFunction(() => document.body.textContent?.includes('No repository matches'))
   })
 
-  it('says what connecting did before anything is imported, and why nothing may build', async () => {
+  const screen = (kind: string, path: string) => ({
+    kind,
+    route: path,
+    sourcePath: path,
+    title: path,
+    dynamic: false,
+    source: kind === 'static' ? 'static' : 'placeholder',
+  })
+
+  /** Opens the review of an already connected repository and reads its status lines. */
+  async function reviewStatus(manifest: Record<string, unknown>, frames = 0): Promise<string> {
     const connection = { id: 'conn', repo: 'me/app', branch: 'main', createdAt: 1 }
     await prepareCanvasPage(page, {
       '/api/github/app': { enabled: true, slug: 'doop-import' },
-      '/api/canvases/c/github': [{ ...connection, frames: 0 }],
+      '/api/canvases/c/github': [{ ...connection, frames }],
       '/api/canvases/c/github/conn/analyze': {
         connection,
         framework: null,
-        screens: [
-          { kind: 'static', route: '/a.html', sourcePath: 'a.html', title: 'a', dynamic: false, source: 'static' },
-        ],
+        screens: [screen('static', 'a.html')],
         truncated: false,
-        native: true,
-        needsAgent: true,
+        ...manifest,
       },
     })
     await showCanvasPage(page, [canvasFrame({ id: 'f', name: 'F', x: 0, y: 0, width: 200, height: 200 })], '?import=1')
     await page.locator('::-p-text(GitHub)').click()
     await page.locator('::-p-text(me/app)').click()
     const status = await page.waitForSelector('[data-testid="github-review-status"]')
-    const text = await status!.evaluate((el) => el.textContent ?? '')
+    return status!.evaluate((el) => el.textContent ?? '')
+  }
+
+  it('says what connecting did before anything is imported, and why nothing may build', async () => {
+    const text = await reviewStatus({ native: true, needsAgent: true })
     expect(text).toContain('me/app is connected. 1 screen found.')
     expect(text).toContain('Nothing is on the canvas until you choose what to import.')
     expect(text).toContain('native app')
     expect(text).toContain('No AI is connected yet')
+  })
+
+  it('does not call the canvas empty when the repository already has frames', async () => {
+    const text = await reviewStatus({ framework: 'flutter', geminiPilot: true }, 2)
+    expect(text).toContain('me/app is connected.')
+    expect(text).not.toContain('Nothing is on the canvas')
+    expect(text).toContain('React Native or Flutter')
+    expect(text).toContain('Gemini cloud pilot')
+  })
+
+  it('counts the screens the list shows, not the pages it hides', async () => {
+    const screens = [screen('component', 'Button.tsx'), screen('story', 'Card.stories.tsx'), screen('page', '/')]
+    expect(await reviewStatus({ screens })).toContain('2 screens found.')
   })
 })
