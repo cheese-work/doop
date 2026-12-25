@@ -77,7 +77,7 @@ function saveBlob(blob: Blob, fileName: string) {
 
 /** Starting a download can throw (a blocked blob URL, a sandboxed page);
  *  the export must still settle and report. */
-function trySave(blob: Blob, fileName: string): boolean {
+export function trySave(blob: Blob, fileName: string): boolean {
   try {
     saveBlob(blob, fileName)
     return true
@@ -307,6 +307,11 @@ async function fetchExport(
     fileName: fileName || `${exportName(frame, element)}${exportScaleSuffix(scale)}.${format}`,
     note: scale === wanted ? undefined : t('panels.exportScaledDown', { scale: formatExportScale(scale) }),
   }
+}
+
+/** One frame's image without saving or announcing it: what a batch of exports is built from. */
+export function renderFrameExport(frame: Frame, format: FrameExportFormat, scale: number): Promise<Fetched> {
+  return fetchExport(frame, format, scale)
 }
 
 /** An SVG has no server fallback: the server's Chromium paints pixels, and
