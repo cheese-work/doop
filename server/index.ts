@@ -167,6 +167,7 @@ import { servePhoto } from './photoProxy.ts'
 import * as storage from './storage.ts'
 import * as github from './github.ts'
 import * as githubApp from './githubApp.ts'
+import { forgetGithubLogin, githubLoginToken, saveGithubLogin } from './githubLogin.ts'
 import { seed } from './seed.ts'
 import * as allowance from './allowance.ts'
 import { bridgeRouter } from './bridgeRoutes.ts'
@@ -2262,13 +2263,20 @@ app.get('/api/github/app/setup', async (req, res) => {
       `/c/${encodeURIComponent(canvasId)}?ghInstall=${encodeURIComponent(githubApp.issueInstallPass(canvasId, grants))}`,
     )
 
+  /* remember the sign-in only for the person who started it: a link carrying
+     someone else's state must not file their GitHub account under this one */
+  const keepFor = (userId: string) =>
+    req.user!.id === userId && !req.impersonatedBy
+      ? (token: githubApp.UserToken) => saveGithubLogin(userId, token)
+      : undefined
+
   /* return leg of Connect's authorize step: the installations this GitHub
      user already has go straight to the repo picker; none, on to install */
   const find = githubApp.verifyFindState(rawState)
   if (find) {
     if (!code) return fail(find.canvasId, 'GitHub authorization was cancelled — connect again when you’re ready')
     try {
-      const grants = await githubApp.userAccess(code)
+      const grants = await githubApp.userAccess(code, undefined, keepFor(find.userId))
       if (grants?.length) return succeed(find.canvasId, grants)
       if (grants) return res.redirect(githubApp.installUrl(githubApp.signInstallState(find.canvasId, find.userId)))
     } catch {
@@ -2282,7 +2290,7 @@ app.get('/api/github/app/setup', async (req, res) => {
   const oauth = githubApp.verifyOauthState(rawState)
   if (oauth) {
     try {
-      const grants = await githubApp.userAccess(code, [oauth.installationId])
+      const grants = await githubApp.userAccess(code, oauth.installationId, keepFor(oauth.userId))
       if (grants?.length) return succeed(oauth.canvasId, grants)
     } catch {
       /* fall through to the error redirect */
@@ -2299,10 +2307,13 @@ app.get('/api/github/app/setup', async (req, res) => {
   /* app already installed on that account: GitHub showed the configure
      screen and returned WITHOUT an OAuth code — bounce through authorize
      (instant for an already-authorized user) purely to get one */
-  if (!code) return res.redirect(githubApp.oauthBounceUrl(githubApp.signOauthState(state.canvasId, installationId)))
+  if (!code)
+    return res.redirect(
+      githubApp.oauthBounceUrl(githubApp.signOauthState(state.canvasId, installationId, state.userId)),
+    )
 
   try {
-    const grants = await githubApp.userAccess(code, [installationId])
+    const grants = await githubApp.userAccess(code, installationId, keepFor(state.userId))
     if (grants?.length) return succeed(state.canvasId, grants)
   } catch {
     /* fall through to the error redirect */
@@ -2315,7 +2326,27 @@ app.get('/api/canvases/:id/github/app/repos', async (req, res) => {
   if (!c) return
   const grants = githubApp.redeemInstallPass(String(req.query.pass ?? ''), c.id)
   if (!grants) return res.status(400).json({ error: 'the GitHub install handoff expired — connect again' })
-  res.json(githubApp.listReposAcross(grants))
+  res.json(grants)
+})
+
+/* A remembered sign-in becomes a pass for this canvas, built from what GitHub
+   says now. No pass means "show Connect GitHub". */
+app.post('/api/canvases/:id/github/app/resume', async (req, res) => {
+  const c = requireDurableCanvas(req, res, req.params.id)
+  if (!c) return
+  if (!githubApp.appEnabled() || req.impersonatedBy) return res.json({ pass: null })
+  try {
+    const token = await githubLoginToken(req.user!.id)
+    const grants = token ? await githubApp.accessOf(token) : undefined
+    res.json({ pass: grants?.length ? githubApp.issueInstallPass(c.id, grants) : null })
+  } catch {
+    res.json({ pass: null })
+  }
+})
+
+app.delete('/api/github/app/login', async (req, res) => {
+  await forgetGithubLogin(req.user!.id)
+  res.json({ ok: true })
 })
 
 app.delete('/api/canvases/:id/github/:connId', async (req, res) => {
