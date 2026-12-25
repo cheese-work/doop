@@ -2,6 +2,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import express from 'express'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Canvas, Frame } from '../shared/types.ts'
 
@@ -37,6 +38,7 @@ const github = await import('../server/github.ts')
 const { buildMcpServer } = await import('../server/mcp.ts')
 const { store } = await import('../server/store.ts')
 const { reloadEnv } = await import('../server/env.ts')
+const { mountProxy } = await import('../server/mountProxy.ts')
 
 const OWNER = 'owner-1'
 const SHA = 'a'.repeat(40)
@@ -65,7 +67,9 @@ const answers: Record<string, unknown> = {
   '/repos/acme/secret-app': { default_branch: 'main' },
   [`/repos/acme/secret-app/commits/${SHA}`]: { sha: SHA },
   [`/repos/acme/secret-app/commits/${SHA}/pulls`]: [{ head: { ref: 'design/old' } }],
-  '/repos/acme/secret-app/branches?per_page=100': [{ name: 'main' }, { name: 'design/cart' }],
+  '/repos/acme/secret-app/branches?per_page=100': ['main', 'design/cart', 'design/bare', 'design/fork'].map((name) => ({
+    name,
+  })),
   '/repos/acme/secret-app/branches/design%2Fcart': { name: 'design/cart' },
   [`/repos/acme/secret-app/compare/${SHA}...design%2Fcart`]: { ahead_by: 3, behind_by: 0 },
   '/repos/acme/secret-app/compare/main...design%2Fcart': { ahead_by: 4, behind_by: 2 },
@@ -82,18 +86,28 @@ const answers: Record<string, unknown> = {
     sha: SHA,
     builtAt: '2026-01-02T03:04:05.000Z',
     screens: ['Cart'],
-    branch: 'design/cart',
-    sources: { Cart: 'app/src/Cart.kt:12' },
   },
+  '/apps/shop/design-cart/source.json': { branch: 'design/cart', sources: { Cart: 'app/src/Cart.kt:12' } },
   /* published under another name than the branch it was built from */
-  '/apps/shop/preview/meta.json': { sha: SHA, branch: 'design/cart' },
+  '/apps/shop/preview/meta.json': { sha: SHA },
+  '/apps/shop/preview/source.json': { branch: 'design/cart' },
+  /* nothing recorded the branch: `design/bare` holds the build's commit, `design/fork` has its folder's name only */
+  '/apps/shop/design-bare/meta.json': { sha: SHA },
+  '/apps/shop/design-fork/meta.json': { sha: SHA },
+  '/repos/acme/secret-app/branches/design%2Fbare': { name: 'design/bare' },
+  [`/repos/acme/secret-app/compare/${SHA}...design%2Fbare`]: { ahead_by: 0, behind_by: 0 },
+  [`/repos/acme/secret-app/compare/${SHA}...design%2Ffork`]: { ahead_by: 7, behind_by: 40 },
   '/apps/shop/design-old/meta.json': { sha: SHA, screens: ['Cart'] },
+  '/apps/shop/design-old/source.json': { branch: 'design/old' },
 }
 
 let host: Server
 beforeAll(async () => {
   host = createServer((req, res) => {
-    const body = answers[req.url ?? '']
+    /* like the real host, any spelling of a published source.json is served, whatever its query */
+    const path = decodeURIComponent((req.url ?? '').split('?v=')[0]!)
+    const file = path.replace(/source\.json(\.br|\.gz)?\/?$/i, 'source.json')
+    const body = answers[req.url ?? ''] ?? answers[file]
     res.writeHead(body ? 200 : 404, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify(body ?? { message: 'Not Found' }))
   })
@@ -204,6 +218,30 @@ describe('mounted screen source (RC-636)', () => {
     expect(data.source).toMatchObject({ mount: 'preview', branch: 'design/cart', branchExists: true })
   })
 
+  it('names an unrecorded branch only when it contains the commit of the build', async () => {
+    const at = async (folder: string) => {
+      const cartFrame = store.getFrame('mine-cart')!
+      cartFrame.html = cartFrame.html.replace(/apps\/shop\/[\w-]+\//, `apps/shop/${folder}/`)
+      return (await call(OWNER, 'get_frame', { frame_id: 'mine-cart' })).data.source
+    }
+    expect(await at('design-bare')).toMatchObject({ branch: 'design/bare', branchExists: true })
+    expect(await at('design-fork')).toMatchObject({ branch: 'unknown', branchExists: 'unknown', commit: SHA })
+  })
+
+  it('refuses source.json to a signed-in client of the mount proxy and still serves meta.json', async () => {
+    const app = express().use('/api/mounts', mountProxy)
+    const server = app.listen(0, '127.0.0.1')
+    await new Promise<void>((r) => server.once('listening', () => r()))
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/mounts/apps/shop/design-cart`
+    const names = ['source.json', 'source.json.br', 'source.json.gz', '%73ource.json', 'SOURCE.JSON', 'source.json/']
+    for (const name of names) {
+      const res = await fetch(`${base}/${name}?v=1`)
+      expect([name, res.status, (await res.text()).includes('Cart.kt')]).toEqual([name, 404, false])
+    }
+    expect((await fetch(`${base}/meta.json`)).status).toBe(200)
+    await new Promise<void>((r) => server.close(() => r()))
+  })
+
   it('list_mounted_apps gives the repository URL and real branch name', async () => {
     const { data } = await call(OWNER, 'list_mounted_apps', {})
     expect(data.apps.map((a: { repository: string; branchName: string }) => [a.repository, a.branchName])).toEqual([
@@ -219,7 +257,8 @@ describe('mounted screen source (RC-636)', () => {
       await call('visitor', 'get_frame', { frame_id: 'theirs-cart' }),
       await call('visitor', 'list_mounted_apps', {}),
     ]
-    for (const { raw } of results) expect(raw).not.toContain('secret-app')
+    for (const { raw } of results)
+      for (const secret of ['secret-app', 'design/cart', 'Cart.kt']) expect(raw).not.toContain(secret)
     expect(results[1]!.data.source).toMatchObject({ repository: 'unknown', file: 'unknown', commit: SHA })
   })
 })

@@ -15,6 +15,7 @@ import { env } from './env.ts'
  * - Bodies stream both ways with node:http, which (unlike fetch) never decodes, so
  *   Content-Encoding, Content-Range and 206 reach the browser byte for byte.
  * - POST /compile-check (that exact path, not a trailing-slash variant) alone carries `Authorization: Bearer MOUNT_COMPILE_TOKEN` when it is set.
+ * - `source.json` (and its .br/.gz copies) is never proxied: who may hear a branch or path is decided by the MCP tools.
  * - Headers are allowlisted both ways: the session cookie never leaves Doop, and an upstream
  *   Set-Cookie or Location never reaches the browser.
  */
@@ -102,6 +103,12 @@ function isCompileCheck(method: string, target: string) {
   return method === 'POST' && (path === '/compile-check' || path === '/compile-check/')
 }
 
+/** A mount's `source.json` names its branch and source files: the server reads it upstream, no client gets it. */
+function isSourceFile(target: string) {
+  const path = decodeURIComponent(target.split('?')[0] ?? '')
+  return /\/source\.json(\.br|\.gz)?\/*$/i.test(path)
+}
+
 /** 90s for a compile check (Gradle stays silent while it works), 30s for everything else. */
 function idleTimeout(method: string, target: string) {
   return isCompileCheck(method, target) ? env.MOUNT_COMPILE_TIMEOUT_MS : env.MOUNT_UPSTREAM_TIMEOUT_MS
@@ -122,6 +129,7 @@ mountProxy.use((req, res) => {
     ? upstreamTarget(req.originalUrl.slice(MOUNT_PREFIX.length))
     : null
   if (target === null) return res.status(400).json({ error: 'invalid mount path' })
+  if (isSourceFile(target)) return res.status(404).json({ error: 'not found' })
 
   const upstream = new URL(base + target)
   const send = upstream.protocol === 'https:' ? httpsRequest : httpRequest

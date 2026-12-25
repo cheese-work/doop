@@ -7,7 +7,7 @@
 import { hasDurableCanvasAccess } from './access.ts'
 import { env } from './env.ts'
 import * as github from './github.ts'
-import { readMountMeta } from './mountFrames.ts'
+import { readMountFile } from './mountFrames.ts'
 import { store } from './store.ts'
 import { mountSlug, type MountedApp } from '../shared/mountApps.ts'
 import { mountNames, mountRef } from '../shared/mountSwitch.ts'
@@ -45,17 +45,19 @@ const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v 
 const num = (v: unknown): number | Unknown => (typeof v === 'number' ? v : 'unknown')
 
 async function readBuild(app: string, mount: string): Promise<Build> {
-  const meta = await readMountMeta(
-    { upstreamUrl: env.MOUNT_UPSTREAM_URL, timeoutMs: env.MOUNT_UPSTREAM_TIMEOUT_MS },
-    `/api/mounts/apps/${encodeURIComponent(app)}/${encodeURIComponent(mount)}/`,
+  const options = { upstreamUrl: env.MOUNT_UPSTREAM_URL, timeoutMs: env.MOUNT_UPSTREAM_TIMEOUT_MS }
+  const url = `/api/mounts/apps/${encodeURIComponent(app)}/${encodeURIComponent(mount)}/`
+  const [meta, source] = await Promise.all(
+    (['meta.json', 'source.json'] as const).map((file) => readMountFile(options, url, file)),
   )
   const m = isObj(meta) ? meta : {}
+  const s = isObj(source) ? source : {}
   const sha = str(m.sha)
   return {
     commit: sha && /^[0-9a-f]{40}$/.test(sha) ? sha : undefined,
     builtAt: str(m.builtAt),
-    branch: str(m.branch),
-    sources: isObj(m.sources) ? m.sources : {},
+    branch: str(s.branch),
+    sources: isObj(s.sources) ? s.sources : {},
   }
 }
 
@@ -76,19 +78,23 @@ async function repositoriesOf(userId: string | undefined): Promise<{ conns: gith
 }
 
 /**
- * The branch's real name: the one the build recorded (it may differ from the mount's folder), else its pull request's
- * head or the one branch named like the folder.
+ * The branch's real name: the one the build recorded (it may differ from the mount's folder). Without a record, its
+ * pull request's head or the one branch named like the folder, and only if that branch holds the build's commit.
  */
 async function branchName(read: Read, conn: github.GithubConnection, mount: string, build: Build) {
-  const fits = (name: unknown): name is string => typeof name === 'string' && mountSlug(name) === mount
   if (build.branch) return build.branch
+  const fits = (name: unknown): name is string => typeof name === 'string' && mountSlug(name) === mount
+  const holdsCommit = async (name: string) => {
+    const compared = await read(conn, `/compare/${build.commit}...${encodeURIComponent(name)}`)
+    return isObj(compared) && compared.behind_by === 0
+  }
   const pulls = await read(conn, `/commits/${build.commit}/pulls`)
   const head = (Array.isArray(pulls) ? pulls : []).map((p) => p?.head?.ref).find(fits)
-  if (head) return head
+  if (head && (await holdsCommit(head))) return head
   // ponytail: first 100 branches; paginate when a repository has more
   const branches = await read(conn, '/branches?per_page=100')
   const named = (Array.isArray(branches) ? branches : []).map((b) => b?.name).filter(fits)
-  return named.length === 1 ? named[0] : undefined
+  return named.length === 1 && (await holdsCommit(named[0]!)) ? named[0] : undefined
 }
 
 async function findOrigin(repos: Awaited<ReturnType<typeof repositoriesOf>>, mount: string, build: Build) {

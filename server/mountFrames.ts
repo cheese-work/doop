@@ -54,7 +54,7 @@ export async function fetchMountedApps(options: {
       return { kind: 'unavailable', message: 'the mount index answered with a body that is not valid JSON.' }
     }
     const apps = await withBuildScreens(parseMountIndex(body), async (app) => {
-      const meta = await fetchImpl(mountMetaUrl(upstream, app.mountUrl), {
+      const meta = await fetchImpl(mountFileUrl(upstream, app.mountUrl, 'meta.json'), {
         headers: { Accept: 'application/json' },
         redirect: 'manual',
         signal: AbortSignal.timeout(options.timeoutMs),
@@ -99,12 +99,19 @@ function screenOf(mountUrl: string): string | undefined {
   return undefined
 }
 
-/** A mount's `meta.json`; undefined when the host cannot say. */
-export async function readMountMeta(options: ProbeOptions, mountUrl: string): Promise<unknown> {
+/**
+ * One of the files published beside a mount; undefined when the host cannot say. `source.json` (branch and source
+ * paths) is for the server alone: the mount proxy refuses it to clients.
+ */
+export async function readMountFile(
+  options: ProbeOptions,
+  mountUrl: string,
+  file: 'meta.json' | 'source.json',
+): Promise<unknown> {
   const upstream = options.upstreamUrl?.trim()
   if (!upstream || !isSafeMountPath(mountUrl)) return undefined
   try {
-    const res = await (options.fetchImpl ?? fetch)(mountMetaUrl(upstream, mountUrl), {
+    const res = await (options.fetchImpl ?? fetch)(mountFileUrl(upstream, mountUrl, file), {
       headers: { Accept: 'application/json' },
       redirect: 'manual',
       signal: AbortSignal.timeout(options.timeoutMs),
@@ -115,10 +122,10 @@ export async function readMountMeta(options: ProbeOptions, mountUrl: string): Pr
   }
 }
 
-/** `<upstream>/<mount path>/meta.json`: what the upstream publishes beside every built mount. */
-function mountMetaUrl(upstream: string, mountUrl: string): string {
+/** `<upstream>/<mount path>/<file>`: what the upstream publishes beside every built mount. */
+function mountFileUrl(upstream: string, mountUrl: string, file: string): string {
   const path = (mountUrl.split(/[?#]/, 1)[0] ?? '').slice(MOUNT_PATH_PREFIX.length).replace(/\/+$/, '')
-  return `${upstream.trim().replace(/\/+$/, '')}/${path}/meta.json`
+  return `${upstream.trim().replace(/\/+$/, '')}/${path}/${file}`
 }
 
 const LIST_LIMIT = 20
@@ -163,7 +170,7 @@ export async function verifyMountPublished(
   let status: number
   let body: unknown
   try {
-    const res = await fetchImpl(mountMetaUrl(upstream, mountUrl), {
+    const res = await fetchImpl(mountFileUrl(upstream, mountUrl, 'meta.json'), {
       headers: { Accept: 'application/json' },
       redirect: 'manual',
       signal: AbortSignal.timeout(options.timeoutMs),
