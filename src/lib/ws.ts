@@ -6,6 +6,7 @@ import { canvasPages, framePageId } from '../../shared/pages'
 import { getIdentity } from './identity'
 import { pageReady } from './pages'
 import { useStore } from './store'
+import { isTabAsleep, subscribeTabSleep, watchTabSleep } from './tabSleep'
 import { noteTheirSave } from './theirSaves'
 
 let socket: WebSocket | null = null
@@ -32,6 +33,8 @@ let announcedShown: string | null = null
 const PAGE_RETRY_MS = 2000
 /* how long `loadPages` waits for the room before it gives up */
 const PAGE_WAIT_MS = 30_000
+/* stops the hidden-tab watch of the canvas connected now (RC-607) */
+let stopSleepWatch: (() => void) | null = null
 
 export function connect(canvasId: string, guest = false) {
   currentCanvasId = canvasId
@@ -39,17 +42,46 @@ export function connect(canvasId: string, guest = false) {
   /* a fresh attempt for a (possibly different) id — any not-found from a
      previous canvas must not leak into this one */
   useStore.getState().setCanvasNotFound(false)
+  stopSleepWatch?.()
   open()
+  /* a page something is waiting on (an export, an undo) is still being read: stay for it */
+  stopSleepWatch = watchTabSleep(() => awaited.size > 0)
 }
 
 export function disconnect() {
   currentCanvasId = null
+  stopSleepWatch?.()
+  stopSleepWatch = null
   if (retryTimer) window.clearTimeout(retryTimer)
   socket?.close()
   socket = null
   /* the closed socket's onclose is ignored now (it is no longer `socket`): leave the room here */
   useStore.getState().setRoomJoin(0)
 }
+
+/** Leave the room while the tab sleeps: the server sends nothing, so nothing is rendered. The canvas stays as it is. */
+function sleep() {
+  if (retryTimer) window.clearTimeout(retryTimer)
+  const left = socket
+  socket = null
+  joined = false
+  left?.close()
+  const s = useStore.getState()
+  s.setConnected(false)
+  s.setRoomJoin(0)
+  /* a stream that ends meanwhile is never told to us; a live one is named again by its next message */
+  useStore.setState({ streams: {} })
+}
+
+/** Join again: `init` brings the current state over the canvas still on screen. */
+function wake() {
+  if (socket || !currentCanvasId) return
+  open()
+  /* not part of `init`: read again in case it changed meanwhile */
+  useStore.getState().bumpLibrary()
+}
+
+subscribeTabSleep(() => (isTabAsleep() ? sleep() : wake()))
 
 export function sendWs(msg: ClientMessage) {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg))
@@ -257,12 +289,15 @@ function waitForPages(wanted: () => readonly string[] | Error): Promise<void> {
   if (first === 'ready') return Promise.resolve()
   if (first instanceof Error) return Promise.reject(first)
   hold(first)
+  /* asked while asleep (an agent or a timer of this tab): the room is needed after all */
+  if (!socket && isTabAsleep()) open()
   requestWantedPages()
   return new Promise<void>((resolve, reject) => {
     const done = () => {
       window.clearTimeout(timer)
       unsubscribe()
       hold([])
+      if (isTabAsleep() && !awaited.size) sleep()
     }
     const timer = window.setTimeout(() => {
       done()
