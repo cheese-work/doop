@@ -122,6 +122,24 @@ describe.skipIf(!findBrowserPath())('screen navigation overlay', () => {
     expect(bare).toBe(0)
   })
 
+  it.each([0.5, 1])('keeps chips clear of a node on a stem inside the same screen at zoom %s', async (zoom) => {
+    const links = ['one', 'two', 'three'].map((label) => ({ to: 'other', label: `Tap the ${label} item` }))
+    await showCanvasPage(page, [
+      screen('busy', 'Busy', 0, 0, { links, choices: [{ question: 'Job failed?', options: [{ to: 'other' }] }] }),
+      screen('other', 'Other', 1200, 0, { links: [] }),
+    ])
+    await zoomTo(zoom)
+    await page.waitForFunction(() => document.querySelectorAll('[data-nav-chip]').length === 3)
+    const covered = await page.evaluate(() => {
+      const node = document.querySelector('[data-nav-node]')!.getBoundingClientRect()
+      return [...document.querySelectorAll('[data-nav-chip]')].filter((chip) => {
+        const c = chip.getBoundingClientRect()
+        return node.x < c.right && c.x < node.right && node.y < c.bottom && c.y < node.bottom
+      }).length
+    })
+    expect(covered).toBe(0)
+  })
+
   it('keeps a group title readable on a dark page', async () => {
     await showCanvasPage(page, frames, '', { pages: [{ id: 'c:page1', name: 'Map', background: '#17171b' }] })
     await page.waitForFunction(() => {
