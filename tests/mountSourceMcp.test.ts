@@ -85,6 +85,8 @@ const answers: Record<string, unknown> = {
     branch: 'design/cart',
     sources: { Cart: 'app/src/Cart.kt:12' },
   },
+  /* published under another name than the branch it was built from */
+  '/apps/shop/preview/meta.json': { sha: SHA, branch: 'design/cart' },
   '/apps/shop/design-old/meta.json': { sha: SHA, screens: ['Cart'] },
 }
 
@@ -194,6 +196,12 @@ describe('mounted screen source (RC-636)', () => {
     expect(known.data.source).toEqual({ ...cart, screen: 'Cart', file: 'app/src/Cart.kt', line: 12 })
     const unknown = await call(OWNER, 'get_frame', { frame_id: 'mine-old' })
     expect(unknown.data.source).toMatchObject({ screen: 'Cart', file: 'unknown', line: 'unknown' })
+  })
+
+  it('takes the branch the build recorded, whatever the mount is called', async () => {
+    store.getFrame('mine-cart')!.html = store.getFrame('mine-cart')!.html.replace('design-cart', 'preview')
+    const { data } = await call(OWNER, 'get_frame', { frame_id: 'mine-cart' })
+    expect(data.source).toMatchObject({ mount: 'preview', branch: 'design/cart', branchExists: true })
   })
 
   it('list_mounted_apps gives the repository URL and real branch name', async () => {

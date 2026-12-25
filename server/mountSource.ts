@@ -75,10 +75,13 @@ async function repositoriesOf(userId: string | undefined): Promise<{ conns: gith
   return { conns, read }
 }
 
-/** The branch's real name: the build's own word, its pull request's head, or the one branch named like the folder. */
+/**
+ * The branch's real name: the one the build recorded (it may differ from the mount's folder), else its pull request's
+ * head or the one branch named like the folder.
+ */
 async function branchName(read: Read, conn: github.GithubConnection, mount: string, build: Build) {
   const fits = (name: unknown): name is string => typeof name === 'string' && mountSlug(name) === mount
-  if (fits(build.branch)) return build.branch
+  if (build.branch) return build.branch
   const pulls = await read(conn, `/commits/${build.commit}/pulls`)
   const head = (Array.isArray(pulls) ? pulls : []).map((p) => p?.head?.ref).find(fits)
   if (head) return head
