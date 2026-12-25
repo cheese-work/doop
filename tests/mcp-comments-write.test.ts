@@ -1,3 +1,4 @@
+import { activityOf, saveActivity } from './support/activityLog.ts'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,9 +12,12 @@ import type { Canvas, ElementComment, Frame } from '../shared/types.ts'
  * action seams so they can force branches; the real-state tests below let the
  * action layer run and mock only persistence, so they can read the stored
  * comment/activity/decision logs back. */
+/* access reads from the server's memory: there is no database here */
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
   inheritedAuthors: () => [],
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   refreshAssetRefs: () => {},
   saveFrame: () => {},
   saveFrameNow: async () => {},
@@ -24,7 +28,9 @@ vi.mock('../server/db/persist.ts', () => ({
   saveNewComment: async () => {},
   findCommentRow: async () => undefined,
   loadCommentThread: async () => [],
-  saveActivity: () => {},
+  readComments: async () => [],
+  hasOpenAgentComments: async () => false,
+  saveActivity: (...args: Parameters<typeof saveActivity>) => saveActivity(...args),
   saveDecision: () => {},
   saveProposal: () => {},
 }))
@@ -130,7 +136,7 @@ async function seedRoot(text: string) {
   return root
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.restoreAllMocks()
   stubCanvas(CANVAS)
   /* writes always announce presence — keep it off the presence map */
@@ -424,7 +430,7 @@ describe('element-comment write MCP tools', () => {
     vi.spyOn(actions, 'findComment').mockResolvedValue(root)
     vi.spyOn(actions, 'openThread').mockResolvedValue({ root, frame: FRAME })
     vi.spyOn(actions, 'replyToComment').mockResolvedValue(comment({ id: 'm2', parentId: 'm1' }))
-    vi.spyOn(actions, 'takeFeedbackFor').mockReturnValue([
+    vi.spyOn(actions, 'takeFeedbackFor').mockResolvedValue([
       {
         id: 'fb1',
         taskId: 't1',
@@ -435,7 +441,7 @@ describe('element-comment write MCP tools', () => {
         at: 1,
       },
     ])
-    vi.spyOn(actions, 'getTasks').mockReturnValue([])
+    vi.spyOn(actions, 'tasks').mockResolvedValue([])
     const { client, close } = await connect()
     try {
       const { raw } = await call(client, 'reply_to_comment', {
@@ -453,7 +459,7 @@ describe('element-comment write MCP tools', () => {
 })
 
 describe('MCP comment write tools over real action state', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     actions.wire(
       () => {},
       () => {},
@@ -461,11 +467,10 @@ describe('MCP comment write tools over real action state', () => {
     actions.hydrateLogs({
       tasks: new Map(),
       feedback: new Map(),
-      comments: new Map([[CANVAS.id, []]]),
-      activity: new Map([[CANVAS.id, []]]),
       decisions: new Map([[CANVAS.id, []]]),
       proposals: new Map(),
     })
+    actions.setComments(CANVAS.id, [])
     vi.spyOn(store, 'getFrame').mockImplementation((id: string) => (id === FRAME.id ? FRAME : undefined))
     /* a comment stamps its element's id into the frame: apply it to the fixture */
     vi.spyOn(store, 'updateFrame').mockImplementation((_ctx, id, patch) => {
@@ -487,11 +492,11 @@ describe('MCP comment write tools over real action state', () => {
       expect(isError).toBeFalsy()
       expect(parsed).toMatchObject({ from: 'Claude', parentId: root.id, text: 'Done — bumped to 48px' })
 
-      const comments = actions.getComments(CANVAS.id)
+      const comments = await actions.comments(CANVAS.id)
       expect(comments).toHaveLength(2)
       expect(comments[0]).toMatchObject({ from: 'Claude', parentId: root.id })
 
-      const newest = actions.getActivity(CANVAS.id)[0]!
+      const newest = activityOf(CANVAS.id)[0]!
       expect(newest).toMatchObject({ actorName: 'Claude', actorKind: 'agent' })
       expect(newest.message).toContain('replied to a comment')
     } finally {

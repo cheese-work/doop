@@ -65,6 +65,7 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
      follows (the field unmounting, or being disabled while it saves) does
      not settle it a second time */
   const renameSettled = useRef(false)
+  const renameInput = useRef<HTMLInputElement>(null)
   const saveQueue = useRef<Promise<unknown>>(Promise.resolve())
   const [drag, setDrag] = useState<{ id: string; targetId: string | null; after: boolean } | null>(null)
   const didDrag = useRef(false)
@@ -361,6 +362,7 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
                 }}
               >
                 <Input
+                  ref={renameInput}
                   variant="bare"
                   inputSize="auto"
                   autoFocus
@@ -432,7 +434,10 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
         </ContextMenuTrigger>
         <ContextMenuContent
           onCloseAutoFocus={(e) => {
-            if (renaming === page.id) e.preventDefault()
+            if (renaming !== page.id) return
+            /* the menu held focus when the field mounted, so autoFocus missed it */
+            e.preventDefault()
+            renameInput.current?.focus()
           }}
         >
           {!readOnly && !finished && (

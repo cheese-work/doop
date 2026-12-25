@@ -1,3 +1,4 @@
+import { activityOf, saveActivity } from './support/activityLog.ts'
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import type { FrameRunner } from '../server/propagation.ts'
 import type { Actor, Frame, ServerMessage } from '../shared/types'
@@ -6,7 +7,7 @@ import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 /* persistence is not under test: what the entry does with an operation is */
 vi.mock('../server/db/persist.ts', () => ({
   saveTask: () => {},
-  saveActivity: () => {},
+  saveActivity: (...args: Parameters<typeof saveActivity>) => saveActivity(...args),
   saveCanvas: () => {},
   refreshAssetRefs: () => {},
   saveFrame: () => {},
@@ -14,6 +15,7 @@ vi.mock('../server/db/persist.ts', () => ({
   saveFrameVersion: () => {},
   deleteFrame: () => {},
   frameWritePending: () => false,
+  componentWritePending: () => false,
   getFrameVersion: async () => undefined,
   saveToken: () => {},
   deleteToken: () => {},
@@ -21,6 +23,8 @@ vi.mock('../server/db/persist.ts', () => ({
   deleteComponent: () => {},
   saveFeedback: () => {},
   saveComment: () => {},
+  readComments: async () => [],
+  hasOpenAgentComments: async () => false,
   saveDecision: () => {},
   saveProposal: () => {},
 }))
@@ -63,7 +67,7 @@ beforeEach(() => {
   /* a test hears only the canvases it makes. An earlier test's canvas can still be talking:
      an agent's frame plays back as a reveal for seconds after it is made (actions.ts ticks
      every 80 ms), so on a slow run a tick lands inside a later test's window */
-  const earlier = new Set(store.allCanvases().map((canvas) => canvas.id))
+  const earlier = new Set([...store.canvases.values()].map((canvas) => canvas.id))
   actions.wire(
     (room, message) => void (earlier.has(room) || sent.push(message)),
     () => {},
@@ -1245,7 +1249,7 @@ describe('the background queue through the canvas write entry', () => {
     expect(kept).toHaveLength(1)
     expect(updatedFrames()).not.toContain(kept[0]!.id)
     expect(updatedFrames()).toHaveLength(2)
-    const line = actions.getActivity(canvasId).find((item) => item.message.startsWith('detached'))
+    const line = activityOf(canvasId).find((item) => item.message.startsWith('detached'))
     expect(line?.message).toContain('detached 2 instances')
   })
 

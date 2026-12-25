@@ -13,6 +13,7 @@ import 'posthog-js/dist/conversations'
 import posthog from 'posthog-js/dist/module.no-external'
 import { sanitizeEvent } from './analyticsFilter'
 import { desktopPlatform, isDesktopShell, shellVersion } from './shell'
+import { API_FAILURE_EVENT, onApiFailure } from './apiFailures'
 
 const key = import.meta.env.VITE_POSTHOG_KEY
 /* Default to the same-origin relay (server/index.ts); VITE_POSTHOG_HOST is an
@@ -57,6 +58,10 @@ if (!key) {
      which the support widget would read */
   posthog.resetPersonPropertiesForFlags()
   keepPageAddressOutOfSupport()
+
+  /* An API call the server failed (src/lib/apiFailures.ts): callers catch it and show a notice,
+     so this event is the only trace of it. */
+  onApiFailure((failure) => posthog.capture(API_FAILURE_EVENT, { ...failure }))
 
   /* The desktop shell marks every page it loads (src/lib/shell.ts). Register
      the shell version and platform as super properties so every event and

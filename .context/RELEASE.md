@@ -139,6 +139,12 @@ in `.github/actions/setup-desktop`:
   app menu, Close Tab, the system Undo/Cut/Copy/Paste/Select All that text fields need, Full Screen
   and Window. A pick returns as `app-menu` `{ id, key }`; the webview sees a key before the menu, and
   a key the menu does get keeps the canvas keyboard's rules (nothing while typing or presenting).
+  On the Chromium shell the menu gets a key only after the page has answered it, when AppKit may be
+  handling another event, so the shell hears every key press itself (`hear_keys`, an `NSEvent` local
+  monitor) and a pick within a second of one is that key. A chord without ⌘, ⌃ or ⌥ (N, ⇧N, `[`)
+  types text, so the menu fires it only mid-typing: it is a key equivalent only for a shell that
+  advertises `__DOOP_MENU_KEYS__`; an older one gets none and shows no hint, since it often called
+  such a pick a click (N typed fast into a frame's text flew to the next frame).
   Until a page sets it the bar is the old fixed one, whose View menu (`view_menu.rs`,
   `src/lib/viewMenu.ts`, `__DOOP_VIEW_MENU__`) an older page still drives. Needs a desktop release.
 - Server choice (`desktop/src-tauri/src/server.rs`, `src/components/ServerSettings.tsx`): the
@@ -205,8 +211,9 @@ and invokes `claude_add_extension` to open Claude's installer. Native installati
 requires a desktop release; the online link ships with the web app. Manual downloads
 remain a collapsed fallback for older shells and local browser sessions.
 OAuth requests for consent open `/oauth/consent`. The approval screen resolves the client
-from a code bound to the signed-in account; `/api/mcp-consent/:code` handles approval and
-denial through better-auth. This also supports other MCP clients that request consent.
+from the authorize request in its own query, signed by the server; `/api/mcp-consent` handles
+approval and denial through better-auth, for the signed-in account. This also supports other
+MCP clients that request consent.
 
 `tests/claudeExtension.server.test.ts` extracts the actual archive outside the repository and checks
 tools, resources, OAuth and reconnecting against a fresh Doop server. Before releasing,

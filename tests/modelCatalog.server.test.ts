@@ -213,7 +213,7 @@ it('Claude API: lists the models the key can run, curated first, and lets a disc
   expect(opus.recommended).toBeUndefined()
   /* the SDK paged through with the connected key, and the key never came back */
   expect(seen.some((r) => r.path.includes('after_id=claude-haiku-4-5-20251001'))).toBe(true)
-  expect(seen.every((r) => r.auth === key)).toBe(true)
+  expect(seen.every((r) => r.auth === `Bearer ${key}`)).toBe(true)
   expect(JSON.stringify(catalog)).not.toContain(key)
 
   /* choosing a discovered id runs as that id, not the curated default */

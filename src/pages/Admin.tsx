@@ -413,7 +413,7 @@ function AddToWorkspaceModal({ user, onClose }: { user: AdminUser; onClose: () =
       .catch(() => setLoadFailed(true))
   }
 
-  // oxlint-disable-next-line react/exhaustive-deps -- the list loads once when the dialog opens
+  // oxlint-disable-next-line react/set-state-in-effect -- the list loads once when the dialog opens
   useEffect(() => loadWorkspaces(), [])
 
   async function add() {
@@ -565,7 +565,7 @@ function FeedbackPages({
       .finally(() => setLoading(false))
   }
 
-  // oxlint-disable-next-line react/exhaustive-deps -- the first page loads once; a new filter remounts this component
+  // oxlint-disable-next-line react/exhaustive-deps, react/set-state-in-effect -- the first page loads once; a new filter remounts this component
   useEffect(() => load(), [])
 
   const counts = page?.counts

@@ -158,6 +158,15 @@ export const workspace: Catalog['workspace'] = {
   codexNeedsDesktop:
     'Requer o app desktop do Doop atualizado. Clique em Adicionar ao Codex lá para concluir. Se o app não abrir, use a configuração manual abaixo.',
 
+  vibeManual: 'Rode isto em um terminal com o Vibe CLI instalado:',
+  vibeAdding: 'Adicionando o Doop…',
+  vibeAdded: 'Adicionado ao Vibe',
+  vibeAdd: 'Adicionar ao Vibe',
+  vibeConfigured: 'O Doop está configurado. Abra uma nova sessão do Vibe e entre no Doop quando for solicitado.',
+  vibeUpdateDesktop: 'Atualize o Doop Desktop para adicionar o Vibe direto, ou use a configuração manual abaixo.',
+  vibeNeedsDesktop:
+    'Requer o app desktop do Doop atualizado. Clique em Adicionar ao Vibe lá para concluir. Se o app não abrir, use a configuração manual abaixo.',
+
   claudeOpening: 'Abrindo o Claude…',
   claudeOpenAgain: 'Abrir o Claude de novo',
   claudeAdd: 'Adicionar ao Claude',

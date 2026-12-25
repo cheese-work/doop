@@ -1,5 +1,6 @@
 import { serializeOuter } from 'parse5'
 import { z } from 'zod'
+import { keyed } from '../shared/schemaFields.ts'
 import {
   MAX_PREVIEW_SIDE,
   PREVIEW_SIZE_MESSAGE,
@@ -20,7 +21,7 @@ const SHEET_WIDTH = 720
 const CELL_HEIGHT = 170
 
 export const previewDescription = `Check a component after creating or editing it. Omit props for its default appearance, pass a value to check one variant, or pass a list to compare values side by side (e.g. {"tone": ["solid", "ghost"]}). Unspecified props keep their defaults. Request up to ${MAX_PREVIEWS} combinations per image.`
-export const previewProps = z.record(z.string(), z.union([z.string(), z.array(z.string()).min(1)])).optional()
+export const previewProps = keyed(z.union([z.string(), z.array(z.string()).min(1)])).optional()
 
 export class PreviewQueryError extends Error {
   override name = 'PreviewQueryError'

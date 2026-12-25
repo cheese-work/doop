@@ -23,15 +23,22 @@ import type { Frame } from '../shared/types.ts'
    and skipped HTML frames, while continuing to warn on deliberately offset/clipped HTML frames at 320 px
    and passing a flexible HTML control cleanly. */
 
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/db/persist.ts', () => ({
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   appendPageAuthor: () => {},
   inheritedAuthors: () => [],
   saveCanvas: () => {},
   saveFrame: () => {},
   saveActivity: () => {},
 }))
+vi.mock('../server/mcpOAuth.ts', () => ({
+  MCP_SCOPES: [],
+  mcpGrant: async () => ({ id: 'grant', userId: 'rc64-owner', clientId: null }),
+}))
+vi.mock('../server/mcpConnections.ts', () => ({ touchMcpToken: () => {} }))
 vi.mock('../server/auth.ts', () => ({
-  auth: { api: { getMcpSession: async () => ({ userId: 'rc64-owner', clientId: null }) } },
+  auth: {},
   getUserName: async () => 'RC-64 Owner',
   isBanned: async () => false,
 }))
@@ -101,7 +108,11 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
   const { port } = http.address() as AddressInfo
   client = new Client({ name: 'rc64-lint-mount-test', version: '1.0.0' })
-  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)))
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), {
+      requestInit: { headers: { authorization: 'Bearer test-token' } },
+    }),
+  )
 })
 
 afterAll(async () => {

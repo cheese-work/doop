@@ -110,7 +110,7 @@ function postActive(): void {
   postTextState()
 }
 
-function placeCaret(x: number, y: number): void {
+export function placeCaret(x: number, y: number): void {
   let r: Range | null = null
   if (document.caretRangeFromPoint) {
     r = document.caretRangeFromPoint(viewX(x), viewX(y))

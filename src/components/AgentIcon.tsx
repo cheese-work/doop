@@ -40,6 +40,7 @@ const AGENT_APP_ICONS: Partial<Record<AgentBrand, AppIconBrand>> = {
   gemini: 'gemini',
   github: 'github',
   kimi: 'kimi',
+  mistral: 'mistral',
 }
 
 /** An agent as an app icon: its brand's own tile and colours (Claude's orange,

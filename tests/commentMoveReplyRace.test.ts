@@ -59,11 +59,10 @@ beforeEach(() => {
   actions.hydrateLogs({
     tasks: new Map(),
     feedback: new Map(),
-    comments: new Map([[CANVAS.id, []]]),
-    activity: new Map([[CANVAS.id, []]]),
     decisions: new Map([[CANVAS.id, []]]),
     proposals: new Map(),
   })
+  actions.setComments(CANVAS.id, [])
   vi.spyOn(store, 'getCanvas').mockImplementation((id) => (id === CANVAS.id ? CANVAS : undefined))
 })
 
@@ -83,7 +82,7 @@ describe('moveComment racing replyToComment', () => {
     open()
     await Promise.all([reply, move])
 
-    const thread = actions.getComments(CANVAS.id)
+    const thread = await actions.comments(CANVAS.id)
     expect(thread).toHaveLength(2)
     for (const c of thread) expect(c).toMatchObject({ pageId: 'p2', x: 50, y: 60 })
   })

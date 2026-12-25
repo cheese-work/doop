@@ -12,7 +12,7 @@ import { fetchMountedApps, verifyMountPublished } from './mountFrames.ts'
 export function registerMountSwitchTool(
   server: McpServer,
   helpers: Pick<McpToolHelpers, 'err' | 'text'> & {
-    canvasForEdit: (canvasId: string) => Canvas | undefined
+    canvasForEdit: (canvasId: string) => Promise<Canvas | undefined>
     noCanvas: (canvasId: string) => ReturnType<McpToolHelpers['err']>
     defaultPageId: (canvas: Canvas) => string | undefined
     actorFrom: (agentName?: string) => Actor
@@ -39,7 +39,7 @@ export function registerMountSwitchTool(
       },
     },
     async ({ canvas_id, pageId, app, branch, mergeBranches, agent_name }) => {
-      const canvas = canvasForEdit(canvas_id)
+      const canvas = await canvasForEdit(canvas_id)
       if (!canvas) return noCanvas(canvas_id)
       const probe = { upstreamUrl: env.MOUNT_UPSTREAM_URL, timeoutMs: env.MOUNT_UPSTREAM_TIMEOUT_MS }
       const listed = await fetchMountedApps(probe)

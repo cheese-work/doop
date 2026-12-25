@@ -27,7 +27,7 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       # Via env, never inlined into the script: a PR title is attacker-controlled text.
@@ -71,14 +71,14 @@ jobs:
   typecheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       - run: bun run typecheck
 
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       - run: bun run lint
       - run: bun run format:check
@@ -95,7 +95,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       # The Docker build stage uses Bun even for commands named `node`.
       - run: bun run --bun build
@@ -109,7 +109,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # First in every shard: picks the migration base and exports MIGRATION_* for
       # tests/migrationReplay.test.ts, which replays base -> head (CHE-7207 S3b)
       - name: Select the migration base
@@ -118,7 +118,7 @@ jobs:
       # The browser tests drive the Chrome named in .chrome-version, not the one
       # the runner image happens to ship: an image update must not be able to
       # change what the suite runs on without a commit here.
-      - uses: actions/cache@v5
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/doop-chrome
           key: chrome-${{ runner.os }}-${{ hashFiles('.chrome-version') }}

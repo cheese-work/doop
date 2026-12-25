@@ -4,7 +4,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { findBrowserPath, inspectFrame } from '../server/screenshot.ts'
 import type { Frame } from '../shared/types.ts'
 
+/* access reads from the server's memory: there is no database here */
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/db/persist.ts', () => ({
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   saveCanvas: () => {},
   refreshAssetRefs: () => {},
   saveFrame: () => {},

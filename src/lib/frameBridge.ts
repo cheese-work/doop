@@ -127,7 +127,14 @@ export interface ElementInfo {
   visibility: string
   clipsContent: boolean
   backgroundColor: string
-  image: { kind: 'img' | 'background'; src: string; size: string; repeat: string } | null
+  image: {
+    kind: 'img' | 'background'
+    src: string
+    size: string
+    repeat: string
+    position: string
+    viewBox?: string
+  } | null
   /** top, right, bottom, left */
   borderWidths: [number | null, number | null, number | null, number | null]
   /** style and colour of the first side that draws */

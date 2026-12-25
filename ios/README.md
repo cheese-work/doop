@@ -44,10 +44,17 @@ HTML/CSS engine (Stylo + Taffy + Parley), compiled into the app as a static libr
   or an element found by its `data-doop-id` in the frame's Blitz document, at the
   point tapped while the element has not moved, else its top-left), with a count
   when the thread has replies, in the author's colour (the web's `colorFor`).
-  Tapping a pin opens a card with that thread and a reply field. Press and hold
-  anywhere to comment there: on an element, a point on a frame's background, or
-  empty canvas, the same anchors as the web's Comment tool; a draft pin marks the
-  spot and the canvas moves it clear of the composer. The Comments list groups
+  Tapping a pin opens a card with that thread and a reply field, floating at the pin
+  as on the web (`CommentPopover`: beside it where there is room, else under or over
+  it, clear of the canvas tools and the composer, following the pin as the camera
+  moves, never taller than the space above the composer; the canvas reports the pin's
+  screen point through `CanvasModel.commentAnchor`). A thread with no pin (resolved, or
+  its element gone) opens docked above the composer, and opening a composer picker
+  closes the card.
+  The agent composer stays where it is. Press and hold anywhere to comment there: on
+  an element, a point on a frame's background, or empty canvas, the same anchors as
+  the web's Comment tool; a draft pin marks the spot, the same floating card takes the
+  comment, and the canvas moves the pin clear of the composer. The Comments list groups
   open threads by frame; tapping one glides to its pin and opens it.
   Zoom runs from 3% to 1600%, the web's range; from 300% a hairline pixel grid
   fades in over the canvas (fully shown at 500%, the web's `pixelGridOpacity`),
@@ -356,7 +363,7 @@ xcrun simctl spawn booted log show --last 2m --info --predicate 'subsystem == "d
 a space so the argument parser keeps it); `-pickElement "x,y"` selects the element at
 frame-local CSS px; `-dumpFrame "<name>"` writes that frame's rendered bitmaps to the
 app's tmp directory; `-exportCanvas <id>|list` writes the signed-in account's canvas
-JSON there; `-fakeCursors 1` adds three wandering collaborators (a person, Claude
+JSON there; `-openComment <id>` opens that thread's card at its pin; `-fakeCursors 1` adds three wandering collaborators (a person, Claude
 and Codex) to check the cursor chrome without a second client. The seed script's test account
 exists only on the local dev database.
 

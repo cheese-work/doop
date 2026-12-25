@@ -28,6 +28,8 @@ export interface CopyOptions {
   maxActive: number
   maxWaiting: number
   timeoutMs: number
+  /** how a source URL is fetched, when not with a plain fetch (icons try a list of hosts) */
+  fetch?: (url: string, init: RequestInit) => Promise<globalThis.Response>
 }
 
 export interface Copy {
@@ -72,7 +74,8 @@ export function hostedCopies(options: CopyOptions) {
   }
 
   async function fetchSource(url: string, mime: string): Promise<Buffer | null> {
-    const res = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(options.timeoutMs) })
+    const init: RequestInit = { redirect: 'error', signal: AbortSignal.timeout(options.timeoutMs) }
+    const res = await (options.fetch ? options.fetch(url, init) : fetch(url, init))
     if (res.status === 404) return null
     if (!res.ok) throw new Error(`${options.provider} fetch failed: HTTP ${res.status}`)
     if (!res.headers.get('content-type')?.startsWith(mime))

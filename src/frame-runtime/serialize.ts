@@ -1,6 +1,8 @@
 import { inlineAssets, restoreAssets } from './assets'
 import { bleedSheet } from './bleed'
+import { restoreCropBgInClone } from './images'
 import { replayScript } from './replay'
+import { clearTimeout, setTimeout } from './timers'
 import { stillSheet, vCursorSheet, vOutlineSheet, vSheet } from './sheets'
 import { serializeText } from './text'
 
@@ -28,6 +30,13 @@ function cleanClone(root: HTMLElement, keepAssets = false): HTMLElement {
   }
   root.querySelectorAll('[data-v-path-hidden]').forEach((el) => {
     el.removeAttribute('data-v-path-hidden')
+  })
+  restoreCropBgInClone(root)
+  root.querySelectorAll('[data-v-crop-hidden]').forEach((el) => {
+    el.removeAttribute('data-v-crop-hidden')
+  })
+  root.querySelectorAll('[data-v-crop-bg-hidden]').forEach((el) => {
+    el.removeAttribute('data-v-crop-bg-hidden')
   })
   root.querySelectorAll('[data-v-proto-flash]').forEach((el) => {
     el.removeAttribute('data-v-proto-flash')
@@ -69,11 +78,88 @@ function isOwnSheet(sheet: CSSStyleSheet): boolean {
    <canvas>, the source the browser picked for each <img>, and the rules
    of every stylesheet as the CSSOM holds them (insertRule, adopted
    sheets), and an image at an object URL as its bytes, which only this
-   document can read. Resolves null when a canvas will not give up its
-   pixels (tainted) or a blob cannot be read, so the parent lets the
-   server render instead. Live and clone are walked by the same
+   document can read. Images still loading are waited for first, since
+   they have no picked source yet. Resolves null when a canvas will not
+   give up its pixels (tainted) or a blob cannot be read, so the parent
+   lets the server render instead. Live and clone are walked by the same
    selectors, so they pair by index. */
 export function exportSnapshot(): Promise<string | null> {
+  return imagesSettled().then(snapshotNow)
+}
+
+/* For each image, the source its last load or error event was dispatched
+   for. Chromium marks an image complete a task before it fires `load`, so
+   between the two an image reads as settled while the design's own load
+   handler (one that adds the next image, say) has not run yet. Recorded by
+   a capturing listener on the document, which runs ahead of every listener
+   on the image itself; keyed by source, since an image whose `src` changes
+   (Replace image, a design's script) loads again. */
+const dispatchedFor = new WeakMap<HTMLImageElement, string>()
+
+function sourceOf(img: HTMLImageElement): string {
+  return img.currentSrc || img.src
+}
+
+/* Set up by main.ts before any design markup arrives, so every image's
+   event is seen. */
+export function installImageEvents(): void {
+  const seen = (event: Event): void => {
+    if (event.target instanceof HTMLImageElement) dispatchedFor.set(event.target, sourceOf(event.target))
+  }
+  document.addEventListener('load', seen, true)
+  document.addEventListener('error', seen, true)
+}
+
+/* How long an image the browser calls complete may take to fire its event
+   before the export stops waiting for it: one loaded off the document and
+   added afterwards fired its event where the listener could not see it. */
+const EVENT_GRACE_MS = 1000
+
+/* An image the export must wait for: still loading, or loaded with its event
+   (and so the design's handlers) still to come. An image with no source
+   fires nothing; a lazy one may be waiting to be scrolled to. */
+function stillPending(img: HTMLImageElement): boolean {
+  if (img.loading === 'lazy') return false
+  if (!img.complete) return true
+  if (!img.hasAttribute('src') && !img.hasAttribute('srcset')) return false
+  return dispatchedFor.get(img) !== sourceOf(img)
+}
+
+/* Resolves once no image is still on its way. Until an image's bytes are
+   in, the browser reports no source for it (`currentSrc` is empty), so a
+   snapshot taken then carried a srcset image with no src at all, and an
+   object URL as the bare `blob:` address, which the parent cannot fetch. An
+   image that failed has settled too: the parent finds that out for itself. */
+function imagesSettled(): Promise<unknown> {
+  const waits: Promise<void>[] = []
+  for (const img of document.querySelectorAll('img')) {
+    if (!stillPending(img)) continue
+    waits.push(
+      new Promise((resolve) => {
+        let grace: number | null = null
+        const settled = (): void => {
+          img.removeEventListener('load', settled)
+          img.removeEventListener('error', settled)
+          clearTimeout(grace)
+          resolve()
+        }
+        img.addEventListener('load', settled)
+        img.addEventListener('error', settled)
+        /* complete already: its event is due, but never wait on it for good */
+        if (img.complete)
+          grace = setTimeout(() => {
+            /* counted as fired, so the next look does not wait on it again */
+            dispatchedFor.set(img, sourceOf(img))
+            settled()
+          }, EVENT_GRACE_MS)
+      }),
+    )
+  }
+  /* a design's own load handler may have added another image: look again */
+  return waits.length ? Promise.all(waits).then(imagesSettled) : Promise.resolve()
+}
+
+function snapshotNow(): Promise<string | null> {
   const live = document.documentElement
   const root = live.cloneNode(true) as HTMLElement
   const reads: Promise<void>[] = []
@@ -85,8 +171,11 @@ export function exportSnapshot(): Promise<string | null> {
     if (src) clone.setAttribute('src', src)
     clone.removeAttribute('srcset')
     clone.removeAttribute('sizes')
-    /* an object URL names bytes only this document can reach */
-    if (src && src.indexOf('blob:') === 0) reads.push(readBlobUrl(src, clone))
+    /* an object URL names bytes only this document can reach. Chromium
+       leaves currentSrc empty until the image has loaded, so one still
+       loading (a script has just made it) is known by its src. */
+    const objectUrl = src || imgs[i]!.src
+    if (objectUrl.indexOf('blob:') === 0) reads.push(readBlobUrl(objectUrl, clone))
   }
   root.querySelectorAll('picture > source').forEach((source) => {
     source.remove()

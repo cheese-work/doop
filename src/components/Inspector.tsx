@@ -59,6 +59,8 @@ import { FillSection } from './ElementPanel'
 
 /* the rail's filled buttons: a grey well, 28px, tall enough to hit on a phone */
 const fillBtn = 'h-7 rounded-row bg-sub px-2 text-label font-normal text-ink hover:bg-paper-deep max-md:min-h-10'
+/* half the row less half the gap; a label wider than that wraps the button onto a line of its own */
+const codeBtn = 'grow basis-[calc(50%_-_0.1875rem)] gap-1.5'
 /* the position and size fields, tall enough to hit on a phone */
 const boxField = 'max-md:h-10 max-md:min-h-10'
 
@@ -537,10 +539,11 @@ export function Inspector({
         <section className="flex min-h-0 flex-col">
           <div className="border-b border-line-soft px-3 py-2">
             <h3 className="mb-1.5 flex h-5 items-center text-label font-normal text-ink-soft">{t('inspector.code')}</h3>
-            <div className="grid grid-cols-2 gap-1.5">
+            {/* side by side at equal widths while both labels fit, else each on its own line */}
+            <div className="flex flex-wrap gap-1.5">
               <Button
                 variant="bare"
-                className={cn(fillBtn, 'gap-1.5')}
+                className={cn(fillBtn, codeBtn)}
                 title={t('inspector.copyHtmlTitle')}
                 disabled={!htmlReady}
                 onClick={copyHtml}
@@ -550,12 +553,12 @@ export function Inspector({
               </Button>
               <Button
                 variant="bare"
-                className={cn(fillBtn, 'gap-1.5')}
+                className={cn(fillBtn, codeBtn)}
                 title={t('inspector.exportHtmlTitle')}
                 onClick={() => downloadFrameHtml(frame, draft)}
               >
                 <DownloadIcon className="size-3.5" />
-                {t('inspector.export')}
+                {t('inspector.saveHtml')}
               </Button>
             </div>
             {htmlCopy === 'failed' && (

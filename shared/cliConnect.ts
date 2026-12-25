@@ -15,12 +15,27 @@
    page shows the code, and the person pastes it into the terminal. The key is an ordinary
    agent key, revoked like any other in Settings → Connect AI.
 
+   Device sign-in (`doop login --device`, the device authorization grant of RFC 8628) is the
+   other way round, for a machine the person is not sitting at (SSH, a container): the CLI asks
+   CLI_DEVICE_CODE_PATH for a secret device code and a short user code, prints the user code and
+   CLI_DEVICE_PATH, and polls CLI_DEVICE_TOKEN_PATH with the device code. The person opens that
+   page on any device, signed in, types the user code and approves; the next poll is answered
+   with an agent key, minted then, once. Nothing goes back to the terminal by hand, and the user
+   code is only ever typed: the page takes no code from its link, so a link someone sends cannot
+   lead to approving their terminal.
+
    Pure functions, shared by the page, the server and the CLI. */
 
 export const CLI_CONNECT_PATH = '/cli/connect'
 export const CLI_EXCHANGE_PATH = '/cli/exchange'
 /** `doop logout`: deletes the key a browser sign-in minted, so signing in again does not pile keys up */
 export const CLI_SIGN_OUT_PATH = '/cli/sign-out'
+/** the page a device sign-in is approved on */
+export const CLI_DEVICE_PATH = '/cli/device'
+/** the CLI starts a device sign-in here, with no credential */
+export const CLI_DEVICE_CODE_PATH = '/cli/device/code'
+/** the CLI polls here with its device code until the sign-in is approved, denied or expired */
+export const CLI_DEVICE_TOKEN_PATH = '/cli/device/token'
 
 const STATE_PATTERN = /^[0-9a-f]{32}$/
 /** a SHA-256 in base64url: what the CLI's verifier hashes to */
@@ -96,4 +111,39 @@ export function cliCallbackURL(request: CliConnectRequest, code: string): string
   url.searchParams.set('code', code)
   url.searchParams.set('state', request.state)
   return url.href
+}
+
+/** The user code's alphabet, as RFC 8628 §6.1 suggests: consonants only, so a code spells no
+ *  word, and none that is easily read as another. 20^8 codes, against a few that are live. */
+export const USER_CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ'
+export const USER_CODE_LENGTH = 8
+
+/** What the CLI is handed when it starts a device sign-in (RFC 8628 §3.2, less the
+ *  verification URI: the page is CLI_DEVICE_PATH on the server the CLI asked). */
+export interface CliDeviceGrant {
+  /** the secret the CLI polls with; never shown */
+  device_code: string
+  /** what the person types on the page, as `ABCD-EFGH` */
+  user_code: string
+  /** seconds the sign-in stays open */
+  expires_in: number
+  /** seconds to wait between polls */
+  interval: number
+}
+
+/** A poll's answer while there is no key (RFC 8628 §3.5). */
+export type CliDeviceTokenError = 'authorization_pending' | 'slow_down' | 'expired_token' | 'access_denied'
+
+/** A user code as the person reads it: two halves of four. */
+export function formatUserCode(code: string): string {
+  return `${code.slice(0, USER_CODE_LENGTH / 2)}-${code.slice(USER_CODE_LENGTH / 2)}`
+}
+
+/** A user code as it was typed (any case, with or without the dash and spaces) in the form the
+ *  server keeps it, or null when it cannot be one. */
+export function normalizeUserCode(input: unknown): string | null {
+  if (typeof input !== 'string') return null
+  const code = input.toUpperCase().replace(/[\s-]/g, '')
+  if (code.length !== USER_CODE_LENGTH) return null
+  return [...code].every((char) => USER_CODE_ALPHABET.includes(char)) ? code : null
 }

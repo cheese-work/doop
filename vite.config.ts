@@ -121,9 +121,11 @@ export default defineConfig({
       '/editor/embed': { target: api },
       '/editor/whoami': { target: api },
       '/editor/sign-out': { target: api },
-      /* the doop CLI's sign-in exchange; /cli/connect is the app's page */
+      /* the doop CLI's sign-in exchange and device polls; /cli/connect and /cli/device are the app's pages */
       '/cli/exchange': { target: api },
       '/cli/sign-out': { target: api },
+      '/cli/device/code': { target: api },
+      '/cli/device/token': { target: api },
       '/relay': { target: api },
       '/blog': { target: api },
       '/robots.txt': { target: api },

@@ -16,6 +16,9 @@ vi.mock('../server/db/persist.ts', () => ({
   saveNewComment: async () => {},
   findCommentRow: async () => undefined,
   loadCommentThread: async () => [],
+  readComments: async () => [],
+  readCommentCanvas: async () => undefined,
+  hasOpenAgentComments: async () => false,
   saveActivity: () => {},
   saveDecision: () => {},
   saveProposal: () => {},
@@ -41,7 +44,7 @@ const FRAME: Frame = {
   updatedBy: 'alice',
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   actions.wire(
     () => {},
     () => {},
@@ -49,11 +52,10 @@ beforeEach(() => {
   actions.hydrateLogs({
     tasks: new Map(),
     feedback: new Map(),
-    comments: new Map([[CANVAS, []]]),
-    activity: new Map(),
     decisions: new Map(),
     proposals: new Map(),
   })
+  actions.setComments(CANVAS, [])
   vi.spyOn(store, 'getFrame').mockImplementation((id) => (id === FRAME.id ? FRAME : undefined))
   /* a comment stamps its element's id into the frame: apply it to the fixture */
   vi.spyOn(store, 'updateFrame').mockImplementation((_ctx, id, patch) => {

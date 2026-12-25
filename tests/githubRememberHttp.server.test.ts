@@ -132,6 +132,12 @@ describe('remembered GitHub sign-in', () => {
     expect(await resume(other, await canvas(other))).toBeNull()
   })
 
+  it('refuses to resume on a canvas the person cannot reach', async () => {
+    const res = await other.post(`/api/canvases/${await canvas(owner)}/github/app/resume`)
+    expect([403, 404]).toContain(res.status)
+    expect(await res.json()).not.toHaveProperty('pass')
+  })
+
   it('forgets the sign-in on Disconnect GitHub', async () => {
     await connect(owner, await canvas(owner))
     expect((await owner.delete('/api/github/app/login')).status).toBe(200)

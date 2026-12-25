@@ -115,6 +115,7 @@ export const home: Catalog['home'] = {
   /* agent allowance */
   meterGeminiCloud: 'Doop Agent na sua conexão do Gemini na nuvem',
   meterClaudeLocal: 'Doop Agent no seu Claude CLI local',
+  meterCliAgent: 'Doop Agent no seu {agent} local',
   meterChatgpt: 'Doop Agent no seu ChatGPT',
   meterProviderKey: 'Doop Agent na sua chave da {provider}',
   meterCustomProvider: 'Doop Agent em {provider}',

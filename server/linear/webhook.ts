@@ -31,7 +31,7 @@ export function linearWebhookRouter() {
       .object({
         type: z.string(),
         action: z.string(),
-        webhookTimestamp: z.number().finite(),
+        webhookTimestamp: z.number(),
         oauthClientId: z.string().optional(),
         organizationId: z.string().optional(),
       })

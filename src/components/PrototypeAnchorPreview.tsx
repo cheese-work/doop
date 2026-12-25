@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import type { Frame } from '../../shared/types'
 import { overlaySettings, type Interaction } from '../../shared/prototype'
+import { screenPx } from '../lib/layoutZoom'
 import { useStore } from '../lib/store'
 import { inspectElement, onFrameChange } from '../lib/frameBridge'
 import { elementInteractions, saveInteractions } from '../lib/prototype'
@@ -82,7 +83,6 @@ function AnchorBox({
   target: Frame
   trigger: Rect
 }) {
-  const zoom = useStore((s) => s.viewport.zoom)
   const t = useT()
   const { offset } = overlaySettings(interaction)
   /* the offset while a drag is under way, and where it started */
@@ -99,19 +99,24 @@ function AnchorBox({
     e.currentTarget.setPointerCapture(e.pointerId)
     setDrag({ startX: e.clientX, startY: e.clientY, x: offset.x, y: offset.y })
   }
+  /** The offset a drag has reached at this pointer position. */
+  function draggedTo(e: ReactPointerEvent<HTMLDivElement>, start: { startX: number; startY: number }) {
+    const z = useStore.getState().viewport.zoom
+    return {
+      x: Math.round(offset.x + (e.clientX - start.startX) / z),
+      y: Math.round(offset.y + (e.clientY - start.startY) / z),
+    }
+  }
   function onPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
     if (!drag) return
-    const z = useStore.getState().viewport.zoom
-    setDrag({
-      ...drag,
-      x: Math.round(offset.x + (e.clientX - drag.startX) / z),
-      y: Math.round(offset.y + (e.clientY - drag.startY) / z),
-    })
+    setDrag({ ...drag, ...draggedTo(e, drag) })
   }
   function onPointerUp(e: ReactPointerEvent<HTMLDivElement>) {
     if (!drag) return
     e.stopPropagation()
-    const next = { x: drag.x, y: drag.y }
+    /* from the release itself, not the last move's state: a move is not rendered
+       before the next event arrives, so `drag` here can be a step behind */
+    const next = draggedTo(e, drag)
     setDrag(null)
     if (next.x === offset.x && next.y === offset.y) return
     const live = useStore.getState().canvas?.frames.find((f) => f.id === frame.id) ?? frame
@@ -133,7 +138,7 @@ function AnchorBox({
         top,
         width: target.width,
         height: target.height,
-        outlineWidth: 1.5 / zoom,
+        outlineWidth: screenPx(1.5),
         outlineOffset: 0,
       }}
       title={t('panels.protoAnchorPreview', { name: target.name })}
@@ -146,7 +151,7 @@ function AnchorBox({
     >
       <span
         className="pointer-events-none absolute top-0 left-0 origin-top-left rounded-tag bg-brand px-1 text-caption whitespace-nowrap text-white"
-        style={{ transform: `translateY(-100%) scale(${1 / zoom})` }}
+        style={{ transform: 'translateY(-100%) scale(calc(1 / var(--zoom, 1)))' }}
       >
         {target.name} · {shown.x}, {shown.y}
       </span>

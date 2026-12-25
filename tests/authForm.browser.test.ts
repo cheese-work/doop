@@ -9,7 +9,7 @@ declare global {
     /** every unhandled rejection the page produced, the shape PostHog reports */
     rejections: string[]
     /** every SSO start the page made (the body of POST /api/auth/sign-in/oauth2) */
-    oauthStarts: { providerId: string }[]
+    oauthStarts: { provider: string }[]
   }
 }
 
@@ -143,7 +143,7 @@ describe.skipIf(!findBrowserPath())('sign-in policy', { timeout: 30_000 }, () =>
   it('goes straight to the provider when the policy says so', async () => {
     await open({ ...SSO, ssoAutoRedirect: true })
     await page.waitForFunction(() => location.hash === '#idp')
-    expect(await page.evaluate(() => window.oauthStarts.map((s) => s.providerId))).toEqual(['oidc'])
+    expect(await page.evaluate(() => window.oauthStarts.map((s) => s.provider))).toEqual(['oidc'])
     /* what the visitor saw meanwhile: the redirect card, with the way out */
     expect(await buttonLabels()).toContain('Sign in another way')
   })

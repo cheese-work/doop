@@ -92,6 +92,7 @@ describe('CHE-12866 mount auto-refresh on a new build', () => {
     dropParkedMountPages()
     mountBuildsRead.clear()
     delete (Element.prototype as { moveBefore?: unknown }).moveBefore
+    vi.restoreAllMocks()
     vi.useRealTimers()
     vi.unstubAllGlobals()
   })
@@ -157,6 +158,12 @@ describe('CHE-12866 mount auto-refresh on a new build', () => {
     await act(async () => root.render(null))
   }
   const movable = () => {
+    /* happy-dom 21 loads no iframe page unless told to, so an iframe has no window: each gets a stand-in */
+    const windows = new WeakMap<object, Window>()
+    vi.spyOn(HTMLIFrameElement.prototype, 'contentWindow', 'get').mockImplementation(function (this: object) {
+      if (!windows.has(this)) windows.set(this, { postMessage: vi.fn() } as unknown as Window)
+      return windows.get(this)!
+    })
     ;(Element.prototype as { moveBefore?: unknown }).moveBefore = function (this: Element, node: Node) {
       this.appendChild(node)
     }

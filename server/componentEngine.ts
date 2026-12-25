@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { indexOfAscii } from '../shared/asciiSearch.ts'
+import { comparableMarkup, sameMarkup } from '../shared/attrAngles.ts'
 import { opaqueRanges, tagEndAt } from '../shared/htmlTokens.ts'
 import {
   defaultTreeAdapter,
@@ -823,7 +824,12 @@ function diffPart(
     return
   }
   if (existing?.html !== undefined) {
-    if (canonicalInner(base) !== canonicalInner(incoming)) into.html = compactChildren(incoming, ctx)
+    if (canonicalInner(base) !== canonicalInner(incoming)) {
+      const inner = compactChildren(incoming, ctx)
+      /* the children it already keeps, as an older serializer wrote them (shared/attrAngles.ts):
+         the override stands as it is, and the instance is not written again for it */
+      if (!sameMarkup(inner, existing.html)) into.html = inner
+    }
     mergeInto(state, key, into)
     return
   }
@@ -893,7 +899,28 @@ function diffNested(
 function isTemplateUse(use: Element, nested: InstanceState, ctx: EngineContext): boolean {
   const def = ctx.find(nested.componentId)
   const defaults = def ? stateFromUseAttrs(use, def, ctx).overrides : {}
-  return stableJson(defaults) === stableJson(nested.overrides)
+  const written = stableJson(defaults)
+  const read = stableJson(nested.overrides)
+  if (written === read) return true
+  /* the template may keep a slot's markup as an older serializer wrote it, while the instance's
+     is read from its elements now (shared/attrAngles.ts): the same content is no override */
+  return stableJson(comparableOverrides(defaults)) === stableJson(comparableOverrides(nested.overrides))
+}
+
+/** Overrides with the markup they hold (a slot's content, rewritten children) in the form markup
+ *  is compared in, nested instances' included. */
+function comparableOverrides(overrides: InstanceOverrides): InstanceOverrides {
+  if (!overrides.parts) return overrides
+  const parts: Record<string, PartOverride> = {}
+  for (const [key, part] of Object.entries(overrides.parts)) {
+    parts[key] = {
+      ...part,
+      ...(part.html !== undefined ? { html: comparableMarkup(part.html) } : {}),
+      ...(part.slot !== undefined ? { slot: comparableMarkup(part.slot) } : {}),
+      ...(part.use ? { use: comparableOverrides(part.use) } : {}),
+    }
+  }
+  return { ...overrides, parts }
 }
 
 function mergeInto(

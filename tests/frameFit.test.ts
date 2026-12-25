@@ -6,13 +6,18 @@ import type { Frame } from '../shared/types.ts'
 /* fit_to_content (#532): a frame sized to its content, measured in the
    server's Chromium. Writes persist like any canvas change; only the frame
    left behind and what viewers are sent matter here, so persistence is stubbed. */
+/* access reads from the server's memory: there is no database here */
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/db/persist.ts', () => ({
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   saveFrame: () => {},
   saveFrameNow: async () => {},
   saveCanvas: () => {},
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},
+  readComments: async () => [],
+  hasOpenAgentComments: async () => false,
   saveActivity: () => {},
   saveDecision: () => {},
   saveProposal: () => {},

@@ -34,11 +34,8 @@ export function DesktopSignIn({ signedIn }: { signedIn: boolean }) {
       newUserCallbackURL: desktopHandoffURL(request.challenge, request.newUserCallbackURL),
       errorCallbackURL: '/auth',
     }
-    const start =
-      request.provider === 'oidc'
-        ? authClient.signIn.oauth2({ providerId: 'oidc', ...redirects })
-        : authClient.signIn.social({ provider: request.provider, ...redirects })
-    start
+    authClient.signIn
+      .social({ provider: request.provider, ...redirects })
       .then((res) => {
         if (res.error) setStartError({ message: res.error.message })
       })

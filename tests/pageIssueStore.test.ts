@@ -29,7 +29,7 @@ const ISSUE_A = '01a1d642-a8dd-75cd-886c-97d80b9e0048'
 const ISSUE_B = '01a1d675-5861-786e-8567-3a074a37c386'
 
 beforeEach(() => {
-  for (const canvas of store.allCanvases()) store.deleteCanvas(systemContext(), canvas.id)
+  for (const canvas of [...store.canvases.values()]) store.deleteCanvas(systemContext(), canvas.id)
 })
 
 function twoPages() {

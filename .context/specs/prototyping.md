@@ -118,7 +118,8 @@ shrunk to fit but never enlarged past its design size, and stays live (each scre
 Entry points: the editor's Play button starts on the selected frame, or on the page's flow start
 with nothing selected. `/c/<canvasId>/proto[?frame=<id>|?page=<id>]` (`PrototypePage`) is the
 shareable full-page player. It joins the canvas room like the editor, so the server's
-`canAccessCanvas` gate decides who may open it, and each navigation is a browser history entry,
+`canAccessCanvas` gate decides who may open it (signed out, a canvas shared by link plays as a
+view-only guest, like the canvas itself; a private one shows the sign-in form), and each navigation is a browser history entry,
 so the browser's Back and Forward walk the flow. Each entry's state records its frame and depth
 (the opening entry included, whatever its URL), and `historyStep` turns a popstate into a reversed
 Back or a jump by depth, so a flow that repeats a screen walks back and forward correctly.

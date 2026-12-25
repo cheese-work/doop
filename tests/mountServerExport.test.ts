@@ -9,6 +9,9 @@ import { getImage } from '../server/previews.ts'
 import { inspectFrame, measureContent, freshFrameOverflow, renderFrame } from '../server/screenshot.ts'
 import { store } from '../server/store.ts'
 
+/* access reads from the server's memory: there is no database here */
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
+
 /* RC-448: the server never loads a mount, so it must refuse a mount frame instead of returning a blank picture.
    No browser needed: the refusal comes before one is asked for. */
 

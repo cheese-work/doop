@@ -62,11 +62,10 @@ describe.skipIf(!PG_URL)('comments outside the memory window, on PostgreSQL', ()
     actions.hydrateLogs({
       tasks: new Map(),
       feedback: new Map(),
-      comments: new Map([[CANVAS_ID, []]]),
-      activity: new Map(),
       decisions: new Map(),
       proposals: new Map(),
     })
+    actions.setComments(CANVAS_ID, [])
     vi.spyOn(store, 'getFrame').mockImplementation((id) => (id === FRAME.id ? FRAME : undefined))
   })
 
@@ -93,13 +92,13 @@ describe.skipIf(!PG_URL)('comments outside the memory window, on PostgreSQL', ()
       expect(Object.fromEntries(rows.map((r) => [r.id, r.resolved_by]))).toEqual(expected)
     })
 
-  const inMemory = (id: string) => actions.getComments(CANVAS_ID).some((c) => c.id === id)
+  const inMemory = async (id: string) => (await actions.comments(CANVAS_ID)).some((c) => c.id === id)
 
   it('keeps the window at 100, so the oldest root really is gone from memory', async () => {
     const root = await post('root')
     await fill(WINDOW)
-    expect(actions.getComments(CANVAS_ID)).toHaveLength(WINDOW)
-    expect(inMemory(root.id)).toBe(false)
+    expect(await actions.comments(CANVAS_ID)).toHaveLength(WINDOW)
+    expect(await inMemory(root.id)).toBe(false)
   })
 
   it('finds an evicted comment from its stored row', async () => {
@@ -120,12 +119,12 @@ describe.skipIf(!PG_URL)('comments outside the memory window, on PostgreSQL', ()
   it('replies to the oldest of 150 comments and shows root and reply', async () => {
     const root = await post('oldest')
     await fill(149)
-    expect(inMemory(root.id)).toBe(false)
+    expect(await inMemory(root.id)).toBe(false)
 
     const reply = await actions.replyToComment(root.id, 'still here', 'bob', 'u2')
 
     expect(reply).toMatchObject({ parentId: root.id, text: 'still here' })
-    const shown = actions.getComments(CANVAS_ID)
+    const shown = await actions.comments(CANVAS_ID)
     expect(shown.map((c) => c.id)).toEqual(expect.arrayContaining([root.id, reply!.id]))
     expect(shown.length).toBeLessThanOrEqual(WINDOW)
     expect(actions.commentThread(reply!).map((c) => c.id)).toEqual([root.id, reply!.id])
@@ -139,8 +138,8 @@ describe.skipIf(!PG_URL)('comments outside the memory window, on PostgreSQL', ()
     const root = await post('root')
     for (let i = 0; i < WINDOW - 1; i++) await actions.replyToComment(root.id, `reply ${i}`, 'bob', 'u2')
     await fill(WINDOW)
-    expect(inMemory(root.id)).toBe(false)
-    useStore.getState().setComments([...actions.getComments(CANVAS_ID)])
+    expect(await inMemory(root.id)).toBe(false)
+    useStore.getState().setComments([...(await actions.comments(CANVAS_ID))])
     broadcasts.length = 0
 
     const reply = (await actions.replyToComment(root.id, 'newest', 'bob', 'u2'))!
@@ -148,14 +147,14 @@ describe.skipIf(!PG_URL)('comments outside the memory window, on PostgreSQL', ()
 
     const shown = useStore.getState().comments.map((c) => c.id)
     expect(shown).toEqual(expect.arrayContaining([root.id, reply.id]))
-    expect(new Set(shown)).toEqual(new Set(actions.getComments(CANVAS_ID).map((c) => c.id)))
+    expect(new Set(shown)).toEqual(new Set((await actions.comments(CANVAS_ID)).map((c) => c.id)))
   })
 
   it('pulls earlier replies back with the root', async () => {
     const root = await post('root')
     const first = (await actions.replyToComment(root.id, 'first', 'bob', 'u2'))!
     await fill(WINDOW)
-    expect(inMemory(root.id) || inMemory(first.id)).toBe(false)
+    expect((await inMemory(root.id)) || (await inMemory(first.id))).toBe(false)
 
     const second = (await actions.replyToComment(root.id, 'second', 'bob', 'u2'))!
 

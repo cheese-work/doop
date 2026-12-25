@@ -113,7 +113,7 @@ describe('changing the sign-in email', () => {
     expect((await signIn(new Client(server), 'ada@old.test')).status).toBe(401)
 
     /* the link has done its work */
-    expect((await elsewhere.get(resume)).headers.get('location')).toBe(`${DONE}&error=USER_NOT_FOUND`)
+    expect((await elsewhere.get(resume)).headers.get('location')).toBe(`${DONE}&error=INVALID_TOKEN`)
   })
 
   it('asks for the password, and changes nothing without the right one', async () => {

@@ -104,6 +104,18 @@ export const canvases = pgTable('canvases', {
   workspaceId: text('workspace_id'),
   /** the Multica project this canvas is bound to; null = unbound */
   projectId: text('project_id'),
+  /** the folder of its workspace it is filed in (folders below); null = the
+   *  workspace's top level */
+  folderId: text('folder_id'),
+  /** the frame a person or agent picked as the canvas's thumbnail ("Set as
+   *  thumbnail"); null = none picked */
+  thumbnailFrameId: text('thumbnail_frame_id'),
+  /** the frame dashboards preview: the picked thumbnail, else the first frame
+   *  of the first page in reading order (server/store.ts `refreshPreview`); kept
+   *  here so a canvas lists its preview without its frames' HTML. '' = worked
+   *  out, nothing to show; null = not worked out yet (the most recently edited
+   *  frame stands in) */
+  previewFrameId: text('preview_frame_id'),
   createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
 })
@@ -144,6 +156,12 @@ export const workspaces = pgTable('workspaces', {
   /** 'off': no canvas in it may be shared by link or listed in the Community
    *  gallery; null allows both (each canvas's owner decides) */
   linkSharing: text('link_sharing'),
+  /** 'approvers': only folder approvers and the owner/admins mark frames
+   *  approved; null is everyone who can edit the canvas */
+  approvals: text('approvals'),
+  /** 'off': its members keep no canvases in their personal space, every new
+   *  one is filed here; null allows them */
+  personalCanvases: text('personal_canvases'),
   createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
 })
@@ -190,10 +208,74 @@ export const canvasMembers = pgTable(
   {
     canvasId: text('canvas_id').notNull(),
     userId: text('user_id').notNull(),
+    /** 'view' | 'comment'; null = edit */
+    role: text('role'),
     addedBy: text('added_by').notNull(),
     addedAt: bigint('added_at', { mode: 'number' }).notNull(),
   },
   (t) => [primaryKey({ columns: [t.canvasId, t.userId] })],
+)
+
+/** A folder in a workspace (shared/folders.ts, server/folders.ts). Who may
+ *  open the canvases in it is set on its top-level folder: `access` for the
+ *  workspace's other members plus folder_grants; a subfolder follows its
+ *  top-level folder and stores no access of its own. */
+export const folders = pgTable(
+  'folders',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id').notNull(),
+    /** the folder it sits in; null = top level */
+    parentId: text('parent_id'),
+    name: text('name').notNull(),
+    /** top-level folders: 'none' | 'view' | 'comment'; null = edit */
+    access: text('access'),
+    createdBy: text('created_by').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+  },
+  (t) => [index('folders_workspace_idx').on(t.workspaceId)],
+)
+
+/** Who a top-level folder is shared with, and as what: a person or a user
+ *  group, 'view' | 'comment' | 'edit' | 'approve'. */
+export const folderGrants = pgTable(
+  'folder_grants',
+  {
+    folderId: text('folder_id').notNull(),
+    /** 'user' | 'group' */
+    principalType: text('principal_type').notNull(),
+    principalId: text('principal_id').notNull(),
+    role: text('role').notNull(),
+    addedBy: text('added_by').notNull(),
+    addedAt: bigint('added_at', { mode: 'number' }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.folderId, t.principalType, t.principalId] })],
+)
+
+/** A named set of a workspace's members, which folders are shared with. */
+export const userGroups = pgTable(
+  'user_groups',
+  {
+    id: text('id').primaryKey(),
+    workspaceId: text('workspace_id').notNull(),
+    name: text('name').notNull(),
+    createdBy: text('created_by').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+  },
+  (t) => [index('user_groups_workspace_idx').on(t.workspaceId)],
+)
+
+export const userGroupMembers = pgTable(
+  'user_group_members',
+  {
+    groupId: text('group_id').notNull(),
+    userId: text('user_id').notNull(),
+    addedBy: text('added_by').notNull(),
+    addedAt: bigint('added_at', { mode: 'number' }).notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.groupId, t.userId] }), index('user_group_members_user_idx').on(t.userId)],
 )
 
 export const frames = pgTable(
@@ -577,7 +659,14 @@ export const tasks = pgTable(
     /** the Multica task (run) whose MCP calls made this task; null for humans and other clients */
     multicaTaskId: text('multica_task_id'),
   },
-  (t) => [index('tasks_canvas_idx').on(t.canvasId)],
+  (t) => [
+    /* a canvas's newest tasks, read when it opens and for the home list */
+    index('tasks_canvas_idx').on(t.canvasId, t.startedAt),
+    /* the unfinished ones: the home list's active tasks, Live Activities, waiting cards */
+    index('tasks_open_idx')
+      .on(t.canvasId)
+      .where(sql`${t.endedAt} is null`),
+  ],
 )
 
 export const feedback = pgTable(
@@ -606,7 +695,7 @@ export const feedback = pgTable(
     /** the closing words of the run that handled it */
     reply: text('reply'),
   },
-  (t) => [index('feedback_canvas_idx').on(t.canvasId)],
+  (t) => [index('feedback_canvas_idx').on(t.canvasId, t.at)],
 )
 
 export const comments = pgTable(
@@ -721,6 +810,8 @@ export const assets = pgTable(
     /** Fixed before the first attempt; null payer means server credentials. */
     describePayerId: text('describe_payer_id'),
     describeProvider: text('describe_provider'),
+    /** why the image was left undescribed for good (`DescribeSkip`); null while it may still be */
+    describeSkipped: text('describe_skipped'),
   },
   (t) => [index('assets_canvas_idx').on(t.canvasId)],
 )
@@ -940,8 +1031,9 @@ export const components = pgTable(
 )
 
 /** A component's earlier states, one row per revision: inserted once, never updated, and
- *  pruned to the newest `MAX_COMPONENT_HISTORY` per component. Mirrored in memory as
- *  `ComponentDef.history`, because merging a stale save needs them synchronously. */
+ *  pruned to the newest `MAX_COMPONENT_HISTORY` per component. Read into memory per canvas as
+ *  `ComponentDef.history` when a write or a history read first needs them (`store.loadRevisions`),
+ *  because merging a stale save needs them synchronously. */
 export const componentRevisions = pgTable(
   'component_revisions',
   {
@@ -1095,7 +1187,8 @@ export const activity = pgTable(
     frameId: text('frame_id'),
     at: bigint('at', { mode: 'number' }).notNull(),
   },
-  (t) => [index('activity_canvas_idx').on(t.canvasId)],
+  /* a canvas's newest lines are read in order, never all of them (persist.readActivity) */
+  (t) => [index('activity_canvas_at_idx').on(t.canvasId, t.at)],
 )
 
 /* free-tier metering: how many resident-team tasks each user has initiated */
@@ -1117,7 +1210,7 @@ export const modelAccounts = pgTable(
   'model_accounts',
   {
     userId: text('user_id').notNull(),
-    /** 'chatgpt' (subscription, OAuth) | 'openai-key' | 'anthropic-key' | 'openrouter-key' | 'gemini-key' | 'deepseek-key' | 'kimi-key' | 'kimi-code' | 'custom:<id>' */
+    /** 'chatgpt' (subscription, OAuth) | 'openai-key' | 'anthropic-key' | 'openrouter-key' | 'gemini-key' | 'deepseek-key' | 'kimi-key' | 'kimi-code' | 'mistral-key' | 'custom:<id>' */
     kind: text('kind').notNull(),
     /** off keeps the credential but takes the account out of the composer and the default */
     enabled: boolean('enabled').notNull().default(true),
@@ -1266,6 +1359,22 @@ export const localAgentPreferences = pgTable('local_agent_preferences', {
   /** `claude --effort`; null = the CLI's own setting */
   effort: text('effort'),
 })
+
+/** A CLI agent on the person's desktop (OpenCode), driven over ACP: on or
+ *  off, the model its tasks run on (`default` = the CLI's own) and the model
+ *  ids the CLI listed when the desktop last asked it. Its providers and
+ *  logins never leave the desktop. */
+export const cliAgentPreferences = pgTable(
+  'cli_agent_preferences',
+  {
+    userId: text('user_id').notNull(),
+    agent: text('agent').notNull(),
+    enabled: boolean('enabled').notNull().default(false),
+    model: text('model').notNull().default('default'),
+    models: jsonb('models').$type<string[]>().notNull().default([]),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.agent] })],
+)
 
 /** Per-user notification switches. No row means everything is on: comment
  *  email is opt-out, so the person who shared a review link hears about the

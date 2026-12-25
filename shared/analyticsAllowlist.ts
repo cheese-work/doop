@@ -6,10 +6,10 @@ const ALLOWED = new Set(
   `agent agent_client agent_client_version agents aspect attachments attempts billed_to by_rule canvas_id canvases
   category cleared client command component_count count created deleted destination drafts effort enabled
   error_component events example failed_count feedback_id first_tool flow frame_count frames_not_run frames_ok
-  frames_on_page framework images imported_count interval into kind length method model ms omitted on outcome
+  frames_on_page framework images imported_count interval into kind length method model ms nested omitted on outcome
   page_complete page_count pages pending plan_required platform policy provider published queued_count quality
-  rejected_count removed requested_count reviewer role rows ruleset runner scope screen_count seats skipped source
-  status steps surface sync target targets theme_count tool truncated updated vectors via workspace workspaceId`.split(
+  rejected_count removed requested_count reviewer role route rows ruleset runner scope screen_count seats skipped source
+  status steps surface sync target targets theme_count tool top truncated updated vectors via workspace workspaceId`.split(
     /\s+/,
   ),
 )

@@ -1,6 +1,6 @@
 [package]
 name = "doop-desktop"
-version = "0.15.1"
+version = "0.16.0"
 description = "Desktop shell for doop — a thin webview over the hosted app"
 edition = "2021"
 
@@ -24,7 +24,7 @@ tempfile = "3"
 # Native "Save as" panel for PNG/JPG exports (the on_download handler in
 # main.rs); used directly rather than through tauri-plugin-dialog because the
 # download callback needs a synchronous answer on the UI thread.
-rfd = "0.16"
+rfd = "0.18"
 # Self-update from the signed feed in tauri.conf.json (src/updates.rs); tokio
 # only for the timer between scheduled checks.
 tauri-plugin-updater = "2"
@@ -37,9 +37,11 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 # Repositioning the traffic lights over the web app's tab strip (main.rs);
 # AppKit resets them on window events, so the shell moves them itself.
 [target.'cfg(target_os = "macos")'.dependencies]
-# MainThreadMarker, to read the event behind a menu pick (src/app_menu.rs)
+# MainThreadMarker, to read the event behind a menu pick, and the key
+# monitor that hears what fired one (src/app_menu.rs)
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSButton", "NSControl", "NSEvent", "NSResponder", "NSView", "NSWindow"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSButton", "NSControl", "NSEvent", "NSResponder", "NSView", "NSWindow", "block2"] }
+block2 = "0.6"
 
 [profile.release]
 strip = true

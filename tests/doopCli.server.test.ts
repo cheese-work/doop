@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { execFile, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { findBrowserPath } from '../server/screenshot.ts'
+import { comparableMarkup } from '../shared/attrAngles.ts'
 import { Client, startServer, type Server } from './harness.ts'
 
 /*
@@ -80,8 +82,15 @@ describe('the doop CLI', () => {
 
   /** Runs `doop login` with no key and no browser to open (BROWSER=none: the test is the
    *  browser), and answers the sign-in link it printed and how it ended. */
-  async function startLogin(config: string, env: Record<string, string> = {}) {
-    const child = spawn('node', [join(process.cwd(), 'public/cli/doop.mjs'), 'login'], {
+  async function startLogin(config: string) {
+    const started = spawnLogin(config, ['login'], /https?:\/\/\S+\/cli\/connect\?\S+/)
+    return { link: started.printed.then((found) => new URL(found[0])), ended: started.ended }
+  }
+
+  /** Runs `doop login` with `args`, and answers the first match of `printed` in what it says
+   *  on stderr, and how it ended. */
+  function spawnLogin(config: string, args: string[], printed: RegExp, env: Record<string, string> = {}) {
+    const child = spawn('node', [join(process.cwd(), 'public/cli/doop.mjs'), ...args], {
       cwd: config,
       env: {
         ...process.env,
@@ -99,17 +108,17 @@ describe('the doop CLI', () => {
     const ended = new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) =>
       child.on('close', (code) => resolve({ code, stdout, stderr })),
     )
-    const link = new Promise<URL>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`no sign-in link printed: ${stderr}`)), 20_000)
+    const found = new Promise<RegExpExecArray>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`nothing like ${printed} printed: ${stderr}`)), 20_000)
       child.stderr.on('data', (chunk: Buffer) => {
         stderr += chunk.toString()
-        const found = /https?:\/\/\S+\/cli\/connect\?\S+/.exec(stderr)
-        if (!found) return
+        const match = printed.exec(stderr)
+        if (!match) return
         clearTimeout(timer)
-        resolve(new URL(found[0]))
+        resolve(match)
       })
     })
-    return { link, ended }
+    return { printed: found, ended }
   }
 
   /** What the approval page does when the signed-in person presses Connect. */
@@ -180,6 +189,45 @@ describe('the doop CLI', () => {
       expect(inCi.code).toBe(4)
       expect(inCi.stderr).toContain('DOOP_API_KEY')
       expect(Date.now() - started).toBeLessThan(10_000)
+    } finally {
+      rmSync(config, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  it('signs in with a device code: the person types it on the page, the CLI polls for its key', async () => {
+    const config = mkdtempSync(join(tmpdir(), 'doop-cli-device-'))
+    const quiet = { DOOP_CONFIG_DIR: config, DOOP_API_KEY: '' }
+    try {
+      const login = spawnLogin(config, ['login', '--device'], /\/cli\/device\s+([B-Z]{4}-[B-Z]{4})\s/)
+      const [, userCode] = await login.printed
+      /* what the page does when the person types the code and presses Connect */
+      expect((await owner.post('/api/cli/device/approve', { user_code: userCode })).status).toBe(204)
+      const done = await login.ended
+      expect(done.code).toBe(0)
+      expect(done.stdout).toContain(`signed in to ${server.base} as CLI Owner`)
+      expect((await doop(['whoami'], config, quiet)).stdout).toContain('CLI Owner')
+      expect(await cliKeys()).toHaveLength(1)
+
+      /* a key a device sign-in made is deleted on logout, like a browser sign-in's */
+      expect((await doop(['logout'], config, quiet)).stdout).toContain("this machine's key is deleted")
+      expect(await cliKeys()).toHaveLength(0)
+
+      /* cancelled on the page: the CLI says so and saves nothing */
+      const cancelled = spawnLogin(config, ['login', '--device'], /\/cli\/device\s+([B-Z]{4}-[B-Z]{4})\s/)
+      const [, cancelledCode] = await cancelled.printed
+      expect((await owner.post('/api/cli/device/deny', { user_code: cancelledCode })).status).toBe(204)
+      const refused = await cancelled.ended
+      expect(refused.code).toBe(4)
+      expect(refused.stderr).toContain('cancelled in the browser')
+      expect(await cliKeys()).toHaveLength(0)
+
+      /* two ways in at once is a mistake to say, not one to pick between quietly */
+      expect((await doop(['login', '--device', '--no-browser'], config, quiet)).code).toBe(2)
+      expect((await doop(['login', '--device', '--key', 'dpk_x'], config, quiet)).code).toBe(2)
+
+      const inCi = await doop(['login', '--device'], config, { ...quiet, CI: 'true' })
+      expect(inCi.code).toBe(4)
+      expect(inCi.stderr).toContain('DOOP_API_KEY')
     } finally {
       rmSync(config, { recursive: true, force: true })
     }
@@ -470,6 +518,19 @@ describe('the doop CLI', () => {
     expect((await doop(['push'])).stdout).toContain('nothing to push')
   })
 
+  it('explains how to recover when the asset upload subcommand is omitted', async () => {
+    const plain = await doop(['asset', 'dot.png'])
+    expect(plain.code).toBe(2)
+    expect(plain.stderr).toContain('put the `upload` subcommand before the file or URL')
+
+    const structured = await doop(['asset', 'dot.png', '--json'])
+    expect(structured.code).toBe(2)
+    expect(JSON.parse(structured.stdout)).toMatchObject({
+      ok: false,
+      hint: 'put the `upload` subcommand before the file or URL',
+    })
+  })
+
   it('uploads a local image and prints its URL', async () => {
     const png = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
@@ -674,6 +735,34 @@ describe('the doop CLI', () => {
     } finally {
       rmSync(bare, { recursive: true, force: true })
     }
+  })
+
+  it('does not take a server that came to escape < and > in attributes for a change on the canvas', async () => {
+    const file = 'designs/angles.html'
+    const path = join(work, file)
+    /* markup as the server answers it now, serialized by parse5 8.1 */
+    writeFileSync(path, '<main><p class="[&amp;&gt;b]:font-bold" title="a&lt;b">One <b>x</b></p></main>')
+    expect((await doop(['push', file])).code).toBe(0)
+    /* the checkout as it was left when the server answered the same frame from parse5 8.0:
+       the file and the hash of it both sides agreed on (shared/attrAngles.ts) */
+    const then = comparableMarkup(readFileSync(path, 'utf8'))
+    expect(then).toContain('class="[&amp;>b]:font-bold" title="a<b"')
+    const statePath = join(work, '.doop/state.json')
+    const state = JSON.parse(readFileSync(statePath, 'utf8')) as { frames: Record<string, { hash: string }> }
+    state.frames[file]!.hash = createHash('sha256').update(then).digest('hex')
+    writeFileSync(statePath, JSON.stringify(state))
+
+    /* untouched since: the file takes the canvas's text; edited since: the edit is kept, no conflict */
+    writeFileSync(path, then)
+    expect((await doop(['pull', file])).stdout).toMatch(/pulled\s+designs\/angles\.html/)
+    writeFileSync(path, then.replace('One', 'Two'))
+    state.frames[file]!.hash = createHash('sha256').update(then).digest('hex')
+    writeFileSync(statePath, JSON.stringify(state))
+    const pulled = await doop(['pull', file])
+    expect(pulled.code).toBe(0)
+    expect(pulled.stdout).toMatch(/local changes kept\s+designs\/angles\.html/)
+    expect(readFileSync(path, 'utf8')).toContain('Two <b>x</b>')
+    expect((await doop(['push', file])).stdout).toMatch(/pushed\s+designs\/angles\.html/)
   })
 
   it.skipIf(!findBrowserPath())(

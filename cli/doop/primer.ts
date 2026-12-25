@@ -27,6 +27,8 @@ your own tools, and images land on disk instead of in your context.
 - Keep every data-doop-* attribute you find in a file: comments, links and prototype wiring hang
   on them. When push says it rewrote a file (the canvas stores some markup differently, such as
   a component instance), read the file again before the next edit.
+- Exit code 4 is not signed in: a person runs \`doop login\` (\`doop login --device\` on a machine
+  they are not sitting at, over SSH or in a container); CI sets DOOP_API_KEY instead.
 - Exit code 3 is a conflict: someone changed the frame on the canvas since your pull.
   \`doop diff <file>\` shows it; \`doop pull <file> --force\` takes theirs, \`doop push <file> --force\` yours.
 - Components: each is three files in designs/components/ (button.html is the template with one
@@ -55,7 +57,8 @@ edit_frame_html are pull, edit the file, push; get_frame_screenshot is \`doop sc
 inspect_frame is \`doop inspect\`; export_frame is \`doop export\`; get_feedback is \`doop wait\`;
 upload_asset is \`doop asset upload\`; get_component / create_component / update_component are the
 files in designs/components/ and get_component_preview is \`doop screenshot\` on one of them.
-Instance overrides, libraries, comments, prototypes, imports and searches go through \`doop call\`. Add --json to any command for one JSON document on stdout.
+Designs made in Paper, or static JSX files, become frames by rule with \`doop import\` (\`doop import --help\`; \`doop import paper list --file <file>\` shows a file's artboards, and each one imported is one of the few calls Paper allows a week, so import with --id, not --all).
+Instance overrides, libraries, comments, prototypes, other imports and searches go through \`doop call\`. Add --json to any command for one JSON document on stdout.
 `
 
 export const SKILL = `---

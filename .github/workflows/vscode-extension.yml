@@ -40,7 +40,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Node from .node-version: the test suite refuses any other major
       - uses: ./.github/actions/setup
       - name: Tag matches the extension's version
@@ -52,12 +52,12 @@ jobs:
             exit 1
           fi
       - name: Typecheck
-        run: bunx tsgo -p vscode-extension/tsconfig.json
+        run: bunx tsc -p vscode-extension/tsconfig.json
       - name: Test the link rules
         run: bunx vitest run tests/editorConnect.test.ts --project unit
       - name: Build the VSIX
         run: node scripts/build-vscode-extension.mjs --vsix
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: doop-vsix
           path: vscode-extension/dist/doop.vsix
@@ -70,7 +70,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: doop-vsix
       - uses: oven-sh/setup-bun@v2

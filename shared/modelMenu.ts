@@ -16,6 +16,9 @@ export interface ModelOption {
   vision: boolean
   /** true on a curated entry the provider's live catalog confirmed */
   recommended?: boolean
+  /** the reasoning_effort wire values this model supports, when its catalog
+   *  entry lists them (Mistral's /model-catalog does) */
+  efforts?: string[]
 }
 
 /* a GPT or o-series id: its family and version, then its words, then an
@@ -220,6 +223,59 @@ export const KIMI_CODE_MODELS: ModelOption[] = [
 
 export const DEFAULT_KIMI_CODE_MODEL = 'k3.1-pro'
 
+/** Mistral direct (a La Plateforme / console.mistral.ai key). Checked against
+ *  docs.mistral.ai: Large 4, Small 4 and the Ministral 3 family all take image
+ *  input, so every entry here has vision. Mistral's catalog also lists
+ *  embeddings, audio and OCR models, which is why this stays a curated roster
+ *  like DeepSeek's rather than a live merge. */
+export const MISTRAL_MODELS: ModelOption[] = [
+  {
+    id: 'mistral-large-4',
+    name: 'Mistral Large 4',
+    blurb: 'Mistral’s flagship — vision, reasoning and a 1M context. A good default.',
+    vision: true,
+  },
+  {
+    id: 'mistral-small-4',
+    name: 'Mistral Small 4',
+    blurb: 'One model for reasoning, vision and coding — fast and cheap per token.',
+    vision: true,
+  },
+  {
+    id: 'ministral-14b-2512',
+    name: 'Ministral 14B',
+    blurb: 'The largest of Mistral’s open-weight edge line, with vision.',
+    vision: true,
+  },
+]
+
+export const DEFAULT_MISTRAL_MODEL = 'mistral-large-4'
+
+/** A Le Chat subscription (signed in with a Mistral account, no API key).
+ *  These are the model ids the Mistral Vibe CLI itself sends to
+ *  api.mistral.ai/v1 with the OIDC id token as bearer and the caller's
+ *  organization/workspace in x-external-* headers — the route the CLI's
+ *  browser sign-in ends up on. All tiers in the subscription lineup see
+ *  images. */
+export const LECHAT_MODELS: ModelOption[] = [
+  {
+    id: 'mistral-large-4-0',
+    name: 'Mistral Large 4',
+    blurb: 'Mistral’s flagship on your subscription. A good default.',
+    vision: true,
+    efforts: ['low', 'medium', 'high'],
+  },
+  {
+    id: 'mistral-vibe-cli-latest',
+    name: 'Mistral Medium 3.5',
+    blurb: 'Mistral’s mid-size model on your subscription, with vision.',
+    vision: true,
+    efforts: ['none', 'high'],
+  },
+]
+
+export const DEFAULT_LECHAT_MODEL = 'mistral-large-4-0'
+
 /**
  * The image-model registry. `provider` names the credential family that can
  * run it — imageGen resolves a generator per provider (user account first,
@@ -374,10 +430,15 @@ export const DESCRIBER_MODELS: Readonly<Record<string, string>> = {
   'anthropic-key': 'claude-haiku-5-5',
   'gemini-key': 'gemini-3.8-flash',
   'openrouter-key': 'google/gemini-3.8-flash',
+  'mistral-key': 'mistral-small-4',
+  'mistral-sub': 'mistral-vibe-cli-latest',
 }
 
 /** The server tier's describer when DOOP_AGENT_PROVIDER is anthropic. */
 export const DESCRIBER_ANTHROPIC_MODEL = 'claude-haiku-5-5'
+
+/** The server tier's describer when DOOP_AGENT_PROVIDER is mistral. */
+export const DESCRIBER_MISTRAL_MODEL = 'mistral-small-4'
 
 /**
  * How hard an OpenAI model thinks per turn, on a ChatGPT subscription or an
@@ -401,7 +462,20 @@ export function isReasoningEffort(value: unknown): value is ReasoningEffort {
 
 /** The four to offer, plus the effort in effect when it is not one of them
  *  (a server default of `none` or `max`): a picker must show what is active. */
-export function reasoningEffortOptions(active: string): { id: string; name: string; blurb: string }[] {
+export function reasoningEffortOptions(
+  active: string,
+  supported?: readonly string[],
+): { id: string; name: string; blurb: string }[] {
+  if (supported) {
+    return supported.map(
+      (id) =>
+        REASONING_EFFORT_OPTIONS.find((option) => option.id === id) ?? {
+          id,
+          name: id === 'none' ? 'None' : id,
+          blurb: id === 'none' ? 'No reasoning' : 'Supported by this model',
+        },
+    )
+  }
   if (REASONING_EFFORT_OPTIONS.some((option) => option.id === active)) return REASONING_EFFORT_OPTIONS
   return [...REASONING_EFFORT_OPTIONS, { id: active, name: active, blurb: 'The server’s default' }]
 }
@@ -415,6 +489,8 @@ export const ACCOUNT_KIND_LABELS = {
   'deepseek-key': 'DeepSeek',
   'kimi-key': 'Kimi',
   'kimi-code': 'Kimi Code',
+  'mistral-key': 'Mistral',
+  'mistral-sub': 'Le Chat',
 } as const
 
 export type AccountKindName = keyof typeof ACCOUNT_KIND_LABELS

@@ -3,7 +3,8 @@
  *  agent with the prompt filled in (never sent), a command to run in a
  *  terminal, or neither, when copying the prompt is all there is. */
 
-export type AgentLaunchKind = 'claude-code' | 'claude-desktop' | 'claude' | 'chatgpt' | 'cursor' | 'codex' | 'other'
+export type AgentLaunchKind =
+  'claude-code' | 'claude-desktop' | 'claude' | 'chatgpt' | 'cursor' | 'codex' | 'vibe' | 'other'
 
 export interface AgentLaunch {
   kind: AgentLaunchKind
@@ -17,7 +18,7 @@ export interface AgentLaunch {
 
 /* First match wins: Claude Code's and the desktop extension's names contain
    "Claude" too. Names as they reach Doop: "Claude Code (doop)", "Doop for
-   Claude Desktop", "Claude", "ChatGPT", "Cursor", "Codex". */
+   Claude Desktop", "Claude", "ChatGPT", "Cursor", "Codex", "Mistral Vibe". */
 const KINDS: ReadonlyArray<readonly [RegExp, AgentLaunchKind]> = [
   [/claude code/, 'claude-code'],
   [/claude desktop/, 'claude-desktop'],
@@ -25,6 +26,7 @@ const KINDS: ReadonlyArray<readonly [RegExp, AgentLaunchKind]> = [
   [/chatgpt/, 'chatgpt'],
   [/cursor/, 'cursor'],
   [/codex/, 'codex'],
+  [/mistral|(^|[^a-z])vibe([^a-z]|$)/, 'vibe'],
 ]
 
 export function agentLaunchKind(clientName: string | undefined): AgentLaunchKind {
@@ -39,6 +41,7 @@ const LABELS: Record<AgentLaunchKind, string> = {
   chatgpt: 'ChatGPT',
   cursor: 'Cursor',
   codex: 'Codex',
+  vibe: 'Mistral Vibe',
   other: 'your agent',
 }
 
@@ -67,6 +70,9 @@ export function agentLaunch(clientName: string | undefined, prompt: string): Age
       return { ...base, url: `https://cursor.com/link/prompt?text=${q}` }
     case 'codex':
       return { ...base, command: `codex ${shellQuote(prompt)}` }
+    /* Vibe has no deep link; the CLI takes the prompt as its argument */
+    case 'vibe':
+      return { ...base, command: `vibe ${shellQuote(prompt)}` }
     default:
       return base
   }

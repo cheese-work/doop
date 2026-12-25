@@ -21,7 +21,7 @@ import {
   type ExternalRendererFrameState,
 } from '../lib/externalRendererUi'
 import { layerPlacement } from '../lib/frameBridge'
-import { currentPageCanvas, usePageCanvas } from '../lib/pages'
+import { currentPageCanvas, usePageFramesIgnoringBoxes } from '../lib/pages'
 import { PagesPanel, sectionHeading } from './PagesPanel'
 import { ArchiveTrashPanel } from './ArchiveTrashPanel'
 import { getIdentity } from '../lib/identity'
@@ -313,8 +313,8 @@ export function LayersPanel({
   const libraryStatus = useLibraryStatus(canvasId)
   const attention = libraryAttention(libraryStatus)
   const libraryWaits = !readOnly && attention.unpublished + attention.updates > 0
-  const pageCanvas = usePageCanvas()
-  const frames = useMemo(() => pageCanvas?.frames ?? [], [pageCanvas])
+  /* the rows show no frame's box, so a drag or a resize does not draw the rail again */
+  const frames = usePageFramesIgnoringBoxes()
   const externalRendererFramesById = useStore((s) => s.externalRendererFramesById)
   const mountFrames = useStore((s) => s.mountFrames)
   const comments = useStore((s) => s.comments)
@@ -436,11 +436,13 @@ export function LayersPanel({
       ? findMountNode(s.mountFrames[row.frame.id]?.nodes ?? [], selector.slice(6))
       : null
     const b = node?.bounds
+    /* `row.frame` may lag behind a drag: the list ignores boxes */
+    const at = currentPageCanvas()?.frames.find((f) => f.id === row.frame.id) ?? row.frame
     window.dispatchEvent(
       new CustomEvent('doop:pan-to-layer', {
         detail: b
-          ? { x: row.frame.x + b.x, y: row.frame.y + b.y, width: b.width, height: b.height }
-          : { x: row.frame.x, y: row.frame.y, width: row.frame.width, height: row.frame.height },
+          ? { x: at.x + b.x, y: at.y + b.y, width: b.width, height: b.height }
+          : { x: at.x, y: at.y, width: at.width, height: at.height },
       }),
     )
   }
@@ -900,7 +902,7 @@ export function LayersPanel({
           {/* the pages at the top, then the frames of the active page with
           their search at the head of the tree, where someone looking for the
           frame under review starts reading */}
-          {pageCanvas && <PagesPanel key={pageCanvas.id} canvasId={pageCanvas.id} />}
+          {canvasId && <PagesPanel key={canvasId} canvasId={canvasId} />}
           <div className={cn('mt-1.5 flex h-6 flex-none items-center justify-between pr-2.5 pl-3.5', sectionHeading)}>
             <span data-slot="frame-section-heading" className={sectionHeading}>
               {t('panels.layersTitle')}
@@ -1022,7 +1024,7 @@ export function LayersPanel({
  *  control and the Layers mark. The frame count lives in the tooltip only. */
 export function LayersRailToggle({ docked = false }: { docked?: boolean }) {
   const setLayersOpen = useStore((s) => s.setLayersOpen)
-  const count = usePageCanvas()?.frames.length ?? 0
+  const count = usePageFramesIgnoringBoxes().length
   const t = useT()
   return (
     <Toolbar

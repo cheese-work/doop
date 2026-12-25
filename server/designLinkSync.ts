@@ -157,7 +157,7 @@ export function syncAllDesignLinks(
   return serialized(async () => {
     try {
       const issues = await source.issuesNaming('/c/')
-      const canvases = store.allCanvases()
+      const canvases = [...store.canvases.values()]
       for (const canvas of canvases) store.applyDesignLinks(canvas.id, issues)
       return canvases.length
     } catch (error) {

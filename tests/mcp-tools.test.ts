@@ -1,3 +1,4 @@
+import { activityOf, saveActivity } from './support/activityLog.ts'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { describe, expect, it, vi } from 'vitest'
@@ -11,12 +12,15 @@ import { systemContext } from '../server/writePolicy.ts'
 
 const sys = systemContext()
 
+/* access reads from the server's memory: there is no database here */
+vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 vi.mock('../server/db/persist.ts', () => ({
   appendPageAuthor: () => {},
   inheritedAuthors: () => [],
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   saveCanvas: () => {},
   saveFrame: () => {},
-  saveActivity: () => {},
+  saveActivity: (...args: Parameters<typeof saveActivity>) => saveActivity(...args),
 }))
 
 interface ToolInputSchema {
@@ -270,7 +274,7 @@ it('update_canvas renames the canvas, tells the room and logs it once', async ()
 
     expect((await rename('Checkout flow')).isError).toBeFalsy()
     expect(renames()).toHaveLength(1)
-    expect(actions.getActivity(canvas.id).filter((a) => a.message.includes('renamed the canvas'))).toHaveLength(1)
+    expect(activityOf(canvas.id).filter((a) => a.message.includes('renamed the canvas'))).toHaveLength(1)
 
     expect((await rename('   ')).isError).toBe(true)
     expect((await rename('x'.repeat(MAX_CANVAS_NAME + 1))).isError).toBe(true)

@@ -54,7 +54,7 @@ const command = z.object({
   channel_id: z.string().min(1),
   user_id: z.string().min(1),
   trigger_id: z.string().min(1),
-  response_url: z.string().url().max(2000).optional(),
+  response_url: z.url().max(2000).optional(),
 })
 
 /** Everything Slack sends: Events API JSON, slash commands and interactivity as forms. */

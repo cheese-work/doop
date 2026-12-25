@@ -4,6 +4,7 @@ export const connect = {
   blurbClaude: 'Add Doop to Claude',
   blurbChatgpt: 'Connect in your browser',
   blurbCodex: 'ChatGPT desktop and Codex CLI',
+  blurbVibe: 'Vibe CLI and Vibe Desktop',
   blurbCursor: 'Add Doop to Cursor',
   otherClientName: 'Other MCP client',
   headlessName: 'Headless agent or server',
@@ -83,6 +84,14 @@ export const connect = {
   codexSignInBody:
     'Open a new Codex chat. If Doop needs authentication, sign in from its MCP settings. For Codex CLI, run the command below and approve the connection in your browser.',
 
+  vibeLede: 'Add Doop from the desktop app, sign in, and start designing with Vibe.',
+  vibeAddTitle: 'Add Doop to Vibe',
+  vibeAddBody:
+    'Doop Desktop configures Vibe for you. This works with the Vibe CLI and Vibe Desktop, which share one configuration.',
+  vibeSignInTitle: 'Sign in from Vibe',
+  vibeSignInBody:
+    'Adding the server opens your browser to approve the connection. In a Vibe session, run the command below if Doop asks you to sign in again.',
+
   cursorLede: 'Add Doop to Cursor, sign in, and start designing together.',
   cursorAddTitle: 'Add Doop to Cursor',
   cursorAddBody: 'Open Cursor and review the server connection. No file download needed.',
@@ -126,5 +135,8 @@ export const connect = {
   codexSetupTitle: 'Open the matching Doop server',
   codexSetupBody:
     'This setup link is for a different Doop server or is incomplete. Open Connect AI in the desktop app for that server, or use the manual Codex setup in your browser.',
+  vibeSetupTitle: 'Open the matching Doop server',
+  vibeSetupBody:
+    'This setup link is for a different Doop server or is incomplete. Open Connect AI in the desktop app for that server, or use the manual Vibe setup in your browser.',
   backToDoop: 'Back to Doop',
 } as const

@@ -71,3 +71,10 @@ export function layoutZoomFor(zoom: number, max: number, density = FRAME_DOCUMEN
 export function counterZoom(k: number): number {
   return exactInverse(Math.fround(k)) ?? 1 / k
 }
+
+/** A length that stays `px` long on screen at any camera zoom, for a mark drawn in the world (a
+ *  handle, a hit area, a stroke): the stage's `--zoom` variable undoes the camera's scale, so a
+ *  zoom restyles the mark without rendering the component that draws it. */
+export function screenPx(px: number): string {
+  return `calc(${px}px / var(--zoom, 1))`
+}

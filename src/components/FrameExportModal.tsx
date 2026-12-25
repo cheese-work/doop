@@ -9,6 +9,7 @@ import {
   type FrameExportFormat,
 } from '../lib/frameExport'
 import { setExportSettings, useExportSettings } from '../lib/exportSettings'
+import { useStore } from '../lib/store'
 import { ExportOptions } from './ExportOptions'
 import { ExportModal } from './ExportModal'
 import { canEncodeWebp } from '../lib/imageEncode'
@@ -23,8 +24,8 @@ import { trackExport } from '../lib/exportEvents'
 /** A frame's own export, or one element's: the scale to render at, then
  *  its formats as a list, each row downloads. */
 export function FrameExportModal({
-  frame,
-  groupFrames = [frame],
+  frame: shown,
+  groupFrames,
   element,
   onClose,
 }: {
@@ -35,6 +36,9 @@ export function FrameExportModal({
   element?: ElementTarget
   onClose: () => void
 }) {
+  /* the live frame: the prop is a snapshot from the menu that opened us, and a
+     Layers row hands over the copy it last drew, which a move leaves behind */
+  const frame = useStore((s) => s.canvas?.frames.find((f) => f.id === shown.id)) ?? shown
   const t = useT()
   const settings = useExportSettings()
   const [webp] = useState(canEncodeWebp)
@@ -66,7 +70,7 @@ export function FrameExportModal({
   }
 
   /* several frames: the one dialog that zips them and binds them */
-  if (!element && groupFrames.length > 1) {
+  if (!element && groupFrames && groupFrames.length > 1) {
     return <ExportModal frames={groupFrames} initialSelection={[]} onClose={onClose} />
   }
 

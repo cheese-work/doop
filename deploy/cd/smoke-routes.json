@@ -675,20 +675,20 @@
         {
           "kind": "contract",
           "method": "GET",
-          "path": "/api/mcp-consent/none",
+          "path": "/api/mcp-consent",
           "expect": [404],
-          "contract": "an unknown consent code is refused"
+          "contract": "a consent request the provider did not sign is refused"
         },
         {
           "kind": "contract",
           "method": "POST",
-          "path": "/api/mcp-consent/none",
+          "path": "/api/mcp-consent",
           "expect": [400],
-          "contract": "an unknown consent code is refused",
+          "contract": "a consent request the provider did not sign is refused",
           "body": {}
         }
       ],
-      "noWrite": "a consent code only exists mid-OAuth with an MCP client"
+      "noWrite": "a signed consent request only exists mid-OAuth with an MCP client"
     },
     {
       "group": "/api/me",

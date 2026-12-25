@@ -144,7 +144,10 @@ export function setMountSnapshot(
   key = mountSnapshotKey(frameId),
   dpr = typeof png === 'string' ? undefined : window.devicePixelRatio,
 ): void {
-  if (key !== mountSnapshotKey(frameId)) return
+  if (key !== mountSnapshotKey(frameId)) {
+    if (typeof png === 'string' && png.startsWith('blob:')) URL.revokeObjectURL(png)
+    return
+  }
   const old = snapshots.get(frameId)
   if (old?.url.startsWith('blob:')) URL.revokeObjectURL(old.url)
   snapshots.set(frameId, { key, url: typeof png === 'string' ? png : URL.createObjectURL(png), dpr })
@@ -169,9 +172,10 @@ export function captureMountSnapshot(frameId: string, retry = 0): void {
   const dpr = window.devicePixelRatio
   void requestMountSnapshot(frameId, 1, undefined, 'whenUncropped')
     .catch(() => null)
-    .then((png) => {
+    .then(async (png) => {
       if (png) {
-        setMountSnapshot(frameId, png, key, dpr)
+        /* a retake replaces a picture on screen: decoded first, so the swap never shows an empty one (RC-449) */
+        setMountSnapshot(frameId, mountPictureStale(frameId) ? await decodedUrl(png) : png, key, dpr)
         return
       }
       /* RC-290: a page culled or rebuilt meanwhile is asked again when next ready; one that is up and gives no
@@ -186,6 +190,15 @@ export function captureMountSnapshot(frameId: string, retry = 0): void {
           if (answering(frameId, key)) captureMountSnapshot(frameId, retry + 1)
         }, SNAPSHOT_RETRY_MS)
     })
+}
+
+/** An object URL of `png` that an <img> can show at once. */
+async function decodedUrl(png: Blob): Promise<string> {
+  const url = URL.createObjectURL(png)
+  const image = new Image()
+  image.src = url
+  await image.decode().catch(() => {})
+  return url
 }
 
 const SNAPSHOT_RETRIES = 1

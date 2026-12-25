@@ -8,20 +8,33 @@
  * Work the resident picks up on its own — @mention comments, automations —
  * carries no pick and runs on the Settings default.
  */
-import { ACCOUNT_KIND_LABELS, type AccountKindName } from './modelMenu.ts'
+import { reasoningEffortOptions, ACCOUNT_KIND_LABELS, type AccountKindName } from './modelMenu.ts'
 import { isCustomProviderKind, type CustomProviderKind } from './customProvider.ts'
+import {
+  CLI_AGENTS,
+  CLI_AGENT_NAMES,
+  CLI_AGENT_PROVIDERS,
+  cliAgentProvider,
+  type CliAgentProvider,
+  type LocalProvider,
+} from './localAgent.ts'
 
 /** A connection by name, or a custom provider (`custom:<id>`) a person added. */
-export type RunnerProvider = 'claude-local' | AccountKindName | CustomProviderKind
+export type RunnerProvider = LocalProvider | AccountKindName | CustomProviderKind
 
 /** The connections Doop knows by name; custom providers are named by their person. */
-const RUNNER_PROVIDERS: readonly ('claude-local' | AccountKindName)[] = [
+const RUNNER_PROVIDERS: readonly (LocalProvider | AccountKindName)[] = [
   'claude-local',
+  ...CLI_AGENT_PROVIDERS,
   ...(Object.keys(ACCOUNT_KIND_LABELS) as AccountKindName[]),
 ]
 
-export const RUNNER_NAMES: Record<'claude-local' | AccountKindName, string> = {
+export const RUNNER_NAMES: Record<LocalProvider | AccountKindName, string> = {
   'claude-local': 'Claude Plan',
+  ...(Object.fromEntries(CLI_AGENTS.map((agent) => [cliAgentProvider(agent), CLI_AGENT_NAMES[agent]])) as Record<
+    CliAgentProvider,
+    string
+  >),
   ...ACCOUNT_KIND_LABELS,
 }
 
@@ -70,6 +83,8 @@ export interface RunnerOption {
   id: string
   name: string
   blurb: string
+  /** A model's own effort levels; [] means it has no effort parameter. */
+  efforts?: string[]
 }
 
 /** One connection the composer may send a task to, as the server lists it. */
@@ -78,9 +93,9 @@ export interface AgentRunner {
   /** 'Claude Plan', 'ChatGPT', 'OpenAI'… */
   name: string
   email?: string
-  /** the Claude Plan: whether the desktop that runs it is polling right now */
+  /** the Claude Plan or a CLI agent: whether a desktop that can run it is polling right now */
   online?: boolean
-  /** ChatGPT: OpenAI refused to refresh the sign-in, so work sent here fails
+  /** The subscription sign-in was refused, so work sent here fails
    *  until the person connects it again in Settings */
   signedOut?: true
   /** what the connection runs on when a pick names no model */
@@ -98,6 +113,12 @@ export interface AgentRunners {
   default?: RunnerProvider | 'gemini-cloud'
 }
 
+/** Model-specific choices take precedence over a connection's default dial. */
+export function runnerEfforts(runner: AgentRunner, model: string): RunnerOption[] | undefined {
+  const supported = runner.models.find((option) => option.id === model)?.efforts
+  return supported ? reasoningEffortOptions(runner.effort ?? '', supported) : runner.efforts
+}
+
 /** The pick resolved against what is connected now: a stored pick names a
  *  connection that is gone, or a model its menu lost, and the default takes
  *  over. Nothing when there is nothing to pick from. */
@@ -112,9 +133,13 @@ export function resolveRunnerPick(
     runners.runners[0]
   if (!runner) return undefined
   const model = stored?.provider === runner.provider && stored.model ? stored.model : runner.model
-  const effort =
-    stored?.provider === runner.provider && stored.effort && runner.efforts?.some((e) => e.id === stored.effort)
-      ? stored.effort
+  const choices = runnerEfforts(runner, model)
+  const wanted = stored?.provider === runner.provider && stored.effort ? stored.effort : runner.effort
+  const perModel = runner.models.find((option) => option.id === model)?.efforts !== undefined
+  const effort = choices?.some((option) => option.id === wanted)
+    ? wanted
+    : perModel
+      ? (choices?.find((option) => option.id === 'high') ?? choices?.at(-1))?.id
       : runner.effort
   return { runner, pick: { provider: runner.provider, model, ...(effort ? { effort } : {}) } }
 }
