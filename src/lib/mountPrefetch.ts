@@ -13,7 +13,11 @@ import { fetchBuildId, mountMetaUrl } from './mountBuild'
 /** A browser that never reports a prefetch done must not hold back the next app. */
 const LINK_WAIT_MS = 30_000
 
-const done = new Set<string>()
+/** A failed app is asked again on a later page or canvas change, this many times in all. */
+const MAX_TRIES = 3
+
+/** Tries per app and build; a fetched one is set to the ceiling. */
+const tries = new Map<string, number>()
 let queue = Promise.resolve()
 
 /** The wasm named by the scripts an app's `index.html` starts, as same-origin paths. */
@@ -21,7 +25,8 @@ async function appWasm(page: URL): Promise<Set<string>> {
   const read = async (url: URL) => {
     if (url.origin !== location.origin || !isSafeMountPath(url.pathname)) return ''
     const res = await fetch(url.pathname)
-    return res.ok ? res.text() : ''
+    if (!res.ok) throw new Error(`${url.pathname}: ${res.status}`)
+    return res.text()
   }
   const index = new URL('index.html', page)
   const found = new Set<string>()
@@ -38,8 +43,12 @@ function prefetch(href: string): Promise<void> {
   const link = document.createElement('link')
   link.rel = 'prefetch'
   link.href = href
-  return new Promise((resolve) => {
-    link.onload = link.onerror = () => resolve()
+  return new Promise((resolve, reject) => {
+    link.onload = () => resolve()
+    link.onerror = () => {
+      link.remove()
+      reject(new Error(`${href}: prefetch failed`))
+    }
     setTimeout(resolve, LINK_WAIT_MS)
     document.head.append(link)
   })
@@ -49,9 +58,11 @@ async function prefetchApp(mountUrl: string): Promise<void> {
   const page = new URL(mountUrl, location.origin)
   const meta = mountMetaUrl(mountUrl)
   const key = `${new URL('.', page).pathname}@${meta ? await fetchBuildId(meta) : ''}`
-  if (done.has(key)) return
-  done.add(key)
+  const tried = tries.get(key) ?? 0
+  if (tried >= MAX_TRIES) return
+  tries.set(key, tried + 1)
   await Promise.all([...(await appWasm(page))].map(prefetch))
+  tries.set(key, MAX_TRIES)
 }
 
 /** Prefetches each app behind these mount URLs, one app at a time. Never rejects. */
