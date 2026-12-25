@@ -139,10 +139,24 @@ describe('framesToMount with mounts (RC-290)', () => {
     expect(at(-60, new Set(['mid', 'left']))).toEqual(['left', 'mid'])
     /* panned until the right one shows: the stage comes first */
     expect(at(-2000, new Set(['mid', 'left']))).toEqual(['mid', 'right'])
-    /* a missing picture is no reason to boot off the stage there either; a boot already running keeps its page */
+    /* a missing picture is no reason to boot off the stage there either; a page that is up stays */
     expect(at(0, undefined, new Set(['left']))).toEqual(['mid'])
     expect(at(0, undefined, new Set(['mid', 'left']))).toEqual(['mid'])
     expect(at(0, new Set(['left']), new Set(['left']))).toEqual(['left', 'mid'])
+  })
+
+  it('gives no slot to a boot nobody can see: an isolated mount off the stage never says ready (RC-549)', () => {
+    /* 100%: one phone fills the stage, the other two are near it and off both sides */
+    const row = [frame('left', 0, 0, 400, 800), frame('mid', 700, 0, 400, 800), frame('right', 1400, 0, 400, 800)]
+    const mounts = new Set(['left', 'mid', 'right'])
+    const at = (opts: { needPicture?: ReadonlySet<string>; warm?: string; held?: ReadonlySet<string> }) =>
+      [
+        ...framesToMount(row, { x: -700, y: 0, zoom: 1 }, { width: 400, height: 800 }, new Set(), { mounts, ...opts }),
+      ].sort()
+    expect(at({ needPicture: mounts })).toEqual(['mid'])
+    expect(at({ warm: 'left' })).toEqual([])
+    /* a page that is already up stays */
+    expect(at({ warm: 'left', held: new Set(['left']) })).toEqual(['left'])
   })
 
   it('at 12% boots mounts that still need a picture, nearest first, and none that has one', () => {
@@ -155,15 +169,18 @@ describe('framesToMount with mounts (RC-290)', () => {
     expect([...ids].every((id) => needPicture.has(id))).toBe(true)
   })
 
-  it('rotates every near mount through the budget until each has a picture, a focused one included', () => {
+  it('rotates every mount on the stage through the budget until each has a picture, a focused one included', () => {
     const need = new Set(all(25))
     for (let round = 0; round < 25; round++) {
       const ids = framesToMount(phones(25), view, big, new Set(['m0']), { mounts: all(25), needPicture: need })
       expect(ids.size).toBeLessThanOrEqual(MAX_LIVE_MOUNTS)
       for (const id of ids) need.delete(id)
     }
-    const near = phones(25).filter((f) => framesToMount([f], view, big, new Set()).has(f.id))
-    expect(near.filter((f) => need.has(f.id))).toEqual([])
+    const onStage = phones(25).filter(
+      (f) => f.x * view.zoom + view.x < big.width && f.y * view.zoom + view.y < big.height,
+    )
+    expect(onStage.length).toBeGreaterThan(MAX_LIVE_MOUNTS)
+    expect(onStage.filter((f) => need.has(f.id))).toEqual([])
   })
 
   it('gives no live or picture slot to a hidden frame', () => {
