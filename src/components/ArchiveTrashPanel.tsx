@@ -6,11 +6,12 @@ import { ApiError, api } from '@/lib/api'
 import { getLocale, useT } from '@/lib/i18n'
 import { canEditOpenCanvas, useStore } from '@/lib/store'
 import { PanelState } from './PanelState'
-import { sectionHeading } from './PagesPanel'
+import { sectionBtn, sectionHeading } from './PagesPanel'
 import { Button } from './ui/button'
 import { ArchiveIcon, FolderIcon, HistoryIcon, TrashIcon } from './ui/icons'
 import { Note } from './ui/note'
 import { Toast, ToastAction } from './ui/toast'
+import { Tooltip } from './ui/tooltip'
 
 type Result = { tone: 'muted' | 'error' | 'success'; text: string }
 type TrashFrame = Frame & { purging?: true }
@@ -365,17 +366,18 @@ export function ArchiveTrashPanel({ actionSlot }: { actionSlot: HTMLElement | nu
       )}
       {actionSlot &&
         createPortal(
-          <Button
-            variant="bare"
-            size="icon-sm"
-            className="text-ink-soft"
-            disabled={locked || !archivable.length}
-            aria-label={archiveLabel}
-            title={archiveLabel}
-            onClick={() => void archiveSelected()}
-          >
-            <ArchiveIcon className="size-3.5" />
-          </Button>,
+          <Tooltip label={archiveLabel} side="bottom">
+            <Button
+              variant="bare"
+              size="icon-sm"
+              className={sectionBtn}
+              disabled={locked || !archivable.length}
+              aria-label={archiveLabel}
+              onClick={() => void archiveSelected()}
+            >
+              <ArchiveIcon className="size-3.5" />
+            </Button>
+          </Tooltip>,
           actionSlot,
         )}
       {/* on the page, not in the panel: a panel's own stacking context would sit under the Agents panel, and an open sheet makes the body inert, hence pointer-events-auto */}

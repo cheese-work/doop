@@ -38,7 +38,7 @@ import { useT } from '@/lib/i18n'
  *  its "Layers" row: the two must read as one family (a browser test checks
  *  their typography). */
 export const sectionHeading = 'text-caption font-normal text-ink-faint'
-const sectionBtn = 'size-5 rounded-tag text-ink-faint hover:bg-paper-deep hover:text-ink'
+export const sectionBtn = 'size-5 rounded-tag text-ink-faint hover:bg-paper-deep hover:text-ink'
 
 /** A page the work goes on in: not the ledger, not Finished, not the Archive. */
 const isOpenPage = (page: CanvasPageInfo) => !page.ledger && !page.finished && page.id !== ARCHIVE_PAGE_ID
