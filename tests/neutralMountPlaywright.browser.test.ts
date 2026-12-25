@@ -244,10 +244,15 @@ describe.skipIf(!findBrowserPath())('CHE-12383 neutral mount UX upgrades (Playwr
     await page.locator('[data-testid="mount-stack-search"]').fill('Project')
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 'p1e-stack-picker.png') })
     await page.locator('[data-testid="mount-stack-picker-item-custom-shadow"]').click()
-    await expect.poll(async () => (await stack()).some((item) => item.catalogId === 'custom-shadow')).toBe(true)
+    /* the host lists the item under an `opt-` id until the mount answers with its own: wait for that one */
+    const findAdded = async () =>
+      (await stack()).find(
+        (item) => item.catalogId === 'custom-shadow' && item.id !== 'stack-shadow' && !item.id.startsWith('opt-'),
+      )
+    await expect.poll(async () => (await findAdded())?.id).toBeDefined()
     expect(await page.evaluate(() => window.mountHarness.state().mount?.selectedId)).toBe('title')
 
-    const added = (await stack()).find((item) => item.catalogId === 'custom-shadow' && item.id !== 'stack-shadow')!
+    const added = (await findAdded())!
     await page.locator(`[data-testid="mount-stack-remove-${added.id}"]`).click()
     await expect.poll(async () => (await stack()).some((item) => item.id === added.id)).toBe(false)
     if (shotDir) await page.screenshot({ path: path.join(shotDir, 'p1e-stack-final.png') })
