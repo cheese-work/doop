@@ -16,8 +16,6 @@ COPY . .
 # it to a posthog.com host would bypass the relay and resurrect blocking.
 ARG VITE_POSTHOG_KEY
 ARG VITE_POSTHOG_HOST
-# comma-separated email domains whose sessions skip replay (operator accounts)
-ARG VITE_POSTHOG_INTERNAL_DOMAINS
 
 RUN bun run build
 
