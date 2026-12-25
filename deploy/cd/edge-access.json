@@ -1,0 +1,11 @@
+{
+  "baseUrl": "https://doop.congvc.dev",
+  "public": [
+    { "path": "/mcp" },
+    { "path": "/.well-known/oauth-protected-resource" },
+    { "path": "/.well-known/oauth-authorization-server" },
+    { "path": "/api/auth/mcp/get-session" },
+    { "path": "/api/mount-files/none/apps/demo/main/meta.json", "routeGroup": "/api/mount-files" }
+  ],
+  "private": [{ "path": "/" }, { "path": "/settings" }, { "path": "/api/me" }, { "path": "/api/auth/get-session" }]
+}
