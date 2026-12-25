@@ -13,6 +13,16 @@ import { flushSync } from 'react-dom'
 import { canEditOpenCanvas, useStore } from './store'
 import { mountDraftKey, useMountDrafts } from './mountDrafts'
 import {
+  cancelSourceApply,
+  dropSourceRequests,
+  holdSourceApply,
+  pendingSource,
+  queueSourceApply,
+  resetLiveApplyForTests,
+  sendQueuedSource,
+  sourceRefused,
+} from './mountLiveApply'
+import {
   forgetLiveEdits,
   forgetLiveEditsWhere,
   keepLiveEdit,
@@ -271,6 +281,8 @@ export interface MountFrameState {
   badge: MountBadge | null
   source: MountSource | null
   sourceStatus: MountSourceStatus
+  /** the file whose typed edits are sent by themselves; an unsent draft of any other waits for Apply */
+  sourceLive: string | null
   sourceMessage: string | null
   sourceDiff: string | null
   capabilities: MountCapability[]
@@ -969,6 +981,7 @@ export function emptyMountState(url: string): MountFrameState {
     badge: null,
     source: null,
     sourceStatus: 'idle',
+    sourceLive: null,
     sourceMessage: null,
     sourceDiff: null,
     capabilities: [],
@@ -1203,8 +1216,6 @@ let refusalGen = 0
 const refusedDrafts = new Map<string, RefusedDraft>()
 /** frameId → the Design resets sent and not yet shown by a tree, each with the refusals it was sent after */
 const pendingResets = new Map<string, { nodeId: string; key?: string; refused: RefusedDraft[] }[]>()
-/** reqId → the source text that was sent, so `mount:sourceApplied` can confirm exactly it */
-const pendingSource = new Map<string, { frameId: string; filePath: string; content: string }>()
 /** reqId → who is waiting for a snapshot of which frame */
 const pendingSnapshots = new Map<string, { frameId: string; settle: (png: Blob | null) => void }>()
 
@@ -2250,13 +2261,18 @@ export function isOwnershipRefusal(r: MountRefusal): boolean {
 }
 
 /** Send the edited source to the mount. Fails closed on a read-only source. The edit stays in the draft store until confirmed. */
-export function applyMountSource(frameId: string, content: string): boolean {
+export function applyMountSource(frameId: string, content: string, auto = false): boolean {
   const store = useStore.getState()
   const source = store.mountFrames[frameId]?.source
   if (!source || source.readOnly) return false
   const reqId = `req-${++reqCounter}`
-  pendingSource.set(reqId, { frameId, filePath: source.filePath, content })
-  store.patchMountFrame(frameId, { sourceStatus: 'applying', sourceMessage: null, sourceDiff: null })
+  pendingSource.set(reqId, { frameId, filePath: source.filePath, content, baseSha256: source.sha256, auto })
+  /* a live send keeps the last diff until its own arrives, so the panel does not jump between keys */
+  store.patchMountFrame(frameId, {
+    sourceStatus: 'applying',
+    sourceMessage: null,
+    ...(auto ? {} : { sourceDiff: null }),
+  })
   const sent = sendToMount(frameId, {
     type: 'host:applySource',
     reqId,
@@ -2270,6 +2286,11 @@ export function applyMountSource(frameId: string, content: string): boolean {
   }
   return sent
 }
+
+/** The person typed: apply once they pause (RC-436). */
+export const queueMountSource = (frameId: string): void => queueSourceApply(frameId, applyMountSource)
+/** An IME composition is under way: send nothing until it ends and `queueMountSource` runs. */
+export const holdMountSource = (frameId: string): void => void holdSourceApply(frameId, applyMountSource)
 
 function frameOfSource(source: MessageEventSource | null): string | null {
   if (!source) return null
@@ -2317,6 +2338,7 @@ export function resetMountForReload(
   const store = useStore.getState()
   if (!store.mountFrames[frameId]) return
   resetCropController(frameId)
+  dropSourceRequests(frameId)
   /* the new page holds no override, so a reset sent to the old one is never shown by a tree */
   pendingResets.delete(frameId)
   /* asked for on purpose, or a new build that may hold the edits as code: it starts clean */
@@ -2395,6 +2417,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
   }
   switch (msg.type) {
     case 'mount:ready': {
+      dropSourceRequests(frameId)
       const keepUserPlayback = st.playback.paused || Math.abs(st.playback.rate - 1) > 0.001
       const keepUserEnv = st.env.theme !== 'light' || Math.abs(st.env.fontScale - 1) > 0.001
       /* asked of a page that closed before it answered, or before this one listened: still the newest values */
@@ -2447,6 +2470,13 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       /* an answer to an older request (the selection moved on) never replaces the newer one */
       if (msg.reqId !== undefined && latestSourceReq.get(frameId) !== msg.reqId) return
       const sameFile = st.source?.filePath === msg.filePath
+      /* the file changed under the editor (not by a send still out): what was typed waits for Apply */
+      if (
+        sameFile &&
+        st.source?.sha256 !== msg.sha256 &&
+        ![...pendingSource.values()].some((p) => p.frameId === frameId)
+      )
+        cancelSourceApply(frameId)
       store.patchMountFrame(frameId, {
         source: {
           filePath: msg.filePath,
@@ -2471,6 +2501,11 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       if (!asked) return
       /* the mount confirmed this text: it is now the source, and only a draft of exactly it goes */
       const cur = st.source
+      /* the editor moved to another file while this was out: that file is left alone */
+      if (cur && cur.filePath !== asked.filePath) {
+        useMountDrafts.getState().clearSourceDraft(frameId, asked.filePath, asked.content)
+        return sendQueuedSource(frameId)
+      }
       store.patchMountFrame(frameId, {
         /* a new digest means new lines: the range mapped on the old text no longer points at its call */
         source: cur
@@ -2486,14 +2521,21 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         sourceDiff: msg.diff && msg.diff.trim().length > 0 ? msg.diff : null,
       })
       useMountDrafts.getState().clearSourceDraft(frameId, asked.filePath, asked.content)
+      sendQueuedSource(frameId)
       return
     }
-    case 'mount:sourceError':
+    case 'mount:sourceError': {
       /* a lookup the selection has moved past cannot fail the answer now shown */
       if (msg.reqId.startsWith(SOURCE_REQ_PREFIX) && latestSourceReq.get(frameId) !== msg.reqId) return
+      const sent = pendingSource.get(msg.reqId)
       pendingSource.delete(msg.reqId)
-      store.patchMountFrame(frameId, { sourceStatus: 'error', sourceMessage: msg.message })
+      if (!sent) store.patchMountFrame(frameId, { sourceStatus: 'error', sourceMessage: msg.message })
+      else {
+        sourceRefused(sent, msg.message)
+        sendQueuedSource(frameId)
+      }
       return
+    }
     case 'mount:env':
       store.patchMountFrame(frameId, {
         env: { theme: msg.theme, fontScale: msg.fontScale },
@@ -2642,7 +2684,7 @@ export function resetMountBridgeForTests(): void {
   optimisticStacks.clear()
   refusedDrafts.clear()
   pendingResets.clear()
-  pendingSource.clear()
+  resetLiveApplyForTests()
   latestSourceReq.clear()
   for (const { settle } of [...pendingSnapshots.values()]) settle(null)
   pendingSnapshots.clear()

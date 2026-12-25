@@ -163,7 +163,7 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
       'second edited',
     )
 
-    /* Apply source and receive mount:sourceApplied with diff -> collapsible Diff preview renders */
+    /* A draft nobody typed here waits for Apply; mount:sourceApplied with diff -> collapsible Diff preview renders */
     click(container.querySelector('[data-testid="mount-source-apply"]'))
     const reqId = post.mock.calls.at(-1)![0].reqId as string
     await act(async () => {
