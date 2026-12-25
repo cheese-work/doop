@@ -44,6 +44,10 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     updatedBy: 'u',
   })
 
+  /* The inspector animates its width when the Code tab opens (RC-300), and a plain click can miss a button
+     that is still moving. A locator waits for the same box over two frames first. */
+  const clickWhenStill = (selector: string) => page.locator(selector).click()
+
   beforeEach(async () => {
     errors.length = 0
     page = await pages.open()
@@ -53,12 +57,14 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.goto(fixtureUrl('neutralMount.html'))
     await page.waitForFunction(() => typeof window.mountHarness === 'object')
     /* isolate persisted Design/Code preference between tests without disturbing in-test reload assertions */
-    const resetTab = await page.evaluate(() => {
-      const had = localStorage.getItem('doop:mount-inspector-tab') !== null
-      localStorage.removeItem('doop:mount-inspector-tab')
+    /* and the unsent drafts a failed test left: the pages of one file share their localStorage */
+    const resetStored = await page.evaluate(() => {
+      const keys = ['doop:mount-inspector-tab', 'doop-mount-drafts-v1']
+      const had = keys.some((key) => localStorage.getItem(key) !== null)
+      for (const key of keys) localStorage.removeItem(key)
       return had
     })
-    if (resetTab) {
+    if (resetStored) {
       await page.reload()
       await page.waitForFunction(() => typeof window.mountHarness === 'object')
     }
@@ -554,19 +560,19 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await selectFrame()
     await page.click('[data-testid="mount-tab-code"]')
     await page.waitForSelector('[data-testid="mount-source-editor"]')
-    await page.click('[data-testid="mount-source-editor"]')
+    await clickWhenStill('[data-testid="mount-source-editor"]')
     await page.keyboard.type(' unsent')
     const edited = await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value)
-    await page.click('[data-testid="mount-source-reset"]')
+    await clickWhenStill('[data-testid="mount-source-reset"]')
     expect(await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value)).toBe(
       edited,
     )
-    await page.click('[data-testid="mount-source-reset-cancel"]')
+    await clickWhenStill('[data-testid="mount-source-reset-cancel"]')
     expect(await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value)).toBe(
       edited,
     )
-    await page.click('[data-testid="mount-source-reset"]')
-    await page.click('[data-testid="mount-source-reset-confirm"]')
+    await clickWhenStill('[data-testid="mount-source-reset"]')
+    await clickWhenStill('[data-testid="mount-source-reset-confirm"]')
     /* the reloaded build's editor is there, and holds exactly the original text: no editor at all is a failure */
     await page.waitForFunction(
       () =>
@@ -588,11 +594,11 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
         'line one\nTitle line\nButton line\n',
     )
     /* the next build says something else; a reset reloads the page as a new build would */
-    await page.click('[data-testid="mount-source-editor"]')
+    await clickWhenStill('[data-testid="mount-source-editor"]')
     await page.keyboard.type(' unsent')
     await mountDoc(() => sessionStorage.setItem('nextSourceText', 'new build\nTitle line v2\nButton line v2\n'))
-    await page.click('[data-testid="mount-source-reset"]')
-    await page.click('[data-testid="mount-source-reset-confirm"]')
+    await clickWhenStill('[data-testid="mount-source-reset"]')
+    await clickWhenStill('[data-testid="mount-source-reset-confirm"]')
     await page.waitForFunction(
       () =>
         (document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value ===
