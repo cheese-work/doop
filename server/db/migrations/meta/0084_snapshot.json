@@ -1,6 +1,6 @@
 {
-  "id": "95cd2def-065d-4f89-a0c7-5631d088d1f8",
-  "prevId": "815306bf-da04-44fc-ac6e-4eb6e782da53",
+  "id": "815306bf-da04-44fc-ac6e-4eb6e782da53",
+  "prevId": "80264154-a0ce-465e-9dd2-f51b637135d3",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -7374,52 +7374,38 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.cli_agent_preferences": {
-      "name": "cli_agent_preferences",
+    "public.github_logins": {
+      "name": "github_logins",
       "schema": "",
       "columns": {
         "user_id": {
           "name": "user_id",
           "type": "text",
-          "primaryKey": false,
+          "primaryKey": true,
           "notNull": true
         },
-        "agent": {
-          "name": "agent",
+        "access_token": {
+          "name": "access_token",
           "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "enabled": {
-          "name": "enabled",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "model": {
-          "name": "model",
+        "refresh_token": {
+          "name": "refresh_token",
           "type": "text",
           "primaryKey": false,
-          "notNull": true,
-          "default": "'default'"
+          "notNull": false
         },
-        "models": {
-          "name": "models",
-          "type": "jsonb",
+        "expires_at": {
+          "name": "expires_at",
+          "type": "bigint",
           "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
+          "notNull": false
         }
       },
       "indexes": {},
       "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "cli_agent_preferences_user_id_agent_pk": {
-          "name": "cli_agent_preferences_user_id_agent_pk",
-          "columns": ["user_id", "agent"]
-        }
-      },
+      "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

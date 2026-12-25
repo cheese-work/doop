@@ -474,7 +474,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   log: five provider errors in a row, five idle minutes or thirty minutes in all end the run. The floor is OpenCode
   1.19.6, the version this was checked against. The person agrees per account and computer in a native dialog
   (`cli_agent_connect`); shells advertise the agents they run with `__DOOP_CLI_AGENTS__`. The account's side is
-  `cli_agent_preferences` (migration 0084: on/off, model, and the models `opencode models` listed on the desktop,
+  `cli_agent_preferences` (migration 0085: on/off, model, and the models `opencode models` listed on the desktop,
   so a browser's menus match), `GET /api/local-agent/cli` and `PUT /api/local-agent/cli/:agent`, which changes
   only the settings sent (the desktop's model-list refresh sends the list alone, so it never undoes a switch made
   meanwhile). The relay is the
@@ -2240,7 +2240,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   base64url SHA-256 of the value (`storedToken`). Tables: `oauth_client`, `oauth_refresh_token`,
   `oauth_opaque_access_token` (with Doop's `last_used_at`), `oauth_client_consent`, `jwks`, and
   the provider's unused `oauth_resource`, `oauth_client_resource`, `oauth_client_assertion`.
-  Migration `0083_oauth_provider` creates them and copies 1.6's `oauth_application`,
+  Migration `0084_oauth_provider` creates them and copies 1.6's `oauth_application`,
   `oauth_access_token` and `oauth_consent` rows over, hashing in SQL, so agents connected before
   the upgrade keep their tokens, secrets and approvals; the three old tables are left as they
   were (`legacyOauth*` in `server/db/auth-schema.ts`) and are no longer read.
@@ -2324,7 +2324,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
 ## 6. Build and Dependency Management
 
 - Canvas previews (`shared/canvasPreview.ts`, `store.refreshPreview` / `setThumbnail`): the frame dashboards, search
-  and pickers show for a canvas is stored on its row (`canvases.preview_frame_id`, migration 0088), worked out by
+  and pickers show for a canvas is stored on its row (`canvases.preview_frame_id`, migration 0089), worked out by
   the server whenever a loaded canvas is saved: the thumbnail someone picked (`canvases.thumbnail_frame_id`)
   while that frame is still there, else the first frame of the first page in reading order. Hidden frames and
   standalone shapes never stand in, and demo frames only when there is nothing else. A canvas not saved since
@@ -2343,7 +2343,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   grants nothing by itself, so a member who leaves loses the canvases they made there. An invite to one canvas
   carries a role (`canvas_members.role`). A workspace can keep frame sign-off to approvers
   (`workspaces.approvals`) and keep its members' new canvases out of personal spaces
-  (`workspaces.personal_canvases`). Migration 0087. In memory beside workspace membership, written once the
+  (`workspaces.personal_canvases`). Migration 0088. In memory beside workspace membership, written once the
   operation commits; a change refreshes the open rooms' roles. Agents: `list_folders`, `create_folder`,
   `update_folder`, `delete_folder` (refused while the folder holds canvases or subfolders), `move_canvas`,
   `delete_canvas` (`server/mcpFolders.ts`); who a folder is shared with and the groups stay in the app. Tests:
@@ -2463,7 +2463,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `persistShutdown.test.ts`, `accessFromDatabase.server.test.ts`, `storeJournal.test.ts`.
 - Activity (`persist.readActivity`, `readRecentActivity`): the lines are not held in memory. The Activity tab reads
   a canvas's newest `ACTIVITY_SHOWN` from the table when it is shown (`GET /api/canvases/:id/activity`, view role;
-  index `activity_canvas_at_idx`, migration 0085) and the room sends the lines that follow; the home feed reads the
+  index `activity_canvas_at_idx`, migration 0086) and the room sends the lines that follow; the home feed reads the
   newest lines of the person's canvases in one query. Tests: `activityOnDemand.server.test.ts`.
 - Comments, agent tasks and feedback follow the open canvas (`server/actions.ts`): boot reads none of them. A
   canvas's comments are read the first time something asks (`actions.comments`, the room join, the comment routes)
@@ -2473,7 +2473,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   in the tables at boot (`persist.settleInterruptedWork`: open status tasks close, claimed cards and taken
   feedback fail, retryable). What is asked across canvases (task summaries for a list, which canvases have work
   waiting: `readTaskSummaries`, `canvasesWithOpenTasks`, `canvasesWithWaiting*` in `persist.ts`) reads the
-  tables (`tasks_open_idx`, `tasks_canvas_idx` and `feedback_canvas_idx` on time, migration 0086).
+  tables (`tasks_open_idx`, `tasks_canvas_idx` and `feedback_canvas_idx` on time, migration 0087).
   `/healthz/store` counts the canvases holding each. Tests: `commentsOnDemand.server.test.ts`,
   `tasksOnDemand.server.test.ts`.
 - Unexpected failures (`server/errorReports.ts`, `shared/routePattern.ts`, `src/lib/apiFailures.ts`): `reportError`

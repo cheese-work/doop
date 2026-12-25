@@ -1,6 +1,6 @@
 {
-  "id": "be40e4e1-fc7f-47cf-b10f-6f8a42b89298",
-  "prevId": "e847d708-d202-46cc-80df-dc0e62436522",
+  "id": "e847d708-d202-46cc-80df-dc0e62436522",
+  "prevId": "9a097b65-098d-4058-a8ff-95187f32f669",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1105,18 +1105,6 @@
         },
         "folder_id": {
           "name": "folder_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "thumbnail_frame_id": {
-          "name": "thumbnail_frame_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "preview_frame_id": {
-          "name": "preview_frame_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -7744,6 +7732,43 @@
           "columns": ["folder_id", "principal_type", "principal_id"]
         }
       },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.github_logins": {
+      "name": "github_logins",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "access_token": {
+          "name": "access_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "refresh_token": {
+          "name": "refresh_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

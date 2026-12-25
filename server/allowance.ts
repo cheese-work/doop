@@ -113,6 +113,13 @@ export async function getAllowance(userId: string): Promise<Allowance> {
   }
 }
 
+/** Whether a repo import could be built for this person right now: by the Doop
+ *  Agent (a free task or their own model) or by their own agent over MCP. */
+export async function canBuildImport(userId: string): Promise<boolean> {
+  const { byoModel, used, limit, connected } = await getAllowance(userId)
+  return byoModel || used < limit || connected
+}
+
 /** Spend one resident task. ok:false = the free tier is used up and the user
  *  has no model account for the Doop Agent to run on. */
 export async function consumeResidentTask(userId: string): Promise<Allowance & { ok: boolean }> {

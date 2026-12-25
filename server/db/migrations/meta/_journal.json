@@ -579,50 +579,57 @@
     {
       "idx": 83,
       "version": "7",
-      "when": 1797832808000,
-      "tag": "0083_oauth_provider",
+      "when": 1798133206335,
+      "tag": "0083_github_logins",
       "breakpoints": true
     },
     {
       "idx": 84,
       "version": "7",
-      "when": 1797832809000,
-      "tag": "0084_cli_agent_preferences",
+      "when": 1798133207335,
+      "tag": "0084_oauth_provider",
       "breakpoints": true
     },
     {
       "idx": 85,
       "version": "7",
-      "when": 1797832810000,
-      "tag": "0085_activity_canvas_at",
+      "when": 1798133208335,
+      "tag": "0085_cli_agent_preferences",
       "breakpoints": true
     },
     {
       "idx": 86,
       "version": "7",
-      "when": 1797832811000,
-      "tag": "0086_tasks_by_canvas",
+      "when": 1798133209335,
+      "tag": "0086_activity_canvas_at",
       "breakpoints": true
     },
     {
       "idx": 87,
       "version": "7",
-      "when": 1797832812000,
-      "tag": "0087_folders_and_groups",
+      "when": 1798133210335,
+      "tag": "0087_tasks_by_canvas",
       "breakpoints": true
     },
     {
       "idx": 88,
       "version": "7",
-      "when": 1797832813000,
-      "tag": "0088_canvas_previews",
+      "when": 1798133211335,
+      "tag": "0088_folders_and_groups",
       "breakpoints": true
     },
     {
       "idx": 89,
       "version": "7",
-      "when": 1797832814000,
-      "tag": "0089_describe_skipped",
+      "when": 1798133212335,
+      "tag": "0089_canvas_previews",
+      "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1798133213335,
+      "tag": "0090_describe_skipped",
       "breakpoints": true
     }
   ]

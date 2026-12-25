@@ -14,7 +14,7 @@ import { SIGN_IN_PATH } from '../shared/signInPath.ts'
 
    Up to better-auth 1.6 this was its `mcp()` plugin, served under /api/auth/mcp/*. 1.7 moved the
    provider to `@better-auth/oauth-provider`, served under /api/auth/oauth2/*, with other tables
-   (server/db/auth-schema.ts; migration 0083 carries the old rows over). Clients hold the old
+   (server/db/auth-schema.ts; migration 0084 carries the old rows over). Clients hold the old
    endpoint URLs and the old tokens for as long as they stay connected, so this file also keeps
    what the old endpoints accepted working (`legacyOAuthRequest`).
 

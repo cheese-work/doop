@@ -1,6 +1,6 @@
 {
-  "id": "9a097b65-098d-4058-a8ff-95187f32f669",
-  "prevId": "20d8fbad-6bd5-4fc4-b7b8-3bac13ed88b4",
+  "id": "20d8fbad-6bd5-4fc4-b7b8-3bac13ed88b4",
+  "prevId": "95cd2def-065d-4f89-a0c7-5631d088d1f8",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2093,12 +2093,6 @@
           "columns": [
             {
               "expression": "canvas_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "at",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -5059,31 +5053,9 @@
               "isExpression": false,
               "asc": true,
               "nulls": "last"
-            },
-            {
-              "expression": "started_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "tasks_open_idx": {
-          "name": "tasks_open_idx",
-          "columns": [
-            {
-              "expression": "canvas_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"tasks\".\"ended_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -7454,6 +7426,43 @@
           "columns": ["user_id", "agent"]
         }
       },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.github_logins": {
+      "name": "github_logins",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "access_token": {
+          "name": "access_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "refresh_token": {
+          "name": "refresh_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
