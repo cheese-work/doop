@@ -449,6 +449,6 @@ export const panels: Catalog['panels'] = {
   buildHead: 'A branch agora está em {sha}.',
   buildNoPulls: 'Os pull requests não são listados: a conexão com o GitHub não pode lê-los.',
   buildNoBuilder: 'Nenhum compilador está conectado, então o Doop não pode iniciar uma compilação.',
-  buildLastPublished: 'Última compilação publicada desta branch: {app} · {sha}, listada primeiro abaixo.',
+  buildLastPublished: 'Última compilação publicada desta branch: {build}, listada primeiro abaixo.',
   buildNothingPublished: 'Nada foi publicado para esta branch.',
 }

@@ -446,6 +446,6 @@ export const panels = {
   buildHead: 'The branch is now at {sha}.',
   buildNoPulls: 'Pull requests are not listed: the GitHub connection may not read them.',
   buildNoBuilder: 'No builder is connected, so Doop cannot start a build.',
-  buildLastPublished: 'Last published build of this branch: {app} · {sha}, listed first below.',
+  buildLastPublished: 'Last published build of this branch: {build}, listed first below.',
   buildNothingPublished: 'Nothing is published for this branch.',
 } as const

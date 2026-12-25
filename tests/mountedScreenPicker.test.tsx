@@ -345,7 +345,7 @@ describe('MountedScreenPicker', () => {
       expect(section()).toContain('Build from tevo-studio/shop')
       expect(state()).toContain('Not built yet')
       expect(section()).toContain('No builder is connected')
-      expect(section()).toContain('Last published build of this branch: shop')
+      expect(section()).toContain('Last published build of this branch: shop, listed first below.')
       expect(names()).toEqual(['shop / main', 'shop / design-cart'])
     })
 

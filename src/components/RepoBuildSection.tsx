@@ -53,7 +53,9 @@ export function RepoBuildSection({ repo, published }: { repo: RepoBuild; publish
         <Note className="block">
           {t('panels.buildNoBuilder')}{' '}
           {published
-            ? t('panels.buildLastPublished', { app: published.app, sha: published.sha?.slice(0, 7) ?? '?' })
+            ? t('panels.buildLastPublished', {
+                build: [published.app, published.sha?.slice(0, 7)].filter(Boolean).join(' · '),
+              })
             : t('panels.buildNothingPublished')}
         </Note>
       )}
