@@ -48,6 +48,13 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
      that is still moving. A locator waits for the same box over two frames first. */
   const clickWhenStill = (selector: string) => page.locator(selector).click()
 
+  /* By focus, not by mouse: an applied edit adds rows to the inspector, so a field can move under a click. */
+  const selectAllIn = (selector: string) =>
+    page.$eval(selector, (el) => {
+      ;(el as HTMLInputElement).focus()
+      ;(el as HTMLInputElement).select()
+    })
+
   beforeEach(async () => {
     errors.length = 0
     page = await pages.open()
@@ -340,7 +347,7 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
       expect(await page.$(`[data-testid="mount-section-${g}"]`)).not.toBeNull()
     expect(await page.$('[data-testid="mount-refusal-badge"]')).toBeNull()
 
-    await page.click('[data-testid="mount-prop-padding"]', { count: 3 })
+    await selectAllIn('[data-testid="mount-prop-padding"]')
     await page.keyboard.type('24')
     await page.keyboard.press('Enter')
     await page.waitForFunction(
@@ -349,8 +356,7 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
           document.querySelector('[data-testid="neutral-extension-mount"]') as HTMLIFrameElement
         ).contentDocument!.getElementById('title')!.style.padding === '24px',
     )
-    const text = await page.$('[data-testid="mount-prop-text"]')
-    await text!.click({ count: 3 })
+    await selectAllIn('[data-testid="mount-prop-text"]')
     await page.keyboard.type('Edited live')
     await page.waitForFunction(
       () =>
