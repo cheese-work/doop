@@ -205,6 +205,10 @@ describe('live apply of a mounted file', () => {
       }),
     )
     expect(status()).toBe('did not draw')
+    /* the mount answers the read of its rolled-back source */
+    const asked = post.mock.calls.at(-1)![0] as { type: string; reqId: string }
+    expect(asked.type).toBe('host:requestSource')
+    await act(async () => applyMountMessage('f1', { type: 'mount:source', reqId: asked.reqId, ...file() }))
     await type('v0')
     await wait(1000)
     await type('v1')

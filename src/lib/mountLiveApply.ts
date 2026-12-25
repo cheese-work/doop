@@ -31,6 +31,8 @@ export interface SentSource {
 /** reqId → the source text that was sent, so `mount:sourceApplied` can confirm exactly it */
 export const pendingSource = new Map<string, SentSource>()
 const live = new Map<string, Live>()
+/** frameId → the digest the mount rolled back to after a failed render (RC-199): nothing typed goes until it is read */
+const rereading = new Map<string, string>()
 /** source key → the digest, and the texts the mount refused against it with its reason */
 const refused = new Map<string, { sha256: string; reasons: Map<string, string> }>()
 
@@ -70,7 +72,7 @@ function flush(frameId: string): void {
   const entry = live.get(frameId)
   const source = sourceOf(frameId)
   if (!entry || !source || source.readOnly || source.filePath !== entry.filePath) return
-  if ([...pendingSource.values()].some((p) => p.frameId === frameId)) {
+  if (rereading.has(frameId) || [...pendingSource.values()].some((p) => p.frameId === frameId)) {
     entry.due = true
     return
   }
@@ -86,6 +88,18 @@ function flush(frameId: string): void {
 /** After an answer: send what was typed while it was out. */
 export function sendQueuedSource(frameId: string): void {
   if (live.get(frameId)?.due) flush(frameId)
+}
+
+/** A failed render: hold what was typed until the rolled-back source is read. */
+export function holdForReread(sent: SentSource): void {
+  rereading.set(sent.frameId, sent.baseSha256)
+}
+
+/** The read answered, or failed: the digest that was awaited, if one was. */
+export function endReread(frameId: string): string | undefined {
+  const awaited = rereading.get(frameId)
+  rereading.delete(frameId)
+  return awaited
 }
 
 function showRefusal(frameId: string, filePath: string, message: string): void {
@@ -115,6 +129,7 @@ export function sourceRefused(sent: SentSource, message: string): void {
 
 /** Stop sending by itself (another file or frame): the draft stays and Apply offers it. */
 export function cancelSourceApply(frameId: string): void {
+  rereading.delete(frameId)
   stopTimers(live.get(frameId))
   if (live.delete(frameId)) useStore.getState().patchMountFrame(frameId, { sourceLive: null })
 }
@@ -131,6 +146,7 @@ export function dropSourceRequests(frameId: string): void {
 export function resetLiveApplyForTests(): void {
   for (const entry of live.values()) stopTimers(entry)
   live.clear()
+  rereading.clear()
   pendingSource.clear()
   refused.clear()
 }

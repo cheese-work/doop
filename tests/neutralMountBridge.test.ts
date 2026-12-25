@@ -1159,6 +1159,100 @@ describe('CHE-12365 badge, source and drafts', () => {
       expect(lastOf('host:applySource')).toMatchObject({ content: 'new', baseSha256: 'h0' })
     },
   )
+  it.each([
+    ['the pause ends before the failure', 150],
+    ['the pause ends while the source is read again', 0],
+  ])('RC-199: text typed behind a failed render waits for the source read, then goes (%s)', (_, pause) => {
+    resetMountBridgeForTests()
+    vi.useFakeTimers()
+    onTestFinished(() => void vi.useRealTimers())
+    useStore.setState({ mountFrames: { f: emptyMountState('https://x.test') } })
+    const post = vi.fn()
+    registerMountWindow('f', { postMessage: post } as unknown as Window)
+    const asked = (type: string) => post.mock.calls.map((c) => c[0]).filter((m) => m.type === type)
+    const serve = (nodeId: string, content: string, sha256: string) =>
+      applyMountMessage(
+        'f',
+        parseMountMessage(
+          msg('mount:source', {
+            reqId: asked('host:requestSource').at(-1)!.reqId,
+            nodeId,
+            filePath: 'a.kt',
+            language: 'kotlin',
+            content,
+            highlightLine: 1,
+            sha256,
+            readOnly: false,
+          }),
+        )!,
+      )
+    const type = (text: string) => {
+      useMountDrafts.getState().setSourceDraft('f', 'a.kt', text)
+      queueMountSource('f')
+    }
+    requestMountSource('f', { nodeId: 'D7' })
+    serve('D7', 'old', 'h0')
+    type('v1')
+    vi.advanceTimersByTime(150)
+    const first = asked('host:applySource')[0]!
+    requestMountSource('f', { nodeId: 'D3' })
+    serve('D3', 'v1', 'h1')
+    type('v2')
+    vi.advanceTimersByTime(pause)
+    applyMountMessage(
+      'f',
+      parseMountMessage(
+        msg('mount:sourceError', {
+          reqId: first.reqId,
+          filePath: 'a.kt',
+          code: 'RENDER_FAILED',
+          message: 'did not draw',
+        }),
+      )!,
+    )
+    vi.advanceTimersByTime(150)
+    /* the digest of the rolled-back source is not known yet */
+    expect(asked('host:applySource')).toHaveLength(1)
+    expect(useStore.getState().mountFrames.f!.sourceMessage).toBe('did not draw')
+    serve('D3', 'old', 'h0')
+    expect(asked('host:applySource')).toHaveLength(2)
+    expect(asked('host:applySource')[1]).toMatchObject({ content: 'v2', baseSha256: 'h0' })
+  })
+  it('RC-199: a failed read after a failed render does not hold typed text for ever', () => {
+    resetMountBridgeForTests()
+    vi.useFakeTimers()
+    onTestFinished(() => void vi.useRealTimers())
+    useStore.setState({ mountFrames: { f: emptyMountState('https://x.test') } })
+    const post = vi.fn()
+    registerMountWindow('f', { postMessage: post } as unknown as Window)
+    const asked = (type: string) => post.mock.calls.map((c) => c[0]).filter((m) => m.type === type)
+    const fail = (reqId: string, code: string) =>
+      applyMountMessage(
+        'f',
+        parseMountMessage(msg('mount:sourceError', { reqId, filePath: 'a.kt', code, message: 'no' }))!,
+      )
+    requestMountSource('f', { nodeId: 'D7' })
+    applyMountMessage('f', {
+      type: 'mount:source',
+      reqId: asked('host:requestSource')[0]!.reqId,
+      filePath: 'a.kt',
+      language: 'kotlin',
+      content: 'old',
+      highlightLine: 1,
+      sha256: 'h0',
+      readOnly: false,
+    })
+    useMountDrafts.getState().setSourceDraft('f', 'a.kt', 'v1')
+    queueMountSource('f')
+    vi.advanceTimersByTime(150)
+    useMountDrafts.getState().setSourceDraft('f', 'a.kt', 'v2')
+    queueMountSource('f')
+    vi.advanceTimersByTime(150)
+    fail(asked('host:applySource')[0]!.reqId, 'RENDER_FAILED')
+    expect(asked('host:applySource')).toHaveLength(1)
+    fail(asked('host:requestSource').at(-1)!.reqId, 'NO_SOURCE')
+    expect(asked('host:applySource')).toHaveLength(2)
+  })
   it('RC-199 control: a refused Apply changed nothing on the mount, so it asks for no source', () => {
     resetMountBridgeForTests()
     useStore.setState({ mountFrames: { f: emptyMountState('https://x.test') } })
