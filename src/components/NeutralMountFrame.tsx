@@ -45,7 +45,13 @@ import {
   probePreview,
   withBuildId,
 } from '../lib/mountBuild'
-import { dropParkedMountPages, makeRoomForMountPage, parkMountPage, takeMountPage } from '../lib/mountPagePool'
+import {
+  dropParkedMountPages,
+  mountBuildsRead,
+  makeRoomForMountPage,
+  parkMountPage,
+  takeMountPage,
+} from '../lib/mountPagePool'
 import {
   getMountSnapshotUrl,
   markMountMissing,
@@ -595,7 +601,6 @@ function releaseColdMountSlot(key: string) {
   window.setTimeout(pumpColdMountQueue, delay)
 }
 
-/** Set the styles that changed, as React does for a `style` prop. */
 function applyStyle(el: HTMLElement, was: CSSProperties, now: CSSProperties) {
   const [before, after] = [was, now] as Record<string, unknown>[]
   for (const key of Object.keys({ ...was, ...now })) {
@@ -1014,13 +1019,13 @@ function useMountBuildRefresh(
       if (!metaUrl) return false
       const id = await fetchBuildId(metaUrl, fetch, signal)
       if (!id || signal?.aborted) return false
-      /* a page taken over from another frame (RC-447) may run an older build than this frame last saw */
-      const el = iframe.current
+      const el = iframe.current // may be a kept page (RC-447), on an older build than this frame last saw
       const baseline = el?.getAttribute('data-mount-build') ?? seen.current
       seen.current = id
-      el?.setAttribute('data-mount-build', id)
+      mountBuildsRead.set(metaUrl, id)
       if (id === baseline) return false
       const advanced = baseline !== null
+      if (advanced) el?.setAttribute('data-mount-build', id) // it reloads now, after this read
       if (advanced) resetMountForReload(frameId, { buildId: id })
       if (advanced) dropParkedMountPages() // the ones booted before the publish carry no `v`
       return advanced
@@ -1455,8 +1460,7 @@ export function NeutralMountFrame({
   const loadedSrc = useRef('')
   const appliedStyle = useRef<CSSProperties>({})
   const unlisten = useRef<() => void>(() => {})
-  /* The iframe is made here, not by React, so it can outlive this frame: let go, it is kept for the next screen of its
-     build (RC-447, src/lib/mountPagePool.ts), and this frame takes a kept one before it boots its own. */
+  /* The iframe is made here, not by React, so it can be kept for another screen (RC-447, src/lib/mountPagePool.ts) */
   const hostRef = useCallback(
     (host: HTMLDivElement | null) => {
       const prev = iframeElRef.current
@@ -1491,10 +1495,7 @@ export function NeutralMountFrame({
         /* a page taken over that reloads on its own boots the screen it was first loaded with: load this frame's */
         const want = loadedSrc.current
         if (el.getAttribute('src') !== want) return el.setAttribute('src', want)
-        if (mountDocumentIsError(el.contentDocument)) {
-          handlers.current.latchPreviewError()
-          return
-        }
+        if (mountDocumentIsError(el.contentDocument)) return handlers.current.latchPreviewError()
         if (register) {
           registerMountWindow(frameId, el.contentWindow)
           sendToMount(frameId, { type: 'host:requestTree' })
@@ -1507,6 +1508,8 @@ export function NeutralMountFrame({
       if (!taken) {
         makeRoomForMountPage()
         el.dataset.mountPage = ''
+        const read = mountBuildsRead.get(mountMetaUrl(url) ?? '')
+        if (read) el.dataset.mountBuild = read
         el.dataset.testid = 'neutral-extension-mount'
         el.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms')
         el.setAttribute('src', src)
@@ -1517,8 +1520,7 @@ export function NeutralMountFrame({
         }
         return
       }
-      /* unseen until it has drawn this frame's screen: the frame's own picture stays in view */
-      el.style.visibility = 'hidden'
+      el.style.visibility = 'hidden' // until it has drawn this screen: the frame's picture stays in view
       const screen = new URL(url, window.location.origin).searchParams.get('screen')!
       switchMountScreen(frameId, el.contentWindow!, screen, (drawn) => {
         el.style.visibility = ''
@@ -1624,14 +1626,12 @@ export function NeutralMountFrame({
     transformOrigin: '0 0',
     ...style,
   }
-  /* what React would keep up to date had it made the iframe: only what changed, as it does */
   const dress = () => {
     const el = iframeElRef.current
     if (!el) return
     el.title = title
     el.className = cn('block border-none bg-white', className)
     const box = crop ? `${crop.x},${crop.y},${crop.width},${crop.height}@${crop.scale}` : undefined
-    /* written on a change only, as React does: the crop's arrival in the layout is watched (RC-52) */
     if (el.dataset.mountCrop !== box) {
       if (box) el.dataset.mountCrop = box
       else delete el.dataset.mountCrop
@@ -1643,8 +1643,7 @@ export function NeutralMountFrame({
     loadedSrc.current = src
     el.setAttribute('src', src)
   }
-  /* an update goes in with React's own DOM writes, never after a layout read: the canvas zoom above the iframe and the
-     counter zoom on it must change together, or the mount sees its window resize (RC-249) */
+  /* as React would, on changes only and with its DOM writes: the zooms above and on the iframe change together (RC-249) */
   useInsertionEffect(dress)
   useLayoutEffect(dress) // for a page attached in this commit
   return (

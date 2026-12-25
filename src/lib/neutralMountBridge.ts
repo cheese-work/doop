@@ -1836,7 +1836,6 @@ export function registerMountWindow(frameId: string, win: Window | null): void {
 }
 
 type MountReady = Extract<MountToHost, { type: 'mount:ready' }>
-/** what each live page said when it got ready: a frame taking the page over gets ready from it */
 const readyOf = new WeakMap<object, MountReady>()
 /** frames whose page is switching to their screen; until it has, what it says is about the screen it is leaving */
 const switches = new Map<string, { reqId: string; settle: (drawn: boolean) => void; cancel: () => void }>()
@@ -2374,8 +2373,7 @@ export function resetMountForReload(
 ): void {
   const store = useStore.getState()
   if (!store.mountFrames[frameId]) return
-  const win = windows.get(frameId)
-  if (win) readyOf.delete(win)
+  readyOf.delete(windows.get(frameId)!) // a WeakMap takes a missing window
   switches.get(frameId)?.cancel()
   resetCropController(frameId)
   /* the new page holds no override, so a reset sent to the old one is never shown by a tree */

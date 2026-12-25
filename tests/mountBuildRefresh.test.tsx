@@ -3,9 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { fetchBuildId, mountMetaUrl, withBuildId } from '../src/lib/mountBuild'
-import { applyMountMessage, emptyMountState, type MountNode } from '../src/lib/neutralMountBridge'
+import {
+  applyMountMessage,
+  emptyMountState,
+  installMountBridge,
+  MOUNT_PROTOCOL,
+  type MountNode,
+} from '../src/lib/neutralMountBridge'
 import { mountCommentHit } from '../src/lib/mountComment'
-import { dropParkedMountPages, mountPageKey, parkMountPage } from '../src/lib/mountPagePool'
+import { dropParkedMountPages, mountBuildsRead, mountPageKey, parkMountPage } from '../src/lib/mountPagePool'
 
 vi.mock('../src/lib/api', () => ({ api: { updateFrame: vi.fn(async () => ({})) } }))
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
@@ -84,6 +90,7 @@ describe('CHE-12866 mount auto-refresh on a new build', () => {
     act(() => root.unmount())
     container.remove()
     dropParkedMountPages()
+    mountBuildsRead.clear()
     delete (Element.prototype as { moveBefore?: unknown }).moveBefore
     vi.useRealTimers()
     vi.unstubAllGlobals()
@@ -124,11 +131,56 @@ describe('CHE-12866 mount auto-refresh on a new build', () => {
     }
     const el = document.createElement('iframe')
     el.setAttribute('src', `${APP_URL}?screen=Home`)
+    el.dataset.mountBuild = 'b1'
     document.body.append(el)
     const release = vi.fn()
     expect(parkMountPage(el, release)).toBe(true)
     return { el, release }
   }
+
+  const homePage = async (screen: string) => {
+    await act(async () =>
+      root.render(
+        <NeutralMountFrame frameId="f1" url={`${APP_URL}?screen=${screen}`} title="m" width={320} height={480} />,
+      ),
+    )
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    return iframe()
+  }
+  /* the page says it can switch screens, then its frame lets it go */
+  const letGo = async (el: HTMLIFrameElement) => {
+    installMountBridge()
+    const data = { protocol: MOUNT_PROTOCOL, type: 'mount:ready', capabilities: ['setScreen'] }
+    await act(async () => void window.dispatchEvent(new MessageEvent('message', { data, source: el.contentWindow })))
+    await act(async () => root.render(null))
+  }
+  const movable = () => {
+    ;(Element.prototype as { moveBefore?: unknown }).moveBefore = function (this: Element, node: Node) {
+      this.appendChild(node)
+    }
+  }
+
+  it('never reuses a page booted before any build was read: nothing says which build it runs', async () => {
+    movable()
+    const meta = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation(() => new Promise<Response>(() => {}))
+    const booted = await homePage('Home')
+    await letGo(booted)
+    vi.mocked(fetch).mockImplementation(meta)
+    buildId = 'b2' // published while the page was out of sight
+    expect(await homePage('Speed')).not.toBe(booted)
+  })
+
+  it('reuses a page booted after its build was read', async () => {
+    movable()
+    await homePage('Home')
+    await act(async () => root.render(null))
+    const booted = await homePage('Home')
+    await letGo(booted)
+    expect(await homePage('Speed')).toBe(booted)
+  })
 
   it('a new build lets every kept page go', async () => {
     await mount()

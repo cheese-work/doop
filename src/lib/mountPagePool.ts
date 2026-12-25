@@ -1,6 +1,7 @@
 /* RC-447: mount pages let go are kept, and a frame needing one of the same build switches it (`host:setScreen`) instead
    of booting. Only `moveBefore` moves an iframe without reloading it (losing its WebGL context): without, none are kept. */
 import { MAX_LIVE_MOUNTS } from './frameCulling'
+import { mountMetaUrl } from './mountBuild'
 
 type Movable = Element & { moveBefore(node: Node, child: Node | null): void }
 
@@ -14,11 +15,14 @@ export function mountPageKey(src: string): string | null {
 
 const parked: { key: string; el: HTMLIFrameElement; release: (el: HTMLIFrameElement) => void }[] = []
 let lot: HTMLDivElement | null = null
+/** meta.json URL → the build last read there: a page booted after that read runs it or a newer one. */
+export const mountBuildsRead = new Map<string, string>()
 
-/** Keep `el` for the next frame that can use it. False: it cannot be kept, and the caller lets it go. */
 export function parkMountPage(el: HTMLIFrameElement, release: (el: HTMLIFrameElement) => void): boolean {
-  const key = 'moveBefore' in Element.prototype && el.isConnected ? mountPageKey(el.getAttribute('src') ?? '') : null
-  if (!key) return false
+  const src = el.getAttribute('src') ?? ''
+  const key = 'moveBefore' in Element.prototype && el.isConnected ? mountPageKey(src) : null
+  /* a hosted page booted before any read of its build may be stale without anything saying so: not kept */
+  if (!key || (mountMetaUrl(src) && !el.dataset.mountBuild)) return false
   if (!lot?.isConnected) {
     lot = document.createElement('div')
     lot.setAttribute('aria-hidden', 'true')
@@ -31,7 +35,6 @@ export function parkMountPage(el: HTMLIFrameElement, release: (el: HTMLIFrameEle
   return true
 }
 
-/** A kept page for `src`, moved into `host`; null when there is none. */
 export function takeMountPage(src: string, host: Element): HTMLIFrameElement | null {
   const key = host.isConnected ? mountPageKey(src) : null
   const i = key ? parked.findIndex((p) => p.key === key) : -1

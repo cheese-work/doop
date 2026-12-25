@@ -1235,7 +1235,8 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   drops live pages and off-stage ones cost no frames. A page let go by its frame that advertises `setScreen` (and no
   `session`) is kept off screen and paused (RC-447, `src/lib/mountPagePool.ts`), and the next frame of the same app,
   branch and build (`?v=`) takes it (kept pages are dropped when a frame sees a new build or is Refreshed) and sends `host:setScreen` instead of booting, ready at the page's `mount:firstPaint`; a refusal, a
-  reload or 3 s of silence loads the frame's own URL. Kept pages count against the 2. Only
+  reload or 3 s of silence loads the frame's own URL. Kept pages count against the 2. A hosted app's page booted before
+  any read of its `meta.json` is not kept: nothing says which build it runs. Only
   `Element.moveBefore` moves an iframe without reloading it, so browsers without it (Safari, WebKitGTK) boot a page per
   frame as before (`mountWarmPageBrowser.browser.test.ts`).
   Property edits previewed on a page outlive it (`src/lib/mountLiveEdits.ts`): the page that replaces a closed one is sent each applied `host:setProp` again once its tree shows the node; a reset, a Refresh, a new build or another URL starts clean, and modifier-stack changes are not kept. Tests: `mountLiveEdits.test.ts`, `frameCulling.test.ts`,
