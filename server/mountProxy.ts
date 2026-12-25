@@ -1,7 +1,8 @@
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http'
 import { request as httpsRequest } from 'node:https'
-import express from 'express'
+import express, { type Request, type RequestHandler, type Response } from 'express'
 import { env } from './env.ts'
+import { issueMountTicket, verifyMountTicket } from './mountTicket.ts'
 
 /**
  * /api/mounts/* reverse proxy (CHE-12850): Compose Wasm mounts live on a build host
@@ -17,6 +18,10 @@ import { env } from './env.ts'
  * - POST /compile-check (that exact path, not a trailing-slash variant) alone carries `Authorization: Bearer MOUNT_COMPILE_TOKEN` when it is set.
  * - Headers are allowlisted both ways: the session cookie never leaves Doop, and an upstream
  *   Set-Cookie or Location never reaches the browser.
+ *
+ * A mount is someone's app code on Doop's origin, so every response is sandboxed into an opaque origin (RC-549):
+ * no cookies, storage, service worker or parent access. It loads its own files through /api/mount-files/<ticket>/
+ * (server/mountTicket.ts), registered before the session gate; a page navigation here is redirected there.
  */
 
 const REQUEST_HEADERS = [
@@ -46,7 +51,9 @@ const RESPONSE_HEADERS = [
   'vary',
 ]
 const MOUNT_PREFIX = '/api/mounts'
+const TICKET_PREFIX = '/api/mount-files'
 const METHODS = new Set(['GET', 'HEAD', 'POST'])
+const READ_METHODS = new Set(['GET', 'HEAD'])
 
 const MOUNT_IMMUTABLE_CACHE = 'public, max-age=31536000, immutable'
 /** `engine-3f9a1c2b.wasm`, `index.4e5d6f7a8b.js`, or webpack `658820f72b4617efb380.wasm`: a content-hashed asset. */
@@ -107,22 +114,71 @@ function idleTimeout(method: string, target: string) {
   return isCompileCheck(method, target) ? env.MOUNT_COMPILE_TIMEOUT_MS : env.MOUNT_UPSTREAM_TIMEOUT_MS
 }
 
+/** Ahead of the session gate, so its refusals carry the header too. */
+export const mountSandbox: RequestHandler = (_req, res, next) => {
+  res.set('Content-Security-Policy', 'sandbox allow-scripts allow-forms')
+  next()
+}
+
+/** A browser loading a document. Over plain HTTP it sends no Sec-Fetch headers, so Accept decides. */
+function isNavigation(req: Request) {
+  const mode = req.headers['sec-fetch-mode']
+  if (mode !== undefined) return mode === 'navigate'
+  return req.headers.accept?.includes('text/html') === true
+}
+
+/**
+ * originalUrl, not req.url: Express trims the mount prefix and can re-normalise what is left,
+ * and `//host/x` must be seen exactly as the client sent it.
+ */
+function requestedUnder(req: Request, prefix: string): string | null {
+  return req.originalUrl.startsWith(prefix) ? req.originalUrl.slice(prefix.length) : null
+}
+
+/** False when the request was answered here: mounts off, a method the door does not take, or a worker script. */
+function accepts(req: Request, res: Response, methods: ReadonlySet<string>) {
+  if (!env.MOUNT_UPSTREAM_URL) res.status(404).json({ error: 'mounts not configured' })
+  else if (!methods.has(req.method)) {
+    res.set('Allow', [...methods].join(', '))
+    res.status(405).json({ error: 'method not allowed' })
+  } else if (req.headers['service-worker']) {
+    /* a worker would keep serving the mount's pages without the sandbox */
+    res.status(403).json({ error: 'mounts cannot register a service worker' })
+  } else return true
+  return false
+}
+
 export const mountProxy = express.Router()
 
 mountProxy.use((req, res) => {
-  const base = env.MOUNT_UPSTREAM_URL
-  if (!base) return res.status(404).json({ error: 'mounts not configured' })
-  if (!METHODS.has(req.method)) {
-    res.set('Allow', 'GET, HEAD, POST')
-    return res.status(405).json({ error: 'method not allowed' })
-  }
-  /* originalUrl, not req.url: Express trims the mount prefix and can re-normalise what is left,
-     and `//host/x` must be seen exactly as the client sent it */
-  const target = req.originalUrl.startsWith(MOUNT_PREFIX)
-    ? upstreamTarget(req.originalUrl.slice(MOUNT_PREFIX.length))
-    : null
+  if (!accepts(req, res, METHODS)) return
+  const sent = requestedUnder(req, MOUNT_PREFIX)
+  const target = sent === null ? null : upstreamTarget(sent)
   if (target === null) return res.status(400).json({ error: 'invalid mount path' })
+  if (req.method !== 'POST' && isNavigation(req)) {
+    res.set('Cache-Control', 'no-store')
+    return res.redirect(302, `${TICKET_PREFIX}/${issueMountTicket(target)}${target || '/'}`)
+  }
+  proxy(req, res, target, false)
+})
 
+/** The same upstream files for the isolated page, which has a ticket instead of a session. Read-only. */
+export const mountFiles = express.Router()
+
+mountFiles.use((req, res) => {
+  if (!accepts(req, res, READ_METHODS)) return
+  const match = /^\/([^/?]+)(\/.*)$/.exec(requestedUnder(req, TICKET_PREFIX) ?? '')
+  const [, ticket = '', path = ''] = match ?? []
+  const target = match ? upstreamTarget(path) : null
+  if (target === null) return res.status(400).json({ error: 'invalid mount path' })
+  if (!verifyMountTicket(ticket, target)) return res.status(401).json({ error: 'unauthorized' })
+  /* the page's origin is `null`: its modules, fetches and fonts are all cross-origin */
+  res.set('Access-Control-Allow-Origin', '*')
+  proxy(req, res, target, true)
+})
+
+function proxy(req: Request, res: Response, target: string, ticketed: boolean) {
+  const base = env.MOUNT_UPSTREAM_URL
   const upstream = new URL(base + target)
   const send = upstream.protocol === 'https:' ? httpsRequest : httpRequest
   const headers = headersFrom(req.headers, REQUEST_HEADERS)
@@ -166,6 +222,8 @@ mountProxy.use((req, res) => {
       } else if (!upstreamRes.headers['cache-control']) {
         res.set('Cache-Control', 'private')
       }
+      /* a ticket expires; a shared cache would outlive it */
+      if (ticketed) res.set('Cache-Control', String(res.get('Cache-Control')).replace(/\bpublic\b/, 'private'))
       if (req.method === 'HEAD') {
         upstreamRes.resume()
         return res.end()
@@ -182,4 +240,4 @@ mountProxy.use((req, res) => {
   if (body) upstreamReq.end(body)
   else if (req.method === 'POST') req.pipe(upstreamReq)
   else upstreamReq.end()
-})
+}

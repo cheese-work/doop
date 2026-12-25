@@ -1,7 +1,8 @@
-import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http'
+import { createServer, get, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { brotliCompressSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import WebSocket from 'ws'
 import { Client, startServer, type Server } from './harness.ts'
 
 /**
@@ -132,5 +133,107 @@ describe('GET /api/mounts/*', () => {
     expect((await client.delete('/api/mounts/assets/engine-3f9a1c2b.wasm')).status).toBe(405)
     expect((await client.req('/api/mounts/assets/engine-3f9a1c2b.wasm', { method: 'PUT' })).status).toBe(405)
     expect(seen).toEqual([])
+  })
+})
+
+describe('a mount is isolated from the viewer (RC-549)', () => {
+  const PAGE = '/api/mounts/index.html?component=x'
+  /* node:http, because fetch writes its own Sec-Fetch-Mode */
+  const navigate = (path: string, cookie: string) =>
+    new Promise<IncomingMessage>((resolve, reject) => {
+      const headers = { 'Sec-Fetch-Mode': 'navigate', Accept: 'text/html', Cookie: cookie }
+      get(server.base + path, { headers }, (res) => resolve(res.resume())).on('error', reject)
+    })
+  let client: Client
+  let ticketed = ''
+
+  beforeAll(async () => {
+    client = await new Client(server).signUp('isolated@example.test', 'Isolated')
+    const res = await navigate(PAGE, client.header())
+    expect(res.statusCode).toBe(302)
+    ticketed = res.headers.location ?? ''
+  })
+
+  const anonymous = (path: string, init?: RequestInit) => fetch(server.base + path, { redirect: 'manual', ...init })
+  const ticketedFile = (file: string) => ticketed.replace(/index\.html.*/, file)
+
+  it('sandboxes every mount response, so a tab is as isolated as a frame', async () => {
+    for (const res of [await client.get(PAGE), await client.get('/api/mounts/nope'), await anonymous(ticketed)])
+      expect(res.headers.get('content-security-policy')).toBe('sandbox allow-scripts allow-forms')
+  })
+
+  it('sends a page navigation to a ticketed URL that needs no cookie', async () => {
+    expect(ticketed).toMatch(/^\/api\/mount-files\/[\w.-]+\/index\.html\?component=x$/)
+    const res = await anonymous(ticketed)
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe('<html>mount</html>')
+    expect(res.headers.get('access-control-allow-origin')).toBe('*')
+  })
+
+  it('keeps a ticketed hashed asset out of shared caches', async () => {
+    const res = await anonymous(ticketedFile('658820f72b4617efb380.wasm'))
+    expect(res.headers.get('cache-control')).toBe('private, max-age=31536000, immutable')
+  })
+
+  it('leaves signed-out and cookie requests to the mount URL as they were', async () => {
+    expect((await navigate(PAGE, '')).statusCode).toBe(401)
+    expect((await client.get(PAGE)).headers.get('access-control-allow-origin')).toBeNull()
+  })
+
+  it('refuses a ticket for another path, an altered ticket and a write', async () => {
+    seen = []
+    expect((await anonymous(ticketedFile('assets/engine-3f9a1c2b.wasm'))).status).toBe(401)
+    expect((await anonymous(ticketed.replace('/index.html', 'A/index.html'))).status).toBe(401)
+    expect((await anonymous(ticketed, { method: 'POST' })).status).toBe(405)
+    expect(seen).toEqual([])
+  })
+
+  it('refuses to hand out a service worker script', async () => {
+    seen = []
+    for (const path of ['/api/mounts/mount.js', ticketedFile('mount.js')])
+      expect((await client.req(path, { headers: { 'Service-Worker': 'script' } })).status).toBe(403)
+    expect(seen).toEqual([])
+  })
+
+  it.each(['null', 'https://evil.example'])(
+    'refuses a write with the session cookie from Origin %s',
+    async (origin) => {
+      const res = await client.req('/api/canvases', {
+        method: 'POST',
+        headers: { Origin: origin },
+        body: JSON.stringify({ name: 'forged' }),
+      })
+      expect(res.status).toBe(403)
+    },
+  )
+
+  it('accepts a write from its own origin', async () => {
+    const res = await client.req('/api/canvases', {
+      method: 'POST',
+      headers: { Origin: server.base },
+      body: JSON.stringify({ name: 'mine' }),
+    })
+    expect(res.status).toBe(200)
+  })
+
+  const openSocket = (origin: string) =>
+    new Promise<string>((resolve) => {
+      const ws = new WebSocket(`ws://localhost:${server.port}/ws`, { headers: { Cookie: client.header(), origin } })
+      ws.on('open', () => {
+        ws.close()
+        resolve('open')
+      })
+      ws.on('error', (e) => resolve(e.message))
+    })
+
+  it.each(['null', 'https://evil.example'])(
+    'refuses a socket with the session cookie from Origin %s',
+    async (origin) => {
+      expect(await openSocket(origin)).toBe('Unexpected server response: 401')
+    },
+  )
+
+  it('opens a socket from its own origin', async () => {
+    expect(await openSocket(server.base)).toBe('open')
   })
 })

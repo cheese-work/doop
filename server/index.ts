@@ -130,7 +130,8 @@ import { communityRouter, parseListing, publishableFrames } from './community.ts
 import { automationsRouter, startScheduler } from './automations.ts'
 import { startMcpTokenPrune } from './mcpTokens.ts'
 import { integrationsRouter, relayDesktopCallback } from './integrations.ts'
-import { mountProxy } from './mountProxy.ts'
+import { mountFiles, mountProxy, mountSandbox } from './mountProxy.ts'
+import { isForeignCookieRequest } from './originGuard.ts'
 import { extensions } from './extensions.ts'
 import * as workspaces from './workspaces.ts'
 import { uploadCap } from './entitlements.ts'
@@ -1282,8 +1283,14 @@ app.get('/api/service/design-attestations/:id', async (req, res) => {
   if (!view) return res.status(404).json({ error: 'attestation not found' })
   res.json(view)
 })
+/* RC-549: a mounted page holds a path ticket, not a session, so its files are served before the gate */
+app.use(['/api/mounts', '/api/mount-files'], mountSandbox)
+app.use('/api/mount-files', mountFiles)
 app.use('/api', async (req, res, next) => {
   try {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && isForeignCookieRequest(req.headers)) {
+      return res.status(403).json({ error: 'cross-origin request refused' })
+    }
     const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })
     if (!session) return res.status(401).json({ error: 'unauthorized' })
     req.user = session.user
@@ -4636,6 +4643,8 @@ const server = http.createServer(app)
 const wss = new WebSocketServer({
   server,
   path: '/ws',
+  /* the upgrade carries the session cookie and no CORS check guards it (RC-549) */
+  verifyClient: ({ req }: { req: http.IncomingMessage }) => !isForeignCookieRequest(req.headers),
   perMessageDeflate: {
     /* Compress canvas HTML and send small cursor and presence messages directly. */
     threshold: 1024,

@@ -75,6 +75,12 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   (`PagesPanel.tsx`, viewers too; the link always names its page). Agents get the form in the MCP
   instructions, the guide's Pages bullet and the resident kickoff. Tests: `pageLink.test.ts`, the
   "pages in the URL" cases in `tests/pageCanvasBrowser.test.ts`.
+- Mount isolation (RC-549, `server/mountProxy.ts`, `server/mountTicket.ts`): every `/api/mounts/` response carries
+  `Content-Security-Policy: sandbox allow-scripts allow-forms`, so mounted app code runs in an opaque origin, framed or
+  in a tab. The page loads its own files through `/api/mount-files/<ticket>/…` (signed, one app/branch, GET/HEAD, valid
+  6–12 h, no session), where a navigation to the mount URL is redirected; a proxy in front that demands a login must
+  let that prefix through. Worker scripts are refused, and `/ws` and unsafe `/api` methods refuse a cookie request from
+  a foreign `Origin` (`server/originGuard.ts`).
 - Compose mount loop (CHE-12866): a Comment-tool click on a mount frame pins to the deepest layer of its node tree
   (`src/lib/mountComment.ts`: `mount:<nodeId>` selector, snippet `File.kt:line`, and a structured `SourceRef` built from
   the node's `File.kt:line` with the frame as its image), so `get_comments` returns the exact `nodeId`, file, line and
