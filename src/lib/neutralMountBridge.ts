@@ -1371,6 +1371,7 @@ interface CropRecord {
       behind the release crop */
   stage?: Size
   charge?: number
+  granted?: number
   reserved?: number
   releasing?: { after: (() => void)[]; timer: ReturnType<typeof setTimeout> } | null
 }
@@ -1572,8 +1573,17 @@ function onMountCanvasChange(frameId: string) {
   reconcileCrops()
   if (!h?.awaitResize || !h.posted) return
   const win = windows.get(frameId) as WatchedWindow | undefined
-  const { bufW, bufH } = computeCanvasScaleCompensation(win, win?.[WATCH]?.canvas)
+  const { bufW, bufH } = computeCanvasScaleCompensation(win, watchedCanvas(win))
   if (canvasFitsCrop(bufW, bufH, h.posted)) flushResizedCrop(frameId, h)
+}
+
+/** The canvas watched in a same-origin page; an isolated one throws on any such read. */
+function watchedCanvas(win: WatchedWindow | undefined): HTMLCanvasElement | null | undefined {
+  try {
+    return win?.[WATCH]?.canvas
+  } catch {
+    return undefined
+  }
 }
 
 function watchMountFrames(frameId: string): boolean {
@@ -1617,7 +1627,7 @@ function watchMountFrames(frameId: string): boolean {
 function needsCanvasGrowthWait(frameId: string, crop: MountViewportCrop | null): boolean {
   if (!crop || !useStore.getState().mountFrames[frameId]?.appliedCrop) return false
   const win = windows.get(frameId) as WatchedWindow | undefined
-  const { canvas, bufW, bufH } = computeCanvasScaleCompensation(win, win?.[WATCH]?.canvas)
+  const { canvas, bufW, bufH } = computeCanvasScaleCompensation(win, watchedCanvas(win))
   return Boolean(canvas && bufW > 0 && bufH > 0 && !canvasFitsCrop(bufW, bufH, crop))
 }
 
@@ -1650,7 +1660,7 @@ function handOverCrop(frameId: string, crop: MountViewportCrop | null, awaitResi
 /** The mount's canvas backing buffer has its window's size (true when there is no canvas to wait for). */
 function canvasAtWindowSize(frameId: string): boolean {
   const win = windows.get(frameId) as WatchedWindow | undefined
-  const { canvas, bufW, bufH } = computeCanvasScaleCompensation(win, win?.[WATCH]?.canvas)
+  const { canvas, bufW, bufH } = computeCanvasScaleCompensation(win, watchedCanvas(win))
   if (!win || !canvas || bufW <= 0 || bufH <= 0) return true
   const size = pageStates.get(win) ?? win
   return Math.abs(bufW - size.innerWidth) <= 1 && Math.abs(bufH - size.innerHeight) <= 1
@@ -1714,9 +1724,11 @@ function reconcileCrops() {
  */
 function heldPx(frameId: string, rec: CropRecord) {
   const win = windows.get(frameId) as WatchedWindow | undefined
-  const { canvas, bufW, bufH } = computeCanvasScaleCompensation(win, win?.[WATCH]?.canvas)
+  const { canvas, bufW, bufH } = computeCanvasScaleCompensation(win, watchedCanvas(win))
   const lags = canvas && (bufW > canvas.clientWidth + 1 || bufH > canvas.clientHeight + 1)
-  const px = canvas && (rec.sent || lags) ? canvas.width * canvas.height : 0
+  let px = canvas && (rec.sent || lags) ? canvas.width * canvas.height : 0
+  /* an isolated page only says how big its canvas is: it holds no more of the budget than Doop ever granted it */
+  if (win && pageStates.has(win)) px = Math.min(px, rec.granted ?? 0)
   return Math.max(px, rec.sent ? (rec.charge ?? 0) : 0)
 }
 
@@ -1787,6 +1799,7 @@ function grant(frameId: string, rec: CropRecord, target: MountViewportCrop, wind
   cancelRelease(rec)
   if (!postCrop(frameId, rec, wireCrop(target))) return false
   rec.charge = charge
+  rec.granted = Math.max(rec.granted ?? 0, charge)
   patchCropWindow(frameId, window)
   markCropDenied(frameId, false)
   /* a replacement that is smaller than the old crop frees room for frames still waiting */
@@ -1806,7 +1819,7 @@ const RELEASE_MAX_MS = 2000
 /** The release crop is drawn (no hand-over left), and `sized`: on a canvas of the frame's size, or with no canvas. */
 function releaseState(frameId: string, release: MountViewportCrop) {
   const win = windows.get(frameId) as WatchedWindow | undefined
-  const { canvas, bufW, bufH } = computeCanvasScaleCompensation(win, win?.[WATCH]?.canvas)
+  const { canvas, bufW, bufH } = computeCanvasScaleCompensation(win, watchedCanvas(win))
   const applied = useStore.getState().mountFrames[frameId]?.appliedCrop ?? null
   const drawn = !handovers.has(frameId) && sameMountViewportCrop(applied, release)
   const fits = !canvas || bufW <= 0 || (Math.abs(bufW - release.width) <= 1 && Math.abs(bufH - release.height) <= 1)

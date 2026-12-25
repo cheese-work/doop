@@ -188,7 +188,7 @@ describe('a mount is isolated from the viewer (RC-549)', () => {
         }).on('error', reject)
       })
     expect(await body(ticketed)).toMatch(
-      /^<script>\(function mountPageBridge.*"doop-page\/v1", false\)<\/script><html>/s,
+      /^<html><script>\(function mountPageBridge.*"doop-page\/v1", false\)<\/script>mount<\/html>$/s,
     )
     expect(await (await anonymous(ticketed)).text()).toBe('<html>mount</html>')
   })
