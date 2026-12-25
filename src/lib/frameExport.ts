@@ -11,7 +11,7 @@ import { MAX_LAYER_SELECTOR_CHARS } from '../../shared/elementId'
 import type { Frame } from '../../shared/types'
 import { isDesktopShell } from './shell'
 import { inspectElement } from './frameBridge'
-import { reencodePng } from './imageEncode'
+import { reencodePng, WebpTooLargeError } from './imageEncode'
 import { detectMountUrl } from './neutralMountBridge'
 import { composeFrame } from './frameCompose'
 import { clipToFrame, cropRaster, frameSvg, rasterizeFrame, type ClipRect } from './frameRaster'
@@ -202,7 +202,12 @@ async function mountPng(frame: Frame, scale: number): Promise<Blob | null> {
 
 function mountFailure(label: string, failed: MountCapture & { png: null }): string {
   if (failed.reason === 'error') return t('panels.exportMountError', { label, reason: failed.detail })
-  return t(failed.reason === 'noAnswer' ? 'panels.exportMountNoAnswer' : 'panels.exportMountNotLoaded', { label })
+  const keys = {
+    notLoaded: 'panels.exportMountNotLoaded',
+    noAnswer: 'panels.exportMountNoAnswer',
+    selectFirst: 'panels.exportMountSelectFirst',
+  } as const
+  return t(keys[failed.reason], { label })
 }
 
 /** Export of a live mount frame: its own snapshot, at the requested scale. No server fallback, since the server cannot run the mount. */
@@ -302,8 +307,9 @@ async function webpExport(frame: Frame, wanted: number, element?: ElementTarget)
   try {
     const blob = await reencodePng(png.blob, 'image/webp', JPG_QUALITY)
     return { ...png, blob, fileName: png.fileName.replace(/\.png$/i, '') + '.webp' }
-  } catch {
-    return { ok: false, message: t('panels.exportWebpUnsupported') }
+  } catch (err) {
+    const tooLarge = err instanceof WebpTooLargeError
+    return { ok: false, message: t(tooLarge ? 'panels.exportWebpTooLarge' : 'panels.exportWebpUnsupported') }
   }
 }
 
@@ -419,6 +425,11 @@ async function downloadExport(
 export async function downloadFramesPdf(canvasId: string, frames: readonly Frame[]): Promise<void> {
   const [first] = frames
   if (!first) return
+  /* the server cannot run a mount, and one of them fails the whole PDF */
+  if (frames.some(isMountFrame)) {
+    useStore.getState().pushNotice(t('panels.exportPdfLive'))
+    return
+  }
   const outcome = await tracked(
     frames.map((frame) => frame.id),
     () => {

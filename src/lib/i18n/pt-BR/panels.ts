@@ -289,6 +289,7 @@ export const panels: Catalog['panels'] = {
   exportAsTitle: 'Exportar como {label}',
   exportImageLede: 'Uma imagem por frame, com o nome do frame. Vários frames vêm em um arquivo ZIP.',
   exportWebpUnsupported: 'Este navegador não grava WebP. Escolha PNG.',
+  exportWebpTooLarge: 'Grande demais para WebP, que permite 16.383 px por lado. Escolha PNG ou uma escala menor.',
   exportPdfLive: 'Um PDF não inclui telas ao vivo. Escolha PNG ou WebP, ou desmarque-as.',
   exportNoPicture: 'sem imagem ainda',
   exportDownloadImage: 'Baixar {label}',
@@ -302,6 +303,8 @@ export const panels: Catalog['panels'] = {
   exportFailed: 'Não foi possível exportar o {label}',
   exportMountNotLoaded:
     'Não foi possível exportar o {label}: a tela ao vivo não carregou. Abra o frame, espere ela aparecer e tente de novo.',
+  exportMountSelectFirst:
+    'Não foi possível exportar o {label}: selecione este frame com a ferramenta Mão primeiro, para a tela ao vivo carregar.',
   exportMountNoAnswer: 'Não foi possível exportar o {label}: a tela ao vivo não respondeu.',
   exportMountError: 'Não foi possível exportar o {label}: {reason}',
   exportMountPicture: 'a tela ao vivo não carregou, então esta é a imagem dela em repouso',

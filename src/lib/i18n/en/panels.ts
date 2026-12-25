@@ -288,6 +288,7 @@ export const panels = {
   exportAsTitle: 'Export as {label}',
   exportImageLede: 'One image per frame, named after the frame. Several frames come as one ZIP file.',
   exportWebpUnsupported: 'This browser can’t write WebP. Choose PNG.',
+  exportWebpTooLarge: 'Too large for WebP, which allows 16,383 px per side. Choose PNG or a smaller scale.',
   exportPdfLive: 'A PDF can’t include live screens. Choose PNG or WebP, or uncheck them.',
   exportNoPicture: 'no picture yet',
   exportDownloadImage: 'Download {label}',
@@ -301,6 +302,8 @@ export const panels = {
   exportFailed: 'Couldn’t export the {label}',
   exportMountNotLoaded:
     'Couldn’t export the {label}: the live screen did not load. Open the frame, wait for it to appear and try again.',
+  exportMountSelectFirst:
+    'Couldn’t export the {label}: select this frame with the Hand tool first, so its live screen loads.',
   exportMountNoAnswer: 'Couldn’t export the {label}: the live screen did not answer.',
   exportMountError: 'Couldn’t export the {label}: {reason}',
   exportMountPicture: 'the live screen did not load, so this is its picture at rest',
