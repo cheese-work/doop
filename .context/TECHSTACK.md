@@ -1250,7 +1250,14 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   moving the culled set is not recomputed (`CAMERA_SETTLE_MS`) except that a zoom out still drops pages at once, and
   NeutralMountFrame no longer drops a culled-in page that slips 80 px off the stage: it pauses its playback
   (`host:setPlayback`, its last frame stays) until it is back, unless the person paused it, so a pan neither boots nor
-  drops live pages and off-stage ones cost no frames. Property edits previewed on a page outlive it (`src/lib/mountLiveEdits.ts`): the page that replaces a closed one is sent each applied `host:setProp` again once its tree shows the node; a reset, a Refresh, a new build or another URL starts clean, and modifier-stack changes are not kept. Tests: `mountLiveEdits.test.ts`, `frameCulling.test.ts`,
+  drops live pages and off-stage ones cost no frames. A page let go by its frame that advertises `setScreen` (and no
+  `session`) is kept off screen and paused (RC-447, `src/lib/mountPagePool.ts`), and the next frame of the same app,
+  branch and build (`?v=`) takes it (kept pages are dropped when a frame sees a new build or is Refreshed) and sends `host:setScreen` instead of booting, ready at the page's `mount:firstPaint`; a refusal, a
+  reload or 3 s of silence loads the frame's own URL. Kept pages count against the 2. A hosted app's page booted before
+  any read of its `meta.json` is not kept: nothing says which build it runs. Only
+  `Element.moveBefore` moves an iframe without reloading it, so browsers without it (Safari, WebKitGTK) boot a page per
+  frame as before (`mountWarmPageBrowser.browser.test.ts`).
+  Property edits previewed on a page outlive it (`src/lib/mountLiveEdits.ts`): the page that replaces a closed one is sent each applied `host:setProp` again once its tree shows the node; a reset, a Refresh, a new build or another URL starts clean, and modifier-stack changes are not kept. Tests: `mountLiveEdits.test.ts`, `frameCulling.test.ts`,
   `mountLiveBudgetBrowser.browser.test.ts` (paint sampled on every animation frame), `mountOverviewBrowser.browser.test.ts` (25 frames on the real canvas page), `mountOverviewRealBrowser.browser.test.ts` (real SA004
   Compose through `DOOP_RC290_MOUNT_UPSTREAM`), and `mountPerfRealBrowser.browser.test.ts` (`DOOP_RC290_PERF`: frame times,
   stalls and dropped frames for zoom and pan through 12%, 40%, 100% and 400% at 5/17/25 frames, cold and warm, as JSON
