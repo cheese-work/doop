@@ -25,7 +25,7 @@ import {
 import { isCanvasElement } from '../lib/drawing'
 import { isLayerLocked, standaloneSelector } from '../lib/layerEdits'
 import { documentRect } from '../lib/frameBleed'
-import { drawingDropFrame, moveDrawing } from '../lib/drawingMove'
+import { drawingDropFrame, moveDrawing, shapesOverMounts } from '../lib/drawingMove'
 import { useElementMove } from './ElementMove'
 import { FrameLabelLayer } from './FrameLabelLayer'
 import { MOBILE_QUERY } from '../hooks/use-mobile'
@@ -128,7 +128,7 @@ import {
   turnedDropRect,
   unrotatePoint,
 } from '../../shared/frameRotation'
-import { frontOf } from '../../shared/frameStack'
+import { frontOf, stackOf } from '../../shared/frameStack'
 import { sizeLabel, type ResizeHandle } from '../lib/elementResize'
 import { withFontFaces } from '../../shared/fonts'
 import { withWebFontLinks } from '../../shared/webFonts'
@@ -591,6 +591,7 @@ export const FrameView = memo(function FrameView({
      ponytail: a fixed wait from the next frame; hide on `mount:firstPaint` once the runtime sends it on boot too. */
   const [mountPainted, setMountPainted] = useState(false)
   if (mountPainted && !mountReady) setMountPainted(false)
+  const handedOverPainted = useStore((s) => s.mountFrames[frame.id]?.painted ?? false)
   useEffect(() => {
     if (!mountReady) return
     let timer = 0
@@ -1158,6 +1159,15 @@ export const FrameView = memo(function FrameView({
         before: typeof orig & { html?: string }
         after: typeof orig & { html?: string }
       }[] = []
+      const canvas = useStore.getState().canvas
+      const raised = new Map(
+        canvas && mode === 'move' && moved
+          ? shapesOverMounts(
+              canvas,
+              live.filter((f) => group.some((g) => g.id === f.id)),
+            ).map((w) => [w.id, w.z])
+          : [],
+      )
       /* a click leaves every frame where it was: nothing to save, and no
          update for the room to announce. A drag under the click threshold
          still changed the frame on every move, so what counts is the rect */
@@ -1176,8 +1186,10 @@ export const FrameView = memo(function FrameView({
           rect.height === g.orig.height
         )
           continue
-        const after = reshaped ? { ...rect, html } : rect
-        const before = reshaped ? { ...g.orig, html: origHtml } : g.orig
+        const z = raised.get(f.id)
+        if (z !== undefined) useStore.getState().patchFrameLocal(f.id, { z })
+        const after = { ...rect, ...(reshaped && { html }), ...(z !== undefined && { z }) }
+        const before = { ...g.orig, ...(reshaped && { html: origHtml }), ...(z !== undefined && { z: stackOf(f) }) }
         trackSave(api.updateFrame(f.id, after).catch(console.error))
         updates.push({ frameId: f.id, before, after })
       }
@@ -3082,7 +3094,7 @@ export const FrameView = memo(function FrameView({
                     draggable={false}
                     className={cn(
                       'pointer-events-none absolute inset-0 z-[4] size-full select-none object-fill',
-                      keepMount && mountSlot && mountPainted && 'invisible',
+                      keepMount && mountSlot && mountReady && (mountPainted || handedOverPainted) && 'invisible',
                     )}
                   />
                 )}

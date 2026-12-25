@@ -466,4 +466,110 @@ describe('live apply of a mounted file', () => {
     expect(area().value).toBe('v1')
     expect(draft()).toBeUndefined()
   })
+
+  it('RC-199: a failed render is not remembered against the text, so typing it again sends it again', async () => {
+    await render()
+    await type('v1')
+    await wait(150)
+    await act(async () =>
+      applyMountMessage('f1', {
+        type: 'mount:sourceError',
+        reqId: sent().at(-1)!.reqId,
+        filePath: 'a.kt',
+        code: 'RENDER_FAILED',
+        message: 'did not draw',
+      }),
+    )
+    expect(status()).toBe('did not draw')
+    /* the mount answers the read of its rolled-back source */
+    const asked = post.mock.calls.at(-1)![0] as { type: string; reqId: string }
+    expect(asked.type).toBe('host:requestSource')
+    await act(async () => applyMountMessage('f1', { type: 'mount:source', reqId: asked.reqId, ...file() }))
+    await type('v0')
+    await wait(1000)
+    await type('v1')
+    await wait(1000)
+    expect(sent()).toHaveLength(2)
+    expect(sent().at(-1)).toMatchObject({ content: 'v1', baseSha256: 'h0' })
+  })
+
+  it('RC-199: Reset stops the pending send, so its own confirmation still holds; typing closes it', async () => {
+    useStore.setState({ currentId: 'c1', canEdit: true } as never)
+    await render({ modified: true })
+    await type('v1')
+    await act(async () => q('mount-source-reset')!.click())
+    await wait(2000)
+    expect(sent()).toHaveLength(0)
+    await act(async () => q('mount-source-reset-confirm')!.click())
+    expect(post.mock.calls.map((c) => (c[0] as { type: string }).type)).toContain('host:reset')
+
+    post.mockReset()
+    await render({ modified: true })
+    await act(async () => q('mount-source-reset')!.click())
+    await type('v2')
+    expect(q('mount-source-reset-confirm')).toBeNull()
+  })
+
+  /* the two meet: a failed render (RC-199) under an Esc, or under more typing (RC-436) */
+  const drewNothing = () =>
+    act(async () =>
+      applyMountMessage('f1', {
+        type: 'mount:sourceError',
+        reqId: sent().at(-1)!.reqId,
+        filePath: 'a.kt',
+        code: 'RENDER_FAILED',
+        message: 'did not draw',
+      }),
+    )
+  const readBack = (over: Record<string, unknown> = {}) => {
+    const asked = post.mock.calls.map((c) => c[0] as { type: string; reqId: string })
+    const reqId = asked.filter((m) => m.type === 'host:requestSource').at(-1)!.reqId
+    return act(async () => applyMountMessage('f1', { type: 'mount:source', reqId, ...file(over) }))
+  }
+
+  it('Esc on a send that then does not draw sends nothing more and leaves nothing unsent', async () => {
+    await render()
+    await type('v1')
+    await wait(150)
+    await escape()
+    await wait(500)
+    await drewNothing()
+    await readBack()
+    await wait(2000)
+    expect(sent()).toHaveLength(1)
+    expect(draft()).toBeUndefined()
+    expect(area().value).toBe('v0')
+  })
+
+  /* the draft's digest is the new one (the read's text was unsent) or still the old one (more was typed first) */
+  it.each([false, true])('typed during the read of a rollback goes on its digest (typed first: %s)', async (more) => {
+    await render()
+    await type('v1')
+    await wait(150)
+    if (more) await type('v12')
+    /* the file as read while that send was out: the text that will not draw */
+    await open({ content: 'v1', sha256: 'h1' })
+    await drewNothing()
+    await type('v123')
+    await wait(500)
+    expect(sent()).toHaveLength(1)
+    await readBack()
+    expect(sent().at(-1)).toMatchObject({ content: 'v123', baseSha256: 'h0' })
+  })
+
+  it('a text Esc was putting back that does not draw is given up, so Esc still drops the edit', async () => {
+    await render()
+    await type('v1')
+    await wait(150)
+    await escape()
+    await wait(500)
+    await applied('h1')
+    expect(sent().at(-1)).toMatchObject({ content: 'v0', baseSha256: 'h1' })
+    await drewNothing()
+    await readBack({ content: 'v1', sha256: 'h1' })
+    expect(draft()).toBe('v0')
+    await escape()
+    expect(draft()).toBeUndefined()
+    expect(area().value).toBe('v1')
+  })
 })

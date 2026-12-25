@@ -36,6 +36,8 @@ export const pendingSource = new Map<string, SentSource>()
 const live = new Map<string, Live>()
 /** frame → the text an Esc is putting back, until the mount confirms or refuses it */
 const restoring = new Map<string, { filePath: string; content: string }>()
+/** frameId → the digest the mount rolled back to after a failed render (RC-199): nothing typed goes until it is read */
+const rereading = new Map<string, string>()
 /** source key → the digest, and the texts the mount refused against it with its reason */
 const refused = new Map<string, { sha256: string; reasons: Map<string, string> }>()
 
@@ -53,10 +55,14 @@ const restoreDone = (frameId: string, filePath: string): void => {
 const isOut = (frameId: string, filePath?: string) =>
   [...pendingSource.values()].some((p) => p.frameId === frameId && (!filePath || p.filePath === filePath))
 
-/** An unsent draft typed on another digest. Not while a send is out: its answer moves the draft's digest on. */
+/**
+ * An unsent draft typed on another digest. Not while a send is out or a failed render is being read back: the answer
+ * moves the draft's digest on.
+ */
 function waitsForApply(frameId: string, source: { filePath: string; content: string; sha256: string }): boolean {
   const draft = draftOf(frameId, source.filePath)
-  if (draft === undefined || draft === source.content || isOut(frameId, source.filePath)) return false
+  if (draft === undefined || draft === source.content || isOut(frameId, source.filePath) || rereading.has(frameId))
+    return false
   return useMountDrafts.getState().bases[mountSourceKey(frameId, source.filePath)] !== source.sha256
 }
 
@@ -96,7 +102,7 @@ function flush(frameId: string): void {
   const entry = live.get(frameId)
   const source = sourceOf(frameId)
   if (!entry || !source || source.readOnly || source.filePath !== entry.filePath) return
-  if (isOut(frameId)) {
+  if (rereading.has(frameId) || isOut(frameId)) {
     entry.due = true
     return
   }
@@ -141,9 +147,26 @@ export function sourceConfirmed({ frameId, filePath, content, discarded }: SentS
   if (!discarded || draftOf(frameId, filePath) === content) restoreDone(frameId, filePath)
 }
 
-/** After an answer: send what was typed while it was out. */
-export function sendQueuedSource(frameId: string): void {
-  if (live.get(frameId)?.due) flush(frameId)
+/** After an answer: send what was typed while it was out. `rolledBackTo` is the digest read after a failed render. */
+export function sendQueuedSource(frameId: string, rolledBackTo?: string): void {
+  const entry = live.get(frameId)
+  /* typed since the Apply that did not draw, perhaps over its text: it goes on the rolled-back source */
+  if (entry && rolledBackTo) useMountDrafts.getState().rebaseSourceDraft(frameId, entry.filePath, rolledBackTo)
+  if (entry?.due) flush(frameId)
+}
+
+/** A failed render: hold what was typed until the rolled-back source is read. */
+export function holdForReread(sent: SentSource): void {
+  /* an Esc restore that did not draw is over, as a refused one is */
+  if (restoringIn(sent.frameId, sent.filePath) === sent.content) restoreDone(sent.frameId, sent.filePath)
+  rereading.set(sent.frameId, sent.baseSha256)
+}
+
+/** The read answered, or failed: the digest that was awaited, if one was. */
+export function endReread(frameId: string): string | undefined {
+  const awaited = rereading.get(frameId)
+  rereading.delete(frameId)
+  return awaited
 }
 
 function showRefusal(frameId: string, filePath: string, content: string, message: string): void {
@@ -176,6 +199,7 @@ export function sourceRefused(sent: SentSource, message: string): void {
 
 /** Stop sending by itself (another file or frame): the draft stays and Apply offers it. */
 export function cancelSourceApply(frameId: string): void {
+  rereading.delete(frameId)
   stopTimers(live.get(frameId))
   restoring.delete(frameId)
   if (live.delete(frameId)) useStore.getState().patchMountFrame(frameId, { sourceLive: null })
@@ -209,6 +233,7 @@ export function resetLiveApplyForTests(): void {
   for (const entry of live.values()) stopTimers(entry)
   live.clear()
   restoring.clear()
+  rereading.clear()
   pendingSource.clear()
   refused.clear()
 }

@@ -127,7 +127,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   read that started earlier never replaces a head a later one stored, so overlapping reads end on the newest. `RepoBinding.tsx`
   is the Layers panel's footer (the canvas bar has no room at laptop widths), layout A of the approved design (canvas
   `adlL0H0xq0` v1797850027692): a row each for the repo, the branch, the short SHA with "head checked <ago>", and "Synced
-  <ago>" from `lastSyncedAt` (the last repo import), "Never synced" until one lands, each led by a glyph so the text shares
+  <ago>" from `lastSyncedAt` (the last repo import), no sync row until one lands, each led by a glyph so the text shares
   one lane; long names wrap, never cut. A failed read says whether GitHub is down (5xx) or refused (4xx) and that Doop
   retries. It re-reads every 60 s while visible and on focus, dropping an answer older than one already shown. Tests:
   `githubBinding.server.test.ts`, `repoBinding.test.tsx`, `repoBindingBrowser.browser.test.ts` (the bar unchanged and the footer whole and
@@ -621,6 +621,13 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `GET /api/analytics-config` (`analyticsConfig` in `server/analytics.ts`: `VITE_POSTHOG_KEY`, else
   `POSTHOG_KEY`, else null and the app sends nothing) and through that server's `/relay`.
   `$os = iOS` without `$lib = posthog-ios` is mobile Safari. Tests: `analyticsConfig.test.ts`.
+- What may leave (RC-557): no session replay, autocapture, person properties or `/flags` in the
+  browser, and `/relay` drops `Cookie` and `Referer`. `src/lib/analyticsFilter.ts` drops any event it does not name, so a new browser event is
+  added there; browser and server properties pass `shared/analyticsAllowlist.ts` (no emails, URLs or
+  free text), and `$exception` keeps its stack without the message. The one exception to "no typed
+  text" is a support message a person sends on purpose; `src/lib/posthog.ts` takes the page URL off
+  the widget's requests. Tests: `telemetryPrivacy.browser.test.ts`, `posthogRelay.server.test.ts`,
+  `analyticsAllowlist.test.ts`.
 - `ws` 8.18.0 - WebSocket server for realtime multiplayer (cursors, presence, frame edits,
   activity feed) over one room per canvas.
 - Storybook import (`.context/specs/storybook-import.md`, an extension: `server/storybook/`,
@@ -815,7 +822,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `src/components/FeedbackModal.tsx`): a signed-in person writes a short note (up to 2,000 characters)
   and `POST /api/product-feedback` emails it to `FEEDBACK_EMAIL` through `sendMail`, with the sender as
   Reply-To and the page they were on; nothing is stored, five notes an hour per account, PostHog gets
-  `product_feedback_sent` (length and page, never the text). Unset `FEEDBACK_EMAIL`, `/api/me` carries
+  `product_feedback_sent` (length only, never the text). Unset `FEEDBACK_EMAIL`, `/api/me` carries
   `feedback: false` and no button shows. Entry points all call `openFeedback()`, shown by the one
   `FeedbackHost` in `App`: the rail's Feedback row, the account menu, the canvas Help menu and the
   `feedback` action (main menu, ⌘K). Agents have their own channel (Agent feedback, above). Tests:
@@ -1253,7 +1260,14 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   moving the culled set is not recomputed (`CAMERA_SETTLE_MS`) except that a zoom out still drops pages at once, and
   NeutralMountFrame no longer drops a culled-in page that slips 80 px off the stage: it pauses its playback
   (`host:setPlayback`, its last frame stays) until it is back, unless the person paused it, so a pan neither boots nor
-  drops live pages and off-stage ones cost no frames. Property edits previewed on a page outlive it (`src/lib/mountLiveEdits.ts`): the page that replaces a closed one is sent each applied `host:setProp` again once its tree shows the node; a reset, a Refresh, a new build or another URL starts clean, and modifier-stack changes are not kept. Tests: `mountLiveEdits.test.ts`, `frameCulling.test.ts`,
+  drops live pages and off-stage ones cost no frames. A page let go by its frame that advertises `setScreen` (and no
+  `session`) is kept off screen and paused (RC-447, `src/lib/mountPagePool.ts`), and the next frame of the same app,
+  branch and build (`?v=`) takes it (kept pages are dropped when a frame sees a new build or is Refreshed) and sends `host:setScreen` instead of booting, ready at the page's `mount:firstPaint`; a refusal, a
+  reload or 3 s of silence loads the frame's own URL. Kept pages count against the 2. A hosted app's page booted before
+  any read of its `meta.json` is not kept: nothing says which build it runs. Only
+  `Element.moveBefore` moves an iframe without reloading it, so browsers without it (Safari, WebKitGTK) boot a page per
+  frame as before (`mountWarmPageBrowser.browser.test.ts`).
+  Property edits previewed on a page outlive it (`src/lib/mountLiveEdits.ts`): the page that replaces a closed one is sent each applied `host:setProp` again once its tree shows the node; a reset, a Refresh, a new build or another URL starts clean, and modifier-stack changes are not kept. Tests: `mountLiveEdits.test.ts`, `frameCulling.test.ts`,
   `mountLiveBudgetBrowser.browser.test.ts` (paint sampled on every animation frame), `mountOverviewBrowser.browser.test.ts` (25 frames on the real canvas page), `mountOverviewRealBrowser.browser.test.ts` (real SA004
   Compose through `DOOP_RC290_MOUNT_UPSTREAM`), and `mountPerfRealBrowser.browser.test.ts` (`DOOP_RC290_PERF`: frame times,
   stalls and dropped frames for zoom and pan through 12%, 40%, 100% and 400% at 5/17/25 frames, cold and warm, as JSON
@@ -1998,6 +2012,12 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   a rotated-out key. Never filter on a sealed column; each write uses a fresh IV. better-auth seals
   social sign-in tokens itself (`account.encryptOAuthTokens`). Sync-key secrets, APNs tokens and
   MCP OAuth tokens stay plaintext (looked up by value). Tests: `secretBox.test.ts`.
+
+- Screen build trigger (RC-503, `server/screenBuilds.ts`): off unless `DOOP_SCREEN_BUILDS=true` and
+  `DOOP_BUILD_POLLER_KEY` (32+ characters) are both set; leave off until RC-549 is solved. A signed-in owner or
+  member picks a branch or same-repository pull request, the server asks GitHub for the commit, and a builder on
+  another machine polls `POST /api/service/screen-builds/next` and reports to `/:id`. Its key opens those two routes
+  only. The queue is in memory. Tests: `screenBuilds.test.ts`, `screenBuilds.server.test.ts`.
 
 - Reading a failed auth call (`src/lib/authError.ts`): only our own API sends a string
   `error.code`, so `authErrorCode` is what `AuthPage.tsx` matches on and `authErrorMessage`

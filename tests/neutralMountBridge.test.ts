@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest'
 import {
   isOwnershipRefusal,
   MOUNT_PROTOCOL,
@@ -17,6 +17,8 @@ import {
   parseMountNode,
   parseMountNodeId,
   registerMountWindow,
+  requestMountSource,
+  queueMountSource,
   requestMountSnapshot,
   resetMountBridgeForTests,
   resetMountForReload,
@@ -1085,6 +1087,209 @@ describe('CHE-12365 badge, source and drafts', () => {
     expect(useStore.getState().mountFrames.f!.source).toMatchObject({ content: 'new', sha256: 'h1' })
     expect(useStore.getState().mountFrames.f!.sourceStatus).toBe('applied')
     expect(useMountDrafts.getState().sources[mountSourceKey('f', 'a.txt')]).toBeUndefined()
+  })
+  it.each([
+    ['an Apply click', false],
+    ['a live send (RC-436)', true],
+  ])(
+    'RC-199: after a render failure of %s the Code tab reads the source again and retries from another layer',
+    (_, auto) => {
+      resetMountBridgeForTests()
+      vi.useFakeTimers()
+      onTestFinished(() => void vi.useRealTimers())
+      useStore.setState({ mountFrames: { f: emptyMountState('https://x.test') } })
+      const post = vi.fn()
+      registerMountWindow('f', { postMessage: post } as unknown as Window)
+      const serve = (reqId: string, nodeId: string, content: string, sha256: string) =>
+        applyMountMessage(
+          'f',
+          parseMountMessage(
+            msg('mount:source', {
+              reqId,
+              nodeId,
+              filePath: 'a.kt',
+              language: 'kotlin',
+              content,
+              highlightLine: 1,
+              sha256,
+              readOnly: false,
+            }),
+          )!,
+        )
+      const lastOf = (type: string) =>
+        post.mock.calls
+          .map((c) => c[0])
+          .filter((m) => m.type === type)
+          .at(-1)
+      requestMountSource('f', { nodeId: 'D7' })
+      serve(lastOf('host:requestSource').reqId, 'D7', 'old', 'h0')
+      useMountDrafts.getState().setSourceDraft('f', 'a.kt', 'new', useStore.getState().mountFrames.f!.source!)
+      /* typed text sends itself after a pause; a click sends at once */
+      if (auto) {
+        queueMountSource('f')
+        vi.advanceTimersByTime(150)
+      } else applyMountSource('f', 'new')
+      const apply = lastOf('host:applySource')
+      /* D3 is picked while the Apply waits for its frame: the mount serves the draft it has not drawn yet */
+      requestMountSource('f', { nodeId: 'D3' })
+      serve(lastOf('host:requestSource').reqId, 'D3', 'new', 'h1')
+      const asks = post.mock.calls.filter((c) => c[0].type === 'host:requestSource').length
+      applyMountMessage(
+        'f',
+        parseMountMessage(
+          msg('mount:sourceError', {
+            reqId: apply.reqId,
+            filePath: 'a.kt',
+            code: 'RENDER_FAILED',
+            message: 'did not draw',
+          }),
+        )!,
+      )
+      const again = lastOf('host:requestSource')
+      expect(post.mock.calls.filter((c) => c[0].type === 'host:requestSource')).toHaveLength(asks + 1)
+      expect(again).toMatchObject({ nodeId: 'D3' })
+      /* the mount put the last good code back */
+      serve(again.reqId, 'D3', 'old', 'h0')
+      vi.advanceTimersByTime(1000)
+      const f = useStore.getState().mountFrames.f!
+      expect(f).toMatchObject({ sourceStatus: 'error', sourceMessage: 'did not draw' })
+      expect(f.source).toMatchObject({ content: 'old', sha256: 'h0', nodeId: 'D3' })
+      expect(useMountDrafts.getState().sources[mountSourceKey('f', 'a.kt')]).toBe('new')
+      expect(applyMountSource('f', 'new')).toBe(true)
+      expect(lastOf('host:applySource')).toMatchObject({ content: 'new', baseSha256: 'h0' })
+    },
+  )
+  it.each([
+    ['the pause ends before the failure', 150],
+    ['the pause ends while the source is read again', 0],
+  ])('RC-199: text typed behind a failed render waits for the source read, then goes (%s)', (_, pause) => {
+    resetMountBridgeForTests()
+    vi.useFakeTimers()
+    onTestFinished(() => void vi.useRealTimers())
+    useStore.setState({ mountFrames: { f: emptyMountState('https://x.test') } })
+    const post = vi.fn()
+    registerMountWindow('f', { postMessage: post } as unknown as Window)
+    const asked = (type: string) => post.mock.calls.map((c) => c[0]).filter((m) => m.type === type)
+    const serve = (nodeId: string, content: string, sha256: string) =>
+      applyMountMessage(
+        'f',
+        parseMountMessage(
+          msg('mount:source', {
+            reqId: asked('host:requestSource').at(-1)!.reqId,
+            nodeId,
+            filePath: 'a.kt',
+            language: 'kotlin',
+            content,
+            highlightLine: 1,
+            sha256,
+            readOnly: false,
+          }),
+        )!,
+      )
+    const type = (text: string) => {
+      useMountDrafts.getState().setSourceDraft('f', 'a.kt', text, useStore.getState().mountFrames.f!.source!)
+      queueMountSource('f')
+    }
+    requestMountSource('f', { nodeId: 'D7' })
+    serve('D7', 'old', 'h0')
+    type('v1')
+    vi.advanceTimersByTime(150)
+    const first = asked('host:applySource')[0]!
+    requestMountSource('f', { nodeId: 'D3' })
+    serve('D3', 'v1', 'h1')
+    type('v2')
+    vi.advanceTimersByTime(pause)
+    applyMountMessage(
+      'f',
+      parseMountMessage(
+        msg('mount:sourceError', {
+          reqId: first.reqId,
+          filePath: 'a.kt',
+          code: 'RENDER_FAILED',
+          message: 'did not draw',
+        }),
+      )!,
+    )
+    vi.advanceTimersByTime(150)
+    /* the digest of the rolled-back source is not known yet */
+    expect(asked('host:applySource')).toHaveLength(1)
+    expect(useStore.getState().mountFrames.f!.sourceMessage).toBe('did not draw')
+    serve('D3', 'old', 'h0')
+    expect(asked('host:applySource')).toHaveLength(2)
+    expect(asked('host:applySource')[1]).toMatchObject({ content: 'v2', baseSha256: 'h0' })
+  })
+  it('RC-199: a failed read after a failed render does not hold typed text for ever', () => {
+    resetMountBridgeForTests()
+    vi.useFakeTimers()
+    onTestFinished(() => void vi.useRealTimers())
+    useStore.setState({ mountFrames: { f: emptyMountState('https://x.test') } })
+    const post = vi.fn()
+    registerMountWindow('f', { postMessage: post } as unknown as Window)
+    const asked = (type: string) => post.mock.calls.map((c) => c[0]).filter((m) => m.type === type)
+    const fail = (reqId: string, code: string) =>
+      applyMountMessage(
+        'f',
+        parseMountMessage(msg('mount:sourceError', { reqId, filePath: 'a.kt', code, message: 'no' }))!,
+      )
+    requestMountSource('f', { nodeId: 'D7' })
+    applyMountMessage('f', {
+      type: 'mount:source',
+      reqId: asked('host:requestSource')[0]!.reqId,
+      filePath: 'a.kt',
+      language: 'kotlin',
+      content: 'old',
+      highlightLine: 1,
+      sha256: 'h0',
+      readOnly: false,
+    })
+    useMountDrafts.getState().setSourceDraft('f', 'a.kt', 'v1', useStore.getState().mountFrames.f!.source!)
+    queueMountSource('f')
+    vi.advanceTimersByTime(150)
+    useMountDrafts.getState().setSourceDraft('f', 'a.kt', 'v2', useStore.getState().mountFrames.f!.source!)
+    queueMountSource('f')
+    vi.advanceTimersByTime(150)
+    fail(asked('host:applySource')[0]!.reqId, 'RENDER_FAILED')
+    expect(asked('host:applySource')).toHaveLength(1)
+    fail(asked('host:requestSource').at(-1)!.reqId, 'NO_SOURCE')
+    expect(asked('host:applySource')).toHaveLength(2)
+  })
+  it('RC-199 control: a refused Apply changed nothing on the mount, so it asks for no source', () => {
+    resetMountBridgeForTests()
+    useStore.setState({ mountFrames: { f: emptyMountState('https://x.test') } })
+    const post = vi.fn()
+    registerMountWindow('f', { postMessage: post } as unknown as Window)
+    requestMountSource('f', { nodeId: 'D7' })
+    const ask = post.mock.calls.at(-1)![0]
+    applyMountMessage(
+      'f',
+      parseMountMessage(
+        msg('mount:source', {
+          reqId: ask.reqId,
+          nodeId: 'D7',
+          filePath: 'a.kt',
+          language: 'kotlin',
+          content: 'old',
+          highlightLine: 1,
+          sha256: 'h0',
+          readOnly: false,
+        }),
+      )!,
+    )
+    applyMountSource('f', 'x')
+    const apply = post.mock.calls.at(-1)![0]
+    applyMountMessage(
+      'f',
+      parseMountMessage(
+        msg('mount:sourceError', {
+          reqId: apply.reqId,
+          filePath: 'a.kt',
+          code: 'UNSUPPORTED_EDIT',
+          message: 'needs a build',
+        }),
+      )!,
+    )
+    expect(post.mock.calls.filter((c) => c[0].type === 'host:requestSource')).toHaveLength(1)
+    expect(useStore.getState().mountFrames.f).toMatchObject({ sourceStatus: 'error', sourceMessage: 'needs a build' })
   })
   it('a read-only source never reaches the mount', () => {
     resetMountBridgeForTests()
