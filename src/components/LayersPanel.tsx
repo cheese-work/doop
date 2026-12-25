@@ -10,7 +10,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
-import type { Frame } from '../../shared/types'
+import type { ElementComment, Frame } from '../../shared/types'
 import type { WireComponentDef } from '../../shared/components'
 import { canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
 import {
@@ -108,6 +108,7 @@ import { libraryAttention, useLibraryStatus } from '../lib/library'
 import { Dot } from './ui/dot'
 import { FrameKindIcon, useFrameKind } from './FrameKindIcon'
 import { MountComponentList } from './MountComponents'
+import { wiredNodeIds } from '../lib/mountLibrary'
 import { RepoBinding } from './RepoBinding'
 import {
   findMountNode,
@@ -230,6 +231,7 @@ function visibleRows(
   expanded: Set<string>,
   externalRendererFramesById: Record<string, ExternalRendererFrameState>,
   mountFrames: Record<string, MountFrameState>,
+  comments: readonly ElementComment[],
 ): VisibleRow[] {
   const rows: VisibleRow[] = []
   for (const frame of [...frames].reverse()) {
@@ -238,7 +240,7 @@ function visibleRows(
     const baseTree = externalFrame
       ? externalRendererLayerNodes(externalFrame)
       : mount
-        ? mountLayerNodes(mount.nodes)
+        ? mountLayerNodes(mount.nodes, wiredNodeIds(mount.wiring, comments))
         : frameTree(frame)
     const tree = query ? filterLayers(baseTree, query) : null
     if (query && !frame.name.toLowerCase().includes(query) && tree?.length === 0) continue
@@ -312,6 +314,7 @@ export function LayersPanel({
   const frames = usePageFramesIgnoringBoxes()
   const externalRendererFramesById = useStore((s) => s.externalRendererFramesById)
   const mountFrames = useStore((s) => s.mountFrames)
+  const comments = useStore((s) => s.comments)
   const selectedId = useStore((s) => s.selectedId)
   const selectedIds = useStore((s) => s.selectedIds)
   const selectedElement = useStore((s) => s.selectedElement)
@@ -391,8 +394,8 @@ export function LayersPanel({
 
   const q = query.trim().toLowerCase()
   const rows = useMemo(
-    () => visibleRows(frames, q, expanded, externalRendererFramesById, mountFrames),
-    [frames, q, expanded, externalRendererFramesById, mountFrames],
+    () => visibleRows(frames, q, expanded, externalRendererFramesById, mountFrames, comments),
+    [frames, q, expanded, externalRendererFramesById, mountFrames, comments],
   )
   useEffect(() => {
     rowsRef.current = rows

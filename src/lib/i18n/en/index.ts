@@ -1,4 +1,5 @@
 import { common } from './common'
+import { changelog } from './changelog'
 import { settings } from './settings'
 import { shell } from './shell'
 import { home } from './home'
@@ -50,6 +51,7 @@ export const en = {
   automations,
   workspace,
   community,
+  changelog,
   admin,
   ui,
   components,

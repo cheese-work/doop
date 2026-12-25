@@ -91,6 +91,10 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   the revision moved is dropped), and the ready mount is asked for its source again: the open component's own file when the
   selection is inside it, else the selected node, else the open file (the Code tab never keeps the old build's text; unsent
   drafts stay in the draft store). A layer, rectangle or arrow annotation (CHE-12867) is sent with its layer's id path (`mount:<rootId> > … > <nodeId>`) as the selector and the top-level `sourceRef` of the layer it is about (the clicked layer, the arrow's target, or the layer a box covers best), so `get_comments` hands an agent the Kotlin line for all three kinds; a layer the mount gave no `File.kt:line` keeps its selector and no `sourceRef`; a sourced Comment-tool hit (`mountCommentHit`) still sends no selector. Tests: `mountComment.test.tsx`, `mountCompileMcp.test.ts`, `mountBuildRefresh.test.tsx`.
+- Mount source live apply (RC-436, `src/lib/mountLiveApply.ts`): typing in the Code tab sends `host:applySource` 150 ms after
+  the last key, one at a time (each carries the last answer's sha), and waits out IME composition. A refused text is not
+  resent against the same sha, and its reason shows only once typing pauses. Read-only sources and drafts restored from
+  storage are never sent on their own; the Apply button remains for those and for retry. Test: `mountLiveApply.test.tsx`.
 - Mount modifier stack (RC-197, `StackSection` in `MountInspector.tsx`, stack actions in `neutralMountBridge.ts`): a node's
   `stack` is its ordered modifier chain; items the mount marks `preview: true` were added from Design and wear the live dot (labelled Preview)
   (the source is unchanged). Add, toggle, remove and move fail closed for a view-only visitor and a node that is not LOCAL; an
@@ -1384,7 +1388,14 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   moving the culled set is not recomputed (`CAMERA_SETTLE_MS`) except that a zoom out still drops pages at once, and
   NeutralMountFrame no longer drops a culled-in page that slips 80 px off the stage: it pauses its playback
   (`host:setPlayback`, its last frame stays) until it is back, unless the person paused it, so a pan neither boots nor
-  drops live pages and off-stage ones cost no frames. Property edits previewed on a page outlive it (`src/lib/mountLiveEdits.ts`): the page that replaces a closed one is sent each applied `host:setProp` again once its tree shows the node; a reset, a Refresh, a new build or another URL starts clean, and modifier-stack changes are not kept. Tests: `mountLiveEdits.test.ts`, `frameCulling.test.ts`,
+  drops live pages and off-stage ones cost no frames. A page let go by its frame that advertises `setScreen` (and no
+  `session`) is kept off screen and paused (RC-447, `src/lib/mountPagePool.ts`), and the next frame of the same app,
+  branch and build (`?v=`) takes it (kept pages are dropped when a frame sees a new build or is Refreshed) and sends `host:setScreen` instead of booting, ready at the page's `mount:firstPaint`; a refusal, a
+  reload or 3 s of silence loads the frame's own URL. Kept pages count against the 2. A hosted app's page booted before
+  any read of its `meta.json` is not kept: nothing says which build it runs. Only
+  `Element.moveBefore` moves an iframe without reloading it, so browsers without it (Safari, WebKitGTK) boot a page per
+  frame as before (`mountWarmPageBrowser.browser.test.ts`).
+  Property edits previewed on a page outlive it (`src/lib/mountLiveEdits.ts`): the page that replaces a closed one is sent each applied `host:setProp` again once its tree shows the node; a reset, a Refresh, a new build or another URL starts clean, and modifier-stack changes are not kept. Tests: `mountLiveEdits.test.ts`, `frameCulling.test.ts`,
   `mountLiveBudgetBrowser.browser.test.ts` (paint sampled on every animation frame), `mountOverviewBrowser.browser.test.ts` (25 frames on the real canvas page), `mountOverviewRealBrowser.browser.test.ts` (real SA004
   Compose through `DOOP_RC290_MOUNT_UPSTREAM`), and `mountPerfRealBrowser.browser.test.ts` (`DOOP_RC290_PERF`: frame times,
   stalls and dropped frames for zoom and pan through 12%, 40%, 100% and 400% at 5/17/25 frames, cold and warm, as JSON

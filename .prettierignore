@@ -38,3 +38,4 @@ tests/fixtures/paper/*.jsx
 
 # The canvas bench's local copy of a real canvas (scripts/bench-canvas/capture.ts), never committed
 scripts/bench-canvas/fixtures/
+public/changelog.json

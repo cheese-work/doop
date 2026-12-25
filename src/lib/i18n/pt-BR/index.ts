@@ -1,5 +1,6 @@
 import type { Catalog } from '..'
 import { common } from './common'
+import { changelog } from './changelog'
 import { settings } from './settings'
 import { shell } from './shell'
 import { home } from './home'
@@ -50,6 +51,7 @@ export const ptBR: Catalog = {
   automations,
   workspace,
   community,
+  changelog,
   admin,
   ui,
   components,
