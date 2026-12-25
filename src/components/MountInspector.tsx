@@ -680,6 +680,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
             value={shown}
             onChange={(e) => {
               useMountDrafts.getState().setSourceDraft(frameId, source.filePath, e.target.value)
+              setConfirmReset(null)
               syncCursor(e.currentTarget)
               if (!composing.current) queueMountSource(frameId)
             }}
@@ -720,7 +721,10 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
               variant="brand"
               size="pill"
               disabled={viewOnly}
-              onClick={() => applyMountSource(frameId, shown)}
+              onClick={() => {
+                setConfirmReset(null)
+                applyMountSource(frameId, shown)
+              }}
             >
               Apply
             </Button>
@@ -730,7 +734,11 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
           variant="bare"
           size="pill"
           disabled={locked || status === 'applying' || (!dirty && !source.modified && status !== 'applied')}
-          onClick={() => setConfirmReset({ filePath: source.filePath, sha256: source.sha256 })}
+          onClick={() => {
+            /* a send still waiting would change the digest under the confirmation, which then resets nothing */
+            cancelSourceApply(frameId)
+            setConfirmReset({ filePath: source.filePath, sha256: source.sha256 })
+          }}
         >
           Reset
         </Button>

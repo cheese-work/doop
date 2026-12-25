@@ -2591,16 +2591,18 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       if (msg.reqId.startsWith(SOURCE_REQ_PREFIX) && latestSourceReq.get(frameId) !== msg.reqId) return
       const sent = pendingSource.get(msg.reqId)
       pendingSource.delete(msg.reqId)
-      if (!sent) store.patchMountFrame(frameId, { sourceStatus: 'error', sourceMessage: msg.message })
-      else {
-        sourceRefused(sent, msg.message)
-        /* RENDER_FAILED: the mount put the last good code back after this send, and a source read while it was pending may
-           hold the draft that never drew; read it again so the edit shows as unsent and Apply can retry on the current digest */
-        const shown = st.source
-        if (msg.code === 'RENDER_FAILED' && shown?.filePath === sent.filePath)
-          requestMountSource(frameId, shown.nodeId ? { nodeId: shown.nodeId } : { filePath: shown.filePath })
-        sendQueuedSource(frameId)
-      }
+      const shown = st.source
+      /* a failed render says nothing about the text (RC-199): show it at once and do not remember it against the text,
+         so typing the same text again sends it again */
+      const renderFailed = sent !== undefined && msg.code === 'RENDER_FAILED'
+      if (!sent || (renderFailed && shown?.filePath === sent.filePath))
+        store.patchMountFrame(frameId, { sourceStatus: 'error', sourceMessage: msg.message })
+      else if (!renderFailed) sourceRefused(sent, msg.message)
+      if (sent) sendQueuedSource(frameId)
+      /* RENDER_FAILED: the mount put the last good code back after this Apply, and a source read while it was pending may hold
+       the draft that never drew; read it again so the unsent edit shows as unsent and Apply can retry on the current digest */
+      if (renderFailed && shown?.filePath === sent.filePath)
+        requestMountSource(frameId, shown.nodeId ? { nodeId: shown.nodeId } : { filePath: shown.filePath })
       return
     }
     case 'mount:env':

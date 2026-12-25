@@ -9,7 +9,7 @@ import { freePort, startServer, type Server } from './harness'
 /**
  * RC-199 real path: the real canvas page, server and Inspector against a live Compose sandbox mount that serves Code drafts.
  * From D7's Code tab an editor changes its Day(...) entry and Applies: the mount's pixels and D7's Design height change and
- * the status reads Applied; an edit that needs a build is refused with the mount's reason; a render failure after Apply (the
+ * typed edits apply by themselves (RC-436) and the status reads Applied; an edit that needs a build is refused with the mount's reason; a render failure after Apply (the
  * mount's frames held) shows RENDER_FAILED with code, Design value and pixels at the last good state, and the same Apply then
  * succeeds; Reset brings the original pixels back; then the same Apply and Reset from the phone's Inspector sheet. Runs when `DOOP_CODE_DRAFT_UPSTREAM_URL` points at
  * that mount upstream (skipped in CI, like `mountRealComposeBrowser.test.ts`); `DOOP_CODE_DRAFT_MOUNT` names its mount path
@@ -81,13 +81,21 @@ describe.skipIf(!UPSTREAM || !findBrowserPath())('RC-199 Code drafts through the
     )
     await page.keyboard.type(to)
   }
-  const apply = async () => {
-    await page.click(testid('mount-source-apply'))
-    await page.waitForFunction(
-      (sel) => ['applied', 'error'].includes(document.querySelector(sel)?.getAttribute('data-status') ?? ''),
+  /* typed text sends itself (RC-436): wait until the mount has answered for what the editor now holds */
+  const settled = () =>
+    page.waitForFunction(
+      (sel, tab) => {
+        const status = document.querySelector(sel)?.getAttribute('data-status')
+        return status === 'error' || (status === 'applied' && !document.querySelector(tab)?.hasAttribute('data-dirty'))
+      },
       {},
       testid('mount-source-status'),
+      testid('mount-tab-code'),
     )
+  /* the button is there only for a retry */
+  const apply = async () => {
+    await page.click(testid('mount-source-apply'))
+    await settled()
   }
 
   /** Holds (or releases and runs) the mount page's animation frames, so the frame that would draw an Apply never presents. */
@@ -189,8 +197,7 @@ describe.skipIf(!UPSTREAM || !findBrowserPath())('RC-199 Code drafts through the
     expect(await page.$eval(testid('mount-source-editor'), (el) => (el as HTMLTextAreaElement).readOnly)).toBe(false)
 
     await retype(D7_ARGS, 'badge = "x9", gold = true, ring = false')
-    expect(await status()).toBe('Unsent edits')
-    await apply()
+    await settled()
     expect(await status()).toBe('Applied')
     expect(await page.$eval(testid('mount-source-diff'), (el) => el.textContent ?? '')).toContain('badge = "x9"')
     await save('rc199-doop-1440-after-code.png')
@@ -205,7 +212,7 @@ describe.skipIf(!UPSTREAM || !findBrowserPath())('RC-199 Code drafts through the
     /* an edit that needs a build: refused with the mount's reason; pixels and Design value unchanged */
     await page.click(testid('mount-tab-code'))
     await retype('if (day.ring) 80.dp', 'if (day.ring) 90.dp')
-    await apply()
+    await settled()
     expect(await status()).toContain('needs a build')
     await save('rc199-doop-1440-refused.png')
     const pxR = await designShot()
@@ -216,11 +223,12 @@ describe.skipIf(!UPSTREAM || !findBrowserPath())('RC-199 Code drafts through the
        throttled frame). No false success: the status names RENDER_FAILED, the edit stays unsent, and the Design value and the
        pixels are the last good state (the x9 draft); once frames run again the same Apply succeeds */
     await page.click(testid('mount-tab-code'))
+    /* back to the applied text, so nothing is sent until the next edit */
     await retype('if (day.ring) 90.dp', 'if (day.ring) 80.dp')
-    await retype('gold = true, ring = false', 'gold = false, ring = false')
     const mount = page.frames().find((f) => f.url().includes('/api/mounts/'))!
     await holdFrames(mount, true)
-    await apply()
+    await retype('gold = true, ring = false', 'gold = false, ring = false')
+    await settled()
     expect(await status()).toContain('RENDER_FAILED')
     expect(await page.$eval(testid('mount-tab-code'), (el) => el.hasAttribute('data-dirty'))).toBe(true)
     await save('rc199-doop-1440-render-failed.png')
@@ -247,9 +255,9 @@ describe.skipIf(!UPSTREAM || !findBrowserPath())('RC-199 Code drafts through the
        was read while the draft was pending. Once it fails the edit still shows as unsent, and the same Apply retries from D3
        without picking D7 again. Clicking a layer moves the camera, so D7's Design height is the check, not pixels. */
     await page.click(testid('mount-tab-code'))
-    await retype(D7_ARGS, 'badge = "x9", gold = true, ring = false')
     await holdFrames(mount, true)
-    await page.click(testid('mount-source-apply'))
+    await retype(D7_ARGS, 'badge = "x9", gold = true, ring = false')
+    await page.waitForSelector(`${testid('mount-source-status')}[data-status="applying"]`)
     await page.click(`${testid('mount-layer-row')}[data-node-id="DailyCheckin.D3"]`)
     await page.waitForFunction(
       (sel) => document.querySelector(sel)?.getAttribute('data-status') === 'error',
@@ -257,11 +265,7 @@ describe.skipIf(!UPSTREAM || !findBrowserPath())('RC-199 Code drafts through the
       testid('mount-source-status'),
     )
     expect(await status()).toContain('RENDER_FAILED')
-    await page.waitForFunction(
-      (sel) => !(document.querySelector(sel) as HTMLButtonElement | null)?.disabled,
-      { timeout: 5_000 },
-      testid('mount-source-apply'),
-    )
+    await page.waitForFunction((sel) => !!document.querySelector(sel), { timeout: 5_000 }, testid('mount-source-apply'))
     expect(await page.$eval(testid('mount-tab-code'), (el) => el.hasAttribute('data-dirty'))).toBe(true)
     await save('rc199-doop-1440-switch-failed.png')
     await holdFrames(mount, false)
@@ -309,7 +313,7 @@ describe.skipIf(!UPSTREAM || !findBrowserPath())('RC-199 Code drafts through the
     }
     await sheet()
     await retype(D7_ARGS, 'badge = "x9", gold = true, ring = false')
-    await apply()
+    await settled()
     expect(await status()).toBe('Applied')
     expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false)
     await save('rc199-doop-390-code.png')

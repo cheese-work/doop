@@ -190,4 +190,43 @@ describe('live apply of a mounted file', () => {
     expect(sent()).toHaveLength(0)
     expect(draft()).toBe('v2')
   })
+
+  it('RC-199: a failed render is not remembered against the text, so typing it again sends it again', async () => {
+    await render()
+    await type('v1')
+    await wait(150)
+    await act(async () =>
+      applyMountMessage('f1', {
+        type: 'mount:sourceError',
+        reqId: sent().at(-1)!.reqId,
+        filePath: 'a.kt',
+        code: 'RENDER_FAILED',
+        message: 'did not draw',
+      }),
+    )
+    expect(status()).toBe('did not draw')
+    await type('v0')
+    await wait(1000)
+    await type('v1')
+    await wait(1000)
+    expect(sent()).toHaveLength(2)
+    expect(sent().at(-1)).toMatchObject({ content: 'v1', baseSha256: 'h0' })
+  })
+
+  it('RC-199: Reset stops the pending send, so its own confirmation still holds; typing closes it', async () => {
+    useStore.setState({ currentId: 'c1', canEdit: true } as never)
+    await render({ modified: true })
+    await type('v1')
+    await act(async () => q('mount-source-reset')!.click())
+    await wait(2000)
+    expect(sent()).toHaveLength(0)
+    await act(async () => q('mount-source-reset-confirm')!.click())
+    expect(post.mock.calls.map((c) => (c[0] as { type: string }).type)).toContain('host:reset')
+
+    post.mockReset()
+    await render({ modified: true })
+    await act(async () => q('mount-source-reset')!.click())
+    await type('v2')
+    expect(q('mount-source-reset-confirm')).toBeNull()
+  })
 })
