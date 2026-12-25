@@ -493,10 +493,14 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.click('[data-testid="mount-source-editor"]')
     await page.keyboard.press('End')
     await page.keyboard.type(' edited')
+    /* the edit applies as it is typed, with no click */
+    await expect
+      .poll(() => mountDoc(() => (window as unknown as { lastApply?: { content: string } }).lastApply?.content ?? ''))
+      .toContain(' edited')
     await page.waitForFunction(
-      () => document.querySelector('[data-testid="mount-source-status"]')?.textContent === 'Unsent edits',
+      () => document.querySelector('[data-testid="mount-source-status"]')?.getAttribute('data-status') === 'applied',
     )
-    /* switching selection and back keeps the unsent edit */
+    /* switching selection and back shows the applied edit */
     await page.mouse.click(box.x + 60, box.y + 140)
     await page.waitForFunction(() => window.mountHarness.state().mount?.selectedId === 'cta')
     await page.mouse.click(box.x + 60, box.y + 45)
@@ -505,10 +509,6 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     expect(
       await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value),
     ).toContain(' edited')
-    await page.click('[data-testid="mount-source-apply"]')
-    await page.waitForFunction(
-      () => document.querySelector('[data-testid="mount-source-status"]')?.getAttribute('data-status') === 'applied',
-    )
     const sent = await mountDoc(
       () =>
         (window as unknown as { lastApply: { type: string; filePath: string; content: string; baseSha256: string } })
@@ -521,7 +521,6 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     /* a failing apply shows the error and keeps the edit */
     await page.click('[data-testid="mount-source-editor"]')
     await page.keyboard.type('FAIL')
-    await page.click('[data-testid="mount-source-apply"]')
     await page.waitForFunction(
       () => document.querySelector('[data-testid="mount-source-status"]')?.getAttribute('data-status') === 'error',
     )
