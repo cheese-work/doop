@@ -72,15 +72,25 @@ const jobView = ({ branch, sha, state, reason, updatedAt }: Job): BuildJob => ({
   updatedAt: new Date(updatedAt).toISOString(),
 })
 
+/** A later job for the same branch replaced what this one published, as after a branch is moved back. */
+function superseded(job: Job): boolean {
+  const sameBranch = [...jobs.values()].filter(
+    (j) => j.repo.toLowerCase() === job.repo.toLowerCase() && j.branch === job.branch,
+  )
+  return sameBranch.at(-1) !== job
+}
+
 /**
  * One job per repository and commit: asking again answers the job there is. A failed one is queued anew, and so is
- * a finished one asked for under another branch, since the build is published under its branch.
+ * a finished one asked for under another branch or followed by another build of its branch, since the build is
+ * published under its branch.
  */
 export function requestBuild({ repo, branch, sha }: { repo: string; branch: string; sha: string }): BuildJob {
   expire()
   const key = `${repo.toLowerCase()}@${sha}`
   const known = jobs.get(key)
-  if (known && (pending(known) || (known.state === 'ready' && known.branch === branch))) return jobView(known)
+  if (known && (pending(known) || (known.state === 'ready' && known.branch === branch && !superseded(known))))
+    return jobView(known)
   if ([...jobs.values()].filter(pending).length >= MAX_PENDING)
     throw new BuildRefused(429, 'too many builds are waiting; try again when one has finished')
   jobs.delete(key)

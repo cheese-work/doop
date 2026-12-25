@@ -34,6 +34,15 @@ describe('the screen build queue (RC-503)', () => {
     expect(ask(1, 'release')).toMatchObject({ state: 'queued', branch: 'release' })
   })
 
+  it('builds a commit again when its branch moved back to it', () => {
+    ask(1)
+    queue.reportBuild(queue.takeBuild()!.id, 'ready')
+    ask(2)
+    queue.reportBuild(queue.takeBuild()!.id, 'ready')
+    expect(ask(1).state).toBe('queued')
+    expect(queue.takeBuild()!.sha).toBe('1'.padStart(40, '0'))
+  })
+
   it('takes one result for a job, and none for a job nobody took', () => {
     ask(1)
     expect(queue.reportBuild('unknown', 'ready')).toBe(false)
