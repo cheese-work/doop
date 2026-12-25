@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { detectMountUrl, mountMarkerHtml, type MountedApp } from '../shared/mountApps.ts'
-import { otherMountBranch, planMountSwitch } from '../shared/mountSwitch.ts'
+import { mountBranches, otherMountBranch, planMountSwitch } from '../shared/mountSwitch.ts'
 
 const build = (branch: string, screens: string[] = [], app = 'sa004'): MountedApp => ({
   app,
@@ -41,6 +41,32 @@ describe('planMountSwitch', () => {
     expect(detectMountUrl(there.changes[0]!.patch.html)).toBe('/api/mounts/apps/sa004/new/?screen=Home')
     const back = planMountSwitch([frame('a', 'Home', '?screen=Home', 'new')], build('old', ['Sa004Home']))
     expect(detectMountUrl(back.changes[0]!.patch.html)).toBe('/api/mounts/apps/sa004/old/?screen=Sa004Home')
+  })
+
+  it('does not take different screens for one: non-Latin names, or digits a separator tells apart', () => {
+    for (const [shown, listed] of [
+      ['Giỏ', 'Gi'],
+      ['設定', 'ホーム'],
+      ['Price-1.5', 'Price-15'],
+      ['Step-1-2', 'Step-12'],
+    ] as const) {
+      const plan = planMountSwitch([frame('a', 'x', `?screen=${encodeURIComponent(shown)}`)], build('new', [listed]))
+      expect(plan.missing).toEqual([{ frameId: 'a', screen: shown }])
+    }
+  })
+
+  it('keeps one query on a build whose mount url already has one', () => {
+    const target = { ...build('new'), mountUrl: '/api/mounts/apps/sa004/new/?v=2' }
+    const plan = planMountSwitch([frame('a', 'Home', '?theme=dark&v=1&screen=Home')], target)
+    expect(detectMountUrl(plan.changes[0]!.patch.html)).toBe('/api/mounts/apps/sa004/new/?v=2&theme=dark&screen=Home')
+  })
+
+  it('counts the branches of one app that the frames show', () => {
+    const frames = [frame('a', 'A'), frame('b', 'B'), frame('c', 'C', '', 'next'), frame('d', 'D', '', 'x', 'shop')]
+    expect([...mountBranches(frames, 'sa004')]).toEqual([
+      ['old', 2],
+      ['next', 1],
+    ])
   })
 
   it('keeps a missing screen’s frame, says so in plain words, and restores it on the way back', () => {
