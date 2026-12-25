@@ -27,7 +27,7 @@ export interface WiringPayload {
   missingBindings: string[]
 }
 
-function parentOf(nodes: readonly MountNode[], id: string): MountNode | null {
+export function parentOf(nodes: readonly MountNode[], id: string): MountNode | null {
   for (const n of nodes) {
     if (n.children.some((c) => c.id === id)) return n
     const deeper = parentOf(n.children, id)

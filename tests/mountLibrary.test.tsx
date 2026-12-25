@@ -122,6 +122,30 @@ describe('mount library (RC-399)', () => {
     )
   })
 
+  it('with a preview selected, inserts into its parent, right after it', () => {
+    const preview = node('p0', { componentId: 'card', wiredStatus: 'unwired' })
+    useStore.setState({
+      mountFrames: {
+        f1: {
+          ...useStore.getState().mountFrames.f1!,
+          nodes: [node('root', { children: [node('a'), preview, node('b')] })],
+          selectedId: 'p0',
+        },
+      },
+    } as never)
+    act(() =>
+      root.render(
+        <TooltipProvider>
+          <MountLibrary frameId="f1" />
+        </TooltipProvider>,
+      ),
+    )
+    act(() => container.querySelector<HTMLElement>('[data-testid="mount-library-component"]')!.click())
+    expect(sent()).toContainEqual(
+      expect.objectContaining({ type: 'host:insertPreviewComponent', parentNodeId: 'root', insertIndex: 2 }),
+    )
+  })
+
   it('offers no insert when the runtime does not advertise it', () => {
     useStore.setState({
       mountFrames: { f1: { ...useStore.getState().mountFrames.f1!, capabilities: [] } },

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { MOUNT_MODIFIERS, useWiring, wireWithAgent } from '../lib/mountLibrary'
+import { MOUNT_MODIFIERS, parentOf, useWiring, wireWithAgent } from '../lib/mountLibrary'
 import { findMountNode, insertMountComponent } from '../lib/neutralMountBridge'
 import { useStore } from '../lib/store'
 import { isResidentLimit } from './TeamAllowance'
@@ -14,8 +14,13 @@ export function MountLibrary({ frameId }: { frameId: string }) {
   /* an older runtime would ignore the insert: say so instead of offering it */
   const canInsert = st.capabilities.includes('insert')
   const insert = (componentId: string) => {
-    const parent = findMountNode(st.nodes, st.selectedId) ?? st.nodes[0] ?? null
-    if (parent) insertMountComponent(frameId, componentId, parent.id, parent.children.length)
+    const selected = findMountNode(st.nodes, st.selectedId) ?? st.nodes[0] ?? null
+    if (!selected) return
+    /* a preview takes no children (the runtime refuses it): the next one goes beside it */
+    const parent = selected.wiredStatus === 'unwired' ? parentOf(st.nodes, selected.id) : selected
+    if (!parent) return
+    const index = parent === selected ? parent.children.length : parent.children.indexOf(selected) + 1
+    insertMountComponent(frameId, componentId, parent.id, index)
   }
   return (
     <section data-testid="mount-library" className="mx-1.5 mb-1 rounded-control border border-line-soft bg-sub">
