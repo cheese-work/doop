@@ -1,5 +1,6 @@
 import { canvasPages, pageFrames } from './pages.ts'
-import { PROTO_ATTRS, parseInteractions, readAttributes, scanInteractions, targetsFrame } from './prototype.ts'
+import { parseInteractions, readAttributes, scanInteractions, targetsFrame } from './prototype.ts'
+import { DOOP_ATTR } from './doopAttrs.ts'
 import type { Canvas, Frame } from './types.ts'
 
 /**
@@ -15,21 +16,21 @@ import type { Canvas, Frame } from './types.ts'
 /** Bump when a rule changes: older attestations then stop counting. */
 export const COMPLETENESS_RULESET = 'g3-r7'
 
-export const MOTION_PAGE_NAME = 'Motion'
-export const COMPONENTS_PAGE_NAME = 'Components'
+const MOTION_PAGE_NAME = 'Motion'
+const COMPONENTS_PAGE_NAME = 'Components'
 /** The Hallmark `sloplint` revision g3-r7 accepts (CHE-6854), static tier, `--json`, no browser flags. */
 export const SLOPLINT_SHA = '407fa689f4a276f2fd389208d271d0fef08f5058'
 export const COMPONENT_STATES = ['default', 'hover', 'focus', 'disabled', 'loading', 'error'] as const
 /** Token groups the Components page defines as CSS variables, with the name prefixes that count for each. */
-export const TOKEN_GROUPS = {
+const TOKEN_GROUPS = {
   color: ['color-'],
   type: ['type-', 'font-'],
   spacing: ['space-', 'spacing-'],
   radius: ['radius-'],
 } as const
-export const REQUIRED_STATES = ['loading', 'empty', 'error', 'disconnected'] as const
-export const MOTION_FIELDS = ['trigger', 'property', 'duration', 'easing', 'reducedMotion'] as const
-export const DOC_HEADINGS = [
+const REQUIRED_STATES = ['loading', 'empty', 'error', 'disconnected'] as const
+const MOTION_FIELDS = ['trigger', 'property', 'duration', 'easing', 'reducedMotion'] as const
+const DOC_HEADINGS = [
   'Purpose',
   'UX reasoning',
   'UI reasoning',
@@ -63,7 +64,7 @@ export interface CompletenessReport {
   reviewerNotes: string[]
 }
 
-export interface MotionInput {
+interface MotionInput {
   pageId: string
   name: string
   frames: { id: string; name: string; updatedAt: number; hidden: boolean }[]
@@ -86,7 +87,7 @@ export interface ComponentRef {
 }
 
 /** The definitions in a stable order, so two reads of the same set compare equal. */
-export const componentRefs = (components: readonly ComponentRef[] = []): ComponentRef[] =>
+const componentRefs = (components: readonly ComponentRef[] = []): ComponentRef[] =>
   components.map(({ id, name }) => ({ id, name })).sort((a, b) => a.id.localeCompare(b.id))
 
 const sameComponentNames = (a: readonly ComponentRef[] = [], b: readonly ComponentRef[] = []) => {
@@ -95,7 +96,7 @@ const sameComponentNames = (a: readonly ComponentRef[] = [], b: readonly Compone
   return x.length === y.length && x.every((c, i) => c.id === y[i]?.id && c.name === y[i]?.name)
 }
 
-export interface AttestedInputs {
+interface AttestedInputs {
   recon: { id: string; updatedAt: number }[]
   start: string | null
   /** the Motion page (g3-r6) and each of its frames at the version, name and visibility the run saw; a change to any ends the attestation */
@@ -471,11 +472,11 @@ export function checkPageCompleteness(canvas: Canvas, pageId: string, opts: Chec
     for (const el of s.els) {
       if (frameCovered || complete(el)) continue
       const moves = parseInteractions({
-        on: el.attrs.get(PROTO_ATTRS.on),
-        action: el.attrs.get(PROTO_ATTRS.action),
-        transition: el.attrs.get(PROTO_ATTRS.transition),
-        duration: el.attrs.get(PROTO_ATTRS.duration),
-        interactions: el.attrs.get(PROTO_ATTRS.interactions),
+        on: el.attrs.get(DOOP_ATTR.on),
+        action: el.attrs.get(DOOP_ATTR.action),
+        transition: el.attrs.get(DOOP_ATTR.transition),
+        duration: el.attrs.get(DOOP_ATTR.duration),
+        interactions: el.attrs.get(DOOP_ATTR.interactions),
       }).filter((i) => i.transition !== 'instant')
       if (moves.length)
         missing.push({

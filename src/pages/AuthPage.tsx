@@ -19,7 +19,8 @@ import { ArrowRightIcon } from '../components/ui/icons'
 import { Input } from '../components/ui/input'
 import { Field } from '../components/ui/field'
 import { Callout } from '../components/ui/callout'
-import { useT, type PlainMessageKey } from '../lib/i18n'
+import { useT, type PlainMessageKey, type Translate } from '../lib/i18n'
+import { emailChangeAwaitsSignIn, landingMessage, readEmailChangeLanding } from '../lib/emailChange'
 import type { LoginPolicy } from '../../shared/instanceSettings'
 import { SIGN_IN_PATH, withoutSignInError } from '../../shared/signInPath'
 
@@ -143,7 +144,9 @@ type SsoError = { text: string } | { key: PlainMessageKey }
 function ssoErrorFromUrl(): SsoError | null {
   const params = new URLSearchParams(location.search)
   const code = params.get('error')
-  if (!code) return null
+  /* an email-change link's error is its own, and stays for Settings to show
+     after sign-in (emailChangeLine) */
+  if (!code || readEmailChangeLanding(location.search)) return null
   if (code.startsWith(SIGNUP_RESTRICTED_PREFIX)) return { text: code.replaceAll('_', ' ') }
   const description = params.get('error_description')
   if (description) return { text: description }
@@ -212,7 +215,14 @@ function useOidcConfig(): OidcClientConfig {
    not open one unasked. Read once, at mount: the error code is taken off
    the address bar right after it is shown, and the policy arrives later. */
 function cardWantedByUrl(): boolean {
-  return ssoErrorFromUrl() !== null || new URLSearchParams(location.search).has('manual')
+  return (
+    ssoErrorFromUrl() !== null ||
+    new URLSearchParams(location.search).has('manual') ||
+    /* an email-change link: its line must be read, and only a password
+       account changes its email, so the provider is not the way in */
+    readEmailChangeLanding(location.search) !== null ||
+    emailChangeAwaitsSignIn(location.search)
+  )
 }
 
 function shouldAutoRedirect(config: OidcClientConfig, cardWanted: boolean): boolean {
@@ -225,6 +235,18 @@ function shouldAutoRedirect(config: OidcClientConfig, cardWanted: boolean): bool
    a moment, and this form remounts with fresh state — the notice would be
    gone before anyone read it. A page load (the sign-in landing) resets it. */
 let browserSignInNotice: string | null = null
+
+/* An email-change link opened signed out (server/emailChange.ts): the link
+   held until this sign-in, or, when it did not work, why. */
+function emailChangeLine(t: Translate): { text: string; failed: boolean } | null {
+  const landing = readEmailChangeLanding(location.search)
+  if (landing) {
+    const { key, failed } = landingMessage(landing)
+    return { text: t(key), failed }
+  }
+  if (emailChangeAwaitsSignIn(location.search)) return { text: t('account.emailChangeSignIn'), failed: false }
+  return null
+}
 
 /** `initialMode` opens the form on sign-up or sign-in, for a guest on a
  *  shared canvas who pressed one of the two (src/components/AccessBanner.tsx). */
@@ -241,13 +263,17 @@ export function AuthPage({
   const [name, setNameField] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [emailChange] = useState(() => emailChangeLine(t))
   const [error, setError] = useState<string | null>(() => {
+    if (emailChange?.failed) return emailChange.text
     const sso = ssoErrorFromUrl()
     if (!sso) return null
     return 'key' in sso ? t(sso.key) : sso.text
   })
   /* informational state (not an error): "check your email" and friends */
-  const [notice, setNotice] = useState<string | null>(browserSignInNotice)
+  const [notice, setNotice] = useState<string | null>(
+    () => browserSignInNotice ?? (emailChange && !emailChange.failed ? emailChange.text : null),
+  )
   /* signin failed on an unverified email — offer a resend */
   const [unverified, setUnverified] = useState(false)
   /* set when the error's real fix is the other mode: signin with an unknown
@@ -277,7 +303,7 @@ export function AuthPage({
     if (!autoRedirect || redirecting) return
     setRedirecting(true)
     void ssoSignIn()
-    // eslint-disable-next-line react/exhaustive-deps -- the start is a one-off per page load, not a reaction to ssoSignIn changing
+    // oxlint-disable-next-line react/exhaustive-deps -- the start is a one-off per page load, not a reaction to ssoSignIn changing
   }, [autoRedirect, redirecting])
 
   /* Both providers leave for the IdP and come back with a session (or an
@@ -431,7 +457,7 @@ export function AuthPage({
           <Button
             variant="link"
             size="sm"
-            className="p-1.5 text-[13px] font-normal text-ink-faint hover:text-ink"
+            className="p-1.5 text-body font-normal text-ink-faint hover:text-ink"
             onClick={() => {
               /* keep the rest of the query: an interrupted MCP connect or a
                  redirect_to must survive the switch to the card */
@@ -537,7 +563,7 @@ export function AuthPage({
                   {t(mode === 'signup' ? 'auth.signUpWith' : 'auth.signInWith', { provider: oidc.displayName ?? '' })}
                 </Button>
               )}
-              <div className="flex items-center gap-3 text-[11px] uppercase tracking-wide text-ink-faint">
+              <div className="flex items-center gap-3 text-caption uppercase tracking-wide text-ink-faint">
                 <span className="h-px flex-1 bg-line" />
                 {t('auth.or')}
                 <span className="h-px flex-1 bg-line" />
@@ -636,7 +662,7 @@ export function AuthPage({
           <Button
             variant="link"
             size="sm"
-            className="p-1.5 text-[13px] font-normal text-ink-faint hover:text-ink"
+            className="p-1.5 text-body font-normal text-ink-faint hover:text-ink"
             onClick={() => switchMode(mode === 'signin' ? 'signup' : 'signin')}
           >
             {t(mode === 'signin' ? 'auth.noAccountSignUp' : 'auth.haveAccountSignIn')}

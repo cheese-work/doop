@@ -1,5 +1,6 @@
 import { installAssets } from './assets'
 import { installBleed } from './bleed'
+import { postToEditor } from './channel'
 import { installCommands, installFrameUpdates } from './commands'
 import { installEdit } from './edit'
 import { installKeyRelay } from './keyRelay'
@@ -40,10 +41,10 @@ try {
   if (paintTiming)
     new PerformanceObserver((list) => {
       for (const e of list.getEntries()) {
-        parent.postMessage({ type: 'doop:paint', name: e.name, time: performance.timeOrigin + e.startTime }, '*')
+        postToEditor({ type: 'doop:paint', name: e.name, time: performance.timeOrigin + e.startTime })
       }
     }).observe({ type: 'paint', buffered: true })
 } catch {
   paintTiming = false
 }
-parent.postMessage({ type: 'doop:frame-ready', paintTiming }, '*')
+postToEditor({ type: 'doop:frame-ready', paintTiming })

@@ -618,14 +618,14 @@ export function transformSubpaths(subpaths: Subpath[], m: Matrix): Subpath[] {
   }))
 }
 
-export function controlPoints(from: PathPoint, to: PathPoint): [Point, Point] {
+function controlPoints(from: PathPoint, to: PathPoint): [Point, Point] {
   return [
     { x: from.x + (from.handleOut?.x ?? from.handle?.x ?? 0), y: from.y + (from.handleOut?.y ?? from.handle?.y ?? 0) },
     { x: to.x + (to.handleIn?.x ?? -(to.handle?.x ?? 0)), y: to.y + (to.handleIn?.y ?? -(to.handle?.y ?? 0)) },
   ]
 }
 
-export function isCurved(from: PathPoint, to: PathPoint): boolean {
+function isCurved(from: PathPoint, to: PathPoint): boolean {
   return !!(from.handle || to.handle || from.handleOut || to.handleIn)
 }
 
@@ -702,7 +702,7 @@ export function strokePad(strokeWidth: string | number): number {
   return Math.max(2, width / 2)
 }
 
-export function roundCoordinate(value: number): number {
+function roundCoordinate(value: number): number {
   return Math.round(value * 100) / 100
 }
 

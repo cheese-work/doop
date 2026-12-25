@@ -97,7 +97,7 @@ export function sizable(el: Element): boolean {
 /* the element's own scale, each way: its scale property times the
    length of its transform's columns (a turn-and-scale matrix keeps them
    orthogonal, so each column is one axis's scale) */
-export function ownScale(el: Element): Scale {
+function ownScale(el: Element): Scale {
   const cs = getComputedStyle(el)
   const scale = cs.scale === 'none' ? [1, 1] : cs.scale.split(/\s+/).map(parseFloat)
   let sx = scale[0]!

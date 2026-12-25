@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Canvas, Frame } from '../shared/types'
+import { actWaitFor } from './support/actWaitFor.ts'
 
 type StackWrite = { id: string; z: number }
 const restackFrames = vi.fn((_canvasId: string, _frames: StackWrite[]) => Promise.resolve([]))
@@ -219,8 +220,7 @@ describe('LayersPanel stacking', () => {
     press('ArrowDown')
     expect(stack()).toEqual(['f2', 'f1', 's1'])
     await act(async () => {
-      undo()
-      await new Promise((resolve) => setTimeout(resolve, 0))
+      await undo()
     })
     expect(stack()).toEqual(['f2', 's1', 'f1'])
   })
@@ -247,11 +247,10 @@ describe('LayersPanel stacking', () => {
       useStore.getState().patchFrameLocal('s1', { z: 1_700_000_000_000 + 2 ** -12 })
     })
     dragRow('f1', 's1', 26)
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    })
+    /* the drop shows at once; the order it goes back to is the one from before it */
+    expect(stack()).not.toEqual(['f1', 'f2', 's1'])
+    await actWaitFor(() => expect(stack()).toEqual(['f1', 'f2', 's1']))
     expect(restackFrames.mock.calls[0]?.[1]).toHaveLength(3)
-    expect(stack()).toEqual(['f1', 'f2', 's1'])
   })
 
   it('renumbers the page before an element dropped into a full gap comes out', async () => {
@@ -264,9 +263,8 @@ describe('LayersPanel stacking', () => {
     /* f2's paragraph onto the band above f1's row: between f1 and f2 */
     act(() => row('f2').querySelector<HTMLElement>('[data-icon]')!.click())
     dragRow('f2|body', 'f1', 2)
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    })
+    /* the element is made once the renumbering is saved */
+    await actWaitFor(() => expect(createFrame).toHaveBeenCalledOnce())
     expect(restackFrames).toHaveBeenCalledTimes(1)
     /* the element comes out where the line was: between f1 and f2 */
     expect(stack()).toEqual(['f1', 'new', 'f2', 's1'])

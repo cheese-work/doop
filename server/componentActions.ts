@@ -1,17 +1,10 @@
 import { serializeOuter, type DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { canvasPages, COMPONENTS_PAGE, defaultWritePageId } from '../shared/pages.ts'
 import {
-  BIND_ATTR,
-  COMPONENT_ATTR,
-  INSTANCE_ATTR,
   MAX_COMPONENTS,
   MAX_COMPONENT_DESCRIPTION,
   MAX_COMPONENT_NAME,
-  PART_ATTR,
   PROP_TYPES,
-  REV_ATTR,
-  SLOT_ATTR,
-  SOURCE_CSS_ATTR,
   USE_TAG,
   activeComponents,
   componentSignature,
@@ -25,7 +18,6 @@ import {
   type LibraryComponent,
   type PartOverride,
 } from '../shared/components.ts'
-import { ELEMENT_ID_ATTR } from '../shared/elementId.ts'
 import type { Actor, Canvas, Frame } from '../shared/types.ts'
 import { decodeQuotes, familyKey, fontFaceRule, usesFamily, type CustomFont } from '../shared/fonts.ts'
 import { fontsForCanvas } from './fonts.ts'
@@ -42,6 +34,8 @@ import {
 import { sortUnmatched, unmatchedSelectors, unreadCss } from './componentCss.ts'
 import {
   alignParts,
+  boundProps,
+  carryBindings,
   attrOf,
   compactDocument,
   detachedMarkup,
@@ -96,6 +90,8 @@ import { usageByComponent, usageOf, type ComponentUsage } from './componentUsage
 import { NO_OPEN_PAGE, store } from './store.ts'
 import { composedHtml, sourceHtml } from './frameCompose.ts'
 import { mayPublishLibrary } from './workspaces.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { bodySlots, placeInHead } from '../shared/htmlSlots.ts'
 
 /**
  * What a person or an agent can do with components. Each operation ends in an
@@ -363,7 +359,7 @@ export function componentDetail(canvas: Canvas, def: ComponentDef) {
     tag: info.el.tagName,
     ...(attrOf(info.el, 'class') ? { class: attrOf(info.el, 'class') } : {}),
     ...(info.textProp ? { text_prop: info.textProp } : {}),
-    ...(info.isSlot ? { slot: attrOf(info.el, SLOT_ATTR) } : {}),
+    ...(info.isSlot ? { slot: attrOf(info.el, DOOP_ATTR.slot) } : {}),
     ...(info.isUse ? { component: attrOf(info.el, 'component') } : {}),
   }))
   const usage = usageOf(canvas, def.id)
@@ -475,8 +471,8 @@ function netWords(net: number): string {
 /** Every instance in a frame: what each is, its props, what it overrides. */
 export function instancesIn(frame: Frame) {
   const ctx = contextFor(frame.canvasId)
-  return findMarked(frame.html, INSTANCE_ATTR).flatMap((found) => {
-    const id = attrOf(found.el, INSTANCE_ATTR)!
+  return findMarked(frame.html, DOOP_ATTR.instance).flatMap((found) => {
+    const id = attrOf(found.el, DOOP_ATTR.instance)!
     const def = ctx.find(id)
     const state = readInstance(found.el, def, ctx)
     if (!state) return []
@@ -527,7 +523,7 @@ function findElement(doc: Tree.Document, element: string): Element | undefined {
   const stack: Tree.ChildNode[] = [...doc.childNodes]
   for (let node = stack.pop(); node; node = stack.pop()) {
     if (!isElement(node)) continue
-    if (attrOf(node, ELEMENT_ID_ATTR) === element) return node
+    if (attrOf(node, DOOP_ATTR.id) === element) return node
     stack.push(...node.childNodes)
   }
   return resolveElement(doc, element)
@@ -539,7 +535,7 @@ function withinInstance(el: Element): boolean {
     node && isElement(node as Element);
     node = (node as Element).parentNode
   ) {
-    if (attrOf(node as Element, INSTANCE_ATTR) !== undefined) return true
+    if (attrOf(node as Element, DOOP_ATTR.instance) !== undefined) return true
   }
   return false
 }
@@ -557,15 +553,16 @@ export const createComponentFromElement = atomic(function createComponentFromEle
   if (!located) fail(`no element “${input.element}” in frame ${frame.id} — use a data-doop-id from get_frame`)
   const { el } = located
   if (['html', 'head', 'body'].includes(el.tagName)) fail('pick an element inside the page, not the whole document')
-  if (attrOf(el, COMPONENT_ATTR)) fail('that element is already a component’s main')
-  if (attrOf(el, INSTANCE_ATTR)) fail('that element is an instance — detach it first to make a new component from it')
+  if (attrOf(el, DOOP_ATTR.component)) fail('that element is already a component’s main')
+  if (attrOf(el, DOOP_ATTR.instance))
+    fail('that element is an instance — detach it first to make a new component from it')
   if (withinInstance(el)) fail('that element sits inside an instance — edit its main, or detach the instance first')
 
   const def = blankComponent({ name, description: clip(input.description), props, code: input.code, by: actor.name })
   /* one unit: a write that fails leaves no main-less component holding the name */
   const inferred = transaction(() => {
     store.saveComponent(canvasId, def)
-    setAttr(el, COMPONENT_ATTR, def.id)
+    setAttr(el, DOOP_ATTR.component, def.id)
     stampParts(el)
     const bound = input.autoProps !== false && !hasBindings(el) ? inferBindings(el) : []
     const html = splice(frame.html, [{ start: located.start, end: located.end, text: serializeOuter(el) }])
@@ -581,7 +578,7 @@ const clip = (text: string | undefined) => text?.slice(0, MAX_COMPONENT_DESCRIPT
 function hasBindings(el: Element): boolean {
   /* on a <doop-use> it binds nothing, so it is no sign the author named their props */
   if (el.tagName === USE_TAG) return false
-  if (attrOf(el, BIND_ATTR) !== undefined) return true
+  if (attrOf(el, DOOP_ATTR.prop) !== undefined) return true
   return kidsOf(el).some(hasBindings)
 }
 
@@ -597,7 +594,7 @@ function mainFrameDoc(def: ComponentDef, root: string, rawCss: string): string {
 <html>
 <head>
 ${def.head.join('\n')}
-<style ${SOURCE_CSS_ATTR}="${def.id}">
+<style ${DOOP_ATTR.componentSource}="${def.id}">
 ${rawCss}
 </style>
 </head>
@@ -663,7 +660,7 @@ export const createComponentFromHtml = atomic(function createComponentFromHtml(
   store.saveComponent(canvasId, def)
   const root = singleRoot(input.html)
   const inferred = input.autoProps !== false && !hasBindings(root) ? inferBindings(root) : []
-  setAttr(root, COMPONENT_ATTR, def.id)
+  setAttr(root, DOOP_ATTR.component, def.id)
   writeNewMain(canvasId, def, serializeOuter(root), input.css ?? '', actor, input.width, input.height)
   const component = requireComponent(canvasId, def.id)
   /* the component is made: a note that cannot be worked out within budget is left out */
@@ -680,7 +677,7 @@ const MAX_SELECTORS_NAMED = 8
 function reportUnmatchedCss(def: ComponentDef, css: string) {
   const frame = def.mainFrameId ? store.getFrame(def.mainFrameId) : undefined
   const main = frame
-    ? findMarked(frame.html, COMPONENT_ATTR).find((found) => attrOf(found.el, COMPONENT_ATTR) === def.id)
+    ? findMarked(frame.html, DOOP_ATTR.component).find((found) => attrOf(found.el, DOOP_ATTR.component) === def.id)
     : undefined
   if (!frame || !main) return
   const unread = unreadCss(css)
@@ -783,7 +780,7 @@ function propagationOf(canvasId: string, before: ComponentDef, impact: UpdateRes
 function alignedRoot(html: string, def: ComponentDef): Element {
   const root = singleRoot(html)
   alignParts(root, parseTemplateRoot(def.template))
-  setAttr(root, COMPONENT_ATTR, def.id)
+  setAttr(root, DOOP_ATTR.component, def.id)
   return root
 }
 
@@ -835,6 +832,12 @@ export const updateComponent = atomic(function updateComponent(
   }
 
   const nextProps = input.props !== undefined ? validProps(input.props) : undefined
+  const previousRoot = parseTemplateRoot(def.template)
+  /* a whole rewrite only: a find + replace edits the stored template, bindings and all, as asked */
+  const carried =
+    nextRoot && input.find === undefined
+      ? carryBindings(nextRoot, previousRoot, (prop) => !nextProps || nextProps.some((p) => p.name === prop))
+      : []
   const propsChanged = nextProps !== undefined && JSON.stringify(nextProps) !== JSON.stringify(def.props)
   /* this function is one unit (server/journal.ts): a refusal anywhere in it, the work budget
      included, undoes the name, props and revision saved below along with the main's write */
@@ -867,6 +870,15 @@ export const updateComponent = atomic(function updateComponent(
   /* the update has landed: a note that cannot be worked out within budget is left out,
      never turned into a refusal of what is already done */
   if (input.css) optional(() => reportUnmatchedCss(requireComponent(canvasId, def.id), input.css!))
+  optional(() =>
+    reportBindings(requireComponent(canvasId, def.id), {
+      carried,
+      wanted: nextProps
+        ? nextProps.filter((prop) => BOUND_TYPES.has(prop.type)).map((prop) => prop.name)
+        : boundProps(previousRoot),
+      instances: usage.instances,
+    }),
+  )
   actions.logComponent(canvasId, actor, `updated component “${meta.name}”`)
   return {
     component: requireComponent(canvasId, def.id),
@@ -874,6 +886,42 @@ export const updateComponent = atomic(function updateComponent(
     propagation: propagationOf(canvasId, def, impact),
   }
 })
+
+/* the prop types a data-doop-prop fills; an enum lives on the root, a boolean in data-doop-if */
+const BOUND_TYPES = new Set<string>(['text', 'image', 'link'])
+
+const quotedList = (names: readonly string[]) => names.map((name) => `“${name}”`).join(', ')
+
+/**
+ * What a rewrite did to the props its instances fill, said in the result of the call: the bindings
+ * carried over from the old main (`carryBindings`), and the props that are bound to nothing now,
+ * from those `props` lists or, with no `props`, those the old main bound. An unbound prop is dropped
+ * from the definition, so every instance shows the main's own content there; its value stays on the
+ * instances and is shown again once the prop is bound again.
+ */
+function reportBindings(
+  def: ComponentDef,
+  { carried, wanted, instances }: { carried: string[]; wanted: string[]; instances: number },
+) {
+  if (!def.mainFrameId) return
+  if (carried.length) {
+    actions.addComponentIssue(def.mainFrameId, {
+      code: 'binding_carried',
+      message: `the new markup for “${def.name}” left out the data-doop-prop of ${quotedList(carried)}: it was carried over from the old main to the element in the same place, so instances keep their values. get_component shows where it went; write data-doop-prop in the markup to say where a prop goes, or data-doop-prop="" on an element to bind nothing there.`,
+    })
+  }
+  const kept = new Set(def.props.map((prop) => prop.name))
+  const lost = [...new Set(wanted)].filter((name) => !kept.has(name))
+  if (!lost.length) return
+  const one = lost.length === 1
+  const used = instances
+    ? `, so its ${instances === 1 ? '1 instance shows' : `${instances} instances show`} the main's own content in its place`
+    : ''
+  actions.addComponentIssue(def.mainFrameId, {
+    code: 'prop_unbound',
+    message: `“${def.name}” has no ${one ? 'prop' : 'props'} ${quotedList(lost)} after this update: no element of its markup binds ${one ? 'it' : 'them'} with data-doop-prop (data-doop-if only shows or hides an element)${used}. Values instances set are kept and come back once bound again: put data-doop-prop="${lost[0]}" on the element that shows it and update_component again, or leave ${one ? 'it' : 'them'} out of props to drop ${one ? 'it' : 'them'} for good.`,
+  })
+}
 
 /** Put new markup in the main's place, or give the component a new main if it lost it. */
 const leadingTagOf = (markup: string) => /<([a-z][\w-]*)/i.exec(markup)?.[1]?.toLowerCase() ?? 'element'
@@ -889,7 +937,7 @@ function writeMain(
   const frame = def.mainFrameId ? store.getFrame(def.mainFrameId) : undefined
   const rendered = serializeOuter(root)
   const located = frame
-    ? findMarked(frame.html, COMPONENT_ATTR).find((found) => attrOf(found.el, COMPONENT_ATTR) === def.id)
+    ? findMarked(frame.html, DOOP_ATTR.component).find((found) => attrOf(found.el, DOOP_ATTR.component) === def.id)
     : undefined
   if (!frame || !located) {
     writeNewMain(canvasId, def, rendered, css ?? def.rawCss, actor)
@@ -919,17 +967,14 @@ function withHeadTags(html: string, previous: string[], next: string[]): string 
   for (const tag of previous) if (!next.includes(tag)) out = out.replace(tag, '')
   const missing = next.filter((tag) => !out.includes(tag))
   if (!missing.length) return out
-  const head = /<\/head\s*>/i.exec(out)
-  const block = `${missing.join('\n')}\n`
-  return head ? `${out.slice(0, head.index)}${block}${out.slice(head.index)}` : `${block}${out}`
+  return placeInHead(out, `${missing.join('\n')}\n`, 'end')
 }
 
 function withSourceCss(html: string, id: string, css: string): string {
-  const block = `<style ${SOURCE_CSS_ATTR}="${id}">\n${css}\n</style>`
-  const existing = new RegExp(`<style[^>]*\\b${SOURCE_CSS_ATTR}="${id}"[^>]*>[\\s\\S]*?</style>`, 'i')
+  const block = `<style ${DOOP_ATTR.componentSource}="${id}">\n${css}\n</style>`
+  const existing = new RegExp(`<style[^>]*\\b${DOOP_ATTR.componentSource}="${id}"[^>]*>[\\s\\S]*?</style>`, 'i')
   if (existing.test(html)) return html.replace(existing, () => block)
-  const head = /<\/head\s*>/i.exec(html)
-  return head ? `${html.slice(0, head.index)}${block}\n${html.slice(head.index)}` : `${block}\n${html}`
+  return placeInHead(html, `${block}\n`, 'end')
 }
 
 export function restoreComponentVersion(canvasId: string, ref: string, rev: number, actor: Actor): UpdateResult {
@@ -986,7 +1031,7 @@ export const insertInstance = atomic(function insertInstance(
 })
 
 function instanceIds(html: string): string[] {
-  return findMarked(html, INSTANCE_ATTR).flatMap((found) => attrOf(found.el, ELEMENT_ID_ATTR) ?? [])
+  return findMarked(html, DOOP_ATTR.instance).flatMap((found) => attrOf(found.el, DOOP_ATTR.id) ?? [])
 }
 
 function insertAt(html: string, markup: string, target: string | undefined, position: InstancePosition): string {
@@ -1005,16 +1050,9 @@ function insertAt(html: string, markup: string, target: string | undefined, posi
     const at = location.endTag?.startOffset ?? location.endOffset
     return splice(html, [{ start: at, end: at, text: markup }])
   }
-  const bodyClose = /<\/body\s*>/i.exec(html)
-  if (position === 'prepend') {
-    const bodyOpen = /<body\b[^>]*>/i.exec(html)
-    if (bodyOpen) {
-      const at = bodyOpen.index + bodyOpen[0].length
-      return splice(html, [{ start: at, end: at, text: markup }])
-    }
-  }
-  if (bodyClose) return splice(html, [{ start: bodyClose.index, end: bodyClose.index, text: markup }])
-  return html + markup
+  const body = bodySlots(html)
+  const at = (position === 'prepend' ? body.openEnd : undefined) ?? body.close ?? html.length
+  return splice(html, [{ start: at, end: at, text: markup }])
 }
 
 export interface InstanceChange {
@@ -1060,16 +1098,16 @@ export const changeInstances = atomic(function changeInstances(
   let html = frame.html
   /* innermost first, a pass at a time: a change inside an instance is read back by the one around it */
   for (;;) {
-    const found = findAllMarked(html, INSTANCE_ATTR).filter((el) => pending.has(attrOf(el.el, ELEMENT_ID_ATTR) ?? ''))
+    const found = findAllMarked(html, DOOP_ATTR.instance).filter((el) => pending.has(attrOf(el.el, DOOP_ATTR.id) ?? ''))
     if (!found.length) break
     const edits: { start: number; end: number; text: string }[] = []
     const detached: ComponentDef[] = []
     for (const located of innermost(found)) {
-      const id = attrOf(located.el, ELEMENT_ID_ATTR) ?? ''
+      const id = attrOf(located.el, DOOP_ATTR.id) ?? ''
       const change = pending.get(id)!
       pending.delete(id)
       seen.add(id)
-      const def = ctx.find(attrOf(located.el, INSTANCE_ATTR)!)
+      const def = ctx.find(attrOf(located.el, DOOP_ATTR.instance)!)
       if (change.detach) {
         if (def) detached.push(def)
         edits.push({ start: located.start, end: located.end, text: detachedMarkup(located.el, def) })
@@ -1080,14 +1118,14 @@ export const changeInstances = atomic(function changeInstances(
         fail(
           `“${def.name}” was deleted, so this instance no longer follows anything and cannot take props or overrides. Restore the component (restore_component), or detach the instance and edit it as plain markup.`,
         )
-      const state = readInstance(located.el, ctx.atRev(def.id, Number(attrOf(located.el, REV_ATTR))) ?? def, ctx)
+      const state = readInstance(located.el, ctx.atRev(def.id, Number(attrOf(located.el, DOOP_ATTR.rev))) ?? def, ctx)
       if (!state) continue
       validateProps(def, change.props)
       const rendered = renderInstance(def, def, applyChange(state.overrides, change), id, { ctx, stack: [] })
       if (!rendered) continue
       /* below another instance, this root is that instance's part */
-      const part = attrOf(located.el, PART_ATTR)
-      if (part) setAttr(rendered, PART_ATTR, part)
+      const part = attrOf(located.el, DOOP_ATTR.part)
+      if (part) setAttr(rendered, DOOP_ATTR.part, part)
       edits.push({ start: located.start, end: located.end, text: serializeOuter(rendered) })
     }
     html = detached.reduce(withDetachedCss, splice(html, edits))
@@ -1103,7 +1141,7 @@ function detachAll(html: string, def: ComponentDef): { html: string; count: numb
   let next = html
   let count = 0
   for (;;) {
-    const found = findAllMarked(next, INSTANCE_ATTR).filter((el) => attrOf(el.el, INSTANCE_ATTR) === def.id)
+    const found = findAllMarked(next, DOOP_ATTR.instance).filter((el) => attrOf(el.el, DOOP_ATTR.instance) === def.id)
     if (!found.length) return { html: count ? withDetachedCss(next, def) : next, count }
     const batch = innermost(found)
     count += batch.length
@@ -1191,7 +1229,7 @@ export const restoreComponent = atomic(function restoreComponent(
     )
   }
   checkCapacity(canvasId)
-  const marker = `${COMPONENT_ATTR}="${def.id}"`
+  const marker = `${DOOP_ATTR.component}="${def.id}"`
   const remembered = def.mainFrameId ? store.getFrame(def.mainFrameId) : undefined
   const home = [remembered, ...canvas.frames].find((frame) => frame?.html.includes(marker))
   const { status: _status, deletedAt: _deletedAt, deletedBy: _deletedBy, ...kept } = def
@@ -1321,7 +1359,7 @@ function collectShapes(canvas: Canvas): { shapes: Map<string, Occurrence[]>; siz
     const stack: Tree.ChildNode[] = [...doc.childNodes]
     for (let node = stack.pop(); node; node = stack.pop()) {
       if (!isElement(node)) continue
-      if (attrOf(node, INSTANCE_ATTR) !== undefined || attrOf(node, COMPONENT_ATTR) !== undefined) continue
+      if (attrOf(node, DOOP_ATTR.instance) !== undefined || attrOf(node, DOOP_ATTR.component) !== undefined) continue
       if (node.tagName === 'svg' || node.tagName === 'head' || node.tagName === 'style' || node.tagName === 'script')
         continue
       stack.push(...node.childNodes)
@@ -1558,7 +1596,7 @@ function importDependencies(
   if (!root) fail(`component “${origin.name}” has no markup`)
   store.saveComponent(targetCanvasId, { ...def, head: origin.head })
   progress.pending.push(`“${def.name}” imported`)
-  setAttr(root, COMPONENT_ATTR, def.id)
+  setAttr(root, DOOP_ATTR.component, def.id)
   writeNewMain(
     targetCanvasId,
     { ...def, head: origin.head },

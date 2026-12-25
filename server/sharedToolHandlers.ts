@@ -1,10 +1,23 @@
 import type { z } from 'zod'
 import * as actions from './actions.ts'
 import type { SharedToolName, TOOL_SHAPES } from './agentToolShapes.ts'
-import { captureFeature } from './featureEvents.ts'
-import { type Surface } from './inlineData.ts'
+import { canvasOverview } from './canvasOverview.ts'
+import { runCanvasWrite } from './canvasWrites.ts'
+import { captureFeature, captureTokenResults } from './featureEvents.ts'
+import type { Surface } from './inlineData.ts'
 import { addPage, pageList, savePages } from './pageTools.ts'
 import { prototypeReport, prototypeUrl, setPrototypeStart } from './prototypeTools.ts'
+import { store } from './store.ts'
+import { agentKeyOf } from '../shared/agentIdentity.ts'
+import type { CanvasRole } from '../shared/canvasRole.ts'
+import {
+  describeTokens,
+  tokensCss,
+  tokensMarkdown,
+  tokensNamed,
+  tokensTailwind,
+  type TokenResult,
+} from '../shared/designTokens.ts'
 import { samePages } from '../shared/pages.ts'
 import type { Actor, Canvas } from '../shared/types.ts'
 
@@ -16,20 +29,25 @@ import type { Actor, Canvas } from '../shared/types.ts'
  * (agentToolShapes.ts) on both. Tools that stream, render or keep run state of their own keep a handler per surface.
  */
 
-export interface SharedToolContext {
+interface SharedToolContext {
   canvas: Canvas
   actor: Actor
   /** the account the agent works for, whose feature events these are */
   userId: string | undefined
   surface: Surface
+  /** the canvas is read for reference while the agent designs on another (a Doop Agent run reading past its own) */
+  reference?: boolean
 }
 
-export type SharedToolOutcome =
+type SharedToolOutcome =
   | {
       ok: true
-      data: Record<string, unknown>
-      /** the call changed how the canvas is organised (its name, its pages): a run that did only this delivered work */
+      /** JSON, or text a tool answers in a format of its own (get_tokens as CSS) */
+      data: string | Record<string, unknown>
+      /** What a run that made the call delivered (server/resident.ts `deliveredWork`): the call changed how the canvas
+       *  is organised (its name, its pages), or wrote this many tokens. */
       arranged?: boolean
+      tokenWrites?: number
     }
   | { ok: false; error: string }
 
@@ -37,8 +55,13 @@ type SharedToolInput<Name extends SharedToolName> = z.output<z.ZodObject<(typeof
 
 interface SharedToolHandler<Name extends SharedToolName> {
   /** what the account needs on the canvas: a read needs only to view it */
-  access: 'view' | 'edit'
-  run(input: SharedToolInput<Name>, context: SharedToolContext): SharedToolOutcome
+  access: CanvasRole
+  run(input: SharedToolInput<Name>, context: SharedToolContext): SharedToolOutcome | Promise<SharedToolOutcome>
+}
+
+/** The token writes that took: a run that made one delivered work. */
+export function tokenWritesIn(results: readonly TokenResult[]): number {
+  return results.filter((r) => r.result !== 'error').length
 }
 
 /** A frame id given to clear: null, or the empty string the Doop Agent cleared with before it took null. */
@@ -87,12 +110,141 @@ const HANDLERS: { [Name in SharedToolName]?: SharedToolHandler<Name> } = {
       return { ok: true, data: { ok: true, pages: result.pages, prototype_url: prototypeUrl(canvas.id) } }
     },
   },
+  set_status: {
+    access: 'edit',
+    run({ status }, { canvas, actor }) {
+      actions.setAgentStatus(canvas.id, actor, status)
+      return { ok: true, data: { ok: true, status: status.trim() || null } }
+    },
+  },
+  set_guidelines: {
+    access: 'edit',
+    run({ name, markdown, title }, { canvas, actor }) {
+      try {
+        const doc = actions.setGuideline(canvas.id, name, markdown, actor, undefined, title)
+        if (doc === undefined) return { ok: false, error: `canvas ${canvas.id} not found` }
+        /* it wrote them, so it has read them: only MCP's nudge to read the guidelines first looks (server/mcp.ts) */
+        actions.markGuidelinesSeen(canvas.id, agentKeyOf(actor))
+        return {
+          ok: true,
+          data: doc
+            ? { ok: true, name: doc.name, title: actions.guidelineTitle(doc), bytes: doc.markdown.length }
+            : { ok: true, deleted: true },
+        }
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : 'invalid guideline doc' }
+      }
+    },
+  },
+  get_canvas: {
+    access: 'view',
+    async run(input, { canvas, surface, reference }) {
+      const overview = await canvasOverview(canvas, input, surface, { reference })
+      return overview.ok ? { ok: true, data: overview.data } : overview
+    },
+  },
+  get_tokens: {
+    access: 'view',
+    run({ types, name_pattern, format }, { canvas }) {
+      let tokens = store.getTokens(canvas.id)
+      const themes = store.getTokenThemes(canvas.id)
+      if (types?.length) tokens = tokens.filter((t) => types.includes(t.type))
+      if (name_pattern) tokens = tokensNamed(tokens, name_pattern)
+      if (!tokens.length)
+        return {
+          ok: true,
+          data: {
+            tokens: [],
+            note: 'No design tokens match. Add some with create_tokens when a brief names a palette, spacing scale or type ramp, and use them as var(--name).',
+          },
+        }
+      if (format === 'css') return { ok: true, data: tokensCss(tokens, themes) }
+      if (format === 'tailwind') return { ok: true, data: tokensTailwind(tokens, themes) }
+      if (format === 'markdown') return { ok: true, data: tokensMarkdown(tokens, themes) }
+      return { ok: true, data: { tokens: describeTokens(tokens), ...(themes.length ? { themes } : {}) } }
+    },
+  },
+  create_tokens: {
+    access: 'edit',
+    async run({ tokens }, { canvas, actor, userId, surface }) {
+      const written = await runCanvasWrite(canvas.id, { type: 'create-tokens', tokens, actor })
+      if (!written) return { ok: false, error: `canvas ${canvas.id} not found` }
+      captureTokenResults(userId, canvas.id, surface, written.results)
+      return { ok: true, data: { results: written.results }, tokenWrites: tokenWritesIn(written.results) }
+    },
+  },
+  set_tokens: {
+    access: 'edit',
+    async run({ tokens }, { canvas, actor, userId, surface }) {
+      const edits = tokens.map(({ new_name, ...rest }) => ({
+        ...rest,
+        ...(new_name !== undefined ? { newName: new_name } : {}),
+      }))
+      const written = await runCanvasWrite(canvas.id, { type: 'set-tokens', edits, actor })
+      if (!written) return { ok: false, error: `canvas ${canvas.id} not found` }
+      captureTokenResults(userId, canvas.id, surface, written.results)
+      return { ok: true, data: { results: written.results }, tokenWrites: tokenWritesIn(written.results) }
+    },
+  },
+  set_token_themes: {
+    access: 'edit',
+    async run({ themes, renames }, { canvas, actor, userId, surface }) {
+      try {
+        const set = await runCanvasWrite(canvas.id, { type: 'set-token-themes', themes, renames, actor })
+        if (!set) return { ok: false, error: `canvas ${canvas.id} not found` }
+        captureFeature(userId, 'token_themes_set', surface, { canvas_id: canvas.id, theme_count: set.themes.length })
+        return { ok: true, data: { ok: true, themes: set.themes }, tokenWrites: 1 }
+      } catch (e) {
+        /* only a refusal of the list; anything else fails the tool call, its writes undone */
+        if (e instanceof actions.TokenThemesError) return { ok: false, error: e.message }
+        throw e
+      }
+    },
+  },
+  resolve_comment: {
+    access: 'comment',
+    async run({ comment_id }, { canvas, actor }) {
+      const missing = { ok: false, error: `no comment with id ${comment_id} on this canvas` } as const
+      const found = await actions.findComment(comment_id)
+      if (!found || found.canvasId !== canvas.id) return missing
+      const alreadyResolved = found.resolvedAt !== undefined
+      const resolved = await actions.resolveComment(comment_id, actor.name)
+      if (!resolved) return missing
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          id: resolved.id,
+          alreadyResolved,
+          resolvedBy: resolved.resolvedBy,
+          resolvedAt: resolved.resolvedAt ? new Date(resolved.resolvedAt).toISOString() : undefined,
+        },
+      }
+    },
+  },
+  save_decision: {
+    access: 'edit',
+    run({ decision }, { canvas, actor }) {
+      try {
+        const saved = actions.recordChatDecision(canvas.id, decision, actor)
+        if (saved === undefined) return { ok: false, error: `no canvas with id ${canvas.id}` }
+        return {
+          ok: true,
+          data: saved
+            ? { ok: true, note: 'Saved to the canvas Memory. Recurring preferences become suggested style rules.' }
+            : { ok: true, note: 'Already in Memory — this exact decision was recorded before.' },
+        }
+      } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : 'invalid decision' }
+      }
+    },
+  },
 }
 
 /** A handler with its input type erased: the surface checked the input against the tool's shape before calling. */
 type CheckedHandler = {
-  access: 'view' | 'edit'
-  run(input: Record<string, unknown>, context: SharedToolContext): SharedToolOutcome
+  access: CanvasRole
+  run(input: Record<string, unknown>, context: SharedToolContext): SharedToolOutcome | Promise<SharedToolOutcome>
 }
 
 /** The shared handler of a tool, if it has one. */

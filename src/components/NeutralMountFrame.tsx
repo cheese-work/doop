@@ -26,7 +26,6 @@ import {
   setMountOffStage,
   setMountViewportCrop,
   updateMountInlineTextEdit,
-  type MountBadge,
   type MountBounds,
   type MountInlineEdit,
   type MountNode,
@@ -43,13 +42,21 @@ import {
   probePreview,
   withBuildId,
 } from '../lib/mountBuild'
-import { getMountSnapshotUrl, markMountMissing, mountRevOf, setMountSnapshot } from '../lib/mountKeepAlive'
-import { MAX_MOUNT_IFRAMES } from '../lib/frameCulling'
+import {
+  getMountSnapshotUrl,
+  markMountMissing,
+  mountRevOf,
+  setMountSnapshot,
+  type MountMissing,
+} from '../lib/mountKeepAlive'
+import { MAX_LIVE_MOUNTS } from '../lib/frameCulling'
 import { cn } from '@/lib/utils'
 import { useT } from '../lib/i18n'
+import { authClient } from '../lib/auth'
 import { MOUNT_LOADING, mountLoadPhase, type MountLoadPhase } from '../lib/mountLoading'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
+import { useMountDprReload } from './useMountDprReload'
 
 /* the canvas's selection blue, shared with the frame's own hover and selection outlines */
 const SELECT_BLUE = '#3c82f6'
@@ -744,39 +751,74 @@ function MountLoading({
   )
 }
 
-/** Shown in place of the iframe when the host has no build for the mount, so the canvas never shows raw `{"error":"not_found"}`. */
-function MountNotPublished({ url }: { url: string }) {
+/** A refused preview (RC-445): a guest gets the sign-in form, a lapsed session a reload that asks for it. */
+export function MountSignIn() {
+  const t = useT()
+  return (
+    <Button
+      size="sm"
+      className="pointer-events-auto mt-1"
+      /* a press on Sign in is not a press on the frame: it neither selects nor starts a drag */
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation()
+        void authClient.getSession().then(({ data }) => {
+          if (data) location.reload()
+          else useStore.getState().setSignInRequired(true)
+        })
+      }}
+    >
+      {t('auth.signIn')}
+    </Button>
+  )
+}
+
+type PreviewError = Extract<MountMissing, 'unpublished' | 'signin' | 'timeout'>
+
+/** Shown in place of the iframe when the preview is an error, so the canvas never shows raw `{"error":"not_found"}`. */
+function MountPreviewError({ url, why }: { url: string; why: PreviewError }) {
+  const t = useT()
+  const target = describeMount(url)
   return (
     <div
       data-testid="mount-not-published"
       role="alert"
       className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-sub p-4 text-center text-caption text-ink-soft"
     >
-      <p className="font-medium text-ink">Preview not published yet for {describeMount(url)}</p>
-      <p>Check the CI build, or choose another published screen.</p>
+      <p className="font-medium text-ink">
+        {why === 'signin'
+          ? t('preview.signInToSee')
+          : why === 'unpublished'
+            ? t('preview.notPublished', { target })
+            : t('preview.notLoaded', { target })}
+      </p>
+      {why === 'signin' ? <MountSignIn /> : <p>{t('preview.notPublishedHint')}</p>}
     </div>
   )
 }
 
 /**
- * Whether the preview itself is an error (CHE-13350): its url is asked once per frame url and build revision (a 404/410
- * of any type, or a JSON/plain-text body), and the iframe's load reports a JSON/plain-text document too (`latch`). The
- * latch is keyed by url and revision, so a manual refresh or a new build tries the frame again; while it holds the
- * preview is asked every poll interval and the latch clears once it answers a page. `meta.json` plays no part: a legacy
- * HTML-only mount has none and still works. An unreachable host never latches.
+ * Whether the preview itself is an error (CHE-13350): its url is asked once per frame url and build revision (a 401/403,
+ * a 404/410 of any type, or a JSON/plain-text body), and the iframe's load reports a JSON/plain-text document too
+ * (`latch`; it has no status, so it reads "did not load" until the probe says why). The latch is keyed by url and
+ * revision, so a manual refresh or a new build tries the frame again; while it holds the preview is asked every poll
+ * interval and the latch clears once it answers a page. `meta.json` plays no part: a legacy HTML-only mount has none and
+ * still works. An unreachable host never latches.
  */
 function usePreviewError(url: string, rev: string, buildId: string | null, enabled: boolean) {
   const key = `${url}|${rev}`
-  const [latched, setLatched] = useState<string | null>(null)
-  const failed = latched === key
+  const [latched, setLatched] = useState<{ key: string; why: PreviewError } | null>(null)
+  const why = latched?.key === key ? latched.why : null
+  const failed = why !== null
   useEffect(() => {
     if (!enabled) return
     const ctl = new AbortController()
     const ask = () =>
       void probePreview(withBuildId(url, buildId), fetch, ctl.signal).then((state) => {
-        if (ctl.signal.aborted) return
-        if (state === 'missing') setLatched(key)
-        else if (state === 'serves') setLatched((cur) => (cur === key ? null : cur))
+        if (ctl.signal.aborted || state === 'unknown') return
+        if (state === 'serves') return setLatched((cur) => (cur?.key === key ? null : cur))
+        const next = state === 'auth' ? 'signin' : 'unpublished'
+        setLatched((cur) => (cur?.key === key && cur.why === next ? cur : { key, why: next }))
       })
     ask()
     const timer = failed ? window.setInterval(ask, MOUNT_BUILD_POLL_MS) : 0
@@ -785,7 +827,7 @@ function usePreviewError(url: string, rev: string, buildId: string | null, enabl
       window.clearInterval(timer)
     }
   }, [enabled, key, url, buildId, failed])
-  return { failed, latch: () => setLatched(key) }
+  return { why, latch: () => setLatched((cur) => (cur?.key === key ? cur : { key, why: 'timeout' })) }
 }
 
 /** Keep the store's mount entry in step with the frame's HTML: created synchronously in layout so fast cached iframes never drop mount:ready/mount:tree on canvas switch. */
@@ -805,8 +847,8 @@ export function useMountDetection(frameId: string, html: string): string | null 
   return url
 }
 
-/** Every mount culling keeps (frameCulling: live, picture boots, focus), so none is left without its live page */
-export const MAX_DESKTOP_LIVE_MOUNTS = MAX_MOUNT_IFRAMES
+/** The same budget culling gives out, so hidden frames and other pages' kept pages count against it too (RC-301) */
+export const MAX_DESKTOP_LIVE_MOUNTS = MAX_LIVE_MOUNTS
 const desktopLiveSlots = new Map<string, number>()
 const desktopLiveListeners = new Set<() => void>()
 let desktopLiveSeq = 0
@@ -862,11 +904,13 @@ export function acquireDesktopLiveSlot(
     if (changed) notifyDesktopLiveSlots()
     return true
   }
+  /* the focused frame's page is never the one let go */
+  const focusedKey = `${useStore.getState().selectedId}|`
   while (allowEvict && desktopLiveSlots.size >= MAX_DESKTOP_LIVE_MOUNTS) {
     let oldestKey: string | null = null
     let oldestSeq = Infinity
     for (const [k, seq] of desktopLiveSlots) {
-      if (pinnedKeys?.has(k)) continue
+      if (pinnedKeys?.has(k) || k.startsWith(focusedKey)) continue
       if (seq < oldestSeq) {
         oldestSeq = seq
         oldestKey = k
@@ -1372,8 +1416,9 @@ export function NeutralMountFrame({
   }, [register, selected, selectedNodeId, keepLiveIframe, ready, interact, frameId])
   const iframeElRef = useRef<HTMLIFrameElement | null>(null)
   useMountBuildRefresh(frameId, url, register, iframeElRef)
+  useMountDprReload(frameId, url, register, iframeElRef)
   /* the iframe loaded a JSON/plain-text error body instead of a page: show the card, never that body */
-  const { failed: notPublished, latch: latchPreviewError } = usePreviewError(
+  const { why: previewError, latch: latchPreviewError } = usePreviewError(
     url,
     rev,
     buildId,
@@ -1381,8 +1426,8 @@ export function NeutralMountFrame({
   )
   /* RC-290: a frame with no build says so wherever it is culled, and culling stops booting it for a picture */
   useEffect(() => {
-    if (register && notPublished) markMountMissing(frameId, 'unpublished')
-  }, [register, notPublished, frameId])
+    if (register && previewError) markMountMissing(frameId, previewError)
+  }, [register, previewError, frameId])
   const markTimeout = useCallback(() => markMountMissing(frameId, 'timeout'), [frameId])
   const ref = useCallback(
     (el: HTMLIFrameElement | null) => {
@@ -1524,7 +1569,7 @@ export function NeutralMountFrame({
             style={{ width, height }}
           />
         )}
-        {keepLiveIframe && !notPublished && (
+        {keepLiveIframe && !previewError && (
           <div
             data-testid="mount-crop-wrapper"
             style={
@@ -1607,8 +1652,8 @@ export function NeutralMountFrame({
             }}
           />
         ))}
-      {notPublished && <MountNotPublished url={url} />}
-      {register && !backdropUrl && !notPublished && (
+      {previewError && <MountPreviewError url={url} why={previewError} />}
+      {register && !backdropUrl && !previewError && (
         <MountLoading
           ready={ready}
           running={keepLiveIframe}
@@ -1623,31 +1668,6 @@ export function NeutralMountFrame({
       )}
     </>
   )
-}
-
-/** The mount's badge icon: sanitized path data drawn as inline SVG, with its label as the tooltip. */
-export function MountBadgeIcon({ badge, size = 12 }: { badge: MountBadge; size?: number }) {
-  return (
-    <span
-      data-testid="mount-badge"
-      title={badge.label}
-      aria-label={badge.label}
-      role="img"
-      className="inline-flex shrink-0 items-center text-ink-faint"
-    >
-      <svg width={size} height={size} viewBox={badge.viewBox} aria-hidden="true">
-        {badge.paths.map((p, i) => (
-          <path key={i} d={p.d} fill={p.fill ?? 'currentColor'} stroke={p.stroke ?? 'none'} />
-        ))}
-      </svg>
-    </span>
-  )
-}
-
-/** The badge of a mounted frame, or nothing. */
-export function MountFrameBadge({ frameId, size }: { frameId: string; size?: number }) {
-  const badge = useStore((s) => s.mountFrames[frameId]?.badge ?? null)
-  return badge ? <MountBadgeIcon badge={badge} size={size} /> : null
 }
 
 export { MountControlBar } from './MountControlBar'

@@ -6,7 +6,7 @@ import { timeAgo } from '../lib/time'
 import { BranchIcon, ClockIcon, CommitIcon, GithubIcon } from './ui/icons'
 
 /** How often an open canvas re-reads its bound branch head (RC-282). */
-export const BINDING_POLL_MS = 60_000
+const BINDING_POLL_MS = 60_000
 
 /** The server's read error as words that name the problem and the retry: an
  *  outage (5xx) apart from a refusal (a missing branch, a revoked token). */

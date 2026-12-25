@@ -67,6 +67,16 @@ function newCanvas(name = 'Canvas') {
   return store.createCanvas(name, OWNER)
 }
 
+/** The preview renders as if its sheet laid out at `size` (its own floor by default),
+ *  each side capped as the real render caps it, and with what the tool chose for that size. */
+function laidOutAt(size?: { width: number; height: number }) {
+  return vi.spyOn(screenshot, 'renderGrown').mockImplementation(async (frame, maxSide, choose) => {
+    const laidOut = size ?? { width: frame.width, height: frame.height }
+    const grown = { ...frame, width: Math.min(laidOut.width, maxSide), height: Math.min(laidOut.height, maxSide) }
+    return { image: Buffer.from('image'), frame: grown, laidOut, choice: choose(grown) }
+  })
+}
+
 async function button(canvasId: string) {
   const { data } = await call('create_component', {
     canvas_id: canvasId,
@@ -148,7 +158,7 @@ describe('an agent working with components', () => {
     expect(comparison.html.match(/data-size="sm"/g)).toHaveLength(2)
 
     expect(() => render({ tone: ['solid', 'neon'] })).toThrow('its values: solid, ghost')
-    const capture = vi.spyOn(screenshot, 'renderFrame').mockResolvedValue(Buffer.from('image'))
+    const capture = laidOutAt()
     const preview = await call('get_component_preview', {
       canvas_id: canvas.id,
       component: 'Button',
@@ -181,7 +191,7 @@ describe('an agent working with components', () => {
         runState,
       )
 
-    const capture = vi.spyOn(screenshot, 'renderFrame').mockResolvedValue(Buffer.from('image'))
+    const capture = laidOutAt()
     const comparison = await shoot({ props: { tone: ['ghost', 'solid'] } })
     expect(comparison.is_error).toBeUndefined()
     expect(String(comparison.content)).toContain('cannot view images')
@@ -199,6 +209,80 @@ describe('an agent working with components', () => {
     expect(image.content).toMatchObject([{ type: 'image' }])
     expect(capture.mock.calls[0]?.[0].html).toContain('tone=ghost</figcaption>')
   })
+
+  it('takes the resident’s picture of a preview by the size it lays out at', async () => {
+    const canvas = newCanvas()
+    await button(canvas.id)
+    const runState = newRunState()
+    runState.vision = true
+    /* a hero laid out at 2400×9000: big enough for a JPEG, and taller than the resident looks */
+    laidOutAt({ width: 2400, height: 9000 })
+    const shot = await execTool(
+      { type: 'tool_use', id: 't1', name: 'screenshot_component', input: { component: 'Button' } },
+      canvas.id,
+      resolveActor({ name: roleName(DEFAULT_ROLE_ID), kind: 'agent' }),
+      runState,
+    )
+    expect(shot.content).toMatchObject([
+      { type: 'image', source: { media_type: 'image/jpeg' } },
+      { type: 'text', text: 'Note: This preview is 2400×9000px; the image shows only its top-left 2400×4000px.' },
+    ])
+  })
+
+  it.skipIf(!screenshot.findBrowserPath())(
+    'shows a component bigger than a preview cell whole, and lays a fluid one out at the sheet’s width',
+    async () => {
+      const canvas = newCanvas()
+      /* the rendered sheet's size, from the PNG's IHDR, and what the tool says beside it */
+      const shotOf = async (name: string, html: string, css: string) => {
+        await call('create_component', { canvas_id: canvas.id, name, html, css })
+        const response = (await client.callTool({
+          name: 'get_component_preview',
+          arguments: { ...AGENT, canvas_id: canvas.id, component: name },
+        })) as { content: { type: string; data?: string; text?: string }[] }
+        const png = Buffer.from(response.content.find((block) => block.type === 'image')?.data ?? '', 'base64')
+        const text = response.content.find((block) => block.type === 'text')?.text ?? ''
+        return { size: { width: png.readUInt32BE(16), height: png.readUInt32BE(20) }, text }
+      }
+      const sheetOf = async (name: string, html: string, css: string) => (await shotOf(name, html, css)).size
+      /* a slide-sized card whose root takes the height of what it is in, as agents write
+         them: its 512px and the cell's 20px around it, where a 170px cell cut it off below its top */
+      expect(
+        await sheetOf(
+          'Stat Card',
+          '<div class="stat"><div class="stat-value">3,312</div></div>',
+          '.stat{box-sizing:border-box;height:100%;padding:56px;overflow:hidden;background:#111}.stat-value{width:480px;height:400px}',
+        ),
+      ).toEqual({ width: 720, height: 552 })
+      /* a banner of a fixed 4000px widens the sheet, where 720px showed only its middle */
+      expect(
+        await sheetOf(
+          'Banner',
+          '<div class="banner">Launch week</div>',
+          '.banner{width:4000px;height:1000px;background:#111}',
+        ),
+      ).toEqual({ width: 4040, height: 1040 })
+      /* past the most an image model takes, the image stops there and says so */
+      const ribbon = await shotOf(
+        'Ribbon',
+        '<div class="ribbon"></div>',
+        '.ribbon{width:9000px;height:200px;background:#111}',
+      )
+      expect(ribbon.size).toEqual({ width: 7000, height: 240 })
+      expect(ribbon.text).toContain('This preview is 9040×240px; the image shows only its top-left 7000×240px.')
+      /* long copy still wraps at the sheet's width rather than running out on one line */
+      expect(
+        (
+          await sheetOf(
+            'Note',
+            `<p class="note">${'Doop is on it. '.repeat(80)}</p>`,
+            '.note{margin:0;font:16px/1.5 sans-serif}',
+          )
+        ).width,
+      ).toBe(720)
+    },
+    30_000,
+  )
 
   it('reads a screen back in short form, at a fraction of the size, and can edit it', async () => {
     const canvas = newCanvas()
@@ -937,5 +1021,146 @@ describe('setting up a component system in one call', () => {
     const refused = await kit(canvas.id, many)
     expect(refused.isError).toBe(true)
     expect(activeComponents(store.getCanvas(canvas.id)!.components)).toEqual([])
+  })
+})
+
+describe('rewriting a main', () => {
+  const PROPS = [
+    { name: 'label', type: 'text' },
+    { name: 'tone', type: 'enum', options: ['solid', 'ghost'] },
+  ]
+  const CARET = '<svg class="caret" data-doop-if="caret" viewBox="0 0 8 8"><path d="M0 2l4 4 4-4"></path></svg>'
+
+  async function kitButton(canvasId: string) {
+    const made = await call('create_components', {
+      canvas_id: canvasId,
+      components: [
+        { name: 'Button', html: '<button class="btn"><span class="label">Back up now</span></button>', props: PROPS },
+      ],
+    })
+    expect(made.data.results[0].component.signature).toContain('label')
+    return made
+  }
+
+  /* an agent session: the label create_components inferred and bound was gone after an update that
+     resent the markup with a caret added and listed label in props, and nothing said so */
+  it('keeps a bound prop when the new markup leaves the binding out', async () => {
+    const canvas = newCanvas()
+    await kitButton(canvas.id)
+    const frameId = await framed(canvas.id, '<doop-use component="Button" label="Restore"></doop-use>')
+    expect(renderedHtml(frameId)).toContain('>Restore<')
+
+    const updated = await call('update_component', {
+      canvas_id: canvas.id,
+      component: 'Button',
+      html: `<button class="btn"><span class="label">Back up now</span>${CARET}</button>`,
+      props: [...PROPS, { name: 'caret', type: 'boolean' }],
+    })
+    expect(updated.isError).toBe(false)
+    expect(updated.data.component.signature).toContain('label')
+    expect(updated.data.component.signature).toContain('caret')
+    expect(findComponent(canvas.id, 'Button')!.template).toMatch(/<span class="label"[^>]*data-doop-prop="label"/)
+    expect(renderedHtml(frameId)).toContain('>Restore<')
+    expect(updated.text).toContain('left out the data-doop-prop of “label”: it was carried over from the old main')
+    expect(updated.text).not.toContain('has no prop')
+  })
+
+  it('carries a prop bound on several elements back onto every one of them', async () => {
+    const canvas = newCanvas()
+    await call('create_components', {
+      canvas_id: canvas.id,
+      components: [
+        {
+          name: 'Button',
+          html: '<button class="btn" data-doop-prop="aria-label:label"><span class="label" data-doop-prop="label">Back up now</span></button>',
+          props: PROPS,
+        },
+      ],
+    })
+    const frameId = await framed(canvas.id, '<doop-use component="Button" label="Restore"></doop-use>')
+    expect(renderedHtml(frameId)).toContain('aria-label="Restore"')
+
+    const updated = await call('update_component', {
+      canvas_id: canvas.id,
+      component: 'Button',
+      html: `<button class="btn"><span class="label">Back up now</span>${CARET}</button>`,
+      props: [...PROPS, { name: 'caret', type: 'boolean' }],
+    })
+    expect(updated.isError).toBe(false)
+    const template = findComponent(canvas.id, 'Button')!.template
+    expect(template).toMatch(/<button class="btn"[^>]*data-doop-prop="aria-label:label"/)
+    expect(template).toMatch(/<span class="label"[^>]*data-doop-prop="label"/)
+    expect(renderedHtml(frameId)).toContain('aria-label="Restore"')
+    expect(renderedHtml(frameId)).toContain('>Restore<')
+    expect(updated.text.match(/left out the data-doop-prop of “label”/g)).toHaveLength(1)
+  })
+
+  it('names a prop the new markup binds nowhere, and its instances get their values back once it is bound', async () => {
+    const canvas = newCanvas()
+    await kitButton(canvas.id)
+    const frameId = await framed(canvas.id, '<doop-use component="Button" label="Restore"></doop-use>')
+    /* the label moved into a new wrapper: nothing lines up with the old span */
+    const moved = await call('update_component', {
+      canvas_id: canvas.id,
+      component: 'Button',
+      html: `<button class="btn"><div class="row"><span class="label">Back up now</span>${CARET}</div></button>`,
+      props: [...PROPS, { name: 'caret', type: 'boolean' }],
+    })
+    expect(moved.isError).toBe(false)
+    expect(moved.data.component.signature).not.toContain('label')
+    expect(moved.text).toContain('“Button” has no prop “label” after this update')
+    expect(moved.text).toContain('its 1 instance shows the main')
+    expect(moved.text).toContain('data-doop-prop="label"')
+    /* not shown, but kept on the instance */
+    expect(renderedHtml(frameId)).not.toContain('>Restore<')
+    expect(renderedHtml(frameId)).toContain('{&quot;label&quot;:&quot;Restore&quot;}')
+
+    const bound = await call('update_component', {
+      canvas_id: canvas.id,
+      component: 'Button',
+      html: `<button class="btn"><div class="row"><span class="label" data-doop-prop="label">Back up now</span>${CARET}</div></button>`,
+    })
+    expect(bound.data.component.signature).toContain('label')
+    expect(bound.text).not.toContain('has no prop')
+    expect(renderedHtml(frameId)).toContain('>Restore<')
+  })
+
+  it('drops a binding when asked: props leaving it out, or data-doop-prop="" on the element', async () => {
+    const canvas = newCanvas()
+    await kitButton(canvas.id)
+    const empty = await call('update_component', {
+      canvas_id: canvas.id,
+      component: 'Button',
+      html: '<button class="btn"><span class="label" data-doop-prop="">Back up now</span></button>',
+    })
+    expect(empty.data.component.signature).not.toContain('label')
+    expect(empty.text).not.toContain('carried over')
+
+    const other = newCanvas('Other')
+    await kitButton(other.id)
+    const dropped = await call('update_component', {
+      canvas_id: other.id,
+      component: 'Button',
+      html: `<button class="btn"><span class="label">Back up now</span>${CARET}</button>`,
+      props: [PROPS[1], { name: 'caret', type: 'boolean' }],
+    })
+    expect(dropped.data.component.signature).not.toContain('label')
+    expect(dropped.text).not.toContain('carried over')
+    expect(dropped.text).not.toContain('has no prop')
+  })
+
+  it('leaves a find + replace that removes a binding as written', async () => {
+    const canvas = newCanvas()
+    await kitButton(canvas.id)
+    const replaced = await call('update_component', {
+      canvas_id: canvas.id,
+      component: 'Button',
+      find: ' data-doop-prop="label"',
+      replace: '',
+    })
+    expect(replaced.isError).toBe(false)
+    expect(replaced.data.component.signature).not.toContain('label')
+    expect(replaced.text).not.toContain('carried over')
+    expect(replaced.text).toContain('“Button” has no prop “label” after this update')
   })
 })

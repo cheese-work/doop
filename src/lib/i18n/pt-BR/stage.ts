@@ -34,6 +34,7 @@ export const stage: Catalog['stage'] = {
   makeCurve: 'Tornar curva',
   deletePoint: 'Excluir ponto',
   done: 'Concluir',
+  copyOrigin: 'Cópia na origem',
   movingDrawing: 'Movendo desenho',
   resize: 'Redimensionar',
   resizeWidth: 'Redimensionar largura',

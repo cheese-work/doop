@@ -31,7 +31,7 @@ export interface InlineData {
 }
 
 /** What a block of base64 outside a data: URI is listed as: it names no type of its own. */
-export const EMBEDDED = 'embedded/base64'
+const EMBEDDED = 'embedded/base64'
 
 /** A run of base64 characters this long, with nothing else in it, is data and not markup,
  *  code or a URL: 4,096 characters is 3 KB of bytes, where the longest thing a design writes

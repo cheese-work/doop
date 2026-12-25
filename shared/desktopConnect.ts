@@ -20,14 +20,6 @@
 export const DESKTOP_STATE_PREFIX = 'desktop~'
 export const DESKTOP_CONNECT_PATH = '/desktop/connect'
 
-/** The integrations that connect through an OAuth round trip. */
-export const OAUTH_PROVIDERS = ['meta', 'linear', 'slack'] as const
-export type OAuthProvider = (typeof OAUTH_PROVIDERS)[number]
-
-export function isOAuthProvider(value: unknown): value is OAuthProvider {
-  return typeof value === 'string' && (OAUTH_PROVIDERS as readonly string[]).includes(value)
-}
-
 /** Mark the state of a provider's authorize URL as begun in the desktop app.
  *  Only the state parameter changes: re-serialising the whole query could
  *  re-encode a provider's scopes. */

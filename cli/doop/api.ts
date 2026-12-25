@@ -21,7 +21,7 @@ export interface FrameMeta {
   version: string
 }
 
-export interface Feedback {
+interface Feedback {
   from: string
   text: string
   at: string

@@ -2,26 +2,26 @@ import { bleed, viewX } from './bleed'
 import { isLocked } from './dom'
 import { cssPath } from './geometry'
 import type { Rect } from './types'
+import { DOOP_ATTR } from '../../shared/doopAttrs'
 
 /* Vector paths for the path editor: the one path a pen or imported shape
    draws, with the matrices that map its points to design px. */
 
+/** a DOMMatrix's a-f, as the editor's svgPath Matrix reads them */
+type MatrixValues = [number, number, number, number, number, number]
+
 export interface PathInfo {
   selector: string
   data: string | null
-  matrix: number[]
-  layoutMatrix: number[]
+  matrix: MatrixValues
+  layoutMatrix: MatrixValues
   paint: { fill: string; stroke: string; strokeWidth: string }
   /** a shape inside a group: where the group's box is, in the same layout px */
   parentBox?: Rect
 }
 
 /** what `doop:path` asks: a selector, or a point to find a shape at */
-export interface PathQuery {
-  selector?: unknown
-  x: number
-  y: number
-}
+export type PathQuery = { selector: string } | { selector?: undefined; x: number; y: number }
 
 /* the path editor and a drawing being dragged out of place draw their own
    copy over the canvas; the original stays laid out but unpainted */
@@ -67,8 +67,8 @@ function shapePath(svg: Element): SVGPathElement | null {
 }
 
 export function pathInfo(d: PathQuery): PathInfo | null {
-  const hit = d.selector ? document.querySelector(d.selector as string) : vectorAt(d.x, d.y)
-  const svg = hit && hit.closest('svg[data-doop-drawing="path"]')
+  const hit = d.selector ? document.querySelector(d.selector) : 'x' in d ? vectorAt(d.x, d.y) : null
+  const svg = hit && hit.closest(`svg[${DOOP_ATTR.drawing}="path"]`)
   const path = svg && shapePath(svg)
   // Native pen paths and imported shapes have one direct path child. Other SVG artwork keeps its normal editor.
   if (!svg || !path || (svg.parentElement && svg.parentElement.closest('svg')) || isLocked(svg)) return null

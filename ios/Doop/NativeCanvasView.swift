@@ -78,7 +78,7 @@ struct NativeCanvasView: View {
                         modelPicker
                     } else if showContextPicker {
                         contextPicker
-                    } else if model.selected != nil || clipboardAvailable {
+                    } else if model.selected != nil || (clipboardAvailable && !model.editingDisabled) {
                         selectionActions
                     }
                     composer
@@ -168,14 +168,14 @@ struct NativeCanvasView: View {
                     // The agent gets a line of its own: beside a long canvas name its status had no room.
                     VStack(alignment: .leading, spacing: 8) {
                         Button { openPagePicker() } label: {
-                            Text(model.canvas?.name ?? initialName).font(.headline).lineLimit(1)
+                            canvasTitle
                                 .padding(.horizontal, 22).frame(height: 40)
                                 .modifier(ComposerGlass(cornerRadius: 20))
                                 .contentShape(Capsule())
                         }
                         .buttonStyle(.plain)
                         .layoutPriority(1)
-                        .accessibilityLabel("Canvas \(model.canvas?.name ?? initialName), pages")
+                        .accessibilityLabel(canvasTitleAccessibilityLabel)
                         .accessibilityIdentifier("canvas.name")
                         if let agent = model.workingAgents.first {
                             // At most 420 pt wide, and as narrow as its status: the spacer takes
@@ -208,6 +208,17 @@ struct NativeCanvasView: View {
         .navigationTitle(sideRailWidth > 0 ? "" : model.canvas?.name ?? initialName).navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(sideRailWidth > 0 ? .hidden : .automatic, for: .navigationBar)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                // The bar's own title, with the lock in front while editing is disabled;
+                // a tap opens Pages, where editing is switched back on.
+                if sideRailWidth == 0 {
+                    // Not .disabled: that would draw the title grey while the canvas loads.
+                    Button { if model.canvas != nil { openPagePicker() } } label: { canvasTitle }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(canvasTitleAccessibilityLabel)
+                        .accessibilityIdentifier("canvas.title")
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 if !model.presences.isEmpty {
                     Button { openPeoplePicker() } label: { Image(systemName: "person.2") }
@@ -258,6 +269,8 @@ struct NativeCanvasView: View {
         .onChange(of: model.deleted) { deleted in if deleted { dismiss() } }
         .onChange(of: promptFocused) { focused in if focused { pagePickerOpen = false; peoplePickerOpen = false } }
         .onChange(of: model.presences.isEmpty) { empty in if empty { peoplePickerOpen = false } }
+        // Editing can be disabled while Frame properties is open (from another window): close it.
+        .onChange(of: model.editingDisabled) { locked in if locked && sheet?.id == "inspector" { sheet = nil } }
         .onChange(of: model.activePageID) { _ in
             dismissedScope = nil
             if sheet?.id == "inspector" || sheet?.id == "export" { sheet = nil }
@@ -439,6 +452,8 @@ struct NativeCanvasView: View {
                     pagePickerOpen = false
                 }.padding(.bottom, 12)
             }.frame(height: min(CGFloat(model.pages.count) * 60 + 12, 300))
+            Divider().padding(.horizontal, 12)
+            editingDisabledToggle
         }
         .padding(8).modifier(ComposerGlass())
         .accessibilityIdentifier("canvas.pageOptions")
@@ -468,6 +483,39 @@ struct NativeCanvasView: View {
                 .accessibilityAddTraits(current ? [.isSelected] : [])
             }
         }
+    }
+
+    /// The canvas name as the title shows it, behind a lock while editing is disabled.
+    private var canvasTitle: some View {
+        HStack(spacing: 6) {
+            if model.editingDisabled {
+                Image(systemName: "lock.fill").font(.subheadline.weight(.semibold))
+                    .foregroundStyle(ComposerColors.muted)
+            }
+            Text(model.canvas?.name ?? initialName).font(.headline).lineLimit(1)
+        }
+        .contentShape(Rectangle())
+    }
+
+    private var canvasTitleAccessibilityLabel: String {
+        "Canvas \(model.canvas?.name ?? initialName)\(model.editingDisabled ? ", editing disabled" : ""), pages"
+    }
+
+    /// Read-only mode: the board stays viewable, commentable and promptable, but frames
+    /// cannot be moved, added, pasted, duplicated, deleted or edited from this device.
+    private var editingDisabledToggle: some View {
+        Toggle(isOn: $model.editingDisabled) {
+            HStack(spacing: 12) {
+                Image(systemName: model.editingDisabled ? "lock.fill" : "lock.open").font(.title3)
+                    .foregroundStyle(ComposerColors.action).frame(width: 28)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Disable editing")
+                    Text("View, comment and ask agents only").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 56)
+        .accessibilityIdentifier("canvas.editingDisabled")
     }
 
     /// "4 frames · 2 here": the page's frames and the people currently on it.
@@ -720,7 +768,11 @@ struct NativeCanvasView: View {
         case .pages:
             // Beside the canvas the list stays open, so a pick shows at once and the next is a tap away.
             PanelNavigation("Pages") {
-                ScrollView { pageRows { model.selectPage($0) }.padding(.horizontal, 8).padding(.vertical, 8) }
+                ScrollView {
+                    pageRows { model.selectPage($0) }.padding(.horizontal, 8).padding(.vertical, 8)
+                    Divider().padding(.horizontal, 20)
+                    editingDisabledToggle.padding(.horizontal, 8)
+                }
             }
         case .export(let selection):
             SelectionExportPanel(selection: selection, origin: model.client.server.origin)
@@ -742,16 +794,21 @@ struct NativeCanvasView: View {
 
     private var canvasTools: some View {
         VStack(spacing: 2) {
-            GlassDockButton(label: "Undo", symbol: "arrow.uturn.backward") { Task { await model.undo() } }
-                .disabled(!model.canUndo).accessibilityIdentifier("canvas.undo")
-                .keyboardShortcut("z", modifiers: .command)
-            Divider().frame(width: 24).padding(.vertical, 2)
-            GlassDockButton(label: "Add frame", symbol: "plus") { Task { await model.addFrame() } }
-                .disabled(!model.canEdit)
+            // Read-only keeps only the tools that look: no undo, no new frame, no properties.
+            if !model.editingDisabled {
+                GlassDockButton(label: "Undo", symbol: "arrow.uturn.backward") { Task { await model.undo() } }
+                    .disabled(!model.canUndo).accessibilityIdentifier("canvas.undo")
+                    .keyboardShortcut("z", modifiers: .command)
+                Divider().frame(width: 24).padding(.vertical, 2)
+                GlassDockButton(label: "Add frame", symbol: "plus") { Task { await model.addFrame() } }
+                    .disabled(!model.canEdit)
+            }
             GlassDockButton(label: "Fit canvas", symbol: "arrow.up.left.and.arrow.down.right") { model.viewportCommand += 1 }
             GlassDockButton(label: "Frames", symbol: "square.3.layers.3d") { sheet = .frames }
-            GlassDockButton(label: "Frame properties", symbol: "slider.horizontal.3") { sheet = .inspector }
-                .disabled(model.selected == nil || !model.canEdit)
+            if !model.editingDisabled {
+                GlassDockButton(label: "Frame properties", symbol: "slider.horizontal.3") { sheet = .inspector }
+                    .disabled(model.selected == nil || !model.canEdit)
+            }
         }.padding(.horizontal, 1).padding(.vertical, 4).modifier(FloatingGlass())
     }
 
@@ -835,17 +892,19 @@ struct NativeCanvasView: View {
                 guard let selection = model.selection else { return }
                 runSelectionAction { try await model.copySelection(selection); clipboardAvailable = true; copiedSelection = true }
             }
-            selectionAction("Paste", symbol: "doc.on.clipboard", id: "paste", disabled: !clipboardAvailable || !model.canEdit) {
-                let selection = model.selection
-                runSelectionAction { try await model.pasteSelection(selection) }
-            }
-            selectionAction("Duplicate", symbol: "plus.square.on.square", id: "duplicate", disabled: !canEditSelection) {
-                guard let selection = model.selection else { return }
-                runSelectionAction { try await model.duplicateSelection(selection) }
-            }
-            selectionAction("Delete", symbol: "trash", id: "delete", disabled: !canEditSelection) {
-                guard let selection = model.selection else { return }
-                runSelectionAction { try await model.deleteSelection(selection) }
+            if !model.editingDisabled {
+                selectionAction("Paste", symbol: "doc.on.clipboard", id: "paste", disabled: !clipboardAvailable || !model.canEdit) {
+                    let selection = model.selection
+                    runSelectionAction { try await model.pasteSelection(selection) }
+                }
+                selectionAction("Duplicate", symbol: "plus.square.on.square", id: "duplicate", disabled: !canEditSelection) {
+                    guard let selection = model.selection else { return }
+                    runSelectionAction { try await model.duplicateSelection(selection) }
+                }
+                selectionAction("Delete", symbol: "trash", id: "delete", disabled: !canEditSelection) {
+                    guard let selection = model.selection else { return }
+                    runSelectionAction { try await model.deleteSelection(selection) }
+                }
             }
             selectionAction("Comment", symbol: "bubble.left", id: "comment", disabled: model.selected == nil) { model.startCommentOnSelection() }
             selectionAction("Export", symbol: "square.and.arrow.up", id: "export", disabled: model.selection == nil) { openExport() }
@@ -1163,7 +1222,7 @@ private struct FrameInspector: View {
     @State private var deleting = false
     var body: some View {
         PanelNavigation("Frame properties", inline: true, cancellable: true,
-                        confirm: { Button(saving ? "Saving…" : "Save", action: save).disabled(saving) }) {
+                        confirm: { Button(saving ? "Saving…" : "Save", action: save).disabled(saving || model.editingDisabled) }) {
             Form {
                 Section("Frame") {
                     TextField("Name", text: $name)
@@ -1175,7 +1234,7 @@ private struct FrameInspector: View {
                         .textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityLabel("Frame HTML")
                 }
                 if let error { Section { Text(error).foregroundStyle(.red) } }
-                Section { Button("Delete frame", role: .destructive) { deleting = true } }
+                Section { Button("Delete frame", role: .destructive) { deleting = true }.disabled(model.editingDisabled) }
             }
             .onAppear { name = original.name; width = original.width; height = original.height; html = original.html }
             .confirmationDialog("Delete this frame?", isPresented: $deleting, titleVisibility: .visible) {

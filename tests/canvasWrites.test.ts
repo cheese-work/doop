@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import type { FrameRunner } from '../server/propagation.ts'
 import type { Actor, Frame, ServerMessage } from '../shared/types'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 /* persistence is not under test: what the entry does with an operation is */
 vi.mock('../server/db/persist.ts', () => ({
@@ -38,7 +39,6 @@ const {
 const { newInlineData } = await import('../server/inlineData.ts')
 const { blankComponent } = await import('../server/components.ts')
 const { ComponentError, createComponentFromHtml, updateComponent } = await import('../server/componentActions.ts')
-const { COMPONENT_ATTR } = await import('../shared/components.ts')
 const { openTransaction, transaction } = await import('../server/journal.ts')
 const { runOperation, usage, WorkBudgetError } = await import('../server/workBudget.ts')
 const { withArgsCanvases } = await import('../server/toolLoads.ts')
@@ -548,7 +548,7 @@ describe('streams through the canvas write entry', () => {
     const def = blankComponent({ name: 'Pill', by: 'Tester', props: [] })
     store.saveComponent(canvasId, def)
     const main = actions.createFrame(canvasId, { name: 'Pill main', html: '' }, user, { kind: 'new' })!
-    actions.updateFrame(main.id, { html: doc(`<div class="pill" ${COMPONENT_ATTR}="${def.id}">Old</div>`) }, user)
+    actions.updateFrame(main.id, { html: doc(`<div class="pill" ${DOOP_ATTR.component}="${def.id}">Old</div>`) }, user)
     const refusedFrame = actions.createFrame(canvasId, { name: 'Too heavy' }, agent, { kind: 'new' })!
     actions.appendFrameHtml(refusedFrame.id, doc(`<doop-use component="${def.id}"></doop-use>`), agent, {
       start: true,
@@ -577,7 +577,7 @@ describe('settling idle streams', () => {
     const def = blankComponent({ name, by: 'Tester', props: [] })
     store.saveComponent(canvasId, def)
     const main = actions.createFrame(canvasId, { name: `${name} main`, html: '' }, user, { kind: 'new' })!
-    actions.updateFrame(main.id, { html: doc(`<div class="pill" ${COMPONENT_ATTR}="${def.id}">Old</div>`) }, user)
+    actions.updateFrame(main.id, { html: doc(`<div class="pill" ${DOOP_ATTR.component}="${def.id}">Old</div>`) }, user)
     const frame = actions.createFrame(canvasId, { name: `${name} page` }, agent, { kind: 'new' })!
     actions.appendFrameHtml(frame.id, doc(`<doop-use component="${def.id}"></doop-use>`), agent, { start: true })
     updateComponent(canvasId, def.id, { html: `<div class="pill">Fresh</div>` }, user)
@@ -589,15 +589,19 @@ describe('settling idle streams', () => {
     const second = actions.createFrame(canvasId, { name: 'Second' }, agent, { kind: 'new' })!
     for (const frame of [first, second])
       actions.appendFrameHtml(frame.id, '<!doctype html><html><head></head><body><p>half', agent, { start: true })
-    /* the chunk below must not share a millisecond with the streams' last activity */
-    await new Promise((resolve) => setTimeout(resolve, 5))
-    const pass = settleIdleStreams(Date.now() + 60_000)
-    /* the first is settled by now (the local host writes when called); the pass awaits it */
-    expect(actions.isFrameMidStream(first.id)).toBe(false)
-    actions.appendFrameHtml(second.id, '<p>more</p>', agent)
-    await pass
-    expect(actions.isFrameMidStream(second.id)).toBe(true)
-    expect(store.getFrame(second.id)?.html).toContain('<p>more</p>')
+    /* the chunk below must not share a millisecond with the streams' last activity: move the clock on */
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 5 })
+    try {
+      const pass = settleIdleStreams(Date.now() + 60_000)
+      /* the first is settled by now (the local host writes when called); the pass awaits it */
+      expect(actions.isFrameMidStream(first.id)).toBe(false)
+      actions.appendFrameHtml(second.id, '<p>more</p>', agent)
+      await pass
+      expect(actions.isFrameMidStream(second.id)).toBe(true)
+      expect(store.getFrame(second.id)?.html).toContain('<p>more</p>')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('retries a failing settle after 1 s and 5 s, then closes the stream, saying so', async () => {
@@ -936,7 +940,7 @@ describe('component definitions through the canvas write entry', () => {
 
   it('costs a request what calling the action did: no view is built unless asked', async () => {
     /* what a write parses, in an operation of its own, on a canvas of its own */
-    const parsed = async (write: () => Promise<unknown> | unknown) => {
+    const parsed = async (write: () => unknown) => {
       canvasId = store.createCanvas('cost', 'ada').id
       let bytes = 0
       await runOperation('cost', canvasId, async () => {

@@ -125,7 +125,9 @@ it("leaves a teammate's move of the same frame out of the drag", async () => {
     unit.dispatchEvent(pointer('pointermove', 110))
   })
   act(() => useStore.getState().patchFrameLocal('f', { x: 400 }))
-  act(() => unit.dispatchEvent(pointer('pointerup', 110)))
+  act(() => {
+    unit.dispatchEvent(pointer('pointerup', 110))
+  })
   expect(update).toHaveBeenCalledTimes(1)
   expect(update).toHaveBeenCalledWith('f', { width: 770 })
   await act(() => undo())
@@ -153,7 +155,9 @@ it('commits a field typed before the drag on its own when Tab lands mid-drag', (
   /* the room echoes that save as the server's whole frame, still at the old width */
   act(() => useStore.getState().upsertFrame({ ...frame, x: 200, updatedAt: 11 }))
   expect(stored().width).toBe(760)
-  act(() => unit.dispatchEvent(pointer('pointerup', 110)))
+  act(() => {
+    unit.dispatchEvent(pointer('pointerup', 110))
+  })
   expect(stored().width).toBe(770)
   expect(update).toHaveBeenCalledTimes(2)
   expect(update).toHaveBeenLastCalledWith('f', { width: 770 })
@@ -212,7 +216,9 @@ it('scrubs rotation as one save, undoes to zero, and cancels without saving', as
   })
   expect(stored().rotation).toBe(30)
   expect(update).not.toHaveBeenCalled()
-  act(() => unit.dispatchEvent(pointer('pointerup', 130)))
+  act(() => {
+    unit.dispatchEvent(pointer('pointerup', 130))
+  })
   expect(update).toHaveBeenCalledExactlyOnceWith('f', { rotation: 30 })
   await act(() => undo())
   expect(update).toHaveBeenLastCalledWith('f', { rotation: 0 })

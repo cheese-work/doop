@@ -1,7 +1,7 @@
 import sharp from 'sharp'
 import type { Frame } from '../../shared/types.ts'
 import { loadFramePage } from '../screenshot.ts'
-import { COMPONENT_ATTR } from '../../shared/components.ts'
+import { DOOP_ATTR } from '../../shared/doopAttrs.ts'
 
 /**
  * How closely a component's main draws like the story it was lifted from: both rendered, sized
@@ -14,7 +14,7 @@ const CHANNEL_TOLERANCE = 32
 const MAX_FIDELITY_PIXELS = 4_000_000
 
 /** The share of matching pixels between two PNGs, 0-1, a size mismatch counted against it. */
-export async function comparePngs(a: Buffer, b: Buffer): Promise<number> {
+async function comparePngs(a: Buffer, b: Buffer): Promise<number> {
   const [left, right] = await Promise.all([
     sharp(a, { limitInputPixels: MAX_FIDELITY_PIXELS }).metadata(),
     sharp(b, { limitInputPixels: MAX_FIDELITY_PIXELS }).metadata(),
@@ -64,7 +64,7 @@ export async function fidelityOf(main: Frame, storyPng: Buffer): Promise<number 
       /* the story was captured light; a renderer on a machine set to dark would paint the
          transparent page dark and count every pixel of it against the component */
       await loaded.page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }])
-      const root = await loaded.page.$(`[${COMPONENT_ATTR}]`)
+      const root = await loaded.page.$(`[${DOOP_ATTR.component}]`)
       const box = await root?.boundingBox()
       if (
         !root ||

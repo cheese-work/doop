@@ -26,7 +26,7 @@ export const EDITOR_SIGN_OUT_PATH = '/editor/sign-out'
 export const EDITOR_EMBED_PATH = '/editor/embed'
 
 /** The extension's id (`publisher.name` in vscode-extension/package.json), as an editor's deep link names it. */
-export const EDITOR_EXTENSION_ID = 'doop.doop'
+const EDITOR_EXTENSION_ID = 'doop.doop'
 
 /** URL schemes of the editors the extension runs in, with the name the key is given. */
 const EDITORS: Record<string, string> = {

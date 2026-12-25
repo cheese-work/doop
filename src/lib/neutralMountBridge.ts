@@ -12,22 +12,32 @@ import type { LayerNode } from './layers'
 import { flushSync } from 'react-dom'
 import { canEditOpenCanvas, useStore } from './store'
 import { mountDraftKey, useMountDrafts } from './mountDrafts'
+import {
+  forgetLiveEdits,
+  forgetLiveEditsWhere,
+  keepLiveEdit,
+  liveEditWaits,
+  requeueLiveEdits,
+  resetLiveEditsForTests,
+  takeLiveEdits,
+  type MountPropEdit,
+} from './mountLiveEdits'
 import { isMountReleaseCrop, mountCropWindowSize, mountReleaseCrop, sameMountViewportCrop } from './mountViewportCrop'
 
 export const MOUNT_PROTOCOL = 'doop-mount/v1'
-export const MOUNT_SELECTOR_PREFIX = 'mount:'
-export { MOUNT_META_NAME, detectMountUrl }
+const MOUNT_SELECTOR_PREFIX = 'mount:'
+export { detectMountUrl }
 
 export type MountOwnership = 'LOCAL' | 'SHARED_COMPONENT' | 'REPEATED_INSTANCE' | 'SHARED_TOKEN' | 'COMPUTED'
 export type MountPropGroup = 'size_space' | 'visual' | 'typography' | 'text_layout'
-export type MountPropKind = 'text' | 'number' | 'color' | 'select'
-export type MountCapability = 'env' | 'playback' | 'viewportCrop' | 'session'
+type MountPropKind = 'text' | 'number' | 'color' | 'select'
+type MountCapability = 'env' | 'playback' | 'viewportCrop' | 'session'
 export type MountTheme = 'light' | 'dark'
-export type MountStackCategory = 'standard' | 'custom'
-export type MountStackArg = string | number | boolean | null
-export type MountStackArgs = Record<string, MountStackArg>
+type MountStackCategory = 'standard' | 'custom'
+type MountStackArg = string | number | boolean | null
+type MountStackArgs = Record<string, MountStackArg>
 
-export interface MountStackCatalogItem {
+interface MountStackCatalogItem {
   id: string
   name: string
   category: MountStackCategory
@@ -67,12 +77,12 @@ export interface MountViewportCrop {
   baseHeight?: number
 }
 
-export interface MountEnvState {
+interface MountEnvState {
   theme: MountTheme
   fontScale: number
 }
 
-export interface MountPlaybackState {
+interface MountPlaybackState {
   paused: boolean
   rate: number
   frameTimeMs: number
@@ -92,7 +102,7 @@ export interface MountBounds {
   height: number
 }
 
-export type MountPropOrigin =
+type MountPropOrigin =
   'INLINE_LITERAL' | 'THEME_TOKEN' | 'INHERITED' | 'COMPONENT_DEFAULT' | 'LIVE_OVERRIDE' | 'COMPUTED'
 
 /** One candidate value for a prop: the active one wins, the others are shadowed and say why. */
@@ -106,7 +116,7 @@ export interface MountPropLayer {
   reason?: string
 }
 
-export interface MountPropProvenance {
+interface MountPropProvenance {
   origin: MountPropOrigin
   summary: string
   sourceRef?: string
@@ -176,7 +186,7 @@ export interface MountNode {
 }
 
 /** `OWNERSHIP_LOCKED`: the node is shared or computed. `VALIDATION_ERROR`: the value is not acceptable for a LOCAL prop. */
-export type MountRefusalCode = 'OWNERSHIP_LOCKED' | 'VALIDATION_ERROR'
+type MountRefusalCode = 'OWNERSHIP_LOCKED' | 'VALIDATION_ERROR'
 
 export interface MountRefusal {
   code?: MountRefusalCode
@@ -187,21 +197,21 @@ export interface MountRefusal {
   reason: string
 }
 
-export interface MountBadgePath {
+interface MountBadgePath {
   d: string
   fill?: string
   stroke?: string
 }
 
 /** A small icon the mount draws next to its frame's name: sanitized path data only, never markup. */
-export interface MountBadge {
+interface MountBadge {
   label: string
   viewBox: string
   paths: MountBadgePath[]
 }
 
 /** The call a selected layer comes from: 1-based lines and columns, both ends inclusive. */
-export interface MountSourceRange {
+interface MountSourceRange {
   startLine: number
   startColumn: number
   endLine: number
@@ -223,7 +233,7 @@ export interface MountSource {
   applyEndpoint?: string
 }
 
-export type MountSourceStatus = 'idle' | 'applying' | 'applied' | 'error'
+type MountSourceStatus = 'idle' | 'applying' | 'applied' | 'error'
 
 /** A sample state a mount names for its screen (`mount:ready.sessionPresets`): sent back as is with `host:setSession`. */
 export interface MountSessionPreset {
@@ -234,7 +244,7 @@ export interface MountSessionPreset {
 const MAX_SESSION_PRESETS = 20
 const MAX_PRESET_LABEL = 60
 
-export function parseSessionPresets(v: unknown): MountSessionPreset[] {
+function parseSessionPresets(v: unknown): MountSessionPreset[] {
   if (!Array.isArray(v)) return []
   const out: MountSessionPreset[] = []
   for (const p of v.slice(0, MAX_SESSION_PRESETS)) {
@@ -409,7 +419,7 @@ const MAX_EDITABLE_PROPS = 200
 /* a PNG of a large frame at 3x, as base64 */
 const MAX_SNAPSHOT_CHARS = 64_000_000
 
-export const MOUNT_GROUPS: readonly { id: MountPropGroup; label: string }[] = [
+const MOUNT_GROUPS: readonly { id: MountPropGroup; label: string }[] = [
   { id: 'size_space', label: 'Size & Space' },
   { id: 'visual', label: 'Visual' },
   { id: 'typography', label: 'Typography' },
@@ -425,7 +435,7 @@ const MAX_BADGE_PATHS = 16
 const MAX_PATH_LENGTH = 4096
 
 /** A badge when every part is safe, else null: one bad path drops the whole icon rather than half-drawing it. */
-export function sanitizeBadge(v: unknown): MountBadge | null {
+function sanitizeBadge(v: unknown): MountBadge | null {
   if (!isObj(v) || typeof v.label !== 'string' || typeof v.viewBox !== 'string' || !Array.isArray(v.paths)) return null
   if (!VIEW_BOX.test(v.viewBox.trim()) || v.label.length > 80) return null
   if (v.paths.length === 0 || v.paths.length > MAX_BADGE_PATHS) return null
@@ -472,7 +482,7 @@ function isObj(v: unknown): v is Record<string, unknown> {
 }
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
-export function parseBounds(v: unknown): MountBounds | null {
+function parseBounds(v: unknown): MountBounds | null {
   if (!isObj(v) || !num(v.x) || !num(v.y) || !num(v.width) || !num(v.height)) return null
   return { x: v.x, y: v.y, width: v.width, height: v.height }
 }
@@ -619,7 +629,7 @@ const strings = (v: unknown, cap: number): string[] =>
   Array.isArray(v) ? v.slice(0, cap).filter((x): x is string => typeof x === 'string' && x.length > 0) : []
 
 /** One component, or null when it has no id or name. The rest falls back to a sensible default. */
-export function parseMountComponent(v: unknown): MountComponent | null {
+function parseMountComponent(v: unknown): MountComponent | null {
   if (!isObj(v) || typeof v.id !== 'string' || !v.id || typeof v.name !== 'string' || !v.name) return null
   /* [] means every editable prop, so a restriction that keeps no key inside the cap must fail closed, not open. The
      component stays listed (never dropped), so a later tree cannot rebuild it with every editable prop. */
@@ -651,7 +661,7 @@ export function parseMountComponent(v: unknown): MountComponent | null {
 }
 
 /** The `components[]` of a message, or undefined when the field is absent (older mounts) or not a list. */
-export function parseMountComponents(v: unknown): MountComponent[] | undefined {
+function parseMountComponents(v: unknown): MountComponent[] | undefined {
   if (!Array.isArray(v)) return undefined
   const out: MountComponent[] = []
   const seen = new Set<string>()
@@ -1018,7 +1028,7 @@ export function findMountNode(nodes: readonly MountNode[], id: string | null): M
 }
 
 /** The layers from the root down to `id`, itself last; empty when the tree has no such layer. */
-export function mountNodePath(nodes: readonly MountNode[], id: string): MountNode[] {
+function mountNodePath(nodes: readonly MountNode[], id: string): MountNode[] {
   for (const node of nodes) {
     if (node.id === id) return [node]
     const below = mountNodePath(node.children, id)
@@ -1038,7 +1048,7 @@ export function mountPathSelector(nodes: readonly MountNode[], id: string): stri
 }
 
 /** Replace one prop's value in a tree, sharing everything else. */
-export function withPropValue(nodes: MountNode[], nodeId: string, key: string, value: string | number): MountNode[] {
+function withPropValue(nodes: MountNode[], nodeId: string, key: string, value: string | number): MountNode[] {
   return nodes.map((node) => {
     if (node.id === nodeId) {
       const prop = node.props[key]
@@ -1181,23 +1191,6 @@ export function mountTextPropKey(node: MountNode | null): string | null {
   return null
 }
 
-/** Double-click on a selected text node: open its Inspector and focus the text field. */
-export function focusMountText(frameId: string): boolean {
-  const store = useStore.getState()
-  const key = mountTextPropKey(store.mountFrames[frameId]?.selectedNode ?? null)
-  if (!key) return false
-  store.setElementPanelOpen(true)
-  const focus = (tries: number) => {
-    const el = document.querySelector<HTMLInputElement>(`[data-testid="mount-prop-${key}"]`)
-    if (el) {
-      el.focus()
-      el.select?.()
-    } else if (tries > 0) setTimeout(() => focus(tries - 1), 50)
-  }
-  focus(10)
-  return true
-}
-
 /* ---- host runtime: registry, sending, receiving ---- */
 
 const windows = new Map<string, Window>()
@@ -1215,12 +1208,16 @@ export function requestMountSource(frameId: string, target: { nodeId?: string; f
 }
 /**
  * reqId → what was asked, and the tree revision it was asked at, so an answer can be matched to its node; `undone` once a stack
- * Undo of its node was sent after it, which the mount applies after it
+ * Undo of its node, or a reset of it, was sent after it, which the mount applies after it
  */
-const pending = new Map<
-  string,
-  { frameId: string; nodeId: string; key: string; value: string | number; revision: number; undone?: true }
->()
+type PendingEdit = MountPropEdit & { frameId: string; url: string; revision: number; undone?: true }
+const pending = new Map<string, PendingEdit>()
+const editOf = ({ frameId: _f, url: _u, revision: _r, undone: _d, ...edit }: PendingEdit): MountPropEdit => edit
+/** Drop the edits, kept or unanswered, of the frames `gone` names: none is sent again, and no late answer brings one back. */
+function dropFrameEdits(gone: (frameId: string) => boolean): void {
+  forgetLiveEditsWhere(gone)
+  for (const [reqId, asked] of pending) if (gone(asked.frameId)) pending.delete(reqId)
+}
 /** one refusal of a typed value; `gen` tells it from a later refusal of the same value */
 interface RefusedDraft {
   frameId: string
@@ -1240,7 +1237,7 @@ const pendingSource = new Map<string, { frameId: string; filePath: string; conte
 const pendingSnapshots = new Map<string, { frameId: string; settle: (png: Blob | null) => void }>()
 
 /** How long a mount gets to answer `host:captureSnapshot` before the caller falls back. */
-export const MOUNT_SNAPSHOT_TIMEOUT_MS = 8_000
+const MOUNT_SNAPSHOT_TIMEOUT_MS = 8_000
 
 function base64ToBlob(base64: string, type: string): Blob | null {
   try {
@@ -1339,7 +1336,7 @@ interface CropRecord {
   stage?: Size
   charge?: number
   reserved?: number
-  releasing?: { then: (() => void)[]; timer: ReturnType<typeof setTimeout> } | null
+  releasing?: { after: (() => void)[]; timer: ReturnType<typeof setTimeout> } | null
 }
 type Size = { width: number; height: number }
 
@@ -1739,7 +1736,7 @@ function postClear(frameId: string, rec: CropRecord, then?: () => void): boolean
   const from = rec.sent
   if (!from) return false
   if (rec.releasing) {
-    if (then) rec.releasing.then.push(then)
+    if (then) rec.releasing.after.push(then)
     return true
   }
   const [width, height] = [from.baseWidth ?? 0, from.baseHeight ?? 0]
@@ -1751,7 +1748,7 @@ function postClear(frameId: string, rec: CropRecord, then?: () => void): boolean
   }
   if (!isMountReleaseCrop(from) && !postCrop(frameId, rec, release)) return false
   rec.charge = 0
-  rec.releasing = { then: then ? [then] : [], timer: setTimeout(() => finishRelease(frameId), RELEASE_MAX_MS) }
+  rec.releasing = { after: then ? [then] : [], timer: setTimeout(() => finishRelease(frameId), RELEASE_MAX_MS) }
   continueRelease(frameId)
   return true
 }
@@ -1768,7 +1765,7 @@ function continueRelease(frameId: string) {
 
 function finishRelease(frameId: string) {
   const rec = cropRecords.get(frameId)
-  const waiting = rec?.releasing?.then ?? []
+  const waiting = rec?.releasing?.after ?? []
   if (!rec?.releasing) return
   cancelRelease(rec)
   if (rec.sent) postCrop(frameId, rec, null)
@@ -1867,12 +1864,22 @@ export function setMountOffStage(frameId: string, off: boolean): void {
 export function sendToMount(frameId: string, msg: HostToMount): boolean {
   const win = windows.get(frameId)
   if (!win) return false
+  if (msg.type === 'host:reset') {
+    forgetLiveEdits(frameId, msg.nodeId, msg.key)
+    for (const asked of pending.values())
+      if (
+        asked.frameId === frameId &&
+        (!msg.nodeId || asked.nodeId === msg.nodeId) &&
+        (!msg.key || asked.key === msg.key)
+      )
+        asked.undone = true
+  }
   win.postMessage({ protocol: MOUNT_PROTOCOL, frameId, ...msg }, '*')
   return true
 }
 
 /** Why a visitor without edit access cannot preview a change (RC-195): a field hint, not the shared-node banner. */
-export const VIEW_ONLY_REASON = 'View only: ask for edit access to preview changes here'
+const VIEW_ONLY_REASON = 'View only: ask for edit access to preview changes here'
 
 /** Edit one property. Fails closed: a view-only visitor, a node that is not LOCAL or a read-only prop never reaches the mount. */
 export function setMountProp(
@@ -1894,20 +1901,26 @@ export function setMountProp(
     useStore.getState().patchMountFrame(frameId, { refusal })
     return refusal
   }
-  const reqId = `req-${++reqCounter}`
   refusedDrafts.delete(mountDraftKey(frameId, nodeId, key))
-  pending.set(reqId, { frameId, nodeId, key, value, revision: st?.revision ?? 0 })
-  sendToMount(frameId, {
+  const edit: MountPropEdit = {
     type: 'host:setProp',
-    reqId,
     nodeId,
     key,
     value,
     ...(allowShared && node.ownership === 'SHARED_COMPONENT' ? { allowShared: true } : {}),
     ...(shared ? { componentId: shared.id, shared: true as const } : {}),
-    ...(gesture ? { gesture } : {}),
-  })
+  }
+  /* an older value still waiting for its node would be sent after this one: it takes this value (RC-301) */
+  if (st && liveEditWaits(frameId, nodeId, key)) keepLiveEdit(frameId, st.url, edit, false)
+  postPropEdit(frameId, edit, gesture)
   return null
+}
+
+function postPropEdit(frameId: string, edit: MountPropEdit, gesture?: string): void {
+  const reqId = `req-${++reqCounter}`
+  const st = useStore.getState().mountFrames[frameId]
+  pending.set(reqId, { ...edit, frameId, url: st?.url ?? '', revision: st?.revision ?? 0 })
+  sendToMount(frameId, { ...edit, reqId, ...(gesture ? { gesture } : {}) })
 }
 
 /** Highlight every instance of a component on its frame (`null` clears it). Hover and click both land here. */
@@ -2190,7 +2203,7 @@ export function addMountStackItem(frameId: string, nodeId: string, catalogId: st
       catalogId: spec.id,
       name: spec.name,
       category: spec.category,
-      args: { ...(spec.defaultArgs ?? {}) },
+      args: { ...spec.defaultArgs },
       enabled: true,
       ...(spec.sourceRef ? { sourceRef: spec.sourceRef } : {}),
       editable: true,
@@ -2345,12 +2358,18 @@ function reloadSourceTarget(
  * old tree and revision go and the new page's first `mount:tree` (revision 1) is accepted rather than dropped as
  * older than the last one. The pick (`selectedId`, the canvas selection) stays and is matched to a node of the new tree; `selectedNode` goes until it is.
  */
-export function resetMountForReload(frameId: string, patch: Partial<MountFrameState> = {}): void {
+export function resetMountForReload(
+  frameId: string,
+  patch: Partial<MountFrameState> = {},
+  { keepEdits = false } = {},
+): void {
   const store = useStore.getState()
   if (!store.mountFrames[frameId]) return
   resetCropController(frameId)
   /* the new page holds no override, so a reset sent to the old one is never shown by a tree */
   pendingResets.delete(frameId)
+  /* asked for on purpose, or a new build that may hold the edits as code: it starts clean */
+  if (!keepEdits) dropFrameEdits((id) => id === frameId)
   store.patchMountFrame(frameId, {
     ...patch,
     appliedCrop: null,
@@ -2427,8 +2446,17 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
     case 'mount:ready': {
       const keepUserPlayback = st.playback.paused || Math.abs(st.playback.rate - 1) > 0.001
       const keepUserEnv = st.env.theme !== 'light' || Math.abs(st.env.fontScale - 1) > 0.001
+      /* asked of a page that closed before it answered, or before this one listened: still the newest values */
+      for (const [reqId, asked] of pending) {
+        if (asked.frameId !== frameId) continue
+        pending.delete(reqId)
+        if (!asked.undone) keepLiveEdit(frameId, asked.url, editOf(asked), false)
+      }
+      requeueLiveEdits(frameId, st.url)
       store.patchMountFrame(frameId, {
         ready: true,
+        /* a new document counts its trees from the start: the old page's count must not drop them */
+        revision: -1,
         liveEdited: false,
         /* a new document starts from its initial session; it reports that next */
         session: null,
@@ -2542,6 +2570,8 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         hoverBounds,
         ...(derivedComponents && derivedComponents.length > 0 ? withComponents(st, derivedComponents) : {}),
       })
+      if (st.ready)
+        for (const edit of takeLiveEdits(frameId, (id) => !!findMountNode(msg.nodes, id))) postPropEdit(frameId, edit)
       return
     }
     case 'mount:selection': {
@@ -2583,6 +2613,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         asked && (asked.undone || st.revision > asked.revision)
           ? st.nodes
           : withPropValue(st.nodes, msg.nodeId, msg.key, msg.value)
+      if (asked && !asked.undone) keepLiveEdit(frameId, st.url, { ...editOf(asked), value: msg.value }, true)
       /* the mount confirmed this value: only now may a draft of exactly it go */
       useMountDrafts.getState().clearDraft(frameId, msg.nodeId, msg.key, String(asked?.value ?? msg.value))
       store.patchMountFrame(frameId, {
@@ -2623,6 +2654,12 @@ export function installMountBridge(): void {
   if (installed || typeof window === 'undefined') return
   installed = true
   window.addEventListener('message', onMessage)
+  /* RC-301: a frame id can come back, after a delete or in another canvas: it starts without the old one's edits */
+  useStore.subscribe((s, prev) => {
+    if (s.canvas?.frames === prev.canvas?.frames) return
+    const same = s.canvas?.id === prev.canvas?.id
+    dropFrameEdits((id) => !same || !s.canvas?.frames.some((f) => f.id === id))
+  })
   useStore.subscribe((s, prev) => {
     if (s.selectedElement === prev.selectedElement) return
     const el = s.selectedElement
@@ -2650,6 +2687,7 @@ export function installMountBridge(): void {
 export function resetMountBridgeForTests(): void {
   windows.clear()
   pending.clear()
+  resetLiveEditsForTests()
   optimisticStacks.clear()
   refusedDrafts.clear()
   pendingResets.clear()

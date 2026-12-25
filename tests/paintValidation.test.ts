@@ -48,7 +48,7 @@ const chromiumPresent = existsSync(chromium.executablePath())
 describe.skipIf(!chromiumPresent)('reference render (real FRAME_BOOTSTRAP, real Chromium)', () => {
   let browser: Browser
   beforeAll(async () => {
-    browser = await chromium.launch()
+    browser = await chromium.launch({ args: ['--disable-gpu'] })
   })
   afterAll(async () => {
     await browser?.close()

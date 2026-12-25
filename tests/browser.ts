@@ -3,7 +3,7 @@ import { cpSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import puppeteer, { type Browser, type Page, type Permission } from 'puppeteer-core'
+import puppeteer, { type Browser, type ElementHandle, type Frame, type Page, type Permission } from 'puppeteer-core'
 import { preview, type ProxyOptions } from 'vite'
 import { afterAll, afterEach, beforeAll, expect, inject } from 'vitest'
 import { findBrowserPath, launchBrowser } from '../server/screenshot.ts'
@@ -29,8 +29,9 @@ import { findBrowserPath, launchBrowser } from '../server/screenshot.ts'
 
 declare module 'vitest' {
   interface ProvidedContext {
-    /** null when no Chromium is installed; every browser test skips then */
-    browserRig: { wsEndpoint: string; fixtureOrigin: string; builtDir: string } | null
+    /** null when no Chromium is installed; unset outside the browser projects
+     *  (vite.config.ts), which only take files named *.browser.test.ts */
+    browserRig?: { wsEndpoint: string; fixtureOrigin: string; builtDir: string } | null
   }
 }
 
@@ -93,7 +94,7 @@ export interface BuiltServer {
  */
 export async function serveBuilt(
   proxy?: Record<string, ProxyOptions>,
-  builtDir = rig().builtDir,
+  builtDir = browserRig().builtDir,
   host?: string,
 ): Promise<BuiltServer> {
   const server = await preview({
@@ -155,6 +156,12 @@ async function warmBrowser(browser: Browser, origin: string): Promise<void> {
   }
 }
 
+/** Where a test writes a screenshot for a person to look at: the system's temp directory (`/tmp`
+ *  on Linux), which exists on every platform, where a literal `/tmp` does not on Windows. */
+export function screenshotPath(name: string): string {
+  return path.join(tmpdir(), name)
+}
+
 /** What a test file drives: pages in its own context of the shared browser. */
 export interface TestBrowser {
   newPage(): Promise<Page>
@@ -164,15 +171,21 @@ export interface TestBrowser {
   close(): Promise<void>
 }
 
-function rig(): { wsEndpoint: string; fixtureOrigin: string; builtDir: string } {
+/** The run's shared Chromium and built fixtures (tests/runSetup.ts). */
+export function browserRig(): { wsEndpoint: string; fixtureOrigin: string; builtDir: string } {
   const provided = inject('browserRig')
-  if (!provided) throw new Error('no browser rig: tests/globalSetup.ts found no Chromium')
+  if (provided === undefined)
+    throw new Error(
+      'no browser rig in this project: a test file that drives Chromium must be named *.browser.test.ts (see vite.config.ts)',
+    )
+  if (!provided) throw new Error('no browser rig: tests/runSetup.ts found no Chromium')
   return provided
 }
 
-export async function openBrowser(): Promise<TestBrowser> {
-  const { wsEndpoint, fixtureOrigin } = rig()
-  const browser = await puppeteer.connect({ browserWSEndpoint: wsEndpoint })
+/** `own` stands in for the shared browser, and is closed with the file's context. */
+export async function openBrowser(own?: Browser): Promise<TestBrowser> {
+  const { wsEndpoint, fixtureOrigin } = browserRig()
+  const browser = await puppeteer.connect({ browserWSEndpoint: own?.wsEndpoint() ?? wsEndpoint })
   const context = await browser.createBrowserContext()
   return {
     async newPage() {
@@ -200,6 +213,7 @@ export async function openBrowser(): Promise<TestBrowser> {
     async close() {
       await context.close()
       await browser.disconnect()
+      await own?.close()
     },
   }
 }
@@ -229,16 +243,17 @@ export interface TestPages {
  * when it closes, and the next test starts on a page nothing has touched.
  *
  * A file whose tests need clipboard or other permissions passes them here;
- * they are granted once, to the file's browser context.
+ * they are granted once, to the file's browser context. `launch` gives the file
+ * a browser of its own in place of the shared one.
  */
-export function pagePerTest(options: { permissions?: Permission[] } = {}): TestPages {
+export function pagePerTest(options: { permissions?: Permission[]; launch?: () => Promise<Browser> } = {}): TestPages {
   let browser: TestBrowser | undefined
   let opened: Page[] = []
   /** the pages of this test Chromium gave up on, and why */
   let lost = new Map<Page, string>()
 
   beforeAll(async () => {
-    browser = await openBrowser()
+    browser = await openBrowser(await options.launch?.())
     if (options.permissions) await browser.grantPermissions(options.permissions)
   }, 60_000)
 
@@ -250,7 +265,7 @@ export function pagePerTest(options: { permissions?: Permission[] } = {}): TestP
     /* a page Chromium lost can no longer be closed politely (closing the
        context at the end of the file takes it); every other page of the test
        still closes here, so nothing of it runs on into the next test */
-    await Promise.all(pages.map((page) => (page.isClosed() || crashed.has(page) ? undefined : page.close())))
+    await Promise.all(pages.filter((page) => !page.isClosed() && !crashed.has(page)).map((page) => page.close()))
     expect([...crashed.values()], 'Chromium lost a page during this test').toEqual([])
   })
 
@@ -271,5 +286,117 @@ export function pagePerTest(options: { permissions?: Permission[] } = {}): TestP
 
 /** URL of a page in tests/fixtures on the shared fixture server. */
 export function fixtureUrl(file: string): string {
-  return `${rig().fixtureOrigin}${FIXTURES}/${file}`
+  return `${browserRig().fixtureOrigin}${FIXTURES}/${file}`
+}
+
+/*
+ * Waits on what a frame document says instead of a fixed pause. A frame's
+ * runtime handles its messages in order, and what it posts to the page's
+ * window reaches the page in the order it posted it, so an answer to a request
+ * sent now comes after everything the frame posted to the window before: the
+ * replies to what the page asked earlier, and what the frame reported on its
+ * own. What the frame sends over the editor's private port (text-edit saves,
+ * relayed keys, `settled`) is a separate channel, not ordered against these.
+ */
+
+/** Two animation frames in the page: React has committed the last change and run its effects. */
+export function nextFrames(page: Page): Promise<void> {
+  return page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+  )
+}
+
+/**
+ * Resolves once the frame document in `iframe` (a CSS selector) has answered a
+ * read-only request, with two animation frames on either side: the ones before
+ * let the page send what the last change asks of the frame, the ones after let
+ * it draw what came back. For a check that nothing (more) came of an action.
+ */
+export async function frameBarrier(page: Page, iframe = 'iframe'): Promise<void> {
+  await nextFrames(page)
+  await page.evaluate(async (selector) => {
+    const win = document.querySelector<HTMLIFrameElement>(selector)?.contentWindow
+    if (!win) throw new Error(`frameBarrier: no frame at ${selector}`)
+    const reqId = `barrier-${Math.random().toString(36).slice(2)}`
+    await new Promise<void>((resolve, reject) => {
+      /* the runtime answers with the root's fill and changes nothing; a document still loading has
+         no runtime listening yet, so the request goes again until one answers */
+      const ask = () => win.postMessage({ type: 'doop:root-fill', reqId }, '*')
+      const again = setInterval(ask, 50)
+      const giveUp = setTimeout(() => {
+        done()
+        reject(new Error(`frameBarrier: the frame at ${selector} never answered`))
+      }, 10_000)
+      function done() {
+        clearInterval(again)
+        clearTimeout(giveUp)
+        removeEventListener('message', answered)
+      }
+      function answered(event: MessageEvent) {
+        if (event.source !== win || (event.data as { reqId?: unknown } | null)?.reqId !== reqId) return
+        done()
+        resolve()
+      }
+      addEventListener('message', answered)
+      ask()
+    })
+  }, iframe)
+  await nextFrames(page)
+}
+
+/**
+ * Arms a wait for the next hit-test answer (`doop:probe-result`) from the
+ * frame in `iframe`: a click picks what is under it with a probe once its
+ * double-click wait is over. Arm it before the click; the function it returns
+ * resolves two animation frames after the page has taken the answer.
+ */
+export async function nextProbeAnswer(page: Page, iframe: string): Promise<() => Promise<void>> {
+  const key = `probeAnswer-${Math.random().toString(36).slice(2)}`
+  await page.evaluate(
+    (selector, key) => {
+      const win = document.querySelector<HTMLIFrameElement>(selector)?.contentWindow
+      if (!win) throw new Error(`nextProbeAnswer: no frame at ${selector}`)
+      /* added after the app's own listener, so the app has the answer first */
+      ;(window as unknown as Record<string, Promise<void>>)[key] = new Promise<void>((resolve) => {
+        addEventListener('message', function answered(event) {
+          if (event.source !== win || (event.data as { type?: unknown } | null)?.type !== 'doop:probe-result') return
+          removeEventListener('message', answered)
+          resolve()
+        })
+      })
+    },
+    iframe,
+    key,
+  )
+  return async () => {
+    await page.evaluate((key) => (window as unknown as Record<string, Promise<void>>)[key], key)
+    await nextFrames(page)
+  }
+}
+
+/**
+ * The document of the canvas frame in text editing (the one titled `title`,
+ * when given). The canvas outlines the edited text once the frame has started
+ * the edit and reported the element it is in, so by then its edit style is in.
+ */
+export async function editingFrame(page: Page, title?: string): Promise<Frame> {
+  const found = await page.waitForFunction(
+    (title) => {
+      for (const outline of document.querySelectorAll('[data-editing-outline]')) {
+        /* the outline is drawn over the frame, beside its document: up to the frame that holds both */
+        let host = outline.parentElement
+        while (host && !host.querySelector('iframe')) host = host.parentElement
+        const iframe = host?.querySelector('iframe')
+        if (iframe && (title === null || iframe.title === title)) return iframe
+      }
+      return null
+    },
+    {},
+    title ?? null,
+  )
+  const iframe = found.asElement() as ElementHandle<HTMLIFrameElement> | null
+  if (!iframe) throw new Error('editingFrame: no frame under the editing outline')
+  const frame = await iframe.contentFrame()
+  if (!(await frame.$('style[data-v-edit]'))) throw new Error('editingFrame: the outlined frame is not in text editing')
+  return frame
 }

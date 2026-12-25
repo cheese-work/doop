@@ -1,11 +1,19 @@
 import { serializeOuter } from 'parse5'
 import { z } from 'zod'
-import { CSS_ATTR, type ComponentDef, type InstanceOverrides } from '../shared/components.ts'
+import {
+  MAX_PREVIEW_SIDE,
+  PREVIEW_SIZE_MESSAGE,
+  type ComponentDef,
+  type InstanceOverrides,
+} from '../shared/components.ts'
 import type { Frame } from '../shared/types.ts'
 import { withCanvasFaces } from './canvasFaces.ts'
 import { wholeDocument } from './frameCompose.ts'
 import { contextFor } from './components.ts'
 import { renderInstance } from './componentEngine.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
+import { renderedHeight } from './renderLimits.ts'
+import { renderGrown, type RenderOptions } from './screenshot.ts'
 
 const MAX_PREVIEWS = 12
 const SHEET_WIDTH = 720
@@ -45,7 +53,7 @@ function stylesFor(canvasId: string, def: ComponentDef, seen = new Set<string>()
     const dependency = contextFor(canvasId).find(match[1]!)
     return dependency ? stylesFor(canvasId, dependency, seen) : ''
   })
-  return `${nested.join('')}${def.head.join('\n')}<style ${CSS_ATTR}="${def.id}">\n${def.css}\n</style>\n`
+  return `${nested.join('')}${def.head.join('\n')}<style ${DOOP_ATTR.componentCss}="${def.id}">\n${def.css}\n</style>\n`
 }
 
 const label = (combo: Record<string, string>) =>
@@ -54,6 +62,15 @@ const label = (combo: Record<string, string>) =>
     .join(' · ')
 
 const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+
+/* The sheet tells the page showing it the size it lays out at, and again whenever a
+   cell changes size (an image or a font arriving): the panel's thumb shows it in an
+   isolated iframe, which it cannot measure itself. A renderer ignores the message. */
+const SIZE_REPORT = `<script>(() => {
+  const report = () => parent.postMessage({ type: ${JSON.stringify(PREVIEW_SIZE_MESSAGE)}, width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight }, '*')
+  const cells = new ResizeObserver(report)
+  for (const cell of document.querySelectorAll('main, main > figure')) cells.observe(cell)
+})()</script>`
 
 export function previewDocument(canvasId: string, def: ComponentDef, combos: Record<string, string>[] = [{}]) {
   const ctx = contextFor(canvasId)
@@ -67,21 +84,31 @@ export function previewDocument(canvasId: string, def: ComponentDef, combos: Rec
   const columns = Math.min(combos.length, 3)
   const rows = Math.ceil(combos.length / columns)
   /* the canvas's tokens and fonts, as on every frame: a component styled through
-     var(--…) would otherwise preview with none of its values */
+     var(--…) would otherwise preview with none of its values.
+     A cell is at least CELL_HEIGHT tall and grows to the component it holds, so a
+     slide-sized card shows whole. Its column shares SHEET_WIDTH, where a fluid
+     component lays out and its text wraps, but is never narrower than the cell's
+     min-content width (the figure's automatic minimum, which `overflow:clip`
+     keeps where `hidden` would drop it), so a component of a fixed 4000px widens
+     the sheet rather than losing both sides. The sheet never scrolls: whoever
+     shows it reads its laid-out size */
   const html = withCanvasFaces(
     canvasId,
     `<!doctype html><html><head>${stylesFor(canvasId, def)}<style>
 html,body{margin:0;background:#fff}
-main{display:grid;grid-template-columns:repeat(${columns},1fr);gap:1px;background:#eee;min-height:100vh}
-figure{margin:0;background:#fff;padding:20px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;min-width:0;overflow:hidden}
+html{overflow:hidden}
+main{display:grid;grid-template-columns:repeat(${columns},1fr);gap:1px;background:#eee}
+figure{margin:0;background:#fff;padding:20px;min-height:${CELL_HEIGHT}px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;overflow:clip}
 figcaption{font:11px/1.3 ui-monospace,monospace;color:#777}
-</style></head><body><main>${cells.join('')}</main></body></html>`,
+</style></head><body><main>${cells.join('')}</main>${SIZE_REPORT}</body></html>`,
   )
+  /* `width` and `height` are the sheet's floor: a bigger component grows it, so whoever
+     shows it takes the size it lays out at (`renderPreview`, the panel's thumb) */
   return { html, width: SHEET_WIDTH, height: rows * CELL_HEIGHT, variants: combos.length }
 }
 
 /** The sheet as a frame-shaped value for the screenshot renderer. */
-export function previewFrame(canvasId: string, def: ComponentDef, combos: Record<string, string>[]): Frame {
+function previewFrame(canvasId: string, def: ComponentDef, combos: Record<string, string>[]): Frame {
   const { html, width, height } = previewDocument(canvasId, def, combos)
   const now = Date.now()
   /* the sheet brings its own stylesheets, in its own order */
@@ -98,4 +125,26 @@ export function previewFrame(canvasId: string, def: ComponentDef, combos: Record
     updatedAt: now,
     updatedBy: def.updatedBy,
   })
+}
+
+/** The sheet rendered at the size it lays out at, each side at most MAX_PREVIEW_SIDE, with
+ *  the scale and options `choose` picks for that size, and a note for the agent reading it
+ *  when the image leaves part of the sheet out (empty when it shows all of it). */
+export async function renderPreview<T extends { scale: number; opts?: RenderOptions }>(
+  canvasId: string,
+  def: ComponentDef,
+  combos: Record<string, string>[],
+  choose: (size: Frame) => T,
+) {
+  const { image, frame, laidOut, choice } = await renderGrown(
+    previewFrame(canvasId, def, combos),
+    MAX_PREVIEW_SIDE,
+    choose,
+  )
+  const shown = { width: frame.width, height: renderedHeight(frame, choice.scale, choice.opts?.maxHeight) }
+  const cut = laidOut.width > shown.width || laidOut.height > shown.height
+  const note = cut
+    ? `This preview is ${laidOut.width}×${laidOut.height}px; the image shows only its top-left ${shown.width}×${shown.height}px.`
+    : ''
+  return { image, choice, note }
 }

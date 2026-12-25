@@ -33,7 +33,7 @@ const HTML_OPEN = /^<html(?:[\s>/]|$)/i
  *  (after any comments) with a doctype, an `<html>` tag, a comment not yet closed, or a
  *  first tag too short to tell from `<html`. Anything else is a fragment, which
  *  create_frame accepts and agents stream, and which never gets a head or body tag. */
-export function mayBeDocument(html: string): boolean {
+function mayBeDocument(html: string): boolean {
   const top = html.replace(LEADING_COMMENTS, '')
   if (!top || top.startsWith('<!') || HTML_OPEN.test(top)) return true
   return top.length < '<html'.length && '<html'.startsWith(top.toLowerCase())
@@ -41,7 +41,7 @@ export function mayBeDocument(html: string): boolean {
 
 /** Whether blocks can be placed in a document still streaming in: a fragment takes them
  *  at its start from its first chunk; a document once its head or body tag is complete. */
-export function streamTopSettled(html: string): boolean {
+function streamTopSettled(html: string): boolean {
   return SETTLED_TOP.test(html) || !mayBeDocument(html)
 }
 

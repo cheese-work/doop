@@ -53,11 +53,12 @@ export interface RendererTuning {
   /** how long one browser lives before it is recycled */
   maxBrowserAgeMs: number
   /** close a browser that has had no page open this long; unset keeps it.
-   *  A remote browser is billed while its session is open, so it gets one */
+   *  A local one frees its memory (RENDER_IDLE_CLOSE_MS); a remote one is
+   *  billed while its session is open */
   idleCloseMs?: number
 }
 
-export const DEFAULT_RENDERER_TUNING: RendererTuning = {
+const DEFAULT_RENDERER_TUNING: RendererTuning = {
   maxConcurrent: 4,
   maxBackground: 2,
   maxQueued: 48,

@@ -66,6 +66,7 @@ import {
   ungroupSelection,
 } from './edits'
 import { promptMakeComponent } from '../components'
+import { isDesktopShell } from '../shell'
 
 /** What the canvas page lends the registry: its own modals and panels. */
 export interface ActionHost {
@@ -228,6 +229,12 @@ function copyAsPng(): boolean {
 const mod = (key: string, extra: Partial<Chord> = {}): Chord => ({ key, mod: true, ...extra })
 const code = (c: string, extra: Partial<Chord> = {}): Chord => ({ code: c, ...extra })
 
+/** ⌘N (Ctrl+N elsewhere): New canvas, in the desktop app. Its shell answers
+ *  the key on every page, the canvas included (desktop.ts), so the action
+ *  wears the chord as a hint only. A browser opens a window on ⌘N and never
+ *  shows the page the key, so there the action has no chord at all. */
+export const NEW_CANVAS_SHORTCUT: Chord = mod('n')
+
 export const ACTIONS: readonly CanvasAction[] = [
   /* ---- the way out, the palette's own line and the agent ---- */
   {
@@ -262,6 +269,8 @@ export const ACTIONS: readonly CanvasAction[] = [
     label: 'actions.newCanvas',
     menu: 'file',
     section: 0,
+    keys: isDesktopShell() ? [NEW_CANVAS_SHORTCUT] : undefined,
+    hintOnly: true,
     enabled: () => !h()?.guest,
     run: () => h()?.newCanvas(),
   },

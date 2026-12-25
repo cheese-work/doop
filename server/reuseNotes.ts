@@ -1,9 +1,9 @@
-import { activeComponents, COMPONENT_ATTR, CSS_ATTR, INSTANCE_ATTR, type ComponentDef } from '../shared/components.ts'
+import { activeComponents, type ComponentDef } from '../shared/components.ts'
 import { canvasPages, COMPONENTS_PAGE, framePageId } from '../shared/pages.ts'
-import { resolveToken, TOKEN_BLOCK_ATTR, type DesignToken } from '../shared/designTokens.ts'
-import { FONT_BLOCK_ATTR } from '../shared/fonts.ts'
+import { resolveToken, type DesignToken } from '../shared/designTokens.ts'
 import type { Canvas, Frame } from '../shared/types.ts'
 import { findComponentCandidates } from './componentActions.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 
 /**
  * Notes an agent hears right after writing a whole frame or a component: blocks it wrote out
@@ -31,7 +31,7 @@ function repeatsIn(canvas: Canvas, frame: Frame) {
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
 const DOOP_STYLE = new RegExp(
-  `<style\\b[^>]*\\b(?:${TOKEN_BLOCK_ATTR}|${FONT_BLOCK_ATTR}|${CSS_ATTR})\\b[^>]*>[\\s\\S]*?</style>`,
+  `<style\\b[^>]*\\b(?:${DOOP_ATTR.tokens}|${DOOP_ATTR.fonts}|${DOOP_ATTR.componentCss})\\b[^>]*>[\\s\\S]*?</style>`,
   'gi',
 )
 
@@ -166,8 +166,8 @@ function bodyMarkup(html: string): string {
 /** A screen of a product, as opposed to a component's main, a shape on the canvas or a demo. */
 function isScreen(canvas: Canvas, frame: Frame): boolean {
   if (frame.demo) return false
-  if (frame.html.includes(COMPONENT_ATTR)) return false
-  if (/<body\b[^>]*\bdata-doop-canvas-element=/i.test(frame.html)) return false
+  if (frame.html.includes(DOOP_ATTR.component)) return false
+  if (new RegExp(`<body\\b[^>]*\\b${DOOP_ATTR.canvasElement}=`, 'i').test(frame.html)) return false
   const page = canvasPages(canvas).find((candidate) => candidate.id === framePageId(canvas, frame))
   if (page?.name === COMPONENTS_PAGE) return false
   const body = bodyMarkup(frame.html)
@@ -190,7 +190,7 @@ export function componentSystemPlan(canvas: Canvas): string {
 
 /** After a screen is written: built without any component, on a canvas with or without a system. */
 export function componentSystemNotes(canvas: Canvas, frame: Frame): string[] {
-  if (frame.html.includes(INSTANCE_ATTR) || !isScreen(canvas, frame)) return []
+  if (frame.html.includes(DOOP_ATTR.instance) || !isScreen(canvas, frame)) return []
   const defs = activeComponents(canvas.components)
   if (!defs.length)
     return [

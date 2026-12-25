@@ -9,7 +9,7 @@ FROM node:26.13.1-trixie
 RUN apt-get update \
  && apt-get install -y --no-install-recommends chromium fonts-liberation unzip ca-certificates \
  && rm -rf /var/lib/apt/lists/*
-RUN npm install -g bun@1.3.10
+RUN npm install -g bun@1.4.5
 
 WORKDIR /work
 COPY package.json bun.lock ./

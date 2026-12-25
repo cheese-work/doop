@@ -35,6 +35,7 @@ export const stage = {
   makeCurve: 'Make curve',
   deletePoint: 'Delete point',
   done: 'Done',
+  copyOrigin: 'Copy at origin',
   movingDrawing: 'Moving drawing',
   resize: 'Resize',
   resizeWidth: 'Resize width',

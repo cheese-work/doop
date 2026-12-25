@@ -127,7 +127,7 @@ export function isWorkspaceMember(workspaceId: string, userId: string | undefine
   return !!userId && !!members.get(workspaceId)?.has(userId)
 }
 
-export function roleOf(workspaceId: string, userId: string | undefined): WorkspaceRole | undefined {
+function roleOf(workspaceId: string, userId: string | undefined): WorkspaceRole | undefined {
   return userId ? members.get(workspaceId)?.get(userId)?.role : undefined
 }
 
@@ -170,7 +170,7 @@ export function planFor(userId: string): 'free' | 'team' {
   return 'free'
 }
 
-export function summaryFor(ws: WorkspaceRecord, viewerId: string): WorkspaceSummary {
+function summaryFor(ws: WorkspaceRecord, viewerId: string): WorkspaceSummary {
   return {
     id: ws.id,
     name: ws.name,
@@ -217,7 +217,7 @@ export function listAll(): { id: string; name: string; memberCount: number }[] {
     .map((ws) => ({ id: ws.id, name: ws.name, memberCount: members.get(ws.id)?.size ?? 0 }))
 }
 
-export function listFor(userId: string): WorkspaceSummary[] {
+function listFor(userId: string): WorkspaceSummary[] {
   return workspaceIdsFor(userId)
     .map((id) => records.get(id))
     .filter((ws): ws is WorkspaceRecord => !!ws)
@@ -227,7 +227,7 @@ export function listFor(userId: string): WorkspaceSummary[] {
 
 /* ---- writes ---- */
 
-export function createWorkspace(name: string, ownerId: string): WorkspaceRecord {
+function createWorkspace(name: string, ownerId: string): WorkspaceRecord {
   const now = Date.now()
   const ws: WorkspaceRecord = {
     id: nanoid(10),
@@ -261,7 +261,7 @@ export function createWorkspace(name: string, ownerId: string): WorkspaceRecord 
   return ws
 }
 
-export function renameWorkspace(id: string, name: string): WorkspaceRecord | undefined {
+function renameWorkspace(id: string, name: string): WorkspaceRecord | undefined {
   const ws = records.get(id)
   if (!ws) return undefined
   ws.name = name
@@ -270,7 +270,7 @@ export function renameWorkspace(id: string, name: string): WorkspaceRecord | und
   return ws
 }
 
-export function setLibraryPublish(id: string, policy: LibraryPublishPolicy): WorkspaceRecord | undefined {
+function setLibraryPublish(id: string, policy: LibraryPublishPolicy): WorkspaceRecord | undefined {
   const ws = records.get(id)
   if (!ws) return undefined
   ws.libraryPublish = policy
@@ -298,7 +298,7 @@ export function onCanvasSharingClosed(listener: (canvasId: string) => void) {
  *  makes every canvas in it private at once: its share link goes back to no
  *  access and it leaves the Community gallery, so allowing sharing again
  *  re-opens nothing by itself. Returns the canvases it closed. */
-export function setLinkSharing(id: string, policy: LinkSharingPolicy): string[] {
+function setLinkSharing(id: string, policy: LinkSharingPolicy): string[] {
   const ws = records.get(id)
   if (!ws) return []
   const before = { linkSharing: ws.linkSharing, updatedAt: ws.updatedAt }
@@ -323,7 +323,7 @@ export function setLinkSharing(id: string, policy: LinkSharingPolicy): string[] 
 
 /** Tear a workspace down: its canvases return to their owners' personal
  *  spaces (nothing is deleted), its subscription is canceled on Stripe. */
-export async function deleteWorkspace(id: string): Promise<void> {
+async function deleteWorkspace(id: string): Promise<void> {
   const ws = records.get(id)
   if (!ws) return
   if (billing.billingEnabled()) await billing.cancelSubscription(ws)
@@ -357,7 +357,7 @@ export async function deleteWorkspace(id: string): Promise<void> {
  *  completed — the older one is cancelled so nobody is billed twice. */
 const billingChains = new Map<string, Promise<unknown>>()
 
-export function applySubscription(
+function applySubscription(
   id: string,
   patch: billing.SubscriptionPatch,
 ): Promise<{ ws: WorkspaceRecord; applied: boolean } | undefined> {
@@ -408,7 +408,7 @@ function setSeatsBought(ws: WorkspaceRecord, seatsBought: number): void {
   swallow(db.update(t.workspaces).set({ seatsBought }).where(eq(t.workspaces.id, ws.id)))
 }
 
-export function setCustomer(id: string, stripeCustomerId: string): void {
+function setCustomer(id: string, stripeCustomerId: string): void {
   const ws = records.get(id)
   if (!ws || ws.stripeCustomerId === stripeCustomerId) return
   ws.stripeCustomerId = stripeCustomerId
@@ -482,7 +482,7 @@ export function joinDefaultWorkspace(userId: string, workspaceId: string | null)
   return addMember(workspaceId, userId, 'member', ws.ownerId)
 }
 
-export function setRole(workspaceId: string, userId: string, role: WorkspaceRole): boolean {
+function setRole(workspaceId: string, userId: string, role: WorkspaceRole): boolean {
   const entry = members.get(workspaceId)?.get(userId)
   if (!entry) return false
   entry.role = role
@@ -545,7 +545,7 @@ async function listInvites(workspaceId: string): Promise<WorkspaceInvite[]> {
  *  ever verify, so in production such invites are refused up front (the
  *  same line ADMIN_EMAILS draws) and local development takes the address
  *  at face value. */
-export function unknownEmailInvitesAllowed(): boolean {
+function unknownEmailInvitesAllowed(): boolean {
   return mailerConfigured || !env.isProduction
 }
 

@@ -3,6 +3,8 @@ import {
   parseInteractions,
   triggerString,
   type Interaction,
+  type OverlayPosition,
+  type OverlaySettings,
   type ProtoTransition,
 } from '../../shared/prototype'
 import type { Canvas, CanvasPageInfo, Frame } from '../../shared/types'
@@ -56,17 +58,75 @@ export function transitionFrames(kind: ProtoTransition, back: boolean): Transiti
 export function sanitizeInteraction(raw: unknown): Interaction | null {
   if (!raw || typeof raw !== 'object') return null
   const i = raw as Partial<Interaction>
+  const o: Partial<Record<keyof OverlaySettings, unknown>> =
+    i.overlay && typeof i.overlay === 'object' ? (i.overlay as Partial<Record<keyof OverlaySettings, unknown>>) : {}
+  const flag = (v: unknown) => (typeof v === 'boolean' ? String(v) : null)
   try {
     const [parsed] = parseInteractions({
       on: triggerString({ trigger: i.trigger ?? 'click', delay: i.delay, key: i.key }),
       action: actionString({ action: i.action ?? 'back', target: i.target }),
       transition: typeof i.transition === 'string' ? i.transition : null,
       duration: typeof i.duration === 'number' ? String(i.duration) : null,
+      position: typeof o.position === 'string' ? o.position : null,
+      offset: offsetString(o.offset),
+      closeOutside: flag(o.closeOutside),
+      backdrop: flag(o.backdrop),
     })
     return parsed ?? null
   } catch {
     return null
   }
+}
+
+function offsetString(v: unknown): string | null {
+  if (!v || typeof v !== 'object') return null
+  const { x, y } = v as { x?: unknown; y?: unknown }
+  return typeof x === 'number' && typeof y === 'number' ? `${x},${y}` : null
+}
+
+/** A rect that crossed the sandbox: finite numbers, or null. */
+export function sanitizeRect(raw: unknown): { x: number; y: number; width: number; height: number } | null {
+  if (!raw || typeof raw !== 'object') return null
+  const { x, y, width, height } = raw as Record<string, unknown>
+  const ok = [x, y, width, height].every((n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) < 1e6)
+  return ok ? { x: x as number, y: y as number, width: width as number, height: height as number } : null
+}
+
+/** A screen's box on the player's stage, in stage px. */
+export interface StageBox {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+/**
+ * Where an overlay's top-left goes on the stage, or null for a centred one
+ * (the stage centres it itself). `base` is the box of the screen under the
+ * overlays and `size` the overlay's drawn size. An edge or corner position
+ * sits against that screen's edges; an anchored one at `anchor`, the
+ * trigger's top-left plus the offset in the base screen's design px,
+ * which may run past the screen's edges.
+ */
+export function overlayPlacement(
+  position: OverlayPosition,
+  base: StageBox,
+  baseScale: number,
+  size: { width: number; height: number },
+  anchor: { x: number; y: number } | undefined,
+): { left: number; top: number } | null {
+  if (position === 'center') return null
+  if (position === 'anchor')
+    return anchor ? { left: base.left + anchor.x * baseScale, top: base.top + anchor.y * baseScale } : null
+  const [v, h] = position.split('-') as ['top' | 'bottom', 'left' | 'center' | 'right']
+  const left =
+    h === 'left'
+      ? base.left
+      : h === 'right'
+        ? base.left + base.width - size.width
+        : base.left + (base.width - size.width) / 2
+  const top = v === 'top' ? base.top : base.top + base.height - size.height
+  return { left, top }
 }
 
 /** The scale that fits a frame inside the viewport, letterboxed. */
@@ -79,10 +139,10 @@ export function fitScale(frame: { width: number; height: number }, viewport: { w
  *  resized to the viewport (the document reflows), scaled to the width
  *  (scrolling down), shrunk to fit whole (letterboxed, never enlarged, as
  *  Figma's "Fit width and height") or scaled to cover (cropped). */
-export const PROTO_SCALINGS = ['actual', 'responsive', 'fit-width', 'fit', 'fill'] as const
+const PROTO_SCALINGS = ['actual', 'responsive', 'fit-width', 'fit', 'fill'] as const
 export type ProtoScaling = (typeof PROTO_SCALINGS)[number]
 
-export const DEFAULT_PROTO_SCALING: ProtoScaling = 'fit'
+const DEFAULT_PROTO_SCALING: ProtoScaling = 'fit'
 
 export function isProtoScaling(value: unknown): value is ProtoScaling {
   return (PROTO_SCALINGS as readonly unknown[]).includes(value)

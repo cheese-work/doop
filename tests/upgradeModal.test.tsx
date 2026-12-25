@@ -38,7 +38,10 @@ beforeEach(() => {
   document.body.append(container)
   root = createRoot(container)
   api.billingPlans.mockResolvedValue({ enabled: true, plans: PLANS, intervals: ['month', 'year'] })
-  Object.defineProperty(window, 'location', { value: { ...window.location, assign }, configurable: true })
+  Object.defineProperty(window, 'location', {
+    value: Object.assign(new URL(window.location.href), { assign }),
+    configurable: true,
+  })
 })
 afterEach(() => {
   act(() => root.unmount())

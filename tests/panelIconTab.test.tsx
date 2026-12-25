@@ -79,7 +79,9 @@ describe('PanelIconTab', () => {
       current = next
       render(next, () => {})
     })
-    act(() => tab('Comments').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })))
+    act(() => {
+      tab('Comments').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))
+    })
     expect(current).toBe('comments')
     expect(container.textContent).toContain('comments here')
     expect(container.textContent).not.toContain('agents here')

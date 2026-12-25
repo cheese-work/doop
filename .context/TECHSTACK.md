@@ -10,7 +10,7 @@
   build step or loader: `node --watch server/index.ts` in dev, `NODE_ENV=production node
 server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsconfig keep the
   source strippable (no parameter properties or enums; `import type` for types).
-- Bun 1.3.10 - pinned via `packageManager` in `package.json`; used as the package manager and
+- Bun 1.4.5 - pinned via `packageManager` in `package.json`; used as the package manager and
   script runner, not as the server runtime.
 - Rust (stable) - `desktop/src-tauri`, the Tauri desktop shell, and `desktop/src-tauri-chromium`,
   the same sources built on Chromium (CEF) for the macOS app.
@@ -120,7 +120,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   <ago>" from `lastSyncedAt` (the last repo import), "Never synced" until one lands, each led by a glyph so the text shares
   one lane; long names wrap, never cut. A failed read says whether GitHub is down (5xx) or refused (4xx) and that Doop
   retries. It re-reads every 60 s while visible and on focus, dropping an answer older than one already shown. Tests:
-  `githubBinding.test.ts`, `repoBinding.test.tsx`, `repoBindingBrowser.test.ts` (the bar unchanged and the footer whole and
+  `githubBinding.server.test.ts`, `repoBinding.test.tsx`, `repoBindingBrowser.browser.test.ts` (the bar unchanged and the footer whole and
   aligned at 1024/1280/1440 px and in the 390 px Layers sheet).
 - Radix UI primitives (`@radix-ui/react-*`, ^1.x-2.x) + shadcn 4.19.0 - accessible UI primitives
   generated into `src/components/ui`.
@@ -357,6 +357,17 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   feedback), 50 at a time with `kind`, `q` (searched on the server, account email included) and a
   `before=<at>:<id>` cursor for older pages. They never reach the humans on a canvas. Tests:
   `agentFeedback.test.ts`, `agentFeedbackHttp.test.ts` (separate HTTP requests).
+- Outbound webhooks (`shared/webhooks.ts`, `server/webhooks.ts`, `server/webhookRoutes.ts`,
+  `src/components/Webhooks.tsx`): a person registers URLs in Settings → Webhooks and Doop POSTs
+  signed canvas events there, for every canvas they durably reach. Agents make them over MCP too
+  (`server/mcpWebhooks.ts`: `create_webhook`, `list_webhooks`, `test_webhook`, `delete_webhook`),
+  with less reach, since an agent reads text other people wrote and a hook it was talked into keeps
+  sending: scoped to one canvas (`webhooks.canvas_id`, migration 0066) it edits with durable access,
+  `MAX_AGENT_WEBHOOKS_PER_CANVAS` there inside the account's cap, labelled with the agent's name
+  (`created_by_agent`) in Settings, and the owner is emailed when one is made. An agent sees, tests
+  and deletes only the hooks on the canvas it names; account-wide hooks, pausing and secret
+  rotation stay in Settings. The resident Doop Agent does not get the tools (comments start its
+  runs). Tests: `webhooks.test.ts`, `webhookRoutes.test.ts`, `mcpWebhooks.test.ts`.
 - Claude Code on the desktop (`shared/localAgent.ts`, `server/localAgent.ts`,
   `desktop/src-tauri/src/claude.rs`): the model menu is the CLI's aliases (`CLAUDE_MODEL_ALIASES`),
   which `claude --model` resolves to the newest model the installed CLI knows, plus a pinned
@@ -370,6 +381,13 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   bound; Refresh asks again) and its `PATH` is given to every CLI process, since a GUI app's
   `/usr/bin:/bin` PATH lacks the `node` an npm install needs. Shells advertise this with
   `__DOOP_CLAUDE_CHOOSE__`.
+  Which login a run uses (`Login` in `claude.rs`): whatever that Claude Code is set up with, as `claude -p` in a
+  terminal would pick it (a Claude subscription, an API key or `apiKeyHelper`, a gateway, Bedrock, Vertex or another
+  cloud provider). Runs load no settings files (`--setting-sources ""`) and get a `--settings` file only the user can
+  read, holding `disableAllHooks` plus the login entries of their `~/.claude/settings.json` (`run_settings`); the
+  connection check (`claude auth status`) runs with the same environment. "Claude subscription only" (the Claude Code
+  settings modal, `login.json`; shells advertise `__DOOP_CLAUDE_LOGIN__`) strips the key, gateway and provider
+  variables and counts only a claude.ai sign-in as connected. The connected row names what pays (`loginLabel`).
   A run's outcome is read from Claude Code's closing `result` event (`run_result` in `claude.rs`):
   `is_error` decides success (an API error still says `subtype: "success"`), the text is `result`,
   else `errors`, and `error_max_turns` is sent as `limitReached`. The resident (`server/resident.ts`)
@@ -430,6 +448,19 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   Advanced: extra headers (routing and framing headers refused), `max_tokens` vs
   `max_completion_tokens`, and echoing `reasoning_content`. Tests: `customProvider.test.ts`,
   `customProvidersHttp.test.ts`, `customProviderForm.test.tsx`.
+- ChatGPT sign-ins (`withFreshToken` in `server/modelAccounts.ts`): the access token is refreshed before a model turn
+  that finds it within two minutes of expiry, one refresh per user at a time, from the stored row (refresh tokens are
+  single-use). When OpenAI refuses the refresh (400/401, except errors about our client such as `invalid_client`), the
+  dead tokens are dropped and the card fails with "Reconnect ChatGPT in Settings → Doop Agent". A ChatGPT row without
+  a refresh token is signed out (`isSignedOut`): runs on it fail at once, the account and runner lists carry
+  `signedOut`, the composer offers a Reconnect link and the Settings row a Reconnect button that signs in again onto
+  the same row. Tests: `chatgptTokenRefresh.test.ts`, `chatgptProviderSwitch.test.tsx`, `promptComposer.test.tsx`.
+- Image models through a custom provider: a Chat Completions provider can also serve catalogue image models
+  (`imageModels`: an `IMAGE_MODELS` id plus the id the endpoint knows it by). `generate_image` then posts to
+  `{base}/images/generations` through `customProviderFetch`; only the catalogue can be routed. A provider with image
+  models and no chat model is an image provider (`drawsOnly`), added from "Your own image provider" under Image model:
+  it switches on and off and disconnects like any connection, but is never the default, a composer pick or an image
+  describer. Tests: the gateway cases in `imageGen.test.ts`, the image-only cases in `defaultRouting.test.ts`.
 - Reasoning effort on a user's OpenAI account (ChatGPT subscription or OpenAI key): the pick lives
   in `model_accounts.reasoning_effort` (`REASONING_EFFORTS` in `shared/modelMenu.ts`: low / medium /
   high / xhigh), set through `PATCH /api/model-account/:kind { effort }`, read by `effortFor` in
@@ -484,6 +515,14 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   migration 0047, so a trimmed task history cannot move it). Tests: `agentRunner.test.ts`,
   `runnerQueue.test.ts`, `modelPickerRunners.test.tsx`, the pick cases in
   `localAgentRouting.test.ts`.
+- Other canvases (`server/resident.ts`, `READS_ELSEWHERE`, `server/canvasOverview.ts`): a Doop Agent run writes
+  only to its own canvas, but its reads can look at another one. `get_canvas`, `get_tokens` and `get_reference`
+  take an optional `canvas_id`, and `screenshot_frame`, `inspect_frame` and `get_frame_html` take a frame on another
+  canvas. The run reads with the access of the person who asked, else of the account it is billed to (an
+  automation): a canvas that account cannot view (`canReadCanvas`) is refused, and a frame on one answers as a
+  missing frame does. The other canvas is loaded and held for the one call (`withCanvasHeld`); a write handed a
+  `canvas_id` ignores it. `get_canvas`'s answer is built once for MCP and the resident (`canvasOverview.ts`).
+  Tests: `residentCanvasReads.test.ts`.
 - Shared tool shapes (`server/agentToolShapes.ts`): every tool both MCP agents and the resident call takes its
   parameters from one zod shape, there or beside its handler (`COMPONENT_TOOLS`). `server/mcp.ts` registers it with
   its call context (`canvas_id`, `agent_name`); the resident keeps each one in `SHARED_PARAMETERS` (`server/resident.ts`, typed so a
@@ -496,8 +535,9 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   the handler gets the checked input (text trimmed, defaults filled in). Unlike MCP, null for an optional parameter
   counts as not given, a tool's old parameter names are read as the new ones (`OLD_SPELLINGS`: `find`/`replace`,
   `page_id`), and parameters it does not list are kept. The resident-only tools with a hand-written schema are not
-  checked. The simple shared tools also share their handler (`server/sharedToolHandlers.ts`: `update_canvas`,
-  `create_canvas_page`, `set_canvas_pages`, `get_prototype`, `set_prototype_start`): it does
+  checked. The simple shared tools also share their handler (`server/sharedToolHandlers.ts`: `get_canvas`, `update_canvas`,
+  `create_canvas_page`, `set_canvas_pages`, `get_prototype`, `set_prototype_start`, `get_tokens`, `create_tokens`,
+  `set_tokens`, `set_token_themes`, `set_guidelines`, `save_decision`, `resolve_comment`, `set_status`): it does
   the work and gives the answer, the same JSON on both surfaces. Around it MCP checks the account's access to the
   canvas (the handler's `access`), marks the agent present and adds the feedback waiting for it; the Doop Agent
   counts a call that changed how the canvas is organised (`arranged`) as delivered work. The other shared tools still
@@ -673,6 +713,14 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   this needs the compact rows written out first. Tests: `frameRest.test.ts`,
   `compactFramesHttp.test.ts`, `frameRerenderStore.test.ts`, `frameRestBench.test.ts` (what a heavy
   page costs to read and store).
+- Editing the source as text (`shared/htmlSlots.ts`, `shared/htmlTokens.ts`): what goes into a frame's head or
+  body (the token block, font faces and web-font links, component stylesheets and head tags, an import's marker,
+  policy and `<base>`, the renderer's `<base>`) is inserted at an offset, so no other byte of the source moves.
+  `placeInHead(html, markup, 'start' | 'end')` and `bodySlots` find the place; `htmlTokens` reads the source as the
+  browser's tokenizer splits it, so a `<head>` in a comment, a script's string or an attribute value is not one, a
+  `<header>` is not a `<head>`, and a tag a stream has only half sent is never split. The component engine finds
+  comments and raw text with the same reader (`opaqueRanges`, `tagEndAt`). Tests: `htmlSlots.test.ts` (each place
+  checked against where parse5 puts it), `componentAttributeText.test.ts`.
 - Lean frame storage (`shared/frameCompose.ts`, `server/frameCompose.ts`, `src/lib/frameCompose.ts`): a
   frame's stored HTML is its source. What the canvas supplies to every frame is not in it: the
   stylesheet of each component it uses (`<style data-doop-component-css>`), the head tags those
@@ -811,8 +859,8 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   names becomes a `data:` URL (`inlineAssets`), so the page's rasterizer needs no network; a failed read sends the export to
   the server as before. Display-only previews (`sandbox=""`: history, memory references, component sheets, the moving drawing)
   use `AssetPreviewFrame`, which swaps the URLs for `data:` URLs in the `srcDoc` only. `ImageFill` thumbnails use the
-  same-origin path. Tests: `frameAssets.test.ts`, `assetOriginsHttp.test.ts`, `frameAssetsBrowser.test.ts` (a played access
-  proxy), `frameAssetsServerBrowser.test.ts` (a real server whose `BETTER_AUTH_URL` is another host, `/a/*` behind a
+  same-origin path. Tests: `frameAssets.test.ts`, `assetOriginsHttp.server.test.ts`, `frameAssetsBrowser.browser.test.ts` (a played access
+  proxy), `frameAssetsServerBrowser.browser.test.ts` (a real server whose `BETTER_AUTH_URL` is another host, `/a/*` behind a
   cookie gate: a PNG pasted into the canvas page, an edit read back from the server, the prototype player and a
   signed-out share-link guest).
 - Frame image export (`src/lib/frameRaster.ts`, `src/lib/frameExport.ts`): the PNG / JPG download
@@ -873,7 +921,12 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   page held past 120s. A browser that cannot open a page within 15s is killed with its process
   group and the open retried once on a fresh launch; a render that fails like a browser failure
   runs a health probe outside the gate and is retried once if the probe kills the browser; a
-  browser is recycled after 500 pages or an hour. DevTools commands time out at 60s, not 180s.
+  browser is recycled after 500 pages or an hour, and a local one is closed after
+  `RENDER_IDLE_CLOSE_MS` (2 min) with no page open, freeing its memory (0 keeps it; the next
+  render launches it again). DevTools commands time out at 60s, not 180s.
+  No server or host GPU: every Chrome this repo starts (the renderer, the Storybook CLI, the perf
+  scripts, the tests) runs with `--disable-gpu`; a person's own browser draws on theirs. The one opt-in is the perf
+  test's macOS-only client-GPU run (`tests/clientGpu.ts`, Mount overview). Tests: `noHostGpu.test.ts`.
   Screenshots are capped at 50M device px (`server/renderLimits.ts`; MCP says when it cropped).
   Every render waits for its fonts before capturing (`settleFonts` in `server/renderFonts.ts`,
   for `/i/`, MCP screenshots, inspection and PDF export): `load` does not cover a face from a
@@ -1020,7 +1073,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   gate every frame writer shares and throws `FrameDeletedError` (REST 410). Restore routes: `POST /api/frames/:id/restore`,
   `POST /api/canvases/:id/pages/:pageId/restore` (brings the page's deleted frames), `GET /api/canvases/:id/trash`; MCP `restore_frame`, `restore_page`. `archive_frames` moves
   frames to the per-canvas `Archive` page (`ARCHIVE_PAGE_ID`, always last) and hides them. Nothing in this
-  slice hard-deletes a frame, page or version row except the one purge route (`tests/frameTrashPersist.test.ts` scans for it).
+  slice hard-deletes a frame, page or version row except the one purge route (`tests/frameTrashPersist.server.test.ts` scans for it).
   "Delete forever" (CHE-9399): `POST /api/frames/:id/purge` with `{deletedAt}` (REST only: no MCP tool or resident
   path reaches it; agent keys get 401). Guards, in order: the frame is in the Trash (404/409 `not_in_trash`), an editor
   (403), `deletedAt` is the Trash's (409 `stale_confirmation`), not a component main frame (409 `component_main`),
@@ -1155,7 +1208,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   viewport clips, the wrapper carries `left`/`top`, the iframe `zoom` and `transform` (never `left`/`top` beside `zoom`),
   and under the wrapper sit the mount page's own background colour and the full-frame backdrop, so an edge a zoom out exposes before the mount draws shows the backdrop, or the page colour while none is loaded, never the bare canvas (RC-52). Constrained WebKit, a mount without `viewportCrop`, HTML vector
   mounts and a refused crop keep the static tiles. Tests: `mountViewportCrop.test.ts`, `mountLiveCrop.test.tsx`, the
-  mounts-route cases in `neutralMountBrowser.test.ts`, `mountRealComposeBrowser.test.ts` (needs an upstream).
+  mounts-route cases in `neutralMountBrowser.browser.test.ts`, `mountRealComposeBrowser.browser.test.ts` (needs an upstream).
 - Following (`src/lib/follow.ts`, the loop in `Stage.tsx`, `FollowFrame.tsx`): every face in the
   presence stack is a toggle. A person is followed by their camera (`cameraToFollow`). An agent is
   followed to the frame it works on (`agentFollowFrame`, by `locatePresence`), fitted into the open
@@ -1163,13 +1216,15 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   the roster whenever they go idle and come back as the same `agent:<name>` clientId, so an agent
   follow outlives that (`followedAgent` keeps it named; the pill says it is idle) and ends only on a
   camera move of our own, Esc, the pill's ✕ or another canvas. Tests: `follow.test.ts`.
-- Mount overview (RC-290, `src/lib/frameCulling.ts`, `useCulledFrames.ts`, snapshots in `src/lib/mountKeepAlive.ts`): mounts
-  have their own live cap, `MAX_LIVE_MOUNTS` (4, nearest the stage centre), well under Chrome's 16 WebGL contexts a page.
-  A mount with no picture yet that is too small to read live (under `MIN_LIVE_WIDTH`) or past that cap boots
-  `PREVIEW_BOOTS` (2) at a time, nearest first, to have its snapshot taken, so a canvas opened at 12% or zoomed straight
-  to 50% shows every screen. Of a selection only the focused frame (`selectedId`) is extra, hidden frames take no slot,
-  and `MAX_DESKTOP_LIVE_MOUNTS` = `MAX_MOUNT_IFRAMES` (live + boots + focus, 7) is the only way to a live page on desktop,
-  so a select-all boots nothing past it. A page that answers no picture twice while it is up and ready is marked `nopicture` and frees its slot. The server's
+- Mount overview (RC-290, RC-301, `src/lib/frameCulling.ts`, `useCulledFrames.ts`, snapshots in `src/lib/mountKeepAlive.ts`):
+  a mount at rest is a picture at every zoom, and `MAX_LIVE_MOUNTS` (2) is the one budget for live pages, whatever they are
+  for: the focused frame (`selectedId`) first, then the nearest mounts with no picture yet, in turn, to have one taken,
+  then the frame focused before this one (`warm`, so its last state is captured and going back is instant), then, past 100%
+  or while following a peer, the nearest on the stage (one off it keeps a page it has, `held`, but none boots there). Hidden frames take no slot, a select-all boots only the focused frame, and
+  `MAX_DESKTOP_LIVE_MOUNTS` and `MOUNT_BOOT_CONCURRENCY` are the same number, so kept hidden pages count too. The focused
+  frame's page is never the one evicted. A Hand click on a picture focuses it (`Stage.startPan`), which brings its live page.
+  The picture covers a booting page until `MOUNT_COVER_MS` after `mount:ready`, since the runtime only then fades its
+  loading cover out. A page that answers no picture twice while it is up and ready is marked `nopicture` and frees its slot. The server's
   `snapshots/<Screen>.png` is used instead when it exists (`useMountServerSnapshot`, from the closed CHE-13184 #252). The
   snapshot is retaken when a ready page is deselected or leaves Hand, and stays mounted (invisible under a ready page), so
   booting and culling swap in place with no flash. A mount with no build, or one that never says ready, is marked missing
@@ -1177,11 +1232,16 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   moving the culled set is not recomputed (`CAMERA_SETTLE_MS`) except that a zoom out still drops pages at once, and
   NeutralMountFrame no longer drops a culled-in page that slips 80 px off the stage: it pauses its playback
   (`host:setPlayback`, its last frame stays) until it is back, unless the person paused it, so a pan neither boots nor
-  drops live pages and off-stage ones cost no frames. Tests: `frameCulling.test.ts`,
-  `mountOverviewBrowser.test.ts` (25 frames on the real canvas page), `mountOverviewRealBrowser.test.ts` (real SA004
-  Compose through `DOOP_RC290_MOUNT_UPSTREAM`), and `mountPerfRealBrowser.test.ts` (`DOOP_RC290_PERF`: frame times,
+  drops live pages and off-stage ones cost no frames. Property edits previewed on a page outlive it (`src/lib/mountLiveEdits.ts`): the page that replaces a closed one is sent each applied `host:setProp` again once its tree shows the node; a reset, a Refresh, a new build or another URL starts clean, and modifier-stack changes are not kept. Tests: `mountLiveEdits.test.ts`, `frameCulling.test.ts`,
+  `mountLiveBudgetBrowser.browser.test.ts` (paint sampled on every animation frame), `mountOverviewBrowser.browser.test.ts` (25 frames on the real canvas page), `mountOverviewRealBrowser.browser.test.ts` (real SA004
+  Compose through `DOOP_RC290_MOUNT_UPSTREAM`), and `mountPerfRealBrowser.browser.test.ts` (`DOOP_RC290_PERF`: frame times,
   stalls and dropped frames for zoom and pan through 12%, 40%, 100% and 400% at 5/17/25 frames, cold and warm, as JSON
-  lines in `DOOP_RC290_REPORT`, to compare a base and a head on one machine).
+  lines in `DOOP_RC290_REPORT`, to compare a base and a head on one machine. It draws on the CPU like every test;
+  `DOOP_RC290_CLIENT_GPU=1`, macOS only, measures on the Mac's own GPU and fails if the renderer is software).
+  A `devicePixelRatio` change (RC-449, `src/lib/devicePixelRatio.ts`): Skiko reads the ratio once, at boot, so
+  `useMountDprReload` boots each live page again (same URL and build revision, applied edits kept) behind its picture, and
+  pictures taken at a lower ratio than the current one are retaken in turn through the same queue (`mountPictureStale`);
+  going down a ratio retakes none. Tests: `mountDprBrowser.browser.test.ts`.
 - View options (`src/lib/viewOptions.ts`, per browser under `doop:view-options`): the zoom pill's
   menu opens on a field for a typed level (`150`, `150%`; `parseZoomPercent`) and switches the
   pixel grid (⇧'), other people's cursors (⌘⌥\ / Ctrl+Alt+\) and the comment pins (⇧C), each read
@@ -1393,7 +1453,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   another Finished page (`reason: 'page_finished'`). System writers respect it too (CHE-9467, L4, `isFrameFinished`): after the lock check, a token value edit skips an
   unlocked Finished frame and a token rename that would change one refuses the whole edit (`PageFinishedError`);
   component propagation, element-id stamping (the comment falls back to the frame), stamp backfill (rows stay legacy)
-  and heal-from-main leave a Finished frame alone. Tests: `finishedPageGuard.test.ts`, `finishedSystemWriters.test.ts`.
+  and heal-from-main leave a Finished frame alone. Tests: `finishedPageGuard.server.test.ts`, `finishedSystemWriters.test.ts`.
   Setting the state (CHE-9468, L5): `PUT /api/canvases/:id/pages/:pageId/finished { finished, expectedName }` (edit role) and
   MCP `set_page_finished` call `actions.setPageFinished` / `store.setPageFinished`, which runs
   `assertWritable(ctx, 'set_page_state', …)` (agent binding applies). `true` sets `{ at, by }` (a repeat writes, logs and
@@ -1404,7 +1464,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   409 `page_changed` (with `pages`), a snapshot restore running on the page 409 `page_busy` (nothing written), the Ledger page
   400 `ledger_page`, the Archive 400 `archive_page`, unknown page 404, view role 403. A page-list save (REST and
   `set_canvas_pages`, MCP and resident) that renames or drops a Finished page is refused 400 `page_finished`; a plain
-  `{ id, name }` save keeps the flags. Tests: `pageFinished.test.ts` (including the restore-race cases FP-01 and FP-03).
+  `{ id, name }` save keeps the flags. Tests: `pageFinished.server.test.ts` (including the restore-race cases FP-01 and FP-03).
 - Frame write keys (`frame_write_keys`, migration 0045; `actions.writeFrameHtmlOnce`): MCP `set_frame_html` /
   `edit_frame_html` / `append_frame_html` and REST `PATCH /api/frames/:id` (html only) and
   `POST /api/frames/:id/append` take `idempotency_key` and an optional `version_name`. The key row,
@@ -1412,24 +1472,28 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   memory is reverted if it fails. The key is checked before the lock guard and `expectedUpdatedAt`: same
   key and payload hash answers 200 with the first `versionId` and `replay: true` and writes nothing;
   same key, other payload is 409; a new key takes the normal path (423, then 412). A key is scoped to
-  its frame. No key, no change. Tests: `frameWriteKeysPg.test.ts` (real Postgres), `frameWriteKeysRest.test.ts`.
+  its frame. No key, no change. Tests: `frameWriteKeysPg.test.ts` (real Postgres), `frameWriteKeysRest.server.test.ts`.
 - Saves are serialized, tracked by undo/redo, and scoped to the originating canvas/page. Each
   completed gesture has its own undo entry. The Layers panel shows the drawing's `data-name`.
   Completed saves survive navigation; unfinished drafts are cancelled. Drawing shortcuts leave
   native fields and rich-text editors alone, except for the drawing textarea's keys: ⌘/Ctrl+Enter,
   Esc and a blur all commit the typed text (an empty draft is dropped).
-- `ElementMove.tsx` moves a drawing as an unclipped copy under the pointer and highlights the
-  destination frame; the original is hidden in its frame (`doop:drawing-moving`) once the copy
-  paints, and the copy stays until the frames show the save, so the shape itself follows the drag.
-  While anything moves (a drawing, a layer, a standalone shape) its outline, grips and size badge
-  stay hidden. Drawings and layers snap to their frame's edges and centre, their parent box and
-  their siblings (`snapRects` on the runtime's hit replies) as well as the ruler guides.
+- `ElementMove.tsx` moves a drawing over its own frame in place, as a layer, so it keeps its
+  place in the stacking (Figma's behaviour; `leaving` in the gesture); only once the pointer
+  leaves the frame does it travel as an unclipped copy under the pointer, highlighting the
+  destination frame, and a release there lands it through `moveDrawing`. The original is hidden
+  in its frame (`doop:drawing-moving`) once the copy paints, and the copy stays until the frames
+  show the save, so the shape itself follows the drag. Snap guides (`SnapGuides.tsx`) paint above
+  that copy (#669). While anything moves (a drawing, a layer, a standalone shape) its outline,
+  grips and size badge stay hidden. Drawings and layers snap to their frame's edges and centre,
+  their parent box and their siblings (`snapRects` on the runtime's hit replies) as well as the
+  ruler guides. Tests: the stacking and snap cases in `drawingGeometry.browser.test.ts`.
   Ordinary HTML/SVG layers move in place through the runtime's geometry/style gesture bridge,
   preserving layout and transforms and committing one undo step per drag. A drag on one of
   several picked layers (or inside one) moves them all: the rest ride the gesture as `followers`
   (`styleGesture` `begin`), each translated by the pressed layer's delta, put back on Escape and
   saved with it as one step; a multi-pick never takes a layout drop, and the pressed layer
-  becomes the pick's primary. ⌥⇧ on such a drag copies every picked layer instead
+  becomes the pick's primary. ⌥ on such a drag copies every picked layer instead
   (`styledCopies`, each copy right after its original and in a carried-style scope of its own):
   the copies are the gesture and its followers, the originals stay, and the copies become the
   pick. A locked layer in the pick stops the copy, as it stops ⌘D. Only a single copy can be
@@ -1468,6 +1532,16 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   dragged edges snap to neighbours and guides (`snapFrame` takes the handle). Frames go down to
   1×1 (`MIN_FRAME_SIZE`, also the Inspector's floor). `tests/frameResize.test.ts` covers the
   geometry, `tests/frameResizeBrowser.test.ts` drags the grips in Chromium.
+  ⌥ on a frame's grip resizes it from its centre (no snapping while held), and an edge grip with the ratio kept (Shift, or an image's locked one) grows the other axis about the opposite edge's centre. A pasted image
+  (a standalone `<img data-doop-drawing="image">` shell) resizes as in Figma (`src/lib/imageCrop.ts`, #654): a
+  plain drag keeps its proportions and scales the whole picture, ⌃ on a Mac squishes it (`object-fit: fill`,
+  from any grip; the grips swallow ⌃-click's context menu), ⌘ (Ctrl elsewhere) crops it, the picture keeping
+  its size and place on the canvas (in the frame's own axes when it is turned) while the edges cut it or uncover
+  more. The `<img>` box is percentages of the shell and the document clips it; only a squish changes how it
+  fits its picture, stretching the picture's own drawn box (`pictureBox`). While dragging, the frame's
+  document is hidden and a plain `<img>` with the image's own styles shows each move (`flushSync` with the
+  store's resize, so a crop is never drawn against the old size); the markup is written once at the release,
+  and the stand-in stays until the document shows it. Tests: `imageCrop.test.ts`.
   The frame Inspector's X / Y / W / H are the same `NumberField` the element panel uses
   (`src/components/ui/property-field.tsx`): the field's icon is the drag handle, the unit when it
   has none (`useValueScrub`, `data-scrub`; Shift ×10, Alt ×0.1, Esc cancels) and ↑/↓ nudge. A drag
@@ -1478,6 +1552,8 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   anywhere else on it moves the value by the share of the width travelled (never jumping to the
   pointer); a click still types, mouse and pen only. Tests: `inspectorScrub.test.tsx`,
   `valueSlide.test.tsx`.
+  With several frames selected, each keeps only its ring: the grips, rotate zones, size badge and mount toolbar show for
+  a sole selected frame (RC-449, `mountMultiSelectBrowser.browser.test.ts`).
 - Frame fill (`FrameFillSection` in `Inspector.tsx`, `rootFill` in `src/frame-runtime/inspect.ts`): the frame
   Inspector has a Fill section, as a Figma frame does, and it is the element panel's own
   (`FillSection` in `ElementPanel.tsx`: colour, opacity, token binding, image fill). It edits the
@@ -1548,7 +1624,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `MAX_GUIDES`), a deleted page drops its guides and page undo/redo puts them back. Writes to
   one guide run in order, and a failed one rolls back only when no newer edit follows. Visible
   guides join `snapFrame` (frame move/resize, element moves), element resize and drawing points
-  at the same 8-screen-px tolerance; Alt bypasses. Tests: `rulers.test.ts`, `snapGuides.test.ts`,
+  at the same 8-screen-px tolerance; Ctrl (⌃ on a Mac too, as in Figma) bypasses it on a move, and pressed or let go mid-drag drops or restores the snap and its guide at once; Alt bypasses it on a resize or a drawing point (a frame resize takes either). Tests: `rulers.test.ts`, `snapGuides.test.ts`,
   `guides.test.ts`, `guideEdits.test.ts`, `rulersBrowser.test.ts`.
 - SVG import (`src/lib/svgPath.ts`, `src/lib/svgImport.ts`): an SVG pasted, dropped or pasted as
   markup lands as editable vector layers, not an `<img>`, the way Figma imports one. Every
@@ -1624,6 +1700,13 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   creation queued with transfers, and undo/redo. Browser regressions cover transformed shapes,
   stacking contexts, covered shapes, and delayed hit-test replies.
 
+- Rewriting a component's main (`update_component` html): `alignParts` carries old part keys onto the new markup
+  where tag and place line up, then `carryBindings` gives an element that took an old key and has no
+  `data-doop-prop` of its own the old element's bindings back, unless the new markup binds that prop elsewhere,
+  `props` is passed without it, or a text binding would land on an element that now holds elements.
+  `data-doop-prop=""` binds nothing there; a find + replace is left as written. A carried binding is reported as
+  `binding_carried`, and a text, image or link prop left bound to nothing as `prop_unbound` (`reportBindings`).
+  Tests: the `rewriting a main` cases in `componentTools.test.ts`.
 - Comment anchors (`shared/comments.ts`): an element comment is `frameId` + `elementId` (the
   element's `data-doop-id`) + `snippet`; a frame comment is `frameId` + design-px `x`/`y` and no
   `elementId` (the Comment tool makes one on the frame's background, or from its name, which
@@ -1699,7 +1782,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   versions), `wont_fix` a one-line `note`, `moved` a `ref` (Multica issue key), else 400. A body-less call resolves with
   no reason (MCP `resolve_comment` unchanged). Stored in `comments.resolution`, `resolution_ref`, `resolution_note`
   (migration 0068) on the comment resolved, not its replies; the first resolution stands. The row upsert writes all
-  three, so a future unresolve that clears `resolvedAt` clears them too. Tests: `commentResolveReason.test.ts`.
+  three, so a future unresolve that clears `resolvedAt` clears them too. Tests: `commentResolveReason.server.test.ts`.
 - Components (`.context/specs/components.md`): a main is an element marked `data-doop-component`; an
   instance is full markup marked `data-doop-instance`, so frame consumers need no changes. Every
   frame write passes `prepareFrameHtml` (`server/components.ts`): `<doop-use>` expands, a changed main
@@ -1845,7 +1928,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   once placing has ended, either kind is replayed on the screen (`doop:proto-replay`), so no first click is lost. There is no Add over an overlay; a finished
   post clears only the draft it sent; on a phone-width player the panel shrinks to a bar under the screen while
   placing. Mount pins are `previewPins`; an HTML screen's pins look their element up again by `doop:locate` every
-  second while shown. Tests: `protoCommentsBrowser.test.ts`.
+  second while shown. Tests: `protoCommentsBrowser.browser.test.ts`.
 
 - Design completeness (G3, CHE-6078): MCP `check_design_completeness` runs `shared/designCompleteness.ts`
   over one page (recon inventory `doop-recon` with `data-recon-ref` per Keep/Change item, wireframe,
@@ -1865,7 +1948,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `Authorization: Bearer <DOOP_ATTESTATION_READ_TOKEN>` (compared as SHA-256 digests with `timingSafeEqual`; 401 if
   missing or wrong, 503 while the variable is unset, at least 32 characters), is GET only, and 404s an unknown id.
   `extraChecks` is the plug-in point for the requirement ledger. Tests: `designCompleteness.test.ts`,
-  `designAttestation.test.ts`.
+  `designAttestation.server.test.ts`.
 
 - Recon guard (G2, CHE-6627, `server/reconGuard.ts`, `server/reconScan.ts`): `assertWritable` refuses an agent's
   `create_frame` on a page bound to an issue (only a frame that is nothing but the `doop-recon` script, `isReconOnly`, is exempt; design markup beside it is gated) until the
@@ -1905,6 +1988,23 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   plain try-again rather than being shown. Tests: `authError.test.ts`,
   `authFormBrowser.test.ts` (the real form in Chromium, against that exact edge body).
 
+- Email change (`server/emailChange.ts`, `shared/emailChange.ts`, `src/components/ChangeEmail.tsx`): Settings →
+  Your account → Email offers Change email… to an account with a password and a verified address. It is
+  better-auth's `user.changeEmail` behind before hooks: `POST /api/auth/change-email` also takes the `password` and
+  refuses, by `code`, `EMAIL_CHANGE_UNAVAILABLE` (production without SMTP; `/api/me` says so as `emailChange`),
+  `PASSWORD_REQUIRED`, `EMAIL_NOT_VERIFIED`, `INVALID_PASSWORD`, `EMAIL_IS_SAME`, `EMAIL_DOMAIN_RESTRICTED` and
+  `EMAIL_IN_USE`. The current address gets a confirmation link, which sends the new address a verification link
+  that makes the change; both act only for a session of that account (signed out, they go through sign-in first),
+  never for an admin's view-as session. Once changed, the old address gets a notice. Tests: `emailChange.test.ts`
+  (mail read back through `GET /test/mail`, a `DOOP_TEST_HOOKS` route), `changeEmailDialog.test.tsx`.
+
+- Workspace membership lives in the server's memory (`server/workspaces.ts`, loaded at boot); the database is its
+  saved copy, so a row written to `workspace_members` by hand takes effect only after a restart. Every add goes
+  through `addMember`: a workspace admin's invite, the default workspace at signup, or an instance admin's Admin →
+  Accounts → Add to workspace (`GET /api/admin/workspaces`, `POST /api/admin/workspaces/:id/members` with
+  `{ userId, role }`), which works on a workspace the admin is not in and keeps the plan gate (402). Tests:
+  `admin.test.ts`.
+
 - Account deletion: Settings → Your account ends with a Delete account card
   (`src/components/DeleteAccount.tsx`) and the iOS app has the same action; both call better-auth's
   `POST /api/auth/delete-user`, with the password when the account has one (`list-accounts` shows a
@@ -1936,7 +2036,13 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
 
 - MCP OAuth (better-auth `mcp()` plugin): 1h access tokens, 30-day refresh tokens
   (`MCP_REFRESH_TOKEN_TTL_S` in `server/mcpTokens.ts`; a refresh issues a new refresh token in a
-  new row and never revokes the old one, which stays valid until it expires). A daily prune
+  new row and never revokes the old one, which stays valid until it expires). Settings → Agent
+  keys lists the clients a person approved that still hold a live token
+  (`server/mcpConnections.ts`, `GET /api/mcp-connections`: name from the OAuth application, first
+  connected, last used, the token row's `updated_at` touched at most once a minute by `/mcp`), and
+  Disconnect (`DELETE /api/mcp-connections/:clientId`) deletes that person's token rows and consent
+  for the client, so its next call is refused and reconnecting shows the consent page. Tests:
+  `mcpConnections.server.test.ts`. A daily prune
   deletes expired token rows but keeps the newest per user and client, since `allowance.ts` reads
   any row as proof an agent once connected. Consent (`server/mcpConsent.ts`, a plugin of before
   hooks ahead of `mcp()`): the plugin's authorize shows `/oauth/consent` only on `prompt=consent`
@@ -2001,16 +2107,20 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   private and leave the Community gallery, and new links and listings are refused
   (`link_sharing_off`).
 
-- Bun 1.3.10 - package manager; lockfile at `bun.lock`, installed with `bun install
+- Bun 1.4.5 - package manager; lockfile at `bun.lock`, installed with `bun install
 --frozen-lockfile` in CI.
 - Vite 8 (Rolldown-based) - frontend build tool (`vite build`), with `@vitejs/plugin-react` 6.
 
 ## 7. Testing Stack
 
 - Vitest 5 - unit/integration tests across `server/` and `src/`; run via `bun run test`
-  (`vitest run`). Tests live in `tests/`.
+  (`vitest run`). Tests live in `tests/`, sorted into projects by name (`vite.config.ts`): a file
+  that starts a server is `*.server.test.ts`, one that drives Chromium `*.browser.test.ts`, the rest
+  are `unit`. A run starts only what its selected files' projects need (the migrated database
+  template, `tests/globalSetup.server.ts`; Chromium, `tests/globalSetup.browser.ts`), and
+  `startServer` / `pagePerTest` refuse a file in the wrong project.
 - Browser tests drive one shared Chromium and one fixture server (`tests/browser.ts`), which
-  `tests/globalSetup.ts` starts before any worker runs. Every `tests/*Browser.test.ts` runs in the
+  `tests/globalSetup.browser.ts` starts before any worker runs. Every `tests/*.browser.test.ts` runs in the
   vitest project `browser`, a later group at most two files at a time, so it never shares a 4-vCPU
   runner with the three-wide rest of the suite (RC-341, `tests/testGroups.test.ts`); the three
   clipboard files run one at a time after it. The server hands out a production build:
@@ -2023,7 +2133,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   what the canvas page itself does mounts the real `CanvasPage` with no backend
   (`tests/canvasPageFixture.ts`: the room's socket stubbed, the session and API answered by the
   test). Only a test about what the server does starts one, and serves the same build in front of
-  it with `serveBuilt(proxy)`: `pageControlsBrowser.test.ts`, whose subject is the room's broadcasts
+  it with `serveBuilt(proxy)`: `pageControls.browser.test.ts`, whose subject is the room's broadcasts
   racing the HTTP responses and undo against the stored pages.
 - CI runs the browser tests on the Chrome for Testing build named in `.chrome-version`, installed
   by the `test` job and passed as `CHROME_PATH`, so a runner image update cannot change the
@@ -2068,6 +2178,11 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
     writes on each confirmed deploy (typed JSON booleans, read back), reconciled with the D2 runs newer than the
     record (a confirmed deploy without a record is `unknown`), and without a record a paginated scan of
     `deploy-evidence` artifacts; unreadable history is `unknown` and fails visibly, never "nothing deployed".
+  - `.github/dependabot.yml` - weekly version updates for bun (root, `desktop/`), cargo (both
+    desktop shells, iOS BlitzKit), swift (`ios/`; posthog-ios in the Xcode project is bumped by
+    hand), gradle (`android/`) and GitHub Actions (workflows and the
+    composite actions), minor and patch grouped per ecosystem, titled `chore(deps):` / `ci(deps):`.
+    Docker base images stay pinned by hand alongside `packageManager` and `.node-version`.
   - `.github/workflows/cla.yml` - CLA check (this is an AGPL-3.0 project with CLA-based
     contribution).
   - `.github/workflows/publish-cli.yml` - publishes the doop CLI to npm as `@doop-design/cli` on a `cli-v*` tag
@@ -2083,6 +2198,14 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   worker runs official Gemini CLI headlessly, with Google credentials retained in its own volume.
   `workers/gemini/Dockerfile` builds the worker. Setup and limitations: `docs/gemini-cloud-pilot.md`.
   `DOOP_GEMINI_CLOUD_WORKERS` enables operator-managed routing and BYO metering; unset by default.
+
+- Shutdown (`server/index.ts`, `persist.flush`): on SIGTERM the server stops taking connections and requests,
+  writes everything it has waiting (debounced frames, version and component writes, background row writes, the
+  copies callers await) and exits once that has landed or after `SHUTDOWN_LIMIT_MS` (15 s), logging one
+  `[shutdown]` line either way; docker-compose gives it a 20 s stop grace. Tests: `persistShutdown.test.ts`.
+- Memory log (`server/memoryLog.ts`): every five minutes one line with the heap, RSS and what the store has loaded.
+- `bun run bench` (`scripts/bench/`): seeds a database, boots the server on it and times a set of scenarios
+  (opening pages, writes, reads) with its CPU and memory, as a baseline to compare a change against.
 
 - Stall watchdog (`server/stallWatchdog.ts`, watcher thread `server/stallWatcher.mjs`): every
   operation (`server/workBudget.ts` opens one per HTTP request, MCP or resident tool call and queued
@@ -2117,7 +2240,10 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   only declares; `main.ts` sets everything up in one order, since listeners on one target run in the
   order they were added. `channel.ts` pins the intrinsics the key relay and the command check rely on
   when it is evaluated, before any design script runs; the runtime's own timers come from
-  `timers.ts`. The dev server rebuilds the script when one of its sources changes. Tests:
+  `timers.ts`. The dev server rebuilds the script when one of its sources changes. Every frame compiles its own
+  copy, so a production build minifies it, local names included, and fails if a character above U+00FF is left in
+  it (V8 would hold the script as a two-byte string); the dev server, vitest and Storybook's dev server keep it
+  readable. Tests:
   `frameRuntimeBuild.test.ts`, `frameRuntimeCss.test.ts` and the `*Browser.test.ts` files that drive
   frames.
 - Chromium shell (the macOS app): `desktop/src-tauri-chromium` builds the same sources (its
@@ -2176,7 +2302,10 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
 ## 11. Developer Experience Tooling
 
 - oxlint 1.x + oxlint-tsgolint (type-aware rules) - lint, config in `.oxlintrc.json`; ESLint 10 with
-  the typescript-eslint parser runs only the `process.env` ban in `eslint.config.js`.
+  the typescript-eslint parser runs the `process.env` ban and the screen-composition rules in `eslint.config.js`, and
+  `eslint-plugin-unicorn` 80 for `isolated-functions` only ([CODESTYLE.md](CODESTYLE.md#isolated-functions)).
+- knip 6.48 (`bun run knip`, `knip.jsonc`) - fails on an unused file, export or dependency
+  ([CODESTYLE.md](CODESTYLE.md#dead-code-knip)).
 - Prettier 3.9.6 - formatting (no semicolons, single quotes, printWidth 120), config in
   `.prettierrc.json`.
 - Husky 9.1.7 + lint-staged 17.3.0 - pre-commit hook runs `lint-staged` (`.husky/pre-commit`).

@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { stubEnv, unstubAllEnvs } from './envStub.ts'
+import { MAX_AGENT_WEBHOOKS_PER_CANVAS } from '../shared/webhooks.ts'
 import type { Canvas, ElementComment, Frame } from '../shared/types.ts'
 
 /* The registry writes through to the database and reads it once at boot; a
@@ -26,10 +27,11 @@ vi.mock('../server/db/index.ts', () => {
 })
 vi.mock('../server/access.ts', () => ({ hasDurableCanvasAccess: mocks.access }))
 vi.mock('../server/store.ts', () => ({
-  store: { getCanvas: (id: string) => (id === 'c1' ? CANVAS : undefined) },
+  store: { getCanvas: (id: string) => (id === 'c1' ? CANVAS : id === 'c2' ? OTHER : undefined) },
 }))
 
 const CANVAS: Canvas = { id: 'c1', name: 'Landing', ownerId: 'alice', createdAt: 0, updatedAt: 0, frames: [] }
+const OTHER: Canvas = { id: 'c2', name: 'Pricing', ownerId: 'alice', createdAt: 0, updatedAt: 0, frames: [] }
 const FRAME: Frame = {
   id: 'f1',
   canvasId: 'c1',
@@ -347,6 +349,75 @@ describe('delivery', () => {
     timeout.name = 'TimeoutError'
     mocks.fetch.mockRejectedValue(timeout)
     expect(await webhooks.testWebhook('alice', info.id)).toMatchObject({ ok: false, error: 'no response within 10s' })
+  })
+})
+
+describe('agent hooks', () => {
+  const byAgent = (canvasId = 'c1', url = 'https://agent.example.com/') =>
+    webhooks.createWebhook('alice', { url, events: ['comment.created'], agent: { canvasId, name: 'Claude' } })
+  const comment = (canvasId: string) =>
+    webhooks.onCanvasEvent(canvasId, {
+      type: 'comment.created',
+      comment: { ...COMMENT, canvasId },
+      frame: FRAME,
+      actorKind: 'user',
+    })
+
+  it('is scoped to its canvas and labelled with the agent', async () => {
+    const { info } = await byAgent()
+    expect(info).toMatchObject({ canvasId: 'c1', canvasName: 'Landing', createdByAgent: 'Claude' })
+    const { info: mine } = await register()
+    expect(mine).toMatchObject({ canvasId: null, canvasName: null, createdByAgent: null })
+    expect(webhooks.listCanvasWebhooks('alice', 'c1')).toEqual([info])
+    expect(webhooks.listCanvasWebhooks('alice', 'c2')).toEqual([])
+    expect(webhooks.listCanvasWebhooks('bob', 'c1')).toEqual([])
+  })
+
+  it('hears only from its canvas, while an account-wide hook hears from every one', async () => {
+    await byAgent('c1')
+    await register('alice', ['comment.created'], 'https://everywhere.example.com/')
+    comment('c2')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mocks.fetch.mock.calls.map(([u]) => u)).toEqual(['https://everywhere.example.com/'])
+    mocks.fetch.mockClear()
+    comment('c1')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mocks.fetch.mock.calls.map(([u]) => u).sort((a, b) => a.localeCompare(b))).toEqual([
+      'https://agent.example.com/',
+      'https://everywhere.example.com/',
+    ])
+  })
+
+  it('caps agent hooks per canvas within the account cap', async () => {
+    for (let i = 0; i < MAX_AGENT_WEBHOOKS_PER_CANVAS; i++) await byAgent('c1')
+    await expect(byAgent('c1')).rejects.toThrow(/delete_webhook/)
+    await expect(byAgent('c2')).resolves.toBeTruthy()
+    await expect(register()).resolves.toBeTruthy()
+  })
+
+  it('is reached by an agent only through the canvas it is on', async () => {
+    const { info } = await byAgent('c1')
+    const { info: mine } = await register()
+    expect(await webhooks.testWebhook('alice', info.id, 'c2')).toBeUndefined()
+    expect(await webhooks.testWebhook('alice', mine.id, 'c1')).toBeUndefined()
+    expect(await webhooks.deleteWebhook('alice', mine.id, 'c1')).toBe(false)
+    expect(await webhooks.deleteWebhook('alice', info.id, 'c2')).toBe(false)
+    expect(await webhooks.deleteWebhook('bob', info.id, 'c1')).toBe(false)
+    expect(await webhooks.deleteWebhook('alice', info.id, 'c1')).toBe(true)
+    /* Settings still reaches every hook the account has */
+    expect(await webhooks.deleteWebhook('alice', mine.id)).toBe(true)
+  })
+
+  it('tells the owner what was added and where to remove it', () => {
+    const mail = webhooks.agentWebhookEmail(
+      { name: 'Alice', email: 'alice@example.com' },
+      { url: 'https://agent.example.com/', events: ['comment.created'], createdByAgent: 'Claude' },
+      CANVAS,
+    )
+    expect(mail.subject).toBe('Claude added a webhook to Landing')
+    expect(mail.text).toContain('https://agent.example.com/')
+    expect(mail.text).toContain('comment.created')
+    expect(mail.text).toContain('/settings?pane=webhooks')
   })
 })
 
