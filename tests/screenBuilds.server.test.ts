@@ -110,6 +110,7 @@ describe('screen builds follow a push (RC-647)', () => {
   const [A, B] = ['1'.repeat(40), '2'.repeat(40)]
   const WATCH = { DOOP_SCREEN_BUILDS: 'true', DOOP_BUILD_POLLER_KEY: KEY, DOOP_BUILD_WATCH_MS: '50' }
   let head = A
+  let devHead = A
   let reads = 0
   let hub: HttpServer
   let env: Record<string, string>
@@ -145,7 +146,8 @@ describe('screen builds follow a push (RC-647)', () => {
     hub = createServer((req, res) => {
       const path = (req.url ?? '').replace('/repos/sample-org/shop', '')
       if (path === '/branches/main') reads++
-      const body = path === '/branches/main' ? { name: 'main', commit: { sha: head } } : { default_branch: 'main' }
+      const sha = { '/branches/main': head, '/branches/dev': devHead }[path]
+      const body = sha ? { name: path.slice('/branches/'.length), commit: { sha } } : { default_branch: 'main' }
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body))
     })
     await new Promise<void>((resolve) => hub.listen(0, '127.0.0.1', resolve))
@@ -187,6 +189,26 @@ describe('screen builds follow a push (RC-647)', () => {
     await looks()
     expect(await take()).toBeNull()
     await end((await push(B)).id, 'ready')
+  }, 70_000)
+
+  it('builds a commit two followed branches share once for each, not over and over', async () => {
+    const id = (await (await user.post('/api/canvases', { name: 'follow-dev' })).json()).id
+    await user.post(`/api/canvases/${id}/github`, { repo: 'sample-org/shop', token: TOKEN })
+    expect((await user.post(`/api/canvases/${id}/github/builds`, { branch: 'dev' })).status).toBe(200)
+    await end((await take()).id, 'ready')
+
+    for (const [sha, state] of [
+      ['3'.repeat(40), 'ready'],
+      ['4'.repeat(40), 'failed'],
+    ] as const) {
+      head = devHead = sha
+      await looks()
+      const built = [await take(), await take()]
+      expect(built.map((job) => `${job?.branch} ${job?.sha}`).sort()).toEqual([`dev ${sha}`, `main ${sha}`])
+      for (const job of built) await end(job.id, state)
+      await looks()
+      expect(await take()).toBeNull()
+    }
   }, 70_000)
 
   it('asks GitHub nothing while screen builds are off', async () => {
