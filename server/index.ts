@@ -2166,6 +2166,17 @@ app.get('/api/canvases/:id/github/binding', async (req, res) => {
   res.json({ binding: await github.canvasBinding(c.id) })
 })
 
+/* What the picker may build: the bound repository's branches and pull requests (RC-503). */
+app.get('/api/canvases/:id/github/build-choices', async (req, res) => {
+  const c = requireDurableCanvas(req, res, req.params.id)
+  if (!c) return
+  try {
+    res.json({ choices: await github.buildChoices(c.id) })
+  } catch (e) {
+    res.status(502).json({ error: e instanceof Error ? e.message : 'could not read the repository' })
+  }
+})
+
 app.post('/api/canvases/:id/github', async (req, res) => {
   const c = requireDurableCanvas(req, res, req.params.id)
   if (!c) return
