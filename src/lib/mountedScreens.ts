@@ -8,12 +8,14 @@ import {
   mountMarkerHtml,
   mountUrlWithScreen,
   parseMountIndex,
+  withBuildScreens,
   type MountedApp,
 } from '../../shared/mountApps'
+import { canvasPages, pageFrames } from '../../shared/pages'
 import type { Frame } from '../../shared/types'
 import { api } from './api'
 import { frameCenterPosition, stageViewportSize } from './framePlacement'
-import { recordCreate } from './history'
+import { recordCreates } from './history'
 import { useStore } from './store'
 
 export interface MountScreenPreset {
@@ -62,7 +64,13 @@ export async function loadMountedApps(
     }
     if (body === undefined)
       return { status: 'error', message: 'The mount host answered with a list that could not be read.' }
-    const apps = parseMountIndex(body)
+    const apps = await withBuildScreens(parseMountIndex(body), async (app) => {
+      const path = app.mountUrl.split(/[?#]/, 1)[0]!.replace(/\/+$/, '')
+      const meta = await fetchImpl(`${path}/meta.json`, { cache: 'no-store', signal })
+      return meta.ok ? meta.json() : undefined
+    })
+    /* an abort during the meta reads is swallowed there; the picker is gone all the same */
+    signal?.throwIfAborted()
     return apps.length ? { status: 'ok', apps } : { status: 'empty' }
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') throw e
@@ -85,25 +93,60 @@ export function mountedScreenFrameInput(
   }
 }
 
-/** Put the mounted screen on the active page, centred in the view, and select it. Throws what the API refused. */
-export async function insertMountedScreen(
+const GRID_COLUMNS = 8
+const GRID_GAP = 80
+
+/** One frame goes in the middle of the view; several form a grid below what the page already holds. */
+function mountedScreenPositions(count: number, size: { width: number; height: number }, pageId: string | undefined) {
+  const { canvas, viewport } = useStore.getState()
+  const centre = frameCenterPosition(viewport, stageViewportSize(), size)
+  if (count === 1 || !canvas) return [centre]
+  const taken = pageFrames(canvas, pageId ?? canvasPages(canvas)[0]!.id)
+  const origin = taken.length
+    ? {
+        x: Math.min(...taken.map((f) => f.x)),
+        y: Math.max(...taken.map((f) => f.y + f.height)) + GRID_GAP,
+      }
+    : centre
+  return Array.from({ length: count }, (_, i) => ({
+    x: origin.x + (i % GRID_COLUMNS) * (size.width + GRID_GAP),
+    y: origin.y + Math.floor(i / GRID_COLUMNS) * (size.height + GRID_GAP),
+  }))
+}
+
+/**
+ * Put screens of one published build on the active page, in order, as one undo step, and select them. With no
+ * screen named, one frame with the build's default screen. Stops at the first frame the API refuses and returns
+ * what landed, so the caller can tell how many did.
+ */
+export async function insertMountedScreens(
   canvasId: string,
   app: MountedApp,
-  options: { screen?: string; preset?: MountScreenPreset },
-): Promise<Frame> {
-  const input = mountedScreenFrameInput(app, options)
-  const { x, y } = frameCenterPosition(useStore.getState().viewport, stageViewportSize(), input)
-  const frame = await api.createFrame(canvasId, {
-    ...input,
-    x,
-    y,
-    pageId: useStore.getState().activePageId ?? undefined,
-  })
-  const now = useStore.getState()
-  if (now.canvas?.id === canvasId) {
-    now.upsertFrame(frame)
-    recordCreate(frame)
-    now.select(frame.id)
+  screens: string[],
+  preset?: MountScreenPreset,
+): Promise<Frame[]> {
+  const inputs = (screens.length ? screens : [undefined]).map((screen) =>
+    mountedScreenFrameInput(app, { screen, preset }),
+  )
+  const pageId = useStore.getState().activePageId ?? undefined
+  const positions = mountedScreenPositions(inputs.length, inputs[0]!, pageId)
+  const created: Frame[] = []
+  for (const [i, input] of inputs.entries()) {
+    try {
+      const frame = await api.createFrame(canvasId, { ...input, ...positions[i]!, pageId })
+      created.push(frame)
+      const now = useStore.getState()
+      if (now.canvas?.id === canvasId) now.upsertFrame(frame)
+    } catch {
+      break
+    }
   }
-  return frame
+  const now = useStore.getState()
+  const [first] = created
+  if (first && now.canvas?.id === canvasId) {
+    recordCreates(created)
+    now.selectMany(created.map((f) => f.id))
+    if (created.length > 1) now.requestFlyTo(first.id)
+  }
+  return created
 }
