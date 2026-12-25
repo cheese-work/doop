@@ -16,6 +16,8 @@ export interface ChangelogDeploy {
   at: string
   notes: ChangelogNotes
   unnoted: number
+  /** the next deploy in the list is known to be the one that ran before this one */
+  previousKnown?: boolean
 }
 
 interface ChangelogRelease {
@@ -46,10 +48,11 @@ const ict = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh', dat
 export const ictTime = (iso: string): string => ict.format(new Date(iso))
 
 /** LIVE is the deploy the running server reports (`/api/version` commit), PREVIOUS the one before it.
- *  An unknown commit (dev, or a build without this file's deploy) marks nothing. */
+ *  An unknown commit (dev, or a build without this file's deploy) marks nothing, and PREVIOUS is left out when
+ *  a deploy this file does not know may have run in between. */
 export function markDeploys(deploys: ChangelogDeploy[], commit: string | undefined) {
   const live = commit && commit !== 'dev' ? deploys.findIndex((d) => d.sha.startsWith(commit)) : -1
-  return { live: deploys[live]?.sha, previous: live < 0 ? undefined : deploys[live + 1]?.sha }
+  return { live: deploys[live]?.sha, previous: deploys[live]?.previousKnown ? deploys[live + 1]?.sha : undefined }
 }
 
 /** Our deploys grouped by ICT day, interleaved with upstream releases, newest first. */
