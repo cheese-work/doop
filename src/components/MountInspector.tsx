@@ -10,9 +10,12 @@ import {
   type ReactNode,
 } from 'react'
 import { mountDraftKey, mountSourceKey, useMountDrafts } from '../lib/mountDrafts'
+import { cancelSourceApply } from '../lib/mountLiveApply'
 import { restoreMountInspectorScroll, saveMountInspectorScroll, syncCodeScroll } from '../lib/mountInspectorView'
 import {
   applyMountSource,
+  holdMountSource,
+  queueMountSource,
   findMountNode,
   isOwnershipRefusal,
   mountEditRefusal,
@@ -45,6 +48,7 @@ import { LayerKindIcon } from './LayerKindIcon'
 import { MountComponentDrillIn } from './MountComponents'
 import { MountStackRow } from './MountStackRow'
 import { popOutMountComponent } from '../lib/mountComponents'
+import { MountLibrary, MountUnwiredBanner } from './MountLibrary'
 import { PanelBody, PanelClose, PanelHeader, PanelTab, PanelTabPanel, PanelTabs, PanelTabsRoot } from './ui/panel'
 import { Input } from './ui/input'
 import { NumberField, PropertyScrubContext, SelectField } from './ui/property-field'
@@ -498,6 +502,8 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   const status = useStore((s) => s.mountFrames[frameId]?.sourceStatus ?? 'idle')
   const message = useStore((s) => s.mountFrames[frameId]?.sourceMessage ?? null)
   const diff = useStore((s) => s.mountFrames[frameId]?.sourceDiff ?? null)
+  const liveFile = useStore((s) => s.mountFrames[frameId]?.sourceLive ?? null)
+  const composing = useRef(false)
   const draft = useMountDrafts((s) => (source ? s.sources[mountSourceKey(frameId, source.filePath)] : undefined))
   const area = useRef<HTMLTextAreaElement>(null)
   const gutterInner = useRef<HTMLDivElement>(null)
@@ -526,21 +532,26 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
     setSeenScope(caretScope)
     setCursor(null)
   }
-  const [collapsedDiff, setCollapsedDiff] = useState<string | null>(null)
+  /* stays shut while live edits bring one diff after another */
+  const [diffShut, setDiffShut] = useState(false)
   const [confirmReset, setConfirmReset] = useState(false)
   const cursorLine = cursor?.key === anchorKey ? cursor.line : null
-  const diffOpen = diff !== null && collapsedDiff !== diff
+  const diffOpen = diff !== null && !diffShut
 
   useEffect(() => {
     if (!source) requestMountSource(frameId, selectedId ? { nodeId: selectedId } : {})
   }, [frameId, selectedId, source])
 
   useEffect(() => {
-    if (line && area.current) {
+    /* not under the person's caret: a live apply brings the range back while they type */
+    if (line && area.current && document.activeElement !== area.current) {
       area.current.scrollTop = Math.max(0, (line - 3) * CODE_LINE_HEIGHT)
       syncCodeLayers(area.current, gutterInner.current, highlightTrack.current, codeLayer.current)
     }
   }, [line, source?.filePath])
+
+  /* another file or frame: nothing typed in the one left behind is sent later by itself */
+  useEffect(() => () => cancelSourceApply(frameId), [frameId, source?.filePath])
 
   /* a syntax layer that mounts after a scroll starts where the textarea already is */
   useEffect(() => {
@@ -666,12 +677,21 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
             onChange={(e) => {
               useMountDrafts.getState().setSourceDraft(frameId, source.filePath, e.target.value)
               syncCursor(e.currentTarget)
+              if (!composing.current) queueMountSource(frameId)
+            }}
+            onCompositionStart={() => {
+              composing.current = true
+              holdMountSource(frameId)
+            }}
+            onCompositionEnd={() => {
+              composing.current = false
+              queueMountSource(frameId)
             }}
             onClick={(e) => syncCursor(e.currentTarget)}
             onKeyUp={(e) => syncCursor(e.currentTarget)}
             onSelect={(e) => syncCursor(e.currentTarget)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape') {
+              if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
                 e.stopPropagation()
                 useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
               }
@@ -688,15 +708,17 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
         </div>
       </div>
       <div className="mt-1.5 flex items-center gap-1.5">
-        <Button
-          data-testid="mount-source-apply"
-          variant="brand"
-          size="pill"
-          disabled={source.readOnly || !dirty || status === 'applying'}
-          onClick={() => applyMountSource(frameId, shown)}
-        >
-          Apply
-        </Button>
+        {/* typed edits send themselves: this is for a draft nobody typed here, or a retry */}
+        {!source.readOnly && dirty && status !== 'applying' && (status === 'error' || liveFile !== source.filePath) && (
+          <Button
+            data-testid="mount-source-apply"
+            variant="brand"
+            size="pill"
+            onClick={() => applyMountSource(frameId, shown)}
+          >
+            Apply
+          </Button>
+        )}
         <Button
           data-testid="mount-source-reset"
           variant="bare"
@@ -765,7 +787,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
             size="inline"
             data-testid="mount-source-diff-toggle"
             aria-expanded={diffOpen}
-            onClick={() => setCollapsedDiff((prev) => (prev === diff ? null : diff))}
+            onClick={() => setDiffShut((shut) => !shut)}
             className="flex w-full items-center justify-between px-2 py-1 text-left text-caption font-medium text-ink-soft hover:text-ink"
           >
             <span>Diff</span>
@@ -1528,6 +1550,7 @@ export function MountInspector({
           </div>
         </div>
         <MountComponentDrillIn frameId={frameId} />
+        <MountUnwiredBanner frameId={frameId} nodeId={nodeId} />
         <PanelTabPanel value="design">
           <MountScrollScope scrollKey={`${frameId}:${nodeId}|design`} targetSelector='[data-slot="panel-body"]'>
             <PanelBody>
@@ -1553,6 +1576,7 @@ export function MountInspector({
             </PanelBody>
           </MountScrollScope>
         </PanelTabPanel>
+        <MountLibrary frameId={frameId} />
       </PanelTabsRoot>
     </div>
   )

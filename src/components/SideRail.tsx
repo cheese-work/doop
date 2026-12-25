@@ -12,6 +12,7 @@ import {
   CommentIcon,
   GearIcon,
   HelpIcon,
+  HistoryIcon,
   MegaphoneIcon,
   PulseIcon,
   SlidersIcon,
@@ -128,6 +129,11 @@ export function SideRail({
             <DropdownMenuItem asChild>
               <a href="/docs" target="_blank" rel="noopener noreferrer">
                 <BookOpenIcon /> {t('canvas.docs')}
+              </a>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <a href="/changelog" target="_blank" rel="noopener noreferrer">
+                <HistoryIcon /> {t('changelog.title')}
               </a>
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => openSupportChat()}>
