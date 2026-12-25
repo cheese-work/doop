@@ -16,7 +16,8 @@ describe.skipIf(!findBrowserPath())('a mounted screen that reaches another frame
   })
   const frames = [
     mount('home', 0, '04-home'),
-    mount('private', 1400, '13-private-home'),
+    /* beside it, on the stage: a frame nobody has seen has booted no page, so its screen is not known (RC-549) */
+    mount('private', 500, '13-private-home'),
     canvasFrame({ id: 'plain', name: 'plain', x: 2800, y: 0, width: 360, height: 780 }),
   ]
   const camera = () => page.$eval('.world', (el) => getComputedStyle(el).transform)
