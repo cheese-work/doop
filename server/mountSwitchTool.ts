@@ -1,7 +1,7 @@
 /** MCP `switch_mount_branch` (RC-619): a page's mounted screens move to another published branch, in place. */
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { planMountSwitch } from '../shared/mountSwitch.ts'
+import { mountBranches, planMountSwitch } from '../shared/mountSwitch.ts'
 import { pageFrames } from '../shared/pages.ts'
 import type { Actor, Canvas } from '../shared/types.ts'
 import * as actions from './actions.ts'
@@ -24,17 +24,21 @@ export function registerMountSwitchTool(
     {
       title: 'Switch a page’s mounted screens to another branch',
       description:
-        "Move every mounted screen of one app on a page to another published branch IN PLACE: same frame ids, positions, sizes, comments and links, no new frames. Use this instead of adding frames or a page per branch. A screen the branch does not have keeps its frame with a message saying so (`missing`); screens only the branch has are listed in `newScreens` and not added. Calling it with the previous branch switches back. A branch that is not built is an error and nothing changes. A build that lists no screens can't report missing or new ones.",
+        "Move every mounted screen of one app on a page to another published branch IN PLACE: same frame ids, positions, sizes, comments and links, no new frames. Use this instead of adding frames or a page per branch. A screen the branch does not have keeps its frame with a message saying so (`missing`); screens only the branch has are listed in `newScreens` and not added. Calling it with the previous branch switches back. A branch that is not built is an error and nothing changes. A build that lists no screens can't report missing or new ones. A page that shows two or more branches of the app is refused unless `mergeBranches`.",
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
         pageId: z.string().optional().describe('Page from get_canvas; defaults to the first open page'),
         app: z.string().trim().min(1).max(200).describe('App name, as list_mounted_apps gives it'),
         branch: z.string().trim().min(1).max(200).describe('Target branch, as list_mounted_apps gives it'),
+        mergeBranches: z
+          .boolean()
+          .optional()
+          .describe('Move screens of several branches to one; switching back will not separate them again'),
         agent_name: z.string().optional(),
       },
     },
-    async ({ canvas_id, pageId, app, branch, agent_name }) => {
+    async ({ canvas_id, pageId, app, branch, mergeBranches, agent_name }) => {
       const canvas = canvasForEdit(canvas_id)
       if (!canvas) return noCanvas(canvas_id)
       const probe = { upstreamUrl: env.MOUNT_UPSTREAM_URL, timeoutMs: env.MOUNT_UPSTREAM_TIMEOUT_MS }
@@ -50,8 +54,16 @@ export function registerMountSwitchTool(
       const published = await verifyMountPublished(probe, target.mountUrl)
       if (!published.ok) return err(`${app} / ${branch} is not built, so nothing was changed. ${published.error}`)
       const page = pageId ?? defaultPageId(canvas)
-      const plan = planMountSwitch(page ? pageFrames(canvas, page) : [], target)
+      const frames = page ? pageFrames(canvas, page) : []
+      const plan = planMountSwitch(frames, target)
       if (!plan.found) return err(`this page has no mounted screens of ${app}, so there is nothing to switch`)
+      const shown = [...mountBranches(frames, app)]
+      if (shown.length > 1 && !mergeBranches) {
+        const counts = shown.map(([name, n]) => `${name} (${n} frame${n === 1 ? '' : 's'})`).join(', ')
+        return err(
+          `this page shows ${shown.length} branches of ${app}: ${counts}. Switching would put them all on ${branch}, and switching back would not separate them, so nothing was changed. Pass mergeBranches: true to do it anyway.`,
+        )
+      }
       const actor = actorFrom(agent_name)
       for (const { frameId, patch } of plan.changes) actions.updateFrame(frameId, patch, actor, { replace: true })
       return text({
