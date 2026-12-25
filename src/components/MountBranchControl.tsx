@@ -11,6 +11,7 @@ import {
 } from '../lib/mountedScreens'
 import { switchMountBranch, useMountSwitch } from '../lib/mountSwitch'
 import { usePageCanvas } from '../lib/pages'
+import { MountMergeConfirm, mergesBranches } from './MountMergeConfirm'
 import { Button } from './ui/button'
 import {
   DropdownMenu,
@@ -48,6 +49,9 @@ function AppBranch(props: { canvasId: string; app: string; branches: string[]; f
   const busy = useMountSwitch((s) => s.busy)
   const last = useMountSwitch((s) => s.report)
   const { repo } = useRepoBuild(canEdit ? canvasId : undefined)
+  /** a switch that waits for a yes: it would merge the branches on the page */
+  const [merge, setMerge] = useState<MountedApp | null>(null)
+  const [adding, setAdding] = useState(false)
 
   const load = useCallback((signal?: AbortSignal) => {
     loadMountedApps(fetch, signal).then(setIndex, () => {
@@ -89,8 +93,19 @@ function AppBranch(props: { canvasId: string; app: string; branches: string[]; f
   async function add(target: MountedApp, screens: string[]) {
     const width = frames.find((f) => pageMounts([f])[0]?.app === app)?.width
     const preset = MOUNT_SCREEN_PRESETS.find((p) => p.width === width)
-    useMountSwitch.setState({ report: null })
-    await insertMountedScreens(canvasId, target, screens, preset)
+    const before = useMountSwitch.getState().report
+    if (!before) return
+    setAdding(true)
+    useMountSwitch.setState({ report: { ...before, addError: undefined } })
+    const pending = useMountSwitch.getState().report
+    const created = await insertMountedScreens(canvasId, target, screens, preset)
+    setAdding(false)
+    /* a switch or Dismiss since then has the say */
+    if (useMountSwitch.getState().report !== pending) return
+    if (created.length === screens.length) return useMountSwitch.setState({ report: null })
+    const did = created.length ? `Added ${created.length} of ${screens.length}` : 'Couldn’t add the'
+    const addError = `${did} new screens. Check that you can edit this canvas, then try again.`
+    useMountSwitch.setState({ report: { ...before, added: screens.slice(created.length), addError } })
   }
 
   const chip = 'rounded-pill bg-surface text-label font-medium text-ink shadow-float'
@@ -111,7 +126,8 @@ function AppBranch(props: { canvasId: string; app: string; branches: string[]; f
               value={branches.length === 1 ? branch : ''}
               onValueChange={(name) => {
                 const target = published.find((a) => a.branch === name)
-                if (target) void switchMountBranch(target)
+                if (target && mergesBranches(app)) setMerge(target)
+                else if (target) void switchMountBranch(target)
               }}
             >
               {published.map((a) => (
@@ -137,6 +153,13 @@ function AppBranch(props: { canvasId: string; app: string; branches: string[]; f
           {label}
         </span>
       )}
+      {merge && (
+        <MountMergeConfirm
+          target={merge}
+          onCancel={() => setMerge(null)}
+          onConfirm={() => void switchMountBranch(merge)}
+        />
+      )}
       {report && (report.error || report.missing.length > 0 || report.added.length > 0) && (
         <div
           data-testid="mount-branch-result"
@@ -154,11 +177,17 @@ function AppBranch(props: { canvasId: string; app: string; branches: string[]; f
             </p>
           )}
           {report.added.length > 0 && <p className="text-ink-soft">New here: {report.added.join(', ')}</p>}
+          {report.addError && (
+            <p data-testid="mount-branch-add-error" className="text-accent-ink">
+              {report.addError}
+            </p>
+          )}
           <div className="flex gap-3">
             {report.added.length > 0 && (
               <Button
                 data-testid="mount-branch-add"
                 size="inline"
+                disabled={adding}
                 onClick={() => void add(report.target, report.added)}
               >
                 Add {report.added.length} new {report.added.length === 1 ? 'screen' : 'screens'}

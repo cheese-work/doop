@@ -13,6 +13,8 @@ interface SwitchReport {
   pageId: string | null
   target: MountedApp
   error?: string
+  /** the offered screens could not all be added */
+  addError?: string
   /** screens the target build does not have; their frames say so */
   missing: string[]
   /** screens only the target build has: offered, never added by the switch */

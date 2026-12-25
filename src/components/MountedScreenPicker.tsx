@@ -12,6 +12,7 @@ import { switchMountBranch } from '../lib/mountSwitch'
 import { currentPageCanvas } from '../lib/pages'
 import { useStore } from '../lib/store'
 import { RepoBuildSection } from './RepoBuildSection'
+import { MountMergeConfirm, mergesBranches } from './MountMergeConfirm'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Modal, ModalLede, ModalTitle } from './ui/modal'
@@ -47,6 +48,8 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
   const [chosen, setChosen] = useState<Record<string, string[]>>({})
   /** an insert that waits: the page already shows another branch of that app */
   const [offer, setOffer] = useState<{ app: MountedApp; shown: string } | null>(null)
+  /** a switch that waits for a yes: it would merge the branches on the page */
+  const [merge, setMerge] = useState<MountedApp | null>(null)
   const canvasId = useStore((s) => s.canvas?.id)
   const { repo, error: repoError } = useRepoBuild(canvasId)
   const published =
@@ -236,7 +239,7 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
                           variant="primary"
                           size="sm"
                           disabled={busy !== null}
-                          onClick={() => void switchTo(app)}
+                          onClick={() => (mergesBranches(app.app) ? setMerge(app) : void switchTo(app))}
                         >
                           Switch to {app.branch}
                         </Button>
@@ -260,6 +263,9 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
             )
           })}
         </ul>
+      )}
+      {merge && (
+        <MountMergeConfirm target={merge} onCancel={() => setMerge(null)} onConfirm={() => void switchTo(merge)} />
       )}
       {insertError && (
         <p data-testid="mounted-insert-error" role="alert" className="mt-3 text-body text-accent-ink">
