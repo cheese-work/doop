@@ -61,7 +61,7 @@ it('shows repo@branch, the short head SHA and when the head was checked', async 
 })
 
 it('leads each row with a glyph hidden from assistive technology', async () => {
-  await mount(bound)
+  await mount({ ...bound, lastSyncedAt: Date.now() })
   const rows = [...host.querySelectorAll('[data-binding-row]')]
   expect(rows.map((r) => r.getAttribute('data-binding-row'))).toEqual(['repo', 'branch', 'head', 'synced'])
   for (const row of rows) {
@@ -71,10 +71,11 @@ it('leads each row with a glyph hidden from assistive technology', async () => {
   }
 })
 
-it('says never synced while no import has landed, however fresh the head check', async () => {
-  await mount({ ...bound, lastSyncedAt: null, checkedAt: Date.now() })
-  expect(text('data-binding-synced')).toBe('Never synced')
-  expect(footer()?.textContent).not.toMatch(/synced just now/i)
+it('has no sync row until an import has landed, however fresh the head check', async () => {
+  const el = await mount({ ...bound, lastSyncedAt: null, checkedAt: Date.now() })
+  expect(host.querySelector('[data-binding-synced]')).toBeNull()
+  expect(el?.textContent).not.toMatch(/synced/i)
+  expect(el?.getAttribute('title')).not.toMatch(/synced/i)
 })
 
 it('shows the last import sync apart from a fresh head check', async () => {

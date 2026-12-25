@@ -61,7 +61,6 @@ async function render(frame: Frame, stamp: RenderStamp): Promise<Buffer> {
       maxHeight: PREVIEW_MAX_HEIGHT,
       /* a dashboard tile can wait; an agent's screenshot should not */
       priority: 'background',
-      allowBlankMount: true,
     })
   } finally {
     active--

@@ -86,7 +86,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `src/lib/mountBuild.ts`) polls its `meta.json` `buildId` (15 s while visible, and on focus); the first answer is the
   baseline and an advance reloads the iframe with `?v=<buildId>`, keeping the canvas selection; the mount toolbar's
   Refresh forces a reload. Both move the frame's build revision (`buildId` + `reloadNonce`), which keys every cached
-  picture of the page: the captured backdrop, the static snapshot and the deep-zoom tile (`rev=` on their URLs), so
+  picture of the page: the captured backdrop, and the static snapshot (`rev=` on their URLs), so
   none of the old build's pictures is shown (the keep-alive snapshot is keyed by URL and revision, a capture that answers after
   the revision moved is dropped), and the ready mount is asked for its source again: the open component's own file when the
   selection is inside it, else the selected node, else the open file (the Code tab never keeps the old build's text; unsent
@@ -129,7 +129,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   read that started earlier never replaces a head a later one stored, so overlapping reads end on the newest. `RepoBinding.tsx`
   is the Layers panel's footer (the canvas bar has no room at laptop widths), layout A of the approved design (canvas
   `adlL0H0xq0` v1797850027692): a row each for the repo, the branch, the short SHA with "head checked <ago>", and "Synced
-  <ago>" from `lastSyncedAt` (the last repo import), "Never synced" until one lands, each led by a glyph so the text shares
+  <ago>" from `lastSyncedAt` (the last repo import), no sync row until one lands, each led by a glyph so the text shares
   one lane; long names wrap, never cut. A failed read says whether GitHub is down (5xx) or refused (4xx) and that Doop
   retries. It re-reads every 60 s while visible and on focus, dropping an answer older than one already shown. Tests:
   `githubBinding.server.test.ts`, `repoBinding.test.tsx`, `repoBindingBrowser.browser.test.ts` (the bar unchanged and the footer whole and
@@ -1220,13 +1220,13 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
 - Live crop of a mounted frame (CHE-13040, `src/lib/mountViewportCrop.ts`, `useLiveClientCrop` in
   `NeutralMountFrame.tsx`, crop controller in `neutralMountBridge.ts`): a Compose mount that advertises `viewportCrop`
   is told, above 100.1%, to draw only the part of its frame on the stage plus an overhang (`host:setViewportCrop`, scale
-  never below the zoom up to 16, `baseWidth`/`baseHeight` = the frame), so it stays sharp and keeps playing with no server
-  tile (`allowZoomTile` is off while the live crop is on). The hook settles 30 ms after the last camera change (100 ms
+  never below the zoom up to 16, `baseWidth`/`baseHeight` = the frame), so it stays sharp and keeps playing. The hook settles 30 ms after the last camera change (100 ms
   at most during a pan, and a crop within 40% of the overhang from an edge goes out at once, 50 ms apart) and re-sends
   only past that guard or on a 6% scale move; the layout follows `appliedCrop`, which only the controller writes, and on a same-origin mount only in the mount animation frame that draws the posted crop (RC-52 hand-over: a message listener, a wrapped `requestAnimationFrame`, and canvas backing-store scale compensation + growth resize wait via `MutationObserver` on `<canvas>` so iframe CSS resizes never stretch or squish a mismatched backing buffer; `pendingCrop` sizes the iframe across both crops; a clear (`pendingClear`) gives the iframe the frame's size at once but keeps the old crop's place until a mount frame draws it on a canvas at the window size (or, for a mount that resizes and redraws in its resize callback as Compose does, until that canvas resize); `CROP_HANDOVER_MAX_MS` / `CROP_RESIZE_WAIT_MS` fallbacks), so the old picture never shows at the new crop's place or scale. While a crop is live the iframe keeps one size, `mountCropWindowSize(stage, dpr)`, which holds any crop of the stage (RC-249: Compose rebuilds its GPU context, every shader, on each window resize), when the 48 MP budget grants it: the budget charges each frame that window's backing (`cropWindow` in the frame state; null: a crop-sized window, as before), counts each mount's real canvas until its mount has drawn the resize (a grant waits for that, holding its room, and is retried on the canvas change), and narrows the other frames' windows to their crops when that makes room. A clear on a watched mount goes out from the release crop (`mountReleaseCrop`, the whole frame at 1x, in a frame-sized window): the window takes the frame's size once the mount drew it, and the clear follows once its canvas has that size (`RELEASE_MAX_MS` fallback), since the mount may draw the clear on its old canvas before it resizes it, and `Stage` writes the world's layout zoom in an insertion effect, before any layout effect can read layout between it and the iframes' counter-zoom (that read made Chromium fire a `resize` that changed nothing). The
   viewport clips, the wrapper carries `left`/`top`, the iframe `zoom` and `transform` (never `left`/`top` beside `zoom`),
   and under the wrapper sit the mount page's own background colour and the full-frame backdrop, so an edge a zoom out exposes before the mount draws shows the backdrop, or the page colour while none is loaded, never the bare canvas (RC-52). Constrained WebKit, a mount without `viewportCrop`, HTML vector
-  mounts and a refused crop keep the static tiles. Tests: `mountViewportCrop.test.ts`, `mountLiveCrop.test.tsx`, the
+  mounts and a refused crop draw no
+  sharper picture: nothing asks the server for a tile (RC-631). Tests: `mountViewportCrop.test.ts`, `mountLiveCrop.test.tsx`, the
   mounts-route cases in `neutralMountBrowser.browser.test.ts`, `mountRealComposeBrowser.browser.test.ts` (needs an upstream).
 - Following (`src/lib/follow.ts`, the loop in `Stage.tsx`, `FollowFrame.tsx`): every face in the
   presence stack is a toggle. A person is followed by their camera (`cameraToFollow`). An agent is
@@ -1236,7 +1236,8 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   follow outlives that (`followedAgent` keeps it named; the pill says it is idle) and ends only on a
   camera move of our own, Esc, the pill's ✕ or another canvas. Tests: `follow.test.ts`.
 - Mount export (RC-448): the server's renderer draws only a mount's stub, so every server render of a mount fails
-  (`server/mountRender.ts`; `allowBlankMount` for thumbnails alone). The browser exports it: `captureMount`
+  (`server/mountRender.ts`), thumbnails included (RC-631:
+  no server browser ever opens a mount, and a mount thumbnail is refused, so `FramePreview` shows its fallback). The browser exports it: `captureMount`
   (`src/lib/mountCapture.ts`) captures the live page, waking a resting one (`mountWake.ts` holds a live slot), else
   saves the picture at rest at its own scale and says so, else says why. Tests: `mountServerExport.test.ts`,
   `mountFrameExport.test.ts`, `mountExport.browser.test.ts`.
@@ -1246,6 +1247,11 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   the browser's encoder (`src/lib/imageEncode.ts`), disabled where it cannot write one. A PDF holding a live screen is
   refused before the download; mount rows show the keep-alive picture or "no picture yet". Tests: `bulkExport.test.ts`,
   `exportModal.test.tsx`, `mountExport.browser.test.ts`.
+- Mount layers on demand (RC-631): a mouse or pen resting 200 ms on a mount in Select, camera still, wakes its page
+  (`restOnMount` in `src/lib/mountWake.ts`; one hover wake per canvas), and a "Loading layers…" pill shows while the
+  page is wanted and has no tree yet. Once the canvas is idle, `src/lib/mountPrefetch.ts` adds `<link rel="prefetch">`
+  for each app's wasm on the open page, once per app and build, one app at a time, not with data saving on (Safari
+  ignores it). Tests: `mountHoverLoad.test.tsx`, `mountPrefetch.test.ts`.
 - Mount overview (RC-290, RC-301, `src/lib/frameCulling.ts`, `useCulledFrames.ts`, snapshots in `src/lib/mountKeepAlive.ts`):
   a mount at rest is a picture at every zoom, and `MAX_LIVE_MOUNTS` (2) is the one budget for live pages, whatever they are
   for: the focused frame (`selectedId`) first, then the nearest mounts with no picture yet, in turn, to have one taken,

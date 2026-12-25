@@ -15,6 +15,8 @@ import { mountDraftKey, useMountDrafts } from './mountDrafts'
 import {
   cancelSourceApply,
   dropSourceRequests,
+  endReread,
+  holdForReread,
   holdSourceApply,
   pendingSource,
   queueSourceApply,
@@ -363,7 +365,7 @@ export type MountToHost =
   | { type: 'mount:session'; session: string }
   | ({ type: 'mount:source'; reqId?: string } & MountSource)
   | { type: 'mount:sourceApplied'; reqId: string; filePath: string; sha256: string; diff?: string }
-  | { type: 'mount:sourceError'; reqId: string; filePath: string; message: string }
+  | { type: 'mount:sourceError'; reqId: string; filePath: string; message: string; code?: string }
   | ({ type: 'mount:env' } & MountEnvState)
   | ({ type: 'mount:playback' } & MountPlaybackState)
   | { type: 'mount:tree'; revision: number; nodes: MountNode[] }
@@ -943,6 +945,7 @@ export function parseMountMessage(data: unknown): MountToHost | null {
         reqId: data.reqId,
         filePath: typeof data.filePath === 'string' ? data.filePath : '',
         message: typeof data.message === 'string' ? data.message : 'the source could not be applied',
+        ...(typeof data.code === 'string' ? { code: data.code } : {}),
       }
     }
     case 'mount:env': {
@@ -2375,11 +2378,11 @@ export function isOwnershipRefusal(r: MountRefusal): boolean {
   return r.code === 'OWNERSHIP_LOCKED' || (r.code !== 'VALIDATION_ERROR' && r.ownership !== 'LOCAL')
 }
 
-/** Send the edited source to the mount. Fails closed on a read-only source. The edit stays in the draft store until confirmed. */
+/** Send the edited source to the mount. Fails closed on a read-only source and for a view-only visitor (RC-199). The edit stays in the draft store until confirmed. */
 export function applyMountSource(frameId: string, content: string, auto = false): boolean {
   const store = useStore.getState()
   const source = store.mountFrames[frameId]?.source
-  if (!source || source.readOnly) return false
+  if (!source || source.readOnly || !canEditOpenCanvas(store)) return false
   const reqId = `req-${++reqCounter}`
   pendingSource.set(reqId, { frameId, filePath: source.filePath, content, baseSha256: source.sha256, auto })
   /* a live send keeps the last diff until its own arrives, so the panel does not jump between keys */
@@ -2598,13 +2601,14 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       /* an answer to an older request (the selection moved on) never replaces the newer one */
       if (msg.reqId !== undefined && latestSourceReq.get(frameId) !== msg.reqId) return
       const sameFile = st.source?.filePath === msg.filePath
-      /* the file changed under the editor (not by a send still out): what was typed waits for Apply */
-      if (
-        sameFile &&
-        st.source?.sha256 !== msg.sha256 &&
-        ![...pendingSource.values()].some((p) => p.frameId === frameId)
-      )
-        cancelSourceApply(frameId)
+      const awaited = endReread(frameId)
+      /* the file changed under the editor (not by a send still out, nor by the rollback of a failed render): what was
+         typed waits for Apply */
+      const changed =
+        awaited !== undefined
+          ? msg.sha256 !== awaited
+          : st.source?.sha256 !== msg.sha256 && ![...pendingSource.values()].some((p) => p.frameId === frameId)
+      if (sameFile && changed) cancelSourceApply(frameId)
       store.patchMountFrame(frameId, {
         source: {
           filePath: msg.filePath,
@@ -2621,6 +2625,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         },
         ...(sameFile ? {} : { sourceStatus: 'idle', sourceMessage: null, sourceDiff: null }),
       })
+      if (awaited !== undefined) sendQueuedSource(frameId)
       return
     }
     case 'mount:sourceApplied': {
@@ -2657,11 +2662,21 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       if (msg.reqId.startsWith(SOURCE_REQ_PREFIX) && latestSourceReq.get(frameId) !== msg.reqId) return
       const sent = pendingSource.get(msg.reqId)
       pendingSource.delete(msg.reqId)
-      if (!sent) store.patchMountFrame(frameId, { sourceStatus: 'error', sourceMessage: msg.message })
-      else {
-        sourceRefused(sent, msg.message)
-        sendQueuedSource(frameId)
-      }
+      const shown = st.source
+      /* a failed render says nothing about the text (RC-199): show it at once and do not remember it against the text,
+         so typing the same text again sends it again */
+      const renderFailed = sent !== undefined && msg.code === 'RENDER_FAILED'
+      if (!sent || (renderFailed && shown?.filePath === sent.filePath))
+        store.patchMountFrame(frameId, { sourceStatus: 'error', sourceMessage: msg.message })
+      else if (!renderFailed) sourceRefused(sent, msg.message)
+      /* RENDER_FAILED: the mount put the last good code back after this Apply, and a source read while it was pending may hold
+       the draft that never drew; read it again so the unsent edit shows as unsent and Apply can retry on the current digest */
+      if (renderFailed && shown?.filePath === sent.filePath) {
+        holdForReread(sent)
+        requestMountSource(frameId, shown.nodeId ? { nodeId: shown.nodeId } : { filePath: shown.filePath })
+      } else if (sent) sendQueuedSource(frameId)
+      /* the read that was awaited failed: nothing more to wait for */
+      else if (endReread(frameId) !== undefined) sendQueuedSource(frameId)
       return
     }
     case 'mount:env':
