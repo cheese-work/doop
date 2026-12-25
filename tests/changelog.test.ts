@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error plain .mjs script, no types
-import { buildDeploys, noteText, parseReleases } from '../scripts/changelog-data.mjs'
+import { buildDeploys, confirmedDeploys, noteText, parseReleases } from '../scripts/changelog-data.mjs'
 import { changelogTimeline, markDeploys, parseChangelogData, type ChangelogDeploy } from '../shared/changelog'
 
 const pull = (sha: string, title: string, line?: string) => ({ sha, title, body: line ? `Changelog: ${line}` : '' })
@@ -35,6 +35,7 @@ describe('buildDeploys', () => {
         at: '2026-12-04T00:00:00Z',
         notes: { feat: ['People can do a.'], improve: [], fix: ['B no longer breaks.'] },
         unnoted: 0,
+        previousKnown: false,
       },
       {
         sha: 'c3aaaaaaaa',
@@ -42,7 +43,41 @@ describe('buildDeploys', () => {
         at: '2026-12-02T00:00:00Z',
         notes: { feat: [], improve: ['C is tidier.'], fix: [] },
         unnoted: 1,
+        previousKnown: false,
       },
+    ])
+  })
+
+  it('claims no previous when a commit between two records may have been deployed after the image build', () => {
+    const built = (shas: string[]) =>
+      buildDeploys({
+        commits,
+        pulls: [],
+        deploys: shas.map((sha) => ({ sha, at: '2026-12-01T00:00:00Z' })),
+        label: 'x',
+        now: '2026-12-04T00:00:00Z',
+      })
+    /* c4 is confirmed only after c5's image was built: the file does not know it */
+    expect(markDeploys(built(['c3aaaaaaaa', 'c1aaaaaaaa']), 'c5aaaaaaaa').previous).toBeUndefined()
+    expect(markDeploys(built(['c4aaaaaaaa', 'c1aaaaaaaa']), 'c5aaaaaaaa').previous).toBe('c4aaaaaaaa')
+  })
+
+  it('counts only deploys that succeeded, dated by their confirmation', () => {
+    const node = (commitOid: string, state: string, description = '') => ({
+      commitOid,
+      description,
+      createdAt: '2026-12-01T00:00:00Z',
+      statuses: { nodes: [{ state: 'IN_PROGRESS' }, { state }] },
+    })
+    expect(
+      confirmedDeploys([
+        node('a', 'SUCCESS', 'confirmed 2026-12-01T00:05:00Z'),
+        node('b', 'FAILURE'),
+        node('c', 'SUCCESS'),
+      ]),
+    ).toEqual([
+      { sha: 'a', at: '2026-12-01T00:05:00Z' },
+      { sha: 'c', at: '2026-12-01T00:00:00Z' },
     ])
   })
 
@@ -77,10 +112,23 @@ describe('what the page may show', () => {
       },
     ])
   })
+
+  it('keeps a sentence that uses the verb "closes"', () => {
+    const md = [
+      '## [0.2.0](https://x.test) (2026-12-02)',
+      '### Bug Fixes',
+      '* the menu closes on Escape ([cd](https://x.test/cd))',
+      '* stop a crash, closes [#6](https://x.test/6)',
+    ].join('\n')
+    expect(parseReleases(md)[0].notes.fix).toEqual(['the menu closes on Escape', 'stop a crash'])
+  })
 })
 
 describe('the page data', () => {
-  const list = [deploy('bbbbbbbbbb', '2026-12-02T18:00:00Z'), deploy('aaaaaaaaaa', '2026-12-01T00:00:00Z')]
+  const list = [
+    { ...deploy('bbbbbbbbbb', '2026-12-02T18:00:00Z'), previousKnown: true },
+    deploy('aaaaaaaaaa', '2026-12-01T00:00:00Z'),
+  ]
 
   it('marks the running commit live and the one before it previous', () => {
     expect(markDeploys(list, 'bbbbbbbb')).toEqual({ live: 'bbbbbbbbbb', previous: 'aaaaaaaaaa' })

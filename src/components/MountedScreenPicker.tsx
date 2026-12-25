@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { MountedApp } from '../../shared/mountApps'
+import { publishedBuildOf, type MountedApp } from '../../shared/mountApps'
+import { useRepoBuild } from '../hooks/use-repo-build'
 import {
   MOUNT_SCREEN_PRESETS,
-  insertMountedScreen,
+  insertMountedScreens,
   loadMountedApps,
   type MountedAppsState,
 } from '../lib/mountedScreens'
 import { useStore } from '../lib/store'
+import { RepoBuildSection } from './RepoBuildSection'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Modal, ModalLede, ModalTitle } from './ui/modal'
+import { Pressable } from './ui/pressable'
 import { Segmented, SegmentedItem } from './ui/segmented'
+import { toggleChipVariants } from './ui/toggle-chip'
 
 function formatUpdated(updatedAt: string): string {
   const d = new Date(updatedAt)
@@ -28,7 +32,7 @@ function Notice({ testId, title, children }: { testId: string; title: string; ch
 
 /**
  * Insert Mounted Screen: pick a published `<app> / <branch>` (the host's `/api/mounts/apps/index.json`),
- * optionally name the screen and a viewport, and the mount lands on the active page as a frame.
+ * choose some or all of its screens (or name one) and a viewport, and they land on the active page as frames.
  */
 export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
   const [state, setState] = useState<MountedAppsState | null>(null)
@@ -36,6 +40,23 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
   const [presetId, setPresetId] = useState<string>(MOUNT_SCREEN_PRESETS[0]!.id)
   const [busy, setBusy] = useState<string | null>(null)
   const [insertError, setInsertError] = useState<string | null>(null)
+  /** the chosen screen names, per build (`mountUrl`) */
+  const [chosen, setChosen] = useState<Record<string, string[]>>({})
+  const canvasId = useStore((s) => s.canvas?.id)
+  const { repo, error: repoError } = useRepoBuild(canvasId)
+  const published =
+    repo && state?.status === 'ok'
+      ? publishedBuildOf(
+          state.apps,
+          repo.choices.repo,
+          repo.target.branch,
+          typeof repo.status === 'object' ? (repo.status ?? undefined) : undefined,
+        )
+      : undefined
+  const apps =
+    state?.status !== 'ok' ? [] : published ? [published, ...state.apps.filter((a) => a !== published)] : state.apps
+
+  const choose = (app: MountedApp, names: string[]) => setChosen((all) => ({ ...all, [app.mountUrl]: names }))
 
   const load = useCallback((signal?: AbortSignal) => {
     loadMountedApps(fetch, signal).then(setState, () => {
@@ -46,26 +67,29 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
     const ctl = new AbortController()
     load(ctl.signal)
     return () => ctl.abort()
-  }, [load])
+  }, [load, repo?.settled])
 
   function retry() {
     setState(null)
     load()
   }
 
-  async function insert(app: MountedApp, pickedScreen?: string) {
+  async function insert(app: MountedApp) {
     const canvasId = useStore.getState().canvas?.id
     if (!canvasId || busy) return
     const preset = MOUNT_SCREEN_PRESETS.find((p) => p.id === presetId)
+    const picked = app.screens.filter((name) => chosen[app.mountUrl]?.includes(name))
+    const wanted = picked.length ? picked : screen.trim() ? [screen] : []
+    const total = wanted.length || 1
     setBusy(app.mountUrl)
     setInsertError(null)
-    try {
-      await insertMountedScreen(canvasId, app, { screen: pickedScreen ?? screen, preset })
-      onClose()
-    } catch {
-      setInsertError(`Couldn’t insert ${app.app} / ${app.branch}. Check that you can edit this canvas, then try again.`)
-      setBusy(null)
-    }
+    const created = await insertMountedScreens(canvasId, app, wanted, preset)
+    if (created.length === total) return onClose()
+    /* the ones that landed come off the choice, so trying again does not add them twice */
+    choose(app, picked.slice(created.length))
+    const did = created.length ? `Inserted ${created.length} of ${total} from` : 'Couldn’t insert'
+    setInsertError(`${did} ${app.app} / ${app.branch}. Check that you can edit this canvas, then try again.`)
+    setBusy(null)
   }
 
   return (
@@ -82,7 +106,7 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
             inputSize="md"
             value={screen}
             maxLength={200}
-            placeholder="Defaults to the branch’s first screen, or click a screen below"
+            placeholder="Defaults to the branch’s first screen, or choose screens below"
             onChange={(e) => setScreen(e.target.value)}
           />
         </label>
@@ -96,6 +120,15 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
             ))}
           </Segmented>
         </div>
+      </div>
+
+      <div className="mt-4">
+        {repo && <RepoBuildSection repo={repo} published={published} />}
+        {repoError && (
+          <p data-testid="repo-build-error" role="alert" className="text-body text-accent-ink">
+            {repoError}
+          </p>
+        )}
       </div>
 
       {state === null && (
@@ -126,51 +159,72 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
         </div>
       )}
       {state?.status === 'ok' && (
-        <ul className="mt-4 grid max-h-72 gap-1 overflow-y-auto" aria-label="Published app branches">
-          {state.apps.map((app) => (
-            <li
-              key={app.mountUrl}
-              data-testid="mounted-app-row"
-              className="flex items-center gap-3 rounded-row px-3 py-2 hover:bg-paper-deep"
-            >
-              <div className="min-w-0 flex-1">
-                <div data-testid="mounted-app-name" className="truncate text-copy font-medium text-ink">
-                  {app.app} / {app.branch}
-                </div>
-                {app.updatedAt && (
-                  <time dateTime={app.updatedAt} className="text-label text-ink-soft">
-                    Updated {formatUpdated(app.updatedAt)}
-                  </time>
-                )}
-                {app.screens.length > 0 && (
-                  <ul aria-label={`Screens in ${app.app} / ${app.branch}`} className="mt-1 flex flex-wrap gap-1">
-                    {app.screens.map((name) => (
-                      <li key={name}>
-                        <Button
-                          data-testid="mounted-screen-chip"
-                          size="sm"
-                          disabled={busy !== null}
-                          title={`Insert the ${name} screen`}
-                          onClick={() => void insert(app, name)}
-                        >
-                          {name}
-                        </Button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-              <Button
-                data-testid="mounted-app-insert"
-                variant="primary"
-                size="sm"
-                disabled={busy !== null}
-                onClick={() => void insert(app)}
+        <ul className="mt-4 grid max-h-96 gap-1 overflow-y-auto" aria-label="Published app branches">
+          {apps.map((app) => {
+            const picked = app.screens.filter((name) => chosen[app.mountUrl]?.includes(name))
+            const all = picked.length === app.screens.length
+            const many = picked.length > 1 ? `${picked.length} screens` : '1 screen'
+            return (
+              <li
+                key={app.mountUrl}
+                data-testid="mounted-app-row"
+                className="flex items-start gap-3 rounded-row px-3 py-2 hover:bg-paper-deep"
               >
-                {busy === app.mountUrl ? 'Inserting…' : 'Insert'}
-              </Button>
-            </li>
-          ))}
+                <div className="min-w-0 flex-1">
+                  <div data-testid="mounted-app-name" className="truncate text-copy font-medium text-ink">
+                    {app.app} / {app.branch}
+                  </div>
+                  <div className="text-label text-ink-soft">
+                    {app.updatedAt && <time dateTime={app.updatedAt}>Updated {formatUpdated(app.updatedAt)}</time>}
+                    {app.sha && <span title={app.sha}> · {app.sha.slice(0, 7)}</span>}
+                  </div>
+                  {app.screens.length > 0 && (
+                    <>
+                      <Button
+                        data-testid="mounted-choose-all"
+                        size="inline"
+                        disabled={busy !== null}
+                        onClick={() => choose(app, all ? [] : app.screens)}
+                      >
+                        {all ? 'Clear' : `Choose all (${app.screens.length})`}
+                      </Button>
+                      <ul aria-label={`Screens in ${app.app} / ${app.branch}`} className="mt-1 flex flex-wrap gap-1">
+                        {app.screens.map((name) => {
+                          const on = picked.includes(name)
+                          return (
+                            <li key={name}>
+                              <Pressable
+                                data-testid="mounted-screen-chip"
+                                aria-pressed={on}
+                                focus="ring"
+                                layout="inline"
+                                disabled={busy !== null}
+                                className={toggleChipVariants({ state: on ? 'on' : 'off', size: 'sm' })}
+                                onClick={() =>
+                                  choose(app, on ? picked.filter((other) => other !== name) : [...picked, name])
+                                }
+                              >
+                                {name}
+                              </Pressable>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    </>
+                  )}
+                </div>
+                <Button
+                  data-testid="mounted-app-insert"
+                  variant="primary"
+                  size="sm"
+                  disabled={busy !== null}
+                  onClick={() => void insert(app)}
+                >
+                  {busy === app.mountUrl ? 'Inserting…' : picked.length ? `Insert ${many}` : 'Insert'}
+                </Button>
+              </li>
+            )
+          })}
         </ul>
       )}
       {insertError && (

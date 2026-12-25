@@ -30,7 +30,7 @@ import { FeedbackHost } from './components/FeedbackModal'
 import { authClient } from './lib/auth'
 import { useStore } from './lib/store'
 import { setName } from './lib/identity'
-import { posthog, setSupportWidgetVisible, syncReplayForUser, suspendAnalyticsWhileImpersonating } from './lib/posthog'
+import { posthog, setSupportWidgetVisible, suspendAnalyticsWhileImpersonating } from './lib/posthog'
 import { useMe } from './lib/me'
 import { adminApi } from './lib/api'
 import { Button } from './components/ui/button'
@@ -122,8 +122,7 @@ export function App() {
 
     if (identifiedUserId.current === user.id) return
     if (identifiedUserId.current) posthog.reset()
-    posthog.identify(user.id, { email: user.email, name: user.name })
-    syncReplayForUser(user.email)
+    posthog.identify(user.id)
     identifiedUserId.current = user.id
     reportProviderSignup()
   }, [session?.user, me])

@@ -41,8 +41,10 @@ export interface MountedApp {
   mountUrl: string
   /** when the branch was last published, as the index reported it; null when it did not say */
   updatedAt: string | null
-  /** the screen names registered in the published build (CHE-13350); [] when the index did not say */
+  /** the screen names registered in the published build (CHE-13350); [] when neither the index nor the build said */
   screens: string[]
+  /** the commit the build was made from, when the publisher recorded it */
+  sha?: string
 }
 
 const SAFE_CHARS = /^[A-Za-z0-9\-._~!$&()*+,;=:@%/?#]+$/
@@ -123,12 +125,15 @@ function entry(app: unknown, branch: unknown, raw: Record<string, unknown>): Mou
   const b = nonEmpty(branch)
   if (!a || !b) return null
   const given = typeof raw.mountUrl === 'string' ? raw.mountUrl.trim() : ''
+  const meta = isObj(raw.meta) ? raw.meta : {}
+  const sha = nonEmpty(meta.sha ?? raw.sha)
   return {
     app: a,
     branch: b,
     mountUrl: isSafeMountPath(given) ? given : mountAppUrl(a, b),
     updatedAt: nonEmpty(raw.updatedAt),
-    screens: parseScreens(raw.screens ?? (isObj(raw.meta) ? raw.meta.screens : undefined)),
+    screens: parseScreens(raw.screens ?? meta.screens),
+    ...(sha && { sha }),
   }
 }
 
@@ -169,4 +174,115 @@ export function parseMountIndex(raw: unknown): MountedApp[] {
     }
   }
   return out
+}
+
+/**
+ * The live index leaves `screens` out, so a build it lists without any is asked for its own `meta.json`
+ * (`readMeta`). A build that cannot be read keeps its entry.
+ */
+// ponytail: one request per build without screens; drop when the publisher writes them into index.json
+export function withBuildScreens(
+  apps: MountedApp[],
+  readMeta: (app: MountedApp) => Promise<unknown>,
+): Promise<MountedApp[]> {
+  return Promise.all(
+    apps.map(async (app) => {
+      if (app.screens.length || !isSafeMountPath(app.mountUrl)) return app
+      const meta = await readMeta(app).catch(() => undefined)
+      if (!isObj(meta)) return app
+      const sha = app.sha ?? nonEmpty(meta.sha)
+      return { ...app, screens: parseScreens(meta.screens), ...(sha && { sha }) }
+    }),
+  )
+}
+
+/* ---- build state (RC-503): the builder writes one status.json per repository branch on the mount host ---- */
+
+export type BuildState = 'queued' | 'building' | 'ready' | 'failed'
+
+export interface BuildStatus {
+  state: BuildState
+  sha?: string
+  reason?: string
+  updatedAt?: string
+  /** the published build, once ready */
+  mount?: { app: string; branch: string }
+  /** a queued or running build past its deadline: the builder died without saying so */
+  stopped?: boolean
+}
+
+/** A build a person asked for, as long as this server remembers it. */
+export interface BuildJob {
+  /** the branch it was asked for; a pull request's own branch */
+  branch: string
+  sha: string
+  state: BuildState
+  reason?: string
+  updatedAt: string
+}
+
+/** What a canvas's repository offers to build: its branches and its own open pull requests. */
+export interface BuildChoices {
+  repo: string
+  /** the bound branch, the default choice */
+  branch: string
+  branches: { name: string; sha: string }[]
+  pulls: { number: number; title: string; branch: string; sha: string }[]
+  /** why pull requests are missing: the connection may not read them */
+  pullsError?: string
+  builderConnected: boolean
+}
+
+/** The mount server's slug rule, so Doop looks where the builder writes. */
+function slugify(name: string): string {
+  const s = name
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^[.-]+/, '')
+    .replace(/-+$/, '')
+    .slice(0, 100)
+    .replace(/^[.-]+/, '')
+  return s || 'x'
+}
+
+export function buildStatusPath(repo: string, branch: string): string {
+  return `/api/mounts/apps/_builds/status/${slugify(repo)}/${slugify(branch)}/status.json`
+}
+
+const BUILD_STATES: readonly BuildState[] = ['queued', 'building', 'ready', 'failed']
+
+export function parseBuildStatus(value: unknown, now: number): BuildStatus | undefined {
+  if (!isObj(value)) return undefined
+  const state = BUILD_STATES.find((s) => s === value.state)
+  if (!state) return undefined
+  const sha = nonEmpty(value.sha)
+  const reason = nonEmpty(value.reason)
+  const updatedAt = nonEmpty(value.updatedAt)
+  const { mount } = value
+  const app = isObj(mount) ? nonEmpty(mount.app) : null
+  const branch = isObj(mount) ? nonEmpty(mount.branch) : null
+  const stopped = (state === 'queued' || state === 'building') && Date.parse(String(value.staleAfter)) < now
+  return {
+    state: stopped ? 'failed' : state,
+    ...(stopped && { stopped }),
+    ...(sha && { sha }),
+    ...(reason && !stopped && { reason }),
+    ...(updatedAt && { updatedAt }),
+    ...(app && branch && { mount: { app, branch } }),
+  }
+}
+
+/** The published build of a repository branch: the one the status names, else by the naming convention. */
+export function publishedBuildOf(
+  apps: MountedApp[],
+  repo: string,
+  branch: string,
+  status?: BuildStatus,
+): MountedApp | undefined {
+  const { mount } = status ?? {}
+  if (mount) return apps.find((a) => a.app === mount.app && a.branch === mount.branch)
+  // ponytail: hand-published builds have no status, so match the app name to the repository name ("ev010" for
+  // "ev010-ai-hair"); goes away once every build writes status.json with its mount.
+  const name = slugify(repo.split('/').at(-1) ?? repo)
+  return apps.find((a) => a.branch === slugify(branch) && (a.app === name || name.startsWith(`${a.app}-`)))
 }

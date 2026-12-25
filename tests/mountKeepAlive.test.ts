@@ -14,10 +14,12 @@ import {
   MOUNT_PROTOCOL,
   applyMountMessage,
   emptyMountState,
+  installMountBridge,
   parseMountMessage,
   registerMountWindow,
   requestMountSnapshot,
   resetMountBridgeForTests,
+  switchMountScreen,
 } from '../src/lib/neutralMountBridge'
 import { useStore } from '../src/lib/store'
 
@@ -241,5 +243,24 @@ describe('snapshots and pause on hide', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(getMountSnapshotUrl('m')).toBeNull()
+  })
+})
+
+describe('RC-447 capture during a warm screen switch', () => {
+  beforeEach(() => resetMountBridgeForTests())
+
+  it('answers null and asks the page nothing until the new screen is drawn', async () => {
+    const post = vi.fn()
+    const win = { postMessage: post } as unknown as Window
+    useStore.setState({ mountFrames: { f1: emptyMountState('https://x.test') } })
+    installMountBridge()
+    registerMountWindow('f1', win)
+    const data = { protocol: MOUNT_PROTOCOL, type: 'mount:ready', capabilities: ['setScreen'] }
+    window.dispatchEvent(new MessageEvent('message', { data, source: win }))
+    switchMountScreen('f1', win, 'Speed', () => {})
+    post.mockClear()
+    /* a short timeout: a capture that was wrongly posted goes unanswered here */
+    await expect(requestMountSnapshot('f1', 1, 50)).resolves.toBeNull()
+    expect(post).not.toHaveBeenCalled()
   })
 })

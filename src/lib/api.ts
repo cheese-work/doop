@@ -1,5 +1,6 @@
 import { useStore } from './store'
 import { frameHtmlReady } from './pages'
+import type { BuildChoices, BuildJob } from '../../shared/mountApps'
 import type { InstanceSettings, InstanceSettingsPatch } from '../../shared/instanceSettings'
 import { beginFrameSave } from './frameSaves'
 import { COMPOSES_HEADER } from '../../shared/frameCompose'
@@ -279,6 +280,8 @@ export interface RepoManifest {
   native?: boolean
   /** nothing could build an import for this person yet */
   needsAgent?: boolean
+  /** the Gemini cloud pilot is selected for this person, and it cannot import */
+  geminiPilot?: boolean
 }
 
 /** An import queues board cards — nothing lands on the canvas until the
@@ -660,6 +663,11 @@ export const api = {
   listGithubConnections: (canvasId: string) => req<GithubConnectionInfo[]>(`/api/canvases/${canvasId}/github`),
   githubBinding: (canvasId: string) =>
     req<{ binding: GithubBinding | null }>(`/api/canvases/${canvasId}/github/binding`),
+  githubBuildChoices: (canvasId: string) =>
+    req<{ choices: BuildChoices | null }>(`/api/canvases/${canvasId}/github/build-choices`),
+  githubBuilds: (canvasId: string) => req<{ jobs: BuildJob[] }>(`/api/canvases/${canvasId}/github/builds`),
+  startGithubBuild: (canvasId: string, pick: { branch: string } | { pull: number }) =>
+    req<{ job: BuildJob }>(`/api/canvases/${canvasId}/github/builds`, { method: 'POST', body: JSON.stringify(pick) }),
   connectGithub: (canvasId: string, input: { repo: string; token?: string; pass?: string; branch?: string }) =>
     req<GithubConnectionInfo>(`/api/canvases/${canvasId}/github`, { method: 'POST', body: JSON.stringify(input) }),
   githubAppInfo: () =>
