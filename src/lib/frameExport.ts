@@ -11,6 +11,7 @@ import { MAX_LAYER_SELECTOR_CHARS } from '../../shared/elementId'
 import type { Frame } from '../../shared/types'
 import { isDesktopShell } from './shell'
 import { inspectElement } from './frameBridge'
+import { reencodePng } from './imageEncode'
 import { detectMountUrl } from './neutralMountBridge'
 import { composeFrame } from './frameCompose'
 import { clipToFrame, cropRaster, frameSvg, rasterizeFrame, type ClipRect } from './frameRaster'
@@ -19,9 +20,9 @@ import { useStore } from './store'
 import { api } from './api'
 import { t } from './i18n'
 
-export type FrameExportFormat = 'png' | 'jpg' | 'svg'
+export type FrameExportFormat = 'png' | 'jpg' | 'webp' | 'svg'
 /** the formats with a pixel density, which the server can render too */
-type RasterFormat = Exclude<FrameExportFormat, 'svg'>
+type RasterFormat = Exclude<FrameExportFormat, 'svg' | 'webp'>
 
 /** One element inside a frame, by the selector the live document answers
  *  to; `name` is what the Layers panel calls it, for the file name. */
@@ -30,7 +31,7 @@ export interface ElementTarget {
   name: string
 }
 
-const FORMAT_LABEL: Record<FrameExportFormat, string> = { png: 'PNG', jpg: 'JPG', svg: 'SVG' }
+const FORMAT_LABEL: Record<FrameExportFormat, string> = { png: 'PNG', jpg: 'JPG', webp: 'WebP', svg: 'SVG' }
 
 /* Blob URLs are revoked late: in the desktop shell the save panel opens
    before WebKit reads the blob, and the person may take a while to pick. */
@@ -204,22 +205,6 @@ function mountFailure(label: string, failed: MountCapture & { png: null }): stri
   return t(failed.reason === 'noAnswer' ? 'panels.exportMountNoAnswer' : 'panels.exportMountNotLoaded', { label })
 }
 
-/** A PNG re-encoded as JPEG, on white (JPEG has no alpha). */
-async function pngToJpeg(png: Blob): Promise<Blob> {
-  const bitmap = await createImageBitmap(png)
-  const canvas = document.createElement('canvas')
-  canvas.width = bitmap.width
-  canvas.height = bitmap.height
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('no 2d canvas')
-  ctx.fillStyle = '#fff'
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
-  ctx.drawImage(bitmap, 0, 0)
-  return new Promise((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('encode failed'))), 'image/jpeg', JPG_QUALITY),
-  )
-}
-
 /** Export of a live mount frame: its own snapshot, at the requested scale. No server fallback, since the server cannot run the mount. */
 async function mountExport(frame: Frame, format: FrameExportFormat, wanted: number): Promise<Fetched> {
   if (format === 'svg') return { ok: false, message: t('panels.exportSvgFailed') }
@@ -233,7 +218,7 @@ async function mountExport(frame: Frame, format: FrameExportFormat, wanted: numb
   const suffix = scale === undefined ? '' : exportScaleSuffix(scale)
   const fileName = `${exportName(frame)}${suffix}.${format}`
   try {
-    const blob = format === 'jpg' ? await pngToJpeg(shot.png) : shot.png
+    const blob = format === 'jpg' ? await reencodePng(shot.png, 'image/jpeg', JPG_QUALITY) : shot.png
     const note = shot.atRest
       ? t('panels.exportMountPicture')
       : scale !== undefined && scale < fitted
@@ -279,6 +264,7 @@ async function fetchExport(
   wanted: number,
   element?: ElementTarget,
 ): Promise<Fetched> {
+  if (format === 'webp') return webpExport(frame, wanted, element)
   const clip = element ? await measureElement(frame, element.selector) : undefined
   if (clip === null) return { ok: false, message: t('panels.exportElementMissing') }
   if (!element && isMountFrame(frame)) return mountExport(frame, format, wanted)
@@ -306,6 +292,18 @@ async function fetchExport(
     blob,
     fileName: fileName || `${exportName(frame, element)}${exportScaleSuffix(scale)}.${format}`,
     note: scale === wanted ? undefined : t('panels.exportScaledDown', { scale: formatExportScale(scale) }),
+  }
+}
+
+/** WebP is the PNG, from whichever renderer drew it, through this browser's encoder. */
+async function webpExport(frame: Frame, wanted: number, element?: ElementTarget): Promise<Fetched> {
+  const png = await fetchExport(frame, 'png', wanted, element)
+  if (!png.ok) return png
+  try {
+    const blob = await reencodePng(png.blob, 'image/webp', JPG_QUALITY)
+    return { ...png, blob, fileName: png.fileName.replace(/\.png$/i, '') + '.webp' }
+  } catch {
+    return { ok: false, message: t('panels.exportWebpUnsupported') }
   }
 }
 
