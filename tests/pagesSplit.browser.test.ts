@@ -31,11 +31,22 @@ describe.skipIf(!findBrowserPath())('the Pages and Layers split', () => {
     await page.evaluate(() =>
       (window as unknown as { canvasPageHarness: { connect: () => void } }).canvasPageHarness.connect(),
     )
-    await page.waitForFunction(() => {
-      const panel = document.querySelector('[data-slot="archive-trash-panel"]')
-      /* a viewer gets no such panel */
-      return !panel?.textContent?.includes('Reading Archive and Trash')
-    })
+    /* the panel redraws before the rail hears its new height (a ResizeObserver, next frame), so wait for both:
+       reading in between measures a Pages section that is about to move */
+    await page.waitForFunction(
+      (extraVar) => {
+        const panel = document.querySelector('[data-slot="archive-trash-panel"]')
+        /* a viewer gets no such panel */
+        if (!panel) return true
+        if (panel.textContent?.includes('Reading Archive and Trash')) return false
+        if (panel.querySelector('[data-testid="panel-state-offline"]')) return false
+        const rail = panel.closest('[data-slot="panel"]')!
+        const reserve = parseFloat(getComputedStyle(rail).getPropertyValue(extraVar)) || 0
+        return Math.abs(reserve - panel.getBoundingClientRect().height) <= 1
+      },
+      {},
+      LAYERS_EXTRA_VAR,
+    )
   }
   const show = async (...args: Parameters<typeof showCanvasPage>) => {
     await showCanvasPage(...args)

@@ -262,6 +262,9 @@ export function pagePerTest(options: { permissions?: Permission[]; launch?: () =
     const crashed = lost
     opened = []
     lost = new Map()
+    /* the context outlives the test, and so would what it stored. Asked of the browser rather than the page, so a
+       hung or dialog-bound page cannot hold it up */
+    for (const page of pages.filter((page) => !page.isClosed() && !crashed.has(page))) await clearStorage(page)
     /* a page Chromium lost can no longer be closed politely (closing the
        context at the end of the file takes it); every other page of the test
        still closes here, so nothing of it runs on into the next test */
@@ -282,6 +285,14 @@ export function pagePerTest(options: { permissions?: Permission[]; launch?: () =
       return page
     },
   }
+}
+
+async function clearStorage(page: Page): Promise<void> {
+  const { origin } = new URL(page.url())
+  if (origin === 'null') return
+  const session = await page.createCDPSession()
+  await session.send('Storage.clearDataForOrigin', { origin, storageTypes: 'local_storage' })
+  await session.detach()
 }
 
 /** URL of a page in tests/fixtures on the shared fixture server. */
