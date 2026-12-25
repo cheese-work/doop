@@ -88,6 +88,7 @@ import { FrameKindIcon, useFrameKind } from './FrameKindIcon'
 import {
   MountControlBar,
   MountOverlay,
+  MountSignIn,
   NeutralMountFrame,
   getMountBackdropUrl,
   useMountDetection,
@@ -474,6 +475,8 @@ export const FrameView = memo(function FrameView({
     setPathEdit(null)
   }, [])
   const selected = useStore((s) => s.selectedIds.includes(frame.id))
+  /* toolbar, size badge, grips and rotate zones act on one frame: a multi-selection keeps only the outlines */
+  const soleSelected = useStore((s) => s.selectedIds.length === 1 && s.selectedIds[0] === frame.id)
   const contextMenuOpen = useStore((s) => s.ctxMenu?.frameId === frame.id)
   /* space held: the shield stays up even in edit mode, so the press reaches
      the Stage and pans instead of vanishing into the editable iframe */
@@ -1531,13 +1534,17 @@ export const FrameView = memo(function FrameView({
   /* a pin being dragged stays mounted: its release listeners live on it */
   const draggedPin = useStore((s) => s.commentDrag?.id)
   const [probe, setProbeState] = useState<ProbeHit | null>(null)
-  /* the store's pick when the probe was last set: the probe is only written
-     back into the store (see below) while that pick still stands */
-  const probedOver = useRef<{ frameId: string; selector: string } | null>(null)
+  /* the last probe set and the store's pick at the time: a probe is only
+     written back into the store (see below) while it is still the last one set
+     and that pick still stands */
+  const probedOver = useRef<{ probe: string | null; pick: { frameId: string; selector: string } | null }>({
+    probe: null,
+    pick: null,
+  })
   /** Show `hit` as this frame's probe. Only from an event or a reply, never
    *  during render: it notes the store's pick it was set over. */
   function setProbe(hit: ProbeHit | null) {
-    probedOver.current = useStore.getState().selectedElement
+    probedOver.current = { probe: hit?.selector ?? null, pick: useStore.getState().selectedElement }
     setProbeState(hit)
   }
   /* an annotation composer set aside while a thread is open: its text and its shape come back
@@ -2225,9 +2232,11 @@ export const FrameView = memo(function FrameView({
       /* the store picked again after this probe was set (⌘G picks the group
          it made, a Layers row its layer): that pick is the newer one, and the
          frame resolves it into a probe of its own. A reply that set the probe
-         just before must not take it back. */
-      const over = probedOver.current
-      if (cur?.frameId !== over?.frameId || cur?.selector !== over?.selector) return
+         just before must not take it back. Neither may a probe a later one has
+         replaced before this effect ran: a double-click entering a group
+         would get the group picked again. */
+      const { probe: latest, pick: over } = probedOver.current
+      if (probeSel !== latest || cur?.frameId !== over?.frameId || cur?.selector !== over?.selector) return
       const el = { frameId: frame.id, selector: probeSel }
       /* the Comment tool outlines the element without sliding its properties panel in */
       if (useStore.getState().tool === 'comment') useStore.getState().setSelectedElement(el)
@@ -2764,7 +2773,7 @@ export const FrameView = memo(function FrameView({
         >
           {labelLayer &&
             !hidden &&
-            selected &&
+            soleSelected &&
             !shapeMoving &&
             !editing &&
             !pathEdit &&
@@ -3085,7 +3094,14 @@ export const FrameView = memo(function FrameView({
                       data-mount-missing={missing}
                       className="grid size-full place-items-center bg-sub p-4 text-center text-caption text-ink-soft"
                     >
-                      {missing === 'unpublished' ? 'Build missing' : 'Preview did not load'} · {frame.name}
+                      {missing === 'signin' ? (
+                        <div className="flex flex-col items-center">
+                          {t('preview.signInToSee')}
+                          <MountSignIn />
+                        </div>
+                      ) : (
+                        `${missing === 'unpublished' ? 'Build missing' : 'Preview did not load'} · ${frame.name}`
+                      )}
                     </div>
                   ) : (
                     <>
@@ -3228,7 +3244,7 @@ export const FrameView = memo(function FrameView({
             className="pointer-events-none absolute inset-0"
             style={{ zIndex: lifted ? SELECTION_CHROME_Z : undefined }}
           >
-            {mountUrl && selected && !stream && <MountControlBar frameId={frame.id} />}
+            {mountUrl && soleSelected && !stream && <MountControlBar frameId={frame.id} />}
             {mountUrl && !hidden && <SameScreenOutline frameId={frame.id} />}
             {mountUrl && !hidden && !stream && <SameScreenChip frameId={frame.id} />}
             {/* the frame's selection ring (not over an agent's stream, which has
@@ -3588,7 +3604,7 @@ export const FrameView = memo(function FrameView({
 
             {/* the frame's grips: only with Select, and never over a picked
               element's own grips, which sit under this layer */}
-            {selected &&
+            {soleSelected &&
               tool === 'select' &&
               (!wantedSel || shellPicked) &&
               !elementMove.moving &&

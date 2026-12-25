@@ -6,11 +6,13 @@ import { describeMount, mountDocumentIsError, probePreview } from '../src/lib/mo
 import { emptyMountState } from '../src/lib/neutralMountBridge'
 
 vi.mock('../src/lib/api', () => ({ api: { updateFrame: vi.fn(async () => ({})) } }))
+vi.mock('../src/lib/auth', () => ({ authClient: { getSession: vi.fn(async () => ({ data: null })) } }))
 vi.mock('../src/lib/posthog', () => ({ posthog: { capture: vi.fn() } }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const { NeutralMountFrame, MOUNT_BUILD_POLL_MS } = await import('../src/components/NeutralMountFrame')
 const { useStore } = await import('../src/lib/store')
+const { mountMissing } = await import('../src/lib/mountKeepAlive')
 
 const URL_ = '/api/mounts/apps/demo-app/design-daily/?screen=DailyCheckin'
 
@@ -62,6 +64,15 @@ describe('probePreview (CHE-13350)', () => {
         f(async () => Promise.reject(new Error('offline'))),
       ),
     ).toBe('unknown')
+  })
+})
+
+describe('probePreview on a refused request (RC-445)', () => {
+  it('is auth for a 401 or 403, never missing', async () => {
+    for (const status of [401, 403]) {
+      const f = vi.fn(async () => res(status, { error: 'unauthorized' })) as unknown as typeof fetch
+      expect(await probePreview('/m', f)).toBe('auth')
+    }
   })
 })
 
@@ -239,5 +250,24 @@ describe('NeutralMountFrame on a mount that is not published (CHE-13350)', () =>
     await mount()
     expect(card()).toBeNull()
     expect(iframe()).not.toBeNull()
+  })
+
+  it('asks a signed-out viewer to sign in on a 401, not "not published" (RC-445)', async () => {
+    preview = { status: 401, type: 'application/json' }
+    await mount()
+    expect(card()!.textContent).toContain('Sign in to see this preview')
+    expect(card()!.textContent).not.toContain('not published')
+    expect(iframe()).toBeNull()
+    expect(mountMissing('f1')).toBe('signin')
+    await act(async () => card()!.querySelector('button')!.click())
+    expect(useStore.getState().signInRequired).toBe(true)
+  })
+
+  it('says the preview did not load, not "not published", for a 502 error document (RC-445)', async () => {
+    await mount()
+    preview = { status: 502, type: 'application/json' }
+    await load(errorDoc)
+    expect(card()!.textContent).toContain('Preview did not load')
+    expect(card()!.textContent).not.toContain('not published')
   })
 })
