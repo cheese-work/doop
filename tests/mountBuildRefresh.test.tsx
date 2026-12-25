@@ -173,6 +173,20 @@ describe('CHE-12866 mount auto-refresh on a new build', () => {
     expect(await homePage('Speed')).not.toBe(booted)
   })
 
+  it('never reuses a page whose first build read answered after it booted: it may run the build before', async () => {
+    movable()
+    let answer = (_: Response) => {}
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise<Response>((resolve) => (answer = resolve)))
+    const booted = await homePage('Home') // booted on b1, its read still in flight
+    await act(async () => answer(new Response(JSON.stringify({ buildId: 'b2' }), { status: 200 })))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(mountBuildsRead.size).toBe(1) // the read landed while the page was live
+    await letGo(booted)
+    expect(await homePage('Speed')).not.toBe(booted)
+  })
+
   it('reuses a page booted after its build was read', async () => {
     movable()
     await homePage('Home')
