@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Frame, ServerMessage } from '../shared/types'
+import type { MountNode } from '../src/lib/neutralMountBridge'
 
 /* RC-607, the hidden-tab budget. A tab hidden for 30 s leaves the room, so a busy canvas costs it nothing; it lets
    live mount pages go when a picture can stand in; it polls nothing. An unsaved edit keeps its page, and the return
@@ -61,9 +62,10 @@ vi.stubGlobal(
 const { api } = await import('../src/lib/api')
 const { BridgeChat } = await import('../src/components/BridgeChat')
 const { NeutralMountFrame } = await import('../src/components/NeutralMountFrame')
-const { emptyMountState } = await import('../src/lib/neutralMountBridge')
+const { addMountStackItem, emptyMountState, setMountProp, toggleMountStackItem } =
+  await import('../src/lib/neutralMountBridge')
 const { useStore } = await import('../src/lib/store')
-const { connect, disconnect } = await import('../src/lib/ws')
+const { connect, disconnect, loadFramePages } = await import('../src/lib/ws')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -97,18 +99,25 @@ async function deliver(message: ServerMessage) {
   await act(async () => room.sockets.at(-1)!.onmessage?.({ data: JSON.stringify(message) }))
 }
 
-const init = (html: string) =>
+/* a frame on a page the room has not sent */
+const far: Frame = { ...frame('<p>far</p>'), id: 'far', pageId: 'second' }
+
+const init = (html: string, { frames = [frame(html)], loaded = ['first'], streams = [] as unknown[] } = {}) =>
   deliver({
     type: 'init',
     canvas: {
       id: 'c',
       name: 'Canvas',
-      pages: [{ id: 'first', name: 'first' }],
-      frames: [frame(html)],
+      pages: [
+        { id: 'first', name: 'first' },
+        { id: 'second', name: 'second' },
+      ],
+      frames,
       createdAt: 1,
       updatedAt: 1,
     },
-    loadedPageIds: ['first'],
+    loadedPageIds: loaded,
+    streams,
     presences: [],
     activity: [],
     tasks: [],
@@ -154,7 +163,9 @@ describe('hidden tab budget', () => {
       changes += 1
       if (!s.canvas) blanks += 1
     })
-    for (let i = 0; i < 100; i++) await deliver({ type: 'frame:updated', frame: frame(`<p>${i}</p>`) } as ServerMessage)
+    const actor = { clientId: 'other', name: 'Other', color: '#f00' }
+    for (let i = 0; i < 100; i++)
+      await deliver({ type: 'frame:updated', frame: frame(`<p>${i}</p>`), actor } as unknown as ServerMessage)
     expect(changes).toBe(0)
     expect(room.sockets.every((socket) => socket.closed)).toBe(true)
 
@@ -176,6 +187,63 @@ describe('hidden tab budget', () => {
     await turn('visible', 60_000)
     expect(room.sockets).toHaveLength(1)
     expect(room.sockets[0]!.closed).toBe(false)
+  })
+
+  /* the room's answer can end the wait that opened it, inside `init` */
+  async function waitForFarPage() {
+    connect('c')
+    await vi.advanceTimersByTimeAsync(0)
+    await init('', { frames: [frame('<p>a</p>'), far] })
+  }
+  const answers = {
+    'the page arrives': { frames: [frame('<p>a</p>'), far], loaded: ['first', 'second'] },
+    'the frame was deleted': { frames: [frame('<p>a</p>')], loaded: ['first'] },
+  }
+
+  it.each(Object.entries(answers))('leaves the room again when %s in a sleeping tab', async (_, answer) => {
+    await waitForFarPage()
+    await turn('hidden', 30_000)
+    const wait = loadFramePages(['far']).catch(() => {})
+    await act(async () => void (await vi.advanceTimersByTimeAsync(0)))
+    expect(room.sockets).toHaveLength(2)
+    await init('', answer)
+    await wait
+    expect(room.sockets[1]!.closed).toBe(true)
+    expect(useStore.getState().connected).toBe(false)
+    expect(useStore.getState().roomJoin).toBe(0)
+  })
+
+  it.each(Object.entries(answers))('stays in the room when %s in a shown tab', async (_, answer) => {
+    await waitForFarPage()
+    const wait = loadFramePages(['far']).catch(() => {})
+    await init('', answer)
+    await wait
+    expect(room.sockets).toHaveLength(1)
+    expect(room.sockets[0]!.closed).toBe(false)
+    expect(useStore.getState().roomJoin).toBeGreaterThan(0)
+  })
+
+  it('reads the library again on return when something already brought the room back', async () => {
+    await waitForFarPage()
+    await turn('hidden', 30_000)
+    const wait = loadFramePages(['far'])
+    const before = useStore.getState().libraryTick
+    await turn('visible')
+    expect(room.sockets).toHaveLength(2)
+    expect(useStore.getState().libraryTick).toBe(before + 1)
+    await init('', answers['the page arrives'])
+    await wait
+  })
+
+  it('learns which frames are still streaming when it joins again', async () => {
+    connect('c')
+    await vi.advanceTimersByTimeAsync(0)
+    await init('<p>before</p>')
+    await turn('hidden', 30_000)
+    await turn('visible')
+    const actor = { clientId: 'agent', name: 'Agent', color: '#f00' }
+    await init('<p>half', { streams: [{ frameId: 'home', actor }] })
+    expect(useStore.getState().streams).toEqual({ home: actor })
   })
 
   it('asks the chat bridge nothing while hidden, and once on return', async () => {
@@ -216,6 +284,40 @@ describe('mount pages in a sleeping tab', () => {
     expect(page()).toBeNull()
     await turn('visible', 100)
     expect(page()).not.toBeNull()
+  })
+
+  const item = { id: 'i', catalogId: 'blur', name: 'Blur', category: 'effect', args: {}, enabled: true, editable: true }
+  const node = {
+    id: 'n',
+    name: 'Box',
+    kind: 'Box',
+    bounds: { x: 0, y: 0, width: 10, height: 10 },
+    ownership: 'LOCAL',
+    usedInCount: 1,
+    props: { 'stack.i.radius': { label: 'Radius', group: 'layout', kind: 'number', value: 1, editable: true } },
+    children: [],
+    stack: [item],
+  } as unknown as MountNode
+  /* sent to the page, with no answer and no new tree yet */
+  const unconfirmed = {
+    'stack value': (id: string) => expect(setMountProp(id, 'n', 'stack.i.radius', 2)).toBeNull(),
+    'stack toggle': (id: string) => toggleMountStackItem(id, 'n', 'i', false),
+    'added stack item': (id: string) => addMountStackItem(id, 'n', 'blur'),
+  }
+
+  it.each(Object.entries(unconfirmed))('keeps the page with an unconfirmed %s', async (kind, edit) => {
+    const id = kind.replaceAll(' ', '-')
+    await mountScreen(id, false)
+    const before = page()
+    await act(async () => {
+      useStore.getState().patchMountFrame(id, {
+        nodes: [node],
+        stackCatalog: { label: 'Effects', items: [{ id: 'blur', name: 'Blur', category: 'effect', defaultArgs: {} }] },
+      } as never)
+      edit(id)
+    })
+    await turn('hidden', 30_000)
+    expect(page()).toBe(before)
   })
 
   it('keeps the page that holds an unsaved edit, the same one after return', async () => {

@@ -71,14 +71,15 @@ function sleep() {
   const s = useStore.getState()
   s.setConnected(false)
   s.setRoomJoin(0)
-  /* a stream that ends meanwhile is never told to us; a live one is named again by its next message */
+  /* a stream that ends meanwhile is never told to us: `init` names the ones still live when we join again */
   useStore.setState({ streams: {} })
 }
 
 /** Join again: `init` brings the current state over the canvas still on screen. */
 function wake() {
-  if (socket || !currentCanvasId) return
-  open()
+  if (!currentCanvasId) return
+  /* a page load may have brought the room back already */
+  if (!socket) open()
   /* not part of `init`: read again in case it changed meanwhile */
   useStore.getState().bumpLibrary()
 }
@@ -325,7 +326,7 @@ function handle(msg: ServerMessage) {
   const s = useStore.getState()
   const me = getIdentity().clientId
   switch (msg.type) {
-    case 'init':
+    case 'init': {
       /* a reconnect that lands on a different build means this page is
          running a stale bundle — offer a reload instead of forcing one,
          so in-progress work is never yanked away */
@@ -333,6 +334,8 @@ function handle(msg: ServerMessage) {
         if (loadedBuild === null) loadedBuild = msg.serverBuild
         else if (loadedBuild !== msg.serverBuild) s.setUpdateReady(true)
       }
+      /* a sleeping tab that only came for a page leaves again as soon as `setCanvas` delivers it (RC-607) */
+      const joining = socket
       {
         const firstJoin = s.canvas?.id !== msg.canvas.id
         /* a server from before page loading sends every page whole */
@@ -351,11 +354,16 @@ function handle(msg: ServerMessage) {
       s.setComments(msg.comments)
       s.setDecisions(msg.decisions)
       s.setProposals(msg.proposals)
+      if (socket !== joining) return
+      useStore.setState({
+        streams: Object.fromEntries((msg.streams ?? []).map((stream) => [stream.frameId, stream.actor])),
+      })
       joined = true
       requestWantedPages()
       /* last: the room has us now, with everything above in place */
       s.setRoomJoin(++joins)
       break
+    }
     case 'page:frames':
       requested.delete(msg.pageId)
       s.setPageFrames(msg.pageId, msg.frames)

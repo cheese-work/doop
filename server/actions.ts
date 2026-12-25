@@ -3893,6 +3893,14 @@ export async function lockFramesForPublish(
   return { cardAllowed: results.length > 0 && results.every((r) => r.ok), results }
 }
 
+/** The streams open on these frames, for a tab that joins in the middle of one. */
+export function openStreams(frames: readonly Frame[]): { frameId: string; actor: Actor }[] {
+  return frames.flatMap((frame) => {
+    const stream = streams.get(frame.id)
+    return stream ? [{ frameId: frame.id, actor: stream.actor }] : []
+  })
+}
+
 export function isFrameStreaming(frameId: string): boolean {
   return streams.has(frameId) || reveals.has(frameId)
 }

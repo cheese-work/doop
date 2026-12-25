@@ -2,7 +2,7 @@
    not import anything that leads back to it. */
 import { isFrameExporting } from './frameExport'
 import { wokenMounts } from './mountWake'
-import type { MountNode } from './neutralMountBridge'
+import { hasUnconfirmedStackEdit, type MountNode } from './neutralMountBridge'
 import { useStore } from './store'
 
 const hasStackSteps = (nodes: readonly MountNode[]): boolean =>
@@ -10,7 +10,7 @@ const hasStackSteps = (nodes: readonly MountNode[]): boolean =>
 
 /** True while the frame's live page holds something a new page would not have: it then stays alive through sleep. */
 export function mountPageHoldsWork(frameId: string): boolean {
-  if (isFrameExporting(frameId) || wokenMounts().has(frameId)) return true
+  if (isFrameExporting(frameId) || wokenMounts().has(frameId) || hasUnconfirmedStackEdit(frameId)) return true
   const mount = useStore.getState().mountFrames[frameId]
   if (!mount) return false
   return (
