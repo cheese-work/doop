@@ -129,6 +129,16 @@ export function otherMountBranch(frames: SwitchFrame[], app: string, branch: str
   return [...mountBranches(frames, app).keys()].find((shown) => shown !== branch)
 }
 
+/** Each app these frames mount, with the branches of it they show (a screen missing from a branch counts). */
+export function pageMounts(frames: SwitchFrame[]): { app: string; branches: string[] }[] {
+  const mounts = new Map<string, Set<string>>()
+  for (const frame of frames) {
+    const ref = mountRef(frame.html)
+    if (ref) mounts.set(ref.app, (mounts.get(ref.app) ?? new Set()).add(ref.branch))
+  }
+  return [...mounts].map(([app, branches]) => ({ app, branches: [...branches] }))
+}
+
 /** The app and branch a mount url names; null for any other url. */
 export function mountNames(mountUrl: string): { app: string; branch: string } | null {
   const [, app, branch] = MOUNT_URL.exec(mountUrl) ?? []

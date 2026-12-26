@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { publishedBuildOf, type MountedApp } from '../../shared/mountApps'
+import { otherMountBranch } from '../../shared/mountSwitch'
 import { useRepoBuild } from '../hooks/use-repo-build'
 import {
   MOUNT_SCREEN_PRESETS,
@@ -7,8 +8,11 @@ import {
   loadMountedApps,
   type MountedAppsState,
 } from '../lib/mountedScreens'
+import { switchMountBranch } from '../lib/mountSwitch'
+import { currentPageCanvas } from '../lib/pages'
 import { useStore } from '../lib/store'
 import { RepoBuildSection } from './RepoBuildSection'
+import { MountMergeConfirm, mergesBranches } from './MountMergeConfirm'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { Modal, ModalLede, ModalTitle } from './ui/modal'
@@ -42,6 +46,10 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
   const [insertError, setInsertError] = useState<string | null>(null)
   /** the chosen screen names, per build (`mountUrl`) */
   const [chosen, setChosen] = useState<Record<string, string[]>>({})
+  /** an insert that waits: the page already shows another branch of that app */
+  const [offer, setOffer] = useState<{ app: MountedApp; shown: string } | null>(null)
+  /** a switch that waits for a yes: it would merge the branches on the page */
+  const [merge, setMerge] = useState<MountedApp | null>(null)
   const canvasId = useStore((s) => s.canvas?.id)
   const { repo, error: repoError } = useRepoBuild(canvasId)
   const published =
@@ -74,9 +82,19 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
     load()
   }
 
-  async function insert(app: MountedApp) {
+  async function switchTo(app: MountedApp) {
+    setBusy(app.mountUrl)
+    await switchMountBranch(app)
+    /* the page's branch control says how it went */
+    onClose()
+  }
+
+  async function insert(app: MountedApp, alongside = false) {
     const canvasId = useStore.getState().canvas?.id
     if (!canvasId || busy) return
+    const shown = !alongside && otherMountBranch(currentPageCanvas()?.frames ?? [], app.app, app.branch)
+    if (shown) return setOffer({ app, shown })
+    setOffer(null)
     const preset = MOUNT_SCREEN_PRESETS.find((p) => p.id === presetId)
     const picked = app.screens.filter((name) => chosen[app.mountUrl]?.includes(name))
     const wanted = picked.length ? picked : screen.trim() ? [screen] : []
@@ -212,6 +230,25 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
                       </ul>
                     </>
                   )}
+                  {offer?.app.mountUrl === app.mountUrl && (
+                    <div data-testid="mounted-switch-offer" role="alert" className="mt-2 text-body text-ink">
+                      This page already shows {app.app} / {offer.shown}. Switch those screens to {app.branch}?
+                      <div className="mt-1.5 flex gap-3">
+                        <Button
+                          data-testid="mounted-switch"
+                          variant="primary"
+                          size="sm"
+                          disabled={busy !== null}
+                          onClick={() => (mergesBranches(app.app) ? setMerge(app) : void switchTo(app))}
+                        >
+                          Switch to {app.branch}
+                        </Button>
+                        <Button size="inline" disabled={busy !== null} onClick={() => void insert(app, true)}>
+                          Insert alongside
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                 </div>
                 <Button
                   data-testid="mounted-app-insert"
@@ -226,6 +263,9 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
             )
           })}
         </ul>
+      )}
+      {merge && (
+        <MountMergeConfirm target={merge} onCancel={() => setMerge(null)} onConfirm={() => void switchTo(merge)} />
       )}
       {insertError && (
         <p data-testid="mounted-insert-error" role="alert" className="mt-3 text-body text-accent-ink">

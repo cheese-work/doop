@@ -65,6 +65,7 @@ import { ShortcutsSheet } from '../components/ShortcutsSheet'
 import { FindBar } from '../components/FindBar'
 import { LinkDialog } from '../components/LinkDialog'
 import { FrameHistoryModal } from '../components/FrameHistoryModal'
+import { MountBranchControl } from '../components/MountBranchControl'
 import { MountedScreenPicker } from '../components/MountedScreenPicker'
 import { getIdentity, setName } from '../lib/identity'
 import {
@@ -1222,6 +1223,7 @@ export function CanvasPage({
           {/* a panel or card that fails outside its own Panel boundary takes
               the floating chrome down, not the board under it */}
           <ErrorBoundary>
+            <MountBranchControl canEdit={!readOnly} />
             <div className="pointer-events-none absolute top-3.5 right-[var(--chrome-right)] z-30 flex flex-col items-end gap-2 transition-[right] duration-150 [&>*]:pointer-events-auto max-md:top-[56px] max-md:right-2 max-md:left-2">
               {pendingProposal && mutedProposal !== pendingProposal.id && !(showActivity && panelTab === 'memory') && (
                 <div className="flex items-center rounded-pill bg-surface shadow-ring">
