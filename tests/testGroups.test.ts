@@ -1,4 +1,5 @@
 import { readdirSync } from 'node:fs'
+import { availableParallelism } from 'node:os'
 import { matchesGlob } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import config from '../vite.config'
@@ -44,6 +45,13 @@ describe('vitest groups (RC-341)', () => {
     expect(browser?.maxWorkers).toBe(2)
     for (const name of ['unit', 'server'])
       expect(browser?.sequence?.groupOrder ?? 0).toBeGreaterThan(project(name)?.sequence?.groupOrder ?? 0)
+  })
+
+  /* RC-716: without maxWorkers vitest starts one worker per CPU thread; 87 of them filled an 88-thread host */
+  it('never runs more than eight files at a time, and fewer on a smaller machine', () => {
+    const cap = Math.max(1, Math.min(8, availableParallelism() - 1))
+    expect(config.test?.maxWorkers).toBe(cap)
+    for (const { test } of projects) expect(test.maxWorkers ?? cap, test.name).toBeLessThanOrEqual(8)
   })
 
   it('keeps the clipboard files one at a time and every other file in the unit or server project (control)', () => {
