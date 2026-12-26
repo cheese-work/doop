@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  symlinkSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -717,6 +718,7 @@ describe('c00.sh preflight (read only)', () => {
     const dir = join(root, name)
     const bin = join(dir, 'bin')
     mkdirSync(bin, { recursive: true })
+    symlinkSync('/usr/bin/dirname', join(bin, 'dirname'))
     writeFileSync(
       join(bin, 'docker'),
       `#!/bin/sh\n${opts.docker === false ? 'echo cannot connect >&2; exit 1' : 'echo 27.0'}\n`,
@@ -734,10 +736,10 @@ describe('c00.sh preflight (read only)', () => {
     return {
       dir,
       run: () =>
-        spawnSync('bash', ['deploy/cd/c00.sh', 'preflight', join(dir, 'paths.list')], {
+        spawnSync('/bin/bash', ['deploy/cd/c00.sh', 'preflight', join(dir, 'paths.list')], {
           encoding: 'utf8',
           env: {
-            PATH: `${bin}:/usr/bin:/bin`,
+            PATH: bin,
             C00_STATE_DIR: dir,
             C00_LOCK_FILE: join(dir, 'lock'),
           },

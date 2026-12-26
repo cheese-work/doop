@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
@@ -26,6 +26,12 @@ describe('D2 record-live opt-in (RC-732)', () => {
     try {
       const posted = path.join(dir, 'posted')
       writeFileSync(posted, '')
+      // Only these tools are visible. A host-installed gh cannot invalidate noGh.
+      for (const tool of ['bash', 'dirname', 'flock', 'grep', 'cat', 'true']) {
+        symlinkSync(`/usr/bin/${tool}`, path.join(dir, tool))
+      }
+      symlinkSync(process.execPath, path.join(dir, 'node'))
+      if (!options.hang) symlinkSync('/usr/bin/timeout', path.join(dir, 'timeout'))
       writeFileSync(path.join(dir, 'served'), options.servedSha ?? sha)
       writeFileSync(
         path.join(dir, 'docker'),
@@ -99,7 +105,7 @@ exec /usr/bin/timeout --kill-after=1 0.2 "$@"
         encoding: 'utf8',
         timeout: 3000,
         env: {
-          PATH: `${dir}:${path.dirname(process.execPath)}:/usr/bin:/bin`,
+          PATH: dir,
           REPO: 'o/r',
           C00_LOCK_FILE: path.join(dir, 'lock'),
           C00_STABLE_CHECKS: '1',
