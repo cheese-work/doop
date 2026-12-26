@@ -10,6 +10,8 @@ import { Pressable } from './ui/pressable'
 const READABLE_ZOOM = 0.5
 /* a screen drawn narrower than this has room for the number alone */
 const ARROW_WIDTH = 48
+/* screen pixels in from an edge that a node on a stem reaches */
+const NODE_REACH = 36
 
 /* a middle press is the stage's pan */
 const keep = (e: Press) => void (e.button === 0 && e.stopPropagation())
@@ -64,6 +66,16 @@ export function ScreenNavOverlay() {
     if (group) groups.set(group, [...(groups.get(group) ?? []), f])
   }
   const px = 1 / zoom
+  /* chips keep off the edges a stem comes in from, or its node would cover them and take their clicks */
+  const clearOfStems = ({ id, x, y, width, height }: Frame) => {
+    const roots = view.nodes.flatMap((n) => (n.from === id && n.stem ? [n.stem[0]] : []))
+    const pad = (rooted: boolean) => (rooted ? Math.max(8, NODE_REACH * px) : undefined)
+    return {
+      paddingLeft: pad(roots.some((p) => p.x === x)),
+      paddingRight: pad(roots.some((p) => p.x === x + width)),
+      paddingBottom: pad(roots.some((p) => p.y === y + height)),
+    }
+  }
   const path = (a: nav.NavArrow, key: string, opacity: number) => (
     <path
       key={key}
@@ -122,42 +134,45 @@ export function ScreenNavOverlay() {
           </div>
         )
       })}
-      {frames.map(({ id, x, y, width, height }) => (
-        <div
-          key={id}
-          /* a count hangs from the top: grown from the bottom it would reach the next group's title */
-          className={`pointer-events-none absolute z-[7] flex ${zoom < READABLE_ZOOM ? 'flex-wrap' : 'flex-wrap-reverse'} content-start justify-end gap-1 p-2`}
-          style={{ left: x, top: y, width, height }}
-        >
-          {zoom < READABLE_ZOOM
-            ? view.chips.has(id) && (
-                <Pressable
-                  layout="inline"
-                  className={`${hit} origin-top-right rounded-pill bg-brand ${width * zoom < ARROW_WIDTH ? 'px-1' : 'px-2'} text-label text-white`}
-                  style={{ transform: `scale(${px})` }}
-                  aria-label={`${view.chips.get(id)!.length} links from ${names.get(id)}`}
-                  onPointerDown={keep}
-                  onClick={() => go(id)}
-                  data-nav-count=""
-                >
-                  {width * zoom < ARROW_WIDTH ? '' : '→ '}
-                  {view.chips.get(id)!.length}
-                </Pressable>
-              )
-            : view.chips.get(id)?.map((c, n) => (
-                <Pressable
-                  key={n}
-                  layout="inline"
-                  className={`${hit} rounded-pill bg-brand px-3 py-1 text-heading text-white`}
-                  onPointerDown={keep}
-                  onClick={() => go(c.to)}
-                  data-nav-chip=""
-                >
-                  → {c.label ?? names.get(c.to)}
-                </Pressable>
-              ))}
-        </div>
-      ))}
+      {frames.map((frame) => {
+        const { id, x, y, width, height } = frame
+        return (
+          <div
+            key={id}
+            /* a count hangs from the top: grown from the bottom it would reach the next group's title */
+            className={`pointer-events-none absolute z-[7] flex ${zoom < READABLE_ZOOM ? 'flex-wrap' : 'flex-wrap-reverse'} content-start justify-end gap-1 p-2`}
+            style={{ left: x, top: y, width, height, ...(zoom < READABLE_ZOOM ? {} : clearOfStems(frame)) }}
+          >
+            {zoom < READABLE_ZOOM
+              ? view.chips.has(id) && (
+                  <Pressable
+                    layout="inline"
+                    className={`${hit} origin-top-right rounded-pill bg-brand ${width * zoom < ARROW_WIDTH ? 'px-1' : 'px-2'} text-label text-white`}
+                    style={{ transform: `scale(${px})` }}
+                    aria-label={`${view.chips.get(id)!.length} links from ${names.get(id)}`}
+                    onPointerDown={keep}
+                    onClick={() => go(id)}
+                    data-nav-count=""
+                  >
+                    {width * zoom < ARROW_WIDTH ? '' : '→ '}
+                    {view.chips.get(id)!.length}
+                  </Pressable>
+                )
+              : view.chips.get(id)?.map((c, n) => (
+                  <Pressable
+                    key={n}
+                    layout="inline"
+                    className={`${hit} rounded-pill bg-brand px-3 py-1 text-heading text-white`}
+                    onPointerDown={keep}
+                    onClick={() => go(c.to)}
+                    data-nav-chip=""
+                  >
+                    → {c.label ?? names.get(c.to)}
+                  </Pressable>
+                ))}
+          </div>
+        )
+      })}
       {view.nodes.map(({ from, choice, at }) => {
         const key = `${from} ${choice.question}`
         return (
