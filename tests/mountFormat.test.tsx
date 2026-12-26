@@ -67,7 +67,7 @@ describe('Kotlin formatted in the Code tab', () => {
   })
 
   /* a file of its own per test, so no answer is remembered from another */
-  async function open() {
+  async function open(content = ORIGINAL) {
     const filePath = `ui/Screen${++files}.kt`
     await act(async () => {
       applyMountMessage(
@@ -77,7 +77,7 @@ describe('Kotlin formatted in the Code tab', () => {
           type: 'mount:source',
           filePath,
           language: 'kotlin',
-          content: ORIGINAL,
+          content,
           sha256: 'sha-0',
           readOnly: false,
           highlightLine: 3,
@@ -170,6 +170,19 @@ describe('Kotlin formatted in the Code tab', () => {
     await pause()
     expect(written()).toEqual([])
     expect(editor().value).toBe(`${FORMATTED}\n`)
+  })
+
+  const SKIPPED = 'fun A() {\n    return\n    println("side effect")\n}\n'
+  const RUN = 'fun A() {\n    return println("side effect")\n}\n'
+
+  it.each([
+    ['joined onto return', SKIPPED, RUN],
+    ['split off return', RUN, SKIPPED],
+  ])('writes a call %s: the line break is code', async (_, file, changed) => {
+    await open(file)
+    await type(changed)
+    await pause()
+    expect(written()).toEqual([changed])
   })
 
   it('Esc while the host is formatting sends nothing', async () => {

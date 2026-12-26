@@ -95,7 +95,8 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `{ app, path, content }` (compile token injected, as for `/compile-check`); no formatter ships to the browser. The Code
   tab of a hosted mount shows the file formatted, with the highlighted lines moved to match (`src/lib/mountFormat.ts`);
   Every send writes back the file with only the changed statements formatted and every other byte as it was
-  (`shared/kotlinSplice.ts`, which also refuses an answer that differs in more than whitespace and trailing commas). The
+  (`shared/kotlinSplice.ts`, which also refuses an answer that differs in more than whitespace and trailing commas;
+  a line break Kotlin reads, such as `return⏎x()`, is code, not whitespace). The
   draft is the text shown; live apply (below) turns it into those file bytes at send time, so showing formatted text
   creates no draft and sends nothing, and a layout-only edit is not written. No
   formatter, an error or a timeout shows and writes the text as it is. MCP `format_mount_code` (`server/mountFormat.ts`)

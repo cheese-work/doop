@@ -546,6 +546,14 @@ describe('format_mount_code (RC-524)', () => {
     expect(receivedAuth).toEqual(['Bearer secret'])
   })
 
+  it.each([
+    ['joined onto return', 'fun A() {\n    return\n    g()\n}\n', 'fun A() {\n    return g()\n}\n'],
+    ['split off return', 'fun A() {\n    return g()\n}\n', 'fun A() {\n    return\n    g()\n}\n'],
+  ])('writes a call %s: the line break is code', async (_, original, content) => {
+    answer = { status: 200, body: { ok: true, content } }
+    expect((await format({ ...ARGS, content, original })).parsed).toEqual({ content })
+  })
+
   it('returns the whole file formatted when there is no original', async () => {
     answer = { status: 200, body: { ok: true, content: FORMATTED } }
     expect((await format(ARGS)).parsed).toEqual({ content: FORMATTED })

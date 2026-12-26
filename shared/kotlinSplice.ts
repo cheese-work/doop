@@ -1,12 +1,15 @@
 /* Writing Kotlin back formatted without touching the rest of the file: only the statements that hold a code change
    are taken from the formatter's output, everything else stays the original file byte for byte. The formatter may
-   move whitespace and trailing commas only, so both texts are compared as their significant tokens. */
+   move whitespace and trailing commas only, so both texts are compared as their significant tokens and the line
+   breaks Kotlin reads: `return⏎x()` is not `return x()`. */
 import { tokenizeKotlin } from './kotlinSyntax.ts'
 
 interface Token {
   text: string
   start: number
   end: number
+  /** The line break ahead of this token is part of the code. */
+  brk: boolean
 }
 
 /** Tokens `a0..a1` of the old list became `b0..b1` of the new one. */
@@ -17,13 +20,20 @@ interface Hunk {
   b1: number
 }
 
-const PIECE = /\s+|`[^`\n]*`|\w+|\?\.|\?:|::|->|&&|\|\||==|!=|<=|>=|\+=|-=|\S/g
+const PIECE = /\s+|`[^`\n]*`|\w+|\?\.|\?:|::|->|&&|\|\||==|!=|<=|>=|\+=|-=|\+\+|--|\S/g
 const CLOSERS = new Set([')', ']', '>', '->'])
 const OPEN = new Set(['(', '[', '{'])
 const CLOSE = new Set([')', ']', '}'])
 /** A line ending in one of these, or starting with one of the next set, is the same statement as its neighbour. */
 const CONTINUES_AFTER = new Set('. ?. ?: :: = + - * / % && || == != <= >= += -= , ( [ : by'.split(' '))
 const CONTINUES_BEFORE = new Set('. ?. ?: && || ) ] = : { else =='.split(' '))
+/* A break between two statements of a block is code unless one side cannot end or begin a statement. A wrongly
+   counted one only makes a formatter answer go unused; a missed one loses an edit. */
+const NEVER_ENDS = new Set([...CONTINUES_AFTER, '{', ';', '->', '<', 'else'])
+const NEVER_STARTS = new Set([...CONTINUES_BEFORE, '}', ',', ';', '>', '->', 'as', 'catch', 'finally'])
+const JUMPS = new Set(['return', 'break', 'continue'])
+/* stdlib and Compose infix functions; a project's own only costs an unused formatter answer */
+const INFIX = new Set('to and or xor shl shr ushr until downTo step zip then provides'.split(' '))
 /* ponytail: the token diff is quadratic; past this it takes the whole changed middle as one change */
 const MAX_DIFF_CELLS = 4_000_000
 
@@ -32,7 +42,7 @@ function significant(source: string): Token[] {
   const push = (text: string, start: number, end = start + text.length) => {
     /* a trailing comma says nothing, so adding or dropping one is not a change */
     if (CLOSERS.has(text) && out[out.length - 1]?.text === ',') out.pop()
-    out.push({ text, start, end })
+    out.push({ text, start, end, brk: false })
   }
   let offset = 0
   for (const { kind, text } of tokenizeKotlin(source)) {
@@ -46,43 +56,86 @@ function significant(source: string): Token[] {
     } else push(text, offset)
     offset += text.length
   }
+  markBreaks(source, out)
   return out
 }
 
-const sameTokens = (a: Token[], b: Token[]) => a.length === b.length && a.every((t, i) => t.text === b[i]!.text)
+/** Whether `tokens[k]` is the last one of an annotation: `@Name`, `@a.Name(…)`. A `return@label` is not one. */
+function endsAnnotation(tokens: Token[], k: number): boolean {
+  let i = k
+  if (tokens[i]?.text === ')') {
+    for (let depth = 0; i >= 0; i--) {
+      if (tokens[i]!.text === ')') depth++
+      else if (tokens[i]!.text === '(' && --depth === 0) break
+    }
+    i--
+  }
+  while (tokens[i - 1]?.text === '.') i -= 2
+  /* the highlighter reads an annotation as one token; the `@` of a label is a piece of its own */
+  return /^@./.test(tokens[i]?.text ?? '')
+}
+
+/** Whether `tokens[k]` is an infix function waiting for its right side: a value stands on its line before it. */
+function awaitsOperand(tokens: Token[], k: number): boolean {
+  const name = tokens[k]!
+  const left = tokens[k - 1]?.text ?? ''
+  return INFIX.has(name.text) && !name.brk && !JUMPS.has(left) && /^[\w`"')\]}]/.test(left)
+}
+
+function markBreaks(source: string, tokens: Token[]): void {
+  const code = tokens.filter((t) => !t.text.startsWith('//') && !t.text.startsWith('/*'))
+  const open: string[] = []
+  code.forEach((token, i) => {
+    const before = code[i - 1]
+    const inside = open[open.length - 1]
+    /* inside `()` and `[]` Kotlin reads no line breaks */
+    if (before && inside !== '(' && inside !== '[' && source.slice(before.end, token.start).includes('\n')) {
+      const jumps = JUMPS.has(before.text) || (code[i - 2]?.text === '@' && JUMPS.has(code[i - 3]?.text ?? ''))
+      token.brk = jumps
+        ? token.text !== '}' && token.text !== ';'
+        : !NEVER_ENDS.has(before.text) &&
+          !NEVER_STARTS.has(token.text) &&
+          !/^@./.test(token.text) &&
+          !endsAnnotation(code, i - 1) &&
+          !awaitsOperand(code, i - 1)
+    }
+    if (OPEN.has(token.text)) open.push(token.text)
+    else if (CLOSE.has(token.text)) open.pop()
+  })
+}
+
+const same = (a: Token, b: Token) => a.text === b.text && a.brk === b.brk
+
+const sameTokens = (a: Token[], b: Token[]) => a.length === b.length && a.every((t, i) => same(t, b[i]!))
 
 /** True when two texts differ in layout only. */
 export const sameCode = (a: string, b: string): boolean => sameTokens(significant(a), significant(b))
 
 function diff(a: Token[], b: Token[]): Hunk[] {
   let head = 0
-  while (head < a.length && head < b.length && a[head]!.text === b[head]!.text) head++
+  while (head < a.length && head < b.length && same(a[head]!, b[head]!)) head++
   let tail = 0
-  while (
-    tail < a.length - head &&
-    tail < b.length - head &&
-    a[a.length - 1 - tail]!.text === b[b.length - 1 - tail]!.text
-  )
+  while (tail < a.length - head && tail < b.length - head && same(a[a.length - 1 - tail]!, b[b.length - 1 - tail]!))
     tail++
   const n = a.length - head - tail
   const m = b.length - head - tail
   if (n === 0 && m === 0) return []
-  if (n === 0 || m === 0 || n * m > MAX_DIFF_CELLS) return [{ a0: head, a1: head + n, b0: head, b1: head + m }]
+  if (n === 0 || m === 0 || n * m > MAX_DIFF_CELLS)
+    return takeBreaks(a, b, [{ a0: head, a1: head + n, b0: head, b1: head + m }])
   /* longest common subsequence of the middle, filled from the end so it can be walked forwards */
   const width = m + 1
   const length = new Uint16Array((n + 1) * width)
   for (let i = n - 1; i >= 0; i--) {
     for (let j = m - 1; j >= 0; j--) {
-      length[i * width + j] =
-        a[head + i]!.text === b[head + j]!.text
-          ? length[(i + 1) * width + j + 1]! + 1
-          : Math.max(length[(i + 1) * width + j]!, length[i * width + j + 1]!)
+      length[i * width + j] = same(a[head + i]!, b[head + j]!)
+        ? length[(i + 1) * width + j + 1]! + 1
+        : Math.max(length[(i + 1) * width + j]!, length[i * width + j + 1]!)
     }
   }
   const hunks: Hunk[] = []
   let open: Hunk | null = null
   for (let i = 0, j = 0; i < n || j < m;) {
-    if (i < n && j < m && a[head + i]!.text === b[head + j]!.text) {
+    if (i < n && j < m && same(a[head + i]!, b[head + j]!)) {
       if (open) hunks.push(open)
       open = null
       i++
@@ -94,6 +147,18 @@ function diff(a: Token[], b: Token[]): Hunk[] {
     else open.b1 = head + ++j
   }
   if (open) hunks.push(open)
+  return takeBreaks(a, b, hunks)
+}
+
+/** A hunk whose first line break changed starts a token earlier, so the gap ahead of it is written too. */
+function takeBreaks(a: Token[], b: Token[], hunks: Hunk[]): Hunk[] {
+  for (const hunk of hunks) {
+    const first = a[hunk.a0]
+    if (hunk.a0 > 0 && hunk.b0 > 0 && first && b[hunk.b0] && first.brk !== b[hunk.b0]!.brk) {
+      hunk.a0--
+      hunk.b0--
+    }
+  }
   return hunks
 }
 
@@ -113,7 +178,7 @@ function slide(hunk: Hunk, source: string, tokens: Token[], side: 'a' | 'b'): vo
   while (
     hunk[from] > 0 &&
     !startsStatement(source, tokens, hunk[from]) &&
-    tokens[hunk[from] - 1]!.text === tokens[hunk[to] - 1]!.text
+    same(tokens[hunk[from] - 1]!, tokens[hunk[to] - 1]!)
   ) {
     hunk.a0--
     hunk.a1--

@@ -101,6 +101,53 @@ describe('spliceFormatted', () => {
   })
 })
 
+/* Kotlin ends a jump, or a statement, at a line break: these two run differently */
+const SKIPPED = 'fun a(x: Int) {\n    log( x )\n    return\n    println("side effect")\n}\n'
+const RUN = SKIPPED.replace('return\n    println', 'return println')
+
+describe('line breaks that are code', () => {
+  it.each([
+    ['joined onto return', SKIPPED, RUN],
+    ['split off return', RUN, SKIPPED],
+  ])('writes a call %s', (_, file, changed) => {
+    expect(sameCode(file, changed)).toBe(false)
+    expect(spliceFormatted(file, changed, changed.replace('log( x )', 'log(x)'))).toBe(changed)
+  })
+
+  it.each([
+    ['return@run\nfoo()', 'return@run foo()'],
+    ['val a = b\n-c', 'val a = b -c'],
+    ['val a = b\n(c).d()', 'val a = b(c).d()'],
+    ['a\nfoo { }', 'a foo { }'],
+    ['i++\nfoo()', 'i++ foo()'],
+    /* `step` here is a value, not the infix function */
+    ['val a = step\nfoo()', 'val a = step foo()'],
+    ['fun f() {\n    return // done\n    g()\n}', 'fun f() {\n    return g() // done\n}'],
+    ['x.let {\n    return\n    g()\n}', 'x.let {\n    return g()\n}'],
+  ])('tells %j from %j', (a, b) => {
+    expect(sameCode(a, b)).toBe(false)
+  })
+
+  it.each([
+    ['f(a, b)', 'f(\n    a,\n    b,\n)'],
+    ['x?.let { g(it) }', 'x?.let {\n    g(it)\n}'],
+    ['val a = b.c().d()', 'val a =\n    b\n        .c()\n        .d()'],
+    ['val a = b && c', 'val a =\n    b &&\n        c'],
+    ['@Composable fun F() {}', '@Composable\nfun F() {}'],
+    ['@Suppress("x") val a = 1', '@Suppress("x")\nval a = 1'],
+    ['fun f() { a(); b() }', 'fun f() {\n    a();\n    b()\n}'],
+    ['if (a) {\n} else {\n}', 'if (a) {\n}\nelse\n{\n}'],
+    ['val a = when (x) { else -> 1 }', 'val a = when (x) {\n    else ->\n        1\n}'],
+    ['return f(a)', 'return f(\n    a\n)'],
+    /* the breaks a formatter adds in this repo's own Kotlin */
+    ['return null to R("x")', 'return null to\n    R("x")'],
+    ['val a = (b shl 8) or (c and 1) or d', 'val a = (b shl 8) or\n    (c and\n        1) or\n    d'],
+    ['val c: C @Composable get() = d', 'val c: C\n    @Composable get() = d'],
+  ])('takes %j and %j for the same code', (a, b) => {
+    expect(sameCode(a, b)).toBe(true)
+  })
+})
+
 describe('sameCode and mapLines', () => {
   it('ignores layout and trailing commas, not string content', () => {
     expect(sameCode('a(b, c)', 'a(\n  b,\n  c,\n)')).toBe(true)
