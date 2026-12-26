@@ -6,6 +6,7 @@ name: CD deploy
 #
 #   resolve (hosted)   enter the run, pick the candidate, read the D1 manifest
 #   admit (hosted)     pin: manifest, D1 run, image label and migration inventory all name the candidate
+#   edge-access        (hosted) the Cloudflare Access rules as seen from outside (scripts/edge-access-smoke.mjs, RC-549)
 #   deploy (C00)       pre-arm check, ARM the marker, then apply (flock + pre-apply check) and readback (3 healthy
 #                      checks in 90 s; records T0: restart count, time)
 #   readback-delay     waits 15 min in environment c00-readback-delay (a wait timer); hosted, so no runner is held
@@ -338,8 +339,39 @@ jobs:
         if: always()
         run: docker logout ghcr.io
 
-  deploy:
+  # RC-549: the Cloudflare Access rules, read from outside. Hosted, because a runner on C00 or in the compat sandbox does
+  # not pass through Access; before `deploy`, so a red check leaves C00 and the marker untouched and the next slot
+  # retries. The script and its path list come from this workflow's revision; the candidate only says which routes it
+  # has. A recovery reports the result but is not blocked by it: the rules are not part of the code it rolls back to.
+  edge-access:
     needs: admit
+    if: ${{ needs.admit.outputs.go == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: ${{ needs.admit.outputs.mode == 'recovery' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: control
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.admit.outputs.candidate }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check the Access rules from outside
+        env:
+          CANDIDATE_ROUTES: candidate/deploy/cd/smoke-routes.json
+        run: node control/scripts/edge-access-smoke.mjs
+
+  deploy:
+    needs: [admit, edge-access]
     if: ${{ needs.admit.outputs.go == 'true' && github.repository == 'cheese-work/doop' }}
     runs-on: [self-hosted, cheese-c00-deploy]
     timeout-minutes: 30
