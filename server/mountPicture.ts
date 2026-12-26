@@ -1,0 +1,87 @@
+/** Client-drawn Compose pictures. One bounded, atomic object per frame; no schema or server renderer. */
+import { MountNotRenderableError } from './mountRender.ts'
+import { detectMountUrl } from '../shared/mountApps.ts'
+import type { Frame } from '../shared/types.ts'
+import { readMountFile } from './mountFrames.ts'
+import { env } from './env.ts'
+import { getObject, putObject } from './storage.ts'
+
+export async function validatePicture(png: Buffer): Promise<void> {
+  if (png.length > 2 * 1024 * 1024 || !png.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')))
+    throw new Error('expected a PNG of at most 2 MiB')
+  const { default: sharp } = await import('sharp')
+  const image = sharp(png, { limitInputPixels: 16_000_000 })
+  const meta = await image.metadata()
+  if (meta.format !== 'png' || !meta.width || !meta.height || (meta.pages && meta.pages > 1))
+    throw new Error('expected a single PNG image')
+  await image.raw().toBuffer()
+}
+
+async function identity(frame: Frame) {
+  const url = detectMountUrl(frame.html)
+  if (!url) throw new Error('not a mounted screen')
+  const meta = (await readMountFile(
+    { upstreamUrl: env.MOUNT_UPSTREAM_URL, timeoutMs: env.MOUNT_UPSTREAM_TIMEOUT_MS },
+    url,
+    'meta.json',
+  )) as { buildId?: unknown; sha?: unknown } | undefined
+  if (!meta?.buildId || typeof meta.sha !== 'string' || !/^[0-9a-f]{40}$/.test(meta.sha))
+    throw new Error('current build metadata is unavailable')
+  return { url, width: frame.width, height: frame.height, buildId: String(meta.buildId), commit: meta.sha }
+}
+
+interface Picture {
+  url: string
+  width: number
+  height: number
+  buildId: string
+  commit: string
+  capturedAt: string
+  png: string
+}
+const keyOf = (frame: Frame) => `mount-${frame.id}.json`
+const writes = new Map<string, Promise<void>>()
+
+export async function readMountPicture(frame: Frame) {
+  const current = await identity(frame)
+  const bytes = await getObject(keyOf(frame))
+  if (!bytes) return null
+  const stored = JSON.parse(bytes.toString()) as Picture
+  if (stored.url !== current.url) return null
+  return {
+    ...stored,
+    newerBuild:
+      stored.buildId !== current.buildId ||
+      stored.commit !== current.commit ||
+      stored.width !== frame.width ||
+      stored.height !== frame.height,
+  }
+}
+
+/** Serialize per frame so simultaneous editor tabs cannot grow storage or overwrite a newer capture with an old build. */
+export async function saveMountPicture(frame: Frame, buildId: string, png: Buffer): Promise<void> {
+  await validatePicture(png)
+  const previous = writes.get(frame.id) ?? Promise.resolve()
+  const saving = previous
+    .catch(() => {})
+    .then(async () => {
+      const current = await identity(frame)
+      if (current.buildId !== buildId) throw new Error('build changed; capture the current build')
+      const old = await readMountPicture(frame)
+      if (old && !old.newerBuild) return
+      const picture: Picture = { ...current, capturedAt: new Date().toISOString(), png: png.toString('base64') }
+      await putObject(keyOf(frame), Buffer.from(JSON.stringify(picture)), 'application/json')
+    })
+  writes.set(frame.id, saving)
+  try {
+    await saving
+  } finally {
+    if (writes.get(frame.id) === saving) writes.delete(frame.id)
+  }
+}
+
+export async function mountPictureOrNextStep(frame: Frame): Promise<Buffer> {
+  const picture = await readMountPicture(frame).catch(() => null)
+  if (!picture) throw new MountNotRenderableError(frame.name, frame.canvasId)
+  return Buffer.from(picture.png, 'base64')
+}

@@ -1,0 +1,236 @@
+import { expect, it, describe } from 'vitest'
+import sharp from 'sharp'
+import { readFileSync } from 'node:fs'
+import { fixtureUrl, pagePerTest } from './browser'
+import { findBrowserPath } from '../server/screenshot'
+import { mountMarkerHtml } from '../shared/mountApps'
+
+describe.skipIf(!findBrowserPath())('durable mount picture', () => {
+  const pages = pagePerTest()
+  it('uploads the first ready capture with the meta baseline from an empty store', async () => {
+    const page = await pages.open()
+    const uploads: { buildId: string; png: string }[] = []
+    const html = readFileSync('tests/fixtures/neutralMountPage.html', 'utf8')
+    await page.setRequestInterception(true)
+    page.on('request', async (request) => {
+      const url = new URL(request.url())
+      if (url.pathname === '/api/frames/f/mount-picture') {
+        if (request.method() === 'POST') {
+          uploads.push(JSON.parse(request.postData()!))
+          await request.respond({ status: 200, contentType: 'application/json', body: '{}' })
+        } else await request.respond({ status: 404 })
+      } else if (url.pathname.startsWith('/api/mounts/apps/upload/main/')) {
+        await request.respond({
+          status: 200,
+          contentType: url.pathname.endsWith('meta.json') ? 'application/json' : 'text/html',
+          body: url.pathname.endsWith('meta.json') ? JSON.stringify({ buildId: 'b1' }) : html,
+        })
+      } else await request.continue()
+    })
+    await page.goto(fixtureUrl('mountPicture.html'))
+    await page.waitForFunction(() => 'mountHarness' in window)
+    await page.evaluate((html) => {
+      const h = (window as unknown as { mountHarness: { seed: (f: unknown) => void } }).mountHarness
+      h.seed({
+        id: 'f',
+        canvasId: 'c',
+        name: 'Home',
+        x: 0,
+        y: 0,
+        width: 390,
+        height: 844,
+        html,
+        createdAt: 0,
+        updatedAt: 0,
+        updatedBy: 'u',
+      })
+    }, mountMarkerHtml('/api/mounts/apps/upload/main/?screen=Home'))
+    await page.waitForSelector('[data-testid="mount-snapshot"]')
+    await expect.poll(() => uploads.length, { timeout: 4000 }).toBe(1)
+    expect(uploads[0]?.buildId).toBe('b1')
+    expect(uploads[0]?.png.length).toBeGreaterThan(0)
+    expect(
+      await page.evaluate(() =>
+        (window as unknown as { mountHarness: { build: () => string | null } }).mountHarness.build(),
+      ),
+    ).toBeNull()
+  })
+
+  it('keeps the first capture across a pan and a later capture, retrying after a failed upload', async () => {
+    const page = await pages.open()
+    const first = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+    const later = (
+      await sharp({ create: { width: 8, height: 8, channels: 4, background: 'red' } })
+        .png()
+        .toBuffer()
+    ).toString('base64')
+    const html = readFileSync('tests/fixtures/neutralMountPage.html', 'utf8').replace(
+      "png: '" + first + "'",
+      "png: window.laterPng || '" + first + "'",
+    )
+    const uploads: { png: string }[] = []
+    await page.setRequestInterception(true)
+    page.on('request', async (request) => {
+      const url = new URL(request.url())
+      if (url.pathname === '/api/frames/f/mount-picture') {
+        if (request.method() === 'POST') {
+          uploads.push(JSON.parse(request.postData()!))
+          await request.respond({
+            status: uploads.length === 1 ? 503 : 200,
+            contentType: 'application/json',
+            body: '{}',
+          })
+        } else await request.respond({ status: 404 })
+      } else if (url.pathname.startsWith('/api/mounts/apps/first/main/')) {
+        await request.respond({
+          status: 200,
+          contentType: url.pathname.endsWith('meta.json') ? 'application/json' : 'text/html',
+          body: url.pathname.endsWith('meta.json') ? JSON.stringify({ buildId: 'b1' }) : html,
+        })
+      } else await request.continue()
+    })
+    await page.goto(fixtureUrl('mountPicture.html'))
+    await page.waitForFunction(() => 'mountHarness' in window)
+    await page.evaluate((html) => {
+      const h = (window as unknown as { mountHarness: { seed: (f: unknown) => void; focus: () => void } }).mountHarness
+      h.seed({
+        id: 'f',
+        canvasId: 'c',
+        name: 'Home',
+        x: 0,
+        y: 0,
+        width: 390,
+        height: 844,
+        html,
+        createdAt: 0,
+        updatedAt: 0,
+        updatedBy: 'u',
+      })
+      h.focus()
+    }, mountMarkerHtml('/api/mounts/apps/first/main/?screen=Home'))
+    await page.waitForSelector('[data-testid="mount-snapshot"]')
+    await page.evaluate((later) => {
+      const h = (window as unknown as { mountHarness: { pan: (x: number) => void; capture: () => void } }).mountHarness
+      const iframe = document.querySelector<HTMLIFrameElement>('[data-testid="neutral-extension-mount"]')
+      if (!iframe?.contentWindow) throw new Error('the later capture requires a live page')
+      if (iframe.contentWindow) (iframe.contentWindow as Window & { laterPng: string }).laterPng = later
+      h.pan(20)
+      h.capture()
+    }, later)
+    await page.waitForFunction(() =>
+      [...document.images].some((i) => i.src.startsWith('blob:') && i.naturalWidth === 8),
+    )
+    await expect.poll(() => uploads.length, { timeout: 6000 }).toBe(2)
+    expect(uploads.map((u) => u.png)).toEqual([first, first])
+  })
+
+  it('ignores mount tree patches during a pan and boots the next frame only after settling', async () => {
+    const page = await pages.open()
+    await page.setRequestInterception(true)
+    page.on('request', async (request) => {
+      const path = new URL(request.url()).pathname
+      if (path.startsWith('/api/mounts/apps/pan/main/'))
+        await request.respond({
+          status: 200,
+          contentType: path.endsWith('meta.json') ? 'application/json' : 'text/html',
+          body: path.endsWith('meta.json')
+            ? JSON.stringify({ buildId: 'b1' })
+            : readFileSync('tests/fixtures/neutralMountPage.html', 'utf8'),
+        })
+      else if (path.startsWith('/api/')) await request.respond({ status: 404 })
+      else await request.continue()
+    })
+    await page.goto(fixtureUrl('mountPicture.html'))
+    await page.waitForFunction(() => 'mountHarness' in window)
+    await page.evaluate((html) => {
+      const h = (window as unknown as { mountHarness: { seedMany: (f: unknown[]) => void } }).mountHarness
+      h.seedMany(
+        ['f', 'b', 'c'].map((id, i) => ({
+          id,
+          canvasId: 'c',
+          name: id,
+          x: i * 3000,
+          y: 0,
+          width: 390,
+          height: 844,
+          html,
+          createdAt: 0,
+          updatedAt: 0,
+          updatedBy: 'u',
+        })),
+      )
+    }, mountMarkerHtml('/api/mounts/apps/pan/main/?screen=Home&nosnap=1'))
+    await page.waitForSelector('[data-testid="neutral-extension-mount"]')
+    const culled = await page.evaluate(async () => {
+      const h = (
+        window as unknown as { mountHarness: { pan: (x: number) => void; patch: () => void; culled: () => string[] } }
+      ).mountHarness
+      h.pan(-3000)
+      h.pan(-6000)
+      h.patch()
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+      return h.culled()
+    })
+    expect(culled).toContain('c')
+    await page.waitForFunction(
+      () => !(window as unknown as { mountHarness: { culled: () => string[] } }).mountHarness.culled().includes('c'),
+    )
+  })
+
+  it('shows a saved image without starting a live page on a fresh canvas visit', async () => {
+    const png = await sharp({ create: { width: 390, height: 844, channels: 4, background: 'blue' } })
+      .png()
+      .toBuffer()
+    const page = await pages.open()
+    const errors: string[] = []
+    page.on('pageerror', (e) => errors.push(String(e)))
+    let pictures = 0
+    let liveRequests = 0
+    await page.setRequestInterception(true)
+    page.on('request', async (request) => {
+      if (request.url().includes('/api/frames/f/mount-picture')) {
+        pictures++
+        await request.respond({ status: 200, contentType: 'image/png', body: png })
+      } else if (request.url().includes('/api/mounts/apps/saved/main/')) {
+        if (request.isNavigationRequest()) liveRequests++
+        await request.respond({ status: 404 })
+      } else await request.continue()
+    })
+    await page.goto(fixtureUrl('mountPicture.html'))
+    await page.waitForFunction(() => 'mountHarness' in window)
+    await page.evaluate((html) => {
+      const harness = (window as unknown as { mountHarness: { seed: (frame: unknown) => void } }).mountHarness
+      harness.seed({
+        id: 'f',
+        canvasId: 'c',
+        name: 'Saved',
+        x: 0,
+        y: 0,
+        width: 390,
+        height: 844,
+        html,
+        createdAt: 0,
+        updatedAt: 0,
+        updatedBy: 'u',
+      })
+    }, mountMarkerHtml('/api/mounts/apps/saved/main/?screen=Home'))
+    await page
+      .waitForFunction(() =>
+        [...document.images].some((img) => img.src.startsWith('blob:') && img.complete && img.naturalWidth === 390),
+      )
+      .catch(async (e: unknown) => {
+        throw new Error(
+          JSON.stringify({
+            error: String(e),
+            errors,
+            pictures,
+            liveRequests,
+            images: await page.evaluate(() => [...document.images].map((i) => ({ src: i.src, width: i.naturalWidth }))),
+          }),
+        )
+      })
+    expect(errors, JSON.stringify({ errors, pictures, liveRequests })).toEqual([])
+    expect(await page.$('[data-testid="neutral-extension-mount"]')).toBeNull()
+    expect(liveRequests).toBe(0)
+  })
+})

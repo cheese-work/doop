@@ -1,0 +1,73 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { FrameStack, useOffPageMounts } from '/src/components/Stage.tsx'
+      import { captureMountSnapshot } from '/src/lib/mountKeepAlive.ts'
+      import { useCulledFrames } from '/src/components/useCulledFrames.ts'
+      import { FrameLabelLayer } from '/src/components/FrameLabelLayer.ts'
+      import { layoutZoomFor } from '/src/lib/layoutZoom.ts'
+      import { TooltipProvider } from '/src/components/ui/tooltip.tsx'
+      import { useStore } from '/src/lib/store.ts'
+      import { usePageCanvas } from '/src/lib/pages.ts'
+      import '/src/styles.css'
+      let lastCulled = new Set()
+      window.mountHarness = {
+        focus: () => useStore.setState({ selectedId: 'f', selectedIds: ['f'] }),
+        pan: (x) => useStore.getState().setViewport({ x, y: 0, zoom: 1 }),
+        capture: () => captureMountSnapshot('f'),
+        patch: () => useStore.getState().patchMountFrame('f', { revision: 99 }),
+        build: () => useStore.getState().mountFrames.f?.buildId ?? null,
+        culled: () => [...lastCulled],
+        seedMany: (frames) =>
+          useStore.getState().setCanvas({ id: 'c', name: 'Pictures', frames, createdAt: 0, updatedAt: 0 }),
+        seed: (frame) =>
+          useStore.getState().setCanvas({ id: 'c', name: 'Pictures', frames: [frame], createdAt: 0, updatedAt: 0 }),
+      }
+      function Fixture() {
+        const stage = React.useRef(null)
+        const culled = useCulledFrames(stage)
+        lastCulled = culled
+        const frames = usePageCanvas()?.frames ?? []
+        const offPage = useOffPageMounts()
+        const viewport = useStore((s) => s.viewport)
+        const k = layoutZoomFor(viewport.zoom, 16)
+        return React.createElement(
+          TooltipProvider,
+          null,
+          React.createElement(
+            'div',
+            { ref: stage, style: { position: 'fixed', inset: 0 } },
+            React.createElement(
+              'div',
+              {
+                className: 'world',
+                style: {
+                  zoom: k,
+                  transform: `translate(${viewport.x / k}px, ${viewport.y / k}px) scale(${viewport.zoom / k})`,
+                  transformOrigin: '0 0',
+                  position: 'absolute',
+                  left: 300,
+                  top: 80,
+                },
+              },
+              React.createElement(
+                FrameLabelLayer.Provider,
+                { value: null },
+                React.createElement(FrameStack, { frames, offPage, layoutZoom: k, culled }),
+              ),
+            ),
+          ),
+        )
+      }
+      createRoot(document.getElementById('root')).render(React.createElement(Fixture))
+    </script>
+  </body>
+</html>

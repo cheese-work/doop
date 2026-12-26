@@ -1274,8 +1274,14 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   the roster whenever they go idle and come back as the same `agent:<name>` clientId, so an agent
   follow outlives that (`followedAgent` keeps it named; the pill says it is idle) and ends only on a
   camera move of our own, Esc, the pill's ✕ or another canvas. Tests: `follow.test.ts`.
-- Mount export (RC-448): the server's renderer draws only a mount's stub, so every server render of a mount fails
-  (`server/mountRender.ts`), thumbnails included (RC-631:
+- Durable Compose pictures (RC-640, `server/mountPicture.ts`): quiet editor browsers persist a decoded PNG (2 MiB,
+  16 MP maximum) and server-verified build/commit in one replaceable storage object per frame, without a migration.
+  The session and frame gates protect reads; uploads additionally require durable editor membership and reject view-as.
+  MCP screenshots include capture time and stale-build warnings. The canvas resolves current-build pictures before cold
+  boots; selection/hover can still wake them. Tests: `mountPicture.test.ts`, `mountPicture.server.test.ts`,
+  `mountPicture.browser.test.ts`.
+- Mount export (RC-448): the server's renderer draws only a mount's stub, so server drawing of a mount fails
+  (`server/mountRender.ts`); `renderFrame` can return a durable browser picture, while thumbnails remain refused (RC-631:
   no server browser ever opens a mount, and a mount thumbnail is refused, so `FramePreview` shows its fallback). The browser exports it: `captureMount`
   (`src/lib/mountCapture.ts`) captures the live page, waking a resting one (`mountWake.ts` holds a live slot), else
   saves the picture at rest at its own scale and says so, else says why. Tests: `mountServerExport.test.ts`,

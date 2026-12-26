@@ -8,7 +8,9 @@
  * hidden stands in for it until its page has loaded again.
  */
 import { hasMountWindow, sendToMount, requestMountSnapshot, setMountPlayback } from './neutralMountBridge'
-import { useStore } from './store'
+import { useStore, canEditOpenCanvas } from './store'
+import { mountMetaUrl } from './mountBuild'
+import { mountBuildsRead } from './mountPagePool'
 
 /** The most hidden mount frames that keep a live iframe at once. */
 export const MOUNT_KEEP_ALIVE_MAX = 12
@@ -77,8 +79,9 @@ export function mountRevOf(frameId: string): string {
 }
 
 /** What a snapshot is a picture of: the page's URL and its build revision. Equal keys mean the same page. */
-function mountSnapshotKey(frameId: string): string {
-  return `${useStore.getState().mountFrames[frameId]?.url ?? ''}|${mountRevOf(frameId)}`
+export function mountSnapshotKey(frameId: string): string {
+  const frame = useStore.getState().canvas?.frames.find((f) => f.id === frameId)
+  return `${useStore.getState().mountFrames[frameId]?.url ?? ''}|${mountRevOf(frameId)}|${frame?.width ?? ''}x${frame?.height ?? ''}`
 }
 
 /** `dpr` is the ratio the page was drawing at; unset for the server's picture, which is never retaken.
@@ -187,7 +190,10 @@ export function captureMountSnapshot(frameId: string, retry = 0): void {
   void requestMountSnapshot(frameId, 1, undefined, 'whenUncropped')
     .catch(() => null)
     .then((png): Promise<void> | void => {
-      if (png) return setDecodedSnapshot(frameId, png, key, dpr)
+      if (png) {
+        persistBrowserPicture(frameId, png, key)
+        return setDecodedSnapshot(frameId, png, key, dpr)
+      }
       /* RC-290: a page culled or rebuilt meanwhile is asked again when next ready; one that is up and gives no
          picture is retried, then marked so it frees its picture slot (a new build tries again) */
       const stale = mountPictureStale(frameId)
@@ -232,6 +238,7 @@ export function resumeMountFrame(frameId: string): void {
 
 /** Test seam. */
 export function resetMountKeepAliveForTests(): void {
+  pendingPictures.clear()
   resumeOnShow.clear()
   clearMountSnapshots()
 }
@@ -239,4 +246,52 @@ export function resetMountKeepAliveForTests(): void {
 /** A page says ready before it sends its tree, and there is nothing to pick until the tree is here (RC-631). */
 export function mountLayersReady(st: { ready: boolean; revision: number } | undefined): boolean {
   return !!st?.ready && st.revision >= 0
+}
+
+const pendingPictures = new Map<string, { key: string; png: Blob }>()
+
+/** Keep the first ready capture across camera movement and retry once the editor rests. */
+function persistBrowserPicture(frameId: string, png: Blob, key: string): void {
+  if (!canEditOpenCanvas(useStore.getState()) || png.size > 2 * 1024 * 1024) return
+  if (pendingPictures.get(frameId)?.key === key) return
+  const first = { key, png }
+  pendingPictures.set(frameId, first)
+  let viewport = useStore.getState().viewport
+  const upload = () => {
+    const now = useStore.getState()
+    if (
+      pendingPictures.get(frameId) !== first ||
+      key !== mountSnapshotKey(frameId) ||
+      !now.canvas ||
+      !canEditOpenCanvas(now)
+    )
+      return
+    const quiet = now.viewport === viewport && now.tool !== 'hand'
+    viewport = now.viewport
+    const page = document.querySelector<HTMLIFrameElement>(`iframe[data-mount-frame="${CSS.escape(frameId)}"]`)
+    const buildId =
+      page?.dataset.mountBuild ??
+      mountBuildsRead.get(mountMetaUrl(now.mountFrames[frameId]?.url ?? '') ?? '') ??
+      now.mountFrames[frameId]?.buildId
+    if (!quiet || !buildId) {
+      window.setTimeout(upload, 1000)
+      return
+    }
+    void first.png
+      .arrayBuffer()
+      .then(async (bytes) => {
+        let binary = ''
+        for (const byte of new Uint8Array(bytes)) binary += String.fromCharCode(byte)
+        const response = await fetch(`/api/frames/${encodeURIComponent(frameId)}/mount-picture`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ buildId, png: btoa(binary) }),
+        })
+        if (response.status >= 500) window.setTimeout(upload, 1000)
+      })
+      .catch(() => {
+        window.setTimeout(upload, 1000)
+      })
+  }
+  window.setTimeout(upload, 1000)
 }

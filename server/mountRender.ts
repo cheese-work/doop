@@ -3,10 +3,12 @@ import type { Frame } from '../shared/types.ts'
 
 /** The server's Chromium never loads a mounted screen, so its picture of one is blank (RC-448). */
 export class MountNotRenderableError extends Error {
-  constructor(frameName: string) {
+  constructor(frameName: string, canvasId?: string) {
     super(
       `"${frameName}" is a live mount, which the server cannot draw (it would come out blank). ` +
-        'Export it from the open canvas in a browser.',
+        (canvasId
+          ? `No browser picture yet. Open /c/${canvasId} as a signed-in editor and let this screen draw.`
+          : 'Export it from the open canvas in a browser.'),
     )
     this.name = 'MountNotRenderableError'
   }
