@@ -1,5 +1,4 @@
 /** Client-drawn Compose pictures. One bounded, atomic object per frame; no schema or server renderer. */
-import sharp from 'sharp'
 import { MountNotRenderableError } from './mountRender.ts'
 import { detectMountUrl } from '../shared/mountApps.ts'
 import type { Frame } from '../shared/types.ts'
@@ -10,6 +9,7 @@ import { getObject, putObject } from './storage.ts'
 export async function validatePicture(png: Buffer): Promise<void> {
   if (png.length > 2 * 1024 * 1024 || !png.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')))
     throw new Error('expected a PNG of at most 2 MiB')
+  const { default: sharp } = await import('sharp')
   const image = sharp(png, { limitInputPixels: 16_000_000 })
   const meta = await image.metadata()
   if (meta.format !== 'png' || !meta.width || !meta.height || (meta.pages && meta.pages > 1))
@@ -27,11 +27,13 @@ async function identity(frame: Frame) {
   )) as { buildId?: unknown; sha?: unknown } | undefined
   if (!meta?.buildId || typeof meta.sha !== 'string' || !/^[0-9a-f]{40}$/.test(meta.sha))
     throw new Error('current build metadata is unavailable')
-  return { url, buildId: String(meta.buildId), commit: meta.sha }
+  return { url, width: frame.width, height: frame.height, buildId: String(meta.buildId), commit: meta.sha }
 }
 
 interface Picture {
   url: string
+  width: number
+  height: number
   buildId: string
   commit: string
   capturedAt: string
@@ -46,7 +48,14 @@ export async function readMountPicture(frame: Frame) {
   if (!bytes) return null
   const stored = JSON.parse(bytes.toString()) as Picture
   if (stored.url !== current.url) return null
-  return { ...stored, newerBuild: stored.buildId !== current.buildId || stored.commit !== current.commit }
+  return {
+    ...stored,
+    newerBuild:
+      stored.buildId !== current.buildId ||
+      stored.commit !== current.commit ||
+      stored.width !== frame.width ||
+      stored.height !== frame.height,
+  }
 }
 
 /** Serialize per frame so simultaneous editor tabs cannot grow storage or overwrite a newer capture with an old build. */

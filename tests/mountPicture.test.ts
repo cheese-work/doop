@@ -43,3 +43,21 @@ it('returns a picture or an actionable next step, reports stale builds and bound
   expect(await mountPictureOrNextStep(frame)).toEqual(png)
   expect(state.objects.size).toBe(1)
 })
+
+it('invalidates and replaces a capture when the frame design size changes', async () => {
+  const frame = {
+    id: 'resized',
+    canvasId: 'canvas',
+    width: 390,
+    height: 844,
+    html: '<meta name="doop-mount" content="/api/mounts/apps/app/main/?screen=Home">',
+  } as import('../shared/types.ts').Frame
+  const png = await sharp({ create: { width: 8, height: 8, channels: 4, background: 'red' } })
+    .png()
+    .toBuffer()
+  await saveMountPicture(frame, state.buildId, png)
+  frame.width = 500
+  expect((await readMountPicture(frame))?.newerBuild).toBe(true)
+  await saveMountPicture(frame, state.buildId, png)
+  expect((await readMountPicture(frame))?.newerBuild).toBe(false)
+})

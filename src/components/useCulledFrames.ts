@@ -123,10 +123,16 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
         s.activePageId !== prev.activePageId ||
         s.selectedIds !== prev.selectedIds ||
         s.selectedId !== prev.selectedId ||
-        s.following !== prev.following ||
-        s.mountFrames !== prev.mountFrames
+        s.following !== prev.following
       if (s.selectedId !== prev.selectedId && prev.selectedId) warm = prev.selectedId
-      if (!other && s.viewport === prev.viewport) return
+      const pictureChanged =
+        s.mountFrames !== prev.mountFrames &&
+        Object.keys(s.mountFrames).some((id) => {
+          const a = s.mountFrames[id],
+            b = prev.mountFrames[id]
+          return a?.url !== b?.url || a?.buildId !== b?.buildId || a?.reloadNonce !== b?.reloadNonce
+        })
+      if (!other && !pictureChanged && s.viewport === prev.viewport) return
       const now = performance.now()
       const moving = !other && now - lastMove < CAMERA_SETTLE_MS
       if (s.viewport !== prev.viewport) lastMove = now

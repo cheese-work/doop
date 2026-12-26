@@ -10,6 +10,7 @@
       import React from 'react'
       import { createRoot } from 'react-dom/client'
       import { FrameStack, useOffPageMounts } from '/src/components/Stage.tsx'
+      import { captureMountSnapshot } from '/src/lib/mountKeepAlive.ts'
       import { useCulledFrames } from '/src/components/useCulledFrames.ts'
       import { FrameLabelLayer } from '/src/components/FrameLabelLayer.ts'
       import { layoutZoomFor } from '/src/lib/layoutZoom.ts'
@@ -17,13 +18,22 @@
       import { useStore } from '/src/lib/store.ts'
       import { usePageCanvas } from '/src/lib/pages.ts'
       import '/src/styles.css'
+      let lastCulled = new Set()
       window.mountHarness = {
+        pan: (x) => useStore.getState().setViewport({ x, y: 0, zoom: 1 }),
+        capture: () => captureMountSnapshot('f'),
+        patch: () => useStore.getState().patchMountFrame('f', { revision: 99 }),
+        build: () => useStore.getState().mountFrames.f?.buildId ?? null,
+        culled: () => [...lastCulled],
+        seedMany: (frames) =>
+          useStore.getState().setCanvas({ id: 'c', name: 'Pictures', frames, createdAt: 0, updatedAt: 0 }),
         seed: (frame) =>
           useStore.getState().setCanvas({ id: 'c', name: 'Pictures', frames: [frame], createdAt: 0, updatedAt: 0 }),
       }
       function Fixture() {
         const stage = React.useRef(null)
         const culled = useCulledFrames(stage)
+        lastCulled = culled
         const frames = usePageCanvas()?.frames ?? []
         const offPage = useOffPageMounts()
         const viewport = useStore((s) => s.viewport)
