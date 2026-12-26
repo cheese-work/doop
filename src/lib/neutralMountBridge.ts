@@ -12,6 +12,22 @@ import type { LayerNode } from './layers'
 import { flushSync } from 'react-dom'
 import { canEditOpenCanvas, useStore } from './store'
 import { mountDraftKey, useMountDrafts } from './mountDrafts'
+import { draftAsFile } from './mountFormat'
+import {
+  cancelSourceApply,
+  discardSourceDraft,
+  dropSourceRequests,
+  endReread,
+  holdForReread,
+  holdSourceApply,
+  pendingSource,
+  type SentSource,
+  queueSourceApply,
+  resetLiveApplyForTests,
+  sendQueuedSource,
+  sourceConfirmed,
+  sourceRefused,
+} from './mountLiveApply'
 import {
   forgetLiveEdits,
   forgetLiveEditsWhere,
@@ -31,7 +47,7 @@ export { detectMountUrl }
 export type MountOwnership = 'LOCAL' | 'SHARED_COMPONENT' | 'REPEATED_INSTANCE' | 'SHARED_TOKEN' | 'COMPUTED'
 export type MountPropGroup = 'size_space' | 'visual' | 'typography' | 'text_layout'
 type MountPropKind = 'text' | 'number' | 'color' | 'select'
-type MountCapability = 'env' | 'playback' | 'viewportCrop' | 'session'
+type MountCapability = 'env' | 'playback' | 'viewportCrop' | 'session' | 'setScreen' | 'insert'
 export type MountTheme = 'light' | 'dark'
 type MountStackCategory = 'standard' | 'custom'
 type MountStackArg = string | number | boolean | null
@@ -155,6 +171,10 @@ export interface MountComponent {
   internalNodeIds: string[]
   /** prop keys the component exposes for editing; empty means every editable prop */
   editableProps: string[]
+  /** fully qualified name, for an agent wiring the component into source */
+  fqn?: string
+  /** fixture props a preview insert starts with */
+  defaultProps?: Record<string, MountStackArg>
   /** the mount restricted editableProps but no valid key survived the cap: refuse every shared edit */
   noSharedEdits?: true
 }
@@ -171,6 +191,10 @@ export interface MountNode {
   props: Record<string, MountProp>
   children: MountNode[]
   stack?: MountStackItem[]
+  /** `unwired`: inserted in preview only, not yet in source */
+  wiredStatus?: 'wired' | 'unwired'
+  /** the library component this node renders, when it is one */
+  componentId?: string
   /** the mount's own code for the stack items it previews, read-only */
   stackCode?: string
   /** how many stack changes the mount can step back with `host:undoStack` */
@@ -271,6 +295,8 @@ export interface MountFrameState {
   badge: MountBadge | null
   source: MountSource | null
   sourceStatus: MountSourceStatus
+  /** the file whose typed edits are sent by themselves; an unsent draft of any other waits for Apply */
+  sourceLive: string | null
   sourceMessage: string | null
   sourceDiff: string | null
   capabilities: MountCapability[]
@@ -311,6 +337,10 @@ export interface MountFrameState {
    *  src/lib/mountScreens.ts matches them across frames */
   startScreen: string | null
   screen: string | null
+  /** RC-447: the page was handed over already drawn (`mount:firstPaint`), so no cover waits for its first paint */
+  painted?: boolean
+  /** preview nodes handed to an agent, by node id: the request comment and whom it names */
+  wiring: Record<string, { commentId: string; agent: string }>
 }
 
 export type MountToHost =
@@ -332,11 +362,14 @@ export type MountToHost =
   | { type: 'mount:state'; components?: MountComponent[] }
   /** the screen the mount moved to (a tap that navigated); `label` is its human name */
   | { type: 'mount:screen'; preview: string; label?: string }
+  /** capability `setScreen`: the screen `host:setScreen` asked for is drawn, or was refused and nothing changed */
+  | { type: 'mount:firstPaint'; reqId: string }
+  | { type: 'mount:screenRefused'; reqId: string }
   /** capability `session`: what the screen shows in this client right now, opaque to the host */
   | { type: 'mount:session'; session: string }
   | ({ type: 'mount:source'; reqId?: string } & MountSource)
   | { type: 'mount:sourceApplied'; reqId: string; filePath: string; sha256: string; diff?: string }
-  | { type: 'mount:sourceError'; reqId: string; filePath: string; message: string }
+  | { type: 'mount:sourceError'; reqId: string; filePath: string; message: string; code?: string }
   | ({ type: 'mount:env' } & MountEnvState)
   | ({ type: 'mount:playback' } & MountPlaybackState)
   | { type: 'mount:tree'; revision: number; nodes: MountNode[] }
@@ -350,6 +383,13 @@ export type MountToHost =
 
 export type HostToMount =
   | { type: 'host:requestTree' }
+  | {
+      type: 'host:insertPreviewComponent'
+      parentNodeId: string
+      insertIndex: number
+      componentId: string
+      defaultProps: Record<string, MountStackArg>
+    }
   | { type: 'host:hitTest'; x: number; y: number; mode: 'hover' | 'select' }
   | { type: 'host:select'; nodeId: string | null }
   | {
@@ -385,11 +425,13 @@ export type HostToMount =
   | { type: 'host:setViewportCrop'; crop: MountViewportCrop | null }
   /** only to a mount that advertises `session`: show this session (a peer's, while following), or its initial state on `null` */
   | { type: 'host:setSession'; session: string | null }
+  /** only to a mount that advertises `setScreen`: show another of its screens in the same page (RC-303) */
+  | { type: 'host:setScreen'; reqId: string; screen: string }
 
 const OWNERSHIPS: readonly string[] = ['LOCAL', 'SHARED_COMPONENT', 'REPEATED_INSTANCE', 'SHARED_TOKEN', 'COMPUTED']
 const GROUPS: readonly string[] = ['size_space', 'visual', 'typography', 'text_layout']
 const KINDS: readonly string[] = ['text', 'number', 'color', 'select']
-const CAPABILITIES: readonly MountCapability[] = ['env', 'playback', 'viewportCrop', 'session']
+const CAPABILITIES: readonly MountCapability[] = ['env', 'playback', 'viewportCrop', 'session', 'setScreen', 'insert']
 const MAX_NODES = 5000
 const MAX_DEPTH = 64
 const MAX_SOURCE_CHARS = 1_000_000
@@ -585,6 +627,8 @@ export function parseMountNode(v: unknown, budget = { left: MAX_NODES }, depth =
     children,
   }
   if (typeof v.sourceRef === 'string') node.sourceRef = v.sourceRef
+  if (v.wiredStatus === 'wired' || v.wiredStatus === 'unwired') node.wiredStatus = v.wiredStatus
+  if (typeof v.componentId === 'string' && v.componentId) node.componentId = v.componentId
   const stack = parseStack(v.stack)
   if (stack) node.stack = stack
   if (typeof v.stackCode === 'string') node.stackCode = v.stackCode
@@ -619,7 +663,15 @@ function parseMountComponent(v: unknown): MountComponent | null {
   const instanceNodeIds = strings(v.instanceNodeIds, MAX_COMPONENT_IDS)
   const instanceCount =
     num(v.instanceCount) && v.instanceCount >= 0 ? Math.floor(v.instanceCount) : Math.max(1, instanceNodeIds.length)
+  const defaultProps: Record<string, MountStackArg> = {}
+  if (isObj(v.defaultProps)) {
+    for (const [k, x] of Object.entries(v.defaultProps).slice(0, 50)) {
+      if (x === null || ['string', 'number', 'boolean'].includes(typeof x)) defaultProps[k] = x as MountStackArg
+    }
+  }
   return {
+    ...(typeof v.fqn === 'string' && v.fqn ? { fqn: v.fqn.slice(0, MAX_TEXT) } : {}),
+    ...(Object.keys(defaultProps).length ? { defaultProps } : {}),
     id: v.id,
     name: v.name.slice(0, MAX_TEXT),
     sourceFile: typeof v.sourceFile === 'string' ? v.sourceFile.slice(0, MAX_TEXT) : '',
@@ -849,6 +901,11 @@ export function parseMountMessage(data: unknown): MountToHost | null {
         typeof data.label === 'string' && data.label && data.label.length <= MAX_SCREEN_CHARS ? data.label : undefined
       return { type: 'mount:screen', preview: data.preview, ...(label ? { label } : {}) }
     }
+    case 'mount:firstPaint':
+    case 'mount:screenRefused':
+      return typeof data.reqId === 'string'
+        ? { type: data.drawn === false ? 'mount:screenRefused' : data.type, reqId: data.reqId } // no frame drawn: failed
+        : null
     case 'mount:session': {
       if (typeof data.session !== 'string' || data.session.length > MAX_MOUNT_SESSION_CHARS) return null
       return { type: 'mount:session', session: data.session }
@@ -892,6 +949,7 @@ export function parseMountMessage(data: unknown): MountToHost | null {
         reqId: data.reqId,
         filePath: typeof data.filePath === 'string' ? data.filePath : '',
         message: typeof data.message === 'string' ? data.message : 'the source could not be applied',
+        ...(typeof data.code === 'string' ? { code: data.code } : {}),
       }
     }
     case 'mount:env': {
@@ -969,6 +1027,7 @@ export function emptyMountState(url: string): MountFrameState {
     badge: null,
     source: null,
     sourceStatus: 'idle',
+    sourceLive: null,
     sourceMessage: null,
     sourceDiff: null,
     capabilities: [],
@@ -986,6 +1045,7 @@ export function emptyMountState(url: string): MountFrameState {
     pendingCrop: null,
     cropDenied: false,
     liveEdited: false,
+    wiring: {},
   }
 }
 
@@ -1129,16 +1189,16 @@ export function groupMountProps(node: MountNode): { id: MountPropGroup; label: s
   })).filter((g) => g.keys.length > 0)
 }
 
-export function mountLayerNodes(nodes: readonly MountNode[]): LayerNode[] {
+export function mountLayerNodes(nodes: readonly MountNode[], wired?: ReadonlySet<string>): LayerNode[] {
   return nodes.map((node) => ({
     selector: mountSelector(node.id),
     tag: node.kind,
     label: node.name,
-    detail: node.kind,
+    detail: node.wiredStatus === 'unwired' && !wired?.has(node.id) ? `${node.kind} · ⚠ Unwired` : node.kind,
     kind: node.kind === 'text' ? 'text' : node.kind === 'image' ? 'image' : 'box',
     hidden: false,
     locked: false,
-    children: mountLayerNodes(node.children),
+    children: mountLayerNodes(node.children, wired),
   }))
 }
 
@@ -1203,8 +1263,6 @@ let refusalGen = 0
 const refusedDrafts = new Map<string, RefusedDraft>()
 /** frameId → the Design resets sent and not yet shown by a tree, each with the refusals it was sent after */
 const pendingResets = new Map<string, { nodeId: string; key?: string; refused: RefusedDraft[] }[]>()
-/** reqId → the source text that was sent, so `mount:sourceApplied` can confirm exactly it */
-const pendingSource = new Map<string, { frameId: string; filePath: string; content: string }>()
 /** reqId → who is waiting for a snapshot of which frame */
 const pendingSnapshots = new Map<string, { frameId: string; settle: (png: Blob | null) => void }>()
 
@@ -1254,7 +1312,8 @@ function startSnapshot(frameId: string, scale: number, timeoutMs: number) {
     }
     cancel = () => settle(null)
     pendingSnapshots.set(reqId, { frameId, settle })
-    if (!sendToMount(frameId, { type: 'host:captureSnapshot', reqId, scale })) settle(null)
+    /* RC-447: mid-switch the page still draws the screen it is leaving */
+    if (switches.has(frameId) || !sendToMount(frameId, { type: 'host:captureSnapshot', reqId, scale })) settle(null)
   })
   return { promise, cancel }
 }
@@ -1827,7 +1886,52 @@ export function registerMountWindow(frameId: string, win: Window | null): void {
   }
   if (win) windows.set(frameId, win)
   else windows.delete(frameId)
+  switches.get(frameId)?.cancel()
   resetCropController(frameId)
+}
+
+type MountReady = Extract<MountToHost, { type: 'mount:ready' }>
+const readyOf = new WeakMap<object, MountReady>()
+/** frames whose page is switching to their screen; until it has, what it says is about the screen it is leaving */
+const switches = new Map<string, { reqId: string; settle: (drawn: boolean) => void; cancel: () => void }>()
+const MOUNT_SWITCH_TIMEOUT_MS = 3_000 // longer than the page's own 2 s wait for that first paint
+
+/** A session is state the host sets per frame, and `setScreen` does not say what becomes of it: those pages reload. */
+export function canSwitchMountScreen(win: Window | null): boolean {
+  const caps = win ? readyOf.get(win)?.capabilities : undefined
+  return !!caps?.includes('setScreen') && !caps.includes('session')
+}
+
+/** Show `screen` in the warm page `win`, now this frame's. `done(false)`: it did not, so load the frame's page. */
+export function switchMountScreen(frameId: string, win: Window, screen: string, done: (drawn: boolean) => void): void {
+  registerMountWindow(frameId, win)
+  const ready = readyOf.get(win)
+  const st = useStore.getState().mountFrames[frameId]
+  if (!ready || !st) return done(false)
+  useStore.getState().patchMountFrame(frameId, { ready: false })
+  const reqId = `screen-${++reqCounter}`
+  const cancel = () => {
+    clearTimeout(timer)
+    switches.delete(frameId)
+  }
+  const settle = (drawn: boolean) => {
+    cancel()
+    if (drawn) {
+      applyMountMessage(frameId, { ...ready, preview: screen, components: undefined })
+      useStore.getState().patchMountFrame(frameId, { painted: true })
+    } else readyOf.delete(win)
+    done(drawn)
+  }
+  const timer = setTimeout(() => settle(false), MOUNT_SWITCH_TIMEOUT_MS)
+  switches.set(frameId, { reqId, settle, cancel })
+  /* the last frame's pause, theme and crop are still the page's: a paused page refuses, and this frame's own are
+     applied from the start values once it is ready */
+  sendToMount(frameId, { type: 'host:setPlayback', paused: false, rate: 1 })
+  const env = st.env.theme !== 'light' || Math.abs(st.env.fontScale - 1) > 0.001 ? st.env : ready.env
+  if (ready.capabilities?.includes('env'))
+    sendToMount(frameId, { type: 'host:setEnv', theme: env?.theme ?? 'light', fontScale: env?.fontScale ?? 1 })
+  if (ready.capabilities?.includes('viewportCrop')) sendToMount(frameId, { type: 'host:setViewportCrop', crop: null })
+  sendToMount(frameId, { type: 'host:setScreen', reqId, screen })
 }
 
 /** The frame has a page mounted that can answer (RC-290: a capture that failed with no page is not the page's fault). */
@@ -2113,6 +2217,12 @@ function applyOptimisticStack(
   store.patchMountFrame(frameId, { nodes, selectedNode })
 }
 
+/** True while a stack change sent to the page has no answer yet: no tree or acknowledgement holds it (RC-607). */
+export function hasUnconfirmedStackEdit(frameId: string): boolean {
+  if ([...optimisticStacks.keys()].some((key) => key.startsWith(`${frameId}:`))) return true
+  return [...pending.values()].some((asked) => asked.frameId === frameId && asked.key.startsWith('stack.'))
+}
+
 /**
  * The node a stack edit may change, or null: fails closed for a view-only visitor and for a node that is not LOCAL (a shared or
  * repeated one, drill-in included), since one change would reach every instance (RC-197).
@@ -2192,6 +2302,27 @@ export function addMountStackItem(frameId: string, nodeId: string, catalogId: st
   return sendStackEdit(frameId, { type: 'host:addStackItem', nodeId, catalogId })
 }
 
+/** Ask the mount to render a reported component live, as the `insertIndex`th child of `parentNodeId`. Fails closed. */
+export function insertMountComponent(
+  frameId: string,
+  componentId: string,
+  parentNodeId: string,
+  insertIndex: number,
+): boolean {
+  const st = useStore.getState().mountFrames[frameId]
+  const component = st ? findMountComponent(st.components, componentId) : null
+  const parent = st ? findMountNode(st.nodes, parentNodeId) : null
+  if (!component || !parent) return false
+  const index = Math.max(0, Math.min(Math.floor(insertIndex), parent.children.length))
+  return sendToMount(frameId, {
+    type: 'host:insertPreviewComponent',
+    parentNodeId,
+    insertIndex: index,
+    componentId,
+    defaultProps: { ...component.defaultProps },
+  })
+}
+
 export function removeMountStackItem(frameId: string, nodeId: string, itemId: string): boolean {
   const node = stackEditTarget(frameId, nodeId)
   const item = node?.stack?.find((candidate) => candidate.id === itemId)
@@ -2257,27 +2388,65 @@ export function isOwnershipRefusal(r: MountRefusal): boolean {
   return r.code === 'OWNERSHIP_LOCKED' || (r.code !== 'VALIDATION_ERROR' && r.ownership !== 'LOCAL')
 }
 
-/** Send the edited source to the mount. Fails closed on a read-only source. The edit stays in the draft store until confirmed. */
-export function applyMountSource(frameId: string, content: string): boolean {
+/** Send the edited source to the mount. Fails closed on a read-only source and for a view-only visitor (RC-199). The edit stays in the draft store until confirmed. */
+export function applyMountSource(frameId: string, content: string, auto = false): boolean {
   const store = useStore.getState()
   const source = store.mountFrames[frameId]?.source
-  if (!source || source.readOnly) return false
+  if (!source || source.readOnly || !canEditOpenCanvas(store)) return false
   const reqId = `req-${++reqCounter}`
-  pendingSource.set(reqId, { frameId, filePath: source.filePath, content })
-  store.patchMountFrame(frameId, { sourceStatus: 'applying', sourceMessage: null, sourceDiff: null })
-  const sent = sendToMount(frameId, {
+  const sent: SentSource = { frameId, filePath: source.filePath, content, baseSha256: source.sha256, auto }
+  pendingSource.set(reqId, sent)
+  /* a live send keeps the last diff until its own arrives, so the panel does not jump between keys */
+  store.patchMountFrame(frameId, {
+    sourceStatus: 'applying',
+    sourceMessage: null,
+    ...(auto ? {} : { sourceDiff: null }),
+  })
+  const written = draftAsFile(frameId, source, content)
+  if (!written) return postSource(reqId, sent)
+  /* out from here on, so one send at a time holds while the host formats */
+  void written.then(({ file, view }) => {
+    /* a reload dropped it */
+    if (pendingSource.get(reqId) !== sent) return
+    const now = useStore.getState()
+    const open = now.mountFrames[frameId]?.source
+    const changed = open?.filePath === sent.filePath && open.sha256 !== sent.baseSha256
+    const nothing = file === source.content
+    if (sent.discarded || changed || nothing || !canEditOpenCanvas(now)) {
+      pendingSource.delete(reqId)
+      now.patchMountFrame(frameId, { sourceStatus: 'idle' })
+      /* the text shown, typed back: nothing is unsent */
+      if (nothing && content === view) useMountDrafts.getState().clearSourceDraft(frameId, sent.filePath, content)
+      return sendQueuedSource(frameId)
+    }
+    if (file !== content) sent.file = file
+    postSource(reqId, sent)
+  })
+  return true
+}
+
+function postSource(reqId: string, { frameId, filePath, content, file, baseSha256 }: SentSource): boolean {
+  const posted = sendToMount(frameId, {
     type: 'host:applySource',
     reqId,
-    filePath: source.filePath,
-    content,
-    baseSha256: source.sha256,
+    filePath,
+    content: file ?? content,
+    baseSha256,
   })
-  if (!sent) {
+  if (!posted) {
     pendingSource.delete(reqId)
-    store.patchMountFrame(frameId, { sourceStatus: 'error', sourceMessage: 'the mount is not connected' })
+    useStore.getState().patchMountFrame(frameId, { sourceStatus: 'error', sourceMessage: 'the mount is not connected' })
   }
-  return sent
+  return posted
 }
+
+/** The person typed: apply once they pause (RC-436). */
+export const queueMountSource = (frameId: string): void => queueSourceApply(frameId, applyMountSource)
+/** An IME composition is under way: send nothing until it ends and `queueMountSource` runs. */
+export const holdMountSource = (frameId: string): void => void holdSourceApply(frameId, applyMountSource)
+
+/** Esc in the source editor. */
+export const discardMountSource = (frameId: string): void => discardSourceDraft(frameId, applyMountSource)
 
 function frameOfSource(source: MessageEventSource | null): string | null {
   if (!source) return null
@@ -2324,7 +2493,10 @@ export function resetMountForReload(
 ): void {
   const store = useStore.getState()
   if (!store.mountFrames[frameId]) return
+  readyOf.delete(windows.get(frameId)!) // a WeakMap takes a missing window
+  switches.get(frameId)?.cancel()
   resetCropController(frameId)
+  dropSourceRequests(frameId)
   /* the new page holds no override, so a reset sent to the old one is never shown by a tree */
   pendingResets.delete(frameId)
   /* asked for on purpose, or a new build that may hold the edits as code: it starts clean */
@@ -2403,8 +2575,15 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
     st = emptyMountState(detected)
     store.setMountFrame(frameId, st)
   }
+  const swap = switches.get(frameId)
+  if (swap) {
+    if ((msg.type === 'mount:firstPaint' || msg.type === 'mount:screenRefused') && msg.reqId === swap.reqId)
+      swap.settle(msg.type === 'mount:firstPaint')
+    return
+  }
   switch (msg.type) {
     case 'mount:ready': {
+      dropSourceRequests(frameId)
       const keepUserPlayback = st.playback.paused || Math.abs(st.playback.rate - 1) > 0.001
       const keepUserEnv = st.env.theme !== 'light' || Math.abs(st.env.fontScale - 1) > 0.001
       /* asked of a page that closed before it answered, or before this one listened: still the newest values */
@@ -2416,9 +2595,12 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       requeueLiveEdits(frameId, st.url)
       store.patchMountFrame(frameId, {
         ready: true,
+        painted: false,
         /* a new document counts its trees from the start: the old page's count must not drop them */
         revision: -1,
         liveEdited: false,
+        /* its preview inserts are gone, and their node ids get reused */
+        wiring: {},
         /* a new document starts from its initial session; it reports that next */
         session: null,
         startScreen: msg.preview || null,
@@ -2457,6 +2639,14 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
       /* an answer to an older request (the selection moved on) never replaces the newer one */
       if (msg.reqId !== undefined && latestSourceReq.get(frameId) !== msg.reqId) return
       const sameFile = st.source?.filePath === msg.filePath
+      const awaited = endReread(frameId)
+      /* another file opened (the editor may be closed, so this cannot be left to it), or this one changed other than
+         by a send still out or by the rollback of a failed render: what was typed waits for Apply */
+      const changed =
+        awaited !== undefined
+          ? msg.sha256 !== awaited
+          : st.source?.sha256 !== msg.sha256 && ![...pendingSource.values()].some((p) => p.frameId === frameId)
+      if (!sameFile || changed) cancelSourceApply(frameId)
       store.patchMountFrame(frameId, {
         source: {
           filePath: msg.filePath,
@@ -2473,20 +2663,28 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         },
         ...(sameFile ? {} : { sourceStatus: 'idle', sourceMessage: null, sourceDiff: null }),
       })
+      if (awaited !== undefined) sendQueuedSource(frameId, msg.sha256)
       return
     }
     case 'mount:sourceApplied': {
       const asked = pendingSource.get(msg.reqId)
       pendingSource.delete(msg.reqId)
       if (!asked) return
+      sourceConfirmed(asked)
+      useMountDrafts.getState().rebaseSourceDraft(frameId, asked.filePath, msg.sha256)
       /* the mount confirmed this text: it is now the source, and only a draft of exactly it goes */
       const cur = st.source
+      /* the editor moved to another file while this was out: that file is left alone */
+      if (cur && cur.filePath !== asked.filePath) {
+        useMountDrafts.getState().clearSourceDraft(frameId, asked.filePath, asked.content)
+        return sendQueuedSource(frameId)
+      }
       store.patchMountFrame(frameId, {
         /* a new digest means new lines: the range mapped on the old text no longer points at its call */
         source: cur
           ? {
               ...cur,
-              content: asked.content,
+              content: asked.file ?? asked.content,
               sha256: msg.sha256,
               ...(cur.sha256 !== msg.sha256 ? { highlightLine: null, highlightRange: null } : {}),
             }
@@ -2496,14 +2694,31 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         sourceDiff: msg.diff && msg.diff.trim().length > 0 ? msg.diff : null,
       })
       useMountDrafts.getState().clearSourceDraft(frameId, asked.filePath, asked.content)
+      sendQueuedSource(frameId)
       return
     }
-    case 'mount:sourceError':
+    case 'mount:sourceError': {
       /* a lookup the selection has moved past cannot fail the answer now shown */
       if (msg.reqId.startsWith(SOURCE_REQ_PREFIX) && latestSourceReq.get(frameId) !== msg.reqId) return
+      const sent = pendingSource.get(msg.reqId)
       pendingSource.delete(msg.reqId)
-      store.patchMountFrame(frameId, { sourceStatus: 'error', sourceMessage: msg.message })
+      const shown = st.source
+      /* a failed render says nothing about the text (RC-199): show it at once and do not remember it against the text,
+         so typing the same text again sends it again */
+      const renderFailed = sent !== undefined && msg.code === 'RENDER_FAILED'
+      if (!sent || (renderFailed && shown?.filePath === sent.filePath))
+        store.patchMountFrame(frameId, { sourceStatus: 'error', sourceMessage: msg.message })
+      else if (!renderFailed) sourceRefused(sent, msg.message)
+      /* RENDER_FAILED: the mount put the last good code back after this Apply, and a source read while it was pending may hold
+       the draft that never drew; read it again so the unsent edit shows as unsent and Apply can retry on the current digest */
+      if (renderFailed && shown?.filePath === sent.filePath) {
+        holdForReread(sent)
+        requestMountSource(frameId, shown.nodeId ? { nodeId: shown.nodeId } : { filePath: shown.filePath })
+      } else if (sent) sendQueuedSource(frameId)
+      /* the read that was awaited failed: nothing more to wait for */
+      else if (endReread(frameId) !== undefined) sendQueuedSource(frameId)
       return
+    }
     case 'mount:env':
       store.patchMountFrame(frameId, {
         env: { theme: msg.theme, fontScale: msg.fontScale },
@@ -2607,6 +2822,7 @@ function onMessage(ev: MessageEvent): void {
   const frameId = frameOfSource(ev.source)
   if (!frameId) return
   const msg = parseMountMessage(ev.data)
+  if (msg?.type === 'mount:ready') readyOf.set(ev.source!, msg)
   if (msg) applyMountMessage(frameId, msg)
 }
 
@@ -2652,8 +2868,9 @@ export function resetMountBridgeForTests(): void {
   optimisticStacks.clear()
   refusedDrafts.clear()
   pendingResets.clear()
-  pendingSource.clear()
+  resetLiveApplyForTests()
   latestSourceReq.clear()
+  for (const s of [...switches.values()]) s.cancel()
   for (const { settle } of [...pendingSnapshots.values()]) settle(null)
   pendingSnapshots.clear()
   for (const id of [...cropRecords.keys()]) resetCropController(id)

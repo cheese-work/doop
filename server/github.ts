@@ -1,10 +1,12 @@
 import { nanoid } from 'nanoid'
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, sql, inArray } from 'drizzle-orm'
 import { db } from './db/index.ts'
 import { githubConnections } from './db/schema.ts'
 import { sanitizeSnapshotHtml } from './ingest.ts'
 import * as githubApp from './githubApp.ts'
+import * as screenBuilds from './screenBuilds.ts'
 import { env } from './env.ts'
+import type { BuildChoices } from '../shared/mountApps.ts'
 import type { Frame } from '../shared/types.ts'
 import { branchCandidates, parseRepoRef } from '../shared/githubRepo.ts'
 import { placeInHead } from '../shared/htmlSlots.ts'
@@ -38,13 +40,18 @@ export interface GithubConnection {
   createdBy: string
   createdAt: number
   lastSyncedAt: number | null
+  /** the branch whose new commits are built without asking, and its commit whose build ended (RC-647) */
+  buildBranch: string | null
+  buildSha: string | null
 }
 
 /** What API responses expose — everything but the token. */
-export type GithubConnectionInfo = Omit<GithubConnection, 'token'> & { via: 'app' | 'token' }
+export type GithubConnectionInfo = Omit<GithubConnection, 'token' | 'buildBranch' | 'buildSha'> & {
+  via: 'app' | 'token'
+}
 
 export function connectionInfo(conn: GithubConnection): GithubConnectionInfo {
-  const { token: _token, ...info } = conn
+  const { token: _token, buildBranch: _buildBranch, buildSha: _buildSha, ...info } = conn
   return { ...info, via: conn.installationId ? 'app' : 'token' }
 }
 
@@ -176,6 +183,8 @@ export async function createConnection(input: {
     createdBy: input.createdBy,
     createdAt: Date.now(),
     lastSyncedAt: null,
+    buildBranch: null,
+    buildSha: null,
   }
   await db.insert(githubConnections).values(row)
   return row
@@ -187,6 +196,29 @@ export function listConnections(canvasId: string): Promise<GithubConnection[]> {
     .from(githubConnections)
     .where(eq(githubConnections.canvasId, canvasId))
     .orderBy(desc(githubConnections.createdAt))
+}
+
+/** The connections of several canvases at once. */
+export async function connectionsOn(canvasIds: string[]): Promise<GithubConnection[]> {
+  if (!canvasIds.length) return []
+  return db.select().from(githubConnections).where(inArray(githubConnections.canvasId, canvasIds))
+}
+
+/**
+ * One read of a connected repository: the JSON answered, null when GitHub says there is no such thing, undefined
+ * when it could not say.
+ */
+export async function readRepo(conn: GithubConnection, path: string): Promise<unknown> {
+  try {
+    const res = await fetch(`${env.GITHUB_API_URL}/repos/${conn.repo}${path}`, {
+      headers: { Authorization: `Bearer ${await connectionAuth(conn)}`, 'User-Agent': 'doop-import' },
+      signal: AbortSignal.timeout(5000),
+    })
+    if (res.ok) return await res.json()
+    return res.status === 404 || res.status === 422 ? null : undefined
+  } catch {
+    return undefined
+  }
 }
 
 export async function getConnection(canvasId: string, id: string): Promise<GithubConnection | undefined> {
@@ -262,6 +294,144 @@ export async function canvasBinding(canvasId: string): Promise<GithubBinding | n
 }
 
 /* ------------------------------------------------------------------ */
+/* Screen builds (RC-503)                                              */
+
+type ScreenBuilder = typeof screenBuilds.requestBuild
+
+/** The one place a screen build is started from: queued here, taken by the builder polling `screenBuilds.ts`. */
+function screenBuilder(): ScreenBuilder | null {
+  return screenBuilds.screenBuildsOn() ? screenBuilds.requestBuild : null
+}
+
+/** The commit a person's pick names, asked of GitHub: the client never says which commit is built. */
+async function buildTarget(auth: string, repo: string, pick: { branch?: unknown; pull?: unknown }) {
+  const { branch, pull } = pick
+  const isPull = Number.isSafeInteger(pull) && Number(pull) > 0
+  if (!isPull && (typeof branch !== 'string' || !branch))
+    throw new screenBuilds.BuildRefused(400, 'choose a branch or a pull request')
+  const res = await gh(
+    auth,
+    `/repos/${repo}/${isPull ? `pulls/${Number(pull)}` : `branches/${encodeURIComponent(String(branch))}`}`,
+  )
+  if (res.status === 404) throw new screenBuilds.BuildRefused(404, 'GitHub has no such branch or pull request')
+  if (!res.ok) throw new Error(`GitHub API error ${res.status}`)
+  let target: { branch: unknown; sha: unknown }
+  if (isPull) {
+    const { state, head } = (await res.json()) as PullItem & { state: string }
+    if (state !== 'open') throw new screenBuilds.BuildRefused(409, 'that pull request is not open')
+    /* a fork's code is not the bound repository's */
+    if (head.repo?.full_name.toLowerCase() !== repo.toLowerCase())
+      throw new screenBuilds.BuildRefused(403, 'a pull request from a fork is never built')
+    target = { branch: head.ref, sha: head.sha }
+  } else {
+    const found = (await res.json()) as BranchItem
+    /* GitHub redirects a renamed branch, so the answer has to be the one asked for */
+    target = { branch: found.name === branch ? found.name : undefined, sha: found.commit?.sha }
+  }
+  if (typeof target.branch !== 'string' || typeof target.sha !== 'string' || !/^[0-9a-f]{40}$/.test(target.sha))
+    throw new screenBuilds.BuildRefused(404, 'GitHub has no such branch or pull request')
+  return { branch: target.branch, sha: target.sha }
+}
+
+/** A person's request to build a branch or pull request of the canvas's repository. */
+export async function requestScreenBuild(canvasId: string, pick: { branch?: unknown; pull?: unknown }) {
+  const builder = screenBuilder()
+  const [conn] = builder ? await listConnections(canvasId) : []
+  if (!builder || !conn) throw new screenBuilds.BuildRefused(404, 'no build can be started for this canvas')
+  const target = await buildTarget(await connectionAuth(conn), conn.repo, pick)
+  const job = builder({ repo: conn.repo, ...target })
+  await db
+    .update(githubConnections)
+    .set({ buildBranch: target.branch, buildSha: null })
+    .where(eq(githubConnections.id, conn.id))
+  return job
+}
+
+/**
+ * One look at every branch a person asked to build (RC-647): a commit whose build is not the branch's newest one is
+ * queued, so a push, or a branch moved back, reaches the frames without a click. A polled ref rather than a webhook,
+ * which would take another GitHub App permission.
+ */
+export async function refreshScreenBuilds(canvasExists: (canvasId: string) => boolean): Promise<void> {
+  const builder = screenBuilder()
+  if (!builder) return
+  const newest = new Map<string, GithubConnection>()
+  for (const conn of await db.select().from(githubConnections).orderBy(desc(githubConnections.createdAt)))
+    if (!newest.has(conn.canvasId)) newest.set(conn.canvasId, conn)
+  for (const conn of newest.values()) {
+    const { buildBranch: branch } = conn
+    if (!branch || !canvasExists(conn.canvasId)) continue
+    try {
+      await followBranch(builder, conn, branch)
+    } catch (e) {
+      /* a deleted branch or a full queue is asked again next time; anything else is worth a line */
+      if (!(e instanceof screenBuilds.BuildRefused))
+        console.warn(`[screen-builds] could not follow ${conn.repo} ${branch}:`, e)
+    }
+  }
+}
+
+async function followBranch(builder: ScreenBuilder, conn: GithubConnection, branch: string): Promise<void> {
+  const { sha } = await buildTarget(await connectionAuth(conn), conn.repo, { branch })
+  const job = screenBuilds.latestBuild(conn.repo, branch)
+  let ended = conn.buildSha
+  if (job?.sha !== sha) {
+    /* no job but an ended build of this commit: the server restarted since, and a failed one must not loop */
+    if (!job && ended === sha) return
+    builder({ repo: conn.repo, branch, sha })
+    ended = null
+  } else if (job.state === 'ready' || job.state === 'failed') ended = sha
+  if (ended === conn.buildSha) return
+  /* not over a person's click on another branch since this look began */
+  await db
+    .update(githubConnections)
+    .set({ buildSha: ended })
+    .where(and(eq(githubConnections.id, conn.id), eq(githubConnections.buildBranch, branch)))
+}
+
+/** The builds this server remembers for the canvas's repository. */
+export async function screenBuildJobs(canvasId: string) {
+  const [conn] = screenBuilds.screenBuildsOn() ? await listConnections(canvasId) : []
+  return conn ? screenBuilds.buildJobs(conn.repo) : []
+}
+
+interface BranchItem {
+  name: string
+  commit: { sha: string }
+}
+
+interface PullItem {
+  number: number
+  title: string
+  head: { ref: string; sha: string; repo: { full_name: string } | null }
+}
+
+/** Branches and open pull requests of the canvas's bound repository. */
+export async function buildChoices(canvasId: string): Promise<BuildChoices | null> {
+  const [conn] = await listConnections(canvasId)
+  if (!conn) return null
+  const auth = await connectionAuth(conn)
+  // ponytail: first 100 branches and pull requests; paginate when a repository has more
+  const [branches, pulls] = await Promise.all([
+    ghJson<BranchItem[]>(auth, `/repos/${conn.repo}/branches?per_page=100`),
+    gh(auth, `/repos/${conn.repo}/pulls?state=open&per_page=100`),
+  ])
+  if (!pulls.ok && pulls.status !== 403 && pulls.status !== 404) throw new Error(`GitHub API error ${pulls.status}`)
+  const items = pulls.ok ? ((await pulls.json()) as PullItem[]) : []
+  return {
+    repo: conn.repo,
+    branch: conn.branch,
+    branches: branches.map((b) => ({ name: b.name, sha: b.commit.sha })),
+    /* a fork's code is not the bound repository's, so it is never offered to the builder */
+    pulls: items
+      .filter((p) => p.head.repo?.full_name.toLowerCase() === conn.repo.toLowerCase())
+      .map((p) => ({ number: p.number, title: p.title, branch: p.head.ref, sha: p.head.sha })),
+    ...(!pulls.ok && { pullsError: 'The GitHub connection may not read pull requests.' }),
+    builderConnected: screenBuilder() !== null,
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Screen detection — pure functions over the repo's file listing      */
 
 export type ScreenKind = 'page' | 'story' | 'component' | 'static'
@@ -289,6 +459,8 @@ export interface RepoManifest {
   native?: boolean
   /** set by the route when nothing could build an import for this person */
   needsAgent?: boolean
+  /** set by the route when the Gemini cloud pilot, which cannot import, is selected for this person */
+  geminiPilot?: boolean
 }
 
 export function detectNative(paths: string[], framework: string | null): boolean {
@@ -320,9 +492,16 @@ export function detectFramework(pkg: Record<string, unknown> | null): string | n
   if (deps.astro) return 'astro'
   if (deps.nuxt || deps.nuxt3) return 'nuxt'
   if (deps['@remix-run/react']) return 'remix'
+  if (deps['react-native']) return 'react-native'
   if (deps['react-router-dom'] || deps.react) return 'react'
   if (deps.vue) return 'vue'
   return null
+}
+
+/** `detectFramework`, plus Flutter: it has no package.json, but ships an AndroidManifest.xml as a Kotlin app does. */
+export function appFramework(paths: string[], pkg: Record<string, unknown> | null): string | null {
+  const flutter = () => detectNative(paths, null) && paths.some((p) => /(^|\/)pubspec\.yaml$/.test(p))
+  return detectFramework(pkg) ?? (flutter() ? 'flutter' : null)
 }
 
 /** Next.js app-router path → route: drop route groups and parallel slots. */
@@ -447,7 +626,7 @@ export async function analyzeConnection(conn: GithubConnection): Promise<RepoMan
   }
 
   const screens = detectScreens(paths, pkg)
-  const framework = detectFramework(pkg)
+  const framework = appFramework(paths, pkg)
   return {
     connection: connectionInfo(conn),
     framework,

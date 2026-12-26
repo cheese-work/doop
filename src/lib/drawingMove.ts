@@ -1,5 +1,6 @@
-import type { Frame } from '../../shared/types'
+import type { Canvas, Frame } from '../../shared/types'
 import { framePageId } from '../../shared/pages'
+import { byStack, frontOf, sortByStack, stackOf, type StackWrite } from '../../shared/frameStack'
 import { api, ApiError } from './api'
 import { drawingDocument, isCanvasElement, queueDrawingSave, type Point } from './drawing'
 import { recordCreate, recordDrawingTransfer, recordUpdates } from './history'
@@ -9,6 +10,7 @@ import { elementPath, uniqueIdsIn } from './layers'
 import { bodyPlacementOrigin } from './frameBridge'
 import { carriedCss, newScope, renameInCss, withCarriedCss } from './styleCarry'
 import { DOOP_ATTR } from '../../shared/doopAttrs'
+import { detectMountUrl } from './neutralMountBridge'
 
 export interface DrawingRect extends Point {
   width: number
@@ -69,7 +71,33 @@ export function drawingDropFrame(point: Point, sourceId?: string): Frame | null 
         point.x <= f.x + f.width &&
         point.y <= f.y + f.height,
     )
-  return hit && !hit.locked ? hit : null
+  /* a mounted screen shows the live app, never its own markup: what is let go on it stays on the canvas */
+  return hit && !hit.locked && !detectMountUrl(hit.html) ? hit : null
+}
+
+/** A mounted screen paints its live app over whatever is stacked below it, so
+ *  shapes moved onto one come in front, keeping their own order. `moved` holds
+ *  the frames where they were let go; empty when no screen covers a shape. */
+export function shapesOverMounts(
+  canvas: Pick<Canvas, 'id' | 'pages' | 'frames'>,
+  moved: readonly Frame[],
+): StackWrite[] {
+  const shapes = sortByStack(moved.filter((f) => isCanvasElement(f.html)))
+  const ids = new Set(moved.map((f) => f.id))
+  const screens = canvas.frames.filter((f) => !ids.has(f.id) && !f.hidden && detectMountUrl(f.html))
+  const covered = shapes.some((shape) =>
+    screens.some(
+      (screen) =>
+        byStack(shape, screen) <= 0 &&
+        framePageId(canvas, shape) === framePageId(canvas, screen) &&
+        shape.x < screen.x + screen.width &&
+        screen.x < shape.x + shape.width &&
+        shape.y < screen.y + screen.height &&
+        screen.y < shape.y + shape.height,
+    ),
+  )
+  const front = frontOf(canvas.frames)
+  return covered && front !== undefined ? shapes.map((shape, i) => ({ id: shape.id, z: front + i })) : []
 }
 
 /** a placed layer sits on whole pixels */
@@ -159,6 +187,7 @@ export function moveDrawing(
         target.locked ||
         target.hidden ||
         isCanvasElement(target.html) ||
+        detectMountUrl(target.html) ||
         framePageId(canvas, target) !== pageId)
     ) {
       throw new Error('The destination frame is no longer available.')
@@ -192,10 +221,12 @@ export function moveDrawing(
       const position = hit
         ? { x: round(rect.x - hit.rect.x), y: round(rect.y - hit.rect.y), width: source.width, height: source.height }
         : rect
-      const saved = await conditional(source, api.updateFrame(source.id, position, source.updatedAt))
+      const [raise] = shapesOverMounts(canvas, [{ ...source, ...position }])
+      const after = raise ? { ...position, z: raise.z } : position
+      const saved = await conditional(source, api.updateFrame(source.id, after, source.updatedAt))
       updateLocal(saved)
       landed = saved.id
-      if (active()) recordUpdates([{ frameId: source.id, before: source, after: position }])
+      if (active()) recordUpdates([{ frameId: source.id, before: { ...source, z: stackOf(source) }, after }])
       select(saved)
       return
     }

@@ -9,6 +9,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
+import { cancelHoverRest, dropHoverWake, restOnMount } from '../lib/mountWake'
 import { createPortal, flushSync } from 'react-dom'
 import type { CommentAnnotation, ElementComment, Frame, SourceRef } from '../../shared/types'
 import { canCommentOpenCanvas, canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
@@ -25,7 +26,7 @@ import {
 import { isCanvasElement } from '../lib/drawing'
 import { isLayerLocked, standaloneSelector } from '../lib/layerEdits'
 import { documentRect } from '../lib/frameBleed'
-import { drawingDropFrame, moveDrawing } from '../lib/drawingMove'
+import { drawingDropFrame, moveDrawing, shapesOverMounts } from '../lib/drawingMove'
 import { useElementMove } from './ElementMove'
 import { FrameLabelLayer } from './FrameLabelLayer'
 import { MOBILE_QUERY } from '../hooks/use-mobile'
@@ -97,6 +98,7 @@ import {
 import { SameScreenChip, SameScreenOutline } from './SameScreen'
 import { isTypingTarget } from '../lib/keys'
 import {
+  mountLayersReady,
   captureMountSnapshot,
   getMountSnapshotUrl,
   mountMissing,
@@ -104,6 +106,7 @@ import {
   subscribeMountSnapshots,
   suspendMountFrame,
 } from '../lib/mountKeepAlive'
+import { MOUNT_LOADING } from '../lib/mountLoading'
 import { useMountBootSlot } from '../lib/useMountBootSlot'
 import { frameHitPoint, mountSelector, sendToMount, startMountInlineTextEdit } from '../lib/neutralMountBridge'
 import { FRAME_COMMENT_SELECTOR, isElementComment, isFrameComment, elementCommentPosition } from '../../shared/comments'
@@ -128,7 +131,7 @@ import {
   turnedDropRect,
   unrotatePoint,
 } from '../../shared/frameRotation'
-import { frontOf } from '../../shared/frameStack'
+import { frontOf, stackOf } from '../../shared/frameStack'
 import { sizeLabel, type ResizeHandle } from '../lib/elementResize'
 import { withFontFaces } from '../../shared/fonts'
 import { withWebFontLinks } from '../../shared/webFonts'
@@ -591,6 +594,7 @@ export const FrameView = memo(function FrameView({
      ponytail: a fixed wait from the next frame; hide on `mount:firstPaint` once the runtime sends it on boot too. */
   const [mountPainted, setMountPainted] = useState(false)
   if (mountPainted && !mountReady) setMountPainted(false)
+  const handedOverPainted = useStore((s) => s.mountFrames[frame.id]?.painted ?? false)
   useEffect(() => {
     if (!mountReady) return
     let timer = 0
@@ -600,6 +604,32 @@ export const FrameView = memo(function FrameView({
       window.clearTimeout(timer)
     }
   }, [mountReady])
+  const layersReady = useStore((s) => mountLayersReady(s.mountFrames[frame.id]))
+  /* RC-645: a ready page may never send a tree (or send it late): past the load ceiling only the label ends */
+  const treeless = useStore((s) => !!s.mountFrames[frame.id]?.ready) && !layersReady
+  const [treeGivenUp, setTreeGivenUp] = useState(false)
+  useEffect(() => {
+    if (!treeless) return
+    const timer = window.setTimeout(() => setTreeGivenUp(true), MOUNT_LOADING.failMs)
+    return () => {
+      window.clearTimeout(timer)
+      setTreeGivenUp(false)
+    }
+  }, [treeless])
+  const loadingLayers =
+    !!mountUrl && keepMount && !layersReady && !treeGivenUp && !missing && !frame.locked && !hideSelectInspection
+  useEffect(() => () => dropHoverWake(frame.id), [frame.id])
+  /* a resting mouse or pen boots the page, unless the camera moved, the tool changed or the frame was locked since */
+  function restForLayers(pointerType: string, buttons: number) {
+    if (!mountUrl) return
+    const { viewport } = useStore.getState()
+    if (tool !== 'select' || pointerType === 'touch' || buttons) return cancelHoverRest()
+    restOnMount(frame.id, () => {
+      const s = useStore.getState()
+      const locked = s.canvas?.frames.find((f) => f.id === frame.id)?.locked
+      return s.viewport === viewport && s.tool === 'select' && !locked
+    })
+  }
   /* hide pauses the live page, show resumes it; the iframe itself is never touched */
   const wasHidden = useRef(hidden)
   useEffect(() => {
@@ -1158,6 +1188,15 @@ export const FrameView = memo(function FrameView({
         before: typeof orig & { html?: string }
         after: typeof orig & { html?: string }
       }[] = []
+      const canvas = useStore.getState().canvas
+      const raised = new Map(
+        canvas && mode === 'move' && moved
+          ? shapesOverMounts(
+              canvas,
+              live.filter((f) => group.some((g) => g.id === f.id)),
+            ).map((w) => [w.id, w.z])
+          : [],
+      )
       /* a click leaves every frame where it was: nothing to save, and no
          update for the room to announce. A drag under the click threshold
          still changed the frame on every move, so what counts is the rect */
@@ -1176,8 +1215,10 @@ export const FrameView = memo(function FrameView({
           rect.height === g.orig.height
         )
           continue
-        const after = reshaped ? { ...rect, html } : rect
-        const before = reshaped ? { ...g.orig, html: origHtml } : g.orig
+        const z = raised.get(f.id)
+        if (z !== undefined) useStore.getState().patchFrameLocal(f.id, { z })
+        const after = { ...rect, ...(reshaped && { html }), ...(z !== undefined && { z }) }
+        const before = { ...g.orig, ...(reshaped && { html: origHtml }), ...(z !== undefined && { z: stackOf(f) }) }
         trackSave(api.updateFrame(f.id, after).catch(console.error))
         updates.push({ frameId: f.id, before, after })
       }
@@ -2967,6 +3008,7 @@ export const FrameView = memo(function FrameView({
             }}
             onPointerDown={(e) => {
               linkPress.current = null
+              cancelHoverRest()
               if (
                 onFollowLink &&
                 !editing &&
@@ -3031,6 +3073,7 @@ export const FrameView = memo(function FrameView({
                  at the pointer's spot, which the gesture has moved */
               const at = designPoint(e, e.currentTarget, frame.rotation)
               hoverAt.current = at
+              cancelHoverRest()
               /* the Hand only pans, the Zoom only zooms, and a locked frame has nothing to pick: no
                  element outlines in either case */
               if (
@@ -3045,10 +3088,12 @@ export const FrameView = memo(function FrameView({
                 tool === 'zoom'
               )
                 return
+              restForLayers(e.pointerType, e.buttons)
               sendHover(at.x, at.y)
             }}
             onPointerLeave={() => {
               linkPress.current = null
+              cancelHoverRest()
               leaveHover()
             }}
           >
@@ -3082,7 +3127,7 @@ export const FrameView = memo(function FrameView({
                     draggable={false}
                     className={cn(
                       'pointer-events-none absolute inset-0 z-[4] size-full select-none object-fill',
-                      keepMount && mountSlot && mountPainted && 'invisible',
+                      keepMount && mountSlot && mountReady && (mountPainted || handedOverPainted) && 'invisible',
                     )}
                   />
                 )}
@@ -3118,6 +3163,15 @@ export const FrameView = memo(function FrameView({
                     </>
                   ))}
                 <PixelGrid layoutZoom={layoutZoom} />
+                {loadingLayers && (
+                  <Badge
+                    shape="pill"
+                    role="status"
+                    className={cn('pointer-events-none absolute left-2 top-2 z-[6] origin-top-left', COUNTER_SCALE)}
+                  >
+                    {t('preview.loadingLayers')}
+                  </Badge>
+                )}
               </div>
             ) : externalFrame ? (
               <div data-testid="external-renderer-surface" className="relative size-full">

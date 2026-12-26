@@ -43,6 +43,7 @@ export const preview = {
   frameFailedHint: 'Nothing arrived from the screen in {seconds} s.',
   frameRetry: 'Retry',
   signInToSee: 'Sign in to see this preview',
+  loadingLayers: 'Loading layers…',
   notPublished: 'Preview not published yet for {target}',
   notLoaded: 'Preview did not load for {target}',
   notPublishedHint: 'Check the CI build, or choose another published screen.',

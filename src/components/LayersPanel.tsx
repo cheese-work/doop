@@ -10,7 +10,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
-import type { Frame } from '../../shared/types'
+import type { ElementComment, Frame } from '../../shared/types'
 import type { WireComponentDef } from '../../shared/components'
 import { canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
 import {
@@ -104,10 +104,12 @@ import {
   ImportIcon,
 } from './ui/icons'
 import { useT } from '@/lib/i18n'
+import { useLayersExtra } from '@/lib/pagesSplit'
 import { libraryAttention, useLibraryStatus } from '../lib/library'
 import { Dot } from './ui/dot'
 import { FrameKindIcon, useFrameKind } from './FrameKindIcon'
 import { MountComponentList } from './MountComponents'
+import { wiredNodeIds } from '../lib/mountLibrary'
 import { RepoBinding } from './RepoBinding'
 import {
   findMountNode,
@@ -230,6 +232,7 @@ function visibleRows(
   expanded: Set<string>,
   externalRendererFramesById: Record<string, ExternalRendererFrameState>,
   mountFrames: Record<string, MountFrameState>,
+  comments: readonly ElementComment[],
 ): VisibleRow[] {
   const rows: VisibleRow[] = []
   for (const frame of [...frames].reverse()) {
@@ -238,7 +241,7 @@ function visibleRows(
     const baseTree = externalFrame
       ? externalRendererLayerNodes(externalFrame)
       : mount
-        ? mountLayerNodes(mount.nodes)
+        ? mountLayerNodes(mount.nodes, wiredNodeIds(mount.wiring, comments))
         : frameTree(frame)
     const tree = query ? filterLayers(baseTree, query) : null
     if (query && !frame.name.toLowerCase().includes(query) && tree?.length === 0) continue
@@ -299,6 +302,8 @@ export function LayersPanel({
   /* which of the panel's two faces shows: the layer tree, or the design
      tokens; in the store so the collapsed rail can open straight onto one */
   const tab = useStore((s) => s.layersTab)
+  const reserveRef = useLayersExtra()
+  const [archiveSlot, setArchiveSlot] = useState<HTMLElement | null>(null)
   const setTab = useStore((s) => s.setLayersTab)
   /* view and comment links browse the tree; nothing in it moves or changes */
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
@@ -312,6 +317,7 @@ export function LayersPanel({
   const frames = useMemo(() => pageCanvas?.frames ?? [], [pageCanvas])
   const externalRendererFramesById = useStore((s) => s.externalRendererFramesById)
   const mountFrames = useStore((s) => s.mountFrames)
+  const comments = useStore((s) => s.comments)
   const selectedId = useStore((s) => s.selectedId)
   const selectedIds = useStore((s) => s.selectedIds)
   const selectedElement = useStore((s) => s.selectedElement)
@@ -391,8 +397,8 @@ export function LayersPanel({
 
   const q = query.trim().toLowerCase()
   const rows = useMemo(
-    () => visibleRows(frames, q, expanded, externalRendererFramesById, mountFrames),
-    [frames, q, expanded, externalRendererFramesById, mountFrames],
+    () => visibleRows(frames, q, expanded, externalRendererFramesById, mountFrames, comments),
+    [frames, q, expanded, externalRendererFramesById, mountFrames, comments],
   )
   useEffect(() => {
     rowsRef.current = rows
@@ -900,6 +906,7 @@ export function LayersPanel({
               {t('panels.layersTitle')}
             </span>
             <span className="flex gap-1">
+              <span ref={setArchiveSlot} className="contents" />
               <Tooltip label={t('panels.layersCollapseAll')} side="bottom">
                 <Button
                   variant="bare"
@@ -1000,10 +1007,13 @@ export function LayersPanel({
               <div aria-hidden className="pointer-events-none mx-1.5 h-0.5 rounded-full bg-brand" />
             )}
           </PanelBody>
-          <ArchiveTrashPanel />
         </>
       )}
-      {canvasId && <RepoBinding canvasId={canvasId} />}
+      {/* what sits under the tree, measured as one so the Pages split leaves room for all of it (RC-344) */}
+      <div ref={reserveRef} className="flex flex-none flex-col">
+        {tab === 'layers' && <ArchiveTrashPanel actionSlot={archiveSlot} />}
+        {canvasId && <RepoBinding canvasId={canvasId} />}
+      </div>
     </Panel>
   )
 }

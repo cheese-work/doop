@@ -81,6 +81,7 @@ const MISSING = [
   'format_mount_code', // formats what an outside agent is about to push (RC-524)
   'list_mounted_apps', // mount host tools (CHE-12926): the resident agent has no mount host to read
   'upsert_mount_frame',
+  'switch_mount_branch',
   'list_linear_issues', // integration tools, registered by their connections
   'get_linear_issue',
   /* a Storybook import is a job a person or a connected agent starts (and the CLI, with an agent

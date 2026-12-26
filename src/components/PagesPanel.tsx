@@ -31,7 +31,6 @@ import {
 } from '../lib/pagesSplit'
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem } from './ui/context-menu'
 import { PanelState } from './PanelState'
-import { Note } from './ui/note'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select'
 import { useT } from '@/lib/i18n'
 
@@ -39,7 +38,7 @@ import { useT } from '@/lib/i18n'
  *  its "Layers" row: the two must read as one family (a browser test checks
  *  their typography). */
 export const sectionHeading = 'text-caption font-normal text-ink-faint'
-const sectionBtn = 'size-5 rounded-tag text-ink-faint hover:bg-paper-deep hover:text-ink'
+export const sectionBtn = 'size-5 rounded-tag text-ink-faint hover:bg-paper-deep hover:text-ink'
 
 /** A page the work goes on in: not the ledger, not Finished, not the Archive. */
 const isOpenPage = (page: CanvasPageInfo) => !page.ledger && !page.finished && page.id !== ARCHIVE_PAGE_ID
@@ -59,11 +58,6 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
   const connected = useStore((s) => s.connected)
   const [busy, setBusy] = useState(false)
   const [finishedOpen, setFinishedOpen] = useState(false)
-  /* someone who opened a frame link came to review the frame, not to set the canvas up: the no-ledger notice folds
-     to one line until they open it. Decided once, when the panel opens: folding it when a row is picked later would
-     move the tree under the pointer, and the second click of a double-click would land on another row */
-  const [reviewing] = useState(() => new URLSearchParams(window.location.search).has('frame'))
-  const [ledgerOpen, setLedgerOpen] = useState<boolean | null>(null)
   const [failure, setFailure] = useState<StateFailure | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const [name, setName] = useState('')
@@ -98,8 +92,6 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
   const canWrite = !readOnly && connected
   /* the Archive row shows how many frames it holds */
   const archivedCount = canvas.frames.filter((f) => f.pageId === ARCHIVE_PAGE_ID).length
-  /* the page "Mark … as ledger" offers: Baseline, else the first open page */
-  const ledgerCandidate = pages.find((page) => isOpenPage(page) && page.name === 'Baseline') ?? pages.find(isOpenPage)
   const movableIds = canvas.frames.filter((f) => selectedIds.includes(f.id) && !f.locked).map((f) => f.id)
   /* the picker is there to move the selection somewhere else, so it needs a second page; it stays in place,
      disabled, while nothing is picked */
@@ -528,12 +520,6 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
     </>
   )
 
-  /* the one state above the list, most urgent first: a change that did not settle, then no ledger yet */
-  const stateStatus = failure
-    ? 'error'
-    : !readOnly && ledgerCandidate && !pages.some((p) => p.ledger)
-      ? 'empty'
-      : 'ready'
   const failureText = failure
     ? failure.outcome.kind === 'changed'
       ? t('panels.pagesChanged', { action: failure.action })
@@ -544,7 +530,6 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
           : t('panels.pagesLostUnknown', { action: failure.action })
     : undefined
   const reloads = failure?.outcome.kind === 'changed' || failure?.outcome.kind === 'unknown'
-  const ledgerShown = ledgerOpen ?? !reviewing
 
   return (
     <div
@@ -560,40 +545,15 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
         </span>
         {!readOnly && addPage}
       </div>
-      {(stateStatus === 'error' || !connected) && (
+      {(failure || !connected) && (
         <div className="px-3.5 pb-2">
           <PanelState
-            status={stateStatus === 'error' ? 'error' : 'ready'}
+            status={failure ? 'error' : 'ready'}
             offline={t('panels.pagesOffline')}
             error={failureText}
             onRetry={failure ? (reloads ? () => void reload() : () => failure.retry()) : undefined}
             retryLabel={reloads ? t('panels.pagesReload') : undefined}
           />
-        </div>
-      )}
-      {stateStatus === 'empty' && ledgerCandidate && (
-        <div className="px-2 pb-1">
-          <button
-            data-ledger-toggle
-            className="flex h-[27px] w-full items-center gap-1 rounded-[7px] px-2.5 text-left text-[12px] font-medium text-ink hover:bg-sub"
-            aria-expanded={ledgerShown}
-            onClick={() => setLedgerOpen(!ledgerShown)}
-          >
-            {ledgerShown ? <ChevronDownIcon className="size-3.5" /> : <ChevronRightIcon className="size-3.5" />}
-            <span className="min-w-0 flex-1 truncate">{t('panels.pagesNoLedger')}</span>
-          </button>
-          {ledgerShown && (
-            <div data-ledger-notice className="flex flex-col gap-1.5 px-2.5 pt-0.5 pb-1">
-              <Note size="sm">{t('panels.pagesNoLedgerHint')}</Note>
-              <Button
-                className="mt-1 self-start"
-                disabled={!connected}
-                onClick={() => void changeState('ledger', ledgerCandidate)}
-              >
-                {t('panels.pagesMarkLedger', { name: ledgerCandidate.name })}
-              </Button>
-            </div>
-          )}
         </div>
       )}
       <div className={cn('min-h-0 overflow-y-auto px-2 pb-1', pagesPct === null && 'max-h-[30vh]')}>{list}</div>

@@ -317,10 +317,15 @@ export function ImportModal({
             <div role="status" data-testid="github-review-status" className="mb-3">
               <p className={importNoteCls}>
                 {t('canvas.repoConnected', { repo: repoReview.connection.repo })}{' '}
-                {t('canvas.repoFound', { count: repoReview.manifest.screens.length })} {t('canvas.repoNothingYet')}
+                {t('canvas.repoFound', { count: visibleScreens.length })}
+                {!repoReview.connection.frames && ` ${t('canvas.repoNothingYet')}`}
               </p>
               {repoReview.manifest.native && <p className={importNoteCls}>{t('canvas.repoNative')}</p>}
+              {['react-native', 'flutter'].includes(repoReview.manifest.framework ?? '') && (
+                <p className={importNoteCls}>{t('canvas.repoCrossPlatform')}</p>
+              )}
               {repoReview.manifest.needsAgent && <p className={importNoteCls}>{t('canvas.repoNeedsAgent')}</p>}
+              {repoReview.manifest.geminiPilot && <p className={importNoteCls}>{t('canvas.repoGeminiPilot')}</p>}
             </div>
             <CheckboxCard
               checked={extractSystem}
@@ -396,6 +401,19 @@ export function ImportModal({
                 onClick={() => setShowPages((v) => !v)}
               >
                 {showPages ? t('canvas.hidePages') : t('canvas.showPages', { count: pageCount })}
+              </Button>
+            )}
+            {/* Compose screens are not read from the source: they come from the app's published build */}
+            {!repoReview.manifest.screens.length && (
+              <Button
+                className="mt-2 self-start"
+                disabled={!!busy}
+                onClick={() => {
+                  onClose()
+                  useStore.getState().setMountPickerOpen(true)
+                }}
+              >
+                {t('canvas.repoCompose')}
               </Button>
             )}
             {repoReview.manifest.truncated && <p className={importNoteCls}>{t('canvas.repoTruncated')}</p>}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  appFramework,
   detectFramework,
   detectNative,
   detectScreens,
@@ -33,6 +34,17 @@ describe('native app detection', () => {
     expect(detectNative(['ios/App.xcodeproj/project.pbxproj'], null)).toBe(true)
     expect(detectNative(['android/app/src/main/AndroidManifest.xml'], 'next')).toBe(false)
     expect(detectNative(['node_modules/x/android/AndroidManifest.xml', 'index.html'], null)).toBe(false)
+  })
+})
+
+describe('cross-platform app detection', () => {
+  const android = 'android/app/src/main/AndroidManifest.xml'
+
+  it('names React Native and Flutter instead of web React or a Kotlin app', () => {
+    const rn = { dependencies: { 'react-native': '0.76', react: '18' } }
+    expect(appFramework([android], rn)).toBe('react-native')
+    expect(appFramework(['pubspec.yaml', android], null)).toBe('flutter')
+    expect(appFramework([android], null)).toBeNull()
   })
 })
 
@@ -313,6 +325,19 @@ describe('github connect by link', () => {
       linked.dataDir,
     )
     expect((await analyze()).needsAgent).toBeUndefined()
+
+    /* the pilot's import route always answers 409, so analysis says so first */
+    const { id: userId } = await (await owner.get('/api/me')).json()
+    const pilot = { [userId]: { url: 'http://127.0.0.1:1', token: 'x'.repeat(32) } }
+    await linked.stop({ keepData: true })
+    linked = await startServer(
+      {
+        GITHUB_API_URL: `http://127.0.0.1:${(fake.address() as AddressInfo).port}`,
+        DOOP_GEMINI_CLOUD_WORKERS: JSON.stringify(pilot),
+      },
+      linked.dataDir,
+    )
+    expect(await analyze()).toMatchObject({ geminiPilot: true })
   }, 70_000)
 
   it('refuses a link to a branch the repo does not have', async () => {

@@ -86,7 +86,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `src/lib/mountBuild.ts`) polls its `meta.json` `buildId` (15 s while visible, and on focus); the first answer is the
   baseline and an advance reloads the iframe with `?v=<buildId>`, keeping the canvas selection; the mount toolbar's
   Refresh forces a reload. Both move the frame's build revision (`buildId` + `reloadNonce`), which keys every cached
-  picture of the page: the captured backdrop, the static snapshot and the deep-zoom tile (`rev=` on their URLs), so
+  picture of the page: the captured backdrop, and the static snapshot (`rev=` on their URLs), so
   none of the old build's pictures is shown (the keep-alive snapshot is keyed by URL and revision, a capture that answers after
   the revision moved is dropped), and the ready mount is asked for its source again: the open component's own file when the
   selection is inside it, else the selected node, else the open file (the Code tab never keeps the old build's text; unsent
@@ -94,11 +94,20 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
 - Kotlin formatting (RC-524): the mount host formats, Android Studio's Reformat Code style, at `POST /format`
   `{ app, path, content }` (compile token injected, as for `/compile-check`); no formatter ships to the browser. The Code
   tab of a hosted mount shows the file formatted, with the highlighted lines moved to match (`src/lib/mountFormat.ts`);
-  Apply writes back the file with only the changed statements formatted and every other byte as it was
-  (`shared/kotlinSplice.ts`, which also refuses an answer that differs in more than whitespace and trailing commas). No
+  Every send writes back the file with only the changed statements formatted and every other byte as it was
+  (`shared/kotlinSplice.ts`, which also refuses an answer that differs in more than whitespace and trailing commas). The
+  draft is the text shown; live apply (below) turns it into those file bytes at send time, so showing formatted text
+  creates no draft and sends nothing, and a layout-only edit is not written. No
   formatter, an error or a timeout shows and writes the text as it is. MCP `format_mount_code` (`server/mountFormat.ts`)
   does the same for an agent before it writes. Tests: `kotlinSplice.test.ts`, `mountFormat.test.tsx`,
   `mountCompileMcp.test.ts`, `mountUpstreamProxy.server.test.ts`.
+- Mount source live apply (RC-436, `src/lib/mountLiveApply.ts`): typing in the Code tab sends `host:applySource` 150 ms after
+  the last key, one at a time (each carries the last answer's sha), and waits out IME composition. A refused text is not
+  resent against the same sha (last 5 kept), and its reason shows only once typing pauses. Read-only sources are never
+  sent; a draft typed on another or unknown sha (stored in `bases` beside the draft) waits for the Apply button, which
+  also serves retry. Esc while a send is out sends the text from before it once the mount answers; until the mount confirms
+  or refuses that text, another Esc goes back to the same one and closing the Code tab does not call it off. Opening
+  another file does: that text stays an unsent draft of its own file, with Apply. Test: `mountLiveApply.test.tsx`.
 - Mount modifier stack (RC-197, `StackSection` in `MountInspector.tsx`, stack actions in `neutralMountBridge.ts`): a node's
   `stack` is its ordered modifier chain; items the mount marks `preview: true` were added from Design and wear the live dot (labelled Preview)
   (the source is unchanged). Add, toggle, remove and move fail closed for a view-only visitor and a node that is not LOCAL; an
@@ -108,7 +117,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   under the stack. A `mount:propApplied` shows the mount's stored value unless a tree arrived after the request (that tree, e.g. an
   Undo, wins) and clears only the draft it answers; one slider drag sends one `gesture` id with each `host:setProp`. Item arguments are ordinary editable props
   (`stack.<itemId>.<arg>` in the Compose mount). A closed row is one line (RC-477, `MountStackRow.tsx`): name plus the values
-  that differ from their defaults, truncated, colours as swatches; opening it lists every value with Copy, and move, hide and
+  that differ from their defaults (standard modifiers only; a project's own shows every value), truncated, colours as swatches; opening it lists every value with Copy, and move, hide and
   remove sit in the row's ⋯ menu. Tests: the RC-197 cases in `neutralMountBridge.test.ts` and `mountInspector.test.tsx`,
   `mountStackRow.browser.test.ts`.
 - Insert Mounted Screen (CHE-12926): the Layers header button and the stage context menu open `MountedScreenPicker`
@@ -117,6 +126,18 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   optionally with `?screen=`. MCP parity: `list_mounted_apps` (`server/mountFrames.ts`, reads
   `${MOUNT_UPSTREAM_URL}/apps/index.json`, redirects not followed, fails closed) and `upsert_mount_frame`
   (`{ canvasId, pageId?, frameId?, title, mountUrl, screen?, width?, height?, x?, y? }`, creates or updates in place).
+  Screen source (RC-636, `server/mountSource.ts`): MCP `get_canvas` pages, `get_frame` and `list_mounted_apps`
+  name the repository, branch and commit behind a mount, from its `meta.json` (`sha`) and `source.json` (optional
+  `branch` and `sources: {screen: "path:line"}`) checked against GitHub. `server/mountProxy.ts` never serves
+  `source.json` to clients. A repository is named only to a durable member of a canvas connected to it that has the
+  built commit; an unrecorded branch only when it holds that commit; anything else is `unknown`. Tests:
+  `mountSourceMcp.test.ts`.
+  Switching branch (RC-619, `shared/mountSwitch.ts`, MCP `switch_mount_branch`) rewrites one app's frames on a page in
+  place: ids, geometry and comments stay, a default name follows the branch, a screen the target build does not list
+  becomes a plain message (`<meta name="doop-missing-screen">`, not a mount) that switching back restores, and new
+  screens are reported, never added. A page showing two branches of the app is not merged into one without
+  `mergeBranches`. So `upsert_mount_frame` will not add a second branch of an app already on the page
+  unless `allowSecondBranch`. Tests: `mountSwitch.test.ts`.
   `shared/mountApps.ts` owns the marker (`<meta name="doop-extension-mount" content="/api/mounts/…">`, which is
   what `detectMountUrl` reads), the index parser and `isSafeMountPath`: a mount url must be a same-origin `/api/mounts/`
   path, so an external host, `javascript:`, quotes, markup and `..` are refused. Tests: `mountApps.test.ts`,
@@ -128,7 +149,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   read that started earlier never replaces a head a later one stored, so overlapping reads end on the newest. `RepoBinding.tsx`
   is the Layers panel's footer (the canvas bar has no room at laptop widths), layout A of the approved design (canvas
   `adlL0H0xq0` v1797850027692): a row each for the repo, the branch, the short SHA with "head checked <ago>", and "Synced
-  <ago>" from `lastSyncedAt` (the last repo import), "Never synced" until one lands, each led by a glyph so the text shares
+  <ago>" from `lastSyncedAt` (the last repo import), no sync row until one lands, each led by a glyph so the text shares
   one lane; long names wrap, never cut. A failed read says whether GitHub is down (5xx) or refused (4xx) and that Doop
   retries. It re-reads every 60 s while visible and on focus, dropping an answer older than one already shown. Tests:
   `githubBinding.server.test.ts`, `repoBinding.test.tsx`, `repoBindingBrowser.browser.test.ts` (the bar unchanged and the footer whole and
@@ -622,6 +643,13 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `GET /api/analytics-config` (`analyticsConfig` in `server/analytics.ts`: `VITE_POSTHOG_KEY`, else
   `POSTHOG_KEY`, else null and the app sends nothing) and through that server's `/relay`.
   `$os = iOS` without `$lib = posthog-ios` is mobile Safari. Tests: `analyticsConfig.test.ts`.
+- What may leave (RC-557): no session replay, autocapture, person properties or `/flags` in the
+  browser, and `/relay` drops `Cookie` and `Referer`. `src/lib/analyticsFilter.ts` drops any event it does not name, so a new browser event is
+  added there; browser and server properties pass `shared/analyticsAllowlist.ts` (no emails, URLs or
+  free text), and `$exception` keeps its stack without the message. The one exception to "no typed
+  text" is a support message a person sends on purpose; `src/lib/posthog.ts` takes the page URL off
+  the widget's requests. Tests: `telemetryPrivacy.browser.test.ts`, `posthogRelay.server.test.ts`,
+  `analyticsAllowlist.test.ts`.
 - `ws` 8.18.0 - WebSocket server for realtime multiplayer (cursors, presence, frame edits,
   activity feed) over one room per canvas.
 - Storybook import (`.context/specs/storybook-import.md`, an extension: `server/storybook/`,
@@ -816,7 +844,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `src/components/FeedbackModal.tsx`): a signed-in person writes a short note (up to 2,000 characters)
   and `POST /api/product-feedback` emails it to `FEEDBACK_EMAIL` through `sendMail`, with the sender as
   Reply-To and the page they were on; nothing is stored, five notes an hour per account, PostHog gets
-  `product_feedback_sent` (length and page, never the text). Unset `FEEDBACK_EMAIL`, `/api/me` carries
+  `product_feedback_sent` (length only, never the text). Unset `FEEDBACK_EMAIL`, `/api/me` carries
   `feedback: false` and no button shows. Entry points all call `openFeedback()`, shown by the one
   `FeedbackHost` in `App`: the rail's Feedback row, the account menu, the canvas Help menu and the
   `feedback` action (main menu, ⌘K). Agents have their own channel (Agent feedback, above). Tests:
@@ -1171,6 +1199,10 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   frame's HTML, and pins every page while it is in the room. Tests: `pageLoadingHttp.test.ts`,
   `pageLoadingBrowser.test.ts` (fixture `tests/fixtures/pageLoading.html`, the room played by the test), `pageWaits.test.ts`, `deletePageLoading.test.ts`,
   `inspectorPageLoading.test.tsx`.
+- Hidden tab (RC-607, `src/lib/tabSleep.ts`): 30 s after the tab is hidden it leaves the room, so the server sends it
+  nothing, and on return it joins again over the canvas still on screen. A mount page is let go only when a picture can
+  stand in and it holds nothing a new page would lack (`src/lib/mountPageWork.ts`); parked pages are dropped. `ws.ts`
+  imports `tabSleep.ts`, so that file imports only React. Test (the hidden-tab budget): `hiddenTab.test.tsx`.
 - Automations (`shared/automations.ts`, `server/automations.ts`) support schedules and
   approval triggers scoped to one canvas. The five-second worker groups up to ten signed-off
   frames per run. `automation_approvals` retains dispatch receipts independently of the
@@ -1187,6 +1219,13 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
 
 ## 4. Canvas Drawing
 
+- Screen navigation (RC-667, `shared/screenNav.ts`, `ScreenNavOverlay.tsx`): a frame states its links in its own HTML,
+  `<script type="application/json" data-doop-nav>{"group","links":[{"to","label","main"}],"choices":[{"question","options"}]}</script>`
+  (`to` is a frame id), and the stage draws them over the page's visible frames: never as frames, never in Layers.
+  At rest only `main` links between neighbours get a curve (no two meet, none runs under a screen), every other link is
+  a chip on its screen (below 50% zoom, one count per screen), a curve between rows stops above the lower frame's name, and
+  each choice a node, on its curve or else (no curve, or one too short to show around it) on a stem inside its screen, whose chips keep off that edge, and a group title starts clear of arrows (chips and nodes take the pointer only in Select, not while panning); hovering or selecting a screen draws all of its links and fades the rest.
+  Tests: `screenNav.test.ts`, `screenNav.browser.test.ts`.
 - Canvas zoom: the camera runs from 8% to 1600% (`MAX_ZOOM`, mirrored by `FOLLOW_MAX_ZOOM`).
   `Stage.tsx` lays the `.world` out at CSS zoom k, the settled camera zoom clamped
   to 1-16, and its transform carries only the camera's movement since (`scale(zoom / k)`).
@@ -1212,13 +1251,13 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
 - Live crop of a mounted frame (CHE-13040, `src/lib/mountViewportCrop.ts`, `useLiveClientCrop` in
   `NeutralMountFrame.tsx`, crop controller in `neutralMountBridge.ts`): a Compose mount that advertises `viewportCrop`
   is told, above 100.1%, to draw only the part of its frame on the stage plus an overhang (`host:setViewportCrop`, scale
-  never below the zoom up to 16, `baseWidth`/`baseHeight` = the frame), so it stays sharp and keeps playing with no server
-  tile (`allowZoomTile` is off while the live crop is on). The hook settles 30 ms after the last camera change (100 ms
+  never below the zoom up to 16, `baseWidth`/`baseHeight` = the frame), so it stays sharp and keeps playing. The hook settles 30 ms after the last camera change (100 ms
   at most during a pan, and a crop within 40% of the overhang from an edge goes out at once, 50 ms apart) and re-sends
   only past that guard or on a 6% scale move; the layout follows `appliedCrop`, which only the controller writes, and on a same-origin mount only in the mount animation frame that draws the posted crop (RC-52 hand-over: a message listener, a wrapped `requestAnimationFrame`, and canvas backing-store scale compensation + growth resize wait via `MutationObserver` on `<canvas>` so iframe CSS resizes never stretch or squish a mismatched backing buffer; `pendingCrop` sizes the iframe across both crops; a clear (`pendingClear`) gives the iframe the frame's size at once but keeps the old crop's place until a mount frame draws it on a canvas at the window size (or, for a mount that resizes and redraws in its resize callback as Compose does, until that canvas resize); `CROP_HANDOVER_MAX_MS` / `CROP_RESIZE_WAIT_MS` fallbacks), so the old picture never shows at the new crop's place or scale. While a crop is live the iframe keeps one size, `mountCropWindowSize(stage, dpr)`, which holds any crop of the stage (RC-249: Compose rebuilds its GPU context, every shader, on each window resize), when the 48 MP budget grants it: the budget charges each frame that window's backing (`cropWindow` in the frame state; null: a crop-sized window, as before), counts each mount's real canvas until its mount has drawn the resize (a grant waits for that, holding its room, and is retried on the canvas change), and narrows the other frames' windows to their crops when that makes room. A clear on a watched mount goes out from the release crop (`mountReleaseCrop`, the whole frame at 1x, in a frame-sized window): the window takes the frame's size once the mount drew it, and the clear follows once its canvas has that size (`RELEASE_MAX_MS` fallback), since the mount may draw the clear on its old canvas before it resizes it, and `Stage` writes the world's layout zoom in an insertion effect, before any layout effect can read layout between it and the iframes' counter-zoom (that read made Chromium fire a `resize` that changed nothing). The
   viewport clips, the wrapper carries `left`/`top`, the iframe `zoom` and `transform` (never `left`/`top` beside `zoom`),
   and under the wrapper sit the mount page's own background colour and the full-frame backdrop, so an edge a zoom out exposes before the mount draws shows the backdrop, or the page colour while none is loaded, never the bare canvas (RC-52). Constrained WebKit, a mount without `viewportCrop`, HTML vector
-  mounts and a refused crop keep the static tiles. Tests: `mountViewportCrop.test.ts`, `mountLiveCrop.test.tsx`, the
+  mounts and a refused crop draw no
+  sharper picture: nothing asks the server for a tile (RC-631). Tests: `mountViewportCrop.test.ts`, `mountLiveCrop.test.tsx`, the
   mounts-route cases in `neutralMountBrowser.browser.test.ts`, `mountRealComposeBrowser.browser.test.ts` (needs an upstream).
 - Following (`src/lib/follow.ts`, the loop in `Stage.tsx`, `FollowFrame.tsx`): every face in the
   presence stack is a toggle. A person is followed by their camera (`cameraToFollow`). An agent is
@@ -1228,7 +1267,8 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   follow outlives that (`followedAgent` keeps it named; the pill says it is idle) and ends only on a
   camera move of our own, Esc, the pill's ✕ or another canvas. Tests: `follow.test.ts`.
 - Mount export (RC-448): the server's renderer draws only a mount's stub, so every server render of a mount fails
-  (`server/mountRender.ts`; `allowBlankMount` for thumbnails alone). The browser exports it: `captureMount`
+  (`server/mountRender.ts`), thumbnails included (RC-631:
+  no server browser ever opens a mount, and a mount thumbnail is refused, so `FramePreview` shows its fallback). The browser exports it: `captureMount`
   (`src/lib/mountCapture.ts`) captures the live page, waking a resting one (`mountWake.ts` holds a live slot), else
   saves the picture at rest at its own scale and says so, else says why. Tests: `mountServerExport.test.ts`,
   `mountFrameExport.test.ts`, `mountExport.browser.test.ts`.
@@ -1238,6 +1278,11 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   the browser's encoder (`src/lib/imageEncode.ts`), disabled where it cannot write one. A PDF holding a live screen is
   refused before the download; mount rows show the keep-alive picture or "no picture yet". Tests: `bulkExport.test.ts`,
   `exportModal.test.tsx`, `mountExport.browser.test.ts`.
+- Mount layers on demand (RC-631): a mouse or pen resting 200 ms on a mount in Select, camera still, wakes its page
+  (`restOnMount` in `src/lib/mountWake.ts`; one hover wake per canvas), and a "Loading layers…" pill shows while the
+  page is wanted and has no tree yet. Once the canvas is idle, `src/lib/mountPrefetch.ts` adds `<link rel="prefetch">`
+  for each app's wasm on the open page, once per app and build, one app at a time, not with data saving on (Safari
+  ignores it). Tests: `mountHoverLoad.test.tsx`, `mountPrefetch.test.ts`.
 - Mount overview (RC-290, RC-301, `src/lib/frameCulling.ts`, `useCulledFrames.ts`, snapshots in `src/lib/mountKeepAlive.ts`):
   a mount at rest is a picture at every zoom, and `MAX_LIVE_MOUNTS` (2) is the one budget for live pages, whatever they are
   for: the focused frame (`selectedId`) first, then the nearest mounts with no picture yet, in turn, to have one taken,
@@ -1254,7 +1299,14 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   moving the culled set is not recomputed (`CAMERA_SETTLE_MS`) except that a zoom out still drops pages at once, and
   NeutralMountFrame no longer drops a culled-in page that slips 80 px off the stage: it pauses its playback
   (`host:setPlayback`, its last frame stays) until it is back, unless the person paused it, so a pan neither boots nor
-  drops live pages and off-stage ones cost no frames. Property edits previewed on a page outlive it (`src/lib/mountLiveEdits.ts`): the page that replaces a closed one is sent each applied `host:setProp` again once its tree shows the node; a reset, a Refresh, a new build or another URL starts clean, and modifier-stack changes are not kept. Tests: `mountLiveEdits.test.ts`, `frameCulling.test.ts`,
+  drops live pages and off-stage ones cost no frames. A page let go by its frame that advertises `setScreen` (and no
+  `session`) is kept off screen and paused (RC-447, `src/lib/mountPagePool.ts`), and the next frame of the same app,
+  branch and build (`?v=`) takes it (kept pages are dropped when a frame sees a new build or is Refreshed) and sends `host:setScreen` instead of booting, ready at the page's `mount:firstPaint`; a refusal, a
+  reload or 3 s of silence loads the frame's own URL. Kept pages count against the 2. A hosted app's page booted before
+  any read of its `meta.json` is not kept: nothing says which build it runs. Only
+  `Element.moveBefore` moves an iframe without reloading it, so browsers without it (Safari, WebKitGTK) boot a page per
+  frame as before (`mountWarmPageBrowser.browser.test.ts`).
+  Property edits previewed on a page outlive it (`src/lib/mountLiveEdits.ts`): the page that replaces a closed one is sent each applied `host:setProp` again once its tree shows the node; a reset, a Refresh, a new build or another URL starts clean, and modifier-stack changes are not kept. Tests: `mountLiveEdits.test.ts`, `frameCulling.test.ts`,
   `mountLiveBudgetBrowser.browser.test.ts` (paint sampled on every animation frame), `mountOverviewBrowser.browser.test.ts` (25 frames on the real canvas page), `mountOverviewRealBrowser.browser.test.ts` (real SA004
   Compose through `DOOP_RC290_MOUNT_UPSTREAM`), and `mountPerfRealBrowser.browser.test.ts` (`DOOP_RC290_PERF`: frame times,
   stalls and dropped frames for zoom and pan through 12%, 40%, 100% and 400% at 5/17/25 frames, cold and warm, as JSON
@@ -1999,6 +2051,15 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   a rotated-out key. Never filter on a sealed column; each write uses a fresh IV. better-auth seals
   social sign-in tokens itself (`account.encryptOAuthTokens`). Sync-key secrets, APNs tokens and
   MCP OAuth tokens stay plaintext (looked up by value). Tests: `secretBox.test.ts`.
+
+- Screen build trigger (RC-503, `server/screenBuilds.ts`): off unless `DOOP_SCREEN_BUILDS=true` and
+  `DOOP_BUILD_POLLER_KEY` (32+ characters) are both set; leave off until RC-549 is solved. A signed-in owner or
+  member picks a branch or same-repository pull request, the server asks GitHub for the commit, and a builder on
+  another machine polls `POST /api/service/screen-builds/next` and reports to `/:id`. Its key opens those two routes
+  only. The queue is in memory. The branch last picked on a canvas is then followed (RC-647): every
+  `DOOP_BUILD_WATCH_MS` (60 s) the server asks GitHub for its head and queues a new commit, or a branch moved back,
+  without a click. `github_connections.build_sha` keeps the last ended build, so a failed one is not retried, also
+  after a restart; only the canvas's newest connection is followed. Tests: `screenBuilds.test.ts`, `screenBuilds.server.test.ts`.
 
 - Reading a failed auth call (`src/lib/authError.ts`): only our own API sends a string
   `error.code`, so `authErrorCode` is what `AuthPage.tsx` matches on and `authErrorMessage`

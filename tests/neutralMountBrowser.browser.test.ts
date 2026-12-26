@@ -493,10 +493,14 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.click('[data-testid="mount-source-editor"]')
     await page.keyboard.press('End')
     await page.keyboard.type(' edited')
+    /* the edit applies as it is typed, with no click */
+    await expect
+      .poll(() => mountDoc(() => (window as unknown as { lastApply?: { content: string } }).lastApply?.content ?? ''))
+      .toContain(' edited')
     await page.waitForFunction(
-      () => document.querySelector('[data-testid="mount-source-status"]')?.textContent === 'Unsent edits',
+      () => document.querySelector('[data-testid="mount-source-status"]')?.getAttribute('data-status') === 'applied',
     )
-    /* switching selection and back keeps the unsent edit */
+    /* switching selection and back shows the applied edit */
     await page.mouse.click(box.x + 60, box.y + 140)
     await page.waitForFunction(() => window.mountHarness.state().mount?.selectedId === 'cta')
     await page.mouse.click(box.x + 60, box.y + 45)
@@ -505,10 +509,6 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     expect(
       await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value),
     ).toContain(' edited')
-    await page.click('[data-testid="mount-source-apply"]')
-    await page.waitForFunction(
-      () => document.querySelector('[data-testid="mount-source-status"]')?.getAttribute('data-status') === 'applied',
-    )
     const sent = await mountDoc(
       () =>
         (window as unknown as { lastApply: { type: string; filePath: string; content: string; baseSha256: string } })
@@ -521,7 +521,6 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     /* a failing apply shows the error and keeps the edit */
     await page.click('[data-testid="mount-source-editor"]')
     await page.keyboard.type('FAIL')
-    await page.click('[data-testid="mount-source-apply"]')
     await page.waitForFunction(
       () => document.querySelector('[data-testid="mount-source-status"]')?.getAttribute('data-status') === 'error',
     )
@@ -777,7 +776,8 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
 /* A mount URL that is not a `.html` file: the shape of a real Compose mount (`/api/mounts/<app>/?screen=<key>`), which
    is what `isHtmlVectorMount` and `parseStaticMountTarget` take for a screen with a server backdrop and deep-zoom
    tiles. The Chromium rig serves only files, so the page intercepts that route: the document is the built mount
-   fixture, and the tile and snapshot requests get a counted 1x1 PNG. */
+   fixture, and the snapshot request gets a counted 1x1 PNG. Tile
+   requests are counted too: there must be none (RC-631). */
 describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mount/v1)', { timeout: 60_000 }, () => {
   const MOUNT_ROUTE = '/api/mounts/fixture/'
   const MOUNT_URL = `${MOUNT_ROUTE}?screen=Home`
@@ -871,16 +871,11 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
     expect(served.snapshots.length).toBeGreaterThan(0)
   })
 
-  it('without viewportCrop, 334% falls back to server tiles and posts no crop (today)', async () => {
+  it('without viewportCrop, 334% asks the server for no tile and posts no crop', async () => {
     await openMount()
     await page.evaluate(() => window.mountHarness.setZoom(3.34))
-    /* the 100% load already asked for a scale=4 tile; only the zoomed one (scale=12 from 250% to 400%) proves the
-       fallback ran at 334% */
-    const zoomedTile = () =>
-      served.tiles.find((search) => search.includes('screen=Home') && search.includes('scale=12'))
-    const deadline = Date.now() + 10_000
-    while (!zoomedTile() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50))
-    expect(zoomedTile(), `tiles asked for: ${served.tiles.join(' | ')}`).toBeDefined()
+    await new Promise((r) => setTimeout(r, 500))
+    expect(served.tiles).toEqual([])
     expect(await mountDoc(() => (window as unknown as { cropLog: unknown[] }).cropLog)).toEqual([])
   })
 

@@ -29,6 +29,6 @@ it('the candidate keeps every migration the C00 ledger has applied (C-8.3)', asy
     candidateMigrations: (await inventory(dir)).migrations,
   })
   expect(r).toMatchObject({ ok: true })
-  /* 0046-0054 came in with the 0.14 merge, 0055-0065 (upstream 0049-0059, renumbered) with 0.15.0, 0066 is the G3 attestation + Multica task id, 0067 is canvases.project_id (CHE-6624), 0068 is the lifecycle UI schema (CHE-9389), 0069 is comment_events.actor_kind (CHE-9326), 0070 is the frame lock columns (CHE-8992), 0071 is the frame_pins tables (CHE-7062), 0072 is the ledger_landings receipt table (CHE-9675), 0073 is comments.source_ref, 0074 is the page_authors ledger (CHE-7082), 0075 is comments.annotation (CHE-12867), 0076-0081 are upstream v0.16.0 0060-0065, renumbered (RC-266), 0082 is upstream v0.17.0 0066 agent_webhooks, renumbered (RC-346), 0083 is the github_logins table (RC-459) */
-  expect(r.newMigrations).toHaveLength(38)
+  /* 0046-0054 came in with the 0.14 merge, 0055-0065 (upstream 0049-0059, renumbered) with 0.15.0, 0066 is the G3 attestation + Multica task id, 0067 is canvases.project_id (CHE-6624), 0068 is the lifecycle UI schema (CHE-9389), 0069 is comment_events.actor_kind (CHE-9326), 0070 is the frame lock columns (CHE-8992), 0071 is the frame_pins tables (CHE-7062), 0072 is the ledger_landings receipt table (CHE-9675), 0073 is comments.source_ref, 0074 is the page_authors ledger (CHE-7082), 0075 is comments.annotation (CHE-12867), 0076-0081 are upstream v0.16.0 0060-0065, renumbered (RC-266), 0082 is upstream v0.17.0 0066 agent_webhooks, renumbered (RC-346), 0083 is the github_logins table (RC-459), 0084 is the followed screen-build branch (RC-647) */
+  expect(r.newMigrations).toHaveLength(39)
 })

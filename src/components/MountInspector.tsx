@@ -10,9 +10,14 @@ import {
   type ReactNode,
 } from 'react'
 import { mountDraftKey, mountSourceKey, useMountDrafts } from '../lib/mountDrafts'
-import { applyFormattedSource, useFormattedSource } from '../lib/mountFormat'
+import { useFormattedSource } from '../lib/mountFormat'
+import { cancelSourceApply, leaveSourceEditor } from '../lib/mountLiveApply'
 import { restoreMountInspectorScroll, saveMountInspectorScroll, syncCodeScroll } from '../lib/mountInspectorView'
 import {
+  applyMountSource,
+  discardMountSource,
+  holdMountSource,
+  queueMountSource,
   findMountNode,
   isOwnershipRefusal,
   mountEditRefusal,
@@ -45,6 +50,7 @@ import { LayerKindIcon } from './LayerKindIcon'
 import { MountComponentDrillIn } from './MountComponents'
 import { MountStackRow } from './MountStackRow'
 import { popOutMountComponent } from '../lib/mountComponents'
+import { MountLibrary, MountUnwiredBanner } from './MountLibrary'
 import { PanelBody, PanelClose, PanelHeader, PanelTab, PanelTabPanel, PanelTabs, PanelTabsRoot } from './ui/panel'
 import { Input } from './ui/input'
 import { NumberField, PropertyScrubContext, SelectField } from './ui/property-field'
@@ -499,6 +505,10 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   const status = useStore((s) => s.mountFrames[frameId]?.sourceStatus ?? 'idle')
   const message = useStore((s) => s.mountFrames[frameId]?.sourceMessage ?? null)
   const diff = useStore((s) => s.mountFrames[frameId]?.sourceDiff ?? null)
+  /* RC-199: a view-only visitor reads the code; only an editor may draft or apply it */
+  const viewOnly = useStore((s) => !canEditOpenCanvas(s))
+  const liveFile = useStore((s) => s.mountFrames[frameId]?.sourceLive ?? null)
+  const composing = useRef(false)
   const draft = useMountDrafts((s) => (source ? s.sources[mountSourceKey(frameId, source.filePath)] : undefined))
   const area = useRef<HTMLTextAreaElement>(null)
   const gutterInner = useRef<HTMLDivElement>(null)
@@ -527,21 +537,27 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
     setSeenScope(caretScope)
     setCursor(null)
   }
-  const [collapsedDiff, setCollapsedDiff] = useState<string | null>(null)
-  const [confirmReset, setConfirmReset] = useState(false)
+  /* stays shut while live edits bring one diff after another */
+  const [diffShut, setDiffShut] = useState(false)
+  /* the file and digest the open Reset confirmation is about; Confirm acts only while both still match and the visitor can edit */
+  const [confirmReset, setConfirmReset] = useState<{ filePath: string; sha256: string } | null>(null)
   const cursorLine = cursor?.key === anchorKey ? cursor.line : null
-  const diffOpen = diff !== null && collapsedDiff !== diff
+  const diffOpen = diff !== null && !diffShut
 
   useEffect(() => {
     if (!source) requestMountSource(frameId, selectedId ? { nodeId: selectedId } : {})
   }, [frameId, selectedId, source])
 
   useEffect(() => {
-    if (line && area.current) {
+    /* not under the person's caret: a live apply brings the range back while they type */
+    if (line && area.current && document.activeElement !== area.current) {
       area.current.scrollTop = Math.max(0, (line - 3) * CODE_LINE_HEIGHT)
       syncCodeLayers(area.current, gutterInner.current, highlightTrack.current, codeLayer.current)
     }
   }, [line, source?.filePath])
+
+  /* another file or frame: nothing typed in the one left behind is sent later by itself */
+  useEffect(() => () => leaveSourceEditor(frameId), [frameId, source?.filePath])
 
   /* a syntax layer that mounts after a scroll starts where the textarea already is */
   useEffect(() => {
@@ -558,6 +574,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   }
 
   const dirty = draft !== undefined && draft !== source.content
+  const locked = source.readOnly || viewOnly
   const lineCount = Math.max(1, shown.split('\n').length)
   const clamp = (n: number) => Math.min(Math.max(1, n), lineCount)
   /* an unsent edit moves lines, so the mapped call would point at other text: show the caret's line only */
@@ -662,22 +679,29 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
             data-syntax={tokens ? 'kotlin' : 'plain'}
             spellCheck={false}
             wrap="off"
-            readOnly={source.readOnly}
+            readOnly={locked}
             value={shown}
             onChange={(e) => {
-              const { setSourceDraft, clearSourceDraft } = useMountDrafts.getState()
-              /* back to what is shown is no draft, so nothing reads as unsent */
-              if (e.target.value === source.content) clearSourceDraft(frameId, source.filePath)
-              else setSourceDraft(frameId, source.filePath, e.target.value)
+              useMountDrafts.getState().setSourceDraft(frameId, source.filePath, e.target.value, source)
+              setConfirmReset(null)
               syncCursor(e.currentTarget)
+              if (!composing.current) queueMountSource(frameId)
+            }}
+            onCompositionStart={() => {
+              composing.current = true
+              holdMountSource(frameId)
+            }}
+            onCompositionEnd={() => {
+              composing.current = false
+              queueMountSource(frameId)
             }}
             onClick={(e) => syncCursor(e.currentTarget)}
             onKeyUp={(e) => syncCursor(e.currentTarget)}
             onSelect={(e) => syncCursor(e.currentTarget)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape') {
+              if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
                 e.stopPropagation()
-                useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
+                discardMountSource(frameId)
               }
             }}
             onScroll={(e) =>
@@ -692,21 +716,32 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
         </div>
       </div>
       <div className="mt-1.5 flex items-center gap-1.5">
-        <Button
-          data-testid="mount-source-apply"
-          variant="brand"
-          size="pill"
-          disabled={source.readOnly || !dirty || status === 'applying'}
-          onClick={() => void applyFormattedSource(frameId)}
-        >
-          Apply
-        </Button>
+        {/* typed edits send themselves: this is for a draft nobody typed here, or a retry. A view-only visitor sees it off (RC-199) */}
+        {!source.readOnly &&
+          (viewOnly || (dirty && status !== 'applying' && (status === 'error' || liveFile !== source.filePath))) && (
+            <Button
+              data-testid="mount-source-apply"
+              variant="brand"
+              size="pill"
+              disabled={viewOnly}
+              onClick={() => {
+                setConfirmReset(null)
+                applyMountSource(frameId, shown)
+              }}
+            >
+              Apply
+            </Button>
+          )}
         <Button
           data-testid="mount-source-reset"
           variant="bare"
           size="pill"
-          disabled={source.readOnly || status === 'applying' || (!dirty && !source.modified && status !== 'applied')}
-          onClick={() => setConfirmReset(true)}
+          disabled={locked || status === 'applying' || (!dirty && !source.modified && status !== 'applied')}
+          onClick={() => {
+            /* a send still waiting would change the digest under the confirmation, which then resets nothing */
+            cancelSourceApply(frameId)
+            setConfirmReset({ filePath: source.filePath, sha256: source.sha256 })
+          }}
         >
           Reset
         </Button>
@@ -718,18 +753,20 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
         >
           {source.readOnly
             ? 'Read-only'
-            : status === 'applying'
-              ? 'Applying…'
-              : status === 'error'
-                ? (message ?? 'Could not apply')
-                : status === 'applied' && !dirty
-                  ? 'Applied'
-                  : dirty
-                    ? 'Unsent edits'
-                    : ''}
+            : viewOnly
+              ? 'View only'
+              : status === 'applying'
+                ? 'Applying…'
+                : status === 'error'
+                  ? (message ?? 'Could not apply')
+                  : status === 'applied' && !dirty
+                    ? 'Applied'
+                    : dirty
+                      ? 'Unsent edits'
+                      : ''}
         </span>
       </div>
-      {confirmReset && (
+      {confirmReset && !locked && (
         <div
           role="alertdialog"
           aria-label="Reset code to original?"
@@ -741,13 +778,22 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
             variant="brand"
             size="pill"
             onClick={() => {
-              if (!sendToMount(frameId, { type: 'host:reset', filePath: source.filePath })) return
-              useStore.getState().patchMountFrame(frameId, { ready: false })
-              useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
-              useStore
-                .getState()
-                .patchMountFrame(frameId, { sourceStatus: 'idle', sourceMessage: null, sourceDiff: null, source: null })
-              setConfirmReset(false)
+              setConfirmReset(null)
+              const store = useStore.getState()
+              const now = store.mountFrames[frameId]?.source
+              /* edit access or the open file may have changed under the open confirmation: then it resets nothing */
+              if (!canEditOpenCanvas(store) || now?.readOnly !== false) return
+              if (now.filePath !== confirmReset.filePath || now.sha256 !== confirmReset.sha256) return
+              if (!sendToMount(frameId, { type: 'host:reset', filePath: now.filePath })) return
+              /* the mount stays ready: dropping the source asks it for the file again (a mount that reloads instead
+                 announces itself and is asked again then), and its session, live edits and capabilities are kept */
+              useMountDrafts.getState().clearSourceDraft(frameId, now.filePath)
+              store.patchMountFrame(frameId, {
+                sourceStatus: 'idle',
+                sourceMessage: null,
+                sourceDiff: null,
+                source: null,
+              })
             }}
           >
             Confirm reset
@@ -756,7 +802,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
             data-testid="mount-source-reset-cancel"
             variant="bare"
             size="pill"
-            onClick={() => setConfirmReset(false)}
+            onClick={() => setConfirmReset(null)}
           >
             Cancel
           </Button>
@@ -769,7 +815,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
             size="inline"
             data-testid="mount-source-diff-toggle"
             aria-expanded={diffOpen}
-            onClick={() => setCollapsedDiff((prev) => (prev === diff ? null : diff))}
+            onClick={() => setDiffShut((shut) => !shut)}
             className="flex w-full items-center justify-between px-2 py-1 text-left text-caption font-medium text-ink-soft hover:text-ink"
           >
             <span>Diff</span>
@@ -1532,6 +1578,7 @@ export function MountInspector({
           </div>
         </div>
         <MountComponentDrillIn frameId={frameId} />
+        <MountUnwiredBanner frameId={frameId} nodeId={nodeId} />
         <PanelTabPanel value="design">
           <MountScrollScope scrollKey={`${frameId}:${nodeId}|design`} targetSelector='[data-slot="panel-body"]'>
             <PanelBody>
@@ -1557,6 +1604,7 @@ export function MountInspector({
             </PanelBody>
           </MountScrollScope>
         </PanelTabPanel>
+        <MountLibrary frameId={frameId} />
       </PanelTabsRoot>
     </div>
   )

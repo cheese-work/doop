@@ -5,13 +5,16 @@ import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
 import { SourceRefSchema } from '../shared/comments.ts'
 import { DEFAULT_COMPILE_TOOL_NAME, extraCompileToolNames, registerMountCompileTool } from './mountCompile.ts'
 import { registerMountFormatTool } from './mountFormat.ts'
+import { registerMountSwitchTool } from './mountSwitchTool.ts'
+import { mountNames, otherMountBranch } from '../shared/mountSwitch.ts'
+import { frameSource, withPageSources, withRepositories } from './mountSource.ts'
 import { fetchMountedApps, MOUNT_FRAME_DEFAULT_SIZE, mountFrameFromInput, verifyMountPublished } from './mountFrames.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { db } from './db/index.ts'
 import * as authSchema from './db/auth-schema.ts'
-import { ARCHIVE_PAGE_ID, canvasPages, defaultWritePageId, MAX_CANVAS_NAME } from '../shared/pages.ts'
+import { ARCHIVE_PAGE_ID, canvasPages, defaultWritePageId, MAX_CANVAS_NAME, pageFrames } from '../shared/pages.ts'
 import { normalizePageBackground } from '../shared/pageBackground.ts'
 import { MULTICA_TASK_HEADER, parseMulticaTaskId } from '../shared/pageIssue.ts'
 import { attestPage } from './designAttestations.ts'
@@ -729,7 +732,7 @@ export function buildMcpServer(
       title: 'Get a canvas and its frames',
       _meta: previewMeta('Reading the canvas…', 'Canvas loaded'),
       description:
-        "Get a canvas: its name, its pages (id, name, prototype start frame) and its frames with pageId, position, size, approvalStatus and human approval attribution (not the HTML — use get_frame for that). Pass page_id to see one page's frames only; filter approval_status to ready_for_dev to find screens approved for implementation. Use this to see the current layout before adding or editing frames. Pass your agent_name so the result can tell you when human feedback is waiting (claim it with get_feedback).",
+        "Get a canvas: its name, its pages (id, name, prototype start frame) and its frames with pageId, position, size, approvalStatus and human approval attribution (not the HTML — use get_frame for that). Pass page_id to see one page's frames only; filter approval_status to ready_for_dev to find screens approved for implementation. Use this to see the current layout before adding or editing frames. A page that shows mounted app screens has a `source` list: the repository, branch and commit behind them (get_guide imported-frames). Pass your agent_name so the result can tell you when human feedback is waiting (claim it with get_feedback).",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -743,8 +746,9 @@ export function buildMcpServer(
       const overview = await canvasOverview(c, { page_id, approval_status }, 'mcp')
       if (!overview.ok) return err(overview.error)
       arrive(canvas_id, agent_name)
+      const data = { ...overview.data, pages: await withPageSources(ownerId, c, canvasPages(c)) }
       return withPreview(
-        withFeedbackNotice(text(overview.data), canvas_id, agent_name ? actorFrom(agent_name) : undefined),
+        withFeedbackNotice(text(data), canvas_id, agent_name ? actorFrom(agent_name) : undefined),
         canvas_id,
         overview.shown,
       )
@@ -1641,7 +1645,7 @@ export function buildMcpServer(
           startedAt,
           signal: extra.signal,
         })
-        capture(ownerId ?? agent_name, 'frame_lint_run', frameLintRunProperties(assembled.result))
+        capture(ownerId ?? 'ownerless-agent', 'frame_lint_run', frameLintRunProperties(assembled.result))
         return text(assembled.text)
       } catch (e) {
         if (e instanceof FrameLintInputError) return err(e.message)
@@ -1792,7 +1796,7 @@ export function buildMcpServer(
     {
       title: 'Get a frame and its HTML',
       description:
-        'Get a frame including its HTML. Component instances come back as <doop-use> (see the Components section of the guide), and `instances` lists each with its id, props and overridden parts. Write them back the same way.',
+        'Get a frame including its HTML. Component instances come back as <doop-use> (see the Components section of the guide), and `instances` lists each with its id, props and overridden parts. Write them back the same way. A mounted app screen also has `source`: repository, branch, commit, screen, file and line (get_guide imported-frames).',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         frame_id: z.string(),
@@ -1809,9 +1813,11 @@ export function buildMcpServer(
       arrive(f.canvasId, agent_name)
       const images = (await imagesForFrames([f.id])).get(f.id)
       const instances = f.html.includes(DOOP_ATTR.instance) ? instancesIn(f) : []
+      const source = await frameSource(ownerId, f)
       return withFeedbackNotice(
         text({
           ...frameSummary(f, images),
+          ...(source && { source }),
           /* the full form is the document as rendered: the canvas's component stylesheets
              and token values composed in (server/frameCompose.ts) */
           html: expand_components ? composedHtml(f.canvasId, f.html) : compactFrameHtml(f),
@@ -2157,7 +2163,7 @@ export function buildMcpServer(
         const image = await imageGen.generateImage(ownerId, { prompt, aspect, quality })
         const asset = await assets.createAsset(image.buf, { canvasId: canvas_id, ownerId, uploadedBy: agent_name })
         const url = `${env.BETTER_AUTH_URL}/a/${asset.id}.${asset.ext}`
-        capture(ownerId ?? agent_name, 'image_generated', {
+        capture(ownerId ?? 'ownerless-agent', 'image_generated', {
           canvas_id,
           aspect,
           quality,
@@ -2301,12 +2307,21 @@ export function buildMcpServer(
     registerMountCompileTool(server, { err, text }, { name })
   registerMountFormatTool(server, { err, text })
 
+  registerMountSwitchTool(server, {
+    err,
+    text,
+    canvasForEdit: (id) => canvasFor(id, 'edit'),
+    noCanvas,
+    defaultPageId: defaultWritePageId,
+    actorFrom,
+  })
+
   server.registerTool(
     'list_mounted_apps',
     {
       title: 'List mounted apps',
       description:
-        "List the app branches published on this server's mount host, as { app, branch, mountUrl, updatedAt, screens }, where screens are the screen names registered in that build (pass one as `screen` to upsert_mount_frame; [] when the host did not say). Pass a mountUrl to upsert_mount_frame to put that screen on a canvas. Fails closed: with no mount host configured (MOUNT_UPSTREAM_URL), or one that cannot be reached, this is an error, not an empty list.",
+        "List the app branches published on this server's mount host, as { app, branch, mountUrl, updatedAt, screens, repository, branchName }: branch is the mount's folder, repository and branchName are the GitHub repository and real branch behind it (unknown when this account has no connected repository holding the built commit), where screens are the screen names registered in that build (pass one as `screen` to upsert_mount_frame; [] when the host did not say). Pass a mountUrl to upsert_mount_frame to put that screen on a canvas. Fails closed: with no mount host configured (MOUNT_UPSTREAM_URL), or one that cannot be reached, this is an error, not an empty list.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       inputSchema: {},
     },
@@ -2318,7 +2333,7 @@ export function buildMcpServer(
       if (result.kind === 'unavailable') return err(result.message)
       return text({
         ok: true,
-        apps: result.apps,
+        apps: await withRepositories(ownerId, result.apps),
         ...(result.apps.length === 0
           ? { note: 'Nothing is published on the mount host yet: push a design branch and wait for it to build.' }
           : {}),
@@ -2345,10 +2360,27 @@ export function buildMcpServer(
         height: z.number().positive().optional().describe('Default 844'),
         x: z.number().optional(),
         y: z.number().optional(),
+        allowSecondBranch: z
+          .boolean()
+          .optional()
+          .describe('Add this branch beside another branch of the same app already on the page'),
         agent_name: agentName.optional(),
       },
     },
-    async ({ canvasId, pageId, frameId, title, mountUrl, screen, width, height, x, y, agent_name }) => {
+    async ({
+      canvasId,
+      pageId,
+      frameId,
+      title,
+      mountUrl,
+      screen,
+      width,
+      height,
+      x,
+      y,
+      allowSecondBranch,
+      agent_name,
+    }) => {
       const canvas = canvasFor(canvasId, 'edit')
       if (!canvas) return noCanvas(canvasId)
       const built = mountFrameFromInput({ mountUrl, screen })
@@ -2364,6 +2396,15 @@ export function buildMcpServer(
       if (frameId === undefined) {
         const targetPageId = pageId ?? defaultWritePageId(canvas)
         if (!targetPageId) return err(NO_OPEN_PAGE)
+        const names = mountNames(built.mountUrl)
+        if (names && !allowSecondBranch) {
+          await store.loadPages(canvasId, [targetPageId])
+          const shown = otherMountBranch(pageFrames(canvas, targetPageId), names.app, names.branch)
+          if (shown)
+            return err(
+              `this page already shows ${names.app} / ${shown}, so no frame was added. Call switch_mount_branch to move those screens to ${names.branch} in place, or pass allowSecondBranch: true to compare both side by side.`,
+            )
+        }
         try {
           frame = actions.createFrame(
             canvasId,

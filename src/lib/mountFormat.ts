@@ -1,19 +1,33 @@
 /**
  * The Code tab's Kotlin laid out as Android Studio's Reformat Code would (RC-524). The mount host formats
- * (`POST /api/mounts/format`); only the view changes until Apply, which writes the changed statements alone
- * into the original file.
+ * (`POST /api/mounts/format`); showing that changes nothing. A draft typed over the formatted view is written as the
+ * original file plus the changed statements alone.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo } from 'react'
+import { create } from 'zustand'
 import { isKotlinLanguage } from '../../shared/kotlinSyntax'
 import { mapLines, sameCode, spliceFormatted } from '../../shared/kotlinSplice'
 import { mountAppSlug } from './mountBuild'
-import { mountSourceKey, useMountDrafts } from './mountDrafts'
-import { applyMountSource, type MountSource } from './neutralMountBridge'
+import type { MountSource } from './neutralMountBridge'
 import { useStore } from './store'
 
 const FORMAT_TIMEOUT_MS = 30_000
 const MAX_CACHED = 20
-const cache = new Map<string, Promise<string | null>>()
+const asking = new Map<string, Promise<string | null>>()
+/** file text → how the Code tab shows it */
+const useViews = create<{ views: Record<string, string> }>(() => ({ views: {} }))
+
+const viewKey = (app: string, path: string, content: string) => JSON.stringify([app, path, content])
+
+/** The first view of a text stays: what a person is reading or typing in does not move under them. */
+function remember(key: string, view: string): string {
+  const { views } = useViews.getState()
+  const known = views[key]
+  if (known !== undefined) return known
+  const kept = Object.entries(views).slice(1 - MAX_CACHED)
+  useViews.setState({ views: Object.fromEntries([...kept, [key, view]]) })
+  return view
+}
 
 /** The hosted app whose host can format this file, or null: another kind of mount, or not Kotlin. */
 function formatterApp(frameId: string, language: string, filePath: string): string | null {
@@ -40,85 +54,65 @@ async function requestFormat(app: string, path: string, content: string): Promis
 
 /** `content` formatted, or null when nothing can format it (invalid code included). Failures are asked again. */
 function formatKotlin(app: string, path: string, content: string): Promise<string | null> {
-  const key = JSON.stringify([app, path, content])
-  let answer = cache.get(key)
+  const key = viewKey(app, path, content)
+  const known = useViews.getState().views[key]
+  if (known !== undefined) return Promise.resolve(known)
+  let answer = asking.get(key)
   if (!answer) {
-    answer = requestFormat(app, path, content)
-    cache.set(key, answer)
-    if (cache.size > MAX_CACHED) cache.delete(cache.keys().next().value!)
-    void answer.then((formatted) => formatted ?? cache.delete(key))
+    answer = requestFormat(app, path, content).then((formatted) => {
+      asking.delete(key)
+      return formatted === null ? null : remember(key, formatted)
+    })
+    asking.set(key, answer)
   }
   return answer
 }
 
 /** `source` as the Code tab shows it: formatted once the mount host has answered, the file itself until then. */
 export function useFormattedSource(frameId: string, source: MountSource | null): MountSource | null {
-  const [done, setDone] = useState<{ of: string; content: string } | null>(null)
-  const original = source?.content
+  const content = source?.content
   const filePath = source?.filePath
-  const language = source?.language
+  const app = source ? formatterApp(frameId, source.language, source.filePath) : null
+  const view = useViews((s) =>
+    app && filePath !== undefined && content !== undefined ? s.views[viewKey(app, filePath, content)] : undefined,
+  )
   useEffect(() => {
-    if (original === undefined || filePath === undefined || language === undefined) return
-    const app = formatterApp(frameId, language, filePath)
-    if (!app) return
-    let stale = false
-    void formatKotlin(app, filePath, original).then((content) => {
-      if (!stale && content !== null) setDone({ of: original, content })
-    })
-    return () => {
-      stale = true
-    }
-  }, [frameId, original, filePath, language])
+    if (app && filePath !== undefined && content !== undefined) void formatKotlin(app, filePath, content)
+  }, [app, filePath, content])
 
   return useMemo(() => {
-    if (!source || done?.of !== source.content || done.content === source.content) return source
-    const lines = (first: number, last: number) => mapLines(source.content, done.content, first, last)
+    if (!source || view === undefined || view === source.content) return source
+    const lines = (first: number, last: number) => mapLines(source.content, view, first, last)
     const range = source.highlightRange
     const [startLine, endLine] = range ? lines(range.startLine, range.endLine) : [0, 0]
     return {
       ...source,
-      content: done.content,
+      content: view,
       highlightLine: source.highlightLine === null ? null : lines(source.highlightLine, source.highlightLine)[0],
       highlightRange: range && { ...range, startLine, endLine },
     }
-  }, [source, done])
+  }, [source, view])
 }
 
 /**
- * Apply the draft. Over a formatted view, only the statements edited there go into the file, formatted; the rest of
- * it stays byte for byte. With no formatter the draft is sent as typed.
+ * The file that `draft`, typed over `source`, stands for: only the statements changed in the draft go in, formatted,
+ * and the rest stays byte for byte. `view` is what the draft was typed over. Null when no host formats this file, so
+ * the draft goes as typed; with a host that cannot answer it goes as typed too.
  */
-export async function applyFormattedSource(frameId: string): Promise<void> {
-  const source = useStore.getState().mountFrames[frameId]?.source
-  if (!source || source.readOnly) return
-  const { filePath, language, content, sha256 } = source
-  const key = mountSourceKey(frameId, filePath)
-  const draft = useMountDrafts.getState().sources[key]
-  if (draft === undefined) return
+export function draftAsFile(
+  frameId: string,
+  { language, filePath, content }: MountSource,
+  draft: string,
+): Promise<{ file: string; view: string }> | null {
   const app = formatterApp(frameId, language, filePath)
-  if (!app) {
-    applyMountSource(frameId, draft)
-    return
-  }
-
-  const patch = useStore.getState().patchMountFrame
-  patch(frameId, { sourceStatus: 'applying', sourceMessage: null, sourceDiff: null })
-  const [view, formatted] = await Promise.all([
-    formatKotlin(app, filePath, content),
-    formatKotlin(app, filePath, draft),
-  ])
-  /* the file or the draft moved on while the host was formatting: send nothing */
-  const now = useStore.getState().mountFrames[frameId]?.source
-  if (now?.filePath !== filePath || now.sha256 !== sha256 || useMountDrafts.getState().sources[key] !== draft) {
-    patch(frameId, { sourceStatus: 'idle' })
-    return
-  }
-  const next = view === null ? draft : spliceFormatted(content, draft, formatted ?? draft)
-  if (next === content) {
-    useMountDrafts.getState().clearSourceDraft(frameId, filePath)
-    patch(frameId, { sourceStatus: 'idle' })
-    return
-  }
-  useMountDrafts.getState().setSourceDraft(frameId, filePath, next)
-  applyMountSource(frameId, next)
+  if (!app) return null
+  return Promise.all([formatKotlin(app, filePath, content), formatKotlin(app, filePath, draft)]).then(
+    ([view, formatted]) => {
+      if (view === null) return { file: draft, view: content }
+      const file = spliceFormatted(content, draft, formatted ?? draft)
+      /* once the mount holds `file`, the editor goes on showing the draft, so nothing moves under the caret */
+      if (file !== content) remember(viewKey(app, filePath, file), draft)
+      return { file, view }
+    },
+  )
 }

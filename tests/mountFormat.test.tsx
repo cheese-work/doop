@@ -15,7 +15,8 @@ import {
 import { useStore } from '../src/lib/store'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-/* RC-524: the Code tab shows Kotlin formatted by the mount host; Apply writes changed statements alone. */
+/* RC-524: the Code tab shows Kotlin formatted by the mount host; what is typed over it applies itself
+ * (RC-436) as changed statements alone. */
 const ORIGINAL = 'fun A() {\n    Text(title, color = red)\n    Box(  Modifier )\n}\n'
 const FORMATTED = 'fun A() {\n    Text(\n        title,\n        color = red,\n    )\n    Box(Modifier)\n}\n'
 
@@ -32,13 +33,17 @@ describe('Kotlin formatted in the Code tab', () => {
   let up = true
   let files = 0
   const post = vi.fn()
+  /* a test sets this to keep the host from answering until it says so */
+  let gate: Promise<void> | null = null
 
   beforeEach(() => {
     asked = []
     up = true
+    gate = null
     vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
       const body = JSON.parse(init.body as string) as (typeof asked)[number]
       asked.push(body)
+      await gate
       return up ? Response.json({ ok: true, content: fakeFormat(body.content) }) : Response.json({}, { status: 503 })
     })
     resetMountBridgeForTests()
@@ -88,15 +93,23 @@ describe('Kotlin formatted in the Code tab', () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor(), value)
       editor().dispatchEvent(new Event('input', { bubbles: true }))
     })
-  const apply = () =>
+  const click = () =>
     act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="mount-source-apply"]')!.click()
     })
-  const written = () =>
+  /* past the pause after which typing applies itself */
+  const pause = () => act(() => new Promise<void>((done) => setTimeout(done, 200)))
+  const messages = () =>
     post.mock.calls
-      .map((c) => c[0] as { type: string; content?: string })
+      .map((c) => c[0] as { type: string; reqId: string; content: string; baseSha256: string })
       .filter((m) => m.type === 'host:applySource')
-      .map((m) => m.content)
+  const written = () => messages().map((m) => m.content)
+  const confirm = (filePath: string, sha256: string) =>
+    act(async () =>
+      applyMountMessage('f1', { type: 'mount:sourceApplied', reqId: messages().at(-1)!.reqId, filePath, sha256 }),
+    )
+  const BLUE = FORMATTED.replace('color = red', 'color = blue')
+  const BLUE_FILE = 'fun A() {\n    Text(\n        title,\n        color = blue,\n    )\n    Box(  Modifier )\n}\n'
 
   it('shows the file formatted, with the highlighted line where the call moved to', async () => {
     const path = await open()
@@ -105,20 +118,74 @@ describe('Kotlin formatted in the Code tab', () => {
     expect(container.querySelector('[data-testid="mount-source-highlight"]')?.getAttribute('data-line')).toBe('6')
   })
 
-  it('writes the edited statement formatted and leaves every other byte', async () => {
+  it('showing the file formatted is no draft and sends nothing', async () => {
     await open()
-    await type(FORMATTED.replace('color = red', 'color = blue'))
-    await apply()
-    expect(written()).toEqual([
-      'fun A() {\n    Text(\n        title,\n        color = blue,\n    )\n    Box(  Modifier )\n}\n',
-    ])
+    await pause()
+    expect(useMountDrafts.getState().sources).toEqual({})
+    expect(written()).toEqual([])
+    expect(container.querySelector('[data-testid="mount-source-apply"]')).toBeNull()
+  })
+
+  it('applies a typed edit as the changed statement alone, and the editor text does not move', async () => {
+    const path = await open()
+    await type(BLUE)
+    await pause()
+    expect(written()).toEqual([BLUE_FILE])
+    await confirm(path, 'sha-1')
+    expect(useStore.getState().mountFrames.f1?.source?.content).toBe(BLUE_FILE)
+    expect(editor().value).toBe(BLUE)
+    expect(useMountDrafts.getState().sources).toEqual({})
+
+    /* the next edit goes on top of those bytes */
+    await type(BLUE.replace('color = blue', 'color = green'))
+    await pause()
+    expect(messages().at(-1)).toMatchObject({
+      content: BLUE_FILE.replace('color = blue', 'color = green'),
+      baseSha256: 'sha-1',
+    })
+  })
+
+  it('a draft typed on another digest waits for Apply, which writes the changed statement alone', async () => {
+    const path = `ui/Screen${files + 1}.kt`
+    useMountDrafts.getState().setSourceDraft('f1', path, BLUE, { content: FORMATTED, sha256: 'sha-old' })
+    await open()
+    await pause()
+    expect(written()).toEqual([])
+    await click()
+    expect(written()).toEqual([BLUE_FILE])
   })
 
   it('typing back to what is shown leaves nothing unsent', async () => {
     await open()
     await type(`${FORMATTED}x`)
     await type(FORMATTED)
+    await pause()
     expect(useMountDrafts.getState().sources).toEqual({})
+    expect(written()).toEqual([])
+  })
+
+  it('does not write a layout-only edit, and keeps it in the editor', async () => {
+    await open()
+    await type(`${FORMATTED}\n`)
+    await pause()
+    expect(written()).toEqual([])
+    expect(editor().value).toBe(`${FORMATTED}\n`)
+  })
+
+  it('Esc while the host is formatting sends nothing', async () => {
+    await open()
+    let release = () => {}
+    gate = new Promise((done) => (release = done))
+    await type(BLUE)
+    await pause()
+    await act(async () => {
+      editor().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    await act(async () => release())
+    await pause()
+    expect(written()).toEqual([])
+    expect(useMountDrafts.getState().sources).toEqual({})
+    expect(editor().value).toBe(FORMATTED)
   })
 
   it('with no formatter, shows the file as it is and writes the draft as typed', async () => {
@@ -126,7 +193,7 @@ describe('Kotlin formatted in the Code tab', () => {
     await open()
     expect(editor().value).toBe(ORIGINAL)
     await type(ORIGINAL.replace('red', 'blue'))
-    await apply()
+    await pause()
     expect(written()).toEqual([ORIGINAL.replace('red', 'blue')])
   })
 })
