@@ -236,7 +236,15 @@ health, restart counts, delay, lock wait, and the read-back time, confirm time a
 beside it. Values that are not the exact shape they should be are dropped. Tofu or c00-hermes-devops copies the
 read-back values to CHE-2752.
 
-Its last step, `node scripts/cd-watch.mjs record-live deploy-evidence.json` (RC-732), creates the GitHub deployment in
+The last step is **disabled by default** (RC-732). Only repo variable `CD_RECORD_LIVE` set to exactly
+`true` opts into `node scripts/cd-watch.mjs record-live deploy-evidence.json`; unset or any other value skips
+the write. Deploy, evidence upload and the existing watcher record are unchanged. Keep the flag off until the
+open race is fixed: recovery can change the service between the history read below and the deployment write.
+Before enabling it, verify the served SHA and publish `live` under the same lock as apply/rollback, with a
+regression test for that interleaving. Real deployment and Multica ingestion proof remain owed; keep
+`delivery_gate` off.
+
+When opted in, the step creates the GitHub deployment in
 environment `live` that Multica releases held issues on: the candidate SHA after `confirmed`, the predecessor SHA after
 `rolled_back`, nothing for any other outcome. Nothing approves or waits for it. It is separate from the `c00-doop`
 record the watchers read.

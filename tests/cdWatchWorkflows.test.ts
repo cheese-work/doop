@@ -62,9 +62,10 @@ describe('D2 records each confirmed deploy durably (the last successful D2 SHA o
   })
 
   it('records the live deployment Multica waits for, after the evidence, whatever the step before did (RC-732)', () => {
-    expect(evidence).toMatch(
-      /if: \$\{\{ !cancelled\(\) \}\}\n\s+env:\n\s+GH_TOKEN: \$\{\{ github\.token \}\}\n\s+REPO: \$\{\{ github\.repository \}\}\n\s+run: node scripts\/cd-watch\.mjs record-live deploy-evidence\.json/,
-    )
+    expect(evidence).toContain("if: ${{ !cancelled() && vars.CD_RECORD_LIVE == 'true' }}")
+    expect(evidence).toContain('CD_RECORD_LIVE: ${{ vars.CD_RECORD_LIVE }}')
+    expect(evidence).toContain('if [ "$CD_RECORD_LIVE" = true ]; then')
+    expect(evidence).toContain('node scripts/cd-watch.mjs record-live deploy-evidence.json')
     expect(evidence.indexOf('record-live')).toBeGreaterThan(evidence.indexOf('deploy-evidence.mjs'))
     // Only this job may write a deployment.
     expect(d2.match(/deployments: write/g)).toHaveLength(1)
