@@ -1,0 +1,1 @@
+ALTER TABLE "github_logins" ADD COLUMN "revision" text DEFAULT gen_random_uuid()::text NOT NULL;

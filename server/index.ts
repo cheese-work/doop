@@ -169,7 +169,7 @@ import * as storage from './storage.ts'
 import * as github from './github.ts'
 import * as githubApp from './githubApp.ts'
 import * as screenBuilds from './screenBuilds.ts'
-import { forgetGithubLogin, githubLoginToken, saveGithubLogin } from './githubLogin.ts'
+import { forgetGithubLogin, githubLoginToken, hasGithubLogin, saveGithubLogin } from './githubLogin.ts'
 import { seed } from './seed.ts'
 import * as allowance from './allowance.ts'
 import { bridgeRouter } from './bridgeRoutes.ts'
@@ -2389,17 +2389,19 @@ app.get('/api/canvases/:id/github/app/repos', async (req, res) => {
 })
 
 /* A remembered sign-in becomes a pass for this canvas, built from what GitHub
-   says now. No pass means "show Connect GitHub". */
+   says now. Stored presence remains available even when discovery fails. */
 app.post('/api/canvases/:id/github/app/resume', async (req, res) => {
   const c = requireDurableCanvas(req, res, req.params.id)
   if (!c) return
-  if (!githubApp.appEnabled() || req.impersonatedBy) return res.json({ pass: null })
+  if (req.impersonatedBy) return res.json({ pass: null, remembered: false })
+  const presence = async () => ({ remembered: await hasGithubLogin(req.user!.id) })
+  if (!githubApp.appEnabled()) return res.json({ pass: null, ...(await presence()) })
   try {
     const token = await githubLoginToken(req.user!.id)
     const grants = token ? await githubApp.accessOf(token) : undefined
-    res.json({ pass: grants?.length ? githubApp.issueInstallPass(c.id, grants) : null })
+    res.json({ pass: grants?.length ? githubApp.issueInstallPass(c.id, grants) : null, ...(await presence()) })
   } catch {
-    res.json({ pass: null })
+    res.json({ pass: null, ...(await presence()) })
   }
 })
 
