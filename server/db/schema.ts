@@ -318,6 +318,21 @@ export const snapshotBlobs = pgTable(
   (t) => [primaryKey({ columns: [t.canvasId, t.hash] })],
 )
 
+/** The pictures browsers drew of a mount frame, one per (mount URL, build) state, the newest two (RC-715). */
+export const mountShots = pgTable(
+  'mount_shots',
+  {
+    frameId: text('frame_id').notNull(),
+    canvasId: text('canvas_id').notNull(),
+    mountUrl: text('mount_url').notNull(),
+    buildId: text('build_id').notNull(),
+    png: text('png').notNull(),
+    takenAt: bigint('taken_at', { mode: 'number' }).notNull(),
+    changedBy: text('changed_by').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.frameId, t.mountUrl, t.buildId] })],
+)
+
 /** G3 attestations (CHE-6078): one row per design frame per run of
  *  check_design_completeness, carrying the page-level result. Append-only, and
  *  written only by the server's own check run: no route or tool edits or

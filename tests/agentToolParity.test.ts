@@ -68,6 +68,7 @@ const MISSING = [
   'restore_frame_version',
   'create_page_snapshot', // named page snapshots (CHE-5307): MCP only for now
   'list_page_snapshots',
+  'compare_mount_screen',
   'compare_page_snapshots',
   'restore_page_snapshot',
   'set_page_background',

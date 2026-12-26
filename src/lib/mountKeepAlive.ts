@@ -9,6 +9,7 @@
  */
 import { hasMountWindow, sendToMount, requestMountSnapshot, setMountPlayback } from './neutralMountBridge'
 import { useStore } from './store'
+import { keepMountShot } from './mountShot'
 
 /** The most hidden mount frames that keep a live iframe at once. */
 export const MOUNT_KEEP_ALIVE_MAX = 12
@@ -172,6 +173,7 @@ export function captureMountSnapshot(frameId: string, retry = 0): void {
     .then((png) => {
       if (png) {
         setMountSnapshot(frameId, png, key, dpr)
+        void keepMountShot(frameId, png)
         return
       }
       /* RC-290: a page culled or rebuilt meanwhile is asked again when next ready; one that is up and gives no

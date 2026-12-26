@@ -152,6 +152,7 @@ import { mountAgentApi } from './agentApi.ts'
 import { createImportedWebpageFrame } from './webpageImport.ts'
 import { RendererBusyError } from './renderBrowser.ts'
 import { MountNotRenderableError } from './mountRender.ts'
+import { compareMountShots, recordMountShot } from './mountShots.ts'
 import { getAsset, reconcileAssetRefs, beginTicketUpload, endTicketUpload, createAsset } from './assets.ts'
 import * as ingest from './ingest.ts'
 import { configurePins, loadPins } from './framePins.ts'
@@ -4029,6 +4030,25 @@ app.delete(
     }
   }),
 )
+
+const PNG_MAGIC = Buffer.from('89504e470d0a1a0a', 'hex')
+app.post('/api/frames/:id/mount-shots', express.raw({ type: 'image/png', limit: '4mb' }), async (req, res) => {
+  const frame = requireFrame(req, res, req.params.id as string, 'edit')
+  if (!frame) return
+  const { mountUrl, buildId } = req.query
+  const png: unknown = req.body
+  if (!Buffer.isBuffer(png) || !png.subarray(0, 8).equals(PNG_MAGIC) || typeof mountUrl !== 'string')
+    return res.status(400).json({ error: 'send a PNG with its mountUrl' })
+  if (!(await recordMountShot(frame, mountUrl, typeof buildId === 'string' ? buildId : '', png)))
+    return res.status(409).json({ error: 'the frame no longer shows that mount or build' })
+  res.json({ ok: true })
+})
+
+app.get('/api/frames/:id/mount-shots', async (req, res) => {
+  const frame = requireFrame(req, res, req.params.id, 'view')
+  if (!frame) return
+  res.json(await compareMountShots(frame))
+})
 
 /* design history: the states a frame had before later edits replaced them,
    newest first and without HTML; one version in full; restore (same
