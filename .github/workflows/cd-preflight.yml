@@ -134,6 +134,8 @@ jobs:
             cp deploy/cd/c00-paths.list "$RUNNER_TEMP/c00-paths.list"
           fi
       - name: C00 preflight (read only)
+        env:
+          CD_RECORD_LIVE: ${{ vars.CD_RECORD_LIVE }}
         run: bash deploy/cd/c00.sh preflight "$RUNNER_TEMP/c00-paths.list"
 
   report:

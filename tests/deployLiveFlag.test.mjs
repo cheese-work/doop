@@ -114,6 +114,7 @@ exec /usr/bin/timeout --kill-after=1 0.2 "$@"
         },
       })
       expect(result.status, result.stdout + result.stderr).toBe(options.status ?? 0)
+      if (options.stderr) expect(result.stderr).toContain(options.stderr)
       if (race) expect(readFileSync(path.join(dir, 'recovery'), 'utf8')).toBe('1')
       expect(spawnSync('flock', ['-n', path.join(dir, 'lock'), 'true']).status).toBe(0)
       return readFileSync(posted, 'utf8')
@@ -164,7 +165,7 @@ exec /usr/bin/timeout --kill-after=1 0.2 "$@"
   })
 
   it('refuses missing gh before attempting readback', () => {
-    expect(run('true', false, { noGh: true, status: 1 })).toBe('')
+    expect(run('true', false, { noGh: true, status: 1, stderr: 'gh is required for live publication' })).toBe('')
   })
 
   it('explicit true records fresh SHA and success', () => {

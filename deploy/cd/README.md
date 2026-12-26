@@ -214,8 +214,11 @@ pulls and starts. Apply, confirm, rollback and lift also use GitHub concurrency 
 D2 has no workflow-level concurrency.
 Publication parses evidence before taking the lock, then checks digest/SHA/health and runs history/publication
 under `timeout --kill-after=10 120`. This bounds GitHub lock occupancy below rollback's 600-second wait.
-C00 must have GitHub CLI `gh` on PATH: `c00.sh preflight` and `record-live` refuse when it is missing.
-A passing production preflight is required before enabling the flag; local fixtures do not prove installation on C00.
+C00 must have GitHub CLI `gh` on PATH before live publication. If it is missing, `c00.sh preflight` only warns
+while `CD_RECORD_LIVE` is unset or not exactly `true`, and fails with explicit opt-in. `record-live` refuses
+without `gh` when enabled; normal deploy, apply and rollback do not require it.
+A passing production preflight with `CD_RECORD_LIVE=true` in its command environment is required before enabling
+the repo flag; local fixtures do not prove installation on C00.
 
 ## What the deploy does (`c00.sh`)
 

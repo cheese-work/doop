@@ -697,6 +697,7 @@ describe('the preflight workflow file', () => {
     expect(WORKFLOW).not.toContain('c00-deploy-doop')
     expect(c00).toContain("c00_expected == 'true'")
     expect(c00).toContain('c00.sh preflight')
+    expect(c00).toContain('CD_RECORD_LIVE: ${{ vars.CD_RECORD_LIVE }}')
   })
   it('only report may be required: the others do not name it', () => {
     for (const n of ['scope', 'github', 'c00']) expect(needsOf(jobBlock(WORKFLOW, n))).not.toContain('report')
@@ -713,7 +714,14 @@ describe('c00.sh preflight (read only)', () => {
   const MARKER = `clear:${'a'.repeat(32)}:restore`
   const prep = (
     name: string,
-    opts: { marker?: string | null; lock?: boolean; docker?: boolean; list?: string; gh?: boolean } = {},
+    opts: {
+      marker?: string | null
+      lock?: boolean
+      docker?: boolean
+      list?: string
+      gh?: boolean
+      recordLive?: string
+    } = {},
   ) => {
     const dir = join(root, name)
     const bin = join(dir, 'bin')
@@ -740,6 +748,7 @@ describe('c00.sh preflight (read only)', () => {
           encoding: 'utf8',
           env: {
             PATH: bin,
+            ...(opts.recordLive === undefined ? {} : { CD_RECORD_LIVE: opts.recordLive }),
             C00_STATE_DIR: dir,
             C00_LOCK_FILE: join(dir, 'lock'),
           },
@@ -747,10 +756,24 @@ describe('c00.sh preflight (read only)', () => {
     }
   }
 
-  it('fails before opt-in when C00 has no gh executable', () => {
-    const r = prep('no-gh', { gh: false }).run()
+  it.each([undefined, '', 'false', 'TRUE'])('only warns without gh when opt-in is %s', (recordLive) => {
+    const t = prep(`no-gh-${recordLive}`, { gh: false, recordLive })
+    const r = t.run()
+    expect(r.status, r.stdout + r.stderr).toBe(0)
+    expect(r.stdout + r.stderr).toContain('warning: gh is not installed')
+    expect(readdirSync(t.dir).sort()).toEqual(['bin', 'deploy-marker', 'lock', 'paths.list'])
+  })
+
+  it('requires gh when live recording is explicitly enabled', () => {
+    const r = prep('no-gh-enabled', { gh: false, recordLive: 'true' }).run()
     expect(r.status).toBe(1)
     expect(r.stdout + r.stderr).toContain('gh: required')
+  })
+
+  it('accepts explicit opt-in with gh installed', () => {
+    const r = prep('gh-enabled', { recordLive: 'true' }).run()
+    expect(r.status, r.stdout + r.stderr).toBe(0)
+    expect(r.stdout + r.stderr).not.toContain('warning: gh')
   })
 
   it('passes when every fact holds, and writes nothing', () => {

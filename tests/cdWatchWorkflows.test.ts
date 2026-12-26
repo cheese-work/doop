@@ -66,8 +66,12 @@ describe('D2 records each confirmed deploy durably (the last successful D2 SHA o
     expect(publication).toContain('needs: [evidence]')
     expect(publication).toContain('runs-on: [self-hosted, cheese-c00-deploy]')
     expect(publication).toMatch(/^ {4}if: .*vars\.CD_RECORD_LIVE == 'true'/m)
-    expect(publication).toMatch(/permissions:\s*\n\s*contents: read\s*\n\s*actions: read\s*\n\s*deployments: write/)
-    expect(publication).not.toMatch(/contents: write|actions: write/)
+    expect(
+      publication
+        .match(/^ {4}permissions:\n([\s\S]*?)^ {4}steps:/m)?.[1]
+        ?.trim()
+        .split(/\s*\n\s*/),
+    ).toEqual(['contents: read', 'actions: read', 'deployments: write'])
     expect(publication).toContain('CD_RECORD_LIVE: ${{ vars.CD_RECORD_LIVE }}')
     expect(publication).toContain('if [ "$CD_RECORD_LIVE" = true ]; then')
     expect(publication).toContain('bash deploy/cd/c00.sh record-live deploy-evidence.json')

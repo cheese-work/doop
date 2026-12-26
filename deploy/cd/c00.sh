@@ -328,8 +328,12 @@ case $cmd in
     ci="$here/../../scripts/cd-preflight-ci.mjs"
     failed=0
     if ! command -v gh >/dev/null 2>&1; then
-      echo "gh: required for live publication; not installed"
-      failed=1
+      if [ "${CD_RECORD_LIVE:-}" = true ]; then
+        echo "gh: required for live publication; not installed"
+        failed=1
+      else
+        echo "warning: gh is not installed; required before enabling CD_RECORD_LIVE"
+      fi
     fi
     node "$ci" path-list "$list" || failed=1
     node "$ci" marker || failed=1
