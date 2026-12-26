@@ -81,8 +81,9 @@ function mountSnapshotKey(frameId: string): string {
   return `${useStore.getState().mountFrames[frameId]?.url ?? ''}|${mountRevOf(frameId)}`
 }
 
-/** `dpr` is the ratio the page was drawing at; unset for the server's picture, which is never retaken */
-const snapshots = new Map<string, { key: string; url: string; dpr?: number }>()
+/** `dpr` is the ratio the page was drawing at; unset for the server's picture, which is never retaken.
+ *  `decoded` holds a captured picture's decode for as long as it is the frame's picture. */
+const snapshots = new Map<string, { key: string; url: string; dpr?: number; decoded?: HTMLImageElement }>()
 /** frames whose page could not give a picture, with why, keyed like a snapshot so a new build tries again (RC-290) */
 const missing = new Map<string, { key: string; why: MountMissing }>()
 export type MountMissing = 'unpublished' | 'signin' | 'timeout' | 'nopicture'
@@ -143,13 +144,29 @@ export function setMountSnapshot(
   png: Blob | string,
   key = mountSnapshotKey(frameId),
   dpr = typeof png === 'string' ? undefined : window.devicePixelRatio,
+  decoded?: HTMLImageElement,
 ): void {
   if (key !== mountSnapshotKey(frameId)) return
   const old = snapshots.get(frameId)
   if (old?.url.startsWith('blob:')) URL.revokeObjectURL(old.url)
-  snapshots.set(frameId, { key, url: typeof png === 'string' ? png : URL.createObjectURL(png), dpr })
+  snapshots.set(frameId, { key, url: typeof png === 'string' ? png : URL.createObjectURL(png), dpr, decoded })
   missing.delete(frameId)
   snapshotsChanged()
+}
+
+/**
+ * RC-720: decode a captured picture before it is published. Culling takes the live page away as soon as the frame has a
+ * picture, and an `img` draws nothing until a `src` the browser has not decoded is ready: a blank frame in between.
+ */
+async function setDecodedSnapshot(frameId: string, png: Blob, key: string, dpr: number): Promise<void> {
+  if (key !== mountSnapshotKey(frameId)) return
+  const url = URL.createObjectURL(png)
+  const image = new Image()
+  image.src = url
+  /* a picture that cannot be decoded is published as before */
+  await image.decode().catch(() => {})
+  if (key === mountSnapshotKey(frameId)) setMountSnapshot(frameId, url, key, dpr, image)
+  else URL.revokeObjectURL(url)
 }
 
 export function clearMountSnapshots(): void {
@@ -169,11 +186,8 @@ export function captureMountSnapshot(frameId: string, retry = 0): void {
   const dpr = window.devicePixelRatio
   void requestMountSnapshot(frameId, 1, undefined, 'whenUncropped')
     .catch(() => null)
-    .then((png) => {
-      if (png) {
-        setMountSnapshot(frameId, png, key, dpr)
-        return
-      }
+    .then((png): Promise<void> | void => {
+      if (png) return setDecodedSnapshot(frameId, png, key, dpr)
       /* RC-290: a page culled or rebuilt meanwhile is asked again when next ready; one that is up and gives no
          picture is retried, then marked so it frees its picture slot (a new build tries again) */
       const stale = mountPictureStale(frameId)
