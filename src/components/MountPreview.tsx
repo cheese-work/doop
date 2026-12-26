@@ -16,6 +16,7 @@ import { useStore } from '../lib/store'
 import { mountCommentHit } from '../lib/mountComment'
 import { frameCommentAnchor, type CommentAnchorHit } from '../lib/commentPayload'
 import { sameMountViewportCrop } from '../lib/mountViewportCrop'
+import { MOUNT_PAGE_PROTOCOL } from '../../shared/mountPage'
 import {
   findMountNode,
   MOUNT_PROTOCOL,
@@ -150,7 +151,7 @@ function afterTwoFrames(win: Window | null | undefined, fn: () => void): () => v
     if (win?.requestAnimationFrame) win.requestAnimationFrame(() => win.requestAnimationFrame(finish))
     else finish()
   } catch {
-    finish()
+    /* an isolated screen: its frames cannot be watched, so the timer settles it */
   }
   return () => ((done = true), window.clearTimeout(timer))
 }
@@ -285,6 +286,10 @@ export function MountPreview({
       if (key === null) return
       const st = stateRef.current
       const live = key === st.live?.key
+      if (ev.data?.protocol === MOUNT_PAGE_PROTOCOL) {
+        if (ev.data.type === 'page:error') dispatch({ type: 'timeout', key, reason: t('preview.frameFailed') })
+        return
+      }
       const msg = parseMountMessage(ev.data)
       if (!msg) {
         /* a booting screen's taps and actions never reach the prototype */
@@ -374,7 +379,7 @@ export function MountPreview({
     }
     window.addEventListener('message', onMsg)
     return () => window.removeEventListener('message', onMsg)
-  }, [post, finishCarry, syncCrop])
+  }, [post, finishCarry, syncCrop, t])
 
   useEffect(
     () => () => {

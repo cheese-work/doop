@@ -21,7 +21,9 @@ import {
   emptyMountState,
   findMountNode,
   installMountBridge,
+  mountPageBackground,
   registerMountCanvasSync,
+  registerMountPageError,
   registerMountWindow,
   requestMountSnapshot,
   resetMountForReload,
@@ -1040,6 +1042,12 @@ export function NeutralMountFrame({
   useEffect(() => {
     if (register && previewError) markMountMissing(frameId, previewError)
   }, [register, previewError, frameId])
+  /* an isolated page says itself that the mount answered with an error */
+  useEffect(() => {
+    if (!register) return
+    registerMountPageError(frameId, latchPreviewError)
+    return () => registerMountPageError(frameId, null)
+  }, [register, frameId, latchPreviewError])
   /* RC-290, RC-645: a live page not ready past the load ceiling is marked, so culling stops booting it for a picture
      and "Loading layers…" ends, whether or not a backdrop covers it. A ready page drew fine and is never marked. */
   const marked = useSyncExternalStore(subscribeMountSnapshots, () => mountMissing(frameId))
@@ -1126,8 +1134,11 @@ export function NeutralMountFrame({
      zoom out exposes before any backdrop exists shows that colour, never the bare canvas */
   const [mountPaper, setMountPaper] = useState('white')
   useEffect(() => {
-    const doc = ready ? iframeElRef.current?.contentDocument : null
-    const bg = doc?.body ? doc.defaultView?.getComputedStyle(doc.body).backgroundColor : undefined
+    const el = ready ? iframeElRef.current : null
+    const doc = el?.contentDocument
+    const bg = doc?.body
+      ? doc.defaultView?.getComputedStyle(doc.body).backgroundColor
+      : mountPageBackground(el?.contentWindow)
     if (bg && bg !== 'rgba(0, 0, 0, 0)') setMountPaper(bg)
   }, [ready])
   const isHtmlVectorMount = /\.html(?:$|\?)/i.test(url) && FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY

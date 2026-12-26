@@ -8,6 +8,7 @@
  */
 import { MOUNT_META_NAME, detectMountUrl } from '../../shared/mountApps'
 import { MAX_MOUNT_SESSION_CHARS } from '../../shared/mountSession'
+import { MOUNT_PAGE_PROTOCOL, type MountPageCanvas, type MountPageMessage } from '../../shared/mountPage'
 import type { LayerNode } from './layers'
 import { flushSync } from 'react-dom'
 import { canEditOpenCanvas, useStore } from './store'
@@ -1374,6 +1375,7 @@ interface CropRecord {
       behind the release crop */
   stage?: Size
   charge?: number
+  granted?: number
   reserved?: number
   releasing?: { after: (() => void)[]; timer: ReturnType<typeof setTimeout> } | null
 }
@@ -1449,6 +1451,51 @@ const canvasSyncCallbacks = new Map<string, () => void>()
 const WATCH = Symbol('doop-crop-watch')
 type WatchedWindow = Window & { [WATCH]?: WatchEntry }
 
+type PageState = Extract<MountPageMessage, { type: 'page:state' }>
+const pageStates = new WeakMap<Window, PageState>()
+const pageErrorCallbacks = new Map<string, () => void>()
+
+export function registerMountPageError(frameId: string, onError: (() => void) | null) {
+  if (onError) pageErrorCallbacks.set(frameId, onError)
+  else pageErrorCallbacks.delete(frameId)
+}
+
+/** The page's own background colour, when it is one. */
+export function mountPageBackground(win: Window | null | undefined): string | undefined {
+  return win ? pageStates.get(win)?.background : undefined
+}
+
+/** A mounted page is someone's app code: take only numbers and a plain colour from it. */
+function readPageState(data: PageState): PageState | null {
+  const size = (n: unknown) => typeof n === 'number' && n >= 0 && n <= 32768
+  const c = data.canvas
+  if (![data.dpr, data.innerWidth, data.innerHeight].every(size)) return null
+  if (c && ![c.width, c.height, c.clientWidth, c.clientHeight].every(size)) return null
+  const colour = /^rgba?\([\d., %/]+\)$/.test(data.background) && data.background !== 'rgba(0, 0, 0, 0)'
+  return { ...data, background: colour ? data.background : '' }
+}
+
+const asCrop = (value: unknown): MountViewportCrop | null | undefined => {
+  if (value === null) return null
+  const c = value as MountViewportCrop | undefined
+  return c && [c.x, c.y, c.width, c.height, c.scale].every(Number.isFinite) ? c : undefined
+}
+
+function onPageMessage(frameId: string, source: Window, data: MountPageMessage) {
+  if (data.type === 'page:error') {
+    pageErrorCallbacks.get(frameId)?.()
+    return
+  }
+  const state = data.type === 'page:state' ? readPageState(data) : null
+  if (!state) return
+  pageStates.set(source, state)
+  const h = handovers.get(frameId)
+  const drawn = asCrop(state.received)
+  if (h && drawn !== undefined) h.received = drawn
+  if (h && h.received !== undefined) settleHandover(frameId)
+  onMountCanvasChange(frameId)
+}
+
 const clearHandoverTimers = (h: CropHandover) => {
   clearTimeout(h.timer)
   if (h.resizeTimer) clearTimeout(h.resizeTimer)
@@ -1473,12 +1520,15 @@ function findMountCanvas(root: Document | ShadowRoot | null | undefined): HTMLCa
 export function computeCanvasScaleCompensation(
   win: Window | null | undefined,
   cached?: HTMLCanvasElement | null,
-): { x: number; y: number; canvas: HTMLCanvasElement | null; bufW: number; bufH: number } {
+): { x: number; y: number; canvas: MountPageCanvas | null; bufW: number; bufH: number } {
   const none = { x: 1, y: 1, canvas: null, bufW: 0, bufH: 0 }
   try {
-    const canvas = cached?.isConnected ? cached : findMountCanvas(win?.document)
+    /* an isolated page reports its canvas; only a same-origin one can be read */
+    const page = win ? pageStates.get(win) : undefined
+    const canvas = page ? page.canvas : cached?.isConnected ? cached : findMountCanvas(win?.document)
     if (!win || !canvas || canvas.width <= 0 || canvas.height <= 0) return { ...none, canvas: canvas ?? null }
-    const dpr = typeof win.devicePixelRatio === 'number' && win.devicePixelRatio > 0 ? win.devicePixelRatio : 1
+    const ratio = page ? page.dpr : win.devicePixelRatio
+    const dpr = typeof ratio === 'number' && ratio > 0 ? ratio : 1
     const [bufW, bufH, cssW, cssH] = [canvas.width / dpr, canvas.height / dpr, canvas.clientWidth, canvas.clientHeight]
     if (cssW <= 0 || cssH <= 0) return { x: 1, y: 1, canvas, bufW, bufH }
     const x = Math.abs(bufW - cssW) <= 1 ? 1 : bufW / cssW
@@ -1527,13 +1577,23 @@ function onMountCanvasChange(frameId: string) {
   reconcileCrops()
   if (!h?.awaitResize || !h.posted) return
   const win = windows.get(frameId) as WatchedWindow | undefined
-  const { bufW, bufH } = computeCanvasScaleCompensation(win, win?.[WATCH]?.canvas)
+  const { bufW, bufH } = computeCanvasScaleCompensation(win, watchedCanvas(win))
   if (canvasFitsCrop(bufW, bufH, h.posted)) flushResizedCrop(frameId, h)
+}
+
+/** The canvas watched in a same-origin page; an isolated one throws on any such read. */
+function watchedCanvas(win: WatchedWindow | undefined): HTMLCanvasElement | null | undefined {
+  try {
+    return win?.[WATCH]?.canvas
+  } catch {
+    return undefined
+  }
 }
 
 function watchMountFrames(frameId: string): boolean {
   const win = windows.get(frameId) as WatchedWindow | undefined
   if (!win) return false
+  if (pageStates.has(win)) return true
   try {
     const known = win[WATCH]
     if (known) {
@@ -1571,7 +1631,7 @@ function watchMountFrames(frameId: string): boolean {
 function needsCanvasGrowthWait(frameId: string, crop: MountViewportCrop | null): boolean {
   if (!crop || !useStore.getState().mountFrames[frameId]?.appliedCrop) return false
   const win = windows.get(frameId) as WatchedWindow | undefined
-  const { canvas, bufW, bufH } = computeCanvasScaleCompensation(win, win?.[WATCH]?.canvas)
+  const { canvas, bufW, bufH } = computeCanvasScaleCompensation(win, watchedCanvas(win))
   return Boolean(canvas && bufW > 0 && bufH > 0 && !canvasFitsCrop(bufW, bufH, crop))
 }
 
@@ -1604,9 +1664,10 @@ function handOverCrop(frameId: string, crop: MountViewportCrop | null, awaitResi
 /** The mount's canvas backing buffer has its window's size (true when there is no canvas to wait for). */
 function canvasAtWindowSize(frameId: string): boolean {
   const win = windows.get(frameId) as WatchedWindow | undefined
-  const { canvas, bufW, bufH } = computeCanvasScaleCompensation(win, win?.[WATCH]?.canvas)
+  const { canvas, bufW, bufH } = computeCanvasScaleCompensation(win, watchedCanvas(win))
   if (!win || !canvas || bufW <= 0 || bufH <= 0) return true
-  return Math.abs(bufW - win.innerWidth) <= 1 && Math.abs(bufH - win.innerHeight) <= 1
+  const size = pageStates.get(win) ?? win
+  return Math.abs(bufW - size.innerWidth) <= 1 && Math.abs(bufH - size.innerHeight) <= 1
 }
 
 function settleHandover(frameId: string) {
@@ -1667,9 +1728,11 @@ function reconcileCrops() {
  */
 function heldPx(frameId: string, rec: CropRecord) {
   const win = windows.get(frameId) as WatchedWindow | undefined
-  const { canvas, bufW, bufH } = computeCanvasScaleCompensation(win, win?.[WATCH]?.canvas)
+  const { canvas, bufW, bufH } = computeCanvasScaleCompensation(win, watchedCanvas(win))
   const lags = canvas && (bufW > canvas.clientWidth + 1 || bufH > canvas.clientHeight + 1)
-  const px = canvas && (rec.sent || lags) ? canvas.width * canvas.height : 0
+  let px = canvas && (rec.sent || lags) ? canvas.width * canvas.height : 0
+  /* an isolated page only says how big its canvas is: it holds no more of the budget than Doop ever granted it */
+  if (win && pageStates.has(win)) px = Math.min(px, rec.granted ?? 0)
   return Math.max(px, rec.sent ? (rec.charge ?? 0) : 0)
 }
 
@@ -1740,6 +1803,7 @@ function grant(frameId: string, rec: CropRecord, target: MountViewportCrop, wind
   cancelRelease(rec)
   if (!postCrop(frameId, rec, wireCrop(target))) return false
   rec.charge = charge
+  rec.granted = Math.max(rec.granted ?? 0, charge)
   patchCropWindow(frameId, window)
   markCropDenied(frameId, false)
   /* a replacement that is smaller than the old crop frees room for frames still waiting */
@@ -1759,7 +1823,7 @@ const RELEASE_MAX_MS = 2000
 /** The release crop is drawn (no hand-over left), and `sized`: on a canvas of the frame's size, or with no canvas. */
 function releaseState(frameId: string, release: MountViewportCrop) {
   const win = windows.get(frameId) as WatchedWindow | undefined
-  const { canvas, bufW, bufH } = computeCanvasScaleCompensation(win, win?.[WATCH]?.canvas)
+  const { canvas, bufW, bufH } = computeCanvasScaleCompensation(win, watchedCanvas(win))
   const applied = useStore.getState().mountFrames[frameId]?.appliedCrop ?? null
   const drawn = !handovers.has(frameId) && sameMountViewportCrop(applied, release)
   const fits = !canvas || bufW <= 0 || (Math.abs(bufW - release.width) <= 1 && Math.abs(bufH - release.height) <= 1)
@@ -2821,6 +2885,10 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
 function onMessage(ev: MessageEvent): void {
   const frameId = frameOfSource(ev.source)
   if (!frameId) return
+  if (ev.data?.protocol === MOUNT_PAGE_PROTOCOL) {
+    onPageMessage(frameId, ev.source as Window, ev.data)
+    return
+  }
   const msg = parseMountMessage(ev.data)
   if (msg?.type === 'mount:ready') readyOf.set(ev.source!, msg)
   if (msg) applyMountMessage(frameId, msg)
@@ -2878,6 +2946,7 @@ export function resetMountBridgeForTests(): void {
   for (const h of handovers.values()) clearHandoverTimers(h)
   handovers.clear()
   canvasSyncCallbacks.clear()
+  pageErrorCallbacks.clear()
   reqCounter = 0
   useMountDrafts.getState().reset()
 }
