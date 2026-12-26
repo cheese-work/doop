@@ -1,6 +1,6 @@
-// RC-732: the `live` deployment Multica releases held issues on. Run by `cd-watch.mjs record-live` in D2's evidence job.
+// RC-732: publication helper for c00.sh record-live, which holds the apply/rollback lock across fresh readback and writes.
 // Evidence outlives what it proved: a rerun of the evidence job reuses the old results, and a hosted job can finish
-// after a newer recovery. So nothing is recorded once a later step of any D2 run could have changed what C00 serves.
+// after a newer recovery. History also refuses proof superseded before the fresh locked readback.
 
 const SHA40 = /^[0-9a-f]{40}$/
 // The job that proved what C00 serves, per outcome, and the steps that can change it.

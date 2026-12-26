@@ -696,7 +696,7 @@ jobs:
     permissions:
       contents: read
       deployments: write
-      # The live record step reads later D2 runs, so obsolete evidence is never recorded as live (RC-732).
+      # The watcher record reads deployment and D2 history.
       actions: read
     steps:
       - uses: actions/checkout@v4
@@ -740,9 +740,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: node scripts/cd-watch.mjs record deploy-evidence.json
-      # RC-732: Multica releases a held issue only on a successful deployment in environment `live`. It names what C00
-      # serves: the candidate after a confirmed deploy, the predecessor after a successful rollback, nothing otherwise.
-      # Runs even when the record above failed: that failure does not change what is served.
+
+  # Publication has to run on the host that owns the apply/rollback flock.
+  record-live:
+    needs: [evidence]
+    if: ${{ !cancelled() && github.repository == 'cheese-work/doop' && inputs.mode != 'lift' && vars.CD_RECORD_LIVE == 'true' }}
+    runs-on: [self-hosted, cheese-c00-deploy]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: deploy-evidence
       - name: Record the live deployment
         if: ${{ !cancelled() && vars.CD_RECORD_LIVE == 'true' }}
         env:
@@ -752,5 +771,5 @@ jobs:
         # Actions string equality ignores case; the shell requires an exact opt-in.
         run: |
           if [ "$CD_RECORD_LIVE" = true ]; then
-            node scripts/cd-watch.mjs record-live deploy-evidence.json
+            bash deploy/cd/c00.sh record-live deploy-evidence.json
           fi

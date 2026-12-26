@@ -51,7 +51,8 @@ describe('cd-live-revision.yml (C-7.2)', () => {
 
 describe('D2 records each confirmed deploy durably (the last successful D2 SHA outlives artifacts and skipped runs)', () => {
   const d2 = read('.github/workflows/cd-deploy.yml')
-  const evidence = d2.slice(d2.indexOf('\n  evidence:'))
+  const evidence = d2.split('\n  evidence:')[1]?.split('\n  record-live:')[0] ?? ''
+  const publication = d2.split('\n  record-live:')[1] ?? ''
 
   it('the evidence job writes the deployment record with the workflow token, hosted, after the evidence', () => {
     expect(evidence).toMatch(/permissions:\s*\n\s*contents: read\s*\n\s*deployments: write/)
@@ -61,14 +62,19 @@ describe('D2 records each confirmed deploy durably (the last successful D2 SHA o
     expect(evidence).toMatch(/runs-on: ubuntu-latest/)
   })
 
-  it('records the live deployment Multica waits for, after the evidence, whatever the step before did (RC-732)', () => {
-    expect(evidence).toContain("if: ${{ !cancelled() && vars.CD_RECORD_LIVE == 'true' }}")
-    expect(evidence).toContain('CD_RECORD_LIVE: ${{ vars.CD_RECORD_LIVE }}')
-    expect(evidence).toContain('if [ "$CD_RECORD_LIVE" = true ]; then')
-    expect(evidence).toContain('node scripts/cd-watch.mjs record-live deploy-evidence.json')
-    expect(evidence.indexOf('record-live')).toBeGreaterThan(evidence.indexOf('deploy-evidence.mjs'))
-    // Only this job may write a deployment.
-    expect(d2.match(/deployments: write/g)).toHaveLength(1)
+  it('publishes on C00 through the locked readback command after evidence upload (RC-732)', () => {
+    expect(publication).toContain('needs: [evidence]')
+    expect(publication).toContain('runs-on: [self-hosted, cheese-c00-deploy]')
+    expect(publication).toContain("vars.CD_RECORD_LIVE == 'true'")
+    expect(publication).toContain('CD_RECORD_LIVE: ${{ vars.CD_RECORD_LIVE }}')
+    expect(publication).toContain('if [ "$CD_RECORD_LIVE" = true ]; then')
+    expect(publication).toContain('bash deploy/cd/c00.sh record-live deploy-evidence.json')
+    expect(publication).toContain('actions/download-artifact@v4')
+    expect(publication).toContain('name: deploy-evidence')
+    expect(publication).toContain('ref: ${{ github.sha }}')
+    expect(publication).toContain('deployments: write')
+    // Watcher records stay in evidence; only the new publication job gains write permission.
+    expect(d2.match(/deployments: write/g)).toHaveLength(2)
   })
 
   it('can read later D2 runs, and the steps it reads there exist under those names (RC-732)', () => {

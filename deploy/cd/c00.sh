@@ -18,6 +18,7 @@
 #                     `rollback` changes C00: start the pinned previous image, wait for it to be healthy; with
 #                     PREDECESSOR_DIGEST and PREDECESSOR_SHA it first checks the retained image is that digest,
 #                     then reads back the predecessor's digest, label and health
+#   c00.sh record-live <evidence> under the deploy lock, re-read digest/SHA/health and publish live; exact CD_RECORD_LIVE=true only.
 #   c00.sh quiescence prove migration quiescence and nothing else (compat and lift jobs call this first)
 #   c00.sh guard      refuse (exit 1) while an earlier compat migration's quiescence is unproven; re-proves the three
 #                     facts and clears the guard when they hold. apply, rollback and sweep run it first; the lift
@@ -387,6 +388,27 @@ case $cmd in
     echo "readback ok: $container runs ${ref##*@} at $sha and is healthy"
     ;;
 
+  record-live)
+    # Opt-in remains exact and default off, including direct retries.
+    [ "${CD_RECORD_LIVE:-}" = true ] || exit 0
+    evidence=${2:?deploy evidence file required}
+    take_lock
+    # The artifact chooses the expected identity, never the identity currently served.
+    target=$(node -e '
+      const e = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))
+      const t = { confirmed: [e.candidate_sha, e.digest], rolled_back: [e.predecessor_sha, e.predecessor_digest] }[e.outcome]
+      if (t) console.log(t.join(" "))
+    ' "$evidence")
+    [ -n "$target" ] || { echo "record-live: no successful proof; nothing to record"; exit 0; }
+    read -r sha digest <<<"$target"
+    [[ $sha =~ ^[0-9a-f]{40}$ && $digest =~ ^sha256:[0-9a-f]{64}$ ]] || die "invalid live SHA/digest"
+    check_running "$digest" "$sha"
+    wait_healthy "${C00_READBACK_SECONDS:-90}"
+    check_running "$digest" "$sha"
+    # Keep fd 9 held across history reads AND both GitHub writes. No apply/rollback can interleave.
+    node "$here/../../scripts/cd-watch.mjs" record-live "$evidence"
+    ;;
+
   confirm)
     ref=${DEPLOY_REF:-}
     sha=${DEPLOY_SHA:-}
@@ -502,5 +524,5 @@ case $cmd in
     echo "sweep ok: containers=0 networks=0 volumes=0"
     ;;
 
-  *) die "usage: c00.sh apply|readback|confirm|rollback|quiescence|lift|sweep|guard|guard-set|preflight" ;;
+  *) die "usage: c00.sh apply|readback|confirm|rollback|record-live|quiescence|lift|sweep|guard|guard-set|preflight" ;;
 esac

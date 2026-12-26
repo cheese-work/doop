@@ -251,13 +251,16 @@ health, restart counts, delay, lock wait, and the read-back time, confirm time a
 beside it. Values that are not the exact shape they should be are dropped. Tofu or c00-hermes-devops copies the
 read-back values to CHE-2752.
 
-The last step is **disabled by default** (RC-732). Only repo variable `CD_RECORD_LIVE` set to exactly
-`true` opts into `node scripts/cd-watch.mjs record-live deploy-evidence.json`; unset or any other value skips
-the write. Deploy, evidence upload and the existing watcher record are unchanged. Keep the flag off until the
-open race is fixed: recovery can change the service between the history read below and the deployment write.
-Before enabling it, verify the served SHA and publish `live` under the same lock as apply/rollback, with a
-regression test for that interleaving. Real deployment and Multica ingestion proof remain owed; keep
-`delivery_gate` off.
+The separate C00 `record-live` job is **disabled by default** (RC-732). Only repo variable
+`CD_RECORD_LIVE` set to exactly `true` opts into `bash deploy/cd/c00.sh record-live deploy-evidence.json`.
+Unset or any other value skips the write. Deploy, evidence upload and the existing watcher record are unchanged.
+The job downloads this run's evidence and uses trusted control scripts from `github.sha`.
+It holds the same host `flock` as apply/rollback while checking the expected digest, full SHA and health again,
+reading history and posting both the deployment and success status. A recovery between history read and write
+must wait for this lock; a recovery already completed makes the readback fail without a write.
+The job has contents/actions read and deployments write; the hosted evidence job retains its existing watcher
+record permission. No deploy power or approval wait is added.
+Keep the flag off until real deployment and Multica ingestion proof are complete; keep `delivery_gate` off.
 
 When opted in, the step creates the GitHub deployment in
 environment `live` that Multica releases held issues on: the candidate SHA after `confirmed`, the predecessor SHA after
@@ -326,7 +329,7 @@ the Actions page (`gh run list --workflow cd-live-revision.yml --event schedule`
 | Repo variable | `C00_DOOP_PG_CONTAINER`   | optional; empty, `c00.sh` finds the compose project's `db` service                                                                                                                                                                       |
 | Repo variable | `C00_DEPLOY_AUTHORIZERS`  | extra logins, e.g. the agent-merge identity                                                                                                                                                                                              |
 | Repo variable | `DOOP_C00_HOST`           | optional override; default in `scripts/cd-watch.mjs` `c00Host`; read by `cd-live-revision.yml`                                                                                                                                           |
-| Repo variable | `CD_RECORD_LIVE`          | default off; only exact `true` permits live publication; keep unset until the history-read/write race is fixed                                                                                                                           |
+| Repo variable | `CD_RECORD_LIVE`          | default off; only exact `true` permits live publication; keep unset pending real deployment and ingestion proof                                                                                                                          |
 | Repo variable | `DOOP_CD_WATCH_ALARM`     | optional advisory switch (RC-148); exactly `off` makes the live watcher's alarm a warning, unset or anything else keeps it; read by `cd-live-revision.yml`                                                                               |
 | Repo variable | `MAIN_RED_PAUSED`         | empty, or a reason to pause                                                                                                                                                                                                              |
 | Environment   | `c00-readback-delay`      | on `cheese-work/doop`, with a **15 minute wait timer** and no secret. Created by hand before the C-11 drill: GitHub creates a missing environment with no timer, and `c00.sh confirm` then refuses (delay not honoured)                  |

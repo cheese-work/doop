@@ -16,47 +16,78 @@ const command =
     .map((line) => line.slice(10))
     .join('\n')
 const sha = 'a'.repeat(40)
+const digest = 'sha256:' + 'd'.repeat(64)
 
 describe('D2 record-live opt-in (RC-732)', () => {
   // Execute the actual workflow shell even if its Actions condition were to allow it.
-  // Stub only GitHub; the enabled control exercises the real record-live CLI.
-  function run(flag) {
+  // Stub Docker and GitHub; use the real shell, flock and record-live CLI.
+  function run(flag, race = false, options = {}) {
     const dir = mkdtempSync(path.join(tmpdir(), 'live-flag-'))
     try {
       const posted = path.join(dir, 'posted')
       writeFileSync(posted, '')
+      writeFileSync(path.join(dir, 'served'), options.servedSha ?? sha)
+      writeFileSync(
+        path.join(dir, 'docker'),
+        `#!/bin/bash
+case "$*" in
+  *RepoDigests*) echo "ghcr.io/o/r@${options.servedDigest ?? digest}" ;;
+  *Labels*) cat "${dir}/served" ;;
+  *State.Running*) echo true ;;
+  *State.Health*) echo "${options.health ?? 'healthy'}" ;;
+  *Image*) echo image-id ;;
+  *) exit 1 ;;
+esac
+`,
+      )
+      chmodSync(path.join(dir, 'docker'), 0o755)
       writeFileSync(
         path.join(dir, 'deploy-evidence.json'),
-        JSON.stringify({ outcome: 'confirmed', candidate_sha: sha }),
+        JSON.stringify({ outcome: 'confirmed', candidate_sha: sha, digest, ...options.evidence }),
       )
       writeFileSync(
         path.join(dir, 'gh'),
         `#!/usr/bin/env node
 const fs = require('node:fs')
 const args = process.argv.slice(2)
+const cp = require('node:child_process')
+if (${race} && args.some((arg) => arg.includes('/jobs?'))) {
+  const recovery = cp.spawnSync('flock', ['-n', ${JSON.stringify(path.join(dir, 'lock'))}, 'bash', '-c', 'echo ${'b'.repeat(40)} > "${dir}/served"'])
+  fs.writeFileSync(${JSON.stringify(path.join(dir, 'recovery'))}, String(recovery.status))
+}
+if (args.includes('POST') && ${race}) {
+  const served = fs.readFileSync(${JSON.stringify(path.join(dir, 'served'))}, 'utf8').trim()
+  if (served !== ${JSON.stringify(sha)}) throw new Error('stale publication: recovery changed served SHA between history read and write')
+}
 if (args.includes('--input') || args.includes('POST')) {
   fs.appendFileSync(${JSON.stringify(posted)}, args.includes('--input') ? fs.readFileSync(0, 'utf8') : args.join(' '))
   console.log('{"id":7}')
 } else if (args.some((arg) => arg.includes('/jobs?'))) {
-  console.log(JSON.stringify({jobs:[{name:'readback-confirm',conclusion:'success',completed_at:'2026-12-26T08:20:00Z',steps:[]}]}))
+  console.log(JSON.stringify({jobs:[{name:${JSON.stringify(options.evidence?.outcome === 'rolled_back' ? 'rollback' : 'readback-confirm')},conclusion:'success',completed_at:'2026-12-26T08:20:00Z',steps:[]}]}))
 } else {
   console.log(JSON.stringify({workflow_runs:args.some((arg) => arg.endsWith('&page=1')) ? [{id:100,created_at:'2026-12-26T08:00:00Z',updated_at:'2026-12-26T08:20:00Z'}] : []}))
 }
 `,
       )
       chmodSync(path.join(dir, 'gh'), 0o755)
-      const script = command.replace('scripts/cd-watch.mjs', path.join(root, 'scripts/cd-watch.mjs'))
+      const script = command
+        .replace('scripts/cd-watch.mjs', path.join(root, 'scripts/cd-watch.mjs'))
+        .replace('deploy/cd/c00.sh', path.join(root, 'deploy/cd/c00.sh'))
       const result = spawnSync('/bin/bash', ['-e', '-c', script], {
         cwd: dir,
         encoding: 'utf8',
         env: {
           PATH: `${dir}:${path.dirname(process.execPath)}:/usr/bin:/bin`,
           REPO: 'o/r',
+          C00_LOCK_FILE: path.join(dir, 'lock'),
+          C00_STABLE_CHECKS: '1',
           GITHUB_RUN_ID: '100',
           ...(flag === undefined ? {} : { CD_RECORD_LIVE: flag }),
         },
       })
-      expect(result.status, result.stdout + result.stderr).toBe(0)
+      expect(result.status, result.stdout + result.stderr).toBe(options.status ?? 0)
+      if (race) expect(readFileSync(path.join(dir, 'recovery'), 'utf8')).toBe('1')
+      expect(spawnSync('flock', ['-n', path.join(dir, 'lock'), 'true']).status).toBe(0)
       return readFileSync(posted, 'utf8')
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -65,6 +96,35 @@ if (args.includes('--input') || args.includes('POST')) {
 
   it.each([undefined, '', 'false', 'off', '1', 'TRUE', 'True', ' true', 'true '])('writes nothing for %s', (flag) => {
     expect(run(flag)).toBe('')
+  })
+
+  it('recovery between history read and publication cannot acquire the apply/rollback lock', () => {
+    expect(run('true', true)).toContain('state=success')
+  })
+
+  it.each([
+    { servedSha: 'b'.repeat(40) },
+    { servedDigest: 'sha256:' + 'e'.repeat(64) },
+    { health: 'unhealthy' },
+    { evidence: { digest: null } },
+  ])('fresh readback fails closed before GitHub writes: %j', (options) => {
+    expect(run('true', false, { ...options, status: 1 })).toBe('')
+  })
+
+  it.each(['rollback_failed', 'failed', 'superseded'])('no publication for %s', (outcome) => {
+    expect(run('true', false, { evidence: { outcome } })).toBe('')
+  })
+
+  it('records a successful rollback only while its predecessor is served', () => {
+    const predecessor = 'b'.repeat(40)
+    const predecessorDigest = 'sha256:' + 'e'.repeat(64)
+    expect(
+      run('true', false, {
+        servedSha: predecessor,
+        servedDigest: predecessorDigest,
+        evidence: { outcome: 'rolled_back', predecessor_sha: predecessor, predecessor_digest: predecessorDigest },
+      }),
+    ).toContain(`"ref":"${predecessor}"`)
   })
 
   it('explicit true records fresh SHA and success', () => {
