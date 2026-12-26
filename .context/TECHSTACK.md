@@ -110,7 +110,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   under the stack. A `mount:propApplied` shows the mount's stored value unless a tree arrived after the request (that tree, e.g. an
   Undo, wins) and clears only the draft it answers; one slider drag sends one `gesture` id with each `host:setProp`. Item arguments are ordinary editable props
   (`stack.<itemId>.<arg>` in the Compose mount). A closed row is one line (RC-477, `MountStackRow.tsx`): name plus the values
-  that differ from their defaults, truncated, colours as swatches; opening it lists every value with Copy, and move, hide and
+  that differ from their defaults (standard modifiers only; a project's own shows every value), truncated, colours as swatches; opening it lists every value with Copy, and move, hide and
   remove sit in the row's ⋯ menu. Tests: the RC-197 cases in `neutralMountBridge.test.ts` and `mountInspector.test.tsx`,
   `mountStackRow.browser.test.ts`.
 - Insert Mounted Screen (CHE-12926): the Layers header button and the stage context menu open `MountedScreenPicker`
@@ -119,6 +119,18 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   optionally with `?screen=`. MCP parity: `list_mounted_apps` (`server/mountFrames.ts`, reads
   `${MOUNT_UPSTREAM_URL}/apps/index.json`, redirects not followed, fails closed) and `upsert_mount_frame`
   (`{ canvasId, pageId?, frameId?, title, mountUrl, screen?, width?, height?, x?, y? }`, creates or updates in place).
+  Screen source (RC-636, `server/mountSource.ts`): MCP `get_canvas` pages, `get_frame` and `list_mounted_apps`
+  name the repository, branch and commit behind a mount, from its `meta.json` (`sha`) and `source.json` (optional
+  `branch` and `sources: {screen: "path:line"}`) checked against GitHub. `server/mountProxy.ts` never serves
+  `source.json` to clients. A repository is named only to a durable member of a canvas connected to it that has the
+  built commit; an unrecorded branch only when it holds that commit; anything else is `unknown`. Tests:
+  `mountSourceMcp.test.ts`.
+  Switching branch (RC-619, `shared/mountSwitch.ts`, MCP `switch_mount_branch`) rewrites one app's frames on a page in
+  place: ids, geometry and comments stay, a default name follows the branch, a screen the target build does not list
+  becomes a plain message (`<meta name="doop-missing-screen">`, not a mount) that switching back restores, and new
+  screens are reported, never added. A page showing two branches of the app is not merged into one without
+  `mergeBranches`. So `upsert_mount_frame` will not add a second branch of an app already on the page
+  unless `allowSecondBranch`. Tests: `mountSwitch.test.ts`.
   `shared/mountApps.ts` owns the marker (`<meta name="doop-extension-mount" content="/api/mounts/…">`, which is
   what `detectMountUrl` reads), the index parser and `isSafeMountPath`: a mount url must be a same-origin `/api/mounts/`
   path, so an external host, `javascript:`, quotes, markup and `..` are refused. Tests: `mountApps.test.ts`,
@@ -1180,6 +1192,10 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   frame's HTML, and pins every page while it is in the room. Tests: `pageLoadingHttp.test.ts`,
   `pageLoadingBrowser.test.ts` (fixture `tests/fixtures/pageLoading.html`, the room played by the test), `pageWaits.test.ts`, `deletePageLoading.test.ts`,
   `inspectorPageLoading.test.tsx`.
+- Hidden tab (RC-607, `src/lib/tabSleep.ts`): 30 s after the tab is hidden it leaves the room, so the server sends it
+  nothing, and on return it joins again over the canvas still on screen. A mount page is let go only when a picture can
+  stand in and it holds nothing a new page would lack (`src/lib/mountPageWork.ts`); parked pages are dropped. `ws.ts`
+  imports `tabSleep.ts`, so that file imports only React. Test (the hidden-tab budget): `hiddenTab.test.tsx`.
 - Automations (`shared/automations.ts`, `server/automations.ts`) support schedules and
   approval triggers scoped to one canvas. The five-second worker groups up to ten signed-off
   frames per run. `automation_approvals` retains dispatch receipts independently of the
@@ -1196,6 +1212,13 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
 
 ## 4. Canvas Drawing
 
+- Screen navigation (RC-667, `shared/screenNav.ts`, `ScreenNavOverlay.tsx`): a frame states its links in its own HTML,
+  `<script type="application/json" data-doop-nav>{"group","links":[{"to","label","main"}],"choices":[{"question","options"}]}</script>`
+  (`to` is a frame id), and the stage draws them over the page's visible frames: never as frames, never in Layers.
+  At rest only `main` links between neighbours get a curve (no two meet, none runs under a screen), every other link is
+  a chip on its screen (below 50% zoom, one count per screen), a curve between rows stops above the lower frame's name, and
+  each choice a node, on its curve or else (no curve, or one too short to show around it) on a stem inside its screen, whose chips keep off that edge, and a group title starts clear of arrows (chips and nodes take the pointer only in Select, not while panning); hovering or selecting a screen draws all of its links and fades the rest.
+  Tests: `screenNav.test.ts`, `screenNav.browser.test.ts`.
 - Canvas zoom: the camera runs from 8% to 1600% (`MAX_ZOOM`, mirrored by `FOLLOW_MAX_ZOOM`).
   `Stage.tsx` lays the `.world` out at CSS zoom k, the settled camera zoom clamped
   to 1-16, and its transform carries only the camera's movement since (`scale(zoom / k)`).
@@ -2028,7 +2051,10 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `DOOP_BUILD_POLLER_KEY` (32+ characters) are both set; leave off until RC-549 is solved. A signed-in owner or
   member picks a branch or same-repository pull request, the server asks GitHub for the commit, and a builder on
   another machine polls `POST /api/service/screen-builds/next` and reports to `/:id`. Its key opens those two routes
-  only. The queue is in memory. Tests: `screenBuilds.test.ts`, `screenBuilds.server.test.ts`.
+  only. The queue is in memory. The branch last picked on a canvas is then followed (RC-647): every
+  `DOOP_BUILD_WATCH_MS` (60 s) the server asks GitHub for its head and queues a new commit, or a branch moved back,
+  without a click. `github_connections.build_sha` keeps the last ended build, so a failed one is not retried, also
+  after a restart; only the canvas's newest connection is followed. Tests: `screenBuilds.test.ts`, `screenBuilds.server.test.ts`.
 
 - Reading a failed auth call (`src/lib/authError.ts`): only our own API sends a string
   `error.code`, so `authErrorCode` is what `AuthPage.tsx` matches on and `authErrorMessage`

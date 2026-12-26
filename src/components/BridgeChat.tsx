@@ -94,10 +94,14 @@ export function BridgeChat({ canvasId }: { canvasId: string }) {
         })
     }
     void load()
-    const timer = window.setInterval(() => void load(), REFRESH_MS)
+    /* RC-607: a hidden tab asks nothing; it reads once when it shows again */
+    const refresh = () => void (document.visibilityState !== 'hidden' && load())
+    const timer = window.setInterval(refresh, REFRESH_MS)
+    document.addEventListener('visibilitychange', refresh)
     return () => {
       live = false
       window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
     }
   }, [canvasId])
 

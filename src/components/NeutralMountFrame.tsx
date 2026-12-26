@@ -56,11 +56,15 @@ import {
 import {
   getMountSnapshotUrl,
   markMountMissing,
+  mountMissing,
+  subscribeMountSnapshots,
   mountRevOf,
   setMountSnapshot,
   type MountMissing,
 } from '../lib/mountKeepAlive'
 import { MAX_LIVE_MOUNTS } from '../lib/frameCulling'
+import { mountPageHoldsWork } from '../lib/mountPageWork'
+import { isTabAsleep, useTabAsleep } from '../lib/tabSleep'
 import { cn } from '@/lib/utils'
 import { useT } from '../lib/i18n'
 import { authClient } from '../lib/auth'
@@ -288,20 +292,9 @@ function isSurfaceOnStage(surface: HTMLElement): boolean {
 
 /** The frame's loading line: loading, then still loading, then (only past a long ceiling) failed with Retry. The clock
     starts when the page starts loading (`running`) and restarts with every new load (`loadKey`). */
-function MountLoadingMessage({
-  running,
-  onRetry,
-  onFailed,
-}: {
-  running: boolean
-  onRetry: () => void
-  onFailed: () => void
-}) {
+function MountLoadingMessage({ running, onRetry }: { running: boolean; onRetry: () => void }) {
   const t = useT()
   const [phase, setPhase] = useState<MountLoadPhase>('loading')
-  useEffect(() => {
-    if (running && phase === 'failed') onFailed()
-  }, [running, phase, onFailed])
   useEffect(() => {
     if (!running) return
     const started = Date.now()
@@ -341,14 +334,11 @@ function MountLoading({
   running,
   loadKey,
   onRetry,
-  onFailed,
 }: {
   ready: boolean
   running: boolean
   loadKey: string
   onRetry: () => void
-  /** the page never said ready: culling stops booting it for a picture, and the frame says so (RC-290) */
-  onFailed: () => void
 }) {
   return (
     <div
@@ -361,7 +351,7 @@ function MountLoading({
         ready ? 'invisible opacity-0' : 'opacity-100',
       )}
     >
-      {!ready && <MountLoadingMessage key={loadKey} running={running} onRetry={onRetry} onFailed={onFailed} />}
+      {!ready && <MountLoadingMessage key={loadKey} running={running} onRetry={onRetry} />}
     </div>
   )
 }
@@ -999,11 +989,15 @@ export function NeutralMountFrame({
     selected || woken,
   )
   /* on desktop the live-slot budget is the only way to a live page, for a selected frame too (RC-290) */
+  /* RC-607: a sleeping tab lets the page go when a picture can stand in and nothing would be lost. The slot is kept,
+     so the same frames boot again on return. */
+  const letGo = useTabAsleep() && register && !!backdropUrl && !mountPageHoldsWork(frameId)
   const keepLiveIframe =
-    !register ||
-    desktopLiveGranted ||
-    (constrainedWebKit &&
-      ((interact && selected) || (selected && allowSelectedIframe) || (!backdropUrl && coldSlotGranted)))
+    !letGo &&
+    (!register ||
+      desktopLiveGranted ||
+      (constrainedWebKit &&
+        ((interact && selected) || (selected && allowSelectedIframe) || (!backdropUrl && coldSlotGranted))))
 
   /* Retry host:requestTree shortly after mount boot if nodes are still empty (e.g. after switching canvases/tabs
      when Wasm finishes booting after iframe.onLoad), so Layers never gets stuck showing "empty frame". */
@@ -1046,7 +1040,14 @@ export function NeutralMountFrame({
   useEffect(() => {
     if (register && previewError) markMountMissing(frameId, previewError)
   }, [register, previewError, frameId])
-  const markTimeout = useCallback(() => markMountMissing(frameId, 'timeout'), [frameId])
+  /* RC-290, RC-645: a live page not ready past the load ceiling is marked, so culling stops booting it for a picture
+     and "Loading layers…" ends, whether or not a backdrop covers it. A ready page drew fine and is never marked. */
+  const marked = useSyncExternalStore(subscribeMountSnapshots, () => mountMissing(frameId))
+  useEffect(() => {
+    if (!register || !keepLiveIframe || ready || marked) return
+    const timer = window.setTimeout(() => markMountMissing(frameId, 'timeout'), MOUNT_LOADING.failMs)
+    return () => window.clearTimeout(timer)
+  }, [register, keepLiveIframe, ready, marked, frameId, url, rev])
   const handlers = useRef({ onLoad, latchPreviewError })
   useEffect(() => void (handlers.current = { onLoad, latchPreviewError }), [onLoad, latchPreviewError])
   const loadedSrc = useRef('')
@@ -1060,7 +1061,7 @@ export function NeutralMountFrame({
         iframeElRef.current = null
         unlisten.current()
         const win = prev.contentWindow
-        const keep = register && canSwitchMountScreen(win)
+        const keep = register && !isTabAsleep() && canSwitchMountScreen(win)
         if (keep) {
           sendToMount(frameId, { type: 'host:setPlayback', paused: true })
           prev.removeAttribute('data-mount-frame')
@@ -1281,7 +1282,6 @@ export function NeutralMountFrame({
           ready={ready}
           running={keepLiveIframe}
           loadKey={`${url}|${rev}`}
-          onFailed={markTimeout}
           onRetry={() =>
             useStore.getState().patchMountFrame(frameId, {
               reloadNonce: (useStore.getState().mountFrames[frameId]?.reloadNonce ?? 0) + 1,
