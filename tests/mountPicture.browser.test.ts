@@ -177,112 +177,128 @@ describe.skipIf(!findBrowserPath())('durable mount picture', () => {
     )
   })
 
-  it.each(['known', 'late', 'return'])('keeps capture identity across %s metadata and canvas changes', async (mode) => {
-    const page = await pages.open()
-    let build = 'b1'
-    let releaseMeta: (() => void) | undefined
-    const metaGate = new Promise<void>((resolve) => {
-      releaseMeta = resolve
-    })
-    const uploads: { buildId: string; frame: string }[] = []
-    await page.setRequestInterception(true)
-    page.on('request', async (request) => {
-      const url = new URL(request.url())
-      if (url.pathname.endsWith('/mount-picture')) {
-        if (request.method() === 'POST') {
-          uploads.push({ ...JSON.parse(request.postData()!), frame: url.pathname.split('/')[3] })
-          await request.respond({ status: 200, contentType: 'application/json', body: '{}' })
-        } else await request.respond({ status: 404 })
-      } else if (url.pathname.startsWith('/api/mounts/apps/race/main/')) {
-        const firstBuild = build
-        if (url.pathname.endsWith('meta.json') && mode === 'late' && build === 'b1') await metaGate
-        await request.respond({
-          status: 200,
-          contentType: url.pathname.endsWith('meta.json') ? 'application/json' : 'text/html',
-          body: url.pathname.endsWith('meta.json')
-            ? JSON.stringify({ buildId: firstBuild })
-            : readFileSync('tests/fixtures/neutralMountPage.html', 'utf8'),
+  it.each(['known', 'late', 'reopen', 'return'])(
+    'keeps capture identity across %s metadata and canvas changes',
+    async (mode) => {
+      const page = await pages.open()
+      let build = 'b1'
+      let releaseMeta: (() => void) | undefined
+      const metaGate = new Promise<void>((resolve) => {
+        releaseMeta = resolve
+      })
+      const uploads: { buildId: string; frame: string }[] = []
+      await page.setRequestInterception(true)
+      page.on('request', async (request) => {
+        const url = new URL(request.url())
+        if (url.pathname.endsWith('/mount-picture')) {
+          if (request.method() === 'POST') {
+            uploads.push({ ...JSON.parse(request.postData()!), frame: url.pathname.split('/')[3] })
+            await request.respond({ status: 200, contentType: 'application/json', body: '{}' })
+          } else await request.respond({ status: 404 })
+        } else if (url.pathname.startsWith('/api/mounts/apps/race/main/')) {
+          const firstBuild = build
+          if (url.pathname.endsWith('meta.json') && mode === 'late' && build === 'b1') await metaGate
+          await request.respond({
+            status: 200,
+            contentType: url.pathname.endsWith('meta.json') ? 'application/json' : 'text/html',
+            body: url.pathname.endsWith('meta.json')
+              ? JSON.stringify({ buildId: firstBuild })
+              : readFileSync('tests/fixtures/neutralMountPage.html', 'utf8'),
+          })
+        } else await request.continue()
+      })
+      await page.goto(fixtureUrl('mountPicture.html'))
+      await page.waitForFunction(() => 'mountHarness' in window)
+      const frame = {
+        id: 'f',
+        canvasId: 'c',
+        name: 'B',
+        x: 0,
+        y: 0,
+        width: 390,
+        height: 844,
+        html: mountMarkerHtml('/api/mounts/apps/race/main/?screen=B'),
+        createdAt: 0,
+        updatedAt: 0,
+        updatedBy: 'u',
+      }
+      await page.evaluate((frame) => {
+        const h = (
+          window as unknown as {
+            mountHarness: { seed: (f: unknown) => void; tool: (t: string) => void; focus: () => void }
+          }
+        ).mountHarness
+        h.tool('hand')
+        h.seed(frame)
+        h.focus()
+      }, frame)
+      await page.waitForSelector('[data-testid="mount-snapshot"]')
+      releaseMeta!()
+      await page.waitForFunction(() =>
+        (window as unknown as { mountHarness: { readBuild: () => string[] } }).mountHarness.readBuild().includes('b1'),
+      )
+      await page.evaluate(() => (window as unknown as { mountHarness: { unfocus: () => void } }).mountHarness.unfocus())
+      if (mode === 'return') {
+        await page.evaluate(async () => {
+          const h = (window as unknown as { mountHarness: { leave: () => void; clear: () => void } }).mountHarness
+          h.leave()
+          h.clear()
+          await new Promise((resolve) => setTimeout(resolve, 1500))
         })
-      } else await request.continue()
-    })
-    await page.goto(fixtureUrl('mountPicture.html'))
-    await page.waitForFunction(() => 'mountHarness' in window)
-    const frame = {
-      id: 'f',
-      canvasId: 'c',
-      name: 'B',
-      x: 0,
-      y: 0,
-      width: 390,
-      height: 844,
-      html: mountMarkerHtml('/api/mounts/apps/race/main/?screen=B'),
-      createdAt: 0,
-      updatedAt: 0,
-      updatedBy: 'u',
-    }
-    await page.evaluate((frame) => {
-      const h = (
-        window as unknown as {
-          mountHarness: { seed: (f: unknown) => void; tool: (t: string) => void; focus: () => void }
-        }
-      ).mountHarness
-      h.tool('hand')
-      h.seed(frame)
-      h.focus()
-    }, frame)
-    await page.waitForSelector('[data-testid="mount-snapshot"]')
-    releaseMeta!()
-    await page.waitForFunction(() =>
-      (window as unknown as { mountHarness: { readBuild: () => string[] } }).mountHarness.readBuild().includes('b1'),
-    )
-    await page.evaluate(() => (window as unknown as { mountHarness: { unfocus: () => void } }).mountHarness.unfocus())
-    if (mode === 'return') {
-      await page.evaluate(async () => {
-        const h = (window as unknown as { mountHarness: { leave: () => void; clear: () => void } }).mountHarness
+        expect(uploads).toHaveLength(0)
+      } else {
+        // Release B through FrameStack's culling prop, including the parked page.
+        await page.evaluate(() =>
+          (window as unknown as { mountHarness: { cull: (id: string) => Promise<void> } }).mountHarness.cull('f'),
+        )
+        await page.waitForFunction(() => !document.querySelector('iframe[data-mount-frame="f"]'))
+        build = 'b2'
+        await page.evaluate(
+          (frame) =>
+            (window as unknown as { mountHarness: { seedMany: (f: unknown[]) => void } }).mountHarness.seedMany([
+              frame,
+              { ...frame, id: 'a', html: frame.html.replace('screen=B', 'screen=A') },
+            ]),
+          frame,
+        )
+        await page.waitForFunction(() =>
+          (window as unknown as { mountHarness: { readBuild: () => string[] } }).mountHarness
+            .readBuild()
+            .includes('b2'),
+        )
+        await page.evaluate(() =>
+          (window as unknown as { mountHarness: { tool: (t: string) => void } }).mountHarness.tool('select'),
+        )
+        await expect.poll(() => uploads.filter((u) => u.frame === 'a').length, { timeout: 5000 }).toBe(1)
+        if (mode !== 'reopen') expect(uploads.filter((u) => u.frame === 'f')).toEqual([])
+      }
+      const beforeReopen = uploads.filter((u) => u.frame === 'f').length
+      await page.evaluate(async (frame) => {
+        const h = (
+          window as unknown as {
+            mountHarness: {
+              leave: () => void
+              clear: () => void
+              seed: (f: unknown) => void
+              tool: (t: string) => void
+            }
+          }
+        ).mountHarness
         h.leave()
         h.clear()
-        await new Promise((resolve) => setTimeout(resolve, 1500))
-      })
-      expect(uploads).toHaveLength(0)
-    } else {
-      // Release B through FrameStack's culling prop, including the parked page.
-      await page.evaluate(() =>
-        (window as unknown as { mountHarness: { cull: (id: string) => Promise<void> } }).mountHarness.cull('f'),
-      )
-      await page.waitForFunction(() => !document.querySelector('iframe[data-mount-frame="f"]'))
-      build = 'b2'
-      await page.evaluate(
-        (frame) =>
-          (window as unknown as { mountHarness: { seedMany: (f: unknown[]) => void } }).mountHarness.seedMany([
-            frame,
-            { ...frame, id: 'a', html: frame.html.replace('screen=B', 'screen=A') },
-          ]),
-        frame,
-      )
-      await page.waitForFunction(() =>
-        (window as unknown as { mountHarness: { readBuild: () => string[] } }).mountHarness.readBuild().includes('b2'),
-      )
-      await page.evaluate(() =>
-        (window as unknown as { mountHarness: { tool: (t: string) => void } }).mountHarness.tool('select'),
-      )
-      await expect.poll(() => uploads.filter((u) => u.frame === 'a').length, { timeout: 5000 }).toBe(1)
-      expect(uploads.filter((u) => u.frame === 'f')).toEqual([])
-    }
-    await page.evaluate(async (frame) => {
-      const h = (
-        window as unknown as {
-          mountHarness: { leave: () => void; clear: () => void; seed: (f: unknown) => void; tool: (t: string) => void }
-        }
-      ).mountHarness
-      h.leave()
-      h.clear()
-      await new Promise((resolve) => setTimeout(resolve, 100))
-      h.tool('select')
-      h.seed(frame)
-    }, frame)
-    await expect.poll(() => uploads.filter((u) => u.frame === 'f').length, { timeout: 5000 }).toBe(1)
-    expect(uploads.filter((u) => u.frame === 'f').map((u) => u.buildId)).toEqual([build])
-  })
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        h.tool('select')
+        h.seed(frame)
+      }, frame)
+      await expect.poll(() => uploads.filter((u) => u.frame === 'f').length, { timeout: 5000 }).toBe(beforeReopen + 1)
+      expect(
+        uploads
+          .filter((u) => u.frame === 'f')
+          .slice(beforeReopen)
+          .map((u) => u.buildId),
+      ).toEqual([build])
+    },
+  )
 
   it('shows a saved image without starting a live page on a fresh canvas visit', async () => {
     const png = await sharp({ create: { width: 390, height: 844, channels: 4, background: 'blue' } })
