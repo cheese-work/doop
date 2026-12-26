@@ -4607,13 +4607,22 @@ app.all('/mcp', handleMcpRequest)
 
 /* OAuth discovery metadata at the root, where MCP clients look for it
    (better-auth serves these under /api/auth; we bridge the web-standard
-   handlers into Express) */
+   handlers into Express).
+
+   BETTER_AUTH_URL may be a private host that people also reach by a public one
+   listed in TRUSTED_ORIGINS, so a client that came in on a listed origin is sent
+   back to it. Any other Host gets the canonical origin, never an echo. */
+const instanceOrigins = new Set(sameInstanceOrigins(env.BETTER_AUTH_URL, env.TRUSTED_ORIGINS))
+function oauthOrigin(req: express.Request): string {
+  const asked = `${req.protocol}://${req.get('host')}`
+  return instanceOrigins.has(asked) ? asked : env.BETTER_AUTH_URL
+}
 function bridge(handler: (req: globalThis.Request) => Promise<globalThis.Response>) {
   return async (req: express.Request, res: express.Response) => {
     const out = await handler(new globalThis.Request(`${req.protocol}://${req.get('host')}${req.originalUrl}`))
     res.status(out.status)
     out.headers.forEach((v, k) => res.setHeader(k, v))
-    res.send(await out.text())
+    res.send((await out.text()).replaceAll(env.BETTER_AUTH_URL, oauthOrigin(req)))
   }
 }
 app.get('/.well-known/oauth-authorization-server', (req, res) => bridge(oAuthDiscoveryMetadata(auth))(req, res))
@@ -4625,15 +4634,17 @@ app.get('/.well-known/openid-configuration', (req, res) => bridge(oAuthDiscovery
 /* Protected-resource metadata must name the exact endpoint the CLIENT
    connected to (RFC 9728 §3.3 — strict clients such as Muse reject a `resource`
    that differs from the URL they called, so it is `<origin>/mcp`, never the bare
-   origin), while the authorization server stays on the canonical origin. In dev
+   origin), while the authorization server is the origin the client came in on
+   when the instance lists it (oauthOrigin), else the canonical one. In dev
    the app may be reached via :4300, :4301 (vite port bump) or :4400 — all must
    validate, so the origin is echoed from the request. Both well-known paths
    serve the same document, the shape Linear ships. */
 function protectedResourceMetadata(req: express.Request, res: express.Response) {
+  const origin = oauthOrigin(req)
   res.json({
     resource: `${req.protocol}://${req.get('host')}/mcp`,
-    authorization_servers: [env.BETTER_AUTH_URL],
-    jwks_uri: `${env.BETTER_AUTH_URL}/api/auth/mcp/jwks`,
+    authorization_servers: [origin],
+    jwks_uri: `${origin}/api/auth/mcp/jwks`,
     scopes_supported: ['openid', 'profile', 'email', 'offline_access'],
     bearer_methods_supported: ['header'],
     resource_signing_alg_values_supported: ['RS256'],

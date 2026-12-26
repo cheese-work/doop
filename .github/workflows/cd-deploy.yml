@@ -478,6 +478,25 @@ jobs:
       - name: Delay over
         run: echo "readback delay over; readback-confirm checks the candidate on C00"
 
+  # RC-587: the OAuth discovery served on the public host must only name hosts that public DNS resolves, or
+  # MCP browser sign-in works inside the tailnet alone. Hosted, so it sees what an outside client sees; its own
+  # job, so a failure turns the run red without rolling back a healthy service.
+  public-oauth:
+    needs: [admit, deploy, readback-delay]
+    if: ${{ needs.readback-delay.result == 'success' && needs.deploy.result == 'success' && needs.deploy.outputs.attempted == 'true' && github.repository == 'cheese-work/doop' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - run: node scripts/check-public-oauth.mjs "$PUBLIC_URL"
+        env:
+          PUBLIC_URL: https://doop.congvc.dev
+
   readback-confirm:
     needs: [admit, deploy, readback-delay]
     if: ${{ needs.readback-delay.result == 'success' && needs.deploy.result == 'success' && needs.deploy.outputs.attempted == 'true' && github.repository == 'cheese-work/doop' }}

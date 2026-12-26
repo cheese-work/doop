@@ -222,6 +222,12 @@ concurrency group `c00-deploy-doop` with `cancel-in-progress: false`. D2 has no 
      In every case the job then writes `suspended:*` over this run's `armed:*` and ends red. A rollback that cannot
      write the marker leaves `armed:*`, which also reads as suspended.
 
+## Public OAuth check (RC-587)
+
+`public-oauth` runs hosted after the readback delay. `scripts/check-public-oauth.mjs` reads the OAuth metadata on
+the public host and fails when it names a host that public DNS cannot resolve. It turns the run red; it does not roll
+back or block `readback-confirm`.
+
 ## Evidence (S5, C-12)
 
 The `evidence` job runs on every D2 run, hosted and read only. It writes `deploy-evidence.json` (artifact
