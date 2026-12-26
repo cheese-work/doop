@@ -9,6 +9,8 @@ import { registerMountFormatTool } from './mountFormat.ts'
 import { registerMountSwitchTool } from './mountSwitchTool.ts'
 import { mountNames, otherMountBranch } from '../shared/mountSwitch.ts'
 import { frameSource, withPageSources, withRepositories } from './mountSource.ts'
+import { mountCopyWarning, mountNextStep } from './mountCopy.ts'
+import { MountNotRenderableError } from './mountRender.ts'
 import { fetchMountedApps, MOUNT_FRAME_DEFAULT_SIZE, mountFrameFromInput, verifyMountPublished } from './mountFrames.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { createHash } from 'node:crypto'
@@ -435,6 +437,10 @@ export function buildMcpServer(
   }
   const canvasFor = (canvasId: string, need: CanvasRole) =>
     roleAllows(roleOn(canvasId), need) ? store.getCanvas(canvasId) : undefined
+  const withCopyWarning = async <T extends ToolContent>(result: T, frame: Frame): Promise<T> => {
+    const warning = await mountCopyWarning(ownerId, frame)
+    return warning ? withNotesFirst(result, [warning]) : result
+  }
   const frameFor = (frameId: string, need: CanvasRole) => {
     const f = store.getFrame(frameId)
     return f && canvasFor(f.canvasId, need) ? f : undefined
@@ -1769,7 +1775,7 @@ export function buildMcpServer(
             }
           : {}),
       }
-      const result = withFitNote(
+      const written = withFitNote(
         withComponentNotes(
           withEscapeNote(
             frame.html.length > 0
@@ -1784,6 +1790,7 @@ export function buildMcpServer(
         ),
         fit,
       )
+      const result = await withCopyWarning(written, frame)
       return withGuidelinesNudge(
         withStatusNudge(withFeedback(result, canvas_id, actorFrom(agent_name)), canvas_id, actorFrom(agent_name)),
         canvas_id,
@@ -1893,27 +1900,24 @@ export function buildMcpServer(
       if (!written) return noFrame(frame_id)
       const fit = fit_to_content ? await fitWrittenFrame(written, fit_to_content, actorFrom(agent_name)) : undefined
       const frame = fit?.frame ?? written
+      const noted = await withCopyWarning(
+        withFitNote(
+          withComponentNotes(
+            withEscapeNote(
+              textWithNudge({ ok: true, frame: frameSummary(frame), ...(versionId && { versionId }) }, REVIEW_NUDGE),
+              html,
+            ),
+            frame,
+            { review: true },
+          ),
+          fit,
+        ),
+        frame,
+      )
       return withPreview(
         withGuidelinesNudge(
           withStatusNudge(
-            withFeedback(
-              withFitNote(
-                withComponentNotes(
-                  withEscapeNote(
-                    textWithNudge(
-                      { ok: true, frame: frameSummary(frame), ...(versionId && { versionId }) },
-                      REVIEW_NUDGE,
-                    ),
-                    html,
-                  ),
-                  frame,
-                  { review: true },
-                ),
-                fit,
-              ),
-              frame.canvasId,
-              actorFrom(agent_name),
-            ),
+            withFeedback(noted, frame.canvasId, actorFrom(agent_name)),
             frame.canvasId,
             actorFrom(agent_name),
           ),
@@ -2854,7 +2858,8 @@ export function buildMcpServer(
           [f],
         )
       } catch (e) {
-        return err(`screenshot failed: ${e instanceof Error ? e.message : String(e)}`)
+        const next = e instanceof MountNotRenderableError ? ` ${await mountNextStep(ownerId, f)}` : ''
+        return err(`screenshot failed: ${e instanceof Error ? e.message : String(e)}${next}`)
       }
     },
   )
@@ -2951,6 +2956,7 @@ export function buildMcpServer(
           : text({ ok: true, streaming: true, ...written }),
         streamChunkNotes(frame, { start, done }),
       )
+      if (start || done) await withCopyWarning(result, frame)
       /* nudge only on the first chunk — mid-stream results should stay lean.
          The escape check rides along: the opening chunk decides the stream. */
       const nudged = start
@@ -3038,16 +3044,16 @@ export function buildMcpServer(
         }
         frame = edited.frame
       }
+      const result = await withCopyWarning(
+        withComponentNotes(
+          textWithNudge({ ok: true, frame: frameSummary(frame), ...(versionId && { versionId }) }, REVIEW_NUDGE),
+          frame,
+        ),
+        frame,
+      )
       return withPreview(
         withStatusNudge(
-          withFeedback(
-            withComponentNotes(
-              textWithNudge({ ok: true, frame: frameSummary(frame), ...(versionId && { versionId }) }, REVIEW_NUDGE),
-              frame,
-            ),
-            frame.canvasId,
-            actorFrom(agent_name),
-          ),
+          withFeedback(result, frame.canvasId, actorFrom(agent_name)),
           frame.canvasId,
           actorFrom(agent_name),
         ),
