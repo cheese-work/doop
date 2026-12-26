@@ -17,4 +17,12 @@ describe('workflow diet (RC-319)', () => {
     expect(existsSync(`${DIR}/image-build.yml`)).toBe(false)
     expect(files.filter((f) => read(f).includes('docker/build-push-action'))).toEqual(['image.yml'])
   })
+
+  it('keeps the .context workflow docs free of the retired workflows', () => {
+    for (const doc of ['.context/RELEASE.md', '.context/TECHSTACK.md']) {
+      const body = readFileSync(doc, 'utf8')
+      expect(body, doc).not.toContain('workflows/cla.yml')
+      expect(body, doc).not.toContain('workflows/image-build.yml')
+    }
+  })
 })

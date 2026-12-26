@@ -2224,7 +2224,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   - Runners: Blacksmith (`doop-design` org, app at app.blacksmith.sh). CI on
     `blacksmith-4vcpu-ubuntu-2404` (the trivial gates on 2 vCPU), the macOS desktop, iOS and Android
     builds on `blacksmith-12vcpu-macos-*`, the Linux desktop build on `blacksmith-4vcpu-ubuntu-2204`.
-    Windows builds, `cla.yml`, `release-please.yml` and the desktop `release` job stay on GitHub's
+    Windows builds, `release-please.yml` and the desktop `release` job stay on GitHub's
     runners (Blacksmith Windows is in beta; the rest are seconds long). `actions/cache` and the
     setup actions' caches go to Blacksmith's cache transparently; no `useblacksmith/*` actions.
   - `.github/workflows/ci.yml` - gates `typecheck`, `lint` + `format:check` + `doc-lint`, `build`
@@ -2259,8 +2259,6 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
     hand), gradle (`android/`) and GitHub Actions (workflows and the
     composite actions), minor and patch grouped per ecosystem, titled `chore(deps):` / `ci(deps):`.
     Docker base images stay pinned by hand alongside `packageManager` and `.node-version`.
-  - `.github/workflows/cla.yml` - CLA check (this is an AGPL-3.0 project with CLA-based
-    contribution).
   - `.github/workflows/publish-cli.yml` - publishes the doop CLI to npm as `@doop-design/cli` on a `cli-v*` tag
     ([RELEASE.md](RELEASE.md#doop-cli-npm)).
   - `.github/workflows/desktop.yml` / `desktop-release.yml` - Tauri desktop app CI and installer
