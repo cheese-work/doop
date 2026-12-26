@@ -8,7 +8,7 @@ on GitHub runners; C00 only pulls and runs.
 D1  push to cheese/main -> ci -> image (digest) -> candidate-manifest artifact
                                                   (SHA, digest, migration inventory sha, D1 run id)
 D2  a completed D1 (Image) run, the schedule 06:17 / 14:17 / 22:17 ICT (fallback), or dispatch
-    resolve [hosted] -> admit [hosted] -> deploy [C00]: pre-arm check, ARM, apply, readback (T0)
+    resolve [hosted] -> admit [hosted] -> edge-access [hosted] -> deploy [C00]: pre-arm check, ARM, apply, readback (T0)
                                        -> readback-delay [hosted, environment c00-readback-delay, 15 min timer]
                                        -> readback-confirm [C00]: c00.sh confirm (lock, quiescence, confirm check), RESTORE (train only)
                                        \-> rollback [C00] (failure only): c00.sh rollback (lock, quiescence, rollback check, roll back, read back), SUSPEND, fail
@@ -189,6 +189,21 @@ advisory key free; a read that fails, a hang or a missing script counts as not p
 non-zero. `confirm` and `rollback` are decided by `c00.sh` after it holds the lock, never in a workflow step before
 it: a deployment or a marker change that lands while the job waits for the lock is seen, and a `superseded`
 rollback changes nothing.
+
+## Edge access check (RC-549)
+
+Job `edge-access` runs `scripts/edge-access-smoke.mjs` on a hosted runner, so it reaches the site through Cloudflare
+Access as any outside client does. It sends GET without credentials, follows no redirect, and reads the paths in
+`edge-access.json`:
+
+- `public` (Bypass rule) fails when it redirects to a `*.cloudflareaccess.com` host.
+- `private` fails when it does not.
+- No answer within 15 s or a 5xx is `ERROR`, never a pass.
+
+An entry with `routeGroup` is checked only when the candidate's `smoke-routes.json` has that group, so
+`/api/mount-files/*` needs its Bypass rule only from the first candidate that serves it. A red check stops a train or
+drill before anything on C00 changes; a recovery reports it and goes on. Fix the rule in Cloudflare, then let the next
+slot run or dispatch. By hand: `node scripts/edge-access-smoke.mjs`.
 
 ## Locks
 
