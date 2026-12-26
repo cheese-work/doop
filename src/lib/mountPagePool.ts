@@ -33,9 +33,8 @@ export function mountPageBuild(page: HTMLIFrameElement): Promise<string> {
   return first.promise
 }
 export function recordMountPageBuild(page: HTMLIFrameElement, id: string): void {
+  void mountPageBuild(page)
   firstBuild.get(page)?.resolve(id)
-  firstBuild.delete(page)
-  page.dataset.mountBuild = id
 }
 export function parkMountPage(el: HTMLIFrameElement, release: (el: HTMLIFrameElement) => void): boolean {
   const src = el.getAttribute('src') ?? ''

@@ -613,6 +613,7 @@ function useMountBuildRefresh(
       if (id === baseline) return false
       const advanced = baseline !== null
       if (el) recordMountPageBuild(el, id)
+      if (advanced) el?.setAttribute('data-mount-build', id) // only a reload makes the page safe to reuse
       if (advanced) resetMountForReload(frameId, { buildId: id })
       if (advanced) dropParkedMountPages() // the ones booted before the publish carry no `v`
       return advanced
