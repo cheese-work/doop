@@ -1,4 +1,4 @@
-import { env } from './env.ts'
+import { canvasLink } from './links.ts'
 import * as actions from './actions.ts'
 import { NO_OPEN_PAGE } from './store.ts'
 import { PageFinishedError } from './pageState.ts'
@@ -21,7 +21,7 @@ import type { Actor, Canvas, CanvasPageInfo } from '../shared/types.ts'
  */
 
 export function prototypeUrl(canvasId: string): string {
-  return `${env.BETTER_AUTH_URL}/c/${canvasId}/proto`
+  return `${canvasLink(canvasId)}/proto`
 }
 
 /** Each page's flow start and every interaction, flagging targets that are not on the canvas. */

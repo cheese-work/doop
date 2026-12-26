@@ -1,9 +1,11 @@
 import { env } from './env.ts'
+import { linkOrigin } from './links.ts'
 import { resolveAgentBrand } from '../shared/agentBrand.ts'
 import { agentKeyOf, isAgentsTask } from '../shared/agentIdentity.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
 import { SourceRefSchema } from '../shared/comments.ts'
 import { DEFAULT_COMPILE_TOOL_NAME, extraCompileToolNames, registerMountCompileTool } from './mountCompile.ts'
+import { registerMountFormatTool } from './mountFormat.ts'
 import { registerMountSwitchTool } from './mountSwitchTool.ts'
 import { mountNames, otherMountBranch } from '../shared/mountSwitch.ts'
 import { frameSource, withPageSources, withRepositories } from './mountSource.ts'
@@ -1929,7 +1931,7 @@ export function buildMcpServer(
     {
       title: 'Export frame as image or PDF',
       description:
-        "Export the frame's CURRENT design. PNG/JPG return public URLs for publishing it elsewhere (CMS media library, social post, og:image; the URL re-renders when the frame changes) at `scale` (default 2x; 1, 3 or 4 for other sizes). PDF returns the file itself (an embedded application/pdf resource): vector, text selectable, one page per frame sized to the frame; pass frame_ids to put several frames of the same canvas into one multi-page PDF (pages in the order given: frame_id first, then frame_ids as listed).",
+        "Export the frame's CURRENT design. PNG/JPG return image and download URLs at `scale` (default 2x; 1, 3 or 4 for other sizes); the URL re-renders when the frame changes. Open the URLs in a browser; instances behind Access require Access sign-in. To download from a script, request the same path on the Doop host you connected to. To publish elsewhere (CMS media library, social post, og:image), download the image and upload the bytes to the target platform. PDF returns the file itself (an embedded application/pdf resource): vector, text selectable, one page per frame sized to the frame; pass frame_ids to put several frames of the same canvas into one multi-page PDF (pages in the order given: frame_id first, then frame_ids as listed).",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         frame_id: z.string(),
@@ -1967,12 +1969,12 @@ export function buildMcpServer(
       const density = fullFrameRenderScale(f, requested)
       const pixels = exportPixelSize({ width: Math.round(f.width), height: Math.round(f.height) }, density)
       return text({
-        image_url: `${env.BETTER_AUTH_URL}/i/${frame_id}.${ext}?scale=${requested}${q}`,
-        download_url: `${env.BETTER_AUTH_URL}/i/${frame_id}.${ext}?scale=${requested}${q}&download`,
+        image_url: `${linkOrigin()}/i/${frame_id}.${ext}?scale=${requested}${q}`,
+        download_url: `${linkOrigin()}/i/${frame_id}.${ext}?scale=${requested}${q}&download`,
         scale: density,
         width: pixels.width,
         height: pixels.height,
-        note: 'Public URL, no auth needed. To publish: fetch the URL and upload the bytes to the target platform (e.g. WordPress POST /wp/v2/media), or hotlink it directly — it always shows the current design.',
+        note: 'Open the URLs in a browser; instances behind Access require Access sign-in. To download from a script, request the same path on the Doop host you connected to. To publish, download the image and upload the bytes to the target platform (e.g. WordPress POST /wp/v2/media). The URL re-renders when the frame changes.',
       })
     },
   )
@@ -1982,7 +1984,7 @@ export function buildMcpServer(
     {
       title: 'Export one layer of a frame as an image',
       description:
-        "Export ONE element (layer) of a frame as a PNG or JPG: the frame's CURRENT design rendered whole, then cut to that element's box, so inherited styles and whatever paints behind it are in the picture (as Figma exports a layer). Returns public URLs that re-render when the frame changes. Name the element by element_id (its data-doop-id attribute, as get_frame shows it) or, when it has none, by selector (any CSS selector; the first match is used). For the whole frame use export_frame.",
+        "Export ONE element (layer) of a frame as a PNG or JPG: the frame's CURRENT design rendered whole, then cut to that element's box, so inherited styles and whatever paints behind it are in the picture (as Figma exports a layer). Returns image and download URLs that re-render when the frame changes. Open the URLs in a browser; instances behind Access require Access sign-in. To download from a script, request the same path on the Doop host you connected to. To publish, download the image and upload the bytes to the target platform. Name the element by element_id (its data-doop-id attribute, as get_frame shows it) or, when it has none, by selector (any CSS selector; the first match is used). For the whole frame use export_frame.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         ...TOOL_SHAPES.export_layer,
@@ -2304,6 +2306,7 @@ export function buildMcpServer(
   /* the gate under its neutral name, and under any name the deployment configures for an integration's skills */
   for (const name of [DEFAULT_COMPILE_TOOL_NAME, ...extraCompileToolNames(env.MOUNT_COMPILE_TOOL_NAMES)])
     registerMountCompileTool(server, { err, text }, { name })
+  registerMountFormatTool(server, { err, text })
 
   registerMountSwitchTool(server, {
     err,

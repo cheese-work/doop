@@ -18,7 +18,7 @@ import { issueMountTicket, verifyMountTicket } from './mountTicket.ts'
  *   A path the URL parser would change before sending is refused too.
  * - Bodies stream both ways with node:http, which (unlike fetch) never decodes, so
  *   Content-Encoding, Content-Range and 206 reach the browser byte for byte.
- * - POST /compile-check (that exact path, not a trailing-slash variant) alone carries `Authorization: Bearer MOUNT_COMPILE_TOKEN` when it is set.
+ * - POST /compile-check and /format (those exact paths, not trailing-slash variants) alone carry `Authorization: Bearer MOUNT_COMPILE_TOKEN` when it is set.
  * - `source.json` (and its .br/.gz copies) is never proxied: who may hear a branch or path is decided by the MCP tools.
  * - Headers are allowlisted both ways: the session cookie never leaves Doop, and an upstream
  *   Set-Cookie or Location never reaches the browser.
@@ -58,6 +58,8 @@ const MOUNT_PREFIX = '/api/mounts'
 const TICKET_PREFIX = '/api/mount-files'
 const METHODS = new Set(['GET', 'HEAD', 'POST'])
 const READ_METHODS = new Set(['GET', 'HEAD'])
+/** POSTs that run a tool on the mount host, which asks for its own token. */
+const TOKEN_ROUTES = new Set(['/compile-check', '/format'])
 
 const MOUNT_IMMUTABLE_CACHE = 'public, max-age=31536000, immutable'
 /** `engine-3f9a1c2b.wasm`, `index.4e5d6f7a8b.js`, or webpack `658820f72b4617efb380.wasm`: a content-hashed asset. */
@@ -228,9 +230,9 @@ function proxy(req: Request, res: Response, target: string, ticketed: boolean) {
   if (page)
     for (const name of ['accept-encoding', 'if-match', 'if-modified-since', 'if-none-match', 'if-range', 'range'])
       delete headers[name]
-  /* the upstream's compile gate wants its own bearer token; only that route gets it, and never the caller's own
+  /* the upstream's compile gate wants its own bearer token; only those routes get it, and never the caller's own
      Authorization (not in REQUEST_HEADERS), so a Doop credential cannot leak upstream and the token cannot leak to a mount */
-  if (env.MOUNT_COMPILE_TOKEN && req.method === 'POST' && target.split('?')[0] === '/compile-check') {
+  if (env.MOUNT_COMPILE_TOKEN && req.method === 'POST' && TOKEN_ROUTES.has(target.split('?')[0]!)) {
     headers.authorization = `Bearer ${env.MOUNT_COMPILE_TOKEN}`
   }
   /* express.json already consumed a JSON body (the stream has ended; body-parser 2 no longer

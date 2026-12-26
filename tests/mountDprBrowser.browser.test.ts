@@ -86,11 +86,27 @@ describe.skipIf(!findBrowserPath())('RC-449 devicePixelRatio change', () => {
     await focus(page, 'Home', 0.14)
     await expect.poll(async () => Object.keys(await pictures()).length, { timeout: 30_000 }).toBe(SCREENS)
     const at1x = await pictures()
+    /* RC-720: culling takes the live page away as the new picture arrives, so a picture not yet decoded when it takes
+       the old one's place leaves the frame blank. `watchPaint` sees that only when the decode outlasts a frame. */
+    await page.evaluate(() => {
+      const swaps: [string | null, boolean][] = []
+      Object.assign(window, { __swaps: swaps })
+      new MutationObserver((records) => {
+        for (const { target } of records) {
+          const img = target as HTMLImageElement
+          if (img.dataset.testid !== 'mount-snapshot') continue
+          swaps.push([img.closest('[data-mount-surface]')!.getAttribute('data-mount-surface'), img.complete])
+        }
+      }).observe(document.body, { subtree: true, attributeFilter: ['src'] })
+    })
 
     const [paint] = await Promise.all([watchPaint(page, 8_000), setDpr(2)])
     await expect
       .poll(async () => Object.entries(await pictures()).filter(([id, src]) => src === at1x[id]), { timeout: 30_000 })
       .toEqual([])
+    const swaps = await page.evaluate(() => (window as unknown as { __swaps: [string, boolean][] }).__swaps)
+    expect(swaps).toHaveLength(SCREENS)
+    expect(swaps.filter(([, decoded]) => !decoded)).toEqual([])
     expect(paint.blankIds).toEqual([])
     expect(paint.maxIframes).toBeLessThanOrEqual(2)
 

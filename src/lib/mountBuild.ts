@@ -6,6 +6,11 @@
 
 const APP_MOUNT_PATH = /^\/api\/mounts\/apps\/([^/]+)\/([^/]+)(?:\/|$)/
 
+/** The app of a hosted app mount URL, or null for any other mount. */
+export function mountAppSlug(mountUrl: string): string | null {
+  return APP_MOUNT_PATH.exec(new URL(mountUrl, 'http://doop.invalid').pathname)?.[1] ?? null
+}
+
 /** The `meta.json` of a hosted app mount URL, or null for any other mount. */
 export function mountMetaUrl(mountUrl: string): string | null {
   try {

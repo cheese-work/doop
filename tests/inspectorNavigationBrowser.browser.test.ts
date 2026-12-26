@@ -86,9 +86,8 @@ describe.skipIf(!findBrowserPath())('RC-62 unified Inspector canvas control (bro
 
     /* type an unsent property draft in Design and record Design scroll */
     await page.focus('[data-testid="mount-prop-text"]')
-    await page.keyboard.down('Control')
-    await page.keyboard.press('KeyA')
-    await page.keyboard.up('Control')
+    /* select() and not Ctrl+A, which does not select all on macOS */
+    await page.$eval('[data-testid="mount-prop-text"]', (el) => (el as HTMLInputElement).select())
     await page.keyboard.type('Draft title')
     const designScrollBefore = await page.evaluate(() => {
       const body = document.querySelector<HTMLElement>('[data-testid="mount-inspector"] [data-slot="panel-body"]')!
@@ -112,10 +111,13 @@ describe.skipIf(!findBrowserPath())('RC-62 unified Inspector canvas control (bro
     await page.evaluate((src) => {
       const ta = document.querySelector<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')!
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
-      setter.call(ta, `// rc62-draft\n${src}`)
+      /* the fixture refuses FAIL, so live apply can never turn this draft into the source */
+      setter.call(ta, `// rc62-draft FAIL\n${src}`)
       ta.dispatchEvent(new Event('input', { bubbles: true }))
     }, LONG_SOURCE)
     await page.waitForSelector('[data-testid="mount-tab-code-dirty"]')
+    /* the refusal is the last thing live apply does with this draft: from here on nothing moves by itself */
+    await page.waitForSelector('[data-testid="mount-source-status"][data-status="error"]')
     const codeScrollBefore = await page.evaluate(() => {
       const ta = document.querySelector<HTMLTextAreaElement>('[data-testid="mount-source-editor"]')!
       ta.scrollTop = 160
