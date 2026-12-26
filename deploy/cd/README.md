@@ -236,6 +236,11 @@ health, restart counts, delay, lock wait, and the read-back time, confirm time a
 beside it. Values that are not the exact shape they should be are dropped. Tofu or c00-hermes-devops copies the
 read-back values to CHE-2752.
 
+Its last step, `node scripts/cd-watch.mjs record-live deploy-evidence.json` (RC-732), creates the GitHub deployment in
+environment `live` that Multica releases held issues on: the candidate SHA after `confirmed`, the predecessor SHA after
+`rolled_back`, nothing for any other outcome. Nothing approves or waits for it. It is separate from the `c00-doop`
+record the watchers read.
+
 ## Watchers (S7, C-7)
 
 One scheduled workflow watches D2, `cd-live-revision.yml`; the 15-minute freshness backup watcher (307

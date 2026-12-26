@@ -459,8 +459,15 @@ export function deploymentRecord(evidence) {
   }
 }
 
+// RC-732: the SHA C00 is proven to serve after this run, which Multica releases held issues on: the candidate once
+// confirmed, the predecessor once a rollback read it back (digest, SHA, health). Null for every other outcome.
+export function liveSha(evidence) {
+  const sha = { confirmed: evidence?.candidate_sha, rolled_back: evidence?.predecessor_sha }[evidence?.outcome]
+  return SHA40.test(sha ?? '') ? sha : null
+}
+
 // ---------------------------------------------------------------------------------------------
-// CLI: node scripts/cd-watch.mjs freshness | live | record <deploy-evidence.json>. Inputs come from env. Any error fails the run.
+// CLI: node scripts/cd-watch.mjs freshness | live | record <deploy-evidence.json> | record-live <deploy-evidence.json>. Inputs come from env. Any error fails the run.
 // RC-147: gh's answer is read whole, and Node's spawnSync default buffer is 1 MiB. One page of 100 D2 runs is about
 // 1.06 MB, so gh was killed (ENOBUFS) with no stderr and the run failed with an empty reason. The buffer is now an
 // explicit bound, the D2 history list asks gh for the five fields the scan reads, and a failure names the limit, exit
@@ -589,6 +596,30 @@ export function ghPostArgs(repo, route, fields) {
 // `gh api -X POST` with a JSON body on stdin: -f/-F cannot send an empty array.
 export const ghPostJsonArgs = (repo, route) => ['api', '-X', 'POST', `repos/${repo}/${route}`, '--input', '-']
 
+// One successful deployment of `ref`. required_contexts: [] (CHE-10262): what C00 serves is a fact. Without it GitHub
+// answers 409 "Commit status checks failed" when any check-run of the commit is red, and the record is lost.
+function postDeployment({ repo, gh, ref, environment, description }) {
+  const body = {
+    ref,
+    environment,
+    description,
+    auto_merge: false,
+    production_environment: true,
+    required_contexts: [],
+  }
+  const created = JSON.parse(gh(ghPostJsonArgs(repo, 'deployments'), JSON.stringify(body)))
+  gh(ghPostArgs(repo, `deployments/${created.id}/statuses`, { state: 'success', environment }))
+}
+
+// D2's evidence job (RC-732): the `live` deployment Multica reads from the `deployment_status` webhook.
+export function recordLive({ repo, evidence, runId, gh }) {
+  const sha = liveSha(evidence)
+  if (!sha) return 'cd-watch record-live: this run did not prove what C00 serves; nothing to record'
+  const description = `doop: serving on C00 after D2 run ${runId} (${evidence.outcome})`
+  postDeployment({ repo, gh, ref: sha, environment: 'live', description })
+  return `cd-watch record-live: recorded ${short(sha)} as a live deployment`
+}
+
 // D2's evidence job: record a confirmed deploy as a successful deployment of the candidate SHA, then read it back.
 // Throws when GitHub refuses a write or the record is not what was written, which turns the D2 run red.
 export function recordDeployment({ repo, evidence, runId, gh, recordedSha }) {
@@ -596,19 +627,13 @@ export function recordDeployment({ repo, evidence, runId, gh, recordedSha }) {
   if (!payload) return 'cd-watch record: this run did not confirm a deploy; nothing to record'
   // The watchers order deploys by confirmation time: a record without it would be unusable, so the run goes red.
   if (!payload.confirmedAt) throw new Error('the confirmed evidence has no confirmation time; cannot record the deploy')
-  const post = (route, fields) => JSON.parse(gh(ghPostArgs(repo, route, fields)))
-  // required_contexts: [] (CHE-10262): a confirmed deploy is a fact. Without it GitHub answers 409 "Commit status
-  // checks failed" when any check-run of the commit is red, and the record is lost.
-  const body = {
+  postDeployment({
+    repo,
+    gh,
     ref: payload.ref,
     environment: payload.environment,
     description: `doop deploy train: confirmed on C00 (D2 run ${runId}, confirmed ${payload.confirmedAt})`,
-    auto_merge: false,
-    production_environment: true,
-    required_contexts: [],
-  }
-  const created = JSON.parse(gh(ghPostJsonArgs(repo, 'deployments'), JSON.stringify(body)))
-  post(`deployments/${created.id}/statuses`, { state: 'success', environment: payload.environment })
+  })
   if (recordedSha()?.sha !== payload.ref) {
     throw new Error(`the deployment record of ${short(payload.ref)} did not read back`)
   }
@@ -629,6 +654,10 @@ async function cli(argv, env) {
     const evidence = JSON.parse(readFileSync(argv[1], 'utf8'))
     const runId = env.GITHUB_RUN_ID
     return console.log(recordDeployment({ repo, evidence, runId, gh, recordedSha: () => recordedSha(repo) }))
+  }
+  if (command === 'record-live') {
+    const evidence = JSON.parse(readFileSync(argv[1], 'utf8'))
+    return console.log(recordLive({ repo, evidence, runId: env.GITHUB_RUN_ID, gh }))
   }
   if (command === 'freshness') {
     summarize(env, states, 'CD freshness watch')
