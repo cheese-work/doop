@@ -49,6 +49,7 @@ import {
 import {
   dropParkedMountPages,
   mountBuildsRead,
+  recordMountPageBuild,
   makeRoomForMountPage,
   parkMountPage,
   takeMountPage,
@@ -611,7 +612,7 @@ function useMountBuildRefresh(
       mountBuildsRead.set(metaUrl, id)
       if (id === baseline) return false
       const advanced = baseline !== null
-      if (advanced) el?.setAttribute('data-mount-build', id) // it reloads now, after this read
+      if (el) recordMountPageBuild(el, id)
       if (advanced) resetMountForReload(frameId, { buildId: id })
       if (advanced) dropParkedMountPages() // the ones booted before the publish carry no `v`
       return advanced

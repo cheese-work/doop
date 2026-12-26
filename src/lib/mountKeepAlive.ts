@@ -10,7 +10,7 @@
 import { hasMountWindow, sendToMount, requestMountSnapshot, setMountPlayback } from './neutralMountBridge'
 import { useStore, canEditOpenCanvas } from './store'
 import { mountMetaUrl } from './mountBuild'
-import { mountBuildsRead } from './mountPagePool'
+import { mountBuildsRead, mountPageBuild } from './mountPagePool'
 
 /** The most hidden mount frames that keep a live iframe at once. */
 export const MOUNT_KEEP_ALIVE_MAX = 12
@@ -187,11 +187,13 @@ export function clearMountSnapshots(): void {
 export function captureMountSnapshot(frameId: string, retry = 0): void {
   const key = mountSnapshotKey(frameId)
   const dpr = window.devicePixelRatio
+  const page = document.querySelector<HTMLIFrameElement>(`iframe[data-mount-frame="${CSS.escape(frameId)}"]`)
+  const build = page ? mountPageBuild(page) : null
   void requestMountSnapshot(frameId, 1, undefined, 'whenUncropped')
     .catch(() => null)
     .then((png): Promise<void> | void => {
       if (png) {
-        persistBrowserPicture(frameId, png, key)
+        if (build) void build.then((id) => persistBrowserPicture(frameId, png, key, id))
         return setDecodedSnapshot(frameId, png, key, dpr)
       }
       /* RC-290: a page culled or rebuilt meanwhile is asked again when next ready; one that is up and gives no
@@ -239,6 +241,7 @@ export function resumeMountFrame(frameId: string): void {
 /** Test seam. */
 export function resetMountKeepAliveForTests(): void {
   pendingPictures.clear()
+  uploadedPictures.clear()
   resumeOnShow.clear()
   clearMountSnapshots()
 }
@@ -247,39 +250,39 @@ export function resetMountKeepAliveForTests(): void {
 export function mountLayersReady(st: { ready: boolean; revision: number } | undefined): boolean {
   return !!st?.ready && st.revision >= 0
 }
-
-const pendingPictures = new Map<string, { key: string; png: Blob }>()
-
-/** Keep the first ready capture across camera movement and retry once the editor rests. */
-function persistBrowserPicture(frameId: string, png: Blob, key: string): void {
+const uploadedPictures = new Set<string>()
+const pendingPictures = new Map<string, Blob>()
+function persistBrowserPicture(frameId: string, png: Blob, key: string, buildId: string): void {
   if (!canEditOpenCanvas(useStore.getState()) || png.size > 2 * 1024 * 1024) return
-  if (pendingPictures.get(frameId)?.key === key) return
-  const first = { key, png }
-  pendingPictures.set(frameId, first)
+  const identity = `${useStore.getState().canvas?.id}|${frameId}|${key}|${buildId}`
+  if (uploadedPictures.has(identity) || pendingPictures.has(identity)) return
+  const canvasId = useStore.getState().canvas?.id
+  pendingPictures.set(identity, png)
+  const drop = () => pendingPictures.delete(identity)
+  const current = () => {
+    const now = useStore.getState()
+    return (
+      pendingPictures.get(identity) === png &&
+      now.canvas?.id === canvasId &&
+      key === mountSnapshotKey(frameId) &&
+      canEditOpenCanvas(now) &&
+      (mountBuildsRead.get(mountMetaUrl(now.mountFrames[frameId]?.url ?? '') ?? '') ?? buildId) === buildId
+    )
+  }
   let viewport = useStore.getState().viewport
   const upload = () => {
+    if (!current()) return drop()
     const now = useStore.getState()
-    if (
-      pendingPictures.get(frameId) !== first ||
-      key !== mountSnapshotKey(frameId) ||
-      !now.canvas ||
-      !canEditOpenCanvas(now)
-    )
-      return
     const quiet = now.viewport === viewport && now.tool !== 'hand'
     viewport = now.viewport
-    const page = document.querySelector<HTMLIFrameElement>(`iframe[data-mount-frame="${CSS.escape(frameId)}"]`)
-    const buildId =
-      page?.dataset.mountBuild ??
-      mountBuildsRead.get(mountMetaUrl(now.mountFrames[frameId]?.url ?? '') ?? '') ??
-      now.mountFrames[frameId]?.buildId
-    if (!quiet || !buildId) {
+    if (!quiet) {
       window.setTimeout(upload, 1000)
       return
     }
-    void first.png
+    void png
       .arrayBuffer()
       .then(async (bytes) => {
+        if (!current()) return drop()
         let binary = ''
         for (const byte of new Uint8Array(bytes)) binary += String.fromCharCode(byte)
         const response = await fetch(`/api/frames/${encodeURIComponent(frameId)}/mount-picture`, {
@@ -288,10 +291,12 @@ function persistBrowserPicture(frameId: string, png: Blob, key: string): void {
           body: JSON.stringify({ buildId, png: btoa(binary) }),
         })
         if (response.status >= 500) window.setTimeout(upload, 1000)
+        else {
+          if (response.ok) uploadedPictures.add(identity)
+          drop()
+        }
       })
-      .catch(() => {
-        window.setTimeout(upload, 1000)
-      })
+      .catch(() => window.setTimeout(upload, 1000))
   }
   window.setTimeout(upload, 1000)
 }
