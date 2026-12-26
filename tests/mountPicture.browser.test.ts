@@ -92,7 +92,7 @@ describe.skipIf(!findBrowserPath())('durable mount picture', () => {
     await page.goto(fixtureUrl('mountPicture.html'))
     await page.waitForFunction(() => 'mountHarness' in window)
     await page.evaluate((html) => {
-      const h = (window as unknown as { mountHarness: { seed: (f: unknown) => void } }).mountHarness
+      const h = (window as unknown as { mountHarness: { seed: (f: unknown) => void; focus: () => void } }).mountHarness
       h.seed({
         id: 'f',
         canvasId: 'c',
@@ -106,15 +106,20 @@ describe.skipIf(!findBrowserPath())('durable mount picture', () => {
         updatedAt: 0,
         updatedBy: 'u',
       })
+      h.focus()
     }, mountMarkerHtml('/api/mounts/apps/first/main/?screen=Home'))
     await page.waitForSelector('[data-testid="mount-snapshot"]')
     await page.evaluate((later) => {
       const h = (window as unknown as { mountHarness: { pan: (x: number) => void; capture: () => void } }).mountHarness
       const iframe = document.querySelector<HTMLIFrameElement>('[data-testid="neutral-extension-mount"]')
-      if (iframe?.contentWindow) (iframe.contentWindow as Window & { laterPng: string }).laterPng = later
+      if (!iframe?.contentWindow) throw new Error('the later capture requires a live page')
+      if (iframe.contentWindow) (iframe.contentWindow as Window & { laterPng: string }).laterPng = later
       h.pan(20)
       h.capture()
     }, later)
+    await page.waitForFunction(() =>
+      [...document.images].some((i) => i.src.startsWith('blob:') && i.naturalWidth === 8),
+    )
     await expect.poll(() => uploads.length, { timeout: 6000 }).toBe(2)
     expect(uploads.map((u) => u.png)).toEqual([first, first])
   })
