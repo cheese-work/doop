@@ -1,6 +1,6 @@
 // RC-549: checks the Cloudflare Access rules from outside, read only. GET without credentials, redirects not
-// followed. A public path must not be sent to the Access login; a private path must be. No answer or a 5xx is an
-// error of its own, never a pass. Paths are in deploy/cd/edge-access.json; a path with `routeGroup` is required only
+// followed. A public path must return its expected origin status and content type; a private path must redirect
+// to Access. No answer or a 5xx is an error of its own, never a pass. Paths are in deploy/cd/edge-access.json; a path with `routeGroup` is required only
 // when the candidate's smoke-routes.json has that group (that is, the candidate serves the route).
 //
 //   CANDIDATE_ROUTES=deploy/cd/smoke-routes.json node scripts/edge-access-smoke.mjs
@@ -25,7 +25,7 @@ export async function checkEdge({
   fetchImpl = fetch,
   timeoutMs = 15_000,
 }) {
-  const check = async (access, { path: route }) => {
+  const check = async (access, { path: route, expectedStatus, expectedContentType }) => {
     const url = new URL(route, baseUrl)
     let res
     try {
@@ -36,7 +36,9 @@ export async function checkEdge({
     }
     const detail = `status ${res.status}${toAccess(res, url) ? ', Access login' : ''}`
     if (res.status >= 500) return { access, path: route, verdict: 'error', detail }
-    const ok = toAccess(res, url) === (access === 'private')
+    const originResponse =
+      res.status === expectedStatus && res.headers.get('content-type')?.split(';')[0].trim() === expectedContentType
+    const ok = access === 'private' ? toAccess(res, url) : !toAccess(res, url) && originResponse
     return { access, path: route, verdict: ok ? 'pass' : 'fail', detail }
   }
   const served = config.public.filter((p) => !p.routeGroup || routeGroups.includes(p.routeGroup))

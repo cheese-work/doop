@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
+import { spawn } from 'node:child_process'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 // @ts-expect-error plain .mjs script, no type declarations
@@ -28,7 +29,10 @@ async function edge(bypass: string[], override: Record<string, number | 'hang'> 
     const forced = override[url]
     if (forced === 'hang') return
     if (forced) return void res.writeHead(forced).end()
-    if (bypass.some((prefix) => url.startsWith(prefix))) return void res.writeHead(401).end()
+    if (bypass.some((prefix) => url.startsWith(prefix))) {
+      const status = url === '/mcp' ? 405 : url.startsWith('/api/mount-files/') ? 401 : 200
+      return void res.writeHead(status, { 'content-type': 'application/json' }).end('null')
+    }
     res.writeHead(302, { location: LOGIN }).end()
   })
   await new Promise<void>((done) => server!.listen(0, '127.0.0.1', done))
@@ -48,6 +52,68 @@ describe('edge access smoke', () => {
     const { baseUrl, seen } = await edge(healthyBypass)
     expect(await run(baseUrl)).toMatchObject({ ok: true, bad: [] })
     expect(new Set(seen)).toEqual(new Set(['GET', undefined]))
+  })
+
+  it('fails a Cloudflare 403 on discovery, including the CLI exit code', async () => {
+    const { baseUrl } = await edge(healthyBypass, { '/.well-known/oauth-protected-resource': 403 })
+    expect(await run(baseUrl)).toMatchObject({ ok: false, bad: ['fail /.well-known/oauth-protected-resource'] })
+    const child = spawn(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
+      const realFetch = globalThis.fetch
+      globalThis.fetch = (url, options) => realFetch(new URL(new URL(url).pathname, ${JSON.stringify(baseUrl)}), options)
+      process.argv[1] = new URL('./scripts/edge-access-smoke.mjs', import.meta.url).pathname
+      await import('./scripts/edge-access-smoke.mjs')
+    `,
+      ],
+      { stdio: 'ignore' },
+    )
+    expect(
+      await new Promise((resolve, reject) => {
+        child.on('error', reject)
+        child.on('exit', resolve)
+      }),
+    ).toBe(1)
+  })
+
+  it('accepts the expected mount sentinel response and rejects an edge block', async () => {
+    const { baseUrl } = await edge([...healthyBypass, '/api/mount-files/'])
+    expect((await run(baseUrl, ['/api/mount-files'])).ok).toBe(true)
+    server?.closeAllConnections()
+    server?.close()
+    const blocked = await edge([...healthyBypass, '/api/mount-files/'], { [MOUNT]: 403 })
+    expect(await run(blocked.baseUrl, ['/api/mount-files'])).toMatchObject({ ok: false, bad: [`fail ${MOUNT}`] })
+  })
+
+  it.each([
+    '/mcp',
+    '/.well-known/oauth-protected-resource',
+    '/.well-known/oauth-authorization-server',
+    '/api/auth/mcp/get-session',
+  ])('rejects an unexpected origin status for %s', async (route) => {
+    const { baseUrl } = await edge(healthyBypass, { [route]: 401 })
+    expect(await run(baseUrl)).toMatchObject({ ok: false, bad: [`fail ${route}`] })
+  })
+
+  it('rejects an HTML block page even with the expected status', async () => {
+    const out = await checkEdge({
+      config,
+      routeGroups: [],
+      fetchImpl: (url: URL) =>
+        Promise.resolve(
+          new Response(
+            'blocked',
+            url.pathname === '/mcp'
+              ? { status: 405, headers: { 'content-type': 'text/html' } }
+              : { status: 302, headers: { location: LOGIN } },
+          ),
+        ),
+    })
+    expect(out.ok).toBe(false)
+    expect(out.results).toContainEqual(expect.objectContaining({ path: '/mcp', verdict: 'fail' }))
   })
 
   it('fails a missing Bypass rule', async () => {
