@@ -12,9 +12,10 @@ export function publicLinkOrigin(authUrl: string, trusted: readonly string[]): s
   return authUrl
 }
 
-export const PUBLIC_ORIGIN = publicLinkOrigin(env.BETTER_AUTH_URL, env.TRUSTED_ORIGINS)
+/* read on each use: the renderer imports this module, and its tests stand in a partial env */
+export const linkOrigin = () => publicLinkOrigin(env.BETTER_AUTH_URL, env.TRUSTED_ORIGINS)
 
-export const canvasLink = (canvasId: string) => `${PUBLIC_ORIGIN}/c/${canvasId}`
+export const canvasLink = (canvasId: string) => `${linkOrigin()}/c/${canvasId}`
 
 /** Stage honours ?frame= by zooming to that frame on arrival. */
 export const frameLink = (canvasId: string, frameId: string) =>
@@ -33,4 +34,4 @@ export function commentLink(comment: ElementComment): string {
   return `${base}comment=${encodeURIComponent(root)}`
 }
 
-export const settingsLink = (pane: string) => `${PUBLIC_ORIGIN}/settings?pane=${pane}`
+export const settingsLink = (pane: string) => `${linkOrigin()}/settings?pane=${pane}`

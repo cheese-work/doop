@@ -1,5 +1,5 @@
 import { env } from './env.ts'
-import { PUBLIC_ORIGIN } from './links.ts'
+import { linkOrigin } from './links.ts'
 import express from 'express'
 import { and, eq, inArray } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
@@ -769,7 +769,7 @@ workspacesRouter.post('/:id/members', async (req, res) => {
     sendMail({
       to: email,
       subject: `${req.user!.name} invited you to "${ws.name}" on doop`,
-      text: `${req.user!.name} invited you to the "${ws.name}" workspace on doop.\n\nCreate an account with this email address and you'll be in:\n\n${PUBLIC_ORIGIN}/\n`,
+      text: `${req.user!.name} invited you to the "${ws.name}" workspace on doop.\n\nCreate an account with this email address and you'll be in:\n\n${linkOrigin()}/\n`,
     }).catch((err) => console.error('[workspaces] invite email failed', err))
   }
   const pending: WorkspaceInvite = {

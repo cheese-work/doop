@@ -1,5 +1,5 @@
 import { env } from './env.ts'
-import { PUBLIC_ORIGIN } from './links.ts'
+import { linkOrigin } from './links.ts'
 import { resolveAgentBrand } from '../shared/agentBrand.ts'
 import { agentKeyOf, isAgentsTask } from '../shared/agentIdentity.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
@@ -1968,8 +1968,8 @@ export function buildMcpServer(
       const density = fullFrameRenderScale(f, requested)
       const pixels = exportPixelSize({ width: Math.round(f.width), height: Math.round(f.height) }, density)
       return text({
-        image_url: `${PUBLIC_ORIGIN}/i/${frame_id}.${ext}?scale=${requested}${q}`,
-        download_url: `${PUBLIC_ORIGIN}/i/${frame_id}.${ext}?scale=${requested}${q}&download`,
+        image_url: `${linkOrigin()}/i/${frame_id}.${ext}?scale=${requested}${q}`,
+        download_url: `${linkOrigin()}/i/${frame_id}.${ext}?scale=${requested}${q}&download`,
         scale: density,
         width: pixels.width,
         height: pixels.height,

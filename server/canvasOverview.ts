@@ -5,7 +5,7 @@ import { imagesForFrames } from './assets.ts'
 import { catalog, deletedComponentsInUse, libraryCatalog } from './componentActions.ts'
 import { usageByComponent } from './componentUsage.ts'
 import { customAgentsForCanvas } from './customAgents.ts'
-import { PUBLIC_ORIGIN } from './links.ts'
+import { linkOrigin } from './links.ts'
 import { existingStyle, existingStyleBrief } from './existingStyle.ts'
 import { fontsForCanvas } from './fonts.ts'
 import { describeSyncFlow, getSyncFlow } from './ingest.ts'
@@ -84,7 +84,7 @@ export function frameSummary(
     htmlBytes: f.html.length,
     /* public render of the CURRENT design — downloadable/hotlinkable
        (append &download, or .jpg?quality=90 for JPEG) */
-    image_url: `${PUBLIC_ORIGIN}/i/${f.id}.png?scale=2`,
+    image_url: `${linkOrigin()}/i/${f.id}.png?scale=2`,
   }
 }
 
