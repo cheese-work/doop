@@ -3,6 +3,7 @@
  * screen and what changes the real one.
  */
 import { frameSource } from './mountSource.ts'
+import { screenBuildsOn } from './screenBuilds.ts'
 import { store } from './store.ts'
 import { detectMountUrl } from '../shared/mountApps.ts'
 import { mountRef, screenKey } from '../shared/mountSwitch.ts'
@@ -33,7 +34,15 @@ function copiedMount(frame: Frame) {
   return undefined
 }
 
-/** What changes a mounted screen. Nothing here promises a build: none is automatic, and no MCP tool makes one. */
+/** How the pushed branch reaches the canvas on this server. */
+const howItBuilds = (): string =>
+  screenBuildsOn()
+    ? 'Screen builds are on: a canvas follows the branch last picked for a build and builds its new commits by itself; ' +
+      'for any other branch, ask a canvas member to pick the branch for a build in Doop.'
+    : 'Doop does not build it automatically, and no MCP tool builds or publishes a mount: the canvas shows the old ' +
+      'build until the branch is built and published to the mount host again, so ask whoever publishes this app to do that.'
+
+/** What changes a mounted screen. */
 export async function mountNextStep(userId: string | undefined, mount: Frame): Promise<string> {
   /* a source that cannot be read never turns a done write into an error */
   const source = await frameSource(userId, mount).catch(() => undefined)
@@ -44,9 +53,7 @@ export async function mountNextStep(userId: string | undefined, mount: Frame): P
   const branch = known(source?.branch)
   return (
     `Next step: change the Kotlin of that screen${where} in ${repository}${branch ? ` on branch ${branch}` : ''}, ` +
-    'commit and push the branch. Doop does not build it automatically, and no MCP tool builds or publishes a mount: ' +
-    'the canvas shows the old build until the branch is built and published to the mount host again, so ask whoever ' +
-    'publishes this app to do that.'
+    `commit and push the branch. ${howItBuilds()}`
   )
 }
 

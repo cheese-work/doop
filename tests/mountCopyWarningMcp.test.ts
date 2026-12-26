@@ -30,6 +30,7 @@ vi.mock('../server/assets.ts', async (original) => ({
 const actions = await import('../server/actions.ts')
 const { buildMcpServer } = await import('../server/mcp.ts')
 const { store } = await import('../server/store.ts')
+const { reloadEnv } = await import('../server/env.ts')
 
 const OWNER = 'owner-1'
 const MOUNT_HTML =
@@ -119,6 +120,21 @@ describe('an HTML copy of a mounted screen', () => {
 
   it('is only looked for on the page of the mounted screen', async () => {
     expect((await create('Sa004Premium · logo mới', 'p2')).text).not.toContain(WARNING)
+  })
+
+  it('does not rule out an automatic build once screen builds are on', async () => {
+    vi.stubEnv('DOOP_SCREEN_BUILDS', 'true')
+    vi.stubEnv('DOOP_BUILD_POLLER_KEY', 'k'.repeat(32))
+    reloadEnv()
+    try {
+      const { text } = await create('Sa004Premium · logo')
+      expect(text).toContain(WARNING)
+      expect(text).toContain('pick the branch for a build')
+      expect(text).not.toContain('does not build it automatically')
+    } finally {
+      vi.unstubAllEnvs()
+      reloadEnv()
+    }
   })
 
   it.each([
