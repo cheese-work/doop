@@ -88,10 +88,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Admit the dispatcher
@@ -113,10 +113,10 @@ jobs:
     outputs:
       marker: ${{ steps.capture.outputs.marker }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Capture the marker
@@ -139,10 +139,10 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Refuse while an older CD deploy run is unfinished
@@ -192,10 +192,10 @@ jobs:
       # Empty: c00.sh finds the compose project's `db` service. Set it to name the live Postgres container.
       C00_PG_CONTAINER: ${{ vars.C00_DOOP_PG_CONTAINER }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       # Again on C00 (lift-request admitted it first): a login that is not the owner ends the run here.
@@ -222,7 +222,7 @@ jobs:
         run: bash deploy/cd/c00.sh lift
       - name: Upload the lift evidence
         if: ${{ always() }}
-        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lift-evidence
           path: lift-evidence.json
@@ -248,7 +248,7 @@ jobs:
       # fails closed when it is empty; it has no default of its own.
       DOOP_DEPLOY_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       # Via env, never inlined into a script. A refusal fails the job; a skip ends the run green.
@@ -311,7 +311,7 @@ jobs:
       candidate: ${{ needs.resolve.outputs.candidate }}
       mode: ${{ needs.resolve.outputs.mode }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.candidate }}
           persist-credentials: false
@@ -394,20 +394,20 @@ jobs:
       # candidate: a recovery to a pre-change SHA must still run today's gate and the host marker. The candidate is
       # checked out beside it, for inventory and history only.
       - name: Check out the trusted control scripts
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           path: control
           persist-credentials: false
       - name: Check out the candidate (history only)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.admit.outputs.candidate }}
           path: candidate
           # Full history: the ancestry and range checks need the running revision, which a depth-1 clone lacks.
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       # The job's `vars.*` (the switch and the pause) are a snapshot GitHub takes at an unpublished moment. The age is
@@ -489,8 +489,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
       - run: node scripts/check-public-oauth.mjs "$PUBLIC_URL"
@@ -534,20 +534,20 @@ jobs:
       # candidate: a recovery to a pre-change SHA must still run today's gate and the host marker. The candidate is
       # checked out beside it, for inventory and history only.
       - name: Check out the trusted control scripts
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           path: control
           persist-credentials: false
       - name: Check out the candidate (history only)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.admit.outputs.candidate }}
           path: candidate
           # Full history: the ancestry and range checks need the running revision, which a depth-1 clone lacks.
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       # Everything is decided under the flock: quiescence, the confirm check (this run's marker, the candidate's digest
@@ -608,20 +608,20 @@ jobs:
       # candidate: a recovery to a pre-change SHA must still run today's gate and the host marker. The candidate is
       # checked out beside it, for inventory and history only.
       - name: Check out the trusted control scripts
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           path: control
           persist-credentials: false
       - name: Check out the candidate (history only)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.admit.outputs.candidate }}
           path: candidate
           # Full history: the ancestry and range checks need the running revision, which a depth-1 clone lacks.
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       # One step, all under the C00 flock: migration quiescence, then the rollback check on what C00 runs and what the
@@ -665,7 +665,7 @@ jobs:
       contents: read
       deployments: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Write the evidence
@@ -693,7 +693,7 @@ jobs:
           CONFIRMED_EPOCH: ${{ needs.readback-confirm.outputs.confirmed_epoch }}
           LOCK_WAIT_SECONDS: ${{ needs.deploy.outputs.lock_wait_seconds }}
         run: node scripts/deploy-evidence.mjs deploy-evidence.json
-      - uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: deploy-evidence
           path: deploy-evidence.json
