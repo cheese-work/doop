@@ -246,6 +246,7 @@ export function CanvasPage({
   const connected = useStore((s) => s.connected)
   const presences = useStore((s) => s.presences)
   const selectedId = useStore((s) => s.selectedId)
+  const roomJoin = useStore((s) => s.roomJoin)
   const select = useStore((s) => s.select)
   /* a view or comment share link: the canvas opens read-only — no imports,
      no property panels, no edit shortcuts. The server refuses those writes
@@ -435,7 +436,8 @@ export function CanvasPage({
   /* broadcast which frame I'm focused on */
   useEffect(() => {
     sendWs({ type: 'editing', frameId: selectedId })
-  }, [selectedId])
+    /* said again after a rejoin: the room forgot it when the tab slept (RC-607) */
+  }, [selectedId, roomJoin])
 
   /* the canvas's keyboard: every chord in the action registry (the ⌘K
      palette's commands), then the keys with rules of their own — ⌫, the

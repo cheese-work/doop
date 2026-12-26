@@ -102,13 +102,19 @@ it('keeps the live slots for mounts on the stage, so every frame brought there g
 
 it('exports a mount that is off the stage from its live page', async () => {
   const [first] = journeyFrames(1, (screen) => `/api/mounts/apps/demo/main/?screen=${screen}&boot=300&raf`)
-  const far = { ...first!, id: 'Far', name: 'Far', x: 20_000 }
+  const far = { ...first!, id: 'Far', name: 'Far', x: 20_000, height: 500 }
   await page.evaluate((f) => window.canvasPageHarness.seed([f], {}), far)
   await page.evaluate(() => window.canvasPageHarness.setViewport(200, 60, 1))
-  expect(await page.evaluate(() => window.canvasPageHarness.exportMount('Far'))).toMatchObject({
-    png: true,
-    atRest: false,
+  const exported = page.evaluate(() => window.canvasPageHarness.exportMount('Far'))
+  /* woken on the stage, where nothing of it may take the pointer: a drag would move the real frame */
+  const hit = await page.waitForFunction(() => {
+    const title = document.querySelector('[data-frame-title]')
+    const box = title?.getBoundingClientRect()
+    if (!box || box.left + box.width / 2 > innerWidth) return null
+    return { title: title!.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)) }
   })
+  expect(await hit.jsonValue()).toEqual({ title: false })
+  expect(await exported).toMatchObject({ png: true, atRest: false })
   /* and the frame is back where it belongs */
   expect(await page.$eval('[data-mount-surface="Far"]', (el) => el.getBoundingClientRect().left > innerWidth)).toBe(
     true,

@@ -712,6 +712,17 @@ setInterval(() => {
   }
 }, 5000)
 
+/* RC-647: each look follows the last, so a slow GitHub never has two running */
+function watchScreenBuilds(): void {
+  setTimeout(() => {
+    github
+      .refreshScreenBuilds((canvasId) => !!store.getCanvas(canvasId))
+      .catch((e) => console.warn('[screen-builds] could not look for new commits:', e))
+      .finally(watchScreenBuilds)
+  }, env.DOOP_BUILD_WATCH_MS).unref()
+}
+if (screenBuilds.screenBuildsOn()) watchScreenBuilds()
+
 actions.wire(broadcast, agentTouch)
 /* idle streams settle through the canvas write entry: wired here, once, rather than by
    importing it */
@@ -4776,6 +4787,7 @@ function joinAsGuest(
     comments: [],
     decisions: [],
     proposals: [],
+    streams: actions.openStreams(canvas.frames),
     selfColor: presence.color,
     serverBuild: BUILD_ID,
   })
@@ -4906,6 +4918,7 @@ wss.on('connection', (ws, upgradeReq) => {
         comments: actions.getComments(msg.canvasId),
         decisions: actions.getDecisions(msg.canvasId),
         proposals: actions.getProposals(msg.canvasId),
+        streams: actions.openStreams(canvas.frames),
         selfColor: presence.color,
         serverBuild: BUILD_ID,
       })
