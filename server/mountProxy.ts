@@ -12,6 +12,7 @@ import { env } from './env.ts'
  * - The path is checked before anything is sent: no `.`/`..`/empty segments, backslashes,
  *   control characters, double encoding or `://`. Only the validated path is appended to the
  *   configured origin, so a request can never choose the host.
+ *   A path the URL parser would change before sending is refused too.
  * - Bodies stream both ways with node:http, which (unlike fetch) never decodes, so
  *   Content-Encoding, Content-Range and 206 reach the browser byte for byte.
  * - POST /compile-check (that exact path, not a trailing-slash variant) alone carries `Authorization: Bearer MOUNT_COMPILE_TOKEN` when it is set.
@@ -103,9 +104,17 @@ function isCompileCheck(method: string, target: string) {
   return method === 'POST' && (path === '/compile-check' || path === '/compile-check/')
 }
 
+/** The decoded path the upstream is asked for, or null when parsing the URL made it another one (`#` cuts off the
+ *  rest): what is checked and what is served must be one path. */
+function servedPath(upstream: URL, base: string, target: string): string | null {
+  const root = new URL(base).pathname.replace(/\/$/, '')
+  const wanted = root + target.split('?')[0] || '/'
+  const served = decodeURIComponent(upstream.pathname)
+  return served === decodeURIComponent(wanted) ? served : null
+}
+
 /** A mount's `source.json` names its branch and source files: the server reads it upstream, no client gets it. */
-function isSourceFile(target: string) {
-  const path = decodeURIComponent(target.split('?')[0] ?? '')
+function isSourceFile(path: string) {
   return /\/source\.json(\.br|\.gz)?\/*$/i.test(path)
 }
 
@@ -128,10 +137,13 @@ mountProxy.use((req, res) => {
   const target = req.originalUrl.startsWith(MOUNT_PREFIX)
     ? upstreamTarget(req.originalUrl.slice(MOUNT_PREFIX.length))
     : null
-  if (target === null) return res.status(400).json({ error: 'invalid mount path' })
-  if (isSourceFile(target)) return res.status(404).json({ error: 'not found' })
-
+  const invalid = () => res.status(400).json({ error: 'invalid mount path' })
+  if (target === null) return invalid()
   const upstream = new URL(base + target)
+  const served = servedPath(upstream, base, target)
+  if (served === null) return invalid()
+  if (isSourceFile(served)) return res.status(404).json({ error: 'not found' })
+
   const send = upstream.protocol === 'https:' ? httpsRequest : httpRequest
   const headers = headersFrom(req.headers, REQUEST_HEADERS)
   /* the upstream's compile gate wants its own bearer token; only that route gets it, and never the caller's own

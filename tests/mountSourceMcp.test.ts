@@ -1,4 +1,4 @@
-import { createServer, type Server } from 'node:http'
+import { createServer, request, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
@@ -232,13 +232,32 @@ describe('mounted screen source (RC-636)', () => {
     const app = express().use('/api/mounts', mountProxy)
     const server = app.listen(0, '127.0.0.1')
     await new Promise<void>((r) => server.once('listening', () => r()))
-    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/mounts/apps/shop/design-cart`
+    const { port } = server.address() as AddressInfo
+    /* fetch drops `#fragment` before sending, so the request line is written as given */
+    const get = (name: string) =>
+      new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const path = `/api/mounts/apps/shop/design-cart/${name}`
+        request({ host: '127.0.0.1', port, path }, (res) => {
+          let body = ''
+          res.on('data', (chunk) => (body += chunk))
+          res.on('end', () => resolve({ status: res.statusCode!, body }))
+        })
+          .on('error', reject)
+          .end()
+      })
     const names = ['source.json', 'source.json.br', 'source.json.gz', '%73ource.json', 'SOURCE.JSON', 'source.json/']
-    for (const name of names) {
-      const res = await fetch(`${base}/${name}?v=1`)
-      expect([name, res.status, (await res.text()).includes('Cart.kt')]).toEqual([name, 404, false])
-    }
-    expect((await fetch(`${base}/meta.json`)).status).toBe(200)
+    /* every way of saying more after the name: a query, a fragment (raw or encoded), and both */
+    const endings = ['', '?v=1', '#', '#x', '#/meta.json', '?v=1#x', '%23x']
+    const served: string[] = []
+    for (const name of names)
+      for (const ending of endings) {
+        const res = await get(name + ending)
+        if (res.status < 400 || res.body.includes('Cart.kt')) served.push(`${name}${ending} ${res.status}`)
+      }
+    expect(served).toEqual([])
+    /* a path the upstream would be asked for in another form is refused, whatever it names */
+    expect((await get('meta.json#x')).status).toBe(400)
+    expect((await get('meta.json')).status).toBe(200)
     await new Promise<void>((r) => server.close(() => r()))
   })
 
