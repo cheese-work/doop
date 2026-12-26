@@ -60,6 +60,22 @@ describe('D2 records each confirmed deploy durably (the last successful D2 SHA o
     expect(evidence.indexOf('cd-watch.mjs record')).toBeGreaterThan(evidence.indexOf('deploy-evidence.mjs'))
     expect(evidence).toMatch(/runs-on: ubuntu-latest/)
   })
+
+  it('records the live deployment Multica waits for, after the evidence, whatever the step before did (RC-732)', () => {
+    expect(evidence).toContain("if: ${{ !cancelled() && vars.CD_RECORD_LIVE == 'true' }}")
+    expect(evidence).toContain('CD_RECORD_LIVE: ${{ vars.CD_RECORD_LIVE }}')
+    expect(evidence).toContain('if [ "$CD_RECORD_LIVE" = true ]; then')
+    expect(evidence).toContain('node scripts/cd-watch.mjs record-live deploy-evidence.json')
+    expect(evidence.indexOf('record-live')).toBeGreaterThan(evidence.indexOf('deploy-evidence.mjs'))
+    // Only this job may write a deployment.
+    expect(d2.match(/deployments: write/g)).toHaveLength(1)
+  })
+
+  it('can read later D2 runs, and the steps it reads there exist under those names (RC-732)', () => {
+    expect(evidence).toMatch(/\n {6}actions: read\n/)
+    expect(d2).toMatch(/\n {6}- name: Apply\n {8}id: apply\n/)
+    expect(d2).toMatch(/\n {6}- name: Roll back by digest\n {8}id: rollback\n/)
+  })
 })
 
 describe('the watcher ships before the switch', () => {

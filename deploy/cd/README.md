@@ -251,6 +251,22 @@ health, restart counts, delay, lock wait, and the read-back time, confirm time a
 beside it. Values that are not the exact shape they should be are dropped. Tofu or c00-hermes-devops copies the
 read-back values to CHE-2752.
 
+The last step is **disabled by default** (RC-732). Only repo variable `CD_RECORD_LIVE` set to exactly
+`true` opts into `node scripts/cd-watch.mjs record-live deploy-evidence.json`; unset or any other value skips
+the write. Deploy, evidence upload and the existing watcher record are unchanged. Keep the flag off until the
+open race is fixed: recovery can change the service between the history read below and the deployment write.
+Before enabling it, verify the served SHA and publish `live` under the same lock as apply/rollback, with a
+regression test for that interleaving. Real deployment and Multica ingestion proof remain owed; keep
+`delivery_gate` off.
+
+When opted in, the step creates the GitHub deployment in
+environment `live` that Multica releases held issues on: the candidate SHA after `confirmed`, the predecessor SHA after
+`rolled_back`, nothing for any other outcome. Nothing approves or waits for it. It is separate from the `c00-doop`
+record the watchers read.
+Obsolete evidence is refused with a warning (`scripts/deploy-live-record.mjs`): once the `Apply` or `Roll back by digest`
+step of any D2 run finished, or started, after this run's confirm or rollback, a rerun or a late evidence job records
+nothing.
+
 ## Watchers (S7, C-7)
 
 One scheduled workflow watches D2, `cd-live-revision.yml`; the 15-minute freshness backup watcher (307
@@ -310,6 +326,7 @@ the Actions page (`gh run list --workflow cd-live-revision.yml --event schedule`
 | Repo variable | `C00_DOOP_PG_CONTAINER`   | optional; empty, `c00.sh` finds the compose project's `db` service                                                                                                                                                                       |
 | Repo variable | `C00_DEPLOY_AUTHORIZERS`  | extra logins, e.g. the agent-merge identity                                                                                                                                                                                              |
 | Repo variable | `DOOP_C00_HOST`           | optional override; default in `scripts/cd-watch.mjs` `c00Host`; read by `cd-live-revision.yml`                                                                                                                                           |
+| Repo variable | `CD_RECORD_LIVE`          | default off; only exact `true` permits live publication; keep unset until the history-read/write race is fixed                                                                                                                           |
 | Repo variable | `DOOP_CD_WATCH_ALARM`     | optional advisory switch (RC-148); exactly `off` makes the live watcher's alarm a warning, unset or anything else keeps it; read by `cd-live-revision.yml`                                                                               |
 | Repo variable | `MAIN_RED_PAUSED`         | empty, or a reason to pause                                                                                                                                                                                                              |
 | Environment   | `c00-readback-delay`      | on `cheese-work/doop`, with a **15 minute wait timer** and no secret. Created by hand before the C-11 drill: GitHub creates a missing environment with no timer, and `c00.sh confirm` then refuses (delay not honoured)                  |
