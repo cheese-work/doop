@@ -75,7 +75,7 @@
     "lucide-react": "^1.59.0",
     "mupdf": "^1.28.1",
     "nanoid": "^5.0.7",
-    "nodemailer": "^9.0.5",
+    "nodemailer": "^10.6.10",
     "parse5": "^8.0.1",
     "pdf-lib": "1.17.1",
     "pg": "^8.22.0",
