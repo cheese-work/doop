@@ -1,5 +1,5 @@
 import { nanoid } from 'nanoid'
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, sql, inArray } from 'drizzle-orm'
 import { db } from './db/index.ts'
 import { githubConnections } from './db/schema.ts'
 import { sanitizeSnapshotHtml } from './ingest.ts'
@@ -196,6 +196,29 @@ export function listConnections(canvasId: string): Promise<GithubConnection[]> {
     .from(githubConnections)
     .where(eq(githubConnections.canvasId, canvasId))
     .orderBy(desc(githubConnections.createdAt))
+}
+
+/** The connections of several canvases at once. */
+export async function connectionsOn(canvasIds: string[]): Promise<GithubConnection[]> {
+  if (!canvasIds.length) return []
+  return db.select().from(githubConnections).where(inArray(githubConnections.canvasId, canvasIds))
+}
+
+/**
+ * One read of a connected repository: the JSON answered, null when GitHub says there is no such thing, undefined
+ * when it could not say.
+ */
+export async function readRepo(conn: GithubConnection, path: string): Promise<unknown> {
+  try {
+    const res = await fetch(`${env.GITHUB_API_URL}/repos/${conn.repo}${path}`, {
+      headers: { Authorization: `Bearer ${await connectionAuth(conn)}`, 'User-Agent': 'doop-import' },
+      signal: AbortSignal.timeout(5000),
+    })
+    if (res.ok) return await res.json()
+    return res.status === 404 || res.status === 422 ? null : undefined
+  } catch {
+    return undefined
+  }
 }
 
 export async function getConnection(canvasId: string, id: string): Promise<GithubConnection | undefined> {
