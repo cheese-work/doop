@@ -719,6 +719,20 @@
       "noWrite": "changing the model needs a connected provider account"
     },
     {
+      "group": "/api/mount-files",
+      "calls": [
+        {
+          "kind": "contract",
+          "method": "GET",
+          "path": "/api/mount-files/none/apps/demo/main/meta.json",
+          "expect": [401, 404],
+          "contract": "a made-up path ticket is refused with 401, or 404 where no mount upstream is configured",
+          "auth": false
+        }
+      ],
+      "noWrite": "the ticketed mount door is read-only: GET and HEAD"
+    },
+    {
       "group": "/api/mounts",
       "calls": [
         {

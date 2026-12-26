@@ -9,11 +9,14 @@ import { UpdateCard } from './components/UpdateCard'
 import { initTheme } from './lib/theme'
 import { initLocale } from './lib/i18n'
 import { installTranslateGuard } from './lib/translateGuard'
+import { dropMountWorkers } from './lib/mountWorkers'
 import './styles.css'
 
 installTranslateGuard()
 initDesktopShell()
 initTheme()
+/* a failure leaves the worker for the next load */
+void dropMountWorkers().catch(() => {})
 
 /* the language is settled first, so the first paint already speaks it */
 void initLocale().then(() =>

@@ -13,6 +13,7 @@
       import { TooltipProvider } from '/src/components/ui/tooltip.tsx'
       import { useStore } from '/src/lib/store.ts'
       import { setMountPlayback, setMountProp } from '/src/lib/neutralMountBridge.ts'
+      import { captureMount } from '/src/lib/mountCapture.ts'
       import '/src/styles.css'
 
       const query = new URLSearchParams(location.search)
@@ -67,6 +68,14 @@
             .filter(([, m]) => m.ready)
             .map(([id]) => id),
         tool: () => useStore.getState().tool,
+        /* what exporting the mount gets: whether there is a PNG, and whether it is only the picture at rest */
+        exportMount: async (id) => {
+          const got = await captureMount(
+            useStore.getState().canvas.frames.find((frame) => frame.id === id),
+            1,
+          )
+          return { png: !!got.png, atRest: got.atRest, reason: got.reason }
+        },
       }
       createRoot(document.getElementById('root')).render(
         React.createElement(

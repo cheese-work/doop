@@ -46,7 +46,8 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
         needPicture,
         warm,
         live: s.viewport.zoom > 1 || s.following !== null,
-        held,
+        /* a page still booting is not kept off the stage: an isolated one never gets ready there (RC-549) */
+        held: new Set([...held].filter((id) => s.mountFrames[id]?.ready)),
       })
       held = new Set([...next].filter((id) => mounts.has(id) && (!dropOnly || held.has(id))))
       setCulled((prev) => {

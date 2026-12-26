@@ -75,6 +75,12 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   (`PagesPanel.tsx`, viewers too; the link always names its page). Agents get the form in the MCP
   instructions, the guide's Pages bullet and the resident kickoff. Tests: `pageLink.test.ts`, the
   "pages in the URL" cases in `tests/pageCanvasBrowser.test.ts`.
+- Mount isolation (RC-549, `server/mountProxy.ts`, `server/mountTicket.ts`): every `/api/mounts/` response carries
+  `Content-Security-Policy: sandbox allow-scripts allow-forms`, so mounted app code runs in an opaque origin, framed or
+  in a tab. The page loads its own files through `/api/mount-files/<ticket>/…` (signed, one app/branch, GET/HEAD, valid
+  6–12 h, no session), where a navigation to the mount URL is redirected; a proxy in front that demands a login must
+  let that prefix through. Worker scripts are refused, and `/ws` and unsafe `/api` methods refuse a cookie request from
+  a foreign `Origin` (`server/originGuard.ts`).
 - Compose mount loop (CHE-12866): a Comment-tool click on a mount frame pins to the deepest layer of its node tree
   (`src/lib/mountComment.ts`: `mount:<nodeId>` selector, snippet `File.kt:line`, and a structured `SourceRef` built from
   the node's `File.kt:line` with the frame as its image), so `get_comments` returns the exact `nodeId`, file, line and
@@ -1295,7 +1301,9 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   a mount at rest is a picture at every zoom, and `MAX_LIVE_MOUNTS` (2) is the one budget for live pages, whatever they are
   for: the focused frame (`selectedId`) first, then the nearest mounts with no picture yet, in turn, to have one taken,
   then the frame focused before this one (`warm`, so its last state is captured and going back is instant), then, past 100%
-  or while following a peer, the nearest on the stage (one off it keeps a page it has, `held`, but none boots there). Hidden frames take no slot, a select-all boots only the focused frame, and
+  or while following a peer, the nearest. Only the focused frame boots off the stage: a proxied page is isolated, Chrome
+  draws it no frame there, so it would never say ready and would keep its slot (RC-549). One off the stage keeps a page
+  that is up (`held`). An export of one off the stage moves its frame onto the stage, unseen, until the PNG is taken (`useWakeSpot`). Hidden frames take no slot, a select-all boots only the focused frame, and
   `MAX_DESKTOP_LIVE_MOUNTS` and `MOUNT_BOOT_CONCURRENCY` are the same number, so kept hidden pages count too. The focused
   frame's page is never the one evicted. A Hand click on a picture focuses it (`Stage.startPan`), which brings its live page.
   The picture covers a booting page until `MOUNT_COVER_MS` after `mount:ready`, since the runtime only then fades its

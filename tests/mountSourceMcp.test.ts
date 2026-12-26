@@ -38,7 +38,8 @@ const github = await import('../server/github.ts')
 const { buildMcpServer } = await import('../server/mcp.ts')
 const { store } = await import('../server/store.ts')
 const { reloadEnv } = await import('../server/env.ts')
-const { mountProxy } = await import('../server/mountProxy.ts')
+const { mountFiles, mountProxy } = await import('../server/mountProxy.ts')
+const { issueMountTicket } = await import('../server/mountTicket.ts')
 
 const OWNER = 'owner-1'
 const SHA = 'a'.repeat(40)
@@ -260,6 +261,20 @@ describe('mounted screen source (RC-636)', () => {
     /* a path the upstream would be asked for in another form is refused, whatever it names */
     expect((await get('meta.json#x')).status).toBe(400)
     expect((await get('meta.json')).status).toBe(200)
+    await new Promise<void>((r) => server.close(() => r()))
+  })
+
+  it('refuses source.json to an isolated page that holds a ticket for the mount (RC-549)', async () => {
+    const app = express().use('/api/mount-files', mountFiles)
+    const server = app.listen(0, '127.0.0.1')
+    await new Promise<void>((r) => server.once('listening', () => r()))
+    const { port } = server.address() as AddressInfo
+    const ticket = issueMountTicket('/apps/shop/design-cart/')
+    const get = async (name: string) =>
+      (await fetch(`http://127.0.0.1:${port}/api/mount-files/${ticket}/apps/shop/design-cart/${name}`)).status
+    expect(await get('meta.json')).toBe(200)
+    for (const name of ['source.json', 'source.json.br', '%73ource.json', 'SOURCE.JSON?v=1'])
+      expect(await get(name), name).toBe(404)
     await new Promise<void>((r) => server.close(() => r()))
   })
 

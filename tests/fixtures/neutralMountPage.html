@@ -677,7 +677,9 @@
       /* the crop and capture messages in the order they arrived: an export is null, captureSnapshot, crop */
       window.wireLog = []
       /* a test can stage what the next build's source says (the page reloads on a source reset) */
-      var sourceText = sessionStorage.getItem('nextSourceText') || 'line one\nTitle line\nButton line\n'
+      /* served isolated, as through doop's mount proxy (RC-549), the page has no storage */
+      var stagedSource = window.origin === 'null' ? null : sessionStorage.getItem('nextSourceText')
+      var sourceText = stagedSource || 'line one\nTitle line\nButton line\n'
       var envState = { theme: 'light', fontScale: 1 }
       var playbackState = { paused: false, rate: 1, frameTimeMs: 0 }
       var capsParam = new URLSearchParams(location.search).get('caps')
@@ -707,13 +709,19 @@
         cover.textContent = 'Loading Compose preview…'
         cover.style.cssText = 'position:fixed;inset:0;background:#f6f5f8;transition:opacity 150ms ease-out'
         document.body.appendChild(cover)
-        setTimeout(function () {
+        var show = function () {
           cover.style.opacity = '0'
           cover.style.pointerEvents = 'none'
           sayReady()
           setTimeout(function () {
             window.booted = true
           }, 150)
+        }
+        setTimeout(function () {
+          /* `raf`: ready only once a frame has been drawn, as the runtime is; Chrome draws none for an isolated page
+             off the screen (RC-549) */
+          if (new URLSearchParams(location.search).has('raf')) requestAnimationFrame(show)
+          else show()
         }, +bootMs)
       }
       function sayReady() {

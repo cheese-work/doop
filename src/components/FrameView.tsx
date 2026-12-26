@@ -10,6 +10,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { cancelHoverRest, dropHoverWake, restOnMount } from '../lib/mountWake'
+import { useWakeSpot } from './useWakeSpot'
 import { createPortal, flushSync } from 'react-dom'
 import type { CommentAnnotation, ElementComment, Frame, SourceRef } from '../../shared/types'
 import { canCommentOpenCanvas, canEditOpenCanvas, pickedSelectors, useStore } from '../lib/store'
@@ -452,6 +453,7 @@ export const FrameView = memo(function FrameView({
   const [menuElement, setMenuElement] = useState<ProbeHit | null>(null)
   const menuRequest = useRef(0)
   const surfaceRef = useRef<HTMLDivElement>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
   const linkPress = useRef<{ pointerId: number; x: number; y: number } | null>(null)
   /* the design point the latest hover probe was asked at, and the one its
      answer (the `hover` drawn) is for: probes are throttled with no trailing
@@ -1675,6 +1677,7 @@ export const FrameView = memo(function FrameView({
      wrapper's transform is a stacking context of its own whatever its
      z-index, so it keeps its place, and the whole frame rises while a thread
      is open, since nothing in front may cover the conversation */
+  const wakeSpot = useWakeSpot(frame, rootRef)
   const wrapperZ = !lifted ? stack : !frame.rotation ? undefined : openThread !== null ? SELECTION_CHROME_Z : stack
   const [linkedThread, setLinkedThread] = useState<string | null>(deepLinkedThread)
   const [pinPos, setPinPos] = useState<Record<string, { x: number; y: number } | null>>({})
@@ -2755,19 +2758,23 @@ export const FrameView = memo(function FrameView({
     >
       <ContextMenuTrigger asChild>
         <div
+          ref={rootRef}
+          /* woken for export: the title sets its own pointer-events, so only `inert` keeps the pointer off all of it */
+          {...(wakeSpot ? { inert: '' } : null)}
           /* the Stage reads this: a press on a locked frame is a press on the canvas */
           data-frame-locked={frame.locked ? '' : undefined}
           aria-hidden={hidden || undefined}
           className={cn(
             'group absolute',
             hidden && 'pointer-events-none invisible opacity-0',
+            wakeSpot && 'pointer-events-none opacity-0',
             stream &&
               "before:pointer-events-none before:absolute before:-inset-[3px] before:border-2 before:border-dashed before:border-[var(--editing-color,var(--brand))] before:content-[''] before:animate-[stream-pulse_1.1s_ease-in-out_infinite]",
           )}
           style={
             {
-              left: frame.x,
-              top: frame.y,
+              left: wakeSpot?.left ?? frame.x,
+              top: wakeSpot?.top ?? frame.y,
               width: frame.width,
               height: frame.height,
               /* the whole frame turns about its centre: surface, name, grips */
