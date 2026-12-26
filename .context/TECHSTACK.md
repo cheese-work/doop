@@ -173,6 +173,10 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   stream's healed partials) and starts fetching the copies two at a time (`warmHostedIcons`), since
   viewers' browsers loading a canvas full of hotlinked icons drew a 429 from Iconify and left icons
   blank until a reload. Tests: `iconProxy.test.ts`, `photoProxy.test.ts`, `iconFrameWrites.test.ts`.
+- Uploads in server pictures: `loadFrameInto` answers this instance's own `/a/<id>.<ext>` requests
+  (`BETTER_AUTH_URL` and `TRUSTED_ORIGINS`) from storage, with no network: the renderer often cannot
+  reach the public address (a container, an access proxy), and frames came out blank. Test:
+  `screenshotUploads.server.test.ts`.
 - Where frame CSS goes (`FRAME_STYLES` in `server/guide.ts`): agents are asked to style an element
   in its own `style` attribute, which is what the editor reads and writes, and to keep a `<style>`
   block for what an attribute cannot say (keyframes, font faces, `:root` custom properties, states,
