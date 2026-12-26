@@ -549,6 +549,9 @@ export const githubConnections = pgTable(
 
 /** One person's remembered GitHub sign-in (server/githubLogin.ts). */
 export const githubLogins = pgTable('github_logins', {
+  revision: text('revision')
+    .notNull()
+    .default(sql`gen_random_uuid()::text`),
   userId: text('user_id').primaryKey(),
   accessToken: sealedText('access_token').notNull(),
   refreshToken: sealedText('refresh_token'),
