@@ -157,6 +157,8 @@ beforeEach(() => {
       createdBy: 'x',
       createdAt: 0,
       lastSyncedAt: null,
+      buildBranch: null,
+      buildSha: null,
     })),
   )
 })
