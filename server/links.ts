@@ -1,11 +1,21 @@
 import { env } from './env.ts'
 import type { ElementComment } from '../shared/types.ts'
 
-/** The instance's public origin, for links that leave the browser: email,
- *  webhooks. BETTER_AUTH_URL is already the one URL every deploy must set. */
-const ORIGIN = env.BETTER_AUTH_URL
+/** The origin for links handed to people (MCP answers, email, webhooks). BETTER_AUTH_URL may be a private host
+ *  that people also reach by a public one: the first https entry of TRUSTED_ORIGINS, when there is one (RC-448).
+ *  Sign-in, asset URLs stored in frames and upload URLs stay on BETTER_AUTH_URL. */
+export function publicLinkOrigin(authUrl: string, trusted: readonly string[]): string {
+  for (const raw of trusted) {
+    const url = URL.parse(raw)
+    if (url?.protocol === 'https:' && !url.hostname.includes('*')) return url.origin
+  }
+  return authUrl
+}
 
-export const canvasLink = (canvasId: string) => `${ORIGIN}/c/${canvasId}`
+/* read on each use: the renderer imports this module, and its tests stand in a partial env */
+export const linkOrigin = () => publicLinkOrigin(env.BETTER_AUTH_URL, env.TRUSTED_ORIGINS)
+
+export const canvasLink = (canvasId: string) => `${linkOrigin()}/c/${canvasId}`
 
 /** Stage honours ?frame= by zooming to that frame on arrival. */
 export const frameLink = (canvasId: string, frameId: string) =>
@@ -24,4 +34,4 @@ export function commentLink(comment: ElementComment): string {
   return `${base}comment=${encodeURIComponent(root)}`
 }
 
-export const settingsLink = (pane: string) => `${ORIGIN}/settings?pane=${pane}`
+export const settingsLink = (pane: string) => `${linkOrigin()}/settings?pane=${pane}`

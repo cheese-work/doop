@@ -516,3 +516,59 @@ describe('get_comments on a layer-pinned mount comment', () => {
     }
   })
 })
+
+describe('format_mount_code (RC-524)', () => {
+  const ORIGINAL = 'fun A() {\n    Box(  Modifier )\n    Text(title)\n}\n'
+  const EDITED = ORIGINAL.replace('title', 'name, color')
+  const FORMATTED = 'fun A() {\n    Box(Modifier)\n    Text(\n        name,\n        color,\n    )\n}\n'
+  const ARGS = { app: 'demo', path: 'ui/A.kt', content: EDITED }
+
+  async function format(args: Record<string, unknown>) {
+    const base = await startUpstream()
+    vi.stubEnv('MOUNT_UPSTREAM_URL', base)
+    vi.stubEnv('MOUNT_COMPILE_TOKEN', 'secret')
+    reloadEnv()
+    const mcp = await connect()
+    try {
+      return await call(mcp.client, 'format_mount_code', args)
+    } finally {
+      await mcp.close()
+    }
+  }
+
+  it('formats the changed statement alone, with the host token', async () => {
+    answer = { status: 200, body: { ok: true, content: FORMATTED } }
+    const r = await format({ ...ARGS, original: ORIGINAL })
+    expect(r.parsed).toEqual({
+      content: 'fun A() {\n    Box(  Modifier )\n    Text(\n        name,\n        color,\n    )\n}\n',
+    })
+    expect(received).toEqual([{ method: 'POST', url: '/format', body: ARGS }])
+    expect(receivedAuth).toEqual(['Bearer secret'])
+  })
+
+  it.each([
+    ['joined onto return', 'fun A() {\n    return\n    g()\n}\n', 'fun A() {\n    return g()\n}\n'],
+    ['split off return', 'fun A() {\n    return g()\n}\n', 'fun A() {\n    return\n    g()\n}\n'],
+  ])('writes a call %s: the line break is code', async (_, original, content) => {
+    answer = { status: 200, body: { ok: true, content } }
+    expect((await format({ ...ARGS, content, original })).parsed).toEqual({ content })
+  })
+
+  it('returns the whole file formatted when there is no original', async () => {
+    answer = { status: 200, body: { ok: true, content: FORMATTED } }
+    expect((await format(ARGS)).parsed).toEqual({ content: FORMATTED })
+  })
+
+  it('returns no content for an answer that changes the code, or a refusal', async () => {
+    answer = { status: 200, body: { ok: true, content: FORMATTED.replace('color', 'colour') } }
+    expect(await format(ARGS)).toMatchObject({ isError: true, raw: expect.stringContaining('changed the code') })
+    answer = { status: 422, body: { error: 'unformattable' } }
+    expect(await format(ARGS)).toMatchObject({ isError: true, raw: expect.stringContaining('unformattable') })
+  })
+
+  it('refuses a path outside the repository without calling the host', async () => {
+    const r = await format({ ...ARGS, path: '../A.kt' })
+    expect(r.isError).toBe(true)
+    expect(received).toEqual([])
+  })
+})

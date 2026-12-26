@@ -91,6 +91,17 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   the revision moved is dropped), and the ready mount is asked for its source again: the open component's own file when the
   selection is inside it, else the selected node, else the open file (the Code tab never keeps the old build's text; unsent
   drafts stay in the draft store). A layer, rectangle or arrow annotation (CHE-12867) is sent with its layer's id path (`mount:<rootId> > … > <nodeId>`) as the selector and the top-level `sourceRef` of the layer it is about (the clicked layer, the arrow's target, or the layer a box covers best), so `get_comments` hands an agent the Kotlin line for all three kinds; a layer the mount gave no `File.kt:line` keeps its selector and no `sourceRef`; a sourced Comment-tool hit (`mountCommentHit`) still sends no selector. Tests: `mountComment.test.tsx`, `mountCompileMcp.test.ts`, `mountBuildRefresh.test.tsx`.
+- Kotlin formatting (RC-524): the mount host formats, Android Studio's Reformat Code style, at `POST /format`
+  `{ app, path, content }` (compile token injected, as for `/compile-check`); no formatter ships to the browser. The Code
+  tab of a hosted mount shows the file formatted, with the highlighted lines moved to match (`src/lib/mountFormat.ts`);
+  Every send writes back the file with only the changed statements formatted and every other byte as it was
+  (`shared/kotlinSplice.ts`, which also refuses an answer that differs in more than whitespace and trailing commas;
+  a line break Kotlin reads, such as `return⏎x()`, is code, not whitespace). The
+  draft is the text shown; live apply (below) turns it into those file bytes at send time, so showing formatted text
+  creates no draft and sends nothing, and a layout-only edit is not written. No
+  formatter, an error or a timeout shows and writes the text as it is. MCP `format_mount_code` (`server/mountFormat.ts`)
+  does the same for an agent before it writes. Tests: `kotlinSplice.test.ts`, `mountFormat.test.tsx`,
+  `mountCompileMcp.test.ts`, `mountUpstreamProxy.server.test.ts`.
 - Mount source live apply (RC-436, `src/lib/mountLiveApply.ts`): typing in the Code tab sends `host:applySource` 150 ms after
   the last key, one at a time (each carries the last answer's sha), and waits out IME composition. A refused text is not
   resent against the same sha (last 5 kept), and its reason shows only once typing pauses. Read-only sources are never
@@ -176,6 +187,10 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   stream's healed partials) and starts fetching the copies two at a time (`warmHostedIcons`), since
   viewers' browsers loading a canvas full of hotlinked icons drew a 429 from Iconify and left icons
   blank until a reload. Tests: `iconProxy.test.ts`, `photoProxy.test.ts`, `iconFrameWrites.test.ts`.
+- Uploads in server pictures: `loadFrameInto` answers this instance's own `/a/<id>.<ext>` requests
+  (`BETTER_AUTH_URL` and `TRUSTED_ORIGINS`) from storage, with no network: the renderer often cannot
+  reach the public address (a container, an access proxy), and frames came out blank. Test:
+  `screenshotUploads.server.test.ts`.
 - Where frame CSS goes (`FRAME_STYLES` in `server/guide.ts`): agents are asked to style an element
   in its own `style` attribute, which is what the editor reads and writes, and to keep a `<style>`
   block for what an attribute cannot say (keyframes, font faces, `:root` custom properties, states,
@@ -871,6 +886,9 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   on each ping and every time the stream opens, dropping a response older than one already shown.
   Inviting someone to a canvas also emails them once (`server/canvasShares.ts`, SMTP only). Tests:
   `canvasShares.test.ts`, `userEventsHttp.test.ts`.
+- Links handed to people (RC-448, `server/links.ts`): export and canvas URLs from MCP, email and webhooks use the first
+  https entry of `TRUSTED_ORIGINS`, else `BETTER_AUTH_URL`, which may be a private host. Sign-in, asset URLs stored in
+  frames and upload URLs stay on `BETTER_AUTH_URL`; `doop export` downloads from the server it is connected to.
 - Instance assets in sandboxed frames (CHE-13222, `src/lib/frameAssets.ts`, `src/lib/frameAssetRuntime.ts`): a frame's iframe
   has an opaque origin, so its own requests carry no session cookie, and behind an access proxy (Cloudflare Access) an
   `/a/`, `/bg/`, `/icons/iconify/` or `/photos/pexels/` image fails to load; a frame stored with the URL of another origin of the
