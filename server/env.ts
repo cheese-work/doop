@@ -315,8 +315,8 @@ const schema = {
   /* the same bound for POST /api/mounts/compile-check, where a Gradle compile can stay silent for over a minute;
      MCP `verify_mount_compile` waits this long for its verdict */
   MOUNT_COMPILE_TIMEOUT_MS: int(1)({ default: 90_000 }),
-  /* the upstream's bearer token for POST /compile-check (its MOUNT_COMPILE_TOKEN): sent by MCP `verify_mount_compile`
-     and injected by the mount proxy on that route only. A secret: never logged, never forwarded to the browser */
+  /* the upstream's bearer token for POST /compile-check and /format (its MOUNT_COMPILE_TOKEN): sent by the MCP tools
+     `verify_mount_compile` and `format_mount_code` and injected by the mount proxy on those routes only. A secret: never logged, never forwarded to the browser */
   MOUNT_COMPILE_TOKEN: trimmed({ default: undefined }),
   /* CHE-12866: extra MCP tool names (comma-separated) the compile gate is also registered under, set by the deployment
      that exposes it to an integration's skills; none by default, so the repo carries no integration-specific name */

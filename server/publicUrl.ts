@@ -1,7 +1,7 @@
 import dns from 'node:dns/promises'
 import net from 'node:net'
 import type { LookupFunction } from 'node:net'
-import type { Page } from 'puppeteer-core'
+import type { Page, ResponseForRequest } from 'puppeteer-core'
 import { Agent, fetch as undiciFetch, type RequestInit as UndiciRequestInit } from 'undici'
 import { env } from './env.ts'
 
@@ -243,6 +243,8 @@ function browserResponseHeaders(response: Response, document: boolean): Record<s
 export async function guardPublicPageRequests(
   page: Page,
   options: {
+    /** answers a request without any network; `undefined` leaves it to the rules below */
+    serve?: (url: URL) => Promise<ResponseForRequest | undefined>
     allowUrl?: (url: URL) => boolean
     fetchUrl?: typeof fetchPinnedPublicUrl
     offNetwork?: boolean
@@ -266,6 +268,11 @@ export async function guardPublicPageRequests(
       }
       try {
         const requested = new URL(raw)
+        const served = await options.serve?.(requested)
+        if (served) {
+          await request.respond(served)
+          return
+        }
         if (options.allowUrl?.(requested)) {
           await request.continue()
           return

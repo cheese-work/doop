@@ -1,3 +1,5 @@
+import { readMountPicture } from './mountPicture.ts'
+import { detectMountUrl as pictureMountUrl } from '../shared/mountApps.ts'
 import { env } from './env.ts'
 import { linkOrigin } from './links.ts'
 import { resolveAgentBrand } from '../shared/agentBrand.ts'
@@ -5,9 +7,12 @@ import { agentKeyOf, isAgentsTask } from '../shared/agentIdentity.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
 import { SourceRefSchema } from '../shared/comments.ts'
 import { DEFAULT_COMPILE_TOOL_NAME, extraCompileToolNames, registerMountCompileTool } from './mountCompile.ts'
+import { registerMountFormatTool } from './mountFormat.ts'
 import { registerMountSwitchTool } from './mountSwitchTool.ts'
 import { mountNames, otherMountBranch } from '../shared/mountSwitch.ts'
 import { frameSource, withPageSources, withRepositories } from './mountSource.ts'
+import { mountCopyWarning, mountNextStep } from './mountCopy.ts'
+import { MountNotRenderableError } from './mountRender.ts'
 import { fetchMountedApps, MOUNT_FRAME_DEFAULT_SIZE, mountFrameFromInput, verifyMountPublished } from './mountFrames.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { createHash } from 'node:crypto'
@@ -435,6 +440,10 @@ export function buildMcpServer(
   }
   const canvasFor = (canvasId: string, need: CanvasRole) =>
     roleAllows(roleOn(canvasId), need) ? store.getCanvas(canvasId) : undefined
+  const withCopyWarning = async <T extends ToolContent>(result: T, frame: Frame): Promise<T> => {
+    const warning = await mountCopyWarning(ownerId, frame)
+    return warning ? withNotesFirst(result, [warning]) : result
+  }
   const frameFor = (frameId: string, need: CanvasRole) => {
     const f = store.getFrame(frameId)
     return f && canvasFor(f.canvasId, need) ? f : undefined
@@ -1769,7 +1778,7 @@ export function buildMcpServer(
             }
           : {}),
       }
-      const result = withFitNote(
+      const written = withFitNote(
         withComponentNotes(
           withEscapeNote(
             frame.html.length > 0
@@ -1784,6 +1793,7 @@ export function buildMcpServer(
         ),
         fit,
       )
+      const result = await withCopyWarning(written, frame)
       return withGuidelinesNudge(
         withStatusNudge(withFeedback(result, canvas_id, actorFrom(agent_name)), canvas_id, actorFrom(agent_name)),
         canvas_id,
@@ -1893,27 +1903,24 @@ export function buildMcpServer(
       if (!written) return noFrame(frame_id)
       const fit = fit_to_content ? await fitWrittenFrame(written, fit_to_content, actorFrom(agent_name)) : undefined
       const frame = fit?.frame ?? written
+      const noted = await withCopyWarning(
+        withFitNote(
+          withComponentNotes(
+            withEscapeNote(
+              textWithNudge({ ok: true, frame: frameSummary(frame), ...(versionId && { versionId }) }, REVIEW_NUDGE),
+              html,
+            ),
+            frame,
+            { review: true },
+          ),
+          fit,
+        ),
+        frame,
+      )
       return withPreview(
         withGuidelinesNudge(
           withStatusNudge(
-            withFeedback(
-              withFitNote(
-                withComponentNotes(
-                  withEscapeNote(
-                    textWithNudge(
-                      { ok: true, frame: frameSummary(frame), ...(versionId && { versionId }) },
-                      REVIEW_NUDGE,
-                    ),
-                    html,
-                  ),
-                  frame,
-                  { review: true },
-                ),
-                fit,
-              ),
-              frame.canvasId,
-              actorFrom(agent_name),
-            ),
+            withFeedback(noted, frame.canvasId, actorFrom(agent_name)),
             frame.canvasId,
             actorFrom(agent_name),
           ),
@@ -1931,7 +1938,7 @@ export function buildMcpServer(
     {
       title: 'Export frame as image or PDF',
       description:
-        "Export the frame's CURRENT design. PNG/JPG return public URLs for publishing it elsewhere (CMS media library, social post, og:image; the URL re-renders when the frame changes) at `scale` (default 2x; 1, 3 or 4 for other sizes). PDF returns the file itself (an embedded application/pdf resource): vector, text selectable, one page per frame sized to the frame; pass frame_ids to put several frames of the same canvas into one multi-page PDF (pages in the order given: frame_id first, then frame_ids as listed). The URLs are for people; to download one from a script, request the same path on the Doop host you connected to.",
+        "Export the frame's CURRENT design. PNG/JPG return image and download URLs at `scale` (default 2x; 1, 3 or 4 for other sizes); the URL re-renders when the frame changes. Open the URLs in a browser; instances behind Access require Access sign-in. To download from a script, request the same path on the Doop host you connected to. To publish elsewhere (CMS media library, social post, og:image), download the image and upload the bytes to the target platform. PDF returns the file itself (an embedded application/pdf resource): vector, text selectable, one page per frame sized to the frame; pass frame_ids to put several frames of the same canvas into one multi-page PDF (pages in the order given: frame_id first, then frame_ids as listed).",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         frame_id: z.string(),
@@ -1974,7 +1981,7 @@ export function buildMcpServer(
         scale: density,
         width: pixels.width,
         height: pixels.height,
-        note: 'Public URL, no auth needed. To publish: fetch the URL and upload the bytes to the target platform (e.g. WordPress POST /wp/v2/media), or hotlink it directly — it always shows the current design.',
+        note: 'Open the URLs in a browser; instances behind Access require Access sign-in. To download from a script, request the same path on the Doop host you connected to. To publish, download the image and upload the bytes to the target platform (e.g. WordPress POST /wp/v2/media). The URL re-renders when the frame changes.',
       })
     },
   )
@@ -1984,7 +1991,7 @@ export function buildMcpServer(
     {
       title: 'Export one layer of a frame as an image',
       description:
-        "Export ONE element (layer) of a frame as a PNG or JPG: the frame's CURRENT design rendered whole, then cut to that element's box, so inherited styles and whatever paints behind it are in the picture (as Figma exports a layer). Returns public URLs that re-render when the frame changes. Name the element by element_id (its data-doop-id attribute, as get_frame shows it) or, when it has none, by selector (any CSS selector; the first match is used). For the whole frame use export_frame.",
+        "Export ONE element (layer) of a frame as a PNG or JPG: the frame's CURRENT design rendered whole, then cut to that element's box, so inherited styles and whatever paints behind it are in the picture (as Figma exports a layer). Returns image and download URLs that re-render when the frame changes. Open the URLs in a browser; instances behind Access require Access sign-in. To download from a script, request the same path on the Doop host you connected to. To publish, download the image and upload the bytes to the target platform. Name the element by element_id (its data-doop-id attribute, as get_frame shows it) or, when it has none, by selector (any CSS selector; the first match is used). For the whole frame use export_frame.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         ...TOOL_SHAPES.export_layer,
@@ -2306,6 +2313,7 @@ export function buildMcpServer(
   /* the gate under its neutral name, and under any name the deployment configures for an integration's skills */
   for (const name of [DEFAULT_COMPILE_TOOL_NAME, ...extraCompileToolNames(env.MOUNT_COMPILE_TOOL_NAMES)])
     registerMountCompileTool(server, { err, text }, { name })
+  registerMountFormatTool(server, { err, text })
 
   registerMountSwitchTool(server, {
     err,
@@ -2832,7 +2840,11 @@ export function buildMcpServer(
       const f = { ...live }
       const stamp = stampRender(renderStamp(f), f)
       try {
-        const png = await renderFrame(f, scale ?? 1)
+        const picture = pictureMountUrl(f.html) ? await readMountPicture(f).catch(() => null) : null
+        const pictureNote = picture
+          ? ` Browser capture: build ${picture.buildId}, commit ${picture.commit}, captured ${picture.capturedAt}.${picture.newerBuild ? ' A newer build exists; open the canvas as an editor to refresh.' : ''}`
+          : ''
+        const png = picture ? Buffer.from(picture.png, 'base64') : await renderFrame(f, scale ?? 1)
         /* the ChatGPT card loads this exact image next — serve it from cache */
         primeImage(f, scale ?? 1, png, stamp)
         return withPreview(
@@ -2842,7 +2854,9 @@ export function buildMcpServer(
                 { type: 'image' as const, data: png.toString('base64'), mimeType: 'image/png' },
                 {
                   type: 'text' as const,
-                  text: `Screenshot of “${f.name}” (${f.width}×${f.height}@${scale ?? 1}x, html ${f.html.length} bytes)${croppedNote(f, scale ?? 1)}`,
+                  text: picture
+                    ? `Screenshot of “${f.name}”.${pictureNote}`
+                    : `Screenshot of “${f.name}” (${f.width}×${f.height}@${scale ?? 1}x, html ${f.html.length} bytes)${croppedNote(f, scale ?? 1)}${pictureNote}`,
                 },
               ],
             },
@@ -2853,7 +2867,8 @@ export function buildMcpServer(
           [f],
         )
       } catch (e) {
-        return err(`screenshot failed: ${e instanceof Error ? e.message : String(e)}`)
+        const next = e instanceof MountNotRenderableError ? ` ${await mountNextStep(ownerId, f)}` : ''
+        return err(`screenshot failed: ${e instanceof Error ? e.message : String(e)}${next}`)
       }
     },
   )
@@ -2950,6 +2965,7 @@ export function buildMcpServer(
           : text({ ok: true, streaming: true, ...written }),
         streamChunkNotes(frame, { start, done }),
       )
+      if (start || done) await withCopyWarning(result, frame)
       /* nudge only on the first chunk — mid-stream results should stay lean.
          The escape check rides along: the opening chunk decides the stream. */
       const nudged = start
@@ -3037,16 +3053,16 @@ export function buildMcpServer(
         }
         frame = edited.frame
       }
+      const result = await withCopyWarning(
+        withComponentNotes(
+          textWithNudge({ ok: true, frame: frameSummary(frame), ...(versionId && { versionId }) }, REVIEW_NUDGE),
+          frame,
+        ),
+        frame,
+      )
       return withPreview(
         withStatusNudge(
-          withFeedback(
-            withComponentNotes(
-              textWithNudge({ ok: true, frame: frameSummary(frame), ...(versionId && { versionId }) }, REVIEW_NUDGE),
-              frame,
-            ),
-            frame.canvasId,
-            actorFrom(agent_name),
-          ),
+          withFeedback(result, frame.canvasId, actorFrom(agent_name)),
           frame.canvasId,
           actorFrom(agent_name),
         ),

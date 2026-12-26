@@ -8,8 +8,10 @@
  * hidden stands in for it until its page has loaded again.
  */
 import { hasMountWindow, sendToMount, requestMountSnapshot, setMountPlayback } from './neutralMountBridge'
-import { useStore } from './store'
+import { useStore, canEditOpenCanvas } from './store'
 import { keepMountShot, mountShotSubject } from './mountShot'
+import { mountMetaUrl } from './mountBuild'
+import { mountBuildsRead, mountPageBuild } from './mountPagePool'
 
 /** The most hidden mount frames that keep a live iframe at once. */
 export const MOUNT_KEEP_ALIVE_MAX = 12
@@ -78,8 +80,9 @@ export function mountRevOf(frameId: string): string {
 }
 
 /** What a snapshot is a picture of: the page's URL and its build revision. Equal keys mean the same page. */
-function mountSnapshotKey(frameId: string): string {
-  return `${useStore.getState().mountFrames[frameId]?.url ?? ''}|${mountRevOf(frameId)}`
+export function mountSnapshotKey(frameId: string): string {
+  const frame = useStore.getState().canvas?.frames.find((f) => f.id === frameId)
+  return `${useStore.getState().mountFrames[frameId]?.url ?? ''}|${mountRevOf(frameId)}|${frame?.width ?? ''}x${frame?.height ?? ''}`
 }
 
 /** `dpr` is the ratio the page was drawing at; unset for the server's picture, which is never retaken.
@@ -186,11 +189,16 @@ export function captureMountSnapshot(frameId: string, retry = 0): void {
   const key = mountSnapshotKey(frameId)
   const dpr = window.devicePixelRatio
   const subject = mountShotSubject(frameId)
+  const page = document.querySelector<HTMLIFrameElement>(`iframe[data-mount-frame="${CSS.escape(frameId)}"]`)
+  const build = page ? mountPageBuild(page) : null
   void requestMountSnapshot(frameId, 1, undefined, 'whenUncropped')
     .catch(() => null)
     .then((png): Promise<void> | void => {
-      if (png && key === mountSnapshotKey(frameId)) void keepMountShot(frameId, png, subject)
-      if (png) return setDecodedSnapshot(frameId, png, key, dpr)
+      if (png) {
+        if (key === mountSnapshotKey(frameId)) void keepMountShot(frameId, png, subject)
+        if (build) void build.then((id) => persistBrowserPicture(frameId, png, key, id))
+        return setDecodedSnapshot(frameId, png, key, dpr)
+      }
       /* RC-290: a page culled or rebuilt meanwhile is asked again when next ready; one that is up and gives no
          picture is retried, then marked so it frees its picture slot (a new build tries again) */
       const stale = mountPictureStale(frameId)
@@ -235,6 +243,8 @@ export function resumeMountFrame(frameId: string): void {
 
 /** Test seam. */
 export function resetMountKeepAliveForTests(): void {
+  pendingPictures.clear()
+  uploadedPictures.clear()
   resumeOnShow.clear()
   clearMountSnapshots()
 }
@@ -242,4 +252,54 @@ export function resetMountKeepAliveForTests(): void {
 /** A page says ready before it sends its tree, and there is nothing to pick until the tree is here (RC-631). */
 export function mountLayersReady(st: { ready: boolean; revision: number } | undefined): boolean {
   return !!st?.ready && st.revision >= 0
+}
+const uploadedPictures = new Set<string>()
+const pendingPictures = new Map<string, Blob>()
+function persistBrowserPicture(frameId: string, png: Blob, key: string, buildId: string): void {
+  if (!canEditOpenCanvas(useStore.getState()) || png.size > 2 * 1024 * 1024) return
+  const identity = `${useStore.getState().canvas?.id}|${frameId}|${key}|${buildId}`
+  if (uploadedPictures.has(identity) || pendingPictures.has(identity)) return
+  const canvasId = useStore.getState().canvas?.id
+  pendingPictures.set(identity, png)
+  const drop = () => pendingPictures.delete(identity)
+  const current = () => {
+    const now = useStore.getState()
+    return (
+      pendingPictures.get(identity) === png &&
+      now.canvas?.id === canvasId &&
+      key === mountSnapshotKey(frameId) &&
+      canEditOpenCanvas(now) &&
+      (mountBuildsRead.get(mountMetaUrl(now.mountFrames[frameId]?.url ?? '') ?? '') ?? buildId) === buildId
+    )
+  }
+  let viewport = useStore.getState().viewport
+  const upload = () => {
+    if (!current()) return drop()
+    const now = useStore.getState()
+    const quiet = now.viewport === viewport && now.tool !== 'hand'
+    viewport = now.viewport
+    if (!quiet) {
+      window.setTimeout(upload, 1000)
+      return
+    }
+    void png
+      .arrayBuffer()
+      .then(async (bytes) => {
+        if (!current()) return drop()
+        let binary = ''
+        for (const byte of new Uint8Array(bytes)) binary += String.fromCharCode(byte)
+        const response = await fetch(`/api/frames/${encodeURIComponent(frameId)}/mount-picture`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ buildId, png: btoa(binary) }),
+        })
+        if (response.status >= 500) window.setTimeout(upload, 1000)
+        else {
+          if (response.ok) uploadedPictures.add(identity)
+          drop()
+        }
+      })
+      .catch(() => window.setTimeout(upload, 1000))
+  }
+  window.setTimeout(upload, 1000)
 }

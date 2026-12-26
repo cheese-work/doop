@@ -6,9 +6,7 @@ import { hasLiveEdits } from './mountLiveEdits'
 import { useStore } from './store'
 
 type MountShotSubject = Record<'mountUrl' | 'buildId', string>
-
 const sent = new Map<string, string>()
-
 /** What the live page shows; null if unready, edited, on another screen than the frame names, or of unread build. */
 export function mountShotSubject(frameId: string): MountShotSubject | null {
   const { canvas, mountFrames } = useStore.getState()

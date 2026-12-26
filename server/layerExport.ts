@@ -84,6 +84,6 @@ export function layerExport(frame: Frame, ref: LayerRef, req: LayerExportRequest
     image_url: base,
     download_url: `${base}&download`,
     scale,
-    note: `Public URL, no auth needed: the frame rendered whole and cut to this layer's box (up to ${exportPixelSize(frame, scale).width}px wide), so inherited styles and the background behind it are in the picture. It re-renders when the frame changes; it answers 404 if the layer is gone or has no visible size. To publish, fetch it and upload the bytes, or hotlink it.`,
+    note: `The frame rendered whole and cut to this layer's box (up to ${exportPixelSize(frame, scale).width}px wide), so inherited styles and the background behind it are in the picture. It re-renders when the frame changes; it answers 404 if the layer is gone or has no visible size. Open the URLs in a browser; instances behind Access require Access sign-in. To download from a script, request the same path on the Doop host you connected to. To publish, download the image and upload the bytes to the target platform.`,
   }
 }

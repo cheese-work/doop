@@ -19,6 +19,23 @@ let lot: HTMLDivElement | null = null
 /** meta.json URL → the build last read there: a page booted after that read runs it or a newer one. */
 export const mountBuildsRead = new Map<string, string>()
 
+const firstBuild = new WeakMap<HTMLIFrameElement, { promise: Promise<string>; resolve: (id: string) => void }>()
+export function mountPageBuild(page: HTMLIFrameElement): Promise<string> {
+  if (page.dataset.mountBuild) return Promise.resolve(page.dataset.mountBuild)
+  let first = firstBuild.get(page)
+  if (!first) {
+    let resolve!: (id: string) => void
+    const promise = new Promise<string>((done) => {
+      resolve = done
+    })
+    firstBuild.set(page, (first = { promise, resolve }))
+  }
+  return first.promise
+}
+export function recordMountPageBuild(page: HTMLIFrameElement, id: string): void {
+  void mountPageBuild(page)
+  firstBuild.get(page)?.resolve(id)
+}
 export function parkMountPage(el: HTMLIFrameElement, release: (el: HTMLIFrameElement) => void): boolean {
   const src = el.getAttribute('src') ?? ''
   const key = 'moveBefore' in Element.prototype && el.isConnected ? mountPageKey(src) : null

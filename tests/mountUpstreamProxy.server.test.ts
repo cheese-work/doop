@@ -265,7 +265,7 @@ describe('/api/mounts upstream proxy', () => {
     }
   }, 70_000)
 
-  it('injects MOUNT_COMPILE_TOKEN on POST /api/mounts/compile-check only, never the caller credentials', async () => {
+  it('injects MOUNT_COMPILE_TOKEN on the tool POSTs only, never the caller credentials', async () => {
     const authed = await startServer({ MOUNT_UPSTREAM_URL: upstreamBase, MOUNT_COMPILE_TOKEN: 'compile-secret' })
     try {
       const client = await new Client(authed).signUp('mounts-token@test.dev', 'Token')
@@ -309,6 +309,11 @@ describe('/api/mounts upstream proxy', () => {
       seen = []
       await client.post('/api/mounts/compile-check?x=1', { branch: 'main' })
       expect(seen[0]?.headers.authorization).toBe('Bearer compile-secret')
+
+      // the formatter runs on the mount host too, so it takes the same token (RC-524)
+      seen = []
+      await client.post('/api/mounts/format', { app: 'demo', path: 'A.kt', content: 'fun A() {}' })
+      expect(seen.map((r) => [r.url, r.headers.authorization])).toEqual([['/format', 'Bearer compile-secret']])
     } finally {
       await authed.stop()
     }

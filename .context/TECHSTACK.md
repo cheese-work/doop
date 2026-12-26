@@ -91,6 +91,17 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   the revision moved is dropped), and the ready mount is asked for its source again: the open component's own file when the
   selection is inside it, else the selected node, else the open file (the Code tab never keeps the old build's text; unsent
   drafts stay in the draft store). A layer, rectangle or arrow annotation (CHE-12867) is sent with its layer's id path (`mount:<rootId> > … > <nodeId>`) as the selector and the top-level `sourceRef` of the layer it is about (the clicked layer, the arrow's target, or the layer a box covers best), so `get_comments` hands an agent the Kotlin line for all three kinds; a layer the mount gave no `File.kt:line` keeps its selector and no `sourceRef`; a sourced Comment-tool hit (`mountCommentHit`) still sends no selector. Tests: `mountComment.test.tsx`, `mountCompileMcp.test.ts`, `mountBuildRefresh.test.tsx`.
+- Kotlin formatting (RC-524): the mount host formats, Android Studio's Reformat Code style, at `POST /format`
+  `{ app, path, content }` (compile token injected, as for `/compile-check`); no formatter ships to the browser. The Code
+  tab of a hosted mount shows the file formatted, with the highlighted lines moved to match (`src/lib/mountFormat.ts`);
+  Every send writes back the file with only the changed statements formatted and every other byte as it was
+  (`shared/kotlinSplice.ts`, which also refuses an answer that differs in more than whitespace and trailing commas;
+  a line break Kotlin reads, such as `return⏎x()`, is code, not whitespace). The
+  draft is the text shown; live apply (below) turns it into those file bytes at send time, so showing formatted text
+  creates no draft and sends nothing, and a layout-only edit is not written. No
+  formatter, an error or a timeout shows and writes the text as it is. MCP `format_mount_code` (`server/mountFormat.ts`)
+  does the same for an agent before it writes. Tests: `kotlinSplice.test.ts`, `mountFormat.test.tsx`,
+  `mountCompileMcp.test.ts`, `mountUpstreamProxy.server.test.ts`.
 - Mount source live apply (RC-436, `src/lib/mountLiveApply.ts`): typing in the Code tab sends `host:applySource` 150 ms after
   the last key, one at a time (each carries the last answer's sha), and waits out IME composition. A refused text is not
   resent against the same sha (last 5 kept), and its reason shows only once typing pauses. Read-only sources are never
@@ -122,6 +133,9 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `source.json` to clients. A repository is named only to a durable member of a canvas connected to it that has the
   built commit; an unrecorded branch only when it holds that commit; anything else is `unknown`. Tests:
   `mountSourceMcp.test.ts`.
+  An HTML frame named after a mounted screen on its page (RC-639, `server/mountCopy.ts`) is still written by
+  `create_frame`, `set_frame_html`, `append_frame_html` and `edit_frame_html`, with a warning that names the next step;
+  the live-mount screenshot refusal names it too. Tests: `mountCopyWarningMcp.test.ts`.
   Switching branch (RC-619, `shared/mountSwitch.ts`, MCP `switch_mount_branch`) rewrites one app's frames on a page in
   place: ids, geometry and comments stay, a default name follows the branch, a screen the target build does not list
   becomes a plain message (`<meta name="doop-missing-screen">`, not a mount) that switching back restores, and new
@@ -173,6 +187,10 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   stream's healed partials) and starts fetching the copies two at a time (`warmHostedIcons`), since
   viewers' browsers loading a canvas full of hotlinked icons drew a 429 from Iconify and left icons
   blank until a reload. Tests: `iconProxy.test.ts`, `photoProxy.test.ts`, `iconFrameWrites.test.ts`.
+- Uploads in server pictures: `loadFrameInto` answers this instance's own `/a/<id>.<ext>` requests
+  (`BETTER_AUTH_URL` and `TRUSTED_ORIGINS`) from storage, with no network: the renderer often cannot
+  reach the public address (a container, an access proxy), and frames came out blank. Test:
+  `screenshotUploads.server.test.ts`.
 - Where frame CSS goes (`FRAME_STYLES` in `server/guide.ts`): agents are asked to style an element
   in its own `style` attribute, which is what the editor reads and writes, and to keep a `<style>`
   block for what an attribute cannot say (keyframes, font faces, `:root` custom properties, states,
@@ -1265,8 +1283,14 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   the roster whenever they go idle and come back as the same `agent:<name>` clientId, so an agent
   follow outlives that (`followedAgent` keeps it named; the pill says it is idle) and ends only on a
   camera move of our own, Esc, the pill's ✕ or another canvas. Tests: `follow.test.ts`.
-- Mount export (RC-448): the server's renderer draws only a mount's stub, so every server render of a mount fails
-  (`server/mountRender.ts`), thumbnails included (RC-631:
+- Durable Compose pictures (RC-640, `server/mountPicture.ts`): quiet editor browsers persist a decoded PNG (2 MiB,
+  16 MP maximum) and server-verified build/commit in one replaceable storage object per frame, without a migration.
+  The session and frame gates protect reads; uploads additionally require durable editor membership and reject view-as.
+  MCP screenshots include capture time and stale-build warnings. The canvas resolves current-build pictures before cold
+  boots; selection/hover can still wake them. Tests: `mountPicture.test.ts`, `mountPicture.server.test.ts`,
+  `mountPicture.browser.test.ts`.
+- Mount export (RC-448): the server's renderer draws only a mount's stub, so server drawing of a mount fails
+  (`server/mountRender.ts`); `renderFrame` can return a durable browser picture, while thumbnails remain refused (RC-631:
   no server browser ever opens a mount, and a mount thumbnail is refused, so `FramePreview` shows its fallback). The browser exports it: `captureMount`
   (`src/lib/mountCapture.ts`) captures the live page, waking a resting one (`mountWake.ts` holds a live slot), else
   saves the picture at rest at its own scale and says so, else says why. Tests: `mountServerExport.test.ts`,

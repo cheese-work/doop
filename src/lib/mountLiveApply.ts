@@ -24,7 +24,10 @@ interface Live {
 export interface SentSource {
   frameId: string
   filePath: string
+  /** the text as typed: what the draft, a refusal and an Esc are matched against */
   content: string
+  /** the bytes that went to the mount, when they are not the typed text (RC-524) */
+  file?: string
   baseSha256: string
   auto: boolean
   /** Esc was pressed while it was out: its answer is not what the person wants to keep */

@@ -4,6 +4,7 @@ import {
   EMPTY_KEEP_ALIVE,
   MOUNT_KEEP_ALIVE_MAX,
   getMountSnapshotUrl,
+  setMountSnapshot,
   reduceKeepAlive,
   resetMountKeepAliveForTests,
   resumeMountFrame,
@@ -345,4 +346,30 @@ describe('RC-715 what a late picture is uploaded as', () => {
     await answer(ask())
     expect(upload).not.toHaveBeenCalled()
   })
+})
+
+it('drops an in-session picture when only the frame dimensions change', () => {
+  const previous = useStore.getState()
+  try {
+    const frame = {
+      id: 'sized',
+      canvasId: 'c',
+      name: 'Sized',
+      x: 0,
+      y: 0,
+      width: 390,
+      height: 844,
+      html: '',
+      createdAt: 0,
+      updatedAt: 0,
+      updatedBy: 'u',
+    }
+    useStore.setState({ canvas: { id: 'c', name: 'Canvas', frames: [frame], createdAt: 0, updatedAt: 0 } })
+    setMountSnapshot('sized', 'saved.png')
+    expect(getMountSnapshotUrl('sized')).toBe('saved.png')
+    useStore.setState({ canvas: { ...useStore.getState().canvas!, frames: [{ ...frame, width: 500 }] } })
+    expect(getMountSnapshotUrl('sized')).toBeNull()
+  } finally {
+    useStore.setState(previous)
+  }
 })

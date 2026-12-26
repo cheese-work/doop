@@ -185,3 +185,10 @@ describe('framesToMount with mounts (RC-290)', () => {
     expect(ids.size).toBe(0)
   })
 })
+
+it('never boots a pictured mount merely because it is on screen, including deep zoom', () => {
+  const frames = [frame('picture', 0)]
+  const opts = { mounts: new Set(['picture']), pictures: new Set(['picture']), live: true }
+  expect(framesToMount(frames, { x: 0, y: 0, zoom: 2 }, stage, new Set(), opts).size).toBe(0)
+  expect(framesToMount(frames, { x: 0, y: 0, zoom: 2 }, stage, new Set(['picture']), opts).has('picture')).toBe(true)
+})
