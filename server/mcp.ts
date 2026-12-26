@@ -3384,8 +3384,7 @@ export function buildMcpServer(
       const f = frameFor(frame_id, 'view')
       if (!f) return noFrame(frame_id)
       const { before, after, ...rest } = await compareMountShots(f)
-      const at = (side: typeof before) =>
-        side && { buildId: side.buildId, takenAt: new Date(side.takenAt).toISOString() }
+      const at = (s: typeof before) => s && { buildId: s.buildId, takenAt: new Date(s.takenAt).toISOString() }
       const summary = text({ ...rest, before: at(before), after: at(after) })
       const images = [before, after].flatMap((side) =>
         side ? [{ type: 'image' as const, data: side.png, mimeType: 'image/png' }] : [],

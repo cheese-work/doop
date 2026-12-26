@@ -1,7 +1,4 @@
-/**
- * Before and after of a mounted screen (RC-715): the server cannot draw a mount, so it compares the pictures browsers
- * drew, the first of each (mount URL, build) state, the newest two per frame.
- */
+/* RC-715: the server cannot draw a mount, so before/after compares the pictures browsers drew of it. */
 import { and, desc, eq, notInArray } from 'drizzle-orm'
 import { detectMountUrl } from '../shared/mountApps.ts'
 import type { Frame, MountComparison } from '../shared/types.ts'
@@ -50,20 +47,17 @@ export async function compareMountShots(frame: Frame): Promise<MountComparison> 
   const mountUrl = detectMountUrl(frame.html)
   const [latest, previous] = await latestTwo(frame.id)
   if (!mountUrl || !latest) {
-    return {
-      changed: false,
-      before: null,
-      after: null,
-      reason: 'No browser has drawn this screen yet; open the canvas.',
-    }
+    const reason = 'No browser has drawn this screen yet; open the canvas.'
+    return { changed: false, before: null, after: null, reason }
   }
   const published = await publishedBuild(mountUrl)
+  const what = (moved: boolean, build = '', by = '') => (moved ? `screen changed by ${by}` : `build ${build} published`)
   const moved = latest.mountUrl !== mountUrl
   const rebuilt = published !== undefined && published !== latest.buildId
   if (moved || rebuilt) {
     return {
       changed: true,
-      change: moved ? `screen changed by ${frame.updatedBy}` : `build ${published} published`,
+      change: what(moved, published, frame.updatedBy),
       before: side(latest),
       after: null,
       reason: 'No browser has drawn the screen as it is now; open the canvas to see the after side.',
@@ -76,10 +70,7 @@ export async function compareMountShots(frame: Frame): Promise<MountComparison> 
   }
   return {
     changed: true,
-    change:
-      previous.mountUrl === latest.mountUrl
-        ? `build ${latest.buildId} published`
-        : `screen changed by ${latest.changedBy}`,
+    change: what(previous.mountUrl !== latest.mountUrl, latest.buildId, latest.changedBy),
     before: side(previous),
     after: side(latest),
     ...(unread && { reason: unread.trim() }),

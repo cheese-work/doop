@@ -9,6 +9,7 @@ import {
   resumeMountFrame,
   suspendMountFrame,
   type KeepAliveFrame,
+  captureMountSnapshot,
 } from '../src/lib/mountKeepAlive'
 import {
   MOUNT_PROTOCOL,
@@ -22,6 +23,7 @@ import {
   switchMountScreen,
 } from '../src/lib/neutralMountBridge'
 import { useStore } from '../src/lib/store'
+import { api } from '../src/lib/api'
 
 const f = (id: string, hidden: boolean, mount = true): KeepAliveFrame => ({ id, hidden, mount })
 
@@ -262,5 +264,85 @@ describe('RC-447 capture during a warm screen switch', () => {
     /* a short timeout: a capture that was wrongly posted goes unanswered here */
     await expect(requestMountSnapshot('f1', 1, 50)).resolves.toBeNull()
     expect(post).not.toHaveBeenCalled()
+  })
+})
+
+describe('RC-715 what a late picture is uploaded as', () => {
+  const OLD = '/api/mounts/apps/demo/main/?screen=Old'
+  const NEW = '/api/mounts/apps/demo/main/?screen=New'
+  const marker = (url: string) => `<meta name="doop-extension-mount" content="${url}">`
+  let posted: Record<string, unknown>[] = []
+  let build = 'b1'
+  const win = { postMessage: (m: Record<string, unknown>) => void posted.push(m) } as unknown as Window
+  const upload = vi.spyOn(api, 'keepMountShot')
+
+  const show = (url: string, buildId: string) => {
+    build = buildId
+    useStore.setState({ canvas: { frames: [{ id: 's', html: marker(url) }] } as never })
+    useStore.getState().setMountFrame('s', { ...emptyMountState(url), ready: true })
+  }
+  const ask = () => {
+    posted = []
+    captureMountSnapshot('s')
+    return posted.find((x) => x.type === 'host:captureSnapshot')!
+  }
+  const answer = async (asked: Record<string, unknown>) => {
+    applyMountMessage('s', {
+      type: 'mount:snapshot',
+      reqId: asked.reqId as string,
+      png: btoa('P'),
+      width: 1,
+      height: 1,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+
+  beforeEach(() => {
+    resetMountBridgeForTests()
+    resetMountKeepAliveForTests()
+    URL.createObjectURL = vi.fn(() => 'blob:snap')
+    URL.revokeObjectURL = vi.fn()
+    upload.mockReset().mockResolvedValue({ ok: true })
+    vi.stubGlobal('window', { devicePixelRatio: 1 })
+    vi.stubGlobal('document', { querySelector: () => ({ dataset: { mountShotBuild: build } }) })
+    registerMountWindow('s', win)
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('uploads a picture of an unchanged page under its own screen and build', async () => {
+    show(OLD, 'b1')
+    await answer(ask())
+    expect(upload.mock.calls.map((c) => c.slice(0, 3))).toEqual([['s', OLD, 'b1']])
+  })
+
+  it('does not upload the old screen as the new one', async () => {
+    show(OLD, 'b3')
+    const asked = ask()
+    show(NEW, 'b4')
+    await answer(asked)
+    expect(upload).not.toHaveBeenCalled()
+  })
+
+  it('does not upload the old build as the new one', async () => {
+    show(OLD, 'b5')
+    const asked = ask()
+    build = 'b6'
+    useStore.getState().patchMountFrame('s', { buildId: 'b6' })
+    await answer(asked)
+    expect(upload).not.toHaveBeenCalled()
+  })
+
+  it('does not upload a page that the frame no longer names', async () => {
+    show(OLD, 'b7')
+    useStore.setState({ canvas: { frames: [{ id: 's', html: marker(NEW) }] } as never })
+    await answer(ask())
+    expect(upload).not.toHaveBeenCalled()
+  })
+
+  it('does not upload a picture whose page build nothing has read', async () => {
+    show(OLD, 'b8')
+    vi.stubGlobal('document', { querySelector: () => null })
+    await answer(ask())
+    expect(upload).not.toHaveBeenCalled()
   })
 })

@@ -6,7 +6,6 @@ import { Button } from './ui/button'
 import { Modal, ModalActions, ModalLede, ModalTitle } from './ui/modal'
 import { useT } from '@/lib/i18n'
 
-/** Before and after of a mounted screen, side by side, from the pictures browsers drew of it (RC-715). */
 export function MountCompareModal({ frame, onClose }: { frame: Frame; onClose: () => void }) {
   const [state, setState] = useState<MountComparison | null>(null)
   const [error, setError] = useState<string | null>(null)

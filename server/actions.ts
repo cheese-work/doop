@@ -4903,7 +4903,6 @@ export async function comparePageSnapshots(canvasId: string, snapshotId: string,
   const other = b
     ? b.frames
     : capturePage(pageOf(canvasId, a.pageId).canvas, store.listTrash(canvasId).frames, a.pageId).frames
-  /* a mounted screen's HTML is a marker: a new build does not change it, so say what was not compared */
   const mounts = a.frames.filter((f) => detectMountUrl(store.getFrame(f.frameId)?.html)).map((f) => f.frameId)
   return {
     snapshot: { id: a.id, name: a.name },

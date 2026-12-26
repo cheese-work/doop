@@ -318,7 +318,6 @@ export const snapshotBlobs = pgTable(
   (t) => [primaryKey({ columns: [t.canvasId, t.hash] })],
 )
 
-/** The pictures browsers drew of a mount frame, one per (mount URL, build) state, the newest two (RC-715). */
 export const mountShots = pgTable(
   'mount_shots',
   {
