@@ -19,6 +19,7 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { recordLive } from './deploy-live-record.mjs'
 import { assertBranch, gitIsAncestor, pickCandidate } from './deploy-gate.mjs'
 
 const MIN = 60_000
@@ -460,7 +461,7 @@ export function deploymentRecord(evidence) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// CLI: node scripts/cd-watch.mjs freshness | live | record <deploy-evidence.json>. Inputs come from env. Any error fails the run.
+// CLI: node scripts/cd-watch.mjs freshness | live | record <deploy-evidence.json> | record-live <deploy-evidence.json>. Inputs come from env. Any error fails the run.
 // RC-147: gh's answer is read whole, and Node's spawnSync default buffer is 1 MiB. One page of 100 D2 runs is about
 // 1.06 MB, so gh was killed (ENOBUFS) with no stderr and the run failed with an empty reason. The buffer is now an
 // explicit bound, the D2 history list asks gh for the five fields the scan reads, and a failure names the limit, exit
@@ -540,10 +541,10 @@ function liveEvidenceOf(repo, id) {
   }
 }
 
-function deployJobSkipped(repo, id) {
-  const { jobs } = api(repo, `actions/runs/${id}/jobs?per_page=100&filter=all`)
-  return deployJobsAllSkipped(jobs)
-}
+const runJobs = (repo, id) => api(repo, `actions/runs/${id}/jobs?per_page=100&filter=all`).jobs
+const d2Runs = (repo, page) =>
+  api(repo, `actions/workflows/cd-deploy.yml/runs?per_page=100&page=${page}`, ['--jq', RUN_FIELDS]).workflow_runs
+const deployJobSkipped = (repo, id) => deployJobsAllSkipped(runJobs(repo, id))
 
 // The newest deployment record whose newest status is success, from the newest 30 records, as `{ sha, runId,
 // confirmedAt }` (both from the description `... (D2 run <id>, confirmed <UTC time>)`; null when absent); or null.
@@ -563,8 +564,7 @@ function recordedSha(repo) {
 const deployedSha = (repo) =>
   lastDeployed({
     recorded: recordedSha(repo),
-    listRuns: async (page) =>
-      api(repo, `actions/workflows/cd-deploy.yml/runs?per_page=100&page=${page}`, ['--jq', RUN_FIELDS]).workflow_runs,
+    listRuns: async (page) => d2Runs(repo, page),
     read: async (id) => evidenceOf(repo, id),
     deploySkipped: async (id) => deployJobSkipped(repo, id),
   })
@@ -589,6 +589,21 @@ export function ghPostArgs(repo, route, fields) {
 // `gh api -X POST` with a JSON body on stdin: -f/-F cannot send an empty array.
 export const ghPostJsonArgs = (repo, route) => ['api', '-X', 'POST', `repos/${repo}/${route}`, '--input', '-']
 
+// One successful deployment of `ref`. required_contexts: [] (CHE-10262): what C00 serves is a fact. Without it GitHub
+// answers 409 "Commit status checks failed" when any check-run of the commit is red, and the record is lost.
+function postDeployment({ repo, gh, ref, environment, description }) {
+  const body = {
+    ref,
+    environment,
+    description,
+    auto_merge: false,
+    production_environment: true,
+    required_contexts: [],
+  }
+  const created = JSON.parse(gh(ghPostJsonArgs(repo, 'deployments'), JSON.stringify(body)))
+  gh(ghPostArgs(repo, `deployments/${created.id}/statuses`, { state: 'success', environment }))
+}
+
 // D2's evidence job: record a confirmed deploy as a successful deployment of the candidate SHA, then read it back.
 // Throws when GitHub refuses a write or the record is not what was written, which turns the D2 run red.
 export function recordDeployment({ repo, evidence, runId, gh, recordedSha }) {
@@ -596,19 +611,13 @@ export function recordDeployment({ repo, evidence, runId, gh, recordedSha }) {
   if (!payload) return 'cd-watch record: this run did not confirm a deploy; nothing to record'
   // The watchers order deploys by confirmation time: a record without it would be unusable, so the run goes red.
   if (!payload.confirmedAt) throw new Error('the confirmed evidence has no confirmation time; cannot record the deploy')
-  const post = (route, fields) => JSON.parse(gh(ghPostArgs(repo, route, fields)))
-  // required_contexts: [] (CHE-10262): a confirmed deploy is a fact. Without it GitHub answers 409 "Commit status
-  // checks failed" when any check-run of the commit is red, and the record is lost.
-  const body = {
+  postDeployment({
+    repo,
+    gh,
     ref: payload.ref,
     environment: payload.environment,
     description: `doop deploy train: confirmed on C00 (D2 run ${runId}, confirmed ${payload.confirmedAt})`,
-    auto_merge: false,
-    production_environment: true,
-    required_contexts: [],
-  }
-  const created = JSON.parse(gh(ghPostJsonArgs(repo, 'deployments'), JSON.stringify(body)))
-  post(`deployments/${created.id}/statuses`, { state: 'success', environment: payload.environment })
+  })
   if (recordedSha()?.sha !== payload.ref) {
     throw new Error(`the deployment record of ${short(payload.ref)} did not read back`)
   }
@@ -737,6 +746,18 @@ async function cli(argv, env) {
       if (loud) process.exitCode = 1
     }
     return
+  }
+  if (command === 'record-live') {
+    const evidence = JSON.parse(readFileSync(argv[1], 'utf8'))
+    return console.log(
+      await recordLive({
+        evidence,
+        runId: env.GITHUB_RUN_ID,
+        post: (ref, description) => postDeployment({ repo, gh, ref, environment: 'live', description }),
+        listRuns: async (page) => d2Runs(repo, page),
+        listJobs: async (id) => runJobs(repo, id),
+      }),
+    )
   }
   if (command === 'live') {
     summarize(env, states, 'CD live revision')

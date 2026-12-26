@@ -664,6 +664,8 @@ jobs:
     permissions:
       contents: read
       deployments: write
+      # The live record step reads later D2 runs, so obsolete evidence is never recorded as live (RC-732).
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -706,3 +708,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: node scripts/cd-watch.mjs record deploy-evidence.json
+      # RC-732: Multica releases a held issue only on a successful deployment in environment `live`. It names what C00
+      # serves: the candidate after a confirmed deploy, the predecessor after a successful rollback, nothing otherwise.
+      # Runs even when the record above failed: that failure does not change what is served.
+      - name: Record the live deployment
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: node scripts/cd-watch.mjs record-live deploy-evidence.json
