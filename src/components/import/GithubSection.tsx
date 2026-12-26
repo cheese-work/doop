@@ -54,7 +54,7 @@ export function GithubSection({
     api
       .resumeGithub(canvasId)
       .then((r) => {
-        setRemembered(!!r.pass)
+        setRemembered(r.remembered)
         setPass(r.pass ?? installPass)
       })
       .catch(() => setPass(installPass))
@@ -250,8 +250,18 @@ export function GithubSection({
             busy={!!busy}
             onConnect={connectInstalledRepo}
             onRefresh={startInstall}
-            onForget={remembered ? forgetGithub : undefined}
           />
+        )}
+        {remembered && (
+          <Button
+            variant="bare"
+            size="inline"
+            className="self-start text-ink-faint"
+            disabled={!!busy}
+            onClick={forgetGithub}
+          >
+            {t('canvas.disconnectGithub')}
+          </Button>
         )}
         {appEnabled && !accounts && (
           <Button variant="primary" className="justify-center self-start" disabled={!!busy} onClick={startInstall}>
