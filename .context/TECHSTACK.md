@@ -135,7 +135,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `mountSourceMcp.test.ts`.
   An HTML frame named after a mounted screen on its page (RC-639, `server/mountCopy.ts`) is still written by
   `create_frame`, `set_frame_html`, `append_frame_html` and `edit_frame_html`, with a warning that names the next step;
-  the live-mount screenshot refusal names it too. Tests: `mountCopyWarningMcp.test.ts`.
+  a missing browser picture instead asks only for an editor visit to the canvas (RC-640). Tests: `mountCopyWarningMcp.test.ts`.
   Switching branch (RC-619, `shared/mountSwitch.ts`, MCP `switch_mount_branch`) rewrites one app's frames on a page in
   place: ids, geometry and comments stay, a default name follows the branch, a screen the target build does not list
   becomes a plain message (`<meta name="doop-missing-screen">`, not a mount) that switching back restores, and new

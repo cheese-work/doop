@@ -43,7 +43,7 @@ const howItBuilds = (): string =>
       'build until the branch is built and published to the mount host again, so ask whoever publishes this app to do that.'
 
 /** What changes a mounted screen. */
-export async function mountNextStep(userId: string | undefined, mount: Frame): Promise<string> {
+async function mountNextStep(userId: string | undefined, mount: Frame): Promise<string> {
   /* a source that cannot be read never turns a done write into an error */
   const source = await frameSource(userId, mount).catch(() => undefined)
   const known = (value: string | number | undefined) => (value === 'unknown' ? undefined : value)
