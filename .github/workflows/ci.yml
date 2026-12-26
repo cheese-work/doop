@@ -83,6 +83,8 @@ jobs:
       - run: bun run lint
       - run: bun run format:check
       - run: bun run doc-lint
+      # RC-702: what every agent session loads at start stays small
+      - run: node scripts/ci/context-budget.mjs
       # CHE-7207 S2a then S2. The base step fetches its base commit and writes MIGRATION_BASE_SHA to
       # $GITHUB_ENV; the ledger check fails closed without it. Information until CHE-5543's ruleset lists `lint`.
       - name: Select the migration base

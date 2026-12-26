@@ -1,4 +1,5 @@
 import type { Frame } from '../../shared/types'
+import { isConstrainedWebKit } from './layoutZoom'
 import { getMountSnapshotUrl } from './mountKeepAlive'
 import { wakeMount } from './mountWake'
 import { mountSnapshotError, requestMountSnapshot } from './neutralMountBridge'
@@ -13,7 +14,7 @@ const SETTLE_MS = 600
 
 export type MountCapture =
   | { png: Blob; atRest: boolean }
-  | { png: null; reason: 'notLoaded' | 'noAnswer' }
+  | { png: null; reason: 'notLoaded' | 'noAnswer' | 'selectFirst' }
   | { png: null; reason: 'error'; detail: string }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -44,7 +45,9 @@ export async function captureMount(frame: Frame, scale: number): Promise<MountCa
   const onPage = currentPageCanvas()?.frames.some((f) => f.id === frame.id && !f.hidden)
   const open = await snapshot(frame, scale)
   if (open) return { png: open, atRest: false }
-  const woken = onPage ? await captureWoken(frame, scale) : null
+  /* iOS WebKit gives an unselected frame no live page however long it is woken: do not wait for one */
+  const webKit = isConstrainedWebKit()
+  const woken = onPage && !webKit ? await captureWoken(frame, scale) : null
   if (woken?.png) return { png: woken.png, atRest: false }
   const url = getMountSnapshotUrl(frame.id)
   const picture = url
@@ -56,10 +59,8 @@ export async function captureMount(frame: Frame, scale: number): Promise<MountCa
   if (picture) return { png: picture, atRest: true }
   const detail = mountSnapshotError(frame.id)
   if (detail) return { png: null, reason: 'error', detail }
-  return {
-    png: null,
-    reason: (woken?.ready ?? useStore.getState().mountFrames[frame.id]?.ready) ? 'noAnswer' : 'notLoaded',
-  }
+  if (woken?.ready ?? useStore.getState().mountFrames[frame.id]?.ready) return { png: null, reason: 'noAnswer' }
+  return { png: null, reason: webKit ? 'selectFirst' : 'notLoaded' }
 }
 
 /** The picture's density against the frame it shows; undefined when it cannot be read. */
