@@ -11,8 +11,7 @@ import { registerMountFormatTool } from './mountFormat.ts'
 import { registerMountSwitchTool } from './mountSwitchTool.ts'
 import { mountNames, otherMountBranch } from '../shared/mountSwitch.ts'
 import { frameSource, withPageSources, withRepositories } from './mountSource.ts'
-import { mountCopyWarning, mountNextStep } from './mountCopy.ts'
-import { MountNotRenderableError } from './mountRender.ts'
+import { mountCopyWarning } from './mountCopy.ts'
 import { fetchMountedApps, MOUNT_FRAME_DEFAULT_SIZE, mountFrameFromInput, verifyMountPublished } from './mountFrames.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { createHash } from 'node:crypto'
@@ -2866,8 +2865,7 @@ export function buildMcpServer(
           [f],
         )
       } catch (e) {
-        const next = e instanceof MountNotRenderableError ? ` ${await mountNextStep(ownerId, f)}` : ''
-        return err(`screenshot failed: ${e instanceof Error ? e.message : String(e)}${next}`)
+        return err(`screenshot failed: ${e instanceof Error ? e.message : String(e)}`)
       }
     },
   )
