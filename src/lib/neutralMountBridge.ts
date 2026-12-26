@@ -12,6 +12,7 @@ import type { LayerNode } from './layers'
 import { flushSync } from 'react-dom'
 import { canEditOpenCanvas, useStore } from './store'
 import { mountDraftKey, useMountDrafts } from './mountDrafts'
+import { draftAsFile } from './mountFormat'
 import {
   cancelSourceApply,
   discardSourceDraft,
@@ -20,6 +21,7 @@ import {
   holdForReread,
   holdSourceApply,
   pendingSource,
+  type SentSource,
   queueSourceApply,
   resetLiveApplyForTests,
   sendQueuedSource,
@@ -2392,25 +2394,50 @@ export function applyMountSource(frameId: string, content: string, auto = false)
   const source = store.mountFrames[frameId]?.source
   if (!source || source.readOnly || !canEditOpenCanvas(store)) return false
   const reqId = `req-${++reqCounter}`
-  pendingSource.set(reqId, { frameId, filePath: source.filePath, content, baseSha256: source.sha256, auto })
+  const sent: SentSource = { frameId, filePath: source.filePath, content, baseSha256: source.sha256, auto }
+  pendingSource.set(reqId, sent)
   /* a live send keeps the last diff until its own arrives, so the panel does not jump between keys */
   store.patchMountFrame(frameId, {
     sourceStatus: 'applying',
     sourceMessage: null,
     ...(auto ? {} : { sourceDiff: null }),
   })
-  const sent = sendToMount(frameId, {
+  const written = draftAsFile(frameId, source, content)
+  if (!written) return postSource(reqId, sent)
+  /* out from here on, so one send at a time holds while the host formats */
+  void written.then(({ file, view }) => {
+    /* a reload dropped it */
+    if (pendingSource.get(reqId) !== sent) return
+    const now = useStore.getState()
+    const open = now.mountFrames[frameId]?.source
+    const changed = open?.filePath === sent.filePath && open.sha256 !== sent.baseSha256
+    const nothing = file === source.content
+    if (sent.discarded || changed || nothing || !canEditOpenCanvas(now)) {
+      pendingSource.delete(reqId)
+      now.patchMountFrame(frameId, { sourceStatus: 'idle' })
+      /* the text shown, typed back: nothing is unsent */
+      if (nothing && content === view) useMountDrafts.getState().clearSourceDraft(frameId, sent.filePath, content)
+      return sendQueuedSource(frameId)
+    }
+    if (file !== content) sent.file = file
+    postSource(reqId, sent)
+  })
+  return true
+}
+
+function postSource(reqId: string, { frameId, filePath, content, file, baseSha256 }: SentSource): boolean {
+  const posted = sendToMount(frameId, {
     type: 'host:applySource',
     reqId,
-    filePath: source.filePath,
-    content,
-    baseSha256: source.sha256,
+    filePath,
+    content: file ?? content,
+    baseSha256,
   })
-  if (!sent) {
+  if (!posted) {
     pendingSource.delete(reqId)
-    store.patchMountFrame(frameId, { sourceStatus: 'error', sourceMessage: 'the mount is not connected' })
+    useStore.getState().patchMountFrame(frameId, { sourceStatus: 'error', sourceMessage: 'the mount is not connected' })
   }
-  return sent
+  return posted
 }
 
 /** The person typed: apply once they pause (RC-436). */
@@ -2657,7 +2684,7 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
         source: cur
           ? {
               ...cur,
-              content: asked.content,
+              content: asked.file ?? asked.content,
               sha256: msg.sha256,
               ...(cur.sha256 !== msg.sha256 ? { highlightLine: null, highlightRange: null } : {}),
             }
