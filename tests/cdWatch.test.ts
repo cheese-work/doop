@@ -22,7 +22,6 @@ const {
   deploymentRecord,
   ghPostArgs,
   recordDeployment,
-  recordLive,
   c00Host,
   quietSlotProof,
   confirmedSinceSlot,
@@ -79,12 +78,6 @@ const {
     evidence: Record<string, unknown>,
   ) => { ref: string; environment: string; confirmedAt: string | null } | null
   ghPostArgs: (repo: string, route: string, fields: Record<string, string | boolean>) => string[]
-  recordLive: (h: {
-    repo: string
-    evidence: Record<string, unknown>
-    runId: string
-    gh: (args: string[], input?: string) => string
-  }) => string
   recordDeployment: (h: {
     repo: string
     evidence: Record<string, unknown>
@@ -2161,54 +2154,5 @@ describe('summaryLines: one bullet per state, safe for the job summary (RC-148)'
     expect(lines.slice(0, 4)).toEqual(['### T', '', '- a', '- b c'])
     expect(lines[4]).toBe(`- ${'x'.repeat(400)}`)
     expect(watch.summaryLines(['z'])).toBe('- z\n')
-  })
-})
-
-// RC-732: Multica releases a held issue only on a successful deployment in environment `live`.
-describe('the live deployment names the SHA C00 serves (RC-732)', () => {
-  const run = (evidence: Record<string, unknown>) => {
-    const calls: string[][] = []
-    const inputs: (string | undefined)[] = []
-    const gh = (args: string[], input?: string) => (calls.push(args), inputs.push(input), JSON.stringify({ id: 7 }))
-    const out = recordLive({ repo: 'o/r', evidence, runId: '123', gh })
-    return { calls, out, body: () => JSON.parse(inputs[0] ?? '') }
-  }
-
-  it.each([
-    ['a confirmed train or recovery deploy: the candidate', 'confirmed', A],
-    ['a successful rollback: the predecessor', 'rolled_back', B],
-  ])('records %s', (_n, outcome, sha) => {
-    const r = run({ outcome, candidate_sha: A, predecessor_sha: B })
-    expect(r.body()).toMatchObject({ ref: sha, environment: 'live', auto_merge: false, required_contexts: [] })
-    expect(r.calls).toHaveLength(2)
-    expect(r.calls[1]).toContain('repos/o/r/deployments/7/statuses')
-    expect(r.calls[1]?.join(' ')).toContain('state=success')
-    expect(r.calls[1]?.join(' ')).toContain('environment=live')
-  })
-
-  it.each([
-    'failed',
-    'failed_before_change',
-    'not_deployed',
-    'rollback_failed',
-    'rollback_refused',
-    'predecessor_running',
-    'superseded',
-  ])('records nothing when the outcome is %s', (outcome) => {
-    expect(run({ outcome, candidate_sha: A, predecessor_sha: B }).calls).toHaveLength(0)
-  })
-
-  it('records nothing without a full SHA', () => {
-    expect(run({ outcome: 'confirmed', candidate_sha: 'abc123' }).calls).toHaveLength(0)
-    expect(run({ outcome: 'rolled_back', candidate_sha: A }).calls).toHaveLength(0)
-  })
-
-  it('fails when GitHub refuses the write, so the run goes red', () => {
-    const gh = () => {
-      throw new Error('HTTP 403')
-    }
-    expect(() =>
-      recordLive({ repo: 'o/r', evidence: { outcome: 'confirmed', candidate_sha: A }, runId: '1', gh }),
-    ).toThrow(/403/)
   })
 })

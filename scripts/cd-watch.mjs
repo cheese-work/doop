@@ -19,6 +19,7 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { recordLive } from './deploy-live-record.mjs'
 import { assertBranch, gitIsAncestor, pickCandidate } from './deploy-gate.mjs'
 
 const MIN = 60_000
@@ -459,13 +460,6 @@ export function deploymentRecord(evidence) {
   }
 }
 
-// RC-732: the SHA C00 is proven to serve after this run, which Multica releases held issues on: the candidate once
-// confirmed, the predecessor once a rollback read it back (digest, SHA, health). Null for every other outcome.
-export function liveSha(evidence) {
-  const sha = { confirmed: evidence?.candidate_sha, rolled_back: evidence?.predecessor_sha }[evidence?.outcome]
-  return SHA40.test(sha ?? '') ? sha : null
-}
-
 // ---------------------------------------------------------------------------------------------
 // CLI: node scripts/cd-watch.mjs freshness | live | record <deploy-evidence.json> | record-live <deploy-evidence.json>. Inputs come from env. Any error fails the run.
 // RC-147: gh's answer is read whole, and Node's spawnSync default buffer is 1 MiB. One page of 100 D2 runs is about
@@ -547,10 +541,10 @@ function liveEvidenceOf(repo, id) {
   }
 }
 
-function deployJobSkipped(repo, id) {
-  const { jobs } = api(repo, `actions/runs/${id}/jobs?per_page=100&filter=all`)
-  return deployJobsAllSkipped(jobs)
-}
+const runJobs = (repo, id) => api(repo, `actions/runs/${id}/jobs?per_page=100&filter=all`).jobs
+const d2Runs = (repo, page) =>
+  api(repo, `actions/workflows/cd-deploy.yml/runs?per_page=100&page=${page}`, ['--jq', RUN_FIELDS]).workflow_runs
+const deployJobSkipped = (repo, id) => deployJobsAllSkipped(runJobs(repo, id))
 
 // The newest deployment record whose newest status is success, from the newest 30 records, as `{ sha, runId,
 // confirmedAt }` (both from the description `... (D2 run <id>, confirmed <UTC time>)`; null when absent); or null.
@@ -570,8 +564,7 @@ function recordedSha(repo) {
 const deployedSha = (repo) =>
   lastDeployed({
     recorded: recordedSha(repo),
-    listRuns: async (page) =>
-      api(repo, `actions/workflows/cd-deploy.yml/runs?per_page=100&page=${page}`, ['--jq', RUN_FIELDS]).workflow_runs,
+    listRuns: async (page) => d2Runs(repo, page),
     read: async (id) => evidenceOf(repo, id),
     deploySkipped: async (id) => deployJobSkipped(repo, id),
   })
@@ -611,15 +604,6 @@ function postDeployment({ repo, gh, ref, environment, description }) {
   gh(ghPostArgs(repo, `deployments/${created.id}/statuses`, { state: 'success', environment }))
 }
 
-// D2's evidence job (RC-732): the `live` deployment Multica reads from the `deployment_status` webhook.
-export function recordLive({ repo, evidence, runId, gh }) {
-  const sha = liveSha(evidence)
-  if (!sha) return 'cd-watch record-live: this run did not prove what C00 serves; nothing to record'
-  const description = `doop: serving on C00 after D2 run ${runId} (${evidence.outcome})`
-  postDeployment({ repo, gh, ref: sha, environment: 'live', description })
-  return `cd-watch record-live: recorded ${short(sha)} as a live deployment`
-}
-
 // D2's evidence job: record a confirmed deploy as a successful deployment of the candidate SHA, then read it back.
 // Throws when GitHub refuses a write or the record is not what was written, which turns the D2 run red.
 export function recordDeployment({ repo, evidence, runId, gh, recordedSha }) {
@@ -654,10 +638,6 @@ async function cli(argv, env) {
     const evidence = JSON.parse(readFileSync(argv[1], 'utf8'))
     const runId = env.GITHUB_RUN_ID
     return console.log(recordDeployment({ repo, evidence, runId, gh, recordedSha: () => recordedSha(repo) }))
-  }
-  if (command === 'record-live') {
-    const evidence = JSON.parse(readFileSync(argv[1], 'utf8'))
-    return console.log(recordLive({ repo, evidence, runId: env.GITHUB_RUN_ID, gh }))
   }
   if (command === 'freshness') {
     summarize(env, states, 'CD freshness watch')
@@ -766,6 +746,18 @@ async function cli(argv, env) {
       if (loud) process.exitCode = 1
     }
     return
+  }
+  if (command === 'record-live') {
+    const evidence = JSON.parse(readFileSync(argv[1], 'utf8'))
+    return console.log(
+      await recordLive({
+        evidence,
+        runId: env.GITHUB_RUN_ID,
+        post: (ref, description) => postDeployment({ repo, gh, ref, environment: 'live', description }),
+        listRuns: async (page) => d2Runs(repo, page),
+        listJobs: async (id) => runJobs(repo, id),
+      }),
+    )
   }
   if (command === 'live') {
     summarize(env, states, 'CD live revision')

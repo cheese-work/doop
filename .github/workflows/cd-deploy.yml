@@ -664,6 +664,8 @@ jobs:
     permissions:
       contents: read
       deployments: write
+      # The live record step reads later D2 runs, so obsolete evidence is never recorded as live (RC-732).
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:

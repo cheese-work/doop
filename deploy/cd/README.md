@@ -240,6 +240,9 @@ Its last step, `node scripts/cd-watch.mjs record-live deploy-evidence.json` (RC-
 environment `live` that Multica releases held issues on: the candidate SHA after `confirmed`, the predecessor SHA after
 `rolled_back`, nothing for any other outcome. Nothing approves or waits for it. It is separate from the `c00-doop`
 record the watchers read.
+Obsolete evidence is refused with a warning (`scripts/deploy-live-record.mjs`): once the `Apply` or `Roll back by digest`
+step of any D2 run finished, or started, after this run's confirm or rollback, a rerun or a late evidence job records
+nothing.
 
 ## Watchers (S7, C-7)
 

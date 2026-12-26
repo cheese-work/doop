@@ -69,6 +69,12 @@ describe('D2 records each confirmed deploy durably (the last successful D2 SHA o
     // Only this job may write a deployment.
     expect(d2.match(/deployments: write/g)).toHaveLength(1)
   })
+
+  it('can read later D2 runs, and the steps it reads there exist under those names (RC-732)', () => {
+    expect(evidence).toMatch(/\n {6}actions: read\n/)
+    expect(d2).toMatch(/\n {6}- name: Apply\n {8}id: apply\n/)
+    expect(d2).toMatch(/\n {6}- name: Roll back by digest\n {8}id: rollback\n/)
+  })
 })
 
 describe('the watcher ships before the switch', () => {
