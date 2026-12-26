@@ -50,7 +50,8 @@ describe('the doop CLI', () => {
 
   beforeAll(async () => {
     await run('node', ['scripts/build-doop-cli.mjs'])
-    server = await startServer()
+    /* links given to people name a public host the CLI cannot fetch from (RC-448) */
+    server = await startServer({ TRUSTED_ORIGINS: 'https://doop.example' })
     owner = await new Client(server).signUp('doop-cli@test.dev', 'CLI Owner')
     secret = ((await (await owner.post('/api/agent-keys', { name: 'CLI' })).json()) as { secret: string }).secret
     home = mkdtempSync(join(tmpdir(), 'doop-cli-home-'))
@@ -676,6 +677,11 @@ describe('the doop CLI', () => {
     }
   })
 
+  async function heroId(): Promise<string> {
+    const { frames } = await json<{ frames: { id: string; name: string }[] }>(['frames'])
+    return frames.find((frame) => frame.name === 'Hero')!.id
+  }
+
   it.skipIf(!findBrowserPath())(
     'writes a screenshot and an export to disk',
     async () => {
@@ -687,6 +693,14 @@ describe('the doop CLI', () => {
       const exported = await doop(['export', 'Hero', '--format', 'pdf', '-o', 'out'])
       expect(exported.stdout).toContain(join('out', 'hero.pdf'))
       expect(readFileSync(join(work, 'out/hero.pdf')).subarray(0, 4).toString()).toBe('%PDF')
+
+      const link = await doop(['call', 'export_frame', `frame_id=${await heroId()}`])
+      expect(link.stdout).toContain('https://doop.example/i/')
+      expect(link.stdout).not.toContain(`${server.base}/i/`)
+
+      const image = await doop(['export', 'Hero', '-o', 'out'])
+      expect(image.code, image.stderr).toBe(0)
+      expect(readFileSync(join(work, 'out/hero.png')).subarray(1, 4).toString()).toBe('PNG')
 
       expect((await doop(['inspect', 'designs/hero.html'])).code).toBe(0)
 

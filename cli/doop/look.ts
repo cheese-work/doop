@@ -190,7 +190,9 @@ export async function exportFrames(context: Context): Promise<Outcome> {
       ...(quality ? { quality } : {}),
     })
     const path = outputPath(context, frame, format, context.cwd, targets.length === 1)
-    save(path, await download(value.download_url))
+    /* the link is for people and may name a host behind a sign-in wall: fetch it from the server we talk to */
+    const link = new URL(value.download_url)
+    save(path, await download(`${context.connection.server}${link.pathname}${link.search}`))
     written.push({ file: path, frame: frame.name, width: value.width, height: value.height })
   }
   return {
