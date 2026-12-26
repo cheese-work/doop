@@ -4556,6 +4556,35 @@ app.post('/api/feedback/:id/retry', async (req, res) => {
   res.json(actions.retryTaskFeedback(req.params.id, req.user!.name))
 })
 
+/* Browser captures use the frame's normal access gate; impersonation writes are refused above. */
+app.get('/api/frames/:id/mount-picture', async (req, res) => {
+  const frame = requireFrame(req, res, req.params.id, 'view')
+  if (!frame) return
+  const { readMountPicture } = await import('./mountPicture.ts')
+  const picture = await readMountPicture(frame).catch(() => null)
+  res.set('Cache-Control', 'private, no-store')
+  if (!picture || picture.newerBuild)
+    return res.status(404).json({ error: 'Open this canvas as an editor to capture the current build.' })
+  res.type('png').send(Buffer.from(picture.png, 'base64'))
+})
+app.post('/api/frames/:id/mount-picture', async (req, res) => {
+  const frame = requireFrame(req, res, req.params.id, 'edit')
+  if (!frame) return
+  const { hasDurableCanvasAccess } = await import('./access.ts')
+  if (!hasDurableCanvasAccess(req.user!.id, store.canvases.get(frame.canvasId)!))
+    return res.status(403).json({ error: 'a signed-in canvas editor is required' })
+  const { buildId, png } = req.body ?? {}
+  if (typeof buildId !== 'string' || typeof png !== 'string' || png.length > 2_800_000)
+    return res.status(400).json({ error: 'buildId and bounded PNG bytes required' })
+  try {
+    const { saveMountPicture } = await import('./mountPicture.ts')
+    await saveMountPicture(frame, buildId, Buffer.from(png, 'base64'))
+    res.json({ ok: true })
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) })
+  }
+})
+
 app.get('/api/frames/:id/screenshot.png', async (req, res) => {
   const frame = requireFrame(req, res, req.params.id, 'view')
   if (!frame) return

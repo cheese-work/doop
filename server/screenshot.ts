@@ -1,3 +1,5 @@
+import { detectMountUrl } from '../shared/mountApps.ts'
+import { mountPictureOrNextStep } from './mountPicture.ts'
 import { env, windowsBrowserDirectories } from './env.ts'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -972,6 +974,7 @@ export function renderFrame(
   scale: number = 1,
   opts: RenderOptions = {},
 ): Promise<Buffer> {
+  if (detectMountUrl(frame.html)) return mountPictureOrNextStep(frame)
   try {
     assertServerRenderable(frame)
   } catch (e) {

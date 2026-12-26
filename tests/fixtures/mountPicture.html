@@ -1,0 +1,62 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { FrameStack, useOffPageMounts } from '/src/components/Stage.tsx'
+      import { useCulledFrames } from '/src/components/useCulledFrames.ts'
+      import { FrameLabelLayer } from '/src/components/FrameLabelLayer.ts'
+      import { layoutZoomFor } from '/src/lib/layoutZoom.ts'
+      import { TooltipProvider } from '/src/components/ui/tooltip.tsx'
+      import { useStore } from '/src/lib/store.ts'
+      import { usePageCanvas } from '/src/lib/pages.ts'
+      import '/src/styles.css'
+      window.mountHarness = {
+        seed: (frame) =>
+          useStore.getState().setCanvas({ id: 'c', name: 'Pictures', frames: [frame], createdAt: 0, updatedAt: 0 }),
+      }
+      function Fixture() {
+        const stage = React.useRef(null)
+        const culled = useCulledFrames(stage)
+        const frames = usePageCanvas()?.frames ?? []
+        const offPage = useOffPageMounts()
+        const viewport = useStore((s) => s.viewport)
+        const k = layoutZoomFor(viewport.zoom, 16)
+        return React.createElement(
+          TooltipProvider,
+          null,
+          React.createElement(
+            'div',
+            { ref: stage, style: { position: 'fixed', inset: 0 } },
+            React.createElement(
+              'div',
+              {
+                className: 'world',
+                style: {
+                  zoom: k,
+                  transform: `translate(${viewport.x / k}px, ${viewport.y / k}px) scale(${viewport.zoom / k})`,
+                  transformOrigin: '0 0',
+                  position: 'absolute',
+                  left: 300,
+                  top: 80,
+                },
+              },
+              React.createElement(
+                FrameLabelLayer.Provider,
+                { value: null },
+                React.createElement(FrameStack, { frames, offPage, layoutZoom: k, culled }),
+              ),
+            ),
+          ),
+        )
+      }
+      createRoot(document.getElementById('root')).render(React.createElement(Fixture))
+    </script>
+  </body>
+</html>

@@ -1,3 +1,5 @@
+import { readMountPicture } from './mountPicture.ts'
+import { detectMountUrl as pictureMountUrl } from '../shared/mountApps.ts'
 import { env } from './env.ts'
 import { linkOrigin } from './links.ts'
 import { resolveAgentBrand } from '../shared/agentBrand.ts'
@@ -2831,7 +2833,11 @@ export function buildMcpServer(
       const f = { ...live }
       const stamp = stampRender(renderStamp(f), f)
       try {
-        const png = await renderFrame(f, scale ?? 1)
+        const picture = pictureMountUrl(f.html) ? await readMountPicture(f).catch(() => null) : null
+        const pictureNote = picture
+          ? ` Browser capture: build ${picture.buildId}, commit ${picture.commit}, captured ${picture.capturedAt}.${picture.newerBuild ? ' A newer build exists; open the canvas as an editor to refresh.' : ''}`
+          : ''
+        const png = picture ? Buffer.from(picture.png, 'base64') : await renderFrame(f, scale ?? 1)
         /* the ChatGPT card loads this exact image next — serve it from cache */
         primeImage(f, scale ?? 1, png, stamp)
         return withPreview(
@@ -2841,7 +2847,9 @@ export function buildMcpServer(
                 { type: 'image' as const, data: png.toString('base64'), mimeType: 'image/png' },
                 {
                   type: 'text' as const,
-                  text: `Screenshot of “${f.name}” (${f.width}×${f.height}@${scale ?? 1}x, html ${f.html.length} bytes)${croppedNote(f, scale ?? 1)}`,
+                  text: picture
+                    ? `Screenshot of “${f.name}”.${pictureNote}`
+                    : `Screenshot of “${f.name}” (${f.width}×${f.height}@${scale ?? 1}x, html ${f.html.length} bytes)${croppedNote(f, scale ?? 1)}${pictureNote}`,
                 },
               ],
             },

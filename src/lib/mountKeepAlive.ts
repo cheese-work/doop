@@ -8,7 +8,7 @@
  * hidden stands in for it until its page has loaded again.
  */
 import { hasMountWindow, sendToMount, requestMountSnapshot, setMountPlayback } from './neutralMountBridge'
-import { useStore } from './store'
+import { useStore, canEditOpenCanvas } from './store'
 
 /** The most hidden mount frames that keep a live iframe at once. */
 export const MOUNT_KEEP_ALIVE_MAX = 12
@@ -77,7 +77,7 @@ export function mountRevOf(frameId: string): string {
 }
 
 /** What a snapshot is a picture of: the page's URL and its build revision. Equal keys mean the same page. */
-function mountSnapshotKey(frameId: string): string {
+export function mountSnapshotKey(frameId: string): string {
   return `${useStore.getState().mountFrames[frameId]?.url ?? ''}|${mountRevOf(frameId)}`
 }
 
@@ -187,7 +187,10 @@ export function captureMountSnapshot(frameId: string, retry = 0): void {
   void requestMountSnapshot(frameId, 1, undefined, 'whenUncropped')
     .catch(() => null)
     .then((png): Promise<void> | void => {
-      if (png) return setDecodedSnapshot(frameId, png, key, dpr)
+      if (png) {
+        persistBrowserPicture(frameId, png, key)
+        return setDecodedSnapshot(frameId, png, key, dpr)
+      }
       /* RC-290: a page culled or rebuilt meanwhile is asked again when next ready; one that is up and gives no
          picture is retried, then marked so it frees its picture slot (a new build tries again) */
       const stale = mountPictureStale(frameId)
@@ -239,4 +242,34 @@ export function resetMountKeepAliveForTests(): void {
 /** A page says ready before it sends its tree, and there is nothing to pick until the tree is here (RC-631). */
 export function mountLayersReady(st: { ready: boolean; revision: number } | undefined): boolean {
   return !!st?.ready && st.revision >= 0
+}
+
+/** Wait for a quiet editor visit. The server independently checks identity, role, build and decoded PNG bytes. */
+function persistBrowserPicture(frameId: string, png: Blob, key: string): void {
+  const s = useStore.getState()
+  const buildId = s.mountFrames[frameId]?.buildId
+  if (!buildId || !canEditOpenCanvas(s) || s.tool === 'hand' || png.size > 2 * 1024 * 1024) return
+  const viewport = s.viewport
+  window.setTimeout(() => {
+    const now = useStore.getState()
+    if (
+      key !== mountSnapshotKey(frameId) ||
+      now.viewport !== viewport ||
+      now.tool === 'hand' ||
+      !canEditOpenCanvas(now)
+    )
+      return
+    void png
+      .arrayBuffer()
+      .then(async (bytes) => {
+        let binary = ''
+        for (const byte of new Uint8Array(bytes)) binary += String.fromCharCode(byte)
+        await fetch(`/api/frames/${encodeURIComponent(frameId)}/mount-picture`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ buildId, png: btoa(binary) }),
+        })
+      })
+      .catch(() => {})
+  }, 1000)
 }
