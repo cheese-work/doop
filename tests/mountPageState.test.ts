@@ -5,7 +5,6 @@ import {
   emptyMountState,
   installMountBridge,
   mountPageBackground,
-  registerMountPageError,
   registerMountWindow,
   resetMountBridgeForTests,
   setMountViewportCrop,
@@ -46,14 +45,6 @@ describe('an isolated mount page (RC-549)', () => {
     say({ ...state, dpr: 'two', background: 'rgb(9, 9, 9)' })
     expect(mountPageBackground(win)).toBe('')
   })
-
-  it('passes on that the mount answered with an error', () => {
-    const onError = vi.fn()
-    registerMountPageError('iso', onError)
-    say({ type: 'page:error' })
-    expect(onError).toHaveBeenCalledOnce()
-  })
-
   it('holds no more of the crop budget than it was granted, whatever size it says its canvas is', () => {
     registerMountWindow('other', { postMessage: vi.fn() } as unknown as Window)
     for (const id of ['iso', 'other']) {

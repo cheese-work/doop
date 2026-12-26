@@ -411,3 +411,14 @@ export async function editingFrame(page: Page, title?: string): Promise<Frame> {
   if (!(await frame.$('style[data-v-edit]'))) throw new Error('editingFrame: the outlined frame is not in text editing')
   return frame
 }
+
+/** Runs `fn` inside the iframe at `selector`, which the page around it cannot read (RC-549); undefined while there is
+ *  no such frame or it is between documents. */
+export async function inMount<T>(page: Page, selector: string, fn: () => T): Promise<T | undefined> {
+  try {
+    const frame = await (await (page.$(selector) as Promise<ElementHandle<HTMLIFrameElement> | null>))?.contentFrame()
+    return (await frame?.evaluate(fn)) as T | undefined
+  } catch {
+    return undefined
+  }
+}

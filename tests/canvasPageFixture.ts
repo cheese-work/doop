@@ -78,6 +78,9 @@ export async function prepareCanvasPage(
   mountUpstream?: string,
 ): Promise<void> {
   await page.evaluateOnNewDocument(() => {
+    const paints = new Map<unknown, unknown>()
+    Object.assign(window, { fixturePaints: paints })
+    window.addEventListener('message', (e) => e.data?.fixturePaint && paints.set(e.source, e.data.fixturePaint))
     Object.defineProperty(window, 'WebSocket', {
       value: class {
         readyState = 0

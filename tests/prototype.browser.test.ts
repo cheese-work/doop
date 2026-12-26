@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import type { Frame as PuppeteerFrame, Page } from 'puppeteer-core'
 import sharp from 'sharp'
 import { findBrowserPath } from '../server/screenshot'
-import { fixtureUrl, frameBarrier, nextFrames, pagePerTest } from './browser'
+import { fixtureUrl, frameBarrier, inMount, nextFrames, pagePerTest } from './browser'
 import type { Canvas, ElementComment, Frame } from '../shared/types'
 
 type Message = { type?: string; interaction?: { action?: string; target?: string } }
@@ -1576,19 +1576,31 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
   })
 
   it('keeps viewportCrop canvas mounts at 1:1 native backing pixels across Fit, Fit width, Fill, DPR 1/2, resize and scroll (RC-194)', async () => {
-    const readMetrics = () =>
-      page.$eval('[data-proto-screen="daily"]', (s) => {
+    const live = '[data-proto-screen="daily"] iframe[data-preview-role="live"]'
+    /* the canvas and its crops are the mount's own: read them in there (RC-549) */
+    const readMount = () =>
+      inMount(page, live, () => {
+        const win = window as Window & {
+          __fixtureCanvas?: HTMLCanvasElement
+          drawnCrop?: { scale: number } | null
+          cropLog?: Array<{
+            crop: { x: number; y: number; scale: number; baseWidth?: number; baseHeight?: number } | null
+          }>
+        }
+        const canvas = win.__fixtureCanvas
+        return {
+          canvas: canvas ? { w: canvas.width, h: canvas.height } : null,
+          drawn: !!win.drawnCrop,
+          undrawn: win.drawnCrop === null,
+          lastCrop: win.cropLog?.at(-1)?.crop ?? null,
+        }
+      })
+
+    const readMetrics = async () => {
+      const mount = await readMount()
+      const outer = await page.$eval('[data-proto-screen="daily"]', (s) => {
         const box = s.querySelector<HTMLElement>('[data-mount-preview="daily"]')!
         const iframe = s.querySelector<HTMLIFrameElement>('iframe[data-preview-role="live"]')!
-        const win = iframe.contentWindow as
-          | (Window & {
-              __fixtureCanvas?: HTMLCanvasElement
-              cropLog?: Array<{
-                crop: { x: number; y: number; scale: number; baseWidth?: number; baseHeight?: number } | null
-              }>
-            })
-          | null
-        const canvas = win?.__fixtureCanvas
         const cs = getComputedStyle(iframe)
         const bR = box.getBoundingClientRect()
         const iR = iframe.getBoundingClientRect()
@@ -1605,31 +1617,30 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
           iframe: { left: iR.left - bR.left, top: iR.top - bR.top, w: iR.width, h: iR.height },
           coversVisible:
             iR.left <= visLeft + 1 && iR.top <= visTop + 1 && iR.right >= visRight - 1 && iR.bottom >= visBottom - 1,
-          canvas: canvas ? { w: canvas.width, h: canvas.height } : null,
-          lastCrop: win?.cropLog?.at(-1)?.crop ?? null,
         }
       })
+      return { ...outer, canvas: mount?.canvas ?? null, lastCrop: mount?.lastCrop ?? null }
+    }
 
     const waitSharp = async (expectedScale: number) => {
-      await page.waitForFunction(
-        (scale) => {
-          const iframe = document.querySelector<HTMLIFrameElement>(
-            '[data-proto-screen="daily"] iframe[data-preview-role="live"]',
-          )
-          const win = iframe?.contentWindow as
-            (Window & { __fixtureCanvas?: HTMLCanvasElement; drawnCrop?: { scale: number } | null }) | null
-          const c = win?.__fixtureCanvas
-          if (!iframe || !c) return false
-          const r = iframe.getBoundingClientRect()
-          const dpr = window.devicePixelRatio || 1
-          const ratioW = c.width / (r.width * dpr)
-          const ratioH = c.height / (r.height * dpr)
-          const cropOk = Math.abs(scale - 1) < 1e-4 ? win.drawnCrop === null : !!win.drawnCrop
-          return cropOk && Math.abs(ratioW - 1) < 0.03 && Math.abs(ratioH - 1) < 0.03
-        },
-        { timeout: 6000 },
-        expectedScale,
-      )
+      await expect
+        .poll(
+          async () => {
+            const mount = await readMount()
+            if (!mount?.canvas) return false
+            const size = await page.$eval(live, (el) => {
+              const r = el.getBoundingClientRect()
+              const dpr = window.devicePixelRatio || 1
+              return { w: r.width * dpr, h: r.height * dpr }
+            })
+            const cropOk = Math.abs(expectedScale - 1) < 1e-4 ? mount.undrawn : mount.drawn
+            return (
+              cropOk && Math.abs(mount.canvas.w / size.w - 1) < 0.03 && Math.abs(mount.canvas.h / size.h - 1) < 0.03
+            )
+          },
+          { timeout: 6000 },
+        )
+        .toBe(true)
     }
 
     try {

@@ -9,6 +9,7 @@
 import { MOUNT_META_NAME, detectMountUrl } from '../../shared/mountApps'
 import { MAX_MOUNT_SESSION_CHARS } from '../../shared/mountSession'
 import { MOUNT_PAGE_PROTOCOL, type MountPageCanvas, type MountPageMessage } from '../../shared/mountPage'
+import { installMountWasm } from './mountWasm'
 import type { LayerNode } from './layers'
 import { flushSync } from 'react-dom'
 import { canEditOpenCanvas, useStore } from './store'
@@ -1453,12 +1454,6 @@ type WatchedWindow = Window & { [WATCH]?: WatchEntry }
 
 type PageState = Extract<MountPageMessage, { type: 'page:state' }>
 const pageStates = new WeakMap<Window, PageState>()
-const pageErrorCallbacks = new Map<string, () => void>()
-
-export function registerMountPageError(frameId: string, onError: (() => void) | null) {
-  if (onError) pageErrorCallbacks.set(frameId, onError)
-  else pageErrorCallbacks.delete(frameId)
-}
 
 /** The page's own background colour, when it is one. */
 export function mountPageBackground(win: Window | null | undefined): string | undefined {
@@ -1482,10 +1477,6 @@ const asCrop = (value: unknown): MountViewportCrop | null | undefined => {
 }
 
 function onPageMessage(frameId: string, source: Window, data: MountPageMessage) {
-  if (data.type === 'page:error') {
-    pageErrorCallbacks.get(frameId)?.()
-    return
-  }
   const state = data.type === 'page:state' ? readPageState(data) : null
   if (!state) return
   pageStates.set(source, state)
@@ -2898,6 +2889,7 @@ function onMessage(ev: MessageEvent): void {
 export function installMountBridge(): void {
   if (installed || typeof window === 'undefined') return
   installed = true
+  installMountWasm()
   window.addEventListener('message', onMessage)
   /* RC-301: a frame id can come back, after a delete or in another canvas: it starts without the old one's edits */
   useStore.subscribe((s, prev) => {
@@ -2946,7 +2938,6 @@ export function resetMountBridgeForTests(): void {
   for (const h of handovers.values()) clearHandoverTimers(h)
   handovers.clear()
   canvasSyncCallbacks.clear()
-  pageErrorCallbacks.clear()
   reqCounter = 0
   useMountDrafts.getState().reset()
 }

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { describeMount, mountDocumentIsError, probePreview } from '../src/lib/mountBuild'
+import { describeMount, probePreview } from '../src/lib/mountBuild'
 import { emptyMountState } from '../src/lib/neutralMountBridge'
 
 vi.mock('../src/lib/api', () => ({ api: { updateFrame: vi.fn(async () => ({})) } }))
@@ -84,17 +84,6 @@ describe('describeMount', () => {
   })
 })
 
-describe('mountDocumentIsError', () => {
-  const doc = (contentType: string, body: string) =>
-    ({ contentType, body: { textContent: body } }) as unknown as Document
-  it('flags a JSON or plain-text document as an error, never an HTML page', () => {
-    expect(mountDocumentIsError(doc('application/json', '{"error":"not_found"}'))).toBe(true)
-    expect(mountDocumentIsError(doc('text/plain', 'Not Found'))).toBe(true)
-    expect(mountDocumentIsError(doc('text/html', '<p>hi</p>'))).toBe(false)
-    expect(mountDocumentIsError(null)).toBe(false)
-  })
-})
-
 describe('NeutralMountFrame on a mount that is not published (CHE-13350)', () => {
   let root: Root
   let container: HTMLDivElement
@@ -104,14 +93,17 @@ describe('NeutralMountFrame on a mount that is not published (CHE-13350)', () =>
   const iframe = () =>
     container.querySelector('iframe[data-testid="neutral-extension-mount"]') as HTMLIFrameElement | null
   const card = () => container.querySelector('[data-testid="mount-not-published"]')
-  const errorDoc = { contentType: 'application/json', body: { textContent: '{"error":"not_found"}' } }
-  const htmlDoc = { contentType: 'text/html', body: { textContent: '' } }
   const jsonPreview = { status: 200, type: 'application/json' }
-  const load = async (doc: object) => {
-    const el = iframe()!
-    Object.defineProperty(el, 'contentDocument', { value: doc, configurable: true })
+  const load = async () => {
     await act(async () => {
-      el.dispatchEvent(new Event('load'))
+      iframe()!.dispatchEvent(new Event('load'))
+    })
+  }
+  /** what the server's stand-in page sends Doop when the preview answers with an error */
+  const loadError = async () => {
+    const data = { protocol: 'doop-page/v1', type: 'page:error' }
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', { data, source: iframe()!.contentWindow }))
     })
   }
 
@@ -158,7 +150,7 @@ describe('NeutralMountFrame on a mount that is not published (CHE-13350)', () =>
     await mount()
     expect(iframe()).not.toBeNull()
     preview = jsonPreview
-    await load(errorDoc)
+    await loadError()
     expect(card()).not.toBeNull()
     expect(card()!.textContent).toContain('Preview not published yet for demo-app/design-daily')
     expect(card()!.textContent).toMatch(/check the CI build|choose another published screen/i)
@@ -195,7 +187,7 @@ describe('NeutralMountFrame on a mount that is not published (CHE-13350)', () =>
 
   it('keeps a working HTML-only preview whose meta.json is 404 (legacy mounts have no metadata)', async () => {
     await mount()
-    await load(htmlDoc)
+    await load()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(MOUNT_BUILD_POLL_MS * 2)
     })
@@ -207,7 +199,7 @@ describe('NeutralMountFrame on a mount that is not published (CHE-13350)', () =>
     metaStatus = 200
     await mount()
     preview = jsonPreview
-    await load(errorDoc)
+    await loadError()
     expect(card()).not.toBeNull()
     preview = { status: 200, type: 'text/html' }
     await act(async () => {
@@ -220,7 +212,7 @@ describe('NeutralMountFrame on a mount that is not published (CHE-13350)', () =>
   it('keeps the card while the preview still answers an error', async () => {
     await mount()
     preview = jsonPreview
-    await load(errorDoc)
+    await loadError()
     preview = { status: 404, type: 'application/json' }
     await act(async () => {
       await vi.advanceTimersByTimeAsync(MOUNT_BUILD_POLL_MS * 2)
@@ -232,7 +224,7 @@ describe('NeutralMountFrame on a mount that is not published (CHE-13350)', () =>
   it('tries the frame again on a manual refresh', async () => {
     await mount()
     preview = jsonPreview
-    await load(errorDoc)
+    await loadError()
     preview = { status: 200, type: 'text/html' } // republished, but the poll has not run yet
     expect(card()).not.toBeNull()
     await act(async () => {
@@ -266,7 +258,7 @@ describe('NeutralMountFrame on a mount that is not published (CHE-13350)', () =>
   it('says the preview did not load, not "not published", for a 502 error document (RC-445)', async () => {
     await mount()
     preview = { status: 502, type: 'application/json' }
-    await load(errorDoc)
+    await loadError()
     expect(card()!.textContent).toContain('Preview did not load')
     expect(card()!.textContent).not.toContain('not published')
   })

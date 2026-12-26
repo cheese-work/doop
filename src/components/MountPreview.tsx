@@ -11,7 +11,8 @@ import {
 import { createPortal } from 'react-dom'
 import type { ElementComment } from '../../shared/types'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY } from '../lib/layoutZoom'
-import { fetchBuildId, mountDocumentIsError, mountMetaUrl, withBuildId } from '../lib/mountBuild'
+import { fetchBuildId, mountMetaUrl, withBuildId } from '../lib/mountBuild'
+import { installMountWasm } from '../lib/mountWasm'
 import { useStore } from '../lib/store'
 import { mountCommentHit } from '../lib/mountComment'
 import { frameCommentAnchor, type CommentAnchorHit } from '../lib/commentPayload'
@@ -83,22 +84,8 @@ export function mountScaleStyle(
   return { zoom: scale }
 }
 
-/** Drop WebGL contexts (including inside open shadow roots) on unmount so reopen cycles never paint blank. */
+/** Ends the page: its bridge drops the WebGL contexts on `pagehide`. */
 function releaseMountIframe(el: HTMLIFrameElement) {
-  try {
-    const drop = (root: ParentNode) => {
-      for (const c of root.querySelectorAll('canvas')) {
-        ;((c.getContext('webgl2') ?? c.getContext('webgl')) as WebGLRenderingContext | null)
-          ?.getExtension?.('WEBGL_lose_context')
-          ?.loseContext()
-        c.width = c.height = 1
-      }
-      for (const n of root.querySelectorAll('*')) if (n.shadowRoot) drop(n.shadowRoot)
-    }
-    if (el.contentDocument) drop(el.contentDocument)
-  } catch {
-    /* cross-origin */
-  }
   try {
     el.src = 'about:blank'
   } catch {
@@ -280,6 +267,7 @@ export function MountPreview({
 
   /* the bridge: messages from either iframe, told apart by their window */
   useEffect(() => {
+    installMountWasm()
     function onMsg(ev: MessageEvent) {
       let key: number | null = null
       for (const [k, el] of iframes.current) if (el.contentWindow && el.contentWindow === ev.source) key = k
@@ -582,7 +570,7 @@ export function MountPreview({
             }}
             title={frameName}
             src={withBuildId(url, b.id)}
-            sandbox="allow-scripts allow-same-origin allow-forms"
+            sandbox="allow-scripts allow-forms"
             className={cn(
               'absolute block border-none',
               shown ? 'bg-white opacity-100' : 'pointer-events-none bg-sub opacity-0',
@@ -590,16 +578,6 @@ export function MountPreview({
             data-preview-build={b.id ?? ''}
             data-preview-role={staged ? 'staged' : 'live'}
             data-testid={staged ? undefined : 'neutral-extension-mount'}
-            onLoad={(e) => {
-              /* the mount route answered with an error body instead of a screen: it will never say ready */
-              let failed = false
-              try {
-                failed = mountDocumentIsError(e.currentTarget.contentDocument)
-              } catch {
-                /* cross-origin mount */
-              }
-              if (failed) dispatch({ type: 'timeout', key: b.key, reason: t('preview.frameFailed') })
-            }}
             aria-hidden={!shown || undefined}
             tabIndex={shown ? undefined : -1}
             style={{ ...iframeStyle, visibility: staged ? 'hidden' : undefined }}

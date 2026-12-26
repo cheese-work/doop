@@ -46,6 +46,33 @@
       <button id="cta">Buy now</button>
     </div>
     <script>
+      /* an isolated mount (RC-549) has no sessionStorage: what must outlast a reload goes in window.name, which the
+         frame keeps across its own navigations */
+      var store = (function () {
+        try {
+          return window.sessionStorage
+        } catch (e) {
+          var all = function () {
+            return JSON.parse(window.name || '{}')
+          }
+          var put = function (key, value) {
+            var next = all()
+            if (value === undefined) delete next[key]
+            else next[key] = String(value)
+            window.name = JSON.stringify(next)
+          }
+          return {
+            getItem: function (key) {
+              return all()[key] ?? null
+            },
+            setItem: put,
+            removeItem: function (key) {
+              put(key)
+            },
+          }
+        }
+      })()
+      window.fixtureStore = store
       /* a neutral page speaking doop-mount/v1: three nodes, a LOCAL title and a SHARED_COMPONENT button */
       var P = 'doop-mount/v1'
       var revision = 1
@@ -410,7 +437,7 @@
               canvasResizeQueued = false
               var active = window.wantCrop !== undefined ? window.wantCrop : window.drawnCrop
               window.drawnCrop = active
-              window.drawnAtFrame = window.parent.frameCount === undefined ? -1 : window.parent.frameCount
+              window.drawnAtFrame = parentFrame()
               drawCanvas(active)
             }
             if (syncResize) return resizeDraw()
@@ -418,6 +445,14 @@
             canvasResizeQueued = true
             nextDraw(resizeDraw, true)
           }).observe(vpHost)
+        }
+      }
+      /* the test page's frame counter; an isolated mount (RC-549) may not read it */
+      function parentFrame() {
+        try {
+          return window.parent.frameCount === undefined ? -1 : window.parent.frameCount
+        } catch (e) {
+          return -1
         }
       }
       window.drawnCrop = null
@@ -428,7 +463,7 @@
           var want = window.wantCrop
           nextDraw(function () {
             window.drawnCrop = want
-            window.drawnAtFrame = window.parent.frameCount === undefined ? -1 : window.parent.frameCount
+            window.drawnAtFrame = parentFrame()
             drawCanvas(want, oldCanvasDraws)
           })
           return
@@ -615,8 +650,8 @@
           /* `dropsnap`: the first capture of this screen in the tab is lost, every later one answers (RC-290) */
           const params = new URLSearchParams(location.search)
           const dropKey = 'dropsnap:' + params.get('screen')
-          if (params.has('dropsnap') && !sessionStorage.getItem(dropKey)) {
-            sessionStorage.setItem(dropKey, '1')
+          if (params.has('dropsnap') && !store.getItem(dropKey)) {
+            store.setItem(dropKey, '1')
             return
           }
           /* `sized`: a PNG the size of the screen at the asked scale (RC-448) */
@@ -667,7 +702,7 @@
           post({ type: 'mount:tree', revision: revision, nodes: [describe('root')] })
           if (selectedId === m.nodeId) post({ type: 'mount:selection', nodeId: selectedId, node: describe(selectedId) })
         } else if (m.type === 'host:reset') {
-          sessionStorage.setItem('lastSourceReset', JSON.stringify(m))
+          store.setItem('lastSourceReset', JSON.stringify(m))
           location.reload()
         }
       })
@@ -677,9 +712,7 @@
       /* the crop and capture messages in the order they arrived: an export is null, captureSnapshot, crop */
       window.wireLog = []
       /* a test can stage what the next build's source says (the page reloads on a source reset) */
-      /* served isolated, as through doop's mount proxy (RC-549), the page has no storage */
-      var stagedSource = window.origin === 'null' ? null : sessionStorage.getItem('nextSourceText')
-      var sourceText = stagedSource || 'line one\nTitle line\nButton line\n'
+      var sourceText = store.getItem('nextSourceText') || 'line one\nTitle line\nButton line\n'
       var envState = { theme: 'light', fontScale: 1 }
       var playbackState = { paused: false, rate: 1, frameTimeMs: 0 }
       var capsParam = new URLSearchParams(location.search).get('caps')
@@ -700,11 +733,18 @@
       /* `boot=<ms>`: boots as the Compose runtime does (erus index.html, Mount.kt): it holds a WebGL context, says ready
          after `ms`, and only then fades its "Loading" cover out over 150 ms. `booted` is true once the screen shows. */
       var bootMs = new URLSearchParams(location.search).get('boot')
+      /* an isolated mount's `booted` and `gl` cannot be read from outside: it tells the test page (`watchPaint`) */
+      function sayPaint() {
+        window.parent.postMessage({ fixturePaint: { booted: !!window.booted, gl: !!window.gl } }, '*')
+      }
+      sayPaint()
       if (bootMs === null) {
         window.booted = true
+        sayPaint()
         sayReady()
       } else {
         window.gl = document.createElement('canvas').getContext('webgl2')
+        sayPaint()
         var cover = document.createElement('div')
         cover.textContent = 'Loading Compose preview…'
         cover.style.cssText = 'position:fixed;inset:0;background:#f6f5f8;transition:opacity 150ms ease-out'
@@ -715,6 +755,7 @@
           sayReady()
           setTimeout(function () {
             window.booted = true
+            sayPaint()
           }, 150)
         }
         setTimeout(function () {

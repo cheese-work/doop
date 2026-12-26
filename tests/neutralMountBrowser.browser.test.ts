@@ -351,20 +351,10 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await selectAllIn('[data-testid="mount-prop-padding"]')
     await page.keyboard.type('24')
     await page.keyboard.press('Enter')
-    await page.waitForFunction(
-      () =>
-        (
-          document.querySelector('[data-testid="neutral-extension-mount"]') as HTMLIFrameElement
-        ).contentDocument!.getElementById('title')!.style.padding === '24px',
-    )
+    await expect.poll(() => mountDoc(() => document.getElementById('title')!.style.padding)).toBe('24px')
     await selectAllIn('[data-testid="mount-prop-text"]')
     await page.keyboard.type('Edited live')
-    await page.waitForFunction(
-      () =>
-        (
-          document.querySelector('[data-testid="neutral-extension-mount"]') as HTMLIFrameElement
-        ).contentDocument!.getElementById('title')!.textContent === 'Edited live',
-    )
+    await expect.poll(() => mountDoc(() => document.getElementById('title')!.textContent)).toBe('Edited live')
 
     /* the shared CTA: refused, with its ownership class and use count */
     await page.mouse.click(box.x + 60, box.y + 140)
@@ -585,7 +575,11 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
         (document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value ===
         'line one\nTitle line\nButton line\n',
     )
-    expect(await mountDoc(() => JSON.parse(sessionStorage.getItem('lastSourceReset')!))).toMatchObject({
+    expect(
+      await mountDoc(() =>
+        JSON.parse((window as unknown as { fixtureStore: Storage }).fixtureStore.getItem('lastSourceReset')!),
+      ),
+    ).toMatchObject({
       type: 'host:reset',
       filePath: 'src/Title.txt',
     })
@@ -602,7 +596,12 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     /* the next build says something else; a reset reloads the page as a new build would */
     await clickWhenStill('[data-testid="mount-source-editor"]')
     await page.keyboard.type(' unsent')
-    await mountDoc(() => sessionStorage.setItem('nextSourceText', 'new build\nTitle line v2\nButton line v2\n'))
+    await mountDoc(() =>
+      (window as unknown as { fixtureStore: Storage }).fixtureStore.setItem(
+        'nextSourceText',
+        'new build\nTitle line v2\nButton line v2\n',
+      ),
+    )
     await clickWhenStill('[data-testid="mount-source-reset"]')
     await clickWhenStill('[data-testid="mount-source-reset-confirm"]')
     await page.waitForFunction(
@@ -610,7 +609,7 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
         (document.querySelector('[data-testid="mount-source-editor"]') as HTMLTextAreaElement | null)?.value ===
         'new build\nTitle line v2\nButton line v2\n',
     )
-    await mountDoc(() => sessionStorage.removeItem('nextSourceText'))
+    await mountDoc(() => (window as unknown as { fixtureStore: Storage }).fixtureStore.removeItem('nextSourceText'))
   })
 
   it('widens the code inspector and gives the editor room', async () => {
@@ -648,12 +647,7 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.click('[data-testid="mount-prop-padding"]', { count: 3 })
     await page.keyboard.type('10')
     await page.keyboard.press('Enter')
-    await page.waitForFunction(
-      () =>
-        (
-          document.querySelector('[data-testid="neutral-extension-mount"]') as HTMLIFrameElement
-        ).contentDocument!.getElementById('title')!.style.padding === '10px',
-    )
+    await expect.poll(() => mountDoc(() => document.getElementById('title')!.style.padding)).toBe('10px')
     await page.focus('[data-testid="mount-prop-padding"]')
     const r = await page.$eval('[data-testid="mount-prop-padding"]', (el) => {
       const b = el.getBoundingClientRect()
@@ -661,20 +655,10 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     })
     await page.mouse.move(r.x, r.y)
     await page.mouse.wheel({ deltaY: -100 })
-    await page.waitForFunction(
-      () =>
-        (
-          document.querySelector('[data-testid="neutral-extension-mount"]') as HTMLIFrameElement
-        ).contentDocument!.getElementById('title')!.style.padding === '11px',
-    )
+    await expect.poll(() => mountDoc(() => document.getElementById('title')!.style.padding)).toBe('11px')
     expect(await padding()).toBe(11)
     await page.keyboard.press('ArrowDown')
-    await page.waitForFunction(
-      () =>
-        (
-          document.querySelector('[data-testid="neutral-extension-mount"]') as HTMLIFrameElement
-        ).contentDocument!.getElementById('title')!.style.padding === '10px',
-    )
+    await expect.poll(() => mountDoc(() => document.getElementById('title')!.style.padding)).toBe('10px')
   })
 
   it('(CHE-12365) a value the mount rejects shows a field hint, never the shared-node banner', async () => {
@@ -804,6 +788,16 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
   /** `caps` is the mount's advertised capabilities (the fixture reads `?caps=`) */
   const mountPath = (caps?: string, extra = '') => (caps ? `${MOUNT_URL}&caps=${caps}${extra}` : `${MOUNT_URL}${extra}`)
 
+  /* For the frame-by-frame layout probes only: they read the mount's canvas in the very animation frame the test page
+     lays it out, which an isolated mount (RC-549) cannot offer. Doop still learns of the canvas from the page's
+     messages alone, so what they measure is what an isolated mount shows. */
+  const readableFrames = () =>
+    page.evaluate(() => {
+      const set = Element.prototype.setAttribute
+      Element.prototype.setAttribute = function (name: string, value: string) {
+        set.call(this, name, name === 'sandbox' ? `${value} allow-same-origin` : value)
+      }
+    })
   async function openMount(caps?: string, size = { width: 400, height: 300 }, extra = '') {
     const frame: Frame = {
       id: 'f',
@@ -962,9 +956,11 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
       const sent = (await cropLog()).filter((m) => m.crop).at(-1)!.crop!
       expect(sent).toMatchObject({ baseWidth: 400, baseHeight: 300 })
       expect(sent.scale).toBeGreaterThanOrEqual(zoom)
-      expect(
-        await page.$eval('[data-testid="neutral-extension-mount"]', (el) => el.getAttribute('data-mount-crop')),
-      ).toMatch(/@/)
+      await expect
+        .poll(() =>
+          page.$eval('[data-testid="neutral-extension-mount"]', (el) => el.getAttribute('data-mount-crop') ?? ''),
+        )
+        .toMatch(/@/)
       await new Promise((r) => setTimeout(r, 400))
       expect(served.tiles.length, `tiles asked for: ${served.tiles.join(' | ')}`).toBe(tilesBefore)
       expect(await pageLoadId()).toBe(loadId)
@@ -1012,6 +1008,7 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
      animation frame in which the mount draws that crop (the fixture draws like Compose: a dispatcher hop, then a frame).
      RC-93: a clear lands as soon as the mount has it, before its next frame lays the screen out at the window size. */
   it('moves the frame to a crop only in the animation frame where the mount draws it', async () => {
+    await readableFrames()
     await openMount('viewportCrop')
     await new Promise((r) => setTimeout(r, 300))
     const iframe = (await page.$('[data-testid="neutral-extension-mount"]')) as ElementHandle<HTMLIFrameElement>
@@ -1206,6 +1203,7 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
     async (_label, mode) => {
       const frameW = 375
       const frameH = 810
+      await readableFrames()
       await openMount('viewportCrop', { width: frameW, height: frameH }, `&canvas=1${mode}`)
       await new Promise((r) => setTimeout(r, 300))
       await startVisualProbe(frameW, frameH)
@@ -1317,6 +1315,7 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
     async (from, held) => {
       const frameW = 375
       const frameH = 810
+      await readableFrames()
       await openMount('viewportCrop', { width: frameW, height: frameH }, '&canvas=1&oldcanvas=1')
       const centre = (z: number) =>
         page.evaluate((zz) => window.mountHarness.setViewport(700 - 487.5 * zz, 450 - 485 * zz, zz), z)
@@ -1471,6 +1470,7 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
     ['back to 100% from a crop off the frame top', 1.25, 1, 600],
   ])('RC-93: the picture never moves under the frame on the way %s', async (_label, from, to, atY) => {
     snapshotPng = await opaquePng(375, 810)
+    await readableFrames()
     await openMount('viewportCrop', { width: 375, height: 810 }, '&canvas=1&responsive=1')
     /* the landmark's centre (frame at 300, 80; landmark centre at 275, 710 inside it) held at page (700, atY) */
     const zoom = (z: number) =>
