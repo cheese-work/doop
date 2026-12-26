@@ -1,7 +1,7 @@
 import { DEFAULT_EXPORT_SCALE, exportPixelSize, fitExportScale, parseExportScale } from '../shared/exportScale.ts'
 import { elementIdSelector, isElementId, MAX_LAYER_SELECTOR_CHARS } from '../shared/elementId.ts'
 import type { Frame } from '../shared/types.ts'
-import { env } from './env.ts'
+import { linkOrigin } from './links.ts'
 import { hasElementId } from './elementIds.ts'
 import { assertServerRenderable } from './mountRender.ts'
 
@@ -78,7 +78,7 @@ export function layerExport(frame: Frame, ref: LayerRef, req: LayerExportRequest
   const quality = ext === 'jpg' ? `&quality=${req.quality ?? 90}` : ''
   /* fitted to the whole frame, which is what renders before the cut */
   const scale = fitExportScale(frame, parseExportScale(req.scale ?? DEFAULT_EXPORT_SCALE) ?? DEFAULT_EXPORT_SCALE)
-  const base = `${env.BETTER_AUTH_URL}/i/${frame.id}.${ext}?scale=${scale}&${layerParam(ref)}${quality}`
+  const base = `${linkOrigin()}/i/${frame.id}.${ext}?scale=${scale}&${layerParam(ref)}${quality}`
   return {
     ok: true,
     image_url: base,

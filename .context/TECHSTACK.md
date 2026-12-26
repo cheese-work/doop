@@ -868,6 +868,9 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   on each ping and every time the stream opens, dropping a response older than one already shown.
   Inviting someone to a canvas also emails them once (`server/canvasShares.ts`, SMTP only). Tests:
   `canvasShares.test.ts`, `userEventsHttp.test.ts`.
+- Links handed to people (RC-448, `server/links.ts`): export and canvas URLs from MCP, email and webhooks use the first
+  https entry of `TRUSTED_ORIGINS`, else `BETTER_AUTH_URL`, which may be a private host. Sign-in, asset URLs stored in
+  frames and upload URLs stay on `BETTER_AUTH_URL`; `doop export` downloads from the server it is connected to.
 - Instance assets in sandboxed frames (CHE-13222, `src/lib/frameAssets.ts`, `src/lib/frameAssetRuntime.ts`): a frame's iframe
   has an opaque origin, so its own requests carry no session cookie, and behind an access proxy (Cloudflare Access) an
   `/a/`, `/bg/`, `/icons/iconify/` or `/photos/pexels/` image fails to load; a frame stored with the URL of another origin of the
