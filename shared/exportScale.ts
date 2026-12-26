@@ -14,6 +14,8 @@ export const DEFAULT_EXPORT_SCALE = 2
    image route from rendering anything vast. 4x of a 1080 x 1350 poster is
    23 MP, of a 1920 x 1080 slide 33 MP. */
 export const MAX_EXPORT_SIDE = 16_384
+/** The WebP format's own limit, one pixel short of the above. */
+export const MAX_WEBP_SIDE = 16_383
 export const MAX_EXPORT_PIXELS = 64_000_000
 
 /** A multiplier as typed or sent: `2`, `"2"`, `"1.5x"`, `"3×"`, and a
