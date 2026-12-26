@@ -104,7 +104,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   under the stack. A `mount:propApplied` shows the mount's stored value unless a tree arrived after the request (that tree, e.g. an
   Undo, wins) and clears only the draft it answers; one slider drag sends one `gesture` id with each `host:setProp`. Item arguments are ordinary editable props
   (`stack.<itemId>.<arg>` in the Compose mount). A closed row is one line (RC-477, `MountStackRow.tsx`): name plus the values
-  that differ from their defaults, truncated, colours as swatches; opening it lists every value with Copy, and move, hide and
+  that differ from their defaults (standard modifiers only; a project's own shows every value), truncated, colours as swatches; opening it lists every value with Copy, and move, hide and
   remove sit in the row's ⋯ menu. Tests: the RC-197 cases in `neutralMountBridge.test.ts` and `mountInspector.test.tsx`,
   `mountStackRow.browser.test.ts`.
 - Insert Mounted Screen (CHE-12926): the Layers header button and the stage context menu open `MountedScreenPicker`
