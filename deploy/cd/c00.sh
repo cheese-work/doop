@@ -327,6 +327,10 @@ case $cmd in
     [ -n "$list" ] && [ -r "$list" ] || die "usage: c00.sh preflight <paths list file>"
     ci="$here/../../scripts/cd-preflight-ci.mjs"
     failed=0
+    if ! command -v gh >/dev/null 2>&1; then
+      echo "gh: required for live publication; not installed"
+      failed=1
+    fi
     node "$ci" path-list "$list" || failed=1
     node "$ci" marker || failed=1
     if ! docker info --format '{{.ServerVersion}}' >/dev/null 2>&1; then
@@ -392,7 +396,7 @@ case $cmd in
     # Opt-in remains exact and default off, including direct retries.
     [ "${CD_RECORD_LIVE:-}" = true ] || exit 0
     evidence=${2:?deploy evidence file required}
-    take_lock
+    command -v gh >/dev/null 2>&1 || die "gh is required for live publication"
     # The artifact chooses the expected identity, never the identity currently served.
     target=$(node -e '
       const e = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))
@@ -402,11 +406,12 @@ case $cmd in
     [ -n "$target" ] || { echo "record-live: no successful proof; nothing to record"; exit 0; }
     read -r sha digest <<<"$target"
     [[ $sha =~ ^[0-9a-f]{40}$ && $digest =~ ^sha256:[0-9a-f]{64}$ ]] || die "invalid live SHA/digest"
+    take_lock
     check_running "$digest" "$sha"
     wait_healthy "${C00_READBACK_SECONDS:-90}"
     check_running "$digest" "$sha"
     # Keep fd 9 held across history reads AND both GitHub writes. No apply/rollback can interleave.
-    node "$here/../../scripts/cd-watch.mjs" record-live "$evidence"
+    timeout --kill-after=10 120 node "$here/../../scripts/cd-watch.mjs" record-live "$evidence"
     ;;
 
   confirm)

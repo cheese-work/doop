@@ -30,6 +30,9 @@ describe('D2 record-live opt-in (RC-732)', () => {
       writeFileSync(
         path.join(dir, 'docker'),
         `#!/bin/bash
+if ! flock -n "${dir}/lock" true; then :; else
+  echo "readback outside deploy lock" >&2; exit 1
+fi
 case "$*" in
   *RepoDigests*) echo "ghcr.io/o/r@${options.servedDigest ?? digest}" ;;
   *Labels*) cat "${dir}/served" ;;
@@ -51,6 +54,12 @@ esac
 const fs = require('node:fs')
 const args = process.argv.slice(2)
 const cp = require('node:child_process')
+if (${Boolean(options.hang)}) setTimeout(() => {}, 10000)
+if (${Boolean(options.raceOnWrite)} && args.includes('POST')) {
+  if (cp.spawnSync('flock', ['-n', ${JSON.stringify(path.join(dir, 'lock'))}, 'true']).status === 0) {
+    throw new Error('publication outside deploy lock')
+  }
+}
 if (${race} && args.some((arg) => arg.includes('/jobs?'))) {
   const recovery = cp.spawnSync('flock', ['-n', ${JSON.stringify(path.join(dir, 'lock'))}, 'bash', '-c', 'echo ${'b'.repeat(40)} > "${dir}/served"'])
   fs.writeFileSync(${JSON.stringify(path.join(dir, 'recovery'))}, String(recovery.status))
@@ -70,12 +79,25 @@ if (args.includes('--input') || args.includes('POST')) {
 `,
       )
       chmodSync(path.join(dir, 'gh'), 0o755)
+      if (options.hang) {
+        writeFileSync(
+          path.join(dir, 'timeout'),
+          `#!/bin/bash
+[ "$1" = --kill-after=10 ] && [ "$2" = 120 ] || exit 2
+shift 2
+exec /usr/bin/timeout --kill-after=1 0.2 "$@"
+`,
+        )
+        chmodSync(path.join(dir, 'timeout'), 0o755)
+      }
+      if (options.noGh) rmSync(path.join(dir, 'gh'))
       const script = command
         .replace('scripts/cd-watch.mjs', path.join(root, 'scripts/cd-watch.mjs'))
         .replace('deploy/cd/c00.sh', path.join(root, 'deploy/cd/c00.sh'))
       const result = spawnSync('/bin/bash', ['-e', '-c', script], {
         cwd: dir,
         encoding: 'utf8',
+        timeout: 3000,
         env: {
           PATH: `${dir}:${path.dirname(process.execPath)}:/usr/bin:/bin`,
           REPO: 'o/r',
@@ -125,6 +147,18 @@ if (args.includes('--input') || args.includes('POST')) {
         evidence: { outcome: 'rolled_back', predecessor_sha: predecessor, predecessor_digest: predecessorDigest },
       }),
     ).toContain(`"ref":"${predecessor}"`)
+  })
+
+  it('holds the deploy lock during both GitHub writes', () => {
+    expect(run('true', false, { raceOnWrite: true })).toContain('state=success')
+  })
+
+  it('kills hung publication and releases the lock before rollback wait expires', () => {
+    expect(run('true', false, { hang: true, status: 124 })).toBe('')
+  })
+
+  it('refuses missing gh before attempting readback', () => {
+    expect(run('true', false, { noGh: true, status: 1 })).toBe('')
   })
 
   it('explicit true records fresh SHA and success', () => {

@@ -207,10 +207,15 @@ slot run or dispatch. By hand: `node scripts/edge-access-smoke.mjs`.
 
 ## Locks
 
-`c00.sh apply`, `confirm` and `rollback` take `flock -w 600 /var/lock/doop-deploy.lock` (`C00_LOCK_FILE`,
+`c00.sh apply`, `confirm`, `rollback`, `lift` and `record-live` take `flock -w 600 /var/lock/doop-deploy.lock` (`C00_LOCK_FILE`,
 `C00_LOCK_WAIT`) and run their check under it. `apply` runs the `pre-apply` check, then tags the rollback target,
-pulls and starts. Every C00 job also sits in GitHub
-concurrency group `c00-deploy-doop` with `cancel-in-progress: false`. D2 has no workflow-level concurrency.
+pulls and starts. Apply, confirm, rollback and lift also use GitHub concurrency group
+`c00-deploy-doop` with `cancel-in-progress: false`. The read-only publication uses the host lock directly.
+D2 has no workflow-level concurrency.
+Publication parses evidence before taking the lock, then checks digest/SHA/health and runs history/publication
+under `timeout --kill-after=10 120`. This bounds GitHub lock occupancy below rollback's 600-second wait.
+C00 must have GitHub CLI `gh` on PATH: `c00.sh preflight` and `record-live` refuse when it is missing.
+A passing production preflight is required before enabling the flag; local fixtures do not prove installation on C00.
 
 ## What the deploy does (`c00.sh`)
 
@@ -266,7 +271,7 @@ When opted in, the step creates the GitHub deployment in
 environment `live` that Multica releases held issues on: the candidate SHA after `confirmed`, the predecessor SHA after
 `rolled_back`, nothing for any other outcome. Nothing approves or waits for it. It is separate from the `c00-doop`
 record the watchers read.
-Obsolete evidence is refused with a warning (`scripts/deploy-live-record.mjs`): once the `Apply` or `Roll back by digest`
+A fresh readback mismatch fails (exit 1) before any GitHub write. Otherwise obsolete history is refused with a warning (`scripts/deploy-live-record.mjs`): once the `Apply` or `Roll back by digest`
 step of any D2 run finished, or started, after this run's confirm or rollback, a rerun or a late evidence job records
 nothing.
 

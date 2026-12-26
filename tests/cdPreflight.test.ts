@@ -712,7 +712,7 @@ describe('c00.sh preflight (read only)', () => {
   const MARKER = `clear:${'a'.repeat(32)}:restore`
   const prep = (
     name: string,
-    opts: { marker?: string | null; lock?: boolean; docker?: boolean; list?: string } = {},
+    opts: { marker?: string | null; lock?: boolean; docker?: boolean; list?: string; gh?: boolean } = {},
   ) => {
     const dir = join(root, name)
     const bin = join(dir, 'bin')
@@ -722,6 +722,12 @@ describe('c00.sh preflight (read only)', () => {
       `#!/bin/sh\n${opts.docker === false ? 'echo cannot connect >&2; exit 1' : 'echo 27.0'}\n`,
     )
     chmodSync(join(bin, 'docker'), 0o755)
+    writeFileSync(join(bin, 'node'), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`)
+    chmodSync(join(bin, 'node'), 0o755)
+    if (opts.gh !== false) {
+      writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexit 0\n')
+      chmodSync(join(bin, 'gh'), 0o755)
+    }
     if (opts.marker !== null) writeFileSync(join(dir, 'deploy-marker'), `${opts.marker ?? MARKER}\n`)
     if (opts.lock !== false) writeFileSync(join(dir, 'lock'), '')
     writeFileSync(join(dir, 'paths.list'), opts.list ?? '# list\n/var/lib/doop-deploy\n/var/lock/doop-deploy.lock\n')
@@ -731,13 +737,19 @@ describe('c00.sh preflight (read only)', () => {
         spawnSync('bash', ['deploy/cd/c00.sh', 'preflight', join(dir, 'paths.list')], {
           encoding: 'utf8',
           env: {
-            PATH: `${bin}:${process.env.PATH}`,
+            PATH: `${bin}:/usr/bin:/bin`,
             C00_STATE_DIR: dir,
             C00_LOCK_FILE: join(dir, 'lock'),
           },
         }),
     }
   }
+
+  it('fails before opt-in when C00 has no gh executable', () => {
+    const r = prep('no-gh', { gh: false }).run()
+    expect(r.status).toBe(1)
+    expect(r.stdout + r.stderr).toContain('gh: required')
+  })
 
   it('passes when every fact holds, and writes nothing', () => {
     const t = prep('ok')
