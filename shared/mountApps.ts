@@ -234,7 +234,7 @@ export interface BuildChoices {
 }
 
 /** The mount server's slug rule, so Doop looks where the builder writes. */
-function slugify(name: string): string {
+export function mountSlug(name: string): string {
   const s = name
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, '-')
@@ -246,7 +246,7 @@ function slugify(name: string): string {
 }
 
 export function buildStatusPath(repo: string, branch: string): string {
-  return `/api/mounts/apps/_builds/status/${slugify(repo)}/${slugify(branch)}/status.json`
+  return `/api/mounts/apps/_builds/status/${mountSlug(repo)}/${mountSlug(branch)}/status.json`
 }
 
 const BUILD_STATES: readonly BuildState[] = ['queued', 'building', 'ready', 'failed']
@@ -283,6 +283,6 @@ export function publishedBuildOf(
   if (mount) return apps.find((a) => a.app === mount.app && a.branch === mount.branch)
   // ponytail: hand-published builds have no status, so match the app name to the repository name ("ev010" for
   // "ev010-ai-hair"); goes away once every build writes status.json with its mount.
-  const name = slugify(repo.split('/').at(-1) ?? repo)
-  return apps.find((a) => a.branch === slugify(branch) && (a.app === name || name.startsWith(`${a.app}-`)))
+  const name = mountSlug(repo.split('/').at(-1) ?? repo)
+  return apps.find((a) => a.branch === mountSlug(branch) && (a.app === name || name.startsWith(`${a.app}-`)))
 }
