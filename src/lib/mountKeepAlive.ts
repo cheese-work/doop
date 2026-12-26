@@ -9,6 +9,7 @@
  */
 import { hasMountWindow, sendToMount, requestMountSnapshot, setMountPlayback } from './neutralMountBridge'
 import { useStore } from './store'
+import { keepMountShot, mountShotSubject } from './mountShot'
 
 /** The most hidden mount frames that keep a live iframe at once. */
 export const MOUNT_KEEP_ALIVE_MAX = 12
@@ -184,9 +185,11 @@ export function clearMountSnapshots(): void {
 export function captureMountSnapshot(frameId: string, retry = 0): void {
   const key = mountSnapshotKey(frameId)
   const dpr = window.devicePixelRatio
+  const subject = mountShotSubject(frameId)
   void requestMountSnapshot(frameId, 1, undefined, 'whenUncropped')
     .catch(() => null)
     .then((png): Promise<void> | void => {
+      if (png && key === mountSnapshotKey(frameId)) void keepMountShot(frameId, png, subject)
       if (png) return setDecodedSnapshot(frameId, png, key, dpr)
       /* RC-290: a page culled or rebuilt meanwhile is asked again when next ready; one that is up and gives no
          picture is retried, then marked so it frees its picture slot (a new build tries again) */

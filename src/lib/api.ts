@@ -26,6 +26,7 @@ import type {
   ElementComment,
   Frame,
   FrameVersion,
+  MountComparison,
   FrameVersionInfo,
   GithubImportRunner,
   LibraryPublishPolicy,
@@ -954,6 +955,13 @@ export const api = {
       body: JSON.stringify({ status, expectedUpdatedAt }),
     }),
   /* design history: the states earlier edits replaced, newest first (no HTML) */
+  mountComparison: (frameId: string) => req<MountComparison>(`/api/frames/${frameId}/mount-shots`),
+  keepMountShot: (frameId: string, mountUrl: string, buildId: string, png: Blob) =>
+    req(`/api/frames/${frameId}/mount-shots?${new URLSearchParams({ mountUrl, buildId })}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/png' },
+      body: png,
+    }),
   frameVersions: (frameId: string) => req<FrameVersionInfo[]>(`/api/frames/${frameId}/versions`),
   frameVersion: (frameId: string, versionId: string) =>
     req<FrameVersion>(`/api/frames/${frameId}/versions/${versionId}`),

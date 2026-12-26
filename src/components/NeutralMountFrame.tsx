@@ -609,6 +609,7 @@ function useMountBuildRefresh(
       const baseline = el?.getAttribute('data-mount-build') ?? seen.current
       seen.current = id
       mountBuildsRead.set(metaUrl, id)
+      el?.setAttribute('data-mount-shot-build', id) // RC-715: what a picture of this page is labelled with
       if (id === baseline) return false
       const advanced = baseline !== null
       if (advanced) el?.setAttribute('data-mount-build', id) // it reloads now, after this read

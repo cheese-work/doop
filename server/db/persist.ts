@@ -1675,6 +1675,7 @@ export function deleteCanvas(canvasId: string) {
     ),
   )
   swallow(db.delete(t.pageSnapshots).where(eq(t.pageSnapshots.canvasId, canvasId)))
+  swallow(db.delete(t.mountShots).where(eq(t.mountShots.canvasId, canvasId)))
   swallow(db.delete(t.snapshotBlobs).where(eq(t.snapshotBlobs.canvasId, canvasId)))
   swallow(db.delete(t.memoryReferences).where(eq(t.memoryReferences.canvasId, canvasId)))
   swallow(db.delete(t.decisions).where(eq(t.decisions.canvasId, canvasId)))

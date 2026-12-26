@@ -26,6 +26,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { Request, Response } from 'express'
 import { fromNodeHeaders } from 'better-auth/node'
 import { z } from 'zod'
+import { compareMountShots } from './mountShots.ts'
 import { SnapshotError } from './pageSnapshots.ts'
 import { FrameStaleError, NO_OPEN_PAGE, NoOpenPageError, PageLimitError, PurgeInProgressError, store } from './store.ts'
 import { PageFinishedError } from './pageState.ts'
@@ -3367,6 +3368,28 @@ export function buildMcpServer(
     async ({ canvas_id, page_id }) => {
       if (!canvasFor(canvas_id, 'view')) return noCanvas(canvas_id)
       return text({ snapshots: await actions.listPageSnapshots(canvas_id, page_id) })
+    },
+  )
+
+  server.registerTool(
+    'compare_mount_screen',
+    {
+      title: 'Before and after of a mounted screen',
+      description:
+        'The two newest pictures browsers drew of a mounted app screen (before, then after), what changed it and when, or why a side is missing. Pictures are taken while someone has the canvas open.',
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      inputSchema: { frame_id: z.string(), agent_name: agentName.optional() },
+    },
+    async ({ frame_id }) => {
+      const f = frameFor(frame_id, 'view')
+      if (!f) return noFrame(frame_id)
+      const { before, after, ...rest } = await compareMountShots(f)
+      const at = (s: typeof before) => s && { buildId: s.buildId, takenAt: new Date(s.takenAt).toISOString() }
+      const summary = text({ ...rest, before: at(before), after: at(after) })
+      const images = [before, after].flatMap((side) =>
+        side ? [{ type: 'image' as const, data: side.png, mimeType: 'image/png' }] : [],
+      )
+      return { content: [...summary.content, ...images] }
     },
   )
 

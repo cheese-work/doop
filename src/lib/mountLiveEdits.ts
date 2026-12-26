@@ -33,6 +33,9 @@ export function keepLiveEdit(frameId: string, url: string, edit: MountPropEdit, 
 export const liveEditWaits = (frameId: string, nodeId: string, key: string): boolean =>
   edits.get(frameId)?.get(keyOf(nodeId, key))?.sent === false
 
+/** The frame's page was given values its build does not hold. */
+export const hasLiveEdits = (frameId: string): boolean => !!edits.get(frameId)?.size
+
 /** Forget a property's edit, a node's, or (with neither) the frame's. */
 export function forgetLiveEdits(frameId: string, nodeId?: string, key?: string): void {
   const frame = edits.get(frameId)
