@@ -5,7 +5,6 @@ import type { Frame } from '../shared/types.ts'
 import { readMountFile } from './mountFrames.ts'
 import { env } from './env.ts'
 import { getObject, putObject } from './storage.ts'
-
 export async function validatePicture(png: Buffer): Promise<void> {
   if (png.length > 2 * 1024 * 1024 || !png.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')))
     throw new Error('expected a PNG of at most 2 MiB')
@@ -16,7 +15,6 @@ export async function validatePicture(png: Buffer): Promise<void> {
     throw new Error('expected a single PNG image')
   await image.raw().toBuffer()
 }
-
 async function identity(frame: Frame) {
   const url = detectMountUrl(frame.html)
   if (!url) throw new Error('not a mounted screen')
@@ -29,7 +27,6 @@ async function identity(frame: Frame) {
     throw new Error('current build metadata is unavailable')
   return { url, width: frame.width, height: frame.height, buildId: String(meta.buildId), commit: meta.sha }
 }
-
 interface Picture {
   url: string
   width: number
@@ -41,7 +38,6 @@ interface Picture {
 }
 const keyOf = (frame: Frame) => `mount-${frame.id}.json`
 const writes = new Map<string, Promise<void>>()
-
 export async function readMountPicture(frame: Frame) {
   const current = await identity(frame)
   const bytes = await getObject(keyOf(frame))
@@ -57,7 +53,6 @@ export async function readMountPicture(frame: Frame) {
       stored.height !== frame.height,
   }
 }
-
 /** Serialize per frame so simultaneous editor tabs cannot grow storage or overwrite a newer capture with an old build. */
 export async function saveMountPicture(frame: Frame, buildId: string, png: Buffer): Promise<void> {
   await validatePicture(png)
