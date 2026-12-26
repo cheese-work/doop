@@ -880,6 +880,7 @@ screen's code.
   commitsNotInBuild above 0 means the branch has moved past it.
 - **An HTML copy is not a change to the screen.** set_frame_html or a redrawn frame
   replaces the mount with a mock-up and leaves the app as it was.
+  A frame named after a mounted screen on the same page is warned as such when written.
 `,
 }
 

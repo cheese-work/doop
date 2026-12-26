@@ -122,6 +122,9 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `source.json` to clients. A repository is named only to a durable member of a canvas connected to it that has the
   built commit; an unrecorded branch only when it holds that commit; anything else is `unknown`. Tests:
   `mountSourceMcp.test.ts`.
+  An HTML frame named after a mounted screen on its page (RC-639, `server/mountCopy.ts`) is still written by
+  `create_frame`, `set_frame_html`, `append_frame_html` and `edit_frame_html`, with a warning that names the next step;
+  the live-mount screenshot refusal names it too. Tests: `mountCopyWarningMcp.test.ts`.
   Switching branch (RC-619, `shared/mountSwitch.ts`, MCP `switch_mount_branch`) rewrites one app's frames on a page in
   place: ids, geometry and comments stay, a default name follows the branch, a screen the target build does not list
   becomes a plain message (`<meta name="doop-missing-screen">`, not a mount) that switching back restores, and new

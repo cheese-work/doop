@@ -42,7 +42,7 @@ export function mountRef(html: string): MountRef | null {
 }
 
 /** `Sa004Home` and `Home` are one screen of `sa004`. */
-function screenKey(screen: string, app: string): string {
+export function screenKey(screen: string, app: string): string {
   /* a separator between two digits stays: `Price-1.5` is not `Price-15`. Letters of any script stay too */
   const flat = (s: string) => s.toLowerCase().replace(/(?<!\d)[\s._-]+|[\s._-]+(?!\d)/g, '')
   const name = flat(screen)
