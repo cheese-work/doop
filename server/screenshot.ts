@@ -1,9 +1,10 @@
 import { env, windowsBrowserDirectories } from './env.ts'
 import fs from 'node:fs'
 import path from 'node:path'
-import puppeteer, { type Browser, type Page } from 'puppeteer-core'
+import puppeteer, { type Browser, type Page, type ResponseForRequest } from 'puppeteer-core'
 import type { Frame } from '../shared/types.ts'
 import { placeInHead } from '../shared/htmlSlots.ts'
+import { sameInstanceOrigins } from '../shared/assetOrigins.ts'
 import { composedHtml, isWholeDocument } from './frameCompose.ts'
 import { guardPublicPageRequests } from './publicUrl.ts'
 import { withHostedIcons } from './iconProxy.ts'
@@ -210,11 +211,31 @@ export function frameViewport(width: number, height: number, deviceScaleFactor =
   return { width: designPx(width), height: designPx(height), deviceScaleFactor }
 }
 
+/** This instance's own /a/ upload, read from storage and answered as the /a/ route answers it. The renderer
+ *  must not fetch it from the public address: from inside a container, or with an access proxy in front, that
+ *  address does not answer, and the picture came out blank. `undefined` for anything else, a missing upload
+ *  included, which goes over the network as before. */
+async function serveUpload(url: URL, origins: string[]): Promise<ResponseForRequest | undefined> {
+  const match = origins.includes(url.origin) ? /^\/a\/([\w-]{10})\.([a-z0-9]+)$/.exec(url.pathname) : null
+  if (!match) return undefined
+  const [, id = '', ext = ''] = match
+  /* lazy: assets.ts opens the database, which a render without uploads never needs */
+  const { getAsset } = await import('./assets.ts')
+  const found = await getAsset(id)
+  if (!found || found.meta.ext !== ext) return undefined
+  const headers: Record<string, string> = { 'Access-Control-Allow-Origin': '*', 'X-Content-Type-Options': 'nosniff' }
+  if (found.meta.mime === 'image/svg+xml')
+    headers['Content-Security-Policy'] = "default-src 'none'; style-src 'unsafe-inline'"
+  return { status: 200, headers, contentType: found.meta.mime, body: found.buf }
+}
+
 /** Load the frame's HTML into `page`. Resolves `false` when the 8 s load timed out and the page holds whatever
  *  had rendered by then, `true` otherwise. While `fitting`, a timeout or unsettled fonts throw instead. */
 export async function loadFrameInto(page: Page, frame: RenderableFrame, fitting = false): Promise<boolean> {
   const assetOrigin = new URL(env.BETTER_AUTH_URL).origin
+  const ownOrigins = sameInstanceOrigins(env.BETTER_AUTH_URL, env.TRUSTED_ORIGINS)
   await guardPublicPageRequests(page, {
+    serve: (url) => serveUpload(url, ownOrigins),
     allowUrl: (url) =>
       (url.origin === assetOrigin && /^\/(?:a|icons|photos)\//.test(url.pathname)) ||
       /* webfonts referenced by imported frames (imports request the

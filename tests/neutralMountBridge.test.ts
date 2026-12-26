@@ -1123,7 +1123,7 @@ describe('CHE-12365 badge, source and drafts', () => {
           .at(-1)
       requestMountSource('f', { nodeId: 'D7' })
       serve(lastOf('host:requestSource').reqId, 'D7', 'old', 'h0')
-      useMountDrafts.getState().setSourceDraft('f', 'a.kt', 'new')
+      useMountDrafts.getState().setSourceDraft('f', 'a.kt', 'new', useStore.getState().mountFrames.f!.source!)
       /* typed text sends itself after a pause; a click sends at once */
       if (auto) {
         queueMountSource('f')
@@ -1187,7 +1187,7 @@ describe('CHE-12365 badge, source and drafts', () => {
         )!,
       )
     const type = (text: string) => {
-      useMountDrafts.getState().setSourceDraft('f', 'a.kt', text)
+      useMountDrafts.getState().setSourceDraft('f', 'a.kt', text, useStore.getState().mountFrames.f!.source!)
       queueMountSource('f')
     }
     requestMountSource('f', { nodeId: 'D7' })
@@ -1242,10 +1242,10 @@ describe('CHE-12365 badge, source and drafts', () => {
       sha256: 'h0',
       readOnly: false,
     })
-    useMountDrafts.getState().setSourceDraft('f', 'a.kt', 'v1')
+    useMountDrafts.getState().setSourceDraft('f', 'a.kt', 'v1', useStore.getState().mountFrames.f!.source!)
     queueMountSource('f')
     vi.advanceTimersByTime(150)
-    useMountDrafts.getState().setSourceDraft('f', 'a.kt', 'v2')
+    useMountDrafts.getState().setSourceDraft('f', 'a.kt', 'v2', useStore.getState().mountFrames.f!.source!)
     queueMountSource('f')
     vi.advanceTimersByTime(150)
     fail(asked('host:applySource')[0]!.reqId, 'RENDER_FAILED')
