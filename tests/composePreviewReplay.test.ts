@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, expect, it } from 'vitest'
 import { composePreviews, retainComposePreview } from '../server/composeAgent'
-import { syncComposePreview } from '../src/lib/composeAgent'
+import { runComposeCommand, syncComposePreview } from '../src/lib/composeAgent'
 import {
   applyMountMessage,
   emptyMountState,
@@ -16,6 +16,7 @@ let frameId: string
 let nextFrame = 0
 let files: Record<string, string>
 let applied: string[]
+let mountWindow: Window
 const sha = (file: string, content: string) => file + ':' + content
 const command = (filePath: string, before: string, content: string, id: string) => ({
   frameId,
@@ -40,10 +41,14 @@ beforeEach(() => {
   files = { 'Home.kt': 'old', 'Other.kt': 'old' }
   applied = []
   useStore.setState({ mountFrames: { [frameId]: { ...emptyMountState(url), ready: true, buildId: 'build1' } } })
-  registerMountWindow(frameId, {
+  mountWindow = {
     postMessage(m: HostToMount) {
       // Real transport replies are asynchronous; concurrent source reads must not race applies.
       queueMicrotask(() => {
+        if (m.type === 'host:captureSnapshot') {
+          applyMountMessage(frameId, { type: 'mount:snapshotError', reqId: m.reqId, message: 'no surface' })
+          return
+        }
         if (m.type !== 'host:requestSource' && m.type !== 'host:applySource') return
         const filePath = m.filePath ?? 'Home.kt'
         const current = files[filePath]
@@ -73,7 +78,8 @@ beforeEach(() => {
         }
       })
     },
-  } as unknown as Window)
+  } as unknown as Window
+  registerMountWindow(frameId, mountWindow)
 })
 
 it('retains all edits received before ready and replays them in order, including another file and undo', async () => {
@@ -125,6 +131,43 @@ it('canvas B can reclaim cold canvas A frames while A recent edits still replay 
     await Promise.all(composePreviews.get(frameId)!.map(syncComposePreview))
     expect(applied).toEqual(['Home.kt:first', 'Home.kt:second', 'Other.kt:other', 'Home.kt:first'])
     expect(files).toEqual({ 'Home.kt': 'first', 'Other.kt': 'other' })
+  } finally {
+    composePreviews.clear()
+  }
+})
+
+it('replays the next edit after its frame was evicted, including undo and human-edit protection', async () => {
+  try {
+    const commands = history()
+    for (const c of commands) {
+      retainComposePreview(c)
+      await syncComposePreview(c)
+    }
+    for (let i = 0; i < 100; i++) retainComposePreview({ frameId: 'evict-' + i, url, content: 'cold' })
+    expect(composePreviews.has(frameId)).toBe(false)
+    // No snapshot transport here: confirmed Apply still supplies a replay base if capture fails.
+    const next = command('Home.kt', 'first', 'after-eviction', 'after-eviction')
+    const receipt = await runComposeCommand({ ...next, replay: false })
+    const checkpoint = {
+      ...next,
+      ...('replayBaseSha256' in receipt ? { replayBaseSha256: receipt.replayBaseSha256 as string } : {}),
+    }
+    retainComposePreview(checkpoint)
+    expect(files['Home.kt']).toBe('after-eviction')
+    // A fresh viewer's source starts at the original build, without the evicted prefix.
+    frameId = 'fresh-' + frameId
+    useStore.setState({ mountFrames: { [frameId]: { ...emptyMountState(url), ready: true, buildId: 'build1' } } })
+    registerMountWindow(frameId, mountWindow)
+    files = { 'Home.kt': 'old', 'Other.kt': 'old' }
+    checkpoint.frameId = frameId
+    await syncComposePreview(checkpoint)
+    expect(files['Home.kt']).toBe('after-eviction')
+    const inverse = command('Home.kt', 'after-eviction', 'first', 'inverse-after-eviction')
+    await syncComposePreview(inverse)
+    expect(files['Home.kt']).toBe('first')
+    files['Home.kt'] = 'human-newer'
+    await syncComposePreview({ ...checkpoint, previewId: 'another-delivery' })
+    expect(files['Home.kt']).toBe('human-newer')
   } finally {
     composePreviews.clear()
   }
