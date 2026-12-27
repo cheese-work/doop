@@ -27,7 +27,9 @@ describe.skipIf(!findBrowserPath())('RC-898 picture budget at default zoom', () 
         expect(got.requests.pictures).toBeGreaterThanOrEqual(44)
         // Initial identity, URL registration, then build identity: at most three reads per screen.
         expect(got.requests.pictures).toBeLessThanOrEqual(44 * 3)
-        expect(got.requests.documents, JSON.stringify(got.documentUrls)).toBe(warm ? 0 : 44)
+        // Cold startup may cancel either boot slot once; warm lookup must never boot a page.
+        expect(got.requests.documents, JSON.stringify(got.documentUrls)).toBeLessThanOrEqual(warm ? 0 : 46)
+        expect(new Set(got.documentUrls).size).toBe(warm ? 0 : 44)
         expect(got.pictures).toBe(44)
         // A deterministic 200 ms per-page network delay, the two-page cap, and 600 ms capture settle.
         expect(got.firstPictureMs).not.toBeNull()
