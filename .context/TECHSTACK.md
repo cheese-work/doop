@@ -91,10 +91,33 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   the revision moved is dropped), and the ready mount is asked for its source again: the open component's own file when the
   selection is inside it, else the selected node, else the open file (the Code tab never keeps the old build's text; unsent
   drafts stay in the draft store). A layer, rectangle or arrow annotation (CHE-12867) is sent with its layer's id path (`mount:<rootId> > … > <nodeId>`) as the selector and the top-level `sourceRef` of the layer it is about (the clicked layer, the arrow's target, or the layer a box covers best), so `get_comments` hands an agent the Kotlin line for all three kinds; a layer the mount gave no `File.kt:line` keeps its selector and no `sourceRef`; a sourced Comment-tool hit (`mountCommentHit`) still sends no selector. Tests: `mountComment.test.tsx`, `mountCompileMcp.test.ts`, `mountBuildRefresh.test.tsx`.
+- Kotlin formatting (RC-524): the mount host formats, Android Studio's Reformat Code style, at `POST /format`
+  `{ app, path, content }` (compile token injected, as for `/compile-check`); no formatter ships to the browser. The Code
+  tab of a hosted mount shows the file formatted, with the highlighted lines moved to match (`src/lib/mountFormat.ts`);
+  Every send writes back the file with only the changed statements formatted and every other byte as it was
+  (`shared/kotlinSplice.ts`, which also refuses an answer that differs in more than whitespace and trailing commas;
+  a line break Kotlin reads, such as `return⏎x()`, is code, not whitespace). The
+  draft is the text shown; live apply (below) turns it into those file bytes at send time, so showing formatted text
+  creates no draft and sends nothing, and a layout-only edit is not written. No
+  formatter, an error or a timeout shows and writes the text as it is. MCP `format_mount_code` (`server/mountFormat.ts`)
+  does the same for an agent before it writes. Tests: `kotlinSplice.test.ts`, `mountFormat.test.tsx`,
+  `mountCompileMcp.test.ts`, `mountUpstreamProxy.server.test.ts`.
+- Agent Compose preview (RC-899, `server/composeAgent.ts`, `src/lib/composeAgent.ts`): MCP and resident
+  `compose_screen` read live source, editable nodes and a client-captured PNG; passing `file_path`, `content`
+  and `base_sha256` applies literal changes and returns an inverse edit. A signed-in editor browser must have
+  the page open. Requests and replies are bound to its socket; viewers receive accepted previews and replay
+  them only onto their original source SHA when the mount opens. A confirmed Apply keeps its inverse edit and
+  attribution if capture fails (`applied: true`, `captureError`, no PNG). Previews retain ordered, SHA-guarded history per frame, URL and build. A bounded LRU cache reclaims
+  least-recently-edited frames (100 frames, 1,000 commands, 8M source characters); a hot frame checkpoints each file
+  from its original SHA to its latest content under pressure. Deleted-frame and old-build histories are discarded.
+  Evicted previews and all previews on server restart are lost; Git is unchanged. Structural changes need a build. Tests: `composeAgent*.test.ts`.
 - Mount source live apply (RC-436, `src/lib/mountLiveApply.ts`): typing in the Code tab sends `host:applySource` 150 ms after
   the last key, one at a time (each carries the last answer's sha), and waits out IME composition. A refused text is not
-  resent against the same sha, and its reason shows only once typing pauses. Read-only sources and drafts restored from
-  storage are never sent on their own; the Apply button remains for those and for retry. Test: `mountLiveApply.test.tsx`.
+  resent against the same sha (last 5 kept), and its reason shows only once typing pauses. Read-only sources are never
+  sent; a draft typed on another or unknown sha (stored in `bases` beside the draft) waits for the Apply button, which
+  also serves retry. Esc while a send is out sends the text from before it once the mount answers; until the mount confirms
+  or refuses that text, another Esc goes back to the same one and closing the Code tab does not call it off. Opening
+  another file does: that text stays an unsent draft of its own file, with Apply. Test: `mountLiveApply.test.tsx`.
 - Mount modifier stack (RC-197, `StackSection` in `MountInspector.tsx`, stack actions in `neutralMountBridge.ts`): a node's
   `stack` is its ordered modifier chain; items the mount marks `preview: true` were added from Design and wear the live dot (labelled Preview)
   (the source is unchanged). Add, toggle, remove and move fail closed for a view-only visitor and a node that is not LOCAL; an
@@ -104,7 +127,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   under the stack. A `mount:propApplied` shows the mount's stored value unless a tree arrived after the request (that tree, e.g. an
   Undo, wins) and clears only the draft it answers; one slider drag sends one `gesture` id with each `host:setProp`. Item arguments are ordinary editable props
   (`stack.<itemId>.<arg>` in the Compose mount). A closed row is one line (RC-477, `MountStackRow.tsx`): name plus the values
-  that differ from their defaults, truncated, colours as swatches; opening it lists every value with Copy, and move, hide and
+  that differ from their defaults (standard modifiers only; a project's own shows every value), truncated, colours as swatches; opening it lists every value with Copy, and move, hide and
   remove sit in the row's ⋯ menu. Tests: the RC-197 cases in `neutralMountBridge.test.ts` and `mountInspector.test.tsx`,
   `mountStackRow.browser.test.ts`.
 - Insert Mounted Screen (CHE-12926): the Layers header button and the stage context menu open `MountedScreenPicker`
@@ -113,6 +136,15 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   optionally with `?screen=`. MCP parity: `list_mounted_apps` (`server/mountFrames.ts`, reads
   `${MOUNT_UPSTREAM_URL}/apps/index.json`, redirects not followed, fails closed) and `upsert_mount_frame`
   (`{ canvasId, pageId?, frameId?, title, mountUrl, screen?, width?, height?, x?, y? }`, creates or updates in place).
+  Screen source (RC-636, `server/mountSource.ts`): MCP `get_canvas` pages, `get_frame` and `list_mounted_apps`
+  name the repository, branch and commit behind a mount, from its `meta.json` (`sha`) and `source.json` (optional
+  `branch` and `sources: {screen: "path:line"}`) checked against GitHub. `server/mountProxy.ts` never serves
+  `source.json` to clients. A repository is named only to a durable member of a canvas connected to it that has the
+  built commit; an unrecorded branch only when it holds that commit; anything else is `unknown`. Tests:
+  `mountSourceMcp.test.ts`.
+  An HTML frame named after a mounted screen on its page (RC-639, `server/mountCopy.ts`) is still written by
+  `create_frame`, `set_frame_html`, `append_frame_html` and `edit_frame_html`, with a warning that names the next step;
+  a missing browser picture instead asks only for an editor visit to the canvas (RC-640). Tests: `mountCopyWarningMcp.test.ts`.
   Switching branch (RC-619, `shared/mountSwitch.ts`, MCP `switch_mount_branch`) rewrites one app's frames on a page in
   place: ids, geometry and comments stay, a default name follows the branch, a screen the target build does not list
   becomes a plain message (`<meta name="doop-missing-screen">`, not a mount) that switching back restores, and new
@@ -164,6 +196,10 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   stream's healed partials) and starts fetching the copies two at a time (`warmHostedIcons`), since
   viewers' browsers loading a canvas full of hotlinked icons drew a 429 from Iconify and left icons
   blank until a reload. Tests: `iconProxy.test.ts`, `photoProxy.test.ts`, `iconFrameWrites.test.ts`.
+- Uploads in server pictures: `loadFrameInto` answers this instance's own `/a/<id>.<ext>` requests
+  (`BETTER_AUTH_URL` and `TRUSTED_ORIGINS`) from storage, with no network: the renderer often cannot
+  reach the public address (a container, an access proxy), and frames came out blank. Test:
+  `screenshotUploads.server.test.ts`.
 - Where frame CSS goes (`FRAME_STYLES` in `server/guide.ts`): agents are asked to style an element
   in its own `style` attribute, which is what the editor reads and writes, and to keep a `<style>`
   block for what an attribute cannot say (keyframes, font faces, `:root` custom properties, states,
@@ -487,7 +523,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   log: five provider errors in a row, five idle minutes or thirty minutes in all end the run. The floor is OpenCode
   1.19.6, the version this was checked against. The person agrees per account and computer in a native dialog
   (`cli_agent_connect`); shells advertise the agents they run with `__DOOP_CLI_AGENTS__`. The account's side is
-  `cli_agent_preferences` (migration 0085: on/off, model, and the models `opencode models` listed on the desktop,
+  `cli_agent_preferences` (migration 0087: on/off, model, and the models `opencode models` listed on the desktop,
   so a browser's menus match), `GET /api/local-agent/cli` and `PUT /api/local-agent/cli/:agent`, which changes
   only the settings sent (the desktop's model-list refresh sends the list alone, so it never undoes a switch made
   meanwhile). The relay is the
@@ -986,6 +1022,9 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   on each ping and every time the stream opens, dropping a response older than one already shown.
   Inviting someone to a canvas also emails them once (`server/canvasShares.ts`, SMTP only). Tests:
   `canvasShares.test.ts`, `userEventsHttp.test.ts`.
+- Links handed to people (RC-448, `server/links.ts`): export and canvas URLs from MCP, email and webhooks use the first
+  https entry of `TRUSTED_ORIGINS`, else `BETTER_AUTH_URL`, which may be a private host. Sign-in, asset URLs stored in
+  frames and upload URLs stay on `BETTER_AUTH_URL`; `doop export` downloads from the server it is connected to.
 - Instance assets in sandboxed frames (CHE-13222, `src/lib/frameAssets.ts`, `src/lib/frameAssetRuntime.ts`): a frame's iframe
   has an opaque origin, so its own requests carry no session cookie, and behind an access proxy (Cloudflare Access) an
   `/a/`, `/bg/`, `/icons/iconify/` or `/photos/pexels/` image fails to load; a frame stored with the URL of another origin of the
@@ -1316,6 +1355,10 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   frame's HTML, and pins every page while it is in the room. Tests: `pageLoadingHttp.test.ts`,
   `pageLoadingBrowser.test.ts` (fixture `tests/fixtures/pageLoading.html`, the room played by the test), `pageWaits.test.ts`, `deletePageLoading.test.ts`,
   `inspectorPageLoading.test.tsx`.
+- Hidden tab (RC-607, `src/lib/tabSleep.ts`): 30 s after the tab is hidden it leaves the room, so the server sends it
+  nothing, and on return it joins again over the canvas still on screen. A mount page is let go only when a picture can
+  stand in and it holds nothing a new page would lack (`src/lib/mountPageWork.ts`); parked pages are dropped. `ws.ts`
+  imports `tabSleep.ts`, so that file imports only React. Test (the hidden-tab budget): `hiddenTab.test.tsx`.
 - Automations (`shared/automations.ts`, `server/automations.ts`) support schedules and
   approval triggers scoped to one canvas. The five-second worker groups up to ten signed-off
   frames per run. `automation_approvals` retains dispatch receipts independently of the
@@ -1336,7 +1379,8 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `<script type="application/json" data-doop-nav>{"group","links":[{"to","label","main"}],"choices":[{"question","options"}]}</script>`
   (`to` is a frame id), and the stage draws them over the page's visible frames: never as frames, never in Layers.
   At rest only `main` links between neighbours get a curve (no two meet, none runs under a screen), every other link is
-  a chip on its screen and each choice a node (both take the pointer only in Select, not while panning); hovering or selecting a screen draws all of its links and fades the rest.
+  a chip on its screen (below 50% zoom, one count per screen), a curve between rows stops above the lower frame's name, and
+  each choice a node, on its curve or else (no curve, or one too short to show around it) on a stem inside its screen, whose chips keep off that edge, and a group title starts clear of arrows (chips and nodes take the pointer only in Select, not while panning); hovering or selecting a screen draws all of its links and fades the rest.
   Tests: `screenNav.test.ts`, `screenNav.browser.test.ts`.
 - Canvas zoom: the camera runs from 8% to 1600% (`MAX_ZOOM`, mirrored by `FOLLOW_MAX_ZOOM`).
   `Stage.tsx` lays the `.world` out at CSS zoom k, the settled camera zoom clamped
@@ -1380,8 +1424,14 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   the roster whenever they go idle and come back as the same `agent:<name>` clientId, so an agent
   follow outlives that (`followedAgent` keeps it named; the pill says it is idle) and ends only on a
   camera move of our own, Esc, the pill's ✕ or another canvas. Tests: `follow.test.ts`.
-- Mount export (RC-448): the server's renderer draws only a mount's stub, so every server render of a mount fails
-  (`server/mountRender.ts`), thumbnails included (RC-631:
+- Durable Compose pictures (RC-640, `server/mountPicture.ts`): quiet editor browsers persist a decoded PNG (2 MiB,
+  16 MP maximum) and server-verified build/commit in one replaceable storage object per frame, without a migration.
+  The session and frame gates protect reads; uploads additionally require durable editor membership and reject view-as.
+  MCP screenshots include capture time and stale-build warnings. The canvas resolves current-build pictures before cold
+  boots; selection/hover can still wake them. Tests: `mountPicture.test.ts`, `mountPicture.server.test.ts`,
+  `mountPicture.browser.test.ts`.
+- Mount export (RC-448): the server's renderer draws only a mount's stub, so server drawing of a mount fails
+  (`server/mountRender.ts`); `renderFrame` can return a durable browser picture, while thumbnails remain refused (RC-631:
   no server browser ever opens a mount, and a mount thumbnail is refused, so `FramePreview` shows its fallback). The browser exports it: `captureMount`
   (`src/lib/mountCapture.ts`) captures the live page, waking a resting one (`mountWake.ts` holds a live slot), else
   saves the picture at rest at its own scale and says so, else says why. Tests: `mountServerExport.test.ts`,
@@ -2223,7 +2273,10 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `DOOP_BUILD_POLLER_KEY` (32+ characters) are both set; leave off until RC-549 is solved. A signed-in owner or
   member picks a branch or same-repository pull request, the server asks GitHub for the commit, and a builder on
   another machine polls `POST /api/service/screen-builds/next` and reports to `/:id`. Its key opens those two routes
-  only. The queue is in memory. Tests: `screenBuilds.test.ts`, `screenBuilds.server.test.ts`.
+  only. The queue is in memory. The branch last picked on a canvas is then followed (RC-647): every
+  `DOOP_BUILD_WATCH_MS` (60 s) the server asks GitHub for its head and queues a new commit, or a branch moved back,
+  without a click. `github_connections.build_sha` keeps the last ended build, so a failed one is not retried, also
+  after a restart; only the canvas's newest connection is followed. Tests: `screenBuilds.test.ts`, `screenBuilds.server.test.ts`.
 
 - Reading a failed auth call (`src/lib/authError.ts`): only our own API sends a string
   `error.code`, so `authErrorCode` is what `AuthPage.tsx` matches on and `authErrorMessage`
@@ -2296,7 +2349,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   base64url SHA-256 of the value (`storedToken`). Tables: `oauth_client`, `oauth_refresh_token`,
   `oauth_opaque_access_token` (with Doop's `last_used_at`), `oauth_client_consent`, `jwks`, and
   the provider's unused `oauth_resource`, `oauth_client_resource`, `oauth_client_assertion`.
-  Migration `0084_oauth_provider` creates them and copies 1.6's `oauth_application`,
+  Migration `0086_oauth_provider` creates them and copies 1.6's `oauth_application`,
   `oauth_access_token` and `oauth_consent` rows over, hashing in SQL, so agents connected before
   the upgrade keep their tokens, secrets and approvals; the three old tables are left as they
   were (`legacyOauth*` in `server/db/auth-schema.ts`) and are no longer read.
@@ -2380,7 +2433,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
 ## 6. Build and Dependency Management
 
 - Canvas previews (`shared/canvasPreview.ts`, `store.refreshPreview` / `setThumbnail`): the frame dashboards, search
-  and pickers show for a canvas is stored on its row (`canvases.preview_frame_id`, migration 0089), worked out by
+  and pickers show for a canvas is stored on its row (`canvases.preview_frame_id`, migration 0091), worked out by
   the server whenever a loaded canvas is saved: the thumbnail someone picked (`canvases.thumbnail_frame_id`)
   while that frame is still there, else the first frame of the first page in reading order. Hidden frames and
   standalone shapes never stand in, and demo frames only when there is nothing else. A canvas not saved since
@@ -2399,7 +2452,7 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   grants nothing by itself, so a member who leaves loses the canvases they made there. An invite to one canvas
   carries a role (`canvas_members.role`). A workspace can keep frame sign-off to approvers
   (`workspaces.approvals`) and keep its members' new canvases out of personal spaces
-  (`workspaces.personal_canvases`). Migration 0088. In memory beside workspace membership, written once the
+  (`workspaces.personal_canvases`). Migration 0090. In memory beside workspace membership, written once the
   operation commits; a change refreshes the open rooms' roles. Agents: `list_folders`, `create_folder`,
   `update_folder`, `delete_folder` (refused while the folder holds canvases or subfolders), `move_canvas`,
   `delete_canvas` (`server/mcpFolders.ts`); who a folder is shared with and the groups stay in the app. Tests:
@@ -2519,17 +2572,17 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   `persistShutdown.test.ts`, `accessFromDatabase.server.test.ts`, `storeJournal.test.ts`.
 - Activity (`persist.readActivity`, `readRecentActivity`): the lines are not held in memory. The Activity tab reads
   a canvas's newest `ACTIVITY_SHOWN` from the table when it is shown (`GET /api/canvases/:id/activity`, view role;
-  index `activity_canvas_at_idx`, migration 0086) and the room sends the lines that follow; the home feed reads the
+  index `activity_canvas_at_idx`, migration 0088) and the room sends the lines that follow; the home feed reads the
   newest lines of the person's canvases in one query. Tests: `activityOnDemand.server.test.ts`.
 - Comments, agent tasks and feedback follow the open canvas (`server/actions.ts`): boot reads none of them. A
   canvas's comments are read the first time something asks (`actions.comments`, the room join, the comment routes)
   and its tasks and feedback with the canvas itself (`store.keepPerCanvas`, read by `store.loadContent`, which
   every frame load, the join and the routes that read no frame HTML await); both leave memory once the canvas is
   idle (`store.isBusy`), unless a write of theirs has not landed. Work the last process left half done is settled
-  in the tables at boot (`persist.settleInterruptedWork`: open status tasks close, claimed cards and taken
-  feedback fail, retryable). What is asked across canvases (task summaries for a list, which canvases have work
+  in the tables at boot (`persist.settleInterruptedWork`: open status tasks close; only resident-claimed cards and resident-taken
+  feedback fail, retryable; outside-agent work is preserved). What is asked across canvases (task summaries for a list, which canvases have work
   waiting: `readTaskSummaries`, `canvasesWithOpenTasks`, `canvasesWithWaiting*` in `persist.ts`) reads the
-  tables (`tasks_open_idx`, `tasks_canvas_idx` and `feedback_canvas_idx` on time, migration 0087).
+  tables (`tasks_open_idx`, `tasks_canvas_idx` and `feedback_canvas_idx` on time, migration 0089).
   `/healthz/store` counts the canvases holding each. Tests: `commentsOnDemand.server.test.ts`,
   `tasksOnDemand.server.test.ts`.
 - Unexpected failures (`server/errorReports.ts`, `shared/routePattern.ts`, `src/lib/apiFailures.ts`): `reportError`

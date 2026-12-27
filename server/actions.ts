@@ -297,7 +297,7 @@ export function hydrateLogs(data: {
 
 /** One line of a canvas's activity: stored, and sent to its room, once the operation commits.
  *  Nothing keeps it in memory: what is shown later is read back (`persist.readActivity`). */
-function logActivity(canvasId: string, actor: Actor, message: string, frameId?: string) {
+export function logActivity(canvasId: string, actor: Actor, message: string, frameId?: string) {
   const item: ActivityItem = {
     id: nanoid(8),
     actorName: actor.name,
@@ -4025,6 +4025,14 @@ export async function lockFramesForPublish(
   const results: LockResult[] = []
   for (const entry of entries) results.push(await lockFrameIfVersionDurable(entry, actor))
   return { cardAllowed: results.length > 0 && results.every((r) => r.ok), results }
+}
+
+/** The streams open on these frames, for a tab that joins in the middle of one. */
+export function openStreams(frames: readonly Frame[]): { frameId: string; actor: Actor }[] {
+  return frames.flatMap((frame) => {
+    const stream = streams.get(frame.id)
+    return stream ? [{ frameId: frame.id, actor: stream.actor }] : []
+  })
 }
 
 export function isFrameStreaming(frameId: string): boolean {

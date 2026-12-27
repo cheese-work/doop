@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath } from 'node:url'
+import { availableParallelism } from 'node:os'
 import { frameRuntime } from './src/frame-runtime/vitePlugin.ts'
 
 /* Dev ports. The defaults are the only ones anyone normally needs; the env
@@ -30,6 +31,10 @@ const clipboardTests = [
    Under that load their fixed 5s and 15s waits ran out at random (Image shards 1, 2 and 4). */
 const BROWSER_MAX_WORKERS = 2
 
+/* RC-716: vitest's default is one worker per CPU thread, which on an 88-thread host was 87 of them, about
+   480 MB each. Eight at most, fewer on a smaller machine; the browser and clipboard groups stay lower still. */
+const MAX_WORKERS = Math.max(1, Math.min(8, availableParallelism() - 1))
+
 export default defineConfig({
   plugins: [react(), tailwindcss(), frameRuntime()],
   test: {
@@ -37,6 +42,7 @@ export default defineConfig({
        suite must not run as ours */
     exclude: notTests,
     setupFiles: ['tests/setup.ts'],
+    maxWorkers: MAX_WORKERS,
     /* runs on every invocation; the projects below carry the setup that costs */
     globalSetup: ['tests/globalSetup.ts'],
     /* an expect.poll in a browser test reads the page through several round

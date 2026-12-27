@@ -92,18 +92,19 @@ describe.skipIf(!findBrowserPath())('frame paint signals (real bootstrap)', { ti
     const r = await run(
       '<!doctype html><html><head><style>@keyframes show{to{visibility:visible}}body{visibility:hidden;animation:show 0s 800ms forwards}</style></head>' +
         '<body style="margin:0"><div style="width:150px;height:120px;background:#c33"></div>' +
-        // the frame's own clock at apply time, so a busy host cannot skew the bound
-        '<script>parent.postMessage({ type: "doop:test-applied", time: performance.timeOrigin + performance.now() }, "*")</script></body></html>',
+        /* the delay counts from the animation's start, a frame's time that can lie before this script runs: measure
+           from it, on the frame's own clock */
+        '<script>document.getAnimations()[0].ready.then((a) => parent.postMessage({ type: "doop:test-shown-from", time: performance.timeOrigin + a.startTime }, "*"))</script></body></html>',
       5000,
       true,
     )
     const first = paints(r).find((m) => m.name === 'first-paint')
     expect(first).toBeTruthy()
-    // plan bound: paint at or after the apply (just before doop:html-result) + 800 ms, on the frame's clock
+    // plan bound: paint at or after the hidden 800 ms have passed on the frame's clock
     expect(r.msgs.some((m) => m.type === 'doop:html-result')).toBe(true)
-    const applied = r.msgs.find((m) => m.type === 'doop:test-applied')
-    expect(applied).toBeTruthy()
-    expect(first!.time!).toBeGreaterThanOrEqual(applied!.time! + 800)
+    const from = r.msgs.find((m) => m.type === 'doop:test-shown-from')
+    expect(from).toBeTruthy()
+    expect(first!.time!).toBeGreaterThanOrEqual(from!.time! + 800)
   })
 
   it('doop:frame-ready carries paintTiming', async () => {

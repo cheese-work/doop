@@ -1,3 +1,6 @@
+import { orderedSend } from './orderedSend.ts'
+import { mountCanvasView, requestView, validView, viewCookie } from './canvasView.ts'
+import { composeBroker, wireComposeEditor, composePreviews } from './composeAgent.ts'
 import { env } from './env.ts'
 import { readBuildStamp, readRevision } from './revision.ts'
 import packageJson from '../package.json' with { type: 'json' }
@@ -187,7 +190,7 @@ import * as storage from './storage.ts'
 import * as github from './github.ts'
 import * as githubApp from './githubApp.ts'
 import * as screenBuilds from './screenBuilds.ts'
-import { forgetGithubLogin, githubLoginToken, saveGithubLogin } from './githubLogin.ts'
+import { forgetGithubLogin, githubLoginToken, hasGithubLogin, saveGithubLogin } from './githubLogin.ts'
 import { seed } from './seed.ts'
 import * as allowance from './allowance.ts'
 import { bridgeRouter } from './bridgeRoutes.ts'
@@ -499,6 +502,24 @@ function forGuest(msg: ServerMessage): ServerMessage | null {
 const conns = new Map<WebSocket, Conn>()
 /** sockets whose join is still on its way */
 const joining = new WeakSet<WebSocket>()
+wireComposeEditor(
+  (frame, command) => {
+    const editor = room(frame.canvasId).find(
+      (c) =>
+        !c.silent &&
+        c.userId &&
+        connRole(c) === 'edit' &&
+        c.shown.has(framePageId(store.getCanvas(frame.canvasId)!, frame)) &&
+        c.ws.readyState === WebSocket.OPEN,
+    )
+    if (!editor)
+      return Promise.reject(new Error('Open the canvas as a signed-in editor with this Compose frame visible.'))
+    return composeBroker.request(frame.id, editor.ws, (requestId) =>
+      send(editor.ws, { type: 'compose:request', requestId, command }),
+    )
+  },
+  (frame, command) => broadcast(frame.canvasId, { type: 'compose:sync', command }),
+)
 
 function room(canvasId: string): Conn[] {
   return [...conns.values()].filter((c) => c.canvasId === canvasId)
@@ -523,7 +544,7 @@ function refreshPresenceImage(userId: string, image: string | undefined): void {
 /** The role one room connection holds (null once its canvas is gone): decided when it joined,
  *  and again whenever its access changes (`refreshRoomRoles`), never per message. */
 function connRole(conn: Conn): CanvasRole | null {
-  return store.getCanvas(conn.canvasId) ? conn.role : null
+  return store.getCanvas(conn.canvasId) ? (viewSockets.has(conn.ws) ? (conn.role ? 'view' : null) : conn.role) : null
 }
 
 /* After an access change (a share link, an invite, a workspace or folder): every connection in
@@ -659,6 +680,7 @@ function sharingClosed(canvasId: string): Promise<void> {
 }
 workspaces.onCanvasSharingClosed(sharingClosed)
 
+const viewSockets = new WeakMap<WebSocket, string>()
 /* Who may see what inside a workspace changed (a folder's sharing, a group, a
    member's role or departure, its approval setting): every open room hears each
    connection's role (all of them, in one read: the database may have moved a canvas
@@ -672,9 +694,27 @@ folders.onAccessChanged((workspaceId) => {
 })
 
 function send(ws: WebSocket, msg: ServerMessage) {
+  const viewId = viewSockets.get(ws)
+  if (viewId) {
+    const shown = msg.type === 'init' ? msg : forGuest(msg)
+    if (shown)
+      void orderedSend(ws, async () => {
+        const view = await validView(viewId)
+        if (!view) ws.close(4403, 'view expired')
+        else if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(shown))
+      }).catch(() => ws.close(4403, 'view unavailable'))
+    return
+  }
   if (ws.readyState !== WebSocket.OPEN) return
   const waiting = held.get(ws)
-  if (!waiting) return ws.send(JSON.stringify(msg))
+  if (!waiting) {
+    ws.send(JSON.stringify(msg))
+    if (msg.type === 'init')
+      for (const history of composePreviews.values())
+        for (const command of history)
+          if (store.getFrame(command.frameId)?.canvasId === msg.canvas.id) send(ws, { type: 'compose:sync', command })
+    return
+  }
   const data = JSON.stringify(msg)
   const chars = (heldChars.get(ws) ?? 0) + data.length
   /* too much waiting (a long stream while the database is slow): it rejoins rather than piling up */
@@ -699,7 +739,10 @@ function broadcast(canvasId: string, msg: ServerMessage, excludeClientId?: strin
   }
   if (msg.type === 'tokens') restyleForLegacy(canvasId, { tokens: true }, msg.actor)
   if (msg.type === 'component') restyleForLegacy(canvasId, { componentId: msg.id }, msg.actor)
-  if (msg.type === 'frame:deleted') for (const c of room(canvasId)) c.sent.delete(msg.frameId)
+  if (msg.type === 'frame:deleted') {
+    composePreviews.delete(msg.frameId)
+    for (const c of room(canvasId)) c.sent.delete(msg.frameId)
+  }
 }
 
 /** A frame's composed document for connections that cannot compose. Mid-stream or
@@ -900,6 +943,17 @@ setInterval(() => {
     }
   }
 }, 5000)
+
+/* RC-647: each look follows the last, so a slow GitHub never has two running */
+function watchScreenBuilds(): void {
+  setTimeout(() => {
+    github
+      .refreshScreenBuilds((canvasId) => !!store.getCanvas(canvasId))
+      .catch((e) => console.warn('[screen-builds] could not look for new commits:', e))
+      .finally(watchScreenBuilds)
+  }, env.DOOP_BUILD_WATCH_MS).unref()
+}
+if (screenBuilds.screenBuildsOn()) watchScreenBuilds()
 
 actions.wire(broadcast, agentTouch, openRooms)
 /* idle streams settle through the canvas write entry: wired here, once, rather than by
@@ -1298,6 +1352,8 @@ app.put<{ token: string; name?: string }>(['/u/:token', '/u/:token/:name'], asyn
   }
 })
 
+mountCanvasView(app)
+
 /* better-auth handles /api/auth/* — mounted before express.json (it reads
    the raw body itself) and before the session gate below. Being mounted
    earlier means it also escapes the read-only rule on /api, so an admin
@@ -1529,6 +1585,7 @@ app.post('/api/service/screen-builds/:id', (req, res) => {
   res.json({ ok: true })
 })
 app.use('/api', async (req, res, next) => {
+  if (requestView(req)) return next()
   try {
     const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })
     if (!session) return res.status(401).json({ error: 'unauthorized' })
@@ -2717,17 +2774,19 @@ app.get('/api/canvases/:id/github/app/repos', async (req, res) => {
 })
 
 /* A remembered sign-in becomes a pass for this canvas, built from what GitHub
-   says now. No pass means "show Connect GitHub". */
+   says now. Stored presence remains available even when discovery fails. */
 app.post('/api/canvases/:id/github/app/resume', async (req, res) => {
   const c = await requireDurableCanvas(req, res, req.params.id)
   if (!c) return
-  if (!githubApp.appEnabled() || req.impersonatedBy) return res.json({ pass: null })
+  if (req.impersonatedBy) return res.json({ pass: null, remembered: false })
+  const presence = async () => ({ remembered: await hasGithubLogin(req.user!.id) })
+  if (!githubApp.appEnabled()) return res.json({ pass: null, ...(await presence()) })
   try {
     const token = await githubLoginToken(req.user!.id)
     const grants = token ? await githubApp.accessOf(token) : undefined
-    res.json({ pass: grants?.length ? githubApp.issueInstallPass(c.id, grants) : null })
+    res.json({ pass: grants?.length ? githubApp.issueInstallPass(c.id, grants) : null, ...(await presence()) })
   } catch {
-    res.json({ pass: null })
+    res.json({ pass: null, ...(await presence()) })
   }
 })
 
@@ -4927,6 +4986,35 @@ app.post('/api/feedback/:id/retry', async (req, res) => {
   res.json(await actions.retryTaskFeedback(canvasId, req.params.id, req.user!.name))
 })
 
+/* Browser captures use the frame's normal access gate; impersonation writes are refused above. */
+app.get('/api/frames/:id/mount-picture', async (req, res) => {
+  const frame = await requireFrame(req, res, req.params.id, 'view')
+  if (!frame) return
+  const { readMountPicture } = await import('./mountPicture.ts')
+  const picture = await readMountPicture(frame).catch(() => null)
+  res.set('Cache-Control', 'private, no-store')
+  if (!picture || picture.newerBuild)
+    return res.status(404).json({ error: 'Open this canvas as an editor to capture the current build.' })
+  res.type('png').send(Buffer.from(picture.png, 'base64'))
+})
+app.post('/api/frames/:id/mount-picture', async (req, res) => {
+  const frame = await requireFrame(req, res, req.params.id, 'edit')
+  if (!frame) return
+  const { hasDurableCanvasAccess } = await import('./access.ts')
+  if (!(await hasDurableCanvasAccess(req.user!.id, store.canvases.get(frame.canvasId)!)))
+    return res.status(403).json({ error: 'a signed-in canvas editor is required' })
+  const { buildId, png } = req.body ?? {}
+  if (typeof buildId !== 'string' || typeof png !== 'string' || png.length > 2_800_000)
+    return res.status(400).json({ error: 'buildId and bounded PNG bytes required' })
+  try {
+    const { saveMountPicture } = await import('./mountPicture.ts')
+    await saveMountPicture(frame, buildId, Buffer.from(png, 'base64'))
+    res.json({ ok: true })
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) })
+  }
+})
+
 app.get('/api/frames/:id/screenshot.png', async (req, res) => {
   const frame = await requireFrame(req, res, req.params.id, 'view')
   if (!frame) return
@@ -4981,13 +5069,18 @@ app.all('/mcp', handleMcpRequest)
    handlers into Express). The provider names its end-session endpoint, which Doop keeps
    closed (UNUSED_AUTH_PATHS): a document must not send a client to an address that answers
    404, so it is left out. */
+const instanceOrigins = new Set(sameInstanceOrigins(env.BETTER_AUTH_URL, env.TRUSTED_ORIGINS))
+function oauthOrigin(req: express.Request): string {
+  const asked = `${req.protocol}://${req.get('host')}`
+  return instanceOrigins.has(asked) ? asked : env.BETTER_AUTH_URL
+}
 function discoveryDocument(handler: (req: globalThis.Request) => Promise<globalThis.Response>) {
   return async (req: express.Request, res: express.Response) => {
     const out = await handler(new globalThis.Request(`${req.protocol}://${req.get('host')}${req.originalUrl}`))
     const { end_session_endpoint: _closed, ...document } = (await out.json()) as Record<string, unknown>
     res.status(out.status)
     out.headers.forEach((v, k) => k.toLowerCase() !== 'content-length' && res.setHeader(k, v))
-    res.send(JSON.stringify(document))
+    res.send(JSON.stringify(document).replaceAll(env.BETTER_AUTH_URL, oauthOrigin(req)))
   }
 }
 app.get('/.well-known/oauth-authorization-server', (req, res) =>
@@ -5003,15 +5096,17 @@ app.get('/.well-known/openid-configuration', (req, res) =>
 /* Protected-resource metadata must name the exact endpoint the CLIENT
    connected to (RFC 9728 §3.3 — strict clients such as Muse reject a `resource`
    that differs from the URL they called, so it is `<origin>/mcp`, never the bare
-   origin), while the authorization server stays on the canonical origin. In dev
+   origin), while the authorization server is the origin the client came in on
+   when the instance lists it (oauthOrigin), else the canonical one. In dev
    the app may be reached via :4300, :4301 (vite port bump) or :4400 — all must
    validate, so the origin is echoed from the request. Both well-known paths
    serve the same document, the shape Linear ships. */
 function protectedResourceMetadata(req: express.Request, res: express.Response) {
+  const origin = oauthOrigin(req)
   res.json({
     resource: `${req.protocol}://${req.get('host')}/mcp`,
-    authorization_servers: [env.BETTER_AUTH_URL],
-    jwks_uri: `${env.BETTER_AUTH_URL}/api/auth/jwks`,
+    authorization_servers: [origin],
+    jwks_uri: `${origin}/api/auth/jwks`,
     scopes_supported: MCP_SCOPES,
     bearer_methods_supported: ['header'],
     resource_signing_alg_values_supported: ['RS256'],
@@ -5132,9 +5227,12 @@ async function joinAsGuest(
   pageId: string | undefined,
   onDemand: boolean,
   composes: boolean,
+  scopedUserId?: string,
 ) {
   const changes = joinMark(canvasId)
-  const role = canvas && (await guestCanvasRole(canvas))
+  const role =
+    canvas &&
+    (scopedUserId ? ((await canvasRole(scopedUserId, canvas)) ? 'view' : null) : await guestCanvasRole(canvas))
   if (!canvas || !role || !pageId || ws.readyState !== WebSocket.OPEN) {
     ws.close(4401, 'unauthorized')
     return
@@ -5155,6 +5253,7 @@ async function joinAsGuest(
     approver: false,
     presence,
     silent: true,
+    userId: scopedUserId,
     pages: new Set(opened.loadedPageIds),
     joinedPages: new Set(canvasPages(canvas).map((page) => page.id)),
     shown: new Set([pageId]),
@@ -5185,6 +5284,7 @@ async function joinAsGuest(
     comments: [],
     decisions: [],
     proposals: [],
+    streams: actions.openStreams(canvas.frames),
     selfColor: presence.color,
     serverBuild: BUILD_ID,
   })
@@ -5227,23 +5327,41 @@ function joinLabel(msg: Extract<ClientMessage, { type: 'join' }>): string {
 }
 
 wss.on('connection', (ws, upgradeReq) => {
+  const capabilityId = viewCookie(upgradeReq.headers)
+  if (capabilityId) {
+    const expiry = setInterval(() => {
+      void validView(capabilityId)
+        .then((view) => {
+          if (!view) ws.close(4403, 'view expired')
+        })
+        .catch(() => ws.close(4403, 'view unavailable'))
+    }, 1000)
+    ws.once('close', () => clearInterval(expiry))
+  }
   /* the session cookie rides the upgrade request; resolve it once */
   const sessionPromise = auth.api.getSession({ headers: fromNodeHeaders(upgradeReq.headers) }).catch(() => null)
 
   ws.on('message', async (raw) => {
     /* a socket on its way out (its access gone) is not listened to */
     if (ws.readyState !== WebSocket.OPEN) return
+    const capability = viewCookie(upgradeReq.headers)
+    const view = capability ? await validView(capability).catch(() => null) : null
+    if (capability && !view) {
+      ws.close(4403, 'view expired')
+      return
+    }
+    if (capability) viewSockets.set(ws, capability)
     const msg = clientMessage(ws, raw)
     if (!msg) return
     const joining = msg.type === 'join' ? beginOperation(joinLabel(msg), msg.canvasId) : undefined
     try {
-      await onRoomMessage(msg)
+      await onRoomMessage(msg, view)
     } finally {
       if (joining) endOperation(joining)
     }
   })
 
-  const onRoomMessage = async (msg: ClientMessage) => {
+  const onRoomMessage = async (msg: ClientMessage, view: Awaited<ReturnType<typeof validView>>) => {
     const conn = conns.get(ws)
 
     if (msg.type === 'join') {
@@ -5255,6 +5373,32 @@ wss.on('connection', (ws, upgradeReq) => {
       }
       joining.add(ws)
       try {
+        if (view) {
+          if (msg.canvasId !== view.canvasId) {
+            ws.close(4403, 'no access')
+            return
+          }
+          let canvas = store.getCanvas(msg.canvasId)
+          if (!canvas) {
+            ws.close(4403, 'no access')
+            return
+          }
+          const pageId = joinPage(canvas, msg)
+          if (!(await loadForJoin(ws, canvas, msg, msg.pagesOnDemand === true, false))) return
+          canvas = store.getCanvas(msg.canvasId)
+          await joinAsGuest(
+            ws,
+            msg.canvasId,
+            msg.clientId,
+            canvas,
+            pageId,
+            msg.pagesOnDemand === true,
+            msg.composesFrames === true,
+            view.userId,
+          )
+          return
+        }
+
         const session = await sessionPromise
         let canvas = store.getCanvas(msg.canvasId)
         const onDemand = msg.pagesOnDemand === true
@@ -5424,6 +5568,9 @@ wss.on('connection', (ws, upgradeReq) => {
     if (!roleAllows(role, roomMessageNeeds(msg))) return
 
     switch (msg.type) {
+      case 'compose:reply':
+        composeBroker.reply(msg.requestId, ws, msg.payload)
+        break
       case 'cursor':
         presence.cursor = { x: msg.x, y: msg.y }
         broadcast(canvasId, { type: 'cursor', clientId: presence.clientId, x: msg.x, y: msg.y }, presence.clientId)

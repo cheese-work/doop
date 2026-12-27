@@ -39,6 +39,7 @@ const { useStore } = await import('../src/lib/store')
 const { ApiError } = await import('../src/lib/api')
 const { clearHistory, recordUpdate, undo, redo } = await import('../src/lib/history')
 const { noteTheirSave } = await import('../src/lib/theirSaves')
+const { connect, disconnect } = await import('../src/lib/ws')
 const { groupableCanvasShapes, groupCanvasShapes, selectedCanvasGroup, ungroupCanvasGroup } =
   await import('../src/lib/canvasGroups')
 
@@ -75,6 +76,32 @@ function hold(...frames: Frame[]) {
     selectedElement: null,
     comments: [],
   })
+}
+
+/* the room's socket, played by the test */
+const sockets: { onmessage?: (e: { data: string }) => void }[] = []
+vi.stubGlobal(
+  'WebSocket',
+  class {
+    static OPEN = 1
+    readyState = 0
+    onmessage?: (e: { data: string }) => void
+    constructor() {
+      sockets.push(this)
+    }
+    send() {}
+    close() {}
+  },
+)
+
+/* the answer to a tab that joins again after sleeping: the room's frames now, and no `frame:*` for what it missed */
+function rejoin(frames: Frame[]) {
+  connect('c1')
+  const canvas = { ...useStore.getState().canvas!, frames, createdAt: 0, updatedAt: 0 }
+  const lists = { presences: [], activity: [], tasks: [], feedback: [], comments: [], decisions: [], proposals: [] }
+  const init = { type: 'init', canvas, streams: [], ...lists, selfColor: '#000', serverBuild: 'dev' }
+  sockets.at(-1)!.onmessage!({ data: JSON.stringify(init) })
+  disconnect()
 }
 
 const live = (id: string) => useStore.getState().canvas!.frames.find((f) => f.id === id)
@@ -201,6 +228,37 @@ describe('groupCanvasShapes', () => {
     expect(deleteFrame).not.toHaveBeenCalled()
     expect(ids()).toHaveLength(2)
     expect(live('b')).toMatchObject({ name: 'Rectangle', x: 300 })
+  })
+
+  it('will not redo over a shape a teammate saved while the tab slept', async () => {
+    const a = back()
+    const b = front()
+    hold(a, b)
+    groupCanvasShapes([a, b], 'Group')
+    await settle()
+    await undo()
+    const frames = useStore.getState().canvas!.frames
+    rejoin(frames.map((f) => (f.id === 'b' ? f : { ...f, html: rect('data-edited=""'), updatedAt: 20_000 })))
+    deleteFrame.mockClear()
+    await redo()
+    expect(deleteFrame).not.toHaveBeenCalled()
+    expect(ids()).toHaveLength(2)
+    expect(ids().map((id) => live(id)!.html)).toContain(rect('data-edited=""'))
+  })
+
+  it('will not undo over a group a teammate deleted while the tab slept', async () => {
+    const a = back()
+    const b = front()
+    hold(a, b)
+    groupCanvasShapes([a, b], 'Group')
+    await settle()
+    rejoin([])
+    createFrame.mockClear()
+    updateFrame.mockClear()
+    await undo()
+    expect(createFrame).not.toHaveBeenCalled()
+    expect(updateFrame).not.toHaveBeenCalled()
+    expect(ids()).toEqual([])
   })
 
   it('will not redo over a shape a teammate saves while the redo runs', async () => {

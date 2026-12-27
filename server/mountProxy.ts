@@ -1,3 +1,4 @@
+import { requestView } from './canvasView.ts'
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import express from 'express'
@@ -12,9 +13,11 @@ import { env } from './env.ts'
  * - The path is checked before anything is sent: no `.`/`..`/empty segments, backslashes,
  *   control characters, double encoding or `://`. Only the validated path is appended to the
  *   configured origin, so a request can never choose the host.
+ *   A path the URL parser would change before sending is refused too.
  * - Bodies stream both ways with node:http, which (unlike fetch) never decodes, so
  *   Content-Encoding, Content-Range and 206 reach the browser byte for byte.
- * - POST /compile-check (that exact path, not a trailing-slash variant) alone carries `Authorization: Bearer MOUNT_COMPILE_TOKEN` when it is set.
+ * - POST /compile-check and /format (those exact paths, not trailing-slash variants) alone carry `Authorization: Bearer MOUNT_COMPILE_TOKEN` when it is set.
+ * - `source.json` (and its .br/.gz copies) is never proxied: who may hear a branch or path is decided by the MCP tools.
  * - Headers are allowlisted both ways: the session cookie never leaves Doop, and an upstream
  *   Set-Cookie or Location never reaches the browser.
  */
@@ -47,6 +50,8 @@ const RESPONSE_HEADERS = [
 ]
 const MOUNT_PREFIX = '/api/mounts'
 const METHODS = new Set(['GET', 'HEAD', 'POST'])
+/** POSTs that run a tool on the mount host, which asks for its own token. */
+const TOKEN_ROUTES = new Set(['/compile-check', '/format'])
 
 const MOUNT_IMMUTABLE_CACHE = 'public, max-age=31536000, immutable'
 /** `engine-3f9a1c2b.wasm`, `index.4e5d6f7a8b.js`, or webpack `658820f72b4617efb380.wasm`: a content-hashed asset. */
@@ -102,6 +107,20 @@ function isCompileCheck(method: string, target: string) {
   return method === 'POST' && (path === '/compile-check' || path === '/compile-check/')
 }
 
+/** The decoded path the upstream is asked for, or null when parsing the URL made it another one (`#` cuts off the
+ *  rest): what is checked and what is served must be one path. */
+function servedPath(upstream: URL, base: string, target: string): string | null {
+  const root = new URL(base).pathname.replace(/\/$/, '')
+  const wanted = root + target.split('?')[0] || '/'
+  const served = decodeURIComponent(upstream.pathname)
+  return served === decodeURIComponent(wanted) ? served : null
+}
+
+/** A mount's `source.json` names its branch and source files: the server reads it upstream, no client gets it. */
+function isSourceFile(path: string) {
+  return /\/source\.json(\.br|\.gz)?\/*$/i.test(path)
+}
+
 /** 90s for a compile check (Gradle stays silent while it works), 30s for everything else. */
 function idleTimeout(method: string, target: string) {
   return isCompileCheck(method, target) ? env.MOUNT_COMPILE_TIMEOUT_MS : env.MOUNT_UPSTREAM_TIMEOUT_MS
@@ -121,14 +140,18 @@ mountProxy.use((req, res) => {
   const target = req.originalUrl.startsWith(MOUNT_PREFIX)
     ? upstreamTarget(req.originalUrl.slice(MOUNT_PREFIX.length))
     : null
-  if (target === null) return res.status(400).json({ error: 'invalid mount path' })
-
+  const invalid = () => res.status(400).json({ error: 'invalid mount path' })
+  if (target === null) return invalid()
   const upstream = new URL(base + target)
+  const served = servedPath(upstream, base, target)
+  if (served === null) return invalid()
+  if (isSourceFile(served)) return res.status(404).json({ error: 'not found' })
+
   const send = upstream.protocol === 'https:' ? httpsRequest : httpRequest
   const headers = headersFrom(req.headers, REQUEST_HEADERS)
-  /* the upstream's compile gate wants its own bearer token; only that route gets it, and never the caller's own
+  /* the upstream's compile gate wants its own bearer token; only those routes get it, and never the caller's own
      Authorization (not in REQUEST_HEADERS), so a Doop credential cannot leak upstream and the token cannot leak to a mount */
-  if (env.MOUNT_COMPILE_TOKEN && req.method === 'POST' && target.split('?')[0] === '/compile-check') {
+  if (env.MOUNT_COMPILE_TOKEN && req.method === 'POST' && TOKEN_ROUTES.has(target.split('?')[0]!)) {
     headers.authorization = `Bearer ${env.MOUNT_COMPILE_TOKEN}`
   }
   /* express.json already consumed a JSON body (the stream has ended; body-parser 2 no longer
@@ -166,6 +189,7 @@ mountProxy.use((req, res) => {
       } else if (!upstreamRes.headers['cache-control']) {
         res.set('Cache-Control', 'private')
       }
+      if (requestView(req)) res.set('Cache-Control', 'private, no-store')
       if (req.method === 'HEAD') {
         upstreamRes.resume()
         return res.end()

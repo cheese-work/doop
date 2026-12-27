@@ -81,16 +81,15 @@ function superseded(job: Job): boolean {
 }
 
 /**
- * One job per repository and commit: asking again answers the job there is. A failed one is queued anew, and so is
- * a finished one asked for under another branch or followed by another build of its branch, since the build is
- * published under its branch.
+ * One job per repository, branch and commit, since a build is published under its branch: asking again answers the job
+ * there is. A failed one is queued anew, and so is a finished one followed by another build of its branch.
  */
 export function requestBuild({ repo, branch, sha }: { repo: string; branch: string; sha: string }): BuildJob {
   expire()
-  const key = `${repo.toLowerCase()}@${sha}`
+  /* a branch name holds no space */
+  const key = `${repo.toLowerCase()}@${sha} ${branch}`
   const known = jobs.get(key)
-  if (known && (pending(known) || (known.state === 'ready' && known.branch === branch && !superseded(known))))
-    return jobView(known)
+  if (known && (pending(known) || (known.state === 'ready' && !superseded(known)))) return jobView(known)
   if ([...jobs.values()].filter(pending).length >= MAX_PENDING)
     throw new BuildRefused(429, 'too many builds are waiting; try again when one has finished')
   jobs.delete(key)
@@ -98,6 +97,13 @@ export function requestBuild({ repo, branch, sha }: { repo: string; branch: stri
   const job: Job = { id: nanoid(), repo, branch, sha, state: 'queued', updatedAt: Date.now() }
   jobs.set(key, job)
   return jobView(job)
+}
+
+/** The newest job of one branch, the one whose build its frames show or will. */
+export function latestBuild(repo: string, branch: string): BuildJob | undefined {
+  return buildJobs(repo)
+    .filter((job) => job.branch === branch)
+    .at(-1)
 }
 
 export function buildJobs(repo: string): BuildJob[] {

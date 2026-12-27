@@ -63,6 +63,91 @@ describe.skipIf(!findBrowserPath())('screen navigation overlay', () => {
     if (process.env.SCREEN_NAV_SHOT) await page.screenshot({ path: `${process.env.SCREEN_NAV_SHOT}-rest.png` })
   })
 
+  const zoomTo = (zoom: number) => page.evaluate((z) => window.canvasPageHarness.setViewport(400, 400, z), zoom)
+
+  it('counts the links of a screen too small to read them', async () => {
+    await zoomTo(0.16)
+    await page.waitForSelector('[data-nav-count]')
+    expect(await count('[data-nav-chip]')).toBe(0)
+    expect(await page.$eval('[data-nav-count]', (el) => el.textContent)).toBe('→ 1')
+    /* screen-sized, not frame-sized */
+    expect(await page.$eval('[data-nav-count]', (el) => el.getBoundingClientRect().height)).toBeGreaterThan(14)
+    if (process.env.SCREEN_NAV_SHOT) await page.screenshot({ path: `${process.env.SCREEN_NAV_SHOT}-far.png` })
+  })
+
+  it('keeps counts inside screens narrower than them and off the title below', async () => {
+    const below = screen('mine', 'My space', 0, 1200, { group: 'Browse and create', links: [{ to: 'home' }] })
+    await showCanvasPage(page, [...frames, below])
+    await zoomTo(0.09)
+    await page.waitForFunction(() => document.querySelectorAll('[data-nav-group]').length === 2)
+    await page.waitForSelector('[data-nav-count]')
+    const rects = (selector: string) =>
+      page.$$eval(selector, (els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect))
+    const [counts, titles, screens] = await Promise.all(
+      ['[data-nav-count]', '[data-nav-group]', '[data-frame-surface]'].map(rects),
+    )
+    const meets = (a: DOMRect, b: DOMRect) => a.x < b.right && b.x < a.right && a.y < b.bottom && b.y < a.bottom
+    expect(counts!.filter((c) => titles!.some((t) => meets(c, t)))).toEqual([])
+    const inside = (c: DOMRect) =>
+      screens!.some((s) => c.x >= s.x && c.right <= s.right && c.y >= s.y && c.bottom <= s.bottom)
+    expect(counts!.filter((c) => !inside(c))).toEqual([])
+  })
+
+  it('gives every node a line that shows beside it at the opening zoom', async () => {
+    const asks = (to: string, main: boolean) => ({
+      links: [],
+      choices: [{ question: 'Ready?', options: [{ to, main }] }],
+    })
+    await showCanvasPage(page, [
+      screen('up', 'Up', 0, 0, asks('down', true)),
+      screen('down', 'Down', 0, 1200, asks('up', false)),
+      screen('near', 'Near', 480, 1200, asks('down', true)),
+    ])
+    await zoomTo(0.116)
+    await page.waitForFunction(() => document.querySelectorAll('[data-nav-node]').length === 3)
+    const bare = await page.$$eval('[data-nav-node]', (nodes) => {
+      const lines = [...document.querySelectorAll<SVGGeometryElement>('[data-nav-stem], [data-nav-main] path')]
+      return nodes.filter((node) => {
+        const box = node.getBoundingClientRect()
+        const gap = (p: DOMPoint) =>
+          Math.hypot(Math.max(box.left - p.x, 0, p.x - box.right), Math.max(box.top - p.y, 0, p.y - box.bottom))
+        return !lines.some((line) => {
+          const gaps = Array.from({ length: 41 }, (_, i) =>
+            gap(line.getPointAtLength((line.getTotalLength() * i) / 40).matrixTransform(line.getScreenCTM()!)),
+          )
+          return gaps.includes(0) && Math.max(...gaps) >= 4
+        })
+      }).length
+    })
+    expect(bare).toBe(0)
+  })
+
+  it.each([0.5, 1])('keeps chips clear of a node on a stem inside the same screen at zoom %s', async (zoom) => {
+    const links = ['one', 'two', 'three'].map((label) => ({ to: 'other', label: `Tap the ${label} item` }))
+    await showCanvasPage(page, [
+      screen('busy', 'Busy', 0, 0, { links, choices: [{ question: 'Job failed?', options: [{ to: 'other' }] }] }),
+      screen('other', 'Other', 1200, 0, { links: [] }),
+    ])
+    await zoomTo(zoom)
+    await page.waitForFunction(() => document.querySelectorAll('[data-nav-chip]').length === 3)
+    const covered = await page.evaluate(() => {
+      const node = document.querySelector('[data-nav-node]')!.getBoundingClientRect()
+      return [...document.querySelectorAll('[data-nav-chip]')].filter((chip) => {
+        const c = chip.getBoundingClientRect()
+        return node.x < c.right && c.x < node.right && node.y < c.bottom && c.y < node.bottom
+      }).length
+    })
+    expect(covered).toBe(0)
+  })
+
+  it('keeps a group title readable on a dark page', async () => {
+    await showCanvasPage(page, frames, '', { pages: [{ id: 'c:page1', name: 'Map', background: '#17171b' }] })
+    await page.waitForFunction(() => {
+      const title = document.querySelector('[data-nav-group]')
+      return !!title && getComputedStyle(title).color === 'rgb(255, 255, 255)'
+    })
+  })
+
   it('shows every link of a hovered screen', async () => {
     const box = (await page.$$eval('[data-frame-surface]', (els) =>
       els[1]!.getBoundingClientRect().toJSON(),

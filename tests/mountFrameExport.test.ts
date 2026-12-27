@@ -5,6 +5,7 @@ import {
   copyFrameImageUrl,
   copyFramePng,
   downloadFrameExport,
+  downloadFramesPdf,
   isMountFrame,
   pinFrameReference,
 } from '../src/lib/frameExport'
@@ -14,6 +15,7 @@ import { rasterizeFrame } from '../src/lib/frameRaster'
 import { api } from '../src/lib/api'
 import { useStore } from '../src/lib/store'
 import { wakeMount, wokenMounts } from '../src/lib/mountWake'
+import { canEncodeWebp, reencodePng, WebpTooLargeError } from '../src/lib/imageEncode'
 
 /* the live page answers (or not); the browser's own render and the server must never be asked for a mount */
 vi.mock('../src/lib/neutralMountBridge', async (importOriginal) => ({
@@ -182,6 +184,26 @@ describe('a live mount frame', () => {
     expect(useStore.getState().notice?.text).toMatch(/did not load/)
   })
 
+  it('on iPad says to select the frame instead of waiting for a page that cannot wake (RC-448)', async () => {
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X)', maxTouchPoints: 5 })
+    vi.mocked(requestMountSnapshot).mockResolvedValue(null)
+    useStore.setState({ canvas: { id: 'canvas', name: 'c', frames: [mountFrame] } as never, mountFrames: {} })
+    try {
+      /* real timers: a wake would outlast the test's own timeout */
+      await downloadFrameExport(mountFrame, 'png')
+    } finally {
+      useStore.setState({ canvas: null })
+    }
+    expect(useStore.getState().notice?.text).toMatch(/Hand tool/)
+    expect(wokenMounts().size).toBe(0)
+  })
+
+  it('refuses a PDF holding a live screen before asking the server (RC-448)', async () => {
+    await downloadFramesPdf('canvas', [plainFrame, mountFrame])
+    expect(fetch).not.toHaveBeenCalled()
+    expect(useStore.getState().notice?.text).toMatch(/can’t include live screens/)
+  })
+
   it('is told from a plain one by its declared mount', () => {
     expect(isMountFrame(mountFrame)).toBe(true)
     expect(isMountFrame(plainFrame)).toBe(false)
@@ -266,5 +288,29 @@ describe('a plain frame is unchanged', () => {
     await pinFrameReference(plainFrame)
     expect(pin).toHaveBeenCalledWith('canvas', 'pf')
     expect(requestMountSnapshot).not.toHaveBeenCalled()
+  })
+})
+
+/* a browser without a WebP encoder answers PNG whatever was asked */
+describe('WebP encoding', () => {
+  function browser(side: number) {
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(async () => ({ width: side, height: 10, close: () => {} })),
+    )
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,AA==')
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: () => {} } as never)
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done) => done(png()))
+  }
+
+  it('is off, and never saves a PNG under a WebP name (RC-448)', async () => {
+    browser(10)
+    expect(canEncodeWebp()).toBe(false)
+    await expect(reencodePng(png(), 'image/webp', 0.9)).rejects.toThrow('encode failed')
+  })
+
+  it('tells a side over the format limit from a missing encoder (RC-448)', async () => {
+    browser(16_384)
+    await expect(reencodePng(png(), 'image/webp', 0.9)).rejects.toBeInstanceOf(WebpTooLargeError)
   })
 })

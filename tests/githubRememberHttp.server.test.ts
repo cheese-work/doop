@@ -10,6 +10,10 @@ import { Client, startServer, type Server } from './harness.ts'
 /** What the fake GitHub currently lets the user see, and the tokens it has issued. */
 const hub = { repos: ['me/site'], grants: [] as string[], live: '', issued: 0 }
 
+let pauseRefresh: (() => void) | undefined
+let releaseRefresh: (() => void) | undefined
+let discovery: 'ok' | 'empty' | 'error' = 'ok'
+
 let github: HttpServer
 let server: Server
 let env: Record<string, string>
@@ -36,10 +40,20 @@ beforeAll(async () => {
         hub.grants.push(grant_type ?? 'code')
         if (grant_type === 'refresh_token' && refresh_token !== `ghr_${hub.issued}`)
           return send(200, { error: 'bad_refresh_token' })
+        if (grant_type === 'refresh_token' && pauseRefresh) {
+          const value = tokens()
+          releaseRefresh = () => send(200, value)
+          pauseRefresh()
+          pauseRefresh = undefined
+          return
+        }
         return send(200, tokens())
       }
       if (req.headers.authorization !== `Bearer ${hub.live}`) return send(401, {})
-      if (path === '/user/installations') return send(200, { installations: [{ id: 301 }] })
+      if (path === '/user/installations') {
+        if (discovery === 'error') return send(503, {})
+        return send(200, { installations: discovery === 'empty' ? [] : [{ id: 301 }] })
+      }
       if (path === '/user/installations/301/repositories')
         return send(200, { repositories: hub.repos.map((full_name) => ({ full_name, private: true })) })
       send(404, {})
@@ -136,6 +150,57 @@ describe('remembered GitHub sign-in', () => {
     const res = await other.post(`/api/canvases/${await canvas(owner)}/github/app/resume`)
     expect([403, 404]).toContain(res.status)
     expect(await res.json()).not.toHaveProperty('pass')
+  })
+
+  it('does not resurrect a disconnected login when a pending refresh finishes', async () => {
+    const id = await canvas(owner)
+    await connect(owner, id)
+    const paused = new Promise<void>((resolve) => {
+      pauseRefresh = resolve
+    })
+    const pending = resume(owner, id)
+    await paused
+    try {
+      expect((await owner.delete('/api/github/app/login')).status).toBe(200)
+      expect(await resume(owner, id)).toBeNull()
+    } finally {
+      releaseRefresh!()
+    }
+    expect(await pending).toBeNull()
+    expect(await resume(owner, id)).toBeNull()
+  })
+
+  it('does not overwrite a reconnected login with an older refresh', async () => {
+    const id = await canvas(owner)
+    await connect(owner, id)
+    const paused = new Promise<void>((resolve) => {
+      pauseRefresh = resolve
+    })
+    const pending = resume(owner, id)
+    await paused
+    try {
+      await owner.delete('/api/github/app/login')
+      await connect(owner, id)
+    } finally {
+      releaseRefresh!()
+    }
+    expect(await pending).toBeNull()
+    expect(await resume(owner, id)).not.toBeNull()
+  })
+
+  it.each(['empty', 'error'] as const)('reports a stored login when discovery is %s', async (mode) => {
+    const id = await canvas(owner)
+    await connect(owner, id)
+    discovery = mode
+    try {
+      const response = await owner.post('/api/canvases/' + id + '/github/app/resume')
+      expect(await response.json()).toEqual({ pass: null, remembered: true })
+      await owner.delete('/api/github/app/login')
+      const disconnected = await owner.post('/api/canvases/' + id + '/github/app/resume')
+      expect(await disconnected.json()).toEqual({ pass: null, remembered: false })
+    } finally {
+      discovery = 'ok'
+    }
   })
 
   it('forgets the sign-in on Disconnect GitHub', async () => {

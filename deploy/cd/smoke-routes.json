@@ -1198,6 +1198,18 @@
         }
       ],
       "noWrite": "the canvas page shell is read-only; there is nothing to write"
+    },
+    {
+      "group": "/canvas-view",
+      "calls": [
+        {
+          "kind": "read",
+          "method": "GET",
+          "path": "/canvas-view",
+          "auth": false
+        }
+      ],
+      "noWrite": "Ticket redemption requires a one-use MCP credential capability and an explicit browser click; server integration tests cover it."
     }
   ]
 }

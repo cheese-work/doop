@@ -5,6 +5,7 @@ import {
   downloadFrameExport,
   downloadFrameHtml,
   downloadFramesPdf,
+  isMountFrame,
   type ElementTarget,
   type FrameExportFormat,
 } from '../lib/frameExport'
@@ -115,7 +116,7 @@ export function FrameExportModal({
           trailing={downloadMark}
           onClick={() => download('svg')}
         />
-        {!element && (
+        {!element && !isMountFrame(frame) && (
           <ChoiceRow
             icon={<AppIcon brand="pdf" />}
             title={t('panels.exportDownloadPdf')}

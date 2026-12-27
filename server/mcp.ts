@@ -1,12 +1,19 @@
 import { reportError } from './errorReports.ts'
+import { mintView } from './canvasView.ts'
+import { readMountPicture } from './mountPicture.ts'
+import { detectMountUrl as pictureMountUrl } from '../shared/mountApps.ts'
 import { env } from './env.ts'
+import { linkOrigin } from './links.ts'
 import { resolveAgentBrand } from '../shared/agentBrand.ts'
 import { agentKeyOf, isAgentsTask } from '../shared/agentIdentity.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
 import { SourceRefSchema } from '../shared/comments.ts'
 import { DEFAULT_COMPILE_TOOL_NAME, extraCompileToolNames, registerMountCompileTool } from './mountCompile.ts'
+import { registerMountFormatTool } from './mountFormat.ts'
 import { registerMountSwitchTool } from './mountSwitchTool.ts'
 import { mountNames, otherMountBranch } from '../shared/mountSwitch.ts'
+import { frameSource, withPageSources, withRepositories } from './mountSource.ts'
+import { mountCopyWarning } from './mountCopy.ts'
 import { fetchMountedApps, MOUNT_FRAME_DEFAULT_SIZE, mountFrameFromInput, verifyMountPublished } from './mountFrames.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { createHash } from 'node:crypto'
@@ -409,6 +416,7 @@ export function buildMcpServer(
   ownerId?: string,
   clientName?: string,
   multicaTaskId?: string,
+  viewBearer?: string,
 ): McpServer {
   const actorFrom = (agent_name?: string) => {
     const actor = actions.resolveActor({
@@ -440,6 +448,10 @@ export function buildMcpServer(
   const knownRole = (canvasId: string) => roles.get(canvasId) ?? null
   const canvasFor = async (canvasId: string, need: CanvasRole) =>
     roleAllows(await roleOn(canvasId), need) ? store.getCanvas(canvasId) : undefined
+  const withCopyWarning = async <T extends ToolContent>(result: T, frame: Frame): Promise<T> => {
+    const warning = await mountCopyWarning(ownerId, frame)
+    return warning ? withNotesFirst(result, [warning]) : result
+  }
   const frameFor = async (frameId: string, need: CanvasRole) => {
     const f = store.getFrame(frameId)
     return f && (await canvasFor(f.canvasId, need)) ? store.getFrame(frameId) : undefined
@@ -565,6 +577,10 @@ export function buildMcpServer(
       const actor = actorFrom(args.agent_name)
       const outcome = await handler.run(args, { canvas, actor, userId: ownerId, surface: 'mcp' })
       if (!outcome.ok) return err(outcome.error)
+      if (typeof outcome.data !== 'string' && typeof outcome.data.png === 'string') {
+        const { png, ...data } = outcome.data
+        return { content: [...text(data).content, { type: 'image' as const, data: png, mimeType: 'image/png' }] }
+      }
       return handler.access === 'view'
         ? await withFeedbackNotice(text(outcome.data), canvas.id, args.agent_name ? actor : undefined)
         : await withFeedback(text(outcome.data), canvas.id, actor)
@@ -580,6 +596,33 @@ export function buildMcpServer(
     embedsCard ? previewToolMeta(invoking, invoked) : undefined
   const withPreview = <T extends { content: unknown[] }>(result: T, canvasId: string, frames: Frame[]) =>
     embedsCard ? attachPreview(result, canvasId, frames) : result
+
+  server.registerTool(
+    'open_canvas_view',
+    {
+      title: 'Open a read-only canvas in your browser',
+      description:
+        'Return a single-use link valid for 60 seconds. Open it in your own fresh browser context at 1600x1000 and click Open canvas. Wait for the canvas and mounted screens to finish drawing before taking a screenshot. The view lasts ten minutes, is silent, read-only and limited to this canvas. Never log or share the link, fragment or cookie. Credential revocation/expiry ends the view; request a new link after OAuth refresh.',
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      inputSchema: { canvas_id: z.string() },
+    },
+    async ({ canvas_id }) => {
+      if (!ownerId || !viewBearer || !canvasFor(canvas_id, 'view')) return noCanvas(canvas_id)
+      return text(await mintView(ownerId, canvas_id, viewBearer))
+    },
+  )
+
+  server.registerTool(
+    'compose_screen',
+    {
+      title: 'Read or edit a live Compose screen',
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+      description:
+        'Read a real Compose screen source, editable nodes and picture from an open editor browser. Pass file_path, content and base_sha256 from the read to apply literal edits live; undo uses the returned inverse edit. Preview only: Git unchanged. Structural edits need a build. Never create an HTML copy.',
+      inputSchema: { canvas_id: z.string(), ...TOOL_SHAPES.compose_screen, agent_name: agentName },
+    },
+    sharedHandler('compose_screen'),
+  )
 
   server.registerTool(
     'get_guide',
@@ -796,7 +839,7 @@ export function buildMcpServer(
       title: 'Get a canvas and its frames',
       _meta: previewMeta('Reading the canvas…', 'Canvas loaded'),
       description:
-        "Get a canvas: its name, its pages (id, name, prototype start frame) and its frames with pageId, position, size, approvalStatus and human approval attribution (not the HTML — use get_frame for that). Pass page_id to see one page's frames only; filter approval_status to ready_for_dev to find screens approved for implementation. Use this to see the current layout before adding or editing frames. Pass your agent_name so the result can tell you when human feedback is waiting (claim it with get_feedback).",
+        "Get a canvas: its name, its pages (id, name, prototype start frame) and its frames with pageId, position, size, approvalStatus and human approval attribution (not the HTML — use get_frame for that). Pass page_id to see one page's frames only; filter approval_status to ready_for_dev to find screens approved for implementation. Use this to see the current layout before adding or editing frames. A page that shows mounted app screens has a `source` list: the repository, branch and commit behind them (get_guide imported-frames). Pass your agent_name so the result can tell you when human feedback is waiting (claim it with get_feedback).",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -810,8 +853,9 @@ export function buildMcpServer(
       const overview = await canvasOverview(c, { page_id, approval_status }, 'mcp')
       if (!overview.ok) return err(overview.error)
       arrive(canvas_id, agent_name)
+      const data = { ...overview.data, pages: await withPageSources(ownerId, c, canvasPages(c)) }
       return withPreview(
-        await withFeedbackNotice(text(overview.data), canvas_id, agent_name ? actorFrom(agent_name) : undefined),
+        await withFeedbackNotice(text(data), canvas_id, agent_name ? actorFrom(agent_name) : undefined),
         canvas_id,
         overview.shown,
       )
@@ -1852,7 +1896,7 @@ export function buildMcpServer(
             }
           : {}),
       }
-      const result = withFitNote(
+      const written = withFitNote(
         withComponentNotes(
           withEscapeNote(
             frame.html.length > 0
@@ -1867,6 +1911,7 @@ export function buildMcpServer(
         ),
         fit,
       )
+      const result = await withCopyWarning(written, frame)
       return withGuidelinesNudge(
         await withStatusNudge(
           await withFeedback(result, canvas_id, actorFrom(agent_name)),
@@ -1884,7 +1929,7 @@ export function buildMcpServer(
     {
       title: 'Get a frame and its HTML',
       description:
-        'Get a frame including its HTML. Component instances come back as <doop-use> (see the Components section of the guide), and `instances` lists each with its id, props and overridden parts. Write them back the same way.',
+        'Get a frame including its HTML. Component instances come back as <doop-use> (see the Components section of the guide), and `instances` lists each with its id, props and overridden parts. Write them back the same way. A mounted app screen also has `source`: repository, branch, commit, screen, file and line (get_guide imported-frames).',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         frame_id: z.string(),
@@ -1901,9 +1946,11 @@ export function buildMcpServer(
       arrive(f.canvasId, agent_name)
       const images = (await imagesForFrames([f.id])).get(f.id)
       const instances = f.html.includes(DOOP_ATTR.instance) ? instancesIn(f) : []
+      const source = await frameSource(ownerId, f)
       return await withFeedbackNotice(
         text({
           ...frameSummary(f, images),
+          ...(source && { source }),
           /* the full form is the document as rendered: the canvas's component stylesheets
              and token values composed in (server/frameCompose.ts) */
           html: expand_components ? composedHtml(f.canvasId, f.html) : compactFrameHtml(f),
@@ -1979,27 +2026,24 @@ export function buildMcpServer(
       if (!written) return noFrame(frame_id)
       const fit = fit_to_content ? await fitWrittenFrame(written, fit_to_content, actorFrom(agent_name)) : undefined
       const frame = fit?.frame ?? written
+      const noted = await withCopyWarning(
+        withFitNote(
+          withComponentNotes(
+            withEscapeNote(
+              textWithNudge({ ok: true, frame: frameSummary(frame), ...(versionId && { versionId }) }, REVIEW_NUDGE),
+              html,
+            ),
+            frame,
+            { review: true },
+          ),
+          fit,
+        ),
+        frame,
+      )
       return withPreview(
         withGuidelinesNudge(
           await withStatusNudge(
-            await withFeedback(
-              withFitNote(
-                withComponentNotes(
-                  withEscapeNote(
-                    textWithNudge(
-                      { ok: true, frame: frameSummary(frame), ...(versionId && { versionId }) },
-                      REVIEW_NUDGE,
-                    ),
-                    html,
-                  ),
-                  frame,
-                  { review: true },
-                ),
-                fit,
-              ),
-              frame.canvasId,
-              actorFrom(agent_name),
-            ),
+            await withFeedback(noted, frame.canvasId, actorFrom(agent_name)),
             frame.canvasId,
             actorFrom(agent_name),
           ),
@@ -2017,7 +2061,7 @@ export function buildMcpServer(
     {
       title: 'Export frame as image or PDF',
       description:
-        "Export the frame's CURRENT design. PNG/JPG return public URLs for publishing it elsewhere (CMS media library, social post, og:image; the URL re-renders when the frame changes) at `scale` (default 2x; 1, 3 or 4 for other sizes). PDF returns the file itself (an embedded application/pdf resource): vector, text selectable, one page per frame sized to the frame; pass frame_ids to put several frames of the same canvas into one multi-page PDF (pages in the order given: frame_id first, then frame_ids as listed).",
+        "Export the frame's CURRENT design. PNG/JPG return image and download URLs at `scale` (default 2x; 1, 3 or 4 for other sizes); the URL re-renders when the frame changes. Open the URLs in a browser; instances behind Access require Access sign-in. To download from a script, request the same path on the Doop host you connected to. To publish elsewhere (CMS media library, social post, og:image), download the image and upload the bytes to the target platform. PDF returns the file itself (an embedded application/pdf resource): vector, text selectable, one page per frame sized to the frame; pass frame_ids to put several frames of the same canvas into one multi-page PDF (pages in the order given: frame_id first, then frame_ids as listed).",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         frame_id: z.string(),
@@ -2055,12 +2099,12 @@ export function buildMcpServer(
       const density = fullFrameRenderScale(f, requested)
       const pixels = exportPixelSize({ width: Math.round(f.width), height: Math.round(f.height) }, density)
       return text({
-        image_url: `${env.BETTER_AUTH_URL}/i/${frame_id}.${ext}?scale=${requested}${q}`,
-        download_url: `${env.BETTER_AUTH_URL}/i/${frame_id}.${ext}?scale=${requested}${q}&download`,
+        image_url: `${linkOrigin()}/i/${frame_id}.${ext}?scale=${requested}${q}`,
+        download_url: `${linkOrigin()}/i/${frame_id}.${ext}?scale=${requested}${q}&download`,
         scale: density,
         width: pixels.width,
         height: pixels.height,
-        note: 'Public URL, no auth needed. To publish: fetch the URL and upload the bytes to the target platform (e.g. WordPress POST /wp/v2/media), or hotlink it directly — it always shows the current design.',
+        note: 'Open the URLs in a browser; instances behind Access require Access sign-in. To download from a script, request the same path on the Doop host you connected to. To publish, download the image and upload the bytes to the target platform (e.g. WordPress POST /wp/v2/media). The URL re-renders when the frame changes.',
       })
     },
   )
@@ -2070,7 +2114,7 @@ export function buildMcpServer(
     {
       title: 'Export one layer of a frame as an image',
       description:
-        "Export ONE element (layer) of a frame as a PNG or JPG: the frame's CURRENT design rendered whole, then cut to that element's box, so inherited styles and whatever paints behind it are in the picture (as Figma exports a layer). Returns public URLs that re-render when the frame changes. Name the element by element_id (its data-doop-id attribute, as get_frame shows it) or, when it has none, by selector (any CSS selector; the first match is used). For the whole frame use export_frame.",
+        "Export ONE element (layer) of a frame as a PNG or JPG: the frame's CURRENT design rendered whole, then cut to that element's box, so inherited styles and whatever paints behind it are in the picture (as Figma exports a layer). Returns image and download URLs that re-render when the frame changes. Open the URLs in a browser; instances behind Access require Access sign-in. To download from a script, request the same path on the Doop host you connected to. To publish, download the image and upload the bytes to the target platform. Name the element by element_id (its data-doop-id attribute, as get_frame shows it) or, when it has none, by selector (any CSS selector; the first match is used). For the whole frame use export_frame.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         ...TOOL_SHAPES.export_layer,
@@ -2381,6 +2425,7 @@ export function buildMcpServer(
   /* the gate under its neutral name, and under any name the deployment configures for an integration's skills */
   for (const name of [DEFAULT_COMPILE_TOOL_NAME, ...extraCompileToolNames(env.MOUNT_COMPILE_TOOL_NAMES)])
     registerMountCompileTool(server, { err, text }, { name })
+  registerMountFormatTool(server, { err, text })
 
   registerMountSwitchTool(server, {
     err,
@@ -2396,7 +2441,7 @@ export function buildMcpServer(
     {
       title: 'List mounted apps',
       description:
-        "List the app branches published on this server's mount host, as { app, branch, mountUrl, updatedAt, screens }, where screens are the screen names registered in that build (pass one as `screen` to upsert_mount_frame; [] when the host did not say). Pass a mountUrl to upsert_mount_frame to put that screen on a canvas. Fails closed: with no mount host configured (MOUNT_UPSTREAM_URL), or one that cannot be reached, this is an error, not an empty list.",
+        "List the app branches published on this server's mount host, as { app, branch, mountUrl, updatedAt, screens, repository, branchName }: branch is the mount's folder, repository and branchName are the GitHub repository and real branch behind it (unknown when this account has no connected repository holding the built commit), where screens are the screen names registered in that build (pass one as `screen` to upsert_mount_frame; [] when the host did not say). Pass a mountUrl to upsert_mount_frame to put that screen on a canvas. Fails closed: with no mount host configured (MOUNT_UPSTREAM_URL), or one that cannot be reached, this is an error, not an empty list.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
       inputSchema: {},
     },
@@ -2408,7 +2453,7 @@ export function buildMcpServer(
       if (result.kind === 'unavailable') return err(result.message)
       return text({
         ok: true,
-        apps: result.apps,
+        apps: await withRepositories(ownerId, result.apps),
         ...(result.apps.length === 0
           ? { note: 'Nothing is published on the mount host yet: push a design branch and wait for it to build.' }
           : {}),
@@ -2891,7 +2936,11 @@ export function buildMcpServer(
       const f = { ...live }
       const stamp = stampRender(renderStamp(f), f)
       try {
-        const png = await renderFrame(f, scale ?? 1)
+        const picture = pictureMountUrl(f.html) ? await readMountPicture(f).catch(() => null) : null
+        const pictureNote = picture
+          ? ` Browser capture: build ${picture.buildId}, commit ${picture.commit}, captured ${picture.capturedAt}.${picture.newerBuild ? ' A newer build exists; open the canvas as an editor to refresh.' : ''}`
+          : ''
+        const png = picture ? Buffer.from(picture.png, 'base64') : await renderFrame(f, scale ?? 1)
         /* the ChatGPT card loads this exact image next — serve it from cache */
         primeImage(f, scale ?? 1, png, stamp)
         return withPreview(
@@ -2901,7 +2950,9 @@ export function buildMcpServer(
                 { type: 'image' as const, data: png.toString('base64'), mimeType: 'image/png' },
                 {
                   type: 'text' as const,
-                  text: `Screenshot of “${f.name}” (${f.width}×${f.height}@${scale ?? 1}x, html ${f.html.length} bytes)${croppedNote(f, scale ?? 1)}`,
+                  text: picture
+                    ? `Screenshot of “${f.name}”.${pictureNote}`
+                    : `Screenshot of “${f.name}” (${f.width}×${f.height}@${scale ?? 1}x, html ${f.html.length} bytes)${croppedNote(f, scale ?? 1)}${pictureNote}`,
                 },
               ],
             },
@@ -3009,6 +3060,7 @@ export function buildMcpServer(
           : text({ ok: true, streaming: true, ...written }),
         streamChunkNotes(frame, { start, done }),
       )
+      if (start || done) await withCopyWarning(result, frame)
       /* nudge only on the first chunk — mid-stream results should stay lean.
          The escape check rides along: the opening chunk decides the stream. */
       const nudged = start
@@ -3096,16 +3148,16 @@ export function buildMcpServer(
         }
         frame = edited.frame
       }
+      const result = await withCopyWarning(
+        withComponentNotes(
+          textWithNudge({ ok: true, frame: frameSummary(frame), ...(versionId && { versionId }) }, REVIEW_NUDGE),
+          frame,
+        ),
+        frame,
+      )
       return withPreview(
         await withStatusNudge(
-          await withFeedback(
-            withComponentNotes(
-              textWithNudge({ ok: true, frame: frameSummary(frame), ...(versionId && { versionId }) }, REVIEW_NUDGE),
-              frame,
-            ),
-            frame.canvasId,
-            actorFrom(agent_name),
-          ),
+          await withFeedback(result, frame.canvasId, actorFrom(agent_name)),
           frame.canvasId,
           actorFrom(agent_name),
         ),
@@ -3643,7 +3695,7 @@ export async function handleMcpRequest(req: Request, res: Response) {
   const multicaTaskId = parseMulticaTaskId(req.headers[MULTICA_TASK_HEADER])
   /* the header is the client's word: ask Multica now, so the synchronous store can judge the task */
   if (multicaTaskId) await warmTaskIdentity(multicaTaskId)
-  const server = buildMcpServer(owner, session?.userId ?? undefined, clientName, multicaTaskId)
+  const server = buildMcpServer(owner, session?.userId ?? undefined, clientName, multicaTaskId, bearer)
   /* Stateless, and plain JSON rather than an SSE stream per response: no
      tool here sends notifications mid-call, so a stream carries nothing a
      JSON body does not, and JSON is what every client — including ChatGPT's

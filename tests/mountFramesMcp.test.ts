@@ -161,6 +161,8 @@ describe('list_mounted_apps', () => {
             mountUrl: MOUNT,
             updatedAt: '2026-12-15T01:00:00Z',
             screens: ['Cart', 'ShortDrama'],
+            repository: 'unknown',
+            branchName: 'unknown',
           },
           {
             app: 'shop',
@@ -169,6 +171,8 @@ describe('list_mounted_apps', () => {
             updatedAt: null,
             screens: ['Home'],
             sha: 'abc123',
+            repository: 'unknown',
+            branchName: 'unknown',
           },
         ],
       })
@@ -761,6 +765,22 @@ describe('switch_mount_branch (RC-619)', () => {
       const r = await call(client, 'switch_mount_branch', { canvas_id: 'nope', app: 'shop', branch: 'next' })
       expect(r.isError).toBe(true)
       expect(hits).toEqual([])
+    } finally {
+      await close()
+    }
+  })
+})
+
+describe('compose_screen shared MCP route', () => {
+  it('is available with resident parity and refuses inaccessible and non-Compose frames', async () => {
+    const { client, close } = await connect()
+    try {
+      expect((await client.listTools()).tools.some((t) => t.name === 'compose_screen')).toBe(true)
+      const r = await call(client, 'compose_screen', { canvas_id: 'c1', frame_id: 'missing' })
+      expect(r.isError).toBe(true)
+      expect(r.raw).toContain('Frame not found')
+      const no = await call(client, 'compose_screen', { canvas_id: 'other', frame_id: 'missing' })
+      expect(no.isError).toBe(true)
     } finally {
       await close()
     }
