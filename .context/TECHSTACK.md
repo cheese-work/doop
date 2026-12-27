@@ -107,8 +107,10 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   and `base_sha256` applies literal changes and returns an inverse edit. A signed-in editor browser must have
   the page open. Requests and replies are bound to its socket; viewers receive accepted previews and replay
   them only onto their original source SHA when the mount opens. A confirmed Apply keeps its inverse edit and
-  attribution if capture fails (`applied: true`, `captureError`, no PNG). Previews are bounded to the last source per frame (100 frames), URL and build,
-  and end on server restart; Git is unchanged. Structural changes need a build. Tests: `composeAgent*.test.ts`.
+  attribution if capture fails (`applied: true`, `captureError`, no PNG). Previews retain ordered, SHA-guarded history per frame, URL and build. A bounded LRU cache reclaims
+  least-recently-edited frames (100 frames, 1,000 commands, 8M source characters); a hot frame checkpoints each file
+  from its original SHA to its latest content under pressure. Deleted-frame and old-build histories are discarded.
+  Evicted previews and all previews on server restart are lost; Git is unchanged. Structural changes need a build. Tests: `composeAgent*.test.ts`.
 - Mount source live apply (RC-436, `src/lib/mountLiveApply.ts`): typing in the Code tab sends `host:applySource` 150 ms after
   the last key, one at a time (each carries the last answer's sha), and waits out IME composition. A refused text is not
   resent against the same sha (last 5 kept), and its reason shows only once typing pauses. Read-only sources are never

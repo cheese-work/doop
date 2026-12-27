@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, expect, it } from 'vitest'
+import { composePreviews, retainComposePreview } from '../server/composeAgent'
 import { syncComposePreview } from '../src/lib/composeAgent'
 import {
   applyMountMessage,
@@ -110,4 +111,21 @@ it('preserves a newer human edit on reload while restoring accepted edits in a s
   await syncComposePreview(commands.at(-1)!)
   expect(files).toEqual({ 'Home.kt': 'human-newer', 'Other.kt': 'other' })
   expect(applied).toEqual(['Other.kt:other'])
+})
+
+it('canvas B can reclaim cold canvas A frames while A recent edits still replay through the mount', async () => {
+  try {
+    for (let i = 0; i < 99; i++) retainComposePreview({ frameId: 'cold-A-' + i, url, content: 'cold' })
+    const commands = history()
+    for (const c of commands) retainComposePreview(c)
+    retainComposePreview({ frameId: 'canvas-B', url, content: 'accepted' })
+    expect(composePreviews.size).toBe(100)
+    expect(composePreviews.has('cold-A-0')).toBe(false)
+    expect(composePreviews.get('canvas-B')?.[0]?.content).toBe('accepted')
+    await Promise.all(composePreviews.get(frameId)!.map(syncComposePreview))
+    expect(applied).toEqual(['Home.kt:first', 'Home.kt:second', 'Other.kt:other', 'Home.kt:first'])
+    expect(files).toEqual({ 'Home.kt': 'first', 'Other.kt': 'other' })
+  } finally {
+    composePreviews.clear()
+  }
 })

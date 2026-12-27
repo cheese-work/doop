@@ -45,8 +45,8 @@ describe.skipIf(!findBrowserPath())('agent Compose transport in Chromium', () =>
       })
     }, mountMarkerHtml(url))
     await page.waitForSelector('[data-testid="neutral-extension-mount"]')
-    await page.waitForFunction(
-      () => (window as unknown as { mountHarness: { readBuild: () => unknown[] } }).mountHarness.readBuild().length > 0,
+    await page.waitForFunction(() =>
+      (window as unknown as { mountHarness: { ready: () => boolean } }).mountHarness.ready(),
     )
     const run = (command: ComposeCommand) =>
       page.evaluate(async (command) => {
@@ -121,13 +121,12 @@ describe.skipIf(!findBrowserPath())('agent Compose transport in Chromium', () =>
         updatedBy: 'u',
       })
     }, mountMarkerHtml(url))
-    await page.waitForFunction(
-      () =>
-        (
-          window as unknown as {
-            mountHarness: { readBuild: () => unknown[] }
-          }
-        ).mountHarness.readBuild().length > 0,
+    await page.waitForFunction(() =>
+      (
+        window as unknown as {
+          mountHarness: { ready: () => boolean }
+        }
+      ).mountHarness.ready(),
     )
     await sync([previews.at(-1)!]) // drain the queued readiness replay
     expect((await run({ frameId: 'f', url })).source.content).toBe(contents[2])

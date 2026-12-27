@@ -541,7 +541,10 @@ function broadcast(canvasId: string, msg: ServerMessage, excludeClientId?: strin
   }
   if (msg.type === 'tokens') restyleForLegacy(canvasId, { tokens: true }, msg.actor)
   if (msg.type === 'component') restyleForLegacy(canvasId, { componentId: msg.id }, msg.actor)
-  if (msg.type === 'frame:deleted') for (const c of room(canvasId)) c.sent.delete(msg.frameId)
+  if (msg.type === 'frame:deleted') {
+    composePreviews.delete(msg.frameId)
+    for (const c of room(canvasId)) c.sent.delete(msg.frameId)
+  }
 }
 
 /** A frame's composed document for connections that cannot compose. Mid-stream or

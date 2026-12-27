@@ -41,6 +41,7 @@
           dropParkedMountPages()
         },
         readBuild: () => [...mountBuildsRead.values()],
+        ready: () => useStore.getState().mountFrames.f?.ready === true,
         focus: () => useStore.setState({ selectedId: 'f', selectedIds: ['f'] }),
         pan: (x) => useStore.getState().setViewport({ x, y: 0, zoom: 1 }),
         capture: () => captureMountSnapshot('f'),
