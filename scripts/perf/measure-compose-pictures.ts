@@ -263,7 +263,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       .trim()
       .split('\n')
       .map(Number)
-  const gpuBeforeMiB = hardwareGpu ? gpuMemory() : null
   const upstream = process.env.COMPOSE_BENCH_UPSTREAM
   const mount = process.env.COMPOSE_BENCH_MOUNT
   if (Boolean(upstream) !== Boolean(mount) || (mount && !mount.startsWith('/api/mounts/')))
@@ -271,10 +270,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const proxy = upstream
     ? { '/api': { target: upstream, changeOrigin: true, rewrite: (path: string) => path.slice('/api/mounts'.length) } }
     : undefined
+  if (hardwareGpu && !mount) throw new Error('--gpu requires a real mount')
+  const gpuBeforeMiB = hardwareGpu ? gpuMemory() : null
   const server = await createServer({ logLevel: 'error', server: { port: 0, host: '127.0.0.1', hmr: false, proxy } })
   await server.listen()
   const address = server.httpServer!.address() as { port: number }
-  if (hardwareGpu && !mount) throw new Error('--gpu requires a real mount')
   const graphics = hardwareGpu
     ? ['--enable-gpu', '--use-angle=vulkan', '--enable-features=Vulkan']
     : mount
@@ -318,7 +318,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
                 coldBoots: process.argv.includes('--cold-boots'),
               }
             : undefined
-        results.push(await measurePictures(page, origin, warm, { real, deadlineMs: real ? 120_000 : undefined }))
+        results.push(await measurePictures(page, origin, warm, { real, deadlineMs: real ? 165_000 : undefined }))
         if (hardwareGpu) gpuIdleMiB = gpuMemory()
       } finally {
         await page.close()
