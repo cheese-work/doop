@@ -131,7 +131,7 @@ export function useMountServerSnapshot(frameId: string, mountUrl: string | null)
   useEffect(() => {
     if (!staticUrl || staticBackdropProbe.get(staticUrl) === 'missing') return
     const take = () => {
-      if (!getMountSnapshotUrl(frameId)) setMountSnapshot(frameId, staticUrl)
+      if (!getMountSnapshotUrl(frameId, true)) setMountSnapshot(frameId, staticUrl)
     }
     if (staticBackdropProbe.get(staticUrl) === 'ok') return take()
     let alive = true

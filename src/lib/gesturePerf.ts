@@ -80,19 +80,11 @@ export function createGesturePerf(deps: GesturePerfDeps) {
     lastFrame: number | null
     touched: Set<Row>
     overflowed: boolean
-    frames: number
-    durationMs: number
-    stalls: number
+    sample: { frames: number; durationMs: number; stalls: number }
   } | null = null
   const end = () => {
-    if (active?.frames)
-      deps.report?.(active.kind, {
-        frames: active.frames,
-        durationMs: active.durationMs,
-        stalls: active.stalls,
-        visible: active.visible,
-        live: active.live,
-      })
+    if (active?.sample.frames)
+      deps.report?.(active.kind, { ...active.sample, visible: active.visible, live: active.live })
     if (active?.overflowed) overflow++
     active = null
   }
@@ -117,9 +109,9 @@ export function createGesturePerf(deps: GesturePerfDeps) {
     if (!a) return
     if (a.lastFrame !== null) {
       const ms = now - a.lastFrame
-      a.frames++
-      a.durationMs += ms
-      if (ms > STALL_MS) a.stalls++
+      a.sample.frames++
+      a.sample.durationMs += ms
+      if (ms > STALL_MS) a.sample.stalls++
       const r = row(a.zoom)
       if (!r) a.overflowed = true
       else {
@@ -155,9 +147,7 @@ export function createGesturePerf(deps: GesturePerfDeps) {
           lastFrame: null,
           touched: new Set(),
           overflowed: false,
-          frames: 0,
-          durationMs: 0,
-          stalls: 0,
+          sample: { frames: 0, durationMs: 0, stalls: 0 },
         }
         schedule()
       }

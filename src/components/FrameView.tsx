@@ -430,6 +430,14 @@ interface HoverHit {
    frames, which no write path may carry anywhere */
 const ephemeralFrames = new Set<string>()
 
+function MountPictureProgress() {
+  const progress = useSyncExternalStore(subscribeMountSnapshots, () => {
+    const frames = (currentPageCanvas()?.frames ?? []).filter((f) => !f.hidden && detectMountUrl(f.html))
+    return `${frames.filter((f) => getMountSnapshotUrl(f.id)).length}/${frames.length}`
+  })
+  return <span className="[transform:scale(calc(1/var(--zoom,1)))]">{progress}</span>
+}
+
 export const FrameView = memo(function FrameView({
   frame,
   stack,
@@ -583,12 +591,12 @@ export const FrameView = memo(function FrameView({
   /* eight Wasm mounts must not all boot at once: a frame renders its iframe when it has a boot slot */
   const mountSlot = useMountBootSlot(frame, !!mountUrl && keepMount, selected, hidden)
   /* RC-290: the frame's picture (its last snapshot, else the server's) stands in while it holds no iframe and covers a
-     booting page until it says ready; a build or a Refresh makes it the old page's, and it goes */
+     booting page until it says ready; old pictures stay visible while the current build is captured */
   const snapshotUrl = useSyncExternalStore(subscribeMountSnapshots, () => getMountSnapshotUrl(frame.id))
   const outdated = useSyncExternalStore(subscribeMountSnapshots, () => mountPictureOutdated(frame.id))
   const marked = useSyncExternalStore(subscribeMountSnapshots, () => mountMissing(frame.id))
   const missing = mountUrl ? marked : null
-  useMountServerSnapshot(frame.id, snapshotUrl ? null : mountUrl)
+  useMountServerSnapshot(frame.id, snapshotUrl && !outdated ? null : mountUrl)
   /* a picture of the page once it is up, and again when it is let go (deselected, or out of Hand), so a culled frame
      shows the page as it was last seen */
   const mountReady = useStore((s) => s.mountFrames[frame.id]?.ready ?? false)
@@ -3128,7 +3136,7 @@ export const FrameView = memo(function FrameView({
                     slot, and over a booting page until it has painted. One element, kept (hidden) under a live page,
                     so a frame that boots or is culled shows a picture already decoded, never a flash (RC-290). */}
                 {snapshotUrl && outdated && (
-                  <Badge role="status" className={cn('pointer-events-none absolute left-2 top-2 z-[6]', COUNTER_SCALE)}>
+                  <Badge className={cn('pointer-events-none absolute left-2 top-2 z-[6]', COUNTER_SCALE)}>
                     Stale preview
                   </Badge>
                 )}
@@ -3165,16 +3173,10 @@ export const FrameView = memo(function FrameView({
                     <>
                       <div
                         data-testid="mount-loading"
-                        role="status"
+                        title={readOnly ? 'Waiting for an editor to draw this screen' : 'Loading preview'}
                         className="grid size-full place-items-center bg-sub text-caption text-ink-soft"
                       >
-                        <span
-                          className="[transform:scale(calc(1/var(--zoom,1)))]"
-                          title={readOnly ? 'Waiting for an editor to draw this screen' : 'Loading preview'}
-                        >
-                          {(currentPageCanvas()?.frames ?? []).filter((f) => !!getMountSnapshotUrl(f.id)).length}/
-                          {(currentPageCanvas()?.frames ?? []).filter((f) => !!detectMountUrl(f.html)).length}
-                        </span>
+                        <MountPictureProgress />
                       </div>
                       {getMountBackdropUrl(frame.id, mountUrl) && (
                         <img

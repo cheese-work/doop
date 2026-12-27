@@ -71,7 +71,7 @@ export function reduceKeepAlive(
 /**
  * The build revision of a mount frame: its `buildId` and how many times Refresh was pressed. Empty until either
  * moves, so the first load keeps its plain URLs. Every cached picture of the page (backdrop, snapshot, tile) is
- * keyed by it, so a new build or a Refresh can never show the old build's picture.
+ * keyed by it; the canvas alone keeps an older picture marked stale until its replacement arrives.
  */
 export function mountRevOf(frameId: string): string {
   const st = useStore.getState().mountFrames[frameId]
@@ -84,11 +84,11 @@ export function mountSnapshotKey(frameId: string): string {
   return `${useStore.getState().mountFrames[frameId]?.url ?? ''}|${mountRevOf(frameId)}|${frame?.width ?? ''}x${frame?.height ?? ''}`
 }
 
-/** `dpr` is the ratio the page was drawing at; unset for the server's picture, which is never retaken.
+/** `dpr` is the ratio the page was drawing at; unset for server pictures, retaken only when stale.
  *  `decoded` holds a captured picture's decode for as long as it is the frame's picture. */
 const snapshots = new Map<
   string,
-  { key: string; url: string; dpr?: number; decoded?: HTMLImageElement; stale?: boolean; retryStopped?: boolean }
+  { key: string; url: string; dpr?: number; decoded?: HTMLImageElement; stale?: boolean; retryStopped?: string }
 >()
 /** frames whose page could not give a picture, with why, keyed like a snapshot so a new build tries again (RC-290) */
 const missing = new Map<string, { key: string; why: MountMissing }>()
@@ -124,9 +124,10 @@ export function forgetSignInMarks(): void {
   for (const [frameId, m] of missing) if (m.why === 'signin') missing.delete(frameId)
 }
 
-/** The object URL of the last snapshot taken of this frame's current page and revision, or null. */
-export function getMountSnapshotUrl(frameId: string): string | null {
+/** The last picture for this URL; currentOnly excludes old build, revision or size pictures from exports. */
+export function getMountSnapshotUrl(frameId: string, currentOnly = false): string | null {
   const snap = snapshots.get(frameId)
+  if (currentOnly && mountPictureOutdated(frameId)) return null
   return snap && snap.key.split('|')[0] === mountSnapshotKey(frameId).split('|')[0] ? snap.url : null
 }
 
@@ -138,7 +139,7 @@ export function mountPictureOutdated(frameId: string): boolean {
 /** The picture was taken at a lower ratio than the screen's now, so it is blurry: still shown, and due a retake. */
 export function mountPictureStale(frameId: string): boolean {
   const snap = snapshots.get(frameId)
-  if (snap?.retryStopped) return false
+  if (snap?.retryStopped === mountSnapshotKey(frameId)) return false
   if (mountPictureOutdated(frameId)) return true
   const dpr = snap?.dpr
   return dpr !== undefined && dpr < window.devicePixelRatio - 0.01
@@ -148,7 +149,7 @@ export function mountPictureStale(frameId: string): boolean {
 function keepMountPicture(frameId: string): void {
   const snap = snapshots.get(frameId)
   if (!snap) return
-  snapshots.set(frameId, { ...snap, dpr: undefined, retryStopped: true })
+  snapshots.set(frameId, { ...snap, dpr: undefined, retryStopped: mountSnapshotKey(frameId) })
   snapshotsChanged()
 }
 

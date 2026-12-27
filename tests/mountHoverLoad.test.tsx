@@ -11,7 +11,9 @@ const { useStore } = await import('../src/lib/store')
 const { FrameView } = await import('../src/components/FrameView')
 const { TooltipProvider } = await import('../src/components/ui/tooltip')
 const { wokenMounts } = await import('../src/lib/mountWake')
-const { markMountMissing, mountMissing } = await import('../src/lib/mountKeepAlive')
+const { markMountMissing, mountMissing, setMountSnapshot, clearMountSnapshots } =
+  await import('../src/lib/mountKeepAlive')
+const { installLoadPerformance } = await import('../src/lib/canvasPerformance')
 const { MOUNT_LOADING } = await import('../src/lib/mountLoading')
 
 const mount = (id: string): Frame => ({
@@ -59,6 +61,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   container.remove()
+  clearMountSnapshots()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 
@@ -161,5 +165,62 @@ describe('RC-631 a resting pointer boots the mount under it', () => {
     act(() => useStore.setState({ mountFrames: {} }))
     act(() => markMountMissing('a', 'unpublished'))
     expect(pill()).toBeUndefined()
+  })
+})
+
+describe('RC-898 review regressions', () => {
+  it('updates the page counter as another screen gains its picture without a store update', () => {
+    render(false)
+    expect(surface('b').querySelector('[data-testid="mount-loading"]')?.textContent).toContain('0/2')
+    act(() => setMountSnapshot('a', 'data:image/png;base64,AA=='))
+    expect(surface('b').querySelector('[data-testid="mount-loading"]')?.textContent).toContain('1/2')
+  })
+
+  it('allows a current static preview to replace an old browser picture', async () => {
+    const url = '/api/mounts/apps/rc898/main/?screen=Sample'
+    const frame = { ...mount('static'), html: mount('static').html.replace('https://x.test/m', url) }
+    useStore.getState().setCanvas({ id: 'static', name: 'c', frames: [frame], createdAt: 1, updatedAt: 1 })
+    useStore.getState().setMountFrame(frame.id, { ...emptyMountState(url), buildId: 'new' })
+    setMountSnapshot(frame.id, 'old', undefined, undefined, undefined, true)
+    const probes: string[] = []
+    vi.stubGlobal(
+      'Image',
+      class {
+        onload?: () => void
+        set src(url: string) {
+          probes.push(url)
+          queueMicrotask(() => this.onload?.())
+        }
+      },
+    )
+    await act(async () =>
+      root.render(
+        <TooltipProvider>
+          <FrameView frame={frame} layoutZoom={1} mounted={false} />
+        </TooltipProvider>,
+      ),
+    )
+    expect(probes.some((p) => p.includes('/snapshots/Sample.png?rev=new.0'))).toBe(true)
+    expect(surface(frame.id).querySelector('img[data-testid="mount-snapshot"]')?.getAttribute('src')).toContain(
+      '/snapshots/Sample.png?rev=new.0',
+    )
+  })
+
+  it('reports pictureless screens even when every placeholder contains loading text', () => {
+    render(false)
+    Object.defineProperties(container, { clientWidth: { value: 1000 }, clientHeight: { value: 1000 } })
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    const request = vi.fn(async () => new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', request)
+    const stop = installLoadPerformance(container)
+    try {
+      act(() => void vi.advanceTimersByTime(100))
+      expect(request).toHaveBeenCalled()
+      const sample = JSON.parse((request.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)
+      expect(sample.rows).toMatchObject({ visible: 2, pictures: 0, grey: 2 })
+    } finally {
+      stop()
+      vi.restoreAllMocks()
+    }
   })
 })

@@ -16,9 +16,8 @@ export function sendPerformance(kind: PerfKind, rows: Record<string, number>): v
 }
 export function installLoadPerformance(stage: HTMLElement): () => void {
   let started = performance.now(),
-    first = false,
-    sent = false,
-    all = false,
+    first = true,
+    last = -1,
     timer = 0
   const boots = new Map<string, { at: number; ready: boolean; painted: boolean; picture: string | null }>()
   const sample = () => {
@@ -35,14 +34,9 @@ export function installLoadPerformance(stage: HTMLElement): () => void {
         (f.x + f.width) * v.zoom + v.x > 0 &&
         (f.y + f.height) * v.zoom + v.y > 0,
     )
-    if (!visible.length) return
     const pictures = visible.filter((f) => getMountSnapshotUrl(f.id)).length
-    const rows = {
-      visible: visible.length,
-      pictures,
-      grey: stage.querySelectorAll('[data-testid="mount-loading"]:empty:not(.invisible)').length,
-      loading: visible.length - pictures,
-    }
+    const missing = visible.length - pictures
+    const rows = { visible: visible.length, pictures, grey: missing, loading: missing }
     for (const [id, boot] of boots) {
       if (boot.ready && !boot.painted && getMountSnapshotUrl(id) && getMountSnapshotUrl(id) !== boot.picture) {
         boot.painted = true
@@ -50,15 +44,14 @@ export function installLoadPerformance(stage: HTMLElement): () => void {
       }
     }
     const elapsed = performance.now() - started
-    if (!sent || (!first && pictures > 0) || (!all && pictures === visible.length)) {
-      sent = true
+    if (visible.length && pictures !== last) {
+      last = pictures
       sendPerformance('load', {
         ...rows,
-        ...(pictures && !first ? { firstPictureMs: elapsed } : {}),
+        ...(pictures && first ? { firstPictureMs: elapsed } : {}),
         ...(pictures === visible.length ? { allPicturesMs: elapsed } : {}),
       })
-      first ||= pictures > 0
-      all = pictures === visible.length
+      first &&= pictures === 0
     }
   }
   const schedule = () => {
@@ -67,9 +60,8 @@ export function installLoadPerformance(stage: HTMLElement): () => void {
   const unsub = useStore.subscribe((s, prev) => {
     if (s.canvas?.id !== prev.canvas?.id || s.activePageId !== prev.activePageId) {
       started = performance.now()
-      first = false
-      sent = false
-      all = false
+      first = true
+      last = -1
       boots.clear()
       schedule()
     }

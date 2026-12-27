@@ -1,4 +1,3 @@
-import { allowedProperties } from './analyticsAllowlist.ts'
 const PERF_KINDS = ['load', 'screen', 'pan', 'zoom-in', 'zoom-out'] as const
 export type PerfKind = (typeof PERF_KINDS)[number]
 const METRICS =
@@ -13,5 +12,5 @@ export function performanceSample(value: unknown): { kind: PerfKind; rows: Recor
     entries.some(([k, v]) => !METRICS.test(k) || typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1e9)
   )
     return null
-  return allowedProperties({ kind, rows }) as { kind: PerfKind; rows: Record<string, number> }
+  return { kind: kind as PerfKind, rows: rows as Record<string, number> }
 }

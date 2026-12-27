@@ -5,6 +5,8 @@ import {
   MOUNT_KEEP_ALIVE_MAX,
   getMountSnapshotUrl,
   mountPictureOutdated,
+  mountPictureStale,
+  captureMountSnapshot,
   setMountSnapshot,
   reduceKeepAlive,
   resetMountKeepAliveForTests,
@@ -218,7 +220,22 @@ describe('snapshots and pause on hide', () => {
       useStore.getState().patchMountFrame('m', patch)
       expect(getMountSnapshotUrl('m'), label).toBe('blob:snap')
       expect(mountPictureOutdated('m')).toBe(true)
+      expect(getMountSnapshotUrl('m', true)).toBeNull()
+      setMountSnapshot('m', 'fresh')
+      expect(getMountSnapshotUrl('m', true)).toBe('fresh')
     }
+  })
+
+  it('retries a previously failed stale retake after the next build', async () => {
+    vi.useFakeTimers()
+    useStore.getState().patchMountFrame('m', { ready: true })
+    setMountSnapshot('m', 'old', undefined, undefined, undefined, true)
+    captureMountSnapshot('m', 1)
+    await vi.advanceTimersByTimeAsync(16000)
+    expect(getMountSnapshotUrl('m')).toBe('old')
+    expect(mountPictureStale('m')).toBe(false)
+    useStore.getState().patchMountFrame('m', { buildId: 'next' })
+    expect(mountPictureStale('m')).toBe(true)
   })
 
   it('ignores a capture that answers after the build or Refresh moved on', async () => {
