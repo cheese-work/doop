@@ -13,6 +13,7 @@ import type { Canvas, Frame } from '../shared/types.ts'
 vi.mock('../server/accessReads.ts', () => import('./memoryAccess.ts'))
 
 vi.mock('../server/db/persist.ts', () => ({
+  readTasks: async () => ({ tasks: [], feedback: [] }),
   appendPageAuthor: () => {},
   inheritedAuthors: () => [],
   saveTask: () => {},

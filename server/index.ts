@@ -5512,6 +5512,7 @@ wss.on('connection', (ws, upgradeReq) => {
           comments,
           decisions: actions.getDecisions(msg.canvasId),
           proposals: actions.getProposals(msg.canvasId),
+          streams: actions.openStreams(canvas.frames),
           selfColor: presence.color,
           serverBuild: BUILD_ID,
         })

@@ -174,8 +174,8 @@ it('supports OAuth and ends the view when that connection is revoked', async () 
     scope: 'openid offline_access',
     state: 'st',
   })
-  const auth = await owner.get('/api/auth/mcp/authorize?' + params)
-  let location = new URL(auth.headers.get('location')!, server.base)
+  const auth = await owner.navigate('/api/auth/mcp/authorize?' + params)
+  let location = new URL(auth.location!, server.base)
   if (location.pathname === '/oauth/consent') {
     const consent = await owner.post('/api/mcp-consent', { accept: true, oauth_query: location.search.slice(1) })
     location = new URL(((await consent.json()) as { redirectURI: string }).redirectURI)
@@ -193,13 +193,14 @@ it('supports OAuth and ends the view when that connection is revoked', async () 
       }),
     })
   ).json()) as { access_token: string }
+  expect(tokens.access_token).toBeTruthy()
   const response = await ticket(canvas, tokens.access_token)
   const value = new URL((JSON.parse(response.result.content[0]!.text) as { url: string }).url).hash.slice(1)
   const opened = await redeem(value)
   expect(opened.status).toBe(200)
   const headers = { Cookie: opened.headers.getSetCookie()[0]!.split(';')[0]! }
   expect((await fetch(server.base + '/api/mounts/apps/demo/main/index.html', { headers })).status).toBe(200)
-  expect((await owner.delete('/api/mcp-connections/' + registered.client_id)).status).toBe(200)
+  expect((await owner.delete('/api/mcp-connections/' + encodeURIComponent(registered.client_id))).status).toBe(200)
   expect((await fetch(server.base + '/api/mounts/apps/demo/main/index.html', { headers })).status).toBe(403)
 })
 it('refuses an expired ticket even on its first use', async () => {
