@@ -1213,6 +1213,18 @@
         }
       ],
       "noWrite": "The smoke session is not allowed to write anonymous performance samples."
+    },
+    {
+      "group": "/canvas-view",
+      "calls": [
+        {
+          "kind": "read",
+          "method": "GET",
+          "path": "/canvas-view",
+          "auth": false
+        }
+      ],
+      "noWrite": "Ticket redemption requires a one-use MCP credential capability and an explicit browser click; server integration tests cover it."
     }
   ]
 }
