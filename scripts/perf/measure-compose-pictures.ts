@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { createServer } from 'vite'
 import puppeteer, { type Page } from 'puppeteer-core'
-import { mountMarkerHtml } from '../../shared/mountApps.ts'
+import { detectMountUrl, mountMarkerHtml } from '../../shared/mountApps.ts'
 import { backgroundFixture } from './background-tab-fixture.ts'
 
 export const BOOT_DELAY_MS = 200
@@ -137,8 +137,13 @@ export async function measurePictures(
       })),
     )
   }
-  const visibleIds = frames
-    .filter((f) => f.x * opening.zoom + opening.x < 1440 && f.y * opening.zoom + opening.y < 900)
+  const pictureFrames = frames.filter((f) => detectMountUrl(f.html))
+  const visibleIds = pictureFrames
+    .filter((f) => {
+      const x = f.x * opening.zoom + opening.x
+      const y = f.y * opening.zoom + opening.y
+      return x < 1440 && x + f.width * opening.zoom > 0 && y < 900 && y + f.height * opening.zoom > 0
+    })
     .map((f) => f.id)
   const start = await page.evaluate(
     (frames, opening) => {
@@ -158,7 +163,7 @@ export async function measurePictures(
   let first: number | null = null
   let all: number | null = null
   let visible: number | null = null
-  let counts = { pictures: 0, grey: frames.length, loading: 0, visible: 0 }
+  let counts = { pictures: 0, grey: pictureFrames.length, loading: 0, visible: 0 }
   const deadline = Date.now() + (options.deadlineMs ?? 60_000)
   while (Date.now() < deadline) {
     counts = await page.evaluate((visibleIds) => {
@@ -190,7 +195,7 @@ export async function measurePictures(
     }
     if (counts.pictures && first === null) first = elapsed
     if (counts.visible === visibleIds.length && visible === null) visible = elapsed
-    if (counts.pictures === frames.length) {
+    if (counts.pictures === pictureFrames.length) {
       all = elapsed
       break
     }
