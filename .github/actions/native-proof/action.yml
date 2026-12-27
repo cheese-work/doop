@@ -1,0 +1,15 @@
+name: Native checkout proof
+description: Refuse a native build unless checkout is the expected PR merge candidate.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      run: |
+        set -euo pipefail
+        [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+        parents=$(git cat-file -p HEAD | sed -n 's/^parent //p')
+        expected=$(printf '%s\n%s' "$BASE_SHA" "$HEAD_SHA")
+        test "$parents" = "$expected"

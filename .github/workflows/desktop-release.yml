@@ -42,7 +42,9 @@ on:
     tags: ['desktop-v*']
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, edited]
     paths:
+      - '.github/actions/native-proof/**'
       - '.github/workflows/desktop-release.yml'
       - '.github/actions/setup-desktop/**'
 
@@ -51,9 +53,13 @@ permissions:
 
 jobs:
   dmg-macos:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'native-validation')
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Native proof ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }}
+        if: github.event_name == 'pull_request'
+        uses: ./.github/actions/native-proof
       - uses: ./.github/actions/setup-desktop
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
@@ -98,6 +104,7 @@ jobs:
           if-no-files-found: ignore
 
   nsis-windows:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'native-validation')
     runs-on: windows-latest
     # Azure trusts this repo's `desktop-release` environment through a
     # federated credential, so signing needs no stored secret. PR builds stay
@@ -110,6 +117,9 @@ jobs:
       SIGN: ${{ github.event_name != 'pull_request' && vars.AZURE_CLIENT_ID != '' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Native proof ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }}
+        if: github.event_name == 'pull_request'
+        uses: ./.github/actions/native-proof
       - uses: ./.github/actions/setup-desktop
       - name: Log in to Azure
         if: env.SIGN == 'true'
@@ -193,12 +203,16 @@ jobs:
           if-no-files-found: error
 
   linux:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'native-validation')
     # the oldest supported runner, so the AppImage's glibc floor stays low
     runs-on: ubuntu-22.04
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Native proof ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }}
+        if: github.event_name == 'pull_request'
+        uses: ./.github/actions/native-proof
       - uses: ./.github/actions/setup-desktop
       - name: Build Linux packages
         working-directory: desktop

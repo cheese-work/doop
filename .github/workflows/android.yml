@@ -3,7 +3,8 @@ name: Android
 
 on:
   pull_request:
-    paths: ['android/**', 'ios/BlitzKit/**', '.github/workflows/android.yml']
+    types: [opened, synchronize, reopened, ready_for_review, labeled, edited]
+    paths: ['.github/actions/native-proof/**', 'android/**', 'ios/BlitzKit/**', '.github/workflows/android.yml']
   workflow_dispatch:
 
 concurrency:
@@ -15,10 +16,14 @@ permissions:
 
 jobs:
   build:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'native-validation')
     runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      - name: Native proof ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }}
+        if: github.event_name == 'pull_request'
+        uses: ./.github/actions/native-proof
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

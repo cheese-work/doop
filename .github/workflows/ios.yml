@@ -3,7 +3,8 @@ name: iOS
 
 on:
   pull_request:
-    paths: ['ios/**', '.github/workflows/ios.yml']
+    types: [opened, synchronize, reopened, ready_for_review, labeled, edited]
+    paths: ['.github/actions/native-proof/**', 'ios/**', '.github/workflows/ios.yml']
   push:
     branches: [cheese/main]
     paths: ['ios/**', '.github/workflows/ios.yml']
@@ -18,9 +19,13 @@ concurrency:
 
 jobs:
   build:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'native-validation')
     runs-on: macos-15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Native proof ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }}
+        if: github.event_name == 'pull_request'
+        uses: ./.github/actions/native-proof
       - name: Use the newest Xcode on the runner
         run: |
           XCODE=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)

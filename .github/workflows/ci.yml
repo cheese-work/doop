@@ -8,7 +8,7 @@ on:
     # `edited` fires on a title, body or base change: the title lint and the Changelog line guard read the
     # live PR text, so an edit must re-run them (a stale green check would outlive it). The other three are
     # GitHub's default set, listed because naming `types` replaces it.
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, ready_for_review, labeled]
   # image.yml gates the image build on this exact suite rather than copying it
   workflow_call:
 
@@ -85,6 +85,7 @@ jobs:
       - run: bun run doc-lint
       # RC-702: what every agent session loads at start stays small
       - run: node scripts/ci/context-budget.mjs
+      - run: node --test scripts/ci/native-admission.test.mjs
       # CHE-7207 S2a then S2. The base step fetches its base commit and writes MIGRATION_BASE_SHA to
       # $GITHUB_ENV; the ledger check fails closed without it. Information until CHE-5543's ruleset lists `lint`.
       - name: Select the migration base
@@ -144,10 +145,19 @@ jobs:
   # never silently drops a protection.
   tests:
     needs: test
-    # Not always(): a run replaced by a newer push is cancelled, and a
-    # failed "tests" check left on that SHA blocks `pr ready` after the
-    # replacement run passes (CHE-13176). Failed or skipped shards still run it.
-    if: ${{ !cancelled() && needs.test.result != 'cancelled' }}
+    # Admission must execute even when a shard fails, skips or is cancelled:
+    # a skipped required context is not proof of native or web validation.
+    if: always()
     runs-on: ubuntu-latest
     steps:
       - run: test "${{ needs.test.result }}" = success
+      # Native drafts defer expensive jobs. Add native-validation on the final draft
+      # to run them before review; every later push still needs proof on its own head.
+      # This existing required context refuses skipped/stale/unreadable native proof.
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+      - name: Admit exact-head native validation
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/native-admission.mjs
