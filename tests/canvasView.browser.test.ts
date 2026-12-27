@@ -1,3 +1,4 @@
+import sharp from 'sharp'
 import { createServer } from 'node:http'
 import { mountMarkerHtml } from '../shared/mountApps.ts'
 import { symlinkSync, readFileSync } from 'node:fs'
@@ -7,10 +8,11 @@ import { Client, startServer, type Server } from './harness.ts'
 import { browserRig, pagePerTest } from './browser.ts'
 let server: Server
 let url: string
+let savedFrameId: string
 const upstream = createServer((req, res) => {
   if (req.url?.includes('meta.json')) {
     res.setHeader('Content-Type', 'application/json')
-    res.end(JSON.stringify({ buildId: 'camera' }))
+    res.end(JSON.stringify({ buildId: 'camera', sha: 'a'.repeat(40) }))
     return
   }
   res.setHeader('Content-Type', 'text/html')
@@ -47,6 +49,28 @@ beforeAll(async () => {
     height: 844,
     html: mountMarkerHtml('/api/mounts/apps/camera/main/'),
   })
+  const saved = (await (
+    await owner.post(`/api/canvases/${canvas}/frames`, {
+      name: 'Saved mounted proof',
+      x: 880,
+      y: 0,
+      width: 390,
+      height: 844,
+      html: mountMarkerHtml('/api/mounts/apps/camera/main/?screen=saved'),
+    })
+  ).json()) as { id: string }
+  savedFrameId = saved.id
+  const png = await sharp({ create: { width: 390, height: 844, channels: 4, background: '#e02030' } })
+    .png()
+    .toBuffer()
+  expect(
+    (
+      await owner.post(`/api/frames/${saved.id}/mount-picture`, {
+        buildId: 'camera',
+        png: png.toString('base64'),
+      })
+    ).status,
+  ).toBe(200)
   const r = await fetch(server.base + '/mcp', {
     method: 'POST',
     headers: {
@@ -106,5 +130,34 @@ it('opens a private canvas in a real browser with only the MCP-issued capability
     )
     .toContain(true)
   expect(await page.evaluate(() => document.body.textContent)).not.toContain('Sign in to see this preview')
+  // At the overview zoom this frame must paint its durable picture, without a live mount.
+  const selector = `[data-mount-surface="${savedFrameId}"] img[data-testid="mount-snapshot"]`
+  const picture = await page.waitForSelector(selector, { visible: true })
+  await page.waitForFunction(
+    (selector) => {
+      const img = document.querySelector<HTMLImageElement>(selector)
+      return img?.complete && img.naturalWidth === 390
+    },
+    {},
+    selector,
+  )
+  const bounds = await picture!.boundingBox()
+  expect(bounds).not.toBeNull()
+  expect(bounds!.width).toBeGreaterThan(20)
+  expect(bounds!.width).toBeLessThan(390)
+  const pixel = await sharp(
+    await page.screenshot({
+      clip: {
+        x: Math.round(bounds!.x + bounds!.width / 2),
+        y: Math.round(bounds!.y + bounds!.height / 2),
+        width: 1,
+        height: 1,
+      },
+    }),
+  )
+    .removeAlpha()
+    .raw()
+    .toBuffer()
+  expect([...pixel]).toEqual([224, 32, 48])
   await page.screenshot({ path: '../rc906-local-browser.png' })
 }, 30000)
