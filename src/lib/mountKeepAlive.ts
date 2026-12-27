@@ -86,7 +86,10 @@ export function mountSnapshotKey(frameId: string): string {
 
 /** `dpr` is the ratio the page was drawing at; unset for the server's picture, which is never retaken.
  *  `decoded` holds a captured picture's decode for as long as it is the frame's picture. */
-const snapshots = new Map<string, { key: string; url: string; dpr?: number; decoded?: HTMLImageElement }>()
+const snapshots = new Map<
+  string,
+  { key: string; url: string; dpr?: number; decoded?: HTMLImageElement; stale?: boolean; retryStopped?: boolean }
+>()
 /** frames whose page could not give a picture, with why, keyed like a snapshot so a new build tries again (RC-290) */
 const missing = new Map<string, { key: string; why: MountMissing }>()
 export type MountMissing = 'unpublished' | 'signin' | 'timeout' | 'nopicture'
@@ -124,12 +127,20 @@ export function forgetSignInMarks(): void {
 /** The object URL of the last snapshot taken of this frame's current page and revision, or null. */
 export function getMountSnapshotUrl(frameId: string): string | null {
   const snap = snapshots.get(frameId)
-  return snap && snap.key === mountSnapshotKey(frameId) ? snap.url : null
+  return snap && snap.key.split('|')[0] === mountSnapshotKey(frameId).split('|')[0] ? snap.url : null
+}
+
+export function mountPictureOutdated(frameId: string): boolean {
+  const snap = snapshots.get(frameId)
+  return !!snap && (snap.stale === true || snap.key !== mountSnapshotKey(frameId))
 }
 
 /** The picture was taken at a lower ratio than the screen's now, so it is blurry: still shown, and due a retake. */
 export function mountPictureStale(frameId: string): boolean {
-  const dpr = snapshots.get(frameId)?.dpr
+  const snap = snapshots.get(frameId)
+  if (snap?.retryStopped) return false
+  if (mountPictureOutdated(frameId)) return true
+  const dpr = snap?.dpr
   return dpr !== undefined && dpr < window.devicePixelRatio - 0.01
 }
 
@@ -137,7 +148,7 @@ export function mountPictureStale(frameId: string): boolean {
 function keepMountPicture(frameId: string): void {
   const snap = snapshots.get(frameId)
   if (!snap) return
-  snapshots.set(frameId, { ...snap, dpr: undefined })
+  snapshots.set(frameId, { ...snap, dpr: undefined, retryStopped: true })
   snapshotsChanged()
 }
 
@@ -148,11 +159,12 @@ export function setMountSnapshot(
   key = mountSnapshotKey(frameId),
   dpr = typeof png === 'string' ? undefined : window.devicePixelRatio,
   decoded?: HTMLImageElement,
+  stale = false,
 ): void {
   if (key !== mountSnapshotKey(frameId)) return
   const old = snapshots.get(frameId)
   if (old?.url.startsWith('blob:')) URL.revokeObjectURL(old.url)
-  snapshots.set(frameId, { key, url: typeof png === 'string' ? png : URL.createObjectURL(png), dpr, decoded })
+  snapshots.set(frameId, { key, url: typeof png === 'string' ? png : URL.createObjectURL(png), dpr, decoded, stale })
   missing.delete(frameId)
   snapshotsChanged()
 }

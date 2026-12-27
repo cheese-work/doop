@@ -4,6 +4,7 @@ import {
   EMPTY_KEEP_ALIVE,
   MOUNT_KEEP_ALIVE_MAX,
   getMountSnapshotUrl,
+  mountPictureOutdated,
   setMountSnapshot,
   reduceKeepAlive,
   resetMountKeepAliveForTests,
@@ -200,7 +201,7 @@ describe('snapshots and pause on hide', () => {
       height: 1,
     })
 
-  it('drops a snapshot when a build or a Refresh moves, each on its own', async () => {
+  it('keeps a stale snapshot when a build or a Refresh moves, each on its own', async () => {
     for (const [patch, label] of [
       [{ buildId: 'b2' }, 'new build'],
       [{ reloadNonce: 1 }, 'Refresh'],
@@ -215,7 +216,8 @@ describe('snapshots and pause on hide', () => {
       )
       await vi.waitFor(() => expect(getMountSnapshotUrl('m'), label).toBe('blob:snap'))
       useStore.getState().patchMountFrame('m', patch)
-      expect(getMountSnapshotUrl('m'), label).toBeNull()
+      expect(getMountSnapshotUrl('m'), label).toBe('blob:snap')
+      expect(mountPictureOutdated('m')).toBe(true)
     }
   })
 
@@ -286,7 +288,8 @@ it('drops an in-session picture when only the frame dimensions change', () => {
     setMountSnapshot('sized', 'saved.png')
     expect(getMountSnapshotUrl('sized')).toBe('saved.png')
     useStore.setState({ canvas: { ...useStore.getState().canvas!, frames: [{ ...frame, width: 500 }] } })
-    expect(getMountSnapshotUrl('sized')).toBeNull()
+    expect(getMountSnapshotUrl('sized')).toBe('saved.png')
+    expect(mountPictureOutdated('sized')).toBe(true)
   } finally {
     useStore.setState(previous)
   }

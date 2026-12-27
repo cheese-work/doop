@@ -9,6 +9,7 @@ import {
   getMountSnapshotUrl,
   mountMissing,
   mountPictureStale,
+  mountPictureOutdated,
   subscribeMountSnapshots,
   setMountSnapshot,
   mountSnapshotKey,
@@ -68,8 +69,11 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
                 image.src = url
                 await image.decode()
                 if (!disposed && key === pictureKey(f.id)) {
-                  durable.add(key)
-                  setMountSnapshot(f.id, blob)
+                  const stale = response.headers.get('X-Doop-Picture-Stale') === '1'
+                  if (!getMountSnapshotUrl(f.id) || mountPictureOutdated(f.id)) {
+                    if (!stale) durable.add(key)
+                    setMountSnapshot(f.id, blob, undefined, undefined, undefined, stale)
+                  }
                 }
               } finally {
                 URL.revokeObjectURL(url)

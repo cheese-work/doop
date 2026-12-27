@@ -6,8 +6,14 @@ import { mountMarkerHtml } from '../shared/mountApps.ts'
 
 let server: Server
 let buildId = 'one'
+let requests = 0
+let delay = false
 const sha = 'a'.repeat(40)
-const upstream = createServer((_req, res) => res.end(JSON.stringify({ buildId, sha })))
+const upstream = createServer((_req, res) => {
+  requests++
+  if (delay) return void setTimeout(() => res.end(JSON.stringify({ buildId, sha })), 1500)
+  res.end(JSON.stringify({ buildId, sha }))
+})
 beforeAll(async () => {
   await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
   const address = upstream.address()
@@ -43,7 +49,9 @@ it('stores an editor PNG, enforces frame access, rejects invalid bytes and old b
   expect((await admin.post(path, body)).status).toBe(403)
   expect((await fetch(server.base + path, { method: 'POST' })).status).toBe(401)
   expect((await viewer.get(path)).status).toBe(403)
+  const before = requests
   expect((await owner.get(path)).status).toBe(404)
+  expect(requests).toBe(before)
   const missing = await owner.get(`/api/frames/${frame.id}/screenshot.png`)
   expect(await missing.text()).toContain('signed-in editor')
   expect((await owner.post(path, body)).status).toBe(200)
@@ -54,8 +62,25 @@ it('stores an editor PNG, enforces frame access, rejects invalid bytes and old b
   expect((await owner.post(path, { ...body, png: 'invalid' })).status).toBe(400)
   expect((await owner.post(path, { ...body, png: 'a'.repeat(2_800_001) })).status).toBe(400)
   buildId = 'two'
-  expect((await owner.get(path)).status).toBe(404)
+  const stale = await owner.get(path)
+  expect(stale.status).toBe(200)
+  expect(stale.headers.get('X-Doop-Picture-Stale')).toBe('1')
+  expect(Buffer.from(await stale.arrayBuffer())).toEqual(png)
   expect((await owner.post(path, body)).status).toBe(400)
+  const currentBuild = buildId
+  buildId = ''
+  const offline = await owner.get(path)
+  expect(offline.status).toBe(200)
+  expect(offline.headers.get('X-Doop-Picture-Stale')).toBe('1')
+  buildId = currentBuild
+  delay = true
+  const started = Date.now(),
+    probes = requests
+  const batch = await Promise.all(Array.from({ length: 45 }, () => viewer.get(path)))
+  expect(batch.every((r) => r.status === 200 && r.headers.get('X-Doop-Picture-Stale') === '1')).toBe(true)
+  expect(Date.now() - started).toBeLessThan(1400)
+  expect(requests - probes).toBe(1)
+  delay = false
   expect((await owner.post(path, { ...body, buildId })).status).toBe(200)
   expect((await owner.get(path)).status).toBe(200)
 })

@@ -11,6 +11,7 @@
       import { createRoot } from 'react-dom/client'
       import { FrameStack, useOffPageMounts } from '/src/components/Stage.tsx'
       import { captureMountSnapshot } from '/src/lib/mountKeepAlive.ts'
+      import { installGesturePerf } from '/src/lib/gesturePerf.ts'
       import { useCulledFrames } from '/src/components/useCulledFrames.ts'
       import { FrameLabelLayer } from '/src/components/FrameLabelLayer.ts'
       import { layoutZoomFor } from '/src/lib/layoutZoom.ts'
@@ -23,6 +24,7 @@
       let lastCulled = new Set()
       let forcedCulled = new Set()
       window.mountHarness = {
+        view: (viewport) => useStore.setState({ viewport }),
         unfocus: () => useStore.setState({ selectedId: null, selectedIds: [] }),
         tool: (tool) => useStore.setState({ tool }),
         leave: () => useStore.getState().setCanvas(null),
@@ -51,6 +53,7 @@
       }
       function Fixture() {
         const stage = React.useRef(null)
+        React.useEffect(() => installGesturePerf(stage.current), [])
         const automatic = useCulledFrames(stage)
         const culled = new Set([...automatic, ...forcedCulled])
         lastCulled = culled
@@ -69,6 +72,7 @@
               {
                 className: 'world',
                 style: {
+                  '--zoom': viewport.zoom,
                   zoom: k,
                   transform: `translate(${viewport.x / k}px, ${viewport.y / k}px) scale(${viewport.zoom / k})`,
                   transformOrigin: '0 0',

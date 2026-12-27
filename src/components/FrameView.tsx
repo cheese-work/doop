@@ -102,13 +102,20 @@ import {
   captureMountSnapshot,
   getMountSnapshotUrl,
   mountMissing,
+  mountPictureOutdated,
   resumeMountFrame,
   subscribeMountSnapshots,
   suspendMountFrame,
 } from '../lib/mountKeepAlive'
 import { MOUNT_LOADING } from '../lib/mountLoading'
 import { useMountBootSlot } from '../lib/useMountBootSlot'
-import { frameHitPoint, mountSelector, sendToMount, startMountInlineTextEdit } from '../lib/neutralMountBridge'
+import {
+  detectMountUrl,
+  frameHitPoint,
+  mountSelector,
+  sendToMount,
+  startMountInlineTextEdit,
+} from '../lib/neutralMountBridge'
 import { FRAME_COMMENT_SELECTOR, isElementComment, isFrameComment, elementCommentPosition } from '../../shared/comments'
 import { elementIdSelector } from '../../shared/elementId'
 import { cn } from '@/lib/utils'
@@ -578,6 +585,7 @@ export const FrameView = memo(function FrameView({
   /* RC-290: the frame's picture (its last snapshot, else the server's) stands in while it holds no iframe and covers a
      booting page until it says ready; a build or a Refresh makes it the old page's, and it goes */
   const snapshotUrl = useSyncExternalStore(subscribeMountSnapshots, () => getMountSnapshotUrl(frame.id))
+  const outdated = useSyncExternalStore(subscribeMountSnapshots, () => mountPictureOutdated(frame.id))
   const marked = useSyncExternalStore(subscribeMountSnapshots, () => mountMissing(frame.id))
   const missing = mountUrl ? marked : null
   useMountServerSnapshot(frame.id, snapshotUrl ? null : mountUrl)
@@ -3119,6 +3127,11 @@ export const FrameView = memo(function FrameView({
                 {/* the last picture of the page, never a shimmer: in place of a culled frame or one waiting for a boot
                     slot, and over a booting page until it has painted. One element, kept (hidden) under a live page,
                     so a frame that boots or is culled shows a picture already decoded, never a flash (RC-290). */}
+                {snapshotUrl && outdated && (
+                  <Badge role="status" className={cn('pointer-events-none absolute left-2 top-2 z-[6]', COUNTER_SCALE)}>
+                    Stale preview
+                  </Badge>
+                )}
                 {snapshotUrl && (
                   <img
                     data-testid="mount-snapshot"
@@ -3150,7 +3163,19 @@ export const FrameView = memo(function FrameView({
                     </div>
                   ) : (
                     <>
-                      <div data-testid="mount-loading" className="size-full animate-pulse bg-sub" />
+                      <div
+                        data-testid="mount-loading"
+                        role="status"
+                        className="grid size-full place-items-center bg-sub text-caption text-ink-soft"
+                      >
+                        <span
+                          className="[transform:scale(calc(1/var(--zoom,1)))]"
+                          title={readOnly ? 'Waiting for an editor to draw this screen' : 'Loading preview'}
+                        >
+                          {(currentPageCanvas()?.frames ?? []).filter((f) => !!getMountSnapshotUrl(f.id)).length}/
+                          {(currentPageCanvas()?.frames ?? []).filter((f) => !!detectMountUrl(f.html)).length}
+                        </span>
+                      </div>
                       {getMountBackdropUrl(frame.id, mountUrl) && (
                         <img
                           data-testid="mount-backdrop"
