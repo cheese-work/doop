@@ -37,8 +37,9 @@ async function executeComposeCommand(command: ComposeCommand) {
   if (content !== undefined) {
     if (before.readOnly) throw new Error('This source is read-only; publish a build with live values.')
     if (command.replay && (command.buildId !== buildId || before.content === content)) return { source: before }
-    if (baseSha256 !== before.sha256) throw new Error('Source changed; read again and rebase the edit.')
-    const applied = await ask('host:applySource', { content, baseSha256 })
+    const expectedSha = command.replay && command.replayBaseSha256 === before.sha256 ? before.sha256 : baseSha256
+    if (expectedSha !== before.sha256) throw new Error('Source changed; read again and rebase the edit.')
+    const applied = await ask('host:applySource', { content, baseSha256: expectedSha })
     if (applied.type !== 'mount:sourceApplied')
       throw new Error(
         applied.type === 'mount:sourceError'
@@ -52,7 +53,17 @@ async function executeComposeCommand(command: ComposeCommand) {
   }
   if (command.replay) return { source }
   const undo = { file_path: before.filePath, content: before.content, base_sha256: source.sha256 }
-  const result = { source, nodes: state.nodes, buildId, applied: content !== undefined, undo }
+  // The editor still has its accepted prefix when the server LRU evicts this frame.
+  // Only carry its origin forward when the latest accepted content matches the live source.
+  const accepted = [...(previews.get(frameId)?.values() ?? [])].filter(
+    (c) => c.url === url && c.buildId === buildId && c.filePath === before.filePath,
+  )
+  const first = accepted[0]
+  const replayBaseSha256 =
+    accepted.at(-1)?.content === before.content
+      ? (first?.replayBaseSha256 ?? first?.baseSha256 ?? before.sha256)
+      : before.sha256
+  const result = { source, nodes: state.nodes, buildId, applied: content !== undefined, undo, replayBaseSha256 }
   try {
     const fresh = await ask('host:requestSource')
     if (fresh.type !== 'mount:source' || fresh.sha256 !== source.sha256) throw new Error('Source changed; read again.')

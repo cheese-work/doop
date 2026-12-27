@@ -156,3 +156,10 @@ it.each(['oversized', 'build changed'])('keeps an applied receipt and undo when 
   expect(result).toMatchObject({ applied: true, undo: { content: 'Text("Old")', base_sha256: 'h01' } })
   expect('captureError' in result && result.captureError).toContain(failure === 'oversized' ? '2 MiB' : 'Build changed')
 })
+
+it('keeps live writes bound to their requested SHA even with a replay origin', async () => {
+  const before = await read() // drain any retained viewer replay from the preceding test
+  posted = []
+  await expect(edit({ baseSha256: 'stale', replayBaseSha256: before.source.sha256 })).rejects.toThrow('Source changed')
+  expect(posted.some((m) => m.type === 'host:applySource')).toBe(false)
+})

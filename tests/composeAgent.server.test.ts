@@ -100,6 +100,7 @@ it('MCP uses an editor WebSocket, returns a validated image, attributes the edit
         requestId: m.requestId,
         payload: JSON.stringify({
           source,
+          replayBaseSha256: filePath === 'Home.kt' ? 'hash-old' : 'hash-other-old',
           nodes: [],
           buildId: 'build-one',
           applied: m.command.content !== undefined,
@@ -178,6 +179,7 @@ it('MCP uses an editor WebSocket, returns a validated image, attributes the edit
     newcomer.once('pong', () => resolve())
     newcomer.ping()
   })
+  expect(replay.at(-1)?.replayBaseSha256).toBe('hash-old')
   expect(replay.map((c) => [c.filePath, c.content, c.baseSha256])).toEqual([
     ['Home.kt', 'new', 'hash-old'],
     ['Home.kt', 'missing', 'hash-new'],
