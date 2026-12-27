@@ -46,15 +46,15 @@ function fixture() {
 }
 const admit = (f, options = {}) => admitNative({ api: f.api, head: H, base: B, ...options })
 
-test('native draft without final-validation request cannot pass', async () => {
+await test('native draft without final-validation request cannot pass', async () => {
   await assert.rejects(admit(fixture()), /draft/)
 })
-test('native draft with explicit validation and exact head proof passes', async () => {
+await test('native draft with explicit validation and exact head proof passes', async () => {
   const f = fixture()
   f.pr.labels = [{ name: 'native-validation' }]
   assert.equal((await admit(f)).length, 1)
 })
-test('a ready PR also requires exact native proof', async () => {
+await test('a ready PR also requires exact native proof', async () => {
   const f = fixture()
   f.pr.draft = false
   assert.equal((await admit(f)).length, 1)
@@ -195,13 +195,13 @@ for (const [name, mutate] of [
     },
   ],
 ])
-  test('refuses ' + name, async () => {
+  await test('refuses ' + name, async () => {
     const f = fixture()
     f.pr.draft = false
     mutate(f)
     await assert.rejects(admit(f, { timeout: 0 }), /./)
   })
-test('newer failed run cannot reuse an older success on the same head', async () => {
+await test('newer failed run cannot reuse an older success on the same head', async () => {
   const f = fixture()
   f.pr.draft = false
   f.api.runs = async () => ({
@@ -209,7 +209,7 @@ test('newer failed run cannot reuse an older success on the same head', async ()
   })
   await assert.rejects(admit(f), /failure/)
 })
-test('web-only changes need no native runs, including drafts', async () => {
+await test('web-only changes need no native runs, including drafts', async () => {
   const f = fixture()
   f.api.files = async () => [{ filename: 'src/App.tsx' }]
   f.api.runs = async () => {
@@ -217,7 +217,7 @@ test('web-only changes need no native runs, including drafts', async () => {
   }
   assert.deepEqual(await admit(f), [])
 })
-test('head or base changed while reading evidence refuses the result', async () => {
+await test('head or base changed while reading evidence refuses the result', async () => {
   for (const side of ['head', 'base']) {
     const f = fixture()
     f.pr.draft = false
@@ -228,7 +228,7 @@ test('head or base changed while reading evidence refuses the result', async () 
     await assert.rejects(admit(f), /identity/)
   }
 })
-test('pending evidence waits inside the bounded admission, then passes', async () => {
+await test('pending evidence waits inside the bounded admission, then passes', async () => {
   const f = fixture()
   f.pr.draft = false
   let calls = 0
@@ -236,7 +236,7 @@ test('pending evidence waits inside the bounded admission, then passes', async (
   assert.equal((await admit(f, { timeout: 1000, pause: async () => {} })).length, 1)
   assert.equal(calls, 2)
 })
-test('missing or unfinished evidence times out closed', async () => {
+await test('missing or unfinished evidence times out closed', async () => {
   for (const missing of [true, false]) {
     const f = fixture()
     f.pr.draft = false
@@ -246,13 +246,13 @@ test('missing or unfinished evidence times out closed', async () => {
   }
 })
 
-test('renaming native files away still requires their native workflow', async () => {
+await test('renaming native files away still requires their native workflow', async () => {
   const f = fixture()
   f.pr.draft = false
   f.api.files = async () => [{ filename: 'archive/App.swift', previous_filename: 'ios/App.swift' }]
   assert.equal((await admit(f)).length, 1)
 })
-test('file pagination cannot hide a native path beyond page one', async () => {
+await test('file pagination cannot hide a native path beyond page one', async () => {
   const f = fixture()
   f.pr.draft = false
   f.pr.changed_files = 101
@@ -260,14 +260,14 @@ test('file pagination cannot hide a native path beyond page one', async () => {
     page === 1 ? Array.from({ length: 100 }, (_, i) => ({ filename: `src/${i}.tsx` })) : [{ filename: 'ios/App.swift' }]
   assert.equal((await admit(f)).length, 1)
 })
-test('GitHub file limit is refused before any potentially truncated list', async () => {
+await test('GitHub file limit is refused before any potentially truncated list', async () => {
   const f = fixture()
   f.pr.draft = false
   f.pr.changed_files = 3000
   await assert.rejects(admit(f), /truncated/)
 })
 
-test('native workflow filters, draft conditions and required gate stay wired together', () => {
+await test('native workflow filters, draft conditions and required gate stay wired together', () => {
   for (const [name, rule] of Object.entries(nativeCoverage)) {
     const text = readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), 'utf8')
     const block = text.match(/ {2}pull_request:([\s\S]*?)(?=\n(?:[^ \n]| {2}[a-z_]+:)|$)/)[1]
@@ -301,10 +301,10 @@ test('native workflow filters, draft conditions and required gate stay wired tog
   assert.match(gate, /run: node scripts\/ci\/native-admission.mjs/)
   assert.match(ci, /run: node --test scripts\/ci\/native-admission.test.mjs/)
 })
-test('shared BlitzKit changes require both mobile workflows, not release pipelines', () => {
+await test('shared BlitzKit changes require both mobile workflows, not release pipelines', () => {
   assert.deepEqual(nativeWorkflows(['ios/BlitzKit/rust/src/lib.rs']), ['ios', 'android'])
 })
-test('API permission failures reject rather than supplying empty successful evidence', async () => {
+await test('API permission failures reject rather than supplying empty successful evidence', async () => {
   const api = githubApi({
     repository: 'owner/repo',
     number: 1,
@@ -314,7 +314,7 @@ test('API permission failures reject rather than supplying empty successful evid
   await assert.rejects(api.runs('ios', H), /HTTP 403/)
 })
 
-test('the real composite action accepts only the exact merge parents', () => {
+await test('the real composite action accepts only the exact merge parents', () => {
   const source = readFileSync(new URL('../../.github/actions/native-proof/action.yml', import.meta.url), 'utf8')
   const script = source
     .split('      run: |\n')[1]
