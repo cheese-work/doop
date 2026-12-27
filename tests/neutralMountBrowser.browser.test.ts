@@ -940,6 +940,9 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
       expect(
         await page.$eval('[data-testid="neutral-extension-mount"]', (el) => el.getAttribute('data-mount-crop')),
       ).toMatch(/@/)
+      expect(
+        await mountDoc(() => (window as unknown as { drawnCrop: { scale: number } | null }).drawnCrop),
+      ).toMatchObject({ scale: sent.scale })
       await new Promise((r) => setTimeout(r, 400))
       expect(served.tiles.length, `tiles asked for: ${served.tiles.join(' | ')}`).toBe(tilesBefore)
       expect(await pageLoadId()).toBe(loadId)
