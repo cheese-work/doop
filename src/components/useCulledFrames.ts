@@ -172,13 +172,14 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
             b = prev.mountFrames[id]
           return a?.url !== b?.url || a?.buildId !== b?.buildId || a?.reloadNonce !== b?.reloadNonce
         })
-      if (!other && !pictureChanged && s.viewport === prev.viewport) return
-      const now = performance.now()
-      const moving = !other && now - lastMove < CAMERA_SETTLE_MS
-      if (s.viewport !== prev.viewport) lastMove = now
-      window.clearTimeout(settle)
-      if (!moving) return update()
-      settle = window.setTimeout(update, CAMERA_SETTLE_MS)
+      const cameraMoved = s.viewport !== prev.viewport
+      if (!other && !pictureChanged && !cameraMoved) return
+      if (cameraMoved) lastMove = performance.now()
+      if (other) {
+        window.clearTimeout(settle)
+        return update()
+      }
+      updateAfterCamera()
       /* a zoom out still lets go at once of pages it shrinks out of reading size, as before RC-290 */
       if (s.viewport.zoom < prev.viewport.zoom) update(true)
     })
