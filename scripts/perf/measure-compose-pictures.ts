@@ -1,6 +1,8 @@
 /* Run the synthetic RC-898 fixture by default. COMPOSE_BENCH_UPSTREAM and COMPOSE_BENCH_MOUNT
    opt into a published Compose/Wasm build with both picture stores intercepted as empty.
-   --cold-boots disables iframe handover for the same build and camera replay. */
+   --cold-boots disables iframe handover for the same build and camera replay.
+   --gpu uses Linux Vulkan and samples NVIDIA device memory before opening, while idle, and after closing Chromium. */
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { createServer } from 'vite'
@@ -247,6 +249,16 @@ export async function measurePictures(
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const hardwareGpu = process.argv.includes('--gpu')
+  const gpuMemory = () =>
+    execFileSync('nvidia-smi', ['--query-gpu=memory.used', '--format=csv,noheader,nounits'], {
+      encoding: 'utf8',
+      timeout: 5000,
+    })
+      .trim()
+      .split('\n')
+      .map(Number)
+  const gpuBeforeMiB = hardwareGpu ? gpuMemory() : null
   const upstream = process.env.COMPOSE_BENCH_UPSTREAM
   const mount = process.env.COMPOSE_BENCH_MOUNT
   if (Boolean(upstream) !== Boolean(mount) || (mount && !mount.startsWith('/api/mounts/')))
@@ -257,12 +269,21 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const server = await createServer({ logLevel: 'error', server: { port: 0, host: '127.0.0.1', hmr: false, proxy } })
   await server.listen()
   const address = server.httpServer!.address() as { port: number }
+  if (hardwareGpu && !mount) throw new Error('--gpu requires a real mount')
+  const graphics = hardwareGpu
+    ? ['--enable-gpu', '--use-angle=vulkan', '--enable-features=Vulkan']
+    : mount
+      ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+      : ['--disable-gpu']
   const browser = await puppeteer.launch({
     executablePath: process.env.CHROME_PATH || '/opt/google/chrome/chrome',
-    args: ['--no-sandbox', ...(mount ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--disable-gpu'])],
+    args: ['--no-sandbox', ...graphics],
   })
+  const results = []
+  let fixture = '44 synthetic protocol screens, no Wasm/WebGL'
+  let renderer: unknown
+  let gpuIdleMiB: number[] | null = null
   try {
-    const results = []
     const origin = `http://127.0.0.1:${address.port}`
     const meta =
       upstream && mount
@@ -273,6 +294,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (meta && !meta.ok) throw new Error(`Mount metadata HTTP ${meta.status}`)
     const build = meta ? ((await meta.json()) as { sha: string; screens: string[] }) : null
     if (build && !build.screens.length) throw new Error('No screens in the mount build')
+    if (build) fixture = build.sha
+    if (hardwareGpu) {
+      const session = await browser.target().createCDPSession()
+      const { gpu } = await session.send('SystemInfo.getInfo')
+      renderer = gpu.auxAttributes?.glRenderer
+      if (typeof renderer !== 'string' || !/nvidia/i.test(renderer) || /swiftshader|llvmpipe/i.test(renderer))
+        throw new Error(`Chromium did not enable the NVIDIA renderer: ${String(renderer)}`)
+    }
     for (const warm of build ? [false] : process.argv.includes('--warm') ? [true] : [false, true]) {
       const page = await browser.newPage()
       try {
@@ -285,23 +314,25 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
               }
             : undefined
         results.push(await measurePictures(page, origin, warm, { real, deadlineMs: real ? 120_000 : undefined }))
+        if (hardwareGpu) gpuIdleMiB = gpuMemory()
       } finally {
         await page.close()
       }
     }
-    console.log(
-      JSON.stringify(
-        {
-          fixture: build?.sha ?? '44 synthetic protocol screens, no Wasm/WebGL',
-          coldBoots: process.argv.includes('--cold-boots'),
-          results,
-        },
-        null,
-        2,
-      ),
-    )
   } finally {
     await browser.close()
     await server.close()
   }
+  console.log(
+    JSON.stringify(
+      {
+        fixture,
+        coldBoots: process.argv.includes('--cold-boots'),
+        gpu: hardwareGpu ? { renderer, beforeMiB: gpuBeforeMiB, idleMiB: gpuIdleMiB, afterMiB: gpuMemory() } : null,
+        results,
+      },
+      null,
+      2,
+    ),
+  )
 }
