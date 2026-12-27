@@ -22,48 +22,45 @@ export async function runComposeCommand(command: ComposeCommand) {
   let source = before
   if (content !== undefined) {
     if (before.readOnly) throw new Error('This source is read-only; publish a build with live values.')
-    if (!command.replay && baseSha256 !== before.sha256)
-      throw new Error('Source changed; read again and rebase the edit.')
     if (command.replay && (command.buildId !== buildId || before.content === content)) return { source: before }
-    const applied = await ask('host:applySource', { content, baseSha256: before.sha256 })
+    if (baseSha256 !== before.sha256) throw new Error('Source changed; read again and rebase the edit.')
+    const applied = await ask('host:applySource', { content, baseSha256 })
     if (applied.type !== 'mount:sourceApplied')
       throw new Error(
         applied.type === 'mount:sourceError'
           ? applied.message + ' Change literals only; structural edits need a build.'
           : 'Apply not confirmed; read before retrying.',
       )
-    const fresh = await ask('host:requestSource')
-    if (fresh.type !== 'mount:source' || fresh.sha256 !== applied.sha256)
-      throw new Error('Source changed during capture; read again.')
-    source = fresh
+    source = { ...before, content, sha256: applied.sha256 }
     if (useStore.getState().mountFrames[frameId]?.source?.filePath === source.filePath)
       useStore.getState().patchMountFrame(frameId, { source })
     sendToMount(frameId, { type: 'host:requestTree' })
   }
   if (command.replay) return { source }
-  const png = await requestMountSnapshot(frameId, 1, 6000, 'fullFrame')
-  if (!png) throw new Error('Picture unavailable; the edit may have applied. Read before retrying.')
-  const bytes = new Uint8Array(await png.arrayBuffer())
-  if (bytes.length > 2 * 1024 * 1024) throw new Error('Picture exceeds 2 MiB; use a smaller frame.')
-  let binary = ''
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  if ((useStore.getState().mountFrames[frameId]?.buildId ?? mountBuildsRead.get(mountMetaUrl(url) ?? '')) !== buildId)
-    throw new Error('Build changed; read again.')
-  return {
-    source,
-    nodes: state.nodes,
-    buildId,
-    png: btoa(binary),
-    ...(content !== undefined
-      ? { undo: { file_path: before.filePath, content: before.content, base_sha256: source.sha256 } }
-      : {}),
+  const undo = { file_path: before.filePath, content: before.content, base_sha256: source.sha256 }
+  const result = { source, nodes: state.nodes, buildId, applied: content !== undefined, undo }
+  try {
+    const fresh = await ask('host:requestSource')
+    if (fresh.type !== 'mount:source' || fresh.sha256 !== source.sha256) throw new Error('Source changed; read again.')
+    result.source = fresh
+    const png = await requestMountSnapshot(frameId, 1, 6000, 'fullFrame')
+    if (!png) throw new Error('Picture unavailable; retry a read to capture the applied source.')
+    const bytes = new Uint8Array(await png.arrayBuffer())
+    if (bytes.length > 2 * 1024 * 1024) throw new Error('Picture exceeds 2 MiB; use a smaller frame.')
+    let binary = ''
+    for (const byte of bytes) binary += String.fromCharCode(byte)
+    if ((useStore.getState().mountFrames[frameId]?.buildId ?? mountBuildsRead.get(mountMetaUrl(url) ?? '')) !== buildId)
+      throw new Error('Build changed; read again.')
+    return { ...result, png: btoa(binary) }
+  } catch (error) {
+    return { ...result, captureError: String(error) }
   }
 }
 const previews = new Map<string, ComposeCommand>()
 export function syncComposePreview(command: ComposeCommand) {
   previews.set(command.frameId, command)
   if (previews.size > 100) previews.delete(previews.keys().next().value!)
-  void runComposeCommand(command).catch(() => {})
+  return runComposeCommand(command).catch(() => {})
 }
 useStore.subscribe((state, previous) => {
   for (const [id, command] of previews)
@@ -71,5 +68,5 @@ useStore.subscribe((state, previous) => {
       state.mountFrames[id]?.ready &&
       (!previous.mountFrames[id]?.ready || state.mountFrames[id]?.buildId !== previous.mountFrames[id]?.buildId)
     )
-      syncComposePreview(command)
+      void syncComposePreview(command)
 })

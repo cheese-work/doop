@@ -14,11 +14,23 @@ describe('Compose editor broker', () => {
     await expect(result).resolves.toBe('picture')
     expect(broker.reply(request, 'editor', 'duplicate')).toBe(false)
   })
+  it('accepts completion after the old deadline within the client work budget', async () => {
+    vi.useFakeTimers()
+    const broker = new ComposeBroker()
+    let id = ''
+    const result = broker.request('f', 'e', (requestId) => {
+      id = requestId
+    })
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(broker.reply(id, 'e', 'done')).toBe(true)
+    await expect(result).resolves.toBe('done')
+    vi.useRealTimers()
+  })
   it('expires without claiming that a possibly applied edit failed', async () => {
     vi.useFakeTimers()
     const result = new ComposeBroker().request('f', 'e', () => {})
     const assertion = expect(result).rejects.toThrow('unknown')
-    await vi.advanceTimersByTimeAsync(25000)
+    await vi.advanceTimersByTimeAsync(40000)
     await assertion
     vi.useRealTimers()
   })

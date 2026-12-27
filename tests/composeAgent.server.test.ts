@@ -68,14 +68,17 @@ it('MCP uses an editor WebSocket, returns a validated image, attributes the edit
       .toBuffer()
   ).toString('base64')
   let text = 'old'
+  let captureMode: 'png' | 'missing' | 'invalid' = 'png'
   let requests = 0
   const broadcasts: unknown[] = []
+  const activity: string[] = []
   observer.on('message', (d) => {
     const m = JSON.parse(String(d))
     if (m.type === 'compose:sync') broadcasts.push(m)
   })
   editor.on('message', (d) => {
     const m = JSON.parse(String(d))
+    if (m.type === 'activity') activity.push(m.item.message)
     if (m.type !== 'compose:request') return
     requests++
     const old = text
@@ -93,7 +96,10 @@ it('MCP uses an editor WebSocket, returns a validated image, attributes the edit
           source,
           nodes: [],
           buildId: 'build-one',
-          png,
+          applied: m.command.content !== undefined,
+          ...(captureMode === 'missing'
+            ? { captureError: 'No surface; retry read.' }
+            : { png: captureMode === 'invalid' ? 'iVBORw0KGgo=' : png }),
           ...(m.command.content === undefined
             ? {}
             : { undo: { file_path: 'Home.kt', content: old, base_sha256: source.sha256 } }),
@@ -121,4 +127,35 @@ it('MCP uses an editor WebSocket, returns a validated image, attributes the edit
   // A following read is a network barrier, rather than a sleep.
   await client.callTool({ name: 'compose_screen', arguments: args })
   expect(broadcasts).toHaveLength(1)
+  expect(broadcasts[0]).toMatchObject({ command: { baseSha256: 'hash-old' } })
+  for (const failure of ['missing', 'invalid'] as const) {
+    captureMode = failure
+    const before = text
+    const logged = activity.length
+    const response = await client.callTool({
+      name: 'compose_screen',
+      arguments: {
+        ...args,
+        file_path: 'Home.kt',
+        content: failure,
+        base_sha256: 'hash-' + before,
+      },
+    })
+    expect(response.isError).not.toBe(true)
+    const content = response.content as { type: string; text?: string }[]
+    expect(content.some((block) => block.type === 'image')).toBe(false)
+    const applied = JSON.parse(content.find((block) => block.type === 'text')!.text!)
+    expect(applied).toMatchObject({
+      applied: true,
+      actor: { owner: 'Owner' },
+      undo: { content: before },
+      applyToPictureMs: null,
+    })
+    expect(applied.captureError).toBeTruthy()
+    captureMode = 'png'
+    await client.callTool({ name: 'compose_screen', arguments: args })
+    expect(broadcasts).toHaveLength(failure === 'missing' ? 2 : 3)
+    expect(activity).toHaveLength(logged + 1)
+    expect(activity.at(-1)).toContain('Compose preview by Owner')
+  }
 })

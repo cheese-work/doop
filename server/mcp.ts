@@ -590,6 +590,8 @@ export function buildMcpServer(
   server.registerTool(
     'compose_screen',
     {
+      title: 'Read or edit a live Compose screen',
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
       description:
         'Read a real Compose screen source, editable nodes and picture from an open editor browser. Pass file_path, content and base_sha256 from the read to apply literal edits live; undo uses the returned inverse edit. Preview only: Git unchanged. Structural edits need a build. Never create an HTML copy.',
       inputSchema: { canvas_id: z.string(), ...TOOL_SHAPES.compose_screen, agent_name: agentName },

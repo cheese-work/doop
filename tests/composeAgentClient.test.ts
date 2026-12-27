@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { runComposeCommand } from '../src/lib/composeAgent'
+import { runComposeCommand, syncComposePreview } from '../src/lib/composeAgent'
 import {
   applyMountMessage,
   emptyMountState,
@@ -15,6 +15,8 @@ const url = '/api/mounts/apps/test/main/?screen=Home'
 let source: MountSource
 let refused = false
 let missingPicture = false
+let largePicture = false
+let changeBuild = false
 let posted: HostToMount[]
 beforeEach(() => {
   resetMountBridgeForTests()
@@ -28,6 +30,8 @@ beforeEach(() => {
   }
   refused = false
   missingPicture = false
+  largePicture = false
+  changeBuild = false
   posted = []
   useStore.setState({ mountFrames: { f: { ...emptyMountState(url), ready: true, buildId: 'build1' } } })
   registerMountWindow('f', {
@@ -50,13 +54,21 @@ beforeEach(() => {
           sha256: source.sha256,
         })
       }
-      if (m.type === 'host:captureSnapshot')
+      if (m.type === 'host:captureSnapshot') {
+        if (changeBuild) useStore.getState().patchMountFrame('f', { buildId: 'build2' })
         applyMountMessage(
           'f',
           missingPicture
             ? { type: 'mount:snapshotError', reqId: m.reqId, message: 'no surface' }
-            : { type: 'mount:snapshot', reqId: m.reqId, png: 'iVBORw0KGgo=', width: 1, height: 1 },
+            : {
+                type: 'mount:snapshot',
+                reqId: m.reqId,
+                png: largePicture ? Buffer.alloc(2 * 1024 * 1024 + 1).toString('base64') : 'iVBORw0KGgo=',
+                width: 1,
+                height: 1,
+              },
         )
+      }
     }),
   } as unknown as Window)
 })
@@ -91,8 +103,17 @@ describe('Compose live edit through mount transport', () => {
   })
   it('says when an edit applied but no picture was returned', async () => {
     missingPicture = true
-    await expect(edit()).rejects.toThrow('edit may have applied')
+    const result = await edit()
+    expect(result).toMatchObject({
+      applied: true,
+      captureError: expect.stringContaining('Picture unavailable'),
+      undo: { content: 'Text("Old")', base_sha256: 'h01' },
+    })
     expect(source.content).toBe('Text("New")')
+    if (!('undo' in result)) throw new Error('missing inverse edit')
+    missingPicture = false
+    await edit({ filePath: result.undo.file_path, content: result.undo.content, baseSha256: result.undo.base_sha256 })
+    expect(source.content).toBe('Text("Old")')
   })
   it('does not write read-only sources or replay another build', async () => {
     source.readOnly = true
@@ -108,4 +129,30 @@ describe('Compose live edit through mount transport', () => {
     await edit({ replay: true, buildId: 'build1' })
     expect(posted.filter((m) => m.type === 'host:applySource')).toHaveLength(count)
   })
+})
+
+it('does not replay over a human edit after an accepted preview', async () => {
+  const command = {
+    frameId: 'f',
+    url,
+    filePath: 'Home.kt',
+    content: 'Text("New")',
+    baseSha256: 'h0',
+    replay: true,
+    buildId: 'build1',
+  }
+  await syncComposePreview(command)
+  expect(source.content).toBe('Text("New")')
+  source = { ...source, content: 'Text("Human")', sha256: 'human-sha' }
+  await syncComposePreview(command)
+  expect(source.content).toBe('Text("Human")')
+  expect(posted.filter((m) => m.type === 'host:applySource')).toHaveLength(1)
+})
+
+it.each(['oversized', 'build changed'])('keeps an applied receipt and undo when capture is %s', async (failure) => {
+  largePicture = failure === 'oversized'
+  changeBuild = failure === 'build changed'
+  const result = await edit()
+  expect(result).toMatchObject({ applied: true, undo: { content: 'Text("Old")', base_sha256: 'h01' } })
+  expect('captureError' in result && result.captureError).toContain(failure === 'oversized' ? '2 MiB' : 'Build changed')
 })

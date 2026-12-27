@@ -404,7 +404,7 @@ function handle(msg: ServerMessage) {
       if (isPeerViewport(msg.viewport)) s.setPeerViewport(msg.clientId, msg.viewport)
       break
     case 'compose:sync':
-      syncComposePreview(msg.command)
+      void syncComposePreview(msg.command)
       break
     case 'compose:request':
       void runComposeCommand(msg.command).then(

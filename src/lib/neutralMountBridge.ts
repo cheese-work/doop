@@ -2572,7 +2572,7 @@ export function requestAgentMount(frameId: string, command: HostToMount & { reqI
     if (!sendToMount(frameId, command)) {
       clearTimeout(timer)
       agentReplies.delete(command.reqId)
-      reject(new Error('Open the Compose screen as an editor.'))
+      reject(new Error('Open the mounted screen as an editor.'))
     }
   })
 }

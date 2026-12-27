@@ -106,7 +106,8 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `compose_screen` read live source, editable nodes and a client-captured PNG; passing `file_path`, `content`
   and `base_sha256` applies literal changes and returns an inverse edit. A signed-in editor browser must have
   the page open. Requests and replies are bound to its socket; viewers receive accepted previews and replay
-  them when their mount opens. Previews are bounded to the last source per frame (100 frames), URL and build,
+  them only onto their original source SHA when the mount opens. A confirmed Apply keeps its inverse edit and
+  attribution if capture fails (`applied: true`, `captureError`, no PNG). Previews are bounded to the last source per frame (100 frames), URL and build,
   and end on server restart; Git is unchanged. Structural changes need a build. Tests: `composeAgent*.test.ts`.
 - Mount source live apply (RC-436, `src/lib/mountLiveApply.ts`): typing in the Code tab sends `host:applySource` 150 ms after
   the last key, one at a time (each carries the last answer's sha), and waits out IME composition. A refused text is not
