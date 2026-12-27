@@ -103,6 +103,7 @@ describe('Compose live edit through mount transport', () => {
   })
   it('replays an accepted preview in a viewer and skips an already applied preview', async () => {
     await edit({ replay: true, buildId: 'build1' })
+    expect(posted.some((m) => m.type === 'host:captureSnapshot')).toBe(false)
     const count = posted.filter((m) => m.type === 'host:applySource').length
     await edit({ replay: true, buildId: 'build1' })
     expect(posted.filter((m) => m.type === 'host:applySource')).toHaveLength(count)

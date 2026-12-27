@@ -40,6 +40,7 @@ export async function runComposeCommand(command: ComposeCommand) {
       useStore.getState().patchMountFrame(frameId, { source })
     sendToMount(frameId, { type: 'host:requestTree' })
   }
+  if (command.replay) return { source }
   const png = await requestMountSnapshot(frameId, 1, 6000, 'fullFrame')
   if (!png) throw new Error('Picture unavailable; the edit may have applied. Read before retrying.')
   const bytes = new Uint8Array(await png.arrayBuffer())
