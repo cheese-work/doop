@@ -93,7 +93,6 @@ import {
   NeutralMountFrame,
   getMountBackdropUrl,
   useMountDetection,
-  useMountServerSnapshot,
 } from './NeutralMountFrame'
 import { SameScreenChip, SameScreenOutline } from './SameScreen'
 import { isTypingTarget } from '../lib/keys'
@@ -596,7 +595,6 @@ export const FrameView = memo(function FrameView({
   const outdated = useSyncExternalStore(subscribeMountSnapshots, () => mountPictureOutdated(frame.id))
   const marked = useSyncExternalStore(subscribeMountSnapshots, () => mountMissing(frame.id))
   const missing = mountUrl ? marked : null
-  useMountServerSnapshot(frame.id, snapshotUrl && !outdated ? null : mountUrl)
   /* a picture of the page once it is up, and again when it is let go (deselected, or out of Hand), so a culled frame
      shows the page as it was last seen */
   const mountReady = useStore((s) => s.mountFrames[frame.id]?.ready ?? false)
