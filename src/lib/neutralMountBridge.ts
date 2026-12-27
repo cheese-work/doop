@@ -2554,7 +2554,36 @@ function deriveSharedComponents(nodes: readonly MountNode[]): MountComponent[] {
   return [...byKey.values()]
 }
 
+const agentReplies = new Map<string, { frameId: string; done: (message: MountToHost) => void }>()
+/** Correlated, frame-bound RPC through the existing isolated mount transport. */
+export function requestAgentMount(frameId: string, command: HostToMount & { reqId: string }): Promise<MountToHost> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      agentReplies.delete(command.reqId)
+      reject(new Error('Mount timed out; read before retrying.'))
+    }, 6000)
+    agentReplies.set(command.reqId, {
+      frameId,
+      done: (message) => {
+        clearTimeout(timer)
+        resolve(message)
+      },
+    })
+    if (!sendToMount(frameId, command)) {
+      clearTimeout(timer)
+      agentReplies.delete(command.reqId)
+      reject(new Error('Open the mounted screen as an editor.'))
+    }
+  })
+}
 export function applyMountMessage(frameId: string, msg: MountToHost): void {
+  if ('reqId' in msg && msg.reqId) {
+    const waiting = agentReplies.get(msg.reqId)
+    if (waiting?.frameId === frameId) {
+      agentReplies.delete(msg.reqId)
+      waiting.done(msg)
+    }
+  }
   if (msg.type === 'mount:snapshot' || msg.type === 'mount:snapshotError') {
     const asked = pendingSnapshots.get(msg.reqId)
     /* only the window that was asked may answer */

@@ -40,6 +40,7 @@ const peerViewportSchema = z.custom<PeerViewport>(isPeerViewport, 'not a usable 
 
 export const clientMessageSchema = z.discriminatedUnion('type', [
   join,
+  z.object({ type: z.literal('compose:reply'), requestId: id, payload: z.string().max(6_000_000) }),
   z.object({ type: z.literal('page:load'), pageId: id }),
   /* a list of any length: the server keeps the known pages and caps them (shownPages) */
   z.object({ type: z.literal('pages:shown'), pageIds: z.array(z.string()) }),
