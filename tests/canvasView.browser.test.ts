@@ -1,12 +1,27 @@
-import { symlinkSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { mountMarkerHtml } from '../shared/mountApps.ts'
+import { symlinkSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { Client, startServer, type Server } from './harness.ts'
 import { pagePerTest } from './browser.ts'
 let server: Server
 let url: string
+const upstream = createServer((req, res) => {
+  if (req.url?.includes('meta.json')) {
+    res.setHeader('Content-Type', 'application/json')
+    res.end(JSON.stringify({ buildId: 'camera' }))
+    return
+  }
+  res.setHeader('Content-Type', 'text/html')
+  res.end(readFileSync('tests/fixtures/neutralMountPage.html'))
+})
 beforeAll(async () => {
+  await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
+  const address = upstream.address()
+  if (!address || typeof address === 'string') throw new Error('no upstream')
   server = await startServer({
+    MOUNT_UPSTREAM_URL: `http://127.0.0.1:${address.port}`,
     NODE_ENV: 'production',
     BETTER_AUTH_SECRET: 'test-only-canvas-view-secret-at-least-32-characters',
     REQUIRE_EMAIL_VERIFICATION: 'false',
@@ -23,6 +38,14 @@ beforeAll(async () => {
     width: 390,
     height: 844,
     html: '<!doctype html><html><body><h1>Canvas camera proof</h1></body></html>',
+  })
+  await owner.post(`/api/canvases/${canvas}/frames`, {
+    name: 'Mounted proof',
+    x: 440,
+    y: 0,
+    width: 390,
+    height: 844,
+    html: mountMarkerHtml('/api/mounts/apps/camera/main/'),
   })
   const r = await fetch(server.base + '/mcp', {
     method: 'POST',
@@ -42,7 +65,10 @@ beforeAll(async () => {
   const issued = new URL((JSON.parse(result.result.content[0]!.text) as { url: string }).url)
   url = server.base + issued.pathname + issued.hash
 }, 70000)
-afterAll(() => server?.stop())
+afterAll(async () => {
+  await server?.stop()
+  await new Promise<void>((resolve) => upstream.close(() => resolve()))
+})
 const pages = pagePerTest()
 it('opens a private canvas in a real browser with only the MCP-issued capability', async () => {
   const page = await pages.open()
@@ -61,6 +87,19 @@ it('opens a private canvas in a real browser with only the MCP-issued capability
               frame
                 .evaluate(() => document.body?.textContent?.includes('Canvas camera proof') ?? false)
                 .catch(() => false),
+            ),
+        ),
+      { timeout: 15000 },
+    )
+    .toContain(true)
+  await expect
+    .poll(
+      async () =>
+        Promise.all(
+          page
+            .frames()
+            .map((frame) =>
+              frame.evaluate(() => document.body?.textContent?.includes('Hello mount') ?? false).catch(() => false),
             ),
         ),
       { timeout: 15000 },
