@@ -1,0 +1,74 @@
+import { mountBuildsRead } from './mountPagePool'
+import { mountMetaUrl } from './mountBuild'
+import { requestAgentMount, requestMountSnapshot, sendToMount } from './neutralMountBridge'
+import { useStore } from './store'
+import type { ComposeCommand } from '../../shared/composeAgent'
+export async function runComposeCommand(command: ComposeCommand) {
+  const { frameId, url, filePath, content, baseSha256 } = command
+  const state = useStore.getState().mountFrames[frameId]
+  const buildId = state?.buildId ?? mountBuildsRead.get(mountMetaUrl(url) ?? '')
+  if (!state?.ready || !buildId || state.url !== url)
+    throw new Error('Open this Compose frame as a signed-in editor and wait for it to draw.')
+  if (state.interact || state.inlineEdit || state.sourceStatus === 'applying')
+    throw new Error('Editor is interacting or applying an edit; finish it before retrying.')
+  const ask = (type: 'host:requestSource' | 'host:applySource', extra = {}) =>
+    requestAgentMount(frameId, { type, reqId: crypto.randomUUID(), filePath, ...extra } as Parameters<
+      typeof requestAgentMount
+    >[1])
+  const before = await ask('host:requestSource')
+  if (before.type !== 'mount:source')
+    throw new Error('Source unavailable; publish a build with live values and source support.')
+  if (filePath && before.filePath !== filePath) throw new Error('Source file changed; read again.')
+  let source = before
+  if (content !== undefined) {
+    if (before.readOnly) throw new Error('This source is read-only; publish a build with live values.')
+    if (!command.replay && baseSha256 !== before.sha256)
+      throw new Error('Source changed; read again and rebase the edit.')
+    if (command.replay && (command.buildId !== buildId || before.content === content)) return { source: before }
+    const applied = await ask('host:applySource', { content, baseSha256: before.sha256 })
+    if (applied.type !== 'mount:sourceApplied')
+      throw new Error(
+        applied.type === 'mount:sourceError'
+          ? applied.message + ' Change literals only; structural edits need a build.'
+          : 'Apply not confirmed; read before retrying.',
+      )
+    const fresh = await ask('host:requestSource')
+    if (fresh.type !== 'mount:source' || fresh.sha256 !== applied.sha256)
+      throw new Error('Source changed during capture; read again.')
+    source = fresh
+    if (useStore.getState().mountFrames[frameId]?.source?.filePath === source.filePath)
+      useStore.getState().patchMountFrame(frameId, { source })
+    sendToMount(frameId, { type: 'host:requestTree' })
+  }
+  const png = await requestMountSnapshot(frameId, 1, 6000, 'fullFrame')
+  if (!png) throw new Error('Picture unavailable; the edit may have applied. Read before retrying.')
+  const bytes = new Uint8Array(await png.arrayBuffer())
+  if (bytes.length > 2 * 1024 * 1024) throw new Error('Picture exceeds 2 MiB; use a smaller frame.')
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  if ((useStore.getState().mountFrames[frameId]?.buildId ?? mountBuildsRead.get(mountMetaUrl(url) ?? '')) !== buildId)
+    throw new Error('Build changed; read again.')
+  return {
+    source,
+    nodes: state.nodes,
+    buildId,
+    png: btoa(binary),
+    ...(content !== undefined
+      ? { undo: { file_path: before.filePath, content: before.content, base_sha256: source.sha256 } }
+      : {}),
+  }
+}
+const previews = new Map<string, ComposeCommand>()
+export function syncComposePreview(command: ComposeCommand) {
+  previews.set(command.frameId, command)
+  if (previews.size > 100) previews.delete(previews.keys().next().value!)
+  void runComposeCommand(command).catch(() => {})
+}
+useStore.subscribe((state, previous) => {
+  for (const [id, command] of previews)
+    if (
+      state.mountFrames[id]?.ready &&
+      (!previous.mountFrames[id]?.ready || state.mountFrames[id]?.buildId !== previous.mountFrames[id]?.buildId)
+    )
+      syncComposePreview(command)
+})

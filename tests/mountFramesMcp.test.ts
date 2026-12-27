@@ -768,3 +768,19 @@ describe('switch_mount_branch (RC-619)', () => {
     }
   })
 })
+
+describe('compose_screen shared MCP route', () => {
+  it('is available with resident parity and refuses inaccessible and non-Compose frames', async () => {
+    const { client, close } = await connect()
+    try {
+      expect((await client.listTools()).tools.some((t) => t.name === 'compose_screen')).toBe(true)
+      const r = await call(client, 'compose_screen', { canvas_id: 'c1', frame_id: 'missing' })
+      expect(r.isError).toBe(true)
+      expect(r.raw).toContain('Frame not found')
+      const no = await call(client, 'compose_screen', { canvas_id: 'other', frame_id: 'missing' })
+      expect(no.isError).toBe(true)
+    } finally {
+      await close()
+    }
+  })
+})

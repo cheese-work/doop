@@ -567,6 +567,10 @@ export function buildMcpServer(
       const actor = actorFrom(args.agent_name)
       const outcome = await handler.run(args, { canvas, actor, userId: ownerId, surface: 'mcp' })
       if (!outcome.ok) return err(outcome.error)
+      if (typeof outcome.data !== 'string' && typeof outcome.data.png === 'string') {
+        const { png, ...data } = outcome.data
+        return { content: [...text(data).content, { type: 'image' as const, data: png, mimeType: 'image/png' }] }
+      }
       return handler.access === 'view'
         ? withFeedbackNotice(text(outcome.data), canvas.id, args.agent_name ? actor : undefined)
         : withFeedback(text(outcome.data), canvas.id, actor)
@@ -582,6 +586,16 @@ export function buildMcpServer(
     embedsCard ? previewToolMeta(invoking, invoked) : undefined
   const withPreview = <T extends { content: unknown[] }>(result: T, canvasId: string, frames: Frame[]) =>
     embedsCard ? attachPreview(result, canvasId, frames) : result
+
+  server.registerTool(
+    'compose_screen',
+    {
+      description:
+        'Read a real Compose screen source, editable nodes and picture from an open editor browser. Pass file_path, content and base_sha256 from the read to apply literal edits live; undo uses the returned inverse edit. Preview only: Git unchanged. Structural edits need a build. Never create an HTML copy.',
+      inputSchema: { canvas_id: z.string(), ...TOOL_SHAPES.compose_screen, agent_name: agentName },
+    },
+    sharedHandler('compose_screen'),
+  )
 
   server.registerTool(
     'get_guide',

@@ -1,3 +1,4 @@
+import { composeBroker, wireComposeEditor, composePreviews } from './composeAgent.ts'
 import { env } from './env.ts'
 import { readBuildStamp, readRevision } from './revision.ts'
 import packageJson from '../package.json' with { type: 'json' }
@@ -451,6 +452,24 @@ function forGuest(msg: ServerMessage): ServerMessage | null {
 }
 
 const conns = new Map<WebSocket, Conn>()
+wireComposeEditor(
+  (frame, command) => {
+    const editor = room(frame.canvasId).find(
+      (c) =>
+        !c.silent &&
+        c.userId &&
+        connRole(c) === 'edit' &&
+        c.shown.has(framePageId(store.getCanvas(frame.canvasId)!, frame)) &&
+        c.ws.readyState === WebSocket.OPEN,
+    )
+    if (!editor)
+      return Promise.reject(new Error('Open the canvas as a signed-in editor with this Compose frame visible.'))
+    return composeBroker.request(frame.id, editor.ws, (requestId) =>
+      send(editor.ws, { type: 'compose:request', requestId, command }),
+    )
+  },
+  (frame, command) => broadcast(frame.canvasId, { type: 'compose:sync', command }),
+)
 
 function room(canvasId: string): Conn[] {
   return [...conns.values()].filter((c) => c.canvasId === canvasId)
@@ -505,6 +524,9 @@ workspaces.onCanvasSharingClosed(sharingClosed)
 
 function send(ws: WebSocket, msg: ServerMessage) {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg))
+  if (msg.type === 'init')
+    for (const command of composePreviews.values())
+      if (store.getFrame(command.frameId)?.canvasId === msg.canvas.id) send(ws, { type: 'compose:sync', command })
 }
 
 function broadcast(canvasId: string, msg: ServerMessage, excludeClientId?: string) {
@@ -4999,6 +5021,9 @@ wss.on('connection', (ws, upgradeReq) => {
     if (!roleAllows(role, roomMessageNeeds(msg))) return
 
     switch (msg.type) {
+      case 'compose:reply':
+        composeBroker.reply(msg.requestId, ws, msg.payload)
+        break
       case 'cursor':
         presence.cursor = { x: msg.x, y: msg.y }
         broadcast(canvasId, { type: 'cursor', clientId: presence.clientId, x: msg.x, y: msg.y }, presence.clientId)

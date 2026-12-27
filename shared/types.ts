@@ -821,6 +821,7 @@ export type ClientMessage =
   | { type: 'cursor'; x: number; y: number }
   | { type: 'viewport'; viewport: PeerViewport }
   /** this client's mount frame reported a new interaction session (shared/mountSession.ts) */
+  | { type: 'compose:reply'; requestId: string; payload: string }
   | { type: 'mountSession'; frameId: string; session: string | null }
   | { type: 'editing'; frameId: string | null }
   | { type: 'frame:drag'; frameId: string; x: number; y: number; width: number; height: number; rotation?: number }
@@ -851,6 +852,8 @@ export type ServerMessage =
   | { type: 'presence:leave'; clientId: string }
   | { type: 'cursor'; clientId: string; x: number; y: number }
   | { type: 'viewport'; clientId: string; viewport: PeerViewport }
+  | { type: 'compose:sync'; command: import('./composeAgent.ts').ComposeCommand }
+  | { type: 'compose:request'; requestId: string; command: import('./composeAgent.ts').ComposeCommand }
   | { type: 'mountSession'; clientId: string; frameId: string; session: string | null }
   | { type: 'editing'; clientId: string; frameId: string | null }
   | { type: 'status'; clientId: string; status: string | null }
