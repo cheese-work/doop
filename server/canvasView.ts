@@ -9,7 +9,7 @@ import { isAgentKeySecret, verifyAgentKey } from './agentKeys.ts'
 import { rememberPending, takePending } from './editorConnect.ts'
 import { store } from './store.ts'
 import { canvasRole } from './access.ts'
-import { detectMountUrl } from '../shared/mountApps.ts'
+import { detectMountUrl, isSafeMountPath } from '../shared/mountApps.ts'
 import { env } from './env.ts'
 
 interface View {
@@ -49,17 +49,17 @@ export async function mintView(userId: string, canvasId: string, bearer: string)
   if (!canvas || !canvasRole(userId, canvas)) throw new Error('no canvas access')
   await store.load(canvasId)
   const ticket = rememberPending(tickets, { userId, canvasId, bearer, expires: Date.now() + 60000 })
-  return { url: `${env.CANVAS_VIEW_ORIGIN}/canvas-view#${ticket}`, expires_in: 60 }
+  return { url: `${env.CANVAS_VIEW_ORIGIN ?? env.BETTER_AUTH_URL}/canvas-view#${ticket}`, expires_in: 60 }
 }
 function mountAllowed(path: string, view: View): boolean {
-  // Reject alternate spellings before the proxy decodes or normalizes them.
-  if (!/^\/api\/mounts\/[A-Za-z0-9_./-]+$/.test(path) || path.split('/').some((s) => s === '.' || s === '..'))
-    return false
+  // Use the mount publisher's validator, including encoded branch separators.
+  if (!isSafeMountPath(path)) return false
+  if ([...decodeURIComponent(path)].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) return false
   return (
     store.getCanvas(view.canvasId)?.frames.some((frame) => {
       const url = detectMountUrl(frame.html)
       const root = url && /^\/api\/mounts\/apps\/[^/]+\/[^/?#]+\//.exec(url)?.[0]
-      return !!root && path.startsWith(root) && !/\/(source|status)\.json(?:[./]|$)/i.test(path)
+      return !!root && path.startsWith(root) && !/\/(source|status)\.json(?:[./]|$)/i.test(decodeURIComponent(path))
     }) ?? false
   )
 }
@@ -100,7 +100,10 @@ document.getElementById('open').onclick = async () => {
     if (!id || !req.path.toLowerCase().startsWith('/api')) return next()
     const view = await validView(id)
     res.set('Cache-Control', 'no-store')
-    if (!view) return res.sendStatus(403)
+    if (!view) {
+      res.clearCookie(COOKIE, { httpOnly: true, secure: req.secure, sameSite: 'strict', path: '/' })
+      return res.sendStatus(403)
+    }
     // Remain a guest in the SPA: never expose an account identity or auth session.
     if (req.method === 'GET' && req.path === '/api/auth/get-session') return res.json(null)
     const path = req.originalUrl.split('?')[0]!

@@ -1,3 +1,4 @@
+import { orderedSend } from './orderedSend.ts'
 import { mountCanvasView, requestView, validView, viewCookie } from './canvasView.ts'
 import { composeBroker, wireComposeEditor, composePreviews } from './composeAgent.ts'
 import { env } from './env.ts'
@@ -530,12 +531,11 @@ function send(ws: WebSocket, msg: ServerMessage) {
   if (viewId) {
     const shown = msg.type === 'init' ? msg : forGuest(msg)
     if (shown)
-      void validView(viewId)
-        .then((view) => {
-          if (!view) ws.close(4403, 'view expired')
-          else if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(shown))
-        })
-        .catch(() => ws.close(4403, 'view unavailable'))
+      void orderedSend(ws, async () => {
+        const view = await validView(viewId)
+        if (!view) ws.close(4403, 'view expired')
+        else if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(shown))
+      }).catch(() => ws.close(4403, 'view unavailable'))
     return
   }
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg))

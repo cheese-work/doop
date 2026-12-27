@@ -4,7 +4,7 @@ import { symlinkSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { Client, startServer, type Server } from './harness.ts'
-import { pagePerTest } from './browser.ts'
+import { browserRig, pagePerTest } from './browser.ts'
 let server: Server
 let url: string
 const upstream = createServer((req, res) => {
@@ -26,7 +26,7 @@ beforeAll(async () => {
     BETTER_AUTH_SECRET: 'test-only-canvas-view-secret-at-least-32-characters',
     REQUIRE_EMAIL_VERIFICATION: 'false',
   })
-  symlinkSync(path.resolve('dist'), path.join(server.dataDir, 'dist'), 'dir')
+  symlinkSync(browserRig().builtDir, path.join(server.dataDir, 'dist'), 'dir')
   const owner = await new Client(server).signUp('browser-camera@test.dev', 'Camera')
   const key = ((await (await owner.post('/api/agent-keys', { name: 'browser camera' })).json()) as { secret: string })
     .secret

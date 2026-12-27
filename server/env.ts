@@ -389,7 +389,7 @@ const schema = {
   DOOP_MCP_REQUIRE_FENCE: bool({ default: false }),
 
   /* ---------------------------------------------------- rate limits */
-  CANVAS_VIEW_ORIGIN: origin({ default: 'https://congvc-c00.taila6fa8a.ts.net:34443' }),
+  CANVAS_VIEW_ORIGIN: origin({ default: undefined }),
   MCP_UPLOADS_PER_MIN: perMinute({ default: 15 }),
   MCP_SEARCHES_PER_MIN: perMinute({ default: 12 }),
   MCP_GENERATIONS_PER_MIN: perMinute({ default: 6 }),

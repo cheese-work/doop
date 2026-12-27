@@ -53,6 +53,7 @@ it('issues a single-use private canvas capability with no general account access
   expect(result.result.isError).not.toBe(true)
   const { url } = JSON.parse(result.result.content[0]!.text) as { url: string }
   expect(url).toContain('#')
+  expect(new URL(url).origin).toBe(server.base)
   const redeem = () =>
     fetch(server.base + '/canvas-view', {
       method: 'POST',
@@ -132,6 +133,25 @@ it('serves only mounts referenced by this canvas, without a public cache', async
     expect((await fetch(server.base + path, { headers })).status).toBe(403)
   for (const method of ['POST', 'PUT', 'DELETE', 'PATCH'])
     expect((await fetch(server.base + '/api/mounts/compile-check', { method, headers })).status).toBe(403)
+})
+it('renders a published encoded branch and refuses traversal/control paths', async () => {
+  const root = '/api/mounts/apps/demo/design%2Fcart/'
+  await owner.post(`/api/canvases/${canvas}/frames`, {
+    name: 'Encoded branch',
+    width: 390,
+    height: 844,
+    html: mountMarkerHtml(root),
+    x: 0,
+    y: 0,
+  })
+  const opened = await redeem(await link())
+  const headers = { Cookie: opened.headers.getSetCookie()[0]!.split(';')[0]! }
+  for (const suffix of ['index.html', 'engine.12345678.wasm']) {
+    expect((await owner.get(root + suffix)).status).toBe(200)
+    expect((await fetch(server.base + root + suffix, { headers })).status).toBe(200)
+  }
+  for (const suffix of ['%2e%2e/other', '%252e%252e/other', '%5cother', '%00other', '%73tatus.json'])
+    expect((await fetch(server.base + root + suffix, { headers })).status).toBe(403)
 })
 it('supports OAuth and ends the view when that connection is revoked', async () => {
   const callback = 'http://localhost:9876/callback'
@@ -232,4 +252,14 @@ it('banning the account ends its view', async () => {
       })
     ).status,
   ).toBe(403)
+})
+
+it('clears an expired capability cookie so the next request can sign in normally', async () => {
+  const guest = new Client(server)
+  guest.cookies.set('doop_canvas_view', 'expired-view')
+  const refused = await guest.get('/api/auth/get-session')
+  expect(refused.status).toBe(403)
+  expect(refused.headers.getSetCookie().some((value) => value.startsWith('doop_canvas_view=;'))).toBe(true)
+  expect((await guest.get('/api/auth/get-session')).status).toBe(200)
+  await guest.signUp('recovered-camera@test.dev', 'Recovered')
 })
