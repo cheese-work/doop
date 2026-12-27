@@ -525,8 +525,9 @@ workspaces.onCanvasSharingClosed(sharingClosed)
 function send(ws: WebSocket, msg: ServerMessage) {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg))
   if (msg.type === 'init')
-    for (const command of composePreviews.values())
-      if (store.getFrame(command.frameId)?.canvasId === msg.canvas.id) send(ws, { type: 'compose:sync', command })
+    for (const history of composePreviews.values())
+      for (const command of history)
+        if (store.getFrame(command.frameId)?.canvasId === msg.canvas.id) send(ws, { type: 'compose:sync', command })
 }
 
 function broadcast(canvasId: string, msg: ServerMessage, excludeClientId?: string) {

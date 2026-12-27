@@ -1,0 +1,113 @@
+// @vitest-environment happy-dom
+import { beforeEach, expect, it } from 'vitest'
+import { syncComposePreview } from '../src/lib/composeAgent'
+import {
+  applyMountMessage,
+  emptyMountState,
+  registerMountWindow,
+  resetMountBridgeForTests,
+  type HostToMount,
+} from '../src/lib/neutralMountBridge'
+import { useStore } from '../src/lib/store'
+
+const url = '/api/mounts/apps/test/main/?screen=Home'
+let frameId: string
+let nextFrame = 0
+let files: Record<string, string>
+let applied: string[]
+const sha = (file: string, content: string) => file + ':' + content
+const command = (filePath: string, before: string, content: string, id: string) => ({
+  frameId,
+  url,
+  filePath,
+  content,
+  baseSha256: sha(filePath, before),
+  replay: true,
+  buildId: 'build1',
+  previewId: id,
+})
+const history = () => [
+  command('Home.kt', 'old', 'first', '1'),
+  command('Home.kt', 'first', 'second', '2'),
+  command('Other.kt', 'old', 'other', '3'),
+  command('Home.kt', 'second', 'first', '4'), // inverse edit, not a duplicate of edit 1
+]
+const ready = (value: boolean) => useStore.getState().patchMountFrame(frameId, { ready: value })
+beforeEach(() => {
+  resetMountBridgeForTests()
+  frameId = 'replay-' + ++nextFrame
+  files = { 'Home.kt': 'old', 'Other.kt': 'old' }
+  applied = []
+  useStore.setState({ mountFrames: { [frameId]: { ...emptyMountState(url), ready: true, buildId: 'build1' } } })
+  registerMountWindow(frameId, {
+    postMessage(m: HostToMount) {
+      // Real transport replies are asynchronous; concurrent source reads must not race applies.
+      queueMicrotask(() => {
+        if (m.type !== 'host:requestSource' && m.type !== 'host:applySource') return
+        const filePath = m.filePath ?? 'Home.kt'
+        const current = files[filePath]
+        if (current === undefined) throw new Error('Unknown test file: ' + filePath)
+        if (m.type === 'host:requestSource') {
+          applyMountMessage(frameId, {
+            type: 'mount:source',
+            reqId: m.reqId,
+            filePath,
+            content: current,
+            sha256: sha(filePath, current),
+            readOnly: false,
+            language: 'kotlin',
+            highlightLine: null,
+          })
+        } else if (m.baseSha256 === sha(filePath, current)) {
+          files[filePath] = m.content
+          applied.push(filePath + ':' + m.content)
+          applyMountMessage(frameId, {
+            type: 'mount:sourceApplied',
+            reqId: m.reqId,
+            filePath,
+            sha256: sha(filePath, m.content),
+          })
+        } else {
+          applyMountMessage(frameId, { type: 'mount:sourceError', reqId: m.reqId, filePath, message: 'STALE_SOURCE' })
+        }
+      })
+    },
+  } as unknown as Window)
+})
+
+it('retains all edits received before ready and replays them in order, including another file and undo', async () => {
+  const commands = history()
+  ready(false)
+  await Promise.all(commands.map(syncComposePreview))
+  expect(applied).toEqual([])
+  ready(true)
+  await syncComposePreview(commands.at(-1)!) // drain the readiness replay queue
+  expect(applied).toEqual(['Home.kt:first', 'Home.kt:second', 'Other.kt:other', 'Home.kt:first'])
+  expect(files).toEqual({ 'Home.kt': 'first', 'Other.kt': 'other' })
+})
+
+it('serializes live arrivals and restores the whole history after iframe reload without duplicating delivery', async () => {
+  const commands = history()
+  await Promise.all(commands.map(syncComposePreview))
+  expect(applied).toEqual(['Home.kt:first', 'Home.kt:second', 'Other.kt:other', 'Home.kt:first'])
+  // Repeated init messages must not append the same history a second time.
+  await Promise.all(commands.map(syncComposePreview))
+  ready(false)
+  files = { 'Home.kt': 'old', 'Other.kt': 'old' }
+  applied = []
+  ready(true)
+  await syncComposePreview(commands.at(-1)!)
+  expect(applied).toEqual(['Home.kt:first', 'Home.kt:second', 'Other.kt:other', 'Home.kt:first'])
+})
+
+it('preserves a newer human edit on reload while restoring accepted edits in a second file', async () => {
+  const commands = history()
+  for (const c of commands) await syncComposePreview(c)
+  ready(false)
+  files = { 'Home.kt': 'human-newer', 'Other.kt': 'old' }
+  applied = []
+  ready(true)
+  await syncComposePreview(commands.at(-1)!)
+  expect(files).toEqual({ 'Home.kt': 'human-newer', 'Other.kt': 'other' })
+  expect(applied).toEqual(['Other.kt:other'])
+})

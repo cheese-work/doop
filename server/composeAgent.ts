@@ -56,7 +56,7 @@ const receipt = z.object({
   png: z.string().max(2_800_000).optional(),
 })
 let publish = (_frame: Frame, _command: ComposeCommand) => {}
-export const composePreviews = new Map<string, ComposeCommand>()
+export const composePreviews = new Map<string, ComposeCommand[]>()
 let dispatch: (frame: Frame, command: ComposeCommand) => Promise<string> = async () => {
   throw new Error('Open the canvas as a signed-in editor with the Compose screen visible.')
 }
@@ -64,7 +64,30 @@ export function wireComposeEditor(send: typeof dispatch, sync: typeof publish) {
   dispatch = send
   publish = sync
 }
+const activeFrames = new Set<string>()
+let reservedChars = 0
 export async function composeScreen(frame: Frame, input: ComposeInput, actor: Actor) {
+  if (activeFrames.has(frame.id)) throw new Error('Compose frame busy; read again before retrying.')
+  const chars = input.content?.length ?? 0
+  if (input.content !== undefined) {
+    const history = [...composePreviews.values()].flat()
+    if (
+      history.length + activeFrames.size >= 1000 ||
+      (!composePreviews.has(frame.id) && composePreviews.size + activeFrames.size >= 100) ||
+      history.reduce((sum, c) => sum + (c.content?.length ?? 0), reservedChars + chars) > 8_000_000
+    )
+      throw new Error('Preview history full; save accepted edits in a build and restart the preview session.')
+  }
+  activeFrames.add(frame.id)
+  reservedChars += chars
+  try {
+    return await applyComposeScreen(frame, input, actor)
+  } finally {
+    reservedChars -= chars
+    activeFrames.delete(frame.id)
+  }
+}
+async function applyComposeScreen(frame: Frame, input: ComposeInput, actor: Actor) {
   const { file_path: filePath, content, base_sha256: baseSha256 } = input
   const url = detectMountUrl(frame.html)
   if (!url) throw new Error('Not a mounted Compose screen; use get_frame for HTML.')
@@ -81,9 +104,10 @@ export async function composeScreen(frame: Frame, input: ComposeInput, actor: Ac
   if (!result.png && !result.applied)
     throw new Error(result.captureError ?? 'No picture; open the screen as an editor.')
   if (content !== undefined) {
-    const preview = { ...command, replay: true, buildId: result.buildId }
-    composePreviews.set(frame.id, preview)
-    if (composePreviews.size > 100) composePreviews.delete(composePreviews.keys().next().value!)
+    const preview = { ...command, replay: true, buildId: result.buildId, previewId: randomUUID() }
+    const history = composePreviews.get(frame.id) ?? []
+    history.push(preview)
+    composePreviews.set(frame.id, history)
     publish(frame, preview)
     const message = 'Compose preview by ' + (actor.owner ?? actor.name) + ': ' + (Date.now() - started) + ' ms'
     logActivity(frame.canvasId, actor, message, frame.id)
