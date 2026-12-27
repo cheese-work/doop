@@ -49,8 +49,6 @@
     "browsers",
     // util-linux's flock, which tests/c00Deploy.test.ts takes the deploy lock with
     "flock",
-    // optional GPU measurement in the real Compose benchmark
-    "nvidia-smi",
   ],
   // data the snapshot-compose test reads by path (tests/migrationSnapshotCompose.test.ts), never imported
   // frameReplay.ts: the app stopped importing it when session replay was turned off (RC-557); it
