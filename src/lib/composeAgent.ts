@@ -3,7 +3,21 @@ import { mountMetaUrl } from './mountBuild'
 import { requestAgentMount, requestMountSnapshot, sendToMount } from './neutralMountBridge'
 import { useStore } from './store'
 import type { ComposeCommand } from '../../shared/composeAgent'
-export async function runComposeCommand(command: ComposeCommand) {
+// Serialize both editor requests and viewer replay through the same mount transport.
+const pending = new Map<string, Promise<unknown>>()
+export function runComposeCommand(command: ComposeCommand) {
+  const task = (pending.get(command.frameId) ?? Promise.resolve())
+    .catch(() => {})
+    .then(() => executeComposeCommand(command))
+  pending.set(command.frameId, task)
+  void task
+    .finally(() => {
+      if (pending.get(command.frameId) === task) pending.delete(command.frameId)
+    })
+    .catch(() => {})
+  return task
+}
+async function executeComposeCommand(command: ComposeCommand) {
   const { frameId, url, filePath, content, baseSha256 } = command
   const state = useStore.getState().mountFrames[frameId]
   const buildId = state?.buildId ?? mountBuildsRead.get(mountMetaUrl(url) ?? '')
@@ -56,17 +70,27 @@ export async function runComposeCommand(command: ComposeCommand) {
     return { ...result, captureError: String(error) }
   }
 }
-const previews = new Map<string, ComposeCommand>()
+// IDs deduplicate init/reconnect delivery without collapsing an undo into an earlier edit.
+const previews = new Map<string, Map<string, ComposeCommand>>()
 export function syncComposePreview(command: ComposeCommand) {
-  previews.set(command.frameId, command)
-  if (previews.size > 100) previews.delete(previews.keys().next().value!)
+  let history = previews.get(command.frameId)
+  const first = history?.values().next().value
+  if (first && (first.url !== command.url || first.buildId !== command.buildId)) history = undefined
+  if (!history) {
+    history = new Map()
+    previews.set(command.frameId, history)
+  }
+  const id = command.previewId ?? JSON.stringify(command)
+  if (history.has(id)) return pending.get(command.frameId)?.catch(() => {}) ?? Promise.resolve()
+  history.set(id, command)
+  if (!useStore.getState().mountFrames[command.frameId]?.ready) return Promise.resolve()
   return runComposeCommand(command).catch(() => {})
 }
 useStore.subscribe((state, previous) => {
-  for (const [id, command] of previews)
+  for (const [id, history] of previews)
     if (
       state.mountFrames[id]?.ready &&
       (!previous.mountFrames[id]?.ready || state.mountFrames[id]?.buildId !== previous.mountFrames[id]?.buildId)
     )
-      void syncComposePreview(command)
+      for (const command of history.values()) void runComposeCommand(command).catch(() => {})
 })

@@ -1,4 +1,5 @@
 export interface ComposeCommand {
+  previewId?: string
   replay?: boolean
   buildId?: string
   frameId: string

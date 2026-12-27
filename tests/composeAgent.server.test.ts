@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, it } from 'vitest'
+import type { ComposeCommand } from '../shared/composeAgent.ts'
 import { WebSocket } from 'ws'
 import sharp from 'sharp'
 import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js'
@@ -27,13 +28,15 @@ async function mcp(owner: Client) {
   )
   return client
 }
-async function join(owner: Client, canvasId: string) {
+async function join(owner: Client, canvasId: string, previews: ComposeCommand[] = []) {
   const ws = new WebSocket('ws://localhost:' + server.port + '/ws', { headers: { Cookie: owner.header() } })
   sockets.push(ws)
   await new Promise<void>((resolve, reject) => {
     ws.once('error', reject)
     ws.on('message', (d) => {
-      if (JSON.parse(String(d)).type === 'init') resolve()
+      const message = JSON.parse(String(d))
+      if (message.type === 'init') resolve()
+      if (message.type === 'compose:sync') previews.push(message.command)
     })
     ws.once('open', () =>
       ws.send(JSON.stringify({ type: 'join', canvasId, clientId: 'same-id', name: '', kind: 'user' })),
@@ -68,6 +71,7 @@ it('MCP uses an editor WebSocket, returns a validated image, attributes the edit
       .toBuffer()
   ).toString('base64')
   let text = 'old'
+  const files: Record<string, string> = { 'Home.kt': 'old', 'Other.kt': 'other-old' }
   let captureMode: 'png' | 'missing' | 'invalid' = 'png'
   let requests = 0
   const broadcasts: unknown[] = []
@@ -81,9 +85,11 @@ it('MCP uses an editor WebSocket, returns a validated image, attributes the edit
     if (m.type === 'activity') activity.push(m.item.message)
     if (m.type !== 'compose:request') return
     requests++
-    const old = text
-    if (m.command.content !== undefined) text = m.command.content
-    const source = { filePath: 'Home.kt', content: text, sha256: 'hash-' + text, readOnly: false }
+    const filePath = m.command.filePath ?? 'Home.kt'
+    const old = files[filePath]
+    if (m.command.content !== undefined) files[filePath] = m.command.content
+    text = files['Home.kt']!
+    const source = { filePath, content: files[filePath], sha256: 'hash-' + files[filePath], readOnly: false }
     // Same claimed client id cannot substitute for the selected connection.
     observer.send(
       JSON.stringify({ type: 'compose:reply', requestId: m.requestId, payload: JSON.stringify({ error: 'forged' }) }),
@@ -102,7 +108,7 @@ it('MCP uses an editor WebSocket, returns a validated image, attributes the edit
             : { png: captureMode === 'invalid' ? 'iVBORw0KGgo=' : png }),
           ...(m.command.content === undefined
             ? {}
-            : { undo: { file_path: 'Home.kt', content: old, base_sha256: source.sha256 } }),
+            : { undo: { file_path: filePath, content: old, base_sha256: source.sha256 } }),
         }),
       }),
     )
@@ -158,4 +164,25 @@ it('MCP uses an editor WebSocket, returns a validated image, attributes the edit
     expect(activity).toHaveLength(logged + 1)
     expect(activity.at(-1)).toContain('Compose preview by Owner')
   }
+  for (const edit of [
+    { file_path: 'Other.kt', content: 'other-new', base_sha256: 'hash-other-old' },
+    { file_path: 'Home.kt', content: 'new', base_sha256: 'hash-invalid' }, // undo to first accepted edit
+  ]) {
+    const result = await client.callTool({ name: 'compose_screen', arguments: { ...args, ...edit } })
+    expect(result.isError).not.toBe(true)
+  }
+  const replay: ComposeCommand[] = []
+  const newcomer = await join(viewer, canvas.id, replay)
+  // Ping/pong is an ordered WebSocket barrier after init and all replay messages.
+  await new Promise<void>((resolve) => {
+    newcomer.once('pong', () => resolve())
+    newcomer.ping()
+  })
+  expect(replay.map((c) => [c.filePath, c.content, c.baseSha256])).toEqual([
+    ['Home.kt', 'new', 'hash-old'],
+    ['Home.kt', 'missing', 'hash-new'],
+    ['Home.kt', 'invalid', 'hash-missing'],
+    ['Other.kt', 'other-new', 'hash-other-old'],
+    ['Home.kt', 'new', 'hash-invalid'],
+  ])
 })

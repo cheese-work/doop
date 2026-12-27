@@ -45,8 +45,8 @@ describe.skipIf(!findBrowserPath())('agent Compose transport in Chromium', () =>
       })
     }, mountMarkerHtml(url))
     await page.waitForSelector('[data-testid="neutral-extension-mount"]')
-    await page.waitForFunction(
-      () => (window as unknown as { mountHarness: { readBuild: () => unknown[] } }).mountHarness.readBuild().length > 0,
+    await page.waitForFunction(() =>
+      (window as unknown as { mountHarness: { ready: () => boolean } }).mountHarness.ready(),
     )
     const run = (command: ComposeCommand) =>
       page.evaluate(async (command) => {
@@ -77,5 +77,58 @@ describe.skipIf(!findBrowserPath())('agent Compose transport in Chromium', () =>
       baseSha256: after.undo.base_sha256,
     })
     expect(undone.source.content).toBe(before.source.content)
+    const contents = [before.source.content + 'one', before.source.content + 'onetwo', before.source.content + 'one']
+    const previews = contents.map((content, i) => ({
+      frameId: 'f',
+      url,
+      filePath: before.source.filePath,
+      content,
+      baseSha256: 'sha-' + (i === 0 ? before.source.content.length : contents[i - 1]!.length),
+      replay: true,
+      buildId: 'b1',
+      previewId: 'browser-' + i,
+    }))
+    const sync = (commands: ComposeCommand[]) =>
+      page.evaluate(async (commands) => {
+        await Promise.all(
+          commands.map((c) =>
+            (
+              window as unknown as {
+                composeSync: (command: ComposeCommand) => Promise<unknown>
+              }
+            ).composeSync(c),
+          ),
+        )
+      }, commands)
+    await sync(previews)
+    expect((await run({ frameId: 'f', url })).source.content).toBe(contents[2])
+    // Reload the whole viewer: init delivers all accepted commands to a fresh module cache.
+    await page.reload()
+    await page.waitForFunction(() => 'mountHarness' in window)
+    await sync(previews) // received before the frame exists, like init before mount readiness
+    await page.evaluate((html) => {
+      ;(window as unknown as { mountHarness: { seed: (f: unknown) => void } }).mountHarness.seed({
+        id: 'f',
+        canvasId: 'c',
+        name: 'Home',
+        x: 0,
+        y: 0,
+        width: 390,
+        height: 844,
+        html,
+        createdAt: 0,
+        updatedAt: 0,
+        updatedBy: 'u',
+      })
+    }, mountMarkerHtml(url))
+    await page.waitForFunction(() =>
+      (
+        window as unknown as {
+          mountHarness: { ready: () => boolean }
+        }
+      ).mountHarness.ready(),
+    )
+    await sync([previews.at(-1)!]) // drain the queued readiness replay
+    expect((await run({ frameId: 'f', url })).source.content).toBe(contents[2])
   })
 })

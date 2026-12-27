@@ -56,7 +56,7 @@ const receipt = z.object({
   png: z.string().max(2_800_000).optional(),
 })
 let publish = (_frame: Frame, _command: ComposeCommand) => {}
-export const composePreviews = new Map<string, ComposeCommand>()
+export const composePreviews = new Map<string, ComposeCommand[]>()
 let dispatch: (frame: Frame, command: ComposeCommand) => Promise<string> = async () => {
   throw new Error('Open the canvas as a signed-in editor with the Compose screen visible.')
 }
@@ -64,7 +64,17 @@ export function wireComposeEditor(send: typeof dispatch, sync: typeof publish) {
   dispatch = send
   publish = sync
 }
+const activeFrames = new Set<string>()
 export async function composeScreen(frame: Frame, input: ComposeInput, actor: Actor) {
+  if (activeFrames.has(frame.id)) throw new Error('Compose frame busy; read again before retrying.')
+  activeFrames.add(frame.id)
+  try {
+    return await applyComposeScreen(frame, input, actor)
+  } finally {
+    activeFrames.delete(frame.id)
+  }
+}
+async function applyComposeScreen(frame: Frame, input: ComposeInput, actor: Actor) {
   const { file_path: filePath, content, base_sha256: baseSha256 } = input
   const url = detectMountUrl(frame.html)
   if (!url) throw new Error('Not a mounted Compose screen; use get_frame for HTML.')
@@ -74,6 +84,8 @@ export async function composeScreen(frame: Frame, input: ComposeInput, actor: Ac
   const command = { frameId: frame.id, url, filePath, content, baseSha256 }
   const result = receipt.parse(JSON.parse(await dispatch(frame, command)))
   if (result.error || !result.source) throw new Error(result.error ?? 'No live source; publish a live-values build.')
+  const first = composePreviews.get(frame.id)?.[0]
+  if (first && (first.url !== url || first.buildId !== result.buildId)) composePreviews.delete(frame.id)
   await validatePicture(Buffer.from(result.png ?? '', 'base64')).catch((error: unknown) => {
     result.captureError ??= String(error) + '; retry a read for a picture.'
     delete result.png
@@ -81,13 +93,47 @@ export async function composeScreen(frame: Frame, input: ComposeInput, actor: Ac
   if (!result.png && !result.applied)
     throw new Error(result.captureError ?? 'No picture; open the screen as an editor.')
   if (content !== undefined) {
-    const preview = { ...command, replay: true, buildId: result.buildId }
-    composePreviews.set(frame.id, preview)
-    if (composePreviews.size > 100) composePreviews.delete(composePreviews.keys().next().value!)
+    const preview = { ...command, replay: true, buildId: result.buildId, previewId: randomUUID() }
+    retainComposePreview(preview)
     publish(frame, preview)
     const message = 'Compose preview by ' + (actor.owner ?? actor.name) + ': ' + (Date.now() - started) + ' ms'
     logActivity(frame.canvasId, actor, message, frame.id)
   }
   const applyToPictureMs = result.png ? Date.now() - started : null
   return { ...result, actor, previewOnly: true, applyToPictureMs }
+}
+
+// Whole-frame LRU eviction keeps the SHA chain intact for retained frames.
+export function retainComposePreview(command: ComposeCommand) {
+  const previous = composePreviews.get(command.frameId) ?? []
+  const history = previous.filter((c) => c.url === command.url && c.buildId === command.buildId)
+  history.push(command)
+  composePreviews.delete(command.frameId)
+  composePreviews.set(command.frameId, history)
+  for (;;) {
+    const all = [...composePreviews.values()].flat()
+    if (
+      composePreviews.size <= 100 &&
+      all.length <= 1000 &&
+      all.reduce((n, c) => n + (c.content?.length ?? 0), 0) <= 8_000_000
+    )
+      break
+    const oldest = composePreviews.keys().next().value!
+    if (composePreviews.size > 1) {
+      composePreviews.delete(oldest)
+      continue
+    }
+    // One hot frame can fill the budget alone. Checkpoint each file from its original
+    // SHA to its latest accepted content; never trim a prefix off a dependent chain.
+    const files = new Map<string | undefined, ComposeCommand>()
+    for (const c of composePreviews.get(oldest)!) {
+      const first = files.get(c.filePath)
+      files.set(c.filePath, first ? { ...c, baseSha256: first.baseSha256 } : c)
+    }
+    if (files.size === all.length) {
+      composePreviews.delete(oldest) // even the per-file snapshot exceeds the cache budget
+      break
+    }
+    composePreviews.set(oldest, [...files.values()])
+  }
 }

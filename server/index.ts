@@ -525,8 +525,9 @@ workspaces.onCanvasSharingClosed(sharingClosed)
 function send(ws: WebSocket, msg: ServerMessage) {
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg))
   if (msg.type === 'init')
-    for (const command of composePreviews.values())
-      if (store.getFrame(command.frameId)?.canvasId === msg.canvas.id) send(ws, { type: 'compose:sync', command })
+    for (const history of composePreviews.values())
+      for (const command of history)
+        if (store.getFrame(command.frameId)?.canvasId === msg.canvas.id) send(ws, { type: 'compose:sync', command })
 }
 
 function broadcast(canvasId: string, msg: ServerMessage, excludeClientId?: string) {
@@ -540,7 +541,10 @@ function broadcast(canvasId: string, msg: ServerMessage, excludeClientId?: strin
   }
   if (msg.type === 'tokens') restyleForLegacy(canvasId, { tokens: true }, msg.actor)
   if (msg.type === 'component') restyleForLegacy(canvasId, { componentId: msg.id }, msg.actor)
-  if (msg.type === 'frame:deleted') for (const c of room(canvasId)) c.sent.delete(msg.frameId)
+  if (msg.type === 'frame:deleted') {
+    composePreviews.delete(msg.frameId)
+    for (const c of room(canvasId)) c.sent.delete(msg.frameId)
+  }
 }
 
 /** A frame's composed document for connections that cannot compose. Mid-stream or
