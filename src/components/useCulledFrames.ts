@@ -15,11 +15,13 @@ import {
   mountRevOf,
 } from '../lib/mountKeepAlive'
 import { dropParkedMountPages } from '../lib/mountPagePool'
-import { loadMountServerSnapshot } from './NeutralMountFrame'
+import { loadMountServerSnapshot, parseStaticMountTarget, staticBackdropUrlFor } from './NeutralMountFrame'
+import { mountMetaUrl } from '../lib/mountBuild'
 
 /** A camera change this soon after the last one is the same gesture still going (RC-290). */
 const CAMERA_SETTLE_MS = 150
 const PICTURE_LOOKUPS = 4
+const PREVIEW_LOOKUPS = 16
 const PICTURE_LOOKUP_MS = 5000
 
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((id) => b.has(id))
@@ -48,13 +50,38 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
     const checking = new Set<string>()
     const durable = new Set<string>()
     const lifetime = new AbortController()
+    const manifests = new Map<string, Record<string, unknown> | null>()
+    const reading = new Set<string>()
+
+    function readManifest(url: string, key: string) {
+      reading.add(key)
+      const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(PICTURE_LOOKUP_MS)])
+      void fetch(url, { cache: 'no-store', signal })
+        .then(async (response) => {
+          if (!response.ok) return null
+          const { snapshotPreviews } = await response.json()
+          return snapshotPreviews && typeof snapshotPreviews === 'object' ? snapshotPreviews : null
+        })
+        .catch(() => null)
+        .then((manifest) => {
+          if (lifetime.signal.aborted) return
+          manifests.set(key, manifest)
+          reading.delete(key)
+          updateAfterCamera()
+        })
+    }
     let cursor: { x: number; y: number } | undefined
     let warm: string | null = null
     let held: ReadonlySet<string> = new Set()
     let lastMove = -Infinity
     let settle = 0
 
-    async function lookUp(id: string, url: string, key: string): Promise<void> {
+    async function lookUp(
+      id: string,
+      url: string,
+      key: string,
+      preview: { url: string; fullUrl: string } | null,
+    ): Promise<void> {
       const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(PICTURE_LOOKUP_MS)])
       const current = () => {
         const frame = useStore.getState().canvas?.frames.find((f) => f.id === id)
@@ -77,12 +104,31 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
           URL.revokeObjectURL(objectUrl)
         }
       }
+      const small = async () => {
+        if (!preview || getMountSnapshotUrl(id, true)) return false
+        const previewSignal = AbortSignal.any([signal, AbortSignal.timeout(2500)])
+        const response = await fetch(preview.url, { signal: previewSignal })
+        if (!response.ok || !current()) return false
+        const objectUrl = URL.createObjectURL(await response.blob())
+        let retained = false
+        try {
+          const image = new Image()
+          image.src = objectUrl
+          await image.decode()
+          if (!current() || getMountSnapshotUrl(id, true)) return false
+          setMountSnapshot(id, objectUrl, undefined, undefined, image, false, preview.fullUrl)
+          retained = true
+          return true
+        } finally {
+          if (!retained) URL.revokeObjectURL(objectUrl)
+        }
+      }
       const published = async () => {
         if (getMountSnapshotUrl(id, true)) return
         const picture = await loadMountServerSnapshot(url, mountRevOf(id), signal)
         if (picture && current() && !getMountSnapshotUrl(id, true)) setMountSnapshot(id, picture)
       }
-      await Promise.allSettled([stored(), published()])
+      if (!(await small().catch(() => false)) && current()) await Promise.allSettled([stored(), published()])
       checking.delete(key)
       if (lifetime.signal.aborted) return
       checked.add(key)
@@ -111,9 +157,26 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
         const { id, url } = frame
         const key = pictureKey(frame, url)
         if (!checked.has(key)) {
-          if (!dropOnly && checking.size < PICTURE_LOOKUPS && !checking.has(key)) {
+          const target = parseStaticMountTarget(url)
+          const metaUrl = target ? mountMetaUrl(url) : null
+          const rev = mountRevOf(id)
+          const metaKey = metaUrl ? `${metaUrl}|${rev}` : ''
+          const waiting = Boolean(metaUrl && !manifests.has(metaKey))
+          if (metaUrl && waiting && !dropOnly && !reading.has(metaKey)) readManifest(metaUrl, metaKey)
+          const hash = target && manifests.get(metaKey)?.[target.key]
+          const fullUrl = staticBackdropUrlFor(url, rev)
+          const preview =
+            metaUrl && fullUrl && typeof hash === 'string' && /^[a-f0-9]{64}$/.test(hash)
+              ? { url: `${metaUrl.slice(0, -'meta.json'.length)}snapshots/${hash}.webp`, fullUrl }
+              : null
+          if (
+            !waiting &&
+            !dropOnly &&
+            checking.size < (preview ? PREVIEW_LOOKUPS : PICTURE_LOOKUPS) &&
+            !checking.has(key)
+          ) {
             checking.add(key)
-            void lookUp(id, url, key)
+            void lookUp(id, url, key, preview)
           }
           pictures.add(id)
           if (!held.has(id) && !getMountSnapshotUrl(id) && !mountMissing(id)) pendingPictures.add(id)

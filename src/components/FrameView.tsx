@@ -99,6 +99,7 @@ import { isTypingTarget } from '../lib/keys'
 import {
   mountLayersReady,
   captureMountSnapshot,
+  getMountSnapshotFullUrl,
   getMountSnapshotUrl,
   mountMissing,
   mountPictureOutdated,
@@ -592,6 +593,8 @@ export const FrameView = memo(function FrameView({
   /* RC-290: the frame's picture (its last snapshot, else the server's) stands in while it holds no iframe and covers a
      booting page until it says ready; old pictures stay visible while the current build is captured */
   const snapshotUrl = useSyncExternalStore(subscribeMountSnapshots, () => getMountSnapshotUrl(frame.id))
+  const fullSnapshotUrl = useSyncExternalStore(subscribeMountSnapshots, () => getMountSnapshotFullUrl(frame.id))
+  const fullSnapshotVisible = keepMount && frame.width * layoutZoom * window.devicePixelRatio > 390
   const outdated = useSyncExternalStore(subscribeMountSnapshots, () => mountPictureOutdated(frame.id))
   const marked = useSyncExternalStore(subscribeMountSnapshots, () => mountMissing(frame.id))
   const missing = mountUrl ? marked : null
@@ -3142,6 +3145,17 @@ export const FrameView = memo(function FrameView({
                   <img
                     data-testid="mount-snapshot"
                     src={snapshotUrl}
+                    alt=""
+                    draggable={false}
+                    className={cn(
+                      'pointer-events-none absolute inset-0 z-[4] size-full select-none object-fill',
+                      keepMount && mountSlot && mountReady && (mountPainted || handedOverPainted) && 'invisible',
+                    )}
+                  />
+                )}
+                {snapshotUrl && fullSnapshotUrl && fullSnapshotVisible && (
+                  <img
+                    src={fullSnapshotUrl}
                     alt=""
                     draggable={false}
                     className={cn(
