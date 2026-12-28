@@ -13,8 +13,14 @@ import {
 import { mountMoveLabel, mountSwitchPage, switchMountBranch, useMountSwitch } from '../lib/mountSwitch'
 import { usePageCanvas } from '../lib/pages'
 import { useStore } from '../lib/store'
+import { cn } from '../lib/utils'
+import { BarDivider, BarPill } from './TopBar'
 import { Button } from './ui/button'
-import { CheckIcon, ChevronDownIcon } from './ui/icons'
+
+function updateBranchEdges(strip: HTMLDivElement) {
+  strip.toggleAttribute('data-more-start', strip.scrollLeft > 1)
+  strip.toggleAttribute('data-more-end', strip.scrollWidth - strip.clientWidth - strip.scrollLeft > 1)
+}
 
 /** A compact branch switcher for each mounted app on the open page. */
 export function MountBranchControl({ canEdit }: { canEdit: boolean }) {
@@ -34,7 +40,6 @@ export function MountBranchControl({ canEdit }: { canEdit: boolean }) {
         <AppBranch
           key={JSON.stringify([canvas.id, pageId, app])}
           app={app}
-          showApp={apps.size > 1}
           branches={[...branches]}
           frames={canvas.frames}
           canEdit={canEdit}
@@ -50,34 +55,42 @@ function AppBranch(props: {
   canvasId: string
   pageId: string | null
   app: string
-  showApp: boolean
   branches: string[]
   frames: Frame[]
   canEdit: boolean
 }) {
-  const { canvasId, pageId, app, showApp, branches, frames, canEdit } = props
+  const { canvasId, pageId, app, branches, frames, canEdit } = props
   const [choices, setChoices] = useState<true | string | null>(null)
   const open = choices !== null
   const optionsId = useId()
   const trigger = useRef<HTMLButtonElement>(null)
+  const strip = useRef<HTMLDivElement>(null)
+  const confirmation = useRef<HTMLButtonElement>(null)
   useEffect(() => {
-    if (!open) return
-    const options = document.getElementById(optionsId)
+    if (typeof choices === 'string') confirmation.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [choices])
+  useEffect(() => {
+    const options = strip.current
+    if (!open || !options) return
+    const resize = new ResizeObserver(() => updateBranchEdges(options))
+    resize.observe(options)
+    if (options.firstElementChild) resize.observe(options.firstElementChild)
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
-      if (options?.contains(document.activeElement)) trigger.current?.focus()
+      if (options.contains(document.activeElement)) trigger.current?.focus()
       setChoices(null)
     }
     const outside = (event: PointerEvent) => {
-      if (!options?.contains(event.target as Node)) setChoices((current) => (current ? true : null))
+      if (!options.contains(event.target as Node)) setChoices((current) => (current ? true : null))
     }
     window.addEventListener('keydown', escape)
     window.addEventListener('pointerdown', outside, true)
     return () => {
+      resize.disconnect()
       window.removeEventListener('keydown', escape)
       window.removeEventListener('pointerdown', outside, true)
     }
-  }, [open, optionsId])
+  }, [open])
   const [index, setIndex] = useState<MountedAppsState | null>(null)
   const busy = useMountSwitch((s) => s.busy)
   const last = useMountSwitch((s) => s.report)
@@ -99,7 +112,7 @@ function AppBranch(props: {
   const [branch] = branches
   const current = published.find((entry) => entry.branch === branch)
   const readable = index?.status === 'ok' || index?.status === 'empty'
-  const label = showApp ? `${app} / ${branch}` : branch
+  const label = <strong className="font-semibold">{app}</strong>
   const build = current?.sha?.slice(0, 7) ?? (!current && readable ? 'not built' : undefined)
   const title = [app, branches.join(', '), build].filter(Boolean).join(' · ')
 
@@ -145,78 +158,92 @@ function AppBranch(props: {
     void switchMountBranch(target)
   }
 
-  const choice = 'h-7 shrink-0 gap-1.5 rounded-tag px-2 text-caption'
+  const showResult = canEdit && !open && report && (report.undo || report.added.length > 0)
   return (
-    <div className="flex min-w-0 max-w-full items-center rounded-pill bg-surface text-label font-medium text-ink shadow-float">
+    <BarPill data-mount-branch-pill={open ? 'open' : ''} className="max-w-full gap-1 text-ink max-sm:gap-0.5">
       {canEdit ? (
         <Button
           ref={trigger}
           data-testid="mount-branch-trigger"
           variant="bare"
+          size="inline"
           aria-expanded={open}
           aria-controls={open ? optionsId : undefined}
           title={title}
           disabled={busy}
-          className="h-8 min-w-0 max-w-[45%] shrink-0 px-2.5 text-ink only:max-w-full max-sm:px-1.5"
+          className="h-7 min-w-0 max-w-[56%] px-1 text-caption text-ink only:max-w-full sm:px-2 sm:text-label"
           onClick={() => {
             setChoices(open ? null : true)
             if (!open) load()
           }}
         >
-          <span className={open ? 'sr-only' : 'max-w-36 truncate'}>{label}</span>
-          <ChevronDownIcon className={open ? 'size-3 rotate-180' : 'size-3'} aria-hidden />
+          <span className="max-w-40 truncate">
+            {label}
+            {!open && ` / ${branch}`}
+          </span>
         </Button>
       ) : (
-        <span data-testid="mount-branch-label" className="truncate px-3 py-2" title={title}>
-          {label}
+        <span data-testid="mount-branch-label" className="truncate px-2" title={title}>
+          {label} / {branch}
         </span>
       )}
+      {(open || showResult) && <BarDivider className="mx-0 shrink-0" />}
       {canEdit && open && (
         <div
+          ref={strip}
           id={optionsId}
           data-testid="mount-branch-choices"
           role="group"
           aria-label={`Branches of ${app}`}
-          className="flex min-w-0 basis-auto items-center gap-1 overflow-x-auto overscroll-x-contain py-0.5 pr-0.5 whitespace-nowrap [scrollbar-width:none] [&>*]:shrink-0"
+          onScroll={(event) => updateBranchEdges(event.currentTarget)}
+          className="min-w-0 scroll-px-4 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [mask-image:linear-gradient(to_right,transparent,black_var(--branch-fade-start,0px),black_calc(100%_-_var(--branch-fade-end,0px)),transparent)] data-[more-start]:[--branch-fade-start:16px] data-[more-end]:[--branch-fade-end:16px]"
         >
-          {index?.status === 'error' && <span className="px-2 text-accent-ink">{index.message}</span>}
-          {published.map((target) => {
-            const armed = choices === target.branch
-            const shown = target.branch === branch
-            return (
-              <Button
-                key={target.branch}
-                data-testid={`mount-branch-option-${target.branch}`}
-                title={armed ? `Confirm switch to ${target.branch}` : target.sha?.slice(0, 7)}
-                variant={armed ? 'primary' : 'bare'}
-                aria-current={shown || undefined}
-                className={choice}
-                disabled={busy || (shown && branches.length === 1)}
-                onClick={() => pick(target)}
-              >
-                {shown && !armed && <CheckIcon className="size-3" aria-hidden />}
-                {armed ? mountMoveLabel(frames, target) : target.branch}
-              </Button>
-            )
-          })}
-          {unbuilt.map((name) => (
-            <span key={name} className="px-2 text-caption text-ink-faint" title="not built">
-              {name}
-            </span>
-          ))}
+          <div className="flex w-max items-center gap-0.5 px-0.5 py-1 whitespace-nowrap">
+            {index?.status === 'error' && <span className="px-2 text-accent-ink">{index.message}</span>}
+            {published.map((target) => {
+              const armed = choices === target.branch
+              const shown = target.branch === branch
+              return (
+                <Button
+                  key={target.branch}
+                  ref={armed ? confirmation : undefined}
+                  data-testid={`mount-branch-option-${target.branch}`}
+                  title={armed ? `Confirm switch to ${target.branch}` : target.sha?.slice(0, 7)}
+                  variant="bare"
+                  size="inline"
+                  aria-current={shown || undefined}
+                  className={cn(
+                    'h-7 px-2.5 text-label hover:bg-paper-deep',
+                    armed && 'bg-paper-deep text-ink',
+                    shown && !armed && 'bg-ink text-surface hover:bg-ink hover:text-surface disabled:opacity-100',
+                  )}
+                  disabled={busy || (shown && branches.length === 1)}
+                  onClick={() => pick(target)}
+                >
+                  {armed ? mountMoveLabel(frames, target) : target.branch}
+                </Button>
+              )
+            })}
+            {unbuilt.map((name) => (
+              <span key={name} className="px-2 text-caption text-ink-faint" title="not built">
+                {name}
+              </span>
+            ))}
+          </div>
         </div>
       )}
-      {canEdit && !open && report && (
+      {showResult && (
         <div
           data-testid="mount-branch-result"
           data-mount-branch-result
-          className="flex min-w-0 items-center gap-2 overflow-x-auto pr-2 whitespace-nowrap [scrollbar-width:none]"
+          className="flex min-w-0 items-center gap-1.5 overflow-x-auto pr-1 whitespace-nowrap [scrollbar-width:none] max-sm:gap-1 max-sm:pr-0.5"
         >
           {report.undo && (
             <Button
               variant="bare"
               size="inline"
               title="Lost on reload"
+              className="text-ink underline underline-offset-2"
               onClick={async () => {
                 if ((await undo(report.undo)) && useMountSwitch.getState().report === report) {
                   useMountSwitch.setState({ report: null })
@@ -239,6 +266,6 @@ function AppBranch(props: {
           )}
         </div>
       )}
-    </div>
+    </BarPill>
   )
 }

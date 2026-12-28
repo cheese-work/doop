@@ -24,14 +24,36 @@ describe.skipIf(!findBrowserPath())('mounted branch navigation', () => {
         '/api/mounts/apps/index.json': [
           { app: 'shop', branch: 'main', screens: ['Home'], meta: { sha: 'a'.repeat(40) } },
           { app: 'shop', branch: 'design', screens: ['Home'], meta: { sha: 'b'.repeat(40) } },
-          ...Array.from({ length: 8 }, (_, i) => ({ app: 'shop', branch: `release-preview-${i}`, screens: ['Home'] })),
+          { app: 'shop', branch: 'release', screens: ['Home'] },
+          { app: 'shop', branch: 'alerts', screens: ['Home'] },
         ],
       },
     )
     const trigger = '[data-testid="mount-branch-trigger"]'
     const design = '[data-testid="mount-branch-option-design"]'
+    const strip = '[data-testid="mount-branch-choices"]'
     await page.click(trigger)
     await page.waitForSelector(design, { visible: true })
+    const wide = await page.$eval(strip, (el) => {
+      const bar = el.closest('[data-slot="top-bar"]')!
+      const pill = el.closest('[data-mount-branch-pill]')!
+      const neighbors = bar.querySelector('[data-slot="bar-pill"]')!
+      const selected = getComputedStyle(el.querySelector('[aria-current="true"]')!)
+      return {
+        clipped: el.scrollWidth > el.clientWidth,
+        height: pill.getBoundingClientRect().height,
+        neighborHeight: neighbors.getBoundingClientRect().height,
+        radius: getComputedStyle(pill).borderRadius,
+        neighborRadius: getComputedStyle(neighbors).borderRadius,
+        selectedBackground: selected.backgroundColor,
+        selectedText: selected.color,
+      }
+    })
+    expect(wide.clipped).toBe(false)
+    expect(wide.height).toBe(wide.neighborHeight)
+    expect(wide.radius).toBe(wide.neighborRadius)
+    expect(wide.selectedBackground).toBe('rgb(17, 17, 17)')
+    expect(wide.selectedText).toBe('rgb(255, 255, 255)')
 
     const start = await page.evaluate(() => window.canvasPageHarness.viewport())
     await page.mouse.move(800, 475)
@@ -52,7 +74,7 @@ describe.skipIf(!findBrowserPath())('mounted branch navigation', () => {
     await page.setViewport({ width: 390, height: 844 })
     await page.keyboard.press('Escape')
     await page.locator(trigger).click()
-    const strip = '[data-testid="mount-branch-choices"]'
+    await page.waitForSelector(`${strip}[data-more-end]:not([data-more-start])`)
     const bounds = await page.$eval(strip, (el) => {
       const bar = el.closest('[data-slot="top-bar"]')!
       const right = bar.lastElementChild!.getBoundingClientRect()
@@ -62,5 +84,6 @@ describe.skipIf(!findBrowserPath())('mounted branch navigation', () => {
     expect(bounds.width).toBeGreaterThan(0)
     expect(bounds.scroll).toBeGreaterThan(0)
     expect(bounds.rightGap).toBeGreaterThanOrEqual(0)
+    await page.waitForSelector(`${strip}[data-more-start]:not([data-more-end])`)
   })
 })

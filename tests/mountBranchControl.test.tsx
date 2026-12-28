@@ -87,13 +87,19 @@ async function choose(branch: string) {
   await act(async () => {})
 }
 
-it('shows only branch names and marks the current one in the open row', async () => {
+it('shows the app and branch when closed, then a bold app name and the branch tabs', async () => {
   await render(<MountBranchControl canEdit />)
-  expect(q('mount-branch-trigger')!.textContent).toBe('main')
+  const trigger = q('mount-branch-trigger')!
+  expect(trigger.textContent).toBe('shop / main')
+  expect(trigger.querySelector('svg')).toBeNull()
   await click(q('mount-branch-trigger'))
+  expect(trigger.textContent).toBe('shop')
+  expect(trigger.querySelector('strong')?.textContent).toBe('shop')
   const choices = q('mount-branch-choices')!
   expect([...choices.querySelectorAll('button')].map((option) => option.textContent)).toEqual(['main', 'design'])
-  expect(choices.querySelector('[aria-current="true"]')?.textContent).toBe('main')
+  const current = choices.querySelector('[aria-current="true"]')
+  expect(current?.textContent).toBe('main')
+  expect(current?.querySelector('svg')).toBeNull()
 })
 
 it('qualifies the branch names when two apps share a page', async () => {
@@ -108,7 +114,7 @@ it('qualifies the branch names when two apps share a page', async () => {
 
 it('shows a viewer the same, with nothing to choose', async () => {
   await render(<MountBranchControl canEdit={false} />)
-  expect(q('mount-branch-label')!.textContent).toBe('main')
+  expect(q('mount-branch-label')!.textContent).toBe('shop / main')
   expect(q('mount-branch-trigger')).toBeNull()
 })
 
@@ -125,6 +131,7 @@ it('switches the same frames in place, offers new screens, and one undo goes bac
   expect(q('mount-branch-add')!.textContent).toBe('+1 screen')
   expect(create).not.toHaveBeenCalled()
   expect(button('Undo')?.title).toContain('Lost on reload')
+  expect(q('mount-branch-trigger')?.textContent).toBe('shop / design')
   expect(q('mount-branch-result')?.parentElement).toBe(q('mount-branch-trigger')?.parentElement)
   expect(button('Dismiss')).toBeNull()
   await click(button('Undo'))
