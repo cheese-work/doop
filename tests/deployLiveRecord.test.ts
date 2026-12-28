@@ -9,9 +9,10 @@ const at = (minute: number) => new Date(Date.UTC(2026, 11, 28, 8, minute)).toISO
 const job = (name: string, minute: number, step?: string, conclusion = 'success') => ({
   name,
   run_attempt: 1,
+  started_at: at(minute - 1),
   completed_at: at(minute),
   conclusion,
-  steps: step ? [{ name: step, conclusion, completed_at: at(minute) }] : [],
+  steps: step ? [{ name: step, conclusion, started_at: at(minute - 1), completed_at: at(minute) }] : [],
 })
 const deploy = { id: 100, status: 'completed', head_branch: 'cheese/main', created_at: at(0), updated_at: at(22) }
 const recovery = { ...deploy, id: 200, created_at: at(30), updated_at: at(37) }
@@ -65,6 +66,22 @@ describe('record-live reconciles healthy observations with trusted CD evidence',
     await recordLive(opts)
     await recordLive({ ...opts, observation: healthy(A, 28) })
     expect(posts).toEqual([A])
+  })
+
+  it.each(['1', '2'])('treats copied D2 jobs as one mutation with evidence from attempt %s', async (attempt) => {
+    const { opts, posts, jobs, evidence } = fixture()
+    jobs[100].push(...jobs[100].map((entry) => ({ ...entry, run_attempt: 2 })))
+    evidence[100] = { ...confirmed, run_attempt: attempt }
+    await recordLive(opts)
+    expect(posts).toEqual([A])
+  })
+
+  it('still refuses two distinct mutations with the same completion time', async () => {
+    const { opts, posts, runs, jobs } = fixture()
+    runs.unshift({ ...deploy, id: 200 })
+    jobs[200] = jobs[100]
+    await recordLive(opts)
+    expect(posts).toEqual([])
   })
 
   it('corrects an A record on the next read when rollback landed in the read/write gap', async () => {

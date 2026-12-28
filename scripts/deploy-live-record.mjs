@@ -30,19 +30,33 @@ async function latestChange({ listRuns, listJobs, observedAt }) {
         if (!step || step.conclusion === 'skipped') continue
         const time = Date.parse(step.completed_at)
         if (!(time < observedAt)) return { reason: `D2 ${step.name} in run ${run.id} overlaps the read` }
-        if (time === latest?.time) return { reason: 'two D2 changes have the same completion time' }
-        if (!latest || time > latest.time) latest = { run, jobs, job, step, time }
+        if (time === latest?.time) {
+          // GitHub can copy successful jobs into a partial rerun with unchanged execution times.
+          const copied =
+            run.id === latest.run.id &&
+            job.name === latest.job.name &&
+            job.started_at &&
+            job.started_at === latest.job.started_at &&
+            job.completed_at === latest.job.completed_at &&
+            step.started_at &&
+            step.started_at === latest.step.started_at &&
+            step.conclusion === latest.step.conclusion
+          if (!copied) return { reason: 'two D2 changes have the same completion time' }
+          latest.attempts.add(String(job.run_attempt))
+        } else if (!latest || time > latest.time) {
+          latest = { run, jobs, job, step, time, attempts: new Set([String(job.run_attempt)]) }
+        }
       }
     }
   }
   throw new Error('D2 history scan reached its page limit')
 }
 
-function provenSha(evidence, { run, jobs, job, step, time }, observedAt) {
+function provenSha(evidence, { run, jobs, job, step, time, attempts }, observedAt) {
   if (
     evidence?.schema !== 1 ||
     evidence.run_id !== String(run.id) ||
-    evidence.run_attempt !== String(job.run_attempt) ||
+    !attempts.has(evidence.run_attempt) ||
     step.conclusion !== 'success'
   )
     return null
@@ -56,7 +70,7 @@ function provenSha(evidence, { run, jobs, job, step, time }, observedAt) {
     return (
       proof.name === 'readback-confirm' &&
       proof.conclusion === 'success' &&
-      proof.run_attempt === job.run_attempt &&
+      String(proof.run_attempt) === evidence.run_attempt &&
       finished >= time &&
       finished < observedAt
     )

@@ -54,7 +54,7 @@ jobs:
   record-live:
     needs: live-revision
     # A proven rollback can put the revision behind the last confirmed deploy, making the watcher red.
-    if: ${{ !cancelled() && needs.live-revision.result != 'skipped' && github.repository == 'cheese-work/doop' && github.ref == 'refs/heads/cheese/main' && vars.CD_RECORD_LIVE == 'true' }}
+    if: ${{ !cancelled() && needs.live-revision.result != 'skipped' && github.repository == 'cheese-work/doop' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && vars.CD_RECORD_LIVE == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:

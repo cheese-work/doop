@@ -76,7 +76,7 @@ describe('D2 records each confirmed deploy durably (the last successful D2 SHA o
     expect(publication).toContain('node scripts/cd-watch.mjs record-live')
     expect(publication).toContain('actions/download-artifact@v4')
     expect(publication).toContain('name: live-evidence')
-    expect(publication).toContain("github.ref == 'refs/heads/cheese/main'")
+    expect(publication).toContain("github.ref == format('refs/heads/{0}', github.event.repository.default_branch)")
     expect(publication).toContain('deployments: write')
     // Watcher records stay in evidence; only the new publication job gains write permission.
     expect(d2.match(/deployments: write/g)).toHaveLength(1)
