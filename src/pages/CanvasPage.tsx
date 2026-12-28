@@ -1057,13 +1057,14 @@ export function CanvasPage({
             )}
           </BarPill>
         </div>
-        <div className="flex min-w-0 flex-1 items-center justify-center gap-2">
+        {/* Keep room for the presence pill's avatars when a long title and the actions fill the bar. */}
+        <div className="flex min-w-0 flex-1 items-center justify-center gap-2 sm:has-[>div:only-child]:min-w-16">
           <ErrorBoundary>
             <MountBranchControl canEdit={!readOnly} />
           </ErrorBoundary>
           <div
             className={cn(
-              'min-w-0 shrink-0 max-sm:hidden not-only:max-w-[26%] not-only:max-md:hidden only:min-[1180px]:absolute only:min-[1180px]:left-1/2 only:min-[1180px]:-translate-x-1/2',
+              'min-w-0 max-sm:hidden not-only:shrink-0 not-only:max-w-[26%] not-only:max-md:hidden only:min-[1180px]:absolute only:min-[1180px]:left-1/2 only:min-[1180px]:-translate-x-1/2',
               docked ? 'only:min-[1180px]:top-1' : 'only:min-[1180px]:top-3.5',
             )}
           >

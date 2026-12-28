@@ -115,6 +115,20 @@ it('switches the same frames in place, offers new screens, and one undo goes bac
   expect(urls()).toEqual(['/api/mounts/apps/shop/main/?screen=ShopHome', '/api/mounts/apps/shop/main/?screen=Cart'])
 })
 
+it('drops the switch report when you leave the canvas and return', async () => {
+  await render(<MountBranchControl canEdit />)
+  await choose('design')
+  expect(button('Undo')).not.toBeNull()
+  const switchedCanvas = useStore.getState().canvas
+  await act(async () => {
+    useStore.setState({ canvas: null })
+    clearHistory()
+  })
+  await act(async () => useStore.setState({ canvas: switchedCanvas }))
+  expect(q('mount-branch-trigger')!.textContent).toContain('design')
+  expect(q('mount-branch-result')).toBeNull()
+})
+
 it('says "not built" and changes nothing when the chosen branch has no build behind it', async () => {
   await render(<MountBranchControl canEdit />)
   unpublished = true

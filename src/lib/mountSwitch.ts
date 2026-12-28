@@ -28,6 +28,10 @@ export const useMountSwitch = create<{ busy: boolean; report: SwitchReport | nul
   report: null,
 }))
 
+useStore.subscribe((state, previous) => {
+  if (state.canvas?.id !== previous.canvas?.id) useMountSwitch.setState({ report: null })
+})
+
 export function mountSwitchPage({ canvas, activePageId }: Pick<State, 'canvas' | 'activePageId'>) {
   return activePageId ?? (canvas ? canvasPages(canvas)[0]!.id : null)
 }
@@ -52,6 +56,7 @@ export async function switchMountBranch(target: MountedApp): Promise<void> {
   const canvasId = start.canvas?.id
   if (!canvasId || useMountSwitch.getState().busy) return
   const pageId = mountSwitchPage(start)
+  const epoch = historyEpoch()
   const report: SwitchReport = { canvasId, pageId, target, missing: [], added: [] }
   useMountSwitch.setState({ busy: true, report: null })
   try {
@@ -60,10 +65,9 @@ export async function switchMountBranch(target: MountedApp): Promise<void> {
       return
     }
     const now = useStore.getState()
-    if (now.canvas?.id !== canvasId || mountSwitchPage(now) !== pageId) return
+    if (historyEpoch() !== epoch || now.canvas?.id !== canvasId || mountSwitchPage(now) !== pageId) return
     const frames = currentPageCanvas()?.frames ?? []
     const plan = planMountSwitch(frames, target)
-    const epoch = historyEpoch()
     const save = async () => {
       const done: Parameters<typeof recordUpdates>[0] = []
       for (const { frameId, patch } of plan.changes) {
@@ -87,6 +91,7 @@ export async function switchMountBranch(target: MountedApp): Promise<void> {
     report.missing = plan.missing.map((m) => m.screen)
     report.added = plan.added
   } finally {
-    useMountSwitch.setState({ busy: false, report })
+    const stillVisiting = historyEpoch() === epoch && useStore.getState().canvas?.id === canvasId
+    useMountSwitch.setState({ busy: false, report: stillVisiting ? report : null })
   }
 }
