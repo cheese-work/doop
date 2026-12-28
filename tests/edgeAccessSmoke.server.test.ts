@@ -79,15 +79,6 @@ describe('edge access smoke', () => {
     ).toBe(1)
   })
 
-  it('accepts the expected mount sentinel response and rejects an edge block', async () => {
-    const { baseUrl } = await edge([...healthyBypass, '/api/mount-files/'])
-    expect((await run(baseUrl, ['/api/mount-files'])).ok).toBe(true)
-    server?.closeAllConnections()
-    server?.close()
-    const blocked = await edge([...healthyBypass, '/api/mount-files/'], { [MOUNT]: 403 })
-    expect(await run(blocked.baseUrl, ['/api/mount-files'])).toMatchObject({ ok: false, bad: [`fail ${MOUNT}`] })
-  })
-
   it.each([
     '/mcp',
     '/.well-known/oauth-protected-resource',
@@ -131,16 +122,11 @@ describe('edge access smoke', () => {
     expect(await run(baseUrl)).toMatchObject({ ok: false, bad: ['error /mcp', 'error /settings'] })
   })
 
-  it('does not require the mount-files rule for a candidate without the route', async () => {
-    const { baseUrl } = await edge(healthyBypass)
-    const out = await run(baseUrl, ['/api/mounts'])
-    expect(out.ok).toBe(true)
+  it.each([401, 404])('ignores viewer-host mount tickets before deployment (origin returns %s)', async (status) => {
+    const { baseUrl } = await edge([...healthyBypass, '/api/mount-files/'], status === 404 ? { [MOUNT]: 404 } : {})
+    const out = await run(baseUrl, ['/api/mount-files'])
+    expect(out).toMatchObject({ ok: true, bad: [] })
     expect((out.results as Result[]).map((r) => r.path)).not.toContain(MOUNT)
-  })
-
-  it('requires it once the candidate has the route', async () => {
-    const { baseUrl } = await edge(healthyBypass)
-    expect(await run(baseUrl, ['/api/mount-files'])).toMatchObject({ ok: false, bad: [`fail ${MOUNT}`] })
   })
 })
 
