@@ -361,9 +361,11 @@ async function setLinkSharing(id: string, policy: LinkSharingPolicy): Promise<st
   ws.linkSharing = policy
   ws.updatedAt = updatedAt
   if (policy === 'allowed') return []
-  /* the server's copies of every canvas of it follow, a row made private by hand included */
-  const held = store.closePublicSharing(await workspaceCanvasIds(id))
-  const closed = [...new Set([...stored.map((row) => row.id), ...held])]
+  /* The updated rows include Trash. Include live IDs too so cached sharing follows a row
+     that was made private by hand. */
+  const storedIds = stored.map((row) => row.id)
+  const held = store.closePublicSharing([...new Set([...storedIds, ...(await workspaceCanvasIds(id))])])
+  const closed = [...new Set([...storedIds, ...held])]
   afterCommit(() =>
     closed.forEach((canvasId) => {
       sharingClosed(canvasId)
