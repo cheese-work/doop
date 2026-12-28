@@ -46,6 +46,7 @@ import {
   type StageBox,
 } from '../lib/prototypePlayer'
 import { prototypePath } from '../lib/prototype'
+import { ScreenNavTaps } from './ScreenNavTaps'
 import { IconButton } from './ui/icon-button'
 import { cn } from '@/lib/utils'
 import { Pressable } from './ui/pressable'
@@ -122,10 +123,12 @@ export function PrototypePlayer({
   startFrameId,
   onClose,
   syncUrl = false,
+  screenFlow = false,
 }: {
   startFrameId: string
   onClose?: () => void
   syncUrl?: boolean
+  screenFlow?: boolean
 }) {
   const frames = useStore((s) => s.canvas?.frames)
   const canvasId = useStore((s) => s.canvas?.id)
@@ -284,7 +287,7 @@ export function PrototypePlayer({
   }
 
   function prototypeUrl(frameId: string) {
-    return canvasId ? prototypePath(canvasId, frameId) : location.pathname
+    return canvasId ? `${prototypePath(canvasId, frameId)}${screenFlow ? '&flow=1' : ''}` : location.pathname
   }
 
   /* Back pops one screen; with the browser's history in play the popstate
@@ -765,6 +768,13 @@ export function PrototypePlayer({
         >
           {(viewport ? base : []).map(({ entry, role }) => {
             const frame = frameById(entry.frameId)
+            const hasTaps =
+              screenFlow &&
+              role === 'still' &&
+              !overlays.length &&
+              !newComment &&
+              mountMode === 'interact' &&
+              !formFactor
             return (
               <div
                 key={entry.key}
@@ -806,6 +816,13 @@ export function PrototypePlayer({
                     controlsEl: role === 'from' ? null : controlsEl,
                     sideEl: role === 'from' ? null : sideEl,
                   }}
+                  flowTaps={
+                    hasTaps &&
+                    frames &&
+                    frame && (
+                      <ScreenNavTaps frame={frame} frames={frames} onBranch={(id) => navigate(id, 'instant', 0)} />
+                    )
+                  }
                 />
               </div>
             )
@@ -1304,6 +1321,7 @@ function ProtoScreen({
   onReady,
   onMessage,
   mount,
+  flowTaps,
   commenting,
   onCommentPick,
 }: {
@@ -1318,6 +1336,7 @@ function ProtoScreen({
   onMountState: (key: number, src: string, state: MountLiveState) => void
   onReady: (key: number) => void
   onMessage: (data: FrameMessage) => void
+  flowTaps?: React.ReactNode
   /** a mounted screen's preview controls; an overlay has none */
   mount?: {
     mode: PreviewMode
@@ -1499,7 +1518,9 @@ function ProtoScreen({
           if (data.type === 'doop:proto-action' || data.type === 'doop:proto-release' || data.type === 'doop:esc')
             latest.current.onMessage(data as FrameMessage)
         }}
-      />
+      >
+        {flowTaps}
+      </MountPreview>
     )
   }
   return (
@@ -1518,6 +1539,7 @@ function ProtoScreen({
         win?.postMessage({ type: 'doop:probe', ...point, reqId }, '*')
       }}
     >
+      {shown && flowTaps}
       <iframe
         ref={iframeRef}
         className="block border-none bg-white"
