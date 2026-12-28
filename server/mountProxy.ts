@@ -188,8 +188,8 @@ mountProxy.use((req, res) => {
         res.set('Cache-Control', MOUNT_IMMUTABLE_CACHE)
       } else if (
         (req.method === 'GET' || req.method === 'HEAD') &&
-        [200, 206, 304].includes(status) &&
-        /^\/apps\/[^/]+\/[^/]+\/snapshots\/[a-f0-9]{64}\.webp$/.test(served)
+        (status === 304 || ([200, 206].includes(status) && upstreamRes.headers['content-type'] === 'image/webp')) &&
+        /^\/apps\/[^/]+\/[^/]+\/snapshots\/[a-f0-9]{64}\.webp$/.test(target.split('?')[0] ?? '')
       ) {
         res.set('Cache-Control', 'private, max-age=31536000, immutable')
         res.vary('Cookie')
