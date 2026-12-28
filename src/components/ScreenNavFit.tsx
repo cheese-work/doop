@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type Ref } from 'react'
 import { detectMountUrl } from '../../shared/mountApps'
 import { screenBranches, variantName } from '../../shared/screenNav'
 import type { Frame } from '../../shared/types'
@@ -28,22 +28,19 @@ export function ScreenNavFit({
   start,
   frames,
   onBranch,
-  onActiveFrame,
+  panelRef,
 }: {
   variants: readonly Frame[]
   start: Frame
   frames: readonly Frame[]
   onBranch: (target: Frame, from: Frame) => void
-  onActiveFrame: (id: string) => void
+  panelRef: Ref<HTMLDivElement>
 }) {
   const [openingIndex] = useState(() => variants.findIndex((frame) => frame.id === start.id))
   const [index, setIndex] = useState(openingIndex)
   const current = variants[index] ?? start
   const reel = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
-  useLayoutEffect(() => {
-    onActiveFrame(current.id)
-  }, [current.id, onActiveFrame])
 
   useLayoutEffect(() => {
     const el = reel.current
@@ -51,21 +48,19 @@ export function ScreenNavFit({
     heading.current?.focus({ preventScroll: true })
   }, [openingIndex])
 
-  function step(offset: number) {
-    const el = reel.current
-    const next = Math.max(0, Math.min(index + offset, variants.length - 1))
-    if (el) el.scrollTo({ top: next * el.clientHeight, behavior: 'instant' })
-    setIndex(next)
-  }
-
   function onKeyDown(event: KeyboardEvent) {
-    if (!['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp'].includes(event.key)) return
+    const el = reel.current
+    if (!el || !['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp'].includes(event.key)) return
     event.preventDefault()
-    step(event.key === 'ArrowUp' || event.key === 'PageUp' ? -1 : 1)
+    const offset = event.key === 'ArrowUp' || event.key === 'PageUp' ? -1 : 1
+    const next = Math.max(0, Math.min(index + offset, variants.length - 1))
+    el.scrollTo({ top: next * el.clientHeight, behavior: 'instant' })
+    setIndex(next)
   }
 
   return (
     <div
+      ref={panelRef}
       data-nav-fit={current.id}
       onKeyDown={onKeyDown}
       className="grid min-h-0 flex-1 gap-3 overflow-auto pb-3 md:grid-cols-[minmax(0,1fr)_minmax(14rem,22rem)] md:overflow-hidden"

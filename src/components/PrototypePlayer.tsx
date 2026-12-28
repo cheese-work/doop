@@ -46,7 +46,7 @@ import {
   type StageBox,
 } from '../lib/prototypePlayer'
 import { prototypePath } from '../lib/prototype'
-import { ScreenNavTaps } from './ScreenNavTaps'
+import { screenNavTaps } from './ScreenNavTaps'
 import { IconButton } from './ui/icon-button'
 import { cn } from '@/lib/utils'
 import { Pressable } from './ui/pressable'
@@ -616,6 +616,7 @@ export function PrototypePlayer({
     scaling === 'fill' || scaling === 'fit'
       ? 'place-content-center overflow-clip'
       : 'place-items-center-safe overflow-auto'
+  const hasFlowTaps = screenFlow && !overlays.length && !newComment && mountMode === 'interact' && !formFactor
 
   const screenProps = (entry: Entry) => ({
     entry,
@@ -768,13 +769,10 @@ export function PrototypePlayer({
         >
           {(viewport ? base : []).map(({ entry, role }) => {
             const frame = frameById(entry.frameId)
-            const hasTaps =
-              screenFlow &&
-              role === 'still' &&
-              !overlays.length &&
-              !newComment &&
-              mountMode === 'interact' &&
-              !formFactor
+            const flowTaps =
+              hasFlowTaps && role === 'still' && frames && frame
+                ? screenNavTaps(frame, frames, (id) => navigate(id, 'instant', 0))
+                : null
             return (
               <div
                 key={entry.key}
@@ -816,13 +814,7 @@ export function PrototypePlayer({
                     controlsEl: role === 'from' ? null : controlsEl,
                     sideEl: role === 'from' ? null : sideEl,
                   }}
-                  flowTaps={
-                    hasTaps &&
-                    frames &&
-                    frame && (
-                      <ScreenNavTaps frame={frame} frames={frames} onBranch={(id) => navigate(id, 'instant', 0)} />
-                    )
-                  }
+                  flowTaps={flowTaps}
                 />
               </div>
             )

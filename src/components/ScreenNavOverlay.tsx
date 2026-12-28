@@ -35,7 +35,7 @@ function ScreenFlow({ stacks }: { stacks: ReturnType<typeof screenStacks> }) {
   const backButton = useRef<HTMLButtonElement>(null)
   const selectedButton = useRef<HTMLButtonElement>(null)
   const selectedVariant = useRef<HTMLButtonElement>(null)
-  const focusedFrame = useRef<string>()
+  const fitPanel = useRef<HTMLDivElement>(null)
   const scrollArea = useRef<HTMLDivElement>(null)
   const active = view.level === 'overview' ? undefined : stacks.find((stack) => stack.name === view.stack)
   const variants = view.level === 'expanded' ? active?.variants : undefined
@@ -59,7 +59,7 @@ function ScreenFlow({ stacks }: { stacks: ReturnType<typeof screenStacks> }) {
     if (view.level === 'fit') {
       const previous = trail.at(-1)
       setTrail(trail.slice(0, -1))
-      setView(previous ?? { ...view, level: 'expanded', frame: focusedFrame.current })
+      setView(previous ?? { ...view, level: 'expanded', frame: fitPanel.current?.dataset.navFit })
     } else if (variants) setView({ level: 'pulled', stack: view.stack })
     else overview()
   }
@@ -134,9 +134,7 @@ function ScreenFlow({ stacks }: { stacks: ReturnType<typeof screenStacks> }) {
           variants={active.variants.map(({ frame }) => frame)}
           start={fit}
           frames={frames}
-          onActiveFrame={(id) => {
-            focusedFrame.current = id
-          }}
+          panelRef={fitPanel}
           onBranch={(target, from) => {
             const next = stacks.find((stack) => stack.variants.some(({ frame }) => frame.id === target.id))
             if (!next) return
