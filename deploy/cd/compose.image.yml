@@ -7,3 +7,4 @@ services:
     pull_policy: never
     environment:
       CANVAS_VIEW_ORIGIN: ${CANVAS_VIEW_ORIGIN:-https://congvc-c00.taila6fa8a.ts.net:34443}
+      MOUNT_PUBLIC_ORIGIN: ${MOUNT_PUBLIC_ORIGIN:-}

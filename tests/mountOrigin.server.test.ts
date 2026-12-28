@@ -10,6 +10,7 @@ const upstream = createServer((_req, res) => {
 const page = '/api/mounts/apps/demo/main/'
 let viewer: Server
 let disabled: Server
+let publicViewer: Server
 let mount: string
 beforeAll(async () => {
   await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
@@ -18,10 +19,14 @@ beforeAll(async () => {
   viewer = configured
   mount = configured.mount
   disabled = await startServer({ MOUNT_UPSTREAM_URL: upstreamOrigin })
+  publicViewer = await startServer({
+    MOUNT_UPSTREAM_URL: upstreamOrigin,
+    MOUNT_PUBLIC_ORIGIN: 'https://assets.mount.test',
+  })
 }, 90_000)
 
 afterAll(async () => {
-  await Promise.all([viewer?.stop(), disabled?.stop()])
+  await Promise.all([viewer?.stop(), disabled?.stop(), publicViewer?.stop()])
   await new Promise<void>((resolve) => upstream.close(() => resolve()))
 })
 
@@ -58,4 +63,29 @@ it('keeps the launch session gate and serves valid read-only tickets on the moun
   expect(await direct.text()).toContain('mount origin fixture')
   expect((await fetch(viewer.base + location.pathname)).status).toBe(404)
   expect((await fetch(mount + '/api/me')).status).toBe(404)
+})
+
+it('advertises the scoped origin and only redeems assets on that branch host', async () => {
+  const account = await new Client(publicViewer).signUp('scoped-mount@example.test', 'Scoped Mount')
+  const nextPage = '/api/mounts/apps/demo/next/'
+  const launch = async (path: string) => {
+    const response = await navigate(publicViewer.base + path, account.header())
+    expect(response.statusCode).toBe(302)
+    return new URL(response.headers.location!)
+  }
+  const [main, next] = await Promise.all([launch(page), launch(nextPage)])
+  expect(main.host).not.toBe(next.host)
+  const advertised = await fetch(publicViewer.base + '/api/mount-origin?' + new URLSearchParams({ path: page }))
+  expect(await advertised.json()).toEqual({ origin: main.origin })
+
+  const asset = (host: string) =>
+    new Promise<import('node:http').IncomingMessage>((resolve, reject) => {
+      get(publicViewer.base + main.pathname, { headers: { host, accept: 'text/html' } }, (response) =>
+        resolve(response.resume()),
+      ).on('error', reject)
+    })
+  const served = await asset(main.host)
+  expect(served.statusCode).toBe(200)
+  expect(served.headers['origin-agent-cluster']).toBe('?1')
+  expect((await asset(next.host)).statusCode).toBe(404)
 })

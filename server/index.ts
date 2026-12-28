@@ -133,8 +133,8 @@ import { communityRouter, parseListing, publishableFrames } from './community.ts
 import { automationsRouter, startScheduler } from './automations.ts'
 import { startMcpTokenPrune } from './mcpTokens.ts'
 import { integrationsRouter, relayDesktopCallback } from './integrations.ts'
-import { mountFiles, mountProxy, mountSandbox } from './mountProxy.ts'
-import { isMountHost, mountOriginFor } from './mountPublicOrigin.ts'
+import { mountFiles, mountLaunchOrigin, mountProxy, mountSandbox } from './mountProxy.ts'
+import { isMountHost } from './mountPublicOrigin.ts'
 import { isForeignCookieRequest } from './originGuard.ts'
 import { extensions } from './extensions.ts'
 import * as workspaces from './workspaces.ts'
@@ -798,7 +798,7 @@ app.use((req, res, next) => {
   next()
 })
 app.get('/api/mount-origin', (req, res) => {
-  res.set('Cache-Control', 'no-store').json({ origin: mountOriginFor(req.headers.host) })
+  res.set('Cache-Control', 'no-store').json({ origin: mountLaunchOrigin(req.headers.host, req.query.path) })
 })
 
 /* a server shutting down takes no new request, not even a health check: a request on a

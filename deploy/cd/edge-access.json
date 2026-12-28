@@ -20,12 +20,6 @@
       "path": "/api/auth/mcp/get-session",
       "expectedStatus": 200,
       "expectedContentType": "application/json"
-    },
-    {
-      "path": "/api/mount-files/none/apps/demo/main/meta.json",
-      "routeGroup": "/api/mount-files",
-      "expectedStatus": 401,
-      "expectedContentType": "application/json"
     }
   ],
   "private": [

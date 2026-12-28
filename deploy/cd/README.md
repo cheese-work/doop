@@ -200,10 +200,10 @@ Access as any outside client does. It sends GET without credentials, follows no 
 - `private` fails when it does not.
 - No answer within 15 s or a 5xx is `ERROR`, never a pass.
 
-An entry with `routeGroup` is checked only when the candidate's `smoke-routes.json` has that group, so
-`/api/mount-files/*` needs its Bypass rule only from the first candidate that serves it. A red check stops a train or
-drill before anything on C00 changes; a recovery reports it and goes on. Fix the rule in Cloudflare, then let the next
-slot run or dispatch. By hand: `node scripts/edge-access-smoke.mjs`.
+An entry with `routeGroup` is checked only when the candidate's `smoke-routes.json` has that group.
+Check ticketed mount assets on the separate mount host after deployment. The pre-deploy Access check probes the
+current viewer host. A red check stops a train or drill before anything on C00 changes. A recovery reports it and
+goes on. By hand: `node scripts/edge-access-smoke.mjs`.
 
 ## Locks
 

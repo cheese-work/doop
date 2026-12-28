@@ -18,6 +18,7 @@ let head = SHA_1
 let headStatus = 200
 let pullsStatus = 200
 const asked: string[] = []
+let statusRepo = 'tevo-studio/sa004-vpn'
 /* while set, branch-head reads wait here until the test answers them, so two
    reads can be finished in either order */
 let holdHeads = false
@@ -26,6 +27,12 @@ const held: ((sha: string) => void)[] = []
 function startFakeGithub(): Promise<HttpServer> {
   const fake = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://x')
+    if (url.pathname === '/apps/_builds/status/tevo-studio-sa004-vpn/main/status.json') {
+      res.setHeader('Cache-Control', 'public, max-age=3600')
+      return res
+        .writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify({ repo: statusRepo, state: 'failed', reason: 'fixture build log' }))
+    }
     asked.push(`${url.pathname} ${req.headers.accept ?? ''}`)
     if (req.headers.authorization !== `Bearer ${TOKEN}`) return res.writeHead(401).end()
     if (url.pathname === '/repos/tevo-studio/sa004-vpn')
@@ -60,6 +67,7 @@ let fakeGithub: HttpServer
 beforeAll(async () => {
   fakeGithub = await startFakeGithub()
   server = await startServer({
+    MOUNT_UPSTREAM_URL: `http://127.0.0.1:${(fakeGithub.address() as AddressInfo).port}`,
     GITHUB_API_URL: `http://127.0.0.1:${(fakeGithub.address() as AddressInfo).port}`,
   })
 }, 70_000)
@@ -107,6 +115,33 @@ describe('canvas ↔ GitHub repo/branch binding', () => {
     /* builds are off by default: nothing to ask for and no door for a builder */
     expect((await owner.post(`/api/canvases/${id}/github/builds`, { branch: 'main' })).status).toBe(404)
     expect((await owner.post('/api/service/screen-builds/next', {})).status).toBe(404)
+  })
+
+  it('confines build status and its failure reason to viewers of a bound canvas', async () => {
+    const { id } = await (await owner.post('/api/canvases', { name: 'Status access' })).json()
+    const path = '/api/mounts/apps/_builds/status/tevo-studio-sa004-vpn/main/status.json'
+    expect(
+      (await owner.post(`/api/canvases/${id}/github`, { repo: 'tevo-studio/sa004-vpn', token: TOKEN })).status,
+    ).toBe(200)
+    const permitted = await owner.get(path)
+    expect(permitted.status).toBe(200)
+    expect(await permitted.json()).toMatchObject({ state: 'failed', reason: 'fixture build log' })
+    const outsider = await stranger.get(path)
+    expect(outsider.status).toBe(404)
+    expect(await outsider.text()).not.toContain('fixture build log')
+    const signedOut = await fetch(server.base + path)
+    expect(signedOut.status).toBe(401)
+    expect(await signedOut.text()).not.toContain('fixture build log')
+    expect(permitted.headers.get('Cache-Control')).toContain('no-store')
+    // These two repository identities map to the same publisher path.
+    statusRepo = 'tevo-studio-sa004/vpn'
+    try {
+      const otherRepository = await owner.get(path)
+      expect(otherRepository.status).toBe(404)
+      expect(await otherRepository.text()).not.toContain('fixture build log')
+    } finally {
+      statusRepo = 'tevo-studio/sa004-vpn'
+    }
   })
 
   it('reports no binding for a canvas with no repo connected', async () => {

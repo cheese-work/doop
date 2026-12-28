@@ -503,4 +503,9 @@ describe('compose overlay', () => {
     expect(overlay).not.toMatch(/^ {2}doop:/m)
     expect(overlay).toContain('pull_policy: never')
   })
+  it('passes the mount origin to the C00 app and leaves it empty by default', () => {
+    expect(overlay).toMatch(
+      /^ {4}environment:\n {6}CANVAS_VIEW_ORIGIN: [^\n]+\n {6}MOUNT_PUBLIC_ORIGIN: \$\{MOUNT_PUBLIC_ORIGIN:-\}$/m,
+    )
+  })
 })
