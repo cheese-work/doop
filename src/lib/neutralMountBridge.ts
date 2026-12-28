@@ -1513,19 +1513,20 @@ export function computeCanvasScaleCompensation(
   cached?: HTMLCanvasElement | null,
 ): { x: number; y: number; canvas: MountPageCanvas | null; bufW: number; bufH: number } {
   const none = { x: 1, y: 1, canvas: null, bufW: 0, bufH: 0 }
+  if (!win) return none
   try {
     /* Match the bitmap in this render task when its document can be read. */
     let page: PageState | undefined
     let canvas: MountPageCanvas | null = null
     try {
-      const doc = win?.document
+      const doc = win.document
       if (doc) canvas = cached?.isConnected ? cached : findMountCanvas(doc)
-      else page = win && pageStates.get(win)
+      else page = pageStates.get(win)
     } catch {
-      page = win && pageStates.get(win)
+      page = pageStates.get(win)
     }
     if (page) canvas = page.canvas
-    if (!win || !canvas || canvas.width <= 0 || canvas.height <= 0) return { ...none, canvas: canvas ?? null }
+    if (!canvas || canvas.width <= 0 || canvas.height <= 0) return { ...none, canvas: canvas ?? null }
     const ratio = page ? page.dpr : win.devicePixelRatio
     const dpr = typeof ratio === 'number' && ratio > 0 ? ratio : 1
     const [bufW, bufH, cssW, cssH] = [canvas.width / dpr, canvas.height / dpr, canvas.clientWidth, canvas.clientHeight]
