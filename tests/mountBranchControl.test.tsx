@@ -55,6 +55,7 @@ beforeEach(() => {
     selectedId: null,
     activePageId: null,
     stalePages: {},
+    notice: null,
   })
   vi.spyOn(api, 'updateFrame').mockImplementation((id, patch) => {
     const current = frames().find((f) => f.id === id)!
@@ -86,14 +87,28 @@ async function choose(branch: string) {
   await act(async () => {})
 }
 
-it('shows the app, branch and commit of the page’s screens', async () => {
+it('shows only branch names and marks the current one in the open row', async () => {
   await render(<MountBranchControl canEdit />)
-  expect(q('mount-branch-trigger')!.textContent).toBe('shop · main · aaaaaaa')
+  expect(q('mount-branch-trigger')!.textContent).toBe('main')
+  await click(q('mount-branch-trigger'))
+  const choices = q('mount-branch-choices')!
+  expect([...choices.querySelectorAll('button')].map((option) => option.textContent)).toEqual(['main', 'design'])
+  expect(choices.querySelector('[aria-current="true"]')?.textContent).toBe('main')
+})
+
+it('qualifies the branch names when two apps share a page', async () => {
+  const second = frame('f3', 'Home', 1000)
+  const canvas = useStore.getState().canvas!
+  const catalog = { ...second, html: second.html.replaceAll('/shop/', '/catalog/') }
+  useStore.setState({ canvas: { ...canvas, frames: [...frames(), catalog] } })
+  await render(<MountBranchControl canEdit />)
+  const labels = [...document.querySelectorAll('[data-testid="mount-branch-trigger"]')]
+  expect(labels.map((label) => label.textContent)).toEqual(['shop / main', 'catalog / main'])
 })
 
 it('shows a viewer the same, with nothing to choose', async () => {
   await render(<MountBranchControl canEdit={false} />)
-  expect(q('mount-branch-label')!.textContent).toBe('shop · main · aaaaaaa')
+  expect(q('mount-branch-label')!.textContent).toBe('main')
   expect(q('mount-branch-trigger')).toBeNull()
 })
 
@@ -107,10 +122,11 @@ it('switches the same frames in place, offers new screens, and one undo goes bac
   ])
   expect(urls()).toEqual(['/api/mounts/apps/shop/design/?screen=Home', null])
   expect(frames()[1]!.html).toContain('Screen “Cart” is not in shop / design.')
-  expect(q('mount-branch-result')!.textContent).toContain('Not in design: Cart')
-  expect(q('mount-branch-add')!.textContent).toBe('Add 1 new screen')
+  expect(q('mount-branch-add')!.textContent).toBe('+1 screen')
   expect(create).not.toHaveBeenCalled()
-  expect(q('mount-branch-result')!.textContent).toContain('until you reload')
+  expect(button('Undo')?.title).toContain('Lost on reload')
+  expect(q('mount-branch-result')?.parentElement).toBe(q('mount-branch-trigger')?.parentElement)
+  expect(button('Dismiss')).toBeNull()
   await click(button('Undo'))
   expect(urls()).toEqual(['/api/mounts/apps/shop/main/?screen=ShopHome', '/api/mounts/apps/shop/main/?screen=Cart'])
 })
@@ -133,7 +149,7 @@ it('says "not built" and changes nothing when the chosen branch has no build beh
   await render(<MountBranchControl canEdit />)
   unpublished = true
   await choose('design')
-  expect(q('mount-branch-error')!.textContent).toContain('design is not built')
+  expect(useStore.getState().notice?.text).toContain('design is not built')
   expect(api.updateFrame).not.toHaveBeenCalled()
 })
 
@@ -143,7 +159,7 @@ it('labels screens whose branch is no longer published as not built', async () =
     vi.fn((url: string) => (url.endsWith('index.json') ? json(200, [INDEX[1]]) : json(404, {}))),
   )
   await render(<MountBranchControl canEdit />)
-  expect(q('mount-branch-trigger')!.textContent).toBe('shop · main · not built')
+  expect(q('mount-branch-trigger')?.title).toContain('not built')
 })
 
 it('says how many screens could not be saved, and undo covers the ones that were', async () => {
@@ -154,7 +170,7 @@ it('says how many screens could not be saved, and undo covers the ones that were
   vi.mocked(api.updateFrame).mockImplementationOnce(() => Promise.reject(new Error('409')))
   await render(<MountBranchControl canEdit />)
   await choose('design')
-  expect(q('mount-branch-error')!.textContent).toContain('1 of 2')
+  expect(useStore.getState().notice?.text).toContain('1 of 2')
   await act(async () => {
     await undo()
   })
@@ -167,7 +183,7 @@ it('offers "switch" first when another branch of an app on the page is inserted'
   await render(<MountedScreenPicker onClose={onClose} />)
   await click(document.querySelectorAll('[data-testid="mounted-app-insert"]')[1]!)
   expect(create).not.toHaveBeenCalled()
-  expect(q('mounted-switch-offer')!.textContent).toContain('This page already shows shop / main')
+  expect(q('mounted-switch')?.title).toContain('This page already shows shop / main')
   await click(q('mounted-switch'))
   await act(async () => {})
   expect(create).not.toHaveBeenCalled()
@@ -198,14 +214,21 @@ it('asks before a switch merges the branches on a page, and cancel changes nothi
   mixed()
   await render(<MountBranchControl canEdit />)
   await choose('design')
-  expect(q('mount-branch-choices')!.textContent).toContain('Move 1 screen to design')
+  const option = q('mount-branch-option-design')
+  expect(option?.textContent).toBe('Move 1?')
+  expect(q('mount-branch-option-main')).not.toBeNull()
+  expect(button('Cancel')).toBeNull()
   expect(document.querySelector('[role="alertdialog"]')).toBeNull()
   expect(api.updateFrame).not.toHaveBeenCalled()
-  await click(button('Cancel'))
+  await act(async () => document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })))
+  expect(option?.textContent).toBe('design')
   expect(api.updateFrame).not.toHaveBeenCalled()
   await choose('design')
-  await click(button('Switch'))
-  await act(async () => {})
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
+  expect(q('mount-branch-choices')).toBeNull()
+  expect(api.updateFrame).not.toHaveBeenCalled()
+  await choose('design')
+  await click(q('mount-branch-option-design'))
   expect(urls()).toEqual(['/api/mounts/apps/shop/design/?screen=Home', '/api/mounts/apps/shop/design/?screen=Offers'])
 })
 
@@ -217,13 +240,14 @@ it('asks the same from the insert offer on a page with two branches', async () =
   await click(q('mounted-switch'))
   expect(api.updateFrame).not.toHaveBeenCalled()
   expect(onClose).not.toHaveBeenCalled()
-  expect(q('mounted-switch-offer')!.textContent).toContain('Move 1 screen to design')
+  expect(q('mounted-switch')?.textContent).toBe('Move 1?')
+  expect(button('Cancel')).toBeNull()
   expect(document.querySelectorAll('[role="dialog"], [role="alertdialog"]')).toHaveLength(1)
-  await click(button('Cancel'))
+  await click(q('mounted-screen-input'))
+  expect(q('mounted-switch')?.textContent).toBe('Switch to design')
   expect(api.updateFrame).not.toHaveBeenCalled()
   await click(q('mounted-switch'))
-  await click(button('Switch'))
-  await act(async () => {})
+  await click(q('mounted-switch'))
   expect(urls()[0]).toBe('/api/mounts/apps/shop/design/?screen=Home')
   expect(onClose).toHaveBeenCalled()
 })
@@ -234,8 +258,8 @@ it('keeps the offer and says so when the new screens are not created, then adds 
   await choose('design')
   await click(q('mount-branch-add'))
   await act(async () => {})
-  expect(q('mount-branch-add-error')!.textContent).toContain('Couldn’t add')
-  expect(q('mount-branch-add')!.textContent).toBe('Add 1 new screen')
+  expect(useStore.getState().notice?.text).toContain('Couldn’t add')
+  expect(q('mount-branch-add')!.textContent).toBe('+1 screen')
   create.mockImplementation((_, input) => Promise.resolve({ ...frame('f3', 'Offers', 0), ...input } as Frame))
   await click(q('mount-branch-add'))
   await act(async () => {})
@@ -258,10 +282,10 @@ it('keeps only the screens still to add after some were created', async () => {
     .mockRejectedValue(new Error('500'))
   await render(<MountBranchControl canEdit />)
   await choose('design')
-  expect(q('mount-branch-add')?.textContent).toBe('Add 2 new screens')
+  expect(q('mount-branch-add')?.textContent).toBe('+2 screens')
   await click(q('mount-branch-add'))
   expect(vi.mocked(api.createFrame)).toHaveBeenCalledTimes(2)
   await act(async () => {})
-  expect(q('mount-branch-add-error')!.textContent).toContain('Added 1 of 2')
-  expect(q('mount-branch-add')!.textContent).toBe('Add 1 new screen')
+  expect(useStore.getState().notice?.text).toContain('Added 1 of 2')
+  expect(q('mount-branch-add')!.textContent).toBe('+1 screen')
 })

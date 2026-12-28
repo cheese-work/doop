@@ -121,9 +121,7 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
         setConfirming(false)
       }}
       onClickCapture={(event) => {
-        if (confirming && !(event.target as Element).closest('[data-testid="mounted-switch-offer"]')) {
-          setConfirming(false)
-        }
+        if (!(event.target as Element).closest('[data-testid="mounted-switch"]')) setConfirming(false)
       }}
     >
       <ModalTitle>Insert Mounted Screen</ModalTitle>
@@ -245,34 +243,32 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
                     </>
                   )}
                   {offer?.app.mountUrl === app.mountUrl && (
-                    <div data-testid="mounted-switch-offer" role="alert" className="mt-2 text-body text-ink">
-                      <span>
+                    <div data-testid="mounted-switch-offer" className="mt-2 flex items-center gap-3">
+                      <Button
+                        data-testid="mounted-switch"
+                        variant="primary"
+                        size="sm"
+                        title={
+                          confirming
+                            ? `Confirm switch to ${app.branch}`
+                            : `This page already shows ${app.app} / ${offer.shown}`
+                        }
+                        disabled={busy !== null}
+                        onClick={() => {
+                          if (confirming || mountBranches(currentPageCanvas()?.frames ?? [], app.app).size < 2) {
+                            void switchTo(app)
+                          } else setConfirming(true)
+                        }}
+                      >
                         {confirming
                           ? mountMoveLabel(currentPageCanvas()?.frames ?? [], app)
-                          : `This page already shows ${app.app} / ${offer.shown}. Switch those screens to ${app.branch}?`}
-                      </span>
-                      <div className="mt-1.5 flex gap-3">
-                        <Button
-                          data-testid="mounted-switch"
-                          variant="primary"
-                          size="sm"
-                          disabled={busy !== null}
-                          onClick={() => {
-                            const branches = mountBranches(currentPageCanvas()?.frames ?? [], app.app)
-                            if (confirming || branches.size < 2) void switchTo(app)
-                            else setConfirming(true)
-                          }}
-                        >
-                          {confirming ? 'Switch' : `Switch to ${app.branch}`}
+                          : `Switch to ${app.branch}`}
+                      </Button>
+                      {!confirming && (
+                        <Button size="inline" disabled={busy !== null} onClick={() => void insert(app, true)}>
+                          Insert alongside
                         </Button>
-                        <Button
-                          size="inline"
-                          disabled={busy !== null}
-                          onClick={() => (confirming ? setConfirming(false) : void insert(app, true))}
-                        >
-                          {confirming ? 'Cancel' : 'Insert alongside'}
-                        </Button>
-                      </div>
+                      )}
                     </div>
                   )}
                 </div>

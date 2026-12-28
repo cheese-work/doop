@@ -14,11 +14,6 @@ interface SwitchReport {
   pageId: string | null
   target: MountedApp
   undo?: HistoryEntry
-  error?: string
-  /** the offered screens could not all be added */
-  addError?: string
-  /** screens the target build does not have; their frames say so */
-  missing: string[]
   /** screens only the target build has: offered, never added by the switch */
   added: string[]
 }
@@ -40,7 +35,7 @@ export function mountMoveLabel(frames: { id: string; name: string; html: string 
   const counts = mountBranches(frames, target.app)
   counts.delete(target.branch)
   const count = [...counts.values()].reduce((sum, n) => sum + n, 0)
-  return `Move ${count} ${count === 1 ? 'screen' : 'screens'} to ${target.branch}`
+  return `Move ${count}?`
 }
 
 async function isPublished(mountUrl: string): Promise<boolean> {
@@ -57,11 +52,12 @@ export async function switchMountBranch(target: MountedApp): Promise<void> {
   if (!canvasId || useMountSwitch.getState().busy) return
   const pageId = mountSwitchPage(start)
   const epoch = historyEpoch()
-  const report: SwitchReport = { canvasId, pageId, target, missing: [], added: [] }
+  const report: SwitchReport = { canvasId, pageId, target, added: [] }
+  let notice: string | undefined
   useMountSwitch.setState({ busy: true, report: null })
   try {
     if (!(await isPublished(target.mountUrl))) {
-      report.error = `${target.branch} is not built: ${target.app} has no published screens there. Nothing changed.`
+      notice = `${target.branch} is not built: ${target.app} has no published screens there. Nothing changed.`
       return
     }
     const now = useStore.getState()
@@ -83,15 +79,16 @@ export async function switchMountBranch(target: MountedApp): Promise<void> {
       }
       if (historyEpoch() === epoch) report.undo = recordUpdates(done)
       if (done.length < plan.changes.length)
-        report.error = `Switched ${done.length} of ${plan.changes.length} screens. Choose ${target.branch} again to retry the rest.`
+        notice = `Switched ${done.length} of ${plan.changes.length} screens. Choose ${target.branch} again to retry the rest.`
     }
     const saving = save()
     trackSave(saving)
     await saving
-    report.missing = plan.missing.map((m) => m.screen)
     report.added = plan.added
   } finally {
-    const stillVisiting = historyEpoch() === epoch && useStore.getState().canvas?.id === canvasId
-    useMountSwitch.setState({ busy: false, report: stillVisiting ? report : null })
+    const now = useStore.getState()
+    const stillVisiting = historyEpoch() === epoch && now.canvas?.id === canvasId
+    useMountSwitch.setState({ busy: false, report: stillVisiting && report.undo ? report : null })
+    if (notice && stillVisiting && mountSwitchPage(now) === pageId) now.pushNotice(notice)
   }
 }
