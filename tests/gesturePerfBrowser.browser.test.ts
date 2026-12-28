@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
 import type { Page } from 'puppeteer-core'
+import { mountMarkerHtml } from '../shared/mountApps'
 import { findBrowserPath } from '../server/screenshot'
 import { pagePerTest } from './browser'
 import { canvasFrame, prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
 
-/* RC-318 on the real canvas page: the console controls exist, nothing is collected until this browser turns it on,
-   and once on, a pan, a zoom in and a zoom out each land in their own row with the build, band and screen counts. */
+/* RC-318 on the real canvas page: by default each gesture lands in its own row with the build, band and counts. */
+const mountPath = '/api/mounts/apps/perf/main/'
 const frames = [0, 500, 1000, 3000].map((x, i) =>
   canvasFrame({ id: `f${i}`, name: `Screen ${i}`, x, y: 0, width: 390, height: 844 }),
 )
@@ -41,9 +43,11 @@ describe.skipIf(!findBrowserPath())('RC-318 gesture perf on the canvas page', ()
     page = await pages.open()
     page.setDefaultTimeout(20_000)
     await page.setViewport({ width: 1440, height: 900 })
-    await prepareCanvasPage(page, {
-      '/api/version': { version: '0.0.0', build: 'test', commit: 'c0ffee00', label: '0.0.0-test' },
-    })
+    await prepareCanvasPage(
+      page,
+      { '/api/version': { version: '0.0.0', build: 'test', commit: 'c0ffee00', label: '0.0.0-test' } },
+      { [mountPath]: readFileSync('tests/fixtures/neutralMountPage.html', 'utf8') },
+    )
     await showCanvasPage(page, frames)
     await page.evaluate(() => window.canvasPageHarness.setViewport(0, 0, 1))
     await rest(page)
@@ -54,6 +58,23 @@ describe.skipIf(!findBrowserPath())('RC-318 gesture perf on the canvas page', ()
   afterEach(async () => {
     if (!page.isClosed()) await page.evaluate(() => localStorage.removeItem('doop:gesture-perf'))
   })
+
+  it('reports a pictureless screen, its first picture and its first frame', async () => {
+    const sample = (kind: string, metric: string) =>
+      page.waitForRequest((request) => {
+        if (new URL(request.url()).pathname !== '/api/performance' || !request.postData()) return false
+        const body = JSON.parse(request.postData()!)
+        return body.kind === kind && body.rows[metric] > 0
+      })
+    const grey = sample('load', 'grey')
+    const picture = sample('load', 'firstPictureMs')
+    const paint = sample('screen', 'firstFrameMs')
+    await page.evaluate((frame) => window.canvasPageHarness.seed([frame]), {
+      ...frames[0]!,
+      html: mountMarkerHtml(`${mountPath}?screen=Home`),
+    })
+    await Promise.all([grey, picture, paint])
+  }, 25000)
 
   it('is on by default: the controls exist and a pan collects a row', async () => {
     expect(await page.evaluate(() => typeof window.doopGesturePerf?.enable)).toBe('function')
