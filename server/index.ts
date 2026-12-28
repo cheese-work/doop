@@ -1,3 +1,6 @@
+import { orderedSend } from './orderedSend.ts'
+import { mountCanvasView, requestView, validView, viewCookie } from './canvasView.ts'
+import { composeBroker, wireComposeEditor, composePreviews } from './composeAgent.ts'
 import { env } from './env.ts'
 import { readBuildStamp, readRevision } from './revision.ts'
 import packageJson from '../package.json' with { type: 'json' }
@@ -169,7 +172,7 @@ import * as storage from './storage.ts'
 import * as github from './github.ts'
 import * as githubApp from './githubApp.ts'
 import * as screenBuilds from './screenBuilds.ts'
-import { forgetGithubLogin, githubLoginToken, saveGithubLogin } from './githubLogin.ts'
+import { forgetGithubLogin, githubLoginToken, hasGithubLogin, saveGithubLogin } from './githubLogin.ts'
 import { seed } from './seed.ts'
 import * as allowance from './allowance.ts'
 import { bridgeRouter } from './bridgeRoutes.ts'
@@ -451,6 +454,24 @@ function forGuest(msg: ServerMessage): ServerMessage | null {
 }
 
 const conns = new Map<WebSocket, Conn>()
+wireComposeEditor(
+  (frame, command) => {
+    const editor = room(frame.canvasId).find(
+      (c) =>
+        !c.silent &&
+        c.userId &&
+        connRole(c) === 'edit' &&
+        c.shown.has(framePageId(store.getCanvas(frame.canvasId)!, frame)) &&
+        c.ws.readyState === WebSocket.OPEN,
+    )
+    if (!editor)
+      return Promise.reject(new Error('Open the canvas as a signed-in editor with this Compose frame visible.'))
+    return composeBroker.request(frame.id, editor.ws, (requestId) =>
+      send(editor.ws, { type: 'compose:request', requestId, command }),
+    )
+  },
+  (frame, command) => broadcast(frame.canvasId, { type: 'compose:sync', command }),
+)
 
 function room(canvasId: string): Conn[] {
   return [...conns.values()].filter((c) => c.canvasId === canvasId)
@@ -470,6 +491,7 @@ function refreshPresenceImage(userId: string, image: string | undefined): void {
 /** The live role of one room connection (null once access is gone). */
 function connRole(conn: Conn): CanvasRole | null {
   const canvas = store.getCanvas(conn.canvasId)
+  if (viewSockets.has(conn.ws)) return canvas && conn.userId && canvasRole(conn.userId, canvas) ? 'view' : null
   if (!canvas) return null
   return conn.userId ? canvasRole(conn.userId, canvas) : guestCanvasRole(canvas)
 }
@@ -503,8 +525,24 @@ function sharingClosed(canvasId: string) {
 }
 workspaces.onCanvasSharingClosed(sharingClosed)
 
+const viewSockets = new WeakMap<WebSocket, string>()
 function send(ws: WebSocket, msg: ServerMessage) {
+  const viewId = viewSockets.get(ws)
+  if (viewId) {
+    const shown = msg.type === 'init' ? msg : forGuest(msg)
+    if (shown)
+      void orderedSend(ws, async () => {
+        const view = await validView(viewId)
+        if (!view) ws.close(4403, 'view expired')
+        else if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(shown))
+      }).catch(() => ws.close(4403, 'view unavailable'))
+    return
+  }
   if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg))
+  if (msg.type === 'init')
+    for (const history of composePreviews.values())
+      for (const command of history)
+        if (store.getFrame(command.frameId)?.canvasId === msg.canvas.id) send(ws, { type: 'compose:sync', command })
 }
 
 function broadcast(canvasId: string, msg: ServerMessage, excludeClientId?: string) {
@@ -518,7 +556,10 @@ function broadcast(canvasId: string, msg: ServerMessage, excludeClientId?: strin
   }
   if (msg.type === 'tokens') restyleForLegacy(canvasId, { tokens: true }, msg.actor)
   if (msg.type === 'component') restyleForLegacy(canvasId, { componentId: msg.id }, msg.actor)
-  if (msg.type === 'frame:deleted') for (const c of room(canvasId)) c.sent.delete(msg.frameId)
+  if (msg.type === 'frame:deleted') {
+    composePreviews.delete(msg.frameId)
+    for (const c of room(canvasId)) c.sent.delete(msg.frameId)
+  }
 }
 
 /** A frame's composed document for connections that cannot compose. Mid-stream or
@@ -1097,6 +1138,8 @@ app.put<{ token: string; name?: string }>(['/u/:token', '/u/:token/:name'], asyn
   }
 })
 
+mountCanvasView(app)
+
 /* better-auth handles /api/auth/* — mounted before express.json (it reads
    the raw body itself) and before the session gate below. Being mounted
    earlier means it also escapes the read-only rule on /api, so an admin
@@ -1311,6 +1354,7 @@ app.post('/api/service/screen-builds/:id', (req, res) => {
   res.json({ ok: true })
 })
 app.use('/api', async (req, res, next) => {
+  if (requestView(req)) return next()
   try {
     const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) })
     if (!session) return res.status(401).json({ error: 'unauthorized' })
@@ -2389,17 +2433,19 @@ app.get('/api/canvases/:id/github/app/repos', async (req, res) => {
 })
 
 /* A remembered sign-in becomes a pass for this canvas, built from what GitHub
-   says now. No pass means "show Connect GitHub". */
+   says now. Stored presence remains available even when discovery fails. */
 app.post('/api/canvases/:id/github/app/resume', async (req, res) => {
   const c = requireDurableCanvas(req, res, req.params.id)
   if (!c) return
-  if (!githubApp.appEnabled() || req.impersonatedBy) return res.json({ pass: null })
+  if (req.impersonatedBy) return res.json({ pass: null, remembered: false })
+  const presence = async () => ({ remembered: await hasGithubLogin(req.user!.id) })
+  if (!githubApp.appEnabled()) return res.json({ pass: null, ...(await presence()) })
   try {
     const token = await githubLoginToken(req.user!.id)
     const grants = token ? await githubApp.accessOf(token) : undefined
-    res.json({ pass: grants?.length ? githubApp.issueInstallPass(c.id, grants) : null })
+    res.json({ pass: grants?.length ? githubApp.issueInstallPass(c.id, grants) : null, ...(await presence()) })
   } catch {
-    res.json({ pass: null })
+    res.json({ pass: null, ...(await presence()) })
   }
 })
 
@@ -4779,8 +4825,9 @@ function joinAsGuest(
   pageId: string | undefined,
   onDemand: boolean,
   composes: boolean,
+  scopedUserId?: string,
 ) {
-  const role = canvas && guestCanvasRole(canvas)
+  const role = canvas && (scopedUserId ? (canvasRole(scopedUserId, canvas) ? 'view' : null) : guestCanvasRole(canvas))
   if (!canvas || !role || !pageId) {
     ws.close(4401, 'unauthorized')
     return
@@ -4794,6 +4841,7 @@ function joinAsGuest(
     canvasId,
     presence,
     silent: true,
+    userId: scopedUserId,
     pages: new Set(opened.loadedPageIds),
     joinedPages: new Set(canvasPages(canvas).map((page) => page.id)),
     shown: new Set([pageId]),
@@ -4852,15 +4900,58 @@ function clientMessage(ws: WebSocket, raw: WebSocket.RawData): ClientMessage | u
 }
 
 wss.on('connection', (ws, upgradeReq) => {
+  const capabilityId = viewCookie(upgradeReq.headers)
+  if (capabilityId) {
+    const expiry = setInterval(() => {
+      void validView(capabilityId)
+        .then((view) => {
+          if (!view) ws.close(4403, 'view expired')
+        })
+        .catch(() => ws.close(4403, 'view unavailable'))
+    }, 1000)
+    ws.once('close', () => clearInterval(expiry))
+  }
   /* the session cookie rides the upgrade request; resolve it once */
   const sessionPromise = auth.api.getSession({ headers: fromNodeHeaders(upgradeReq.headers) }).catch(() => null)
 
   ws.on('message', async (raw) => {
+    const capability = viewCookie(upgradeReq.headers)
+    const view = capability ? await validView(capability).catch(() => null) : null
+    if (capability && !view) {
+      ws.close(4403, 'view expired')
+      return
+    }
+    if (capability) viewSockets.set(ws, capability)
     const msg = clientMessage(ws, raw)
     if (!msg) return
     const conn = conns.get(ws)
 
     if (msg.type === 'join') {
+      if (view) {
+        if (msg.canvasId !== view.canvasId) {
+          ws.close(4403, 'no access')
+          return
+        }
+        let canvas = store.getCanvas(msg.canvasId)
+        if (!canvas) {
+          ws.close(4403, 'no access')
+          return
+        }
+        const pageId = joinPage(canvas, msg)
+        if (!(await loadForJoin(ws, msg.canvasId, pageId, msg.pagesOnDemand === true))) return
+        canvas = store.getCanvas(msg.canvasId)
+        joinAsGuest(
+          ws,
+          msg.canvasId,
+          msg.clientId,
+          canvas,
+          pageId,
+          msg.pagesOnDemand === true,
+          msg.composesFrames === true,
+          view.userId,
+        )
+        return
+      }
       const session = await sessionPromise
       let canvas = store.getCanvas(msg.canvasId)
       const onDemand = msg.pagesOnDemand === true
@@ -4997,6 +5088,9 @@ wss.on('connection', (ws, upgradeReq) => {
     if (!roleAllows(role, roomMessageNeeds(msg))) return
 
     switch (msg.type) {
+      case 'compose:reply':
+        composeBroker.reply(msg.requestId, ws, msg.payload)
+        break
       case 'cursor':
         presence.cursor = { x: msg.x, y: msg.y }
         broadcast(canvasId, { type: 'cursor', clientId: presence.clientId, x: msg.x, y: msg.y }, presence.clientId)
