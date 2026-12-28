@@ -58,6 +58,7 @@ import {
   type MountMissing,
 } from '../lib/mountKeepAlive'
 import { MAX_LIVE_MOUNTS } from '../lib/frameCulling'
+import { isMountBooting } from '../lib/mountBootQueue'
 import { mountPageHoldsWork } from '../lib/mountPageWork'
 import { isTabAsleep, useTabAsleep } from '../lib/tabSleep'
 import { cn } from '@/lib/utils'
@@ -464,7 +465,7 @@ export function hasDesktopLiveSlot(key: string): boolean {
 }
 
 /**
- * Acquire or retain a desktop live-mount slot with strict LRU eviction (never exceeding MAX_DESKTOP_LIVE_MOUNTS).
+ * Acquire a desktop live-mount slot within the cap, preferring to evict the least recent page outside boot.
  * Resets cleanly whenever the active canvas changes and notifies subscribed frames so evicted iframes unmount.
  */
 export function acquireDesktopLiveSlot(
@@ -494,15 +495,24 @@ export function acquireDesktopLiveSlot(
   while (allowEvict && desktopLiveSlots.size >= MAX_DESKTOP_LIVE_MOUNTS) {
     let oldestKey: string | null = null
     let oldestSeq = Infinity
+    let oldestOutsideBoot: string | null = null
+    let oldestOutsideBootSeq = Infinity
     for (const [k, seq] of desktopLiveSlots) {
       if (pinnedKeys?.has(k) || k.startsWith(focusedKey)) continue
       if (seq < oldestSeq) {
         oldestSeq = seq
         oldestKey = k
       }
+      const frameId = k.split('|', 1)[0]!
+      if (!isMountBooting(frameId) && seq < oldestOutsideBootSeq) {
+        oldestOutsideBootSeq = seq
+        oldestOutsideBoot = k
+      }
     }
-    if (!oldestKey) break
-    desktopLiveSlots.delete(oldestKey)
+    /* A boot completion lets the queue admit another frame. Keep any other boot in progress when possible. */
+    const evicted = oldestOutsideBoot ?? oldestKey
+    if (!evicted) break
+    desktopLiveSlots.delete(evicted)
     changed = true
   }
   if (desktopLiveSlots.size < MAX_DESKTOP_LIVE_MOUNTS) {

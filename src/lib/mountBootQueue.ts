@@ -117,6 +117,11 @@ export function forgetMountBoot(frameId: string): void {
   if (had) notify()
 }
 
+/** Whether the granted frame is still holding a boot slot. */
+export function isMountBooting(frameId: string): boolean {
+  return booting.has(frameId)
+}
+
 export function hasMountBootSlot(frameId: string): boolean {
   return granted.has(frameId)
 }
