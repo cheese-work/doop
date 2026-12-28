@@ -25,11 +25,11 @@ type FlowView = { level: 'overview' | 'pulled' | 'expanded'; stack?: string }
 
 function ScreenFlow({ stacks }: { stacks: ReturnType<typeof screenStacks> }) {
   const paper = usePaper()
-  const hasSelection = useStore((state) => state.selectedIds.length > 0)
+  const canvasHasFocus = useStore((state) => state.selectedIds.length > 0 || state.threadRequest !== null)
   const [shown, setShown] = useState(true)
   const [view, setView] = useState<FlowView>({ level: 'overview' })
-  // A frame link or a Layers pick takes the user to the canvas. Deselecting stays there.
-  if (hasSelection && shown) setShown(false)
+  // Reveal the canvas when a frame is selected or a comment thread is opened.
+  if (canvasHasFocus && shown) setShown(false)
 
   const backButton = useRef<HTMLButtonElement>(null)
   const selectedButton = useRef<HTMLButtonElement>(null)

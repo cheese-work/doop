@@ -37,6 +37,28 @@ describe.skipIf(!findBrowserPath())('screen stacks', () => {
       expect(await page.evaluate(() => window.canvasPageHarness.selectedFrameId())).toBeNull()
     })
 
+    it(`reveals the linked canvas comment at ${width}px`, async () => {
+      const page = await pages.open()
+      await page.setViewport({ width, height: 900 })
+      await prepareCanvasPage(page, { '/api/canvases/c/people': [] })
+      await showCanvasPage(page, frames, '?comment=note', {}, [
+        {
+          id: 'note',
+          canvasId: 'c',
+          pageId: 'c:page1',
+          x: 350,
+          y: 250,
+          text: 'Pinned feedback',
+          from: 'Tester',
+          snippet: '',
+          at: 1,
+        },
+      ])
+      await page.waitForSelector('[data-comment-thread-anchor]')
+      expect(await page.$('[data-screen-nav]')).toBeNull()
+      expect(await page.evaluate(() => window.canvasPageHarness.selectedFrameId())).toBeNull()
+    })
+
     it(`yields to a Layers selection at ${width}px`, async () => {
       const page = await pages.open()
       await page.setViewport({ width, height: 900 })
