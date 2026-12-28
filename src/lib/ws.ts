@@ -1,3 +1,4 @@
+import { runComposeCommand, syncComposePreview } from './composeAgent'
 import type { ClientMessage, ServerMessage } from '../../shared/types'
 import { isPeerViewport } from '../../shared/viewport'
 import { isMountSession, isMountSessionFrameId } from '../../shared/mountSession'
@@ -401,6 +402,20 @@ function handle(msg: ServerMessage) {
       break
     case 'viewport':
       if (isPeerViewport(msg.viewport)) s.setPeerViewport(msg.clientId, msg.viewport)
+      break
+    case 'compose:sync':
+      void syncComposePreview(msg.command)
+      break
+    case 'compose:request':
+      void runComposeCommand(msg.command).then(
+        (result) => sendWs({ type: 'compose:reply', requestId: msg.requestId, payload: JSON.stringify(result) }),
+        (error: unknown) =>
+          sendWs({
+            type: 'compose:reply',
+            requestId: msg.requestId,
+            payload: JSON.stringify({ error: String(error) }),
+          }),
+      )
       break
     case 'mountSession':
       if (isMountSessionFrameId(msg.frameId) && isMountSession(msg.session))
