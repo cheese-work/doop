@@ -153,7 +153,10 @@ describe('CHE-12866 mount auto-refresh on a new build', () => {
   const letGo = async (el: HTMLIFrameElement) => {
     installMountBridge()
     const data = { protocol: MOUNT_PROTOCOL, type: 'mount:ready', capabilities: ['setScreen'] }
-    await act(async () => void window.dispatchEvent(new MessageEvent('message', { data, source: el.contentWindow })))
+    const origin = new URL(APP_URL).origin
+    await act(
+      async () => void window.dispatchEvent(new MessageEvent('message', { data, origin, source: el.contentWindow })),
+    )
     await act(async () => root.render(null))
   }
   const movable = () => {
