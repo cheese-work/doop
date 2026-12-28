@@ -56,7 +56,11 @@ export function useMountOrigin(url: string): string | null | undefined {
     }
   }, [path])
   if (path) return resolved?.path === path ? resolved.origin : undefined
-  return target?.protocol === 'https:' && !local ? target.origin : null
+  return target && /^https?:$/.test(target.protocol) && !local ? target.origin : null
+}
+
+export function isExternalMountUrl(url: string, origin: string | null | undefined): boolean {
+  return !!origin && URL.parse(url, window.location.href)?.origin === origin
 }
 
 export function mountSandboxFlags(origin: string | null | undefined): string {

@@ -37,7 +37,7 @@ import {
   type MountViewportCrop,
 } from '../lib/neutralMountBridge'
 import { MOUNT_PAGE_PROTOCOL } from '../../shared/mountPage'
-import { mountSandboxFlags, useMountOrigin } from '../lib/useMountOrigin'
+import { isExternalMountUrl, mountSandboxFlags, useMountOrigin } from '../lib/useMountOrigin'
 import { installMountFollow } from '../lib/mountFollow'
 import { computeMountViewportCrop, mountCropNeedsResend, mountVisiblePart } from '../lib/mountViewportCrop'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom, isConstrainedWebKit } from '../lib/layoutZoom'
@@ -275,7 +275,15 @@ function isSurfaceOnStage(surface: HTMLElement): boolean {
 
 /** The frame's loading line: loading, then still loading, then (only past a long ceiling) failed with Retry. The clock
     starts when the page starts loading (`running`) and restarts with every new load (`loadKey`). */
-function MountLoadingMessage({ running, onRetry }: { running: boolean; onRetry: () => void }) {
+function MountLoadingMessage({
+  running,
+  external,
+  onRetry,
+}: {
+  running: boolean
+  external: boolean
+  onRetry: () => void
+}) {
   const t = useT()
   const [phase, setPhase] = useState<MountLoadPhase>('loading')
   useEffect(() => {
@@ -294,6 +302,7 @@ function MountLoadingMessage({ running, onRetry }: { running: boolean; onRetry: 
       <span>{t('preview.frameFailed')}</span>
       <span className="text-ink-faint">
         {t('preview.frameFailedHint', { seconds: Math.round(MOUNT_LOADING.failMs / 1000) })}
+        {external && ' ' + t('preview.finalUrlHint')}
       </span>
       <Button
         size="sm"
@@ -316,11 +325,13 @@ function MountLoading({
   ready,
   running,
   loadKey,
+  external,
   onRetry,
 }: {
   ready: boolean
   running: boolean
   loadKey: string
+  external: boolean
   onRetry: () => void
 }) {
   return (
@@ -334,7 +345,7 @@ function MountLoading({
         ready ? 'invisible opacity-0' : 'opacity-100',
       )}
     >
-      {!ready && <MountLoadingMessage key={loadKey} running={running} onRetry={onRetry} />}
+      {!ready && <MountLoadingMessage key={loadKey} running={running} external={external} onRetry={onRetry} />}
     </div>
   )
 }
@@ -1291,6 +1302,7 @@ export function NeutralMountFrame({
         <MountLoading
           ready={ready}
           running={keepLiveIframe}
+          external={isExternalMountUrl(url, mountOrigin)}
           loadKey={`${url}|${rev}`}
           onRetry={() =>
             useStore.getState().patchMountFrame(frameId, {

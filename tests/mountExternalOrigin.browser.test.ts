@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { findBrowserPath } from '../server/screenshot'
-import { pagePerTest } from './browser'
-import { canvasFrame, openCanvasPage } from './canvasPageFixture'
+import { fixtureUrl, pagePerTest } from './browser'
+import { canvasFrame, openCanvasPage, prepareCanvasPage } from './canvasPageFixture'
 
 const external = 'https://external.test'
+const loopback = 'http://localhost:7789'
 const hosted = 'https://hosted.test'
 const changed = 'https://changed.test'
 const launch = '/api/mounts/apps/example/main/'
@@ -31,6 +32,7 @@ describe.skipIf(!findBrowserPath())('origin-pinned mounts', () => {
   const pages = pagePerTest()
   it.each([
     ['external HTTPS', external + '/'],
+    ['external loopback HTTP', loopback + '/'],
     ['hosted', launch],
   ])('boots %s, then stops exchanging bridge messages after a navigation', async (_name, url) => {
     const page = await pages.open()
@@ -43,7 +45,7 @@ describe.skipIf(!findBrowserPath())('origin-pinned mounts', () => {
         return void r.respond({ status: configReads === 1 ? 503 : 200, contentType: 'application/json', body })
       }
       if (requested.pathname === launch) return void r.respond({ status: 302, headers: { location: hosted + '/' } })
-      if (requested.origin === external || requested.origin === hosted) {
+      if ([external, loopback, hosted].includes(requested.origin)) {
         if (requested.pathname === '/app.js')
           return void r.respond({ status: 200, contentType: 'text/javascript', body: moduleSource })
         return void r.respond({ status: 200, contentType: 'text/html', body: mountDocument })
@@ -82,5 +84,35 @@ describe.skipIf(!findBrowserPath())('origin-pinned mounts', () => {
     })
     expect(blocked).toBe(true)
     expect(await child!.evaluate('window.drafts')).toBe(0)
+  })
+
+  it('asks for the final URL when an external mount redirects to another origin', async () => {
+    const page = await pages.open()
+    page.on('request', (r) => {
+      const requested = new URL(r.url())
+      if (requested.origin === external) return void r.respond({ status: 302, headers: { location: changed + '/' } })
+      if (requested.origin === changed) {
+        if (requested.pathname === '/app.js')
+          return void r.respond({ status: 200, contentType: 'text/javascript', body: moduleSource })
+        return void r.respond({ status: 200, contentType: 'text/html', body: mountDocument })
+      }
+    })
+    const frame = {
+      ...canvasFrame({ id: 'redirect', name: 'Redirect', x: 0, y: 0, width: 300, height: 450 }),
+      html: `<!doctype html><meta name="doop-mount" content="${external}/">`,
+    }
+    await prepareCanvasPage(page)
+    await page.goto(fixtureUrl('canvasPage.html'))
+    await page.waitForFunction(() => !!window.canvasPageHarness)
+    await page.evaluate((mount) => {
+      window.canvasPageHarness.setMountLoadLimits(500, 1500)
+      window.canvasPageHarness.seed([mount])
+    }, frame)
+    const iframe = await page.waitForSelector('iframe[data-testid="neutral-extension-mount"]')
+    const child = await iframe!.contentFrame()
+    await child!.waitForFunction(() => localStorage.getItem('mount-fixture') === 'ready')
+    const failure = await page.waitForSelector('[data-mount-loading-failed]')
+    expect(await failure!.evaluate((el) => el.textContent)).toContain('use the final URL')
+    expect(await page.evaluate(() => window.canvasPageHarness.readyMounts())).not.toContain('redirect')
   })
 })

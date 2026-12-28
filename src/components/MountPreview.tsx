@@ -12,7 +12,7 @@ import { createPortal } from 'react-dom'
 import type { ElementComment } from '../../shared/types'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY } from '../lib/layoutZoom'
 import { fetchBuildId, mountMetaUrl, withBuildId } from '../lib/mountBuild'
-import { mountSandboxFlags, useMountOrigin } from '../lib/useMountOrigin'
+import { isExternalMountUrl, mountSandboxFlags, useMountOrigin } from '../lib/useMountOrigin'
 import { useStore } from '../lib/store'
 import { mountCommentHit } from '../lib/mountComment'
 import { frameCommentAnchor, type CommentAnchorHit } from '../lib/commentPayload'
@@ -411,7 +411,8 @@ export function MountPreview({
   const stagedKey = state.staged?.key
   const timeoutReason = useRef('')
   useLayoutEffect(() => {
-    timeoutReason.current = t('preview.startFailed', { seconds: Math.round(readyTimeoutMs / 1000) })
+    const reason = t('preview.startFailed', { seconds: Math.round(readyTimeoutMs / 1000) })
+    timeoutReason.current = isExternalMountUrl(url, mountOrigin) ? reason + ' ' + t('preview.finalUrlHint') : reason
   })
   useEffect(() => {
     if (liveKey === undefined || !liveLoading) return
