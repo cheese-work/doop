@@ -2819,14 +2819,14 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
           ? st.nodes
           : withPropValue(st.nodes, msg.nodeId, msg.key, msg.value)
       if (asked && !asked.undone) keepLiveEdit(frameId, st.url, { ...editOf(asked), value: msg.value }, true)
-      /* the mount confirmed this value: only now may a draft of exactly it go */
-      useMountDrafts.getState().clearDraft(frameId, msg.nodeId, msg.key, String(asked?.value ?? msg.value))
       store.patchMountFrame(frameId, {
         nodes,
         selectedNode: findMountNode(nodes, st.selectedId) ?? st.selectedNode,
         refusal: null,
         liveEdited: true,
       })
+      /* Draft subscribers fall back to the stored prop: publish it before clearing their draft. */
+      useMountDrafts.getState().clearDraft(frameId, msg.nodeId, msg.key, String(asked?.value ?? msg.value))
       return
     }
     case 'mount:propRefused': {

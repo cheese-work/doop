@@ -2,7 +2,8 @@ import { globSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const mountUi = /^src\/components\/(?:Neutral)?Mount[^/]*\.tsx$/
-const branchFloatingUi = /MountMergeConfirm|dropdown-menu|popover/i
+const branchFloatingUi =
+  /MountMergeConfirm|alert-dialog|dropdown-menu|popover|@radix-ui\/react-dialog|showModal\s*\(|aria-modal|<dialog\b/i
 const mountDialog = /\bfrom\s+['"][^'"]*\/Mount[^'"/]*(?:Dialog|Modal)['"]/i
 const dialog =
   /\bfrom\s+['"][^'"]*(?:dialog|modal)['"]|<dialog\b|\bshowModal\s*\(|\baria-modal\s*=\s*\{?\s*['"]true['"]/i
@@ -10,9 +11,10 @@ const dialog =
 function opensMountDialog(path: string, source: string) {
   // The existing Insert screen picker owns its dialog. Frame and branch controls stay on the canvas.
   if (path === 'src/components/MountedScreenPicker.tsx') {
-    return branchFloatingUi.test(source) || (source.match(/<Modal\b/g)?.length ?? 0) > 1
+    return branchFloatingUi.test(source) || (source.match(/<Modal\b/g)?.length ?? 0) !== 1
   }
-  if (path === 'src/components/MountBranchControl.tsx' && branchFloatingUi.test(source)) return true
+  if (path === 'src/components/MountBranchControl.tsx' && (branchFloatingUi.test(source) || /ui\/modal/i.test(source)))
+    return true
   return mountDialog.test(source) || (mountUi.test(path) && dialog.test(source))
 }
 

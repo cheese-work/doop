@@ -838,6 +838,38 @@ describe('store + bridge', () => {
   describe('unsent Inspector drafts', () => {
     const draftOf = (key: string) => useMountDrafts.getState().drafts[mountDraftKey('f1', 'n1', key)]
 
+    it('publishes confirmed text before notifying draft subscribers', () => {
+      const title = node({
+        props: { text: { label: 'Text', group: 'text_layout', kind: 'text', value: 'Hello mount', editable: true } },
+      })
+      applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [title] })
+      useStore.getState().patchMountFrame('f1', { selectedId: 'n1', selectedNode: title })
+      useMountDrafts.getState().setDraft('f1', 'n1', 'text', 'Edited live')
+      setMountProp('f1', 'n1', 'text', 'Edited live')
+      const reqId = post.mock.calls.at(-1)![0].reqId as string
+      const observed: unknown[] = []
+      const unsubscribe = useMountDrafts.subscribe((state) => {
+        // This is the value the Inspector reads when its draft disappears.
+        observed.push(
+          state.drafts[mountDraftKey('f1', 'n1', 'text')] ??
+            useStore.getState().mountFrames.f1!.nodes[0]!.props.text?.value,
+        )
+      })
+      try {
+        applyMountMessage('f1', {
+          type: 'mount:propApplied',
+          reqId,
+          nodeId: 'n1',
+          key: 'text',
+          value: 'Edited live',
+          elapsedMs: 1,
+        })
+        expect(observed).toEqual(['Edited live'])
+      } finally {
+        unsubscribe()
+      }
+    })
+
     it('keeps a draft through a refusal and a tree update; only the mount confirming that value clears it', () => {
       applyMountMessage('f1', { type: 'mount:tree', revision: 1, nodes: [node()] })
       useMountDrafts.getState().setDraft('f1', 'n1', 'padding', '2')
