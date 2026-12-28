@@ -951,16 +951,30 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
       await new Promise((r) => setTimeout(r, 400))
       const tilesBefore = served.tiles.length
       const loadId = await pageLoadId()
+      // Receiving a crop request precedes drawing it; hold the draw to exercise that CI interleaving.
+      await mountDoc(() => (window as unknown as { holdDraws: (all: boolean) => void }).holdDraws(true))
       await zoomTo(zoom)
       await until('a crop', async () => (await cropLog()).some((m) => m.crop !== null))
+      expect(
+        await page.$eval('[data-testid="neutral-extension-mount"]', (el) => el.getAttribute('data-mount-crop')),
+      ).toBeNull()
+      await mountDoc(() => {
+        setTimeout(() => (window as unknown as { stepDraws: () => number }).stepDraws(), 200)
+      })
       const sent = (await cropLog()).filter((m) => m.crop).at(-1)!.crop!
       expect(sent).toMatchObject({ baseWidth: 400, baseHeight: 300 })
       expect(sent.scale).toBeGreaterThanOrEqual(zoom)
-      await expect
-        .poll(() =>
-          page.$eval('[data-testid="neutral-extension-mount"]', (el) => el.getAttribute('data-mount-crop') ?? ''),
-        )
-        .toMatch(/@/)
+      await page.waitForFunction(() =>
+        /@/.test(
+          document.querySelector('[data-testid="neutral-extension-mount"]')?.getAttribute('data-mount-crop') ?? '',
+        ),
+      )
+      expect(
+        await page.$eval('[data-testid="neutral-extension-mount"]', (el) => el.getAttribute('data-mount-crop')),
+      ).toMatch(/@/)
+      expect(
+        await mountDoc(() => (window as unknown as { drawnCrop: { scale: number } | null }).drawnCrop),
+      ).toMatchObject({ scale: sent.scale })
       await new Promise((r) => setTimeout(r, 400))
       expect(served.tiles.length, `tiles asked for: ${served.tiles.join(' | ')}`).toBe(tilesBefore)
       expect(await pageLoadId()).toBe(loadId)

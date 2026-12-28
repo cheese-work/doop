@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
    The decisions themselves are tested in cdWatch.test.ts. */
 const read = (f: string) => (existsSync(f) ? readFileSync(f, 'utf8') : '')
 const live = read('.github/workflows/cd-live-revision.yml')
+const [watch = '', publication = ''] = live.split('\n  record-live:')
 const noComments = (s: string) => s.replace(/^\s*#.*$/gm, '')
 
 describe('cd-live-revision.yml (C-7.2)', () => {
@@ -32,12 +33,12 @@ describe('cd-live-revision.yml (C-7.2)', () => {
   })
 
   it('is read only: contents and actions read, no deploy secret, no build', () => {
-    expect(live).toMatch(/permissions:\s*\n\s*contents: read\s*\n\s*actions: read/)
-    expect(noComments(live)).not.toMatch(/secrets\.|docker (build|push)|build-push-action|actions: write/)
+    expect(watch).toMatch(/permissions:\s*\n\s*contents: read\s*\n\s*actions: read/)
+    expect(noComments(watch)).not.toMatch(/secrets\.|docker (build|push)|build-push-action|actions: write/)
   })
 
   it('may read the deployment record: deployments read', () => {
-    expect(live).toMatch(/permissions:[\s\S]*\n\s*deployments: read/)
+    expect(watch).toMatch(/permissions:[\s\S]*\n\s*deployments: read/)
   })
 
   it('reads the switch from the repo variable', () => {
@@ -51,7 +52,7 @@ describe('cd-live-revision.yml (C-7.2)', () => {
 
 describe('D2 records each confirmed deploy durably (the last successful D2 SHA outlives artifacts and skipped runs)', () => {
   const d2 = read('.github/workflows/cd-deploy.yml')
-  const evidence = d2.slice(d2.indexOf('\n  evidence:'))
+  const evidence = d2.split('\n  evidence:')[1]?.split('\n  record-live:')[0] ?? ''
 
   it('the evidence job writes the deployment record with the workflow token, hosted, after the evidence', () => {
     expect(evidence).toMatch(/permissions:\s*\n\s*contents: read\s*\n\s*deployments: write/)
@@ -59,6 +60,34 @@ describe('D2 records each confirmed deploy durably (the last successful D2 SHA o
     expect(evidence).toMatch(/GH_TOKEN: \$\{\{ github\.token \}\}/)
     expect(evidence.indexOf('cd-watch.mjs record')).toBeGreaterThan(evidence.indexOf('deploy-evidence.mjs'))
     expect(evidence).toMatch(/runs-on: ubuntu-latest/)
+  })
+
+  it('publishes on a GitHub-hosted runner using the X99 observation (RC-732)', () => {
+    expect(publication).toContain('needs: live-revision')
+    expect(publication).toContain('runs-on: ubuntu-latest')
+    expect(publication).toMatch(/^ {4}if: .*vars\.CD_RECORD_LIVE == 'true'/m)
+    expect(
+      publication
+        .match(/^ {4}permissions:\n([\s\S]*?)^ {4}steps:/m)?.[1]
+        ?.trim()
+        .split(/\s*\n\s*/),
+    ).toEqual(['contents: read', 'actions: read', 'deployments: write'])
+    expect(publication).toContain('CD_RECORD_LIVE: ${{ vars.CD_RECORD_LIVE }}')
+    expect(publication).toContain('node scripts/cd-watch.mjs record-live')
+    expect(publication).toContain('actions/download-artifact@v4')
+    expect(publication).toContain('name: live-evidence')
+    expect(publication).toContain("github.ref == format('refs/heads/{0}', github.event.repository.default_branch)")
+    expect(publication).toContain('deployments: write')
+    // Watcher records stay in evidence; only the new publication job gains write permission.
+    expect(d2.match(/deployments: write/g)).toHaveLength(1)
+    expect(d2).not.toContain('record-live:')
+    expect(watch).not.toMatch(/: write\b/)
+  })
+
+  it('can read later D2 runs, and the steps it reads there exist under those names (RC-732)', () => {
+    expect(evidence).toMatch(/\n {6}actions: read\n/)
+    expect(d2).toMatch(/\n {6}- name: Apply\n {8}id: apply\n/)
+    expect(d2).toMatch(/\n {6}- name: Roll back by digest\n {8}id: rollback\n/)
   })
 })
 

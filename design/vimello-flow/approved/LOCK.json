@@ -1,0 +1,22 @@
+{
+  "provider": "doop",
+  "snapshot_id": "z6JJi09YTs",
+  "issue": "RC-667",
+  "gate_2_answer_id": "01a2bce5-745a-71d9-9473-79aa9ec00c77",
+  "ux_verdict_id": "01a2bc64-11f5-76cb-b906-0d7ff7b9b5db",
+  "screens": [
+    {
+      "export_form": "composed",
+      "snapshot_sha256": "9f4e6e6a77ae72c474d0d8ba39487c0295a28cdb62440c55158cbb02a6baa603",
+      "screen": "floating-flow",
+      "export_sha256": "01c68783d65a8b00c8e60c7eed2794eb82ab720457250583b92ae9b182a239c0"
+    },
+    {
+      "export_form": "compact",
+      "snapshot_sha256": "b8bb75987c62d2683c84a4fe37aada719c8cfe97ae06282919d84253d74b2eed",
+      "screen": "interaction-notes",
+      "export_sha256": "b8bb75987c62d2683c84a4fe37aada719c8cfe97ae06282919d84253d74b2eed"
+    }
+  ],
+  "publication_answer_id": "01a2bcf0-e61f-7415-8c83-676ab118483f"
+}

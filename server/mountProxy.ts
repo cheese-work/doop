@@ -1,3 +1,4 @@
+import { requestView } from './canvasView.ts'
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import express, { type Request, type RequestHandler, type Response } from 'express'
@@ -273,6 +274,7 @@ function proxy(req: Request, res: Response, target: string, ticketed: boolean) {
       }
       /* a ticket expires; a shared cache would outlive it */
       if (ticketed) res.set('Cache-Control', privateCache(String(res.get('Cache-Control'))))
+      if (requestView(req)) res.set('Cache-Control', 'private, no-store')
       const type = String(upstreamRes.headers['content-type'] ?? '')
       if (page && (status >= 400 || /^(application\/json|text\/plain)/i.test(type))) {
         upstreamRes.resume()

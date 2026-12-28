@@ -1,3 +1,6 @@
+import { mintView } from './canvasView.ts'
+import { readMountPicture } from './mountPicture.ts'
+import { detectMountUrl as pictureMountUrl } from '../shared/mountApps.ts'
 import { env } from './env.ts'
 import { linkOrigin } from './links.ts'
 import { resolveAgentBrand } from '../shared/agentBrand.ts'
@@ -9,6 +12,7 @@ import { registerMountFormatTool } from './mountFormat.ts'
 import { registerMountSwitchTool } from './mountSwitchTool.ts'
 import { mountNames, otherMountBranch } from '../shared/mountSwitch.ts'
 import { frameSource, withPageSources, withRepositories } from './mountSource.ts'
+import { mountCopyWarning } from './mountCopy.ts'
 import { fetchMountedApps, MOUNT_FRAME_DEFAULT_SIZE, mountFrameFromInput, verifyMountPublished } from './mountFrames.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { createHash } from 'node:crypto'
@@ -411,6 +415,7 @@ export function buildMcpServer(
   ownerId?: string,
   clientName?: string,
   multicaTaskId?: string,
+  viewBearer?: string,
 ): McpServer {
   const actorFrom = (agent_name?: string) => {
     const actor = actions.resolveActor({
@@ -435,6 +440,10 @@ export function buildMcpServer(
   }
   const canvasFor = (canvasId: string, need: CanvasRole) =>
     roleAllows(roleOn(canvasId), need) ? store.getCanvas(canvasId) : undefined
+  const withCopyWarning = async <T extends ToolContent>(result: T, frame: Frame): Promise<T> => {
+    const warning = await mountCopyWarning(ownerId, frame)
+    return warning ? withNotesFirst(result, [warning]) : result
+  }
   const frameFor = (frameId: string, need: CanvasRole) => {
     const f = store.getFrame(frameId)
     return f && canvasFor(f.canvasId, need) ? f : undefined
@@ -560,6 +569,10 @@ export function buildMcpServer(
       const actor = actorFrom(args.agent_name)
       const outcome = await handler.run(args, { canvas, actor, userId: ownerId, surface: 'mcp' })
       if (!outcome.ok) return err(outcome.error)
+      if (typeof outcome.data !== 'string' && typeof outcome.data.png === 'string') {
+        const { png, ...data } = outcome.data
+        return { content: [...text(data).content, { type: 'image' as const, data: png, mimeType: 'image/png' }] }
+      }
       return handler.access === 'view'
         ? withFeedbackNotice(text(outcome.data), canvas.id, args.agent_name ? actor : undefined)
         : withFeedback(text(outcome.data), canvas.id, actor)
@@ -575,6 +588,33 @@ export function buildMcpServer(
     embedsCard ? previewToolMeta(invoking, invoked) : undefined
   const withPreview = <T extends { content: unknown[] }>(result: T, canvasId: string, frames: Frame[]) =>
     embedsCard ? attachPreview(result, canvasId, frames) : result
+
+  server.registerTool(
+    'open_canvas_view',
+    {
+      title: 'Open a read-only canvas in your browser',
+      description:
+        'Return a single-use link valid for 60 seconds. Open it in your own fresh browser context at 1600x1000 and click Open canvas. Wait for the canvas and mounted screens to finish drawing before taking a screenshot. The view lasts ten minutes, is silent, read-only and limited to this canvas. Never log or share the link, fragment or cookie. Credential revocation/expiry ends the view; request a new link after OAuth refresh.',
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      inputSchema: { canvas_id: z.string() },
+    },
+    async ({ canvas_id }) => {
+      if (!ownerId || !viewBearer || !canvasFor(canvas_id, 'view')) return noCanvas(canvas_id)
+      return text(await mintView(ownerId, canvas_id, viewBearer))
+    },
+  )
+
+  server.registerTool(
+    'compose_screen',
+    {
+      title: 'Read or edit a live Compose screen',
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+      description:
+        'Read a real Compose screen source, editable nodes and picture from an open editor browser. Pass file_path, content and base_sha256 from the read to apply literal edits live; undo uses the returned inverse edit. Preview only: Git unchanged. Structural edits need a build. Never create an HTML copy.',
+      inputSchema: { canvas_id: z.string(), ...TOOL_SHAPES.compose_screen, agent_name: agentName },
+    },
+    sharedHandler('compose_screen'),
+  )
 
   server.registerTool(
     'get_guide',
@@ -1769,7 +1809,7 @@ export function buildMcpServer(
             }
           : {}),
       }
-      const result = withFitNote(
+      const written = withFitNote(
         withComponentNotes(
           withEscapeNote(
             frame.html.length > 0
@@ -1784,6 +1824,7 @@ export function buildMcpServer(
         ),
         fit,
       )
+      const result = await withCopyWarning(written, frame)
       return withGuidelinesNudge(
         withStatusNudge(withFeedback(result, canvas_id, actorFrom(agent_name)), canvas_id, actorFrom(agent_name)),
         canvas_id,
@@ -1893,27 +1934,24 @@ export function buildMcpServer(
       if (!written) return noFrame(frame_id)
       const fit = fit_to_content ? await fitWrittenFrame(written, fit_to_content, actorFrom(agent_name)) : undefined
       const frame = fit?.frame ?? written
+      const noted = await withCopyWarning(
+        withFitNote(
+          withComponentNotes(
+            withEscapeNote(
+              textWithNudge({ ok: true, frame: frameSummary(frame), ...(versionId && { versionId }) }, REVIEW_NUDGE),
+              html,
+            ),
+            frame,
+            { review: true },
+          ),
+          fit,
+        ),
+        frame,
+      )
       return withPreview(
         withGuidelinesNudge(
           withStatusNudge(
-            withFeedback(
-              withFitNote(
-                withComponentNotes(
-                  withEscapeNote(
-                    textWithNudge(
-                      { ok: true, frame: frameSummary(frame), ...(versionId && { versionId }) },
-                      REVIEW_NUDGE,
-                    ),
-                    html,
-                  ),
-                  frame,
-                  { review: true },
-                ),
-                fit,
-              ),
-              frame.canvasId,
-              actorFrom(agent_name),
-            ),
+            withFeedback(noted, frame.canvasId, actorFrom(agent_name)),
             frame.canvasId,
             actorFrom(agent_name),
           ),
@@ -2833,7 +2871,11 @@ export function buildMcpServer(
       const f = { ...live }
       const stamp = stampRender(renderStamp(f), f)
       try {
-        const png = await renderFrame(f, scale ?? 1)
+        const picture = pictureMountUrl(f.html) ? await readMountPicture(f).catch(() => null) : null
+        const pictureNote = picture
+          ? ` Browser capture: build ${picture.buildId}, commit ${picture.commit}, captured ${picture.capturedAt}.${picture.newerBuild ? ' A newer build exists; open the canvas as an editor to refresh.' : ''}`
+          : ''
+        const png = picture ? Buffer.from(picture.png, 'base64') : await renderFrame(f, scale ?? 1)
         /* the ChatGPT card loads this exact image next — serve it from cache */
         primeImage(f, scale ?? 1, png, stamp)
         return withPreview(
@@ -2843,7 +2885,9 @@ export function buildMcpServer(
                 { type: 'image' as const, data: png.toString('base64'), mimeType: 'image/png' },
                 {
                   type: 'text' as const,
-                  text: `Screenshot of “${f.name}” (${f.width}×${f.height}@${scale ?? 1}x, html ${f.html.length} bytes)${croppedNote(f, scale ?? 1)}`,
+                  text: picture
+                    ? `Screenshot of “${f.name}”.${pictureNote}`
+                    : `Screenshot of “${f.name}” (${f.width}×${f.height}@${scale ?? 1}x, html ${f.html.length} bytes)${croppedNote(f, scale ?? 1)}${pictureNote}`,
                 },
               ],
             },
@@ -2951,6 +2995,7 @@ export function buildMcpServer(
           : text({ ok: true, streaming: true, ...written }),
         streamChunkNotes(frame, { start, done }),
       )
+      if (start || done) await withCopyWarning(result, frame)
       /* nudge only on the first chunk — mid-stream results should stay lean.
          The escape check rides along: the opening chunk decides the stream. */
       const nudged = start
@@ -3038,16 +3083,16 @@ export function buildMcpServer(
         }
         frame = edited.frame
       }
+      const result = await withCopyWarning(
+        withComponentNotes(
+          textWithNudge({ ok: true, frame: frameSummary(frame), ...(versionId && { versionId }) }, REVIEW_NUDGE),
+          frame,
+        ),
+        frame,
+      )
       return withPreview(
         withStatusNudge(
-          withFeedback(
-            withComponentNotes(
-              textWithNudge({ ok: true, frame: frameSummary(frame), ...(versionId && { versionId }) }, REVIEW_NUDGE),
-              frame,
-            ),
-            frame.canvasId,
-            actorFrom(agent_name),
-          ),
+          withFeedback(result, frame.canvasId, actorFrom(agent_name)),
           frame.canvasId,
           actorFrom(agent_name),
         ),
@@ -3580,7 +3625,7 @@ export async function handleMcpRequest(req: Request, res: Response) {
   const multicaTaskId = parseMulticaTaskId(req.headers[MULTICA_TASK_HEADER])
   /* the header is the client's word: ask Multica now, so the synchronous store can judge the task */
   if (multicaTaskId) await warmTaskIdentity(multicaTaskId)
-  const server = buildMcpServer(owner, session?.userId ?? undefined, clientName, multicaTaskId)
+  const server = buildMcpServer(owner, session?.userId ?? undefined, clientName, multicaTaskId, bearer)
   /* Stateless, and plain JSON rather than an SSE stream per response: no
      tool here sends notifications mid-call, so a stream carries nothing a
      JSON body does not, and JSON is what every client — including ChatGPT's

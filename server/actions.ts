@@ -323,7 +323,7 @@ export function getActivity(canvasId: string): ActivityItem[] {
   return activityLog.get(canvasId) ?? []
 }
 
-function logActivity(canvasId: string, actor: Actor, message: string, frameId?: string) {
+export function logActivity(canvasId: string, actor: Actor, message: string, frameId?: string) {
   const item: ActivityItem = {
     id: nanoid(8),
     actorName: actor.name,

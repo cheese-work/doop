@@ -2609,7 +2609,36 @@ function deriveSharedComponents(nodes: readonly MountNode[]): MountComponent[] {
   return [...byKey.values()]
 }
 
+const agentReplies = new Map<string, { frameId: string; done: (message: MountToHost) => void }>()
+/** Correlated, frame-bound RPC through the existing isolated mount transport. */
+export function requestAgentMount(frameId: string, command: HostToMount & { reqId: string }): Promise<MountToHost> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      agentReplies.delete(command.reqId)
+      reject(new Error('Mount timed out; read before retrying.'))
+    }, 6000)
+    agentReplies.set(command.reqId, {
+      frameId,
+      done: (message) => {
+        clearTimeout(timer)
+        resolve(message)
+      },
+    })
+    if (!sendToMount(frameId, command)) {
+      clearTimeout(timer)
+      agentReplies.delete(command.reqId)
+      reject(new Error('Open the mounted screen as an editor.'))
+    }
+  })
+}
 export function applyMountMessage(frameId: string, msg: MountToHost): void {
+  if ('reqId' in msg && msg.reqId) {
+    const waiting = agentReplies.get(msg.reqId)
+    if (waiting?.frameId === frameId) {
+      agentReplies.delete(msg.reqId)
+      waiting.done(msg)
+    }
+  }
   if (msg.type === 'mount:snapshot' || msg.type === 'mount:snapshotError') {
     const asked = pendingSnapshots.get(msg.reqId)
     /* only the window that was asked may answer */
@@ -2845,14 +2874,14 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
           ? st.nodes
           : withPropValue(st.nodes, msg.nodeId, msg.key, msg.value)
       if (asked && !asked.undone) keepLiveEdit(frameId, st.url, { ...editOf(asked), value: msg.value }, true)
-      /* the mount confirmed this value: only now may a draft of exactly it go */
-      useMountDrafts.getState().clearDraft(frameId, msg.nodeId, msg.key, String(asked?.value ?? msg.value))
       store.patchMountFrame(frameId, {
         nodes,
         selectedNode: findMountNode(nodes, st.selectedId) ?? st.selectedNode,
         refusal: null,
         liveEdited: true,
       })
+      /* Draft subscribers fall back to the stored prop: publish it before clearing their draft. */
+      useMountDrafts.getState().clearDraft(frameId, msg.nodeId, msg.key, String(asked?.value ?? msg.value))
       return
     }
     case 'mount:propRefused': {
