@@ -15,7 +15,7 @@ function lookup(path: string): Promise<string | null> {
       if (typeof origin !== 'string') throw new Error('bad mount origin')
       const remote = new URL(origin)
       if (
-        (remote.protocol !== 'https:' && remote.protocol !== 'http:') ||
+        !/^https?:$/.test(remote.protocol) ||
         remote.origin !== origin ||
         remote.hostname === window.location.hostname
       )
