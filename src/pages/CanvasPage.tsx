@@ -1020,7 +1020,7 @@ export function CanvasPage({
       <TopBar
         variant={docked ? 'docked' : 'canvas'}
         className={cn(
-          'has-[[data-mount-branch-control]]:[&>div:first-child]:max-w-[27%] md:has-[[data-mount-branch-control]]:[&>div:first-child]:max-w-[min(34%,330px)]',
+          'has-[[data-mount-branch-control]]:[&>div:first-child]:max-w-[var(--mounted-title-max,27%)] max-sm:has-[[data-mount-branch-result]]:[--mounted-title-max:19%] md:[--mounted-title-max:min(34%,330px)]',
           uiHidden && 'hidden',
         )}
         style={rulerInset ? { top: rulerInset, left: rulerInset } : undefined}

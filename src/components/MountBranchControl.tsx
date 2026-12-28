@@ -163,7 +163,7 @@ function AppBranch(props: {
             if (!open) load()
           }}
         >
-          <span className={open ? 'max-w-36 truncate max-sm:sr-only' : 'max-w-36 truncate'}>{label}</span>
+          <span className={open ? 'sr-only' : 'max-w-36 truncate'}>{label}</span>
           <ChevronDownIcon className={open ? 'size-3 rotate-180' : 'size-3'} aria-hidden />
         </Button>
       ) : (
@@ -209,6 +209,7 @@ function AppBranch(props: {
       {canEdit && !open && report && (
         <div
           data-testid="mount-branch-result"
+          data-mount-branch-result
           className="flex min-w-0 items-center gap-2 overflow-x-auto pr-2 whitespace-nowrap [scrollbar-width:none]"
         >
           {report.undo && (
