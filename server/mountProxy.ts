@@ -7,6 +7,7 @@ import { MOUNT_PAGE_PROTOCOL, mountPageBridge } from '../shared/mountPage.ts'
 import { env } from './env.ts'
 import { isMountHost, mountOriginFor } from './mountPublicOrigin.ts'
 import { issueMountTicket, verifyMountTicket } from './mountTicket.ts'
+import { isBuildStatusPath, serveBuildStatus } from './mountStatus.ts'
 
 /**
  * /api/mounts/* reverse proxy (CHE-12850): Compose Wasm mounts live on a build host
@@ -176,19 +177,27 @@ const privateCache = (value: string) => {
 
 export const mountProxy = express.Router()
 
-mountProxy.use((req, res) => {
+mountProxy.use(async (req, res) => {
   if (!accepts(req, res, METHODS)) return
   const sent = requestedUnder(req, MOUNT_PREFIX)
   const target = sent === null ? null : upstreamTarget(sent)
   if (target === null) return res.status(400).json({ error: 'invalid mount path' })
+  if (isBuildStatusPath(target)) return serveBuildStatus(req, res, target)
   if (req.method !== 'POST' && isNavigation(req)) {
-    const origin = mountOriginFor(req.headers.host)
+    const origin = mountOriginFor(req.headers.host, target)
     res.set('Cache-Control', 'no-store')
     if (!origin) return res.status(503).json({ error: 'mount origin not configured' })
     return res.redirect(302, `${origin}${TICKET_PREFIX}/${issueMountTicket(target)}${target || '/'}`)
   }
   proxy(req, res, target, false)
 })
+
+/** Resolve the exact origin of a hosted launch advertised to the viewer. */
+export function mountLaunchOrigin(host: string | undefined, launchPath: unknown): string | null {
+  if (typeof launchPath !== 'string' || !launchPath.startsWith(MOUNT_PREFIX + '/')) return null
+  const target = upstreamTarget(launchPath.slice(MOUNT_PREFIX.length))
+  return target === null ? null : mountOriginFor(host, target)
+}
 
 /** Doop cannot read an isolated page, so every mounted page carries the code that reports to it. */
 const bridgeTag = (failed: boolean) =>
@@ -215,6 +224,8 @@ mountFiles.use((req, res) => {
   const [, ticket = '', path = ''] = match ?? []
   const target = match ? upstreamTarget(path) : null
   if (target === null) return res.status(400).json({ error: 'invalid mount path' })
+  if (isBuildStatusPath(target) || !isMountHost(req.headers.host, target)) return res.sendStatus(404)
+  res.set('Origin-Agent-Cluster', '?1').set('Permissions-Policy', 'document-domain=()')
   if (!verifyMountTicket(ticket, target)) return res.status(401).json({ error: 'unauthorized' })
   proxy(req, res, target, true)
 })
