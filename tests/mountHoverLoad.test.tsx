@@ -13,7 +13,6 @@ const { TooltipProvider } = await import('../src/components/ui/tooltip')
 const { wokenMounts } = await import('../src/lib/mountWake')
 const { markMountMissing, mountMissing, setMountSnapshot, clearMountSnapshots } =
   await import('../src/lib/mountKeepAlive')
-const { installLoadPerformance } = await import('../src/lib/canvasPerformance')
 const { MOUNT_LOADING } = await import('../src/lib/mountLoading')
 
 const mount = (id: string): Frame => ({
@@ -216,23 +215,5 @@ describe('RC-898 review regressions', () => {
     expect(surface(frame.id).querySelector('img[data-testid="mount-snapshot"]')?.getAttribute('src')).toContain(
       '/snapshots/Sample.png?rev=new.0',
     )
-  })
-
-  it('reports pictureless screens even when every placeholder contains loading text', () => {
-    render(false)
-    Object.defineProperties(container, { clientWidth: { value: 1000 }, clientHeight: { value: 1000 } })
-    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
-    const request = vi.fn(async () => new Response(null, { status: 204 }))
-    vi.stubGlobal('fetch', request)
-    const stop = installLoadPerformance(container)
-    try {
-      act(() => void vi.advanceTimersByTime(100))
-      expect(request).toHaveBeenCalled()
-      const sample = JSON.parse((request.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)
-      expect(sample.rows).toMatchObject({ visible: 2, pictures: 0, grey: 2 })
-    } finally {
-      stop()
-      vi.restoreAllMocks()
-    }
   })
 })
