@@ -966,13 +966,20 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
        through --zoom, so they keep their size at any zoom without a render */
     it('keeps the anchor preview label and the connect handle at their screen size at 25%, 100% and 400%', async () => {
       await page.evaluate(() => (window as unknown as Fixture).mountStage(true))
-      await page.waitForSelector('iframe[data-doop-frame]')
-      await page.evaluate(() => (window as unknown as Fixture).pickElement({ frameId: 'home', selector: '#drop' }))
+      const source = await page.waitForSelector('iframe[data-doop-frame][title="HOME"]')
+      await page.evaluate(() => {
+        const fixture = window as unknown as Fixture
+        // The editor selects the frame before picking a layer. This keeps its iframe mounted below the culling threshold.
+        fixture.selectFrame('home')
+        fixture.pickElement({ frameId: 'home', selector: '#drop' })
+      })
       await page.waitForSelector('[data-proto-handle]')
+      await page.waitForSelector('[data-proto-anchor-preview="dropmenu"]')
       const labels: number[] = []
       for (const zoom of [0.25, 1, 4]) {
         await page.evaluate((zoom) => (window as unknown as Fixture).setViewport({ x: 40, y: 40, zoom }), zoom)
         await nextFrames(page)
+        expect(await source?.evaluate((el) => el.isConnected), `source iframe at ${zoom * 100}% zoom`).toBe(true)
         const preview = await box('[data-proto-anchor-preview="dropmenu"]')
         const handle = await box('[data-proto-handle]')
         labels.push((await box('[data-proto-anchor-preview="dropmenu"] > span')).height)
