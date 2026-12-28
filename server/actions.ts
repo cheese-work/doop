@@ -4029,8 +4029,8 @@ export const archiveFrames = logsRefusal(archiveFramesWrite, 2)
 /** Remove a canvas with everything attached to it; viewers are told to leave. */
 export const deleteCanvas = atomic(function deleteCanvas(canvasId: string, actor: Actor): boolean {
   const c = store.deleteCanvas(writeContextFor(actor), canvasId)
-  forgetLibrary(canvasId)
   if (!c) return false
+  forgetLibrary(canvasId)
   for (const f of c.frames) {
     afterCommit(() => thumbs.purge(f.id))
     dropKey(bursts, f.id)

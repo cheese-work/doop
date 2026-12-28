@@ -18,6 +18,7 @@ import type {
   ActivityItem,
   ClientCanvas,
   CanvasMeta,
+  TrashedCanvas,
   CanvasPageInfo,
   CardScope,
   CommunityCategory,
@@ -617,6 +618,9 @@ export const api = {
   listCanvases: () => req<CanvasMeta[]>('/api/canvases'),
   getCanvas: (id: string) => req<ClientCanvas>(`/api/canvases/${id}`),
   deleteCanvas: (id: string) => req(`/api/canvases/${id}`, { method: 'DELETE' }),
+  listCanvasTrash: () => req<TrashedCanvas[]>('/api/canvas-trash'),
+  restoreCanvas: (id: string) => req(`/api/canvases/${id}/restore`, { method: 'POST' }),
+  purgeCanvas: (id: string) => req(`/api/canvases/${id}/forever`, { method: 'DELETE' }),
   homeActivity: () => req<HomeActivity[]>('/api/home/activity'),
   createCanvas: (name: string, workspaceId?: string) =>
     req<ClientCanvas>('/api/canvases', { method: 'POST', body: JSON.stringify({ name, workspaceId }) }),
