@@ -160,13 +160,16 @@ it('says "not built" and changes nothing when the chosen branch has no build beh
   expect(api.updateFrame).not.toHaveBeenCalled()
 })
 
-it('labels screens whose branch is no longer published as not built', async () => {
+it('shows an unpublished mounted branch as not built in the open row', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string) => (url.endsWith('index.json') ? json(200, [INDEX[1]]) : json(404, {}))),
   )
   await render(<MountBranchControl canEdit />)
   expect(q('mount-branch-trigger')?.title).toContain('not built')
+  expect(q('mount-branch-trigger')?.textContent).toBe('shop / main')
+  await click(q('mount-branch-trigger'))
+  expect(q('mount-branch-choices')?.textContent).toContain('main not built')
 })
 
 it('says how many screens could not be saved, and undo covers the ones that were', async () => {
@@ -237,6 +240,15 @@ it('asks before a switch merges the branches on a page, and cancel changes nothi
   await choose('design')
   await click(q('mount-branch-option-design'))
   expect(urls()).toEqual(['/api/mounts/apps/shop/design/?screen=Home', '/api/mounts/apps/shop/design/?screen=Offers'])
+})
+
+it('labels a mixed page and marks every mounted branch', async () => {
+  mixed()
+  await render(<MountBranchControl canEdit />)
+  expect(q('mount-branch-trigger')?.textContent).toBe('shop / mixed')
+  await click(q('mount-branch-trigger'))
+  const mounted = q('mount-branch-choices')!.querySelectorAll('button[aria-label$="(mounted)"]')
+  expect([...mounted].map((option) => option.textContent)).toEqual(['main', 'design'])
 })
 
 it('asks the same from the insert offer on a page with two branches', async () => {

@@ -16,6 +16,7 @@ import { useStore } from '../lib/store'
 import { cn } from '../lib/utils'
 import { BarDivider, BarPill } from './TopBar'
 import { Button } from './ui/button'
+import { ChevronLeftIcon, ChevronRightIcon } from './ui/icons'
 
 function updateBranchEdges(strip: HTMLDivElement) {
   strip.toggleAttribute('data-more-start', strip.scrollLeft > 1)
@@ -72,16 +73,17 @@ function AppBranch(props: {
   useEffect(() => {
     const options = strip.current
     if (!open || !options) return
+    const controls = options.parentElement
     const resize = new ResizeObserver(() => updateBranchEdges(options))
     resize.observe(options)
     if (options.firstElementChild) resize.observe(options.firstElementChild)
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
-      if (options.contains(document.activeElement)) trigger.current?.focus()
+      if (controls?.contains(document.activeElement)) trigger.current?.focus()
       setChoices(null)
     }
     const outside = (event: PointerEvent) => {
-      if (!options.contains(event.target as Node)) setChoices((current) => (current ? true : null))
+      if (!controls?.contains(event.target as Node)) setChoices((current) => (current ? true : null))
     }
     window.addEventListener('keydown', escape)
     window.addEventListener('pointerdown', outside, true)
@@ -109,19 +111,23 @@ function AppBranch(props: {
   }, [load])
 
   const published = index?.status === 'ok' ? index.apps.filter((a) => a.app === app) : []
-  const [branch] = branches
+  const mixed = branches.length > 1
+  const branch = mixed ? undefined : branches[0]
+  const shownBranch = branch ?? 'mixed'
   const current = published.find((entry) => entry.branch === branch)
   const readable = index?.status === 'ok' || index?.status === 'empty'
   const label = <strong className="font-semibold">{app}</strong>
-  const build = current?.sha?.slice(0, 7) ?? (!current && readable ? 'not built' : undefined)
+  const build = current?.sha?.slice(0, 7) ?? (branch && !current && readable ? 'not built' : undefined)
   const title = [app, branches.join(', '), build].filter(Boolean).join(' · ')
 
   /* branches of the bound repository with no build, when that repository is this app's */
   const repoName = repo?.choices.repo
-  const unbuilt =
+  const unbuiltRepoBranches =
     repoName && published.some((a) => publishedBuildOf([a], repoName, a.branch))
       ? repo.choices.branches.map((b) => b.name).filter((name) => !publishedBuildOf(published, repoName, name))
       : []
+  const unbuilt = new Set([...unbuiltRepoBranches, ...(readable ? branches : [])])
+  for (const entry of published) unbuilt.delete(entry.branch)
 
   /* a switch that was since undone has nothing left to say, unless it failed */
   const report =
@@ -159,6 +165,7 @@ function AppBranch(props: {
   }
 
   const showResult = canEdit && !open && report && (report.undo || report.added.length > 0)
+  const mountedTab = 'bg-ink text-surface hover:bg-ink hover:text-surface disabled:opacity-100'
   return (
     <BarPill data-mount-branch-pill={open ? 'open' : ''} className="max-w-full gap-1 text-ink max-sm:gap-0.5">
       {canEdit ? (
@@ -171,72 +178,111 @@ function AppBranch(props: {
           aria-controls={open ? optionsId : undefined}
           title={title}
           disabled={busy}
-          className="h-7 min-w-0 max-w-[56%] px-1 text-caption text-ink only:max-w-full sm:px-2 sm:text-label"
+          className={cn(
+            'h-7 min-w-0 px-1 text-caption text-ink sm:px-2 sm:text-label',
+            open ? 'max-w-[56%]' : 'shrink',
+          )}
           onClick={() => {
             setChoices(open ? null : true)
             if (!open) load()
           }}
         >
-          <span className="max-w-40 truncate">
+          <span className="truncate">
             {label}
-            {!open && ` / ${branch}`}
+            {!open && ` / ${shownBranch}`}
           </span>
         </Button>
       ) : (
         <span data-testid="mount-branch-label" className="truncate px-2" title={title}>
-          {label} / {branch}
+          {label} / {shownBranch}
         </span>
       )}
       {(open || showResult) && <BarDivider className="mx-0 shrink-0" />}
       {canEdit && open && (
-        <div
-          ref={strip}
-          id={optionsId}
-          data-testid="mount-branch-choices"
-          role="group"
-          aria-label={`Branches of ${app}`}
-          onScroll={(event) => updateBranchEdges(event.currentTarget)}
-          className="min-w-0 scroll-px-4 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [mask-image:linear-gradient(to_right,transparent,black_var(--branch-fade-start,0px),black_calc(100%_-_var(--branch-fade-end,0px)),transparent)] data-[more-start]:[--branch-fade-start:16px] data-[more-end]:[--branch-fade-end:16px]"
-        >
-          <div className="flex w-max items-center gap-0.5 px-0.5 py-1 whitespace-nowrap">
-            {index?.status === 'error' && <span className="px-2 text-accent-ink">{index.message}</span>}
-            {published.map((target) => {
-              const armed = choices === target.branch
-              const shown = target.branch === branch
-              return (
-                <Button
-                  key={target.branch}
-                  ref={armed ? confirmation : undefined}
-                  data-testid={`mount-branch-option-${target.branch}`}
-                  title={armed ? `Confirm switch to ${target.branch}` : target.sha?.slice(0, 7)}
-                  variant="bare"
-                  size="inline"
-                  aria-current={shown || undefined}
-                  className={cn(
-                    'h-7 px-2.5 text-label hover:bg-paper-deep',
-                    armed && 'bg-paper-deep text-ink',
-                    shown && !armed && 'bg-ink text-surface hover:bg-ink hover:text-surface disabled:opacity-100',
-                  )}
-                  disabled={busy || (shown && branches.length === 1)}
-                  onClick={() => pick(target)}
-                >
-                  {armed ? mountMoveLabel(frames, target) : target.branch}
-                </Button>
-              )
-            })}
-            {unbuilt.map((name) => (
-              <span key={name} className="px-2 text-caption text-ink-faint" title="not built">
-                {name}
-              </span>
-            ))}
+        <div className="relative min-w-0">
+          <div
+            ref={strip}
+            id={optionsId}
+            data-testid="mount-branch-choices"
+            role="group"
+            aria-label={`Branches of ${app}`}
+            onScroll={(event) => updateBranchEdges(event.currentTarget)}
+            className="peer min-w-0 scroll-px-5 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [mask-image:linear-gradient(to_right,transparent,black_var(--branch-fade-start,0px),black_calc(100%_-_var(--branch-fade-end,0px)),transparent)] data-[more-start]:[--branch-fade-start:20px] data-[more-end]:[--branch-fade-end:20px]"
+          >
+            <div className="flex w-max items-center gap-0.5 px-0.5 py-1 whitespace-nowrap">
+              {index?.status === 'error' && <span className="px-2 text-accent-ink">{index.message}</span>}
+              {published.map((target) => {
+                const armed = choices === target.branch
+                const shown = branches.includes(target.branch)
+                return (
+                  <Button
+                    key={target.branch}
+                    ref={armed ? confirmation : undefined}
+                    data-testid={`mount-branch-option-${target.branch}`}
+                    title={armed ? `Confirm switch to ${target.branch}` : target.sha?.slice(0, 7)}
+                    variant="bare"
+                    size="inline"
+                    aria-current={shown && !mixed ? true : undefined}
+                    aria-label={shown && mixed && !armed ? `${target.branch} (mounted)` : undefined}
+                    className={cn(
+                      'h-7 px-2.5 text-label hover:bg-paper-deep',
+                      armed && 'bg-paper-deep text-ink',
+                      shown && !armed && mountedTab,
+                    )}
+                    disabled={busy || (shown && branches.length === 1)}
+                    onClick={() => pick(target)}
+                  >
+                    {armed ? mountMoveLabel(frames, target) : target.branch}
+                  </Button>
+                )
+              })}
+              {[...unbuilt].map((name) => {
+                const shown = branches.includes(name)
+                return (
+                  <span
+                    key={name}
+                    aria-current={shown && !mixed ? true : undefined}
+                    className={cn('inline-flex h-7 items-center rounded-tag px-2 text-label', shown && mountedTab)}
+                  >
+                    {name}{' '}
+                    <small className={cn('ml-1 text-caption', shown ? 'text-surface/75' : 'text-ink-soft')}>
+                      not built
+                    </small>
+                  </span>
+                )
+              })}
+            </div>
           </div>
+          {(['previous', 'next'] as const).map((direction) => {
+            const previous = direction === 'previous'
+            const Chevron = previous ? ChevronLeftIcon : ChevronRightIcon
+            return (
+              <Button
+                key={direction}
+                data-testid={`mount-branch-scroll-${direction}`}
+                variant="bare"
+                size="icon-sm"
+                aria-label={`Scroll branches ${previous ? 'left' : 'right'}`}
+                className={cn(
+                  'absolute inset-y-1 hidden h-7 w-5 bg-surface text-ink hover:bg-paper-deep',
+                  previous ? 'left-0 peer-data-[more-start]:flex' : 'right-0 peer-data-[more-end]:flex',
+                )}
+                onClick={() => {
+                  const options = strip.current
+                  if (options) options.scrollBy({ left: options.clientWidth * (previous ? -0.8 : 0.8) })
+                }}
+              >
+                <Chevron className="size-3.5" aria-hidden />
+              </Button>
+            )
+          })}
         </div>
       )}
       {showResult && (
         <div
           data-testid="mount-branch-result"
-          data-mount-branch-result
-          className="flex min-w-0 items-center gap-1.5 overflow-x-auto pr-1 whitespace-nowrap [scrollbar-width:none] max-sm:gap-1 max-sm:pr-0.5"
+          data-mount-branch-result={report.added.length ? 'with-new' : ''}
+          className="flex min-w-0 max-w-[55%] shrink-0 items-center gap-1.5 overflow-x-auto pr-1 whitespace-nowrap [scrollbar-width:none] max-sm:gap-1 max-sm:pr-0.5"
         >
           {report.undo && (
             <Button

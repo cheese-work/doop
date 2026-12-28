@@ -75,6 +75,12 @@ describe.skipIf(!findBrowserPath())('mounted branch navigation', () => {
     await page.keyboard.press('Escape')
     await page.locator(trigger).click()
     await page.waitForSelector(`${strip}[data-more-end]:not([data-more-start])`)
+    const next = '[data-testid="mount-branch-scroll-next"]'
+    const previous = '[data-testid="mount-branch-scroll-previous"]'
+    expect(await page.$(next)).not.toBeNull()
+    await page.waitForSelector(next, { visible: true })
+    await page.click(next)
+    await page.waitForFunction((selector) => document.querySelector(selector)!.scrollLeft > 0, {}, strip)
     const bounds = await page.$eval(strip, (el) => {
       const bar = el.closest('[data-slot="top-bar"]')!
       const right = bar.lastElementChild!.getBoundingClientRect()
@@ -85,5 +91,44 @@ describe.skipIf(!findBrowserPath())('mounted branch navigation', () => {
     expect(bounds.scroll).toBeGreaterThan(0)
     expect(bounds.rightGap).toBeGreaterThanOrEqual(0)
     await page.waitForSelector(`${strip}[data-more-start]:not([data-more-end])`)
+    await page.waitForSelector(previous, { visible: true })
+    await page.waitForSelector(next, { hidden: true })
+  })
+
+  it.each([1440, 390])('keeps the full branch beside Undo with no new screens at %d px', async (width) => {
+    const page = await pages.open()
+    await page.setViewport({ width, height: 844 })
+    const source = '/api/mounts/apps/shop/main/?screen=Home'
+    const target = '/api/mounts/apps/shop/design/?screen=Home'
+    const frame = {
+      ...canvasFrame({ id: 'home', name: 'Home', x: 0, y: 0, width: 390, height: 844 }),
+      html: mountMarkerHtml(source),
+    }
+    await openCanvasPage(
+      page,
+      [frame],
+      '',
+      {},
+      {
+        '/api/mounts/apps/index.json': [
+          { app: 'shop', branch: 'main', screens: ['Home'] },
+          { app: 'shop', branch: 'design', screens: ['Home'] },
+        ],
+        '/api/frames/home': { ...frame, html: mountMarkerHtml(target), updatedAt: 1 },
+      },
+    )
+    const trigger = '[data-testid="mount-branch-trigger"]'
+    await page.keyboard.press('Escape')
+    await page.locator(trigger).click()
+    await page.locator('[data-testid="mount-branch-option-design"]').click()
+    await page.waitForSelector('[data-testid="mount-branch-result"]', { visible: true })
+    expect(await page.$('[data-testid="mount-branch-add"]')).toBeNull()
+    const label = await page.$eval(`${trigger} > span`, (el) => ({
+      text: el.textContent,
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+    }))
+    expect(label.text).toBe('shop / design')
+    expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth)
   })
 })
