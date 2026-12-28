@@ -9,27 +9,44 @@ import { journeyFrames } from './mountOverview'
 describe.skipIf(!findBrowserPath())('RC-715 before and after from the canvas', () => {
   const pages = pagePerTest()
 
-  it('sends the picture of a ready mount, and opens before / after from its menu', async () => {
-    const page = await pages.open()
-    page.setDefaultTimeout(30_000)
-    await page.setViewport({ width: 1440, height: 900 })
-    await prepareCanvasPage(page)
-    const sent: string[] = []
-    page.on('request', (r) => {
-      if (r.method() === 'POST' && r.url().includes('/mount-shots')) sent.push(r.url())
-    })
-    await showCanvasPage(
-      page,
-      journeyFrames(1, (screen) => fixtureUrl(`neutralMountPage.html?screen=${screen}&sized`)),
-    )
-    await page.click('[data-frame-title]')
-    await expect.poll(() => sent.length, { timeout: 30_000 }).toBeGreaterThan(0)
-    expect(new URL(sent[0]!).searchParams.get('mountUrl')).toContain('neutralMountPage.html')
-    await page.click('[data-frame-title]', { button: 'right' })
-    await page.locator('[role="menuitem"] ::-p-text(Before / after)').click()
-    await page.waitForSelector('[data-testid="mount-compare-overlay"]', { timeout: 3000 })
-    expect(await page.$('[role="dialog"]')).toBeNull()
-  }, 60_000)
+  it.each([1, 2])(
+    'uploads a frame-sized PNG from a %dx capture and opens Compare from its menu',
+    async (deviceScaleFactor) => {
+      const page = await pages.open()
+      page.setDefaultTimeout(30_000)
+      await page.setViewport({ width: 1440, height: 900, deviceScaleFactor })
+      await page.evaluateOnNewDocument(() => {
+        const fetchFromPage = window.fetch.bind(window)
+        window.fetch = async (input, init) => {
+          if (String(input).includes('/mount-shots') && init?.method === 'POST' && init.body instanceof Blob) {
+            const bitmap = await createImageBitmap(init.body)
+            document.documentElement.dataset.uploadedMountSize = `${bitmap.width}x${bitmap.height}`
+            bitmap.close()
+          }
+          return fetchFromPage(input, init)
+        }
+      })
+      await prepareCanvasPage(page)
+      const sent: string[] = []
+      page.on('request', (r) => {
+        if (r.method() === 'POST' && r.url().includes('/mount-shots')) sent.push(r.url())
+      })
+      await showCanvasPage(
+        page,
+        journeyFrames(1, (screen) => fixtureUrl(`neutralMountPage.html?screen=${screen}&sized&hidpi`)),
+      )
+      await page.click('[data-frame-title]')
+      await expect.poll(() => sent.length, { timeout: 30_000 }).toBeGreaterThan(0)
+      expect(new URL(sent[0]!).searchParams.get('mountUrl')).toContain('neutralMountPage.html')
+      const uploaded = await page.evaluate(() => document.documentElement.dataset.uploadedMountSize)
+      expect(uploaded).toBe('411x826')
+      await page.click('[data-frame-title]', { button: 'right' })
+      await page.locator('[role="menuitem"] ::-p-text(Before / after)').click()
+      await page.waitForSelector('[data-testid="mount-compare-overlay"]', { timeout: 3000 })
+      expect(await page.$('[role="dialog"]')).toBeNull()
+    },
+    60_000,
+  )
 })
 
 const toolbar = '[data-testid="mount-control-bar"]'
@@ -150,6 +167,20 @@ describe.skipIf(!findBrowserPath())('RC-715 in-frame comparison', () => {
     expect(layers.map((layer) => layer.natural).sort((a, b) => a - b)).toEqual([300, 411])
     expect(layers[1]).toMatchObject({ x: layers[0]!.x, y: layers[0]!.y })
     expect(layers.every((layer) => layer.objectFit === 'none' && layer.objectPosition === '0% 0%')).toBe(true)
+  })
+
+  it('places both picture labels below the frame pixels', async () => {
+    const page = await pages.open()
+    await compare(page)
+    await page.waitForSelector(slider)
+    const gaps = await page.$eval(overlay, (el) => {
+      const bottom = el.getBoundingClientRect().bottom
+      return [...el.querySelectorAll('[title="prior-id"], [title="after-id"]')].map(
+        (label) => label.getBoundingClientRect().top - bottom,
+      )
+    })
+    expect(gaps).toHaveLength(2)
+    for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(0)
   })
 
   it('shows one line inside the frame when an earlier picture is missing', async () => {

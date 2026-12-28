@@ -35,7 +35,7 @@ export function MountCompareOverlay({ frameId, onClose }: { frameId: string; onC
   )
   const label = (name: string, shot: MountShotSide, corner: string) => (
     <span
-      className={`absolute top-2 rounded-tag bg-surface/95 px-2 py-1 text-caption text-ink shadow-ring ${corner}`}
+      className={`absolute top-full mt-2 max-w-[calc(50%-0.25rem)] truncate rounded-tag bg-surface/95 px-2 py-1 text-caption text-ink shadow-ring ${corner}`}
       title={shot.buildId}
     >
       {name} · {timeAgo(shot.takenAt)} · {shot.buildId.slice(0, 8)}
@@ -46,7 +46,7 @@ export function MountCompareOverlay({ frameId, onClose }: { frameId: string; onC
       ref={overlay}
       tabIndex={-1}
       data-testid="mount-compare-overlay"
-      className="pointer-events-none absolute inset-0 z-[4] overflow-hidden outline-none"
+      className="pointer-events-none absolute inset-0 z-[4] outline-none"
       onKeyDown={(event) => {
         if (event.key !== 'Escape') return
         event.stopPropagation()
@@ -55,35 +55,37 @@ export function MountCompareOverlay({ frameId, onClose }: { frameId: string; onC
     >
       {before && after ? (
         <>
-          {side(t('panels.compareAfter'), after)}
-          {side(t('panels.compareBefore'), before, `inset(0 ${100 - split}% 0 0)`)}
-          {label(t('panels.compareBefore'), before, 'left-2')}
-          {label(t('panels.compareAfter'), after, 'right-2')}
-          <Input
-            type="range"
-            role="slider"
-            inputSize="auto"
-            variant="bare"
-            autoFocus
-            value={split}
-            min={0}
-            max={100}
-            aria-label={t('stage.beforeAfter')}
-            aria-valuenow={split}
-            className="peer pointer-events-auto absolute inset-0 size-full cursor-ew-resize touch-none appearance-none opacity-0 [&::-webkit-slider-thumb]:w-0 [&::-moz-range-thumb]:w-0"
-            onPointerDown={(event) => event.stopPropagation()}
-            onPointerMove={(event) => event.stopPropagation()}
-            onChange={(event) => setSplit(event.target.valueAsNumber)}
-          />
-          <span
-            aria-hidden
-            className="absolute inset-y-0 -translate-x-1/2 bg-white shadow-pop peer-focus-visible:bg-brand"
-            style={{ left: `${split}%`, width: 'calc(2px / var(--zoom, 1))' }}
-          >
-            <span className="absolute left-1/2 top-1/2 -translate-1/2 rounded-pill bg-surface px-2 py-1 text-caption text-ink shadow-pop">
-              ↔
+          <div className="absolute inset-0 overflow-hidden">
+            {side(t('panels.compareAfter'), after)}
+            {side(t('panels.compareBefore'), before, `inset(0 ${100 - split}% 0 0)`)}
+            <Input
+              type="range"
+              role="slider"
+              inputSize="auto"
+              variant="bare"
+              autoFocus
+              value={split}
+              min={0}
+              max={100}
+              aria-label={t('stage.beforeAfter')}
+              aria-valuenow={split}
+              className="peer pointer-events-auto absolute inset-0 size-full cursor-ew-resize touch-none appearance-none opacity-0 [&::-webkit-slider-thumb]:w-0 [&::-moz-range-thumb]:w-0"
+              onPointerDown={(event) => event.stopPropagation()}
+              onPointerMove={(event) => event.stopPropagation()}
+              onChange={(event) => setSplit(event.target.valueAsNumber)}
+            />
+            <span
+              aria-hidden
+              className="absolute inset-y-0 -translate-x-1/2 bg-white shadow-pop peer-focus-visible:bg-brand"
+              style={{ left: `${split}%`, width: 'calc(2px / var(--zoom, 1))' }}
+            >
+              <span className="absolute left-1/2 top-1/2 -translate-1/2 rounded-pill bg-surface px-2 py-1 text-caption text-ink shadow-pop">
+                ↔
+              </span>
             </span>
-          </span>
+          </div>
+          {label(t('panels.compareBefore'), before, 'left-0')}
+          {label(t('panels.compareAfter'), after, 'right-0')}
         </>
       ) : (
         <p
