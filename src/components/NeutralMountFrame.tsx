@@ -1073,8 +1073,12 @@ export function NeutralMountFrame({
       iframeElRef.current = el
       appliedStyle.current = {}
       loadedSrc.current = withBuildId(url, buildId)
+      const reveal = () => {
+        el.style.opacity = ''
+        el.inert = false
+      }
       const load = () => {
-        el.style.visibility = ''
+        reveal()
         /* a page taken over that reloads on its own boots the screen it was first loaded with: load this frame's */
         const want = loadedSrc.current
         if (el.getAttribute('src') !== want) return el.setAttribute('src', want)
@@ -1102,10 +1106,12 @@ export function NeutralMountFrame({
         }
         return
       }
-      el.style.visibility = 'hidden' // until it has drawn this screen: the frame's picture stays in view
+      /* Keep the old screen hidden without starving a cross-site page of the frame it must draw to acknowledge the switch. */
+      el.style.opacity = '0'
+      el.inert = true
       const screen = new URL(url, window.location.origin).searchParams.get('screen')!
       switchMountScreen(frameId, el.contentWindow!, screen, (drawn) => {
-        el.style.visibility = ''
+        reveal()
         if (!drawn) el.setAttribute('src', src)
       })
     },
