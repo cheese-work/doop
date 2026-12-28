@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check as ci_check  # noqa: E402
 
 CHECK_NAME = "ci-policy"
-WRITERS = {"OWNER", "MEMBER", "COLLABORATOR"}
+WRITE_PERMISSIONS = {"write", "admin"}
 VERDICTS = {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}  # a COMMENTED review changes nothing
 COMPARE_CAP = 250  # the compare API lists at most this many commits
 GROUP_REF = re.compile(r"^refs/heads/(gh-readonly-queue/(.+)/pr-(\d+)-[0-9a-f]{40})$")
@@ -41,14 +41,26 @@ def gh_api(path: str):
     return items if jq != "." else items[0]
 
 
-def approver(reviews: list, head: str, author: str) -> str | None:
+def approver(reviews: list, head: str, author: str, repo: str, api) -> str | None:
     latest = {}
-    for r in reviews:  # chronological: the last verdict of each reviewer stands
-        if r["state"] in VERDICTS:
-            latest[r["user"]["login"]] = r
-    return next((login for login, r in latest.items()
-                 if r["state"] == "APPROVED" and r["commit_id"] == head and login != author
-                 and r["user"]["type"] == "User" and r.get("author_association") in WRITERS), None)
+    for review in reviews:  # chronological: the last verdict of each reviewer stands
+        login = (review.get("user") or {}).get("login")
+        if login and review["state"] in VERDICTS:
+            latest[login.lower()] = review
+
+    for login, review in latest.items():
+        if (review["state"] != "APPROVED" or review["commit_id"] != head
+                or login == author.lower() or review["user"]["type"] != "User"):
+            continue
+        reviewer = review["user"]["login"]
+        try:
+            access = api(f"repos/{repo}/collaborators/{reviewer}/permission")
+        except subprocess.CalledProcessError:
+            continue
+        # GitHub's legacy permission field includes maintain under write.
+        if access.get("permission") in WRITE_PERMISSIONS:
+            return reviewer
+    return None
 
 
 def changed_paths(root: Path, base: str, head: str) -> list[str]:
@@ -89,9 +101,12 @@ def check_pr(root: Path, repo: str, pr: int, base: str, head: str, private: bool
         return [ci_check.Violation("-", "head-moved", f"PR head is {live['head']['sha'][:12]}, not {head[:12]}: a newer run reports")]
     found = []
     touched = [p for p in changed_paths(root, base, head) if is_protected(p)]
-    if touched and not approver(api(f"repos/{repo}/pulls/{pr}/reviews"), head, live["user"]["login"]):
-        found.append(ci_check.Violation(touched[0], "policy-changed",
-                                        f"PR edits {', '.join(touched)}: needs a non-author human APPROVED review on head {head[:12]}"))
+    if touched:
+        reviews = api(f"repos/{repo}/pulls/{pr}/reviews")
+        if not approver(reviews, head, live["user"]["login"], repo, api):
+            found.append(ci_check.Violation(touched[0], "policy-changed",
+                                            f"PR edits {', '.join(touched)}: needs a non-author human with repository "
+                                            f"write access to APPROVE head {head[:12]}"))
     with tempfile.TemporaryDirectory() as tmp:
         try:
             extract_head(root, head, Path(tmp))
