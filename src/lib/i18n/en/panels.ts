@@ -340,7 +340,6 @@ export const panels = {
   exportSvgFailed: 'Couldn’t export the SVG — an image or embed in this frame can’t be read here. Try PNG.',
   frameExportPdfHint: 'Vector page the size of the frame, text stays selectable',
 
-  compareTitle: '“{name}” — before and after',
   compareBefore: 'Before',
   compareAfter: 'After',
   compareNoPicture: 'No picture yet',

@@ -17,8 +17,6 @@ import { MenuHint } from './ui/menu'
 import { ActionHint, MoveToPageMenu } from './ActionMenuItem'
 import { FrameExportModal } from './FrameExportModal'
 import { FrameHistoryModal } from './FrameHistoryModal'
-import { MountCompareModal } from './MountCompareModal'
-import { detectMountUrl } from '../../shared/mountApps'
 import { trackPngCopy } from '../lib/exportEvents'
 import { copyElementLink, type LinkTarget } from '../lib/elementLink'
 
@@ -52,18 +50,19 @@ export function FrameContextMenu({
   frame,
   at,
   element,
+  onCompare,
 }: {
   frame: Frame
   at: MutableRefObject<{ x: number; y: number }>
   /** the element a reader has picked in the frame: readers get this menu
    *  everywhere, so the element's link is offered here */
   element?: LinkTarget
+  onCompare?: () => void
 }) {
   const t = useT()
   /* the frames Export… acts on: this one, or the selection it belongs to */
   const [exportFrames, setExportFrames] = useState<Frame[] | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
-  const [compareOpen, setCompareOpen] = useState(false)
   const [savingApproval, setSavingApproval] = useState(false)
   /* a right-click inside a multi-selection acts on the whole group */
   const selectedIds = useStore((s) => s.selectedIds)
@@ -112,7 +111,7 @@ export function FrameContextMenu({
       <ContextMenuContent
         onCloseAutoFocus={(event) => {
           // The export dialog owns focus once the menu closes.
-          if (exportFrames || historyOpen || compareOpen) event.preventDefault()
+          if (exportFrames || historyOpen) event.preventDefault()
         }}
       >
         {!readOnly && (
@@ -174,9 +173,7 @@ export function FrameContextMenu({
         <ContextMenuItem onSelect={() => void copyImageUrl(frame)}>{t('stage.copyImageUrl')}</ContextMenuItem>
         <ContextMenuItem onSelect={() => setExportFrames(groupFrames())}>{t('stage.exportEllipsis')}</ContextMenuItem>
         <ContextMenuItem onSelect={() => setHistoryOpen(true)}>{t('stage.versionHistory')}</ContextMenuItem>
-        {detectMountUrl(frame.html) && (
-          <ContextMenuItem onSelect={() => setCompareOpen(true)}>{t('stage.beforeAfter')}</ContextMenuItem>
-        )}
+        {onCompare && <ContextMenuItem onSelect={onCompare}>{t('stage.beforeAfter')}</ContextMenuItem>}
         {!readOnly && (
           <>
             <ContextMenuSeparator />
@@ -207,7 +204,6 @@ export function FrameContextMenu({
         <FrameExportModal frame={frame} groupFrames={exportFrames} onClose={() => setExportFrames(null)} />
       )}
       {historyOpen && <FrameHistoryModal frame={frame} onClose={() => setHistoryOpen(false)} />}
-      {compareOpen && <MountCompareModal frame={frame} onClose={() => setCompareOpen(false)} />}
     </>
   )
 }

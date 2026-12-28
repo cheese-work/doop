@@ -343,7 +343,6 @@ export const panels: Catalog['panels'] = {
     'Não foi possível exportar o SVG — uma imagem ou incorporação deste frame não pode ser lida aqui. Tente PNG.',
   frameExportPdfHint: 'Página vetorial do tamanho do frame, com texto selecionável',
 
-  compareTitle: '“{name}” — antes e depois',
   compareBefore: 'Antes',
   compareAfter: 'Depois',
   compareNoPicture: 'Ainda sem imagem',
