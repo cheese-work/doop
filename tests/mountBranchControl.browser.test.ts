@@ -72,7 +72,14 @@ describe.skipIf(!findBrowserPath())('mounted branch navigation', () => {
     expect(await page.$eval(trigger, (el) => el.getAttribute('aria-expanded'))).toBe('false')
 
     await page.setViewport({ width: 390, height: 844 })
+    // The open desktop Activity panel becomes a modal sheet on mobile.
+    await page.waitForSelector('[data-slot="sheet-content"][data-state="open"]', { visible: true })
     await page.keyboard.press('Escape')
+    await page.waitForFunction(
+      () =>
+        !document.querySelector('[data-slot="sheet-content"], [data-slot="sheet-overlay"]') &&
+        getComputedStyle(document.body).pointerEvents !== 'none',
+    )
     await page.locator(trigger).click()
     await page.waitForSelector(`${strip}[data-more-end]:not([data-more-start])`)
     const next = '[data-testid="mount-branch-scroll-next"]'
