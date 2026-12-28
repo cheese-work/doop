@@ -9,8 +9,8 @@ import { placeInHead } from '../shared/htmlSlots.ts'
 import { sameInstanceOrigins } from '../shared/assetOrigins.ts'
 import { composedHtml, isWholeDocument } from './frameCompose.ts'
 import { guardPublicPageRequests } from './publicUrl.ts'
-import { withHostedIcons } from './iconProxy.ts'
-import { withHostedPhotos } from './photoProxy.ts'
+import { renderIcon, withHostedIcons } from './iconProxy.ts'
+import { renderPhoto, withHostedPhotos } from './photoProxy.ts'
 import { designPx, renderedHeight } from './renderLimits.ts'
 import { LayerNotFoundError } from './layerExport.ts'
 import { assertServerRenderable } from './mountRender.ts'
@@ -217,8 +217,8 @@ export function frameViewport(width: number, height: number, deviceScaleFactor =
  *  must not fetch it from the public address: from inside a container, or with an access proxy in front, that
  *  address does not answer, and the picture came out blank. `undefined` for anything else, a missing upload
  *  included, which goes over the network as before. */
-async function serveUpload(url: URL, origins: string[]): Promise<ResponseForRequest | undefined> {
-  const match = origins.includes(url.origin) ? /^\/a\/([\w-]{10})\.([a-z0-9]+)$/.exec(url.pathname) : null
+async function serveUpload(url: URL): Promise<ResponseForRequest | undefined> {
+  const match = /^\/a\/([\w-]{10})\.([a-z0-9]+)$/.exec(url.pathname)
   if (!match) return undefined
   const [, id = '', ext = ''] = match
   /* lazy: assets.ts opens the database, which a render without uploads never needs */
@@ -237,7 +237,17 @@ export async function loadFrameInto(page: Page, frame: RenderableFrame, fitting 
   const assetOrigin = new URL(env.BETTER_AUTH_URL).origin
   const ownOrigins = sameInstanceOrigins(env.BETTER_AUTH_URL, env.TRUSTED_ORIGINS)
   await guardPublicPageRequests(page, {
-    serve: (url) => serveUpload(url, ownOrigins),
+    serve: async (url, method) => {
+      if (!ownOrigins.includes(url.origin)) return undefined
+      if (method === 'GET' || method === 'HEAD') {
+        const hosted = renderIcon(url) ?? renderPhoto(url)
+        if (hosted) {
+          const response = await hosted
+          return method === 'HEAD' ? { status: response.status, headers: response.headers } : response
+        }
+      }
+      return serveUpload(url)
+    },
     allowUrl: (url) =>
       (url.origin === assetOrigin && /^\/(?:a|icons|photos)\//.test(url.pathname)) ||
       /* webfonts referenced by imported frames (imports request the
