@@ -1010,22 +1010,6 @@ describe('FP-03: a quiet slot is delivered only by fresh live evidence bound to 
     expect(quietSlotProof({ evidence: roundTrip(sick), slotMs: SLOT, sha: A, ...bound }).delivered).toBe(false)
   })
 
-  it('refuses non-200 health evidence even when its body claims a healthy revision', () => {
-    const dir = box()
-    const evidenceFile = fixture(dir, { liveRunId: 777, liveAttempt: 1, slotSkip: 'current' })
-    const live = run(dir, ['live'], {
-      LIVE_EVIDENCE_OUT: evidenceFile,
-      GITHUB_RUN_ID: '777',
-      GITHUB_RUN_ATTEMPT: '1',
-      FAKE_NOW: String(SLOT + 30 * MIN),
-      FAKE_HEALTHZ: JSON.stringify({ ok: true, revision: A }),
-      FAKE_HTTP_STATUS: '503',
-    })
-    expect(live.status).toBe(1)
-    expect(live.stdout).toContain('HTTP 503')
-    expect(JSON.parse(readFileSync(evidenceFile, 'utf8'))).toMatchObject({ revision: null, ok: false })
-  })
-
   it('FP-03 positive control: fresh healthy evidence for the slot target is idle at slot+100 min', () => {
     const fresh = liveEvidence({
       body: { ok: true, revision: A },
@@ -1435,6 +1419,22 @@ globalThis.fetch = async () => new Response(process.env.FAKE_HEALTHZ, { status: 
     },
     CLI_TIMEOUT,
   )
+
+  it('refuses non-200 health evidence even when its body claims a healthy revision', () => {
+    const dir = box()
+    const evidenceFile = fixture(dir, { liveRunId: 777, liveAttempt: 1, slotSkip: 'current' })
+    const live = run(dir, ['live'], {
+      LIVE_EVIDENCE_OUT: evidenceFile,
+      GITHUB_RUN_ID: '777',
+      GITHUB_RUN_ATTEMPT: '1',
+      FAKE_NOW: String(SLOT + 30 * MIN),
+      FAKE_HEALTHZ: JSON.stringify({ ok: true, revision: A }),
+      FAKE_HTTP_STATUS: '503',
+    })
+    expect(live.status).toBe(1)
+    expect(live.stdout).toContain('HTTP 503')
+    expect(JSON.parse(readFileSync(evidenceFile, 'utf8'))).toMatchObject({ revision: null, ok: false })
+  })
 
   it('FP-03 positive control: the evidence of run 777.1 for the slot target delivers the quiet slot at +100 min', () => {
     const r = scenario({ liveRunId: 777, liveAttempt: 1, slotSkip: 'current' }, SLOT + 100 * MIN)
