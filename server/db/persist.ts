@@ -20,6 +20,7 @@ import {
   notInArray,
   or,
   sql,
+  type SQL,
 } from 'drizzle-orm'
 import type { PgTable } from 'drizzle-orm/pg-core'
 import { db, type Db } from './index.ts'
@@ -394,27 +395,22 @@ export async function writeCanvasListing(
 /** Delete a canvas's row and its invites now, after the row's queued saves: what deleting a canvas
  *  awaits before it answers, so nobody keeps access to it. The rest of what it held goes with
  *  `deleteCanvas`. */
-export function deleteCanvasRow(canvasId: string, previousTrashTime?: number): Promise<boolean> {
+export function deleteCanvasRow(canvasId: string, previousTrashTime: number): Promise<boolean> {
   return inRowOrder(t.canvases, canvasId, canvasId, () =>
-    db.transaction(async (tx) => {
-      const [canvas] = await tx
-        .select({ id: t.canvases.id })
-        .from(t.canvases)
-        .where(
-          and(
-            eq(t.canvases.id, canvasId),
-            previousTrashTime === undefined
-              ? isNull(t.canvases.deletedAt)
-              : eq(t.canvases.deletedAt, previousTrashTime),
-          ),
-        )
-        .for('update')
-      if (!canvas) return false
-      await tx.delete(t.canvasMembers).where(eq(t.canvasMembers.canvasId, canvasId))
-      await tx.delete(t.canvases).where(eq(t.canvases.id, canvasId))
-      return true
-    }),
+    removeCanvasRow(canvasId, () => eq(t.canvases.deletedAt, previousTrashTime)),
   )
+}
+
+function removeCanvasRow(canvasId: string, eligible?: (tx: Exec) => SQL | undefined): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const removed = await tx
+      .delete(t.canvases)
+      .where(and(eq(t.canvases.id, canvasId), eligible?.(tx)))
+      .returning({ id: t.canvases.id })
+    if (!removed.length) return false
+    await tx.delete(t.canvasMembers).where(eq(t.canvasMembers.canvasId, canvasId))
+    return true
+  })
 }
 
 /** Persist a newly duplicated canvas as one unit. Unlike ordinary live edits,
@@ -569,28 +565,16 @@ export async function readCanvasesOnlyFor(userId: string): Promise<string[]> {
 /** Account deletion: delete the canvas's row and invites, only while it is still theirs alone (as
  *  `readCanvasesOnlyFor` found it): a move into a workspace or an invite made meanwhile keeps it.
  *  False when it kept it. */
-export async function deleteCanvasRowOnlyFor(canvasId: string, userId: string): Promise<boolean> {
-  await pendingRowWrites(canvasId, t.canvases)
-  return db.transaction(async (tx) => {
-    const othersInvited = tx
-      .select({ canvasId: t.canvasMembers.canvasId })
-      .from(t.canvasMembers)
-      .where(and(eq(t.canvasMembers.canvasId, t.canvases.id), ne(t.canvasMembers.userId, userId)))
-    const deleted = await tx
-      .delete(t.canvases)
-      .where(
-        and(
-          eq(t.canvases.id, canvasId),
-          eq(t.canvases.ownerId, userId),
-          isNull(t.canvases.workspaceId),
-          notExists(othersInvited),
-        ),
-      )
-      .returning({ id: t.canvases.id })
-    if (!deleted.length) return false
-    await tx.delete(t.canvasMembers).where(eq(t.canvasMembers.canvasId, canvasId))
-    return true
-  })
+export function deleteCanvasRowOnlyFor(canvasId: string, userId: string): Promise<boolean> {
+  return inRowOrder(t.canvases, canvasId, canvasId, () =>
+    removeCanvasRow(canvasId, (tx) => {
+      const othersInvited = tx
+        .select({ canvasId: t.canvasMembers.canvasId })
+        .from(t.canvasMembers)
+        .where(and(eq(t.canvasMembers.canvasId, t.canvases.id), ne(t.canvasMembers.userId, userId)))
+      return and(eq(t.canvases.ownerId, userId), isNull(t.canvases.workspaceId), notExists(othersInvited))
+    }),
+  )
 }
 
 /** Account deletion: take the person off every canvas they are invited to. Returns those canvases. */
@@ -2175,7 +2159,7 @@ export function deleteCanvas(canvasId: string, frameIds: readonly string[] = [])
   purge(t.pageSnapshots, () => db.delete(t.pageSnapshots).where(eq(t.pageSnapshots.canvasId, canvasId)))
   purge(t.snapshotBlobs, () => db.delete(t.snapshotBlobs).where(eq(t.snapshotBlobs.canvasId, canvasId)))
   purge(t.canvasMembers, () => db.delete(t.canvasMembers).where(eq(t.canvasMembers.canvasId, canvasId)))
-  purge(t.canvases, () => db.delete(t.canvases).where(eq(t.canvases.id, canvasId)))
+  purge(t.canvases, () => removeCanvasRow(canvasId))
 }
 
 /* ------------------------------------------------------------------ */

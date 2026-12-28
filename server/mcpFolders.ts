@@ -1,10 +1,9 @@
 import { z } from 'zod'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { MAX_FOLDER_DEPTH, MAX_FOLDER_NAME, folderRoleAllows } from '../shared/folders.ts'
-import type { Actor, Canvas } from '../shared/types.ts'
+import type { Canvas } from '../shared/types.ts'
 import type { CanvasRole } from '../shared/canvasRole.ts'
 import { canManageCanvas, canManageFolder, folderAccess, folderRoleFor, mayFileIn } from './access.ts'
-import * as actions from './actions.ts'
 import { countFolderCanvases } from './canvasRows.ts'
 import * as folders from './folders.ts'
 import { afterCommit, checkpoint } from './journal.ts'
@@ -21,8 +20,6 @@ export interface FolderToolContext {
   noCanvas: (canvasId: string) => ToolResult
   text: (data: unknown) => ToolResult
   err: (message: string) => ToolResult
-  /** The agent as the write policy sees it (server/writePolicy.ts). */
-  actor: () => Actor
 }
 
 /** Said in the description of the tools that take something away: an agent
@@ -42,7 +39,7 @@ const NOT_SIGNED_IN = 'this connection is not signed in to a Doop account'
  *  and delete routes in server/index.ts). Who a folder is shared with, and the
  *  workspace's groups, stay in the app. */
 export function registerFolderTools(server: McpServer, ctx: FolderToolContext): void {
-  const { ownerId, canvasFor, noCanvas, text, err, actor } = ctx
+  const { ownerId, canvasFor, noCanvas, text, err } = ctx
   const folderName = z.string().trim().min(1).max(MAX_FOLDER_NAME)
   const noFolder = (id: string) => err(`no folder with id ${id} accessible to this account`)
 
@@ -205,7 +202,8 @@ export function registerFolderTools(server: McpServer, ctx: FolderToolContext): 
     'delete_canvas',
     {
       title: 'Delete a canvas',
-      description: `Delete a canvas for good, with every page, frame, comment and version on it: it cannot be undone, and anyone viewing it is sent away. ${ONLY_WHEN_ASKED} Pass the canvas's exact name as well as its id (list_canvases shows both), so a wrong id deletes nothing. It takes the canvas's owner or an admin of its workspace.`,
+      description:
+        'Canvas deletion is available to its owner or a workspace admin in the Doop dashboard. This tool refuses agent deletion.',
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -222,8 +220,7 @@ export function registerFolderTools(server: McpServer, ctx: FolderToolContext): 
         return err(
           `canvas ${canvas.id} is named "${canvas.name}", not "${name}". Nothing was deleted: check the id against list_canvases before trying again.`,
         )
-      await actions.deleteCanvas(canvas.id, actor())
-      return text({ deleted: true, id: canvas.id, name: canvas.name })
+      return err('an agent cannot delete a canvas. The owner or a workspace admin can move it to Trash in Doop.')
     },
   )
 }

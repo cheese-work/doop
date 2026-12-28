@@ -4167,6 +4167,7 @@ export async function deleteCanvas(canvasId: string, actor: Actor, previousTrash
   if (!canvas || canvas.deletedAt !== previousTrashTime) return false
   /* the write policy (lock, project binding) answers before anything is deleted */
   assertWritable(writeContextFor(actor), 'delete_canvas', { canvas })
+  if (previousTrashTime === undefined) return false
   if (!(await accessWrite(persist.deleteCanvasRow(canvasId, previousTrashTime)))) return false
   /* allowed above and the row is gone: a lock taken meanwhile must not leave a copy here
      that would write the row back */

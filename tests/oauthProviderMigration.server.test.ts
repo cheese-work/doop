@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Client, startServer, type Server } from './harness.ts'
 import journal from '../server/db/migrations/meta/_journal.json' with { type: 'json' }
 
-/* Migration 0086 carries what better-auth 1.6's MCP plugin stored over to the tables of
+/* The OAuth provider migration carries what better-auth 1.6's MCP plugin stored over to the tables of
    @better-auth/oauth-provider. An agent connected before the upgrade holds an access token, a
    refresh token and, for some clients, a secret; none of them may stop working, and nobody
    should be asked to approve again a client they already approved.
@@ -13,7 +13,8 @@ import journal from '../server/db/migrations/meta/_journal.json' with { type: 'j
    are taken away again, the old tables filled, and the server booted on it, so the migration
    runs the way it will on an instance that upgrades. */
 
-const OAUTH_PROVIDER_MIGRATION = journal.entries.find((entry) => entry.tag === '0086_oauth_provider')!
+const OAUTH_PROVIDER_WHEN = journal.entries.find(({ tag }) => /^\d{4}_oauth_provider$/.test(tag))?.when
+if (OAUTH_PROVIDER_WHEN === undefined) throw new Error('missing OAuth provider migration in the journal')
 
 const NEW_TABLES = [
   'oauth_opaque_access_token',
@@ -26,14 +27,10 @@ const NEW_TABLES = [
   'jwks',
 ]
 
-/* What the migrations after 0086 made. Taking 0086 back takes them back too (the server
-   applies every migration newer than the journal's last row), so each must be undone here:
-   a migration added after 0086 that creates a table lists it, and any other statement of one
-   is taken back by `LATER_UNDO`. */
-/* 0090 made the folder and group tables */
+/* Reset the migrations after oauth_provider too. The server reapplies every migration newer
+   than the last journal row. List their new tables here and reverse their other DDL below. */
 const LATER_TABLES = ['cli_agent_preferences', 'folder_grants', 'folders', 'user_group_members', 'user_groups']
-/* 0088 swapped the activity index for one on (canvas_id, at); 0089 did the same for tasks and
-   feedback, and added the index of open tasks */
+/* activity_canvas_at and tasks_by_canvas replace the activity, task and feedback indexes. */
 const LATER_UNDO = [
   'DROP INDEX "activity_canvas_at_idx"',
   'CREATE INDEX "activity_canvas_idx" ON "activity" USING btree ("canvas_id")',
@@ -42,15 +39,15 @@ const LATER_UNDO = [
   'DROP INDEX "feedback_canvas_idx"',
   'CREATE INDEX "tasks_canvas_idx" ON "tasks" USING btree ("canvas_id")',
   'CREATE INDEX "feedback_canvas_idx" ON "feedback" USING btree ("canvas_id")',
-  /* 0090's columns */
+  /* folders_and_groups */
   'ALTER TABLE "canvas_members" DROP COLUMN "role"',
   'ALTER TABLE "canvases" DROP COLUMN "folder_id"',
   'ALTER TABLE "workspaces" DROP COLUMN "approvals"',
   'ALTER TABLE "workspaces" DROP COLUMN "personal_canvases"',
-  /* 0091's columns */
+  /* canvas_previews */
   'ALTER TABLE "canvases" DROP COLUMN "thumbnail_frame_id"',
   'ALTER TABLE "canvases" DROP COLUMN "preview_frame_id"',
-  /* 0092: why an image stays undescribed */
+  /* describe_skipped */
   'ALTER TABLE "assets" DROP COLUMN "describe_skipped"',
 ]
 
@@ -77,7 +74,7 @@ beforeAll(async () => {
   try {
     for (const table of [...NEW_TABLES, ...LATER_TABLES]) await pg.exec(`DROP TABLE "${table}" CASCADE`)
     for (const statement of LATER_UNDO) await pg.exec(statement)
-    await pg.query('DELETE FROM drizzle.__drizzle_migrations WHERE created_at >= $1', [OAUTH_PROVIDER_MIGRATION.when])
+    await pg.query('DELETE FROM drizzle.__drizzle_migrations WHERE created_at >= $1', [OAUTH_PROVIDER_WHEN])
     const application = `INSERT INTO oauth_application (id, name, client_id, client_secret, redirect_urls, type, user_id) VALUES ($1, $2, $3, $4, $5, $6, $7)`
     await pg.query(application, [
       'app-1',

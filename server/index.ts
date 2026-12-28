@@ -640,8 +640,11 @@ async function recheckConnections(canvasIds: readonly string[], seq: number, { q
   const open = [...conns.values()].filter((conn) => ids.has(conn.canvasId) && conn.recheck === seq)
   const checked = open.flatMap((conn) => {
     const canvas = store.getCanvas(conn.canvasId)
-    if (!canvas) held.delete(conn.ws)
-    return canvas ? [{ conn, canvas, userId: conn.userId }] : []
+    if (!canvas) {
+      conn.ws.close(4403, 'no access')
+      return []
+    }
+    return [{ conn, canvas, userId: conn.userId }]
   })
   const decided = await connectionsAccess(checked)
   checked.forEach(({ conn }, i) => {
@@ -652,15 +655,18 @@ async function recheckConnections(canvasIds: readonly string[], seq: number, { q
       conn.ws.close(4403, 'no access')
       return
     }
-    const unchanged = conn.role === role && conn.approver === (approver && !conn.silent)
-    conn.role = role
-    conn.approver = approver && !conn.silent
+    const scopedView = viewSockets.has(conn.ws)
+    const nextRole = scopedView ? 'view' : role
+    const nextApprover = approver && !scopedView && !conn.silent
+    const unchanged = conn.role === nextRole && conn.approver === nextApprover
+    conn.role = nextRole
+    conn.approver = nextApprover
     release(conn.ws)
     if (quiet && unchanged) return
-    send(conn.ws, { type: 'role', role, approver: conn.approver })
+    send(conn.ws, { type: 'role', role: nextRole, approver: nextApprover })
     /* the room now drops this visitor's editing messages, including the one
        that would clear their badge, so clear it for them */
-    if (!roleAllows(role, 'edit') && conn.presence.activeFrameId) {
+    if (!roleAllows(nextRole, 'edit') && conn.presence.activeFrameId) {
       conn.presence.activeFrameId = null
       broadcast(
         conn.canvasId,
@@ -2403,7 +2409,8 @@ function changeCanvasTrash(operation: 'trash' | 'restore' | 'purge') {
     const deletedAt = c.deletedAt
     if (!(await canManageCanvas(user.id, c, operation === 'trash' ? 'active' : 'trashed')))
       return res.status(403).json({ error: 'not yours' })
-    if (c.deletedAt !== deletedAt) return res.status(409).json({ error: 'canvas state changed' })
+    if (c.deletedAt !== deletedAt || (operation === 'purge' && deletedAt === undefined))
+      return res.status(409).json({ error: 'canvas state changed' })
     const people = [user.id, c.ownerId, ...(c.memberIds ?? [])].filter((id): id is string => !!id)
     if (c.workspaceId) people.push(...workspaces.workspaceMemberIds(c.workspaceId))
     const actor = userActor(req)

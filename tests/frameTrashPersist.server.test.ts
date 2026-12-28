@@ -153,12 +153,16 @@ describe('nothing is hard-deleted', () => {
     const server = path.join(process.cwd(), 'server')
     const callSites = sources(server).flatMap((file) =>
       Array.from(
-        readFileSync(file, 'utf8').matchAll(/\b(actions|store|persist)\.deleteCanvas\(/g),
-        ([, layer]) => `${path.relative(server, file)}:${layer}`,
+        readFileSync(file, 'utf8').matchAll(
+          /(?<!function )\b(?:(actions|store|persist)\.deleteCanvas|(dropCanvas|deleteStoredCanvas))\(/g,
+        ),
+        ([, layer, helper]) => `${path.relative(server, file)}:${layer ?? helper}`,
       ),
     )
     expect(callSites.sort()).toEqual([
-      'accountDeletion.ts:store',
+      'accountDeletion.ts:deleteStoredCanvas',
+      'accountDeletion.ts:dropCanvas',
+      'actions.ts:dropCanvas',
       'actions.ts:store',
       'index.ts:actions',
       'store.ts:persist',

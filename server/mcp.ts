@@ -607,7 +607,7 @@ export function buildMcpServer(
       inputSchema: { canvas_id: z.string() },
     },
     async ({ canvas_id }) => {
-      if (!ownerId || !viewBearer || !canvasFor(canvas_id, 'view')) return noCanvas(canvas_id)
+      if (!ownerId || !viewBearer || !(await canvasFor(canvas_id, 'view'))) return noCanvas(canvas_id)
       return text(await mintView(ownerId, canvas_id, viewBearer))
     },
   )
@@ -1590,7 +1590,7 @@ export function buildMcpServer(
   )
 
   registerWebhookTools(server, { ownerId, canvasFor, noCanvas, arrive, text, err })
-  registerFolderTools(server, { ownerId, canvasFor, noCanvas, text, err, actor: () => actorFrom(clientName) })
+  registerFolderTools(server, { ownerId, canvasFor, noCanvas, text, err })
 
   server.registerTool(
     'set_canvas_pages',

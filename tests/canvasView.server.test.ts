@@ -83,12 +83,16 @@ it('issues a single-use private canvas capability with no general account access
   expect(await viewer.joinWs(canvas)).toEqual({ kind: 'init' })
   expect(await viewer.joinWs('other')).toEqual({ kind: 'closed', code: 4403 })
 })
-it('refuses tickets without canvas read access', async () => {
-  expect((await ticket('absent')).result.isError).toBe(true)
+it('refuses tickets without canvas read access at the tool gate', async () => {
+  const { result } = await ticket('absent')
+  expect(result).toMatchObject({
+    isError: true,
+    content: [{ text: 'Error: no canvas with id absent accessible to this account' }],
+  })
 })
 
-async function link() {
-  const result = await ticket()
+async function link(id = canvas) {
+  const result = await ticket(id)
   return new URL((JSON.parse(result.result.content[0]!.text) as { url: string }).url).hash.slice(1)
 }
 function redeem(value: string, extra: Record<string, string> = {}) {
@@ -102,6 +106,29 @@ function redeem(value: string, extra: Record<string, string> = {}) {
     body: JSON.stringify({ ticket: value }),
   })
 }
+it('keeps a scoped view read-only when the canvas role is refreshed', async () => {
+  const created = await owner.post('/api/canvases', { name: 'Scoped view role' })
+  expect(created.status).toBe(200)
+  const { id } = (await created.json()) as { id: string }
+  const opened = await redeem(await link(id))
+  expect(opened.status).toBe(200)
+  const cookie = opened.headers.getSetCookie()[0]!.split(';')[0]!
+  const ws = new WebSocket(server.base.replace('http:', 'ws:') + '/ws', { headers: { Cookie: cookie } })
+  try {
+    await once(ws, 'open')
+    const init = once(ws, 'message')
+    ws.send(JSON.stringify({ type: 'join', canvasId: id, clientId: 'camera-role', name: 'camera', kind: 'user' }))
+    const [raw] = await init
+    expect(JSON.parse(String(raw))).toMatchObject({ type: 'init', canvas: { role: 'view' } })
+
+    const update = once(ws, 'message')
+    expect((await owner.patch('/api/canvases/' + id, { linkAccess: 'view' })).status).toBe(200)
+    const [message] = await update
+    expect(JSON.parse(String(message))).toMatchObject({ type: 'role', role: 'view', approver: false })
+  } finally {
+    ws.close()
+  }
+})
 it('refuses cross-origin redemption and an existing human session', async () => {
   const value = await link()
   expect((await redeem(value, { Origin: 'https://attacker.invalid' })).status).toBe(403)
