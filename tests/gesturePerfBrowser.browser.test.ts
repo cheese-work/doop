@@ -47,7 +47,6 @@ describe.skipIf(!findBrowserPath())('RC-318 gesture perf on the canvas page', ()
     await showCanvasPage(page, frames)
     await page.evaluate(() => window.canvasPageHarness.setViewport(0, 0, 1))
     await rest(page)
-    await page.evaluate(() => window.doopGesturePerf!.reset())
   })
 
   /* the file's pages share one browser context, so one test's setting would carry into the next */
@@ -55,18 +54,12 @@ describe.skipIf(!findBrowserPath())('RC-318 gesture perf on the canvas page', ()
     if (!page.isClosed()) await page.evaluate(() => localStorage.removeItem('doop:gesture-perf'))
   })
 
-  it('is on by default: the controls exist and a pan collects a row', async () => {
+  it('is off by default: the controls exist and a pan collects nothing', async () => {
     expect(await page.evaluate(() => typeof window.doopGesturePerf?.enable)).toBe('function')
     expect(await page.evaluate(() => localStorage.getItem('doop:gesture-perf'))).toBeNull()
-    const sent: Record<string, unknown>[] = []
-    page.on('request', (r) => {
-      if (new URL(r.url()).pathname === '/api/performance' && r.postData()) sent.push(JSON.parse(r.postData()!))
-    })
     await page.evaluate(() => window.canvasPageHarness.pan(-8, 30))
     await rest(page)
-    expect(await rows(page)).toHaveLength(1)
-    expect(sent.some((s) => s.kind === 'pan')).toBe(true)
-    expect(sent.every((s) => Object.keys(s).sort().join(',') === 'kind,rows')).toBe(true)
+    expect(await rows(page)).toEqual([])
   })
 
   it('once on, pan, zoom in and zoom out each get a row with build, band and visible/live counts', async () => {
@@ -100,7 +93,7 @@ describe.skipIf(!findBrowserPath())('RC-318 gesture perf on the canvas page', ()
     expect(printed.join('\n')).toContain('doop gesture perf')
   })
 
-  it('reset clears the rows, and disable stops collecting and remembers the opt-out', async () => {
+  it('reset clears the rows, and disable stops collecting and forgets the setting', async () => {
     await page.evaluate(() => window.doopGesturePerf!.enable())
     await page.evaluate(() => window.canvasPageHarness.pan(-4, 20))
     await rest(page)
@@ -108,7 +101,7 @@ describe.skipIf(!findBrowserPath())('RC-318 gesture perf on the canvas page', ()
     await page.evaluate(() => window.doopGesturePerf!.reset())
     expect(await rows(page)).toEqual([])
     await page.evaluate(() => window.doopGesturePerf!.disable())
-    expect(await page.evaluate(() => localStorage.getItem('doop:gesture-perf'))).toBe('0')
+    expect(await page.evaluate(() => localStorage.getItem('doop:gesture-perf'))).toBeNull()
     await page.evaluate(() => window.canvasPageHarness.pan(4, 20))
     await rest(page)
     expect(await rows(page)).toEqual([])

@@ -67,16 +67,25 @@ describe.skipIf(!findBrowserPath())('durable mount picture', () => {
         },
         mountMarkerHtml('/api/mounts/apps/stale/main/?screen=Home' + (late ? '&late=1' : '')),
       )
-      if (!late) await page.waitForFunction(() => document.body.textContent?.includes('Stale preview'))
+      const staleBadge = '[data-mount-preview-word]'
+      if (!late)
+        await page.waitForFunction(
+          (selector) => document.querySelector(selector)?.textContent === 'Stale',
+          {},
+          staleBadge,
+        )
       await page.waitForSelector('iframe[data-mount-frame="f"]')
       if (late) {
         await page.waitForSelector('[data-testid="mount-snapshot"]')
         release!()
       }
       await page.waitForFunction(
-        () =>
+        (selector) =>
           !!document.querySelector('[data-testid="mount-snapshot"]') &&
-          !document.body.textContent?.includes('Stale preview'),
+          document.querySelector('output')?.textContent === '1/1 previews available.' &&
+          document.querySelector(selector)?.textContent !== 'Stale',
+        {},
+        staleBadge,
       )
     },
   )

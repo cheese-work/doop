@@ -1,213 +1,253 @@
-import { beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
+import sharp from 'sharp'
+import { describe, expect, it } from 'vitest'
 import { findBrowserPath } from '../server/screenshot'
-import { fixtureUrl, pagePerTest } from './browser'
+import { mountMarkerHtml } from '../shared/mountApps'
+import { pagePerTest } from './browser'
 import { canvasFrame, prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
 
-/* a page of mounted screens draws its navigation over the canvas */
-describe.skipIf(!findBrowserPath())('screen navigation overlay', () => {
+const previewSvg =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844"><rect width="390" height="844" fill="#dbe7ff"/><rect x="32" y="140" width="326" height="330" rx="28" fill="#7697c5"/><rect x="54" y="520" width="282" height="62" rx="27" fill="#284e87"/></svg>'
+
+const screen = (id: string, name: string, x: number, links: string[] = []) => ({
+  ...canvasFrame({ id, name, x, y: 0, width: 390, height: 844 }),
+  html: `<body style="background:#dbe7ff;color:#10264a"><h1>${name}</h1><script type="application/json" data-doop-nav>${JSON.stringify({ group: 'Browse and create', links: links.map((to) => ({ to, main: true })) })}</script></body>`,
+})
+const frames = [
+  screen('home', 'H01 · Home', 0, ['ready', 'empty', 'other', 'hidden']),
+  screen('empty', 'F01 · Face swap, empty', 480),
+  screen('ready', 'F03 · Face swap, ready', 960, ['home']),
+  screen('other', 'V01 · Text to Video', 1440),
+  { ...screen('hidden', 'Hidden', 1920), hidden: true },
+  ...Array.from({ length: 16 }, (_, i) => screen(`extra${i}`, `Screen ${i + 1}`, 2400 + i * 480)),
+]
+
+const fitFrames = [
+  screen('home', 'H01 · Home', 0, ['ready']),
+  screen('empty', 'F01 · Face swap, empty', 480),
+  screen('ready', 'F03 · Face swap, ready', 960, ['home', 'empty']),
+]
+
+async function take(page: Page, name: string) {
+  if (process.env.SCREEN_STACK_SHOT) await page.screenshot({ path: `${process.env.SCREEN_STACK_SHOT}-${name}.png` })
+}
+
+async function openReadyFromEmpty(page: Page, width: number) {
+  await page.setViewport({ width, height: 900 })
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+  await page.evaluateOnNewDocument(() => localStorage.setItem('doop:onboarding', '{"dismissed":true}'))
+  await prepareCanvasPage(page)
+  await showCanvasPage(page, fitFrames)
+  const stack = page.locator('[data-nav-stack="Face swap"]')
+  await stack.click()
+  await stack.click()
+  await page.locator('[data-nav-variant="empty"]').click()
+  await page.waitForSelector('[data-nav-fit="empty"]')
+  await page.keyboard.press('PageDown')
+  await page.waitForSelector('[data-nav-fit="ready"]')
+}
+
+describe.skipIf(!findBrowserPath())('screen stacks', () => {
   const pages = pagePerTest()
-  let page: Page
-
-  const screen = (id: string, name: string, x: number, y: number, nav: object) => ({
-    ...canvasFrame({
-      id,
-      name,
-      x,
-      y,
-      width: 390,
-      height: 844,
-    }),
-    html: `<body style="margin:0;background:#dbe7ff;font:40px sans-serif;padding:24px">${name}<script type="application/json" data-doop-nav>${JSON.stringify(nav)}</script></body>`,
-  })
-  const frames = [
-    screen('home', 'Home', 0, 0, {
-      group: 'Face swap',
-      links: [{ to: 'pick', label: 'Upload', main: true }],
-    }),
-    screen('pick', 'Pick a face', 480, 0, {
-      group: 'Face swap',
-      links: [{ to: 'home', label: 'Back' }],
-      choices: [
-        {
-          question: 'Face found?',
-          options: [
-            { to: 'result', label: 'Yes', main: true },
-            { to: 'home', label: 'No' },
-          ],
-        },
-      ],
-    }),
-    screen('result', 'Result', 960, 0, { group: 'Face swap', links: [] }),
-  ]
-
-  beforeEach(async () => {
-    page = await pages.open()
-    page.setDefaultTimeout(10_000)
-    await page.setViewport({ width: 1600, height: 1000 })
-    /* the comment composer reads these as lists */
-    await prepareCanvasPage(page, { '/api/canvases/c/people': [], '/api/canvases/c/skills': { skills: [] } })
-    await page.goto(fixtureUrl('canvasPage.html'))
-    await showCanvasPage(page, frames)
-    await page.waitForSelector('[data-nav-main] path')
-  })
-
-  const count = (selector: string) => page.$$eval(selector, (els) => els.length)
-
-  it('shows the main path, the group title, a chip and a node, and adds no frame', async () => {
-    expect(await count('[data-nav-main] path')).toBe(2)
-    expect(await count('[data-nav-chip]')).toBe(1)
-    expect(await count('[data-nav-node]')).toBe(1)
-    expect(await page.$eval('[data-nav-group]', (el) => el.textContent)).toBe('Face swap')
-    expect(await count('[data-frame-surface]')).toBe(3)
-    if (process.env.SCREEN_NAV_SHOT) await page.screenshot({ path: `${process.env.SCREEN_NAV_SHOT}-rest.png` })
-  })
-
-  const zoomTo = (zoom: number) => page.evaluate((z) => window.canvasPageHarness.setViewport(400, 400, z), zoom)
-
-  it('counts the links of a screen too small to read them', async () => {
-    await zoomTo(0.16)
-    await page.waitForSelector('[data-nav-count]')
-    expect(await count('[data-nav-chip]')).toBe(0)
-    expect(await page.$eval('[data-nav-count]', (el) => el.textContent)).toBe('→ 1')
-    /* screen-sized, not frame-sized */
-    expect(await page.$eval('[data-nav-count]', (el) => el.getBoundingClientRect().height)).toBeGreaterThan(14)
-    if (process.env.SCREEN_NAV_SHOT) await page.screenshot({ path: `${process.env.SCREEN_NAV_SHOT}-far.png` })
-  })
-
-  it('keeps counts inside screens narrower than them and off the title below', async () => {
-    const below = screen('mine', 'My space', 0, 1200, { group: 'Browse and create', links: [{ to: 'home' }] })
-    await showCanvasPage(page, [...frames, below])
-    await zoomTo(0.09)
-    await page.waitForFunction(() => document.querySelectorAll('[data-nav-group]').length === 2)
-    await page.waitForSelector('[data-nav-count]')
-    const rects = (selector: string) =>
-      page.$$eval(selector, (els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect))
-    const [counts, titles, screens] = await Promise.all(
-      ['[data-nav-count]', '[data-nav-group]', '[data-frame-surface]'].map(rects),
-    )
-    const meets = (a: DOMRect, b: DOMRect) => a.x < b.right && b.x < a.right && a.y < b.bottom && b.y < a.bottom
-    expect(counts!.filter((c) => titles!.some((t) => meets(c, t)))).toEqual([])
-    const inside = (c: DOMRect) =>
-      screens!.some((s) => c.x >= s.x && c.right <= s.right && c.y >= s.y && c.bottom <= s.bottom)
-    expect(counts!.filter((c) => !inside(c))).toEqual([])
-  })
-
-  it('gives every node a line that shows beside it at the opening zoom', async () => {
-    const asks = (to: string, main: boolean) => ({
-      links: [],
-      choices: [{ question: 'Ready?', options: [{ to, main }] }],
+  for (const width of [1440, 390]) {
+    it(`follows a branch back to the variant that opened fit at ${width}px`, async () => {
+      const page = await pages.open()
+      await openReadyFromEmpty(page, width)
+      await page.locator('[data-nav-branch="empty"]').click()
+      await page.waitForSelector('[data-nav-fit="empty"]', { timeout: 3000 })
+      expect(await page.$eval('[data-nav-reel]', (node) => node.scrollTop)).toBe(0)
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('[data-nav-fit="ready"]')
     })
-    await showCanvasPage(page, [
-      screen('up', 'Up', 0, 0, asks('down', true)),
-      screen('down', 'Down', 0, 1200, asks('up', false)),
-      screen('near', 'Near', 480, 1200, asks('down', true)),
-    ])
-    await zoomTo(0.116)
-    await page.waitForFunction(() => document.querySelectorAll('[data-nav-node]').length === 3)
-    const bare = await page.$$eval('[data-nav-node]', (nodes) => {
-      const lines = [...document.querySelectorAll<SVGGeometryElement>('[data-nav-stem], [data-nav-main] path')]
-      return nodes.filter((node) => {
+
+    it(`keeps the fit variant and focus when a frame changes at ${width}px`, async () => {
+      const page = await pages.open()
+      await openReadyFromEmpty(page, width)
+      await page.focus('[data-nav-prototype]')
+      const top = await page.$eval('[data-nav-reel]', (node) => node.scrollTop)
+      await page.evaluate(() => window.canvasPageHarness.patchFrame('ready', { name: 'F03 · Face swap, reviewed' }))
+      await page.waitForFunction(
+        () => document.querySelector('[data-nav-fit] h3')?.textContent?.includes('Face swap, reviewed'),
+        { timeout: 3000 },
+      )
+      expect(await page.$eval('[data-nav-fit]', (node) => node.getAttribute('data-nav-fit'))).toBe('ready')
+      expect(await page.$eval('[data-nav-reel]', (node) => node.scrollTop)).toBe(top)
+      expect(await page.$eval(':focus', (node) => node.hasAttribute('data-nav-prototype'))).toBe(true)
+    })
+
+    it(`fits a variant and steps through its branches at ${width}px`, async () => {
+      const page = await pages.open()
+      await page.setViewport({ width, height: 900 })
+      await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+      await page.evaluateOnNewDocument(() => localStorage.setItem('doop:onboarding', '{"dismissed":true}'))
+      const png = await sharp(Buffer.from(previewSvg)).png().toBuffer()
+      page.on('request', (request) => {
+        const path = new URL(request.url()).pathname
+        if (path === '/api/frames/ready/mount-picture') void request.respond({ contentType: 'image/png', body: png })
+        if (path === '/i/ready.jpg') void request.respond({ status: 422 })
+        if (/^\/i\/(empty|home)\.jpg$/.test(path))
+          void request.respond({ contentType: 'image/svg+xml', body: previewSvg })
+      })
+      await prepareCanvasPage(page)
+      await showCanvasPage(
+        page,
+        fitFrames.map((frame) =>
+          frame.id === 'ready'
+            ? {
+                ...frame,
+                html: mountMarkerHtml('/api/mounts/apps/sample/main/?screen=Ready').replace(
+                  '<body></body>',
+                  frame.html,
+                ),
+              }
+            : frame,
+        ),
+      )
+      const stack = page.locator('[data-nav-stack="Face swap"]')
+      await stack.click()
+      await stack.click()
+      await page.locator('[data-nav-variant="empty"]').click()
+      await page.waitForSelector('[data-nav-fit="empty"]', { timeout: 3000 })
+      expect(await page.$eval('[data-nav-prototype]', (link) => link.getAttribute('href'))).toBe(
+        '/c/c/proto?frame=empty&flow=1',
+      )
+      const reel = '[data-nav-reel]'
+      const point = await page.$eval(reel, (node) => {
         const box = node.getBoundingClientRect()
-        const gap = (p: DOMPoint) =>
-          Math.hypot(Math.max(box.left - p.x, 0, p.x - box.right), Math.max(box.top - p.y, 0, p.y - box.bottom))
-        return !lines.some((line) => {
-          const gaps = Array.from({ length: 41 }, (_, i) =>
-            gap(line.getPointAtLength((line.getTotalLength() * i) / 40).matrixTransform(line.getScreenCTM()!)),
-          )
-          return gaps.includes(0) && Math.max(...gaps) >= 4
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2, height: box.height }
+      })
+      await page.mouse.move(point.x, point.y)
+      await page.mouse.wheel({ deltaY: point.height })
+      await page.waitForSelector('[data-nav-fit="ready"]')
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll<HTMLImageElement>('[data-nav-fit] img')].some(
+          (image) => image.src.startsWith('blob:') && image.naturalWidth > 0,
+        ),
+      )
+      await take(page, `fit-${width}`)
+      await page.locator('[data-nav-branch="home"]').click()
+      await page.waitForSelector('[data-nav-fit="home"]')
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('[data-nav-fit="ready"]')
+      await page.keyboard.press('PageUp')
+      await page.waitForSelector('[data-nav-fit="empty"]')
+      expect(
+        await page.$eval('[data-nav-prototype]', (link) => link.getBoundingClientRect().height),
+      ).toBeGreaterThanOrEqual(44)
+      await page.keyboard.press('Escape')
+      expect(await page.$eval(':focus', (node) => node.getAttribute('data-nav-variant'))).toBe('empty')
+    })
+
+    it(`reveals the linked frame at ${width}px`, async () => {
+      const page = await pages.open()
+      await page.setViewport({ width, height: 900 })
+      await prepareCanvasPage(page)
+      await showCanvasPage(page, frames, '?frame=ready')
+      await page.waitForFunction(() => window.canvasPageHarness.selectedFrameId() === 'ready')
+      expect(await page.$('[data-screen-nav]')).toBeNull()
+      expect(await page.$('[data-frame-selection]')).not.toBeNull()
+      await page.locator('::-p-aria([name="Screen flow"][role="button"])').click()
+      await page.waitForSelector('[data-screen-nav]')
+      expect(await page.evaluate(() => window.canvasPageHarness.selectedFrameId())).toBeNull()
+    })
+
+    it(`reveals the linked canvas comment at ${width}px`, async () => {
+      const page = await pages.open()
+      await page.setViewport({ width, height: 900 })
+      await prepareCanvasPage(page, { '/api/canvases/c/people': [] })
+      await showCanvasPage(page, frames, '?comment=note', {}, [
+        {
+          id: 'note',
+          canvasId: 'c',
+          pageId: 'c:page1',
+          x: 350,
+          y: 250,
+          text: 'Pinned feedback',
+          from: 'Tester',
+          snippet: '',
+          at: 1,
+        },
+      ])
+      await page.waitForSelector('[data-comment-thread-anchor]')
+      expect(await page.$('[data-screen-nav]')).toBeNull()
+      expect(await page.evaluate(() => window.canvasPageHarness.selectedFrameId())).toBeNull()
+    })
+
+    it(`yields to a Layers selection at ${width}px`, async () => {
+      const page = await pages.open()
+      await page.setViewport({ width, height: 900 })
+      await prepareCanvasPage(page)
+      await showCanvasPage(page, frames)
+      await page.waitForSelector('[data-screen-nav]')
+      if (width === 390) {
+        await page.locator('[aria-label="Canvas actions"]').click()
+        await page.locator('::-p-aria([name="Layers"][role="button"])').click()
+      }
+      await page.locator('[data-row-key="ready"]').click()
+      await page.waitForFunction(() => window.canvasPageHarness.selectedFrameId() === 'ready')
+      expect(await page.$('[data-screen-nav]')).toBeNull()
+    })
+
+    it(`pulls destination stacks and expands variants without moving frames at ${width}px`, async () => {
+      const page = await pages.open()
+      await page.setViewport({ width, height: 900 })
+      await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+      page.on('request', (request) => {
+        if (!new URL(request.url()).pathname.startsWith('/i/')) return
+        void request.respond({
+          contentType: 'image/svg+xml',
+          body: previewSvg,
         })
-      }).length
+      })
+      await prepareCanvasPage(page, { '/api/canvases/c/people': [], '/api/canvases/c/skills': { skills: [] } })
+      await showCanvasPage(page, frames)
+      const saved = await page.evaluate(() => window.canvasPageHarness.frames())
+      await page.waitForFunction(() => {
+        const image = document.querySelector<HTMLImageElement>('[data-nav-stack] img')
+        return image?.complete && image.naturalWidth > 0
+      })
+      await take(page, `opening-${width}`)
+      expect(await page.$$('[data-nav-main], [data-nav-chip]')).toHaveLength(0)
+      const overlaps = await page.$$eval('[data-nav-stack]', (nodes) => {
+        const rects = nodes.map((node) => node.getBoundingClientRect())
+        return rects.some((a, index) =>
+          rects
+            .slice(index + 1)
+            .some((b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top),
+        )
+      })
+      expect(overlaps).toBe(false)
+      const stacks = '[data-nav-stack]'
+      const ordered = () => page.$$eval(stacks, (nodes) => nodes.map((node) => node.getAttribute('data-nav-stack')))
+      expect(await ordered()).toEqual([
+        'Home',
+        'Face swap',
+        'Text to Video',
+        ...Array.from({ length: 16 }, (_, i) => `Screen ${i + 1}`),
+      ])
+
+      await page.focus('[data-nav-stack="Face swap"]')
+      await page.keyboard.press('Enter')
+      expect((await ordered()).slice(0, 3)).toEqual(['Face swap', 'Home', 'Text to Video'])
+      await take(page, `pulled-${width}`)
+      await page.keyboard.press('Enter')
+      const variants = '[data-nav-variant]'
+      expect(await page.$$eval(variants, (nodes) => nodes.map((node) => node.textContent))).toEqual(['empty', 'ready'])
+      expect(await page.$eval('[data-nav-variants]', (node) => getComputedStyle(node).animationName)).toBe('none')
+      await take(page, `expanded-${width}`)
+      await page.keyboard.press('Escape')
+      expect(await page.$eval(':focus', (node) => node.getAttribute('data-nav-stack'))).toBe('Face swap')
+      await page.focus('::-p-aria([name="Back"][role="button"])')
+      await page.keyboard.press('Enter')
+      expect((await ordered()).slice(0, 2)).toEqual(['Home', 'Face swap'])
+      expect(await page.$eval(':focus', (node) => node.getAttribute('data-nav-stack'))).toBe('Face swap')
+      await page.keyboard.press('Enter')
+      await page.keyboard.press('Enter')
+      await page.focus('[data-nav-overview]')
+      await page.keyboard.press('Enter')
+      expect((await ordered()).slice(0, 2)).toEqual(['Home', 'Face swap'])
+      expect(await page.$eval(':focus', (node) => node.getAttribute('data-nav-stack'))).toBe('Face swap')
+      expect(await page.evaluate(() => window.canvasPageHarness.frames())).toEqual(saved)
     })
-    expect(bare).toBe(0)
-  })
-
-  it.each([0.5, 1])('keeps chips clear of a node on a stem inside the same screen at zoom %s', async (zoom) => {
-    const links = ['one', 'two', 'three'].map((label) => ({ to: 'other', label: `Tap the ${label} item` }))
-    await showCanvasPage(page, [
-      screen('busy', 'Busy', 0, 0, { links, choices: [{ question: 'Job failed?', options: [{ to: 'other' }] }] }),
-      screen('other', 'Other', 1200, 0, { links: [] }),
-    ])
-    await zoomTo(zoom)
-    await page.waitForFunction(() => document.querySelectorAll('[data-nav-chip]').length === 3)
-    const covered = await page.evaluate(() => {
-      const node = document.querySelector('[data-nav-node]')!.getBoundingClientRect()
-      return [...document.querySelectorAll('[data-nav-chip]')].filter((chip) => {
-        const c = chip.getBoundingClientRect()
-        return node.x < c.right && c.x < node.right && node.y < c.bottom && c.y < node.bottom
-      }).length
-    })
-    expect(covered).toBe(0)
-  })
-
-  it('keeps a group title readable on a dark page', async () => {
-    await showCanvasPage(page, frames, '', { pages: [{ id: 'c:page1', name: 'Map', background: '#17171b' }] })
-    await page.waitForFunction(() => {
-      const title = document.querySelector('[data-nav-group]')
-      return !!title && getComputedStyle(title).color === 'rgb(255, 255, 255)'
-    })
-  })
-
-  it('shows every link of a hovered screen', async () => {
-    const box = (await page.$$eval('[data-frame-surface]', (els) =>
-      els[1]!.getBoundingClientRect().toJSON(),
-    )) as DOMRect
-    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 3)
-    await page.waitForFunction(() => document.querySelectorAll('[data-nav-focus] path').length === 4)
-    if (process.env.SCREEN_NAV_SHOT) await page.screenshot({ path: `${process.env.SCREEN_NAV_SHOT}-hover.png` })
-  })
-
-  it('opens a node and pans to the screen chosen', async () => {
-    await page.click('[data-nav-node]')
-    await page.waitForSelector('[data-nav-option]')
-    if (process.env.SCREEN_NAV_SHOT) await page.screenshot({ path: `${process.env.SCREEN_NAV_SHOT}-node.png` })
-    const before = await page.$eval('[data-nav-group]', (el) => el.getBoundingClientRect().x)
-    await page.click('[data-nav-option]')
-    await page.waitForFunction(
-      (x) => Math.abs(document.querySelector('[data-nav-group]')!.getBoundingClientRect().x - x) > 50,
-      {},
-      before,
-    )
-    expect(await count('[data-nav-option]')).toBe(0)
-  })
-
-  const centre = (selector: string) =>
-    page.$eval(selector, (el) => {
-      const { x, y, width, height } = el.getBoundingClientRect()
-      return { x: x + width / 2, y: y + height / 2 }
-    })
-  const viewport = () => page.evaluate(() => window.canvasPageHarness.viewport())
-  const drag = async (selector: string, button: 'left' | 'middle' = 'left') => {
-    const from = await centre(selector)
-    const before = await viewport()
-    await page.mouse.move(from.x, from.y)
-    await page.mouse.down({ button })
-    await page.mouse.move(from.x + 90, from.y, { steps: 5 })
-    await page.mouse.up({ button })
-    return (await viewport()).x - before.x
   }
-
-  it.each(['[data-nav-chip]', '[data-nav-node]'])('leaves a Comment click on %s to the canvas', async (control) => {
-    await page.keyboard.press('c')
-    const at = await centre(control)
-    const before = await viewport()
-    await page.mouse.click(at.x, at.y)
-    await page.waitForSelector('textarea[placeholder^="Leave a comment"]')
-    expect(await viewport()).toEqual(before)
-  })
-
-  it.each(['[data-nav-chip]', '[data-nav-node]'])('pans from %s with Hand, Space and middle drag', async (control) => {
-    expect(await drag(control, 'middle')).toBeCloseTo(90)
-    await page.keyboard.down('Space')
-    expect(await drag(control)).toBeCloseTo(90)
-    await page.keyboard.up('Space')
-    await page.keyboard.press('h')
-    expect(await drag(control)).toBeCloseTo(90)
-  })
-
-  it('still navigates on a Select click of a chip', async () => {
-    const before = await viewport()
-    await page.click('[data-nav-chip]')
-    await page.waitForFunction((x) => Math.abs(window.canvasPageHarness.viewport().x - x) > 50, {}, before.x)
-  })
 })

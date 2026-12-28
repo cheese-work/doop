@@ -10,6 +10,7 @@
       import React from 'react'
       import { createRoot } from 'react-dom/client'
       import { FrameStack, useOffPageMounts } from '/src/components/Stage.tsx'
+      import { MountPictureProgress } from '/src/components/FrameView.tsx'
       import { captureMountSnapshot } from '/src/lib/mountKeepAlive.ts'
       import { installGesturePerf } from '/src/lib/gesturePerf.ts'
       import { useCulledFrames } from '/src/components/useCulledFrames.ts'
@@ -46,8 +47,8 @@
         patch: () => useStore.getState().patchMountFrame('f', { revision: 99 }),
         build: () => useStore.getState().mountFrames.f?.buildId ?? null,
         culled: () => [...lastCulled],
-        seedMany: (frames) =>
-          useStore.getState().setCanvas({ id: 'c', name: 'Pictures', frames, createdAt: 0, updatedAt: 0 }),
+        seedMany: (frames, role = 'edit') =>
+          useStore.getState().setCanvas({ id: 'c', name: 'Pictures', role, frames, createdAt: 0, updatedAt: 0 }),
         seed: (frame) =>
           useStore.getState().setCanvas({ id: 'c', name: 'Pictures', frames: [frame], createdAt: 0, updatedAt: 0 }),
       }
@@ -58,6 +59,7 @@
         const culled = new Set([...automatic, ...forcedCulled])
         lastCulled = culled
         const frames = usePageCanvas()?.frames ?? []
+        const readOnly = useStore((s) => s.canvas?.role === 'view')
         const offPage = useOffPageMounts()
         const viewport = useStore((s) => s.viewport)
         const k = layoutZoomFor(viewport.zoom, 16)
@@ -67,6 +69,7 @@
           React.createElement(
             'div',
             { ref: stage, style: { position: 'fixed', inset: 0 } },
+            React.createElement(MountPictureProgress, { frames, readOnly }),
             React.createElement(
               'div',
               {

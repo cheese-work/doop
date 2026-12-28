@@ -429,13 +429,23 @@ interface HoverHit {
    frames, which no write path may carry anywhere */
 const ephemeralFrames = new Set<string>()
 
-function MountPictureProgress() {
-  const progress = useSyncExternalStore(subscribeMountSnapshots, () => {
-    const frames = (currentPageCanvas()?.frames ?? []).filter((f) => !f.hidden && detectMountUrl(f.html))
-    return `${frames.filter((f) => getMountSnapshotUrl(f.id)).length}/${frames.length}`
+export function MountPictureProgress({ frames, readOnly }: { frames: Frame[]; readOnly: boolean }) {
+  const mounts = useMemo(() => frames.filter((f) => !f.hidden && detectMountUrl(f.html)), [frames])
+  const text = useSyncExternalStore(subscribeMountSnapshots, () => {
+    const pictured = mounts.filter((f) => getMountSnapshotUrl(f.id))
+    const stale = pictured.filter((f) => mountPictureOutdated(f.id)).length
+    const waiting = readOnly && pictured.length < mounts.length ? ' Waiting for an editor.' : ''
+    return `${pictured.length}/${mounts.length} previews available${stale ? ` (${stale} stale)` : ''}.${waiting}`
   })
-  return <span className="[transform:scale(calc(1/var(--zoom,1)))]">{progress}</span>
+  if (!mounts.length) return null
+  return (
+    <output className="pointer-events-none absolute top-[calc(var(--chrome-top,0px)+16px)] left-1/2 z-[34] w-max max-w-[80%] -translate-x-1/2 rounded-pill bg-surface px-3 py-1.5 text-center text-label text-ink shadow-pop">
+      {text}
+    </output>
+  )
 }
+
+const missingPreviewWord = { signin: 'Sign in', unpublished: 'No build', timeout: 'Failed', nopicture: 'Failed' }
 
 export const FrameView = memo(function FrameView({
   frame,
@@ -555,6 +565,11 @@ export const FrameView = memo(function FrameView({
   const [everEdited, setEverEdited] = useState(false)
   /* a frame that declares a neutral extension mount is that live page, not a doop document */
   const mountUrl = useMountDetection(frame.id, frame.html)
+  const previewSize = useStore((s) => {
+    const width = frame.width * s.viewport.zoom
+    return !mountUrl || width >= 160 ? 'full' : width >= 48 ? 'compact' : 'tiny'
+  })
+  const compactPreview = previewSize !== 'full'
   const frameKind = useFrameKind(frame.id, !!mountUrl)
   /* the fallback backdrop is keyed by the build revision, so a new build or a Refresh must re-render it */
   useStore((s) => s.mountFrames[frame.id]?.buildId ?? null)
@@ -632,6 +647,8 @@ export const FrameView = memo(function FrameView({
   }, [treeless])
   const loadingLayers =
     !!mountUrl && keepMount && !layersReady && !treeGivenUp && !missing && !frame.locked && !hideSelectInspection
+  const livePicture = keepMount && mountSlot && mountReady && (mountPainted || handedOverPainted)
+  const stalePicture = snapshotUrl && outdated && !livePicture
   useEffect(() => () => dropHoverWake(frame.id), [frame.id])
   /* a resting mouse or pen boots the page, unless the camera moved, the tool changed or the frame was locked since */
   function restForLayers(pointerType: string, buttons: number) {
@@ -3128,16 +3145,12 @@ export const FrameView = memo(function FrameView({
                     selected={selected}
                     hidden={hidden}
                     cropEnabled={!frame.rotation}
+                    compactStatus={compactPreview}
                   />
                 )}
                 {/* the last picture of the page, never a shimmer: in place of a culled frame or one waiting for a boot
                     slot, and over a booting page until it has painted. One element, kept (hidden) under a live page,
                     so a frame that boots or is culled shows a picture already decoded, never a flash (RC-290). */}
-                {snapshotUrl && outdated && (
-                  <Badge className={cn('pointer-events-none absolute left-2 top-2 z-[6]', COUNTER_SCALE)}>
-                    Stale preview
-                  </Badge>
-                )}
                 {snapshotUrl && (
                   <img
                     data-testid="mount-snapshot"
@@ -3146,13 +3159,13 @@ export const FrameView = memo(function FrameView({
                     draggable={false}
                     className={cn(
                       'pointer-events-none absolute inset-0 z-[4] size-full select-none object-fill',
-                      keepMount && mountSlot && mountReady && (mountPainted || handedOverPainted) && 'invisible',
+                      livePicture && 'invisible',
                     )}
                   />
                 )}
                 {!(keepMount && mountSlot) &&
                   !snapshotUrl &&
-                  (missing ? (
+                  (missing && !compactPreview ? (
                     /* RC-290: no build, or a page that never said ready: say so, never a grey box that looks like loading */
                     <div
                       data-mount-missing={missing}
@@ -3169,13 +3182,7 @@ export const FrameView = memo(function FrameView({
                     </div>
                   ) : (
                     <>
-                      <div
-                        data-testid="mount-loading"
-                        title={readOnly ? 'Waiting for an editor to draw this screen' : 'Loading preview'}
-                        className="grid size-full place-items-center bg-sub text-caption text-ink-soft"
-                      >
-                        <MountPictureProgress />
-                      </div>
+                      <div data-testid="mount-loading" className="size-full bg-sub" />
                       {getMountBackdropUrl(frame.id, mountUrl) && (
                         <img
                           data-testid="mount-backdrop"
@@ -3188,7 +3195,34 @@ export const FrameView = memo(function FrameView({
                     </>
                   ))}
                 <PixelGrid layoutZoom={layoutZoom} />
-                {loadingLayers && (
+                {previewSize !== 'tiny' && stalePicture && (
+                  <Badge
+                    data-mount-preview-word
+                    className="pointer-events-none absolute bottom-0 left-0 z-[6] origin-bottom-left bg-surface text-label text-warning-ink [transform:scale(calc(1/var(--zoom,1)))]"
+                  >
+                    Stale
+                  </Badge>
+                )}
+                {previewSize !== 'tiny' &&
+                  !snapshotUrl &&
+                  !livePicture &&
+                  (compactPreview || (!missing && !(keepMount && mountSlot))) && (
+                    <div className="pointer-events-none absolute inset-0 z-[2] grid place-items-center overflow-hidden text-label text-ink">
+                      <span
+                        data-mount-preview-word
+                        className="whitespace-nowrap [transform:scale(calc(1/var(--zoom,1)))]"
+                      >
+                        {missing
+                          ? missingPreviewWord[missing]
+                          : readOnly
+                            ? 'Waiting'
+                            : keepMount && mountSlot
+                              ? 'Drawing'
+                              : 'Queued'}
+                      </span>
+                    </div>
+                  )}
+                {loadingLayers && !compactPreview && (
                   <Badge
                     shape="pill"
                     role="status"

@@ -56,6 +56,7 @@ describe.skipIf(!findBrowserPath())('agent Compose transport in Chromium', () =>
         return result as {
           source: { filePath: string; content: string; sha256: string }
           png: string
+          replayBaseSha256?: string
           undo: { content: string; base_sha256: string }
         }
       }, command)
@@ -102,10 +103,26 @@ describe.skipIf(!findBrowserPath())('agent Compose transport in Chromium', () =>
       }, commands)
     await sync(previews)
     expect((await run({ frameId: 'f', url })).source.content).toBe(contents[2])
+    const afterEviction = {
+      frameId: 'f',
+      url,
+      filePath: before.source.filePath,
+      content: contents[2] + 'after-eviction',
+      baseSha256: 'sha-' + contents[2]!.length,
+    }
+    const accepted = await run(afterEviction)
+    const checkpoint = {
+      ...afterEviction,
+      replay: true,
+      buildId: 'b1',
+      previewId: 'post-eviction',
+      replayBaseSha256: accepted.replayBaseSha256,
+    }
+    expect(checkpoint.replayBaseSha256).toBe(before.source.sha256)
     // Reload the whole viewer: init delivers all accepted commands to a fresh module cache.
     await page.reload()
     await page.waitForFunction(() => 'mountHarness' in window)
-    await sync(previews) // received before the frame exists, like init before mount readiness
+    await sync([checkpoint]) // only the post-eviction command is retained; received before the frame exists, like init before mount readiness
     await page.evaluate((html) => {
       ;(window as unknown as { mountHarness: { seed: (f: unknown) => void } }).mountHarness.seed({
         id: 'f',
@@ -128,7 +145,7 @@ describe.skipIf(!findBrowserPath())('agent Compose transport in Chromium', () =>
         }
       ).mountHarness.ready(),
     )
-    await sync([previews.at(-1)!]) // drain the queued readiness replay
-    expect((await run({ frameId: 'f', url })).source.content).toBe(contents[2])
+    await sync([checkpoint]) // drain the queued readiness replay
+    expect((await run({ frameId: 'f', url })).source.content).toBe(afterEviction.content)
   })
 })

@@ -163,7 +163,7 @@ export async function measurePictures(
   let first: number | null = null
   let all: number | null = null
   let visible: number | null = null
-  let counts = { pictures: 0, grey: pictureFrames.length, loading: 0, visible: 0 }
+  let counts = { pictures: 0, grey: pictureFrames.length, loading: 0, visible: 0, progress: '' }
   const deadline = Date.now() + (options.deadlineMs ?? 60_000)
   while (Date.now() < deadline) {
     counts = await page.evaluate((visibleIds) => {
@@ -171,8 +171,8 @@ export async function measurePictures(
         (i) => i.complete && i.naturalWidth > 0,
       )
       const surfaces = [...document.querySelectorAll('[data-mount-surface]')]
-      const loading = [...document.querySelectorAll('[data-testid="mount-loading"]')].filter(
-        (i) => !!i.textContent?.trim(),
+      const loading = [...document.querySelectorAll('[data-testid="mount-loading"], [data-mount-preview-word]')].filter(
+        (node) => node.textContent?.trim() && node.textContent !== 'Stale',
       ).length
       return {
         pictures: pictures.length,
@@ -180,6 +180,7 @@ export async function measurePictures(
           visibleIds.includes(img.closest<HTMLElement>('[data-mount-surface]')?.dataset.mountSurface ?? ''),
         ).length,
         loading,
+        progress: document.querySelector('output')?.textContent ?? '',
         grey: surfaces.filter((s) => {
           const img = s.querySelector<HTMLImageElement>('[data-testid=mount-snapshot]')
           return !img?.complete || !img.naturalWidth

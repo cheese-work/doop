@@ -134,6 +134,13 @@ export interface PageSnapshot {
   frames: SnapshotFrame[]
 }
 
+export interface TrashedCanvas {
+  id: string
+  name: string
+  deletedAt: number
+  deletedBy: string | null
+}
+
 export interface CanvasMeta {
   id: string
   name: string
@@ -228,6 +235,8 @@ export interface CanvasGuide {
 }
 
 export interface Canvas {
+  deletedAt?: number
+  deletedBy?: string
   id: string
   name: string
   ownerId?: string
