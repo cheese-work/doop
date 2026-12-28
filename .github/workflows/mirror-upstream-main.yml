@@ -37,7 +37,7 @@ jobs:
     timeout-minutes: 10
     environment: ci-app-token
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: scripts/mirror-upstream-main.sh
@@ -46,7 +46,7 @@ jobs:
           persist-credentials: false
       - name: Mint the c00-multicado write token
         id: app
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.C00_MULTICADO_APP_ID }}
           private-key: ${{ secrets.C00_MULTICADO_CI_PRIVATE_KEY }}
