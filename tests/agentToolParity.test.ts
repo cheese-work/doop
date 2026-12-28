@@ -39,6 +39,7 @@ const BY_CONTEXT = [
   'list_canvases', // a resident run is scoped to its canvas
   'create_canvas',
   'get_profile',
+  'open_canvas_view', // requires the external agent credential and its own browser; residents have neither
   'set_bridge_agents', // the chat-bridge watcher's own channel, not an agent's canvas work
   'bridge_heartbeat',
   'list_unacked_comment_events',

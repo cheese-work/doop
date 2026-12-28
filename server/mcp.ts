@@ -1,3 +1,4 @@
+import { mintView } from './canvasView.ts'
 import { readMountPicture } from './mountPicture.ts'
 import { detectMountUrl as pictureMountUrl } from '../shared/mountApps.ts'
 import { env } from './env.ts'
@@ -11,8 +12,7 @@ import { registerMountFormatTool } from './mountFormat.ts'
 import { registerMountSwitchTool } from './mountSwitchTool.ts'
 import { mountNames, otherMountBranch } from '../shared/mountSwitch.ts'
 import { frameSource, withPageSources, withRepositories } from './mountSource.ts'
-import { mountCopyWarning, mountNextStep } from './mountCopy.ts'
-import { MountNotRenderableError } from './mountRender.ts'
+import { mountCopyWarning } from './mountCopy.ts'
 import { fetchMountedApps, MOUNT_FRAME_DEFAULT_SIZE, mountFrameFromInput, verifyMountPublished } from './mountFrames.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { createHash } from 'node:crypto'
@@ -416,6 +416,7 @@ export function buildMcpServer(
   ownerId?: string,
   clientName?: string,
   multicaTaskId?: string,
+  viewBearer?: string,
 ): McpServer {
   const actorFrom = (agent_name?: string) => {
     const actor = actions.resolveActor({
@@ -569,6 +570,10 @@ export function buildMcpServer(
       const actor = actorFrom(args.agent_name)
       const outcome = await handler.run(args, { canvas, actor, userId: ownerId, surface: 'mcp' })
       if (!outcome.ok) return err(outcome.error)
+      if (typeof outcome.data !== 'string' && typeof outcome.data.png === 'string') {
+        const { png, ...data } = outcome.data
+        return { content: [...text(data).content, { type: 'image' as const, data: png, mimeType: 'image/png' }] }
+      }
       return handler.access === 'view'
         ? withFeedbackNotice(text(outcome.data), canvas.id, args.agent_name ? actor : undefined)
         : withFeedback(text(outcome.data), canvas.id, actor)
@@ -584,6 +589,33 @@ export function buildMcpServer(
     embedsCard ? previewToolMeta(invoking, invoked) : undefined
   const withPreview = <T extends { content: unknown[] }>(result: T, canvasId: string, frames: Frame[]) =>
     embedsCard ? attachPreview(result, canvasId, frames) : result
+
+  server.registerTool(
+    'open_canvas_view',
+    {
+      title: 'Open a read-only canvas in your browser',
+      description:
+        'Return a single-use link valid for 60 seconds. Open it in your own fresh browser context at 1600x1000 and click Open canvas. Wait for the canvas and mounted screens to finish drawing before taking a screenshot. The view lasts ten minutes, is silent, read-only and limited to this canvas. Never log or share the link, fragment or cookie. Credential revocation/expiry ends the view; request a new link after OAuth refresh.',
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      inputSchema: { canvas_id: z.string() },
+    },
+    async ({ canvas_id }) => {
+      if (!ownerId || !viewBearer || !canvasFor(canvas_id, 'view')) return noCanvas(canvas_id)
+      return text(await mintView(ownerId, canvas_id, viewBearer))
+    },
+  )
+
+  server.registerTool(
+    'compose_screen',
+    {
+      title: 'Read or edit a live Compose screen',
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+      description:
+        'Read a real Compose screen source, editable nodes and picture from an open editor browser. Pass file_path, content and base_sha256 from the read to apply literal edits live; undo uses the returned inverse edit. Preview only: Git unchanged. Structural edits need a build. Never create an HTML copy.',
+      inputSchema: { canvas_id: z.string(), ...TOOL_SHAPES.compose_screen, agent_name: agentName },
+    },
+    sharedHandler('compose_screen'),
+  )
 
   server.registerTool(
     'get_guide',
@@ -2867,8 +2899,7 @@ export function buildMcpServer(
           [f],
         )
       } catch (e) {
-        const next = e instanceof MountNotRenderableError ? ` ${await mountNextStep(ownerId, f)}` : ''
-        return err(`screenshot failed: ${e instanceof Error ? e.message : String(e)}${next}`)
+        return err(`screenshot failed: ${e instanceof Error ? e.message : String(e)}`)
       }
     },
   )
@@ -3617,7 +3648,7 @@ export async function handleMcpRequest(req: Request, res: Response) {
   const multicaTaskId = parseMulticaTaskId(req.headers[MULTICA_TASK_HEADER])
   /* the header is the client's word: ask Multica now, so the synchronous store can judge the task */
   if (multicaTaskId) await warmTaskIdentity(multicaTaskId)
-  const server = buildMcpServer(owner, session?.userId ?? undefined, clientName, multicaTaskId)
+  const server = buildMcpServer(owner, session?.userId ?? undefined, clientName, multicaTaskId, bearer)
   /* Stateless, and plain JSON rather than an SSE stream per response: no
      tool here sends notifications mid-call, so a stream carries nothing a
      JSON body does not, and JSON is what every client — including ChatGPT's

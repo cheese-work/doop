@@ -80,10 +80,18 @@ export function GithubSection({
   /* swap the pass for the repo list */
   useEffect(() => {
     if (!pass) return
+    let current = true
     api
       .listInstallationRepos(canvasId, pass)
-      .then(setAccounts)
-      .catch((e) => failed(e, translate('canvas.errListRepos')))
+      .then((result) => {
+        if (current) setAccounts(result)
+      })
+      .catch((e) => {
+        if (current) failed(e, translate('canvas.errListRepos'))
+      })
+    return () => {
+      current = false
+    }
   }, [canvasId, pass])
 
   function forgetGithub() {

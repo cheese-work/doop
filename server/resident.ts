@@ -1390,6 +1390,7 @@ const OTHER_CANVAS = z
  *  tool left out, or a name that is not one, fails the type check. */
 const SHARED_PARAMETERS = {
   set_status: residentParameters(TOOL_SHAPES.set_status),
+  compose_screen: residentParameters(TOOL_SHAPES.compose_screen),
   get_canvas: residentParameters(TOOL_SHAPES.get_canvas, { extend: { canvas_id: OTHER_CANVAS } }),
   create_frame: residentParameters(TOOL_SHAPES.create_frame, {
     required: ['width', 'height'],
@@ -1526,6 +1527,12 @@ const TOOLS: Anthropic.Tool[] = [
       },
       required: ['frame_id'],
     },
+  },
+  {
+    name: 'compose_screen',
+    description:
+      'Read real Compose source, editable nodes and picture via an open editor; pass file_path, content and base_sha256 to apply literal edits. Undo uses returned inverse edit. Preview only; structural edits need a build. Never make an HTML copy.',
+    input_schema: jsonSchemaOf(SHARED_PARAMETERS.compose_screen),
   },
   {
     name: 'edit_frame_html',
@@ -2740,6 +2747,13 @@ async function runResidentTool(
           if (!outcome.ok) return fail(outcome.error)
           if (outcome.arranged) runState.arrangeWrites += 1
           runState.tokenWrites += outcome.tokenWrites ?? 0
+          if (typeof outcome.data !== 'string' && typeof outcome.data.png === 'string') {
+            const { png, ...data } = outcome.data
+            return ok([
+              { type: 'text', text: JSON.stringify(data) },
+              { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } },
+            ])
+          }
           return ok(typeof outcome.data === 'string' ? outcome.data : JSON.stringify(outcome.data))
         }
         if (!COMPONENT_TOOL_NAMES.includes(block.name)) return fail(`unknown tool ${block.name}`)

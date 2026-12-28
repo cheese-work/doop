@@ -102,6 +102,15 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   formatter, an error or a timeout shows and writes the text as it is. MCP `format_mount_code` (`server/mountFormat.ts`)
   does the same for an agent before it writes. Tests: `kotlinSplice.test.ts`, `mountFormat.test.tsx`,
   `mountCompileMcp.test.ts`, `mountUpstreamProxy.server.test.ts`.
+- Agent Compose preview (RC-899, `server/composeAgent.ts`, `src/lib/composeAgent.ts`): MCP and resident
+  `compose_screen` read live source, editable nodes and a client-captured PNG; passing `file_path`, `content`
+  and `base_sha256` applies literal changes and returns an inverse edit. A signed-in editor browser must have
+  the page open. Requests and replies are bound to its socket; viewers receive accepted previews and replay
+  them only onto their original source SHA when the mount opens. A confirmed Apply keeps its inverse edit and
+  attribution if capture fails (`applied: true`, `captureError`, no PNG). Previews retain ordered, SHA-guarded history per frame, URL and build. A bounded LRU cache reclaims
+  least-recently-edited frames (100 frames, 1,000 commands, 8M source characters); a hot frame checkpoints each file
+  from its original SHA to its latest content under pressure. Deleted-frame and old-build histories are discarded.
+  Evicted previews and all previews on server restart are lost; Git is unchanged. Structural changes need a build. Tests: `composeAgent*.test.ts`.
 - Mount source live apply (RC-436, `src/lib/mountLiveApply.ts`): typing in the Code tab sends `host:applySource` 150 ms after
   the last key, one at a time (each carries the last answer's sha), and waits out IME composition. A refused text is not
   resent against the same sha (last 5 kept), and its reason shows only once typing pauses. Read-only sources are never
@@ -135,7 +144,7 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `mountSourceMcp.test.ts`.
   An HTML frame named after a mounted screen on its page (RC-639, `server/mountCopy.ts`) is still written by
   `create_frame`, `set_frame_html`, `append_frame_html` and `edit_frame_html`, with a warning that names the next step;
-  the live-mount screenshot refusal names it too. Tests: `mountCopyWarningMcp.test.ts`.
+  a missing browser picture instead asks only for an editor visit to the canvas (RC-640). Tests: `mountCopyWarningMcp.test.ts`.
   Switching branch (RC-619, `shared/mountSwitch.ts`, MCP `switch_mount_branch`) rewrites one app's frames on a page in
   place: ids, geometry and comments stay, a default name follows the branch, a screen the target build does not list
   becomes a plain message (`<meta name="doop-missing-screen">`, not a mount) that switching back restores, and new

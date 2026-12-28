@@ -153,11 +153,11 @@ describe('an HTML copy of a mounted screen', () => {
     expect((await call('set_frame_html', { frame_id: 'mount', html: MOUNT_HTML })).text).not.toContain(WARNING)
   })
 
-  it('says the next step when the mounted screen cannot be screenshot', async () => {
+  it('asks only for an editor visit when a mounted screen has no browser picture', async () => {
     const { text, isError } = await call('get_frame_screenshot', { frame_id: 'mount' })
     expect(isError).toBe(true)
     expect(text).toContain('live mount')
-    expect(text).toContain('change the Kotlin')
-    expect(text).toContain('Doop does not build it automatically')
+    expect(text).toContain('No browser picture yet. Open /c/c as a signed-in editor and let this screen draw.')
+    expect(text).not.toMatch(/Kotlin|commit|push|build|publish|Next step:/i)
   })
 })
