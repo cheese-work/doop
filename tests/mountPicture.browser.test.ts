@@ -109,14 +109,17 @@ describe.skipIf(!findBrowserPath())('durable mount picture', () => {
       h.focus()
     }, mountMarkerHtml('/api/mounts/apps/first/main/?screen=Home'))
     await page.waitForSelector('[data-testid="mount-snapshot"]')
-    await page.evaluate((later) => {
+    const element = await page.waitForSelector('iframe[data-testid="neutral-extension-mount"]')
+    const mount = await element?.contentFrame()
+    if (!mount) throw new Error('the later capture requires a live page')
+    await mount.evaluate((png) => {
+      ;(window as Window & { laterPng?: string }).laterPng = png
+    }, later)
+    await page.evaluate(() => {
       const h = (window as unknown as { mountHarness: { pan: (x: number) => void; capture: () => void } }).mountHarness
-      const iframe = document.querySelector<HTMLIFrameElement>('[data-testid="neutral-extension-mount"]')
-      if (!iframe?.contentWindow) throw new Error('the later capture requires a live page')
-      if (iframe.contentWindow) (iframe.contentWindow as Window & { laterPng: string }).laterPng = later
       h.pan(20)
       h.capture()
-    }, later)
+    })
     await page.waitForFunction(() =>
       [...document.images].some((i) => i.src.startsWith('blob:') && i.naturalWidth === 8),
     )
