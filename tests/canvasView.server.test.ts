@@ -5,7 +5,7 @@ import WebSocket from 'ws'
 import sharp from 'sharp'
 import { once } from 'node:events'
 import { afterAll, beforeAll, expect, it } from 'vitest'
-import { Client, startServer, type Server } from './harness.ts'
+import { Client, startServerWithMountOrigin, type Server } from './harness.ts'
 let server: Server
 let owner: Client
 let key: string
@@ -24,7 +24,7 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
   const address = upstream.address()
   if (!address || typeof address === 'string') throw new Error('no upstream')
-  server = await startServer({
+  server = await startServerWithMountOrigin({
     ADMIN_EMAILS: 'boss-view@test.dev',
     MOUNT_UPSTREAM_URL: `http://127.0.0.1:${address.port}`,
   })

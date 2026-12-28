@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net'
 import { brotliCompressSync } from 'node:zlib'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
-import { Client, startServer, type Server } from './harness.ts'
+import { Client, startServerWithMountOrigin, type Server } from './harness.ts'
 
 /**
  * /api/mounts/* end to end: the authenticated same-origin door in front of the mount upstream.
@@ -65,7 +65,7 @@ beforeAll(async () => {
   upstream = createServer(handle)
   await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r))
   const url = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/mount`
-  server = await startServer({ MOUNT_UPSTREAM_URL: url })
+  server = await startServerWithMountOrigin({ MOUNT_UPSTREAM_URL: url })
 }, 70_000)
 
 afterAll(async () => {
@@ -156,20 +156,25 @@ describe('a mount is isolated from the viewer (RC-549)', () => {
     ticketed = res.headers.location ?? ''
   })
 
-  const anonymous = (path: string, init?: RequestInit) => fetch(server.base + path, { redirect: 'manual', ...init })
+  const anonymous = (path: string, init?: RequestInit) => fetch(path, { redirect: 'manual', ...init })
   const ticketedFile = (file: string) => ticketed.replace(/index\.html.*/, file)
 
   it('sandboxes every mount response, so a tab is as isolated as a frame', async () => {
-    for (const res of [await client.get(PAGE), await client.get('/api/mounts/nope'), await anonymous(ticketed)])
-      expect(res.headers.get('content-security-policy')).toBe('sandbox allow-scripts allow-forms')
+    for (const res of [await client.get(PAGE), await client.get('/api/mounts/nope')])
+      expect(res.headers.get('content-security-policy')).toBe('sandbox')
+    expect((await anonymous(ticketed)).headers.get('content-security-policy')).toBe(
+      'sandbox allow-scripts allow-forms allow-same-origin',
+    )
   })
 
   it('sends a page navigation to a ticketed URL that needs no cookie', async () => {
-    expect(ticketed).toMatch(/^\/api\/mount-files\/[\w.-]+\/index\.html\?component=x$/)
+    expect(new URL(ticketed).pathname + new URL(ticketed).search).toMatch(
+      /^\/api\/mount-files\/[\w.-]+\/index\.html\?component=x$/,
+    )
     const res = await anonymous(ticketed)
     expect(res.status).toBe(200)
     expect(await res.text()).toBe('<html>mount</html>')
-    expect(res.headers.get('access-control-allow-origin')).toBe('*')
+    expect(res.headers.get('access-control-allow-origin')).toBeNull()
   })
 
   it('keeps a ticketed hashed asset out of shared caches', async () => {
@@ -181,7 +186,7 @@ describe('a mount is isolated from the viewer (RC-549)', () => {
     const body = (path: string) =>
       new Promise<string>((resolve, reject) => {
         const headers = { 'Sec-Fetch-Mode': 'navigate', 'Accept-Encoding': 'br' }
-        get(server.base + path, { headers }, (res) => {
+        get(path, { headers }, (res) => {
           let text = ''
           res.on('data', (chunk) => (text += chunk))
           res.on('end', () => resolve(text))
@@ -213,8 +218,9 @@ describe('a mount is isolated from the viewer (RC-549)', () => {
 
   it('refuses to hand out a service worker script', async () => {
     seen = []
-    for (const path of ['/api/mounts/mount.js', ticketedFile('mount.js')])
-      expect((await client.req(path, { headers: { 'Service-Worker': 'script' } })).status).toBe(403)
+    const headers = { 'Service-Worker': 'script' }
+    expect((await client.req('/api/mounts/mount.js', { headers })).status).toBe(403)
+    expect((await anonymous(ticketedFile('mount.js'), { headers })).status).toBe(403)
     expect(seen).toEqual([])
   })
 

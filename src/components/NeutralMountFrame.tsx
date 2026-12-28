@@ -37,6 +37,7 @@ import {
   type MountViewportCrop,
 } from '../lib/neutralMountBridge'
 import { MOUNT_PAGE_PROTOCOL } from '../../shared/mountPage'
+import { mountSandboxFlags, useMountOrigin } from '../lib/useMountOrigin'
 import { installMountFollow } from '../lib/mountFollow'
 import { computeMountViewportCrop, mountCropNeedsResend, mountVisiblePart } from '../lib/mountViewportCrop'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom, isConstrainedWebKit } from '../lib/layoutZoom'
@@ -1018,6 +1019,7 @@ export function NeutralMountFrame({
     }, 33)
     return () => window.clearInterval(timer)
   }, [register, selected, selectedNodeId, keepLiveIframe, ready, interact, frameId])
+  const mountOrigin = useMountOrigin(url)
   const iframeElRef = useRef<HTMLIFrameElement | null>(null)
   useMountBuildRefresh(frameId, url, register, iframeElRef)
   useMountDprReload(frameId, url, register, iframeElRef)
@@ -1037,11 +1039,12 @@ export function NeutralMountFrame({
     const onPageError = (event: MessageEvent) => {
       const data = event.data as { protocol?: unknown; type?: unknown } | null
       if (data?.protocol !== MOUNT_PAGE_PROTOCOL || data.type !== 'page:error') return
+      if (mountOrigin && event.origin !== mountOrigin) return
       if (event.source && event.source === iframeElRef.current?.contentWindow) latchPreviewError()
     }
     window.addEventListener('message', onPageError)
     return () => window.removeEventListener('message', onPageError)
-  }, [latchPreviewError])
+  }, [latchPreviewError, mountOrigin])
   /* RC-290, RC-645: a live page not ready past the load ceiling is marked, so culling stops booting it for a picture
      and "Loading layers…" ends, whether or not a backdrop covers it. A ready page drew fine and is never marked. */
   const marked = useSyncExternalStore(subscribeMountSnapshots, () => mountMissing(frameId))
@@ -1077,7 +1080,7 @@ export function NeutralMountFrame({
           useStore.getState().patchMountFrame(frameId, { ready: false })
         }
       }
-      if (!host) return
+      if (!host || mountOrigin === undefined) return
       const buildId = useStore.getState().mountFrames[frameId]?.buildId ?? null
       const src = withBuildId(url, buildId)
       const taken = register ? takeMountPage(src, host) : null
@@ -1095,7 +1098,7 @@ export function NeutralMountFrame({
         const want = loadedSrc.current
         if (el.getAttribute('src') !== want) return el.setAttribute('src', want)
         if (register) {
-          registerMountWindow(frameId, el.contentWindow)
+          registerMountWindow(frameId, el.contentWindow, mountOrigin ?? undefined)
           sendToMount(frameId, { type: 'host:requestTree' })
         }
         handlers.current.onLoad?.()
@@ -1109,11 +1112,11 @@ export function NeutralMountFrame({
         const read = mountBuildsRead.get(mountMetaUrl(url) ?? '')
         if (read) el.dataset.mountBuild = read
         el.dataset.testid = 'neutral-extension-mount'
-        el.setAttribute('sandbox', 'allow-scripts allow-forms')
+        el.setAttribute('sandbox', mountSandboxFlags(mountOrigin))
         el.setAttribute('src', src)
         host.appendChild(el)
         if (register) {
-          registerMountWindow(frameId, el.contentWindow)
+          registerMountWindow(frameId, el.contentWindow, mountOrigin ?? undefined)
           useStore.getState().patchMountFrame(frameId, { ready: false })
         }
         return
@@ -1127,7 +1130,7 @@ export function NeutralMountFrame({
         if (!drawn) el.setAttribute('src', src)
       })
     },
-    [frameId, register, url],
+    [frameId, register, url, mountOrigin],
   )
   /* RC-52: under a live crop the viewport paints the mount page's background (as it reports it; else white), so an edge a
      zoom out exposes before any backdrop exists shows that colour, never the bare canvas */

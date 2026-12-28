@@ -9,7 +9,6 @@
 import { MOUNT_META_NAME, detectMountUrl } from '../../shared/mountApps'
 import { MAX_MOUNT_SESSION_CHARS } from '../../shared/mountSession'
 import { MOUNT_PAGE_PROTOCOL, type MountPageCanvas, type MountPageMessage } from '../../shared/mountPage'
-import { installMountWasm } from './mountWasm'
 import type { LayerNode } from './layers'
 import { flushSync } from 'react-dom'
 import { canEditOpenCanvas, useStore } from './store'
@@ -1228,6 +1227,7 @@ export function mountTextPropKey(node: MountNode | null): string | null {
 /* ---- host runtime: registry, sending, receiving ---- */
 
 const windows = new Map<string, Window>()
+const mountOrigins = new WeakMap<Window, string>()
 let installed = false
 let reqCounter = 0
 /** frameId → the last source request sent, so an answer to an older one is dropped */
@@ -1929,7 +1929,8 @@ function captureLease(frameId: string, rec: CropRecord, lease: CropLease, gen: n
 }
 
 /** The frame's window changed or reloaded (also for the same `WindowProxy`): the crop state starts over. */
-export function registerMountWindow(frameId: string, win: Window | null): void {
+export function registerMountWindow(frameId: string, win: Window | null, origin?: string): void {
+  if (win && origin) mountOrigins.set(win, origin)
   const prev = windows.get(frameId) as WatchedWindow | undefined
   if (prev && prev !== win) {
     try {
@@ -2013,7 +2014,7 @@ export function sendToMount(frameId: string, msg: HostToMount): boolean {
       )
         asked.undone = true
   }
-  win.postMessage({ protocol: MOUNT_PROTOCOL, frameId, ...msg }, '*')
+  win.postMessage({ protocol: MOUNT_PROTOCOL, frameId, ...msg }, mountOrigins.get(win) ?? '*')
   return true
 }
 
@@ -2905,6 +2906,8 @@ export function applyMountMessage(frameId: string, msg: MountToHost): void {
 function onMessage(ev: MessageEvent): void {
   const frameId = frameOfSource(ev.source)
   if (!frameId) return
+  const expectedOrigin = mountOrigins.get(ev.source as Window)
+  if (expectedOrigin && expectedOrigin !== ev.origin) return
   if (ev.data?.protocol === MOUNT_PAGE_PROTOCOL) {
     onPageMessage(frameId, ev.source as Window, ev.data)
     return
@@ -2918,7 +2921,6 @@ function onMessage(ev: MessageEvent): void {
 export function installMountBridge(): void {
   if (installed || typeof window === 'undefined') return
   installed = true
-  installMountWasm()
   window.addEventListener('message', onMessage)
   /* RC-301: a frame id can come back, after a delete or in another canvas: it starts without the old one's edits */
   useStore.subscribe((s, prev) => {

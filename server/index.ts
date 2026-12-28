@@ -134,6 +134,7 @@ import { automationsRouter, startScheduler } from './automations.ts'
 import { startMcpTokenPrune } from './mcpTokens.ts'
 import { integrationsRouter, relayDesktopCallback } from './integrations.ts'
 import { mountFiles, mountProxy, mountSandbox } from './mountProxy.ts'
+import { isMountHost, mountOriginFor } from './mountPublicOrigin.ts'
 import { isForeignCookieRequest } from './originGuard.ts'
 import { extensions } from './extensions.ts'
 import * as workspaces from './workspaces.ts'
@@ -790,6 +791,16 @@ app.set('trust proxy', 1)
 /* Express 5 defaults to the simple query parser; keep Express 4's (qs: `a[b]=1` is an object) */
 app.set('query parser', 'extended')
 
+/* The public mount host is an asset host. It has no session, viewer routes, or websocket endpoint. */
+app.use('/api/mount-files', mountFiles)
+app.use((req, res, next) => {
+  if (isMountHost(req.headers.host)) return res.sendStatus(404)
+  next()
+})
+app.get('/api/mount-origin', (req, res) => {
+  res.set('Cache-Control', 'no-store').json({ origin: mountOriginFor(req.headers.host) })
+})
+
 /* a server shutting down takes no new request, not even a health check: a request on a
    connection kept alive is refused and the connection closed, so the client's retry reaches
    the server taking over */
@@ -1339,9 +1350,7 @@ app.get('/api/service/design-attestations/:id', async (req, res) => {
   if (!view) return res.status(404).json({ error: 'attestation not found' })
   res.json(view)
 })
-/* RC-549: a mounted page holds a path ticket, not a session, so its files are served before the gate */
-app.use(['/api/mounts', '/api/mount-files'], mountSandbox)
-app.use('/api/mount-files', mountFiles)
+app.use('/api/mounts', mountSandbox)
 /* RC-503: the screen builder takes jobs and reports how they ended with its own key, which opens nothing else.
    Before the session gate; off or without a key, the routes do not exist. */
 app.use('/api/service/screen-builds', (req, res, next) => {
@@ -4787,7 +4796,8 @@ const wss = new WebSocketServer({
   server,
   path: '/ws',
   /* the upgrade carries the session cookie and no CORS check guards it (RC-549) */
-  verifyClient: ({ req }: { req: http.IncomingMessage }) => !isForeignCookieRequest(req.headers),
+  verifyClient: ({ req }: { req: http.IncomingMessage }) =>
+    !isMountHost(req.headers.host) && !isForeignCookieRequest(req.headers),
   perMessageDeflate: {
     /* Compress canvas HTML and send small cursor and presence messages directly. */
     threshold: 1024,

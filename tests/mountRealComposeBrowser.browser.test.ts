@@ -3,7 +3,7 @@ import type { Page } from 'puppeteer-core'
 import sharp from 'sharp'
 import { findBrowserPath } from '../server/screenshot'
 import { openBrowser, serveBuilt, type BuiltServer, type TestBrowser } from './browser'
-import { startServer, type Server } from './harness'
+import { startServerWithMountOrigin, type Server } from './harness'
 import type { Frame } from '../shared/types'
 
 const REAL_UPSTREAM = process.env.DOOP_REAL_MOUNT_UPSTREAM_URL?.trim()
@@ -57,7 +57,7 @@ describe.skipIf(!REAL_UPSTREAM || !findBrowserPath())(
     })
 
     beforeAll(async () => {
-      server = await startServer({ MOUNT_UPSTREAM_URL: REAL_UPSTREAM! })
+      server = await startServerWithMountOrigin({ MOUNT_UPSTREAM_URL: REAL_UPSTREAM! })
       built = await serveBuilt({ '/api': { target: server.base, changeOrigin: false } })
       browser = await openBrowser()
     }, 70_000)
@@ -103,7 +103,7 @@ describe.skipIf(!REAL_UPSTREAM || !findBrowserPath())(
     it('loads real Compose Wasm through /api/mounts/* and preserves iframe on Page 1 -> Page 2 -> Page 1 in <100ms', async () => {
       const wasmResponses: { url: string; status: number; encoding: string | null; cacheControl: string | null }[] = []
       page.on('response', (res) => {
-        if (res.url().includes('/api/mounts/') && res.url().endsWith('.wasm')) {
+        if (res.url().includes('/api/mount-files/') && res.url().endsWith('.wasm')) {
           wasmResponses.push({
             url: res.url(),
             status: res.status(),

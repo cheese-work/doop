@@ -5,6 +5,7 @@ import express, { type Request, type RequestHandler, type Response } from 'expre
 import { placeInHead } from '../shared/htmlSlots.ts'
 import { MOUNT_PAGE_PROTOCOL, mountPageBridge } from '../shared/mountPage.ts'
 import { env } from './env.ts'
+import { isMountHost, mountOriginFor } from './mountPublicOrigin.ts'
 import { issueMountTicket, verifyMountTicket } from './mountTicket.ts'
 
 /**
@@ -24,9 +25,8 @@ import { issueMountTicket, verifyMountTicket } from './mountTicket.ts'
  * - Headers are allowlisted both ways: the session cookie never leaves Doop, and an upstream
  *   Set-Cookie or Location never reaches the browser.
  *
- * A mount is someone's app code on Doop's origin, so every response is sandboxed into an opaque origin (RC-549):
- * no cookies, storage, service worker or parent access. It loads its own files through /api/mount-files/<ticket>/
- * (server/mountTicket.ts), registered before the session gate; a page navigation here is redirected there.
+ * Viewer navigation to a live build receives a short-lived ticket and redirects to the dedicated mount site.
+ * The ticket grants read-only access (server/mountTicket.ts) without a viewer session or an upstream credential.
  */
 
 const REQUEST_HEADERS = [
@@ -137,7 +137,7 @@ function idleTimeout(method: string, target: string) {
 
 /** Ahead of the session gate, so its refusals carry the header too. */
 export const mountSandbox: RequestHandler = (_req, res, next) => {
-  res.set('Content-Security-Policy', 'sandbox allow-scripts allow-forms')
+  res.set('Content-Security-Policy', 'sandbox').set('X-Content-Type-Options', 'nosniff')
   next()
 }
 
@@ -182,8 +182,10 @@ mountProxy.use((req, res) => {
   const target = sent === null ? null : upstreamTarget(sent)
   if (target === null) return res.status(400).json({ error: 'invalid mount path' })
   if (req.method !== 'POST' && isNavigation(req)) {
+    const origin = mountOriginFor(req.headers.host)
     res.set('Cache-Control', 'no-store')
-    return res.redirect(302, `${TICKET_PREFIX}/${issueMountTicket(target)}${target || '/'}`)
+    if (!origin) return res.status(503).json({ error: 'mount origin not configured' })
+    return res.redirect(302, `${origin}${TICKET_PREFIX}/${issueMountTicket(target)}${target || '/'}`)
   }
   proxy(req, res, target, false)
 })
@@ -205,14 +207,15 @@ function sendPage(res: Response, status: number, html: string) {
 export const mountFiles = express.Router()
 
 mountFiles.use((req, res) => {
+  if (!isMountHost(req.headers.host)) return res.sendStatus(404)
+  res.set('Content-Security-Policy', 'sandbox allow-scripts allow-forms allow-same-origin')
+  res.set('Referrer-Policy', 'no-referrer').set('X-Content-Type-Options', 'nosniff')
   if (!accepts(req, res, READ_METHODS)) return
   const match = /^\/([^/?]+)(\/.*)$/.exec(requestedUnder(req, TICKET_PREFIX) ?? '')
   const [, ticket = '', path = ''] = match ?? []
   const target = match ? upstreamTarget(path) : null
   if (target === null) return res.status(400).json({ error: 'invalid mount path' })
   if (!verifyMountTicket(ticket, target)) return res.status(401).json({ error: 'unauthorized' })
-  /* the page's origin is `null`: its modules, fetches and fonts are all cross-origin */
-  res.set('Access-Control-Allow-Origin', '*')
   proxy(req, res, target, true)
 })
 
@@ -260,6 +263,20 @@ function proxy(req: Request, res: Response, target: string, ticketed: boolean) {
       /* the 30s bound is time to first byte and idle time between bytes, so a long video
          that keeps flowing is never cut off */
       const status = upstreamRes.statusCode ?? 502
+      const type = String(upstreamRes.headers['content-type'] ?? '')
+      if (
+        !ticketed &&
+        !mountOriginFor(req.headers.host) &&
+        req.method !== 'POST' &&
+        status < 400 &&
+        !/^(application\/(json|problem\+json)|text\/plain|image\/(png|jpeg|webp|gif|avif)|video\/mp4)(?:;|$)/i.test(
+          type,
+        )
+      ) {
+        upstreamRes.resume()
+        res.set('Cache-Control', 'no-store')
+        return res.status(503).json({ error: 'live assets require the mount origin' })
+      }
       if (status >= 300 && status < 400 && status !== 304) {
         upstreamRes.resume()
         return fail('mount upstream redirected')
@@ -275,7 +292,6 @@ function proxy(req: Request, res: Response, target: string, ticketed: boolean) {
       /* a ticket expires; a shared cache would outlive it */
       if (ticketed) res.set('Cache-Control', privateCache(String(res.get('Cache-Control'))))
       if (requestView(req)) res.set('Cache-Control', 'private, no-store')
-      const type = String(upstreamRes.headers['content-type'] ?? '')
       if (page && (status >= 400 || /^(application\/json|text\/plain)/i.test(type))) {
         upstreamRes.resume()
         return sendPage(res, status, bridgeTag(true))

@@ -4,7 +4,7 @@ import { mountMarkerHtml } from '../shared/mountApps.ts'
 import { symlinkSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
-import { Client, startServer, type Server } from './harness.ts'
+import { Client, startServerWithMountOrigin, type Server } from './harness.ts'
 import { browserRig, pagePerTest } from './browser.ts'
 let server: Server
 let url: string
@@ -22,7 +22,7 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
   const address = upstream.address()
   if (!address || typeof address === 'string') throw new Error('no upstream')
-  server = await startServer({
+  server = await startServerWithMountOrigin({
     MOUNT_UPSTREAM_URL: `http://127.0.0.1:${address.port}`,
     NODE_ENV: 'production',
     BETTER_AUTH_SECRET: 'test-only-canvas-view-secret-at-least-32-characters',
