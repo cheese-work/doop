@@ -42,6 +42,7 @@ export const preview: Catalog['preview'] = {
   frameSlow: 'Ainda carregando — uma prévia grande numa conexão lenta',
   frameFailed: 'A prévia não carregou',
   frameFailedHint: 'Nada chegou da tela em {seconds} s.',
+  finalUrlHint: 'Se este link redirecionar, use a URL final.',
   frameRetry: 'Tentar de novo',
   signInToSee: 'Entre para ver esta prévia',
   loadingLayers: 'Carregando camadas…',
