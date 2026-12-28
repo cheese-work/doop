@@ -55,6 +55,7 @@
         })
       /* the full-page route's player: each navigation is a browser history entry */
       window.playSynced = (startFrameId) => mountPlayer({ startFrameId, syncUrl: true })
+      window.playScreenFlow = (startFrameId) => mountPlayer({ startFrameId, screenFlow: true })
       /* a bare frame document, as the canvas mounts one: prototype mode stays
          off unless a test turns it on */
       window.addRawFrame = () => {

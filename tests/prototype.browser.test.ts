@@ -15,6 +15,7 @@ type Fixture = {
   seedComments: (comments: ElementComment[]) => void
   play: (frameId: string) => void
   playSynced: (frameId: string) => void
+  playScreenFlow: (frameId: string) => void
   editFrame: (id: string, html: string) => void
   addRawFrame: () => void
   mountStage: (prototypeMode: boolean) => void
@@ -163,6 +164,36 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     /* on the scrim, below the bar */
     await page.mouse.click(20, BAR + 20)
     await page.waitForFunction(() => !document.querySelector('[data-proto-overlay]'))
+  })
+
+  it('navigates from the keyboard and keeps the full Failed card tappable in screen flow', async () => {
+    await page.setViewport({ width: 390, height: 844 })
+    const failed = {
+      ...frame(
+        'failed',
+        '<script type="application/json" data-doop-nav>{"group":"Generating and My Space","links":[{"to":"detail","label":"Tap Failed"}]}</script>',
+      ),
+      width: 393,
+      height: 852,
+      name: 'failed · My Space, failed item',
+    }
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), {
+      ...CANVAS,
+      frames: [failed, ...CANVAS.frames],
+    })
+    await page.evaluate(() => (window as unknown as Fixture).playScreenFlow('failed'))
+    const selector = '[data-screen-flow-tap]'
+    await page.waitForSelector(selector)
+    const size = await page.$eval(selector, (node) => {
+      const { width, height } = node.getBoundingClientRect()
+      return [width, height]
+    })
+    expect(size[0]).toBeGreaterThan(100)
+    expect(size[1]).toBeGreaterThan(130)
+    await page.focus(selector)
+    await page.keyboard.press('Enter')
+    await screen('detail')
+    expect(await current()).toBe('DETAIL')
   })
 
   it('re-renders a frame edited live and flashes hotspots on a miss', async () => {
