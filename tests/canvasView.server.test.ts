@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import { createHash, randomBytes } from 'node:crypto'
 import { mountMarkerHtml } from '../shared/mountApps.ts'
 import WebSocket from 'ws'
+import sharp from 'sharp'
 import { once } from 'node:events'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { Client, startServer, type Server } from './harness.ts'
@@ -10,7 +11,12 @@ let owner: Client
 let key: string
 let keyId: string
 let canvas: string
-const upstream = createServer((_req, res) => {
+const upstream = createServer((req, res) => {
+  if (req.url?.includes('meta.json')) {
+    res.setHeader('Content-Type', 'application/json')
+    res.end(JSON.stringify({ buildId: 'camera', sha: 'a'.repeat(40) }))
+    return
+  }
   res.setHeader('Cache-Control', 'public, max-age=3600')
   res.end('mount bytes')
 })
@@ -133,6 +139,38 @@ it('serves only mounts referenced by this canvas, without a public cache', async
     expect((await fetch(server.base + path, { headers })).status).toBe(403)
   for (const method of ['POST', 'PUT', 'DELETE', 'PATCH'])
     expect((await fetch(server.base + '/api/mounts/compile-check', { method, headers })).status).toBe(403)
+})
+it('reads saved pictures only on the capability canvas and refuses writes', async () => {
+  const png = await sharp({ create: { width: 8, height: 8, channels: 4, background: 'red' } })
+    .png()
+    .toBuffer()
+  const otherCanvas = ((await (await owner.post('/api/canvases', { name: 'Other pictures' })).json()) as { id: string })
+    .id
+  const paths: string[] = []
+  for (const id of [canvas, otherCanvas]) {
+    const frame = (await (
+      await owner.post(`/api/canvases/${id}/frames`, {
+        name: 'Saved picture',
+        html: mountMarkerHtml('/api/mounts/apps/demo/main/'),
+        width: 390,
+        height: 844,
+      })
+    ).json()) as { id: string }
+    const path = `/api/frames/${frame.id}/mount-picture`
+    expect((await owner.post(path, { buildId: 'camera', png: png.toString('base64') })).status).toBe(200)
+    paths.push(path)
+  }
+  const opened = await redeem(await link())
+  const headers = { Cookie: opened.headers.getSetCookie()[0]!.split(';')[0]! }
+  const allowed = await fetch(server.base + paths[0]!, { headers })
+  expect(allowed.status).toBe(200)
+  expect(allowed.headers.get('cache-control')).toBe('private, no-store')
+  expect(Buffer.from(await allowed.arrayBuffer())).toEqual(png)
+  expect((await fetch(server.base + paths[1]!, { headers })).status).toBe(403)
+  expect((await fetch(server.base + '/api/frames/absent/mount-picture', { headers })).status).toBe(403)
+  for (const path of paths)
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'])
+      expect((await fetch(server.base + path, { method, headers })).status).toBe(403)
 })
 it('renders a published encoded branch and refuses traversal/control paths', async () => {
   const root = '/api/mounts/apps/demo/design%2Fcart/'

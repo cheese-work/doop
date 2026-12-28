@@ -111,7 +111,13 @@ document.getElementById('open').onclick = async () => {
     // Remain a guest in the SPA: never expose an account identity or auth session.
     if (req.method === 'GET' && req.path === '/api/auth/get-session') return res.json(null)
     const path = req.originalUrl.split('?')[0]!
-    if (!['GET', 'HEAD'].includes(req.method) || !mountAllowed(path, view)) return res.sendStatus(403)
+    const picture = /^\/api\/frames\/([^/]+)\/mount-picture$/.exec(path)
+    const pictureAllowed =
+      req.method === 'GET' &&
+      !!picture &&
+      !!store.getCanvas(view.canvasId)?.frames.some((frame) => frame.id === picture[1])
+    if (!pictureAllowed && (!['GET', 'HEAD'].includes(req.method) || !mountAllowed(path, view)))
+      return res.sendStatus(403)
     requests.set(req, view)
     req.user = { id: view.userId, name: 'Agent canvas viewer', email: '', image: null }
     next()

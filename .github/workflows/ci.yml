@@ -34,7 +34,8 @@ jobs:
       - name: Lint PR title
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
-        run: printf '%s\n' "$PR_TITLE" | bunx --bun commitlint
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: bash scripts/ci/lint-pr-title.sh
       # CHE-10491: a feat/fix/perf PR to cheese/main carries a valid Changelog line. The checker comes from
       # the PR's base SHA and the head is read only as data (title, body, changed paths). The one exception is
       # a PR whose base has no checker yet: it runs its own copy and says so in the job summary.

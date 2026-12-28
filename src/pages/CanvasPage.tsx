@@ -67,6 +67,7 @@ import { ShortcutsSheet } from '../components/ShortcutsSheet'
 import { FindBar } from '../components/FindBar'
 import { LinkDialog } from '../components/LinkDialog'
 import { FrameHistoryModal } from '../components/FrameHistoryModal'
+import { MountBranchControl } from '../components/MountBranchControl'
 import { MountedScreenPicker } from '../components/MountedScreenPicker'
 import { getIdentity, setName } from '../lib/identity'
 import {
@@ -1022,7 +1023,10 @@ export function CanvasPage({
           bar's pills float below it */}
       <TopBar
         variant={docked ? 'docked' : 'canvas'}
-        className={cn(uiHidden && 'hidden')}
+        className={cn(
+          'has-[[data-mount-branch-control]]:[&>div:first-child]:max-w-[var(--mounted-title-max,27%)] max-sm:has-[[data-mount-branch-pill=open]]:[--mounted-title-max:20%] max-sm:has-[[data-mount-branch-result=with-new]]:[--mounted-title-max:15%] md:[--mounted-title-max:min(34%,330px)]',
+          uiHidden && 'hidden',
+        )}
         style={rulerInset ? { top: rulerInset, left: rulerInset } : undefined}
       >
         <div className="flex min-w-0 items-center gap-2">
@@ -1057,16 +1061,19 @@ export function CanvasPage({
             )}
           </BarPill>
         </div>
-        {/* the presence pill takes the bar's true centre from 1180px; below
-            that the actions need it, so the pill sits in the room between the
-            title and them, its status line truncating. A phone has no room. */}
-        <div
-          className={cn(
-            'flex min-w-0 flex-1 justify-center max-sm:hidden min-[1180px]:absolute min-[1180px]:left-1/2 min-[1180px]:flex-none min-[1180px]:-translate-x-1/2',
-            docked ? 'min-[1180px]:top-1' : 'min-[1180px]:top-3.5',
-          )}
-        >
-          <LivePresence me={meFace} others={others} onRenameSelf={() => setRenaming(true)} />
+        {/* Keep room for the presence pill's avatars when a long title and the actions fill the bar. */}
+        <div className="flex min-w-0 flex-1 items-center justify-center gap-2 sm:has-[>div:only-child]:min-w-16">
+          <ErrorBoundary>
+            <MountBranchControl canEdit={!readOnly} />
+          </ErrorBoundary>
+          <div
+            className={cn(
+              'min-w-0 max-sm:hidden not-only:shrink-0 not-only:max-w-[26%] not-only:max-md:hidden only:min-[1180px]:absolute only:min-[1180px]:left-1/2 only:min-[1180px]:-translate-x-1/2',
+              docked ? 'only:min-[1180px]:top-1' : 'only:min-[1180px]:top-3.5',
+            )}
+          >
+            <LivePresence me={meFace} others={others} onRenameSelf={() => setRenaming(true)} />
+          </div>
         </div>
         <div className="ml-auto flex flex-none items-center gap-2 max-md:hidden">
           {!guest && (

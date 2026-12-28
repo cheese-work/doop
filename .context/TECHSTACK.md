@@ -149,7 +149,9 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   place: ids, geometry and comments stay, a default name follows the branch, a screen the target build does not list
   becomes a plain message (`<meta name="doop-missing-screen">`, not a mount) that switching back restores, and new
   screens are reported, never added. A page showing two branches of the app is not merged into one without
-  `mergeBranches`. So `upsert_mount_frame` will not add a second branch of an app already on the page
+  `mergeBranches`; the browser confirms such a switch inline in the top bar or the insert list,
+  and offered screens that cannot be created stay offered with an error. So
+  `upsert_mount_frame` will not add a second branch of an app already on the page
   unless `allowSecondBranch`. Tests: `mountSwitch.test.ts`.
   `shared/mountApps.ts` owns the marker (`<meta name="doop-extension-mount" content="/api/mounts/…">`, which is
   what `detectMountUrl` reads), the index parser and `isSafeMountPath`: a mount url must be a same-origin `/api/mounts/`
@@ -1375,12 +1377,11 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
 
 ## 4. Canvas Drawing
 
-- Screen navigation (RC-667, `shared/screenNav.ts`, `ScreenNavOverlay.tsx`): a frame states its links in its own HTML,
-  `<script type="application/json" data-doop-nav>{"group","links":[{"to","label","main"}],"choices":[{"question","options"}]}</script>`
-  (`to` is a frame id), and the stage draws them over the page's visible frames: never as frames, never in Layers.
-  At rest only `main` links between neighbours get a curve (no two meet, none runs under a screen), every other link is
-  a chip on its screen (below 50% zoom, one count per screen), a curve between rows stops above the lower frame's name, and
-  each choice a node, on its curve or else (no curve, or one too short to show around it) on a stem inside its screen, whose chips keep off that edge, and a group title starts clear of arrows (chips and nodes take the pointer only in Select, not while panning); hovering or selecting a screen draws all of its links and fades the rest.
+- Screen navigation (RC-667, `shared/screenNav.ts`, `ScreenNavOverlay.tsx`): visible frames declare navigation in
+  `<script type="application/json" data-doop-nav>`, with an optional `screen` name shared by variants. Link and choice
+  targets refer to frame IDs. The stage groups the pictures into stacks. Selecting a stack brings its destination
+  stacks beside it, and selecting it again expands its preview pictures. The overlay leaves the stored frames and
+  Layers intact. Canvas returns to the editor.
   Tests: `screenNav.test.ts`, `screenNav.browser.test.ts`.
 - Canvas zoom: the camera runs from 8% to 1600% (`MAX_ZOOM`, mirrored by `FOLLOW_MAX_ZOOM`).
   `Stage.tsx` lays the `.world` out at CSS zoom k, the settled camera zoom clamped
