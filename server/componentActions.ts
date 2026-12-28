@@ -1742,7 +1742,7 @@ export const useLibraryComponent = atomic(function useLibraryComponent(
   requireLibraryPlan(canvas, 'Using a library component')
   const snapshot = findInLibraries(canvas, ref).find((entry) => entry.canvasId === libraryCanvasId)
   if (!snapshot) {
-    const names = publishedOn(libraryCanvasId).map((entry) => entry.name)
+    const names = store.getCanvas(libraryCanvasId) ? publishedOn(libraryCanvasId).map((entry) => entry.name) : []
     fail(
       `that library does not publish “${ref}”${names.length ? ` — it publishes: ${names.join(', ')}` : ''}. Its owner may need to publish it first.`,
     )

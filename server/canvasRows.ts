@@ -19,7 +19,7 @@ async function countBy(column: typeof t.canvases.workspaceId | typeof t.canvases
   const rows = await db
     .select({ id: column, n: count() })
     .from(t.canvases)
-    .where(inArray(column, [...new Set(ids)]))
+    .where(and(inArray(column, [...new Set(ids)]), isNull(t.canvases.deletedAt)))
     .groupBy(column)
   return new Map(rows.flatMap((r) => (r.id ? [[r.id, r.n] as const] : [])))
 }
@@ -57,7 +57,7 @@ export async function firstCanvasOf(userId: string): Promise<string | undefined>
   const [row] = await db
     .select({ id: t.canvases.id })
     .from(t.canvases)
-    .where(eq(t.canvases.ownerId, userId))
+    .where(and(eq(t.canvases.ownerId, userId), isNull(t.canvases.deletedAt)))
     .orderBy(asc(t.canvases.createdAt))
     .limit(1)
   return row?.id
@@ -163,7 +163,7 @@ export async function readPublishedCanvases(): Promise<PublishedRow[]> {
       copyCount: t.canvases.copyCount,
     })
     .from(t.canvases)
-    .where(isNotNull(t.canvases.publishedAt))
+    .where(and(isNotNull(t.canvases.publishedAt), isNull(t.canvases.deletedAt)))
     .orderBy(desc(t.canvases.publishedAt))
   const frames = rows.length
     ? await db

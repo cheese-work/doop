@@ -116,6 +116,8 @@ export const canvases = pgTable('canvases', {
    *  out, nothing to show; null = not worked out yet (the most recently edited
    *  frame stands in) */
   previewFrameId: text('preview_frame_id'),
+  deletedAt: bigint('deleted_at', { mode: 'number' }),
+  deletedBy: text('deleted_by'),
   createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
 })

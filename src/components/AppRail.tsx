@@ -43,6 +43,7 @@ import {
   BotIcon,
   BookOpenIcon,
   UserIcon,
+  TrashIcon,
   UsersIcon,
   WebIcon,
   WorkflowIcon,
@@ -77,7 +78,7 @@ import {
 export type HomeScope = 'all' | 'mine' | 'shared' | `ws:${string}`
 
 /** which row is lit: a home scope, a workspace or folder, or one of the other pages */
-export type RailActive = HomeScope | 'automations' | 'integrations' | 'community' | null
+export type RailActive = HomeScope | 'trash' | 'automations' | 'integrations' | 'community' | null
 
 /** The workspace a scope is in, and the folder, when it names one. */
 export function scopeParts(scope: RailActive): { workspaceId?: string; folderId?: string } {
@@ -132,6 +133,7 @@ export function AppRail({
   workspaces,
   folders,
   onScope,
+  onTrash,
   onCreateWorkspace,
   workspacePane,
   onWorkspacePane,
@@ -147,6 +149,7 @@ export function AppRail({
   folders?: FolderSummary[] | null
   /** Home filters in place; any other page goes home with the scope in the URL */
   onScope?: (scope: HomeScope) => void
+  onTrash?: () => void
   onCreateWorkspace?: () => void
   /** the pane the Workspace page shows; unset elsewhere, where the workspace's canvases are in view */
   workspacePane?: WorkspacePane
@@ -243,6 +246,11 @@ export function AppRail({
     setDrawer(false)
     if (onScope) onScope(next)
     else navigate(next === 'all' ? '/' : `/?scope=${encodeURIComponent(next)}`)
+  }
+
+  function openTrash() {
+    setDrawer(false)
+    onTrash?.()
   }
 
   function createWorkspace() {
@@ -371,6 +379,11 @@ export function AppRail({
       <IconButton aria-label={t('rail.sharedWithMe')} on={active === 'shared'} onClick={() => scope('shared')}>
         <UsersIcon size="rail" />
       </IconButton>
+      {onTrash && (
+        <IconButton aria-label={t('panels.trashTitle')} on={active === 'trash'} onClick={openTrash}>
+          <TrashIcon size="rail" />
+        </IconButton>
+      )}
       <Rule />
       {spaces.map((w) => (
         <div key={w.id} className="contents">
@@ -496,6 +509,11 @@ export function AppRail({
         >
           {t('rail.sharedWithMe')}
         </DashNavItem>
+        {onTrash && (
+          <DashNavItem density="rail" icon={<TrashIcon size="rail" />} active={active === 'trash'} onClick={openTrash}>
+            {t('panels.trashTitle')}
+          </DashNavItem>
+        )}
       </nav>
 
       <DashSection id="workspaces" label={t('rail.workspaces')}>

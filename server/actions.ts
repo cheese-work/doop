@@ -4162,12 +4162,12 @@ export const archiveFrames = logsRefusal(archiveFramesWrite, 2)
 /** Remove a canvas with everything attached to it; viewers are told to leave. Its row and invites
  *  go first, awaited (`persist.deleteCanvasRow`), so nobody keeps access to it; when Postgres does
  *  not take that, nothing changes and the error goes to the caller (AccessNotSaved). */
-export async function deleteCanvas(canvasId: string, actor: Actor): Promise<boolean> {
-  const canvas = store.getCanvas(canvasId)
-  if (!canvas) return false
+export async function deleteCanvas(canvasId: string, actor: Actor, previousTrashTime?: number): Promise<boolean> {
+  const canvas = previousTrashTime === undefined ? store.getCanvas(canvasId) : store.getTrashedCanvas(canvasId)
+  if (!canvas || canvas.deletedAt !== previousTrashTime) return false
   /* the write policy (lock, project binding) answers before anything is deleted */
   assertWritable(writeContextFor(actor), 'delete_canvas', { canvas })
-  await accessWrite(persist.deleteCanvasRow(canvasId))
+  if (!(await accessWrite(persist.deleteCanvasRow(canvasId, previousTrashTime)))) return false
   /* allowed above and the row is gone: a lock taken meanwhile must not leave a copy here
      that would write the row back */
   return dropCanvas(canvasId, erasureContext())

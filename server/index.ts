@@ -399,7 +399,7 @@ function shutDown(): void {
     process.exit(0)
   }, env.SHUTDOWN_LIMIT_MS)
   stopIntake()
-  const getFrame = (id: string) => store.getFrame(id) ?? store.getDeletedFrame(id)
+  const getFrame = (id: string) => store.frameForPersistence(id)
   /* what the requests that finish meanwhile changed is written by a second flush after them */
   Promise.all([persist.flush(getFrame), requestsFinished()])
     .then(async ([waiting]) => {
@@ -737,6 +737,7 @@ function broadcast(canvasId: string, msg: ServerMessage, excludeClientId?: strin
     const shown = c.userId ? msg : forGuest(msg)
     if (shown) send(c.ws, forPages(c, shown, composed))
   }
+  if (msg.type === 'canvas:deleted') void refreshRoomRoles(canvasId)
   if (msg.type === 'tokens') restyleForLegacy(canvasId, { tokens: true }, msg.actor)
   if (msg.type === 'component') restyleForLegacy(canvasId, { componentId: msg.id }, msg.actor)
   if (msg.type === 'frame:deleted') {
@@ -963,7 +964,7 @@ wireCanvasWrites()
 persist.viewAssetsThrough(composedHtml)
 /* frames rest as references into their canvas's components (server/frameRest.ts) */
 persist.restFramesThrough((canvasId) => {
-  const canvas = store.getCanvas(canvasId)
+  const canvas = store.getCanvas(canvasId) ?? store.getTrashedCanvas(canvasId)
   return storesCompactly(canvas) ? (canvas?.components ?? []) : undefined
 })
 /* after the room has been told: email for the people who were not in it */
@@ -1069,7 +1070,7 @@ app.get('/healthz/renderer', async (_req, res) => {
    the frame debounce and the writes behind it take (persist.settleWrites) */
 if (env.DOOP_TEST_HOOKS) {
   app.post('/test/settle-writes', async (_req, res) => {
-    await persist.settleWrites((id) => store.getFrame(id))
+    await persist.settleWrites((id) => store.frameForPersistence(id))
     res.json({ ok: true })
   })
   /* the 30 s access re-check, now, so a test need not wait for it */
@@ -1693,6 +1694,7 @@ const HTML_FREE_CANVAS_ROUTES: readonly [method: string, path: RegExp][] = [
   ['GET', /^\/(activity|agents|fonts|members|component-libraries|components\/[^/]+\/revisions)$/],
   ['PUT', /^\/(thumbnail|guides\/[^/]+|pages\/[^/]+\/(background|flow-start))$/],
   ['DELETE', /^\/guides\/[^/]+$/],
+  ['DELETE', /^\/$/],
   /* a canvas comment is pinned to a page point; a copy reads its own page (store.duplicatePage) */
   ['POST', /^\/(comments|pages\/[^/]+\/duplicate)$/],
 ]
@@ -2376,17 +2378,52 @@ app.get('/api/canvases/:id/activity', async (req, res) => {
   res.json(await persist.readActivity(canvas.id, ACTIVITY_SHOWN))
 })
 
-app.delete('/api/canvases/:id', async (req, res) => {
-  const c = store.getCanvas(req.params.id)
-  if (!c) return res.status(404).json({ error: 'not found' })
-  /* only the owner (or an admin of its workspace) may delete; unclaimed
-     (legacy) canvases are reachable only by direct link and must be claimed
-     before they can be destroyed */
-  if (!c.ownerId) return res.status(403).json({ error: 'claim it first' })
-  if (!(await canManageCanvas(req.user!.id, c))) return res.status(403).json({ error: 'not yours' })
-  await actions.deleteCanvas(c.id, actions.resolveActor({ name: req.user!.name, kind: 'user' }))
-  res.json({ ok: true })
+app.get('/api/canvas-trash', async (req, res) => {
+  const canvases = store.allTrashedCanvases()
+  const allowed = await Promise.all(canvases.map((c) => canManageCanvas(req.user!.id, c, 'trashed')))
+  const sorted = canvases
+    .filter((c, i) => allowed[i] && store.getTrashedCanvas(c.id) === c)
+    .sort((a, b) => b.deletedAt! - a.deletedAt!)
+  const items = sorted.map(async ({ id, name, deletedAt, deletedBy }) => ({
+    id,
+    name,
+    deletedAt,
+    deletedBy: deletedBy ? ((await getUserName(deletedBy)) ?? null) : null,
+  }))
+  res.json(await Promise.all(items))
 })
+
+function changeCanvasTrash(operation: 'trash' | 'restore' | 'purge') {
+  return async (req: express.Request<{ id: string }>, res: express.Response) => {
+    const { id } = req.params
+    const user = req.user!
+    const c = operation === 'trash' ? store.getCanvas(id) : store.getTrashedCanvas(id)
+    if (!c) return res.status(404).json({ error: 'not found' })
+    if (!c.ownerId) return res.status(403).json({ error: 'claim it first' })
+    const deletedAt = c.deletedAt
+    if (!(await canManageCanvas(user.id, c, operation === 'trash' ? 'active' : 'trashed')))
+      return res.status(403).json({ error: 'not yours' })
+    if (c.deletedAt !== deletedAt) return res.status(409).json({ error: 'canvas state changed' })
+    const people = [user.id, c.ownerId, ...(c.memberIds ?? [])].filter((id): id is string => !!id)
+    if (c.workspaceId) people.push(...workspaces.workspaceMemberIds(c.workspaceId))
+    const actor = userActor(req)
+    const changed =
+      operation === 'purge'
+        ? await actions.deleteCanvas(id, actor, deletedAt)
+        : await store.setCanvasTrash(writeContextFor(actor, user.id), c, operation === 'trash' ? user.id : null)
+    if (!changed) return res.status(409).json({ error: 'canvas state changed' })
+    afterCommit(() => {
+      if (operation === 'trash') broadcast(id, { type: 'canvas:deleted' })
+      actions.broadcastLibrary(c, actor)
+      userEvents.notifyUsers(people, { type: 'canvases' })
+    })
+    res.json({ ok: true })
+  }
+}
+
+app.delete('/api/canvases/:id', changeCanvasTrash('trash'))
+app.post('/api/canvases/:id/restore', changeCanvasTrash('restore'))
+app.delete('/api/canvases/:id/forever', changeCanvasTrash('purge'))
 
 app.patch('/api/canvases/:id', async (req, res) => {
   const c = await requireCanvas(req, res, req.params.id, 'edit')

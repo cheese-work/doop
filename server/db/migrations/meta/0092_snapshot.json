@@ -1,6 +1,6 @@
 {
-  "id": "1973daec-0a43-43c7-aa9c-a5d9d8a5419e",
-  "prevId": "d46705a5-de68-4cfe-8364-5f795e306ebc",
+  "id": "a33c80e1-8d5d-4199-9658-5862c529c345",
+  "prevId": "a8ca601c-56ed-4a23-a8b3-fcb0d8bf93d1",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -503,12 +503,6 @@
         },
         "describe_provider": {
           "name": "describe_provider",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "describe_skipped": {
-          "name": "describe_skipped",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -1093,6 +1087,18 @@
         },
         "project_id": {
           "name": "project_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_by": {
+          "name": "deleted_by",
           "type": "text",
           "primaryKey": false,
           "notNull": false

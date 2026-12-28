@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({ pickModel: vi.fn() }))
 
 vi.mock('../server/db/persist.ts', () => ({
   readTasks: async () => ({ tasks: [], feedback: [] }),
+  refreshAssetRefs: () => {},
+  saveCanvas: () => {},
   saveTask: () => {},
   saveFeedback: () => {},
   saveComment: () => {},
@@ -23,8 +25,7 @@ vi.mock('../server/agentModel.ts', async (importOriginal) => ({
 }))
 
 const actions = await import('../server/actions.ts')
-
-const CANVAS = 'canvas-run-failure'
+const { store } = await import('../server/store.ts')
 
 describe('failureDetail', () => {
   it('keeps a plain message as it is', () => {
@@ -95,7 +96,6 @@ describe('a harness run that does not succeed', () => {
     mocks.pickModel.mockReset()
   })
 
-  /** one card through one desktop run answering `result`; the card once it fails */
   /** a desktop Claude connection whose run answers `result` */
   function harness(result: LocalAgentResult) {
     return {
@@ -113,6 +113,7 @@ describe('a harness run that does not succeed', () => {
   }
 
   async function runCard(id: string, model: Record<string, unknown>) {
+    const canvasId = store.createCanvas('Run failure', 'ann').id
     const card: AgentTask = {
       id,
       agentName: '',
@@ -124,16 +125,18 @@ describe('a harness run that does not succeed', () => {
       stage: 0,
     }
     actions.hydrateLogs({
-      tasks: new Map([[CANVAS, [card]]]),
+      tasks: new Map([[canvasId, [card]]]),
       feedback: new Map(),
       decisions: new Map(),
       proposals: new Map(),
     })
     mocks.pickModel.mockResolvedValue(model)
     const resident = await import('../server/resident.ts')
-    resident.onFeedback(CANVAS)
-    await vi.waitFor(async () => expect((await actions.tasks(CANVAS)).find((t) => t.id === id)?.failedAt).toBeDefined())
-    return { card: (await actions.tasks(CANVAS)).find((t) => t.id === id)!, runHarness: model.runHarness as Mock }
+    resident.onFeedback(canvasId)
+    await vi.waitFor(async () =>
+      expect((await actions.tasks(canvasId)).find((t) => t.id === id)?.failedAt).toBeDefined(),
+    )
+    return { card: (await actions.tasks(canvasId)).find((t) => t.id === id)!, runHarness: model.runHarness as Mock }
   }
 
   it('puts what the desktop CLI said on the card', async () => {

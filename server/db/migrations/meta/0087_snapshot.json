@@ -1,6 +1,6 @@
 {
-  "id": "3f7a35ac-d104-43bc-b3e5-1af5778b15cc",
-  "prevId": "792613c6-40a1-4f87-bfd6-b9e92e82146c",
+  "id": "788f0433-5d07-423f-b1d5-3c429f54d97a",
+  "prevId": "2ec79186-7e50-4b3f-9ae9-71769314a222",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1075,6 +1075,18 @@
         },
         "project_id": {
           "name": "project_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_by": {
+          "name": "deleted_by",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -7425,57 +7437,6 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.cli_agent_preferences": {
-      "name": "cli_agent_preferences",
-      "schema": "",
-      "columns": {
-        "user_id": {
-          "name": "user_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "agent": {
-          "name": "agent",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "enabled": {
-          "name": "enabled",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "model": {
-          "name": "model",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'default'"
-        },
-        "models": {
-          "name": "models",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "cli_agent_preferences_user_id_agent_pk": {
-          "name": "cli_agent_preferences_user_id_agent_pk",
-          "columns": ["user_id", "agent"]
-        }
-      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

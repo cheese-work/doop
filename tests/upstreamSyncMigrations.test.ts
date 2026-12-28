@@ -14,8 +14,8 @@ import { describe, expect, it } from 'vitest'
    skips their DDL on the live database without an error. So every upstream sync appends upstream
    migrations after the baseline, renumbered, each with a fresh, strictly increasing `when`. */
 const FORK_BASELINE = { idx: 75, tag: '0075_comment_annotation', when: 1797253821002 }
-/* cheese/main when v0.18.0 was merged (RC-480, 1fe27ce7): a database deployed from it has applied this entry too */
-const MAIN_HEAD = { idx: 85, tag: '0085_github_login_revision', when: 1798306981318 }
+/* cheese/main when v0.18.0 was merged (RC-480, 83df8b84): a database deployed from it has applied this entry too */
+const MAIN_HEAD = { idx: 86, tag: '0086_canvas_trash', when: 1798447722851 }
 const BASELINES = [FORK_BASELINE, MAIN_HEAD]
 
 /* Upstream schema that each sync stage must bring to an already-migrated fork database. */
@@ -23,7 +23,7 @@ const UPSTREAM_TABLES = [
   'skills',
   'component_revisions',
   'storybook_sources', // v0.16.0
-  'jwks', // v0.18.0 (RC-480): upstream 0067-0073, filed here as 0086-0092
+  'jwks', // v0.18.0 (RC-480): upstream 0067-0073, filed here as 0087-0093
   'oauth_client',
   'oauth_client_assertion',
   'oauth_client_consent',
@@ -62,7 +62,7 @@ const UPSTREAM_INDEXES = [
   'user_groups_workspace_idx',
 ]
 /* from here on the sync renumbers upstream DDL, so each statement must survive running twice */
-const RERUNNABLE_FROM = 86
+const RERUNNABLE_FROM = 87
 
 type Entry = { idx: number; tag: string; when: number }
 type Journal = { entries: Entry[] }

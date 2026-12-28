@@ -327,9 +327,19 @@ export async function ownsCanvas(userId: string | undefined, canvas: Canvas): Pr
  *  is invited to it: its owner while they can still edit it, and the
  *  owner/admins of the workspace it lives in — the org keeps control of the
  *  work done in its space. */
-export async function canManageCanvas(userId: string | undefined, canvas: Canvas): Promise<boolean> {
+export async function canManageCanvas(
+  userId: string | undefined,
+  canvas: Canvas,
+  state: 'active' | 'trashed' = 'active',
+): Promise<boolean> {
   if (!userId) return false
-  const [person, access] = await both(userId, canvas)
+  const [person, access] =
+    state === 'active'
+      ? await both(userId, canvas)
+      : await Promise.all([
+          personAccess(userId),
+          readCanvasesAccess([canvas.id], 'trashed').then((rows) => rows.get(canvas.id)),
+        ])
   const role = access?.workspaceId ? person?.workspaces.get(access.workspaceId) : undefined
   return (!!role && role !== 'member') || ownsFrom(person, access)
 }

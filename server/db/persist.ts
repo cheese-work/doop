@@ -206,6 +206,27 @@ export function saveCanvas(c: Canvas) {
   )
 }
 
+export async function saveCanvasTrash(
+  id: string,
+  previous: number | undefined,
+  deletedAt: number | null,
+  deletedBy: string | null,
+) {
+  const rows = await inRowOrder(t.canvases, id, id, () =>
+    db
+      .update(t.canvases)
+      .set({ deletedAt, deletedBy })
+      .where(
+        and(
+          eq(t.canvases.id, id),
+          previous === undefined ? isNull(t.canvases.deletedAt) : eq(t.canvases.deletedAt, previous),
+        ),
+      )
+      .returning({ id: t.canvases.id }),
+  )
+  return rows.length > 0
+}
+
 /** A canvas's deleted pages (soft delete, CHE-5306). Kept off `saveCanvas` so
  * the many ordinary canvas writes cannot overwrite the column. */
 export function saveDeletedPages(canvasId: string, pages: DeletedPage[]) {
@@ -373,12 +394,27 @@ export async function writeCanvasListing(
 /** Delete a canvas's row and its invites now, after the row's queued saves: what deleting a canvas
  *  awaits before it answers, so nobody keeps access to it. The rest of what it held goes with
  *  `deleteCanvas`. */
-export async function deleteCanvasRow(canvasId: string): Promise<void> {
-  await pendingRowWrites(canvasId, t.canvases)
-  await db.transaction(async (tx) => {
-    await tx.delete(t.canvasMembers).where(eq(t.canvasMembers.canvasId, canvasId))
-    await tx.delete(t.canvases).where(eq(t.canvases.id, canvasId))
-  })
+export function deleteCanvasRow(canvasId: string, previousTrashTime?: number): Promise<boolean> {
+  return inRowOrder(t.canvases, canvasId, canvasId, () =>
+    db.transaction(async (tx) => {
+      const [canvas] = await tx
+        .select({ id: t.canvases.id })
+        .from(t.canvases)
+        .where(
+          and(
+            eq(t.canvases.id, canvasId),
+            previousTrashTime === undefined
+              ? isNull(t.canvases.deletedAt)
+              : eq(t.canvases.deletedAt, previousTrashTime),
+          ),
+        )
+        .for('update')
+      if (!canvas) return false
+      await tx.delete(t.canvasMembers).where(eq(t.canvasMembers.canvasId, canvasId))
+      await tx.delete(t.canvases).where(eq(t.canvases.id, canvasId))
+      return true
+    }),
+  )
 }
 
 /** Persist a newly duplicated canvas as one unit. Unlike ordinary live edits,
@@ -2083,7 +2119,15 @@ export async function listAttestationRun(runId: string): Promise<AttestationRow[
   return rows.map(({ id: _id, ...row }) => ({ ...row, result: row.result === 'complete' ? 'complete' : 'incomplete' }))
 }
 
-export function deleteCanvas(canvasId: string) {
+export function deleteCanvas(canvasId: string, frameIds: readonly string[] = []) {
+  const framesSettled = Promise.all(
+    frameIds.map((id) => {
+      const settled = settleFrameWrites(id)
+      forgetFrame(id)
+      return settled
+    }),
+  )
+  swallow(framesSettled)
   /* a row write of the canvas still queued (a run's reply, then its completion) would
      otherwise put its row back after the delete: every delete waits for them */
   const written = pendingRowWrites(canvasId)
@@ -2094,15 +2138,13 @@ export function deleteCanvas(canvasId: string) {
     })
   /* refs must go before the frames rows the subquery reads */
   purge(t.frames, async () => {
-    await db
-      .delete(t.assetRefs)
-      .where(
-        inArray(
-          t.assetRefs.frameId,
-          db.select({ id: t.frames.id }).from(t.frames).where(eq(t.frames.canvasId, canvasId)),
-        ),
-      )
-    await db.delete(t.frames).where(eq(t.frames.canvasId, canvasId))
+    await framesSettled
+    await db.transaction(async (tx) => {
+      const frameRows = tx.select({ id: t.frames.id }).from(t.frames).where(eq(t.frames.canvasId, canvasId))
+      await tx.delete(t.assetRefs).where(inArray(t.assetRefs.frameId, frameRows))
+      await tx.delete(t.frameWriteKeys).where(inArray(t.frameWriteKeys.frameId, frameRows))
+      await tx.delete(t.frames).where(eq(t.frames.canvasId, canvasId))
+    })
   })
   purge(t.tasks, () => db.delete(t.tasks).where(eq(t.tasks.canvasId, canvasId)))
   purge(t.feedback, () => db.delete(t.feedback).where(eq(t.feedback.canvasId, canvasId)))
@@ -2120,6 +2162,7 @@ export function deleteCanvas(canvasId: string) {
   purge(t.guidelineVersions, () => db.delete(t.guidelineVersions).where(eq(t.guidelineVersions.canvasId, canvasId)))
   purge(t.designTokens, () => db.delete(t.designTokens).where(eq(t.designTokens.canvasId, canvasId)))
   purge(t.frameVersions, async () => {
+    await framesSettled
     await pendingVersionWrites((_, c) => c === canvasId)
     await db.delete(t.frameVersions).where(eq(t.frameVersions.canvasId, canvasId))
   })
@@ -3240,6 +3283,7 @@ export async function hydrate(): Promise<Hydrated> {
     ...(c.workspaceId && c.folderId ? { folderId: c.folderId } : {}),
     ...(c.thumbnailFrameId ? { thumbnailFrameId: c.thumbnailFrameId } : {}),
     ...(c.previewFrameId != null ? { previewFrameId: c.previewFrameId } : {}),
+    ...(c.deletedAt != null ? { deletedAt: c.deletedAt, deletedBy: c.deletedBy ?? undefined } : {}),
     createdAt: c.createdAt,
     updatedAt: c.updatedAt,
     frames: [],

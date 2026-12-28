@@ -1,6 +1,6 @@
 {
-  "id": "d46705a5-de68-4cfe-8364-5f795e306ebc",
-  "prevId": "5d230652-16ef-41c2-aade-e21271eb38ea",
+  "id": "a8ca601c-56ed-4a23-a8b3-fcb0d8bf93d1",
+  "prevId": "dc995dd7-7af5-4eca-8931-3a7530e712e8",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1091,6 +1091,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_by": {
+          "name": "deleted_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "bigint",
@@ -1105,18 +1117,6 @@
         },
         "folder_id": {
           "name": "folder_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "thumbnail_frame_id": {
-          "name": "thumbnail_frame_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "preview_frame_id": {
-          "name": "preview_frame_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false

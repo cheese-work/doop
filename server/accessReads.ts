@@ -279,7 +279,10 @@ function accessOfRow(r: AccessRow): CanvasAccess {
 
 /** Canvases' access as their rows hold it, read now: one query whatever their number, with each
  *  one's workspace policies and invites. A canvas with no row is left out. */
-export async function readCanvasesAccess(canvasIds: readonly string[]): Promise<Map<string, CanvasAccess>> {
+export async function readCanvasesAccess(
+  canvasIds: readonly string[],
+  state: 'active' | 'trashed' = 'active',
+): Promise<Map<string, CanvasAccess>> {
   const ids = [...new Set(canvasIds)]
   if (!ids.length) return new Map()
   /* the row, its workspace's policies, and its invites as a list of [user, role] */
@@ -290,7 +293,12 @@ export async function readCanvasesAccess(canvasIds: readonly string[]): Promise<
     })
     .from(t.canvases)
     .leftJoin(t.workspaces, eq(t.workspaces.id, t.canvases.workspaceId))
-    .where(ids.length === 1 ? eq(t.canvases.id, ids[0]!) : inArray(t.canvases.id, ids))
+    .where(
+      and(
+        ids.length === 1 ? eq(t.canvases.id, ids[0]!) : inArray(t.canvases.id, ids),
+        state === 'trashed' ? isNotNull(t.canvases.deletedAt) : isNull(t.canvases.deletedAt),
+      ),
+    )
   return new Map(rows.map((r) => [r.id, accessOfRow(r)]))
 }
 
@@ -319,6 +327,7 @@ export async function readCanvasesReaching(person: PersonAccess): Promise<Listed
     .where(
       and(
         isNotNull(t.canvases.ownerId),
+        isNull(t.canvases.deletedAt),
         or(
           eq(t.canvases.ownerId, person.userId),
           inArray(
@@ -363,7 +372,7 @@ export async function canvasIdsOpenToEdit(): Promise<string[]> {
   const rows = await db
     .select({ id: t.canvases.id })
     .from(t.canvases)
-    .where(or(eq(t.canvases.linkAccess, 'edit'), isNull(t.canvases.ownerId)))
+    .where(and(isNull(t.canvases.deletedAt), or(eq(t.canvases.linkAccess, 'edit'), isNull(t.canvases.ownerId))))
   return rows.map((row) => row.id)
 }
 
@@ -373,7 +382,7 @@ export async function workspaceCanvasIds(workspaceId: string): Promise<string[]>
   const rows = await db
     .select({ id: t.canvases.id })
     .from(t.canvases)
-    .where(eq(t.canvases.workspaceId, workspaceId))
+    .where(and(eq(t.canvases.workspaceId, workspaceId), isNull(t.canvases.deletedAt)))
     .orderBy(t.canvases.createdAt, t.canvases.id)
   return rows.map((row) => row.id)
 }

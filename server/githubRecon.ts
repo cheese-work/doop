@@ -253,7 +253,12 @@ Rules the agents must follow verbatim belong here; keep it under 350 lines. No c
 
 /** Distill the repo's design system into style-guide markdown. Reuses the
  *  same seeding logic as screen closures but aimed at the system files. */
-async function extractDesignSystem(conn: GithubConnection, paths: string[], model: AgentModel): Promise<string> {
+async function extractDesignSystem(
+  conn: GithubConnection,
+  paths: string[],
+  model: AgentModel,
+  signal: AbortSignal,
+): Promise<string> {
   const seeds = [
     'package.json',
     ...paths.filter((p) => !p.includes('node_modules') && /(^|\/)tailwind\.config\.[jt]s$/.test(p)).slice(0, 1),
@@ -286,7 +291,9 @@ async function extractDesignSystem(conn: GithubConnection, paths: string[], mode
   ]
   const pathSet = new Set(paths)
   let requestedBudget = MAX_REQUESTED_BYTES
+  signal.throwIfAborted()
   let result = await model.run({
+    signal,
     system: [{ text: DESIGN_SYSTEM_PROMPT, cache: true }],
     tools: [REQUEST_FILES_TOOL],
     messages,
@@ -324,7 +331,9 @@ async function extractDesignSystem(conn: GithubConnection, paths: string[], mode
       })
     }
     messages.push({ role: 'user', content: results })
+    signal.throwIfAborted()
     result = await model.run({
+      signal,
       system: [{ text: DESIGN_SYSTEM_PROMPT, cache: true }],
       tools: [],
       messages,
@@ -462,10 +471,11 @@ export async function runRepoCards(
   cards: AgentTask[],
   model: AgentModel,
   actor: Actor,
+  signal: AbortSignal,
 ): Promise<void> {
   /* the Claude Plan runs whole agent sessions on the person's desktop and
      cannot take single model turns: hand it the cards with repo tools */
-  if (model.runHarness) return runRepoCardsOnHarness(canvasId, cards, model, actor)
+  if (model.runHarness) return runRepoCardsOnHarness(canvasId, cards, model, actor, signal)
   const repoCards = cards.filter(isRepoCard)
   const byConnection = new Map<string, RepoCard[]>()
   for (const card of repoCards) {
@@ -481,6 +491,7 @@ export async function runRepoCards(
   for (const [connectionId, group] of byConnection) {
     const repo = group[0]!.payload.repo
     const conn = await getConnection(canvasId, connectionId)
+    signal.throwIfAborted()
     if (!conn) {
       const reason = `The connection to ${repo} was removed. Reconnect the repository and import again.`
       for (const card of group) await actions.failCard(canvasId, card.id, reason)
@@ -490,10 +501,12 @@ export async function runRepoCards(
     try {
       paths = await fetchTreePaths(conn)
     } catch (err) {
+      signal.throwIfAborted()
       for (const card of group) await actions.failCard(canvasId, card.id, failureReason(err))
       continue
     }
 
+    signal.throwIfAborted()
     /* an account-wide failure (auth, billing, quota) anywhere in the group
        fails every card still waiting with the same reason — no card repeats
        a request the account already turned down */
@@ -508,10 +521,12 @@ export async function runRepoCards(
       }
       try {
         actions.narrateAgent(canvasId, actor, `Reading ${repo}’s design system — theme, tokens, type`)
-        const md = await extractDesignSystem(conn, paths, model)
+        const md = await extractDesignSystem(conn, paths, model, signal)
+        signal.throwIfAborted()
         actions.setGuideline(canvasId, designSystemSlug(repo), md, actor, undefined, `${repo} design system`)
         await actions.advanceCard(canvasId, card.id, actor)
       } catch (err) {
+        signal.throwIfAborted()
         console.error(`[github-recon] design system extraction for ${repo} failed`, err)
         const reason = failureReason(err)
         if (isAccountError(err)) accountDead = reason
@@ -523,7 +538,9 @@ export async function runRepoCards(
     if (!queue.length) continue
     console.log(`[github-recon] ${queue.length} screen(s) from ${repo} on ${model.label}`)
     const worker = async () => {
-      for (let card = queue.shift(); card; card = queue.shift()) {
+      while (!signal.aborted) {
+        const card = queue.shift()
+        if (!card) break
         if (accountDead) {
           await actions.failCard(canvasId, card.id, accountDead)
           continue
@@ -537,10 +554,12 @@ export async function runRepoCards(
               ? `Importing ${screen.title} from ${repo}`
               : `Sketching ${screen.title} from ${repo}`,
           )
-          await sketchScreen(canvasId, conn, screen, paths, model, actor)
+          await sketchScreen(canvasId, conn, screen, paths, model, actor, signal)
+          if (signal.aborted) return
           markSynced(conn.id)
           await actions.advanceCard(canvasId, card.id, actor)
         } catch (err) {
+          if (signal.aborted) return
           console.error(`[github-recon] ${screen.route} failed`, err)
           const reason = failureReason(err)
           if (isAccountError(err)) accountDead = reason
@@ -549,6 +568,7 @@ export async function runRepoCards(
       }
     }
     await Promise.all(Array.from({ length: Math.min(SKETCH_CONCURRENCY, queue.length) }, worker))
+    signal.throwIfAborted()
     console.log(`[github-recon] ${repo} done`)
   }
 }
@@ -586,9 +606,11 @@ async function sketchScreen(
   paths: string[],
   model: AgentModel,
   actor: Actor,
+  signal: AbortSignal,
 ): Promise<void> {
   if (screen.source === 'static') {
     const html = wrapRepoHtml(await fetchRepoFile(conn, screen.sourcePath), conn, screen)
+    signal.throwIfAborted()
     await placeRepoFrame(canvasId, conn, screen, html, PAGE_W, STATIC_H, actor)
     return
   }
@@ -620,7 +642,9 @@ async function sketchScreen(
   let requestedBudget = MAX_REQUESTED_BYTES
   let result: Awaited<ReturnType<AgentModel['run']>> | null = null
   for (let round = 0; round <= MAX_REQUEST_ROUNDS; round++) {
+    signal.throwIfAborted()
     result = await model.run({
+      signal,
       system: [{ text: SYSTEM_PROMPT, cache: true }],
       tools: round < MAX_REQUEST_ROUNDS ? [REQUEST_FILES_TOOL] : [],
       messages,
@@ -661,6 +685,7 @@ async function sketchScreen(
   }
   const { html, height } = extractHtml((result?.content ?? []) as { type: string; text?: string }[])
   const withAssets = await resolveRepoAssets(conn, html, pathSet)
+  signal.throwIfAborted()
   let frame = await placeRepoFrame(
     canvasId,
     conn,
@@ -698,7 +723,9 @@ async function sketchScreen(
           },
         ],
       })
+      signal.throwIfAborted()
       const fixed = await model.run({
+        signal,
         system: [{ text: SYSTEM_PROMPT, cache: true }],
         tools: [],
         messages,
@@ -709,9 +736,11 @@ async function sketchScreen(
       const redoAssets = await resolveRepoAssets(conn, redo.html, pathSet)
       fix = { html: wrapGeneratedHtml(redoAssets, conn, screen), height: redo.height }
     } catch (err) {
+      signal.throwIfAborted()
       console.error(`[github-recon] review round for ${screen.route} failed — keeping the draft`, err)
       break
     }
+    signal.throwIfAborted()
     /* outside the catch: a refused write fails this screen's card, as a refused placement does */
     frame =
       (await runImportWrite('GitHub sketch review', canvasId, {
@@ -930,6 +959,7 @@ async function runRepoCardsOnHarness(
   cards: AgentTask[],
   model: AgentModel,
   actor: Actor,
+  signal: AbortSignal,
 ): Promise<void> {
   const open = new Map<string, AgentTask>()
   const sections = new Map<string, string>()
@@ -940,6 +970,7 @@ async function runRepoCardsOnHarness(
     }
     try {
       const brief = await repoCardBrief(canvasId, card)
+      signal.throwIfAborted()
       if (!brief) {
         await actions.failCard(
           canvasId,
@@ -959,9 +990,11 @@ async function runRepoCardsOnHarness(
         ].join('\n\n'),
       )
     } catch (err) {
+      signal.throwIfAborted()
       await actions.failCard(canvasId, card.id, failureReason(err))
     }
   }
+  signal.throwIfAborted()
   if (!open.size) return
   /* design systems first, so the prompt reads in the order the work goes */
   const ordered = [...open.values()].sort(
@@ -987,8 +1020,10 @@ async function runRepoCardsOnHarness(
       prompt: `Import these ${open.size} cards.\n\n${ordered.map((c) => sections.get(c.id)).join('\n\n---\n\n')}`,
       tools: HARNESS_TOOLS,
       maxTurns: 200,
-      isCanceled: done,
+      isCanceled: () => signal.aborted || done(),
+      signal,
       execute: async (block) => {
+        if (signal.aborted) return reply(block, 'The canvas moved to Trash.', true)
         const input = (block.input ?? {}) as Record<string, unknown>
         const card = open.get(String(input.card_id ?? ''))
         if (!card || card.endedAt || card.failedAt) return reply(block, `No open card ${String(input.card_id)}.`, true)
@@ -1032,6 +1067,7 @@ async function runRepoCardsOnHarness(
   } finally {
     actions.narrateAgent(canvasId, actor, '')
   }
+  signal.throwIfAborted()
   const reason = result.success
     ? 'Your Claude Plan finished its run without delivering this card. Retry when you are ready.'
     : result.fromDoop
