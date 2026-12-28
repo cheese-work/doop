@@ -11,7 +11,7 @@ vi.mock('../server/storage.ts', () => ({
 vi.stubEnv('ICONIFY_API_URL', 'https://icons.test/')
 vi.stubEnv('ICONIFY_API_KEY', 'sesame')
 const { searchIcons } = await import('../server/imageSearch')
-const { hostedIconSvg } = await import('../server/iconProxy')
+const { renderIcon } = await import('../server/iconProxy')
 const { env } = await import('../server/env')
 
 /**
@@ -62,15 +62,16 @@ describe('our own Iconify API', () => {
     expect(asked).toHaveLength(2)
   })
 
-  it('answers a missing icon with nothing', async () => {
+  it('returns 404 for a missing icon', async () => {
     iconify(404, svg)
-    expect(await hostedIconSvg(new URL(`${env.BETTER_AUTH_URL}/icons/iconify/mdi/nothing.svg`))).toBeNull()
+    expect(await renderIcon(new URL(`${env.BETTER_AUTH_URL}/icons/iconify/mdi/nothing.svg`))).toEqual({ status: 404 })
   })
 
   it('serves icon copies, keyed by the public URL so existing copies stay valid', async () => {
     const asked = iconify(200, svg)
-    const copy = await hostedIconSvg(new URL(`${env.BETTER_AUTH_URL}/icons/iconify/mdi/home.svg?color=%23f00`))
-    expect(copy?.toString()).toBe(SVG)
+    const copy = await renderIcon(new URL(`${env.BETTER_AUTH_URL}/icons/iconify/mdi/home.svg?color=%23f00`))
+    expect(copy?.status).toBe(200)
+    expect(copy?.body?.toString()).toBe(SVG)
     expect(asked).toEqual([{ url: 'https://icons.test/mdi/home.svg?color=%23f00', authorization: 'Bearer sesame' }])
     const key = createHash('sha256').update('https://api.iconify.design/mdi/home.svg?color=%23f00').digest('hex')
     expect([...bucket.keys()]).toEqual([`iconify/${key}.svg`])

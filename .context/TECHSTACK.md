@@ -191,8 +191,8 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   like an `/a/` asset (nosniff, open CORS, a script-free CSP on SVG; photos immutable). Hotlinks to
   `api.iconify.design` rendered blank in screenshots on and off, since the hosted renderer fetched
   them itself; the renderer (`loadFrameInto`) also points a frame's existing Iconify and Pexels
-  hotlinks at Doop before loading it; `hostedIconSvg` and `hostedPhoto` read both in-process,
-  since a private `BETTER_AUTH_URL` is refused by `fetchRemote`. Pexels' licence
+  hotlinks at Doop before loading it and serves these image routes in-process for the same instance
+  origins as uploads. Pexels' licence
   allows rehosting; arbitrary hotlinked images are never copied. Every frame write also points
   Iconify hotlinks (slash or colon form) at Doop (`withHostedIcons` in `withCanvasFaces`, and on a
   stream's healed partials) and starts fetching the copies two at a time (`warmHostedIcons`), since
