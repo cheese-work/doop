@@ -60,10 +60,17 @@ export const home = {
   frames: { one: '{count} frame', other: '{count} frames' },
 
   /* delete */
-  deleteTitle: 'Delete “{name}”?',
+  deleteTitle: 'Move “{name}” to Trash?',
   deleteFallbackName: 'canvas',
-  deleteDescription: 'This permanently deletes the canvas and everything in it. This can’t be undone.',
-  deleteConfirm: 'Delete canvas',
+  deleteDescription: 'People lose access until the canvas is restored.',
+  deleteConfirm: 'Move to Trash',
+  purgeTitle: 'Delete “{name}” forever?',
+  purgeDescription: 'This permanently deletes the canvas and everything in it. This can’t be undone.',
+  purgeConfirm: 'Delete forever',
+  trashEmpty: 'Trash is empty.',
+  canvasTrashed: 'Canvas moved to Trash.',
+  trashRetry: 'Couldn’t load Trash. Try again.',
+  trashFailed: 'Couldn’t update Trash.',
 
   /* tile meta */
   claimTitle: 'This canvas predates accounts and is visible to everyone. Claim it to make it yours.',

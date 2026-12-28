@@ -61,10 +61,17 @@ export const home: Catalog['home'] = {
   frames: { one: '{count} frame', other: '{count} frames' },
 
   /* delete */
-  deleteTitle: 'Excluir “{name}”?',
+  deleteTitle: 'Mover “{name}” para a Lixeira?',
   deleteFallbackName: 'canvas',
-  deleteDescription: 'Isso exclui permanentemente o canvas e tudo o que há nele. Não dá para desfazer.',
-  deleteConfirm: 'Excluir canvas',
+  deleteDescription: 'As pessoas perdem o acesso até que o canvas seja restaurado.',
+  deleteConfirm: 'Mover para a Lixeira',
+  purgeTitle: 'Excluir “{name}” para sempre?',
+  purgeDescription: 'Isso exclui permanentemente o canvas e tudo o que há nele. Não dá para desfazer.',
+  purgeConfirm: 'Excluir para sempre',
+  trashEmpty: 'A Lixeira está vazia.',
+  canvasTrashed: 'Canvas movido para a Lixeira.',
+  trashRetry: 'Não foi possível carregar a Lixeira. Tente novamente.',
+  trashFailed: 'Não foi possível atualizar a Lixeira.',
 
   /* tile meta */
   claimTitle: 'Este canvas é anterior às contas e fica visível para todos. Reivindique-o para torná-lo seu.',

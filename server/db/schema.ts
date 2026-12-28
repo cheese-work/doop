@@ -104,6 +104,8 @@ export const canvases = pgTable('canvases', {
   workspaceId: text('workspace_id'),
   /** the Multica project this canvas is bound to; null = unbound */
   projectId: text('project_id'),
+  deletedAt: bigint('deleted_at', { mode: 'number' }),
+  deletedBy: text('deleted_by'),
   createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
 })
