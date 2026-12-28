@@ -788,9 +788,8 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
   /** `caps` is the mount's advertised capabilities (the fixture reads `?caps=`) */
   const mountPath = (caps?: string, extra = '') => (caps ? `${MOUNT_URL}&caps=${caps}${extra}` : `${MOUNT_URL}${extra}`)
 
-  /* For the frame-by-frame layout probes only: they read the mount's canvas in the very animation frame the test page
-     lays it out, which an isolated mount (RC-549) cannot offer. Doop still learns of the canvas from the page's
-     messages alone, so what they measure is what an isolated mount shows. */
+  /* The synchronous layout controls read the canvas in the same render task as the host.
+     The separate isolated test above exercises the message-based crop path. */
   const readableFrames = () =>
     page.evaluate(() => {
       const set = Element.prototype.setAttribute
@@ -947,6 +946,7 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
   it.each([1.5, 3.34, 16])(
     'at %s x the mount draws a crop with the frame as its base, asks for no tile and keeps its page',
     async (zoom) => {
+      await readableFrames()
       await openMount('viewportCrop')
       await new Promise((r) => setTimeout(r, 400))
       const tilesBefore = served.tiles.length
@@ -1377,6 +1377,7 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
      stage window before (both at 6656x4006 came to 53.33 MP). Measured on the mounts' real canvases, every frame. */
   it('RC-249: two cropped mounts stay within 48 MP of canvas while one releases with its draws held', async () => {
     await page.setViewport({ width: 2560, height: 1440, deviceScaleFactor: 2 })
+    await readableFrames()
     const two = (['a', 'b'] as const).map((id, i) => ({
       id,
       canvasId: 'c',
