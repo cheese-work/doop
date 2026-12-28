@@ -24,6 +24,34 @@ async function take(page: Page, name: string) {
 describe.skipIf(!findBrowserPath())('screen stacks', () => {
   const pages = pagePerTest()
   for (const width of [1440, 390]) {
+    it(`reveals the linked frame at ${width}px`, async () => {
+      const page = await pages.open()
+      await page.setViewport({ width, height: 900 })
+      await prepareCanvasPage(page)
+      await showCanvasPage(page, frames, '?frame=ready')
+      await page.waitForFunction(() => window.canvasPageHarness.selectedFrameId() === 'ready')
+      expect(await page.$('[data-screen-nav]')).toBeNull()
+      expect(await page.$('[data-frame-selection]')).not.toBeNull()
+      await page.locator('::-p-aria([name="Screen flow"][role="button"])').click()
+      await page.waitForSelector('[data-screen-nav]')
+      expect(await page.evaluate(() => window.canvasPageHarness.selectedFrameId())).toBeNull()
+    })
+
+    it(`yields to a Layers selection at ${width}px`, async () => {
+      const page = await pages.open()
+      await page.setViewport({ width, height: 900 })
+      await prepareCanvasPage(page)
+      await showCanvasPage(page, frames)
+      await page.waitForSelector('[data-screen-nav]')
+      if (width === 390) {
+        await page.locator('[aria-label="Canvas actions"]').click()
+        await page.locator('::-p-aria([name="Layers"][role="button"])').click()
+      }
+      await page.locator('[data-row-key="ready"]').click()
+      await page.waitForFunction(() => window.canvasPageHarness.selectedFrameId() === 'ready')
+      expect(await page.$('[data-screen-nav]')).toBeNull()
+    })
+
     it(`pulls destination stacks and expands variants without moving frames at ${width}px`, async () => {
       const page = await pages.open()
       await page.setViewport({ width, height: 900 })
@@ -73,8 +101,16 @@ describe.skipIf(!findBrowserPath())('screen stacks', () => {
       await take(page, `expanded-${width}`)
       await page.keyboard.press('Escape')
       expect(await page.$eval(':focus', (node) => node.getAttribute('data-nav-stack'))).toBe('Face swap')
-      await page.click('[data-nav-overview]')
+      await page.focus('::-p-aria([name="Back"][role="button"])')
+      await page.keyboard.press('Enter')
       expect((await ordered()).slice(0, 2)).toEqual(['Home', 'Face swap'])
+      expect(await page.$eval(':focus', (node) => node.getAttribute('data-nav-stack'))).toBe('Face swap')
+      await page.keyboard.press('Enter')
+      await page.keyboard.press('Enter')
+      await page.focus('[data-nav-overview]')
+      await page.keyboard.press('Enter')
+      expect((await ordered()).slice(0, 2)).toEqual(['Home', 'Face swap'])
+      expect(await page.$eval(':focus', (node) => node.getAttribute('data-nav-stack'))).toBe('Face swap')
       expect(await page.evaluate(() => window.canvasPageHarness.frames())).toEqual(saved)
     })
   }

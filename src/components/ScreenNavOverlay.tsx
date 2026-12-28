@@ -21,32 +21,36 @@ export function ScreenNavOverlay() {
   return stacks.length > 0 && <ScreenFlow key={`${canvas?.id}:${pageId}`} stacks={stacks} />
 }
 
+type FlowView = { level: 'overview' | 'pulled' | 'expanded'; stack?: string }
+
 function ScreenFlow({ stacks }: { stacks: ReturnType<typeof screenStacks> }) {
   const paper = usePaper()
-  const [shown, setShown] = useState(() => useStore.getState().selectedIds.length === 0)
-  const [selected, setSelected] = useState<string>()
-  const [expanded, setExpanded] = useState(false)
+  const hasSelection = useStore((state) => state.selectedIds.length > 0)
+  const [shown, setShown] = useState(true)
+  const [view, setView] = useState<FlowView>({ level: 'overview' })
+  // A frame link or a Layers pick takes the user to the canvas. Deselecting stays there.
+  if (hasSelection && shown) setShown(false)
+
   const backButton = useRef<HTMLButtonElement>(null)
   const selectedButton = useRef<HTMLButtonElement>(null)
   const scrollArea = useRef<HTMLDivElement>(null)
-  const active = stacks.find((stack) => stack.name === selected)
-  const variants = expanded ? active?.variants : undefined
+  const active = view.level === 'overview' ? undefined : stacks.find((stack) => stack.name === view.stack)
+  const variants = view.level === 'expanded' ? active?.variants : undefined
 
   useLayoutEffect(() => {
-    if (!active?.name) return
+    if (!view.stack) return
     if (scrollArea.current) scrollArea.current.scrollTop = 0
-    if (expanded) backButton.current?.focus()
+    if (variants) backButton.current?.focus()
     else selectedButton.current?.focus()
-  }, [active?.name, expanded])
+  }, [view, variants])
 
   function overview() {
-    setSelected(undefined)
-    setExpanded(false)
+    setView({ level: 'overview', stack: view.stack })
     if (scrollArea.current) scrollArea.current.scrollTop = 0
   }
 
   function back() {
-    if (expanded) setExpanded(false)
+    if (variants) setView({ level: 'pulled', stack: view.stack })
     else overview()
   }
 
@@ -63,7 +67,11 @@ function ScreenFlow({ stacks }: { stacks: ReturnType<typeof screenStacks> }) {
       <Pressable
         layout="inline"
         className={cn(control, clearance, 'absolute z-[8] mt-2 mr-3 bg-surface shadow-ring')}
-        onClick={() => setShown(true)}
+        onClick={() => {
+          useStore.getState().select(null)
+          setView({ level: 'overview' })
+          setShown(true)
+        }}
       >
         Screen flow
       </Pressable>
@@ -138,7 +146,7 @@ function ScreenFlow({ stacks }: { stacks: ReturnType<typeof screenStacks> }) {
               return (
                 <Pressable
                   key={name}
-                  ref={current ? selectedButton : undefined}
+                  ref={name === view.stack ? selectedButton : undefined}
                   aria-pressed={current}
                   className={cn(
                     'min-h-11 min-w-0 self-start rounded-card p-2 hover:bg-paper-deep',
@@ -146,10 +154,7 @@ function ScreenFlow({ stacks }: { stacks: ReturnType<typeof screenStacks> }) {
                     near &&
                       'bg-paper-deep motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-safe:duration-300',
                   )}
-                  onClick={() => {
-                    setExpanded(current)
-                    setSelected(name)
-                  }}
+                  onClick={() => setView({ level: current ? 'expanded' : 'pulled', stack: name })}
                   data-nav-stack={name}
                 >
                   <span className={cn(picture, variants.length > 1 && 'shadow-[3px_4px_0_var(--paper-deep)]')}>
