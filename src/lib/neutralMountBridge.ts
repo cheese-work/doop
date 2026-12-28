@@ -1478,7 +1478,7 @@ const asCrop = (value: unknown): MountViewportCrop | null | undefined => {
 
 function onPageMessage(frameId: string, source: Window, data: MountPageMessage) {
   const state = data.type === 'page:state' ? readPageState(data) : null
-  if (!state) return
+  if (!state || watchedCanvas(source as WatchedWindow) !== undefined) return
   pageStates.set(source, state)
   const h = handovers.get(frameId)
   const drawn = asCrop(state.received)
@@ -1514,9 +1514,17 @@ export function computeCanvasScaleCompensation(
 ): { x: number; y: number; canvas: MountPageCanvas | null; bufW: number; bufH: number } {
   const none = { x: 1, y: 1, canvas: null, bufW: 0, bufH: 0 }
   try {
-    /* an isolated page reports its canvas; only a same-origin one can be read */
-    const page = win ? pageStates.get(win) : undefined
-    const canvas = page ? page.canvas : cached?.isConnected ? cached : findMountCanvas(win?.document)
+    /* Match the bitmap in this render task when its document can be read. */
+    let page: PageState | undefined
+    let canvas: MountPageCanvas | null = null
+    try {
+      const doc = win?.document
+      if (doc) canvas = cached?.isConnected ? cached : findMountCanvas(doc)
+      else page = win && pageStates.get(win)
+    } catch {
+      page = win && pageStates.get(win)
+    }
+    if (page) canvas = page.canvas
     if (!win || !canvas || canvas.width <= 0 || canvas.height <= 0) return { ...none, canvas: canvas ?? null }
     const ratio = page ? page.dpr : win.devicePixelRatio
     const dpr = typeof ratio === 'number' && ratio > 0 ? ratio : 1
@@ -1584,7 +1592,6 @@ function watchedCanvas(win: WatchedWindow | undefined): HTMLCanvasElement | null
 function watchMountFrames(frameId: string): boolean {
   const win = windows.get(frameId) as WatchedWindow | undefined
   if (!win) return false
-  if (pageStates.has(win)) return true
   try {
     const known = win[WATCH]
     if (known) {
@@ -1612,10 +1619,11 @@ function watchMountFrames(frameId: string): boolean {
         }
       })
     win[WATCH] = entry
+    pageStates.delete(win)
     observeMountCanvas(win, entry)
     return true
   } catch {
-    return false
+    return pageStates.has(win)
   }
 }
 
