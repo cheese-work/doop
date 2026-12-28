@@ -1,11 +1,10 @@
-import { installLoadPerformance, sendPerformance } from './canvasPerformance'
 import { loadBuildInfo } from './buildInfo'
 import { currentPageCanvas } from './pages'
 import { useStore } from './store'
 
 /* RC-318: how smooth zoom in, zoom out and pan are, per build, zoom band and visible/live screen count, read
-   locally. On by default: `doopGesturePerf.enable()` in the console turns it on for this browser (localStorage),
-   `.print()` shows the table, `.reset()` clears it, `.disable()` stops collecting. Bounded numeric summaries go to the same-origin performance endpoint; no
+   locally. Off by default: `doopGesturePerf.enable()` in the console turns it on for this browser (localStorage),
+   `.print()` shows the table, `.reset()` clears it, `.disable()` stops collecting. Nothing is sent anywhere and no
    frame id, name or content is kept: a row holds a build label, a gesture kind, a band and counts. While no gesture
    runs nothing is scheduled; during one, each animation frame adds one interval to a fixed-size histogram. */
 
@@ -53,7 +52,6 @@ export type GestureSummary = Omit<Row, 'hist'> & { p50Ms: number; p95Ms: number;
 export interface GesturePerfDeps {
   build: () => string
   counts: () => { visible: number; live: number }
-  report?: (kind: GestureKind, rows: Record<string, number>) => void
   raf: (cb: (now: number) => void) => unknown
 }
 
@@ -80,11 +78,8 @@ export function createGesturePerf(deps: GesturePerfDeps) {
     lastFrame: number | null
     touched: Set<Row>
     overflowed: boolean
-    sample: { frames: number; durationMs: number; stalls: number }
   } | null = null
   const end = () => {
-    if (active?.sample.frames)
-      deps.report?.(active.kind, { ...active.sample, visible: active.visible, live: active.live })
     if (active?.overflowed) overflow++
     active = null
   }
@@ -109,9 +104,6 @@ export function createGesturePerf(deps: GesturePerfDeps) {
     if (!a) return
     if (a.lastFrame !== null) {
       const ms = now - a.lastFrame
-      a.sample.frames++
-      a.sample.durationMs += ms
-      if (ms > STALL_MS) a.sample.stalls++
       const r = row(a.zoom)
       if (!r) a.overflowed = true
       else {
@@ -142,13 +134,7 @@ export function createGesturePerf(deps: GesturePerfDeps) {
       if (active) Object.assign(active, { lastChange: now, zoom: next.zoom })
       else {
         const start = { kind, build: deps.build(), ...deps.counts(), zoom: next.zoom, lastChange: now }
-        active = {
-          ...start,
-          lastFrame: null,
-          touched: new Set(),
-          overflowed: false,
-          sample: { frames: 0, durationMs: 0, stalls: 0 },
-        }
+        active = { ...start, lastFrame: null, touched: new Set(), overflowed: false }
         schedule()
       }
     },
@@ -202,10 +188,10 @@ declare global {
   }
 }
 
+/** Puts the console controls on `window` and, when this browser turned collection on, collects for `stage`. */
 export function installGesturePerf(stage: HTMLElement): () => void {
   let build = 'unknown'
   const perf = createGesturePerf({
-    report: sendPerformance,
     build: () => build,
     raf: (cb) => requestAnimationFrame(cb),
     counts: () => {
@@ -226,14 +212,12 @@ export function installGesturePerf(stage: HTMLElement): () => void {
   const start = () => {
     if (stop) return
     void loadBuildInfo().then((info) => (build = info?.label ?? 'unknown'))
-    const stopLoad = installLoadPerformance(stage)
     const unsub = useStore.subscribe((s, prev) => {
       if (s.viewport !== prev.viewport && !document.hidden) perf.view(prev.viewport, s.viewport, performance.now())
     })
     document.addEventListener('visibilitychange', onVisibility)
     stop = () => {
       unsub()
-      stopLoad()
       document.removeEventListener('visibilitychange', onVisibility)
       perf.hidden()
       stop = null
@@ -245,7 +229,7 @@ export function installGesturePerf(stage: HTMLElement): () => void {
       start()
     },
     disable() {
-      localStorage.setItem(ENABLED_KEY, '0')
+      localStorage.removeItem(ENABLED_KEY)
       stop?.()
     },
     reset: () => perf.reset(),
@@ -256,7 +240,7 @@ export function installGesturePerf(stage: HTMLElement): () => void {
       console.table(s.rows)
     },
   }
-  if (localStorage.getItem(ENABLED_KEY) !== '0' && navigator.doNotTrack !== '1') start()
+  if (localStorage.getItem(ENABLED_KEY) === '1') start()
   return () => {
     stop?.()
     delete window.doopGesturePerf

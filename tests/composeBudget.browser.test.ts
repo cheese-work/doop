@@ -4,13 +4,13 @@ import { findBrowserPath } from '../server/screenshot.ts'
 import { assertPictureBudget, measurePictures } from '../scripts/perf/measure-compose-pictures.ts'
 describe.skipIf(!findBrowserPath())('RC-898 picture budget at default zoom', () => {
   const pages = pagePerTest()
-  it('rejects a text-filled loading canvas when boot never finishes', async () => {
+  it('rejects a pictureless canvas with a loading banner when boot never finishes', async () => {
     const page = await pages.open()
     const got = await measurePictures(page, new URL(fixtureUrl('mountPicture.html')).origin, false, {
       hung: true,
       deadlineMs: 2500,
     })
-    expect(got.loading).toBeGreaterThan(0)
+    expect(got.progress).toContain('0/44 previews available')
     expect(got.grey).toBe(44)
     expect(got.telemetry.some((s) => s.kind === 'load' && s.rows.grey === 44)).toBe(true)
     expect(() => assertPictureBudget(got, false)).toThrow('pictureless screens')

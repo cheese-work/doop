@@ -8,7 +8,7 @@ import { emptyMountState } from '../src/lib/neutralMountBridge'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const { useStore } = await import('../src/lib/store')
-const { FrameView } = await import('../src/components/FrameView')
+const { FrameView, MountPictureProgress } = await import('../src/components/FrameView')
 const { TooltipProvider } = await import('../src/components/ui/tooltip')
 const { wokenMounts } = await import('../src/lib/mountWake')
 const { markMountMissing, mountMissing, setMountSnapshot, clearMountSnapshots } =
@@ -43,6 +43,7 @@ const render = (mounted: boolean) =>
   act(() =>
     root.render(
       <TooltipProvider>
+        <MountPictureProgress frames={FRAMES} readOnly={false} />
         {FRAMES.map((frame) => (
           <FrameView key={frame.id} frame={frame} layoutZoom={1} mounted={mounted} />
         ))}
@@ -171,9 +172,20 @@ describe('RC-631 a resting pointer boots the mount under it', () => {
 describe('RC-898 review regressions', () => {
   it('updates the page counter as another screen gains its picture without a store update', () => {
     render(false)
-    expect(surface('b').querySelector('[data-testid="mount-loading"]')?.textContent).toContain('0/2')
-    act(() => setMountSnapshot('a', 'data:image/png;base64,AA=='))
-    expect(surface('b').querySelector('[data-testid="mount-loading"]')?.textContent).toContain('1/2')
+    const banner = () => container.querySelector('output')?.textContent
+    expect(banner()).toContain('0/2')
+    act(() => setMountSnapshot('a', 'data:image/png;base64,AA==', undefined, undefined, undefined, true))
+    expect(banner()).toContain('1/2 previews available (1 stale)')
+    expect(surface('a').querySelector('[data-mount-preview-word]')?.textContent).toBe('Stale')
+    expect(surface('b').textContent).toContain('Queued')
+    act(() => useStore.setState({ viewport: { x: 0, y: 0, zoom: 47 / FRAMES[0]!.width } }))
+    expect(container.querySelectorAll('[data-mount-preview-word]')).toHaveLength(0)
+    expect(banner()).toContain('1/2')
+    act(() => useStore.setState({ viewport: { x: 0, y: 0, zoom: 48 / FRAMES[0]!.width } }))
+    expect(surface('a').textContent).toContain('Stale')
+    act(() => setMountSnapshot('a', 'data:image/png;base64,AQ=='))
+    expect(banner()).toContain('1/2 previews available.')
+    expect(surface('a').querySelector('[data-mount-preview-word]')).toBeNull()
   })
 
   it('allows a current static preview to replace an old browser picture', async () => {

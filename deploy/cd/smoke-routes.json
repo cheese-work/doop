@@ -1200,21 +1200,6 @@
       "noWrite": "the canvas page shell is read-only; there is nothing to write"
     },
     {
-      "group": "/api/performance",
-      "calls": [
-        {
-          "kind": "contract",
-          "method": "POST",
-          "path": "/api/performance",
-          "auth": false,
-          "body": {},
-          "expect": [401],
-          "contract": "Anonymous performance writes must be refused at the session gate."
-        }
-      ],
-      "noWrite": "The smoke session is not allowed to write anonymous performance samples."
-    },
-    {
       "group": "/canvas-view",
       "calls": [
         {
