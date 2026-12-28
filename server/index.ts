@@ -1139,6 +1139,8 @@ app.put<{ token: string; name?: string }>(['/u/:token', '/u/:token/:name'], asyn
   }
 })
 
+/* The asset request has a scoped ticket of its own, even when a canvas-view cookie is present. */
+app.use('/api/mount-files', mountSandbox, mountFiles)
 mountCanvasView(app)
 
 /* better-auth handles /api/auth/* — mounted before express.json (it reads
@@ -1339,9 +1341,7 @@ app.get('/api/service/design-attestations/:id', async (req, res) => {
   if (!view) return res.status(404).json({ error: 'attestation not found' })
   res.json(view)
 })
-/* RC-549: a mounted page holds a path ticket, not a session, so its files are served before the gate */
-app.use(['/api/mounts', '/api/mount-files'], mountSandbox)
-app.use('/api/mount-files', mountFiles)
+app.use('/api/mounts', mountSandbox)
 /* RC-503: the screen builder takes jobs and reports how they ended with its own key, which opens nothing else.
    Before the session gate; off or without a key, the routes do not exist. */
 app.use('/api/service/screen-builds', (req, res, next) => {
