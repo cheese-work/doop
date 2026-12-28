@@ -851,6 +851,33 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
       expect(await page.$$('[data-proto-anchor-preview]')).toHaveLength(1)
     })
 
+    /* a move renders after its event, so a quick release can arrive first */
+    it('keeps a drag released before the last move has rendered', async () => {
+      await page.evaluate(() => (window as unknown as Fixture).mountStage(true))
+      await page.waitForSelector('iframe[data-doop-frame]')
+      await page.evaluate(() => (window as unknown as Fixture).pickElement({ frameId: 'home', selector: '#drop' }))
+      await page.waitForSelector('[data-proto-anchor-preview="dropmenu"]')
+      const at = await box('[data-proto-anchor-preview="dropmenu"]')
+      const zoom = at.width / 160
+      await page.mouse.move(at.left + 20, at.top + 20)
+      await page.mouse.down()
+      /* move and release in one task, as a busy machine delivers them */
+      await page.$eval(
+        '[data-proto-anchor-preview="dropmenu"]',
+        (el, x, y) => {
+          const init = { bubbles: true, pointerId: 1, button: 0, clientX: x, clientY: y }
+          el.dispatchEvent(new PointerEvent('pointermove', init))
+          el.dispatchEvent(new PointerEvent('pointerup', init))
+        },
+        at.left + 20 + 30 * zoom,
+        at.top + 20 + 10 * zoom,
+      )
+      await page.mouse.up()
+      await page.waitForFunction(() =>
+        (document.querySelector('[data-proto-anchor-preview="dropmenu"]')?.textContent ?? '').includes('30, 74'),
+      )
+    })
+
     it('opens an overlay with no settings centred over a scrim that closes it, as before', async () => {
       const home = await screen('home')
       await clickUntil(home, '#modal', async () => !!(await page.$('[data-proto-overlay="dropmenu"]')))

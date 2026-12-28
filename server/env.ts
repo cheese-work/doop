@@ -280,6 +280,8 @@ const schema = {
      viewer) is solved. The key is what the builder on another machine presents to take jobs and report them */
   DOOP_SCREEN_BUILDS: bool({ default: false }),
   DOOP_BUILD_POLLER_KEY: secret(32)({ default: undefined }),
+  /* how often GitHub is asked for new commits on branches people asked to build (RC-647) */
+  DOOP_BUILD_WATCH_MS: positiveInt({ default: 60_000 }),
   DOOP_CUSTOM_PROVIDER_PRIVATE_HOSTS: bool({ default: false }),
 
   /* ------------------------------------------------ image generation */
@@ -313,8 +315,8 @@ const schema = {
   /* the same bound for POST /api/mounts/compile-check, where a Gradle compile can stay silent for over a minute;
      MCP `verify_mount_compile` waits this long for its verdict */
   MOUNT_COMPILE_TIMEOUT_MS: int(1)({ default: 90_000 }),
-  /* the upstream's bearer token for POST /compile-check (its MOUNT_COMPILE_TOKEN): sent by MCP `verify_mount_compile`
-     and injected by the mount proxy on that route only. A secret: never logged, never forwarded to the browser */
+  /* the upstream's bearer token for POST /compile-check and /format (its MOUNT_COMPILE_TOKEN): sent by the MCP tools
+     `verify_mount_compile` and `format_mount_code` and injected by the mount proxy on those routes only. A secret: never logged, never forwarded to the browser */
   MOUNT_COMPILE_TOKEN: trimmed({ default: undefined }),
   /* CHE-12866: extra MCP tool names (comma-separated) the compile gate is also registered under, set by the deployment
      that exposes it to an integration's skills; none by default, so the repo carries no integration-specific name */
@@ -387,6 +389,7 @@ const schema = {
   DOOP_MCP_REQUIRE_FENCE: bool({ default: false }),
 
   /* ---------------------------------------------------- rate limits */
+  CANVAS_VIEW_ORIGIN: origin({ default: undefined }),
   MCP_UPLOADS_PER_MIN: perMinute({ default: 15 }),
   MCP_SEARCHES_PER_MIN: perMinute({ default: 12 }),
   MCP_GENERATIONS_PER_MIN: perMinute({ default: 6 }),

@@ -32,7 +32,7 @@ function decode(value: string): string {
 }
 
 /** What a frame mounts, or mounted before its screen went missing; null for any other frame. */
-function mountRef(html: string): MountRef | null {
+export function mountRef(html: string): MountRef | null {
   const live = detectMountUrl(html)
   const url = live ?? new RegExp(`<meta name="${MISSING_META}" content="([^"]*)">`).exec(html)?.[1]
   const [, app, branch, query = ''] = MOUNT_URL.exec(url ?? '') ?? []
@@ -42,7 +42,7 @@ function mountRef(html: string): MountRef | null {
 }
 
 /** `Sa004Home` and `Home` are one screen of `sa004`. */
-function screenKey(screen: string, app: string): string {
+export function screenKey(screen: string, app: string): string {
   /* a separator between two digits stays: `Price-1.5` is not `Price-15`. Letters of any script stay too */
   const flat = (s: string) => s.toLowerCase().replace(/(?<!\d)[\s._-]+|[\s._-]+(?!\d)/g, '')
   const name = flat(screen)

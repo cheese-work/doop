@@ -31,7 +31,8 @@ export const GUIDE_TOPIC_SUMMARIES: Record<GuideTopic, string> = {
   redesigns: 'redesigning an existing site or page: import, audit, two directions',
   'comments-and-agents': "comment threads, and the built-in Doop Agent's roles",
   export: 'images and PDF of a frame or one element',
-  'imported-frames': 'frames imported from a GitHub repo or synced from a live app',
+  'imported-frames':
+    'frames imported from a GitHub repo, synced from a live app, or mounting a built app screen (Compose)',
 }
 
 /** The check a frame-writing tool's description asks for, at the moment the HTML is written:
@@ -592,8 +593,9 @@ them; the rest is open to you. get_guide({ topic: "comments-and-agents" }) has b
 
 ## Exports
 
-Every frame result carries image_url, a public render of its current HTML. export_frame
-gives PNG, JPG or PDF, export_layer one element (get_guide export).
+Every frame result carries image_url, a render of its current HTML. Open it in a browser;
+instances behind Access require Access sign-in. Scripts request the same path on the Doop host
+you connected to. export_frame gives PNG, JPG or PDF, export_layer one element (get_guide export).
 
 ## Multiplayer etiquette
 
@@ -818,11 +820,14 @@ resolve it; task feedback is separate (get_feedback).
 `,
   export: `# Exporting frames (images, PDF)
 
-Every frame response includes an image_url — a public, hotlinkable render of the frame's
+Every frame response includes an image_url — a render of the frame's
 CURRENT html (/i/<frameId>.png?scale=2; use .jpg?quality=90 for JPEG, append &download
 for an attachment). The export_frame tool returns the same URLs on demand. Use it when a human asks to publish a design elsewhere: download the
 image and upload it wherever they need (a CMS media library, a social post, an og:image).
-The URL re-renders on change, so an embedded link stays current as the frame iterates.
+Open the URLs in a browser; instances behind Access require Access sign-in.
+To download from a script, request the same path on the Doop host you connected to.
+The URL re-renders when the frame changes. To publish elsewhere, upload the downloaded bytes
+to the target platform.
 For print, a client handoff or a deck, export_frame with format "pdf" returns the PDF file itself
 (an embedded application/pdf resource, not a URL): vector, text selectable, one page per frame
 at the frame's own size. Pass frame_ids to bind several frames of one canvas into one multi-page
@@ -859,6 +864,27 @@ captured it remembers that and stops sending that screen, reloads included. To c
 again, delete the frame, then on that page in the app run window.doopSync.capture() in the
 browser console (a plain revisit sends nothing). Content marked data-doop-mask arrives
 masked and data-doop-sync-ignore never arrives. Design changes in a separate frame.
+
+## Mounted app screens (Compose)
+
+A frame whose HTML holds only a mount marker (/api/mounts/apps/<app>/<folder>/?screen=…)
+shows a screen of a built app, such as a Compose Wasm build. The frame's HTML is not the
+screen's code.
+
+- **Where the source is:** get_frame answers source with repository, branch, commit,
+  screen, file and line; get_canvas lists a source per app and branch on each page.
+  unknown means it could not be established: do not work it out from the folder name.
+  An unknown repository usually means no canvas of this account is connected to it.
+- **How to change it:** check out that repository at that branch, edit the code of the
+  screen (file and line when given, else search for the screen's name), commit and push.
+  When branchExists is false, find where that work went (its pull request or the default
+  branch) before editing.
+- **How to see the change:** the frame shows the published build, so it changes once the
+  branch has been built and published again. commit and builtAt say which build you see;
+  commitsNotInBuild above 0 means the branch has moved past it.
+- **An HTML copy is not a change to the screen.** set_frame_html or a redrawn frame
+  replaces the mount with a mock-up and leaves the app as it was.
+  A frame named after a mounted screen on the same page is warned as such when written.
 `,
 }
 

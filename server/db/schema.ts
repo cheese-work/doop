@@ -525,12 +525,19 @@ export const githubConnections = pgTable(
     createdBy: text('created_by').notNull(),
     createdAt: bigint('created_at', { mode: 'number' }).notNull(),
     lastSyncedAt: bigint('last_synced_at', { mode: 'number' }),
+    /** the branch a person last asked to build a screen of: its new commits are built without asking (RC-647) */
+    buildBranch: text('build_branch'),
+    /** that branch's commit whose build ended, so a restart does not build it again */
+    buildSha: text('build_sha'),
   },
   (t) => [index('github_connections_canvas_idx').on(t.canvasId)],
 )
 
 /** One person's remembered GitHub sign-in (server/githubLogin.ts). */
 export const githubLogins = pgTable('github_logins', {
+  revision: text('revision')
+    .notNull()
+    .default(sql`gen_random_uuid()::text`),
   userId: text('user_id').primaryKey(),
   accessToken: sealedText('access_token').notNull(),
   refreshToken: sealedText('refresh_token'),

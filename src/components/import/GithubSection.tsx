@@ -54,7 +54,7 @@ export function GithubSection({
     api
       .resumeGithub(canvasId)
       .then((r) => {
-        setRemembered(!!r.pass)
+        setRemembered(r.remembered)
         setPass(r.pass ?? installPass)
       })
       .catch(() => setPass(installPass))
@@ -80,10 +80,18 @@ export function GithubSection({
   /* swap the pass for the repo list */
   useEffect(() => {
     if (!pass) return
+    let current = true
     api
       .listInstallationRepos(canvasId, pass)
-      .then(setAccounts)
-      .catch((e) => failed(e, translate('canvas.errListRepos')))
+      .then((result) => {
+        if (current) setAccounts(result)
+      })
+      .catch((e) => {
+        if (current) failed(e, translate('canvas.errListRepos'))
+      })
+    return () => {
+      current = false
+    }
   }, [canvasId, pass])
 
   function forgetGithub() {
@@ -250,8 +258,18 @@ export function GithubSection({
             busy={!!busy}
             onConnect={connectInstalledRepo}
             onRefresh={startInstall}
-            onForget={remembered ? forgetGithub : undefined}
           />
+        )}
+        {remembered && (
+          <Button
+            variant="bare"
+            size="inline"
+            className="self-start text-ink-faint"
+            disabled={!!busy}
+            onClick={forgetGithub}
+          >
+            {t('canvas.disconnectGithub')}
+          </Button>
         )}
         {appEnabled && !accounts && (
           <Button variant="primary" className="justify-center self-start" disabled={!!busy} onClick={startInstall}>

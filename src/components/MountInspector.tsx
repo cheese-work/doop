@@ -10,10 +10,12 @@ import {
   type ReactNode,
 } from 'react'
 import { mountDraftKey, mountSourceKey, useMountDrafts } from '../lib/mountDrafts'
-import { cancelSourceApply } from '../lib/mountLiveApply'
+import { useFormattedSource } from '../lib/mountFormat'
+import { cancelSourceApply, leaveSourceEditor } from '../lib/mountLiveApply'
 import { restoreMountInspectorScroll, saveMountInspectorScroll, syncCodeScroll } from '../lib/mountInspectorView'
 import {
   applyMountSource,
+  discardMountSource,
   holdMountSource,
   queueMountSource,
   findMountNode,
@@ -43,7 +45,7 @@ import {
   shortFieldLabel,
 } from '../lib/mountInspectorLayout'
 import { cn } from '@/lib/utils'
-import { MAX_HIGHLIGHT_CHARS, isKotlinLanguage, tokenizeKotlin } from '../lib/codeSyntax'
+import { MAX_HIGHLIGHT_CHARS, isKotlinLanguage, tokenizeKotlin } from '../../shared/kotlinSyntax'
 import { LayerKindIcon } from './LayerKindIcon'
 import { MountComponentDrillIn } from './MountComponents'
 import { MountStackRow } from './MountStackRow'
@@ -496,7 +498,8 @@ function syncCodeLayers(
 
 /** The mounted file, with synced line numbers, active line highlight, syntax coloring, and collapsible applied diff preview. */
 export function MountSourceEditor({ frameId }: { frameId: string }) {
-  const source = useStore((s) => s.mountFrames[frameId]?.source ?? null)
+  const file = useStore((s) => s.mountFrames[frameId]?.source ?? null)
+  const source = useFormattedSource(frameId, file)
   const selectedId = useStore((s) => s.mountFrames[frameId]?.selectedId ?? null)
   const selectedName = useStore((s) => s.mountFrames[frameId]?.selectedNode?.name ?? null)
   const status = useStore((s) => s.mountFrames[frameId]?.sourceStatus ?? 'idle')
@@ -554,7 +557,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
   }, [line, source?.filePath])
 
   /* another file or frame: nothing typed in the one left behind is sent later by itself */
-  useEffect(() => () => cancelSourceApply(frameId), [frameId, source?.filePath])
+  useEffect(() => () => leaveSourceEditor(frameId), [frameId, source?.filePath])
 
   /* a syntax layer that mounts after a scroll starts where the textarea already is */
   useEffect(() => {
@@ -679,7 +682,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
             readOnly={locked}
             value={shown}
             onChange={(e) => {
-              useMountDrafts.getState().setSourceDraft(frameId, source.filePath, e.target.value)
+              useMountDrafts.getState().setSourceDraft(frameId, source.filePath, e.target.value, source)
               setConfirmReset(null)
               syncCursor(e.currentTarget)
               if (!composing.current) queueMountSource(frameId)
@@ -698,7 +701,7 @@ export function MountSourceEditor({ frameId }: { frameId: string }) {
             onKeyDown={(e) => {
               if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
                 e.stopPropagation()
-                useMountDrafts.getState().clearSourceDraft(frameId, source.filePath)
+                discardMountSource(frameId)
               }
             }}
             onScroll={(e) =>

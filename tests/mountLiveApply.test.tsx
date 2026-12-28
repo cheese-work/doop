@@ -58,17 +58,22 @@ describe('live apply of a mounted file', () => {
         message: 'line 1: a value is missing here',
       }),
     )
-  const render = async (over: Record<string, unknown> = {}) => {
-    useStore.setState({
-      mountFrames: { f1: { ...emptyMountState('https://x.test'), ready: true, source: file(over) } },
-    })
-    await act(async () =>
+  const openEditor = () =>
+    act(async () =>
       root.render(
         <TooltipProvider>
           <MountSourceEditor frameId="f1" />
         </TooltipProvider>,
       ),
     )
+  const closeEditor = () => act(async () => root.render(null))
+  const open = (over: Record<string, unknown> = {}) =>
+    act(async () => applyMountMessage('f1', { type: 'mount:source', ...file(over) }))
+  const render = async (over: Record<string, unknown> = {}) => {
+    useStore.setState({
+      mountFrames: { f1: { ...emptyMountState('https://x.test'), ready: true, source: file(over) } },
+    })
+    await openEditor()
   }
 
   beforeEach(() => {
@@ -191,6 +196,277 @@ describe('live apply of a mounted file', () => {
     expect(draft()).toBe('v2')
   })
 
+  const escape = () =>
+    act(async () => void area().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+
+  it('Esc with a send out does not bring the text back, and puts the mount back to the text before it', async () => {
+    await render()
+    await type('v1')
+    await wait(150)
+    await type('v12')
+    await escape()
+    expect(area().value).toBe('v0')
+    await wait(500)
+    await applied('h1')
+    expect(area().value).toBe('v0')
+    expect(sent().at(-1)).toMatchObject({ content: 'v0', baseSha256: 'h1' })
+    await applied('h2')
+    expect(sent()).toHaveLength(2)
+    expect(area().value).toBe('v0')
+    expect(draft()).toBeUndefined()
+    expect(status()).toBe('Applied')
+  })
+
+  it('a second Esc before the restore goes out does not bring the text back', async () => {
+    await render()
+    await type('v1')
+    await wait(150)
+    await escape()
+    await applied('h1')
+    await escape()
+    await wait(150)
+    expect(area().value).toBe('v0')
+    expect(sent().at(-1)).toMatchObject({ content: 'v0', baseSha256: 'h1' })
+    await applied('h2')
+    expect(draft()).toBeUndefined()
+    expect(area().value).toBe('v0')
+  })
+
+  it('a second Esc while the restore is out sends nothing more', async () => {
+    await render()
+    await type('v1')
+    await wait(150)
+    await escape()
+    await applied('h1')
+    await wait(150)
+    await escape()
+    await applied('h2')
+    await wait(2000)
+    expect(sent()).toHaveLength(2)
+    expect(draft()).toBeUndefined()
+    expect(area().value).toBe('v0')
+  })
+
+  it('Esc on text typed over a waiting restore goes back to the same text', async () => {
+    await render()
+    await type('v1')
+    await wait(150)
+    await escape()
+    await applied('h1')
+    await type('v2')
+    await wait(150)
+    await escape()
+    expect(area().value).toBe('v0')
+    await applied('h2')
+    await wait(150)
+    expect(sent().at(-1)).toMatchObject({ content: 'v0', baseSha256: 'h2' })
+    await applied('h3')
+
+    /* confirmed: a later edit is discarded to the text before that edit */
+    await type('v4')
+    await wait(150)
+    await applied('h4')
+    await type('v5')
+    await escape()
+    await wait(2000)
+    expect(area().value).toBe('v4')
+    expect(sent()).toHaveLength(4)
+  })
+
+  it('when the mount refuses the restore, Esc shows what the mount runs', async () => {
+    await render()
+    await type('v1')
+    await wait(150)
+    await escape()
+    await applied('h1')
+    await wait(150)
+    await refuse()
+    expect(draft()).toBe('v0')
+    await escape()
+    await wait(2000)
+    expect(area().value).toBe('v1')
+    expect(sent()).toHaveLength(2)
+  })
+
+  it('a reload while an Esc waits leaves nothing unsent', async () => {
+    await render()
+    await type('v1')
+    await wait(150)
+    await escape()
+    await act(async () => resetMountForReload('f1'))
+    await wait(2000)
+    expect(sent()).toHaveLength(1)
+    expect(draft()).toBeUndefined()
+  })
+
+  it('closing the editor after Esc still puts the mount back', async () => {
+    await render()
+    await type('v1')
+    await wait(150)
+    await escape()
+    await act(async () => root.render(null))
+    await wait(500)
+    await applied('h1')
+    expect(sent().at(-1)).toMatchObject({ content: 'v0', baseSha256: 'h1' })
+    await applied('h2')
+    expect(draft()).toBeUndefined()
+  })
+
+  it('closing the editor on plain unsent text sends nothing', async () => {
+    await render()
+    await type('v1')
+    await act(async () => root.render(null))
+    await wait(2000)
+    expect(sent()).toHaveLength(0)
+    expect(draft()).toBe('v1')
+  })
+
+  it('Esc with a send out that is then refused leaves clean source and no error', async () => {
+    await render()
+    await type('v =')
+    await wait(150)
+    await escape()
+    await refuse()
+    await wait(2000)
+    expect(sent()).toHaveLength(1)
+    expect(area().value).toBe('v0')
+    expect(draft()).toBeUndefined()
+    expect(status()).not.toContain('missing')
+  })
+
+  it.each([
+    ['another', 'h0'],
+    ['an unknown', undefined],
+  ])('a draft typed on %s digest is not sent by the next key, only by Apply', async (_, typedOn) => {
+    useMountDrafts
+      .getState()
+      .setSourceDraft('f1', 'a.kt', 'old draft', typedOn ? { content: 'v0', sha256: typedOn } : undefined)
+    await render({ content: 'new build', sha256: 'h9' })
+    await type('old draft!')
+    await wait(2000)
+    expect(sent()).toHaveLength(0)
+    await act(async () => q('mount-source-apply')!.click())
+    expect(sent()).toMatchObject([{ content: 'old draft!', baseSha256: 'h9' }])
+    /* applied on purpose: typing goes live again */
+    await type('old draft!?')
+    await applied('h10')
+    await wait(150)
+    expect(sent().at(-1)).toMatchObject({ content: 'old draft!?', baseSha256: 'h10' })
+  })
+
+  it('a refusal whose text was discarded before the pause ended is not shown', async () => {
+    await render()
+    await type('v =')
+    await wait(150)
+    await refuse()
+    await escape()
+    await wait(800)
+    expect(status()).not.toContain('missing')
+  })
+
+  it('keeps only the last few refused texts', async () => {
+    await render()
+    for (let i = 0; i < 6; i++) {
+      await type(`bad ${i}`)
+      await wait(150)
+      await refuse()
+    }
+    await type('bad 1')
+    await wait(150)
+    expect(sent()).toHaveLength(6)
+    await type('bad 0')
+    await wait(150)
+    expect(sent()).toHaveLength(7)
+  })
+
+  it('an apply answered after the editor moved to another file leaves that file alone', async () => {
+    await render()
+    await type('v1')
+    await wait(150)
+    await type('v12')
+    await act(async () => applyMountMessage('f1', { type: 'mount:source', ...file({ filePath: 'b.kt' }) }))
+    await applied('h1')
+    await wait(2000)
+    expect(sent()).toHaveLength(1)
+    expect(area().value).toBe('v0')
+    expect(useStore.getState().mountFrames.f1!.source).toMatchObject({ filePath: 'b.kt', sha256: 'h0' })
+    expect(draft()).toBe('v12')
+
+    /* back on the file: what was typed on top of the applied text still goes live */
+    await act(async () => applyMountMessage('f1', { type: 'mount:source', ...file({ content: 'v1', sha256: 'h1' }) }))
+    await type('v123')
+    await wait(150)
+    expect(sent().at(-1)).toMatchObject({ content: 'v123', baseSha256: 'h1' })
+  })
+
+  /* the Code tab closes on an Esc still waiting, and the selection moves to a layer of b.kt */
+  const escThenOtherFile = async () => {
+    await render()
+    await type('v1')
+    await wait(150)
+    await escape()
+    await closeEditor()
+    await open({ filePath: 'b.kt', content: 'b0', sha256: 'hb' })
+  }
+  const draftB = () => useMountDrafts.getState().sources[mountSourceKey('f1', 'b.kt')]
+
+  it('Esc in another file never puts the first file there, with nothing typed in it', async () => {
+    await escThenOtherFile()
+    await applied('h1')
+    await openEditor()
+    await escape()
+    await wait(2000)
+    expect(sent()).toHaveLength(1)
+    expect(draftB()).toBeUndefined()
+    expect(area().value).toBe('b0')
+  })
+
+  it('Esc in another file with an edit of its own goes back to the text of that file', async () => {
+    await escThenOtherFile()
+    await applied('h1')
+    await openEditor()
+    await type('b1')
+    await wait(150)
+    expect(sent().at(-1)).toMatchObject({ content: 'b1', baseSha256: 'hb' })
+    await escape()
+    expect(area().value).toBe('b0')
+    expect(draftB()).toBe('b0')
+  })
+
+  it.each([
+    ['nothing typed', false],
+    ['an edit', true],
+  ])('back on the first file after %s in another, the text Esc kept waits for Apply', async (_, typed) => {
+    await escThenOtherFile()
+    await applied('h1')
+    await openEditor()
+    if (typed) await type('b1')
+    await open({ content: 'v1', sha256: 'h1' })
+    await wait(2000)
+    expect(sent()).toHaveLength(1)
+    expect(area().value).toBe('v0')
+    expect(draftB()).toBe(typed ? 'b1' : undefined)
+    await act(async () => q('mount-source-apply')!.click())
+    expect(sent().at(-1)).toMatchObject({ content: 'v0', baseSha256: 'h1' })
+    await applied('h2')
+    expect(draft()).toBeUndefined()
+    expect(status()).toBe('Applied')
+  })
+
+  it('back on the first file before the mount answers, the text Esc kept waits for Apply', async () => {
+    await escThenOtherFile()
+    await open()
+    await openEditor()
+    await applied('h1')
+    await wait(2000)
+    expect(sent()).toHaveLength(1)
+    expect(area().value).toBe('v0')
+    expect(q('mount-source-apply')).not.toBeNull()
+    await escape()
+    expect(area().value).toBe('v1')
+    expect(draft()).toBeUndefined()
+  })
+
   it('RC-199: a failed render is not remembered against the text, so typing it again sends it again', async () => {
     await render()
     await type('v1')
@@ -232,5 +508,68 @@ describe('live apply of a mounted file', () => {
     await act(async () => q('mount-source-reset')!.click())
     await type('v2')
     expect(q('mount-source-reset-confirm')).toBeNull()
+  })
+
+  /* the two meet: a failed render (RC-199) under an Esc, or under more typing (RC-436) */
+  const drewNothing = () =>
+    act(async () =>
+      applyMountMessage('f1', {
+        type: 'mount:sourceError',
+        reqId: sent().at(-1)!.reqId,
+        filePath: 'a.kt',
+        code: 'RENDER_FAILED',
+        message: 'did not draw',
+      }),
+    )
+  const readBack = (over: Record<string, unknown> = {}) => {
+    const asked = post.mock.calls.map((c) => c[0] as { type: string; reqId: string })
+    const reqId = asked.filter((m) => m.type === 'host:requestSource').at(-1)!.reqId
+    return act(async () => applyMountMessage('f1', { type: 'mount:source', reqId, ...file(over) }))
+  }
+
+  it('Esc on a send that then does not draw sends nothing more and leaves nothing unsent', async () => {
+    await render()
+    await type('v1')
+    await wait(150)
+    await escape()
+    await wait(500)
+    await drewNothing()
+    await readBack()
+    await wait(2000)
+    expect(sent()).toHaveLength(1)
+    expect(draft()).toBeUndefined()
+    expect(area().value).toBe('v0')
+  })
+
+  /* the draft's digest is the new one (the read's text was unsent) or still the old one (more was typed first) */
+  it.each([false, true])('typed during the read of a rollback goes on its digest (typed first: %s)', async (more) => {
+    await render()
+    await type('v1')
+    await wait(150)
+    if (more) await type('v12')
+    /* the file as read while that send was out: the text that will not draw */
+    await open({ content: 'v1', sha256: 'h1' })
+    await drewNothing()
+    await type('v123')
+    await wait(500)
+    expect(sent()).toHaveLength(1)
+    await readBack()
+    expect(sent().at(-1)).toMatchObject({ content: 'v123', baseSha256: 'h0' })
+  })
+
+  it('a text Esc was putting back that does not draw is given up, so Esc still drops the edit', async () => {
+    await render()
+    await type('v1')
+    await wait(150)
+    await escape()
+    await wait(500)
+    await applied('h1')
+    expect(sent().at(-1)).toMatchObject({ content: 'v0', baseSha256: 'h1' })
+    await drewNothing()
+    await readBack({ content: 'v1', sha256: 'h1' })
+    expect(draft()).toBe('v0')
+    await escape()
+    expect(draft()).toBeUndefined()
+    expect(area().value).toBe('v1')
   })
 })

@@ -39,6 +39,7 @@ const BY_CONTEXT = [
   'list_canvases', // a resident run is scoped to its canvas
   'create_canvas',
   'get_profile',
+  'open_canvas_view', // requires the external agent credential and its own browser; residents have neither
   'set_bridge_agents', // the chat-bridge watcher's own channel, not an agent's canvas work
   'bridge_heartbeat',
   'list_unacked_comment_events',
@@ -78,6 +79,7 @@ const MISSING = [
   'lint_frames', // reviewer check; resident agents do not review
   'lock_frame_if_version', // the G5a publish lock (CHE-6626); only the reviewer's publish step locks
   'verify_mount_compile', // the pre-push compile gate (CHE-12866); resident agents do not push Kotlin to git
+  'format_mount_code', // formats what an outside agent is about to push (RC-524)
   'list_mounted_apps', // mount host tools (CHE-12926): the resident agent has no mount host to read
   'upsert_mount_frame',
   'switch_mount_branch',

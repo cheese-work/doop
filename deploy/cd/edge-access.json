@@ -1,0 +1,45 @@
+{
+  "baseUrl": "https://doop.congvc.dev",
+  "public": [
+    {
+      "path": "/mcp",
+      "expectedStatus": 405,
+      "expectedContentType": "application/json"
+    },
+    {
+      "path": "/.well-known/oauth-protected-resource",
+      "expectedStatus": 200,
+      "expectedContentType": "application/json"
+    },
+    {
+      "path": "/.well-known/oauth-authorization-server",
+      "expectedStatus": 200,
+      "expectedContentType": "application/json"
+    },
+    {
+      "path": "/api/auth/mcp/get-session",
+      "expectedStatus": 200,
+      "expectedContentType": "application/json"
+    },
+    {
+      "path": "/api/mount-files/none/apps/demo/main/meta.json",
+      "routeGroup": "/api/mount-files",
+      "expectedStatus": 401,
+      "expectedContentType": "application/json"
+    }
+  ],
+  "private": [
+    {
+      "path": "/"
+    },
+    {
+      "path": "/settings"
+    },
+    {
+      "path": "/api/me"
+    },
+    {
+      "path": "/api/auth/get-session"
+    }
+  ]
+}

@@ -22,6 +22,7 @@ import { openExternal } from '../lib/desktop'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { FlowOverlay } from './FlowOverlay'
 import { PrototypeOverlay } from './PrototypeOverlay'
+import { ScreenNavOverlay } from './ScreenNavOverlay'
 import { PrototypeAnchorPreview } from './PrototypeAnchorPreview'
 import { GhostFrames } from './GhostFrames'
 import { Cursors } from './Cursors'
@@ -1482,6 +1483,7 @@ export function Stage({
                 <FlowOverlay />
                 <GuideLines stage={ref} />
                 <PrototypeOverlay />
+                <ScreenNavOverlay />
                 <PrototypeAnchorPreview />
                 <SnapGuides />
                 <MeasureOverlay />

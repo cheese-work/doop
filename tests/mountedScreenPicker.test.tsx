@@ -406,6 +406,18 @@ describe('MountedScreenPicker', () => {
       expect(reads()).toBeGreaterThan(before)
     })
 
+    it('keeps the jobs of two branches at one commit apart', async () => {
+      const host = builder()
+      const theirs = { branch: 'design-cart', sha: 'b'.repeat(40), state: 'building' }
+      host.jobs = [{ ...theirs, updatedAt: '2026-12-25T00:00:00.000Z' }]
+      await open()
+      expect(state()).toContain('Not built yet')
+      await press()
+      expect(state()).toContain('Waiting to build · bbbbbbb')
+      await pick('#7 Cart')
+      expect(state()).toContain('Building · bbbbbbb')
+    })
+
     it('asks by number for a pull request and shows why it was not taken', async () => {
       const host = builder('a pull request from a fork is never built')
       await open()

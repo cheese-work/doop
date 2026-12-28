@@ -58,15 +58,14 @@ function useBuildJobs(canvasId: string | undefined, connected: boolean) {
     }
   }, [canvasId, connected, waiting])
 
-  const add = (job: BuildJob) => setJobs((all) => [...all.filter((other) => other.sha !== job.sha), job])
+  const add = (job: BuildJob) =>
+    setJobs((all) => [...all.filter((other) => other.sha !== job.sha || other.branch !== job.branch), job])
   return { jobs, add }
 }
 
-/** The newest job for the pick: its branch's, or the one already waiting for the same commit. */
+/** The newest job of the pick's branch. Another branch at the same commit has its own. */
 const jobFor = (jobs: BuildJob[], target: BuildTarget): BuildJob | undefined =>
-  jobs
-    .filter((job) => job.branch === target.branch || (job.sha === target.sha && job.state !== 'ready'))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
+  jobs.filter((job) => job.branch === target.branch).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
 
 function buildTargets(choices: BuildChoices): BuildTarget[] {
   const branches = choices.branches.map((b) => ({ value: b.name, label: b.name, branch: b.name, sha: b.sha }))

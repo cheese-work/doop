@@ -8,7 +8,7 @@ on GitHub runners; C00 only pulls and runs.
 D1  push to cheese/main -> ci -> image (digest) -> candidate-manifest artifact
                                                   (SHA, digest, migration inventory sha, D1 run id)
 D2  a completed D1 (Image) run, the schedule 06:17 / 14:17 / 22:17 ICT (fallback), or dispatch
-    resolve [hosted] -> admit [hosted] -> deploy [C00]: pre-arm check, ARM, apply, readback (T0)
+    resolve [hosted] -> admit [hosted] -> edge-access [hosted] -> deploy [C00]: pre-arm check, ARM, apply, readback (T0)
                                        -> readback-delay [hosted, environment c00-readback-delay, 15 min timer]
                                        -> readback-confirm [C00]: c00.sh confirm (lock, quiescence, confirm check), RESTORE (train only)
                                        \-> rollback [C00] (failure only): c00.sh rollback (lock, quiescence, rollback check, roll back, read back), SUSPEND, fail
@@ -190,6 +190,21 @@ non-zero. `confirm` and `rollback` are decided by `c00.sh` after it holds the lo
 it: a deployment or a marker change that lands while the job waits for the lock is seen, and a `superseded`
 rollback changes nothing.
 
+## Edge access check (RC-549)
+
+Job `edge-access` runs `scripts/edge-access-smoke.mjs` on a hosted runner, so it reaches the site through Cloudflare
+Access as any outside client does. It sends GET without credentials, follows no redirect, and reads the paths in
+`edge-access.json`:
+
+- `public` (Bypass rule) fails when it redirects to a `*.cloudflareaccess.com` host.
+- `private` fails when it does not.
+- No answer within 15 s or a 5xx is `ERROR`, never a pass.
+
+An entry with `routeGroup` is checked only when the candidate's `smoke-routes.json` has that group, so
+`/api/mount-files/*` needs its Bypass rule only from the first candidate that serves it. A red check stops a train or
+drill before anything on C00 changes; a recovery reports it and goes on. Fix the rule in Cloudflare, then let the next
+slot run or dispatch. By hand: `node scripts/edge-access-smoke.mjs`.
+
 ## Locks
 
 `c00.sh apply`, `confirm` and `rollback` take `flock -w 600 /var/lock/doop-deploy.lock` (`C00_LOCK_FILE`,
@@ -222,6 +237,12 @@ concurrency group `c00-deploy-doop` with `cancel-in-progress: false`. D2 has no 
      In every case the job then writes `suspended:*` over this run's `armed:*` and ends red. A rollback that cannot
      write the marker leaves `armed:*`, which also reads as suspended.
 
+## Public OAuth check (RC-587)
+
+`public-oauth` runs hosted after the readback delay. `scripts/check-public-oauth.mjs` reads the OAuth metadata on
+the public host and fails when it names a host that public DNS cannot resolve. It turns the run red; it does not roll
+back or block `readback-confirm`.
+
 ## Evidence (S5, C-12)
 
 The `evidence` job runs on every D2 run, hosted and read only. It writes `deploy-evidence.json` (artifact
@@ -229,6 +250,22 @@ The `evidence` job runs on every D2 run, hosted and read only. It writes `deploy
 health, restart counts, delay, lock wait, and the read-back time, confirm time and write time in ICT with UTC
 beside it. Values that are not the exact shape they should be are dropped. Tofu or c00-hermes-devops copies the
 read-back values to CHE-2752.
+
+The last step is **disabled by default** (RC-732). Only repo variable `CD_RECORD_LIVE` set to exactly
+`true` opts into `node scripts/cd-watch.mjs record-live deploy-evidence.json`; unset or any other value skips
+the write. Deploy, evidence upload and the existing watcher record are unchanged. Keep the flag off until the
+open race is fixed: recovery can change the service between the history read below and the deployment write.
+Before enabling it, verify the served SHA and publish `live` under the same lock as apply/rollback, with a
+regression test for that interleaving. Real deployment and Multica ingestion proof remain owed; keep
+`delivery_gate` off.
+
+When opted in, the step creates the GitHub deployment in
+environment `live` that Multica releases held issues on: the candidate SHA after `confirmed`, the predecessor SHA after
+`rolled_back`, nothing for any other outcome. Nothing approves or waits for it. It is separate from the `c00-doop`
+record the watchers read.
+Obsolete evidence is refused with a warning (`scripts/deploy-live-record.mjs`): once the `Apply` or `Roll back by digest`
+step of any D2 run finished, or started, after this run's confirm or rollback, a rerun or a late evidence job records
+nothing.
 
 ## Watchers (S7, C-7)
 
@@ -289,6 +326,7 @@ the Actions page (`gh run list --workflow cd-live-revision.yml --event schedule`
 | Repo variable | `C00_DOOP_PG_CONTAINER`   | optional; empty, `c00.sh` finds the compose project's `db` service                                                                                                                                                                       |
 | Repo variable | `C00_DEPLOY_AUTHORIZERS`  | extra logins, e.g. the agent-merge identity                                                                                                                                                                                              |
 | Repo variable | `DOOP_C00_HOST`           | optional override; default in `scripts/cd-watch.mjs` `c00Host`; read by `cd-live-revision.yml`                                                                                                                                           |
+| Repo variable | `CD_RECORD_LIVE`          | default off; only exact `true` permits live publication; keep unset until the history-read/write race is fixed                                                                                                                           |
 | Repo variable | `DOOP_CD_WATCH_ALARM`     | optional advisory switch (RC-148); exactly `off` makes the live watcher's alarm a warning, unset or anything else keeps it; read by `cd-live-revision.yml`                                                                               |
 | Repo variable | `MAIN_RED_PAUSED`         | empty, or a reason to pause                                                                                                                                                                                                              |
 | Environment   | `c00-readback-delay`      | on `cheese-work/doop`, with a **15 minute wait timer** and no secret. Created by hand before the C-11 drill: GitHub creates a missing environment with no timer, and `c00.sh confirm` then refuses (delay not honoured)                  |
