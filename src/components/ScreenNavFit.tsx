@@ -36,7 +36,8 @@ export function ScreenNavFit({
   onBranch: (target: Frame, from: Frame) => void
   onActiveFrame: (id: string) => void
 }) {
-  const [index, setIndex] = useState(() => variants.findIndex((frame) => frame.id === start.id))
+  const [openingIndex] = useState(() => variants.findIndex((frame) => frame.id === start.id))
+  const [index, setIndex] = useState(openingIndex)
   const current = variants[index] ?? start
   const reel = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -46,9 +47,9 @@ export function ScreenNavFit({
 
   useLayoutEffect(() => {
     const el = reel.current
-    if (el) el.scrollTop = variants.findIndex((frame) => frame.id === start.id) * el.clientHeight
+    if (el) el.scrollTop = openingIndex * el.clientHeight
     heading.current?.focus({ preventScroll: true })
-  }, [start.id, variants])
+  }, [openingIndex])
 
   function step(offset: number) {
     const el = reel.current

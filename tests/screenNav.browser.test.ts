@@ -25,16 +25,56 @@ const frames = [
 const fitFrames = [
   screen('home', 'H01 · Home', 0, ['ready']),
   screen('empty', 'F01 · Face swap, empty', 480),
-  screen('ready', 'F03 · Face swap, ready', 960, ['home']),
+  screen('ready', 'F03 · Face swap, ready', 960, ['home', 'empty']),
 ]
 
 async function take(page: Page, name: string) {
   if (process.env.SCREEN_STACK_SHOT) await page.screenshot({ path: `${process.env.SCREEN_STACK_SHOT}-${name}.png` })
 }
 
+async function openReadyFromEmpty(page: Page, width: number) {
+  await page.setViewport({ width, height: 900 })
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+  await page.evaluateOnNewDocument(() => localStorage.setItem('doop:onboarding', '{"dismissed":true}'))
+  await prepareCanvasPage(page)
+  await showCanvasPage(page, fitFrames)
+  const stack = page.locator('[data-nav-stack="Face swap"]')
+  await stack.click()
+  await stack.click()
+  await page.locator('[data-nav-variant="empty"]').click()
+  await page.waitForSelector('[data-nav-fit="empty"]')
+  await page.keyboard.press('PageDown')
+  await page.waitForSelector('[data-nav-fit="ready"]')
+}
+
 describe.skipIf(!findBrowserPath())('screen stacks', () => {
   const pages = pagePerTest()
   for (const width of [1440, 390]) {
+    it(`follows a branch back to the variant that opened fit at ${width}px`, async () => {
+      const page = await pages.open()
+      await openReadyFromEmpty(page, width)
+      await page.locator('[data-nav-branch="empty"]').click()
+      await page.waitForSelector('[data-nav-fit="empty"]', { timeout: 3000 })
+      expect(await page.$eval('[data-nav-reel]', (node) => node.scrollTop)).toBe(0)
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('[data-nav-fit="ready"]')
+    })
+
+    it(`keeps the fit variant and focus when a frame changes at ${width}px`, async () => {
+      const page = await pages.open()
+      await openReadyFromEmpty(page, width)
+      await page.focus('[data-nav-prototype]')
+      const top = await page.$eval('[data-nav-reel]', (node) => node.scrollTop)
+      await page.evaluate(() => window.canvasPageHarness.patchFrame('ready', { name: 'F03 · Face swap, reviewed' }))
+      await page.waitForFunction(
+        () => document.querySelector('[data-nav-fit] h3')?.textContent?.includes('Face swap, reviewed'),
+        { timeout: 3000 },
+      )
+      expect(await page.$eval('[data-nav-fit]', (node) => node.getAttribute('data-nav-fit'))).toBe('ready')
+      expect(await page.$eval('[data-nav-reel]', (node) => node.scrollTop)).toBe(top)
+      expect(await page.$eval(':focus', (node) => node.hasAttribute('data-nav-prototype'))).toBe(true)
+    })
+
     it(`fits a variant and steps through its branches at ${width}px`, async () => {
       const page = await pages.open()
       await page.setViewport({ width, height: 900 })

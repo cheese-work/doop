@@ -38,6 +38,7 @@
         setTasks: (tasks) => useStore.getState().setTasks(tasks),
         setPresences: (presences) => useStore.getState().setPresences(presences),
         frameHtml: (id) => useStore.getState().canvas.frames.find((frame) => frame.id === id).html,
+        patchFrame: (id, patch) => useStore.getState().patchFrameLocal(id, patch),
         selectedFrameIds: () => useStore.getState().selectedIds,
         /* the camera, as a wheel zoom or a pan leaves it */
         setViewport: (x, y, zoom) => useStore.getState().setViewport({ x, y, zoom }),

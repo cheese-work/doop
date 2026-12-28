@@ -40,7 +40,6 @@ function ScreenFlow({ stacks }: { stacks: ReturnType<typeof screenStacks> }) {
   const active = view.level === 'overview' ? undefined : stacks.find((stack) => stack.name === view.stack)
   const variants = view.level === 'expanded' ? active?.variants : undefined
   const fit = view.level === 'fit' ? active?.variants.find(({ frame }) => frame.id === view.frame)?.frame : undefined
-  const stableFitFrames = useMemo(() => active?.variants.map(({ frame }) => frame) ?? [], [active])
   const frames = useMemo(() => stacks.flatMap((stack) => stack.variants.map(({ frame }) => frame)), [stacks])
 
   useLayoutEffect(() => {
@@ -80,7 +79,7 @@ function ScreenFlow({ stacks }: { stacks: ReturnType<typeof screenStacks> }) {
         className={cn(control, clearance, 'absolute z-[8] mt-2 mr-3 bg-surface shadow-ring')}
         onClick={() => {
           useStore.getState().select(null)
-          setView({ level: 'overview' })
+          overview()
           setShown(true)
         }}
       >
@@ -131,8 +130,8 @@ function ScreenFlow({ stacks }: { stacks: ReturnType<typeof screenStacks> }) {
       </header>
       {fit && active && (
         <ScreenNavFit
-          key={fit.id}
-          variants={stableFitFrames}
+          key={`${fit.id}:${trail.length}`}
+          variants={active.variants.map(({ frame }) => frame)}
           start={fit}
           frames={frames}
           onActiveFrame={(id) => {
