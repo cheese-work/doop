@@ -5,6 +5,8 @@ import { fixtureUrl, pagePerTest } from './browser'
 import { findBrowserPath } from '../server/screenshot'
 import { mountMarkerHtml } from '../shared/mountApps'
 
+const mountOrigin = { status: 200, contentType: 'application/json', body: '{"origin":null}' }
+
 describe.skipIf(!findBrowserPath())('durable mount picture', () => {
   const pages = pagePerTest()
   it('uploads the first ready capture with the meta baseline from an empty store', async () => {
@@ -14,6 +16,7 @@ describe.skipIf(!findBrowserPath())('durable mount picture', () => {
     await page.setRequestInterception(true)
     page.on('request', async (request) => {
       const url = new URL(request.url())
+      if (url.pathname === '/api/mount-origin') return request.respond(mountOrigin)
       if (url.pathname === '/api/frames/f/mount-picture') {
         if (request.method() === 'POST') {
           uploads.push(JSON.parse(request.postData()!))
@@ -72,6 +75,7 @@ describe.skipIf(!findBrowserPath())('durable mount picture', () => {
     await page.setRequestInterception(true)
     page.on('request', async (request) => {
       const url = new URL(request.url())
+      if (url.pathname === '/api/mount-origin') return request.respond(mountOrigin)
       if (url.pathname === '/api/frames/f/mount-picture') {
         if (request.method() === 'POST') {
           uploads.push(JSON.parse(request.postData()!))
@@ -132,6 +136,7 @@ describe.skipIf(!findBrowserPath())('durable mount picture', () => {
     await page.setRequestInterception(true)
     page.on('request', async (request) => {
       const path = new URL(request.url()).pathname
+      if (path === '/api/mount-origin') return request.respond(mountOrigin)
       if (path.startsWith('/api/mounts/apps/pan/main/'))
         await request.respond({
           status: 200,
@@ -193,6 +198,7 @@ describe.skipIf(!findBrowserPath())('durable mount picture', () => {
       await page.setRequestInterception(true)
       page.on('request', async (request) => {
         const url = new URL(request.url())
+        if (url.pathname === '/api/mount-origin') return request.respond(mountOrigin)
         if (url.pathname.endsWith('/mount-picture')) {
           if (request.method() === 'POST') {
             uploads.push({ ...JSON.parse(request.postData()!), frame: url.pathname.split('/')[3] })

@@ -103,12 +103,12 @@ describe('CHE-13044 S3 useLiveClientCrop', () => {
     vi.stubGlobal('Image', FakeImage)
     vi.stubGlobal(
       'fetch',
-      /* the preview page itself is served; every picture request is 404 */
-      vi.fn(async (url: string) =>
-        String(url) === URL_ || String(url).startsWith(`${URL_}&v=`)
-          ? new Response('<html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } })
-          : new Response('', { status: 404 }),
-      ),
+      vi.fn(async (url: string) => {
+        if (url.startsWith('/api/mount-origin?')) return Response.json({ origin: null })
+        if (url === URL_ || url.startsWith(`${URL_}&v=`))
+          return new Response('<html></html>', { headers: { 'Content-Type': 'text/html' } })
+        return new Response('', { status: 404 })
+      }),
     )
     stage = document.createElement('div')
     stage.className = 'stage'

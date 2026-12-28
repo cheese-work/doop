@@ -113,11 +113,12 @@ describe('NeutralMountFrame on a mount that is not published (CHE-13350)', () =>
     metaStatus = 404
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (url: string) =>
-        String(url).includes('/meta.json')
-          ? res(metaStatus, metaStatus === 200 ? { buildId: 'b1' } : { error: 'not_found' })
-          : new Response('x', { status: preview.status, headers: { 'Content-Type': preview.type } }),
-      ),
+      vi.fn(async (url: string) => {
+        if (url.startsWith('/api/mount-origin?')) return Response.json({ origin: null })
+        if (url.includes('/meta.json'))
+          return res(metaStatus, metaStatus === 200 ? { buildId: 'b1' } : { error: 'not_found' })
+        return new Response('x', { status: preview.status, headers: { 'Content-Type': preview.type } })
+      }),
     )
     useStore.getState().setCanvas({
       id: 'c1',
@@ -237,7 +238,10 @@ describe('NeutralMountFrame on a mount that is not published (CHE-13350)', () =>
   it('keeps the iframe when the host cannot be asked (offline is not "unpublished")', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => Promise.reject(new Error('offline'))),
+      vi.fn(async (url: string) => {
+        if (url.startsWith('/api/mount-origin?')) return Response.json({ origin: null })
+        throw new Error('offline')
+      }),
     )
     await mount()
     expect(card()).toBeNull()
