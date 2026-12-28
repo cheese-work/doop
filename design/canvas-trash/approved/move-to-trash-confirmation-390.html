@@ -1,0 +1,78 @@
+<!doctype html><html lang="en"><style data-doop-tokens>:root{--rc1036-paper:#fdfdfd;--rc1036-sub:#f5f5f5;--rc1036-surface:#ffffff;--rc1036-ink:#111111;--rc1036-soft:#5f5e5b;--rc1036-line:#dcdcdc;--rc1036-divider:#ececec;--rc1036-pressed:#f0f0f0;--rc1036-brand:#0177d3;--rc1036-danger:#a82621;--rc1036-control:8px;--rc1036-panel:14px;--rc1036-target:44px;--rc1036-font:Inter, system-ui, sans-serif;--rc1036-small:12px;--rc1036-body:14px;--rc1036-lead:16px;--rc1036-title:24px;--rc1036-display:46px}</style><style data-doop-fonts>
+@font-face{font-family:"Inter";src:url("https://congvc-c00.taila6fa8a.ts.net:34443/a/zgVH_aH8bT.ttf") format("truetype");font-weight:100 900;font-style:normal;font-display:swap}
+@font-face{font-family:"Inter";src:url("https://congvc-c00.taila6fa8a.ts.net:34443/a/-UNBbbTLtv.ttf") format("truetype");font-weight:100 900;font-style:italic;font-display:swap}
+</style><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>/* Hallmark v2 · app · Doop Home · frame Trash vocabulary */
+/* Critique: canvas identity and Restore lead; permanent deletion needs a named confirmation. */
+*{box-sizing:border-box;margin:0} html,body{overflow-x:clip;min-height:100%}
+body{font:400 var(--rc1036-body)/1.45 var(--rc1036-font);color:var(--rc1036-ink);background:var(--rc1036-paper)}
+h1,h2,h3{line-height:1.2;min-width:0;overflow-wrap:break-word} h1{font-size:var(--rc1036-title);font-weight:600}
+p{overflow-wrap:anywhere}.soft{color:var(--rc1036-soft)}
+.button-host{display:inline-flex;vertical-align:middle;max-width:100%}.button-host.wide{display:flex}.button-host.wide doop-use{display:block;width:100%}
+.shell{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:100vh}.shell main{min-width:0}
+.rail{background:var(--rc1036-sub);height:100vh;padding:0 12px 12px;position:sticky;top:0;display:flex;flex-direction:column}
+.rail-brand{height:56px;display:flex;align-items:center;padding:0 6px}
+.rail-group{margin-top:15px}.rail-group p{padding:0 11px 3px;font-size:var(--rc1036-small);color:var(--rc1036-soft)}
+.rail-row{height:34px;display:flex;align-items:center;gap:10px;padding:0 11px;color:var(--rc1036-soft);font-size:var(--rc1036-small);border-radius:var(--rc1036-control)}.rail-row.current{background:var(--rc1036-pressed);color:var(--rc1036-ink)}
+.rail button{justify-content:flex-start;width:100%}.rail .button-host{width:100%}.account{margin-top:auto;padding:9px 11px;color:var(--rc1036-soft)}
+.header{height:64px;display:flex;align-items:center;gap:8px;padding:0 26px}
+.mobile-brand{display:none}.spacer{flex:1}
+.static-control{display:inline-flex;align-items:center;justify-content:center;white-space:nowrap;gap:6px;min-height:var(--rc1036-target);border:1px solid var(--rc1036-line);border-radius:var(--rc1036-control);font-size:var(--rc1036-small);font-weight:500;padding:0 11px;background:var(--rc1036-surface)}
+.static-control.primary{background:var(--rc1036-ink);color:var(--rc1036-paper);border-color:var(--rc1036-ink)}
+.section-nav{display:none}
+.greet{margin:40px auto 0;text-align:center;max-width:744px;padding:0 16px}
+.greet h1{font-weight:400;font-size:var(--rc1036-display);line-height:1.1;letter-spacing:-.025em;margin:14px 0 34px}
+.composer{border:1px solid var(--rc1036-line);min-height:126px;text-align:left;padding:16px;background:var(--rc1036-surface);border-radius:var(--rc1036-panel)}
+.composer-ft{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:35px;color:var(--rc1036-soft);font-size:var(--rc1036-small)}
+.composer-ft span{display:inline-flex;align-items:center;gap:6px}
+.connect{background:var(--rc1036-sub);color:var(--rc1036-soft);border-radius:0 0 12px 12px;text-align:left;font-size:var(--rc1036-small);margin:0 12px;padding:9px 14px}
+.home-list{padding:0 31px;max-width:1200px;margin:42px auto 0}.home-list-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:14px}.home-list-head h2{font-size:var(--rc1036-lead)}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;max-width:852px}
+.new-tile{min-height:190px;display:grid;place-content:center;justify-items:center;gap:10px;border:1px dashed var(--rc1036-line);border-radius:var(--rc1036-panel);color:var(--rc1036-soft);font-size:var(--rc1036-small)}
+.trash{padding:20px 26px}.trash h1{margin:0 0 20px;font-size:var(--rc1036-lead);font-weight:500}
+.trash.focused{max-width:800px;margin:28px auto 0}.trash.focused h1{margin:0 0 8px;font-size:32px;font-weight:600;letter-spacing:-.02em}
+.trash.focused .list{margin-top:27px;border-top:1px solid var(--rc1036-line);border-bottom:1px solid var(--rc1036-divider)}
+.list{list-style:none;padding:0}.list li+li{border-top:1px solid var(--rc1036-divider)}
+.toast-dock{position:fixed;bottom:20px;right:20px;width:290px;z-index:2}.toast-dock.focused{width:min(440px,calc(100% - 64px));right:32px}
+.overlay-page,.menu-page{background:var(--rc1036-surface);min-height:100vh}
+.dialog{padding:26px 24px 20px}.dialog h1{font-size:var(--rc1036-lead);margin-bottom:7px}.dialog p{color:var(--rc1036-soft);max-width:43ch}
+.dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:24px;flex-wrap:wrap}
+.menu{padding:8px}.menu button{width:100%}.menu .button-host{width:100%}
+.sheet{max-width:980px;padding:24px}.sheet h1{margin-bottom:16px}.sheet h2{margin:0 0 3px;font-size:var(--rc1036-body);font-weight:600}.sheet p{color:var(--rc1036-soft)}
+.doc section+section{margin-top:10px}.doc section p{font-size:13px}.doc h1{font-size:21px}
+.band{border-top:1px solid var(--rc1036-line);padding:14px 0}.band+ .band{margin-top:2px}
+.picks{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.index-note{margin-top:14px}
+.state-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;padding-top:12px}.state-grid article{padding:14px 0;border-top:1px solid var(--rc1036-line);min-height:120px}
+.state-grid article>p{margin:8px 0 12px}.skeleton{background:var(--rc1036-pressed);min-height:9px;border-radius:var(--rc1036-control);margin-top:11px;width:66%}.skeleton.short{width:36%}
+.control-set{display:flex;flex-wrap:wrap;gap:16px;padding-top:16px}.control-set figcaption{color:var(--rc1036-soft);margin-top:6px}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;vertical-align:top;border-bottom:1px solid var(--rc1036-line);padding:10px 8px 10px 0} th{font-weight:600}
+.token-swatches{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}.swatch{display:block;height:36px;border:1px solid var(--rc1036-line);border-radius:var(--rc1036-control);margin-bottom:5px}
+.token-swatches small{display:block;color:var(--rc1036-soft)}
+:focus-visible{outline:2px solid var(--rc1036-brand);outline-offset:2px}
+@media(max-width:600px){
+.shell{display:block}.rail{display:none}.header{height:64px;padding:0 16px;gap:8px}.header .desk-label{display:none}.mobile-brand{display:flex;align-items:center;gap:8px;font-weight:650;white-space:nowrap}.mobile-brand>span{display:inline-flex;align-items:center;color:var(--rc1036-soft);margin-right:3px}
+.header .static-control{padding:0 9px}.header .spacer{min-width:0}.header .static-control svg{width:14px}
+.section-nav{display:flex;gap:8px;padding:0 16px 10px;border-bottom:1px solid var(--rc1036-divider)}.section-nav .static-control{border-color:transparent}
+.greet{margin-top:27px}.greet h1{font-size:24px;margin:9px 0 22px}.greet>svg{width:42px;height:44px}.composer{min-height:116px}.composer-ft{margin-top:25px;gap:9px}
+.home-list{margin-top:30px;padding:0 16px}.tiles{grid-template-columns:minmax(0,1fr);gap:12px}.new-tile{display:none}
+.trash{padding:17px 16px}.trash.focused{margin-top:12px}.trash.focused h1{font-size:26px}.trash.focused .list{margin-top:20px}
+.toast-dock,.toast-dock.focused{right:16px;bottom:24px;width:calc(100% - 32px)}
+.dialog{padding:22px 18px}.dialog-actions{margin-top:18px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto;transition:none;animation:none}}</style><head>
+<style data-doop-component-css="cu5eutmink">
+:where([data-doop-instance="cu5eutmink"]) .rc-button, .rc-button:where([data-doop-instance="cu5eutmink"]) {display:inline-flex;align-items:center;justify-content:center;gap:7px;min-width:var(--rc1036-target);min-height:var(--rc1036-target);padding:0 12px;border-radius:var(--rc1036-control);border:1px solid var(--rc1036-line);background:var(--rc1036-surface);color:var(--rc1036-ink);font:500 var(--rc1036-small)/1.25 var(--rc1036-font);white-space:nowrap;cursor:pointer}
+:where([data-doop-instance="cu5eutmink"]) .rc-button:hover, .rc-button:where([data-doop-instance="cu5eutmink"]):hover, :where([data-doop-instance="cu5eutmink"]) .rc-button[data-state=hover], .rc-button[data-state=hover]:where([data-doop-instance="cu5eutmink"]), :where([data-doop-instance="cu5eutmink"]) .rc-button[data-tone=selected], .rc-button[data-tone=selected]:where([data-doop-instance="cu5eutmink"]) {background:var(--rc1036-pressed)}
+:where([data-doop-instance="cu5eutmink"]) .rc-button:focus-visible, .rc-button:where([data-doop-instance="cu5eutmink"]):focus-visible, :where([data-doop-instance="cu5eutmink"]) .rc-button[data-state=focus], .rc-button[data-state=focus]:where([data-doop-instance="cu5eutmink"]) {outline:2px solid var(--rc1036-brand);outline-offset:2px}
+:where([data-doop-instance="cu5eutmink"]) .rc-button[data-tone=primary], .rc-button[data-tone=primary]:where([data-doop-instance="cu5eutmink"]) {background:var(--rc1036-ink);color:var(--rc1036-paper);border-color:var(--rc1036-ink)}
+:where([data-doop-instance="cu5eutmink"]) .rc-button[data-tone=danger], .rc-button[data-tone=danger]:where([data-doop-instance="cu5eutmink"]) {background:var(--rc1036-danger);color:var(--rc1036-surface);border-color:var(--rc1036-danger)}
+:where([data-doop-instance="cu5eutmink"]) .rc-button[data-tone=primary]:hover, .rc-button[data-tone=primary]:where([data-doop-instance="cu5eutmink"]):hover, :where([data-doop-instance="cu5eutmink"]) .rc-button[data-tone=danger]:hover, .rc-button[data-tone=danger]:where([data-doop-instance="cu5eutmink"]):hover {box-shadow:inset 0 0 0 2px var(--rc1036-paper)}
+:where([data-doop-instance="cu5eutmink"]) .rc-button[data-tone=quiet], .rc-button[data-tone=quiet]:where([data-doop-instance="cu5eutmink"]), :where([data-doop-instance="cu5eutmink"]) .rc-button[data-tone=row], .rc-button[data-tone=row]:where([data-doop-instance="cu5eutmink"]) {background:transparent;border-color:transparent}
+:where([data-doop-instance="cu5eutmink"]) .rc-button[data-tone=row], .rc-button[data-tone=row]:where([data-doop-instance="cu5eutmink"]) {font-size:var(--rc1036-body);justify-content:flex-start;width:100%}
+:where([data-doop-instance="cu5eutmink"]) .rc-button[data-tone=row]:hover, .rc-button[data-tone=row]:where([data-doop-instance="cu5eutmink"]):hover, :where([data-doop-instance="cu5eutmink"]) .rc-button[data-tone=quiet]:hover, .rc-button[data-tone=quiet]:where([data-doop-instance="cu5eutmink"]):hover {background:var(--rc1036-pressed)}
+:where([data-doop-instance="cu5eutmink"]) .rc-button[data-tone=icon], .rc-button[data-tone=icon]:where([data-doop-instance="cu5eutmink"]) {width:var(--rc1036-target);padding:0}
+:where([data-doop-instance="cu5eutmink"]) .rc-button[data-tone=icon] .rc-label, .rc-button[data-tone=icon]:where([data-doop-instance="cu5eutmink"]) .rc-label {position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+:where([data-doop-instance="cu5eutmink"]) .rc-glyph, .rc-glyph:where([data-doop-instance="cu5eutmink"]) {line-height:0}
+:where([data-doop-instance="cu5eutmink"]) .rc-glyph:empty, .rc-glyph:where([data-doop-instance="cu5eutmink"]):empty {display:none}
+:where([data-doop-instance="cu5eutmink"]) .rc-button[data-state=disabled], .rc-button[data-state=disabled]:where([data-doop-instance="cu5eutmink"]), :where([data-doop-instance="cu5eutmink"]) .rc-button[data-state=loading], .rc-button[data-state=loading]:where([data-doop-instance="cu5eutmink"]) {background:var(--rc1036-sub);color:var(--rc1036-soft);cursor:default;border-color:var(--rc1036-line);pointer-events:none}
+</style>
+</head><body class="overlay-page"><section class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dialog-title" aria-describedby="dialog-description"><h1 id="dialog-title">Move “Checkout wireframes” to Trash?</h1><p id="dialog-description">People lose access until the canvas is restored.</p><div class="dialog-actions"><div class="button-host " data-doop-on="click" data-doop-action="close-overlay" data-doop-transition="instant"><button type="button" class="rc-button" aria-label="Cancel" data-doop-instance="cu5eutmink" data-doop-rev="1" data-doop-id="huzw73" data-tone="default" data-state="default" data-doop-props="{&quot;accessible&quot;:&quot;Cancel&quot;,&quot;label&quot;:&quot;Cancel&quot;}"><span class="rc-glyph" data-doop-slot="icon" data-doop-part="bbxg"></span><span class="rc-label" data-doop-part="vgig">Cancel</span></button></div><div class="button-host " data-doop-on="click" data-doop-action="navigate:0nc3DSngcA" data-doop-transition="instant"><button type="button" class="rc-button" aria-label="Move to Trash" data-doop-instance="cu5eutmink" data-doop-rev="1" data-doop-id="vf85cs" data-tone="danger" data-state="default" data-doop-props="{&quot;accessible&quot;:&quot;Move to Trash&quot;,&quot;label&quot;:&quot;Move to Trash&quot;,&quot;tone&quot;:&quot;danger&quot;}"><span class="rc-glyph" data-doop-slot="icon" data-doop-part="bbxg"></span><span class="rc-label" data-doop-part="vgig">Move to Trash</span></button></div></div></section></body></html>
