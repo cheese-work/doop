@@ -72,7 +72,11 @@ describe.skipIf(!findBrowserPath())('mounted branch navigation', () => {
     expect(await page.$eval(trigger, (el) => el.getAttribute('aria-expanded'))).toBe('false')
 
     await page.setViewport({ width: 390, height: 844 })
+    /* the phone activity sheet opens after the resize: an Escape sent before it mounts is lost */
+    const sheet = '[data-slot="sheet-overlay"]'
+    await page.waitForSelector(sheet)
     await page.keyboard.press('Escape')
+    await page.waitForSelector(sheet, { hidden: true })
     await page.locator(trigger).click()
     await page.waitForSelector(`${strip}[data-more-end]:not([data-more-start])`)
     const next = '[data-testid="mount-branch-scroll-next"]'
