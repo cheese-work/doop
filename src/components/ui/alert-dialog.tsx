@@ -19,6 +19,8 @@ function ConfirmDialog({
   confirmLabel,
   cancelLabel,
   destructive = false,
+  pending = false,
+  confirmDisabled = false,
   onConfirm,
 }: {
   open: boolean
@@ -28,11 +30,13 @@ function ConfirmDialog({
   confirmLabel?: string
   cancelLabel?: string
   destructive?: boolean
-  onConfirm: () => void
+  pending?: boolean
+  confirmDisabled?: boolean
+  onConfirm: () => void | Promise<void>
 }) {
   const t = useT()
   return (
-    <AlertDialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
+    <AlertDialogPrimitive.Root open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
       <AlertDialogPrimitive.Portal>
         <AlertDialogPrimitive.Overlay className={cn(overlayCls, 'z-[80]')} />
         <AlertDialogPrimitive.Content
@@ -47,10 +51,22 @@ function ConfirmDialog({
           ) : null}
           <div className="mt-6 flex flex-wrap justify-end gap-2.5 [&>*]:max-xs:flex-1 [&>*]:max-xs:justify-center">
             <AlertDialogPrimitive.Cancel asChild>
-              <Button variant="ghost">{cancelLabel ?? t('common.cancel')}</Button>
+              <Button disabled={pending} variant="ghost">
+                {cancelLabel ?? t('common.cancel')}
+              </Button>
             </AlertDialogPrimitive.Cancel>
             <AlertDialogPrimitive.Action asChild>
-              <Button variant={destructive ? 'danger-solid' : 'primary'} onClick={onConfirm}>
+              <Button
+                variant={destructive ? 'danger-solid' : 'primary'}
+                disabled={pending || confirmDisabled}
+                onClick={(event) => {
+                  const result = onConfirm()
+                  if (result) {
+                    event.preventDefault()
+                    void result
+                  }
+                }}
+              >
                 {confirmLabel ?? t('ui.confirm')}
               </Button>
             </AlertDialogPrimitive.Action>

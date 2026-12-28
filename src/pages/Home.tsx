@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ClientCanvas, CanvasMeta, TrashedCanvas, WorkspaceSummary } from '../../shared/types'
 import { colorFor } from '../../shared/types'
 import { MAX_CANVAS_NAME } from '../../shared/pages'
@@ -80,6 +80,18 @@ function workspaceOf(scope: Scope): string | undefined {
   return scope.startsWith('ws:') ? scope.slice(3) : undefined
 }
 
+type TrashAction = 'trash' | 'restore' | 'purge'
+type TrashTarget = { id: string; name: string }
+
+function subscribeOnline(onChange: () => void) {
+  window.addEventListener('online', onChange)
+  window.addEventListener('offline', onChange)
+  return () => {
+    window.removeEventListener('online', onChange)
+    window.removeEventListener('offline', onChange)
+  }
+}
+
 export function Home() {
   const [canvases, setCanvases] = useState<CanvasMeta[] | null>(null)
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([])
@@ -92,9 +104,12 @@ export function Home() {
   const [sort, setSort] = useState<Sort>('updated')
   const [view, setView] = useState<'grid' | 'list'>('grid')
   const [shareCanvas, setShareCanvas] = useState<ClientCanvas | null>(null)
-  const [deleteCanvas, setDeleteCanvas] = useState<{ id: string; name: string; forever?: true } | null>(null)
+  const [deleteCanvas, setDeleteCanvas] = useState<(TrashTarget & { forever?: true; failed?: true }) | null>(null)
   const [showTrash, setShowTrash] = useState(false)
   const [trash, setTrash] = useState<TrashedCanvas[] | 'error' | null>(null)
+  const [pendingTrash, setPendingTrash] = useState<{ id: string; action: TrashAction } | null>(null)
+  const [restoreError, setRestoreError] = useState<TrashTarget | null>(null)
+  const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine)
   const [moveCanvas, setMoveCanvas] = useState<CanvasMeta | null>(null)
   const [renameCanvas, setRenameCanvas] = useState<CanvasMeta | null>(null)
   const [creatingWorkspace, setCreatingWorkspace] = useState(
@@ -266,18 +281,40 @@ export function Home() {
     window.setTimeout(() => setToast((current) => (current === next ? null : current)), undo ? 8000 : 2400)
   }
 
-  async function changeTrash(id: string, action: 'trash' | 'restore' | 'purge') {
+  async function changeTrash(canvas: TrashTarget, action: TrashAction, undo = false) {
+    if (!online || pendingTrash) return
+    const { id, name } = canvas
+    setPendingTrash({ id, action })
+    if (action === 'restore') setRestoreError(null)
+    else setDeleteCanvas((current) => current && { id, name, forever: current.forever })
     try {
       await { trash: api.deleteCanvas, restore: api.restoreCanvas, purge: api.purgeCanvas }[action](id)
-      if (action !== 'trash') return setToast(null)
-      posthog.capture('canvas_deleted')
-      closeTab(id, location.pathname)
-      showToast(t('home.canvasTrashed'), () => void changeTrash(id, 'restore'))
-    } catch (err) {
-      showToast(errorMessage(err, t('home.trashFailed')))
+      if (action !== 'restore') setDeleteCanvas(null)
+      if (action === 'trash') {
+        posthog.capture('canvas_deleted')
+        closeTab(id, location.pathname)
+        showToast(t('home.canvasTrashed', { name }), () => void changeTrash(canvas, 'restore', true))
+      } else {
+        setTrash((current) => (Array.isArray(current) ? current.filter((item) => item.id !== id) : current))
+        if (action === 'restore') showToast(t('home.canvasRestored', { name }))
+      }
+      reload(showTrash)
+    } catch {
+      if (action === 'restore') {
+        setRestoreError(canvas)
+        if (undo) showToast(t('home.undoFailed', { name }), () => void changeTrash(canvas, 'restore', true))
+      } else {
+        setDeleteCanvas((current) => current && { ...current, failed: true })
+      }
     } finally {
-      reload(true)
+      setPendingTrash(null)
     }
+  }
+
+  function openTrash() {
+    setShowTrash(true)
+    setTrash(null)
+    reload(true)
   }
 
   /* Figma-style in the desktop shell: the canvas gets its own tab and Home
@@ -362,7 +399,8 @@ export function Home() {
   return (
     <DashLayout className={railLayout}>
       <AppRail
-        active={scope}
+        active={showTrash ? 'trash' : scope}
+        onTrash={openTrash}
         canvases={canvases}
         workspaces={workspacesLoaded ? workspaces : null}
         onScope={(next) => {
@@ -374,18 +412,6 @@ export function Home() {
       <DashMain className="[background:var(--paper)]">
         <DashHeader variant="bare">
           <span className="flex-1" />
-          <Button
-            variant="default"
-            size="bar"
-            aria-label={t('panels.trashTitle')}
-            aria-pressed={showTrash}
-            onClick={() => {
-              setShowTrash(!showTrash)
-              if (!showTrash) reload(true)
-            }}
-          >
-            <TrashIcon size={15} /> <span className="max-md:hidden">{t('panels.trashTitle')}</span>
-          </Button>
           <Button variant="default" size="bar" disabled={starting} onClick={() => setImporting(true)}>
             <UploadIcon width={15} height={15} className="text-ink-soft" /> {t('home.import')}
           </Button>
@@ -396,42 +422,106 @@ export function Home() {
           </Button>
         </DashHeader>
 
+        <nav className="px-4 md:hidden">
+          <Button
+            variant="bare"
+            className="min-h-11"
+            onClick={
+              showTrash
+                ? () => {
+                    setScope('all')
+                    setShowTrash(false)
+                  }
+                : openTrash
+            }
+          >
+            {showTrash ? <GridIcon size={15} /> : <TrashIcon size={15} />}
+            {t(showTrash ? 'home.allCanvases' : 'panels.trashTitle')}
+          </Button>
+        </nav>
         {showTrash && (
           <DashContent>
-            <h2 className="mb-4 text-lead font-medium">{t('panels.trashTitle')}</h2>
-            {trash === null ? (
-              <Skeleton className="h-12 w-full" />
-            ) : trash === 'error' ? (
-              <Button variant="default" onClick={() => reload(true)}>
-                {t('home.trashRetry')}
-              </Button>
-            ) : trash.length === 0 ? (
-              <p className="text-copy text-ink-soft">{t('home.trashEmpty')}</p>
-            ) : (
-              <ul className="divide-y divide-line-soft">
-                {trash.map((c) => {
-                  const when = new Date(c.deletedAt).toLocaleString()
-                  return (
-                    <li key={c.id} className="flex flex-wrap items-center gap-2 py-3">
-                      <div className="min-w-0 flex-1 basis-full sm:basis-0">
-                        <div className="truncate font-medium">{c.name}</div>
-                        <p className="text-copy text-ink-soft">
-                          {c.deletedBy
-                            ? t('panels.trashDeletedBy', { name: c.deletedBy, when })
-                            : t('panels.trashDeleted', { when })}
-                        </p>
-                      </div>
-                      <Button size="sm" variant="default" onClick={() => void changeTrash(c.id, 'restore')}>
-                        {t('panels.pagesRestore')}
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setDeleteCanvas({ ...c, forever: true })}>
-                        {t('home.purgeConfirm')}
-                      </Button>
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
+            <section className="mx-auto max-w-2xl" aria-labelledby="canvas-trash-title">
+              <h1 id="canvas-trash-title" className="mb-4 text-lead font-medium">
+                {t('panels.trashTitle')}
+              </h1>
+              {!online && (
+                <p role="status" className="mb-3 text-copy text-ink-soft">
+                  {t('home.trashOffline')}
+                </p>
+              )}
+              {trash === null ? (
+                <div role="status">
+                  <span className="sr-only">{t('home.trashLoading')}</span>
+                  <Skeleton className="h-12 w-full" />
+                </div>
+              ) : trash === 'error' ? (
+                <>
+                  <p role="alert" className="mb-3 text-copy">
+                    {t('home.trashLoadFailed')}
+                  </p>
+                  <Button variant="default" className="min-h-11" disabled={!online} onClick={openTrash}>
+                    {t('home.trashRetry')}
+                  </Button>
+                </>
+              ) : trash.length === 0 ? (
+                <p role="status" className="text-copy text-ink-soft">
+                  {t('home.trashEmpty')}
+                </p>
+              ) : (
+                <ul className="divide-y divide-line-soft">
+                  {trash.map((c) => {
+                    const when = new Date(c.deletedAt)
+                    const restoring = pendingTrash?.id === c.id && pendingTrash.action === 'restore'
+                    const failed = restoreError?.id === c.id
+                    const restoreLabel = t(
+                      restoring ? 'home.restoringCanvas' : failed ? 'home.restoreRetry' : 'panels.pagesRestore',
+                    )
+                    return (
+                      <li key={c.id} className="flex flex-wrap items-center gap-2 py-3">
+                        <div className="min-w-0 flex-1 basis-full sm:basis-0">
+                          <div className="truncate font-medium">{c.name}</div>
+                          <p className="text-copy text-ink-soft">
+                            {c.deletedBy && (
+                              <span className="block">{t('home.trashDeletedBy', { name: c.deletedBy })}</span>
+                            )}
+                            <time dateTime={when.toISOString()}>{when.toLocaleString()}</time>
+                          </p>
+                          {restoring && (
+                            <p role="status" className="text-copy text-ink-soft">
+                              {t('home.restorePending', { name: c.name })}
+                            </p>
+                          )}
+                          {failed && (
+                            <p role="alert" className="text-copy">
+                              {t('home.restoreFailed', { name: c.name })}
+                            </p>
+                          )}
+                        </div>
+                        <Button
+                          className="min-h-11"
+                          variant="primary"
+                          disabled={!online || !!pendingTrash}
+                          aria-label={t('home.trashActionFor', { action: restoreLabel, name: c.name })}
+                          onClick={() => void changeTrash(c, 'restore')}
+                        >
+                          {restoreLabel}
+                        </Button>
+                        <Button
+                          className="min-h-11"
+                          variant="bare"
+                          disabled={!online || !!pendingTrash}
+                          aria-label={t('home.trashActionFor', { action: t('home.purgeConfirm'), name: c.name })}
+                          onClick={() => setDeleteCanvas({ ...c, forever: true })}
+                        >
+                          {t('home.purgeConfirm')}
+                        </Button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
+            </section>
           </DashContent>
         )}
         <DashContent hidden={showTrash} className="px-0 pt-0 md:px-0 md:pt-0">
@@ -702,18 +792,45 @@ export function Home() {
         title={t(deleteCanvas?.forever ? 'home.purgeTitle' : 'home.deleteTitle', {
           name: deleteCanvas?.name ?? t('home.deleteFallbackName'),
         })}
-        description={t(deleteCanvas?.forever ? 'home.purgeDescription' : 'home.deleteDescription')}
-        confirmLabel={t(deleteCanvas?.forever ? 'home.purgeConfirm' : 'home.deleteConfirm')}
-        destructive
-        onConfirm={() => {
-          if (deleteCanvas) void changeTrash(deleteCanvas.id, deleteCanvas.forever ? 'purge' : 'trash')
-          setDeleteCanvas(null)
+        description={
+          pendingTrash?.action === 'purge' || pendingTrash?.action === 'trash' ? (
+            <span role="status">
+              {t(pendingTrash.action === 'purge' ? 'home.purgePending' : 'home.trashPending', {
+                name: deleteCanvas?.name ?? '',
+              })}
+            </span>
+          ) : deleteCanvas?.failed ? (
+            <span role="alert">
+              {t(deleteCanvas.forever ? 'home.purgeFailed' : 'home.moveToTrashFailed', { name: deleteCanvas.name })}
+            </span>
+          ) : (
+            t(deleteCanvas?.forever ? 'home.purgeDescription' : 'home.deleteDescription')
+          )
+        }
+        confirmLabel={t(
+          deleteCanvas?.forever
+            ? pendingTrash?.action === 'purge'
+              ? 'home.deletingCanvas'
+              : 'home.purgeConfirm'
+            : pendingTrash?.action === 'trash'
+              ? 'home.movingCanvasToTrash'
+              : 'home.deleteConfirm',
+        )}
+        destructive={deleteCanvas?.forever}
+        pending={pendingTrash?.action === 'trash' || pendingTrash?.action === 'purge'}
+        confirmDisabled={!online || !!pendingTrash}
+        onConfirm={async () => {
+          if (deleteCanvas) await changeTrash(deleteCanvas, deleteCanvas.forever ? 'purge' : 'trash')
         }}
       />
       {toast && (
-        <Toast>
-          {toast.message}
-          {toast.undo && <ToastAction onClick={toast.undo}>{t('actions.undo')}</ToastAction>}
+        <Toast className="max-w-[calc(100%-2rem)]">
+          <span className="min-w-0 wrap-anywhere">{toast.message}</span>
+          {toast.undo && (
+            <ToastAction className="min-h-11 shrink-0" disabled={!online || !!pendingTrash} onClick={toast.undo}>
+              {t('actions.undo')}
+            </ToastAction>
+          )}
         </Toast>
       )}
       <IosAppPrompt />
