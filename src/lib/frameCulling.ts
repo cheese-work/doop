@@ -22,6 +22,8 @@ const MAX_LIVE_FRAMES = 24
 export const MAX_LIVE_MOUNTS = 2
 
 export interface MountCulling {
+  /** Durable picture or its lookup in flight: only explicit selection/hover may boot it. */
+  pictures?: ReadonlySet<string>
   /** the frames that are mounts: they count against MAX_LIVE_MOUNTS instead of MAX_LIVE_FRAMES, `keep` included */
   mounts?: ReadonlySet<string>
   /** mounts with no picture yet: the ones on the stage boot in turn, in the room `keep` leaves, to have one taken */
@@ -57,7 +59,7 @@ export function framesToMount(
   viewport: { x: number; y: number; zoom: number },
   stage: { width: number; height: number },
   keep: ReadonlySet<string>,
-  { mounts, needPicture, warm, live: wantLive, held }: MountCulling = {},
+  { mounts, pictures, needPicture, warm, live: wantLive, held }: MountCulling = {},
 ): Set<string> {
   if (stage.width <= 0 || stage.height <= 0) return new Set(frames.map((f) => f.id))
   const mx = stage.width * MARGIN
@@ -93,7 +95,7 @@ export function framesToMount(
       if (worthBooting) previews.push(c)
     } else if (f.width * viewport.zoom < MIN_LIVE_WIDTH) continue
     else if (!mounts?.has(f.id)) candidates.push(c)
-    else if (worthBooting) readable.push(c)
+    else if (worthBooting && !pictures?.has(f.id)) readable.push(c)
   }
   const nearest = (list: { id: string; dist: number }[]) => list.sort((a, b) => a.dist - b.dist).map((c) => c.id)
   const queue = nearest(previews)

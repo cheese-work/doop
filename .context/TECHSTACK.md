@@ -108,6 +108,15 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   formatter, an error or a timeout shows and writes the text as it is. MCP `format_mount_code` (`server/mountFormat.ts`)
   does the same for an agent before it writes. Tests: `kotlinSplice.test.ts`, `mountFormat.test.tsx`,
   `mountCompileMcp.test.ts`, `mountUpstreamProxy.server.test.ts`.
+- Agent Compose preview (RC-899, `server/composeAgent.ts`, `src/lib/composeAgent.ts`): MCP and resident
+  `compose_screen` read live source, editable nodes and a client-captured PNG; passing `file_path`, `content`
+  and `base_sha256` applies literal changes and returns an inverse edit. A signed-in editor browser must have
+  the page open. Requests and replies are bound to its socket; viewers receive accepted previews and replay
+  them only onto their original source SHA when the mount opens. A confirmed Apply keeps its inverse edit and
+  attribution if capture fails (`applied: true`, `captureError`, no PNG). Previews retain ordered, SHA-guarded history per frame, URL and build. A bounded LRU cache reclaims
+  least-recently-edited frames (100 frames, 1,000 commands, 8M source characters); a hot frame checkpoints each file
+  from its original SHA to its latest content under pressure. Deleted-frame and old-build histories are discarded.
+  Evicted previews and all previews on server restart are lost; Git is unchanged. Structural changes need a build. Tests: `composeAgent*.test.ts`.
 - Mount source live apply (RC-436, `src/lib/mountLiveApply.ts`): typing in the Code tab sends `host:applySource` 150 ms after
   the last key, one at a time (each carries the last answer's sha), and waits out IME composition. A refused text is not
   resent against the same sha (last 5 kept), and its reason shows only once typing pauses. Read-only sources are never
@@ -139,11 +148,16 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   `source.json` to clients. A repository is named only to a durable member of a canvas connected to it that has the
   built commit; an unrecorded branch only when it holds that commit; anything else is `unknown`. Tests:
   `mountSourceMcp.test.ts`.
+  An HTML frame named after a mounted screen on its page (RC-639, `server/mountCopy.ts`) is still written by
+  `create_frame`, `set_frame_html`, `append_frame_html` and `edit_frame_html`, with a warning that names the next step;
+  a missing browser picture instead asks only for an editor visit to the canvas (RC-640). Tests: `mountCopyWarningMcp.test.ts`.
   Switching branch (RC-619, `shared/mountSwitch.ts`, MCP `switch_mount_branch`) rewrites one app's frames on a page in
   place: ids, geometry and comments stay, a default name follows the branch, a screen the target build does not list
   becomes a plain message (`<meta name="doop-missing-screen">`, not a mount) that switching back restores, and new
   screens are reported, never added. A page showing two branches of the app is not merged into one without
-  `mergeBranches`. So `upsert_mount_frame` will not add a second branch of an app already on the page
+  `mergeBranches`; the browser confirms such a switch inline in the top bar or the insert list,
+  and offered screens that cannot be created stay offered with an error. So
+  `upsert_mount_frame` will not add a second branch of an app already on the page
   unless `allowSecondBranch`. Tests: `mountSwitch.test.ts`.
   `shared/mountApps.ts` owns the marker (`<meta name="doop-extension-mount" content="/api/mounts/…">`, which is
   what `detectMountUrl` reads), the index parser and `isSafeMountPath`: a mount url must be a same-origin `/api/mounts/`
@@ -1233,12 +1247,11 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
 
 ## 4. Canvas Drawing
 
-- Screen navigation (RC-667, `shared/screenNav.ts`, `ScreenNavOverlay.tsx`): a frame states its links in its own HTML,
-  `<script type="application/json" data-doop-nav>{"group","links":[{"to","label","main"}],"choices":[{"question","options"}]}</script>`
-  (`to` is a frame id), and the stage draws them over the page's visible frames: never as frames, never in Layers.
-  At rest only `main` links between neighbours get a curve (no two meet, none runs under a screen), every other link is
-  a chip on its screen (below 50% zoom, one count per screen), a curve between rows stops above the lower frame's name, and
-  each choice a node, on its curve or else (no curve, or one too short to show around it) on a stem inside its screen, whose chips keep off that edge, and a group title starts clear of arrows (chips and nodes take the pointer only in Select, not while panning); hovering or selecting a screen draws all of its links and fades the rest.
+- Screen navigation (RC-667, `shared/screenNav.ts`, `ScreenNavOverlay.tsx`): visible frames declare navigation in
+  `<script type="application/json" data-doop-nav>`, with an optional `screen` name shared by variants. Link and choice
+  targets refer to frame IDs. The stage groups the pictures into stacks. Selecting a stack brings its destination
+  stacks beside it, and selecting it again expands its preview pictures. The overlay leaves the stored frames and
+  Layers intact. Canvas returns to the editor.
   Tests: `screenNav.test.ts`, `screenNav.browser.test.ts`.
 - Canvas zoom: the camera runs from 8% to 1600% (`MAX_ZOOM`, mirrored by `FOLLOW_MAX_ZOOM`).
   `Stage.tsx` lays the `.world` out at CSS zoom k, the settled camera zoom clamped
@@ -1280,8 +1293,14 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   the roster whenever they go idle and come back as the same `agent:<name>` clientId, so an agent
   follow outlives that (`followedAgent` keeps it named; the pill says it is idle) and ends only on a
   camera move of our own, Esc, the pill's ✕ or another canvas. Tests: `follow.test.ts`.
-- Mount export (RC-448): the server's renderer draws only a mount's stub, so every server render of a mount fails
-  (`server/mountRender.ts`), thumbnails included (RC-631:
+- Durable Compose pictures (RC-640, `server/mountPicture.ts`): quiet editor browsers persist a decoded PNG (2 MiB,
+  16 MP maximum) and server-verified build/commit in one replaceable storage object per frame, without a migration.
+  The session and frame gates protect reads; uploads additionally require durable editor membership and reject view-as.
+  MCP screenshots include capture time and stale-build warnings. The canvas resolves current-build pictures before cold
+  boots; selection/hover can still wake them. Tests: `mountPicture.test.ts`, `mountPicture.server.test.ts`,
+  `mountPicture.browser.test.ts`.
+- Mount export (RC-448): the server's renderer draws only a mount's stub, so server drawing of a mount fails
+  (`server/mountRender.ts`); `renderFrame` can return a durable browser picture, while thumbnails remain refused (RC-631:
   no server browser ever opens a mount, and a mount thumbnail is refused, so `FramePreview` shows its fallback). The browser exports it: `captureMount`
   (`src/lib/mountCapture.ts`) captures the live page, waking a resting one (`mountWake.ts` holds a live slot), else
   saves the picture at rest at its own scale and says so, else says why. Tests: `mountServerExport.test.ts`,

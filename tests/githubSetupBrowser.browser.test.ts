@@ -95,7 +95,7 @@ describe.skipIf(!findBrowserPath())('github import step', { timeout: 30_000 }, (
     await prepareCanvasPage(page, {
       '/api/github/app': { enabled: true, slug: 'doop-import' },
       '/api/canvases/c/github': [],
-      '/api/canvases/c/github/app/resume': { pass: 'remembered' },
+      '/api/canvases/c/github/app/resume': { pass: 'remembered', remembered: true },
       '/api/canvases/c/github/app/repos': [account('1', 'me', ['site'])],
       '/api/github/app/login': { ok: true },
     })
@@ -106,6 +106,92 @@ describe.skipIf(!findBrowserPath())('github import step', { timeout: 30_000 }, (
     await page.locator('::-p-text(Disconnect GitHub)').click()
     await page.waitForSelector('::-p-text(Connect GitHub)')
     expect(await page.$('[data-testid="github-account"]')).toBeNull()
+  })
+
+  it.each([
+    { pass: null, width: 1440 },
+    { pass: null, width: 390 },
+    { pass: 'remembered', width: 1440 },
+    { pass: 'remembered', width: 390 },
+  ])('keeps Disconnect available without a repository list ($pass, $width px)', async ({ pass, width }) => {
+    await page.setViewport({ width, height: 900 })
+    await prepareCanvasPage(page, {
+      '/api/github/app': { enabled: true, slug: 'doop-import' },
+      '/api/canvases/c/github': [],
+      '/api/canvases/c/github/app/resume': { pass, remembered: true },
+      '/api/github/app/login': { ok: true },
+    })
+    if (pass) {
+      await page.evaluateOnNewDocument(() => {
+        const real = window.fetch
+        window.fetch = (input, init) =>
+          String(input).includes('/github/app/repos')
+            ? Promise.resolve(new Response('{}', { status: 503 }))
+            : real(input, init)
+      })
+    }
+    await showCanvasPage(
+      page,
+      [canvasFrame({ id: 'f', name: 'F', x: 0, y: 0, width: 200, height: 200 })],
+      '?import=github',
+    )
+    await page.locator('::-p-text(Disconnect GitHub)').click()
+    await page.waitForFunction(
+      () => ![...document.querySelectorAll('button')].some((b) => b.textContent === 'Disconnect GitHub'),
+    )
+    expect(await page.$('[data-testid="github-account"]')).toBeNull()
+  })
+
+  it.each([1440, 390])('ignores a repository list that finishes after Disconnect at %s px', async (width) => {
+    await page.setViewport({ width, height: 900 })
+    await prepareCanvasPage(page, {
+      '/api/github/app': { enabled: true, slug: 'doop-import' },
+      '/api/canvases/c/github': [],
+      '/api/canvases/c/github/app/resume': { pass: 'remembered', remembered: true },
+      '/api/github/app/login': { ok: true },
+    })
+    await page.evaluateOnNewDocument(() => {
+      const real = window.fetch
+      const delayed = window as typeof window & { releaseRepos?: () => void }
+      window.fetch = (input, init) =>
+        String(input).includes('/github/app/repos')
+          ? new Promise<Response>((resolve) => {
+              delayed.releaseRepos = () =>
+                resolve(
+                  new Response(
+                    JSON.stringify([
+                      {
+                        installationId: '1',
+                        account: 'me',
+                        organization: false,
+                        allRepos: true,
+                        manageUrl: 'https://github.com/settings/installations/1',
+                        repos: [{ fullName: 'me/site', private: false }],
+                      },
+                    ]),
+                  ),
+                )
+            })
+          : real(input, init)
+    })
+    await showCanvasPage(
+      page,
+      [canvasFrame({ id: 'f', name: 'F', x: 0, y: 0, width: 200, height: 200 })],
+      '?import=github',
+    )
+    await page.waitForFunction(() => !!(window as typeof window & { releaseRepos?: () => void }).releaseRepos)
+    await page.locator('::-p-text(Disconnect GitHub)').click()
+    await page.waitForFunction(
+      () => ![...document.querySelectorAll('button')].some((b) => b.textContent === 'Disconnect GitHub'),
+    )
+    await page.evaluate(async () => {
+      ;(window as typeof window & { releaseRepos?: () => void }).releaseRepos!()
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+    })
+    expect(await page.$('[data-testid="github-account"]')).toBeNull()
+    const buttons = await page.$$eval('button', (els) => els.map((b) => b.textContent ?? ''))
+    expect(buttons).toContain('Connect GitHub')
+    expect(buttons).not.toContain('Disconnect GitHub')
   })
 
   it('says "Connecting…" on the clicked repository only', async () => {

@@ -19,6 +19,7 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { recordLive } from './deploy-live-record.mjs'
 import { assertBranch, gitIsAncestor, pickCandidate } from './deploy-gate.mjs'
 
 const MIN = 60_000
@@ -460,15 +461,15 @@ export function deploymentRecord(evidence) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// CLI: node scripts/cd-watch.mjs freshness | live | record <deploy-evidence.json>. Inputs come from env. Any error fails the run.
+// CLI: node scripts/cd-watch.mjs freshness | live | record <deploy-evidence.json> | record-live <live-evidence.json>. Inputs come from env. Any error fails the run.
 // RC-147: gh's answer is read whole, and Node's spawnSync default buffer is 1 MiB. One page of 100 D2 runs is about
 // 1.06 MB, so gh was killed (ENOBUFS) with no stderr and the run failed with an empty reason. The buffer is now an
-// explicit bound, the D2 history list asks gh for the five fields the scan reads, and a failure names the limit, exit
+// explicit bound, the D2 history list asks gh for only the fields the scans read, and a failure names the limit, exit
 // code or signal that ended gh, with its stderr redacted and cut to its tail.
 export const GH_MAX_BUFFER = 64 * 1024 * 1024
 const STDERR_TAIL = 600
 // What a D2 history scan reads of a run (lastDeployed): projected by gh, so a page stays a few KB.
-const RUN_FIELDS = '{workflow_runs: [.workflow_runs[] | {id, status, conclusion, created_at, updated_at}]}'
+const RUN_FIELDS = '{workflow_runs: [.workflow_runs[] | {id, status, conclusion, created_at, updated_at, head_branch}]}'
 export const redact = (text) =>
   String(text ?? '')
     .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g, '[redacted]')
@@ -540,15 +541,17 @@ function liveEvidenceOf(repo, id) {
   }
 }
 
-function deployJobSkipped(repo, id) {
-  const { jobs } = api(repo, `actions/runs/${id}/jobs?per_page=100&filter=all`)
-  return deployJobsAllSkipped(jobs)
-}
+const runJobs = (repo, id) => api(repo, `actions/runs/${id}/jobs?per_page=100&filter=all`).jobs
+const d2Runs = (repo, page) =>
+  api(repo, `actions/workflows/cd-deploy.yml/runs?per_page=100&page=${page}`, ['--jq', RUN_FIELDS]).workflow_runs
+const liveRunJobs = (repo, id) =>
+  api(repo, `actions/runs/${id}/jobs?per_page=100&filter=all`, ['--paginate', '--slurp']).flatMap((page) => page.jobs)
+const deployJobSkipped = (repo, id) => deployJobsAllSkipped(runJobs(repo, id))
 
 // The newest deployment record whose newest status is success, from the newest 30 records, as `{ sha, runId,
 // confirmedAt }` (both from the description `... (D2 run <id>, confirmed <UTC time>)`; null when absent); or null.
-function recordedSha(repo) {
-  const found = api(repo, `deployments?environment=${RECORD_ENV}&per_page=30`)
+function recordedSha(repo, environment = RECORD_ENV) {
+  const found = api(repo, `deployments?environment=${environment}&per_page=30`)
   for (const d of found) {
     const [status] = api(repo, `deployments/${d.id}/statuses?per_page=1`)
     if (status?.state === 'success') {
@@ -563,8 +566,7 @@ function recordedSha(repo) {
 const deployedSha = (repo) =>
   lastDeployed({
     recorded: recordedSha(repo),
-    listRuns: async (page) =>
-      api(repo, `actions/workflows/cd-deploy.yml/runs?per_page=100&page=${page}`, ['--jq', RUN_FIELDS]).workflow_runs,
+    listRuns: async (page) => d2Runs(repo, page),
     read: async (id) => evidenceOf(repo, id),
     deploySkipped: async (id) => deployJobSkipped(repo, id),
   })
@@ -589,6 +591,21 @@ export function ghPostArgs(repo, route, fields) {
 // `gh api -X POST` with a JSON body on stdin: -f/-F cannot send an empty array.
 export const ghPostJsonArgs = (repo, route) => ['api', '-X', 'POST', `repos/${repo}/${route}`, '--input', '-']
 
+// One successful deployment of `ref`. required_contexts: [] (CHE-10262): what C00 serves is a fact. Without it GitHub
+// answers 409 "Commit status checks failed" when any check-run of the commit is red, and the record is lost.
+function postDeployment({ repo, gh, ref, environment, description }) {
+  const body = {
+    ref,
+    environment,
+    description,
+    auto_merge: false,
+    production_environment: true,
+    required_contexts: [],
+  }
+  const created = JSON.parse(gh(ghPostJsonArgs(repo, 'deployments'), JSON.stringify(body)))
+  gh(ghPostArgs(repo, `deployments/${created.id}/statuses`, { state: 'success', environment }))
+}
+
 // D2's evidence job: record a confirmed deploy as a successful deployment of the candidate SHA, then read it back.
 // Throws when GitHub refuses a write or the record is not what was written, which turns the D2 run red.
 export function recordDeployment({ repo, evidence, runId, gh, recordedSha }) {
@@ -596,19 +613,13 @@ export function recordDeployment({ repo, evidence, runId, gh, recordedSha }) {
   if (!payload) return 'cd-watch record: this run did not confirm a deploy; nothing to record'
   // The watchers order deploys by confirmation time: a record without it would be unusable, so the run goes red.
   if (!payload.confirmedAt) throw new Error('the confirmed evidence has no confirmation time; cannot record the deploy')
-  const post = (route, fields) => JSON.parse(gh(ghPostArgs(repo, route, fields)))
-  // required_contexts: [] (CHE-10262): a confirmed deploy is a fact. Without it GitHub answers 409 "Commit status
-  // checks failed" when any check-run of the commit is red, and the record is lost.
-  const body = {
+  postDeployment({
+    repo,
+    gh,
     ref: payload.ref,
     environment: payload.environment,
     description: `doop deploy train: confirmed on C00 (D2 run ${runId}, confirmed ${payload.confirmedAt})`,
-    auto_merge: false,
-    production_environment: true,
-    required_contexts: [],
-  }
-  const created = JSON.parse(gh(ghPostJsonArgs(repo, 'deployments'), JSON.stringify(body)))
-  post(`deployments/${created.id}/statuses`, { state: 'success', environment: payload.environment })
+  })
   if (recordedSha()?.sha !== payload.ref) {
     throw new Error(`the deployment record of ${short(payload.ref)} did not read back`)
   }
@@ -738,31 +749,40 @@ async function cli(argv, env) {
     }
     return
   }
+  if (command === 'record-live') {
+    if (env.CD_RECORD_LIVE !== 'true') return
+    const observation = JSON.parse(readFileSync(argv[1], 'utf8'))
+    return console.log(
+      await recordLive({
+        observation,
+        runId: env.GITHUB_RUN_ID,
+        runAttempt: env.GITHUB_RUN_ATTEMPT,
+        now: Date.now(),
+        isOnMain: (sha) => gitIsAncestor(sha, 'refs/remotes/origin/cheese/main'),
+        current: () => recordedSha(repo, 'live')?.sha,
+        listRuns: (page) => d2Runs(repo, page),
+        listJobs: (id) => liveRunJobs(repo, id),
+        readEvidence: (id) => evidenceOf(repo, id),
+        post: (ref, description) => postDeployment({ repo, gh, ref, environment: 'live', description }),
+      }),
+    )
+  }
   if (command === 'live') {
     summarize(env, states, 'CD live revision')
-    if (!trainOn) {
+    if (!trainOn && env.CD_RECORD_LIVE !== 'true') {
       console.log('cd-watch live: DOOP_DEPLOY_TRAIN is not on: nothing is due')
       summarize(env, ['result: ok: nothing is due'])
       return
     }
     let body = null
-    let timer
     try {
-      // A host that does not answer is a failed read, not a hung job.
-      const read = fetch(`https://${c00Host(env)}/healthz`).then((res) => res.json())
-      const late = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('no answer in 15 s')), 15_000)
-      })
-      body = await Promise.race([read, late])
+      const response = await fetch(`https://${c00Host(env)}/healthz`, { signal: AbortSignal.timeout(15_000) })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      body = await response.json()
     } catch (err) {
       console.log(`/healthz could not be read: ${err.message}`)
-    } finally {
-      clearTimeout(timer)
     }
     const observedMs = Date.now()
-    const deployed = await deployedSha(repo)
-    const out = await liveVerdict({ body, deployed, isAncestor: gitIsAncestor })
-    console.log(`cd-watch live: ${out.ok ? 'ok' : 'fail'}: ${out.reason}`)
     if (env.LIVE_EVIDENCE_OUT) {
       // Evidence the freshness watcher binds to a quiet slot (quietSlotProof). The full revision as C00 served it.
       const evidence = liveEvidence({
@@ -773,6 +793,10 @@ async function cli(argv, env) {
       })
       writeFileSync(env.LIVE_EVIDENCE_OUT, `${JSON.stringify(evidence, null, 2)}\n`)
     }
+    if (!trainOn) return
+    const deployed = await deployedSha(repo)
+    const out = await liveVerdict({ body, deployed, isAncestor: gitIsAncestor })
+    console.log(`cd-watch live: ${out.ok ? 'ok' : 'fail'}: ${out.reason}`)
     const loud = alarms.on || deployed.state === 'unknown'
     summarize(env, [
       `result: ${out.ok ? 'ok' : 'fail'}: ${out.reason}`,

@@ -1,3 +1,4 @@
+import { composeShape } from './composeAgent.ts'
 import { z } from 'zod'
 import { AGENT_IDEA_CATEGORIES, AGENT_ISSUE_CATEGORIES, MAX_AGENT_FEEDBACK_CHARS } from '../shared/agentFeedback.ts'
 import { MAX_DECISION_CHARS } from '../shared/designDecisions.ts'
@@ -29,6 +30,7 @@ const messageToTheTeam = (description: string) => z.string().min(1).max(MAX_AGEN
 const toolInvolved = z.string().max(80).optional().describe('The Doop tool involved, if any (e.g. "edit_frame_html").')
 
 export const TOOL_SHAPES = {
+  compose_screen: composeShape,
   search_inspiration: {
     query: z
       .string()

@@ -2,13 +2,13 @@ import type { Page } from 'puppeteer-core'
 import type { WireComponentDef } from '../shared/components'
 import type { MountNode, MountRefusal } from '../src/lib/neutralMountBridge'
 import type { DesignToken } from '../shared/designTokens'
-import type { AgentTask, Canvas, CanvasPageInfo, Frame } from '../shared/types'
+import type { AgentTask, Canvas, CanvasPageInfo, ElementComment, Frame, Presence } from '../shared/types'
 import { fixtureUrl } from './browser'
 
 declare global {
   interface Window {
     canvasPageHarness: {
-      seed: (frames: Frame[], canvas?: Partial<Canvas>) => void
+      seed: (frames: Frame[], canvas?: Partial<Canvas>, comments?: ElementComment[]) => void
       /** the page list as the room would send it after someone's edit */
       setPages: (pages: CanvasPageInfo[]) => void
       /** each frame's id, x and width as the store holds them */
@@ -20,6 +20,7 @@ declare global {
       setComponent: (component: WireComponentDef) => void
       /** the agents' tasks as the room's init would carry them */
       setTasks: (tasks: AgentTask[]) => void
+      setPresences: (presences: Presence[]) => void
       /** the frame's HTML as the store holds it */
       frameHtml: (id: string) => string
       selectedFrameIds: () => string[]
@@ -88,6 +89,7 @@ export async function prepareCanvasPage(
   })
   await page.setRequestInterception(true)
   page.on('request', (request) => {
+    if (request.isInterceptResolutionHandled()) return
     const url = new URL(request.url())
     const path = url.pathname
     if (!path.startsWith('/api/')) return void request.continue()
@@ -123,10 +125,18 @@ export async function showCanvasPage(
   frames: Frame[],
   search = '',
   canvas: Partial<Canvas> = {},
+  comments?: ElementComment[],
 ): Promise<void> {
   await page.goto(fixtureUrl(`canvasPage.html${search}`))
   await page.waitForFunction(() => !!window.canvasPageHarness && !!document.querySelector('.stage'))
-  await page.evaluate((frames, canvas) => window.canvasPageHarness.seed(frames, canvas), frames, canvas)
-  /* an empty canvas has no frame title to wait for: its Layers rail is what shows */
-  await page.waitForSelector(frames.length ? '[data-frame-title]' : '[data-slot="pages-panel"]')
+  await page.evaluate(
+    (frames, canvas, comments) => window.canvasPageHarness.seed(frames, canvas, comments),
+    frames,
+    canvas,
+    comments,
+  )
+  /* A comment link can move the camera away from the frames. An empty canvas shows its Layers rail. */
+  await page.waitForSelector(
+    frames.length ? '[data-frame-title], [data-comment-thread-anchor]' : '[data-slot="pages-panel"]',
+  )
 }
