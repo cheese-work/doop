@@ -187,6 +187,24 @@ describe('RC-898 review regressions', () => {
     expect(surface('a').querySelector('[data-mount-preview-word]')).toBeNull()
   })
 
+  it('keeps a failed preview distinct from loading at compact and tiny widths', () => {
+    render(false)
+    act(() => {
+      useStore.setState({ viewport: { x: 0, y: 0, zoom: 48 / FRAMES[0]!.width } })
+      markMountMissing('a', 'nopicture')
+    })
+    const failure = () => surface('a').querySelector('[data-mount-missing="nopicture"]')
+    const word = () => surface('a').querySelector('[data-mount-preview-word]')?.textContent
+    expect(failure()).not.toBeNull()
+    expect(word()).toBe('Failed')
+    expect(surface('a').querySelector('[data-testid="mount-loading"]')).toBeNull()
+    expect(surface('b').querySelector('[data-testid="mount-loading"]')).not.toBeNull()
+
+    act(() => useStore.setState({ viewport: { x: 0, y: 0, zoom: 47 / FRAMES[0]!.width } }))
+    expect(failure()).not.toBeNull()
+    expect(word()).toBeUndefined()
+  })
+
   it('allows a current static preview to replace an old browser picture', async () => {
     const url = '/api/mounts/apps/rc898/main/?screen=Sample'
     const frame = { ...mount('static'), html: mount('static').html.replace('https://x.test/m', url) }
