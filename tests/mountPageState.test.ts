@@ -78,6 +78,8 @@ describe('an isolated mount page (RC-549)', () => {
 })
 
 it('binds the mount pipe to the assigned origin across changes to a window document', () => {
+  resetMountBridgeForTests()
+  installMountBridge()
   const postMessage = vi.fn()
   const source = { postMessage } as unknown as Window
   const origin = 'https://mount.test'
