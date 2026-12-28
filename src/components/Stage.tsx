@@ -1483,7 +1483,6 @@ export function Stage({
                 <FlowOverlay />
                 <GuideLines stage={ref} />
                 <PrototypeOverlay />
-                <ScreenNavOverlay />
                 <PrototypeAnchorPreview />
                 <SnapGuides />
                 <MeasureOverlay />
@@ -1508,6 +1507,7 @@ export function Stage({
           </div>
         </ContextMenuTrigger>
         <FollowFrame />
+        <ScreenNavOverlay />
         {canvas && <MountPictureProgress frames={canvas.frames} readOnly={readOnly} />}
 
         {pageLoading && (

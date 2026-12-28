@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto'
+import { mkdir, writeFile } from 'node:fs/promises'
+import path from 'node:path'
 import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { findBrowserPath } from '../server/screenshot.ts'
@@ -9,6 +12,7 @@ import { Client, startServer, type Server } from './harness.ts'
    or an access proxy in front): BETTER_AUTH_URL here resolves nowhere. */
 
 const PUBLIC_URL = 'http://doop.invalid'
+const ALIAS_URL = 'http://doop-alias.invalid'
 
 let server: Server
 let owner: Client
@@ -16,7 +20,7 @@ let canvas: Canvas
 let asset: string
 
 beforeAll(async () => {
-  server = await startServer({ BETTER_AUTH_URL: PUBLIC_URL, TRUSTED_ORIGINS: 'http://doop-alias.invalid' })
+  server = await startServer({ BETTER_AUTH_URL: PUBLIC_URL, TRUSTED_ORIGINS: ALIAS_URL, BUCKET: '' })
   owner = await new Client(server).signUp('uploads-render@test.dev', 'Upload Owner')
   canvas = await (await owner.post('/api/canvases', { name: 'Uploads' })).json()
   const red = await sharp({ create: { width: 40, height: 40, channels: 3, background: '#e11111' } })
@@ -34,7 +38,7 @@ afterAll(() => server?.stop())
 
 async function frameShowing(src: string): Promise<Frame> {
   const html = `<!doctype html><html><body style="margin:0;background:#fff">
-    <img alt="" src="${src}" style="display:block;width:100px;height:100px"></body></html>`
+    <img alt="" crossorigin="anonymous" src="${src}" style="display:block;width:100px;height:100px"></body></html>`
   const created = await owner.post(`/api/canvases/${canvas.id}/frames`, {
     name: 'Picture',
     html,
@@ -70,7 +74,7 @@ describe.skipIf(!findBrowserPath())('server pictures of a frame with an uploaded
   }, 60_000)
 
   it('show an image written with another of the instance addresses', async () => {
-    const frame = await frameShowing(`http://doop-alias.invalid${asset}`)
+    const frame = await frameShowing(`${ALIAS_URL}${asset}`)
     expect(await colours(`/i/${frame.id}.png`)).toEqual(SHOWN)
   }, 60_000)
 
@@ -78,4 +82,62 @@ describe.skipIf(!findBrowserPath())('server pictures of a frame with an uploaded
     const frame = await frameShowing(asset.replace(/png$/, 'jpg'))
     expect((await colours(`/i/${frame.id}.png`)).picture).toEqual([4, 4, 4])
   }, 60_000)
+})
+
+const hostedImages = [
+  {
+    provider: 'iconify',
+    route: '/icons/iconify/lucide/square.svg?color=%23e11111',
+    source: 'https://api.iconify.design/lucide/square.svg?color=%23e11111',
+    ext: 'svg',
+    mime: 'image/svg+xml',
+    cache: 'public, max-age=604800',
+  },
+  {
+    provider: 'pexels',
+    route: '/photos/pexels/1234.png?w=40',
+    source: 'https://images.pexels.com/photos/1234/pexels-photo-1234.png?auto=compress&cs=tinysrgb&w=40',
+    ext: 'png',
+    mime: 'image/png',
+    cache: 'public, max-age=31536000, immutable',
+  },
+]
+
+describe.skipIf(!findBrowserPath())('server pictures of a frame with a hosted image', () => {
+  it.each(hostedImages)(
+    'show a stored $provider image when the renderer cannot reach Doop',
+    async (image) => {
+      const body =
+        image.ext === 'svg'
+          ? Buffer.from(
+              '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><path fill="#e11111" d="M0 0h40v40H0z"/></svg>',
+            )
+          : await sharp({ create: { width: 40, height: 40, channels: 3, background: '#e11111' } })
+              .png()
+              .toBuffer()
+      const directory = path.join(server.dataDir, 'data', 'assets', image.provider)
+      await mkdir(directory, { recursive: true })
+      await writeFile(
+        path.join(directory, `${createHash('sha256').update(image.source).digest('hex')}.${image.ext}`),
+        body,
+      )
+
+      for (const origin of [PUBLIC_URL, ALIAS_URL]) {
+        const frame = await frameShowing(origin + image.route)
+        expect(await colours(`/i/${frame.id}.png`), origin).toEqual(SHOWN)
+      }
+
+      const foreign = await frameShowing('http://other-instance.invalid' + image.route)
+      expect((await colours(`/i/${foreign.id}.png`)).picture).toEqual([4, 4, 4])
+
+      const publicRoute = await fetch(server.base + image.route)
+      expect(publicRoute.status).toBe(200)
+      expect(publicRoute.headers.get('content-type')).toBe(image.mime)
+      expect(publicRoute.headers.get('cache-control')).toBe(image.cache)
+      expect(publicRoute.headers.get('access-control-allow-origin')).toBe('*')
+      expect(publicRoute.headers.get('x-content-type-options')).toBe('nosniff')
+      expect(Buffer.from(await publicRoute.arrayBuffer())).toEqual(body)
+    },
+    60_000,
+  )
 })

@@ -148,13 +148,37 @@ function canvasColumns(c: Canvas) {
   }
 }
 
+const canvasWrites = new Map<string, QueuedWrite>()
+
 export function saveCanvas(c: Canvas) {
-  swallow(
+  const columns = canvasColumns(c)
+  void queueRowWrite(canvasWrites, c.id, c.id, () =>
     db
       .insert(t.canvases)
-      .values({ id: c.id, ...canvasColumns(c), createdAt: c.createdAt })
-      .onConflictDoUpdate({ target: t.canvases.id, set: canvasColumns(c) }),
+      .values({ id: c.id, ...columns, createdAt: c.createdAt })
+      .onConflictDoUpdate({ target: t.canvases.id, set: columns }),
   )
+}
+
+export async function saveCanvasTrash(
+  id: string,
+  previous: number | undefined,
+  deletedAt: number | null,
+  deletedBy: string | null,
+) {
+  const rows = await queueRowWrite(canvasWrites, id, id, () =>
+    db
+      .update(t.canvases)
+      .set({ deletedAt, deletedBy })
+      .where(
+        and(
+          eq(t.canvases.id, id),
+          previous === undefined ? isNull(t.canvases.deletedAt) : eq(t.canvases.deletedAt, previous),
+        ),
+      )
+      .returning({ id: t.canvases.id }),
+  )
+  return rows.length > 0
 }
 
 /** A canvas's deleted pages (soft delete, CHE-5306). Kept off `saveCanvas` so
@@ -1628,18 +1652,24 @@ export async function listAttestationRun(runId: string): Promise<AttestationRow[
   return rows.map(({ id: _id, ...row }) => ({ ...row, result: row.result === 'complete' ? 'complete' : 'incomplete' }))
 }
 
-export function deleteCanvas(canvasId: string) {
+export function deleteCanvas(canvasId: string, frameIds: readonly string[] = []) {
+  const framesSettled = Promise.all(
+    frameIds.map((id) => {
+      const settled = settleFrameWrites(id)
+      forgetFrame(id)
+      return settled
+    }),
+  )
   /* refs must go before the frames rows the subquery reads */
   swallow(
-    db
-      .delete(t.assetRefs)
-      .where(
-        inArray(
-          t.assetRefs.frameId,
-          db.select({ id: t.frames.id }).from(t.frames).where(eq(t.frames.canvasId, canvasId)),
-        ),
-      )
-      .then(() => db.delete(t.frames).where(eq(t.frames.canvasId, canvasId))),
+    framesSettled.then(() =>
+      db.transaction(async (tx) => {
+        const frameRows = tx.select({ id: t.frames.id }).from(t.frames).where(eq(t.frames.canvasId, canvasId))
+        await tx.delete(t.assetRefs).where(inArray(t.assetRefs.frameId, frameRows))
+        await tx.delete(t.frameWriteKeys).where(inArray(t.frameWriteKeys.frameId, frameRows))
+        await tx.delete(t.frames).where(eq(t.frames.canvasId, canvasId))
+      }),
+    ),
   )
   /* a queued task or feedback write (a run's reply, then its completion)
      would otherwise re-insert its row after the delete */
@@ -1669,18 +1699,14 @@ export function deleteCanvas(canvasId: string) {
   swallow(
     pendingTokenWrites(canvasId).then(() => db.delete(t.designTokens).where(eq(t.designTokens.canvasId, canvasId))),
   )
-  swallow(
-    pendingVersionWrites((_, c) => c === canvasId).then(() =>
-      db.delete(t.frameVersions).where(eq(t.frameVersions.canvasId, canvasId)),
-    ),
-  )
+  swallow(framesSettled.then(() => db.delete(t.frameVersions).where(eq(t.frameVersions.canvasId, canvasId))))
   swallow(db.delete(t.pageSnapshots).where(eq(t.pageSnapshots.canvasId, canvasId)))
   swallow(db.delete(t.snapshotBlobs).where(eq(t.snapshotBlobs.canvasId, canvasId)))
   swallow(db.delete(t.memoryReferences).where(eq(t.memoryReferences.canvasId, canvasId)))
   swallow(db.delete(t.decisions).where(eq(t.decisions.canvasId, canvasId)))
   swallow(db.delete(t.memoryProposals).where(eq(t.memoryProposals.canvasId, canvasId)))
   swallow(db.delete(t.canvasMembers).where(eq(t.canvasMembers.canvasId, canvasId)))
-  swallow(db.delete(t.canvases).where(eq(t.canvases.id, canvasId)))
+  void queueRowWrite(canvasWrites, canvasId, canvasId, () => db.delete(t.canvases).where(eq(t.canvases.id, canvasId)))
 }
 
 /* ------------------------------------------------------------------ */
@@ -1878,10 +1904,11 @@ interface QueuedWrite {
 }
 
 /** Chain `write` after the row's earlier writes, in order. */
-function queueRowWrite(queue: Map<string, QueuedWrite>, id: string, canvasId: string, write: () => Promise<unknown>) {
+function queueRowWrite<T>(queue: Map<string, QueuedWrite>, id: string, canvasId: string, write: () => Promise<T>) {
   const queued = (queue.get(id)?.write ?? Promise.resolve()).then(write, write)
   queue.set(id, { canvasId, write: queued })
   swallow(queued.finally(() => queue.get(id)?.write === queued && queue.delete(id)))
+  return queued
 }
 
 /** Settles once every write queued so far for this canvas's rows has. */
@@ -1940,7 +1967,7 @@ export function saveTask(canvasId: string, task: AgentTask) {
           reply: row.reply,
         },
       })
-  queueRowWrite(taskWrites, task.id, canvasId, write)
+  void queueRowWrite(taskWrites, task.id, canvasId, write)
 }
 
 /* One feedback row is often saved twice in a row (its reply, then its
@@ -1984,7 +2011,7 @@ export function saveFeedback(fb: TaskFeedback) {
           reply: row.reply,
         },
       })
-  queueRowWrite(feedbackWrites, fb.id, fb.canvasId, write)
+  void queueRowWrite(feedbackWrites, fb.id, fb.canvasId, write)
 }
 
 type CommentRow = typeof t.comments.$inferSelect
@@ -2426,6 +2453,7 @@ export async function hydrate(): Promise<Hydrated> {
     ...(c.copyCount ? { copyCount: c.copyCount } : {}),
     ...(c.workspaceId ? { workspaceId: c.workspaceId } : {}),
     ...(c.projectId ? { projectId: c.projectId } : {}),
+    ...(c.deletedAt != null ? { deletedAt: c.deletedAt, deletedBy: c.deletedBy ?? undefined } : {}),
     createdAt: c.createdAt,
     updatedAt: c.updatedAt,
     frames: [],

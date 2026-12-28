@@ -26,7 +26,7 @@ export async function purgeUserData(userId: string): Promise<{ deletedCanvases: 
   await db.delete(linearOAuthStates).where(eq(linearOAuthStates.userId, userId))
   await db.delete(githubLogins).where(eq(githubLogins.userId, userId))
   let deletedCanvases = 0
-  for (const canvas of store.allCanvases()) {
+  for (const canvas of [...store.allCanvases(), ...store.allTrashedCanvases()]) {
     const others = (canvas.memberIds ?? []).filter((id) => id !== userId)
     if (canvas.ownerId === userId && others.length === 0 && !canvas.workspaceId) {
       store.deleteCanvas(erasureContext(), canvas.id)

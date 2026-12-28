@@ -242,7 +242,9 @@ export function recordUpdates(items: { frameId: string; before: Patch; after: Pa
   const entries = items.map((i) => updateEntry(i.frameId, i.before, i.after)).filter((e): e is UpdateEntry => !!e)
   const [first, ...rest] = entries
   if (!first) return
-  push(rest.length ? { type: 'group', entries } : first)
+  const entry: HistoryEntry = rest.length ? { type: 'group', entries } : first
+  push(entry)
+  return entry
 }
 
 export function recordPages(
@@ -921,7 +923,7 @@ async function applyPageBackground(e: Extract<Entry, { type: 'page-background' }
   }
 }
 
-async function step(direction: 'undo' | 'redo') {
+async function step(direction: 'undo' | 'redo', expected?: HistoryEntry) {
   if (busy) return
   busy = true
   let entry: Entry | undefined
@@ -929,6 +931,10 @@ async function step(direction: 'undo' | 'redo') {
     await settleFrames()
     await inflight
     const from = direction === 'undo' ? undoStack : redoStack
+    if (expected && from.at(-1) !== expected) {
+      useStore.getState().pushNotice('Undo the newer edits first to undo this switch.')
+      return
+    }
     entry = from.pop()
     if (!entry) return
     const applied = await apply(entry, direction)
@@ -938,6 +944,7 @@ async function step(direction: 'undo' | 'redo') {
       const ids = selectionIds(applied, direction)
       if (ids.length) useStore.getState().selectMany(ids)
       posthog.capture(direction === 'undo' ? 'canvas_undo' : 'canvas_redo')
+      return true
     }
   } catch (err) {
     /* a page change that did not land stays on its stack for another try */
@@ -960,8 +967,8 @@ async function step(direction: 'undo' | 'redo') {
   }
 }
 
-export function undo() {
-  return step('undo')
+export function undo(expected?: HistoryEntry) {
+  return step('undo', expected)
 }
 
 export function redo() {
