@@ -320,6 +320,7 @@ describe.skipIf(!findBrowserPath())('durable mount picture', () => {
     let liveRequests = 0
     await page.setRequestInterception(true)
     page.on('request', async (request) => {
+      if (new URL(request.url()).pathname === '/api/mount-origin') return request.respond(mountOrigin)
       if (request.url().includes('/api/frames/f/mount-picture')) {
         pictures++
         await request.respond({ status: 200, contentType: 'image/png', body: png })
