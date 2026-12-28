@@ -733,6 +733,19 @@
       "noWrite": "the ticketed mount door is read-only: GET and HEAD"
     },
     {
+      "group": "/api/mount-origin",
+      "calls": [
+        {
+          "kind": "read",
+          "method": "GET",
+          "path": "/api/mount-origin",
+          "expect": [200],
+          "auth": false
+        }
+      ],
+      "noWrite": "the mount origin is read from the server environment"
+    },
+    {
       "group": "/api/mounts",
       "calls": [
         {
