@@ -79,9 +79,9 @@ async function render(node: React.ReactNode) {
 }
 const click = (el: Element | null) => act(async () => (el as HTMLElement).click())
 async function choose(branch: string) {
-  await act(async () => {
-    q('mount-branch-trigger')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
-  })
+  if (q('mount-branch-trigger')?.getAttribute('aria-expanded') !== 'true') {
+    await click(q('mount-branch-trigger'))
+  }
   await click(q(`mount-branch-option-${branch}`))
   await act(async () => {})
 }
@@ -110,9 +110,8 @@ it('switches the same frames in place, offers new screens, and one undo goes bac
   expect(q('mount-branch-result')!.textContent).toContain('Not in design: Cart')
   expect(q('mount-branch-add')!.textContent).toBe('Add 1 new screen')
   expect(create).not.toHaveBeenCalled()
-  await act(async () => {
-    await undo()
-  })
+  expect(q('mount-branch-result')!.textContent).toContain('until you reload')
+  await click(button('Undo'))
   expect(urls()).toEqual(['/api/mounts/apps/shop/main/?screen=ShopHome', '/api/mounts/apps/shop/main/?screen=Cart'])
 })
 
@@ -185,11 +184,13 @@ it('asks before a switch merges the branches on a page, and cancel changes nothi
   mixed()
   await render(<MountBranchControl canEdit />)
   await choose('design')
-  expect(document.querySelector('[role="alertdialog"]')!.textContent).toContain('main and design')
+  expect(q('mount-branch-choices')!.textContent).toContain('Move 1 screen to design')
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull()
+  expect(api.updateFrame).not.toHaveBeenCalled()
   await click(button('Cancel'))
   expect(api.updateFrame).not.toHaveBeenCalled()
   await choose('design')
-  await click(button('Switch all to design'))
+  await click(button('Switch'))
   await act(async () => {})
   expect(urls()).toEqual(['/api/mounts/apps/shop/design/?screen=Home', '/api/mounts/apps/shop/design/?screen=Offers'])
 })
@@ -202,7 +203,12 @@ it('asks the same from the insert offer on a page with two branches', async () =
   await click(q('mounted-switch'))
   expect(api.updateFrame).not.toHaveBeenCalled()
   expect(onClose).not.toHaveBeenCalled()
-  await click(button('Switch all to design'))
+  expect(q('mounted-switch-offer')!.textContent).toContain('Move 1 screen to design')
+  expect(document.querySelectorAll('[role="dialog"], [role="alertdialog"]')).toHaveLength(1)
+  await click(button('Cancel'))
+  expect(api.updateFrame).not.toHaveBeenCalled()
+  await click(q('mounted-switch'))
+  await click(button('Switch'))
   await act(async () => {})
   expect(urls()[0]).toBe('/api/mounts/apps/shop/design/?screen=Home')
   expect(onClose).toHaveBeenCalled()
@@ -220,7 +226,8 @@ it('keeps the offer and says so when the new screens are not created, then adds 
   await click(q('mount-branch-add'))
   await act(async () => {})
   expect(frames()).toHaveLength(3)
-  expect(q('mount-branch-result')).toBeNull()
+  expect(q('mount-branch-add')).toBeNull()
+  expect(button('Undo')).not.toBeNull()
 })
 
 it('keeps only the screens still to add after some were created', async () => {
@@ -237,7 +244,9 @@ it('keeps only the screens still to add after some were created', async () => {
     .mockRejectedValue(new Error('500'))
   await render(<MountBranchControl canEdit />)
   await choose('design')
+  expect(q('mount-branch-add')?.textContent).toBe('Add 2 new screens')
   await click(q('mount-branch-add'))
+  expect(vi.mocked(api.createFrame)).toHaveBeenCalledTimes(2)
   await act(async () => {})
   expect(q('mount-branch-add-error')!.textContent).toContain('Added 1 of 2')
   expect(q('mount-branch-add')!.textContent).toBe('Add 1 new screen')

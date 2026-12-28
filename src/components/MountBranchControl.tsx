@@ -1,56 +1,81 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { publishedBuildOf, type MountedApp } from '../../shared/mountApps'
-import { pageMounts } from '../../shared/mountSwitch'
+import { mountRef } from '../../shared/mountSwitch'
 import type { Frame } from '../../shared/types'
 import { useRepoBuild } from '../hooks/use-repo-build'
+import { undo } from '../lib/history'
 import {
   MOUNT_SCREEN_PRESETS,
   insertMountedScreens,
   loadMountedApps,
   type MountedAppsState,
 } from '../lib/mountedScreens'
-import { switchMountBranch, useMountSwitch } from '../lib/mountSwitch'
+import { mountMoveLabel, mountSwitchPage, switchMountBranch, useMountSwitch } from '../lib/mountSwitch'
 import { usePageCanvas } from '../lib/pages'
-import { MountMergeConfirm, mergesBranches } from './MountMergeConfirm'
+import { useStore } from '../lib/store'
 import { Button } from './ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from './ui/dropdown-menu'
-import { ChevronDownIcon } from './ui/icons'
+import { CheckIcon, ChevronDownIcon } from './ui/icons'
 
 /** The app, branch and commit of the open page's mounted screens, and the way to another published branch (RC-619). */
 export function MountBranchControl({ canEdit }: { canEdit: boolean }) {
   const canvas = usePageCanvas()
-  const mounts = pageMounts(canvas?.frames ?? [])
-  if (!canvas || !mounts.length) return null
+  const pageId = useStore(mountSwitchPage)
+  const apps = new Map<string, Set<string>>()
+  for (const frame of canvas?.frames ?? []) {
+    const ref = mountRef(frame.html)
+    if (!ref) continue
+    if (!apps.has(ref.app)) apps.set(ref.app, new Set())
+    apps.get(ref.app)!.add(ref.branch)
+  }
+  if (!canvas || !apps.size) return null
   return (
-    <div className="pointer-events-none absolute top-3.5 left-1/2 z-20 max-md:top-16 flex w-max max-w-[calc(100%-16px)] -translate-x-1/2 flex-col items-center gap-1.5 [&>*]:pointer-events-auto">
-      {mounts.map(({ app, branches }) => (
+    <div data-mount-branch-control className="flex min-w-0 items-center gap-1.5">
+      {[...apps].map(([app, branches]) => (
         <AppBranch
-          key={app}
-          canvasId={canvas.id}
+          key={JSON.stringify([canvas.id, pageId, app])}
           app={app}
-          branches={branches}
+          branches={[...branches]}
           frames={canvas.frames}
           canEdit={canEdit}
+          canvasId={canvas.id}
+          pageId={pageId}
         />
       ))}
     </div>
   )
 }
 
-function AppBranch(props: { canvasId: string; app: string; branches: string[]; frames: Frame[]; canEdit: boolean }) {
-  const { canvasId, app, branches, frames, canEdit } = props
+function AppBranch(props: {
+  canvasId: string
+  pageId: string | null
+  app: string
+  branches: string[]
+  frames: Frame[]
+  canEdit: boolean
+}) {
+  const { canvasId, pageId, app, branches, frames, canEdit } = props
+  const [choices, setChoices] = useState<true | MountedApp | null>(null)
+  const open = choices !== null
+  const optionsId = useId()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const confirm = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (document.getElementById(optionsId)?.contains(document.activeElement)) trigger.current?.focus()
+      setChoices(null)
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [open, optionsId])
+  useEffect(() => {
+    if (choices && choices !== true) confirm.current?.focus()
+  }, [choices])
   const [index, setIndex] = useState<MountedAppsState | null>(null)
   const busy = useMountSwitch((s) => s.busy)
   const last = useMountSwitch((s) => s.report)
   const { repo } = useRepoBuild(canEdit ? canvasId : undefined)
-  /** a switch that waits for a yes: it would merge the branches on the page */
-  const [merge, setMerge] = useState<MountedApp | null>(null)
   const [adding, setAdding] = useState(false)
 
   const load = useCallback((signal?: AbortSignal) => {
@@ -86,12 +111,13 @@ function AppBranch(props: { canvasId: string; app: string; branches: string[]; f
     last &&
     last.target.app === app &&
     last.canvasId === canvasId &&
+    last.pageId === pageId &&
     (last.error || branches.includes(last.target.branch))
       ? last
       : null
 
   async function add(target: MountedApp, screens: string[]) {
-    const width = frames.find((f) => pageMounts([f])[0]?.app === app)?.width
+    const width = frames.find((f) => mountRef(f.html)?.app === app)?.width
     const preset = MOUNT_SCREEN_PRESETS.find((p) => p.width === width)
     const before = useMountSwitch.getState().report
     if (!before) return
@@ -102,70 +128,125 @@ function AppBranch(props: { canvasId: string; app: string; branches: string[]; f
     setAdding(false)
     /* a switch or Dismiss since then has the say */
     if (useMountSwitch.getState().report !== pending) return
-    if (created.length === screens.length) return useMountSwitch.setState({ report: null })
+    const added = screens.slice(created.length)
     const did = created.length ? `Added ${created.length} of ${screens.length}` : 'Couldn’t add the'
-    const addError = `${did} new screens. Check that you can edit this canvas, then try again.`
-    useMountSwitch.setState({ report: { ...before, added: screens.slice(created.length), addError } })
+    const addError = added.length
+      ? `${did} new screens. Check that you can edit this canvas, then try again.`
+      : undefined
+    useMountSwitch.setState({ report: { ...before, added, addError } })
   }
 
-  const chip = 'rounded-pill bg-surface text-label font-medium text-ink shadow-float'
+  function pick(target: MountedApp) {
+    setChoices(null)
+    void switchMountBranch(target)
+  }
 
+  const choice = 'h-7 shrink-0 gap-1.5 rounded-tag px-2 text-caption'
   return (
-    <>
-      {canEdit ? (
-        <DropdownMenu onOpenChange={(open) => open && load()}>
-          <DropdownMenuTrigger asChild>
-            <Button data-testid="mount-branch-trigger" variant="bare" disabled={busy} className={`h-8 px-3 ${chip}`}>
-              <span className="max-w-[60vw] truncate">{label}</span>
-              <ChevronDownIcon aria-hidden />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="center" width="lg">
-            {index?.status === 'error' && <p className="px-2.5 py-2 text-label text-accent-ink">{index.message}</p>}
-            <DropdownMenuRadioGroup
-              value={branches.length === 1 ? branch : ''}
-              onValueChange={(name) => {
-                const target = published.find((a) => a.branch === name)
-                if (target && mergesBranches(app)) setMerge(target)
-                else if (target) void switchMountBranch(target)
-              }}
-            >
-              {published.map((a) => (
-                <DropdownMenuRadioItem
-                  key={a.branch}
-                  value={a.branch}
-                  data-testid={`mount-branch-option-${a.branch}`}
-                  description={a.sha?.slice(0, 7)}
+    <div className="relative min-w-0 max-w-full">
+      <div className="flex min-w-0 items-center rounded-pill bg-surface text-label font-medium text-ink shadow-float">
+        {canEdit ? (
+          <Button
+            ref={trigger}
+            data-testid="mount-branch-trigger"
+            variant="bare"
+            aria-expanded={open}
+            aria-controls={open ? optionsId : undefined}
+            title={label}
+            disabled={busy}
+            className="h-8 min-w-0 max-w-[45%] shrink-0 px-2.5 text-ink only:max-w-full"
+            onClick={() => {
+              setChoices(open ? null : true)
+              if (!open) load()
+            }}
+          >
+            <span className={open ? 'max-w-36 truncate max-sm:sr-only' : 'max-w-36 truncate'}>{label}</span>
+            <ChevronDownIcon className={open ? 'size-3 rotate-180' : 'size-3'} aria-hidden />
+          </Button>
+        ) : (
+          <span data-testid="mount-branch-label" className="truncate px-3 py-2" title={label}>
+            {label}
+          </span>
+        )}
+        {canEdit && open && (
+          <div
+            id={optionsId}
+            data-testid="mount-branch-choices"
+            role="group"
+            aria-label={`Branches of ${app}`}
+            className="flex min-w-0 basis-auto items-center gap-1 overflow-x-auto overscroll-x-contain py-0.5 pr-0.5 whitespace-nowrap [scrollbar-width:none] [&>*]:shrink-0"
+          >
+            {index?.status === 'error' && <span className="px-2 text-accent-ink">{index.message}</span>}
+            {choices !== true ? (
+              <div className="flex items-center gap-2 rounded-tag bg-paper-deep px-2 py-1 text-caption">
+                <span>{mountMoveLabel(frames, choices)}</span>
+                <Button ref={confirm} variant="primary" size="pill" disabled={busy} onClick={() => pick(choices)}>
+                  Switch
+                </Button>
+                <Button
+                  size="inline"
+                  onClick={() => {
+                    setChoices(true)
+                    trigger.current?.focus()
+                  }}
                 >
-                  {a.branch}
-                </DropdownMenuRadioItem>
-              ))}
-              {unbuilt.map((name) => (
-                <DropdownMenuRadioItem key={name} value={name} disabled description="not built">
-                  {name}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      ) : (
-        <span data-testid="mount-branch-label" className={`px-3 py-2 ${chip}`}>
-          {label}
-        </span>
-      )}
-      {merge && (
-        <MountMergeConfirm
-          target={merge}
-          onCancel={() => setMerge(null)}
-          onConfirm={() => void switchMountBranch(merge)}
-        />
-      )}
-      {report && (report.error || report.missing.length > 0 || report.added.length > 0) && (
+                  Cancel
+                </Button>
+              </div>
+            ) : (
+              <>
+                {published.map((target) => {
+                  const shown = branches.includes(target.branch)
+                  return (
+                    <Button
+                      key={target.branch}
+                      data-testid={`mount-branch-option-${target.branch}`}
+                      variant="bare"
+                      aria-current={shown || undefined}
+                      className={choice}
+                      disabled={busy || (shown && branches.length === 1)}
+                      onClick={() => {
+                        if (branches.length > 1) setChoices(target)
+                        else pick(target)
+                      }}
+                    >
+                      {shown && <CheckIcon className="size-3" aria-hidden />}
+                      {target.branch} <span className="font-mono text-ink-faint">{target.sha?.slice(0, 7)}</span>
+                    </Button>
+                  )
+                })}
+                {unbuilt.map((name) => (
+                  <span key={name} className="px-2 text-caption text-ink-faint">
+                    {name} · not built
+                  </span>
+                ))}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+      {report && canEdit && (
         <div
           data-testid="mount-branch-result"
           role="status"
-          className="flex max-w-[360px] flex-col items-start gap-1.5 rounded-card bg-surface px-3 py-2 text-label text-ink shadow-float"
+          className="absolute top-full left-0 mt-1.5 grid w-max max-w-[min(360px,50vw)] gap-1 rounded-card bg-surface px-3 py-2 text-label text-ink shadow-float"
         >
+          {report.undo && (
+            <div className="flex flex-wrap items-baseline gap-x-2">
+              {!report.error && <span>Switched to {report.target.branch}.</span>}
+              <Button
+                size="inline"
+                onClick={async () => {
+                  if ((await undo(report.undo)) && useMountSwitch.getState().report === report) {
+                    useMountSwitch.setState({ report: null })
+                  }
+                }}
+              >
+                Undo
+              </Button>
+              <span className="text-caption text-ink-soft">Available until you reload.</span>
+            </div>
+          )}
           {report.error && (
             <p data-testid="mount-branch-error" className="text-accent-ink">
               {report.error}
@@ -199,6 +280,6 @@ function AppBranch(props: { canvasId: string; app: string; branches: string[]; f
           </div>
         </div>
       )}
-    </>
+    </div>
   )
 }

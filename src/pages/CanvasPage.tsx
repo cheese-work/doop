@@ -1019,7 +1019,10 @@ export function CanvasPage({
           bar's pills float below it */}
       <TopBar
         variant={docked ? 'docked' : 'canvas'}
-        className={cn(uiHidden && 'hidden')}
+        className={cn(
+          'has-[[data-mount-branch-control]]:[&>div:first-child]:max-w-[32%] md:has-[[data-mount-branch-control]]:[&>div:first-child]:max-w-[min(34%,330px)]',
+          uiHidden && 'hidden',
+        )}
         style={rulerInset ? { top: rulerInset, left: rulerInset } : undefined}
       >
         <div className="flex min-w-0 items-center gap-2">
@@ -1054,16 +1057,18 @@ export function CanvasPage({
             )}
           </BarPill>
         </div>
-        {/* the presence pill takes the bar's true centre from 1180px; below
-            that the actions need it, so the pill sits in the room between the
-            title and them, its status line truncating. A phone has no room. */}
-        <div
-          className={cn(
-            'flex min-w-0 flex-1 justify-center max-sm:hidden min-[1180px]:absolute min-[1180px]:left-1/2 min-[1180px]:flex-none min-[1180px]:-translate-x-1/2',
-            docked ? 'min-[1180px]:top-1' : 'min-[1180px]:top-3.5',
-          )}
-        >
-          <LivePresence me={meFace} others={others} onRenameSelf={() => setRenaming(true)} />
+        <div className="flex min-w-0 flex-1 items-center justify-center gap-2">
+          <ErrorBoundary>
+            <MountBranchControl canEdit={!readOnly} />
+          </ErrorBoundary>
+          <div
+            className={cn(
+              'min-w-0 shrink-0 max-sm:hidden not-only:max-w-[26%] not-only:max-md:hidden only:min-[1180px]:absolute only:min-[1180px]:left-1/2 only:min-[1180px]:-translate-x-1/2',
+              docked ? 'only:min-[1180px]:top-1' : 'only:min-[1180px]:top-3.5',
+            )}
+          >
+            <LivePresence me={meFace} others={others} onRenameSelf={() => setRenaming(true)} />
+          </div>
         </div>
         <div className="ml-auto flex flex-none items-center gap-2 max-md:hidden">
           {!guest && (
@@ -1223,7 +1228,6 @@ export function CanvasPage({
           {/* a panel or card that fails outside its own Panel boundary takes
               the floating chrome down, not the board under it */}
           <ErrorBoundary>
-            <MountBranchControl canEdit={!readOnly} />
             <div className="pointer-events-none absolute top-3.5 right-[var(--chrome-right)] z-30 flex flex-col items-end gap-2 transition-[right] duration-150 [&>*]:pointer-events-auto max-md:top-[56px] max-md:right-2 max-md:left-2">
               {pendingProposal && mutedProposal !== pendingProposal.id && !(showActivity && panelTab === 'memory') && (
                 <div className="flex items-center rounded-pill bg-surface shadow-ring">

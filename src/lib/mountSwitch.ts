@@ -1,17 +1,19 @@
 /** The browser side of `switch_mount_branch` (RC-619): the same plan, saved through the frame API as one undo step. */
 import { create } from 'zustand'
 import type { MountedApp } from '../../shared/mountApps'
-import { planMountSwitch } from '../../shared/mountSwitch'
+import { mountBranches, planMountSwitch } from '../../shared/mountSwitch'
+import { canvasPages } from '../../shared/pages'
 import { api } from './api'
-import { historyEpoch, recordUpdates, trackSave } from './history'
+import { historyEpoch, type HistoryEntry, recordUpdates, trackSave } from './history'
 import { currentPageCanvas } from './pages'
-import { useStore } from './store'
+import { useStore, type State } from './store'
 
 /** What the last switch did, for the page's branch control to say. */
 interface SwitchReport {
   canvasId: string
   pageId: string | null
   target: MountedApp
+  undo?: HistoryEntry
   error?: string
   /** the offered screens could not all be added */
   addError?: string
@@ -26,6 +28,17 @@ export const useMountSwitch = create<{ busy: boolean; report: SwitchReport | nul
   report: null,
 }))
 
+export function mountSwitchPage({ canvas, activePageId }: Pick<State, 'canvas' | 'activePageId'>) {
+  return activePageId ?? (canvas ? canvasPages(canvas)[0]!.id : null)
+}
+
+export function mountMoveLabel(frames: { id: string; name: string; html: string }[], target: MountedApp) {
+  const counts = mountBranches(frames, target.app)
+  counts.delete(target.branch)
+  const count = [...counts.values()].reduce((sum, n) => sum + n, 0)
+  return `Move ${count} ${count === 1 ? 'screen' : 'screens'} to ${target.branch}`
+}
+
 async function isPublished(mountUrl: string): Promise<boolean> {
   try {
     return (await fetch(mountUrl, { cache: 'no-store' })).ok
@@ -35,9 +48,10 @@ async function isPublished(mountUrl: string): Promise<boolean> {
 }
 
 export async function switchMountBranch(target: MountedApp): Promise<void> {
-  const canvasId = useStore.getState().canvas?.id
+  const start = useStore.getState()
+  const canvasId = start.canvas?.id
   if (!canvasId || useMountSwitch.getState().busy) return
-  const pageId = useStore.getState().activePageId
+  const pageId = mountSwitchPage(start)
   const report: SwitchReport = { canvasId, pageId, target, missing: [], added: [] }
   useMountSwitch.setState({ busy: true, report: null })
   try {
@@ -46,7 +60,7 @@ export async function switchMountBranch(target: MountedApp): Promise<void> {
       return
     }
     const now = useStore.getState()
-    if (now.canvas?.id !== canvasId || now.activePageId !== pageId) return
+    if (now.canvas?.id !== canvasId || mountSwitchPage(now) !== pageId) return
     const frames = currentPageCanvas()?.frames ?? []
     const plan = planMountSwitch(frames, target)
     const epoch = historyEpoch()
@@ -63,7 +77,7 @@ export async function switchMountBranch(target: MountedApp): Promise<void> {
           /* counted below */
         }
       }
-      if (historyEpoch() === epoch) recordUpdates(done)
+      if (historyEpoch() === epoch) report.undo = recordUpdates(done)
       if (done.length < plan.changes.length)
         report.error = `Switched ${done.length} of ${plan.changes.length} screens. Choose ${target.branch} again to retry the rest.`
     }
