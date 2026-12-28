@@ -167,7 +167,7 @@ const MAX_REWRITE_CHUNK_CHARS = 12_000
 const MAX_REWRITE_CHARS = 100_000
 
 /* one run per canvas at a time; feedback arriving mid-run queues a re-run */
-const running = new Set<string>()
+const running = new Map<string, AbortController>()
 const queued = new Set<string>()
 /* each run in flight on a canvas, as a check that aborts its model call once
    all of its cards have been stopped */
@@ -180,6 +180,7 @@ export function onCardStopped(canvasId: string) {
 }
 
 export function onFeedback(canvasId: string) {
+  if (!store.getCanvas(canvasId)) return
   if (running.has(canvasId)) {
     queued.add(canvasId)
     return
@@ -191,10 +192,16 @@ export function onFeedback(canvasId: string) {
   })
 }
 
+store.onCanvasTrashChanged((canvasId, trashed) => {
+  if (trashed) running.get(canvasId)?.abort()
+  else onFeedback(canvasId)
+})
+
 /** Work every agent that has something waiting, one at a time. Re-checking the
  *  queue between runs is what carries a card into its next pipeline stage. */
 async function sweep(canvasId: string) {
-  running.add(canvasId)
+  const sweepAbort = new AbortController()
+  running.set(canvasId, sweepAbort)
   /* Requesters with no usable model right now. A run bills one person, so
      without this a requester who cannot pay would be re-picked forever and
      block everyone queued behind them. */
@@ -212,9 +219,10 @@ async function sweep(canvasId: string) {
     await store.load(canvasId)
     release = store.hold(canvasId)
     for (let i = 0; i < MAX_SWEEP_RUNS; i++) {
+      if (sweepAbort.signal.aborted || !store.getCanvas(canvasId)) break
       const next = actions.pendingWorkAgents(canvasId).find((name) => !idle.has(name))
       if (!next) break
-      const outcome = await runAgent(canvasId, next, stalled)
+      const outcome = await runAgent(canvasId, next, stalled, sweepAbort.signal)
       if (outcome === 'idle') {
         idle.add(next)
         continue
@@ -562,7 +570,12 @@ function framesAround(frames: Frame[], x: number, y: number): Frame[] {
  * the account behind the oldest claimable item, resolved BEFORE anything is
  * claimed so a server with no model at all leaves the queue untouched.
  */
-async function runAgent(canvasId: string, agentName: string, stalled: Set<string>): Promise<RunOutcome> {
+async function runAgent(
+  canvasId: string,
+  agentName: string,
+  stalled: Set<string>,
+  sweepSignal: AbortSignal,
+): Promise<RunOutcome> {
   const roster = actions.canvasRoster(canvasId)
   /* the default agent is never switched off, but the built-in one stands in
      should a team's roster lack it */
@@ -577,6 +590,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
      owner — a real requester never bills a collaborator or the owner. */
   const canvasOwner = store.getCanvas(canvasId)?.ownerId
   const model = await pickModel(payer || canvasOwner, runner)
+  if (sweepSignal.aborted || !store.getCanvas(canvasId)) return 'idle'
   if (!model) {
     stalled.add(key)
     return 'no-model'
@@ -616,36 +630,34 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
   /* latched: Retry clears a stopped card's failure on this same object, and
      the old run, still letting go, must not take the retried card for its own */
   let stopped = false
-  const canceled = () => (stopped ||= cards.length > 0 && cards.every((card) => card.failedAt || card.endedAt))
+  const canceled = () =>
+    sweepSignal.aborted || (stopped ||= cards.length > 0 && cards.every((card) => card.failedAt || card.endedAt))
 
   /* presence otherwise only refreshes on tool activity, and the sweep's TTL
      is shorter than a big generation turn */
   const heartbeat = setInterval(() => actions.heartbeatAgent(canvasId, actor), 15_000)
   const abort = new AbortController()
+  const signal = AbortSignal.any([abort.signal, sweepSignal])
   const stopCheck = () => {
     if (canceled()) abort.abort()
-  }
-
-  if (repoCards.length > 0) {
-    try {
-      await runRepoCards(canvasId, repoCards, model, actor)
-    } catch (err) {
-      /* the runner fails cards one by one; this is the backstop for a
-         failure outside any card, so none stays claimed forever */
-      console.error('[resident] repo cards errored', err)
-      for (const c of repoCards)
-        actions.failCard(canvasId, c.id, 'Doop hit a snag before finishing. Retry when you are ready.')
-    }
-    if (claimed.length === 0 && comments.length === 0 && cards.length === 0) {
-      clearInterval(heartbeat)
-      actions.setAgentStatus(canvasId, actor, '')
-      return 'ran'
-    }
   }
 
   const checks = stopChecks.get(canvasId) ?? new Set()
   stopChecks.set(canvasId, checks.add(stopCheck))
   try {
+    if (repoCards.length > 0) {
+      try {
+        await runRepoCards(canvasId, repoCards, model, actor, sweepSignal)
+      } catch (err) {
+        if (sweepSignal.aborted) return 'ran'
+        /* the runner fails cards one by one; this is the backstop for a
+           failure outside any card, so none stays claimed forever */
+        console.error('[resident] repo cards errored', err)
+        for (const c of repoCards)
+          actions.failCard(canvasId, c.id, 'Doop hit a snag before finishing. Retry when you are ready.')
+      }
+      if (sweepSignal.aborted || (claimed.length === 0 && comments.length === 0 && cards.length === 0)) return 'ran'
+    }
     const tasks = actions.getTasks(canvasId)
     const items: FeedbackItem[] = claimed.map((f) => ({
       from: f.from,
@@ -924,6 +936,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
           if (err && typeof err === 'object') connectionErrors.add(err)
           throw err
         })
+      if (canceled()) return 'ran'
       if (model.runHarness) {
         const result = await model.runHarness({
           canvasId,
@@ -943,7 +956,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
           tools: TOOLS.filter((tool) => tool.name !== 'generate_image'),
           maxTurns: HARNESS_MAX_TURNS,
           isCanceled: canceled,
-          signal: abort.signal,
+          signal,
           execute: async (block) => {
             if (runState.blockedWebsiteAccess)
               return {
@@ -1000,7 +1013,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
                 ],
                 tools: TOOLS,
                 messages,
-                signal: abort.signal,
+                signal,
               }),
             {
               isCanceled: canceled,
@@ -1217,6 +1230,7 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
     if (finished && !blockedWebsiteAccess && !noMutation && !unverifiedMutation) {
       for (const f of claimed) actions.completeTaskFeedback(f.id)
       await settleComments(canvasId, comments, actor, { ok: true, summary }, runState)
+      if (sweepSignal.aborted) return 'ran'
       /* a card moves to the next agent in its pipeline, or finishes here */
       for (const c of cards) actions.advanceCard(canvasId, c.id, actor)
     } else {
@@ -1254,8 +1268,17 @@ async function runAgent(canvasId: string, agentName: string, stalled: Set<string
     checks.delete(stopCheck)
     if (checks.size === 0) stopChecks.delete(canvasId)
     clearInterval(heartbeat)
-    /* clear the status — this completes the agent's task in the panel */
-    actions.setAgentStatus(canvasId, actor, '')
+    if (store.getCanvas(canvasId) || store.getTrashedCanvas(canvasId)) {
+      // Interrupted claims stay retryable. Restore wakes work that was still queued.
+      if (sweepSignal.aborted) {
+        const reason = 'Interrupted because the canvas moved to Trash. Restore it and retry when you are ready.'
+        for (const card of allCards) actions.failCard(canvasId, card.id, reason)
+        for (const item of claimed) if (!item.completedAt && !item.failedAt) actions.failTaskFeedback(item.id, reason)
+        for (const comment of comments) if (!comment.failedAt) actions.failComment(comment.id, reason)
+      }
+      /* clear the status — this completes the agent's task in the panel */
+      actions.setAgentStatus(canvasId, actor, '')
+    }
   }
   return 'ran'
 }

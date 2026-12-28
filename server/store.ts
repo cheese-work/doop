@@ -305,6 +305,7 @@ class Store {
   private inUse: (canvasId: string) => boolean | ReadonlySet<string> = () => false
   /** told when a page's frame HTML leaves memory (wired by index.ts: the room) */
   private pageDropped: (canvasId: string, pageId: string) => void = () => {}
+  private canvasTrashChanged?: (canvasId: string, trashed: boolean) => void
 
   /** Put these fields of the canvas back if the transaction is undone. `deep` for the ones
    *  whose items are changed in place (tokens, guideline docs). */
@@ -1350,6 +1351,10 @@ class Store {
     return this.trashedCanvases.get(id)
   }
 
+  onCanvasTrashChanged(listener: (canvasId: string, trashed: boolean) => void) {
+    this.canvasTrashChanged = listener
+  }
+
   async setCanvasTrash(ctx: WriteContext, c: Canvas, deletedBy: string | null): Promise<boolean> {
     const [from, to] =
       deletedBy === null ? [this.trashedCanvases, this.canvases] : [this.canvases, this.trashedCanvases]
@@ -1361,6 +1366,7 @@ class Store {
     c.deletedBy = deletedBy ?? undefined
     from.delete(c.id)
     to.set(c.id, c)
+    this.canvasTrashChanged?.(c.id, deletedBy !== null)
     return true
   }
 
