@@ -18,7 +18,6 @@
 #                     `rollback` changes C00: start the pinned previous image, wait for it to be healthy; with
 #                     PREDECESSOR_DIGEST and PREDECESSOR_SHA it first checks the retained image is that digest,
 #                     then reads back the predecessor's digest, label and health
-#   c00.sh record-live <evidence> under the deploy lock, re-read digest/SHA/health and publish live; exact CD_RECORD_LIVE=true only.
 #   c00.sh quiescence prove migration quiescence and nothing else (compat and lift jobs call this first)
 #   c00.sh guard      refuse (exit 1) while an earlier compat migration's quiescence is unproven; re-proves the three
 #                     facts and clears the guard when they hold. apply, rollback and sweep run it first; the lift
@@ -327,14 +326,6 @@ case $cmd in
     [ -n "$list" ] && [ -r "$list" ] || die "usage: c00.sh preflight <paths list file>"
     ci="$here/../../scripts/cd-preflight-ci.mjs"
     failed=0
-    if ! command -v gh >/dev/null 2>&1; then
-      if [ "${CD_RECORD_LIVE:-}" = true ]; then
-        echo "gh: required for live publication; not installed"
-        failed=1
-      else
-        echo "warning: gh is not installed; required before enabling CD_RECORD_LIVE"
-      fi
-    fi
     node "$ci" path-list "$list" || failed=1
     node "$ci" marker || failed=1
     if ! docker info --format '{{.ServerVersion}}' >/dev/null 2>&1; then
@@ -394,28 +385,6 @@ case $cmd in
     set_output health healthy
     set_output t0_epoch "$(date +%s)"
     echo "readback ok: $container runs ${ref##*@} at $sha and is healthy"
-    ;;
-
-  record-live)
-    # Opt-in remains exact and default off, including direct retries.
-    [ "${CD_RECORD_LIVE:-}" = true ] || exit 0
-    evidence=${2:?deploy evidence file required}
-    command -v gh >/dev/null 2>&1 || die "gh is required for live publication"
-    # The artifact chooses the expected identity, never the identity currently served.
-    target=$(node -e '
-      const e = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))
-      const t = { confirmed: [e.candidate_sha, e.digest], rolled_back: [e.predecessor_sha, e.predecessor_digest] }[e.outcome]
-      if (t) console.log(t.join(" "))
-    ' "$evidence")
-    [ -n "$target" ] || { echo "record-live: no successful proof; nothing to record"; exit 0; }
-    read -r sha digest <<<"$target"
-    [[ $sha =~ ^[0-9a-f]{40}$ && $digest =~ ^sha256:[0-9a-f]{64}$ ]] || die "invalid live SHA/digest"
-    take_lock
-    check_running "$digest" "$sha"
-    wait_healthy "${C00_READBACK_SECONDS:-90}"
-    check_running "$digest" "$sha"
-    # Keep fd 9 held across history reads AND both GitHub writes. No apply/rollback can interleave.
-    timeout --kill-after=10 120 node "$here/../../scripts/cd-watch.mjs" record-live "$evidence"
     ;;
 
   confirm)
@@ -533,5 +502,5 @@ case $cmd in
     echo "sweep ok: containers=0 networks=0 volumes=0"
     ;;
 
-  *) die "usage: c00.sh apply|readback|confirm|rollback|record-live|quiescence|lift|sweep|guard|guard-set|preflight" ;;
+  *) die "usage: c00.sh apply|readback|confirm|rollback|quiescence|lift|sweep|guard|guard-set|preflight" ;;
 esac

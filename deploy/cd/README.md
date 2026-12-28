@@ -207,18 +207,10 @@ slot run or dispatch. By hand: `node scripts/edge-access-smoke.mjs`.
 
 ## Locks
 
-`c00.sh apply`, `confirm`, `rollback`, `lift` and `record-live` take `flock -w 600 /var/lock/doop-deploy.lock` (`C00_LOCK_FILE`,
+`c00.sh apply`, `confirm` and `rollback` take `flock -w 600 /var/lock/doop-deploy.lock` (`C00_LOCK_FILE`,
 `C00_LOCK_WAIT`) and run their check under it. `apply` runs the `pre-apply` check, then tags the rollback target,
-pulls and starts. Apply, confirm, rollback and lift also use GitHub concurrency group
-`c00-deploy-doop` with `cancel-in-progress: false`. The read-only publication uses the host lock directly.
-D2 has no workflow-level concurrency.
-Publication parses evidence before taking the lock, then checks digest/SHA/health and runs history/publication
-under `timeout --kill-after=10 120`. This bounds GitHub lock occupancy below rollback's 600-second wait.
-C00 must have GitHub CLI `gh` on PATH before live publication. If it is missing, `c00.sh preflight` only warns
-while `CD_RECORD_LIVE` is unset or not exactly `true`, and fails with explicit opt-in. `record-live` refuses
-without `gh` when enabled; normal deploy, apply and rollback do not require it.
-A passing production preflight with `CD_RECORD_LIVE=true` in its command environment is required before enabling
-the repo flag; local fixtures do not prove installation on C00.
+pulls and starts. Every C00 job also sits in GitHub
+concurrency group `c00-deploy-doop` with `cancel-in-progress: false`. D2 has no workflow-level concurrency.
 
 ## What the deploy does (`c00.sh`)
 
@@ -259,24 +251,20 @@ health, restart counts, delay, lock wait, and the read-back time, confirm time a
 beside it. Values that are not the exact shape they should be are dropped. Tofu or c00-hermes-devops copies the
 read-back values to CHE-2752.
 
-The separate C00 `record-live` job is **disabled by default** (RC-732). Only repo variable
-`CD_RECORD_LIVE` set to exactly `true` opts into `bash deploy/cd/c00.sh record-live deploy-evidence.json`.
-Unset or any other value skips the write. Deploy, evidence upload and the existing watcher record are unchanged.
-The job downloads this run's evidence and uses trusted control scripts from `github.sha`.
-It holds the same host `flock` as apply/rollback while checking the expected digest, full SHA and health again,
-reading history and posting both the deployment and success status. A recovery between history read and write
-must wait for this lock; a recovery already completed makes the readback fail without a write.
-The job has contents/actions read and deployments write; the hosted evidence job retains its existing watcher
-record permission. No deploy power or approval wait is added.
-Keep the flag off until real deployment and Multica ingestion proof are complete; keep `delivery_gate` off.
+Every 15 minutes, `cd-live-revision.yml` reads C00's `/healthz` on the X99 gate runner with a read-only token.
+The optional `record-live` job uses a separate `ubuntu-latest` runner with `deployments: write`.
+Only the exact repo variable value `CD_RECORD_LIVE=true` enables writes. Leave the flag and `delivery_gate` off
+pending the controlled live-record and Multica-ingestion verification.
 
-When opted in, the step creates the GitHub deployment in
-environment `live` that Multica releases held issues on: the candidate SHA after `confirmed`, the predecessor SHA after
-`rolled_back`, nothing for any other outcome. Nothing approves or waits for it. It is separate from the `c00-doop`
-record the watchers read.
-A fresh readback mismatch fails (exit 1) before any GitHub write. Otherwise obsolete history is refused with a warning (`scripts/deploy-live-record.mjs`): once the `Apply` or `Roll back by digest`
-step of any D2 run finished, or started, after this run's confirm or rollback, a rerun or a late evidence job records
-nothing.
+The writer validates the health report for this run attempt, requires a full commit SHA on `cheese/main`,
+and matches it against the most recent D2 change with a confirmed deploy or successful rollback.
+Unfinished D2 runs, deploy or rollback activity overlapping the observation, unreadable history, and missing or stale proof
+prevent publication. If the SHA differs from the last successful `live` record, the writer creates a `live` deployment
+and marks it successful. The existing `c00-doop` deployment record is still used by the CD watcher.
+
+A rollback can finish in the seconds after the writer checks history and before GitHub accepts the write.
+That can leave a stale record until the next scheduled read of the healthy, proven rollback SHA. Scheduled reads
+reconcile the record even when the revision alarm reports that C00 is behind the last confirmed deploy.
 
 ## Watchers (S7, C-7)
 

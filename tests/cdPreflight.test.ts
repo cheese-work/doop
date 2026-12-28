@@ -5,7 +5,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
-  symlinkSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -697,7 +696,6 @@ describe('the preflight workflow file', () => {
     expect(WORKFLOW).not.toContain('c00-deploy-doop')
     expect(c00).toContain("c00_expected == 'true'")
     expect(c00).toContain('c00.sh preflight')
-    expect(c00).toContain('CD_RECORD_LIVE: ${{ vars.CD_RECORD_LIVE }}')
   })
   it('only report may be required: the others do not name it', () => {
     for (const n of ['scope', 'github', 'c00']) expect(needsOf(jobBlock(WORKFLOW, n))).not.toContain('report')
@@ -714,67 +712,32 @@ describe('c00.sh preflight (read only)', () => {
   const MARKER = `clear:${'a'.repeat(32)}:restore`
   const prep = (
     name: string,
-    opts: {
-      marker?: string | null
-      lock?: boolean
-      docker?: boolean
-      list?: string
-      gh?: boolean
-      recordLive?: string
-    } = {},
+    opts: { marker?: string | null; lock?: boolean; docker?: boolean; list?: string } = {},
   ) => {
     const dir = join(root, name)
     const bin = join(dir, 'bin')
     mkdirSync(bin, { recursive: true })
-    symlinkSync('/usr/bin/dirname', join(bin, 'dirname'))
     writeFileSync(
       join(bin, 'docker'),
       `#!/bin/sh\n${opts.docker === false ? 'echo cannot connect >&2; exit 1' : 'echo 27.0'}\n`,
     )
     chmodSync(join(bin, 'docker'), 0o755)
-    writeFileSync(join(bin, 'node'), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`)
-    chmodSync(join(bin, 'node'), 0o755)
-    if (opts.gh !== false) {
-      writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexit 0\n')
-      chmodSync(join(bin, 'gh'), 0o755)
-    }
     if (opts.marker !== null) writeFileSync(join(dir, 'deploy-marker'), `${opts.marker ?? MARKER}\n`)
     if (opts.lock !== false) writeFileSync(join(dir, 'lock'), '')
     writeFileSync(join(dir, 'paths.list'), opts.list ?? '# list\n/var/lib/doop-deploy\n/var/lock/doop-deploy.lock\n')
     return {
       dir,
       run: () =>
-        spawnSync('/bin/bash', ['deploy/cd/c00.sh', 'preflight', join(dir, 'paths.list')], {
+        spawnSync('bash', ['deploy/cd/c00.sh', 'preflight', join(dir, 'paths.list')], {
           encoding: 'utf8',
           env: {
-            PATH: bin,
-            ...(opts.recordLive === undefined ? {} : { CD_RECORD_LIVE: opts.recordLive }),
+            PATH: `${bin}:${process.env.PATH}`,
             C00_STATE_DIR: dir,
             C00_LOCK_FILE: join(dir, 'lock'),
           },
         }),
     }
   }
-
-  it.each([undefined, '', 'false', 'TRUE'])('only warns without gh when opt-in is %s', (recordLive) => {
-    const t = prep(`no-gh-${recordLive}`, { gh: false, recordLive })
-    const r = t.run()
-    expect(r.status, r.stdout + r.stderr).toBe(0)
-    expect(r.stdout + r.stderr).toContain('warning: gh is not installed')
-    expect(readdirSync(t.dir).sort()).toEqual(['bin', 'deploy-marker', 'lock', 'paths.list'])
-  })
-
-  it('requires gh when live recording is explicitly enabled', () => {
-    const r = prep('no-gh-enabled', { gh: false, recordLive: 'true' }).run()
-    expect(r.status).toBe(1)
-    expect(r.stdout + r.stderr).toContain('gh: required')
-  })
-
-  it('accepts explicit opt-in with gh installed', () => {
-    const r = prep('gh-enabled', { recordLive: 'true' }).run()
-    expect(r.status, r.stdout + r.stderr).toBe(0)
-    expect(r.stdout + r.stderr).not.toContain('warning: gh')
-  })
 
   it('passes when every fact holds, and writes nothing', () => {
     const t = prep('ok')

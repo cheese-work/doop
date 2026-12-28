@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ci-policy checker: enforces rules R1 to R8 and decisions D-1, D-3, D-7, D-8 of
+"""ci-policy checker: enforces rules R1 to R9 and decisions D-1, D-3, D-7, D-8 of
 standards/general/ci.md. Reads only .github/ci-policy.yml and .github/workflows (no token)."""
 import argparse
 import itertools
@@ -14,6 +14,11 @@ import yaml
 CLASSES = {"pr-validation", "main-build", "deploy", "gate", "scheduled", "manual"}
 POLICY = ".github/ci-policy.yml"
 SELECTOR = "changes"  # D-5: the job that decides relevance
+# Explicit standard GitHub-hosted images. Custom labels, groups and expressions
+# can resolve to a self-hosted runner.
+HOSTED = re.compile(r"(ubuntu-(latest|22\.04|24\.04|26\.04)(-arm)?|macos-(latest|1[3-5]|26)(-intel)?|windows-(latest|2022|2025)(-arm)?)")
+# Key each exception by (workflow, job, write scope) and give the review reason.
+SELF_HOSTED_WRITE_ALLOWLIST: dict[tuple[str, str, str], str] = {}
 HEADER = re.compile(r"^#\s*ci-policy:\s*class=([\w-]+)", re.M)
 
 
@@ -195,6 +200,23 @@ def deploy_markers(w: Workflow, overrides: dict) -> list[str]:
     return markers
 
 
+def runner_write_rules(w: Workflow, jobs: dict) -> list[Violation]:
+    violations = []
+    for job_id, job in jobs.items():
+        runner = job.get("runs-on")
+        if isinstance(runner, str) and HOSTED.fullmatch(runner):
+            continue
+        permissions = job.get("permissions", w.doc.get("permissions"))
+        if permissions == "write-all":
+            writes = ["write-all"]
+        else:
+            writes = [scope for scope, access in permissions.items() if access == "write"] if isinstance(permissions, dict) else []
+        for scope in writes:
+            if not SELF_HOSTED_WRITE_ALLOWLIST.get((w.file, job_id, scope)):
+                violations.append(Violation(w.file, "R9", f"job {job_id} can use a self-hosted runner and requests {scope}: write"))
+    return violations
+
+
 def workflow_rules(w: Workflow, producing: bool, mq: bool, private: bool, default_branch: str,
                    overrides: dict) -> list[Violation]:
     out = []
@@ -209,6 +231,7 @@ def workflow_rules(w: Workflow, producing: bool, mq: bool, private: bool, defaul
         bad("D-1", f"class is {w.cls} but it has deploy markers ({'; '.join(markers)}): class must be deploy")
 
     jobs = w.doc.get("jobs") or {}
+    out.extend(runner_write_rules(w, jobs))
     conc = concurrency(w.doc)
     if "push" in w.on:  # R1
         if mq and producing:
@@ -359,6 +382,8 @@ def apply_exceptions(found: list[Violation], exceptions: list, today: date, repo
         rule, file = e.get("rule"), e.get("workflow") or "-"
         need = ["repo", "workflow", "rule", "reason", "owner", "expires"] + (["decision"] if rule in ("R4", "R6", "R7") else [])
         errors = []
+        if rule == "R9":
+            errors.append(Violation(file, "D-7", "R9 exceptions must name the exact job and write scope in the checker"))
         if missing := [k for k in need if not e.get(k)]:
             errors.append(Violation(file, "D-7", f"exception for {rule}: missing {', '.join(missing)}"))
         if e.get("repo") and e["repo"] != repo:

@@ -9,8 +9,8 @@ name: CD live revision
 #
 # The host is repo variable DOOP_C00_HOST, or the default in `scripts/cd-watch.mjs` (`c00Host`) when it is unset.
 #
-# Read only: no deploy secret, no build, no write to C00. Schedule only. It does nothing while repo variable
-# DOOP_DEPLOY_TRAIN is not `on`. Repo variable DOOP_CD_WATCH_ALARM=off makes a failed check a warning and the run green
+# The gate runner has read-only access. The separate hosted writer is off by default (CD_RECORD_LIVE).
+# The revision comparison runs only while DOOP_DEPLOY_TRAIN is `on`. Repo variable DOOP_CD_WATCH_ALARM=off makes a failed check a warning and the run green
 # (RC-148); the evidence is still uploaded. Unset or any other value keeps the failure. The job summary shows the states.
 on:
   schedule:
@@ -40,12 +40,42 @@ jobs:
           DOOP_DEPLOY_TRAIN: ${{ vars.DOOP_DEPLOY_TRAIN }}
           DOOP_C00_HOST: ${{ vars.DOOP_C00_HOST }}
           DOOP_CD_WATCH_ALARM: ${{ vars.DOOP_CD_WATCH_ALARM }}
+          CD_RECORD_LIVE: ${{ vars.CD_RECORD_LIVE }}
           LIVE_EVIDENCE_OUT: live-evidence.json
         run: node scripts/cd-watch.mjs live
       # The evidence of what C00 served (S2). Uploaded even when the check fails.
       - uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
-        if: always()
+        if: always() && (vars.DOOP_DEPLOY_TRAIN == 'on' || vars.CD_RECORD_LIVE == 'true')
         with:
           name: live-evidence
           path: live-evidence.json
           if-no-files-found: error
+
+  record-live:
+    needs: live-revision
+    # A proven rollback can put the revision behind the last confirmed deploy, making the watcher red.
+    if: ${{ !cancelled() && needs.live-revision.result != 'skipped' && github.repository == 'cheese-work/doop' && github.ref == 'refs/heads/cheese/main' && vars.CD_RECORD_LIVE == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: doop-live-record
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      deployments: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: live-evidence
+          path: ${{ runner.temp }}/doop-live-observation
+      - name: Record the live deployment
+        env:
+          CD_RECORD_LIVE: ${{ vars.CD_RECORD_LIVE }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: node scripts/cd-watch.mjs record-live "$RUNNER_TEMP/doop-live-observation/live-evidence.json"
