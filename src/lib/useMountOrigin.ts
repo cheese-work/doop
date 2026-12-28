@@ -30,16 +30,8 @@ function lookup(path: string): Promise<string | null> {
   return pending
 }
 
-function mountTarget(url: string): URL | null {
-  try {
-    return typeof window === 'undefined' ? null : new URL(url, window.location.origin)
-  } catch {
-    return null
-  }
-}
-
 export function useMountOrigin(url: string): string | null | undefined {
-  const target = mountTarget(url)
+  const target = typeof window === 'undefined' ? null : URL.parse(url, window.location.origin)
   const local = target !== null && target.origin === window.location.origin
   const path = local && target.pathname.startsWith('/api/mounts/') ? target.pathname : null
   const [resolved, setResolved] = useState<{ path: string; origin: string | null }>()
