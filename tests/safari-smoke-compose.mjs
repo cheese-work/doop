@@ -46,6 +46,7 @@ export async function capturePaintControl(browser, directory, name, expected) {
   })
   await writeFile(join(directory, `${name}.png`), screenshot)
   console.log(`Paint control ${name}: ${JSON.stringify({ pixel, expected })}`)
+  return pixel
 }
 
 export async function checkComposePaint({
