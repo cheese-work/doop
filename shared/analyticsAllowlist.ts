@@ -3,7 +3,7 @@
    else is dropped, so a new property is added here on purpose or not sent. */
 
 const ALLOWED = new Set(
-  `agent agent_client agent_client_version agents aspect attachments attempts billed_to by_rule canvas_id canvases
+  `build agent agent_client agent_client_version agents aspect attachments attempts billed_to by_rule canvas_id canvases
   category cleared client command component_count count created deleted destination drafts effort enabled
   error_component events example failed_count feedback_id first_tool flow frame_count frames_not_run frames_ok
   frames_on_page framework images imported_count interval into kind length method model ms omitted on outcome

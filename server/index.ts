@@ -1,7 +1,9 @@
+import { clientAssets } from './clientAssets.ts'
 import { orderedSend } from './orderedSend.ts'
 import { mountCanvasView, requestView, validView, viewCookie } from './canvasView.ts'
 import { composeBroker, wireComposeEditor, composePreviews } from './composeAgent.ts'
 import { env } from './env.ts'
+import { recordPerformance, readPerformance } from './canvasPerformance.ts'
 import { readBuildStamp, readRevision } from './revision.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { sameInstanceOrigins } from '../shared/assetOrigins.ts'
@@ -155,6 +157,7 @@ import { mountAgentApi } from './agentApi.ts'
 import { createImportedWebpageFrame } from './webpageImport.ts'
 import { RendererBusyError } from './renderBrowser.ts'
 import { MountNotRenderableError } from './mountRender.ts'
+import { compareMountShots, recordMountShot } from './mountShots.ts'
 import { getAsset, reconcileAssetRefs, beginTicketUpload, endTicketUpload, createAsset } from './assets.ts'
 import * as ingest from './ingest.ts'
 import { configurePins, loadPins } from './framePins.ts'
@@ -1767,6 +1770,14 @@ app.get('/api/canvases/:id/skills', (req, res) => {
     skills: skillsForCanvas(canvas).map(({ handle, description }) => ({ handle, description })),
     addIn,
   } satisfies CanvasSkills)
+})
+app.post('/api/performance', async (req, res) => {
+  if (Buffer.byteLength(JSON.stringify(req.body ?? {})) > 4096) return res.status(413).end()
+  res.status((await recordPerformance(req.body, build.label)) ? 204 : 400).end()
+})
+app.get('/api/admin/performance', async (req, res) => {
+  if (!isAdmin(req.user)) return res.status(404).end()
+  res.json(await readPerformance())
 })
 app.use('/api/admin', adminRouter)
 app.use('/api/community', communityRouter)
@@ -4106,6 +4117,25 @@ app.delete(
   }),
 )
 
+const PNG_MAGIC = Buffer.from('89504e470d0a1a0a', 'hex')
+app.post('/api/frames/:id/mount-shots', express.raw({ type: 'image/png', limit: '4mb' }), async (req, res) => {
+  const frame = requireFrame(req, res, req.params.id as string, 'edit')
+  if (!frame) return
+  const { mountUrl, buildId } = req.query
+  const png: unknown = req.body
+  if (!Buffer.isBuffer(png) || !png.subarray(0, 8).equals(PNG_MAGIC) || typeof mountUrl !== 'string')
+    return res.status(400).json({ error: 'send a PNG with its mountUrl' })
+  if (!(await recordMountShot(frame, mountUrl, typeof buildId === 'string' ? buildId : '', png)))
+    return res.status(409).json({ error: 'the frame no longer shows that mount or build' })
+  res.json({ ok: true })
+})
+
+app.get('/api/frames/:id/mount-shots', async (req, res) => {
+  const frame = requireFrame(req, res, req.params.id, 'view')
+  if (!frame) return
+  res.json(await compareMountShots(frame))
+})
+
 /* design history: the states a frame had before later edits replaced them,
    newest first and without HTML; one version in full; restore (same
    permission model as editing — anyone with access to the canvas) */
@@ -4776,6 +4806,7 @@ app.get('/sitemap.xml', (_req, res) => {
 /* production: serve the built client */
 if (env.isProduction) {
   const dist = path.join(process.cwd(), 'dist')
+  app.use('/assets', clientAssets(dist))
   app.use(express.static(dist))
   /* a missing bundle or source map is a 404, not the app shell: HTML served
      as a .js or .map breaks module loads and source map resolution */
