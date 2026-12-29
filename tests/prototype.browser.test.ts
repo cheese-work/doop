@@ -764,6 +764,43 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     expect(actions).toEqual(['detail', 'home'])
   })
 
+  it('links to the frame under a quick release of the prototype handle', async () => {
+    await page.setRequestInterception(true)
+    page.on('request', (request) => {
+      if (request.method() === 'PATCH' && new URL(request.url()).pathname === '/api/frames/home') {
+        void request.respond({ contentType: 'application/json', body: '{}' })
+      } else {
+        void request.continue()
+      }
+    })
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), CANVAS)
+    await page.evaluate(() => (window as unknown as Fixture).mountStage(true))
+    const target = await page.waitForSelector('iframe[data-doop-frame][title="DETAIL"]')
+    await page.evaluate(() => (window as unknown as Fixture).pickElement({ frameId: 'home', selector: '#blank' }))
+    const handle = await page.waitForSelector('[data-proto-handle]')
+    const start = (await handle!.boundingBox())!
+    const end = (await target!.boundingBox())!
+    await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2)
+    await page.mouse.down()
+    const [request] = await Promise.all([
+      page.waitForRequest(
+        (request) => request.method() === 'PATCH' && new URL(request.url()).pathname === '/api/frames/home',
+      ),
+      /* Release in the same task as the last move, before React can render the hover target. */
+      handle!.evaluate(
+        (el, x, y) => {
+          const init = { bubbles: true, pointerId: 1, button: 0, clientX: x, clientY: y }
+          el.dispatchEvent(new PointerEvent('pointermove', init))
+          el.dispatchEvent(new PointerEvent('pointerup', init))
+        },
+        end.x + 20,
+        end.y + 20,
+      ),
+    ])
+    await page.mouse.up()
+    expect(JSON.parse(request.postData()!).html).toMatch(/<p[^>]*id="blank"[^>]*data-doop-action="navigate:detail"/)
+  })
+
   it('draws nothing for a hidden hotspot, whatever is in focus', async () => {
     const hiddenHome = frame(
       'home',

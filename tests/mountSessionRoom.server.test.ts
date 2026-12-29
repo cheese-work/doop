@@ -30,12 +30,13 @@ class Room {
     ws.on('error', () => {})
   }
 
-  static async join(canvasId: string, client?: Client): Promise<Room> {
+  static async join(canvasId: string, client?: Client, beforeJoin?: RoomMessage): Promise<Room> {
     const ws = new WebSocket(`ws://localhost:${server.port}/ws`, { headers: client ? { Cookie: client.header() } : {} })
     const room = new Room(ws)
-    ws.on('open', () =>
-      ws.send(JSON.stringify({ type: 'join', canvasId, clientId: room.clientId, name: 'n', kind: 'user' })),
-    )
+    ws.on('open', () => {
+      if (beforeJoin) room.send(beforeJoin)
+      room.send({ type: 'join', canvasId, clientId: room.clientId, name: 'n', kind: 'user' })
+    })
     await room.waitFor((m) => m.type === 'init')
     return room
   }
@@ -131,35 +132,24 @@ describe('room mountSession', () => {
     for (const r of [a, b, late]) r.close()
   })
 
-  it('keeps nothing sent before the join is answered, so a client must wait for init', async () => {
-    const clientId = `t-${Math.random()}`
-    const ws = new WebSocket(`ws://localhost:${server.port}/ws`, { headers: { Cookie: owner.header() } })
-    const inits: RoomMessage[] = []
-    ws.on('message', (raw) => {
-      const m = JSON.parse(String(raw)) as RoomMessage
-      if (m.type === 'init') inits.push(m)
-    })
-    await new Promise((r) => ws.on('open', r))
-    /* pipelined behind the join, as a client that publishes on open would */
-    ws.send(JSON.stringify({ type: 'join', canvasId, clientId, name: 'n', kind: 'user' }))
-    ws.send(JSON.stringify({ type: 'mountSession', frameId: 'early', session: 'lost' }))
-    for (let i = 0; !inits.length; i++) {
-      if (i > 200) throw new Error('no init')
-      await new Promise((r) => setTimeout(r, 20))
-    }
-    ws.send(JSON.stringify({ type: 'mountSession', frameId: 'late', session: 'kept' }))
-    const late = async () => {
-      for (let i = 0; i < 100; i++) {
-        const r = await Room.join(canvasId, member)
-        const sessions = r.presences.find((p) => p.clientId === clientId)?.mountSessions
-        r.close()
-        if (sessions?.late) return sessions
-        await new Promise((res) => setTimeout(res, 20))
+  it('ignores a session sent before join and accepts one sent after init', async () => {
+    const observer = await Room.join(canvasId, member)
+    const sender = await Room.join(canvasId, owner, { type: 'mountSession', frameId: 'early', session: 'lost' })
+    try {
+      sender.send({ type: 'mountSession', frameId: 'late', session: 'kept' })
+      await observer.waitFor((m) => m.type === 'mountSession' && m.clientId === sender.clientId && m.frameId === 'late')
+      expect(observer.sessions(sender.clientId).map((m) => m.frameId)).toEqual(['late'])
+
+      const late = await Room.join(canvasId, member)
+      try {
+        expect(late.presences.find((p) => p.clientId === sender.clientId)?.mountSessions).toEqual({ late: 'kept' })
+      } finally {
+        late.close()
       }
-      throw new Error('the session sent after init was not kept')
+    } finally {
+      sender.close()
+      observer.close()
     }
-    expect(await late()).toEqual({ late: 'kept' })
-    ws.close()
   })
 
   it('accepts one from a signed-in viewer on a view link, and relays nothing from a signed-out guest', async () => {
