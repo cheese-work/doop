@@ -64,7 +64,7 @@ describe.skipIf(!findBrowserPath())('committed GitHub HTML import', () => {
         .browserContext()
         .setCookie(...Array.from(owner.cookies, ([name, value]) => ({ name, value, domain: 'localhost' })))
       await page.goto(`${server.base}/c/${id}?import=github`)
-      await page.locator('::-p-text(acme/site)').click()
+      await page.locator('[data-slot="modal"] ::-p-text(Pick screens to import)').click()
       await page.waitForSelector('::-p-text(No AI is connected yet)')
       await page.locator('::-p-text(/home.html)').click()
       const screenshots = process.env.DOOP_GITHUB_IMPORT_SCREENSHOTS
