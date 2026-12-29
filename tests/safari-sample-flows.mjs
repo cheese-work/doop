@@ -163,10 +163,10 @@ const upstream = createServer(async (request, response) => {
       ['main', 'design'].map((branch) => ({ app: 'safari-smoke', branch, screens: ['Home', 'Settings'] })),
     ))
   }
-  if (sampleBuild && pathname === '/apps/safari-smoke/main/meta.json') {
+  if (sampleBuild && pathname === '/apps/safari-compare/main/meta.json') {
     return response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ buildId: sampleBuild }))
   }
-  if (pathname === '/apps/safari-smoke/main/' || pathname === '/apps/safari-smoke/design/') {
+  if (['/apps/safari-smoke/main/', '/apps/safari-smoke/design/', '/apps/safari-compare/main/'].includes(pathname)) {
     return response.writeHead(200, { 'Content-Type': 'text/html' }).end(fixture)
   }
   response.writeHead(404).end()
@@ -275,8 +275,8 @@ try {
     if (failures.length) throw new AggregateError(failures, 'Safari sample flows failed')
   }
 
-  async function openSampleCanvas() {
-    await browser.open(`${base}/c/${id}`)
+  async function openSampleCanvas(canvasId = id) {
+    await browser.open(`${base}/c/${canvasId}`)
     await until('HTML sample frame on the canvas', () =>
       browser.read(() => {
         const title = [...document.querySelectorAll('[data-frame-title]')].find((el) =>
@@ -380,10 +380,16 @@ try {
   }
 
   async function checkCompare() {
-    const frameId = frameIds[0]
-    const canvas = await (await api(base, `/api/canvases/${id}`, undefined, cookie)).json()
-    const mountUrl = detectMountUrl(canvas.frames.find((frame) => frame.id === frameId)?.html ?? '')
-    assert(mountUrl, 'Compare fixture holds a mounted URL')
+    const { id: canvasId } = await (await api(base, '/api/canvases', { name: 'Compare sample' }, cookie)).json()
+    const mountUrl = '/api/mounts/apps/safari-compare/main/?screen=Home&sized'
+    const { id: frameId } = await (await api(base, `/api/canvases/${canvasId}/frames`, {
+      name: 'Sample mount 1',
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 300,
+      html: mountMarkerHtml(mountUrl),
+    }, cookie)).json()
     for (const [buildId, background] of [['smoke-before', '#d84a24'], ['smoke-after', '#196f50']]) {
       sampleBuild = buildId
       const image = await sharp({ create: { width: 400, height: 300, channels: 3, background } }).png().toBuffer()
@@ -396,7 +402,9 @@ try {
       assert(response.ok, `Could not seed fixture mount shot: HTTP ${response.status}`)
       await delay(15)
     }
-    await openSampleCanvas()
+    const pair = await (await api(base, `/api/frames/${frameId}/mount-shots`, undefined, cookie)).json()
+    assert.deepEqual([pair.before?.buildId, pair.after?.buildId], ['smoke-before', 'smoke-after'])
+    await openSampleCanvas(canvasId)
     await clickVisible('[data-panels-menu]')
     await clickVisible('[data-panel-focus-compose]:not([data-disabled])')
     await until('mount Compare control', () => browser.read(() => {
@@ -408,12 +416,24 @@ try {
       return true
     }))
     await clickVisible('[data-safari-compare]')
-    await until('Compare shows two decoded PNGs and a slider', () => browser.read(() => {
-      const overlay = document.querySelector('[data-testid="mount-compare-overlay"]')
-      const images = [...(overlay?.querySelectorAll('img') ?? [])]
-      return overlay?.querySelector('input[type="range"]') && images.length === 2 &&
-        images[0].src !== images[1].src && images.every((img) => img.naturalWidth === 400)
-    }))
+    let overlay
+    try {
+      await until('Compare shows two decoded PNGs and a slider', async () => {
+        overlay = await browser.read(() => {
+          const panel = document.querySelector('[data-testid="mount-compare-overlay"]')
+          const images = [...(panel?.querySelectorAll('img') ?? [])]
+          return {
+            text: panel?.innerText,
+            slider: !!panel?.querySelector('input[type="range"]'),
+            widths: images.map((image) => image.naturalWidth),
+            distinct: images.length === 2 && images[0].src !== images[1].src,
+          }
+        })
+        return overlay.slider && overlay.distinct && overlay.widths.every((width) => width === 400)
+      })
+    } catch (error) {
+      throw new Error(`${error.message}: ${JSON.stringify(overlay)}`, { cause: error })
+    }
   }
 
   async function clickImportControl(text) {
