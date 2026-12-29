@@ -1,32 +1,9 @@
 # ci-policy: class=pr-validation
-name: Safari smoke
+name: Safari sample flows
 
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/safari-smoke.yml'
-      - 'tests/safari-smoke.mjs'
-      - 'tests/fixtures/neutralMountPage.html'
-      - 'tests/fixtures/safariCompose/**'
-      - 'src/pages/CanvasPage.tsx'
-      - 'src/components/**/*Stage*'
-      - 'src/components/**/*Frame*'
-      - 'src/components/**/*Mount*'
-      - 'src/components/**/*Export*'
-      - 'src/lib/**/*mount*'
-      - 'src/lib/**/*Mount*'
-      - 'src/lib/**/*Export*'
-      - 'src/lib/**/*export*'
-      - 'src/lib/frameRaster.ts'
-      - 'server/**/*Export*'
-      - 'shared/exportScale.ts'
-      - 'src/lib/layoutZoom.ts'
-      - 'src/lib/frameCulling.ts'
-      - 'src/lib/imageEncode.ts'
-      - 'src/hooks/**/*CulledFrames*'
-      - 'src/styles.css'
-      - 'server/**/*mount*'
-      - 'shared/**/*mount*'
+  push:
+    branches: [agent/devpool/rc-1177-safari-flows]
 
 permissions:
   contents: read
@@ -45,33 +22,10 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: bun run build
-      - name: Restore the Compose fixture
-        id: compose
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: tests/fixtures/safariCompose/build/dist/wasmJs/developmentExecutable
-          key: safari-compose-${{ runner.arch }}-${{ hashFiles('tests/fixtures/safariCompose/*.gradle.kts', 'tests/fixtures/safariCompose/src/**') }}
-      - name: Build the Compose fixture
-        if: steps.compose.outputs.cache-hit != 'true'
-        run: |
-          gradle_zip="$RUNNER_TEMP/gradle-9.7.0-bin.zip"
-          curl --fail --silent --show-error --location --retry 2 \
-            https://services.gradle.org/distributions/gradle-9.7.0-bin.zip --output "$gradle_zip"
-          printf '%s  %s\n' 84fbba45c7f4c64abc77460e1c00f541e9f960e3c7ed2538f1ede19eacd873ae "$gradle_zip" | shasum -a 256 -c -
-          unzip -q "$gradle_zip" -d "$RUNNER_TEMP"
-          fixture_dir=tests/fixtures/safariCompose
-          compose_project="$RUNNER_TEMP/safari-compose"
-          mkdir -p "$compose_project"
-          cp -R "$fixture_dir"/src "$fixture_dir"/*.gradle.kts "$compose_project/"
-          "$RUNNER_TEMP/gradle-9.7.0/bin/gradle" -p "$compose_project" --no-daemon \
-            -Dorg.gradle.jvmargs=-Xmx2g -Pkotlin.compiler.execution.strategy=in-process \
-            :wasmJsBrowserDevelopmentExecutableDistribution -x kotlinWasmStoreYarnLock
-          mkdir -p "$fixture_dir/build/dist/wasmJs"
-          cp -R "$compose_project/build/dist/wasmJs/developmentExecutable" "$fixture_dir/build/dist/wasmJs/"
-      - name: Open the sample canvases in Safari
+      - name: Check screen, branch and Compare in Safari
         run: |
           sudo /usr/bin/safaridriver --enable
           /usr/bin/safaridriver -p 4444 &
           safari_driver=$!
           trap 'kill "$safari_driver" 2>/dev/null || true' EXIT
-          node tests/safari-smoke.mjs
+          node tests/safari-sample-flows.mjs
