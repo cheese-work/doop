@@ -186,7 +186,7 @@ export const canvas = {
   optional: 'Optional',
 
   /* import: repository review */
-  repoTitle: 'Import the design system',
+  repoTitle: 'Import from GitHub',
   repoFramework: 'A {framework} app.',
   repoConnected: '{repo} is connected.',
   repoFound: { one: '{count} screen found.', other: '{count} screens found.' },

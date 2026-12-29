@@ -179,7 +179,7 @@ export const canvas: Catalog['canvas'] = {
   importing: 'Importando…',
   optional: 'Opcional',
 
-  repoTitle: 'Importar o design system',
+  repoTitle: 'Importar do GitHub',
   repoFramework: 'Um app {framework}.',
   repoConnected: '{repo} está conectado.',
   repoFound: { one: '{count} tela encontrada.', other: '{count} telas encontradas.' },
