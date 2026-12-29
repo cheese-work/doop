@@ -18,8 +18,25 @@ describe.skipIf(!findBrowserPath())('canvas Go from the title pill', () => {
       '',
       { name: width === 1920 ? 'Shop app' : 'Shop app · Design system and international checkout' },
     )
+    const panelTop = () => page.$eval('[data-slot="pages-panel"]', (panel) => panel.getBoundingClientRect().top)
+    const before = await panelTop()
     await page.locator('button[aria-label="Find screen"]').click()
     await page.locator('input[aria-label="Find a screen or page"]').fill('pay')
+    const search = '[role="search"]:has(input[aria-label="Find a screen or page"])'
+    await page.waitForSelector(search)
+    expect(await panelTop()).toBe(before)
+    if (width >= 1440) {
+      expect(
+        await page.$eval(search, (bar) => {
+          const title = document.querySelector('button[aria-label="Main menu"]')?.closest('[data-slot="bar-pill"]')
+          return (
+            title?.contains(bar) &&
+            title.getBoundingClientRect().top <= bar.getBoundingClientRect().top &&
+            title.getBoundingClientRect().bottom >= bar.getBoundingClientRect().bottom
+          )
+        }),
+      ).toBe(true)
+    }
     for (const [label, id] of [
       ['Payment', 'payment'],
       ['Payment failed', 'failed'],

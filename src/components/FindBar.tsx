@@ -42,35 +42,29 @@ export function useGoMatches(query: string) {
 
 type FindQuery = { query: string; onQuery: (query: string) => void; onClose: () => void }
 
-function GoFind({
-  query,
-  onQuery,
-  onClose,
-  matches,
-  below,
-  onBelow,
-}: FindQuery & {
-  matches: GoMatch[]
-  below: boolean
-  onBelow: (below: boolean) => void
-}) {
+function GoFind({ query, onQuery, onClose, matches }: FindQuery & { matches: GoMatch[] }) {
   const t = useT()
   const slot = useRef<HTMLDivElement>(null)
   const results = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
+  const [below, setBelow] = useState(false)
   const [picked, setPicked] = useState<GoMatch | null>(null)
   const active = matches.find((match) => match.id === picked?.id && match.kind === picked.kind) ?? matches[0]
   useEffect(() => input.current?.focus(), [])
   useLayoutEffect(() => {
-    const available = slot.current!
+    const anchor = slot.current!
+    const available = anchor.offsetParent
+    if (!available) return
     const field = input.current!
-    const measure = () => onBelow(available.clientWidth < 40 + field.offsetWidth + (results.current?.scrollWidth ?? 0))
+    const measure = () =>
+      setBelow(available.clientWidth - anchor.offsetLeft < 44 + field.offsetWidth + (results.current?.scrollWidth ?? 0))
     const observer = new ResizeObserver(measure)
     observer.observe(available)
+    observer.observe(anchor)
     if (results.current) observer.observe(results.current)
     measure()
     return () => observer.disconnect()
-  }, [matches, onBelow])
+  }, [matches])
 
   function go(match: GoMatch) {
     const s = useStore.getState()
@@ -84,13 +78,14 @@ function GoFind({
   }
 
   return (
-    <div ref={slot} className="min-w-0 flex-1 max-md:contents">
+    <div ref={slot} className="min-w-0 max-md:contents">
       <div
         role="search"
         aria-label={t('actions.findScreen')}
         className={cn(
-          'flex min-w-0 items-center gap-1 bg-surface shadow-ring max-md:absolute max-md:inset-x-3 max-md:top-full max-md:flex-wrap max-md:rounded-panel max-md:p-1 md:h-9 md:w-fit md:max-w-full md:rounded-pill md:px-1',
-          below && 'md:absolute md:inset-x-3 md:top-full md:max-w-[calc(100%-1.5rem)]',
+          'flex min-w-0 items-center gap-1 max-md:absolute max-md:inset-x-3 max-md:top-full max-md:flex-wrap max-md:rounded-panel max-md:bg-surface max-md:p-1 max-md:shadow-ring md:h-9',
+          below &&
+            'md:absolute md:left-0 md:top-full md:mt-1 md:w-max md:max-w-[calc(100vw-3rem)] md:rounded-pill md:bg-surface md:px-1 md:shadow-ring',
         )}
         onKeyDown={(e) => {
           if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
@@ -106,7 +101,7 @@ function GoFind({
           ref={input}
           variant="bare"
           inputSize="auto"
-          className="w-32 min-w-[4rem] shrink md:w-36 md:shrink-0"
+          className="w-32 min-w-[4rem] shrink md:shrink-0"
           aria-label={t('actions.findScreenPlaceholder')}
           placeholder={t('actions.findScreenPlaceholder')}
           value={query}

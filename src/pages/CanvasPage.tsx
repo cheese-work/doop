@@ -383,7 +383,6 @@ export function CanvasPage({
   const goView = useRef<{ pageId: string; view: Viewport } | null>(null)
   const goTrigger = useRef<HTMLButtonElement>(null)
   const goOpen = find === 'go' && !presenting
-  const [goBelow, setGoBelow] = useState(false)
 
   function startGo() {
     const { activePageId, viewport } = useStore.getState()
@@ -992,9 +991,8 @@ export function CanvasPage({
     })
   }, [rulers, uiHidden, hideUiActive, layersOpen, showActivity, hasSelection])
   useEffect(() => () => syncViewMenu(NO_CANVAS), [])
-  const goInset = !isMobile && goOpen && goBelow ? 36 : 0
   const chromeVars = {
-    '--chrome-top': isMobile ? '0px' : `${(docked ? DOCKED_BAR_H : BAR_H) + rulerInset + goInset}px`,
+    '--chrome-top': isMobile ? '0px' : `${(docked ? DOCKED_BAR_H : BAR_H) + rulerInset}px`,
     '--rail-left': `${chrome.toolRail + rulerInset}px`,
     /* what floats over the canvas (the zoom pill, toasts) keeps clear of a
        docked column's edge */
@@ -1005,8 +1003,8 @@ export function CanvasPage({
      whole window; phones open their panels as sheets over everything */
   const stageInsets: StageInsets =
     isMobile || uiHidden || docked
-      ? { ...NO_INSETS, top: uiHidden ? 0 : isMobile && goOpen ? 124 : goInset }
-      : { top: BAR_H + rulerInset + goInset, right: chrome.right, bottom: 0, left: chrome.left + rulerInset }
+      ? { ...NO_INSETS, top: uiHidden ? 0 : isMobile && goOpen ? 124 : 0 }
+      : { top: BAR_H + rulerInset, right: chrome.right, bottom: 0, left: chrome.left + rulerInset }
   /* docked, the stage is the gap between the bar and the columns; ⌘. gives
      it the whole window back */
   const stageBounds: StageInsets | undefined =
@@ -1057,12 +1055,18 @@ export function CanvasPage({
         variant={docked ? 'docked' : 'canvas'}
         className={cn(
           'has-[[data-mount-branch-control]]:[&>div:first-child]:max-w-[var(--mounted-title-max,27%)] max-sm:has-[[data-mount-branch-pill=open]]:[--mounted-title-max:20%] max-sm:has-[[data-mount-branch-result=with-new]]:[--mounted-title-max:15%] md:[--mounted-title-max:min(34%,330px)]',
+          goOpen && 'md:[--mounted-title-max:none]',
           uiHidden && 'hidden',
         )}
         style={rulerInset ? { top: rulerInset, left: rulerInset } : undefined}
       >
-        <div className={cn('flex min-w-0 items-center gap-2', goOpen && 'md:flex-1')}>
-          <BarPill className="min-w-0 gap-1 pr-3 pl-1">
+        <div className={cn('flex min-w-0 items-center gap-2', goOpen && 'md:relative md:flex-1')}>
+          <BarPill
+            className={cn(
+              'min-w-0 gap-1 pr-3 pl-1',
+              goOpen && 'md:max-w-full md:pr-1 [&>span.grid]:md:max-w-[min(25vw,13rem)]',
+            )}
+          >
             <MainMenu
               trigger={
                 <Button
@@ -1093,17 +1097,20 @@ export function CanvasPage({
                 {role === 'comment' ? t('canvas.canComment') : t('canvas.viewOnly')}
               </Badge>
             )}
-            <CanvasIdMenu canvasId={canvasId} onCopied={showToast} />
+            {!goOpen && <CanvasIdMenu canvasId={canvasId} onCopied={showToast} />}
             {connected ? (
               /* nothing to save for someone who can only look */
-              !readOnly && (
+              !readOnly &&
+              !goOpen && (
                 <span className="ml-1 whitespace-nowrap text-ink-faint max-lg:hidden">{t('canvas.autoSaved')}</span>
               )
             ) : (
-              <span className="ml-1 truncate text-accent-ink">{t('canvas.reconnecting')}</span>
+              <span className={cn('ml-1 truncate text-accent-ink', goOpen && 'md:hidden')}>
+                {t('canvas.reconnecting')}
+              </span>
             )}
+            {goOpen && <FindBar mode="go" {...findProps} matches={goMatches} />}
           </BarPill>
-          {goOpen && <FindBar mode="go" {...findProps} matches={goMatches} below={goBelow} onBelow={setGoBelow} />}
         </div>
         {/* Keep room for the presence pill's avatars when a long title and the actions fill the bar. */}
         <div
@@ -1279,7 +1286,7 @@ export function CanvasPage({
           )}
           /* panel offsets are measured from this layer, so moving it past
              the rulers moves every panel with it */
-          style={rulerInset || docked || goInset ? { top: 'var(--chrome-top)', left: rulerInset } : undefined}
+          style={rulerInset || docked ? { top: 'var(--chrome-top)', left: rulerInset } : undefined}
         >
           {/* a panel or card that fails outside its own Panel boundary takes
               the floating chrome down, not the board under it */}
