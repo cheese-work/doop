@@ -1069,7 +1069,7 @@ export function CanvasPage({
           <BarPill
             className={cn(
               'min-w-0 gap-1 pr-3 pl-1',
-              goOpen && 'md:max-w-full md:pr-1 md:[&>span.grid]:max-w-[min(25vw,12rem)]',
+              goOpen && 'md:max-w-full md:pr-1 md:[&>span.grid]:min-w-18 md:[&>span.grid]:max-w-[min(25vw,12rem)]',
             )}
           >
             <MainMenu
