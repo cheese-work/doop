@@ -16,6 +16,7 @@ const email = 'safari-smoke@example.test'
 const password = 'local-safari-smoke-only'
 const fixture = await readFile(new URL('./fixtures/neutralMountPage.html', import.meta.url))
 const composeDist = resolve('tests/fixtures/safariCompose/build/dist/wasmJs/developmentExecutable')
+const composeAssets = new Map()
 
 async function until(description, check, timeout = 15_000) {
   const deadline = Date.now() + timeout
@@ -153,8 +154,9 @@ const upstream = createServer(async (request, response) => {
   const contentType = mime[extname(asset)]
   if (!contentType || !/^[a-z0-9.-]+$/i.test(asset)) return response.writeHead(404).end()
   const contents = await readFile(join(composeDist, asset)).catch(() => null)
-  if (!contents) return response.writeHead(404).end()
-  response.writeHead(200, { 'Content-Type': contentType }).end(contents)
+  const status = contents ? 200 : 404
+  composeAssets.set(asset, status)
+  response.writeHead(status, { 'Content-Type': contentType }).end(contents ?? undefined)
 })
 let app
 let browser
@@ -253,14 +255,10 @@ try {
     )
     console.log('PASS: email sign-in and private canvas open')
 
-    await browser.read(() => {
-      document.querySelector('[data-frame-title]').dataset.safariSmokeFrame = ''
-    })
-    await browser.click('[data-safari-smoke-frame]')
     const failures = []
     for (const { name, test } of [
-      { name: 'mount click and export', test: checkMountExport },
       { name: 'pan and zoom', test: checkPanZoom },
+      { name: 'mount click and export', test: checkMountExport },
       { name: 'Vietnamese text through Inspector', test: checkVietnamese },
       { name: 'Compose mount paints and takes a click', test: checkCompose },
     ]) {
@@ -275,7 +273,23 @@ try {
     if (failures.length) throw new AggregateError(failures, 'Safari sample flows failed')
   }
 
+  async function openSampleCanvas() {
+    await browser.open(`${base}/c/${id}`)
+    await until('HTML sample frame on the canvas', () =>
+      browser.read(() => {
+        const title = [...document.querySelectorAll('[data-frame-title]')].find((el) =>
+          el.textContent.includes('Sample mount 1'),
+        )
+        if (!title) return false
+        title.dataset.safariSmokeFrame = ''
+        return true
+      }),
+    )
+    await clickVisible('[data-safari-smoke-frame]')
+  }
+
   async function checkPanZoom() {
+    await openSampleCanvas()
     const zoom = 'button[aria-label="Zoom level"]'
     const scale = () => browser.read((selector) => parseInt(document.querySelector(selector)?.textContent, 10), zoom)
     const before = await scale()
@@ -302,6 +316,8 @@ try {
   }
 
   async function checkVietnamese() {
+    await openSampleCanvas()
+    await selectSampleTitle()
     const value = 'Chào bạn, tiếng Việt!'
     const input = '[data-testid="mount-prop-text"]'
     await clickVisible(input)
@@ -328,16 +344,30 @@ try {
   }
 
   async function clickVisible(selector) {
-    const point = await until(`visible target ${selector}`, () =>
-      browser.read((selector) => {
+    let lastHit
+    const point = await until(`visible target ${selector}`, async () => {
+      lastHit = await browser.read((selector) => {
         const target = document.querySelector(selector)
-        const rect = target?.getBoundingClientRect()
-        if (!rect?.width || !rect?.height) return false
+        if (!target) return { missing: true }
+        const rect = target.getBoundingClientRect()
         const x = Math.round(rect.left + rect.width / 2)
         const y = Math.round(rect.top + rect.height / 2)
-        return target.contains(document.elementFromPoint(x, y)) && { x, y }
-      }, selector),
-    )
+        const hit = document.elementFromPoint(x, y)
+        if (!target.contains(hit) && (x < 0 || x >= window.innerWidth || y < 0 || y >= window.innerHeight)) {
+          target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+        }
+        return {
+          x,
+          y,
+          hit: target.contains(hit),
+          covering: hit?.getAttribute('data-slot') ?? hit?.tagName,
+          viewport: [window.innerWidth, window.innerHeight],
+        }
+      }, selector)
+      return lastHit.hit && lastHit
+    }).catch((error) => {
+      throw new Error(`${error.message}: ${JSON.stringify(lastHit)}`, { cause: error })
+    })
     await browser.pointerClick(point.x, point.y)
   }
 
@@ -345,37 +375,57 @@ try {
     await browser.open(`${base}/c/${composeId}`)
     await clickVisible('[data-frame-title]')
     const iframe = `iframe[data-mount-frame="${composeFrameId}"]`
-    const point = await until(
-      'Compose layout in mounted screen',
-      () =>
-        browser.read((selector) => {
-          const frame = document.querySelector(selector)
-          if (frame?.contentDocument?.body?.dataset.composeClicks !== '0') return false
-          const rect = frame.getBoundingClientRect()
-          return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, viewportWidth: window.innerWidth }
-        }, iframe),
-      60_000,
-    )
+    const position = () =>
+      browser.read((selector) => {
+        const frame = document.querySelector(selector)
+        const clicks = frame?.contentDocument?.body?.dataset.composeClicks
+        if (clicks === undefined) return null
+        const rect = frame.getBoundingClientRect()
+        return {
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height / 2,
+          viewportWidth: window.innerWidth,
+          viewportHeight: window.innerHeight,
+        }
+      }, iframe)
+    await until('Compose layout in mounted screen', position, 60_000).catch(async (error) => {
+      const frame = await browser.read((selector) => {
+        const doc = document.querySelector(selector)?.contentDocument
+        return doc ? { title: doc.title, canvases: doc.querySelectorAll('canvas').length, state: doc.readyState } : null
+      }, iframe)
+      throw new Error(`${error.message}: ${JSON.stringify({ frame, assets: [...composeAssets] })}`, { cause: error })
+    })
 
     async function paintedColor(expected, tolerance) {
+      let lastSample
       return until(
         `Compose paints RGB ${expected.join(',')}`,
         async () => {
+          const point = await position()
+          if (!point) return false
           const screenshot = await browser.screenshot()
-          const { width } = await sharp(screenshot).metadata()
-          const scale = width / point.viewportWidth
+          const { width, height } = await sharp(screenshot).metadata()
+          const x = Math.round((point.x * width) / point.viewportWidth)
+          const y = Math.round((point.y * height) / point.viewportHeight)
+          if (x < 0 || x >= width || y < 0 || y >= height) {
+            lastSample = { point, screenshot: [width, height] }
+            return false
+          }
           const pixel = await sharp(screenshot)
-            .extract({ left: Math.round(point.x * scale), top: Math.round(point.y * scale), width: 1, height: 1 })
+            .extract({ left: x, top: y, width: 1, height: 1 })
             .removeAlpha()
             .raw()
             .toBuffer()
-          return expected.every((channel, index) => Math.abs(channel - pixel[index]) <= tolerance)
+          lastSample = { point, screenshot: [width, height], pixel: [...pixel] }
+          return expected.every((channel, index) => Math.abs(channel - pixel[index]) <= tolerance) && point
         },
         20_000,
-      )
+      ).catch((error) => {
+        throw new Error(`${error.message}: ${JSON.stringify(lastSample)}`, { cause: error })
+      })
     }
 
-    await paintedColor([233, 167, 57], 4)
+    const point = await paintedColor([233, 167, 57], 4)
     await browser.press('h')
     await browser.pointerClick(Math.round(point.x), Math.round(point.y))
     await until('Compose receives pointer click', () =>
@@ -388,7 +438,7 @@ try {
     await paintedColor([92, 211, 171], 24)
   }
 
-  async function checkMountExport() {
+  async function selectSampleTitle() {
     const iframe = `iframe[data-mount-frame="${frameIds[0]}"]`
     const point = await until('mount paint and visible pointer region', () =>
       browser.read((selector) => {
@@ -416,6 +466,12 @@ try {
     }, iframe)
     await browser.pointerClick(point.x, point.y)
     await until('mount reports clicked node', () => browser.read(() => window.safariSmokeSelected))
+    return iframe
+  }
+
+  async function checkMountExport() {
+    await openSampleCanvas()
+    const iframe = await selectSampleTitle()
     console.log('PASS: mount fixture paints and responds to a click')
 
     // Match the export buttons by label, then let the driver click the element.
