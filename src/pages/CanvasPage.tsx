@@ -89,6 +89,7 @@ import { openSupportChat, posthog } from '../lib/posthog'
 import { useIsMobile } from '../hooks/use-mobile'
 import { cn } from '@/lib/utils'
 import { Button } from '../components/ui/button'
+import { IconButton } from '../components/ui/icon-button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '../components/ui/sheet'
 import { AuthCard, AuthCardText, AuthScreen } from '../components/ui/screen'
 import {
@@ -382,29 +383,30 @@ export function CanvasPage({
   const goView = useRef<{ pageId: string; view: Viewport } | null>(null)
   const goTrigger = useRef<HTMLButtonElement>(null)
   const goOpen = find === 'go' && !presenting
+  const [goBelow, setGoBelow] = useState(false)
 
   function startGo() {
     const { activePageId, viewport } = useStore.getState()
     if (!activePageId) return
     goView.current = { pageId: activePageId, view: viewport }
-    setFindStep(null)
     setFind('go')
     setFindQuery('')
   }
 
   function restoreGoView() {
     const back = goView.current
-    goView.current = null
     if (back) useStore.getState().restoreCanvasView(back.pageId, back.view)
+    goView.current = null
+    setFindQuery('')
   }
 
   function closeFind() {
     const returning = !!goView.current
     restoreGoView()
     setFind(null)
-    setFindQuery('')
     if (returning) requestAnimationFrame(() => goTrigger.current?.focus())
   }
+  const findProps = { query: findQuery, onQuery: setFindQuery, onClose: closeFind }
   const [linkOpen, setLinkOpen] = useState(false)
   const [historyFrame, setHistoryFrame] = useState<Frame | null>(null)
   const placeImageRef = useRef<HTMLInputElement>(null)
@@ -739,13 +741,11 @@ export function CanvasPage({
       },
       contactSupport: () => void openSupportChat(),
       openFind: (mode) => {
-        if (goView.current) setFindQuery('')
-        restoreGoView()
+        if (goView.current) restoreGoView()
         setFind((open) => (open === 'replace' ? open : mode))
       },
       findStep: (dir) => {
-        if (goView.current) setFindQuery('')
-        restoreGoView()
+        if (goView.current) restoreGoView()
         setFind((open) => (!open || open === 'go' ? 'find' : open))
         setFindStep({ dir, at: Date.now() })
       },
@@ -992,8 +992,9 @@ export function CanvasPage({
     })
   }, [rulers, uiHidden, hideUiActive, layersOpen, showActivity, hasSelection])
   useEffect(() => () => syncViewMenu(NO_CANVAS), [])
+  const goInset = !isMobile && goOpen && goBelow ? 36 : 0
   const chromeVars = {
-    '--chrome-top': isMobile ? '0px' : `${(docked ? DOCKED_BAR_H : BAR_H) + rulerInset}px`,
+    '--chrome-top': isMobile ? '0px' : `${(docked ? DOCKED_BAR_H : BAR_H) + rulerInset + goInset}px`,
     '--rail-left': `${chrome.toolRail + rulerInset}px`,
     /* what floats over the canvas (the zoom pill, toasts) keeps clear of a
        docked column's edge */
@@ -1003,13 +1004,9 @@ export function CanvasPage({
   /* what the bar and the floating chrome cover of the stage, which spans the
      whole window; phones open their panels as sheets over everything */
   const stageInsets: StageInsets =
-    uiHidden || docked
-      ? NO_INSETS
-      : isMobile
-        ? goOpen
-          ? { ...NO_INSETS, top: 124 }
-          : NO_INSETS
-        : { top: BAR_H + rulerInset, right: chrome.right, bottom: 0, left: chrome.left + rulerInset }
+    isMobile || uiHidden || docked
+      ? { ...NO_INSETS, top: uiHidden ? 0 : isMobile && goOpen ? 124 : goInset }
+      : { top: BAR_H + rulerInset + goInset, right: chrome.right, bottom: 0, left: chrome.left + rulerInset }
   /* docked, the stage is the gap between the bar and the columns; ⌘. gives
      it the whole window back */
   const stageBounds: StageInsets | undefined =
@@ -1059,13 +1056,12 @@ export function CanvasPage({
       <TopBar
         variant={docked ? 'docked' : 'canvas'}
         className={cn(
-          'has-[[data-mount-branch-control]]:[&>div:first-child]:max-w-[var(--mounted-title-max,27%)] max-sm:has-[[data-mount-branch-pill=open]]:[--mounted-title-max:20%] max-sm:has-[[data-mount-branch-result=with-new]]:[--mounted-title-max:15%]',
-          goOpen ? 'md:[--mounted-title-max:min(52%,720px)]' : 'md:[--mounted-title-max:min(34%,330px)]',
+          'has-[[data-mount-branch-control]]:[&>div:first-child]:max-w-[var(--mounted-title-max,27%)] max-sm:has-[[data-mount-branch-pill=open]]:[--mounted-title-max:20%] max-sm:has-[[data-mount-branch-result=with-new]]:[--mounted-title-max:15%] md:[--mounted-title-max:min(34%,330px)]',
           uiHidden && 'hidden',
         )}
         style={rulerInset ? { top: rulerInset, left: rulerInset } : undefined}
       >
-        <div className="flex min-w-0 items-center gap-2">
+        <div className={cn('flex min-w-0 items-center gap-2', goOpen && 'md:flex-1')}>
           <BarPill className="min-w-0 gap-1 pr-3 pl-1">
             <MainMenu
               trigger={
@@ -1082,18 +1078,15 @@ export function CanvasPage({
             />
             <CanvasName readOnly={readOnly} />
             {!goOpen && (
-              <Button
+              <IconButton
                 ref={goTrigger}
-                variant="bare"
-                size="icon-sm"
-                className={barPillIconBtn}
+                size="sm"
                 aria-label={t('actions.findScreen')}
-                title={t('actions.findScreen')}
                 onClick={startGo}
                 disabled={!activePageId || !!presenting}
               >
-                <SearchIcon width={14} height={14} aria-hidden />
-              </Button>
+                <SearchIcon size="rail" aria-hidden />
+              </IconButton>
             )}
             {readOnly && (
               <Badge tone="outline" title={t('canvas.readOnlyBadgeTitle')}>
@@ -1110,12 +1103,15 @@ export function CanvasPage({
               <span className="ml-1 truncate text-accent-ink">{t('canvas.reconnecting')}</span>
             )}
           </BarPill>
-          {goOpen && (
-            <FindBar mode="go" query={findQuery} onQuery={setFindQuery} onClose={closeFind} matches={goMatches} />
-          )}
+          {goOpen && <FindBar mode="go" {...findProps} matches={goMatches} below={goBelow} onBelow={setGoBelow} />}
         </div>
         {/* Keep room for the presence pill's avatars when a long title and the actions fill the bar. */}
-        <div className="flex min-w-0 flex-1 items-center justify-center gap-2 sm:has-[>div:only-child]:min-w-16">
+        <div
+          className={cn(
+            'flex min-w-0 flex-1 items-center justify-center gap-2 sm:has-[>div:only-child]:min-w-16',
+            goOpen && 'md:max-w-[28%] md:flex-none',
+          )}
+        >
           <ErrorBoundary>
             <MountBranchControl canEdit={!readOnly} />
           </ErrorBoundary>
@@ -1267,9 +1263,7 @@ export function CanvasPage({
         className={cn('overflow-hidden', mobileGuest ? 'relative min-h-0 flex-1' : 'absolute inset-0')}
         style={chromeVars}
       >
-        {find && find !== 'go' && !presenting && !uiHidden && (
-          <FindBar mode={find} query={findQuery} onQuery={setFindQuery} step={findStep} onClose={closeFind} />
-        )}
+        {find && find !== 'go' && !presenting && !uiHidden && <FindBar mode={find} {...findProps} step={findStep} />}
         <Stage
           onAddFrame={addFrame}
           insets={stageInsets}
@@ -1285,7 +1279,7 @@ export function CanvasPage({
           )}
           /* panel offsets are measured from this layer, so moving it past
              the rulers moves every panel with it */
-          style={rulerInset || docked ? { top: 'var(--chrome-top)', left: rulerInset } : undefined}
+          style={rulerInset || docked || goInset ? { top: 'var(--chrome-top)', left: rulerInset } : undefined}
         >
           {/* a panel or card that fails outside its own Panel boundary takes
               the floating chrome down, not the board under it */}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { Frame } from '../../shared/types'
 import { ARCHIVE_PAGE_ID, canvasPages, framePageId } from '../../shared/pages'
 import { readingOrder } from '../../shared/frameOrder'
@@ -16,11 +16,7 @@ import { Input } from './ui/input'
 import { Pressable } from './ui/pressable'
 import { SearchField } from './ui/search-field'
 
-interface GoMatch {
-  id: string
-  name: string
-  kind: 'frame' | 'page'
-}
+type GoMatch = { id: string; name: string; kind: 'frame' | 'page' }
 
 export function useGoMatches(query: string) {
   const canvas = useStore((s) => s.canvas)
@@ -44,22 +40,37 @@ export function useGoMatches(query: string) {
   }, [canvas, query])
 }
 
+type FindQuery = { query: string; onQuery: (query: string) => void; onClose: () => void }
+
 function GoFind({
   query,
   onQuery,
   onClose,
   matches,
-}: {
-  query: string
-  onQuery: (query: string) => void
-  onClose: () => void
+  below,
+  onBelow,
+}: FindQuery & {
   matches: GoMatch[]
+  below: boolean
+  onBelow: (below: boolean) => void
 }) {
   const t = useT()
+  const slot = useRef<HTMLDivElement>(null)
+  const results = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const [picked, setPicked] = useState<GoMatch | null>(null)
   const active = matches.find((match) => match.id === picked?.id && match.kind === picked.kind) ?? matches[0]
   useEffect(() => input.current?.focus(), [])
+  useLayoutEffect(() => {
+    const available = slot.current!
+    const field = input.current!
+    const measure = () => onBelow(available.clientWidth < 40 + field.offsetWidth + (results.current?.scrollWidth ?? 0))
+    const observer = new ResizeObserver(measure)
+    observer.observe(available)
+    if (results.current) observer.observe(results.current)
+    measure()
+    return () => observer.disconnect()
+  }, [matches, onBelow])
 
   function go(match: GoMatch) {
     const s = useStore.getState()
@@ -73,64 +84,72 @@ function GoFind({
   }
 
   return (
-    <div
-      role="search"
-      aria-label={t('actions.findScreen')}
-      className="flex min-w-0 items-center gap-1 bg-surface shadow-ring max-md:absolute max-md:inset-x-3 max-md:top-full max-md:flex-wrap max-md:rounded-panel max-md:p-1 md:h-9 md:rounded-pill md:px-1"
-      onKeyDown={(e) => {
-        if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
-        e.preventDefault()
-        e.stopPropagation()
-        onClose()
-      }}
-    >
-      <IconButton size="sm" aria-label={t('common.back')} onClick={onClose}>
-        <ArrowLeftIcon size="rail" aria-hidden />
-      </IconButton>
-      <Input
-        ref={input}
-        variant="bare"
-        inputSize="auto"
-        className="w-32 min-w-[4rem] shrink md:w-36"
-        aria-label={t('actions.findScreenPlaceholder')}
-        placeholder={t('actions.findScreenPlaceholder')}
-        value={query}
-        onChange={(e) => {
-          onQuery(e.target.value)
-          setPicked(null)
-        }}
+    <div ref={slot} className="min-w-0 flex-1 max-md:contents">
+      <div
+        role="search"
+        aria-label={t('actions.findScreen')}
+        className={cn(
+          'flex min-w-0 items-center gap-1 bg-surface shadow-ring max-md:absolute max-md:inset-x-3 max-md:top-full max-md:flex-wrap max-md:rounded-panel max-md:p-1 md:h-9 md:w-fit md:max-w-full md:rounded-pill md:px-1',
+          below && 'md:absolute md:inset-x-3 md:top-full md:max-w-[calc(100%-1.5rem)]',
+        )}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.nativeEvent.isComposing && active) {
-            e.preventDefault()
-            go(active)
-          }
+          if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
+          e.preventDefault()
+          e.stopPropagation()
+          onClose()
         }}
-      />
-      {matches.length > 0 && (
-        <div className="flex min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain max-md:basis-full">
-          {matches.map((match) => {
-            const label = match.kind === 'page' ? t('actions.findPageMatch', { name: match.name }) : match.name
-            return (
-              <Button
-                key={`${match.kind}:${match.id}`}
-                size="sm"
-                variant={active === match ? 'primary' : 'bare'}
-                className="flex-none"
-                aria-label={label}
-                aria-pressed={active === match}
-                onClick={() => go(match)}
-              >
-                {label}
-              </Button>
-            )
-          })}
-        </div>
-      )}
-      {!!query.trim() && matches.length === 0 && (
-        <span role="status" className="shrink-0 text-caption text-ink-soft">
-          {t('actions.findNone')}
-        </span>
-      )}
+      >
+        <IconButton size="sm" aria-label={t('common.back')} onClick={onClose}>
+          <ArrowLeftIcon size="rail" aria-hidden />
+        </IconButton>
+        <Input
+          ref={input}
+          variant="bare"
+          inputSize="auto"
+          className="w-32 min-w-[4rem] shrink md:w-36 md:shrink-0"
+          aria-label={t('actions.findScreenPlaceholder')}
+          placeholder={t('actions.findScreenPlaceholder')}
+          value={query}
+          onChange={(e) => {
+            onQuery(e.target.value)
+            setPicked(null)
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.nativeEvent.isComposing && active) {
+              e.preventDefault()
+              go(active)
+            }
+          }}
+        />
+        {!!query.trim() && (
+          <div
+            ref={results}
+            className="flex w-max min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain max-md:basis-full"
+          >
+            {matches.map((match) => {
+              const label = match.kind === 'page' ? t('actions.findPageMatch', { name: match.name }) : match.name
+              return (
+                <Button
+                  key={`${match.kind}:${match.id}`}
+                  size="sm"
+                  variant={active === match ? 'primary' : 'bare'}
+                  className="flex-none"
+                  aria-label={label}
+                  aria-pressed={active === match}
+                  onClick={() => go(match)}
+                >
+                  {label}
+                </Button>
+              )
+            })}
+            {!matches.length && (
+              <span role="status" className="text-caption text-ink-soft">
+                {t('actions.findNone')}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   )
 }
@@ -157,13 +176,10 @@ function TextFind({
   onQuery,
   step,
   onClose,
-}: {
+}: FindQuery & {
   mode: 'find' | 'replace'
-  query: string
-  onQuery: (query: string) => void
   /** a step asked for from outside (the Edit menu's Find next/previous) */
   step: { dir: 1 | -1; at: number } | null
-  onClose: () => void
 }) {
   const t = useT()
   const page = usePageCanvas()

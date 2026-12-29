@@ -6,6 +6,36 @@ import { canvasFrame, openCanvasPage } from './canvasPageFixture'
 describe.skipIf(!findBrowserPath())('canvas Go from the title pill', () => {
   const pages = pagePerTest()
 
+  it.each([901, 1024, 1440, 1920])('exposes both Go results at %i px', async (width) => {
+    const page = await pages.open()
+    await page.setViewport({ width, height: 900 })
+    await openCanvasPage(
+      page,
+      [
+        canvasFrame({ id: 'payment', name: 'Payment', x: 0, y: 0, width: 220, height: 320 }),
+        canvasFrame({ id: 'failed', name: 'Payment failed', x: 260, y: 0, width: 220, height: 320 }),
+      ],
+      '',
+      { name: width === 1920 ? 'Shop app' : 'Shop app · Design system and international checkout' },
+    )
+    await page.locator('button[aria-label="Find screen"]').click()
+    await page.locator('input[aria-label="Find a screen or page"]').fill('pay')
+    for (const [label, id] of [
+      ['Payment', 'payment'],
+      ['Payment failed', 'failed'],
+    ]) {
+      const tab = `[role="search"] button[aria-label="${label}"]`
+      await page.waitForSelector(tab)
+      const visible = await page.$eval(tab, (button) => {
+        const { left, right, top, bottom } = button.getBoundingClientRect()
+        return [left + 2, right - 2].every((x) => button.contains(document.elementFromPoint(x, (top + bottom) / 2)))
+      })
+      expect(visible, `${label} at ${width}px`).toBe(true)
+      await page.locator(tab).click()
+      expect(await page.evaluate(() => window.canvasPageHarness.selectedFrameId())).toBe(id)
+    }
+  })
+
   it.each([1440, 390])(
     'finds a screen or page and restores the exact view at %i px',
     async (width) => {
