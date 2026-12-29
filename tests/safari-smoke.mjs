@@ -211,43 +211,52 @@ try {
   await until('mount reports clicked node', () => browser.read(() => window.safariSmokeSelected))
   console.log('PASS: mount fixture paints and responds to a click')
 
-  // Observe the real download anchor through the DOM. Its blob URL stays valid
-  // after the app removes the anchor and this works across WebDriver worlds.
-  await browser.read(() => {
-    new MutationObserver((records, observer) => {
-      for (const record of records) {
-        for (const node of record.addedNodes) {
-          if (node.nodeName !== 'A' || !node.download || !node.href.startsWith('blob:')) continue
-          document.documentElement.dataset.safariSmokeDownload = node.href
-          observer.disconnect()
-          return
-        }
-      }
-    }).observe(document.body, { childList: true, subtree: true })
-  })
-  async function clickButton(label, dialog = false) {
-    const { x, y } = await until(label, () =>
+  // Match the export buttons by label, then let the driver click the element.
+  // The dialog animates and its footer can scroll on a short Safari window.
+  async function clickButton(label, selector) {
+    await until(label, () =>
       browser.read(
-        (label, dialog) => {
-          const selector = dialog ? '[role="dialog"] button' : 'button'
-          for (const button of document.querySelectorAll(selector)) {
-            const rect = button.getBoundingClientRect()
-            if (button.textContent.trim() === label && !button.disabled && rect.width && rect.height) {
-              return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) }
-            }
-          }
-          return false
+        (label, selector) => {
+          const button = [...document.querySelectorAll(selector)].find(
+            (candidate) => candidate.textContent.trim() === label && !candidate.disabled && candidate.offsetWidth > 0,
+          )
+          const dialog = button?.closest('[role="dialog"]')
+          if (!button || dialog?.getAnimations().some(({ playState }) => playState === 'running')) return false
+          button.dataset.safariSmokeClick = ''
+          return true
         },
         label,
-        dialog,
+        selector,
       ),
     )
-    await browser.pointerClick(x, y)
+    await browser.click('[data-safari-smoke-click]')
+    await browser.read(() =>
+      document.querySelector('[data-safari-smoke-click]')?.removeAttribute('data-safari-smoke-click'),
+    )
   }
 
-  await clickButton('Export')
-  await clickButton('PNG', true)
-  await clickButton('Download PNG', true)
+  // Observe the actual download anchor and retain transient notices until the
+  // assertion completes. The blob URL remains valid after the anchor goes away.
+  await browser.read(() => {
+    window.safariSmokeNotices = []
+    new MutationObserver((records) => {
+      const notice = document.querySelector('[data-slot="toast"]')?.textContent?.trim()
+      if (notice && window.safariSmokeNotices.at(-1) !== notice) window.safariSmokeNotices.push(notice)
+      for (const { addedNodes } of records) {
+        for (const node of addedNodes) {
+          if (node.nodeName === 'A' && node.download && node.href.startsWith('blob:')) {
+            document.documentElement.dataset.safariSmokeDownload = node.href
+          }
+        }
+      }
+    }).observe(document.body, { childList: true, characterData: true, subtree: true })
+  })
+  const dialog = '[role="dialog"][data-state="open"]:not([inert])'
+  await clickButton('Export', 'button')
+  await clickButton('Download PNG', `${dialog} button`)
+  await until('export dialog to close after submitting the PNG', () =>
+    browser.read((selector) => !document.querySelector(selector), dialog),
+  )
   let download
   try {
     download = await until(
@@ -256,8 +265,8 @@ try {
       80_000,
     )
   } catch (error) {
-    const notice = await browser.read(() => document.querySelector('[data-slot="toast"]')?.textContent)
-    throw new Error(`${error.message}; canvas export notice: ${notice ?? '(none)'}`, { cause: error })
+    const notices = await browser.read(() => window.safariSmokeNotices)
+    throw new Error(`${error.message}; canvas export notices: ${JSON.stringify(notices)}`, { cause: error })
   }
   await browser.read((download) => {
     fetch(download)
