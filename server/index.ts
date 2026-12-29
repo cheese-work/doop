@@ -1,3 +1,4 @@
+import { clientAssets } from './clientAssets.ts'
 import { orderedSend } from './orderedSend.ts'
 import { mountCanvasView, requestView, validView, viewCookie } from './canvasView.ts'
 import { composeBroker, wireComposeEditor, composePreviews } from './composeAgent.ts'
@@ -4785,6 +4786,7 @@ app.get('/sitemap.xml', (_req, res) => {
 /* production: serve the built client */
 if (env.isProduction) {
   const dist = path.join(process.cwd(), 'dist')
+  app.use('/assets', clientAssets(dist))
   app.use(express.static(dist))
   /* a missing bundle or source map is a 404, not the app shell: HTML served
      as a .js or .map breaks module loads and source map resolution */
