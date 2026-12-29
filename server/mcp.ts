@@ -50,7 +50,7 @@ import { warmReconEvidence } from './reconGuard.ts'
 import { warmTaskIdentity, writeContextFor } from './writePolicy.ts'
 import { deliverRepoCard, readRepoFilesFor, repoCardBrief, repoCardTask } from './githubRecon.ts'
 import { canvasRole, isAdmin } from './access.ts'
-import { summarizePerformance } from './canvasPerformance.ts'
+import { listPerformanceBuilds, summarizePerformance } from './canvasPerformance.ts'
 import { roleAllows, type CanvasRole } from '../shared/canvasRole.ts'
 import { isAgentKeySecret, verifyAgentKey } from './agentKeys.ts'
 import { touchMcpToken } from './mcpConnections.ts'
@@ -600,18 +600,26 @@ export function buildMcpServer(
     {
       title: 'Read canvas performance by build',
       description:
-        'Instance admins can read retained canvas performance for one Doop build label (see version in /healthz). Returns count, median and nearest-rank p95 per sample kind and metric, including gesture FPS when available.',
+        'Authorized accounts can list build labels with retained canvas performance by omitting build. Pass an exact build label to read count, median and nearest-rank p95 per sample kind and metric, including gesture FPS when available.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-      inputSchema: { build: z.string().min(1).max(80).describe('Exact Doop build label, e.g. 0.17.0-20261229-0930') },
+      inputSchema: {
+        build: z
+          .string()
+          .min(1)
+          .max(80)
+          .optional()
+          .describe('Exact Doop build label. Omit to list builds with samples.'),
+      },
     },
     async ({ build }) => {
-      if (!ownerId) return err('Canvas performance requires instance admin access')
+      const refused = 'Canvas performance requires instance admin or canvas performance read access'
+      if (!ownerId) return err(refused)
       const [user] = await db
         .select({ role: authSchema.user.role })
         .from(authSchema.user)
         .where(eq(authSchema.user.id, ownerId))
-      if (!isAdmin(user)) return err('Canvas performance requires instance admin access')
-      return text(await summarizePerformance(build))
+      if (!user || (!isAdmin(user) && !env.CANVAS_PERFORMANCE_READER_IDS.includes(ownerId))) return err(refused)
+      return text(build === undefined ? { builds: await listPerformanceBuilds() } : await summarizePerformance(build))
     },
   )
 
