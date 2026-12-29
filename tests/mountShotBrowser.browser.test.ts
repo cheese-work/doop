@@ -11,6 +11,7 @@ describe.skipIf(!findBrowserPath())('RC-715 before and after from the canvas', (
 
   /* a zoomed canvas draws the mount denser than the window's devicePixelRatio says */
   it.each([
+    [0.8, 1],
     [1, 1],
     [2, 1],
     [1, 2],

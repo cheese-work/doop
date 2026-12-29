@@ -21,15 +21,14 @@ export function mountShotSubject(frameId: string): MountShotSubject | null {
   return buildId ? { mountUrl, buildId, width, height } : null
 }
 
-/** Uncropped Compose pictures use backing pixels, denser than `window.devicePixelRatio` on a zoomed canvas, so the
- *  picture's own width gives the scale. One already at frame scale is kept as-is. */
-async function framePixelPng(png: Blob, { width }: MountShotSubject): Promise<Blob | null> {
+/** Uncropped Compose pictures fill the frame, but their backing pixels can vary with zoom and display density. */
+async function framePixelPng(png: Blob, { width, height }: MountShotSubject): Promise<Blob | null> {
   const bitmap = await createImageBitmap(png)
   try {
-    if (bitmap.width <= width) return png
+    if (bitmap.width === width && bitmap.height === height) return png
     const canvas = document.createElement('canvas')
     canvas.width = width
-    canvas.height = Math.round((bitmap.height * width) / bitmap.width)
+    canvas.height = height
     const ctx = canvas.getContext('2d')
     if (!ctx) return null
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)

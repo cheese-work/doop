@@ -310,8 +310,8 @@ describe('RC-715 what a late picture is uploaded as', () => {
       type: 'mount:snapshot',
       reqId: asked.reqId as string,
       png: btoa('P'),
-      width: 1,
-      height: 1,
+      width: 411,
+      height: 826,
     })
     await new Promise((resolve) => setTimeout(resolve, 0))
   }
@@ -324,8 +324,8 @@ describe('RC-715 what a late picture is uploaded as', () => {
     upload.mockReset().mockResolvedValue({ ok: true })
     vi.stubGlobal('window', { devicePixelRatio: 1 })
     vi.stubGlobal('document', { querySelector: () => ({ dataset: { mountShotBuild: build } }) })
-    /* no PNG decoder outside a browser: a picture already at frame width is uploaded as it is */
-    vi.stubGlobal('createImageBitmap', async () => ({ width: 1, close: () => {} }))
+    /* no PNG decoder outside a browser: a picture already at frame size is uploaded as it is */
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 411, height: 826, close: () => {} }))
     registerMountWindow('s', win)
   })
   afterEach(() => vi.unstubAllGlobals())
