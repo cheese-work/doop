@@ -50,7 +50,7 @@ import { warmReconEvidence } from './reconGuard.ts'
 import { warmTaskIdentity, writeContextFor } from './writePolicy.ts'
 import { deliverRepoCard, readRepoFilesFor, repoCardBrief, repoCardTask } from './githubRecon.ts'
 import { canvasRole, isAdmin } from './access.ts'
-import { summarizePerformance } from './canvasPerformance.ts'
+import { listPerformanceBuilds, summarizePerformance } from './canvasPerformance.ts'
 import { roleAllows, type CanvasRole } from '../shared/canvasRole.ts'
 import { isAgentKeySecret, verifyAgentKey } from './agentKeys.ts'
 import { touchMcpToken } from './mcpConnections.ts'
@@ -600,18 +600,26 @@ export function buildMcpServer(
     {
       title: 'Read canvas performance by build',
       description:
-        'Instance admins can read retained canvas performance for one Doop build label (see version in /healthz). Returns count, median and nearest-rank p95 per sample kind and metric, including gesture FPS when available.',
+        'Authorized accounts can list build labels with retained canvas performance by omitting build. Pass an exact build label to read count, median and nearest-rank p95 per sample kind and metric, including gesture FPS when available.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-      inputSchema: { build: z.string().min(1).max(80).describe('Exact Doop build label, e.g. 0.17.0-20261229-0930') },
+      inputSchema: {
+        build: z
+          .string()
+          .min(1)
+          .max(80)
+          .optional()
+          .describe('Exact Doop build label. Omit to list builds with samples.'),
+      },
     },
     async ({ build }) => {
-      if (!ownerId) return err('Canvas performance requires instance admin access')
+      const refused = 'Canvas performance requires instance admin or canvas performance read access'
+      if (!ownerId) return err(refused)
       const [user] = await db
         .select({ role: authSchema.user.role })
         .from(authSchema.user)
         .where(eq(authSchema.user.id, ownerId))
-      if (!isAdmin(user)) return err('Canvas performance requires instance admin access')
-      return text(await summarizePerformance(build))
+      if (!user || (!isAdmin(user) && !env.CANVAS_PERFORMANCE_READER_IDS.includes(ownerId))) return err(refused)
+      return text(build === undefined ? { builds: await listPerformanceBuilds() } : await summarizePerformance(build))
     },
   )
 
@@ -803,11 +811,13 @@ export function buildMcpServer(
       description:
         'For large canvases, use view="pages" for page IDs and counts or view="layout" for up to 100 frame names, IDs, positions and sizes. Narrow layout with page_id or query. Use view="design_system" for component names, tokens, fonts, guidelines and references without frame summaries. Pass nextOffset as offset to continue either list. Read component details with get_component and frame HTML with get_frame. Full view includes mounted page sources and frame approvals. Pass agent_name to learn when human feedback is waiting (claim it with get_feedback).',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-      inputSchema: {
-        canvas_id: z.string(),
-        ...TOOL_SHAPES.get_canvas,
-        agent_name: agentName.optional(),
-      },
+      inputSchema: z
+        .object({
+          canvas_id: z.string(),
+          ...TOOL_SHAPES.get_canvas,
+          agent_name: agentName.optional(),
+        })
+        .strict(),
     },
     async ({ canvas_id, agent_name, ...input }, extra) => {
       const c = canvasFor(canvas_id, 'view')
@@ -1672,16 +1682,25 @@ export function buildMcpServer(
     },
   )
 
+  const readPrototype = sharedHandler('get_prototype')
   server.registerTool(
     'get_prototype',
     {
       title: 'Read a canvas prototype',
       description:
-        'List the clickable-prototype wiring of a canvas: each page with its flow start frame, and every interaction with its trigger, action and target. Interactions are attributes on the triggering element in frame HTML, written with edit_frame_html: data-doop-on (click | hover | press | delay:<ms> | key:<Key>) and data-doop-action (navigate:<frameId> | back | overlay:<frameId> | swap-overlay:<frameId> | close-overlay | scroll-to:<selector> | url:<https url>), optionally data-doop-transition and data-doop-duration, and for overlays data-doop-overlay-position, -offset, -close-outside and -backdrop; the guide\'s "Prototypes" section has the full syntax. Interactions whose target frame does not exist are flagged with a problem; fix them with edit_frame_html.',
+        'List the clickable-prototype wiring of a canvas: each page with its flow start frame, and every interaction with its trigger, action and target. Interactions are attributes on the triggering element in frame HTML, written with edit_frame_html: data-doop-on (click | hover | press | delay:<ms> | key:<Key>) and data-doop-action (navigate:<frameId> | back | overlay:<frameId> | swap-overlay:<frameId> | close-overlay | scroll-to:<selector> | url:<https url>), optionally data-doop-transition and data-doop-duration, and for overlays data-doop-overlay-position, -offset, -close-outside and -backdrop; the guide\'s "Prototypes" section has the full syntax. Interactions whose target frame does not exist are flagged with a problem; fix them with edit_frame_html. For large prototypes, pass offset=0 and follow nextOffset until it is omitted.',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-      inputSchema: { canvas_id: z.string(), agent_name: agentName },
+      inputSchema: { canvas_id: z.string(), agent_name: agentName, ...TOOL_SHAPES.get_prototype },
     },
-    sharedHandler('get_prototype'),
+    async (args, extra) => {
+      const result = await readPrototype(args)
+      const first = result.content[0]
+      // Installed CLIs send direct HTTP calls without the MCP protocol header.
+      const legacyCli = extra.requestInfo && !extra.requestInfo.headers['mcp-protocol-version']
+      if (!legacyCli && first?.type === 'text' && Buffer.byteLength(first.text) > MAX_CANVAS_OVERVIEW_BYTES)
+        return err('The full prototype exceeds 64 KiB. Pass offset=0, then pass nextOffset as offset to keep reading.')
+      return result
+    },
   )
 
   server.registerTool(

@@ -625,7 +625,8 @@
             var density = params.has('hidpi') ? devicePixelRatio : 1
             drawn.width = innerWidth * m.scale * density
             drawn.height = innerHeight * m.scale * density
-            var paint = drawn.getContext('2d')
+            // The snapshot draws once and immediately reads back the pixels.
+            var paint = drawn.getContext('2d', { willReadFrequently: true })
             paint.fillStyle = '#181a20'
             paint.fillRect(0, 0, drawn.width, drawn.height)
             paint.fillStyle = '#ff2222'
