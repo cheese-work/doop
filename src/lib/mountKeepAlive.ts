@@ -9,6 +9,7 @@
  */
 import { hasMountWindow, sendToMount, requestMountSnapshot, setMountPlayback } from './neutralMountBridge'
 import { useStore, canEditOpenCanvas } from './store'
+import { keepMountShot, mountShotSubject } from './mountShot'
 import { mountMetaUrl } from './mountBuild'
 import { mountBuildsRead, mountPageBuild } from './mountPagePool'
 
@@ -200,12 +201,14 @@ export function clearMountSnapshots(): void {
 export function captureMountSnapshot(frameId: string, retry = 0): void {
   const key = mountSnapshotKey(frameId)
   const dpr = window.devicePixelRatio
+  const subject = mountShotSubject(frameId)
   const page = document.querySelector<HTMLIFrameElement>(`iframe[data-mount-frame="${CSS.escape(frameId)}"]`)
   const build = page ? mountPageBuild(page) : null
   void requestMountSnapshot(frameId, 1, undefined, 'whenUncropped')
     .catch(() => null)
     .then((png): Promise<void> | void => {
       if (png) {
+        void keepMountShot(frameId, png, subject, () => key === mountSnapshotKey(frameId))
         if (build) void build.then((id) => persistBrowserPicture(frameId, png, key, id))
         return setDecodedSnapshot(frameId, png, key, dpr)
       }
