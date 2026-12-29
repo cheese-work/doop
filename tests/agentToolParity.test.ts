@@ -39,7 +39,7 @@ const BY_CONTEXT = [
   'list_canvases', // a resident run is scoped to its canvas
   'create_canvas',
   'get_profile',
-  'get_canvas_performance', // instance-admin diagnostics are outside a resident run's canvas scope
+  'get_canvas_performance', // instance-wide aggregates are outside a resident run's canvas scope
   'open_canvas_view', // requires the external agent credential and its own browser; residents have neither
   'set_bridge_agents', // the chat-bridge watcher's own channel, not an agent's canvas work
   'bridge_heartbeat',
