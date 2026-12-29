@@ -41,6 +41,15 @@ const data = await mkdtemp(join(tmpdir(), 'doop-safari-'))
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' }
 const upstream = createServer(async (request, response) => {
   const { pathname } = new URL(request.url, 'http://localhost')
+  if (pathname === '/paint-control') {
+    return response.writeHead(200, { 'Content-Type': 'text/html' }).end(`<!doctype html>
+      <style>
+        body { margin: 0; background: white }
+        div { position: fixed; inset: 50% auto auto 50%; transform: translate(-50%, -50%);
+              width: 96px; height: 96px; background: rgb(34, 168, 110) }
+      </style>
+      <div></div>`)
+  }
   if (pathname === '/apps/safari-smoke/main/') {
     return response.writeHead(200, { 'Content-Type': 'text/html' }).end(fixture)
   }
@@ -128,6 +137,15 @@ try {
 
   async function checkDesktop() {
     browser = nativeSafari ? await safari() : await playwright()
+    if (diagnosticsDir) {
+      try {
+        await mkdir(diagnosticsDir, { recursive: true })
+        await browser.open(`http://127.0.0.1:${upstreamPort}/paint-control`)
+        await capturePaintControl(browser, diagnosticsDir, 'css-control', [34, 168, 110])
+      } catch (error) {
+        console.log(`Could not finish CSS paint control: ${error.message}`)
+      }
+    }
     await browser.open(`${base}/c/${id}`)
     const emailField = 'input[autocomplete="email"]'
     const passwordField = 'input[autocomplete="current-password"]'

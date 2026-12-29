@@ -41,7 +41,7 @@ concurrency:
 
 jobs:
   safari-smoke:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
