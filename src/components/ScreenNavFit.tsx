@@ -2,20 +2,40 @@ import { useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardE
 import { detectMountUrl } from '../../shared/mountApps'
 import { screenBranches, variantName } from '../../shared/screenNav'
 import type { Frame } from '../../shared/types'
-import { getMountSnapshotUrl, mountMissing, subscribeMountSnapshots } from '../lib/mountKeepAlive'
+import {
+  getMountSnapshotFullUrl,
+  getMountSnapshotUrl,
+  mountMissing,
+  subscribeMountSnapshots,
+} from '../lib/mountKeepAlive'
 import { prototypePath } from '../lib/prototype'
 import { FramePreview } from './FramePreview'
 import { Pressable } from './ui/pressable'
 
-export function ScreenNavPicture({ frame }: { frame: Frame }) {
-  return detectMountUrl(frame.html) ? <MountPicture frameId={frame.id} /> : <FramePreview frameId={frame.id} />
+export function ScreenNavPicture({ frame, fullSize = false }: { frame: Frame; fullSize?: boolean }) {
+  return detectMountUrl(frame.html) ? (
+    <MountPicture frameId={frame.id} fullSize={fullSize} />
+  ) : (
+    <FramePreview frameId={frame.id} />
+  )
 }
 
-function MountPicture({ frameId }: { frameId: string }) {
+function MountPicture({ frameId, fullSize }: { frameId: string; fullSize: boolean }) {
   const url = useSyncExternalStore(subscribeMountSnapshots, () => getMountSnapshotUrl(frameId))
+  const fullUrl = useSyncExternalStore(subscribeMountSnapshots, () =>
+    fullSize ? getMountSnapshotFullUrl(frameId) : null,
+  )
   const missing = useSyncExternalStore(subscribeMountSnapshots, () => mountMissing(frameId))
+  const [failedFullUrl, setFailedFullUrl] = useState<string | null>(null)
+  const useFull = fullUrl && fullUrl !== failedFullUrl
   return url ? (
-    <img alt="" loading="lazy" src={url} className="h-full w-full object-contain" />
+    <img
+      alt=""
+      loading="lazy"
+      src={useFull ? fullUrl : url}
+      onError={useFull ? () => setFailedFullUrl(fullUrl) : undefined}
+      className="h-full w-full object-contain"
+    />
   ) : (
     <span className="grid h-full place-items-center px-2 text-center text-label text-ink-faint">
       {missing ? 'Preview unavailable' : 'Loading preview…'}
@@ -85,7 +105,7 @@ export function ScreenNavFit({
                 width: `min(100%, calc(100cqh * ${frame.width / frame.height}))`,
               }}
             >
-              <ScreenNavPicture frame={frame} />
+              <ScreenNavPicture frame={frame} fullSize />
             </div>
           </div>
         ))}

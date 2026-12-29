@@ -423,10 +423,12 @@ describe.skipIf(!findBrowserPath())('RC-62 unified Inspector canvas control (bro
     /* a link picks the frame; the sheet waits for the control, so the canvas stays in view */
     expect(await page.$('[data-inspector-panel]')).toBeNull()
     await mobileToggle!.click()
-    await page.click('[data-testid="frame-inspector-tab-code"]')
+    /* the locator waits for the Code tab to settle as the sheet slides in */
+    await page.locator('[data-testid="frame-inspector-tab-code"]').click()
     await page.waitForSelector('[data-testid="mount-source-editor"]')
     await page.focus('[data-testid="mount-source-editor"]')
-    await page.keyboard.type('// mobile-draft\n')
+    await page.keyboard.type('// mobile-draft FAIL\n')
+    await page.waitForSelector('[data-testid="mount-source-status"][data-status="error"]')
 
     /* close sheet via header Close -> returns focus to single toggle; reopen retains Code + draft */
     await page.click('[data-inspector-panel] [aria-label="Close"]')

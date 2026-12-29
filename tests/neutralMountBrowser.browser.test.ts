@@ -567,7 +567,9 @@ describe.skipIf(!findBrowserPath())('neutral extension mount (doop-mount/v1)', {
     await page.click('[data-testid="mount-tab-code"]')
     await page.waitForSelector('[data-testid="mount-source-editor"]')
     await clickWhenStill('[data-testid="mount-source-editor"]')
-    await page.keyboard.type(' unsent')
+    /* Hold an unsent draft throughout both confirmations, regardless of the live-apply debounce. */
+    await page.keyboard.type(' unsent FAIL')
+    await page.waitForSelector('[data-testid="mount-source-status"][data-status="error"]')
     const edited = await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value)
     await clickWhenStill('[data-testid="mount-source-reset"]')
     expect(await page.$eval('[data-testid="mount-source-editor"]', (el) => (el as HTMLTextAreaElement).value)).toBe(

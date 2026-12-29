@@ -125,7 +125,7 @@ export async function loadMountServerSnapshot(
   }
 }
 
-function staticBackdropUrlFor(mountUrl: string, rev = ''): string | null {
+export function staticBackdropUrlFor(mountUrl: string, rev = ''): string | null {
   const target = parseStaticMountTarget(mountUrl)
   if (!target) return null
   return `${target.dir}snapshots/${encodeURIComponent(target.key)}.png${rev ? `?rev=${encodeURIComponent(rev)}` : ''}`
