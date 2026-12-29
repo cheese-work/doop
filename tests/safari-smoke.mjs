@@ -391,6 +391,33 @@ try {
     // At 1024px the open Inspector can cover the middle of the mounted screen.
     await clickVisible('[data-panels-menu]')
     await clickVisible('[data-panel-focus-compose]:not([data-disabled])')
+    // Use the design size to keep browser zoom and compositor scaling out of this check.
+    const zoom = 'button[aria-label="Zoom level"]'
+    await until('focused canvas controls settled', () =>
+      browser.read((selector) => {
+        const toolbar = document.querySelector(selector)?.closest('[role="toolbar"]')
+        return (
+          toolbar &&
+          !document.querySelector('[data-panel-focus-compose]') &&
+          toolbar.getAnimations().every((animation) => animation.playState !== 'running')
+        )
+      }, zoom),
+    )
+    await clickVisible(zoom)
+    await until('100% zoom preset', () =>
+      browser.read(() => {
+        const preset = [...document.querySelectorAll('[role="menuitem"]')].find((item) =>
+          item.textContent.trim().startsWith('Zoom to 100%'),
+        )
+        if (!preset) return false
+        preset.dataset.safariSmokeZoom = ''
+        return true
+      }),
+    )
+    await clickVisible('[data-safari-smoke-zoom]')
+    await until('design-size canvas', () =>
+      browser.read((selector) => document.querySelector(selector)?.textContent.trim() === '100%', zoom),
+    )
     const iframe = `iframe[data-mount-frame="${composeFrameId}"]`
     const position = () =>
       browser.read((selector) => {
@@ -464,16 +491,59 @@ try {
     }
 
     await browser.press('h')
-    const point = await paintedColor([233, 167, 57], 4)
-    await browser.pointerClick(Math.round(point.x), Math.round(point.y))
-    await until('Compose receives pointer click', () =>
-      browser.read(
-        (selector) => document.querySelector(selector)?.contentDocument?.body?.dataset.composeClicks === '1',
-        iframe,
-      ),
-    )
-    // The Compose clickable applies a hover overlay after the pointer arrives.
-    await paintedColor([92, 211, 171], 24)
+    let paintError
+    try {
+      await paintedColor([233, 167, 57], 4)
+    } catch (error) {
+      paintError = error
+    }
+
+    try {
+      await clickVisible(iframe)
+      await until('Compose receives pointer click', () =>
+        browser.read(
+          (selector) => document.querySelector(selector)?.contentDocument?.body?.dataset.composeClicks === '1',
+          iframe,
+        ),
+      )
+      console.log('PASS: mounted Compose receives a browser click at 100% zoom')
+      if (paintError) throw paintError
+      // The Compose clickable applies a hover overlay after the pointer arrives.
+      await paintedColor([92, 211, 171], 24)
+    } catch (error) {
+      if (paintError && paintError !== error) console.log(paintError.message)
+      await diagnoseStandaloneCompose()
+      throw error
+    }
+  }
+
+  async function diagnoseStandaloneCompose() {
+    try {
+      await browser.open(`http://127.0.0.1:${upstreamPort}/apps/safari-compose/main/`)
+      const view = await until(
+        'standalone Compose layout',
+        () =>
+          browser.read(() =>
+            document.body.dataset.composeClicks === '0' ? [window.innerWidth, window.innerHeight] : false,
+          ),
+        45_000,
+      )
+      const [viewportWidth, viewportHeight] = view
+      const screenshot = await browser.screenshot()
+      const { width, height } = await sharp(screenshot).metadata()
+      const pixel = await sharp(screenshot)
+        .extract({ left: Math.floor(width / 2), top: Math.floor(height / 2), width: 1, height: 1 })
+        .removeAlpha()
+        .raw()
+        .toBuffer()
+      await browser.pointerClick(Math.floor(viewportWidth / 2), Math.floor(viewportHeight / 2))
+      await until('standalone Compose receives pointer click', () =>
+        browser.read(() => document.body.dataset.composeClicks === '1'),
+      )
+      console.log(`Standalone Compose received a click. Screenshot center: RGB ${[...pixel].join(',')}`)
+    } catch (error) {
+      console.log(`Standalone Compose diagnostic: ${error.message}`)
+    }
   }
 
   async function selectSampleTitle() {
