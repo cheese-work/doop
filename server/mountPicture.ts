@@ -1,12 +1,15 @@
 /** Client-drawn Compose pictures. One bounded, atomic object per frame; no schema or server renderer. */
 import { MountNotRenderableError } from './mountRender.ts'
-import { detectMountUrl } from '../shared/mountApps.ts'
+import { detectMountUrl, isSafeMountPath, parseStaticMountTarget } from '../shared/mountApps.ts'
 import type { Frame } from '../shared/types.ts'
-import { readMountFile } from './mountFrames.ts'
+import { readMountFile, readMountSnapshot } from './mountFrames.ts'
 import { env } from './env.ts'
 import { getObject, putObject } from './storage.ts'
+
+const MAX_PICTURE_BYTES = 2 * 1024 * 1024
+
 export async function validatePicture(png: Buffer): Promise<void> {
-  if (png.length > 2 * 1024 * 1024 || !png.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')))
+  if (png.length > MAX_PICTURE_BYTES || !png.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')))
     throw new Error('expected a PNG of at most 2 MiB')
   const { default: sharp } = await import('sharp')
   const image = sharp(png, { limitInputPixels: 16_000_000 })
@@ -18,11 +21,15 @@ export async function validatePicture(png: Buffer): Promise<void> {
 async function identity(frame: Frame, timeoutMs = env.MOUNT_UPSTREAM_TIMEOUT_MS) {
   const url = detectMountUrl(frame.html)
   if (!url) throw new Error('not a mounted screen')
+  return { url, width: frame.width, height: frame.height, ...(await buildIdentity(url, timeoutMs)) }
+}
+
+async function buildIdentity(url: string, timeoutMs: number) {
   const meta = (await readMountFile({ upstreamUrl: env.MOUNT_UPSTREAM_URL, timeoutMs }, url, 'meta.json')) as
     { buildId?: unknown; sha?: unknown } | undefined
   if (!meta?.buildId || typeof meta.sha !== 'string' || !/^[0-9a-f]{40}$/.test(meta.sha))
     throw new Error('current build metadata is unavailable')
-  return { url, width: frame.width, height: frame.height, buildId: String(meta.buildId), commit: meta.sha }
+  return { buildId: String(meta.buildId), commit: meta.sha }
 }
 interface Picture {
   url: string
@@ -80,8 +87,32 @@ export async function saveMountPicture(frame: Frame, buildId: string, png: Buffe
   }
 }
 
-export async function mountPictureOrNextStep(frame: Frame): Promise<Buffer> {
+async function readPublishPicture(frame: Frame) {
+  const url = detectMountUrl(frame.html)
+  if (!isSafeMountPath(url)) return null
+  const target = parseStaticMountTarget(url)
+  if (!target) return null
+  const timeoutMs = Math.min(3000, env.MOUNT_UPSTREAM_TIMEOUT_MS)
+  const before = await buildIdentity(target.dir, timeoutMs)
+  const png = await readMountSnapshot({ upstreamUrl: env.MOUNT_UPSTREAM_URL, timeoutMs }, url, MAX_PICTURE_BYTES)
+  if (!png) return null
+  // The publisher can swap the mount directory while the PNG is in flight.
+  const after = await buildIdentity(target.dir, timeoutMs)
+  if (before.buildId !== after.buildId || before.commit !== after.commit) return null
+  await validatePicture(png)
+  return { png, note: `Publish picture: build ${before.buildId}, commit ${before.commit}.` }
+}
+
+export async function mountPictureOrNextStep(frame: Frame): Promise<{ png: Buffer; note: string }> {
   const picture = await readMountPicture(frame).catch(() => null)
-  if (!picture) throw new MountNotRenderableError(frame.name, frame.canvasId)
-  return Buffer.from(picture.png, 'base64')
+  if (picture) {
+    const refresh = picture.newerBuild ? ' A newer build exists; open the canvas as an editor to refresh.' : ''
+    return {
+      png: Buffer.from(picture.png, 'base64'),
+      note: `Browser capture: build ${picture.buildId}, commit ${picture.commit}, captured ${picture.capturedAt}.${refresh}`,
+    }
+  }
+  const published = await readPublishPicture(frame).catch(() => null)
+  if (published) return published
+  throw new MountNotRenderableError(frame.name, frame.canvasId)
 }
