@@ -151,6 +151,21 @@
       }
     },
     {
+      // The Safari driver runs in Node and sends callbacks to the browser.
+      "files": ["tests/safari-smoke.mjs"],
+      "globals": {
+        "AbortSignal": "readonly",
+        "Buffer": "readonly",
+        "MutationObserver": "readonly",
+        "URL": "readonly",
+        "console": "readonly",
+        "document": "readonly",
+        "fetch": "readonly",
+        "process": "readonly",
+        "window": "readonly"
+      }
+    },
+    {
       // The selection script the iOS and Android apps run against an inert DOMParser document.
       "files": ["ios/Doop/*.js", "android/app/src/main/assets/*.js"],
       "globals": {

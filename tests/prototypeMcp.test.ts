@@ -91,6 +91,44 @@ it('lists interactions and flags targets that are not on the canvas', async () =
   expect(data.interactions[1]!.problem).toContain('ghost')
 })
 
+it('refuses an oversized complete report and pages through all interactions on demand', async () => {
+  const names = Array.from({ length: 400 }, (_, index) => `Action ${index} ${'描'.repeat(60)}`)
+  canvas.frames[0]!.html = names
+    .map((name) => `<button data-doop-on="click" data-doop-action="navigate:detail">${name}</button>`)
+    .join('')
+  const read = (offset?: number) =>
+    client.callTool({
+      name: 'get_prototype',
+      arguments: { canvas_id: canvas.id, agent_name: 'A', ...(offset === undefined ? {} : { offset }) },
+    })
+  const full = await read()
+  expect(full.isError).toBe(true)
+  expect(JSON.stringify(full.content)).toContain('offset=0')
+
+  const first = await read(0)
+  const firstData = payload(first) as {
+    pages: { startFrameId: string }[]
+    interactions: { frameId: string; targetName: string; element: string; problem?: string }[]
+    nextOffset: number
+  }
+  expect(firstData.pages.map((page) => page.startFrameId)).toEqual(['home', 'other'])
+  expect(firstData.nextOffset).toBe(firstData.interactions.length)
+  expect(firstData.nextOffset).toBeGreaterThan(0)
+  expect(firstData.nextOffset).toBeLessThan(names.length)
+  const last = await read(firstData.nextOffset)
+  const lastData = payload(last) as typeof firstData
+  expect(lastData).not.toHaveProperty('nextOffset')
+  for (const result of [first, last]) {
+    const [block] = result.content as { text: string }[]
+    expect(Buffer.byteLength(block!.text)).toBeLessThanOrEqual(64 * 1024)
+  }
+  const interactions = [...firstData.interactions, ...lastData.interactions]
+  expect(interactions).toHaveLength(names.length + 1)
+  expect(interactions[0]).toMatchObject({ frameId: 'home', targetName: 'DETAIL' })
+  expect(interactions.at(-1)?.problem).toContain('ghost')
+  expect(interactions.slice(0, -1).map(({ element }) => element)).toEqual(names.map((name) => `"${name.slice(0, 40)}"`))
+})
+
 it('checks swap-overlay targets and reports overlay settings', async () => {
   const other = canvas.frames.find((f) => f.id === 'other')!
   other.html =

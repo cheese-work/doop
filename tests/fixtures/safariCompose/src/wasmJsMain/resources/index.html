@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Compose mount fixture</title>
+    <style>
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+      }
+    </style>
+    <script>
+      // SafariDriver may omit WebGL layers from screenshots. Preserve the
+      // fixture's drawing buffer so the driver can verify actual pixels.
+      const getContext = HTMLCanvasElement.prototype.getContext
+      const composeContexts = new Set()
+      HTMLCanvasElement.prototype.getContext = function (type, options) {
+        if (type !== 'webgl' && type !== 'webgl2' && type !== 'experimental-webgl') {
+          return getContext.call(this, type, options)
+        }
+        const context = getContext.call(this, type, { ...options, preserveDrawingBuffer: true })
+        if (context) composeContexts.add(context)
+        return context
+      }
+      // CMP-11109: Safari 27.2 can miss frames drawn by a Wasm animation callback.
+      // Keep the animation callback in JavaScript and submit any queued GL commands.
+      const scheduleFrame = window.requestAnimationFrame.bind(window)
+      window.requestAnimationFrame = (callback) =>
+        scheduleFrame((time) => {
+          try {
+            callback(time)
+          } finally {
+            for (const gl of composeContexts) {
+              if (gl.canvas.isConnected && !gl.isContextLost()) gl.flush()
+            }
+          }
+        })
+      window.readComposeCenterPixel = () => {
+        for (const gl of composeContexts) {
+          const { drawingBufferWidth: width, drawingBufferHeight: height, canvas } = gl
+          if (!canvas.isConnected || width < 96 || height < 96 || gl.isContextLost()) continue
+          const target = gl.READ_FRAMEBUFFER ?? gl.FRAMEBUFFER
+          const binding = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING ?? gl.FRAMEBUFFER_BINDING)
+          const pixel = new Uint8Array(4)
+          gl.bindFramebuffer(target, null)
+          try {
+            gl.readPixels(Math.floor(width / 2), Math.floor(height / 2), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+          } finally {
+            gl.bindFramebuffer(target, binding)
+          }
+          return Array.from(pixel)
+        }
+        return null
+      }
+    </script>
+    <script src="fixture.js" defer></script>
+  </head>
+  <body>
+    <script>
+      new MutationObserver((_, observer) => {
+        if (document.body.dataset.composeClicks !== '0') return
+        observer.disconnect()
+        parent.postMessage(
+          {
+            protocol: 'doop-mount/v1',
+            type: 'mount:ready',
+            preview: 'Home',
+            viewport: { width: 400, height: 300 },
+          },
+          '*',
+        )
+      }).observe(document.body, { attributes: true, attributeFilter: ['data-compose-clicks'] })
+    </script>
+  </body>
+</html>

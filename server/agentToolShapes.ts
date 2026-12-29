@@ -183,7 +183,9 @@ export const TOOL_SHAPES = {
   create_canvas_page: {
     name: z.string().trim().min(1).max(MAX_PAGE_NAME).describe('The page name shown in the Pages panel'),
   },
-  get_prototype: {},
+  get_prototype: {
+    offset: z.number().int().nonnegative().optional().describe('Start at 0 and pass nextOffset to read the next batch'),
+  },
   set_canvas_thumbnail: {
     frame_id: z.string().nullable().describe('The frame to show, or null for the default'),
   },
