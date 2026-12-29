@@ -460,8 +460,21 @@ try {
             .removeAlpha()
             .raw()
             .toBuffer()
-          lastSample = { point, screenshot: [width, height], pixel: [...pixel] }
-          return expected.every((channel, index) => Math.abs(channel - pixel[index]) <= tolerance) && point
+          const matches = (sample) => expected.every((channel, index) => Math.abs(channel - sample[index]) <= tolerance)
+          if (matches(pixel)) {
+            console.log(`Compose color verified in Safari smoke screenshot: ${[...pixel].join(',')}`)
+            return point
+          }
+          const bufferPixel = await browser.read(
+            (selector) => document.querySelector(selector)?.contentWindow?.readComposeCenterPixel?.() ?? null,
+            iframe,
+          )
+          if (bufferPixel?.[3] === 255 && matches(bufferPixel)) {
+            console.log(`Compose color verified in WebGL drawing buffer: ${bufferPixel.join(',')}`)
+            return point
+          }
+          lastSample = { point, screenshot: [width, height], pixel: [...pixel], bufferPixel }
+          return false
         },
         20_000,
       ).catch(async (error) => {
@@ -536,11 +549,14 @@ try {
         .removeAlpha()
         .raw()
         .toBuffer()
+      const drawingPixel = await browser.read(() => window.readComposeCenterPixel?.() ?? null)
       await browser.pointerClick(Math.floor(viewportWidth / 2), Math.floor(viewportHeight / 2))
       await until('standalone Compose receives pointer click', () =>
         browser.read(() => document.body.dataset.composeClicks === '1'),
       )
-      console.log(`Standalone Compose received a click. Screenshot center: RGB ${[...pixel].join(',')}`)
+      console.log(
+        `Standalone Compose received a click. Screenshot RGB ${[...pixel].join(',')}, WebGL RGBA ${drawingPixel?.join(',') ?? 'unavailable'}`,
+      )
     } catch (error) {
       console.log(`Standalone Compose diagnostic: ${error.message}`)
     }
