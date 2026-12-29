@@ -6,7 +6,17 @@ import { canvasFrame, openCanvasPage } from './canvasPageFixture'
 describe.skipIf(!findBrowserPath())('canvas Go from the title pill', () => {
   const pages = pagePerTest()
 
-  it.each([901, 1024, 1440, 1920])('exposes every Go result at %i px', async (width) => {
+  const shortName = 'Shop app'
+  const longName = 'Shop app · Design system and international checkout'
+  it.each([
+    { width: 901, name: shortName },
+    { width: 1024, name: shortName },
+    { width: 1440, name: shortName },
+    { width: 1920, name: shortName },
+    { width: 901, name: longName },
+    { width: 1024, name: longName },
+    { width: 1440, name: longName },
+  ])('exposes every Go result at $width px on $name', async ({ width, name }) => {
     const page = await pages.open()
     await page.setViewport({ width, height: 900 })
     await openCanvasPage(
@@ -17,7 +27,7 @@ describe.skipIf(!findBrowserPath())('canvas Go from the title pill', () => {
         canvasFrame({ id: 'later', name: 'Pay later', x: 520, y: 0, width: 220, height: 320 }),
       ],
       '',
-      { name: width === 1920 ? 'Shop app' : 'Shop app · Design system and international checkout' },
+      { name },
     )
     const panelTop = () => page.$eval('[data-slot="pages-panel"]', (panel) => panel.getBoundingClientRect().top)
     const before = await panelTop()
@@ -26,6 +36,13 @@ describe.skipIf(!findBrowserPath())('canvas Go from the title pill', () => {
     const search = '[role="search"]:has(input[aria-label="Find a screen or page"])'
     await page.waitForSelector(search)
     expect(await panelTop()).toBe(before)
+    if (name === shortName) {
+      const { scrollWidth, clientWidth } = await page.$eval(
+        '[data-slot="top-bar"] input[value="Shop app"]',
+        (title) => ({ scrollWidth: title.scrollWidth, clientWidth: title.clientWidth }),
+      )
+      expect(scrollWidth, 'full canvas name').toBeLessThanOrEqual(clientWidth)
+    }
     if (width >= 1440) {
       expect(
         await page.$eval(search, (bar) => {
