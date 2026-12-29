@@ -1,0 +1,27 @@
+# ci-policy: class=pr-validation
+name: Safari isolated origin probe
+
+on:
+  push:
+    branches: [agent/devpool/rc-1177-mount-origin]
+
+permissions:
+  contents: read
+
+jobs:
+  native-origin-probe:
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: bun run build
+      - name: Open a sample cross-site mount in Safari
+        run: |
+          sudo /usr/bin/safaridriver --enable
+          /usr/bin/safaridriver -p 4444 &
+          safari_driver=$!
+          trap 'kill "$safari_driver" 2>/dev/null || true' EXIT
+          node tests/safari-native-origin-probe.mjs
