@@ -159,6 +159,7 @@ export const actions = {
   findPlaceholder: 'Find',
   replacePlaceholder: 'Replace with',
   findCount: '{current} of {total}',
+  findFound: '{count} found',
   findNone: 'No results',
   matchCase: 'Match case',
   previousMatch: 'Previous match',

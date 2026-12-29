@@ -36,6 +36,9 @@ describe.skipIf(!findBrowserPath())('canvas Go from the title pill', () => {
     const search = '[role="search"]:has(input[aria-label="Find a screen or page"])'
     await page.waitForSelector(search)
     expect(await panelTop()).toBe(before)
+    await page.waitForFunction(
+      () => document.querySelector('[role="search"] [role="status"]')?.textContent === '3 found',
+    )
     if (name === shortName) {
       const { scrollWidth, clientWidth } = await page.$eval(
         '[data-slot="top-bar"] input[value="Shop app"]',
@@ -69,6 +72,9 @@ describe.skipIf(!findBrowserPath())('canvas Go from the title pill', () => {
       expect(visible, `${label} at ${width}px`).toBe(true)
       await page.locator(tab).click()
       expect(await page.evaluate(() => window.canvasPageHarness.selectedFrameId())).toBe(id)
+      expect(await page.$eval('[role="search"] button[aria-label="Back"]', (back) => back.textContent)).toBe('Back')
+      expect(await page.$('[role="search"] input')).toBeNull()
+      await page.waitForSelector(`[role="search"] button[title="Find screen"][aria-label="${label} · Find screen"]`)
     }
   })
 
@@ -111,10 +117,24 @@ describe.skipIf(!findBrowserPath())('canvas Go from the title pill', () => {
         await page.$$eval('[role="search"] [aria-pressed]', (buttons) => buttons.map((button) => button.textContent)),
       ).toEqual(['Pay later', 'Payment'])
       await page.waitForSelector('[data-frame-key="cart"][data-find-dimmed]')
-      expect(await page.$('[data-frame-key="pay-later"][data-find-dimmed]')).toBeNull()
+      const outline = await page.$eval('[data-frame-key="pay-later"]', (frame) => {
+        const style = getComputedStyle(frame)
+        return { style: style.outlineStyle, width: parseFloat(style.outlineWidth) }
+      })
+      expect(outline.style).toBe('solid')
+      expect(outline.width).toBeGreaterThan(0)
+      if (width === 390) {
+        const fits = await page.$eval('[role="search"]', (bar) => {
+          const panels = document.querySelector('[aria-label="Canvas panels"]')?.getBoundingClientRect()
+          const { left, right, top } = bar.getBoundingClientRect()
+          return !!panels && top >= panels.bottom + 2 && left >= 8 && right <= innerWidth - 8
+        })
+        expect(fits).toBe(true)
+      }
       await page.locator('[role="search"] button[aria-label="Payment"]').click()
       await page.waitForSelector('[data-frame-key="pay"]')
       await page.waitForFunction(() => window.canvasPageHarness.viewport().x !== 0)
+      await page.locator('[role="search"] button[title="Find screen"]').click()
       await query.fill('billing')
       await page.locator('[role="search"] button[aria-label="Billing · Page"]').click()
       expect(await page.$('[role="dialog"][aria-modal="true"]')).toBeNull()
@@ -145,6 +165,7 @@ describe.skipIf(!findBrowserPath())('canvas Go from the title pill', () => {
       await query.fill('billing')
       await page.locator('[role="search"] button[aria-label="Billing · Page"]').click()
       await page.waitForSelector('[data-frame-key="pay"]')
+      await page.locator('[role="search"] button[title="Find screen"]').click()
       await query.fill('no such result')
       await page.waitForFunction(() => document.querySelector('[role="search"] [role="status"]')?.textContent)
       await page.keyboard.press('Escape')

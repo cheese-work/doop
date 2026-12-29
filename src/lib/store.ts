@@ -921,10 +921,8 @@ export const useStore = create<State>((set, get) => ({
     set({ flyTo: { frameId, at: Date.now() } })
   },
   restoreCanvasView: (pageId, view) => {
-    const s = get()
-    if (!s.canvas || !canvasPages(s.canvas).some((page) => page.id === pageId)) return
-    s.setActivePage(pageId)
-    set({ flyTo: { view, at: Date.now(), restore: true } })
+    get().setActivePage(pageId)
+    if (get().activePageId === pageId) set({ flyTo: { view, at: Date.now(), restore: true } })
   },
   requestFocusFrame: (frameId) => {
     const s = get()

@@ -1008,7 +1008,7 @@ export function CanvasPage({
      whole window; phones open their panels as sheets over everything */
   const stageInsets: StageInsets =
     isMobile || uiHidden || docked
-      ? { ...NO_INSETS, top: uiHidden ? 0 : isMobile && goOpen ? 124 : 0 }
+      ? { ...NO_INSETS, top: !uiHidden && isMobile && goOpen ? 176 : 0 }
       : { top: BAR_H + rulerInset, right: chrome.right, bottom: 0, left: chrome.left + rulerInset }
   /* docked, the stage is the gap between the bar and the columns; ⌘. gives
      it the whole window back */
@@ -1068,8 +1068,8 @@ export function CanvasPage({
         <div className={cn('flex min-w-0 items-center gap-2', goOpen && 'md:relative md:flex-1')}>
           <BarPill
             className={cn(
-              'min-w-0 gap-1 pr-3 pl-1',
-              goOpen && 'md:max-w-full md:pr-1 md:[&>span.grid]:min-w-18 md:[&>span.grid]:max-w-[min(25vw,12rem)]',
+              'group min-w-0 gap-1 pr-3 pl-1',
+              goOpen && 'md:max-w-full md:pr-1 md:[&>span.grid]:min-w-18 md:[&>span.grid]:max-w-36',
             )}
           >
             <MainMenu
@@ -1086,7 +1086,9 @@ export function CanvasPage({
               }
             />
             <CanvasName readOnly={readOnly} />
-            {!goOpen && (
+            {goOpen ? (
+              <FindBar mode="go" {...findProps} matches={goMatches} />
+            ) : (
               <IconButton
                 ref={goTrigger}
                 size="sm"
@@ -1110,11 +1112,10 @@ export function CanvasPage({
                 <span className="ml-1 whitespace-nowrap text-ink-faint max-lg:hidden">{t('canvas.autoSaved')}</span>
               )
             ) : (
-              <span className={cn('ml-1 truncate text-accent-ink', goOpen && 'md:hidden')}>
+              <span className="ml-1 truncate text-accent-ink md:group-has-[[role=search]]:hidden">
                 {t('canvas.reconnecting')}
               </span>
             )}
-            {goOpen && <FindBar mode="go" {...findProps} matches={goMatches} />}
           </BarPill>
         </div>
         {/* Keep room for the presence pill's avatars when a long title and the actions fill the bar. */}

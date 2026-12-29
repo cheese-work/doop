@@ -586,15 +586,14 @@ export function Stage({
      snapping, so the new design streams in on-screen with a bit of drama.
      The request object stays in the store; only a NEW request re-runs this. */
   const flyTo = useStore((s) => s.flyTo)
-  const restore = flyTo && 'view' in flyTo && flyTo.restore ? flyTo : null
-  useLayoutEffect(() => {
-    if (!restore) return
-    /* The page-fit effect below must keep this exact camera, even if the page's HTML arrives later. */
-    cameraPage.current = useStore.getState().activePageId
-    setViewport(restore.view)
-  }, [restore, setViewport])
   useEffect(() => {
-    if (!flyTo || restore) return
+    if (!flyTo) return
+    if ('view' in flyTo && flyTo.restore) {
+      /* Keep this camera even if the page's HTML arrives after Back. */
+      cameraPage.current = useStore.getState().activePageId
+      setViewport(flyTo.view)
+      return
+    }
     const el = ref.current
     if (!el) return
     const from = useStore.getState().viewport
@@ -619,7 +618,7 @@ export function Stage({
       if (now - start < DURATION) raf = requestAnimationFrame(step)
     })
     return () => cancelAnimationFrame(raf)
-  }, [flyTo, restore]) // oxlint-disable-line react-hooks/exhaustive-deps
+  }, [flyTo]) // oxlint-disable-line react-hooks/exhaustive-deps
 
   /* center one frame in the viewport and select it (shared frame links) */
   const focusFrame = useCallback(
@@ -1793,7 +1792,7 @@ export function FrameStack({
                 mounted={!culled.has(f.id)}
                 hidden={!!f.hidden}
                 onFollowLink={onFollowLink}
-                dimmed={findLit?.has(f.id) === false}
+                findMatch={findLit?.has(f.id)}
               />
             )}
             {f.hidden && <HiddenFrameView frame={f} stack={rank.get(f.id)} />}
@@ -1814,7 +1813,7 @@ export function FrameStack({
               layoutZoom={layoutZoom}
               mounted={!culled.has(f.id)}
               onFollowLink={onFollowLink}
-              dimmed={findLit?.has(f.id) === false}
+              findMatch={findLit?.has(f.id)}
             />
           </ErrorBoundary>
         )

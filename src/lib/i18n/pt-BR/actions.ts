@@ -159,6 +159,7 @@ export const actions: Catalog['actions'] = {
   findPlaceholder: 'Localizar',
   replacePlaceholder: 'Substituir por',
   findCount: '{current} de {total}',
+  findFound: '{count} encontrados',
   findNone: 'Nenhum resultado',
   matchCase: 'Diferenciar maiúsculas',
   previousMatch: 'Resultado anterior',
