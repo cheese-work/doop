@@ -73,6 +73,7 @@ import { MOUNT_LOADING, mountLoadPhase, type MountLoadPhase } from '../lib/mount
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { useMountDprReload } from './useMountDprReload'
+import { forgetMountTiming, navigateMount } from '../lib/canvasPerformance'
 
 /* the canvas's selection blue, shared with the frame's own hover and selection outlines */
 const SELECT_BLUE = '#3c82f6'
@@ -649,7 +650,7 @@ function useMountBuildRefresh(
       if (advanced || !el) return
       /* the build did not move (or there is no meta.json): reload the page as it is */
       resetMountForReload(frameId)
-      el.setAttribute('src', withBuildId(url, useStore.getState().mountFrames[frameId]?.buildId ?? null))
+      navigateMount(el, withBuildId(url, useStore.getState().mountFrames[frameId]?.buildId ?? null), frameId)
     })
   }, [enabled, reloadNonce, check, frameId, iframe, url])
 }
@@ -1075,6 +1076,7 @@ export function NeutralMountFrame({
           prev.remove()
         }
         if (register) {
+          forgetMountTiming(frameId)
           registerMountWindow(frameId, null)
           useStore.getState().patchMountFrame(frameId, { ready: false })
         }
@@ -1091,7 +1093,7 @@ export function NeutralMountFrame({
         el.style.visibility = ''
         /* a page taken over that reloads on its own boots the screen it was first loaded with: load this frame's */
         const want = loadedSrc.current
-        if (el.getAttribute('src') !== want) return el.setAttribute('src', want)
+        if (el.getAttribute('src') !== want) return navigateMount(el, want, register ? frameId : undefined)
         if (mountDocumentIsError(el.contentDocument)) return handlers.current.latchPreviewError()
         if (register) {
           registerMountWindow(frameId, el.contentWindow)
@@ -1109,7 +1111,7 @@ export function NeutralMountFrame({
         if (read) el.dataset.mountBuild = read
         el.dataset.testid = 'neutral-extension-mount'
         el.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms')
-        el.setAttribute('src', src)
+        navigateMount(el, src, register ? frameId : undefined)
         host.appendChild(el)
         if (register) {
           registerMountWindow(frameId, el.contentWindow)
@@ -1121,7 +1123,7 @@ export function NeutralMountFrame({
       const screen = new URL(url, window.location.origin).searchParams.get('screen')!
       switchMountScreen(frameId, el.contentWindow!, screen, (drawn) => {
         el.style.visibility = ''
-        if (!drawn) el.setAttribute('src', src)
+        if (!drawn) navigateMount(el, src, frameId)
       })
     },
     [frameId, register, url],
@@ -1217,7 +1219,7 @@ export function NeutralMountFrame({
     const src = withBuildId(url, buildId)
     if (src === loadedSrc.current) return
     loadedSrc.current = src
-    el.setAttribute('src', src)
+    navigateMount(el, src, register ? frameId : undefined)
   }
   /* as React would, on changes only and with its DOM writes: the zooms above and on the iframe change together (RC-249) */
   useInsertionEffect(dress)
