@@ -307,27 +307,65 @@ try {
     await until(`${branch} branch appears`, () =>
       browser.read((target) => !!document.querySelector(target), selector),
     )
+    await browser.read((target) => {
+      document.querySelector(target).scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+    }, selector)
     const point = await browser.read((target) => {
       const button = document.querySelector(target)
-      button.scrollIntoView({ block: 'nearest', inline: 'nearest' })
       const rect = button.getBoundingClientRect()
+      const y = Math.round(rect.top + rect.height / 2)
+      const visible = []
       for (let x = Math.ceil(rect.left + 1); x < rect.right - 1; x += 2) {
-        const y = Math.round(rect.top + rect.height / 2)
-        if (button.contains(document.elementFromPoint(x, y))) return { x, y }
+        if (button.contains(document.elementFromPoint(x, y))) visible.push(x)
       }
-      button.focus()
-      return null
+      window.branchClickProbe = null
+      document.addEventListener('click', (event) => {
+        window.branchClickProbe = {
+          target: event.target.closest('button')?.dataset.testid ?? null,
+          trusted: event.isTrusted,
+        }
+      }, { once: true, capture: true })
+      return visible.length > 8 ? { x: visible[Math.floor(visible.length / 2)], y } : null
     }, selector)
     if (point) {
       await browser.pointerClick(point.x, point.y)
-      console.log(`Branch ${branch} activated by browser pointer`)
-    } else {
-      assert(await browser.read(
-        (target) => document.activeElement === document.querySelector(target),
-        selector,
-      ), 'Clipped branch choice must accept keyboard focus')
-      await browser.press('ENTER')
-      console.log(`Branch ${branch} activated by browser keyboard because toolbar clipped the choice`)
+      const result = await browser.read(() => window.branchClickProbe)
+      console.log(`Branch ${branch} pointer result: ${JSON.stringify(result)}`)
+      if (result?.target === `mount-branch-option-${branch}` && result.trusted) return
+    }
+    await browser.read((target) => document.querySelector(target)?.focus(), selector)
+    assert(await browser.read(
+      (target) => document.activeElement === document.querySelector(target),
+      selector,
+    ), 'Clipped branch choice must accept keyboard focus')
+    await browser.press('ENTER')
+    console.log(`Branch ${branch} activated by browser keyboard after a clipped pointer target`)
+  }
+
+  async function verifyBranch(branch) {
+    try {
+      await until(`${branch} branch was saved on both mount frames`, async () => {
+        const canvas = await (await api(base, `/api/canvases/${id}`, undefined, cookie)).json()
+        return canvas.frames.length === 2 && canvas.frames.every(
+          (frame) => detectMountUrl(frame.html)?.includes(`/${branch}/`),
+        )
+      })
+      await until(`${branch} is shown in the toolbar`, () =>
+        browser.read((expected) =>
+          document.querySelector('[data-testid="mount-branch-trigger"]')?.textContent.includes(expected), branch,
+        ),
+      )
+    } catch (error) {
+      const controls = await browser.read(() => ({
+        branch: document.querySelector('[data-testid="mount-branch-trigger"]')?.textContent,
+        choices: [...document.querySelectorAll('[data-testid^="mount-branch-option-"]')].map(
+          (button) => ({ text: button.textContent, title: button.title, disabled: button.disabled }),
+        ),
+        visibleNotices: [...document.querySelectorAll('[role="status"], [role="alert"]')].map(
+          (notice) => notice.textContent.trim(),
+        ).filter(Boolean).slice(-5),
+      }))
+      throw new Error(`${error.message}: ${JSON.stringify(controls)}`, { cause: error })
     }
   }
 
@@ -335,18 +373,10 @@ try {
     await openSampleCanvas()
     await clickVisible('[data-testid="mount-branch-trigger"]')
     await clickBranchOption('design')
-    await until('design branch is active', () =>
-      browser.read(() =>
-        document.querySelector('[data-testid="mount-branch-trigger"]')?.textContent.includes('design') &&
-        !!document.querySelector('[data-testid="mount-branch-result"]'),
-      ),
-    )
-    // Return to main for the same frame's two test snapshots.
+    await verifyBranch('design')
     await clickVisible('[data-testid="mount-branch-trigger"]')
     await clickBranchOption('main')
-    await until('main branch is active', () =>
-      browser.read(() => document.querySelector('[data-testid="mount-branch-trigger"]')?.textContent.includes('main')),
-    )
+    await verifyBranch('main')
   }
 
   async function checkCompare() {
