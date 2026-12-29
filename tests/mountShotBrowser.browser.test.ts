@@ -197,7 +197,7 @@ describe.skipIf(!findBrowserPath())('RC-715 in-frame comparison', () => {
   it('shows one line inside the frame when an earlier picture is missing', async () => {
     const page = await pages.open()
     await compare(page, false)
-    expect(await page.$eval(overlay, (el) => el.textContent)).toContain(reason)
+    await expect.poll(() => page.$eval(overlay, (el) => el.textContent)).toContain(reason)
     expect(await page.$(slider)).toBeNull()
     expect(await page.$('[role="dialog"]')).toBeNull()
     await page.keyboard.press('Escape')
