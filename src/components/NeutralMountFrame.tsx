@@ -1,3 +1,4 @@
+import { parseStaticMountTarget } from '../../shared/mountApps'
 import { subscribeWokenMounts, wokenMounts } from '../lib/mountWake'
 import {
   useCallback,
@@ -55,12 +56,10 @@ import {
   takeMountPage,
 } from '../lib/mountPagePool'
 import {
-  getMountSnapshotUrl,
   markMountMissing,
   mountMissing,
   subscribeMountSnapshots,
   mountRevOf,
-  setMountSnapshot,
   type MountMissing,
 } from '../lib/mountKeepAlive'
 import { MAX_LIVE_MOUNTS } from '../lib/frameCulling'
@@ -73,6 +72,7 @@ import { MOUNT_LOADING, mountLoadPhase, type MountLoadPhase } from '../lib/mount
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { useMountDprReload } from './useMountDprReload'
+import { forgetMountTiming, navigateMount } from '../lib/canvasPerformance'
 
 /* the canvas's selection blue, shared with the frame's own hover and selection outlines */
 const SELECT_BLUE = '#3c82f6'
@@ -83,31 +83,6 @@ const SELECT_BLUE = '#3c82f6'
  * without requiring WasmGC/WebGL on load, and async composeResources icons are guaranteed 100% loaded.
  */
 const staticBackdropProbe = new Map<string, 'ok' | 'missing'>()
-
-export function parseStaticMountTarget(mountUrl: string): { dir: string; key: string } | null {
-  try {
-    const base = typeof window !== 'undefined' ? window.location.origin : 'http://localhost'
-    const u = new URL(mountUrl, base)
-    if (!u.pathname.startsWith('/api/mounts/')) return null
-    /* Standalone component pop-outs (?component=...) render a single isolated composable, never the full
-       screen snapshot, so they must bypass static screen backdrops completely. */
-    if (u.searchParams.get('component')) return null
-    const isHtml = u.pathname.endsWith('.html')
-    const dir = isHtml
-      ? u.pathname.slice(0, u.pathname.lastIndexOf('/') + 1)
-      : u.pathname.endsWith('/')
-        ? u.pathname
-        : `${u.pathname}/`
-    const key =
-      u.searchParams.get('screen') ||
-      u.searchParams.get('preview') ||
-      (isHtml ? u.pathname.slice(u.pathname.lastIndexOf('/') + 1, -5) : '')
-    if (!key || !/^[a-zA-Z0-9._-]+$/.test(key)) return null
-    return { dir, key }
-  } catch {
-    return null
-  }
-}
 
 function backdropKeyFor(frameId: string, mountUrl: string, rev: string): string {
   return `${frameId}|${mountUrl}|${rev}`
@@ -121,31 +96,31 @@ export function getMountBackdropUrl(frameId: string, mountUrl: string): string |
   return staticUrl && staticBackdropProbe.get(staticUrl) === 'ok' ? staticUrl : null
 }
 
-/** The server's picture of the frame's screen (`<mount dir>/snapshots/<Screen>.png`), asked once per url and revision
- *  while the frame has none: it becomes the frame's snapshot, so it shows without booting (CHE-13184, RC-290). */
-export function useMountServerSnapshot(frameId: string, mountUrl: string | null): void {
-  const buildId = useStore((s) => s.mountFrames[frameId]?.buildId ?? null)
-  const reloadNonce = useStore((s) => s.mountFrames[frameId]?.reloadNonce ?? 0)
-  const rev = buildId || reloadNonce ? `${buildId ?? ''}.${reloadNonce}` : ''
-  const staticUrl = mountUrl ? staticBackdropUrlFor(mountUrl, rev) : null
-  useEffect(() => {
-    if (!staticUrl || staticBackdropProbe.get(staticUrl) === 'missing') return
-    const take = () => {
-      if (!getMountSnapshotUrl(frameId)) setMountSnapshot(frameId, staticUrl)
-    }
-    if (staticBackdropProbe.get(staticUrl) === 'ok') return take()
-    let alive = true
-    const img = new Image()
-    img.onload = () => {
-      staticBackdropProbe.set(staticUrl, 'ok')
-      if (alive) take()
-    }
-    img.onerror = () => staticBackdropProbe.set(staticUrl, 'missing')
-    img.src = staticUrl
-    return () => {
-      alive = false
-    }
-  }, [frameId, staticUrl])
+/** Look up the published screen alongside the durable browser picture. */
+export async function loadMountServerSnapshot(
+  mountUrl: string,
+  rev: string,
+  signal: AbortSignal,
+): Promise<string | null> {
+  const url = staticBackdropUrlFor(mountUrl, rev)
+  if (!url) return null
+  const cached = staticBackdropProbe.get(url)
+  if (cached) return cached === 'ok' ? url : null
+  const response = await fetch(url, { signal })
+  if (!response.ok) {
+    if (response.status === 404) staticBackdropProbe.set(url, 'missing')
+    return null
+  }
+  const blob = URL.createObjectURL(await response.blob())
+  try {
+    const image = new Image()
+    image.src = blob
+    await image.decode()
+    staticBackdropProbe.set(url, 'ok')
+    return url
+  } finally {
+    URL.revokeObjectURL(blob)
+  }
 }
 
 function staticBackdropUrlFor(mountUrl: string, rev = ''): string | null {
@@ -610,6 +585,7 @@ function useMountBuildRefresh(
       const baseline = el?.getAttribute('data-mount-build') ?? seen.current
       seen.current = id
       mountBuildsRead.set(metaUrl, id)
+      el?.setAttribute('data-mount-shot-build', id) // RC-715: what a picture of this page is labelled with
       if (id === baseline) return false
       const advanced = baseline !== null
       if (el) recordMountPageBuild(el, id)
@@ -649,7 +625,7 @@ function useMountBuildRefresh(
       if (advanced || !el) return
       /* the build did not move (or there is no meta.json): reload the page as it is */
       resetMountForReload(frameId)
-      el.setAttribute('src', withBuildId(url, useStore.getState().mountFrames[frameId]?.buildId ?? null))
+      navigateMount(el, withBuildId(url, useStore.getState().mountFrames[frameId]?.buildId ?? null), frameId)
     })
   }, [enabled, reloadNonce, check, frameId, iframe, url])
 }
@@ -791,6 +767,7 @@ export function NeutralMountFrame({
   hidden = false,
   register = true,
   cropEnabled = true,
+  compactStatus = false,
   onLoad,
   className,
   style,
@@ -810,6 +787,7 @@ export function NeutralMountFrame({
   register?: boolean
   /** False where the frame's on-screen box is not its design box scaled (a rotated frame): no deep-zoom crop. */
   cropEnabled?: boolean
+  compactStatus?: boolean
   onLoad?: () => void
   className?: string
   style?: CSSProperties
@@ -1073,6 +1051,7 @@ export function NeutralMountFrame({
           prev.remove()
         }
         if (register) {
+          forgetMountTiming(frameId)
           registerMountWindow(frameId, null)
           useStore.getState().patchMountFrame(frameId, { ready: false })
         }
@@ -1089,7 +1068,7 @@ export function NeutralMountFrame({
         el.style.visibility = ''
         /* a page taken over that reloads on its own boots the screen it was first loaded with: load this frame's */
         const want = loadedSrc.current
-        if (el.getAttribute('src') !== want) return el.setAttribute('src', want)
+        if (el.getAttribute('src') !== want) return navigateMount(el, want, register ? frameId : undefined)
         if (mountDocumentIsError(el.contentDocument)) return handlers.current.latchPreviewError()
         if (register) {
           registerMountWindow(frameId, el.contentWindow)
@@ -1107,7 +1086,7 @@ export function NeutralMountFrame({
         if (read) el.dataset.mountBuild = read
         el.dataset.testid = 'neutral-extension-mount'
         el.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms')
-        el.setAttribute('src', src)
+        navigateMount(el, src, register ? frameId : undefined)
         host.appendChild(el)
         if (register) {
           registerMountWindow(frameId, el.contentWindow)
@@ -1119,7 +1098,7 @@ export function NeutralMountFrame({
       const screen = new URL(url, window.location.origin).searchParams.get('screen')!
       switchMountScreen(frameId, el.contentWindow!, screen, (drawn) => {
         el.style.visibility = ''
-        if (!drawn) el.setAttribute('src', src)
+        if (!drawn) navigateMount(el, src, frameId)
       })
     },
     [frameId, register, url],
@@ -1215,7 +1194,7 @@ export function NeutralMountFrame({
     const src = withBuildId(url, buildId)
     if (src === loadedSrc.current) return
     loadedSrc.current = src
-    el.setAttribute('src', src)
+    navigateMount(el, src, register ? frameId : undefined)
   }
   /* as React would, on changes only and with its DOM writes: the zooms above and on the iframe change together (RC-249) */
   useInsertionEffect(dress)
@@ -1278,8 +1257,8 @@ export function NeutralMountFrame({
           style={{ opacity: showBackdropCover ? 1 : 0 }}
         />
       )}
-      {previewError && <MountPreviewError url={url} why={previewError} />}
-      {register && !backdropUrl && !previewError && (
+      {previewError && !compactStatus && <MountPreviewError url={url} why={previewError} />}
+      {register && !backdropUrl && !previewError && !compactStatus && (
         <MountLoading
           ready={ready}
           running={keepLiveIframe}

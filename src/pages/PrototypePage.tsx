@@ -59,5 +59,5 @@ export function PrototypePage({ canvasId }: { canvasId: string }) {
         </AuthCard>
       </AuthScreen>
     )
-  return <PrototypePlayer startFrameId={start.id} syncUrl />
+  return <PrototypePlayer startFrameId={start.id} syncUrl screenFlow={query.get('flow') === '1'} />
 }

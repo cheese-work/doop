@@ -179,6 +179,43 @@ describe('design tokens over MCP', () => {
     expect(canvas.text).toContain('var(--name)')
   })
 
+  it('reads a large design system in bounded pages even when the canvas has no frames', async () => {
+    const created = await owner.post('/api/canvases', { name: 'Large design system' })
+    expect(created.ok).toBe(true)
+    const { id } = (await created.json()) as { id: string }
+    const tokens = Array.from({ length: 150 }, (_, index) => ({
+      name: `--color-swatch-${index}`,
+      type: 'color',
+      value: '#fff',
+      description: 'màu '.repeat(230).trim(),
+    }))
+    const saved = await owner.post(`/api/canvases/${id}/tokens`, { tokens })
+    expect(saved.ok).toBe(true)
+
+    const full = await mcpCall(ownerKey, 'get_canvas', { canvas_id: id, view: 'full', page_id: `${id}:page1` })
+    expect(full.isError).toBe(true)
+    expect(full.text).toContain('view="design_system"')
+
+    const recovered = []
+    let offset: number | undefined = 0
+    let batches = 0
+    while (offset !== undefined) {
+      const page = await mcpCall(ownerKey, 'get_canvas', { canvas_id: id, view: 'design_system', offset })
+      expect(page.isError).toBe(false)
+      expect(Buffer.byteLength(page.text)).toBeLessThanOrEqual(64 * 1024)
+      const data = JSON.parse(page.text) as {
+        entries: Array<{ kind: string; name: string; value: string; description: string }>
+        nextOffset?: number
+      }
+      for (const { kind, ...entry } of data.entries) if (kind === 'token') recovered.push(entry)
+      if (data.nextOffset !== undefined) expect(data.nextOffset).toBeGreaterThan(offset)
+      offset = data.nextOffset
+      batches++
+    }
+    expect(batches).toBeGreaterThan(1)
+    expect(recovered).toEqual(tokens)
+  }, 60_000)
+
   it('creates, renames and deletes with in-band results', async () => {
     const created = await mcpCall(ownerKey, 'create_tokens', {
       canvas_id: canvasId,

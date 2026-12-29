@@ -23,6 +23,7 @@ declare global {
       setPresences: (presences: Presence[]) => void
       /** the frame's HTML as the store holds it */
       frameHtml: (id: string) => string
+      patchFrame: (id: string, patch: Partial<Frame>) => void
       selectedFrameIds: () => string[]
       setViewport: (x: number, y: number, zoom: number) => void
       viewport: () => { x: number; y: number; zoom: number }

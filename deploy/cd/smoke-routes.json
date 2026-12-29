@@ -329,6 +329,11 @@
       ]
     },
     {
+      "group": "/api/canvas-trash",
+      "calls": [{ "kind": "read", "method": "GET", "path": "/api/canvas-trash" }],
+      "noWrite": "This group only lists Trash. Mutation routes belong to /api/canvases."
+    },
+    {
       "group": "/api/comments",
       "calls": [
         {
@@ -1212,6 +1217,21 @@
         }
       ],
       "noWrite": "the canvas page shell is read-only; there is nothing to write"
+    },
+    {
+      "group": "/api/performance",
+      "calls": [
+        {
+          "kind": "contract",
+          "method": "POST",
+          "path": "/api/performance",
+          "auth": false,
+          "body": {},
+          "expect": [401],
+          "contract": "Anonymous performance writes must be refused at the session gate."
+        }
+      ],
+      "noWrite": "The smoke session is not allowed to write anonymous performance samples."
     },
     {
       "group": "/canvas-view",

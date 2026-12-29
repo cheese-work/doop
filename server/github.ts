@@ -714,6 +714,7 @@ export interface GithubMarker {
   kind: ScreenKind
   route: string
   sourcePath: string
+  sourceHash?: string
 }
 
 /** Which connection/screen a frame came from, or undefined. The marker holds
@@ -722,16 +723,28 @@ export function githubFrameMarker(html: string): GithubMarker | undefined {
   const encoded = html.match(new RegExp(`<meta\\s+name=["']${GITHUB_META}["']\\s+content=["']([^"']+)["']`, 'i'))?.[1]
   if (!encoded) return undefined
   try {
-    const [connectionId, kind, route, sourcePath] = decodeURIComponent(encoded).split('|')
+    const [connectionId, kind, route, sourcePath, sourceHash] = decodeURIComponent(encoded).split('|')
     if (!connectionId || !kind || !route) return undefined
-    return { connectionId, kind: kind as ScreenKind, route, sourcePath: sourcePath ?? '' }
+    return {
+      connectionId,
+      kind: kind as ScreenKind,
+      route,
+      sourcePath: sourcePath ?? '',
+      ...(sourceHash && { sourceHash }),
+    }
   } catch {
     return undefined
   }
 }
 
-function markerMeta(connId: string, screen: { kind: ScreenKind; route: string; sourcePath: string }): string {
-  const content = encodeURIComponent([connId, screen.kind, screen.route, screen.sourcePath].join('|'))
+function markerMeta(
+  connId: string,
+  screen: { kind: ScreenKind; route: string; sourcePath: string },
+  sourceHash?: string,
+): string {
+  const fields = [connId, screen.kind, screen.route, screen.sourcePath]
+  if (sourceHash) fields.push(sourceHash)
+  const content = encodeURIComponent(fields.join('|'))
   return `<meta name="${GITHUB_META}" content="${content}">`
 }
 
@@ -748,11 +761,12 @@ export function wrapRepoHtml(
   html: string,
   conn: Pick<GithubConnection, 'id' | 'repo' | 'branch'>,
   screen: { kind: ScreenKind; route: string; sourcePath: string },
+  sourceHash?: string,
 ): string {
   const dir = screen.sourcePath.includes('/') ? screen.sourcePath.slice(0, screen.sourcePath.lastIndexOf('/') + 1) : ''
   const base = `https://raw.githubusercontent.com/${conn.repo}/${conn.branch}/${dir}`
   const inject =
-    markerMeta(conn.id, screen) +
+    markerMeta(conn.id, screen, sourceHash) +
     `<meta http-equiv="Content-Security-Policy" content="${SNAPSHOT_CSP}">` +
     `<base href="${base.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}">`
   return injectHead(sanitizeSnapshotHtml(html), inject)
