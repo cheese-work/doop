@@ -87,20 +87,34 @@ export async function saveMountPicture(frame: Frame, buildId: string, png: Buffe
   }
 }
 
-async function readPublishPicture(frame: Frame) {
+type PublishPicture = { png: Buffer; note: string } | { failure: string }
+
+async function readPublishPicture(frame: Frame): Promise<PublishPicture | null> {
   const url = detectMountUrl(frame.html)
   if (!isSafeMountPath(url)) return null
   const target = parseStaticMountTarget(url)
   if (!target) return null
   const timeoutMs = Math.min(3000, env.MOUNT_UPSTREAM_TIMEOUT_MS)
-  const before = await buildIdentity(target.dir, timeoutMs)
-  const png = await readMountSnapshot({ upstreamUrl: env.MOUNT_UPSTREAM_URL, timeoutMs }, url, MAX_PICTURE_BYTES)
-  if (!png) return null
+  const before = await buildIdentity(target.dir, timeoutMs).catch(() => null)
+  if (!before) return { failure: 'initial build metadata' }
+
+  // The snapshot deadline includes downloading the whole PNG. Metadata probes remain short.
+  const snapshot = await readMountSnapshot(
+    { upstreamUrl: env.MOUNT_UPSTREAM_URL, timeoutMs: Math.min(15_000, env.MOUNT_UPSTREAM_TIMEOUT_MS) },
+    url,
+    MAX_PICTURE_BYTES,
+  )
+  if ('failure' in snapshot) return snapshot
   // The publisher can swap the mount directory while the PNG is in flight.
-  const after = await buildIdentity(target.dir, timeoutMs)
-  if (before.buildId !== after.buildId || before.commit !== after.commit) return null
-  await validatePicture(png)
-  return { png, note: `Publish picture: build ${before.buildId}, commit ${before.commit}.` }
+  const after = await buildIdentity(target.dir, timeoutMs).catch(() => null)
+  if (!after) return { failure: 'build metadata recheck' }
+  if (before.buildId !== after.buildId || before.commit !== after.commit) return { failure: 'build changed' }
+  try {
+    await validatePicture(snapshot.png)
+  } catch {
+    return { failure: 'PNG validation' }
+  }
+  return { png: snapshot.png, note: `Publish picture: build ${before.buildId}, commit ${before.commit}.` }
 }
 
 export async function mountPictureOrNextStep(frame: Frame): Promise<{ png: Buffer; note: string }> {
@@ -112,7 +126,7 @@ export async function mountPictureOrNextStep(frame: Frame): Promise<{ png: Buffe
       note: `Browser capture: build ${picture.buildId}, commit ${picture.commit}, captured ${picture.capturedAt}.${refresh}`,
     }
   }
-  const published = await readPublishPicture(frame).catch(() => null)
-  if (published) return published
-  throw new MountNotRenderableError(frame.name, frame.canvasId)
+  const published = await readPublishPicture(frame)
+  if (published && 'png' in published) return published
+  throw new MountNotRenderableError(frame.name, frame.canvasId, published?.failure)
 }
