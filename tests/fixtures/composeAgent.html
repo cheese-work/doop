@@ -111,7 +111,7 @@
       }
       function Fixture() {
         const stage = React.useRef(null)
-        const automatic = useCulledFrames(stage)
+        const { culledFrames: automatic } = useCulledFrames(stage)
         const culled = new Set([...automatic, ...forcedCulled])
         lastCulled = culled
         const frames = usePageCanvas()?.frames ?? []
