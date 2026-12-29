@@ -36,6 +36,8 @@ type CanvasOverview =
     }
   | { ok: false; error: string }
 
+export const MAX_CANVAS_OVERVIEW_BYTES = 64 * 1024
+
 /** The tool each surface looks at a frame with. */
 const SCREENSHOT_TOOL: Record<Surface, string> = { mcp: 'get_frame_screenshot', resident: 'screenshot_frame' }
 
@@ -108,6 +110,8 @@ export async function canvasOverview(
       ok: false,
       error: `No page ${page_id} on this canvas. Run get_canvas with view="pages" and omit page_id to list them.`,
     }
+  if (view === 'design_system') return designSystemPage(c, offset, reference)
+
   /* demo frames (the Doop welcome show, seeded examples) are product
      content, not user work — hidden so agents never mistake them for
      the canvas's established style */
@@ -248,5 +252,50 @@ export async function canvasOverview(
       ...(flow.length ? { flow } : {}),
       ...(notes.length ? { note: notes.join(' ') } : {}),
     },
+  }
+}
+
+/** Find reusable parts by name and read token values without loading them into one tool result. */
+function designSystemPage(c: Canvas, offset: number, reference: boolean): CanvasOverview {
+  const entries = [
+    ...activeComponents(c.components).map(({ id, name }) => ({ kind: 'component', id, name })),
+    ...libraryCatalog(c).flatMap(({ canvas_id, canvas_name, components }) =>
+      components.map(({ id, name }) => ({ kind: 'library_component', canvas_id, canvas_name, id, name })),
+    ),
+    ...describeTokens(store.getTokens(c.id)).map((token) => ({ kind: 'token', ...token })),
+    ...store.getGuidelines(c.id).map((doc) => ({
+      kind: 'guideline',
+      name: doc.name,
+      title: actions.guidelineTitle(doc),
+    })),
+    ...store.getReferences(c.id).map(({ id, title }) => ({ kind: 'reference', id, title })),
+    ...describeLibrary(fontsForCanvas(c)).map((font) => ({ kind: 'font', ...font })),
+  ]
+  const data = {
+    id: c.id,
+    name: c.name,
+    entries: [] as typeof entries,
+    tokenThemes: store.getTokenThemes(c.id),
+    webFonts: webFontFamilies(),
+    ...(reference ? { note: REFERENCE_NOTE } : {}),
+  }
+  // Budget the compact JSON body, including space for the continuation offset.
+  let bytes = Buffer.byteLength(JSON.stringify({ ...data, nextOffset: entries.length }))
+  for (const entry of entries.slice(offset)) {
+    bytes += Buffer.byteLength(JSON.stringify(entry)) + 1
+    if (bytes > MAX_CANVAS_OVERVIEW_BYTES) break
+    data.entries.push(entry)
+  }
+  const nextOffset = offset + data.entries.length
+  if (!data.entries.length && nextOffset < entries.length)
+    return {
+      ok: false,
+      error:
+        'A design system entry exceeds 64 KiB. Use get_tokens, list_components or list_guidelines to read it separately.',
+    }
+  return {
+    ok: true,
+    data: { ...data, ...(nextOffset < entries.length ? { nextOffset } : {}) },
+    shown: [],
   }
 }

@@ -117,7 +117,7 @@ import {
   findComponent,
   instancesIn,
 } from './componentActions.ts'
-import { canvasOverview, frameSummary } from './canvasOverview.ts'
+import { canvasOverview, frameSummary, MAX_CANVAS_OVERVIEW_BYTES } from './canvasOverview.ts'
 import {
   COMPONENT_TOOLS,
   componentWriteNotes,
@@ -779,7 +779,7 @@ export function buildMcpServer(
       title: 'Get a canvas and its frames',
       _meta: previewMeta('Reading the canvas…', 'Canvas loaded'),
       description:
-        'For large canvases, use view="pages" for page IDs and frame counts or view="layout" for frame IDs, names, positions and sizes. Layout returns up to 100 frames. Pass nextOffset as offset to continue with the same filters, or narrow by page_id or query. The default full view includes the design system, page sources for mounted screens and frame approval details. Pass page_id for one page or approval_status="ready_for_dev" for approved screens. Use get_frame for HTML. Pass agent_name to learn when human feedback is waiting (claim it with get_feedback).',
+        'For large canvases, use view="pages" for page IDs and counts or view="layout" for up to 100 frame names, IDs, positions and sizes. Narrow layout with page_id or query. Use view="design_system" for component names, tokens, fonts, guidelines and references without frame summaries. Pass nextOffset as offset to continue either list. Read component details with get_component and frame HTML with get_frame. Full view includes mounted page sources and frame approvals. Pass agent_name to learn when human feedback is waiting (claim it with get_feedback).',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -787,20 +787,25 @@ export function buildMcpServer(
         agent_name: agentName.optional(),
       },
     },
-    async ({ canvas_id, agent_name, ...input }) => {
+    async ({ canvas_id, agent_name, ...input }, extra) => {
       const c = canvasFor(canvas_id, 'view')
       if (!c) return canvasReadUnavailable(canvas_id)
       const overview = await canvasOverview(c, input, 'mcp')
       if (!overview.ok) return err(overview.error)
       arrive(canvas_id, agent_name)
       const actor = agent_name ? actorFrom(agent_name) : undefined
+      if (input.view === 'design_system') {
+        return withFeedbackNotice(text(JSON.stringify(overview.data)), canvas_id, actor)
+      }
       if (input.view === 'pages' || input.view === 'layout') {
         return withFeedbackNotice(text(overview.data), canvas_id, actor)
       }
       const result = text({ ...overview.data, pages: await withPageSources(ownerId, c, canvasPages(c)) })
-      if (Buffer.byteLength(result.content[0]!.text) > 64 * 1024) {
+      // Installed doop CLIs call tools directly, with neither a view nor a protocol-version header.
+      const usesBoundedOverview = input.view === 'full' || !!extra.requestInfo?.headers['mcp-protocol-version']
+      if (usesBoundedOverview && Buffer.byteLength(result.content[0]!.text) > MAX_CANVAS_OVERVIEW_BYTES) {
         return err(
-          'The full overview exceeds 64 KiB. Use view="pages" to get page IDs, pass page_id for a smaller full overview, or use view="layout" to page through frames.',
+          'The full overview exceeds 64 KiB. Use view="pages" to get page IDs, view="layout" to page through frames, or view="design_system" to page through reusable design entries.',
         )
       }
       return withPreview(withFeedbackNotice(result, canvas_id, actor), canvas_id, overview.shown)

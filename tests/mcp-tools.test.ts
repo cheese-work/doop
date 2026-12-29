@@ -393,7 +393,7 @@ it('discovers and pages through a large canvas without sending the full overview
   })
   const read = (args = {}) => client.callTool({ name: 'get_canvas', arguments: { canvas_id, ...args } })
   try {
-    const full = await read()
+    const full = await read({ view: 'full' })
     expect(full.isError).toBe(true)
     expect(full.content).toEqual([expect.objectContaining({ text: expect.stringContaining('view="pages"') })])
 
