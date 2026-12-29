@@ -39,6 +39,7 @@ const BY_CONTEXT = [
   'list_canvases', // a resident run is scoped to its canvas
   'create_canvas',
   'get_profile',
+  'get_canvas_performance', // instance-admin diagnostics are outside a resident run's canvas scope
   'open_canvas_view', // requires the external agent credential and its own browser; residents have neither
   'set_bridge_agents', // the chat-bridge watcher's own channel, not an agent's canvas work
   'bridge_heartbeat',
@@ -69,6 +70,7 @@ const MISSING = [
   'restore_frame_version',
   'create_page_snapshot', // named page snapshots (CHE-5307): MCP only for now
   'list_page_snapshots',
+  'compare_mount_screen',
   'compare_page_snapshots',
   'restore_page_snapshot',
   'set_page_background',

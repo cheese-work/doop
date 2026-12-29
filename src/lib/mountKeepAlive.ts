@@ -9,6 +9,7 @@
  */
 import { hasMountWindow, sendToMount, requestMountSnapshot, setMountPlayback } from './neutralMountBridge'
 import { useStore, canEditOpenCanvas } from './store'
+import { keepMountShot, mountShotSubject } from './mountShot'
 import { mountMetaUrl } from './mountBuild'
 import { mountBuildsRead, mountPageBuild } from './mountPagePool'
 
@@ -105,36 +106,6 @@ export function subscribeMountSnapshots(listener: () => void): () => void {
   return () => snapshotListeners.delete(listener)
 }
 
-const pictureFetches = new Map<string, number>()
-const pictureFetchListeners = new Set<() => void>()
-
-export function trackMountPictureFetch(frameId: string): () => void {
-  pictureFetches.set(frameId, (pictureFetches.get(frameId) ?? 0) + 1)
-  for (const fn of pictureFetchListeners) fn()
-  let pending = true
-  return () => {
-    if (!pending) return
-    pending = false
-    const count = pictureFetches.get(frameId)!
-    if (count === 1) pictureFetches.delete(frameId)
-    else pictureFetches.set(frameId, count - 1)
-    for (const fn of pictureFetchListeners) fn()
-  }
-}
-
-export function mountPictureFetching(frameId: string): boolean {
-  return pictureFetches.has(frameId)
-}
-
-export function subscribeMountPictureProgress(listener: () => void): () => void {
-  const offSnapshots = subscribeMountSnapshots(listener)
-  pictureFetchListeners.add(listener)
-  return () => {
-    offSnapshots()
-    pictureFetchListeners.delete(listener)
-  }
-}
-
 /** Why this frame's current page and revision could not give a picture, or null. */
 export function mountMissing(frameId: string): MountMissing | null {
   const m = missing.get(frameId)
@@ -204,7 +175,7 @@ export function setMountSnapshot(
  * RC-720: decode a captured picture before it is published. Culling takes the live page away as soon as the frame has a
  * picture, and an `img` draws nothing until a `src` the browser has not decoded is ready: a blank frame in between.
  */
-async function setDecodedSnapshot(frameId: string, png: Blob, key: string, dpr: number): Promise<void> {
+export async function setDecodedSnapshot(frameId: string, png: Blob, key: string, dpr: number): Promise<void> {
   if (key !== mountSnapshotKey(frameId)) return
   const url = URL.createObjectURL(png)
   const image = new Image()
@@ -230,12 +201,14 @@ export function clearMountSnapshots(): void {
 export function captureMountSnapshot(frameId: string, retry = 0): void {
   const key = mountSnapshotKey(frameId)
   const dpr = window.devicePixelRatio
+  const subject = mountShotSubject(frameId)
   const page = document.querySelector<HTMLIFrameElement>(`iframe[data-mount-frame="${CSS.escape(frameId)}"]`)
   const build = page ? mountPageBuild(page) : null
   void requestMountSnapshot(frameId, 1, undefined, 'whenUncropped')
     .catch(() => null)
     .then((png): Promise<void> | void => {
       if (png) {
+        void keepMountShot(frameId, png, subject, () => key === mountSnapshotKey(frameId))
         if (build) void build.then((id) => persistBrowserPicture(frameId, png, key, id))
         return setDecodedSnapshot(frameId, png, key, dpr)
       }

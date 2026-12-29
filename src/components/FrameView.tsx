@@ -75,6 +75,7 @@ import { visibleGuides } from '../lib/guides'
 import { gesture } from '../lib/gesture'
 import { resolvePointerAction } from '../lib/tools'
 import { FrameContextMenu } from './FrameContextMenu'
+import { MountCompareOverlay } from './MountCompareOverlay'
 import { FrameApprovalBadge } from './FrameApproval'
 import { ElementContextMenu, type LiveHit } from './ElementContextMenu'
 import { TextFormatToolbar } from './TextFormatToolbar'
@@ -93,7 +94,6 @@ import {
   NeutralMountFrame,
   getMountBackdropUrl,
   useMountDetection,
-  useMountServerSnapshot,
 } from './NeutralMountFrame'
 import { SameScreenChip, SameScreenOutline } from './SameScreen'
 import { isTypingTarget } from '../lib/keys'
@@ -105,8 +105,6 @@ import {
   mountPictureOutdated,
   resumeMountFrame,
   subscribeMountSnapshots,
-  subscribeMountPictureProgress,
-  mountPictureFetching,
   suspendMountFrame,
 } from '../lib/mountKeepAlive'
 import { MOUNT_LOADING } from '../lib/mountLoading'
@@ -432,12 +430,20 @@ interface HoverHit {
    frames, which no write path may carry anywhere */
 const ephemeralFrames = new Set<string>()
 
-export function MountPictureProgress({ frames, readOnly }: { frames: Frame[]; readOnly: boolean }) {
+export function MountPictureProgress({
+  frames,
+  readOnly,
+  picturesPending,
+}: {
+  frames: Frame[]
+  readOnly: boolean
+  picturesPending: boolean
+}) {
   const mounts = useMemo(() => frames.filter((f) => !f.hidden && detectMountUrl(f.html)), [frames])
-  const text = useSyncExternalStore(subscribeMountPictureProgress, () => {
+  const text = useSyncExternalStore(subscribeMountSnapshots, () => {
     const pictured = mounts.filter((f) => getMountSnapshotUrl(f.id))
     const stale = pictured.filter((f) => mountPictureOutdated(f.id)).length
-    const waiting = readOnly && pictured.length < mounts.length && !mounts.some((f) => mountPictureFetching(f.id))
+    const waiting = readOnly && !picturesPending && pictured.length < mounts.length
     const hint = waiting ? ' Waiting for an editor.' : ''
     return `${pictured.length}/${mounts.length} previews available${stale ? ` (${stale} stale)` : ''}.${hint}`
   })
@@ -574,6 +580,13 @@ export const FrameView = memo(function FrameView({
     return !mountUrl || width >= 160 ? 'full' : width >= 48 ? 'compact' : 'tiny'
   })
   const compactPreview = previewSize !== 'full'
+  const [compareUrl, setCompareUrl] = useState<string | null>(null)
+  if (compareUrl && (!soleSelected || hidden || compareUrl !== mountUrl)) setCompareUrl(null)
+  const comparing = Boolean(compareUrl)
+  function toggleCompare() {
+    select(frame.id)
+    setCompareUrl(comparing ? null : mountUrl)
+  }
   const frameKind = useFrameKind(frame.id, !!mountUrl)
   /* the fallback backdrop is keyed by the build revision, so a new build or a Refresh must re-render it */
   useStore((s) => s.mountFrames[frame.id]?.buildId ?? null)
@@ -614,7 +627,6 @@ export const FrameView = memo(function FrameView({
   const outdated = useSyncExternalStore(subscribeMountSnapshots, () => mountPictureOutdated(frame.id))
   const marked = useSyncExternalStore(subscribeMountSnapshots, () => mountMissing(frame.id))
   const missing = mountUrl ? marked : null
-  useMountServerSnapshot(frame.id, snapshotUrl && !outdated ? null : mountUrl)
   /* a picture of the page once it is up, and again when it is let go (deselected, or out of Hand), so a culled frame
      shows the page as it was last seen */
   const mountReady = useStore((s) => s.mountFrames[frame.id]?.ready ?? false)
@@ -3366,7 +3378,10 @@ export const FrameView = memo(function FrameView({
             className="pointer-events-none absolute inset-0"
             style={{ zIndex: lifted ? SELECTION_CHROME_Z : undefined }}
           >
-            {mountUrl && soleSelected && !stream && <MountControlBar frameId={frame.id} />}
+            {comparing && <MountCompareOverlay frameId={frame.id} onClose={() => setCompareUrl(null)} />}
+            {mountUrl && soleSelected && !stream && (
+              <MountControlBar frameId={frame.id} comparing={comparing} onCompare={toggleCompare} />
+            )}
             {mountUrl && !hidden && <SameScreenOutline frameId={frame.id} />}
             {mountUrl && !hidden && !stream && <SameScreenChip frameId={frame.id} />}
             {/* the frame's selection ring (not over an agent's stream, which has
@@ -3393,7 +3408,7 @@ export const FrameView = memo(function FrameView({
               covers the surface, where the document starts, so a rect in
               design px lands on the element it measures */}
             <div data-element-furniture="" className="pointer-events-none absolute inset-0">
-              {mountUrl && <MountOverlay frameId={frame.id} />}
+              {mountUrl && !comparing && <MountOverlay frameId={frame.id} />}
               {frameCommentHover && (
                 <div
                   data-frame-comment-hover=""
@@ -3748,7 +3763,12 @@ export const FrameView = memo(function FrameView({
         </div>
       </ContextMenuTrigger>
       {menuTarget === 'frame' ? (
-        <FrameContextMenu frame={frame} at={menuAt} element={menuElement ?? undefined} />
+        <FrameContextMenu
+          frame={frame}
+          at={menuAt}
+          element={menuElement ?? undefined}
+          onCompare={mountUrl ? toggleCompare : undefined}
+        />
       ) : (menuProbe && menuProbe.html !== frame.html) ||
         (typeof menuTarget === 'object' && menuTarget.html !== frame.html) ? (
         <ContextMenuContent>

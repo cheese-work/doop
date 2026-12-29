@@ -1,3 +1,4 @@
+import { clientAssets } from './clientAssets.ts'
 import { orderedSend } from './orderedSend.ts'
 import { mountCanvasView, requestView, validView, viewCookie } from './canvasView.ts'
 import { composeBroker, wireComposeEditor, composePreviews } from './composeAgent.ts'
@@ -156,6 +157,7 @@ import { mountAgentApi } from './agentApi.ts'
 import { createImportedWebpageFrame } from './webpageImport.ts'
 import { RendererBusyError } from './renderBrowser.ts'
 import { MountNotRenderableError } from './mountRender.ts'
+import { compareMountShots, recordMountShot } from './mountShots.ts'
 import { getAsset, reconcileAssetRefs, beginTicketUpload, endTicketUpload, createAsset } from './assets.ts'
 import * as ingest from './ingest.ts'
 import { configurePins, loadPins } from './framePins.ts'
@@ -171,6 +173,7 @@ import { serveIcon } from './iconProxy.ts'
 import { servePhoto } from './photoProxy.ts'
 import * as storage from './storage.ts'
 import * as github from './github.ts'
+import { landStaticRepoScreen } from './githubRecon.ts'
 import * as githubApp from './githubApp.ts'
 import * as screenBuilds from './screenBuilds.ts'
 import { forgetGithubLogin, githubLoginToken, hasGithubLogin, saveGithubLogin } from './githubLogin.ts'
@@ -2542,7 +2545,7 @@ async function withConnectionLock<T>(connectionId: string, fn: () => Promise<T>)
 
 app.post('/api/canvases/:id/github/:connId/import', async (req, res) => {
   const c = requireDurableCanvas(req, res, req.params.id)
-  if (!c) return
+  if (!c || !checkRole(req, res, c, 'edit')) return
   // The pilot owns this user's routing. Reject before analysis, metering or
   // queueing instead of accepting cards that its canvas-only harness cannot run.
   if (geminiCloudWorkerFor(req.user!.id)) {
@@ -2565,11 +2568,31 @@ app.post('/api/canvases/:id/github/:connId/import', async (req, res) => {
     const { screens, rejected } = rawScreens.length
       ? github.matchSelection((await github.analyzeConnection(conn)).screens, rawScreens)
       : { screens: [], rejected: [] }
-    const input = { connectionId: conn.id, repo: conn.repo, screens, designSystem }
+    const staticScreens = screens.filter((screen) => screen.source === 'static')
+    const input = {
+      connectionId: conn.id,
+      repo: conn.repo,
+      screens: screens.filter((screen) => screen.source !== 'static'),
+      designSystem,
+    }
+    const frames: string[] = []
+    const failures: { route: string; error: string }[] = []
     /* plan → gate → queue runs one import at a time per connection, so two
        overlapping imports of the same screens cannot both pass the plan and
        both pay while only one queues */
     const outcome = await withConnectionLock(conn.id, async () => {
+      const actor = userActor(req)
+      for (const screen of staticScreens) {
+        try {
+          const frame = await landStaticRepoScreen(c.id, conn, screen, actor)
+          frames.push(frame.id)
+        } catch (e) {
+          failures.push({ route: screen.route, error: e instanceof Error ? e.message : 'import failed' })
+        }
+      }
+      if (frames.length) github.markSynced(conn.id)
+      if (staticScreens.length && !input.screens.length && !designSystem) return { cards: [] as string[] }
+
       const planned = actions.planRepoCards(c.id, input).length
       const waiting = actions
         .waitingOutsideCards(c.id, req.user!.id)
@@ -2598,14 +2621,18 @@ app.post('/api/canvases/:id/github/:connId/import', async (req, res) => {
       }
       return { limit: gate }
     })
-    if (outcome.limit)
+    if (outcome.limit && !staticScreens.length)
       return res
         .status(403)
         .json({ error: 'resident_limit', used: outcome.limit.used, limit: outcome.limit.limit, reason: 'repo-import' })
     res.json({
-      cards: outcome.cards,
+      cards: outcome.cards ?? [],
       rejected,
-      runner: await importRunner(req.user!.id, !!outcome.outside),
+      ...(staticScreens.length ? { frames, failures } : {}),
+      ...(outcome.limit ? { needsAgent: true } : {}),
+      ...(!outcome.limit && (!staticScreens.length || outcome.cards?.length || outcome.handedOver || outcome.outside)
+        ? { runner: await importRunner(req.user!.id, !!outcome.outside) }
+        : {}),
       ...(outcome.handedOver ? { handedOver: outcome.handedOver } : {}),
     })
   } catch (e) {
@@ -4115,6 +4142,25 @@ app.delete(
   }),
 )
 
+const PNG_MAGIC = Buffer.from('89504e470d0a1a0a', 'hex')
+app.post('/api/frames/:id/mount-shots', express.raw({ type: 'image/png', limit: '4mb' }), async (req, res) => {
+  const frame = requireFrame(req, res, req.params.id as string, 'edit')
+  if (!frame) return
+  const { mountUrl, buildId } = req.query
+  const png: unknown = req.body
+  if (!Buffer.isBuffer(png) || !png.subarray(0, 8).equals(PNG_MAGIC) || typeof mountUrl !== 'string')
+    return res.status(400).json({ error: 'send a PNG with its mountUrl' })
+  if (!(await recordMountShot(frame, mountUrl, typeof buildId === 'string' ? buildId : '', png)))
+    return res.status(409).json({ error: 'the frame no longer shows that mount or build' })
+  res.json({ ok: true })
+})
+
+app.get('/api/frames/:id/mount-shots', async (req, res) => {
+  const frame = requireFrame(req, res, req.params.id, 'view')
+  if (!frame) return
+  res.json(await compareMountShots(frame))
+})
+
 /* design history: the states a frame had before later edits replaced them,
    newest first and without HTML; one version in full; restore (same
    permission model as editing — anyone with access to the canvas) */
@@ -4785,6 +4831,7 @@ app.get('/sitemap.xml', (_req, res) => {
 /* production: serve the built client */
 if (env.isProduction) {
   const dist = path.join(process.cwd(), 'dist')
+  app.use('/assets', clientAssets(dist))
   app.use(express.static(dist))
   /* a missing bundle or source map is a 404, not the app shell: HTML served
      as a .js or .map breaks module loads and source map resolution */

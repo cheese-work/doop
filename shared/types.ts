@@ -120,6 +120,21 @@ export interface SnapshotFrame {
   htmlBytes: number
 }
 
+/** One side of a mounted screen's before/after: a PNG (base64) a browser drew of one build. */
+export interface MountShotSide {
+  png: string
+  takenAt: number
+  buildId: string
+}
+
+export interface MountComparison {
+  changed: boolean
+  change?: string
+  before: MountShotSide | null
+  after: MountShotSide | null
+  reason?: string
+}
+
 /** A named snapshot of a whole page. Every snapshot is pinned: nothing prunes
  *  it, whatever the 50-per-frame autosave history does. */
 export interface PageSnapshot {

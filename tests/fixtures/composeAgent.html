@@ -7,7 +7,8 @@
   <body>
     <div id="root"></div>
     <script type="module">
-      import { runComposeCommand, syncComposePreview } from '/src/lib/composeAgent.ts'
+      import { syncComposePreview } from '/src/lib/composeAgent.ts'
+      import { connect } from '/src/lib/ws.ts'
       import React from 'react'
       import { createRoot } from 'react-dom/client'
       import { FrameStack, useOffPageMounts } from '/src/components/Stage.tsx'
@@ -23,7 +24,54 @@
       import '/src/styles.css'
       let lastCulled = new Set()
       let forcedCulled = new Set()
-      window.composeTest = runComposeCommand
+      let roomSocket
+      const replies = new Map()
+      window.WebSocket = class {
+        static OPEN = 1
+        readyState = 0
+        constructor() {
+          roomSocket = this
+          setTimeout(() => {
+            this.readyState = 1
+            this.onopen?.()
+          })
+        }
+        send(data) {
+          const message = JSON.parse(data)
+          if (message.type === 'compose:reply') replies.get(message.requestId)(JSON.parse(message.payload))
+        }
+        close() {
+          this.readyState = 3
+        }
+      }
+      window.composeTest = (command) =>
+        new Promise((resolve, reject) => {
+          const requestId = crypto.randomUUID()
+          replies.set(requestId, (payload) => {
+            replies.delete(requestId)
+            if (payload.error) {
+              reject(new Error(payload.error))
+              return
+            }
+            if (payload.applied)
+              roomSocket.onmessage({
+                data: JSON.stringify({
+                  type: 'compose:sync',
+                  command: {
+                    ...command,
+                    replay: true,
+                    previewId: requestId,
+                    buildId: payload.buildId,
+                    replayBaseSha256: payload.replayBaseSha256,
+                  },
+                }),
+              })
+            resolve(payload)
+          })
+          roomSocket.onmessage({ data: JSON.stringify({ type: 'compose:request', requestId, command }) })
+        })
+      useStore.setState({ viewport: { x: 0, y: 0, zoom: 0.9 } })
+      connect('c')
       window.composeSync = syncComposePreview
       window.mountHarness = {
         unfocus: () => useStore.setState({ selectedId: null, selectedIds: [] }),
@@ -42,6 +90,10 @@
         },
         readBuild: () => [...mountBuildsRead.values()],
         ready: () => useStore.getState().mountFrames.f?.ready === true,
+        view: () => {
+          const { selectedIds, viewport } = useStore.getState()
+          return { selectedIds, zoom: viewport.zoom }
+        },
         focus: () => useStore.setState({ selectedId: 'f', selectedIds: ['f'] }),
         pan: (x) => useStore.getState().setViewport({ x, y: 0, zoom: 1 }),
         capture: () => captureMountSnapshot('f'),
@@ -49,13 +101,17 @@
         build: () => useStore.getState().mountFrames.f?.buildId ?? null,
         culled: () => [...lastCulled],
         seedMany: (frames) =>
-          useStore.getState().setCanvas({ id: 'c', name: 'Pictures', frames, createdAt: 0, updatedAt: 0 }),
+          useStore
+            .getState()
+            .setCanvas({ id: 'c', name: 'Pictures', role: 'edit', frames, createdAt: 0, updatedAt: 0 }),
         seed: (frame) =>
-          useStore.getState().setCanvas({ id: 'c', name: 'Pictures', frames: [frame], createdAt: 0, updatedAt: 0 }),
+          useStore
+            .getState()
+            .setCanvas({ id: 'c', name: 'Pictures', role: 'edit', frames: [frame], createdAt: 0, updatedAt: 0 }),
       }
       function Fixture() {
         const stage = React.useRef(null)
-        const automatic = useCulledFrames(stage)
+        const { culledFrames: automatic } = useCulledFrames(stage)
         const culled = new Set([...automatic, ...forcedCulled])
         lastCulled = culled
         const frames = usePageCanvas()?.frames ?? []
