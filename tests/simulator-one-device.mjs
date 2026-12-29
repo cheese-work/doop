@@ -18,7 +18,6 @@ if (nativeSafari) {
   const entry = Object.entries(runtimes).find(([, available]) => available.some((device) => device.udid === simulator))
   assert(entry, 'The requested Simulator is not available')
   console.log(entry[0], entry[1].find((device) => device.udid === simulator))
-  execFileSync('xcrun', ['simctl', 'bootstatus', simulator, '-b'], { timeout: 270_000, stdio: 'inherit' })
 }
 const email = 'safari-smoke@example.test'
 const password = 'local-safari-smoke-only'
@@ -160,7 +159,7 @@ try {
   const reporter = `http://127.0.0.1:${reportPort}`
   const upstreamPort = await listen(upstream)
   const port = 4317
-  const base = `http://localhost:${port}`
+  const base = `http://127.0.0.1:${port}`
   const appDist = join(data, 'dist')
   if (simulator) {
     await mkdir(appDist)
@@ -192,8 +191,9 @@ try {
   await until(
     'local Doop server',
     () => (app.exitCode === null ? api(base, '/healthz').catch(() => false) : Promise.reject(new Error('Doop exited'))),
-    45_000,
+    120_000,
   )
+  console.log('Host Doop server ready before Simulator boot')
   const signup = await api(base, '/api/auth/sign-up/email', { email, password, name: 'Safari Smoke' })
   const cookie = signup.headers
     .getSetCookie()
@@ -223,6 +223,10 @@ try {
   if (simulator) {
     const probeUrl = `${base}/c/${id}?simulatorProbe=start`
     if (nativeSafari) {
+      console.log('Seeded all eight frames, booting the Simulator')
+      execFileSync('xcrun', ['simctl', 'bootstatus', simulator, '-b'], { timeout: 270_000, stdio: 'inherit' })
+      await until('local Doop server after Simulator boot', () => api(base, '/healthz').catch(() => false), 120_000)
+      console.log('Host Doop server ready after Simulator boot, opening Safari')
       execFileSync('xcrun', ['simctl', 'openurl', simulator, probeUrl], { timeout: 45_000, stdio: 'inherit' })
     } else {
       browser = await playwright()
