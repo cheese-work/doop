@@ -134,32 +134,43 @@ export async function readMountSnapshot(
   options: ProbeOptions,
   mountUrl: string,
   maxBytes: number,
-): Promise<Buffer | null> {
-  if (!options.upstreamUrl || !isSafeMountPath(mountUrl)) return null
+): Promise<{ png: Buffer } | { failure: string }> {
+  if (!options.upstreamUrl || !isSafeMountPath(mountUrl)) return { failure: 'mount unavailable' }
   const target = parseStaticMountTarget(mountUrl)
-  if (!target) return null
-  const response = await (options.fetchImpl ?? fetch)(
-    mountFileUrl(options.upstreamUrl, target.dir, `snapshots/${target.key}.png`),
-    { headers: { Accept: 'image/png' }, redirect: 'manual', signal: AbortSignal.timeout(options.timeoutMs) },
-  )
-  const body = response.body
-  if (!body) return null
-  if (
-    response.status !== 200 ||
-    response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'image/png' ||
-    Number(response.headers.get('content-length')) > maxBytes
-  ) {
-    await body.cancel()
-    return null
+  if (!target) return { failure: 'screen path' }
+
+  const signal = AbortSignal.timeout(options.timeoutMs)
+  let step = 'fetch'
+  try {
+    const response = await (options.fetchImpl ?? fetch)(
+      mountFileUrl(options.upstreamUrl, target.dir, `snapshots/${target.key}.png`),
+      { headers: { Accept: 'image/png' }, redirect: 'manual', signal },
+    )
+    const { body } = response
+    let failure: string | undefined
+    if (response.status !== 200) failure = `HTTP status ${response.status}`
+    else if (response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'image/png')
+      failure = 'content type'
+    else if (Number(response.headers.get('content-length')) > maxBytes) failure = 'size limit'
+    if (failure) {
+      await body?.cancel().catch(() => {})
+      return { failure }
+    }
+    if (!body) return { failure: 'missing response body' }
+
+    step = 'response body'
+    const chunks: Uint8Array[] = []
+    let size = 0
+    for await (const chunk of body) {
+      size += chunk.byteLength
+      if (size > maxBytes) return { failure: 'size limit' }
+      chunks.push(chunk)
+    }
+    return { png: Buffer.concat(chunks, size) }
+  } catch {
+    // Fetch and stream errors can contain upstream URLs; report only the failed step.
+    return { failure: `${step} ${signal.aborted ? 'timeout' : 'failed'}` }
   }
-  const chunks: Uint8Array[] = []
-  let size = 0
-  for await (const chunk of body) {
-    size += chunk.byteLength
-    if (size > maxBytes) return null
-    chunks.push(chunk)
-  }
-  return Buffer.concat(chunks, size)
 }
 
 const LIST_LIMIT = 20

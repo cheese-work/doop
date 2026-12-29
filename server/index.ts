@@ -191,6 +191,7 @@ import { serveIcon } from './iconProxy.ts'
 import { servePhoto } from './photoProxy.ts'
 import * as storage from './storage.ts'
 import * as github from './github.ts'
+import { landStaticRepoScreen } from './githubRecon.ts'
 import * as githubApp from './githubApp.ts'
 import * as screenBuilds from './screenBuilds.ts'
 import { forgetGithubLogin, githubLoginToken, hasGithubLogin, saveGithubLogin } from './githubLogin.ts'
@@ -2900,7 +2901,7 @@ async function withConnectionLock<T>(connectionId: string, fn: () => Promise<T>)
 
 app.post('/api/canvases/:id/github/:connId/import', async (req, res) => {
   const c = await requireDurableCanvas(req, res, req.params.id)
-  if (!c) return
+  if (!c || !(await checkRole(req, res, c, 'edit'))) return
   // The pilot owns this user's routing. Reject before analysis, metering or
   // queueing instead of accepting cards that its canvas-only harness cannot run.
   if (geminiCloudWorkerFor(req.user!.id)) {
@@ -2923,11 +2924,31 @@ app.post('/api/canvases/:id/github/:connId/import', async (req, res) => {
     const { screens, rejected } = rawScreens.length
       ? github.matchSelection((await github.analyzeConnection(conn)).screens, rawScreens)
       : { screens: [], rejected: [] }
-    const input = { connectionId: conn.id, repo: conn.repo, screens, designSystem }
+    const staticScreens = screens.filter((screen) => screen.source === 'static')
+    const input = {
+      connectionId: conn.id,
+      repo: conn.repo,
+      screens: screens.filter((screen) => screen.source !== 'static'),
+      designSystem,
+    }
+    const frames: string[] = []
+    const failures: { route: string; error: string }[] = []
     /* plan → gate → queue runs one import at a time per connection, so two
        overlapping imports of the same screens cannot both pass the plan and
        both pay while only one queues */
     const outcome = await withConnectionLock(conn.id, async () => {
+      const actor = userActor(req)
+      for (const screen of staticScreens) {
+        try {
+          const frame = await landStaticRepoScreen(c.id, conn, screen, actor)
+          frames.push(frame.id)
+        } catch (e) {
+          failures.push({ route: screen.route, error: e instanceof Error ? e.message : 'import failed' })
+        }
+      }
+      if (frames.length) github.markSynced(conn.id)
+      if (staticScreens.length && !input.screens.length && !designSystem) return { cards: [] as string[] }
+
       const planned = (await actions.planRepoCards(c.id, input)).length
       const waiting = (await actions.waitingOutsideCards(c.id, req.user!.id)).some(
         (card) => card.payload?.connectionId === conn.id,
@@ -2956,14 +2977,18 @@ app.post('/api/canvases/:id/github/:connId/import', async (req, res) => {
       }
       return { limit: gate }
     })
-    if (outcome.limit)
+    if (outcome.limit && !staticScreens.length)
       return res
         .status(403)
         .json({ error: 'resident_limit', used: outcome.limit.used, limit: outcome.limit.limit, reason: 'repo-import' })
     res.json({
-      cards: outcome.cards,
+      cards: outcome.cards ?? [],
       rejected,
-      runner: await importRunner(req.user!.id, !!outcome.outside),
+      ...(staticScreens.length ? { frames, failures } : {}),
+      ...(outcome.limit ? { needsAgent: true } : {}),
+      ...(!outcome.limit && (!staticScreens.length || outcome.cards?.length || outcome.handedOver || outcome.outside)
+        ? { runner: await importRunner(req.user!.id, !!outcome.outside) }
+        : {}),
       ...(outcome.handedOver ? { handedOver: outcome.handedOver } : {}),
     })
   } catch (e) {

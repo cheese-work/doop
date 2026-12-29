@@ -163,6 +163,8 @@ describe('an HTML copy of a mounted screen', () => {
     expect(text).toContain(
       'No browser picture yet. Open /c/c as a signed-in editor, select this frame, and let it draw.',
     )
-    expect(text).not.toMatch(/Kotlin|commit|push|build|publish|Next step:/i)
+    const [guidance, diagnostic] = text.split(' Publish picture unavailable ')
+    expect(guidance).not.toMatch(/Kotlin|commit|push|build|publish|Next step:/i)
+    expect(diagnostic).toBe('(initial build metadata).')
   })
 })
