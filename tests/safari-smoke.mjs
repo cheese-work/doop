@@ -1,17 +1,18 @@
 /* global AbortSignal, Buffer, MutationObserver, URL, console, document, fetch, process, window */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtemp, readFile, rm, symlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { extname, join, resolve } from 'node:path'
 import JSZip from 'jszip'
 import sharp from 'sharp'
 import { mountMarkerHtml } from '../shared/mountApps.ts'
-import { checkComposePaint } from './safari-smoke-compose.mjs'
+import { capturePaintControl, checkComposePaint } from './safari-smoke-compose.mjs'
 import { playwright, safari, until } from './safari-smoke-driver.mjs'
 
 const nativeSafari = !process.env.DOOP_SMOKE_BROWSER
+const diagnosticsDir = process.env.DOOP_SMOKE_DIAGNOSTICS_DIR
 const email = 'safari-smoke@example.test'
 const password = 'local-safari-smoke-only'
 const fixture = await readFile(new URL('./fixtures/neutralMountPage.html', import.meta.url))
@@ -280,16 +281,38 @@ try {
     await browser.pointerClick(point.x, point.y)
   }
 
-  function checkCompose() {
-    return checkComposePaint({
-      browser,
-      canvasUrl: `${base}/c/${composeId}`,
-      composeFrameId,
-      composeAssets,
-      clickVisible,
-      displayPath: nativeSafari ? join(data, 'safari-display.png') : undefined,
-      diagnosticsDir: process.env.DOOP_SMOKE_DIAGNOSTICS_DIR,
-    })
+  async function checkCompose() {
+    const htmlControl = diagnosticsDir ? await browser.screenshot().catch(() => null) : null
+    try {
+      await checkComposePaint({
+        browser,
+        canvasUrl: `${base}/c/${composeId}`,
+        composeFrameId,
+        composeAssets,
+        clickVisible,
+        displayPath: nativeSafari ? join(data, 'safari-display.png') : undefined,
+        diagnosticsDir,
+      })
+    } catch (error) {
+      if (diagnosticsDir) {
+        await checkPaintControls(htmlControl).catch((controlError) => {
+          console.log(`Could not finish paint controls: ${controlError.message}`)
+        })
+      }
+      throw error
+    }
+  }
+
+  async function checkPaintControls(htmlControl) {
+    await mkdir(diagnosticsDir, { recursive: true })
+    if (htmlControl) await writeFile(join(diagnosticsDir, 'html-before-compose.png'), htmlControl)
+    await browser.open(`http://127.0.0.1:${upstreamPort}/apps/safari-compose/main/`)
+    await until('standalone Compose ready', () => browser.read(() => document.body.dataset.composeClicks === '0'))
+    await capturePaintControl(browser, diagnosticsDir, 'compose-standalone-before', [233, 167, 57])
+    const center = await browser.read(() => [Math.floor(window.innerWidth / 2), Math.floor(window.innerHeight / 2)])
+    await browser.pointerClick(...center)
+    await until('standalone Compose clicked', () => browser.read(() => document.body.dataset.composeClicks === '1'))
+    await capturePaintControl(browser, diagnosticsDir, 'compose-standalone-after', [83, 189, 154])
   }
 
   async function selectSampleTitle() {

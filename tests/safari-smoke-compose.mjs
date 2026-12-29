@@ -26,6 +26,28 @@ function matches(pixel, expected, tolerance) {
   return pixel && expected.every((channel, index) => Math.abs(channel - pixel[index]) <= tolerance)
 }
 
+export async function capturePaintControl(browser, directory, name, expected) {
+  const size = await browser.read(() => ({
+    width: window.innerWidth,
+    height: window.innerHeight,
+  }))
+  let screenshot
+  let pixel
+  await until(
+    name,
+    async () => {
+      screenshot = await browser.screenshot()
+      pixel = await pixelAt(screenshot, size.width / 2, size.height / 2, size.width, size.height)
+      return matches(pixel, expected, 4)
+    },
+    5_000,
+  ).catch((error) => {
+    if (!screenshot) throw error
+  })
+  await writeFile(join(directory, `${name}.png`), screenshot)
+  console.log(`Paint control ${name}: ${JSON.stringify({ pixel, expected })}`)
+}
+
 export async function checkComposePaint({
   browser,
   canvasUrl,
