@@ -1,7 +1,7 @@
 /* global AbortSignal, Buffer, MutationObserver, URL, console, document, fetch, process, window */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { mkdtemp, readFile, rm, symlink } from 'node:fs/promises'
+import { execFileSync, spawn } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -28,12 +28,12 @@ async function until(description, check, timeout = 15_000) {
 
 async function safari() {
   const driverAddress = 'http://localhost:4444'
-  async function command(path, body, method = body ? 'POST' : 'GET', timeout = 25_000) {
+  async function command(path, body, method = body ? 'POST' : 'GET') {
     const response = await fetch(driverAddress + path, {
       method,
       headers: { 'Content-Type': 'application/json' },
       ...(body ? { body: JSON.stringify(body) } : {}),
-      signal: AbortSignal.timeout(timeout),
+      signal: AbortSignal.timeout(25_000),
     })
     const { value } = await response.json()
     if (!response.ok) throw new Error(`${path}: ${value.message}`)
@@ -45,15 +45,10 @@ async function safari() {
       () => false,
     ),
   )
-  const platform = simulator ? { platformName: 'ios', 'safari:useSimulator': true, 'safari:deviceUDID': simulator } : {}
-  const { sessionId, capabilities } = await command(
-    '/session',
-    { capabilities: { alwaysMatch: { browserName: 'safari', ...platform } } },
-    'POST',
-    simulator ? 120_000 : 25_000,
-  )
+  const { sessionId, capabilities } = await command('/session', {
+    capabilities: { alwaysMatch: { browserName: 'safari' } },
+  })
   assert.equal(capabilities.browserName.toLowerCase(), 'safari')
-  if (simulator) assert.equal(capabilities.platformName.toLowerCase(), 'ios')
   console.log(`SafariDriver browser: ${capabilities.browserVersion} (${capabilities.platformName})`)
   const session = (path, body, method) => command('/session/' + sessionId + path, body, method)
   const elementKey = 'element-6066-11e4-a52e-4f735466cecf'
@@ -128,13 +123,83 @@ async function api(base, route, data, cookie = '') {
   return response
 }
 
-const data = await mkdtemp(join(tmpdir(), 'doop-safari-'))
-const upstream = createServer((request, response) => {
-  if (request.url?.startsWith('/apps/safari-smoke/main/?')) {
-    response.writeHead(200, { 'Content-Type': 'text/html' }).end(fixture)
-  } else {
-    response.writeHead(404).end()
+// A Simulator can load a real Safari page without its remote inspector.
+// The probe runs only in the temporary build served by the local test app.
+async function runMobileProbe(email, password) {
+  const pause = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms))
+  async function waitFor(check) {
+    for (let i = 0; i < 120; i++) {
+      const value = check()
+      if (value) return value
+      await pause(250)
+    }
+    throw new Error('Expected canvas control or frame count did not appear')
   }
+  async function report(value) {
+    const data = encodeURIComponent(JSON.stringify(value))
+    await fetch(`/api/mounts/apps/safari-smoke/main/?report=${data}&time=${Date.now()}`)
+  }
+  const url = new URL(window.location.href)
+  const phase = url.searchParams.get('simulatorProbe')
+  if (!phase) return
+  try {
+    if (phase === 'start') {
+      const session = await fetch('/api/auth/sign-in/email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      })
+      if (!session.ok) throw new Error(`Test sign-in returned HTTP ${session.status}`)
+      url.searchParams.set('simulatorProbe', 'canvas')
+      window.location.replace(url)
+      return
+    }
+    await waitFor(() => document.querySelector('[data-frame-title]'))
+    await report({ started: true })
+    const zoom = await waitFor(() => document.querySelector('button[aria-label="Zoom level"]'))
+    zoom.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    const fit = await waitFor(() =>
+      [...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes('Zoom to fit')),
+    )
+    fit.click()
+    const count = () => document.querySelectorAll('[data-frame-title]').length
+    await waitFor(() => count() === 8)
+    let maxLive = 0
+    let maxPainted = 0
+    for (let second = 0; second <= 20; second++) {
+      const mounts = [...document.querySelectorAll('iframe[data-mount-frame]')]
+      if (count() !== 8) throw new Error('Canvas lost a frame')
+      maxLive = Math.max(maxLive, mounts.length)
+      maxPainted = Math.max(maxPainted, mounts.filter((frame) => frame.contentWindow?.booted).length)
+      if (second < 20) await pause(1_000)
+    }
+    await report({
+      maxLive,
+      maxPainted,
+      userAgent: window.navigator.userAgent,
+      touchPoints: window.navigator.maxTouchPoints,
+      width: window.innerWidth,
+      height: window.innerHeight,
+    })
+  } catch (error) {
+    await report({ error: String(error) })
+  }
+}
+
+const data = await mkdtemp(join(tmpdir(), 'doop-safari-'))
+let starts = 0
+let mobileResult
+const upstream = createServer((request, response) => {
+  const url = new URL(request.url, 'http://localhost')
+  if (url.pathname !== '/apps/safari-smoke/main/') return response.writeHead(404).end()
+  const report = url.searchParams.get('report')
+  if (simulator && report) {
+    const result = JSON.parse(report)
+    if (result.started) starts++
+    else mobileResult = result
+    return response.writeHead(204, { 'Cache-Control': 'no-store' }).end()
+  }
+  response.writeHead(200, { 'Content-Type': 'text/html' }).end(fixture)
 })
 let app
 let browser
@@ -142,7 +207,18 @@ try {
   const upstreamPort = await listen(upstream)
   const port = 4317
   const base = `http://localhost:${port}`
-  await symlink(resolve('dist'), join(data, 'dist'), 'dir')
+  const appDist = join(data, 'dist')
+  if (simulator) {
+    await mkdir(appDist)
+    for (const entry of await readdir('dist', { withFileTypes: true })) {
+      if (entry.name !== 'index.html') {
+        await symlink(resolve('dist', entry.name), join(appDist, entry.name), entry.isDirectory() ? 'dir' : 'file')
+      }
+    }
+    const index = await readFile('dist/index.html', 'utf8')
+    const probe = `<script type="module">(${runMobileProbe.toString()})(${JSON.stringify(email)},${JSON.stringify(password)})</script>`
+    await writeFile(join(appDist, 'index.html'), index.replace('</body>', `${probe}</body>`))
+  } else await symlink(resolve('dist'), appDist, 'dir')
   app = spawn(process.execPath, [resolve('server/index.ts')], {
     cwd: data,
     env: {
@@ -159,8 +235,10 @@ try {
     },
     stdio: 'inherit',
   })
-  await until('local Doop server', () =>
-    app.exitCode === null ? api(base, '/healthz').catch(() => false) : Promise.reject(new Error('Doop exited')),
+  await until(
+    'local Doop server',
+    () => (app.exitCode === null ? api(base, '/healthz').catch(() => false) : Promise.reject(new Error('Doop exited'))),
+    45_000,
   )
   const signup = await api(base, '/api/auth/sign-up/email', { email, password, name: 'Safari Smoke' })
   const cookie = signup.headers
@@ -188,70 +266,47 @@ try {
     frameIds.push((await response.json()).id)
   }
 
-  browser = nativeSafari ? await safari() : await playwright()
-  await browser.open(`${base}/c/${id}`)
-  const emailField = 'input[autocomplete="email"]'
-  const passwordField = 'input[autocomplete="current-password"]'
-  await browser.type(emailField, email)
-  await browser.type(passwordField, password)
-  assert(
-    await browser.read(
-      (emailField, passwordField, email, password) =>
-        document.querySelector(emailField)?.value === email &&
-        document.querySelector(passwordField)?.value === password,
-      emailField,
-      passwordField,
-      email,
-      password,
-    ),
-    'Sign-in form values changed before submit',
-  )
-  await browser.click('button[type="submit"]')
-  await until('mounted frame on the signed-in canvas', () =>
-    browser.read(() => document.querySelector('[data-frame-title]')?.textContent?.includes('Sample mount')),
-  )
-  console.log('PASS: email sign-in and private canvas open')
-
   if (simulator) {
-    await browser.click('button[aria-label="Zoom level"]')
-    await until('Zoom to fit', () =>
-      browser.read(() => {
-        const items = [...document.querySelectorAll('[role="menuitem"]')]
-        const fit = items.find((item) => item.textContent.includes('Zoom to fit'))
-        if (!fit) return false
-        fit.dataset.safariSmokeFit = ''
-        return true
-      }),
-    )
-    await browser.click('[data-safari-smoke-fit]')
-    await until('eight mounted frames in view', () =>
-      browser.read(() => document.querySelectorAll('[data-frame-title]').length === 8),
-    )
-    await browser.read(() => {
-      window.safariSmokeDocument = true
-    })
-    let maxLive = 0
-    let maxPainted = 0
-    for (let second = 0; second <= 20; second++) {
-      const sample = await browser.read(() => {
-        const mounts = [...document.querySelectorAll('iframe[data-mount-frame]')]
-        return {
-          sameDocument: window.safariSmokeDocument,
-          frames: document.querySelectorAll('[data-frame-title]').length,
-          live: mounts.length,
-          painted: mounts.filter((frame) => frame.contentWindow?.booted).length,
-        }
-      })
-      assert(sample.sameDocument && sample.frames === 8, 'Canvas reloaded or lost a frame')
-      maxLive = Math.max(maxLive, sample.live)
-      maxPainted = Math.max(maxPainted, sample.painted)
-      if (second < 20) await delay(1_000)
+    const probeUrl = `${base}/c/${id}?simulatorProbe=start`
+    if (nativeSafari) {
+      execFileSync('xcrun', ['simctl', 'openurl', simulator, probeUrl], { timeout: 45_000, stdio: 'inherit' })
+    } else {
+      browser = await playwright()
+      await browser.open(probeUrl)
     }
-    assert(maxPainted > 0, 'None of the eight mount fixtures painted')
-    console.log(
-      `PASS: eight mount fixtures for 20 seconds on iOS Simulator (max live ${maxLive}, painted ${maxPainted})`,
+    const result = await until('mobile page probe', () => mobileResult, 105_000)
+    assert(!result.error, result.error)
+    assert.equal(starts, 1, 'Mobile canvas reloaded')
+    assert(result.maxPainted > 0, 'None of the eight mount fixtures painted')
+    if (nativeSafari) assert(result.touchPoints > 0 && result.userAgent.includes('Safari'), 'Expected mobile Safari')
+    console.log(`PASS: eight mount fixtures for 20 seconds: ${JSON.stringify(result)}`)
+  } else await checkDesktop()
+
+  async function checkDesktop() {
+    browser = nativeSafari ? await safari() : await playwright()
+    await browser.open(`${base}/c/${id}`)
+    const emailField = 'input[autocomplete="email"]'
+    const passwordField = 'input[autocomplete="current-password"]'
+    await browser.type(emailField, email)
+    await browser.type(passwordField, password)
+    assert(
+      await browser.read(
+        (emailField, passwordField, email, password) =>
+          document.querySelector(emailField)?.value === email &&
+          document.querySelector(passwordField)?.value === password,
+        emailField,
+        passwordField,
+        email,
+        password,
+      ),
+      'Sign-in form values changed before submit',
     )
-  } else {
+    await browser.click('button[type="submit"]')
+    await until('mounted frame on the signed-in canvas', () =>
+      browser.read(() => document.querySelector('[data-frame-title]')?.textContent?.includes('Sample mount')),
+    )
+    console.log('PASS: email sign-in and private canvas open')
+
     await browser.click('[data-frame-title]')
     await checkMountExport()
   }

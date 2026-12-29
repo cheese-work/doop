@@ -15,6 +15,10 @@ on:
       - 'src/lib/**/*mount*'
       - 'src/lib/**/*Mount*'
       - 'src/lib/**/*Export*'
+      - 'src/lib/**/*export*'
+      - 'src/lib/frameRaster.ts'
+      - 'server/**/*Export*'
+      - 'shared/exportScale.ts'
       - 'src/lib/layoutZoom.ts'
       - 'src/lib/frameCulling.ts'
       - 'src/lib/imageEncode.ts'
@@ -53,7 +57,9 @@ jobs:
               [.devices | to_entries | reverse[] | select(.key | contains("SimRuntime.iOS-")) |
                 .value[] | select(.name | startswith($device)) | .udid][0] // empty')
             test -n "$udid"
-            echo "Testing $device Simulator ($udid)"
+            xcrun simctl list devices available | grep -F "$udid"
+            xcrun simctl bootstatus "$udid" -b
             DOOP_SMOKE_SIMULATOR="$udid" node tests/safari-smoke.mjs || status=$?
+            xcrun simctl shutdown "$udid"
           done
           exit "$status"
