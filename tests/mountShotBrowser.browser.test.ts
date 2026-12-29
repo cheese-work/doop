@@ -162,12 +162,16 @@ describe.skipIf(!findBrowserPath())('RC-715 in-frame comparison', () => {
   it('uses both pictures at intrinsic size at the same top-left origin', async () => {
     const page = await pages.open()
     await compare(page)
-    await page.waitForFunction(() =>
-      [...document.querySelectorAll('img[alt="Before"], img[alt="After"]')].every(
-        (img) => (img as HTMLImageElement).naturalWidth,
-      ),
+    const images = `${overlay} img`
+    await page.waitForFunction(
+      (selector) => {
+        const imgs = document.querySelectorAll<HTMLImageElement>(selector)
+        return imgs.length === 2 && Array.from(imgs).every((img) => img.naturalWidth > 0)
+      },
+      {},
+      images,
     )
-    const layers = await page.$$eval(`${overlay} img`, (imgs) =>
+    const layers = await page.$$eval(images, (imgs) =>
       imgs.map((img) => {
         const r = img.getBoundingClientRect()
         const { objectFit, objectPosition } = getComputedStyle(img)
