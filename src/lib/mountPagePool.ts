@@ -14,6 +14,8 @@ export function mountPageKey(src: string): string | null {
   return u.toString()
 }
 
+const PARKED_PAGE_MS = 2000
+let parkTimer = 0
 const parked: { key: string; el: HTMLIFrameElement; release: (el: HTMLIFrameElement) => void }[] = []
 let lot: HTMLDivElement | null = null
 /** meta.json URL → the build last read there: a page booted after that read runs it or a newer one. */
@@ -50,6 +52,8 @@ export function parkMountPage(el: HTMLIFrameElement, release: (el: HTMLIFrameEle
   }
   ;(lot as Movable).moveBefore(el, null)
   parked.push({ key, el, release })
+  window.clearTimeout(parkTimer)
+  parkTimer = window.setTimeout(dropParkedMountPages, PARKED_PAGE_MS)
   return true
 }
 
@@ -58,12 +62,14 @@ export function takeMountPage(src: string, host: Element): HTMLIFrameElement | n
   const i = key ? parked.findIndex((p) => p.key === key) : -1
   if (i < 0) return null
   const [{ el }] = parked.splice(i, 1) as [(typeof parked)[number]]
+  if (!parked.length) window.clearTimeout(parkTimer)
   ;(host as Movable).moveBefore(el, null)
   return el
 }
 
 /** Let kept pages go, oldest first, until at most `keep` are left: a kept page holds a live context like a shown one. */
 export function dropParkedMountPages(keep = 0): void {
+  if (!keep) window.clearTimeout(parkTimer)
   while (parked.length > keep) {
     const { el, release } = parked.shift()!
     release(el)

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
+import sharp from 'sharp'
 import { pagePerTest, fixtureUrl } from './browser'
 import { findBrowserPath } from '../server/screenshot'
 import { mountMarkerHtml } from '../shared/mountApps'
@@ -7,23 +8,33 @@ import type { ComposeCommand } from '../shared/composeAgent'
 
 describe.skipIf(!findBrowserPath())('agent Compose transport in Chromium', () => {
   const pages = pagePerTest()
-  it('reads a mounted source and PNG, applies a change and undoes it through the isolated iframe', async () => {
+  it('wakes an unselected saved picture at 90% via WebSocket and reads, edits and undoes the source', async () => {
     const page = await pages.open()
     const html = readFileSync('tests/fixtures/neutralMountPage.html', 'utf8').replace(
       "type: 'mount:source',",
       "type: 'mount:source', reqId: m.reqId,",
     )
+    const saved = await sharp({ create: { width: 390, height: 844, channels: 4, background: 'blue' } })
+      .png()
+      .toBuffer()
+    let lateMetadata = false
     await page.setRequestInterception(true)
     page.on('request', async (request) => {
       const path = new URL(request.url()).pathname
       if (path === '/api/mount-origin')
         return request.respond({ status: 200, contentType: 'application/json', body: '{"origin":null}' })
-      if (path.startsWith('/api/mounts/apps/compose/main/'))
+      if (path.startsWith('/api/mounts/apps/compose/main/')) {
+        if (lateMetadata && path.endsWith('meta.json'))
+          await page.waitForFunction(() =>
+            (window as unknown as { mountHarness: { ready: () => boolean } }).mountHarness.ready(),
+          )
         await request.respond({
           status: 200,
           contentType: path.endsWith('meta.json') ? 'application/json' : 'text/html',
           body: path.endsWith('meta.json') ? JSON.stringify({ buildId: 'b1' }) : html,
         })
+      } else if (path.endsWith('/mount-picture') && request.method() === 'GET')
+        await request.respond({ status: 200, contentType: 'image/png', body: saved })
       else if (path.endsWith('/mount-picture')) await request.respond({ status: 404 })
       else await request.continue()
     })
@@ -46,10 +57,11 @@ describe.skipIf(!findBrowserPath())('agent Compose transport in Chromium', () =>
         updatedBy: 'u',
       })
     }, mountMarkerHtml(url))
-    await page.waitForSelector('[data-testid="neutral-extension-mount"]')
-    await page.waitForFunction(() =>
-      (window as unknown as { mountHarness: { ready: () => boolean } }).mountHarness.ready(),
-    )
+    await page.waitForFunction(() => [...document.images].some((img) => img.naturalWidth === 390))
+    expect(await page.$('[data-testid="neutral-extension-mount"]')).toBeNull()
+    const view = () =>
+      page.evaluate(() => (window as unknown as { mountHarness: { view: () => unknown } }).mountHarness.view())
+    expect(await view()).toEqual({ selectedIds: [], zoom: 0.9 })
     const run = (command: ComposeCommand) =>
       page.evaluate(async (command) => {
         const result = await (
@@ -64,6 +76,10 @@ describe.skipIf(!findBrowserPath())('agent Compose transport in Chromium', () =>
       }, command)
     const before = await run({ frameId: 'f', url })
     expect(Buffer.from(before.png, 'base64').subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
+    expect(await view()).toEqual({ selectedIds: [], zoom: 0.9 })
+    await page.waitForFunction(() => !document.querySelector('[data-testid="neutral-extension-mount"]'))
+    await expect(run({ frameId: 'f', url: url.replace('Home', 'Other') })).rejects.toThrow('Open the page')
+    expect(await page.$('[data-testid="neutral-extension-mount"]')).toBeNull()
     const after = await run({
       frameId: 'f',
       url,
@@ -72,6 +88,11 @@ describe.skipIf(!findBrowserPath())('agent Compose transport in Chromium', () =>
       baseSha256: before.source.sha256,
     })
     expect(after.source.content).toBe(before.source.content + 'new')
+    await page.waitForFunction(
+      () =>
+        !document.querySelector('[data-testid="neutral-extension-mount"]') &&
+        [...document.images].some((img) => img.src.startsWith('blob:') && img.naturalWidth === 1),
+    )
     const undone = await run({
       frameId: 'f',
       url,
@@ -122,6 +143,7 @@ describe.skipIf(!findBrowserPath())('agent Compose transport in Chromium', () =>
     }
     expect(checkpoint.replayBaseSha256).toBe(before.source.sha256)
     // Reload the whole viewer: init delivers all accepted commands to a fresh module cache.
+    lateMetadata = true
     await page.reload()
     await page.waitForFunction(() => 'mountHarness' in window)
     await sync([checkpoint]) // only the post-eviction command is retained; received before the frame exists, like init before mount readiness
@@ -140,14 +162,8 @@ describe.skipIf(!findBrowserPath())('agent Compose transport in Chromium', () =>
         updatedBy: 'u',
       })
     }, mountMarkerHtml(url))
-    await page.waitForFunction(() =>
-      (
-        window as unknown as {
-          mountHarness: { ready: () => boolean }
-        }
-      ).mountHarness.ready(),
-    )
-    await sync([checkpoint]) // drain the queued readiness replay
+    await page.waitForFunction(() => [...document.images].some((img) => img.naturalWidth === 390))
+    expect(await page.$('[data-testid="neutral-extension-mount"]')).toBeNull()
     expect((await run({ frameId: 'f', url })).source.content).toBe(afterEviction.content)
   })
 })

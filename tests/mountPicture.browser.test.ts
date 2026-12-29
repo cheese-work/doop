@@ -9,6 +9,89 @@ const mountOrigin = { status: 200, contentType: 'application/json', body: '{"ori
 
 describe.skipIf(!findBrowserPath())('durable mount picture', () => {
   const pages = pagePerTest()
+  it.each([false, true])(
+    'shows stale pictures, refreshes them, and rejects a late stale response (late=%s)',
+    async (late) => {
+      const page = await pages.open()
+      const png = await sharp({ create: { width: 8, height: 8, channels: 4, background: 'red' } })
+        .png()
+        .toBuffer()
+      let release: (() => void) | undefined
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      await page.setRequestInterception(true)
+      page.on('request', async (r) => {
+        const p = new URL(r.url()).pathname
+        if (p.endsWith('/mount-picture')) {
+          if (r.method() === 'POST') {
+            await r.respond({ status: 200, body: '{}' })
+            return
+          }
+          if (late) await gate
+          await r.respond({
+            status: 200,
+            contentType: 'image/png',
+            headers: { 'X-Doop-Picture-Stale': '1' },
+            body: png,
+          })
+        } else if (p.startsWith('/api/mounts/apps/stale/main/')) {
+          const meta = p.endsWith('meta.json')
+          if (!meta) await new Promise((resolve) => setTimeout(resolve, 300))
+          await r.respond({
+            status: 200,
+            contentType: meta ? 'application/json' : 'text/html',
+            body: meta
+              ? JSON.stringify({ buildId: 'b2' })
+              : readFileSync('tests/fixtures/neutralMountPage.html', 'utf8'),
+          })
+        } else await r.continue()
+      })
+      await page.goto(fixtureUrl('mountPicture.html'))
+      await page.waitForFunction(() => 'mountHarness' in window)
+      await page.evaluate(
+        (html) => {
+          const h = (window as unknown as { mountHarness: { seed(f: unknown): void; focus(): void } }).mountHarness
+          h.seed({
+            id: 'f',
+            canvasId: 'c',
+            name: 'Sample',
+            x: 0,
+            y: 0,
+            width: 390,
+            height: 844,
+            html,
+            createdAt: 0,
+            updatedAt: 0,
+            updatedBy: 'u',
+          })
+          if (html.includes('late=1')) h.focus()
+        },
+        mountMarkerHtml('/api/mounts/apps/stale/main/?screen=Home' + (late ? '&late=1' : '')),
+      )
+      const staleBadge = '[data-mount-preview-word]'
+      if (!late)
+        await page.waitForFunction(
+          (selector) => document.querySelector(selector)?.textContent === 'Stale',
+          {},
+          staleBadge,
+        )
+      await page.waitForSelector('iframe[data-mount-frame="f"]')
+      if (late) {
+        await page.waitForSelector('[data-testid="mount-snapshot"]')
+        release!()
+      }
+      await page.waitForFunction(
+        (selector) =>
+          !!document.querySelector('[data-testid="mount-snapshot"]') &&
+          document.querySelector('output')?.textContent === '1/1 previews available.' &&
+          document.querySelector(selector)?.textContent !== 'Stale',
+        {},
+        staleBadge,
+      )
+    },
+  )
+
   it('uploads the first ready capture with the meta baseline from an empty store', async () => {
     const page = await pages.open()
     const uploads: { buildId: string; png: string }[] = []

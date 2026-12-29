@@ -49,6 +49,7 @@ import { rosterFor, teamOfCanvas } from './customAgents.ts'
 import { canvasPages, defaultWritePageId, framePageId, pageFrames } from '../shared/pages.ts'
 import { conflicts, defaultSpot, freeSpot, visibleBox } from './frameLayout.ts'
 import { normalizeRotation } from '../shared/frameRotation.ts'
+import { detectMountUrl } from '../shared/mountApps.ts'
 import { SnapshotError, capturePage, compareFrames, sameState, signature, stateOf } from './pageSnapshots.ts'
 import {
   FRAME_COMMENT_SELECTOR,
@@ -4028,8 +4029,8 @@ export const archiveFrames = logsRefusal(archiveFramesWrite, 2)
 /** Remove a canvas with everything attached to it; viewers are told to leave. */
 export const deleteCanvas = atomic(function deleteCanvas(canvasId: string, actor: Actor): boolean {
   const c = store.deleteCanvas(writeContextFor(actor), canvasId)
-  forgetLibrary(canvasId)
   if (!c) return false
+  forgetLibrary(canvasId)
   for (const f of c.frames) {
     afterCommit(() => thumbs.purge(f.id))
     dropKey(bursts, f.id)
@@ -4902,10 +4903,12 @@ export async function comparePageSnapshots(canvasId: string, snapshotId: string,
   const other = b
     ? b.frames
     : capturePage(pageOf(canvasId, a.pageId).canvas, store.listTrash(canvasId).frames, a.pageId).frames
+  const mounts = a.frames.filter((f) => detectMountUrl(store.getFrame(f.frameId)?.html)).map((f) => f.frameId)
   return {
     snapshot: { id: a.id, name: a.name },
     other: b ? { id: b.id, name: b.name } : 'live page',
     ...compareFrames(a.frames, other),
+    ...(mounts.length && { mountScreensNotCompared: mounts }),
   }
 }
 

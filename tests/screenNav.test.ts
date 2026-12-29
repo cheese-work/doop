@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { screenStacks } from '../shared/screenNav'
+import { screenBranches, screenStacks } from '../shared/screenNav'
 import type { Frame } from '../shared/types'
 
 function screen(id: string, name: string, navigation?: object): Frame {
@@ -65,5 +65,30 @@ describe('screen stacks', () => {
         { ...frame, html: '<script data-doop-nav>null</script>' },
       ]),
     ).toEqual([])
+  })
+
+  it('keeps only available branches and sizes the Failed target to its card', () => {
+    const group = 'Generating and My Space'
+    const fail = screen('failed', 'failed · My Space, failed item', {
+      group,
+      links: [{ to: 'detail', label: 'Tap Failed' }, { to: 'detail', label: 'Tap Failed' }, { to: 'deleted' }],
+    })
+    const detail = screen('detail', 'Generation failed', { group })
+    expect(screenBranches(fail, [fail, detail]).map(({ name, area }) => ({ name, area }))).toEqual([
+      { name: 'Tap Failed', area: [15, 153, 193, 390] },
+    ])
+    const creatives = screen('empty', 'M02 · My Space, creatives', {
+      group,
+      links: [
+        { to: 'detail', label: 'Tap the item' },
+        { to: 'detail', label: 'Open the image' },
+      ],
+    })
+    const disabled = screen('multi', 'F-multi · Face swap, two faces', {
+      group: 'Browse and create',
+      links: [{ to: 'detail', label: 'Tap Generate' }],
+    })
+    expect(screenBranches(creatives, [detail])).toEqual([])
+    expect(screenBranches(disabled, [detail])).toEqual([])
   })
 })

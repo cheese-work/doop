@@ -30,7 +30,7 @@ function readTable(html: string) {
     const table: unknown = JSON.parse(TABLE.exec(html)?.[1] ?? 'null')
     if (!isObject(table)) return null
     const links = [...list(table.links), ...list(table.choices).flatMap((choice) => list(choice.options))]
-    return { group: text(table.group), screen: text(table.screen), targets: links.flatMap(({ to }) => text(to) ?? []) }
+    return { group: text(table.group), screen: text(table.screen), links }
   } catch {
     return null
   }
@@ -38,6 +38,65 @@ function readTable(html: string) {
 
 export function variantName({ name }: Pick<Frame, 'name'>): string {
   return name.includes(' · ') ? name.slice(name.indexOf(' · ') + 3) : name
+}
+
+type TapArea = readonly [left: number, top: number, right: number, bottom: number]
+
+// RC-667 r7 control bounds on the approved 393 × 852 captures, keyed by screen and action.
+const controls: Record<string, ReadonlyArray<readonly [RegExp, TapArea]>> = {
+  H01: [
+    [/template card/i, [224, 640, 365, 699]],
+    [/centre \+/i, [157, 702, 221, 766]],
+  ],
+  F01: [
+    [/upload your photo/i, [199, 98, 365, 315]],
+    [/see all/i, [306, 330, 366, 356]],
+  ],
+  F02: [[/pick this face/i, [12, 742, 365, 808]]],
+  F03: [[/^generate · enough/i, [12, 722, 365, 774]]],
+  I02: [[/^tap generate/i, [12, 722, 365, 774]]],
+  G04b: [[/view on the banner/i, [306, 645, 365, 682]]],
+  G05: [[/^tap view$/i, [306, 645, 365, 692]]],
+  G03: [[/view in my space/i, [12, 722, 365, 774]]],
+  G04: [
+    [/view in my space/i, [12, 722, 365, 774]],
+    [/job keeps running/i, [337, 53, 366, 83]],
+  ],
+  done: [[/tap the item/i, [15, 153, 193, 390]]],
+  failed: [[/^tap failed$/i, [15, 153, 193, 390]]],
+  P02: [[/^choose other$/i, [12, 590, 365, 630]]],
+}
+
+export function screenBranches(frame: Frame, frames: readonly Frame[]) {
+  const table = readTable(frame.html)
+  if (!table) return []
+  const code = frame.name.split(' · ')[0]!
+  const legacy = !!table.group && sections.has(table.group)
+  const seen = new Set<string>()
+  return table.links.flatMap(({ to, label, enabled }) => {
+    const target = frames.find((candidate) => candidate.id === to && candidate.id !== frame.id && !candidate.hidden)
+    if (!target || enabled === false) return []
+    const action = text(label) ?? variantName(target)
+    if (table.links.some((link) => link.to === to && text(link.label)?.startsWith(`${action} · `))) return []
+    if (
+      legacy &&
+      ((['F-multi', 'F01c'].includes(code) && /generate/i.test(action)) ||
+        (/^my space, creatives$/i.test(variantName(frame)) && /tap the item|open the image/i.test(action)))
+    )
+      return []
+    const name = legacy && code === 'F03' ? generateLabel(action) : action
+    const key = `${target.id}:${name}`
+    if (seen.has(key)) return []
+    seen.add(key)
+    const area = legacy ? controls[code]?.find(([pattern]) => pattern.test(name))?.[1] : undefined
+    return [{ key, target, name, area }]
+  })
+}
+
+function generateLabel(label: string) {
+  return label
+    .replace(/^Yes · Generating video$/, 'Generate · enough credits')
+    .replace(/^No · Not enough credits$/, 'Generate · not enough credits')
 }
 
 type Variant = { frame: Frame; targets: string[] }
@@ -53,7 +112,7 @@ export function screenStacks(frames: readonly Frame[]): ScreenStack[] {
     const legacy = table.group && sections.has(table.group) ? screenByCode.get(frame.name.split(' · ')[0]!) : undefined
     const name = table.screen ?? legacy ?? variantName(frame)
     const stack = stacks.get(name) ?? { name, variants: [], destinations: new Set<string>() }
-    stack.variants.push({ frame, targets: table.targets })
+    stack.variants.push({ frame, targets: table.links.flatMap(({ to }) => text(to) ?? []) })
     stacks.set(name, stack)
     byFrame.set(frame.id, name)
   }

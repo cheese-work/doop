@@ -42,7 +42,7 @@ export const preview = {
   frameFailed: 'Preview failed to load',
   frameFailedHint: 'Nothing arrived from the screen in {seconds} s.',
   finalUrlHint: 'If this link redirects, use the final URL.',
-  frameRetry: 'Retry',
+  frameRetry: 'Retry preview',
   signInToSee: 'Sign in to see this preview',
   loadingLayers: 'Loading layers…',
   notPublished: 'Preview not published yet for {target}',

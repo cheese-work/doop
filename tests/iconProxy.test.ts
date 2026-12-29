@@ -12,7 +12,7 @@ vi.mock('../server/storage.ts', () => ({
 
 const { env } = await import('../server/env')
 const { searchIcons } = await import('../server/imageSearch')
-const { hostedIconSvg, serveIcon, upstreamFor, withHostedIcons } = await import('../server/iconProxy')
+const { renderIcon, serveIcon, upstreamFor, withHostedIcons } = await import('../server/iconProxy')
 
 /**
  * search_icons' icons come from Doop's origin: a frame hotlinking api.iconify.design rendered
@@ -122,12 +122,14 @@ describe('icons from Doop', () => {
     expect(results.every((result) => result.status === 200)).toBe(true)
   })
 
-  it('reads a Doop icon URL in-process for exports, and ignores other addresses', async () => {
-    vi.stubGlobal('fetch', async () => svgResponse())
-    const svg = await hostedIconSvg(new URL(`${env.BETTER_AUTH_URL}/icons/iconify/lucide/star.svg?color=%23111`))
-    expect(svg?.toString()).toBe(SVG)
-    expect(hostedIconSvg(new URL('https://example.com/icons/lucide/star.svg'))).toBeUndefined()
-    expect(hostedIconSvg(new URL(`${env.BETTER_AUTH_URL}/a/abc.png`))).toBeUndefined()
+  it('uses the public route validation and headers when rendering an icon', async () => {
+    const fetch = vi.fn(async () => svgResponse())
+    vi.stubGlobal('fetch', fetch)
+    const url = new URL(`${env.BETTER_AUTH_URL}/icons/iconify/lucide/star.svg?color=red&color=blue`)
+    expect(await renderIcon(url)).toEqual(await call('lucide', 'star.svg'))
+    expect(fetch).toHaveBeenCalledExactlyOnceWith('https://api.iconify.design/lucide/star.svg', expect.anything())
+    expect(await renderIcon(new URL('/icons/iconify/lucide/invalid.png', url))).toEqual({ status: 404 })
+    expect(renderIcon(new URL('/a/abc.png', url))).toBeUndefined()
   })
 
   it('says 404 for an icon Iconify does not have, and 502 when Iconify fails', async () => {
@@ -135,6 +137,8 @@ describe('icons from Doop', () => {
     expect((await call('lucide', 'not-an-icon.svg')).status).toBe(404)
     vi.stubGlobal('fetch', async () => svgResponse('<html>', 200, 'text/html'))
     expect((await call('lucide', 'flaky.svg')).status).toBe(502)
+    vi.stubGlobal('fetch', async () => svgResponse())
+    expect((await call('lucide', 'flaky.svg')).body?.toString()).toBe(SVG)
   })
 
   it('points a frame’s existing Iconify hotlinks at Doop for the renderer, query kept', () => {

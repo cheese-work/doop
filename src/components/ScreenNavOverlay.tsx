@@ -4,7 +4,7 @@ import { usePageCanvas } from '../lib/pages'
 import { usePaper } from '../lib/paper'
 import { useStore } from '../lib/store'
 import { cn } from '../lib/utils'
-import { FramePreview } from './FramePreview'
+import { ScreenNavFit, ScreenNavPicture } from './ScreenNavFit'
 import { Pressable } from './ui/pressable'
 
 const control = 'min-h-11 shrink-0 rounded-pill px-3 text-label font-semibold hover:bg-paper-deep'
@@ -21,36 +21,46 @@ export function ScreenNavOverlay() {
   return stacks.length > 0 && <ScreenFlow key={`${canvas?.id}:${pageId}`} stacks={stacks} />
 }
 
-type FlowView = { level: 'overview' | 'pulled' | 'expanded'; stack?: string }
+type FlowView = { level: 'overview' | 'pulled' | 'expanded' | 'fit'; stack?: string; frame?: string }
 
 function ScreenFlow({ stacks }: { stacks: ReturnType<typeof screenStacks> }) {
   const paper = usePaper()
   const canvasHasFocus = useStore((state) => state.selectedIds.length > 0 || state.threadRequest !== null)
   const [shown, setShown] = useState(true)
   const [view, setView] = useState<FlowView>({ level: 'overview' })
+  const [trail, setTrail] = useState<FlowView[]>([])
   // Reveal the canvas when a frame is selected or a comment thread is opened.
   if (canvasHasFocus && shown) setShown(false)
 
   const backButton = useRef<HTMLButtonElement>(null)
   const selectedButton = useRef<HTMLButtonElement>(null)
+  const selectedVariant = useRef<HTMLButtonElement>(null)
+  const fitPanel = useRef<HTMLDivElement>(null)
   const scrollArea = useRef<HTMLDivElement>(null)
   const active = view.level === 'overview' ? undefined : stacks.find((stack) => stack.name === view.stack)
   const variants = view.level === 'expanded' ? active?.variants : undefined
+  const fit = view.level === 'fit' ? active?.variants.find(({ frame }) => frame.id === view.frame)?.frame : undefined
+  const frames = useMemo(() => stacks.flatMap((stack) => stack.variants.map(({ frame }) => frame)), [stacks])
 
   useLayoutEffect(() => {
-    if (!view.stack) return
+    if (!view.stack || view.level === 'fit') return
     if (scrollArea.current) scrollArea.current.scrollTop = 0
-    if (variants) backButton.current?.focus()
+    if (variants) (selectedVariant.current ?? backButton.current)?.focus()
     else selectedButton.current?.focus()
   }, [view, variants])
 
   function overview() {
+    setTrail([])
     setView({ level: 'overview', stack: view.stack })
     if (scrollArea.current) scrollArea.current.scrollTop = 0
   }
 
   function back() {
-    if (variants) setView({ level: 'pulled', stack: view.stack })
+    if (view.level === 'fit') {
+      const previous = trail.at(-1)
+      setTrail(trail.slice(0, -1))
+      setView(previous ?? { ...view, level: 'expanded', frame: fitPanel.current?.dataset.navFit })
+    } else if (variants) setView({ level: 'pulled', stack: view.stack })
     else overview()
   }
 
@@ -69,7 +79,7 @@ function ScreenFlow({ stacks }: { stacks: ReturnType<typeof screenStacks> }) {
         className={cn(control, clearance, 'absolute z-[8] mt-2 mr-3 bg-surface shadow-ring')}
         onClick={() => {
           useStore.getState().select(null)
-          setView({ level: 'overview' })
+          overview()
           setShown(true)
         }}
       >
@@ -98,7 +108,7 @@ function ScreenFlow({ stacks }: { stacks: ReturnType<typeof screenStacks> }) {
       data-screen-nav=""
     >
       <header className="flex shrink-0 flex-wrap items-center gap-x-2">
-        <h2 className="mr-auto font-semibold">{variants ? active?.name : 'Screen flow'}</h2>
+        <h2 className="mr-auto font-semibold">{variants || fit ? active?.name : 'Screen flow'}</h2>
         {active && (
           <Pressable ref={backButton} layout="inline" className={control} onClick={back}>
             Back
@@ -118,8 +128,23 @@ function ScreenFlow({ stacks }: { stacks: ReturnType<typeof screenStacks> }) {
           Canvas
         </Pressable>
       </header>
-      <div ref={scrollArea} className="min-h-0 flex-1 overflow-auto overscroll-contain px-1 py-3">
-        {variants ? (
+      {fit && active && (
+        <ScreenNavFit
+          key={`${fit.id}:${trail.length}`}
+          variants={active.variants.map(({ frame }) => frame)}
+          start={fit}
+          frames={frames}
+          panelRef={fitPanel}
+          onBranch={(target, from) => {
+            const next = stacks.find((stack) => stack.variants.some(({ frame }) => frame.id === target.id))
+            if (!next) return
+            setTrail([...trail, { ...view, frame: from.id }])
+            setView({ level: 'fit', stack: next.name, frame: target.id })
+          }}
+        />
+      )}
+      <div ref={scrollArea} hidden={!!fit} className="min-h-0 flex-1 overflow-auto overscroll-contain px-1 py-3">
+        {fit ? null : variants ? (
           <div
             className="mx-auto grid max-w-5xl gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr))] md:[grid-template-columns:repeat(auto-fit,minmax(218px,1fr))] motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-safe:duration-500"
             data-nav-variants=""
@@ -128,12 +153,18 @@ function ScreenFlow({ stacks }: { stacks: ReturnType<typeof screenStacks> }) {
               const name = variantName(frame)
               const suffix = name.startsWith(`${active?.name}, `) ? name.slice(active!.name.length + 2) : name
               return (
-                <figure key={frame.id} className="mx-auto w-full max-w-80" data-nav-variant="">
+                <Pressable
+                  key={frame.id}
+                  ref={view.frame === frame.id ? selectedVariant : undefined}
+                  className="mx-auto w-full max-w-80 self-start rounded-card"
+                  data-nav-variant={frame.id}
+                  onClick={() => setView({ ...view, level: 'fit', frame: frame.id })}
+                >
                   <span className={picture}>
-                    <FramePreview frameId={frame.id} />
+                    <ScreenNavPicture frame={frame} />
                   </span>
-                  <figcaption className="mt-2 text-label capitalize">{suffix}</figcaption>
-                </figure>
+                  <span className="mt-2 block text-label capitalize">{suffix}</span>
+                </Pressable>
               )
             })}
           </div>
@@ -158,7 +189,7 @@ function ScreenFlow({ stacks }: { stacks: ReturnType<typeof screenStacks> }) {
                   data-nav-stack={name}
                 >
                   <span className={cn(picture, variants.length > 1 && 'shadow-[3px_4px_0_var(--paper-deep)]')}>
-                    <FramePreview frameId={cover.frame.id} />
+                    <ScreenNavPicture frame={cover.frame} />
                   </span>
                   <span className="mt-2 block break-words text-label font-semibold">{name}</span>
                   {variants.length > 1 && (

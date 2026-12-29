@@ -76,6 +76,7 @@ import { visibleGuides } from '../lib/guides'
 import { gesture } from '../lib/gesture'
 import { resolvePointerAction } from '../lib/tools'
 import { FrameContextMenu } from './FrameContextMenu'
+import { MountCompareOverlay } from './MountCompareOverlay'
 import { FrameApprovalBadge } from './FrameApproval'
 import { ElementContextMenu, type LiveHit } from './ElementContextMenu'
 import { TextFormatToolbar } from './TextFormatToolbar'
@@ -94,7 +95,6 @@ import {
   NeutralMountFrame,
   getMountBackdropUrl,
   useMountDetection,
-  useMountServerSnapshot,
 } from './NeutralMountFrame'
 import { SameScreenChip, SameScreenOutline } from './SameScreen'
 import { isTypingTarget } from '../lib/keys'
@@ -103,13 +103,20 @@ import {
   captureMountSnapshot,
   getMountSnapshotUrl,
   mountMissing,
+  mountPictureOutdated,
   resumeMountFrame,
   subscribeMountSnapshots,
   suspendMountFrame,
 } from '../lib/mountKeepAlive'
 import { MOUNT_LOADING } from '../lib/mountLoading'
 import { useMountBootSlot } from '../lib/useMountBootSlot'
-import { frameHitPoint, mountSelector, sendToMount, startMountInlineTextEdit } from '../lib/neutralMountBridge'
+import {
+  detectMountUrl,
+  frameHitPoint,
+  mountSelector,
+  sendToMount,
+  startMountInlineTextEdit,
+} from '../lib/neutralMountBridge'
 import { FRAME_COMMENT_SELECTOR, isElementComment, isFrameComment, elementCommentPosition } from '../../shared/comments'
 import { elementIdSelector } from '../../shared/elementId'
 import { cn } from '@/lib/utils'
@@ -424,6 +431,24 @@ interface HoverHit {
    frames, which no write path may carry anywhere */
 const ephemeralFrames = new Set<string>()
 
+export function MountPictureProgress({ frames, readOnly }: { frames: Frame[]; readOnly: boolean }) {
+  const mounts = useMemo(() => frames.filter((f) => !f.hidden && detectMountUrl(f.html)), [frames])
+  const text = useSyncExternalStore(subscribeMountSnapshots, () => {
+    const pictured = mounts.filter((f) => getMountSnapshotUrl(f.id))
+    const stale = pictured.filter((f) => mountPictureOutdated(f.id)).length
+    const waiting = readOnly && pictured.length < mounts.length ? ' Waiting for an editor.' : ''
+    return `${pictured.length}/${mounts.length} previews available${stale ? ` (${stale} stale)` : ''}.${waiting}`
+  })
+  if (!mounts.length) return null
+  return (
+    <output className="pointer-events-none absolute top-[calc(var(--chrome-top,0px)+16px)] left-1/2 z-[34] w-max max-w-[80%] -translate-x-1/2 rounded-pill bg-surface px-3 py-1.5 text-center text-label text-ink shadow-pop">
+      {text}
+    </output>
+  )
+}
+
+const missingPreviewWord = { signin: 'Sign in', unpublished: 'No build', timeout: 'Failed', nopicture: 'Failed' }
+
 export const FrameView = memo(function FrameView({
   frame,
   stack,
@@ -543,6 +568,18 @@ export const FrameView = memo(function FrameView({
   const [everEdited, setEverEdited] = useState(false)
   /* a frame that declares a neutral extension mount is that live page, not a doop document */
   const mountUrl = useMountDetection(frame.id, frame.html)
+  const previewSize = useStore((s) => {
+    const width = frame.width * s.viewport.zoom
+    return !mountUrl || width >= 160 ? 'full' : width >= 48 ? 'compact' : 'tiny'
+  })
+  const compactPreview = previewSize !== 'full'
+  const [compareUrl, setCompareUrl] = useState<string | null>(null)
+  if (compareUrl && (!soleSelected || hidden || compareUrl !== mountUrl)) setCompareUrl(null)
+  const comparing = Boolean(compareUrl)
+  function toggleCompare() {
+    select(frame.id)
+    setCompareUrl(comparing ? null : mountUrl)
+  }
   const frameKind = useFrameKind(frame.id, !!mountUrl)
   /* the fallback backdrop is keyed by the build revision, so a new build or a Refresh must re-render it */
   useStore((s) => s.mountFrames[frame.id]?.buildId ?? null)
@@ -578,11 +615,11 @@ export const FrameView = memo(function FrameView({
   /* eight Wasm mounts must not all boot at once: a frame renders its iframe when it has a boot slot */
   const mountSlot = useMountBootSlot(frame, !!mountUrl && keepMount, selected, hidden)
   /* RC-290: the frame's picture (its last snapshot, else the server's) stands in while it holds no iframe and covers a
-     booting page until it says ready; a build or a Refresh makes it the old page's, and it goes */
+     booting page until it says ready; old pictures stay visible while the current build is captured */
   const snapshotUrl = useSyncExternalStore(subscribeMountSnapshots, () => getMountSnapshotUrl(frame.id))
+  const outdated = useSyncExternalStore(subscribeMountSnapshots, () => mountPictureOutdated(frame.id))
   const marked = useSyncExternalStore(subscribeMountSnapshots, () => mountMissing(frame.id))
   const missing = mountUrl ? marked : null
-  useMountServerSnapshot(frame.id, snapshotUrl ? null : mountUrl)
   /* a picture of the page once it is up, and again when it is let go (deselected, or out of Hand), so a culled frame
      shows the page as it was last seen */
   const mountReady = useStore((s) => s.mountFrames[frame.id]?.ready ?? false)
@@ -620,6 +657,8 @@ export const FrameView = memo(function FrameView({
   }, [treeless])
   const loadingLayers =
     !!mountUrl && keepMount && !layersReady && !treeGivenUp && !missing && !frame.locked && !hideSelectInspection
+  const livePicture = keepMount && mountSlot && mountReady && (mountPainted || handedOverPainted)
+  const stalePicture = snapshotUrl && outdated && !livePicture
   useEffect(() => () => dropHoverWake(frame.id), [frame.id])
   /* a resting mouse or pen boots the page, unless the camera moved, the tool changed or the frame was locked since */
   function restForLayers(pointerType: string, buttons: number) {
@@ -3121,6 +3160,7 @@ export const FrameView = memo(function FrameView({
                     selected={selected}
                     hidden={hidden}
                     cropEnabled={!frame.rotation}
+                    compactStatus={compactPreview}
                   />
                 )}
                 {/* the last picture of the page, never a shimmer: in place of a culled frame or one waiting for a boot
@@ -3134,13 +3174,13 @@ export const FrameView = memo(function FrameView({
                     draggable={false}
                     className={cn(
                       'pointer-events-none absolute inset-0 z-[4] size-full select-none object-fill',
-                      keepMount && mountSlot && mountReady && (mountPainted || handedOverPainted) && 'invisible',
+                      livePicture && 'invisible',
                     )}
                   />
                 )}
                 {!(keepMount && mountSlot) &&
                   !snapshotUrl &&
-                  (missing ? (
+                  (missing && !compactPreview ? (
                     /* RC-290: no build, or a page that never said ready: say so, never a grey box that looks like loading */
                     <div
                       data-mount-missing={missing}
@@ -3157,7 +3197,11 @@ export const FrameView = memo(function FrameView({
                     </div>
                   ) : (
                     <>
-                      <div data-testid="mount-loading" className="size-full animate-pulse bg-sub" />
+                      <div
+                        data-testid={missing ? undefined : 'mount-loading'}
+                        data-mount-missing={missing ?? undefined}
+                        className="size-full bg-sub"
+                      />
                       {getMountBackdropUrl(frame.id, mountUrl) && (
                         <img
                           data-testid="mount-backdrop"
@@ -3170,7 +3214,34 @@ export const FrameView = memo(function FrameView({
                     </>
                   ))}
                 <PixelGrid layoutZoom={layoutZoom} />
-                {loadingLayers && (
+                {previewSize !== 'tiny' && stalePicture && (
+                  <Badge
+                    data-mount-preview-word
+                    className="pointer-events-none absolute bottom-0 left-0 z-[6] origin-bottom-left bg-surface text-label text-warning-ink [transform:scale(calc(1/var(--zoom,1)))]"
+                  >
+                    Stale
+                  </Badge>
+                )}
+                {previewSize !== 'tiny' &&
+                  !snapshotUrl &&
+                  !livePicture &&
+                  (compactPreview || (!missing && !(keepMount && mountSlot))) && (
+                    <div className="pointer-events-none absolute inset-0 z-[2] grid place-items-center overflow-hidden text-label text-ink">
+                      <span
+                        data-mount-preview-word
+                        className="whitespace-nowrap [transform:scale(calc(1/var(--zoom,1)))]"
+                      >
+                        {missing
+                          ? missingPreviewWord[missing]
+                          : readOnly
+                            ? 'Waiting'
+                            : keepMount && mountSlot
+                              ? 'Drawing'
+                              : 'Queued'}
+                      </span>
+                    </div>
+                  )}
+                {loadingLayers && !compactPreview && (
                   <Badge
                     shape="pill"
                     role="status"
@@ -3305,7 +3376,10 @@ export const FrameView = memo(function FrameView({
             className="pointer-events-none absolute inset-0"
             style={{ zIndex: lifted ? SELECTION_CHROME_Z : undefined }}
           >
-            {mountUrl && soleSelected && !stream && <MountControlBar frameId={frame.id} />}
+            {comparing && <MountCompareOverlay frameId={frame.id} onClose={() => setCompareUrl(null)} />}
+            {mountUrl && soleSelected && !stream && (
+              <MountControlBar frameId={frame.id} comparing={comparing} onCompare={toggleCompare} />
+            )}
             {mountUrl && !hidden && <SameScreenOutline frameId={frame.id} />}
             {mountUrl && !hidden && !stream && <SameScreenChip frameId={frame.id} />}
             {/* the frame's selection ring (not over an agent's stream, which has
@@ -3332,7 +3406,7 @@ export const FrameView = memo(function FrameView({
               covers the surface, where the document starts, so a rect in
               design px lands on the element it measures */}
             <div data-element-furniture="" className="pointer-events-none absolute inset-0">
-              {mountUrl && <MountOverlay frameId={frame.id} />}
+              {mountUrl && !comparing && <MountOverlay frameId={frame.id} />}
               {frameCommentHover && (
                 <div
                   data-frame-comment-hover=""
@@ -3687,7 +3761,12 @@ export const FrameView = memo(function FrameView({
         </div>
       </ContextMenuTrigger>
       {menuTarget === 'frame' ? (
-        <FrameContextMenu frame={frame} at={menuAt} element={menuElement ?? undefined} />
+        <FrameContextMenu
+          frame={frame}
+          at={menuAt}
+          element={menuElement ?? undefined}
+          onCompare={mountUrl ? toggleCompare : undefined}
+        />
       ) : (menuProbe && menuProbe.html !== frame.html) ||
         (typeof menuTarget === 'object' && menuTarget.html !== frame.html) ? (
         <ContextMenuContent>

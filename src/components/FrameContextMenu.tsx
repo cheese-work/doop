@@ -50,12 +50,14 @@ export function FrameContextMenu({
   frame,
   at,
   element,
+  onCompare,
 }: {
   frame: Frame
   at: MutableRefObject<{ x: number; y: number }>
   /** the element a reader has picked in the frame: readers get this menu
    *  everywhere, so the element's link is offered here */
   element?: LinkTarget
+  onCompare?: () => void
 }) {
   const t = useT()
   /* the frames Export… acts on: this one, or the selection it belongs to */
@@ -171,6 +173,7 @@ export function FrameContextMenu({
         <ContextMenuItem onSelect={() => void copyImageUrl(frame)}>{t('stage.copyImageUrl')}</ContextMenuItem>
         <ContextMenuItem onSelect={() => setExportFrames(groupFrames())}>{t('stage.exportEllipsis')}</ContextMenuItem>
         <ContextMenuItem onSelect={() => setHistoryOpen(true)}>{t('stage.versionHistory')}</ContextMenuItem>
+        {onCompare && <ContextMenuItem onSelect={onCompare}>{t('stage.beforeAfter')}</ContextMenuItem>}
         {!readOnly && (
           <>
             <ContextMenuSeparator />

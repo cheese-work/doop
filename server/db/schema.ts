@@ -104,6 +104,8 @@ export const canvases = pgTable('canvases', {
   workspaceId: text('workspace_id'),
   /** the Multica project this canvas is bound to; null = unbound */
   projectId: text('project_id'),
+  deletedAt: bigint('deleted_at', { mode: 'number' }),
+  deletedBy: text('deleted_by'),
   createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
 })
@@ -316,6 +318,20 @@ export const snapshotBlobs = pgTable(
     html: text('html').notNull(),
   },
   (t) => [primaryKey({ columns: [t.canvasId, t.hash] })],
+)
+
+export const mountShots = pgTable(
+  'mount_shots',
+  {
+    frameId: text('frame_id').notNull(),
+    canvasId: text('canvas_id').notNull(),
+    mountUrl: text('mount_url').notNull(),
+    buildId: text('build_id').notNull(),
+    png: text('png').notNull(),
+    takenAt: bigint('taken_at', { mode: 'number' }).notNull(),
+    changedBy: text('changed_by').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.frameId, t.mountUrl, t.buildId] })],
 )
 
 /** G3 attestations (CHE-6078): one row per design frame per run of
