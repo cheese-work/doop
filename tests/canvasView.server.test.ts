@@ -83,12 +83,16 @@ it('issues a single-use private canvas capability with no general account access
   expect(await viewer.joinWs(canvas)).toEqual({ kind: 'init' })
   expect(await viewer.joinWs('other')).toEqual({ kind: 'closed', code: 4403 })
 })
-it('refuses tickets without canvas read access at the tool gate', async () => {
-  const { result } = await ticket('absent')
-  expect(result).toMatchObject({
-    isError: true,
-    content: [{ text: 'Error: no canvas with id absent accessible to this account' }],
-  })
+it('explains how to request access without revealing whether a private canvas exists', async () => {
+  const visitor = await new Client(server).signUp('visitor-view@test.dev', 'Visitor')
+  const credential = ((await (await visitor.post('/api/agent-keys', { name: 'visitor' })).json()) as { secret: string })
+    .secret
+  const denied = (await ticket(canvas, credential)).result
+  const missing = (await ticket('absent', credential)).result
+  expect(denied.isError).toBe(true)
+  expect(missing.isError).toBe(true)
+  expect(denied.content[0]!.text).toContain('ask its owner to share it with the connected account')
+  expect(denied.content[0]!.text.replace(canvas, 'absent')).toBe(missing.content[0]!.text)
 })
 
 async function link(id = canvas) {

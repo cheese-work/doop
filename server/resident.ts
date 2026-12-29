@@ -25,6 +25,7 @@ import { RESIDENT_TASK_LIMIT } from './allowance.ts'
 import * as actions from './actions.ts'
 import { captureFeature } from './featureEvents.ts'
 import { inspectFrame, renderFrame } from './screenshot.ts'
+import { detectMountUrl } from '../shared/mountApps.ts'
 import { FIT_ON, fitNotes, fitWrittenFrame, readFitAxes, updateFrameMetaWithFit } from './frameFit.ts'
 import { AGENT_ROLES, DEFAULT_ROLE_ID, roleById, roleByAgentName, roleName } from '../shared/agents.ts'
 import { resolvePersonMentions, withoutAgentMentions, type Mentionable } from '../shared/personMentions.ts'
@@ -1571,7 +1572,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'compose_screen',
     description:
-      'Read real Compose source, editable nodes and picture via an open editor; pass file_path, content and base_sha256 to apply literal edits. Undo uses returned inverse edit. Preview only; structural edits need a build. Never make an HTML copy.',
+      'Read real Compose source and picture via an open editor. Set include_nodes for the full layout tree and editable properties. Pass file_path, content and base_sha256 to apply literal edits. Undo uses returned inverse edit. Preview only; structural edits need a build. Never make an HTML copy.',
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.compose_screen),
   },
   {
@@ -1991,6 +1992,9 @@ function imageBlocks(image: Buffer, big: boolean, note: string): ImageBlocks {
 }
 
 async function frameImageBlocks(f: Frame): Promise<ImageBlocks> {
+  // Mount pictures are existing PNGs. Render options only apply to HTML frames.
+  if (detectMountUrl(f.html)) return imageBlocks(await renderFrame(f), false, '')
+
   const shot = shotOf(f)
   const image = await renderFrame(f, shot.scale, shot.opts)
   const note =

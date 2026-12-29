@@ -36,6 +36,8 @@ type CanvasOverview =
     }
   | { ok: false; error: string }
 
+export const MAX_CANVAS_OVERVIEW_BYTES = 64 * 1024
+
 /** The tool each surface looks at a frame with. */
 const SCREENSHOT_TOOL: Record<Surface, string> = { mcp: 'get_frame_screenshot', resident: 'screenshot_frame' }
 
@@ -98,15 +100,18 @@ const REFERENCE_NOTE =
  *  own), so it is told how to match the canvas rather than how to design on it. */
 export async function canvasOverview(
   c: Canvas,
-  { page_id, approval_status }: CanvasOverviewInput,
+  { page_id, approval_status, view = 'full', query, offset = 0 }: CanvasOverviewInput,
   surface: Surface,
   { reference = false }: { reference?: boolean } = {},
 ): Promise<CanvasOverview> {
-  if (page_id && !canvasPages(c).some((page) => page.id === page_id))
+  const pages = canvasPages(c)
+  if (page_id !== undefined && !pages.some((page) => page.id === page_id))
     return {
       ok: false,
-      error: `No page ${page_id} on this canvas. Its pages are listed by get_canvas without page_id.`,
+      error: `No page ${page_id} on this canvas. Run get_canvas with view="pages" and omit page_id to list them.`,
     }
+  if (view === 'design_system') return designSystemPage(c, offset, reference)
+
   /* demo frames (the Doop welcome show, seeded examples) are product
      content, not user work — hidden so agents never mistake them for
      the canvas's established style */
@@ -116,6 +121,34 @@ export async function canvasOverview(
       (!page_id || framePageId(c, f) === page_id) &&
       (!approval_status || (f.approval?.status ?? 'draft') === approval_status),
   )
+  if (view !== 'full') {
+    const needle = view === 'layout' ? query?.toLowerCase() : undefined
+    const matching = needle ? shown.filter((frame) => frame.name.toLowerCase().includes(needle)) : shown
+    const counts = new Map<string, number>()
+    for (const frame of matching) {
+      const id = framePageId(c, frame)
+      counts.set(id, (counts.get(id) ?? 0) + 1)
+    }
+    const data = {
+      id: c.id,
+      name: c.name,
+      pages: pages
+        .filter((page) => page_id === undefined || page.id === page_id)
+        .map(({ id, name }) => ({ id, name, frameCount: counts.get(id) ?? 0 })),
+    }
+    if (view === 'pages') return { ok: true, data, shown: [] }
+
+    const end = offset + 100
+    const frames = matching.slice(offset, end).map((frame) => {
+      const { id, name, x, y, width, height } = frame
+      return { id, name, pageId: framePageId(c, frame), x, y, width, height }
+    })
+    return {
+      ok: true,
+      data: { ...data, frames, ...(end < matching.length ? { nextOffset: end } : {}) },
+      shown: [],
+    }
+  }
   const docs = store.getGuidelines(c.id)
   const refs = store.getReferences(c.id)
   const library = fontsForCanvas(c)
@@ -181,7 +214,7 @@ export async function canvasOverview(
     data: {
       id: c.id,
       name: c.name,
-      pages: canvasPages(c),
+      pages,
       ...(c.thumbnailFrameId ? { thumbnailFrameId: c.thumbnailFrameId } : {}),
       frames: shown.map((f) => frameSummary(f, images.get(f.id))),
       guidelines: docs.map((d) => ({
@@ -220,5 +253,50 @@ export async function canvasOverview(
       ...(flow.length ? { flow } : {}),
       ...(notes.length ? { note: notes.join(' ') } : {}),
     },
+  }
+}
+
+/** Find reusable parts by name and read token values without loading them into one tool result. */
+function designSystemPage(c: Canvas, offset: number, reference: boolean): CanvasOverview {
+  const entries = [
+    ...activeComponents(c.components).map(({ id, name }) => ({ kind: 'component', id, name })),
+    ...libraryCatalog(c).flatMap(({ canvas_id, canvas_name, components }) =>
+      components.map(({ id, name }) => ({ kind: 'library_component', canvas_id, canvas_name, id, name })),
+    ),
+    ...describeTokens(store.getTokens(c.id)).map((token) => ({ kind: 'token', ...token })),
+    ...store.getGuidelines(c.id).map((doc) => ({
+      kind: 'guideline',
+      name: doc.name,
+      title: actions.guidelineTitle(doc),
+    })),
+    ...store.getReferences(c.id).map(({ id, title }) => ({ kind: 'reference', id, title })),
+    ...describeLibrary(fontsForCanvas(c)).map((font) => ({ kind: 'font', ...font })),
+  ]
+  const data = {
+    id: c.id,
+    name: c.name,
+    entries: [] as typeof entries,
+    tokenThemes: store.getTokenThemes(c.id),
+    webFonts: webFontFamilies(),
+    ...(reference ? { note: REFERENCE_NOTE } : {}),
+  }
+  // Budget the compact JSON body, including space for the continuation offset.
+  let bytes = Buffer.byteLength(JSON.stringify({ ...data, nextOffset: entries.length }))
+  for (const entry of entries.slice(offset)) {
+    bytes += Buffer.byteLength(JSON.stringify(entry)) + 1
+    if (bytes > MAX_CANVAS_OVERVIEW_BYTES) break
+    data.entries.push(entry)
+  }
+  const nextOffset = offset + data.entries.length
+  if (!data.entries.length && nextOffset < entries.length)
+    return {
+      ok: false,
+      error:
+        'A design system entry exceeds 64 KiB. Use get_tokens, list_components or list_guidelines to read it separately.',
+    }
+  return {
+    ok: true,
+    data: { ...data, ...(nextOffset < entries.length ? { nextOffset } : {}) },
+    shown: [],
   }
 }

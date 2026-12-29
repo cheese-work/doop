@@ -1,4 +1,4 @@
-import { runComposeCommand, syncComposePreview } from './composeAgent'
+import { runComposeRequest, syncComposePreview } from './composeAgent'
 import type { ClientMessage, ServerMessage } from '../../shared/types'
 import { isPeerViewport } from '../../shared/viewport'
 import { isMountSession, isMountSessionFrameId } from '../../shared/mountSession'
@@ -407,17 +407,17 @@ function handle(msg: ServerMessage) {
     case 'compose:sync':
       void syncComposePreview(msg.command)
       break
-    case 'compose:request':
-      void runComposeCommand(msg.command).then(
-        (result) => sendWs({ type: 'compose:reply', requestId: msg.requestId, payload: JSON.stringify(result) }),
-        (error: unknown) =>
-          sendWs({
-            type: 'compose:reply',
-            requestId: msg.requestId,
-            payload: JSON.stringify({ error: String(error) }),
-          }),
+    case 'compose:request': {
+      const editor = socket
+      const reply = (payload: unknown) => {
+        if (socket === editor)
+          sendWs({ type: 'compose:reply', requestId: msg.requestId, payload: JSON.stringify(payload) })
+      }
+      void runComposeRequest(msg.command, () => socket === editor).then(reply, (error: unknown) =>
+        reply({ error: String(error) }),
       )
       break
+    }
     case 'mountSession':
       if (isMountSessionFrameId(msg.frameId) && isMountSession(msg.session))
         s.setPeerMountSession(msg.clientId, msg.frameId, msg.session)

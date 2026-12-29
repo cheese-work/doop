@@ -7,7 +7,7 @@ export class MountNotRenderableError extends Error {
     super(
       `"${frameName}" is a live mount, which the server cannot draw (it would come out blank). ` +
         (canvasId
-          ? `No browser picture yet. Open /c/${canvasId} as a signed-in editor and let this screen draw.`
+          ? `No browser picture yet. Open /c/${canvasId} as a signed-in editor, select this frame, and let it draw.`
           : 'Export it from the open canvas in a browser.'),
     )
     this.name = 'MountNotRenderableError'

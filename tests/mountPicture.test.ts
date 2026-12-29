@@ -15,6 +15,7 @@ it('accepts a decoded PNG and rejects non-PNG or oversized input', async () => {
 const state = vi.hoisted(() => ({ buildId: 'b1', objects: new Map<string, Buffer>() }))
 vi.mock('../server/mountFrames.ts', () => ({
   readMountFile: async () => ({ buildId: state.buildId, sha: 'a'.repeat(40) }),
+  readMountSnapshot: async () => null,
 }))
 vi.mock('../server/storage.ts', () => ({
   getObject: async (key: string) => state.objects.get(key) ?? null,
@@ -40,7 +41,7 @@ it('returns a picture or an actionable next step, reports stale builds and bound
   await expect(saveMountPicture(frame, 'b1', png)).rejects.toThrow('build changed')
   await saveMountPicture(frame, 'b2', png)
   expect((await readMountPicture(frame))?.buildId).toBe('b2')
-  expect(await mountPictureOrNextStep(frame)).toEqual(png)
+  expect((await mountPictureOrNextStep(frame)).png).toEqual(png)
   expect(state.objects.size).toBe(1)
 })
 

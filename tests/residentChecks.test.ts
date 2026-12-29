@@ -4,6 +4,7 @@ import type { AgentTask } from '../shared/types.ts'
 import type { LocalHarnessRequest } from '../server/localAgentRuns.ts'
 import type { LocalAgentResult } from '../shared/localAgent.ts'
 import type { AgentTurnRequest } from '../server/agentModel.ts'
+import { mountMarkerHtml } from '../shared/mountApps.ts'
 
 /* What a resident run has to look at before it may finish (server/changeChecks.ts), on the
    API path and on the Claude Plan's desktop harness, which learns it from tool results. */
@@ -123,6 +124,26 @@ afterEach(() => {
 })
 
 describe('what a run still has to check', () => {
+  it('labels a large mount picture as PNG and a large HTML screenshot as JPEG', async () => {
+    const frame = store.getFrame(notesId)!
+    frame.height = 4200
+    frame.html = mountMarkerHtml('/api/mounts/apps/sample/main/?screen=Home')
+    const mounted = await resident.execTool(shot(frame.id), canvasId, actor(), runState())
+    expect(mounted.content).toEqual([
+      {
+        type: 'image',
+        source: { type: 'base64', media_type: 'image/png', data: Buffer.from('image').toString('base64') },
+      },
+    ])
+
+    frame.html = page('<h1>Lanes</h1>')
+    const html = await resident.execTool(shot(frame.id), canvasId, actor(), runState())
+    expect(html.content).toMatchObject([
+      { type: 'image', source: { media_type: 'image/jpeg' } },
+      { type: 'text', text: expect.stringContaining('only the top 4000px') },
+    ])
+  })
+
   it('checks a component change with one look at any frame showing it', async () => {
     const state = runState()
     /* the result says what is left, so an agent with no reminder turn knows */
