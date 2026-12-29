@@ -20,7 +20,7 @@ export async function measurePictures(
   page: Page,
   origin: string,
   warm: boolean,
-  options: { hung?: boolean; deadlineMs?: number } = {},
+  options: { hung?: boolean; deadlineMs?: number; recordPerformance?: (sample: unknown) => Promise<boolean> } = {},
 ) {
   const telemetry: { kind: string; rows: Record<string, number> }[] = []
   const documentUrls: string[] = []
@@ -58,8 +58,10 @@ export async function measurePictures(
     else if (p === '/api/version')
       await r.respond({ status: 200, contentType: 'application/json', body: '{"label":"0.17.0-dev"}' })
     else if (p === '/api/performance') {
-      if (r.postData()) telemetry.push(JSON.parse(r.postData()!))
-      await r.respond({ status: 204 })
+      const sample = JSON.parse(r.postData() ?? 'null')
+      if (sample) telemetry.push(sample)
+      const accepted = await options.recordPerformance?.(sample)
+      await r.respond({ status: accepted === false ? 400 : 204 })
     } else await r.continue()
   })
   await page.goto(origin + '/tests/fixtures/mountPicture.html')
