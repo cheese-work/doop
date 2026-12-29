@@ -186,6 +186,13 @@ mountProxy.use((req, res) => {
         res.set(name, value)
       if ((req.method === 'GET' || req.method === 'HEAD') && status < 400 && isHashedAsset(target)) {
         res.set('Cache-Control', MOUNT_IMMUTABLE_CACHE)
+      } else if (
+        (req.method === 'GET' || req.method === 'HEAD') &&
+        (status === 304 || ([200, 206].includes(status) && upstreamRes.headers['content-type'] === 'image/webp')) &&
+        /^\/apps\/[^/]+\/[^/]+\/snapshots\/[a-f0-9]{64}\.webp$/.test(target.split('?')[0] ?? '')
+      ) {
+        res.set('Cache-Control', 'private, max-age=31536000, immutable')
+        res.vary('Cookie')
       } else if (!upstreamRes.headers['cache-control']) {
         res.set('Cache-Control', 'private')
       }

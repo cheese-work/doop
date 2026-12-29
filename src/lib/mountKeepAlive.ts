@@ -89,7 +89,15 @@ export function mountSnapshotKey(frameId: string): string {
  *  `decoded` holds a captured picture's decode for as long as it is the frame's picture. */
 const snapshots = new Map<
   string,
-  { key: string; url: string; dpr?: number; decoded?: HTMLImageElement; stale?: boolean; retryStopped?: string }
+  {
+    key: string
+    url: string
+    dpr?: number
+    decoded?: HTMLImageElement
+    fullUrl?: string
+    stale?: boolean
+    retryStopped?: string
+  }
 >()
 /** frames whose page could not give a picture, with why, keyed like a snapshot so a new build tries again (RC-290) */
 const missing = new Map<string, { key: string; why: MountMissing }>()
@@ -132,6 +140,11 @@ export function getMountSnapshotUrl(frameId: string, currentOnly = false): strin
   return snap && snap.key.split('|')[0] === mountSnapshotKey(frameId).split('|')[0] ? snap.url : null
 }
 
+/** The full-resolution PNG for the current published overview picture. */
+export function getMountSnapshotFullUrl(frameId: string): string | null {
+  return mountPictureOutdated(frameId) ? null : (snapshots.get(frameId)?.fullUrl ?? null)
+}
+
 export function mountPictureOutdated(frameId: string): boolean {
   const snap = snapshots.get(frameId)
   return !!snap && (snap.stale === true || snap.key !== mountSnapshotKey(frameId))
@@ -162,11 +175,19 @@ export function setMountSnapshot(
   dpr = typeof png === 'string' ? undefined : window.devicePixelRatio,
   decoded?: HTMLImageElement,
   stale = false,
+  fullUrl?: string,
 ): void {
   if (key !== mountSnapshotKey(frameId)) return
   const old = snapshots.get(frameId)
   if (old?.url.startsWith('blob:')) URL.revokeObjectURL(old.url)
-  snapshots.set(frameId, { key, url: typeof png === 'string' ? png : URL.createObjectURL(png), dpr, decoded, stale })
+  snapshots.set(frameId, {
+    key,
+    url: typeof png === 'string' ? png : URL.createObjectURL(png),
+    dpr,
+    decoded,
+    stale,
+    fullUrl,
+  })
   missing.delete(frameId)
   snapshotsChanged()
 }

@@ -1,6 +1,6 @@
 import type { Frame } from '../../shared/types'
 import { isConstrainedWebKit } from './layoutZoom'
-import { getMountSnapshotUrl } from './mountKeepAlive'
+import { getMountSnapshotFullUrl, getMountSnapshotUrl } from './mountKeepAlive'
 import { wakeMount } from './mountWake'
 import { mountSnapshotError, requestMountSnapshot } from './neutralMountBridge'
 import { currentPageCanvas } from './pages'
@@ -49,7 +49,7 @@ export async function captureMount(frame: Frame, scale: number): Promise<MountCa
   const webKit = isConstrainedWebKit()
   const woken = onPage && !webKit ? await captureWoken(frame, scale) : null
   if (woken?.png) return { png: woken.png, atRest: false }
-  const url = getMountSnapshotUrl(frame.id, true)
+  const url = getMountSnapshotFullUrl(frame.id) ?? getMountSnapshotUrl(frame.id, true)
   const picture = url
     ? await fetch(url).then(
         (r) => (r.ok ? r.blob() : null),
