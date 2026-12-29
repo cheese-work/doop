@@ -178,6 +178,15 @@ export async function frameSource(userId: string | undefined, frame: Frame) {
   return { ...source, screen: ref.screen ?? 'unknown', file: file ?? 'unknown', line: line ? Number(line) : 'unknown' }
 }
 
+/** A live frame's published source mapping, independently of the editor's file name. */
+export async function composeSaveSource(frame: Frame) {
+  const ref = mountRef(frame.html)
+  if (!ref?.screen || ref.missing) return undefined
+  const build = await readBuild(ref.app, ref.branch)
+  const [, path] = /^(.+):\d+$/.exec(str(build.sources[ref.screen]) ?? '') ?? []
+  return build.commit && path ? { commit: build.commit, path } : undefined
+}
+
 /** The published apps, each with the repository and real branch name behind its folder. */
 export async function withRepositories(userId: string | undefined, apps: MountedApp[]) {
   const repos = await repositoriesOf(userId)
