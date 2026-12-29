@@ -21,6 +21,8 @@ export async function safari() {
       headers: { 'Content-Type': 'application/json' },
       ...(body ? { body: JSON.stringify(body) } : {}),
       signal: AbortSignal.timeout(25_000),
+    }).catch((error) => {
+      throw new Error(`SafariDriver ${method} ${path}: ${error.message}`, { cause: error })
     })
     const { value } = await response.json()
     if (!response.ok) throw new Error(`${path}: HTTP ${response.status} ${value.error ?? ''} ${value.message ?? ''}`)

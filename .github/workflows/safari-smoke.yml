@@ -41,7 +41,7 @@ concurrency:
 
 jobs:
   safari-smoke:
-    runs-on: macos-26-intel
+    runs-on: macos-15-intel
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
@@ -76,6 +76,8 @@ jobs:
         env:
           DOOP_SMOKE_DIAGNOSTICS_DIR: ${{ runner.temp }}/safari-paint
         run: |
+          sw_vers
+          /usr/bin/safaridriver --version
           sudo /usr/bin/safaridriver --enable
           /usr/bin/safaridriver -p 4444 &
           safari_driver=$!
