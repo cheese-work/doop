@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
-import { fixtureUrl, pagePerTest } from './browser'
+import { fixtureUrl, pagePerTest, inMount } from './browser'
 import { prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
 import { clickMount, focus, journeyFrames, settled, watchPaint } from './mountOverview'
 
@@ -38,23 +38,21 @@ describe.skipIf(!findBrowserPath())('RC-449 devicePixelRatio change', () => {
 
   const HOME = '[data-mount-surface="Home"] iframe'
   /** whether the live page was booted after `mark`, and draws at least one canvas pixel per device pixel */
-  const live = () =>
-    page.evaluate((selector) => {
-      const frame = document.querySelector<HTMLIFrameElement>(selector)
-      const win = frame?.contentWindow as
-        (Window & { __fixtureCanvas?: HTMLCanvasElement; __old?: boolean }) | null | undefined
-      const canvas = win?.__fixtureCanvas
-      if (!frame || !win || !canvas || !window.canvasPageHarness.readyMounts().includes('Home')) return null
-      const screenPx = frame.getBoundingClientRect().width * devicePixelRatio
-      return {
-        reloaded: !win.__old,
-        sharp: canvas.width >= screenPx * 0.99 || [canvas.width, Math.round(screenPx)],
-      }
+  type Fixture = Window & { __fixtureCanvas?: HTMLCanvasElement; __old?: boolean }
+  const live = async () => {
+    const mount = await inMount(page, HOME, () => {
+      const { __fixtureCanvas: canvas, __old: old } = window as Fixture
+      return canvas ? { reloaded: !old, width: canvas.width } : null
+    })
+    const screenPx = await page.evaluate((selector) => {
+      const frame = document.querySelector(selector)
+      if (!frame || !window.canvasPageHarness.readyMounts().includes('Home')) return null
+      return frame.getBoundingClientRect().width * devicePixelRatio
     }, HOME)
-  const mark = () =>
-    page.evaluate((selector) => {
-      Object.assign(document.querySelector<HTMLIFrameElement>(selector)!.contentWindow!, { __old: true })
-    }, HOME)
+    if (!mount || screenPx === null) return null
+    return { reloaded: mount.reloaded, sharp: mount.width >= screenPx * 0.99 || [mount.width, Math.round(screenPx)] }
+  }
+  const mark = () => inMount(page, HOME, () => void Object.assign(window, { __old: true }))
 
   const pictures = () =>
     page.$$eval('[data-testid="mount-snapshot"]', (imgs) =>
@@ -65,13 +63,7 @@ describe.skipIf(!findBrowserPath())('RC-449 devicePixelRatio change', () => {
 
   for (const zoom of [0.5, 1.5]) {
     it(`boots the live page again at the new ratio, with no blank and its edits kept, at zoom ${zoom}`, async () => {
-      const padding = () =>
-        page.evaluate(
-          () =>
-            document
-              .querySelector<HTMLIFrameElement>('[data-mount-surface="Home"] iframe')
-              ?.contentDocument?.getElementById('title')?.style.padding,
-        )
+      const padding = () => inMount(page, HOME, () => document.getElementById('title')?.style.padding)
       await focus(page, 'Home', zoom)
       await clickMount(page, 'Home')
       await page.waitForFunction(() => !!window.canvasPageHarness.mountNodes('Home').length)

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import type { Page } from 'puppeteer-core'
+import type { ElementHandle, Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
-import { fixtureUrl, pagePerTest } from './browser'
+import { fixtureUrl, inMount, pagePerTest } from './browser'
 import { prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
 import { clickMount, focus, journeyFrames, settled, watchPaint } from './mountOverview'
 
@@ -35,13 +35,18 @@ describe.skipIf(!findBrowserPath())('RC-447 warm page reuse', () => {
       id,
     )
   }
-  /* what the frame's page is: which document, and the screen it shows */
-  const shown = (id: string) =>
-    page.evaluate((id) => {
-      const f = document.querySelector<HTMLIFrameElement>(`[data-mount-surface="${id}"] iframe`)
-      const win = f?.contentWindow as { pageLoadId?: number; screenShown?: string } | null | undefined
-      return win ? { page: win.pageLoadId, screen: win.screenShown, frame: f!.dataset.mountFrame } : null
-    }, id)
+  const iframeOf = (id: string) => `[data-mount-surface="${id}"] iframe`
+  const screenOf = (id: string) =>
+    inMount(page, iframeOf(id), () => (window as unknown as { screenShown?: string }).screenShown)
+  /* what the frame's page is: which document, and the screen it shows; asked inside it, as an isolated page must be */
+  const shown = async (id: string) => {
+    const win = await inMount(page, iframeOf(id), () => {
+      const { pageLoadId, screenShown } = window as unknown as { pageLoadId?: number; screenShown?: string }
+      return { page: pageLoadId, screen: screenShown }
+    })
+    if (!win) return null
+    return { ...win, frame: await page.$eval(iframeOf(id), (el) => (el as HTMLElement).dataset.mountFrame) }
+  }
   /* every mount iframe in the document, a parked one included */
   const allPages = () => page.$$eval('iframe[data-testid="neutral-extension-mount"]', (els) => els.length)
 
@@ -95,10 +100,7 @@ describe.skipIf(!findBrowserPath())('RC-447 warm page reuse', () => {
     await open('Home')
     await open('HomeConnecting')
     await open('Onboarding')
-    await page.waitForFunction(() => {
-      const f = document.querySelector<HTMLIFrameElement>('[data-mount-surface="Onboarding"] iframe')
-      return (f?.contentWindow as { screenShown?: string } | null)?.screenShown === 'Onboarding'
-    })
+    await expect.poll(() => screenOf('Onboarding'), { timeout: 20_000 }).toBe('Onboarding')
   }, 60_000)
 
   it('boots the screen itself when the warm page draws no frame for it', async () => {
@@ -130,10 +132,15 @@ describe.skipIf(!findBrowserPath())('RC-447 warm page reuse', () => {
     await page.setViewport({ width: 1440, height: 900, deviceScaleFactor })
     await page.screenshot()
   }
-  const documents = () =>
-    page.$$eval('iframe[data-testid="neutral-extension-mount"]', (els) =>
-      els.map((el) => ((el as HTMLIFrameElement).contentWindow as { pageLoadId?: number } | null)?.pageLoadId),
+  const documents = async () => {
+    const iframes = await page.$$('iframe[data-testid="neutral-extension-mount"]')
+    return Promise.all(
+      iframes.map(async (iframe) => {
+        const frame = await (iframe as ElementHandle<HTMLIFrameElement>).contentFrame()
+        return frame?.evaluate(() => (window as unknown as { pageLoadId?: number }).pageLoadId)
+      }),
     )
+  }
 
   it('never shows a screen in a page parked at another devicePixelRatio', async () => {
     await show('&caps=setScreen')
@@ -156,8 +163,7 @@ describe.skipIf(!findBrowserPath())('RC-447 warm page reuse', () => {
       const loads: (string | null)[] = []
       Object.assign(window, { loads })
       el.addEventListener('load', () => {
-        const { search } = (el as HTMLIFrameElement).contentWindow!.location
-        loads.push(new URLSearchParams(search).get('screen'))
+        loads.push(new URL((el as HTMLIFrameElement).src).searchParams.get('screen'))
       })
     })
     await setDpr(2)
@@ -169,11 +175,7 @@ describe.skipIf(!findBrowserPath())('RC-447 warm page reuse', () => {
 
   it('an edit previewed on a screen is there again after its page served another', async () => {
     await show('&caps=setScreen')
-    const title = () =>
-      page.evaluate(() => {
-        const f = document.querySelector<HTMLIFrameElement>('[data-mount-surface="Home"] iframe')
-        return f?.contentDocument?.getElementById('title')?.style.padding ?? null
-      })
+    const title = () => inMount(page, iframeOf('Home'), () => document.getElementById('title')?.style.padding ?? null)
     await open('Home')
     await page.evaluate(() => window.canvasPageHarness.setProp('Home', 'title', 'padding', 31))
     await expect.poll(title).toBe('31px')

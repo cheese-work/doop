@@ -1,5 +1,5 @@
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { parseStaticMountTarget } from '../shared/mountApps'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   addMountStackItem,
   applyMountMessage,
@@ -17,6 +17,7 @@ import {
   type MountStackItem,
 } from '../src/lib/neutralMountBridge'
 import { useStore } from '../src/lib/store'
+import { finishMountBoot, requestMountBoot, resetMountBootForTests } from '../src/lib/mountBootQueue'
 import { MAX_LIVE_MOUNTS } from '../src/lib/frameCulling'
 import {
   MAX_DESKTOP_LIVE_MOUNTS,
@@ -291,6 +292,25 @@ describe('mount UX regression suite', () => {
     expect(acquireDesktopLiveSlot(`frame-${n + 2}`, true, pinned)).toBe(false)
     expect(desktopLiveSlotCount()).toBe(n)
     expect(hasDesktopLiveSlot(`frame-${n + 2}`)).toBe(false)
+  })
+
+  it('keeps an in-flight mount when a ready mount can give its slot to the next frame', async () => {
+    resetDesktopLiveSlotsForTests()
+    resetMountBootForTests()
+    onTestFinished(resetMountBootForTests)
+    requestMountBoot('ready', 0)
+    await Promise.resolve()
+    finishMountBoot('ready', true)
+    requestMountBoot('booting', 1)
+    await Promise.resolve()
+
+    expect(acquireDesktopLiveSlot('booting|/booting', true)).toBe(true)
+    expect(acquireDesktopLiveSlot('ready|/ready', true)).toBe(true)
+    expect(acquireDesktopLiveSlot('next|/next', true)).toBe(true)
+
+    expect(hasDesktopLiveSlot('booting|/booting')).toBe(true)
+    expect(hasDesktopLiveSlot('ready|/ready')).toBe(false)
+    expect(desktopLiveSlotCount()).toBe(MAX_DESKTOP_LIVE_MOUNTS)
   })
 
   it('never lets go of the focused frame for another page, however long it has been live (RC-301)', () => {

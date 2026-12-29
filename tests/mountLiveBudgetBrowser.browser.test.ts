@@ -2,7 +2,7 @@ import { appendFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
-import { fixtureUrl, pagePerTest } from './browser'
+import { fixtureUrl, pagePerTest, inMount } from './browser'
 import { prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
 import { clickMount, focus, journeyFrames, settled, watchPaint, type PaintReport } from './mountOverview'
 
@@ -69,10 +69,7 @@ describe.skipIf(!findBrowserPath())('RC-301 live page budget', () => {
 
   it('an edit previewed on a page is there again once the page was closed and reopened', async () => {
     const title = () =>
-      page.evaluate(() => {
-        const f = document.querySelector<HTMLIFrameElement>('[data-mount-surface="Home"] iframe')
-        return f?.contentDocument?.getElementById('title')?.style.padding ?? null
-      })
+      inMount(page, '[data-mount-surface="Home"] iframe', () => document.getElementById('title')?.style.padding)
     const live = (id: string) =>
       page.waitForFunction(
         (id) => window.canvasPageHarness.readyMounts().includes(id) && !!window.canvasPageHarness.mountNodes(id).length,
@@ -99,9 +96,10 @@ describe.skipIf(!findBrowserPath())('RC-301 live page budget', () => {
     /* the fixture's own button, at (100, 144) of a frame drawn at 50% */
     const b = (await (await page.$('[data-mount-surface="Home"]'))!.boundingBox())!
     await page.mouse.click(b.x + 50, b.y + 72)
-    await page.waitForFunction(() => {
-      const f = document.querySelector<HTMLIFrameElement>('[data-mount-surface="Home"] iframe')
-      return (f?.contentWindow as { ctaClicks?: number } | null)?.ctaClicks === 1
-    })
+    await expect
+      .poll(() =>
+        inMount(page, '[data-mount-surface="Home"] iframe', () => (window as { ctaClicks?: number }).ctaClicks),
+      )
+      .toBe(1)
   }, 60_000)
 })

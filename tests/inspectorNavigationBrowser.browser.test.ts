@@ -28,9 +28,11 @@ describe.skipIf(!findBrowserPath())('RC-62 unified Inspector canvas control (bro
     await page.setViewport({ width: 1440, height: 900 })
     await prepareCanvasPage(page)
     await page.goto(fixtureUrl('canvasPage.html'))
-    await page.evaluate((src) => {
-      localStorage.clear()
-      sessionStorage.setItem('nextSourceText', src)
+    await page.evaluate(() => localStorage.clear())
+    /* the mount is isolated (RC-549) and shares no storage with this page: stage its source in the `window.name` the
+       fixture reads, before its script runs */
+    await page.evaluateOnNewDocument((src) => {
+      if (window !== window.top) window.name ||= JSON.stringify({ nextSourceText: src })
     }, LONG_SOURCE)
   })
 

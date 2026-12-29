@@ -130,7 +130,9 @@ export function watchPaint(page: Page, ms: number): Promise<PaintReport> {
         const tick = () => {
           const stage = document.querySelector('.stage')!.getBoundingClientRect()
           const pages = [...document.querySelectorAll<HTMLIFrameElement>('[data-mount-surface] iframe')]
-          const win = (f?: HTMLIFrameElement | null) => f?.contentWindow as { booted?: boolean; gl?: unknown } | null
+          const paints = (window as unknown as { fixturePaints: Map<unknown, { booted: boolean; gl: boolean }> })
+            .fixturePaints
+          const win = (f?: HTMLIFrameElement | null) => paints.get(f?.contentWindow)
           let blank = false
           for (const el of document.querySelectorAll<HTMLElement>('[data-mount-surface]')) {
             const r = el.getBoundingClientRect()

@@ -9,6 +9,7 @@
 import { MOUNT_META_NAME, detectMountUrl } from '../../shared/mountApps'
 import { MAX_MOUNT_SESSION_CHARS } from '../../shared/mountSession'
 import { MOUNT_PAGE_PROTOCOL, type MountPageCanvas, type MountPageMessage } from '../../shared/mountPage'
+import { installMountWasm } from './mountWasm'
 import type { LayerNode } from './layers'
 import { flushSync } from 'react-dom'
 import { canEditOpenCanvas, useStore } from './store'
@@ -1472,12 +1473,6 @@ type WatchedWindow = Window & { [WATCH]?: WatchEntry }
 
 type PageState = Extract<MountPageMessage, { type: 'page:state' }>
 const pageStates = new WeakMap<Window, PageState>()
-const pageErrorCallbacks = new Map<string, () => void>()
-
-export function registerMountPageError(frameId: string, onError: (() => void) | null) {
-  if (onError) pageErrorCallbacks.set(frameId, onError)
-  else pageErrorCallbacks.delete(frameId)
-}
 
 /** The page's own background colour, when it is one. */
 export function mountPageBackground(win: Window | null | undefined): string | undefined {
@@ -1501,12 +1496,8 @@ const asCrop = (value: unknown): MountViewportCrop | null | undefined => {
 }
 
 function onPageMessage(frameId: string, source: Window, data: MountPageMessage) {
-  if (data.type === 'page:error') {
-    pageErrorCallbacks.get(frameId)?.()
-    return
-  }
   const state = data.type === 'page:state' ? readPageState(data) : null
-  if (!state) return
+  if (!state || watchedCanvas(source as WatchedWindow) !== undefined) return
   pageStates.set(source, state)
   const h = handovers.get(frameId)
   const drawn = asCrop(state.received)
@@ -1541,11 +1532,20 @@ export function computeCanvasScaleCompensation(
   cached?: HTMLCanvasElement | null,
 ): { x: number; y: number; canvas: MountPageCanvas | null; bufW: number; bufH: number } {
   const none = { x: 1, y: 1, canvas: null, bufW: 0, bufH: 0 }
+  if (!win) return none
   try {
-    /* an isolated page reports its canvas; only a same-origin one can be read */
-    const page = win ? pageStates.get(win) : undefined
-    const canvas = page ? page.canvas : cached?.isConnected ? cached : findMountCanvas(win?.document)
-    if (!win || !canvas || canvas.width <= 0 || canvas.height <= 0) return { ...none, canvas: canvas ?? null }
+    /* Match the bitmap in this render task when its document can be read. */
+    let page: PageState | undefined
+    let canvas: MountPageCanvas | null = null
+    try {
+      const doc = win.document
+      if (doc) canvas = cached?.isConnected ? cached : findMountCanvas(doc)
+      else page = pageStates.get(win)
+    } catch {
+      page = pageStates.get(win)
+    }
+    if (page) canvas = page.canvas
+    if (!canvas || canvas.width <= 0 || canvas.height <= 0) return { ...none, canvas: canvas ?? null }
     const ratio = page ? page.dpr : win.devicePixelRatio
     const dpr = typeof ratio === 'number' && ratio > 0 ? ratio : 1
     const [bufW, bufH, cssW, cssH] = [canvas.width / dpr, canvas.height / dpr, canvas.clientWidth, canvas.clientHeight]
@@ -1612,7 +1612,6 @@ function watchedCanvas(win: WatchedWindow | undefined): HTMLCanvasElement | null
 function watchMountFrames(frameId: string): boolean {
   const win = windows.get(frameId) as WatchedWindow | undefined
   if (!win) return false
-  if (pageStates.has(win)) return true
   try {
     const known = win[WATCH]
     if (known) {
@@ -1640,10 +1639,11 @@ function watchMountFrames(frameId: string): boolean {
         }
       })
     win[WATCH] = entry
+    pageStates.delete(win)
     observeMountCanvas(win, entry)
     return true
   } catch {
-    return false
+    return pageStates.has(win)
   }
 }
 
@@ -2946,6 +2946,7 @@ function onMessage(ev: MessageEvent): void {
 export function installMountBridge(): void {
   if (installed || typeof window === 'undefined') return
   installed = true
+  installMountWasm()
   window.addEventListener('message', onMessage)
   /* RC-301: a frame id can come back, after a delete or in another canvas: it starts without the old one's edits */
   useStore.subscribe((s, prev) => {
@@ -2994,7 +2995,6 @@ export function resetMountBridgeForTests(): void {
   for (const h of handovers.values()) clearHandoverTimers(h)
   handovers.clear()
   canvasSyncCallbacks.clear()
-  pageErrorCallbacks.clear()
   reqCounter = 0
   useMountDrafts.getState().reset()
 }

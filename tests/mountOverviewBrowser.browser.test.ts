@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Page } from 'puppeteer-core'
 import { findBrowserPath } from '../server/screenshot'
-import { fixtureUrl, pagePerTest } from './browser'
+import { fixtureUrl, pagePerTest, inMount } from './browser'
 import { prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
 import { MAX_LIVE_MOUNTS } from '../src/lib/frameCulling'
 import {
@@ -110,7 +110,11 @@ describe.skipIf(!findBrowserPath())('RC-290 a journey of 25 mounted screens', ()
     await showCanvasPage(page, frames)
     const opening = await page.evaluate(() => window.canvasPageHarness.viewport())
     /* the lost capture has gone out: move the camera far away so every frame is culled before its retry */
-    await page.waitForFunction(() => sessionStorage.getItem('dropsnap:Home') === '1', { timeout: 30_000 })
+    const dropped = () =>
+      inMount(page, '[data-mount-surface="Home"] iframe', () =>
+        (window as unknown as { fixtureStore: Storage }).fixtureStore.getItem('dropsnap:Home'),
+      )
+    await expect.poll(dropped, { timeout: 30_000 }).toBe('1')
     await page.evaluate(() => window.canvasPageHarness.setViewport(-1e6, -1e6, 0.12))
     await new Promise((r) => setTimeout(r, 10_000))
     await page.evaluate((v) => window.canvasPageHarness.setViewport(v.x, v.y, v.zoom), opening)

@@ -50,7 +50,14 @@ const END = '($|[^\\w-])'
 /* the rule: raw elements, a plain element dressed up as a button or link,
    arbitrary and stock type sizes and radii, hand-set line height and
    tracking, heavy weights, and hex colours */
+/* RC-549: a frame that may both run scripts and keep our origin can read the viewer's session and our page */
+const SANDBOX_SELECTOR = {
+  selector: 'Literal[value=/^(?=.*allow-scripts)(?=.*allow-same-origin)/]',
+  message: 'Never sandbox a frame with both allow-scripts and allow-same-origin: its code gets the viewer’s session.',
+}
+
 const COMPONENT_LAYER_SELECTORS = [
+  SANDBOX_SELECTOR,
   {
     selector: 'JSXOpeningElement[name.name=/^(button|input|select|textarea)$/]',
     message: COMPONENT_LAYER_MESSAGE,
@@ -185,6 +192,13 @@ export default tseslint.config(
         },
       ],
     },
+  },
+  {
+    /* the rest of src */
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/pages/**', 'src/components/**', 'src/integrations/**'],
+    languageOptions: { parser: tseslint.parser },
+    rules: { 'no-restricted-syntax': ['error', SANDBOX_SELECTOR] },
   },
   {
     /* the component layer: a screen under src/pages, src/components or

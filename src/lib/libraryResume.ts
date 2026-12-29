@@ -162,6 +162,6 @@ export function useLibraryResume({
       (error: unknown) => useStore.getState().pushNotice(errorMessage(error, t('home.moveFailed'))),
     )
     /* acts when the status arrives or changes; the callbacks are the panel's own setters */
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [canvasId, canEdit, status])
 }
