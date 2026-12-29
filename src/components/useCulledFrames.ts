@@ -55,7 +55,11 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
     let settle = 0
 
     async function lookUp(id: string, url: string, key: string): Promise<void> {
-      const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(PICTURE_LOOKUP_MS)])
+      const controller = new AbortController()
+      const { signal } = controller
+      const abort = () => controller.abort()
+      const timeout = window.setTimeout(abort, PICTURE_LOOKUP_MS)
+      lifetime.signal.addEventListener('abort', abort, { once: true })
       const current = () => {
         const frame = useStore.getState().canvas?.frames.find((f) => f.id === id)
         return !signal.aborted && frame && detectMountUrl(frame.html) === url && pictureKey(frame, url) === key
@@ -83,6 +87,8 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
         if (picture && current() && !getMountSnapshotUrl(id, true)) setMountSnapshot(id, picture)
       }
       await Promise.allSettled([stored(), published()])
+      window.clearTimeout(timeout)
+      lifetime.signal.removeEventListener('abort', abort)
       checking.delete(key)
       if (lifetime.signal.aborted) return
       checked.add(key)
@@ -104,10 +110,16 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
         return url ? [{ ...f, url }] : []
       })
       const mounts = new Set(mountFrames.map((f) => f.id))
+      /* of the selected mounts only the focused one is kept: a select-all must not boot every page past the cap */
+      const keep = new Set(s.selectedIds.filter((id) => !mounts.has(id) || id === s.selectedId))
+      for (const id of wokenMounts().keys()) keep.add(id)
       const pendingPictures = new Set<string>()
       const pictures = new Set<string>()
       const needPicture = new Set<string>()
-      for (const frame of mountPictureOrder(mountFrames, s.viewport, size, pivot)) {
+      const ordered = mountPictureOrder(mountFrames, s.viewport, size, pivot)
+      // Keep the viewport and pivot order within each priority group.
+      ordered.sort((a, b) => Number(keep.has(b.id)) - Number(keep.has(a.id)))
+      for (const frame of ordered) {
         const { id, url } = frame
         const key = pictureKey(frame, url)
         if (!checked.has(key)) {
@@ -122,9 +134,6 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
         if (durable.has(key)) pictures.add(id)
         if ((!getMountSnapshotUrl(id) || mountPictureStale(id)) && !mountMissing(id)) needPicture.add(id)
       }
-      /* of the selected mounts only the focused one is kept: a select-all must not boot every page past the cap */
-      const keep = new Set(s.selectedIds.filter((id) => !mounts.has(id) || id === s.selectedId))
-      for (const id of wokenMounts().keys()) keep.add(id)
       const next = framesToMount(frames, s.viewport, size, keep, {
         mounts,
         pictures,
