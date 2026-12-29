@@ -361,6 +361,13 @@ it('get_canvas lists the pages and narrows the frames to page_id', async () => {
     })
     expect(missing.isError).toBe(true)
     expect(JSON.stringify(missing)).toContain('No page nope')
+
+    const typo = await client.callTool({
+      name: 'get_canvas',
+      arguments: { canvas_id: 'mcp-page-filter', pageId: 'no-such-page-405' },
+    })
+    expect(typo.isError).toBe(true)
+    expect(JSON.stringify(typo.content)).toContain('pageId')
   } finally {
     await close()
   }
