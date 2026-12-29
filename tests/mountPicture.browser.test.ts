@@ -181,6 +181,92 @@ describe.skipIf(!findBrowserPath())('durable mount picture', () => {
     },
   )
 
+  it('uses one published preview response and falls back without the newer AbortSignal methods', async () => {
+    const page = await pages.open()
+    await page.evaluateOnNewDocument(() => {
+      Reflect.deleteProperty(AbortSignal, 'any')
+      Reflect.deleteProperty(AbortSignal, 'timeout')
+    })
+    await page.setViewport({ width: 1440, height: 1000, deviceScaleFactor: 2 })
+    const png = await sharp({ create: { width: 780, height: 1688, channels: 3, background: 'blue' } })
+      .png()
+      .toBuffer()
+    const webp = await sharp(png).resize(390).webp().toBuffer()
+    const hash = 'a'.repeat(64)
+    const host = '/api/mounts/apps/published/main/'
+    const requested: string[] = []
+    await page.setRequestInterception(true)
+    page.on('request', async (request) => {
+      const path = new URL(request.url()).pathname
+      if (!path.startsWith(host) && !path.endsWith('/mount-picture')) return request.continue()
+      requested.push(path)
+      if (path === host + 'meta.json')
+        return request.respond({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ buildId: 'b1', snapshotPreviews: { Home: hash, Missing: 'b'.repeat(64) } }),
+        })
+      if (path === host + 'snapshots/' + hash + '.webp')
+        return request.respond({ status: 200, contentType: 'image/webp', body: webp })
+      if (path === host + 'snapshots/Missing.png' || path === host + 'snapshots/Home.png')
+        return request.respond({ status: 200, contentType: 'image/png', body: png })
+      return request.respond({ status: 404 })
+    })
+    await page.goto(fixtureUrl('mountPicture.html'))
+    await page.waitForFunction(() => 'mountHarness' in window)
+    await page.evaluate(
+      (html) => {
+        const h = (window as unknown as { mountHarness: { seedMany(f: unknown[]): void; view(v: unknown): void } })
+          .mountHarness
+        h.view({ x: 0, y: 0, zoom: 0.25 })
+        h.seedMany(
+          html.map((marker, i) => ({
+            id: 'f' + i,
+            canvasId: 'c',
+            name: 'Screen',
+            x: i * 450,
+            y: 0,
+            width: 390,
+            height: 844,
+            html: marker,
+            createdAt: 0,
+            updatedAt: 0,
+            updatedBy: 'u',
+          })),
+        )
+      },
+      ['Home', 'Missing'].map((screen) => mountMarkerHtml(host + '?screen=' + screen)),
+    )
+    await page.waitForFunction(() => {
+      const image = (id: string) =>
+        document.querySelector<HTMLImageElement>(`[data-mount-surface="${id}"] img[data-testid=mount-snapshot]`)
+      return image('f0')?.naturalWidth === 390 && image('f1')?.naturalWidth === 780
+    })
+    expect(requested.filter((path) => path.endsWith('/meta.json'))).toHaveLength(1)
+    expect(requested.filter((path) => path.endsWith(hash + '.webp'))).toHaveLength(1)
+    expect(requested).not.toContain(host + 'snapshots/Home.png')
+    expect(requested).not.toContain('/api/frames/f0/mount-picture')
+    await page.evaluate(async () => {
+      const h = (window as unknown as { mountHarness: { cull(id: string): Promise<void>; view(v: unknown): void } })
+        .mountHarness
+      await h.cull('f0')
+      h.view({ x: 0, y: 0, zoom: 1 })
+    })
+    await expect
+      .poll(
+        () =>
+          page.$eval('[data-mount-surface="f0"]', (surface) => ({
+            live: !!surface.querySelector('iframe'),
+            pictureWidths: [...surface.querySelectorAll('img')]
+              .filter((image) => image.complete)
+              .map((image) => image.naturalWidth),
+            drawnWidth: Math.round(surface.getBoundingClientRect().width * devicePixelRatio),
+          })),
+        { timeout: 2000 },
+      )
+      .toEqual({ live: false, pictureWidths: [390, 780], drawnWidth: 780 })
+  })
+
   it('uploads the first ready capture with the meta baseline from an empty store', async () => {
     const page = await pages.open()
     const uploads: { buildId: string; png: string }[] = []
