@@ -201,7 +201,7 @@ export async function composeGithubSave(userId: string, conn: GithubConnection, 
   )
   const key = new TextEncoder().encode(env.BETTER_AUTH_SECRET)
   if (!approval) {
-    const branch = `cooper/compose-${randomUUID()}`
+    const branch = `compose/edit-${randomUUID()}`
     const review = await new SignJWT({ claim, branch })
       .setProtectedHeader({ alg: 'HS256' })
       .setAudience(audience)

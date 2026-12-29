@@ -160,7 +160,7 @@ it('previews the repository bytes, rejects stale or changed approvals, and retri
     `/repos/${repo}/pulls`,
   ])
   expect(writes.every((write) => write.credential === person)).toBe(true)
-  expect(reviewedBranch).toMatch(/^cooper\/compose-/)
+  expect(reviewedBranch).toMatch(/^compose\/edit-/)
   expect(writes[0]?.body).toEqual({ ref: `refs/heads/${reviewedBranch}`, sha })
   expect(writes[1]?.body).toMatchObject({
     variables: {
