@@ -76,7 +76,15 @@ async function safari() {
           },
         ],
       }),
-    type: async (selector, text) => session(`/element/${await element(selector)}/value`, { text }),
+    async type(selector, text) {
+      const input = `/element/${await element(selector)}`
+      await session(`${input}/value`, { text })
+      if ((await session(`${input}/property/value`)) !== text) {
+        await session(`${input}/clear`, {})
+        await session(`${input}/value`, { text })
+      }
+      assert((await session(`${input}/property/value`)) === text, `Safari entered a different value in ${selector}`)
+    },
     close: () => session('', undefined, 'DELETE'),
   }
 }
@@ -173,8 +181,22 @@ try {
 
   browser = nativeSafari ? await safari() : await playwright()
   await browser.open(`${base}/c/${id}`)
-  await browser.type('input[autocomplete="email"]', email)
-  await browser.type('input[autocomplete="current-password"]', password)
+  const emailField = 'input[autocomplete="email"]'
+  const passwordField = 'input[autocomplete="current-password"]'
+  await browser.type(emailField, email)
+  await browser.type(passwordField, password)
+  assert(
+    await browser.read(
+      (emailField, passwordField, email, password) =>
+        document.querySelector(emailField)?.value === email &&
+        document.querySelector(passwordField)?.value === password,
+      emailField,
+      passwordField,
+      email,
+      password,
+    ),
+    'Sign-in form values changed before submit',
+  )
   await browser.click('button[type="submit"]')
   await until('mounted frame on the signed-in canvas', () =>
     browser.read(() => document.querySelector('[data-frame-title]')?.textContent?.includes('Sample mount')),
