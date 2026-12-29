@@ -288,6 +288,7 @@ try {
       composeAssets,
       clickVisible,
       displayPath: nativeSafari ? join(data, 'safari-display.png') : undefined,
+      diagnosticsDir: process.env.DOOP_SMOKE_DIAGNOSTICS_DIR,
     })
   }
 

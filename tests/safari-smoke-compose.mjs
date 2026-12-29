@@ -1,5 +1,7 @@
 /* global console, document, window */
 import { execFile } from 'node:child_process'
+import { copyFile, mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 import sharp from 'sharp'
 import { until } from './safari-smoke-driver.mjs'
@@ -31,6 +33,7 @@ export async function checkComposePaint({
   composeAssets,
   clickVisible,
   displayPath,
+  diagnosticsDir,
 }) {
   await browser.open(canvasUrl)
   await clickVisible('[data-frame-title]')
@@ -93,12 +96,14 @@ export async function checkComposePaint({
 
   async function paintedColor(expected, tolerance) {
     let lastSample
+    let lastScreenshot
     return until(
       `Compose paints RGB ${expected.join(',')}`,
       async () => {
         const point = await position()
         if (!point) return false
         const screenshot = await browser.screenshot()
+        lastScreenshot = screenshot
         const viewportPixel = await pixelAt(screenshot, point.x, point.y, point.viewportWidth, point.viewportHeight)
         if (matches(viewportPixel, expected, tolerance)) {
           console.log(`Compose color verified in viewport screenshot: ${viewportPixel.join(',')}`)
@@ -132,12 +137,29 @@ export async function checkComposePaint({
       },
       20_000,
     ).catch(async (error) => {
+      if (diagnosticsDir && lastScreenshot) {
+        try {
+          await mkdir(diagnosticsDir, { recursive: true })
+          await writeFile(join(diagnosticsDir, 'viewport.png'), lastScreenshot)
+          if (lastSample?.displayPixel) await copyFile(displayPath, join(diagnosticsDir, 'display.png'))
+        } catch (captureError) {
+          console.log(`Could not save Compose paint diagnostics: ${captureError.message}`)
+        }
+      }
       const surface = await browser.read((selector) => {
         const frame = document.querySelector(selector)
         const rect = frame?.getBoundingClientRect()
-        const art = frame?.contentDocument?.querySelector('canvas')
+        const art = frame?.contentWindow?.composePaintCanvas
         const viewport = frame?.closest('[data-testid="neutral-mount-viewport"]')
         const loading = viewport?.parentElement?.querySelector('[data-testid="mount-loading"]')
+        const snapshot = frame
+          ?.closest('[data-testid="mount-surface"]')
+          ?.querySelector('[data-testid="mount-snapshot"]')
+        function visibility(element) {
+          if (!element) return null
+          const { visibility, opacity, display } = element.ownerDocument.defaultView.getComputedStyle(element)
+          return { visibility, opacity, display }
+        }
         const layers = rect
           ? document
               .elementsFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
@@ -146,12 +168,21 @@ export async function checkComposePaint({
           : []
         return {
           layers,
-          loading: loading?.getAttribute('aria-hidden'),
+          loading: visibility(loading),
+          snapshot: visibility(snapshot),
           frame: rect?.toJSON(),
-          art: art?.getBoundingClientRect().toJSON(),
+          frameStyle: visibility(frame),
+          art: art && {
+            connected: art.isConnected,
+            bounds: art.getBoundingClientRect().toJSON(),
+            backingSize: [art.width, art.height],
+            style: visibility(art),
+          },
         }
       }, iframe)
-      throw new Error(`${error.message}: ${JSON.stringify({ ...lastSample, surface })}`, { cause: error })
+      throw new Error(`${error.message}: ${JSON.stringify({ ...lastSample, surface, assets: [...composeAssets] })}`, {
+        cause: error,
+      })
     })
   }
 

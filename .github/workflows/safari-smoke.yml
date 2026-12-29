@@ -73,9 +73,19 @@ jobs:
           mkdir -p "$fixture_dir/build/dist/wasmJs"
           cp -R "$compose_project/build/dist/wasmJs/developmentExecutable" "$fixture_dir/build/dist/wasmJs/"
       - name: Open the sample canvases in Safari
+        env:
+          DOOP_SMOKE_DIAGNOSTICS_DIR: ${{ runner.temp }}/safari-paint
         run: |
           sudo /usr/bin/safaridriver --enable
           /usr/bin/safaridriver -p 4444 &
           safari_driver=$!
           trap 'kill "$safari_driver" 2>/dev/null || true' EXIT
           node tests/safari-smoke.mjs
+      - name: Save Compose paint diagnostics
+        if: failure()
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        with:
+          name: safari-paint
+          path: ${{ runner.temp }}/safari-paint/
+          if-no-files-found: ignore
+          retention-days: 3

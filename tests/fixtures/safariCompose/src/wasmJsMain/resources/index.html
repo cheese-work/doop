@@ -21,7 +21,11 @@
           return getContext.call(this, type, options)
         }
         const context = getContext.call(this, type, { ...options, preserveDrawingBuffer: true })
-        if (context) composeContexts.add(context)
+        if (context) {
+          composeContexts.add(context)
+          // Report the surface's layout even when Compose owns it inside a shadow tree.
+          window.composePaintCanvas = this
+        }
         return context
       }
       // CMP-11109: Safari 27.2 can miss frames drawn by a Wasm animation callback.
