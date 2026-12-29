@@ -158,7 +158,9 @@ describe('N0: every mutation path is judged at the store', () => {
       it('does not stop a user or the system', async () => {
         for (const ctx of [user, sys]) {
           const f = bound()
-          await expect(Promise.resolve().then(() => path.run(ctx, f))).resolves.toBeTruthy()
+          const run = Promise.resolve().then(() => path.run(ctx, f))
+          if (path.name === 'deleteCanvas' && ctx === user) await expect(run).resolves.toBeUndefined()
+          else await expect(run).resolves.toBeTruthy()
         }
       })
     })

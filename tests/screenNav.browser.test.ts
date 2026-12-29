@@ -1,8 +1,13 @@
 import type { Page } from 'puppeteer-core'
+import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
 import { findBrowserPath } from '../server/screenshot'
+import { mountMarkerHtml } from '../shared/mountApps'
 import { pagePerTest } from './browser'
 import { canvasFrame, prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
+
+const previewSvg =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844"><rect width="390" height="844" fill="#dbe7ff"/><rect x="32" y="140" width="326" height="330" rx="28" fill="#7697c5"/><rect x="54" y="520" width="282" height="62" rx="27" fill="#284e87"/></svg>'
 
 const screen = (id: string, name: string, x: number, links: string[] = []) => ({
   ...canvasFrame({ id, name, x, y: 0, width: 390, height: 844 }),
@@ -17,13 +22,122 @@ const frames = [
   ...Array.from({ length: 16 }, (_, i) => screen(`extra${i}`, `Screen ${i + 1}`, 2400 + i * 480)),
 ]
 
+const fitFrames = [
+  screen('home', 'H01 · Home', 0, ['ready']),
+  screen('empty', 'F01 · Face swap, empty', 480),
+  screen('ready', 'F03 · Face swap, ready', 960, ['home', 'empty']),
+]
+
 async function take(page: Page, name: string) {
   if (process.env.SCREEN_STACK_SHOT) await page.screenshot({ path: `${process.env.SCREEN_STACK_SHOT}-${name}.png` })
+}
+
+async function openReadyFromEmpty(page: Page, width: number) {
+  await page.setViewport({ width, height: 900 })
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+  await page.evaluateOnNewDocument(() => localStorage.setItem('doop:onboarding', '{"dismissed":true}'))
+  await prepareCanvasPage(page)
+  await showCanvasPage(page, fitFrames)
+  const stack = page.locator('[data-nav-stack="Face swap"]')
+  await stack.click()
+  await stack.click()
+  await page.locator('[data-nav-variant="empty"]').click()
+  await page.waitForSelector('[data-nav-fit="empty"]')
+  await page.keyboard.press('PageDown')
+  await page.waitForSelector('[data-nav-fit="ready"]')
 }
 
 describe.skipIf(!findBrowserPath())('screen stacks', () => {
   const pages = pagePerTest()
   for (const width of [1440, 390]) {
+    it(`follows a branch back to the variant that opened fit at ${width}px`, async () => {
+      const page = await pages.open()
+      await openReadyFromEmpty(page, width)
+      await page.locator('[data-nav-branch="empty"]').click()
+      await page.waitForSelector('[data-nav-fit="empty"]', { timeout: 3000 })
+      expect(await page.$eval('[data-nav-reel]', (node) => node.scrollTop)).toBe(0)
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('[data-nav-fit="ready"]')
+    })
+
+    it(`keeps the fit variant and focus when a frame changes at ${width}px`, async () => {
+      const page = await pages.open()
+      await openReadyFromEmpty(page, width)
+      await page.focus('[data-nav-prototype]')
+      const top = await page.$eval('[data-nav-reel]', (node) => node.scrollTop)
+      await page.evaluate(() => window.canvasPageHarness.patchFrame('ready', { name: 'F03 · Face swap, reviewed' }))
+      await page.waitForFunction(
+        () => document.querySelector('[data-nav-fit] h3')?.textContent?.includes('Face swap, reviewed'),
+        { timeout: 3000 },
+      )
+      expect(await page.$eval('[data-nav-fit]', (node) => node.getAttribute('data-nav-fit'))).toBe('ready')
+      expect(await page.$eval('[data-nav-reel]', (node) => node.scrollTop)).toBe(top)
+      expect(await page.$eval(':focus', (node) => node.hasAttribute('data-nav-prototype'))).toBe(true)
+    })
+
+    it(`fits a variant and steps through its branches at ${width}px`, async () => {
+      const page = await pages.open()
+      await page.setViewport({ width, height: 900 })
+      await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+      await page.evaluateOnNewDocument(() => localStorage.setItem('doop:onboarding', '{"dismissed":true}'))
+      const png = await sharp(Buffer.from(previewSvg)).png().toBuffer()
+      page.on('request', (request) => {
+        const path = new URL(request.url()).pathname
+        if (path === '/api/frames/ready/mount-picture') void request.respond({ contentType: 'image/png', body: png })
+        if (path === '/i/ready.jpg') void request.respond({ status: 422 })
+        if (/^\/i\/(empty|home)\.jpg$/.test(path))
+          void request.respond({ contentType: 'image/svg+xml', body: previewSvg })
+      })
+      await prepareCanvasPage(page)
+      await showCanvasPage(
+        page,
+        fitFrames.map((frame) =>
+          frame.id === 'ready'
+            ? {
+                ...frame,
+                html: mountMarkerHtml('/api/mounts/apps/sample/main/?screen=Ready').replace(
+                  '<body></body>',
+                  frame.html,
+                ),
+              }
+            : frame,
+        ),
+      )
+      const stack = page.locator('[data-nav-stack="Face swap"]')
+      await stack.click()
+      await stack.click()
+      await page.locator('[data-nav-variant="empty"]').click()
+      await page.waitForSelector('[data-nav-fit="empty"]', { timeout: 3000 })
+      expect(await page.$eval('[data-nav-prototype]', (link) => link.getAttribute('href'))).toBe(
+        '/c/c/proto?frame=empty&flow=1',
+      )
+      const reel = '[data-nav-reel]'
+      const point = await page.$eval(reel, (node) => {
+        const box = node.getBoundingClientRect()
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2, height: box.height }
+      })
+      await page.mouse.move(point.x, point.y)
+      await page.mouse.wheel({ deltaY: point.height })
+      await page.waitForSelector('[data-nav-fit="ready"]')
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll<HTMLImageElement>('[data-nav-fit] img')].some(
+          (image) => image.src.startsWith('blob:') && image.naturalWidth > 0,
+        ),
+      )
+      await take(page, `fit-${width}`)
+      await page.locator('[data-nav-branch="home"]').click()
+      await page.waitForSelector('[data-nav-fit="home"]')
+      await page.keyboard.press('Escape')
+      await page.waitForSelector('[data-nav-fit="ready"]')
+      await page.keyboard.press('PageUp')
+      await page.waitForSelector('[data-nav-fit="empty"]')
+      expect(
+        await page.$eval('[data-nav-prototype]', (link) => link.getBoundingClientRect().height),
+      ).toBeGreaterThanOrEqual(44)
+      await page.keyboard.press('Escape')
+      expect(await page.$eval(':focus', (node) => node.getAttribute('data-nav-variant'))).toBe('empty')
+    })
+
     it(`reveals the linked frame at ${width}px`, async () => {
       const page = await pages.open()
       await page.setViewport({ width, height: 900 })
@@ -82,7 +196,7 @@ describe.skipIf(!findBrowserPath())('screen stacks', () => {
         if (!new URL(request.url()).pathname.startsWith('/i/')) return
         void request.respond({
           contentType: 'image/svg+xml',
-          body: '<svg xmlns="http://www.w3.org/2000/svg" width="390" height="844"><rect width="390" height="844" fill="#dbe7ff"/><rect x="32" y="140" width="326" height="330" rx="28" fill="#7697c5"/><rect x="54" y="520" width="282" height="62" rx="27" fill="#284e87"/></svg>',
+          body: previewSvg,
         })
       })
       await prepareCanvasPage(page, { '/api/canvases/c/people': [], '/api/canvases/c/skills': { skills: [] } })

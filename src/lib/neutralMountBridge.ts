@@ -49,7 +49,7 @@ export { detectMountUrl }
 export type MountOwnership = 'LOCAL' | 'SHARED_COMPONENT' | 'REPEATED_INSTANCE' | 'SHARED_TOKEN' | 'COMPUTED'
 export type MountPropGroup = 'size_space' | 'visual' | 'typography' | 'text_layout'
 type MountPropKind = 'text' | 'number' | 'color' | 'select'
-type MountCapability = 'env' | 'playback' | 'viewportCrop' | 'session' | 'setScreen' | 'insert'
+type MountCapability = 'env' | 'playback' | 'viewportCrop' | 'session' | 'setScreen' | 'insert' | 'tapTargets'
 export type MountTheme = 'light' | 'dark'
 type MountStackCategory = 'standard' | 'custom'
 type MountStackArg = string | number | boolean | null
@@ -369,6 +369,7 @@ export type MountToHost =
   | { type: 'mount:screenRefused'; reqId: string }
   /** capability `session`: what the screen shows in this client right now, opaque to the host */
   | { type: 'mount:session'; session: string }
+  | { type: 'mount:tapTargets'; reqId: string; screen: string; targets: MountBounds[] }
   | ({ type: 'mount:source'; reqId?: string } & MountSource)
   | { type: 'mount:sourceApplied'; reqId: string; filePath: string; sha256: string; diff?: string }
   | { type: 'mount:sourceError'; reqId: string; filePath: string; message: string; code?: string }
@@ -385,6 +386,7 @@ export type MountToHost =
 
 export type HostToMount =
   | { type: 'host:requestTree' }
+  | { type: 'host:requestTapTargets'; reqId: string }
   | {
       type: 'host:insertPreviewComponent'
       parentNodeId: string
@@ -433,7 +435,15 @@ export type HostToMount =
 const OWNERSHIPS: readonly string[] = ['LOCAL', 'SHARED_COMPONENT', 'REPEATED_INSTANCE', 'SHARED_TOKEN', 'COMPUTED']
 const GROUPS: readonly string[] = ['size_space', 'visual', 'typography', 'text_layout']
 const KINDS: readonly string[] = ['text', 'number', 'color', 'select']
-const CAPABILITIES: readonly MountCapability[] = ['env', 'playback', 'viewportCrop', 'session', 'setScreen', 'insert']
+const CAPABILITIES: readonly MountCapability[] = [
+  'env',
+  'playback',
+  'viewportCrop',
+  'session',
+  'setScreen',
+  'insert',
+  'tapTargets',
+]
 const MAX_NODES = 5000
 const MAX_DEPTH = 64
 const MAX_SOURCE_CHARS = 1_000_000
@@ -908,6 +918,15 @@ export function parseMountMessage(data: unknown): MountToHost | null {
       return typeof data.reqId === 'string'
         ? { type: data.drawn === false ? 'mount:screenRefused' : data.type, reqId: data.reqId } // no frame drawn: failed
         : null
+    case 'mount:tapTargets': {
+      if (typeof data.reqId !== 'string' || typeof data.screen !== 'string' || !Array.isArray(data.targets)) return null
+      const targets: MountBounds[] = []
+      for (const raw of data.targets.slice(0, MAX_NODES)) {
+        const bounds = parseBounds(raw)
+        if (bounds && bounds.width > 0 && bounds.height > 0) targets.push(bounds)
+      }
+      return { type: 'mount:tapTargets', reqId: data.reqId, screen: data.screen, targets }
+    }
     case 'mount:session': {
       if (typeof data.session !== 'string' || data.session.length > MAX_MOUNT_SESSION_CHARS) return null
       return { type: 'mount:session', session: data.session }

@@ -61,10 +61,35 @@ export const home: Catalog['home'] = {
   frames: { one: '{count} frame', other: '{count} frames' },
 
   /* delete */
-  deleteTitle: 'Excluir “{name}”?',
+  deleteTitle: 'Mover “{name}” para a Lixeira?',
   deleteFallbackName: 'canvas',
-  deleteDescription: 'Isso exclui permanentemente o canvas e tudo o que há nele. Não dá para desfazer.',
-  deleteConfirm: 'Excluir canvas',
+  deleteDescription: 'As pessoas perdem o acesso até que o canvas seja restaurado.',
+  deleteConfirm: 'Mover para a Lixeira',
+  purgeTitle: 'Excluir “{name}” para sempre?',
+  purgeDescription: 'Isso exclui permanentemente o canvas e tudo o que há nele. Não dá para desfazer.',
+  purgeConfirm: 'Excluir para sempre',
+  trashEmpty: 'A Lixeira está vazia.',
+  canvasTrashed: '“{name}” foi movido para a Lixeira.',
+  canvasRestored: '“{name}” foi restaurado.',
+  undoFailed: 'Não foi possível desfazer. “{name}” ainda está na Lixeira.',
+  trashLoading: 'Carregando a Lixeira…',
+  trashLoadFailed: 'Não foi possível carregar a Lixeira. Tente novamente para recarregar a lista.',
+  trashRetry: 'Tentar novamente',
+  trashOffline: 'Você está offline. Reconecte-se para restaurar ou excluir canvases.',
+  trashDeletedBy: 'Excluído por {name}',
+  trashActionFor: '{action}: {name}',
+  restoringCanvas: 'Restaurando…',
+  restorePending: 'Restaurando “{name}”…',
+  restoreFailed: 'Não foi possível restaurar “{name}”. Ele ainda está na Lixeira. Tente restaurá-lo novamente.',
+  restoreRetry: 'Tentar restaurar',
+  deletingCanvas: 'Excluindo…',
+  purgePending: 'Excluindo “{name}” permanentemente…',
+  purgeFailed:
+    'Não foi possível excluir “{name}” permanentemente. Ele ainda está na Lixeira. Tente excluí-lo novamente ou cancele.',
+  movingCanvasToTrash: 'Movendo…',
+  trashPending: 'Movendo “{name}” para a Lixeira…',
+  moveToTrashFailed:
+    'Não foi possível mover “{name}” para a Lixeira. Ele ainda está na página inicial. Tente movê-lo novamente ou cancele.',
 
   /* tile meta */
   claimTitle: 'Este canvas é anterior às contas e fica visível para todos. Reivindique-o para torná-lo seu.',

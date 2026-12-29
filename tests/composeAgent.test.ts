@@ -28,7 +28,7 @@ describe('Compose editor broker', () => {
     const result = broker.request('f', 'e', (requestId) => {
       id = requestId
     })
-    await vi.advanceTimersByTimeAsync(30000)
+    await vi.advanceTimersByTimeAsync(40_000)
     expect(broker.reply(id, 'e', 'done')).toBe(true)
     await expect(result).resolves.toBe('done')
     vi.useRealTimers()
@@ -37,7 +37,7 @@ describe('Compose editor broker', () => {
     vi.useFakeTimers()
     const result = new ComposeBroker().request('f', 'e', () => {})
     const assertion = expect(result).rejects.toThrow('unknown')
-    await vi.advanceTimersByTimeAsync(40000)
+    await vi.advanceTimersByTimeAsync(55_000)
     await assertion
     vi.useRealTimers()
   })

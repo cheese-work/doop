@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { parseStaticMountTarget } from '../shared/mountApps'
 import {
   addMountStackItem,
   applyMountMessage,
@@ -23,7 +24,6 @@ import {
   acquireDesktopLiveSlot,
   desktopLiveSlotCount,
   hasDesktopLiveSlot,
-  parseStaticMountTarget,
   resetDesktopLiveSlotsForTests,
 } from '../src/components/NeutralMountFrame'
 

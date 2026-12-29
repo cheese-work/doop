@@ -197,8 +197,8 @@ server/index.ts` in prod. `erasableSyntaxOnly` and `verbatimModuleSyntax` in tsc
   like an `/a/` asset (nosniff, open CORS, a script-free CSP on SVG; photos immutable). Hotlinks to
   `api.iconify.design` rendered blank in screenshots on and off, since the hosted renderer fetched
   them itself; the renderer (`loadFrameInto`) also points a frame's existing Iconify and Pexels
-  hotlinks at Doop before loading it; `hostedIconSvg` and `hostedPhoto` read both in-process,
-  since a private `BETTER_AUTH_URL` is refused by `fetchRemote`. Pexels' licence
+  hotlinks at Doop before loading it and serves these image routes in-process for the same instance
+  origins as uploads. Pexels' licence
   allows rehosting; arbitrary hotlinked images are never copied. Every frame write also points
   Iconify hotlinks (slash or colon form) at Doop (`withHostedIcons` in `withCanvasFaces`, and on a
   stream's healed partials) and starts fetching the copies two at a time (`warmHostedIcons`), since
@@ -1162,6 +1162,12 @@ data-doop-webfonts>` for the roster families the frame names and does not load i
   in one synchronous tick through `store.updateFrame`, the lock guard: a locked frame that differs is
   skipped, reported under `skipped` and left as it was (restore never unlocks). Frames deleted since come back; the `locked` flag and
   frames made after the snapshot are left alone. No branching, merge or UI.
+- Mount before/after (RC-715, `server/mountShots.ts`, `src/lib/mountShot.ts`): a new build leaves a mount
+  frame's HTML as it was and the server cannot draw a mount, so a browser that captures a ready page POSTs the PNG
+  to `/api/frames/:id/mount-shots` (edit access). `mount_shots` keeps the first picture of each (mount URL, build),
+  newest two per frame; a page holding unsaved value edits is not sent. Frame menu "Before / after" and MCP
+  `compare_mount_screen` read it; `compare_page_snapshots` lists these frames under `mountScreensNotCompared`.
+  Tests: `tests/mountShots.server.test.ts`, `tests/mountShotBrowser.browser.test.ts`.
 - Chat bridge (`server/bridge.ts`, `shared/bridge.ts`): one `canvas_bridge` row per canvas holds the Multica
   agent people chat with, the agent list the watcher publishes (`set_bridge_agents`) and its liveness
   stamp (`bridge_heartbeat`). `GET/PUT /api/canvases/:id/bridge` reads and selects; status (`ok`,
