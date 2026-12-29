@@ -195,6 +195,7 @@ import { landStaticRepoScreen } from './githubRecon.ts'
 import * as githubApp from './githubApp.ts'
 import * as screenBuilds from './screenBuilds.ts'
 import { forgetGithubLogin, githubLoginToken, hasGithubLogin, saveGithubLogin } from './githubLogin.ts'
+import { ComposeSaveError, composeGithubSave } from './githubComposeSave.ts'
 import { seed } from './seed.ts'
 import * as allowance from './allowance.ts'
 import { bridgeRouter } from './bridgeRoutes.ts'
@@ -2849,6 +2850,24 @@ app.post('/api/canvases/:id/github/app/resume', async (req, res) => {
 app.delete('/api/github/app/login', async (req, res) => {
   await forgetGithubLogin(req.user!.id)
   res.json({ ok: true })
+})
+
+app.post('/api/canvases/:id/github/:connId/compose/:frameId', async (req, res) => {
+  const canvas = await requireCanvas(req, res, req.params.id, 'edit')
+  if (!canvas) return
+  const userId = req.user!.id
+  if (req.impersonatedBy || !(await hasDurableCanvasAccess(userId, canvas)))
+    return res.status(403).json({ error: 'saving requires a signed-in canvas member' })
+  const frame = canvas.frames.find((item) => item.id === req.params.frameId)
+  const connection = await github.getConnection(canvas.id, req.params.connId)
+  if (!frame || !connection) return res.status(404).json({ error: 'frame or connection not found' })
+  try {
+    res.json(await composeGithubSave(userId, connection, frame, req.body))
+  } catch (error) {
+    if (error instanceof ComposeSaveError)
+      return res.status(error.status).json({ error: error.message, branch: error.branch })
+    res.status(502).json({ error: 'Could not reach GitHub or verify the published Compose source.' })
+  }
 })
 
 app.delete('/api/canvases/:id/github/:connId', async (req, res) => {

@@ -2836,14 +2836,18 @@ export const FrameView = memo(function FrameView({
       () => iframeRef.current?.contentWindow,
       (message) => {
         if (message.type === 'doop:edit-esc') {
-          setEditing(false)
-          leaveTextTool()
+          /* The iframe can ask to open its context menu next. Commit the edit
+             exit first, so the canvas does not reject the forwarded right-click. */
+          flushSync(() => {
+            setEditing(false)
+            leaveTextTool()
+            setSuspendPost(true)
+          })
           /* the keyboard was in the frame's document while the text was being
            edited; it stays there after Escape unless the frame lets go, and
            the canvas's own shortcuts (⌫ on the still-selected element, a
            tool letter) listen on this window */
           reclaimFocus()
-          setSuspendPost(true)
           window.setTimeout(() => setSuspendPost(false), 500)
         }
         if (message.type === 'doop:context-menu') {
