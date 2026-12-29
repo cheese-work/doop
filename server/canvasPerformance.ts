@@ -13,6 +13,10 @@ export async function readPerformance(): Promise<Receipt[]> {
   receipts ??= JSON.parse((await getObject('canvas-performance.json'))?.toString() ?? '[]') as Receipt[]
   return retained(receipts)
 }
+export async function listPerformanceBuilds() {
+  return [...new Set((await readPerformance()).map(({ build }) => build))].sort()
+}
+
 export async function summarizePerformance(build: string) {
   const valuesByMetric = new Map<string, number[]>()
   for (const receipt of await readPerformance()) {

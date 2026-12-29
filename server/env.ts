@@ -142,6 +142,7 @@ const schema = {
   AUTH_TRUSTED_PROXIES: list({ default: [] }),
   SIGNUP_EMAIL_DOMAINS: list({ default: [] }),
   ADMIN_EMAILS: list({ default: [] }),
+  CANVAS_PERFORMANCE_READER_IDS: list({ default: [] }),
   /* account ids that may unlock a locked frame (CHE-6626); empty = nobody can */
   DOOP_LOCK_OWNERS: list({ default: [] }),
   /* HMAC secret shared with Multica for lock-pin receipts R1/R2 (CHE-7062); unset = doop issues no receipt */
