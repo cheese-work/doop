@@ -53,7 +53,7 @@ function GoFind({ query, onQuery, onClose, matches }: FindQuery & { matches: GoM
   useEffect(() => input.current?.focus(), [])
   useLayoutEffect(() => {
     const anchor = slot.current!
-    const available = anchor.offsetParent
+    const available = anchor.closest('[data-slot=bar-pill]')?.parentElement
     if (!available) return
     const field = input.current!
     const measure = () =>
@@ -101,7 +101,7 @@ function GoFind({ query, onQuery, onClose, matches }: FindQuery & { matches: GoM
           ref={input}
           variant="bare"
           inputSize="auto"
-          className="w-32 min-w-[4rem] shrink md:shrink-0"
+          className="w-32 min-w-[4rem] shrink md:w-28 md:shrink-0"
           aria-label={t('actions.findScreenPlaceholder')}
           placeholder={t('actions.findScreenPlaceholder')}
           value={query}

@@ -6,7 +6,7 @@ import { canvasFrame, openCanvasPage } from './canvasPageFixture'
 describe.skipIf(!findBrowserPath())('canvas Go from the title pill', () => {
   const pages = pagePerTest()
 
-  it.each([901, 1024, 1440, 1920])('exposes both Go results at %i px', async (width) => {
+  it.each([901, 1024, 1440, 1920])('exposes every Go result at %i px', async (width) => {
     const page = await pages.open()
     await page.setViewport({ width, height: 900 })
     await openCanvasPage(
@@ -14,6 +14,7 @@ describe.skipIf(!findBrowserPath())('canvas Go from the title pill', () => {
       [
         canvasFrame({ id: 'payment', name: 'Payment', x: 0, y: 0, width: 220, height: 320 }),
         canvasFrame({ id: 'failed', name: 'Payment failed', x: 260, y: 0, width: 220, height: 320 }),
+        canvasFrame({ id: 'later', name: 'Pay later', x: 520, y: 0, width: 220, height: 320 }),
       ],
       '',
       { name: width === 1920 ? 'Shop app' : 'Shop app · Design system and international checkout' },
@@ -40,6 +41,7 @@ describe.skipIf(!findBrowserPath())('canvas Go from the title pill', () => {
     for (const [label, id] of [
       ['Payment', 'payment'],
       ['Payment failed', 'failed'],
+      ['Pay later', 'later'],
     ]) {
       const tab = `[role="search"] button[aria-label="${label}"]`
       await page.waitForSelector(tab)
