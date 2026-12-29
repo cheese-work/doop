@@ -55,7 +55,7 @@
       function Fixture() {
         const stage = React.useRef(null)
         React.useEffect(() => installGesturePerf(stage.current), [])
-        const automatic = useCulledFrames(stage)
+        const { culledFrames: automatic, picturesPending } = useCulledFrames(stage)
         const culled = new Set([...automatic, ...forcedCulled])
         lastCulled = culled
         const frames = usePageCanvas()?.frames ?? []
@@ -69,7 +69,7 @@
           React.createElement(
             'div',
             { ref: stage, style: { position: 'fixed', inset: 0 } },
-            React.createElement(MountPictureProgress, { frames, readOnly }),
+            React.createElement(MountPictureProgress, { frames, readOnly, picturesPending }),
             React.createElement(
               'div',
               {

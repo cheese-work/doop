@@ -233,7 +233,7 @@ export function Stage({
 }) {
   const ref = useRef<HTMLDivElement>(null)
   /* frames far from the camera, too small to read or over the live cap hold no iframe */
-  const culledFrames = useCulledFrames(ref)
+  const { culledFrames, picturesPending } = useCulledFrames(ref)
   useMountPrefetch()
   /* RC-318: zoom and pan smoothness, collected only once this browser turned it on (doopGesturePerf.enable()) */
   useEffect(() => (ref.current ? installGesturePerf(ref.current) : undefined), [])
@@ -1520,7 +1520,9 @@ export function Stage({
         </ContextMenuTrigger>
         <FollowFrame />
         <ScreenNavOverlay />
-        {canvas && <MountPictureProgress frames={canvas.frames} readOnly={readOnly} />}
+        {canvas && (
+          <MountPictureProgress frames={canvas.frames} readOnly={readOnly} picturesPending={picturesPending} />
+        )}
 
         {pageLoading && (
           <div

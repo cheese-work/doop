@@ -1,4 +1,14 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type Ref,
+} from 'react'
 import { MountPreview, type MountLiveState, type PreviewMode } from './MountPreview'
 import { detectMountUrl } from '../lib/neutralMountBridge'
 import { useComposedFrame } from '../lib/frameCompose'
@@ -585,7 +595,9 @@ export function PrototypePlayer({
     return true
   }
 
+  const flashMountHotspots = useRef<(() => void) | null>(null)
   function flashHotspots() {
+    flashMountHotspots.current?.()
     for (const win of windows.current.values()) postToFrame(win, { type: 'doop:proto-hotspots' })
   }
 
@@ -847,6 +859,9 @@ export function PrototypePlayer({
                   layout={frame ? screenLayout(sized(frame), screenViewport, scaling) : undefined}
                   interactive={role !== 'from' && !overlays.length && newComment !== 'place'}
                   commenting={commentsOn && role === 'still' && !overlays.length}
+                  flashHotspotsRef={
+                    role === 'still' && !overlays.length && newComment !== 'place' ? flashMountHotspots : undefined
+                  }
                   onReady={onScreenReady}
                   onCommentPick={
                     newComment === 'place' && role === 'still' && !overlays.length
@@ -926,6 +941,9 @@ export function PrototypePlayer({
                     layout={frame ? { width: frame.width, height: frame.height, scale } : undefined}
                     interactive={index === overlays.length - 1}
                     commenting={commentsOn && index === overlays.length - 1}
+                    flashHotspotsRef={
+                      index === overlays.length - 1 && readyOverlays.has(entry.key) ? flashMountHotspots : undefined
+                    }
                     onReady={() => onOverlayReady(entry)}
                   />
                 </div>
@@ -1366,6 +1384,7 @@ function ProtoScreen({
   onSideButton,
   flowTaps,
   commenting,
+  flashHotspotsRef,
   onCommentPick,
 }: {
   entry: Entry
@@ -1394,6 +1413,7 @@ function ProtoScreen({
   onSideButton: (direction: SideButtonStep) => void
   /** the top screen while the viewer comments: clicks pin comments */
   commenting: boolean
+  flashHotspotsRef?: Ref<() => void>
   /** set while a comment is being placed: the next click picks the element under it, not the prototype */
   onCommentPick?: (hit: CommentAnchorHit) => void
 }) {
@@ -1577,6 +1597,7 @@ function ProtoScreen({
         onReady={() => latest.current.onReady(entry.key)}
         onLiveState={(state) => latest.current.onMountState(entry.key, mountUrl, state)}
         onCommentPick={onCommentPick}
+        flashHotspotsRef={flashHotspotsRef}
         onScreenMessage={(data) => {
           /* the live screen's own prototype actions, once it is ready */
           if (data.type === 'doop:proto-action' || data.type === 'doop:proto-release' || data.type === 'doop:esc')
