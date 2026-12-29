@@ -21,15 +21,15 @@ export function mountShotSubject(frameId: string): MountShotSubject | null {
   return buildId ? { mountUrl, buildId, width, height } : null
 }
 
-/** Uncropped Compose pictures use backing pixels. Keep a mount that already drew at frame scale as-is. */
-async function framePixelPng(png: Blob, dpr: number, { width, height }: MountShotSubject): Promise<Blob | null> {
+/** Uncropped Compose pictures use backing pixels, denser than `window.devicePixelRatio` on a zoomed canvas, so the
+ *  picture's own width gives the scale. One already at frame scale is kept as-is. */
+async function framePixelPng(png: Blob, { width }: MountShotSubject): Promise<Blob | null> {
   const bitmap = await createImageBitmap(png)
   try {
-    const density = Math.min(dpr, bitmap.width / width, bitmap.height / height)
-    if (density <= 1) return png
+    if (bitmap.width <= width) return png
     const canvas = document.createElement('canvas')
-    canvas.width = Math.round(bitmap.width / density)
-    canvas.height = Math.round(bitmap.height / density)
+    canvas.width = width
+    canvas.height = Math.round((bitmap.height * width) / bitmap.width)
     const ctx = canvas.getContext('2d')
     if (!ctx) return null
     ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
@@ -44,7 +44,6 @@ export async function keepMountShot(
   frameId: string,
   png: Blob,
   asked: MountShotSubject | null,
-  dpr: number,
   captureIsCurrent: () => boolean,
 ): Promise<void> {
   if (!asked) return
@@ -56,7 +55,7 @@ export async function keepMountShot(
     return now?.mountUrl === mountUrl && now.buildId === buildId
   }
   if (!canSend()) return
-  const picture = dpr > 1 ? await framePixelPng(png, dpr, asked).catch(() => null) : png
+  const picture = await framePixelPng(png, asked).catch(() => null)
   if (!picture || !canSend()) return
   sent.set(frameId, state)
   /* a viewer may not write (403), and a newer build may have landed (409): ask again at the next picture */

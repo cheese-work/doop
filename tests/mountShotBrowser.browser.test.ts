@@ -3,15 +3,21 @@ import { describe, expect, it } from 'vitest'
 import { findBrowserPath } from '../server/screenshot'
 import { fixtureUrl, pagePerTest } from './browser'
 import { prepareCanvasPage, showCanvasPage } from './canvasPageFixture'
-import { journeyFrames } from './mountOverview'
+import { focus, journeyFrames } from './mountOverview'
 
 /* RC-715: the open canvas is what draws a mounted screen, so it sends the picture, and the frame's menu shows it. */
 describe.skipIf(!findBrowserPath())('RC-715 before and after from the canvas', () => {
   const pages = pagePerTest()
 
-  it.each([1, 2])(
-    'uploads a frame-sized PNG from a %dx capture and opens Compare from its menu',
-    async (deviceScaleFactor) => {
+  /* a zoomed canvas draws the mount denser than the window's devicePixelRatio says */
+  it.each([
+    [1, 1],
+    [2, 1],
+    [1, 2],
+    [2, 2],
+  ])(
+    'uploads a frame-sized PNG at DPR %d and zoom %d, and opens Compare from its menu',
+    async (deviceScaleFactor, zoom) => {
       const page = await pages.open()
       page.setDefaultTimeout(30_000)
       await page.setViewport({ width: 1440, height: 900, deviceScaleFactor })
@@ -33,13 +39,17 @@ describe.skipIf(!findBrowserPath())('RC-715 before and after from the canvas', (
       })
       await showCanvasPage(
         page,
-        journeyFrames(1, (screen) => fixtureUrl(`neutralMountPage.html?screen=${screen}&sized&hidpi`)),
+        journeyFrames(1, (screen) => fixtureUrl(`neutralMountPage.html?screen=${screen}&sized&hidpi&boot=3000`)),
       )
-      await page.click('[data-frame-title]')
+      /* 100% is the view the page opens at, where selecting the screen brings it wholly into play */
+      if (zoom === 1) await page.click('[data-frame-title]')
+      else await focus(page, 'App', zoom)
       await expect.poll(() => sent.length, { timeout: 30_000 }).toBeGreaterThan(0)
       expect(new URL(sent[0]!).searchParams.get('mountUrl')).toContain('neutralMountPage.html')
       const uploaded = await page.evaluate(() => document.documentElement.dataset.uploadedMountSize)
       expect(uploaded).toBe('411x826')
+      /* a zoomed-in screen has its title off the stage */
+      await focus(page, 'App', 0.5)
       await page.click('[data-frame-title]', { button: 'right' })
       await page.locator('[role="menuitem"] ::-p-text(Before / after)').click()
       await page.waitForSelector('[data-testid="mount-compare-overlay"]', { timeout: 3000 })

@@ -208,7 +208,7 @@ export function captureMountSnapshot(frameId: string, retry = 0): void {
     .catch(() => null)
     .then((png): Promise<void> | void => {
       if (png) {
-        void keepMountShot(frameId, png, subject, dpr, () => key === mountSnapshotKey(frameId))
+        void keepMountShot(frameId, png, subject, () => key === mountSnapshotKey(frameId))
         if (build) void build.then((id) => persistBrowserPicture(frameId, png, key, id))
         return setDecodedSnapshot(frameId, png, key, dpr)
       }

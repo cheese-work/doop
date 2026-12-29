@@ -297,7 +297,7 @@ describe('RC-715 what a late picture is uploaded as', () => {
 
   const show = (url: string, buildId: string) => {
     build = buildId
-    useStore.setState({ canvas: { frames: [{ id: 's', html: marker(url) }] } as never })
+    useStore.setState({ canvas: { frames: [{ id: 's', html: marker(url), width: 411, height: 826 }] } as never })
     useStore.getState().setMountFrame('s', { ...emptyMountState(url), ready: true })
   }
   const ask = () => {
@@ -324,6 +324,8 @@ describe('RC-715 what a late picture is uploaded as', () => {
     upload.mockReset().mockResolvedValue({ ok: true })
     vi.stubGlobal('window', { devicePixelRatio: 1 })
     vi.stubGlobal('document', { querySelector: () => ({ dataset: { mountShotBuild: build } }) })
+    /* no PNG decoder outside a browser: a picture already at frame width is uploaded as it is */
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 1, close: () => {} }))
     registerMountWindow('s', win)
   })
   afterEach(() => vi.unstubAllGlobals())
