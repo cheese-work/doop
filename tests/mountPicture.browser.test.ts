@@ -5,8 +5,99 @@ import { fixtureUrl, pagePerTest } from './browser'
 import { findBrowserPath } from '../server/screenshot'
 import { mountMarkerHtml } from '../shared/mountApps'
 
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>((done) => {
+    resolve = done
+  })
+  return { promise, resolve }
+}
+
 describe.skipIf(!findBrowserPath())('durable mount picture', () => {
   const pages = pagePerTest()
+  it.each([false, true])('waits for both view-only preview lookups to settle (published=%s)', async (published) => {
+    const page = await pages.open()
+    const png = await sharp({ create: { width: 8, height: 8, channels: 4, background: 'red' } })
+      .png()
+      .toBuffer()
+    const durable = deferred()
+    const snapshot = deferred()
+    const durableStarted = deferred()
+    const snapshotStarted = deferred()
+    const isDurable = (url: string) => new URL(url).pathname === '/api/frames/f/mount-picture'
+    const isSnapshot = (url: string) => new URL(url).pathname.endsWith('/snapshots/Home.png')
+    await page.setRequestInterception(true)
+    page.on('request', async (request) => {
+      if (isDurable(request.url())) {
+        durableStarted.resolve()
+        await durable.promise
+        await request.respond({ status: 404 })
+      } else if (isSnapshot(request.url())) {
+        snapshotStarted.resolve()
+        await snapshot.promise
+        await request.respond(published ? { status: 200, contentType: 'image/png', body: png } : { status: 404 })
+      } else if (new URL(request.url()).pathname.startsWith('/api/mounts/apps/banner/main/')) {
+        await request.respond({ status: 404 })
+      } else await request.continue()
+    })
+    await page.goto(fixtureUrl('mountPicture.html'))
+    await page.waitForFunction(() => 'mountHarness' in window)
+    await page.setViewport(published ? { width: 1440, height: 900 } : { width: 390, height: 844 })
+    await page.evaluate((html) => {
+      const harness = (
+        window as unknown as {
+          mountHarness: { seedMany: (frames: unknown[], role: string) => void; view: (viewport: unknown) => void }
+        }
+      ).mountHarness
+      harness.view({ x: 0, y: 0, zoom: 0.16 })
+      harness.seedMany(
+        [
+          {
+            id: 'f',
+            canvasId: 'c',
+            name: 'Home',
+            x: 0,
+            y: 0,
+            width: 390,
+            height: 844,
+            html,
+            createdAt: 0,
+            updatedAt: 0,
+            updatedBy: 'u',
+          },
+        ],
+        'view',
+      )
+    }, mountMarkerHtml('/api/mounts/apps/banner/main/?screen=Home'))
+    try {
+      await Promise.all([durableStarted.promise, snapshotStarted.promise])
+      expect(await page.$eval('output', (banner) => banner.textContent)).toBe('0/1 previews available.')
+
+      // Settle opposite paths first to prove either outstanding lookup suppresses the hint.
+      const firstDone = page.waitForResponse((response) =>
+        published ? isDurable(response.url()) : isSnapshot(response.url()),
+      )
+      if (published) durable.resolve()
+      else snapshot.resolve()
+      await firstDone
+      await page.evaluate(
+        () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+      )
+      expect(await page.$eval('output', (banner) => banner.textContent)).toBe('0/1 previews available.')
+
+      durable.resolve()
+      snapshot.resolve()
+      await page.waitForFunction(
+        (text) => document.querySelector('output')?.textContent === text,
+        {},
+        published ? '1/1 previews available.' : '0/1 previews available. Waiting for an editor.',
+      )
+    } finally {
+      durable.resolve()
+      snapshot.resolve()
+    }
+  })
+
   it.each([false, true])(
     'shows stale pictures, refreshes them, and rejects a late stale response (late=%s)',
     async (late) => {

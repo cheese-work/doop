@@ -431,13 +431,22 @@ interface HoverHit {
    frames, which no write path may carry anywhere */
 const ephemeralFrames = new Set<string>()
 
-export function MountPictureProgress({ frames, readOnly }: { frames: Frame[]; readOnly: boolean }) {
+export function MountPictureProgress({
+  frames,
+  readOnly,
+  picturesPending,
+}: {
+  frames: Frame[]
+  readOnly: boolean
+  picturesPending: boolean
+}) {
   const mounts = useMemo(() => frames.filter((f) => !f.hidden && detectMountUrl(f.html)), [frames])
   const text = useSyncExternalStore(subscribeMountSnapshots, () => {
     const pictured = mounts.filter((f) => getMountSnapshotUrl(f.id))
     const stale = pictured.filter((f) => mountPictureOutdated(f.id)).length
-    const waiting = readOnly && pictured.length < mounts.length ? ' Waiting for an editor.' : ''
-    return `${pictured.length}/${mounts.length} previews available${stale ? ` (${stale} stale)` : ''}.${waiting}`
+    const waiting = readOnly && !picturesPending && pictured.length < mounts.length
+    const hint = waiting ? ' Waiting for an editor.' : ''
+    return `${pictured.length}/${mounts.length} previews available${stale ? ` (${stale} stale)` : ''}.${hint}`
   })
   if (!mounts.length) return null
   return (
