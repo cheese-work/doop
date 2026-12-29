@@ -41,6 +41,7 @@ export const preview = {
   frameSlow: 'Still loading — a large preview on a slow connection',
   frameFailed: 'Preview failed to load',
   frameFailedHint: 'Nothing arrived from the screen in {seconds} s.',
+  finalUrlHint: 'If this link redirects, use the final URL.',
   frameRetry: 'Retry preview',
   signInToSee: 'Sign in to see this preview',
   loadingLayers: 'Loading layers…',

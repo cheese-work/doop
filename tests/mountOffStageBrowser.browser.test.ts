@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import type { Page } from 'puppeteer-core'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { openBrowser, serveBuilt, type BuiltServer, type TestBrowser } from './browser.ts'
-import { startServer, type Server } from './harness.ts'
+import { startServerWithMountOrigin, type Server } from './harness.ts'
 import { journeyFrames, surfaces } from './mountOverview.ts'
 
 /**
@@ -26,7 +26,9 @@ beforeAll(async () => {
     res.writeHead(200, { 'Content-Type': 'text/html' }).end(mountPage)
   })
   await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r))
-  server = await startServer({ MOUNT_UPSTREAM_URL: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}` })
+  server = await startServerWithMountOrigin({
+    MOUNT_UPSTREAM_URL: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`,
+  })
   built = await serveBuilt({ '/api': { target: server.base, changeOrigin: false } })
   browser = await openBrowser()
   page = await browser.newPage()

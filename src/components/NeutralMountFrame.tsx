@@ -38,6 +38,7 @@ import {
   type MountViewportCrop,
 } from '../lib/neutralMountBridge'
 import { MOUNT_PAGE_PROTOCOL } from '../../shared/mountPage'
+import { isExternalMountUrl, mountSandboxFlags, useMountOrigin } from '../lib/useMountOrigin'
 import { installMountFollow } from '../lib/mountFollow'
 import { computeMountViewportCrop, mountCropNeedsResend, mountVisiblePart } from '../lib/mountViewportCrop'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY, counterZoom, isConstrainedWebKit } from '../lib/layoutZoom'
@@ -249,7 +250,15 @@ function isSurfaceOnStage(surface: HTMLElement): boolean {
 
 /** The frame's loading line: loading, then still loading, then (only past a long ceiling) failed with Retry. The clock
     starts when the page starts loading (`running`) and restarts with every new load (`loadKey`). */
-function MountLoadingMessage({ running, onRetry }: { running: boolean; onRetry: () => void }) {
+function MountLoadingMessage({
+  running,
+  external,
+  onRetry,
+}: {
+  running: boolean
+  external: boolean
+  onRetry: () => void
+}) {
   const t = useT()
   const [phase, setPhase] = useState<MountLoadPhase>('loading')
   useEffect(() => {
@@ -268,6 +277,7 @@ function MountLoadingMessage({ running, onRetry }: { running: boolean; onRetry: 
       <span>{t('preview.frameFailed')}</span>
       <span className="text-ink-faint">
         {t('preview.frameFailedHint', { seconds: Math.round(MOUNT_LOADING.failMs / 1000) })}
+        {external && ' ' + t('preview.finalUrlHint')}
       </span>
       <Button
         size="sm"
@@ -290,11 +300,13 @@ function MountLoading({
   ready,
   running,
   loadKey,
+  external,
   onRetry,
 }: {
   ready: boolean
   running: boolean
   loadKey: string
+  external: boolean
   onRetry: () => void
 }) {
   return (
@@ -308,7 +320,7 @@ function MountLoading({
         ready ? 'invisible opacity-0' : 'opacity-100',
       )}
     >
-      {!ready && <MountLoadingMessage key={loadKey} running={running} onRetry={onRetry} />}
+      {!ready && <MountLoadingMessage key={loadKey} running={running} external={external} onRetry={onRetry} />}
     </div>
   )
 }
@@ -996,6 +1008,7 @@ export function NeutralMountFrame({
     }, 33)
     return () => window.clearInterval(timer)
   }, [register, selected, selectedNodeId, keepLiveIframe, ready, interact, frameId])
+  const mountOrigin = useMountOrigin(url)
   const iframeElRef = useRef<HTMLIFrameElement | null>(null)
   useMountBuildRefresh(frameId, url, register, iframeElRef)
   useMountDprReload(frameId, url, register, iframeElRef)
@@ -1015,11 +1028,12 @@ export function NeutralMountFrame({
     const onPageError = (event: MessageEvent) => {
       const data = event.data as { protocol?: unknown; type?: unknown } | null
       if (data?.protocol !== MOUNT_PAGE_PROTOCOL || data.type !== 'page:error') return
+      if (mountOrigin && event.origin !== mountOrigin) return
       if (event.source && event.source === iframeElRef.current?.contentWindow) latchPreviewError()
     }
     window.addEventListener('message', onPageError)
     return () => window.removeEventListener('message', onPageError)
-  }, [latchPreviewError])
+  }, [latchPreviewError, mountOrigin])
   /* RC-290, RC-645: a live page not ready past the load ceiling is marked, so culling stops booting it for a picture
      and "Loading layers…" ends, whether or not a backdrop covers it. A ready page drew fine and is never marked. */
   const marked = useSyncExternalStore(subscribeMountSnapshots, () => mountMissing(frameId))
@@ -1056,7 +1070,7 @@ export function NeutralMountFrame({
           useStore.getState().patchMountFrame(frameId, { ready: false })
         }
       }
-      if (!host) return
+      if (!host || mountOrigin === undefined) return
       const buildId = useStore.getState().mountFrames[frameId]?.buildId ?? null
       const src = withBuildId(url, buildId)
       const taken = register ? takeMountPage(src, host) : null
@@ -1074,7 +1088,7 @@ export function NeutralMountFrame({
         const want = loadedSrc.current
         if (el.getAttribute('src') !== want) return navigateMount(el, want, register ? frameId : undefined)
         if (register) {
-          registerMountWindow(frameId, el.contentWindow)
+          registerMountWindow(frameId, el.contentWindow, mountOrigin ?? undefined)
           sendToMount(frameId, { type: 'host:requestTree' })
         }
         handlers.current.onLoad?.()
@@ -1088,11 +1102,11 @@ export function NeutralMountFrame({
         const read = mountBuildsRead.get(mountMetaUrl(url) ?? '')
         if (read) el.dataset.mountBuild = read
         el.dataset.testid = 'neutral-extension-mount'
-        el.setAttribute('sandbox', 'allow-scripts allow-forms')
+        el.setAttribute('sandbox', mountSandboxFlags(mountOrigin))
         navigateMount(el, src, register ? frameId : undefined)
         host.appendChild(el)
         if (register) {
-          registerMountWindow(frameId, el.contentWindow)
+          registerMountWindow(frameId, el.contentWindow, mountOrigin ?? undefined)
           useStore.getState().patchMountFrame(frameId, { ready: false })
         }
         return
@@ -1106,7 +1120,7 @@ export function NeutralMountFrame({
         if (!drawn) navigateMount(el, src, frameId)
       })
     },
-    [frameId, register, url],
+    [frameId, register, url, mountOrigin],
   )
   /* RC-52: under a live crop the viewport paints the mount page's background (as it reports it; else white), so an edge a
      zoom out exposes before any backdrop exists shows that colour, never the bare canvas */
@@ -1267,6 +1281,7 @@ export function NeutralMountFrame({
         <MountLoading
           ready={ready}
           running={keepLiveIframe}
+          external={isExternalMountUrl(url, mountOrigin)}
           loadKey={`${url}|${rev}`}
           onRetry={() =>
             useStore.getState().patchMountFrame(frameId, {

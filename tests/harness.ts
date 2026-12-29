@@ -71,6 +71,14 @@ export function startServer(env: Record<string, string> = {}, reuseDir?: string)
   return boot(env, reuseDir, templateDir, compileCache)
 }
 
+/** One listener, two hosts, and separate browser cookie/storage scopes. */
+export async function startServerWithMountOrigin(env: Record<string, string>): Promise<Server & { mount: string }> {
+  const port = String(await freePort())
+  const mount = 'http://127.0.0.1:' + port
+  const server = await startServer({ ...env, PORT: port, MOUNT_PUBLIC_ORIGIN: mount })
+  return { ...server, mount }
+}
+
 /** The run's migrated template and compile cache. Only a file whose name ends in
  *  `.server.test.ts` or `.browser.test.ts` runs in a project that builds them
  *  (vite.config.ts), so any other file that boots a server fails here, by name. */

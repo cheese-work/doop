@@ -48,6 +48,19 @@ const origin = makeExactValidator<string>((input) => {
   return input.replace(/\/+$/, '')
 })
 
+const mountPublicOrigin = makeExactValidator<string>((input) => {
+  const url = new URL(input)
+  const value = input.replace(/\/$/, '')
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || value !== url.origin)
+    throw new TypeError('MOUNT_PUBLIC_ORIGIN must be a canonical HTTP(S) origin')
+  const loopback = new Set(['127.0.0.1', 'localhost', '[::1]'])
+  const viewer = process.env.BETTER_AUTH_URL
+  const local = loopback.has(url.hostname) && !!viewer && loopback.has(new URL(viewer).hostname)
+  if (process.env.NODE_ENV === 'production' && url.protocol !== 'https:' && !local)
+    throw new TypeError('MOUNT_PUBLIC_ORIGIN must use HTTPS in production')
+  return url.origin
+})
+
 /** A secret of at least `minimum` characters: a short shared token is guessable. */
 const secret = (minimum: number) =>
   makeExactValidator<string>((input) => {
@@ -310,6 +323,7 @@ const schema = {
      unset = the route answers 404 `mounts not configured`. CHE-12866: MCP `verify_mount_compile` posts to
      `${MOUNT_UPSTREAM_URL}/compile-check` too, and unset fails closed there as well */
   MOUNT_UPSTREAM_URL: origin({ default: undefined }),
+  MOUNT_PUBLIC_ORIGIN: mountPublicOrigin({ default: undefined }),
   /* time to first byte, and idle time between bytes, before the mount proxy answers 502 */
   MOUNT_UPSTREAM_TIMEOUT_MS: int(1)({ default: 30_000 }),
   /* the same bound for POST /api/mounts/compile-check, where a Gradle compile can stay silent for over a minute;

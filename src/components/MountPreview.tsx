@@ -14,7 +14,7 @@ import { createPortal } from 'react-dom'
 import type { ElementComment } from '../../shared/types'
 import { FRAME_DOCUMENTS_TAKE_ZOOM_AS_DENSITY } from '../lib/layoutZoom'
 import { fetchBuildId, mountMetaUrl, withBuildId } from '../lib/mountBuild'
-import { installMountWasm } from '../lib/mountWasm'
+import { isExternalMountUrl, mountSandboxFlags, useMountOrigin } from '../lib/useMountOrigin'
 import { useStore } from '../lib/store'
 import { mountCommentHit } from '../lib/mountComment'
 import { frameCommentAnchor, type CommentAnchorHit } from '../lib/commentPayload'
@@ -240,6 +240,7 @@ export function MountPreview({
     latest.current = { onReady, onLiveState, onScreenMessage }
   })
   /* the player hears once that the screen is ready (it holds a transition until then) */
+  const mountOrigin = useMountOrigin(url)
   const announced = useRef(false)
   const box = previewBoxSize(layoutSize, scale)
   const dpr = typeof window !== 'undefined' ? Math.max(1, window.devicePixelRatio || 1) : 1
@@ -251,10 +252,13 @@ export function MountPreview({
     sliceRef.current = slice
   })
 
-  const post = useCallback((key: number | undefined, msg: HostToMount) => {
-    if (key === undefined) return
-    iframes.current.get(key)?.contentWindow?.postMessage({ protocol: MOUNT_PROTOCOL, ...msg }, '*')
-  }, [])
+  const post = useCallback(
+    (key: number | undefined, msg: HostToMount) => {
+      if (key === undefined) return
+      iframes.current.get(key)?.contentWindow?.postMessage({ protocol: MOUNT_PROTOCOL, ...msg }, mountOrigin ?? '*')
+    },
+    [mountOrigin],
+  )
 
   const [hotspots, setHotspots] = useState<{ reqId: string; targets: MountBounds[] } | null>(null)
   const pendingHotspots = useRef<{ reqId: string; screen: string } | null>(null)
@@ -286,8 +290,8 @@ export function MountPreview({
 
   /* the bridge: messages from either iframe, told apart by their window */
   useEffect(() => {
-    installMountWasm()
     function onMsg(ev: MessageEvent) {
+      if (mountOrigin && ev.origin !== mountOrigin) return
       let key: number | null = null
       for (const [k, el] of iframes.current) if (el.contentWindow && el.contentWindow === ev.source) key = k
       if (key === null) return
@@ -406,7 +410,7 @@ export function MountPreview({
     }
     window.addEventListener('message', onMsg)
     return () => window.removeEventListener('message', onMsg)
-  }, [post, finishCarry, syncCrop, clearHotspots, t])
+  }, [post, finishCarry, syncCrop, clearHotspots, t, mountOrigin])
 
   useEffect(
     () => () => {
@@ -447,7 +451,8 @@ export function MountPreview({
   const stagedKey = state.staged?.key
   const timeoutReason = useRef('')
   useLayoutEffect(() => {
-    timeoutReason.current = t('preview.startFailed', { seconds: Math.round(readyTimeoutMs / 1000) })
+    const reason = t('preview.startFailed', { seconds: Math.round(readyTimeoutMs / 1000) })
+    timeoutReason.current = isExternalMountUrl(url, mountOrigin) ? reason + ' ' + t('preview.finalUrlHint') : reason
   })
   useEffect(() => {
     if (liveKey === undefined || !liveLoading) return
@@ -589,7 +594,8 @@ export function MountPreview({
     return { x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale }
   }
 
-  const builds = [state.live, state.staged].filter((b) => b !== null).sort((a, b) => a.key - b.key)
+  const builds =
+    mountOrigin === undefined ? [] : [state.live, state.staged].filter((b) => b !== null).sort((a, b) => a.key - b.key)
   const iframeStyle: CSSProperties = {
     left: activeCropMode ? slice.left : 0,
     top: activeCropMode ? slice.top : 0,
@@ -635,7 +641,7 @@ export function MountPreview({
             }}
             title={frameName}
             src={withBuildId(url, b.id)}
-            sandbox="allow-scripts allow-forms"
+            sandbox={mountSandboxFlags(mountOrigin)}
             className={cn(
               'absolute block border-none',
               shown ? 'bg-white opacity-100' : 'pointer-events-none bg-sub opacity-0',

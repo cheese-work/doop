@@ -269,13 +269,22 @@ describe('mounted screen source (RC-636)', () => {
     const server = app.listen(0, '127.0.0.1')
     await new Promise<void>((r) => server.once('listening', () => r()))
     const { port } = server.address() as AddressInfo
-    const ticket = issueMountTicket('/apps/shop/design-cart/')
-    const get = async (name: string) =>
-      (await fetch(`http://127.0.0.1:${port}/api/mount-files/${ticket}/apps/shop/design-cart/${name}`)).status
-    expect(await get('meta.json')).toBe(200)
-    for (const name of ['source.json', 'source.json.br', '%73ource.json', 'SOURCE.JSON?v=1'])
-      expect(await get(name), name).toBe(404)
-    await new Promise<void>((r) => server.close(() => r()))
+    const origin = `http://127.0.0.1:${port}`
+    const previousOrigin = process.env.MOUNT_PUBLIC_ORIGIN
+    vi.stubEnv('MOUNT_PUBLIC_ORIGIN', origin)
+    reloadEnv()
+    try {
+      const ticket = issueMountTicket('/apps/shop/design-cart/')
+      const get = async (name: string) =>
+        (await fetch(`${origin}/api/mount-files/${ticket}/apps/shop/design-cart/${name}`)).status
+      expect(await get('meta.json')).toBe(200)
+      for (const name of ['source.json', 'source.json.br', '%73ource.json', 'SOURCE.JSON?v=1'])
+        expect(await get(name), name).toBe(404)
+    } finally {
+      vi.stubEnv('MOUNT_PUBLIC_ORIGIN', previousOrigin)
+      reloadEnv()
+      await new Promise<void>((r) => server.close(() => r()))
+    }
   })
 
   it('list_mounted_apps gives the repository URL and real branch name', async () => {

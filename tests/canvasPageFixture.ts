@@ -32,12 +32,15 @@ declare global {
       setPlayback: (id: string, paused: boolean) => boolean
       /** a property edit of a mount's layer, as the inspector sends it; the refusal when the host does not send it */
       setProp: (id: string, nodeId: string, key: string, value: string | number) => MountRefusal | null
+      mountScreen: (id: string) => string | null
+      sendMountDraft: (id: string) => boolean
       /** mount frame `id`'s layers, as the host last heard them */
       mountNodes: (id: string) => MountNode[]
       /** pan by `dx` screen px a frame for `frames` frames; each frame's interval in ms */
       pan: (dx: number, frames: number) => Promise<number[]>
       /** ids of the mount frames whose page said `mount:ready` */
       readyMounts: () => string[]
+      setMountLoadLimits: (slowMs: number, failMs: number) => void
       exportMount: (id: string) => Promise<{ png: boolean; atRest?: boolean; reason?: string }>
       /** the canvas tool in use */
       tool: () => string

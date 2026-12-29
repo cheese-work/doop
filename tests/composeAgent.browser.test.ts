@@ -21,6 +21,8 @@ describe.skipIf(!findBrowserPath())('agent Compose transport in Chromium', () =>
     await page.setRequestInterception(true)
     page.on('request', async (request) => {
       const path = new URL(request.url()).pathname
+      if (path === '/api/mount-origin')
+        return request.respond({ status: 200, contentType: 'application/json', body: '{"origin":null}' })
       if (path.startsWith('/api/mounts/apps/compose/main/')) {
         if (lateMetadata && path.endsWith('meta.json'))
           await page.waitForFunction(() =>

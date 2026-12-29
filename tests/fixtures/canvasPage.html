@@ -7,12 +7,13 @@
   <body>
     <div id="root"></div>
     <script type="module">
+      import { MOUNT_LOADING } from '/src/lib/mountLoading.ts'
       import React from 'react'
       import { createRoot } from 'react-dom/client'
       import { CanvasPage } from '/src/pages/CanvasPage.tsx'
       import { TooltipProvider } from '/src/components/ui/tooltip.tsx'
       import { useStore } from '/src/lib/store.ts'
-      import { setMountPlayback, setMountProp } from '/src/lib/neutralMountBridge.ts'
+      import { sendToMount, setMountPlayback, setMountProp } from '/src/lib/neutralMountBridge.ts'
       import { captureMount } from '/src/lib/mountCapture.ts'
       import '/src/styles.css'
 
@@ -49,6 +50,15 @@
         setPlayback: (id, paused) => setMountPlayback(id, { paused }),
         /* a property edit of a mount's layer, as the inspector sends it, and the layers as the host last heard them */
         setProp: (id, nodeId, key, value) => setMountProp(id, nodeId, key, value),
+        mountScreen: (id) => useStore.getState().mountFrames[id]?.screen ?? null,
+        sendMountDraft: (id) =>
+          sendToMount(id, {
+            type: 'host:applySource',
+            reqId: 'fixture',
+            filePath: 'fixture.txt',
+            content: 'sample',
+            baseSha256: 'fixture',
+          }),
         mountNodes: (id) => useStore.getState().mountFrames[id]?.nodes ?? [],
         /* pan the camera by dx screen px a frame, `frames` times, and hand back each frame's interval in ms */
         pan: (dx, frames) =>
@@ -66,6 +76,7 @@
             }
             requestAnimationFrame(() => step(frames))
           }),
+        setMountLoadLimits: (slowMs, failMs) => Object.assign(MOUNT_LOADING, { slowMs, failMs }),
         readyMounts: () =>
           Object.entries(useStore.getState().mountFrames)
             .filter(([, m]) => m.ready)

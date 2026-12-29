@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net'
 import type { Page } from 'puppeteer-core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { openBrowser, type TestBrowser } from './browser.ts'
-import { Client, startServer, type Server } from './harness.ts'
+import { Client, startServerWithMountOrigin, type Server } from './harness.ts'
 
 /**
  * What code inside a mount can do with the viewer's session (RC-549): a real doop server, a signed-in Chromium,
@@ -22,11 +22,15 @@ const joinCanvas = (canvasId) =>
     ws.onmessage = (e) => JSON.parse(e.data).type === 'init' && resolve('joined')
     ws.onclose = (e) => resolve('closed ' + e.code)
   })
-const canvasId = new URL(location.href).searchParams.get('canvas')
+const params = new URL(location.href).searchParams
+const canvasId = params.get('canvas')
+const viewer = params.get('viewer')
+localStorage.setItem('mount-storage', 'works')
 const result = {
   cookie: await attempt(() => document.cookie),
   storage: await attempt(() => localStorage.getItem('viewer-secret')),
-  apiRead: await attempt(async () => (await fetch('/api/me', { credentials: 'include' })).status),
+  ownStorage: localStorage.getItem('mount-storage'),
+  apiRead: await attempt(async () => (await fetch(viewer + '/api/me', { credentials: 'include' })).status),
   apiWrite: await attempt(async () => {
     const init = { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' } }
     return (await fetch('/api/canvases', { ...init, body: JSON.stringify({ name: 'made by a mount' }) })).status
@@ -47,7 +51,7 @@ const CANVAS_PAGE = `<!doctype html><html><head></head><body style="margin:0;bac
 <canvas width="300" height="200" style="width:150px;height:100px"></canvas></body></html>`
 
 type ProbeResult = Record<
-  'cookie' | 'storage' | 'apiRead' | 'apiWrite' | 'socket' | 'parent' | 'serviceWorker',
+  'cookie' | 'storage' | 'ownStorage' | 'apiRead' | 'apiWrite' | 'socket' | 'parent' | 'serviceWorker',
   unknown
 >
 
@@ -76,10 +80,12 @@ let mountUrl = ''
 beforeAll(async () => {
   upstream = createServer(upstreamHandler)
   await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r))
-  server = await startServer({ MOUNT_UPSTREAM_URL: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}` })
+  server = await startServerWithMountOrigin({
+    MOUNT_UPSTREAM_URL: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`,
+  })
   viewer = await new Client(server).signUp('viewer@example.test', 'Viewer')
   const canvas = (await (await viewer.post('/api/canvases', { name: 'private' })).json()) as { id: string }
-  mountUrl = `${server.base}/api/mounts/apps/demo/main/?canvas=${canvas.id}`
+  mountUrl = `${server.base}/api/mounts/apps/demo/main/?canvas=${canvas.id}&viewer=${encodeURIComponent(server.base)}`
   browser = await openBrowser()
 }, 90_000)
 
@@ -134,17 +140,21 @@ describe.each([
     )) as ProbeResult
   }, 60_000)
 
-  it('cannot read cookies', () => expect(result.cookie).toBe('blocked: SecurityError'))
-  it('cannot read storage', () => expect(result.storage).toBe('blocked: SecurityError'))
-  it('cannot read the API as the viewer', () => expect([401, 'blocked: TypeError']).toContain(result.apiRead))
+  it('cannot read viewer cookies', () => expect(result.cookie).toBe(''))
+  it('can use mount storage separately from viewer storage', () => {
+    expect(result.storage).toBeNull()
+    expect(result.ownStorage).toBe('works')
+  })
+  it('cannot read the API as the viewer', () => expect([401, 404, 'blocked: TypeError']).toContain(result.apiRead))
   it('cannot write through the API as the viewer', async () => {
-    expect([401, 'blocked: TypeError']).toContain(result.apiWrite)
+    expect([401, 404, 'blocked: TypeError']).toContain(result.apiWrite)
     expect(await canvasNames()).not.toContain('made by a mount')
   })
-  it("cannot join the viewer's private canvas", () => expect(result.socket).toBe('closed 4401'))
+  it("cannot join the viewer's private canvas", () => expect(result.socket).toBe('closed 1006'))
   it('cannot reach the parent page', () =>
     expect(result.parent).toBe(how === 'tab' ? 'no parent' : 'blocked: SecurityError'))
-  it('cannot register a service worker', () => expect(result.serviceWorker).toBe('blocked: SecurityError'))
+  it('cannot register a service worker', () =>
+    expect(['blocked: TypeError', 'blocked: SecurityError']).toContain(result.serviceWorker))
 })
 
 describe('what an isolated mount page tells Doop', () => {

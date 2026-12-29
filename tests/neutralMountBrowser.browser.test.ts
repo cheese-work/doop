@@ -836,6 +836,8 @@ describe.skipIf(!findBrowserPath())('neutral mount on the mounts route (doop-mou
     await page.setRequestInterception(true)
     page.on('request', (request) => {
       const url = new URL(request.url())
+      if (url.pathname === '/api/mount-origin')
+        return void request.respond({ status: 200, contentType: 'application/json', body: '{"origin":null}' })
       if (!url.pathname.startsWith(MOUNT_ROUTE)) return void request.continue()
       const rest = url.pathname.slice(MOUNT_ROUTE.length)
       if (rest === 'tile') {

@@ -7,6 +7,7 @@ import {
   mountPageBackground,
   registerMountWindow,
   resetMountBridgeForTests,
+  sendToMount,
   setMountViewportCrop,
 } from '../src/lib/neutralMountBridge'
 import { useStore } from '../src/lib/store'
@@ -74,4 +75,43 @@ describe('an isolated mount page (RC-549)', () => {
     host.remove()
     Object.defineProperty(window, 'parent', { configurable: true, value: parent })
   })
+})
+
+it('binds the mount pipe to the assigned origin across changes to a window document', () => {
+  resetMountBridgeForTests()
+  installMountBridge()
+  const postMessage = vi.fn()
+  const source = { postMessage } as unknown as Window
+  const origin = 'https://mount.test'
+  registerMountWindow('pinned', source, origin)
+  const report = (senderOrigin: string, background: string) =>
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        source,
+        origin: senderOrigin,
+        data: {
+          protocol: MOUNT_PAGE_PROTOCOL,
+          type: 'page:state',
+          canvas: null,
+          dpr: 1,
+          innerWidth: 300,
+          innerHeight: 200,
+          background,
+        },
+      }),
+    )
+  report(origin, 'rgb(1, 2, 3)')
+  expect(mountPageBackground(source)).toBe('rgb(1, 2, 3)')
+  report('https://other.test', 'rgb(4, 5, 6)')
+  expect(mountPageBackground(source)).toBe('rgb(1, 2, 3)')
+  expect(
+    sendToMount('pinned', {
+      type: 'host:applySource',
+      reqId: 'draft',
+      filePath: 'example.txt',
+      content: 'control',
+      baseSha256: 'base',
+    }),
+  ).toBe(true)
+  expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'host:applySource' }), origin)
 })

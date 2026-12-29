@@ -131,7 +131,7 @@ describe('room mountSession', () => {
     for (const r of [a, b, late]) r.close()
   })
 
-  it('keeps nothing sent before the join is answered, so a client must wait for init', async () => {
+  it('drops mount sessions sent before joining and keeps sessions sent after init', async () => {
     const clientId = `t-${Math.random()}`
     const ws = new WebSocket(`ws://localhost:${server.port}/ws`, { headers: { Cookie: owner.header() } })
     const inits: RoomMessage[] = []
@@ -140,9 +140,9 @@ describe('room mountSession', () => {
       if (m.type === 'init') inits.push(m)
     })
     await new Promise((r) => ws.on('open', r))
-    /* pipelined behind the join, as a client that publishes on open would */
-    ws.send(JSON.stringify({ type: 'join', canvasId, clientId, name: 'n', kind: 'user' }))
+    /* Send before join so the server always handles this while the socket is outside the room. */
     ws.send(JSON.stringify({ type: 'mountSession', frameId: 'early', session: 'lost' }))
+    ws.send(JSON.stringify({ type: 'join', canvasId, clientId, name: 'n', kind: 'user' }))
     for (let i = 0; !inits.length; i++) {
       if (i > 200) throw new Error('no init')
       await new Promise((r) => setTimeout(r, 20))

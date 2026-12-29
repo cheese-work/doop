@@ -6,7 +6,7 @@ import {
 } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { Client, startServer, type Server } from './harness.ts'
+import { Client, startServer, startServerWithMountOrigin, type Server } from './harness.ts'
 
 /**
  * /api/mounts/* reverse proxy (CHE-12850): a real Doop server in front of a real
@@ -91,7 +91,7 @@ beforeAll(async () => {
   })
   await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve))
   upstreamBase = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`
-  ;[server, bare] = await Promise.all([startServer({ MOUNT_UPSTREAM_URL: upstreamBase }), startServer()])
+  ;[server, bare] = await Promise.all([startServerWithMountOrigin({ MOUNT_UPSTREAM_URL: upstreamBase }), startServer()])
   user = await new Client(server).signUp('mounts@test.dev', 'Mounts')
   bareUser = await new Client(bare).signUp('mounts-bare@test.dev', 'Mounts Bare')
 }, 70_000)
@@ -106,7 +106,13 @@ afterAll(async () => {
 function rawGet(target: Server, path: string, cookie: string): Promise<number> {
   return new Promise((resolve, reject) => {
     const req = rawRequest(
-      { host: '127.0.0.1', port: target.port, method: 'GET', path, headers: { Cookie: cookie } },
+      {
+        host: '127.0.0.1',
+        port: target.port,
+        method: 'GET',
+        path,
+        headers: { Host: new URL(target.base).host, Cookie: cookie },
+      },
       (res) => {
         res.resume()
         resolve(res.statusCode ?? 0)
@@ -208,7 +214,7 @@ describe('/api/mounts upstream proxy', () => {
           host: '127.0.0.1',
           port: server.port,
           path: '/api/mounts/app.wasm',
-          headers: { Cookie: user.header(), 'Accept-Encoding': 'gzip' },
+          headers: { Host: new URL(server.base).host, Cookie: user.header(), 'Accept-Encoding': 'gzip' },
         },
         (r) => {
           expect(r.headers['content-encoding']).toBe('gzip')
