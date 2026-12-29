@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ComponentType, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type ComponentType, type PointerEvent as ReactPointerEvent } from 'react'
 import type { Frame } from '../../shared/types'
 import { canvasPages, framePageId } from '../../shared/pages'
 import { DEFAULT_PROTO_DURATION, targetsFrame, type Interaction } from '../../shared/prototype'
@@ -388,6 +388,7 @@ function describe(i: Interaction): LinkLabel | null {
  *  to add a click → navigate interaction, as one undo step. */
 function ConnectHandle({ frame, selector, frames }: { frame: Frame; selector: string; frames: Frame[] }) {
   const [rect, setRect] = useState<Rect | null>(null)
+  const activePointer = useRef<{ id: number; x: number; y: number } | null>(null)
   const [drag, setDrag] = useState<{ x: number; y: number; over: Frame | null } | null>(null)
   const zoom = useStore((s) => s.viewport.zoom)
   const t = useT()
@@ -417,8 +418,13 @@ function ConnectHandle({ frame, selector, frames }: { frame: Frame; selector: st
     return { x: (clientX - (stage?.left ?? 0) - vp.x) / vp.zoom, y: (clientY - (stage?.top ?? 0) - vp.y) / vp.zoom }
   }
 
+  function targetAt(x: number, y: number) {
+    return frames.find((f) => f.id !== frame.id && contains(f, x, y)) ?? null
+  }
+
   function onPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
-    if (e.button !== 0) return
+    if (e.button !== 0 || activePointer.current) return
+    activePointer.current = { id: e.pointerId, x: e.clientX, y: e.clientY }
     e.stopPropagation()
     e.preventDefault()
     e.currentTarget.setPointerCapture(e.pointerId)
@@ -426,16 +432,19 @@ function ConnectHandle({ frame, selector, frames }: { frame: Frame; selector: st
     setDrag({ ...p, over: null })
   }
   function onPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
-    if (!drag) return
+    if (activePointer.current?.id !== e.pointerId) return
     const p = toWorld(e.clientX, e.clientY)
-    const over = frames.find((f) => f.id !== frame.id && contains(f, p.x, p.y)) ?? null
-    setDrag({ ...p, over })
+    setDrag({ ...p, over: targetAt(p.x, p.y) })
   }
   function onPointerUp(e: ReactPointerEvent<HTMLDivElement>) {
-    if (!drag) return
+    const start = activePointer.current
+    if (start?.id !== e.pointerId) return
     e.stopPropagation()
-    const target = drag.over
-    setDrag(null)
+    clearDrag(e)
+    if (start.x === e.clientX && start.y === e.clientY) return
+    /* The last pointer move may still be waiting for React to render. */
+    const p = toWorld(e.clientX, e.clientY)
+    const target = targetAt(p.x, p.y)
     if (!target) return
     const live = useStore.getState().canvas?.frames.find((f) => f.id === frame.id) ?? frame
     const list = elementInteractions(live.html, selector)
@@ -450,6 +459,12 @@ function ConnectHandle({ frame, selector, frames }: { frame: Frame; selector: st
     const kept = list.filter((i) => !(i.trigger === 'click' && targetsFrame(i)))
     if (saveInteractions(live, selector, [...kept, next]))
       useStore.getState().pushNotice(translate('panels.protoLinked', { name: target.name }))
+  }
+
+  function clearDrag(e: ReactPointerEvent<HTMLDivElement>) {
+    if (activePointer.current?.id !== e.pointerId) return
+    activePointer.current = null
+    setDrag(null)
   }
 
   const size = 14 / zoom
@@ -491,7 +506,8 @@ function ConnectHandle({ frame, selector, frames }: { frame: Frame; selector: st
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={() => setDrag(null)}
+        onPointerCancel={clearDrag}
+        onLostPointerCapture={clearDrag}
       />
     </>
   )

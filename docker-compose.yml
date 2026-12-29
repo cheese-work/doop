@@ -11,6 +11,7 @@ services:
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-change-me-please-not-for-production}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:4400}
       SIGNUP_EMAIL_DOMAINS: ${SIGNUP_EMAIL_DOMAINS:-}
+      CANVAS_PERFORMANCE_READER_IDS: ${CANVAS_PERFORMANCE_READER_IDS:-}
       # interface language for anyone who has not picked one: en (default) | pt-BR
       DEFAULT_LOCALE: ${DEFAULT_LOCALE:-}
       # optional — see .env.example for everything else (SMTP, ANTHROPIC_API_KEY, …)

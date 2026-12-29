@@ -8,6 +8,7 @@ import {
   appEnabled,
   appJwt,
   installationForRepo,
+  installationToken,
   installUrl,
   issueInstallPass,
   oauthBounceUrl,
@@ -121,6 +122,34 @@ function stubGithub(routes: Record<string, Route>) {
 function repoPage(names: string[]) {
   return { repositories: names.map((full_name) => ({ full_name, private: true })) }
 }
+
+describe('installation token permissions', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    unstubAllEnvs()
+  })
+
+  it('requests only read permissions even when the app can write', async () => {
+    const { privateKey } = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    })
+    stubEnv('GITHUB_APP_ID', '1')
+    stubEnv('GITHUB_APP_PRIVATE_KEY', privateKey)
+    const fetch = stubGithub({
+      '/app/installations/90001/access_tokens': (_url, init) => {
+        expect(init?.method).toBe('POST')
+        expect(new Headers(init?.headers).get('Content-Type')).toBe('application/json')
+        expect(JSON.parse(String(init?.body))).toEqual({ permissions: { contents: 'read', metadata: 'read' } })
+        return { token: 'ghs_read_only', expires_at: new Date(Date.now() + 3_600_000).toISOString() }
+      },
+    })
+    expect(await installationToken('90001')).toBe('ghs_read_only')
+    expect(await installationToken('90001')).toBe('ghs_read_only')
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+})
 
 describe('finding the installations a user already has', () => {
   afterEach(() => {

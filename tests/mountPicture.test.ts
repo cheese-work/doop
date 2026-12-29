@@ -15,7 +15,7 @@ it('accepts a decoded PNG and rejects non-PNG or oversized input', async () => {
 const state = vi.hoisted(() => ({ buildId: 'b1', objects: new Map<string, Buffer>() }))
 vi.mock('../server/mountFrames.ts', () => ({
   readMountFile: async () => ({ buildId: state.buildId, sha: 'a'.repeat(40) }),
-  readMountSnapshot: async () => null,
+  readMountSnapshot: async () => ({ failure: 'HTTP status 404' }),
 }))
 vi.mock('../server/storage.ts', () => ({
   getObject: async (key: string) => state.objects.get(key) ?? null,

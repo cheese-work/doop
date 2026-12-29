@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import sharp from 'sharp'
 import { pagePerTest, fixtureUrl } from './browser'
 import { findBrowserPath } from '../server/screenshot'
+import { MAX_LIVE_MOUNTS } from '../src/lib/frameCulling'
 import { mountMarkerHtml } from '../shared/mountApps'
 import type { ComposeCommand } from '../shared/composeAgent'
 
@@ -163,5 +164,85 @@ describe.skipIf(!findBrowserPath())('agent Compose transport in Chromium', () =>
     await page.waitForFunction(() => [...document.images].some((img) => img.naturalWidth === 390))
     expect(await page.$('[data-testid="neutral-extension-mount"]')).toBeNull()
     expect((await run({ frameId: 'f', url })).source.content).toBe(afterEviction.content)
+  })
+
+  it('replies to six simultaneous cold Compose requests within the live page budget', async () => {
+    const page = await pages.open()
+    const html = readFileSync('tests/fixtures/neutralMountPage.html', 'utf8').replace(
+      "type: 'mount:source',",
+      "type: 'mount:source', reqId: m.reqId,",
+    )
+    const saved = await sharp({ create: { width: 390, height: 844, channels: 4, background: 'blue' } })
+      .png()
+      .toBuffer()
+    await page.setRequestInterception(true)
+    page.on('request', async (request) => {
+      const path = new URL(request.url()).pathname
+      if (path === '/api/mounts/apps/compose/main/meta.json')
+        await request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ buildId: 'b1' }) })
+      else if (path === '/api/mounts/apps/compose/main/')
+        await request.respond({ status: 200, contentType: 'text/html', body: html })
+      else if (path.endsWith('/mount-picture') && request.method() === 'GET')
+        await request.respond({ status: 200, contentType: 'image/png', body: saved })
+      else if (path.endsWith('/mount-picture')) await request.respond({ status: 404 })
+      else await request.continue()
+    })
+    await page.goto(fixtureUrl('composeAgent.html'))
+    await page.waitForFunction(() => 'mountHarness' in window)
+    const commands = Array.from({ length: 6 }, (_, i) => ({
+      frameId: 'screen-' + i,
+      url: '/api/mounts/apps/compose/main/?screen=Screen' + i,
+    }))
+    const frames = commands.map(({ frameId, url }, i) => ({
+      id: frameId,
+      canvasId: 'c',
+      name: frameId,
+      x: (i % 3) * 400,
+      y: Math.floor(i / 3) * 850,
+      width: 390,
+      height: 844,
+      html: mountMarkerHtml(url),
+      createdAt: 0,
+      updatedAt: 0,
+      updatedBy: 'u',
+    }))
+    await page.evaluate((frames) => {
+      const { mountHarness } = window as unknown as { mountHarness: { seedMany: (frames: unknown) => void } }
+      mountHarness.seedMany(frames)
+    }, frames)
+    await page.waitForFunction(() => [...document.images].filter((img) => img.naturalWidth === 390).length === 6)
+    expect(await page.$('iframe[data-mount-page]')).toBeNull()
+    const { peakPages, peakFrames, replies } = await page.evaluate(async (commands) => {
+      const { composeTest, mountHarness } = window as unknown as {
+        composeTest: (command: ComposeCommand) => Promise<{ png: string }>
+        mountHarness: { culled: () => string[] }
+      }
+      let peakPages = 0
+      let peakFrames = 0
+      const observer = new MutationObserver(() => {
+        peakPages = Math.max(peakPages, document.querySelectorAll('iframe[data-mount-page]').length)
+        // The desktop LRU can keep iframe count low while repeatedly evicting frames that are still waking.
+        const culled = new Set(mountHarness.culled())
+        peakFrames = Math.max(peakFrames, commands.filter(({ frameId }) => !culled.has(frameId)).length)
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
+      try {
+        const replies = await Promise.all(
+          commands.map((command) =>
+            composeTest(command).then(
+              ({ png }) => png?.slice(0, 8),
+              (error: unknown) => String(error),
+            ),
+          ),
+        )
+        return { peakPages, peakFrames, replies }
+      } finally {
+        observer.disconnect()
+      }
+    }, commands)
+    expect(peakFrames).toBeLessThanOrEqual(MAX_LIVE_MOUNTS)
+    expect(peakPages).toBeGreaterThan(0)
+    expect(peakPages).toBeLessThanOrEqual(MAX_LIVE_MOUNTS)
+    expect(replies).toEqual(commands.map(() => 'iVBORw0K'))
   })
 })

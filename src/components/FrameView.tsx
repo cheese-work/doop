@@ -94,13 +94,13 @@ import {
   NeutralMountFrame,
   getMountBackdropUrl,
   useMountDetection,
-  useMountServerSnapshot,
 } from './NeutralMountFrame'
 import { SameScreenChip, SameScreenOutline } from './SameScreen'
 import { isTypingTarget } from '../lib/keys'
 import {
   mountLayersReady,
   captureMountSnapshot,
+  getMountSnapshotFullUrl,
   getMountSnapshotUrl,
   mountMissing,
   mountPictureOutdated,
@@ -431,13 +431,22 @@ interface HoverHit {
    frames, which no write path may carry anywhere */
 const ephemeralFrames = new Set<string>()
 
-export function MountPictureProgress({ frames, readOnly }: { frames: Frame[]; readOnly: boolean }) {
+export function MountPictureProgress({
+  frames,
+  readOnly,
+  picturesPending,
+}: {
+  frames: Frame[]
+  readOnly: boolean
+  picturesPending: boolean
+}) {
   const mounts = useMemo(() => frames.filter((f) => !f.hidden && detectMountUrl(f.html)), [frames])
   const text = useSyncExternalStore(subscribeMountSnapshots, () => {
     const pictured = mounts.filter((f) => getMountSnapshotUrl(f.id))
     const stale = pictured.filter((f) => mountPictureOutdated(f.id)).length
-    const waiting = readOnly && pictured.length < mounts.length ? ' Waiting for an editor.' : ''
-    return `${pictured.length}/${mounts.length} previews available${stale ? ` (${stale} stale)` : ''}.${waiting}`
+    const waiting = readOnly && !picturesPending && pictured.length < mounts.length
+    const hint = waiting ? ' Waiting for an editor.' : ''
+    return `${pictured.length}/${mounts.length} previews available${stale ? ` (${stale} stale)` : ''}.${hint}`
   })
   if (!mounts.length) return null
   return (
@@ -616,10 +625,13 @@ export const FrameView = memo(function FrameView({
   /* RC-290: the frame's picture (its last snapshot, else the server's) stands in while it holds no iframe and covers a
      booting page until it says ready; old pictures stay visible while the current build is captured */
   const snapshotUrl = useSyncExternalStore(subscribeMountSnapshots, () => getMountSnapshotUrl(frame.id))
+  const fullSnapshotUrl = useSyncExternalStore(subscribeMountSnapshots, () => getMountSnapshotFullUrl(frame.id))
+  const needsFullSnapshot = useStore(
+    (s) => !!fullSnapshotUrl && !hidden && frame.width * s.viewport.zoom * window.devicePixelRatio > 390,
+  )
   const outdated = useSyncExternalStore(subscribeMountSnapshots, () => mountPictureOutdated(frame.id))
   const marked = useSyncExternalStore(subscribeMountSnapshots, () => mountMissing(frame.id))
   const missing = mountUrl ? marked : null
-  useMountServerSnapshot(frame.id, snapshotUrl && !outdated ? null : mountUrl)
   /* a picture of the page once it is up, and again when it is let go (deselected, or out of Hand), so a culled frame
      shows the page as it was last seen */
   const mountReady = useStore((s) => s.mountFrames[frame.id]?.ready ?? false)
@@ -2672,13 +2684,17 @@ export const FrameView = memo(function FrameView({
       () => iframeRef.current?.contentWindow,
       (message) => {
         if (message.type === 'doop:edit-esc') {
-          setEditing(false)
+          /* The iframe can ask to open its context menu next. Commit the edit
+             exit first, so the canvas does not reject the forwarded right-click. */
+          flushSync(() => {
+            setEditing(false)
+            setSuspendPost(true)
+          })
           /* the keyboard was in the frame's document while the text was being
            edited; it stays there after Escape unless the frame lets go, and
            the canvas's own shortcuts (⌫ on the still-selected element, a
            tool letter) listen on this window */
           reclaimFocus()
-          setSuspendPost(true)
           window.setTimeout(() => setSuspendPost(false), 500)
         }
         if (message.type === 'doop:context-menu') {
@@ -3167,6 +3183,18 @@ export const FrameView = memo(function FrameView({
                     src={snapshotUrl}
                     alt=""
                     draggable={false}
+                    className={cn(
+                      'pointer-events-none absolute inset-0 z-[4] size-full select-none object-fill',
+                      livePicture && 'invisible',
+                    )}
+                  />
+                )}
+                {snapshotUrl && fullSnapshotUrl && needsFullSnapshot && (
+                  <img
+                    src={fullSnapshotUrl}
+                    alt=""
+                    draggable={false}
+                    loading="lazy"
                     className={cn(
                       'pointer-events-none absolute inset-0 z-[4] size-full select-none object-fill',
                       livePicture && 'invisible',

@@ -56,12 +56,10 @@ import {
   takeMountPage,
 } from '../lib/mountPagePool'
 import {
-  getMountSnapshotUrl,
   markMountMissing,
   mountMissing,
   subscribeMountSnapshots,
   mountRevOf,
-  setMountSnapshot,
   type MountMissing,
 } from '../lib/mountKeepAlive'
 import { MAX_LIVE_MOUNTS } from '../lib/frameCulling'
@@ -98,34 +96,34 @@ export function getMountBackdropUrl(frameId: string, mountUrl: string): string |
   return staticUrl && staticBackdropProbe.get(staticUrl) === 'ok' ? staticUrl : null
 }
 
-/** The server's picture of the frame's screen (`<mount dir>/snapshots/<Screen>.png`), asked once per url and revision
- *  while the frame has none: it becomes the frame's snapshot, so it shows without booting (CHE-13184, RC-290). */
-export function useMountServerSnapshot(frameId: string, mountUrl: string | null): void {
-  const buildId = useStore((s) => s.mountFrames[frameId]?.buildId ?? null)
-  const reloadNonce = useStore((s) => s.mountFrames[frameId]?.reloadNonce ?? 0)
-  const rev = buildId || reloadNonce ? `${buildId ?? ''}.${reloadNonce}` : ''
-  const staticUrl = mountUrl ? staticBackdropUrlFor(mountUrl, rev) : null
-  useEffect(() => {
-    if (!staticUrl || staticBackdropProbe.get(staticUrl) === 'missing') return
-    const take = () => {
-      if (!getMountSnapshotUrl(frameId, true)) setMountSnapshot(frameId, staticUrl)
-    }
-    if (staticBackdropProbe.get(staticUrl) === 'ok') return take()
-    let alive = true
-    const img = new Image()
-    img.onload = () => {
-      staticBackdropProbe.set(staticUrl, 'ok')
-      if (alive) take()
-    }
-    img.onerror = () => staticBackdropProbe.set(staticUrl, 'missing')
-    img.src = staticUrl
-    return () => {
-      alive = false
-    }
-  }, [frameId, staticUrl])
+/** Look up the published screen alongside the durable browser picture. */
+export async function loadMountServerSnapshot(
+  mountUrl: string,
+  rev: string,
+  signal: AbortSignal,
+): Promise<string | null> {
+  const url = staticBackdropUrlFor(mountUrl, rev)
+  if (!url) return null
+  const cached = staticBackdropProbe.get(url)
+  if (cached) return cached === 'ok' ? url : null
+  const response = await fetch(url, { signal })
+  if (!response.ok) {
+    if (response.status === 404) staticBackdropProbe.set(url, 'missing')
+    return null
+  }
+  const blob = URL.createObjectURL(await response.blob())
+  try {
+    const image = new Image()
+    image.src = blob
+    await image.decode()
+    staticBackdropProbe.set(url, 'ok')
+    return url
+  } finally {
+    URL.revokeObjectURL(blob)
+  }
 }
 
-function staticBackdropUrlFor(mountUrl: string, rev = ''): string | null {
+export function staticBackdropUrlFor(mountUrl: string, rev = ''): string | null {
   const target = parseStaticMountTarget(mountUrl)
   if (!target) return null
   return `${target.dir}snapshots/${encodeURIComponent(target.key)}.png${rev ? `?rev=${encodeURIComponent(rev)}` : ''}`

@@ -49,7 +49,8 @@ import * as actions from './actions.ts'
 import { warmReconEvidence } from './reconGuard.ts'
 import { warmTaskIdentity, writeContextFor } from './writePolicy.ts'
 import { deliverRepoCard, readRepoFilesFor, repoCardBrief, repoCardTask } from './githubRecon.ts'
-import { canvasRole } from './access.ts'
+import { canvasRole, isAdmin } from './access.ts'
+import { listPerformanceBuilds, summarizePerformance } from './canvasPerformance.ts'
 import { roleAllows, type CanvasRole } from '../shared/canvasRole.ts'
 import { isAgentKeySecret, verifyAgentKey } from './agentKeys.ts'
 import { touchMcpToken } from './mcpConnections.ts'
@@ -593,6 +594,34 @@ export function buildMcpServer(
     embedsCard ? previewToolMeta(invoking, invoked) : undefined
   const withPreview = <T extends { content: unknown[] }>(result: T, canvasId: string, frames: Frame[]) =>
     embedsCard ? attachPreview(result, canvasId, frames) : result
+
+  server.registerTool(
+    'get_canvas_performance',
+    {
+      title: 'Read canvas performance by build',
+      description:
+        'Authorized accounts can list build labels with retained canvas performance by omitting build. Pass an exact build label to read count, median and nearest-rank p95 per sample kind and metric, including gesture FPS when available.',
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      inputSchema: {
+        build: z
+          .string()
+          .min(1)
+          .max(80)
+          .optional()
+          .describe('Exact Doop build label. Omit to list builds with samples.'),
+      },
+    },
+    async ({ build }) => {
+      const refused = 'Canvas performance requires instance admin or canvas performance read access'
+      if (!ownerId) return err(refused)
+      const [user] = await db
+        .select({ role: authSchema.user.role })
+        .from(authSchema.user)
+        .where(eq(authSchema.user.id, ownerId))
+      if (!user || (!isAdmin(user) && !env.CANVAS_PERFORMANCE_READER_IDS.includes(ownerId))) return err(refused)
+      return text(build === undefined ? { builds: await listPerformanceBuilds() } : await summarizePerformance(build))
+    },
+  )
 
   server.registerTool(
     'open_canvas_view',

@@ -1,3 +1,4 @@
+import { MAX_LIVE_MOUNTS } from './frameCulling'
 import { isConstrainedWebKit } from './layoutZoom'
 import { mountSnapshotKey, setDecodedSnapshot } from './mountKeepAlive'
 import { wakeMount } from './mountWake'
@@ -50,6 +51,9 @@ async function waitForReplayBuild(command: ComposeCommand) {
   return null
 }
 
+// Keep a slot through the reply, since booting another page can evict the request's iframe.
+const wakeQueue: symbol[] = []
+
 export async function runComposeRequest(command: ComposeCommand, isCurrentEditor: () => boolean) {
   const deadline = performance.now() + BOOT_TIMEOUT_MS
   const checkRequest = () => {
@@ -64,8 +68,15 @@ export async function runComposeRequest(command: ComposeCommand, isCurrentEditor
   checkRequest()
   if (!readyMount(command) && isConstrainedWebKit())
     throw new Error('Select this Compose frame in the editor and wait for it to draw before retrying.')
-  const release = wakeMount(command.frameId)
+  const ticket = Symbol()
+  wakeQueue.push(ticket)
+  let release: (() => void) | undefined
   try {
+    while (wakeQueue.indexOf(ticket) >= MAX_LIVE_MOUNTS) {
+      await waitForMountPoll()
+      checkRequest()
+    }
+    release = wakeMount(command.frameId)
     while (!readyMount(command)) {
       await waitForMountPoll()
       checkRequest()
@@ -74,7 +85,8 @@ export async function runComposeRequest(command: ComposeCommand, isCurrentEditor
     // preview replay first, so this request sees the accepted source.
     return await runComposeCommand(command, checkRequest)
   } finally {
-    release()
+    release?.()
+    wakeQueue.splice(wakeQueue.indexOf(ticket), 1)
   }
 }
 

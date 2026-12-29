@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Canvas, Frame } from '../shared/types'
 import { emptyMountState } from '../src/lib/neutralMountBridge'
+import { useCulledFrames } from '../src/components/useCulledFrames'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -42,7 +43,7 @@ const render = (mounted: boolean) =>
   act(() =>
     root.render(
       <TooltipProvider>
-        <MountPictureProgress frames={FRAMES} readOnly={false} />
+        <MountPictureProgress frames={FRAMES} readOnly={false} picturesPending={false} />
         {FRAMES.map((frame) => (
           <FrameView key={frame.id} frame={frame} layoutZoom={1} mounted={mounted} />
         ))}
@@ -211,21 +212,27 @@ describe('RC-898 review regressions', () => {
     useStore.getState().setCanvas({ id: 'static', name: 'c', frames: [frame], createdAt: 1, updatedAt: 1 })
     useStore.getState().setMountFrame(frame.id, { ...emptyMountState(url), buildId: 'new' })
     setMountSnapshot(frame.id, 'old', undefined, undefined, undefined, true)
+    Object.defineProperties(container, { clientWidth: { value: 1000 }, clientHeight: { value: 1000 } })
     const probes: string[] = []
+    vi.stubGlobal('fetch', async (url: string) => {
+      probes.push(url)
+      return url.includes('/snapshots/') ? new Response(new Blob(['png'])) : new Response(null, { status: 404 })
+    })
     vi.stubGlobal(
       'Image',
       class {
-        onload?: () => void
-        set src(url: string) {
-          probes.push(url)
-          queueMicrotask(() => this.onload?.())
-        }
+        decode = async () => {}
       },
     )
+    const stage = { current: container }
+    function PictureFrame() {
+      const { culledFrames: culled } = useCulledFrames(stage)
+      return <FrameView frame={frame} layoutZoom={1} mounted={!culled.has(frame.id)} />
+    }
     await act(async () =>
       root.render(
         <TooltipProvider>
-          <FrameView frame={frame} layoutZoom={1} mounted={false} />
+          <PictureFrame />
         </TooltipProvider>,
       ),
     )

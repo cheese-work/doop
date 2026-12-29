@@ -141,6 +141,7 @@ const schema = {
   AUTH_TRUSTED_PROXIES: list({ default: [] }),
   SIGNUP_EMAIL_DOMAINS: list({ default: [] }),
   ADMIN_EMAILS: list({ default: [] }),
+  CANVAS_PERFORMANCE_READER_IDS: list({ default: [] }),
   /* account ids that may unlock a locked frame (CHE-6626); empty = nobody can */
   DOOP_LOCK_OWNERS: list({ default: [] }),
   /* HMAC secret shared with Multica for lock-pin receipts R1/R2 (CHE-7062); unset = doop issues no receipt */
@@ -332,6 +333,7 @@ const schema = {
   GITHUB_APP_CLIENT_ID: str({ default: undefined }),
   GITHUB_APP_CLIENT_SECRET: str({ default: undefined }),
   GITHUB_APP_PRIVATE_KEY: str({ default: undefined }),
+  GITHUB_COMPOSE_SAVE_REPO: str({ default: undefined }),
   GITHUB_API_URL: origin({ default: 'https://api.github.com' }),
   GITHUB_OAUTH_TOKEN_URL: str({ default: 'https://github.com/login/oauth/access_token' }),
   PEXELS_API_KEY: str({ default: undefined }),

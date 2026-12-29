@@ -214,6 +214,64 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
     expect(await home.$('#go[data-v-proto-flash]')).not.toBeNull()
   })
 
+  it('flashes only requested mount targets, without intercepting their clicks', async () => {
+    const url = fixtureUrl('hotspot-mount.html')
+    const mount = frame('mount', `<meta name="doop-extension-mount" content="${url}">`)
+    await page.setRequestInterception(true)
+    page.on('request', (request) => {
+      if (request.url() !== url) return void request.continue()
+      void request.respond({
+        contentType: 'text/html',
+        body: `<button id="tap" style="position:absolute;left:20px;top:40px;width:60px;height:30px">Tap</button>
+          <p>Decorative text</p><script>
+          const protocol = 'doop-mount/v1'
+          const send = (data) => parent.postMessage({ protocol, ...data }, '*')
+          const tap = document.querySelector('#tap')
+          tap.onclick = () => { tap.disabled = true; tap.textContent = 'Tapped' }
+          window.addEventListener('message', ({ data, source }) => {
+            if (source !== parent || data?.type !== 'host:requestTapTargets') return
+            const { reqId } = data
+            const bounds = { x: 20, y: 40, width: 60, height: 30 }
+            send({ type: 'mount:tapTargets', reqId: reqId + '-old', screen: 'Test', targets: [bounds, bounds] })
+            send({ type: 'mount:tapTargets', reqId, screen: 'Other', targets: [bounds, bounds] })
+            send({ type: 'mount:tapTargets', reqId, screen: 'Test', targets: tap.disabled ? [] : [bounds] })
+          })
+          send({ type: 'mount:ready', preview: 'Test', capabilities: ['tapTargets'] })
+          </script>`,
+      })
+    })
+    await page.evaluate(
+      (canvas) => {
+        ;(window as unknown as Fixture).seed(canvas)
+        ;(window as unknown as Fixture).play('mount')
+      },
+      { ...CANVAS, frames: [mount] },
+    )
+    const iframe = await page.waitForSelector('[data-preview-status="ready"] iframe[data-preview-role="live"]')
+    const child = await iframe!.contentFrame()
+    const flash = () => page.click('[aria-label="Show hotspots"]')
+    const marker = '[data-preview-hotspot]'
+    await flash()
+    await page.waitForSelector(marker, { timeout: 3000 })
+    expect(await page.$$(marker)).toHaveLength(1)
+    const target = await (await child!.waitForSelector('#tap'))!.boundingBox()
+    const outline = await (await page.$(marker))!.boundingBox()
+    expect(outline!.x).toBeCloseTo(target!.x, 0)
+    expect(outline!.y).toBeCloseTo(target!.y, 0)
+    expect(outline!.width).toBeCloseTo(target!.width, 0)
+    expect(outline!.height).toBeCloseTo(target!.height, 0)
+    await page.mouse.click(outline!.x + outline!.width / 2, outline!.y + outline!.height / 2)
+    await child!.waitForSelector('#tap:disabled')
+    await flash()
+    await page.waitForFunction(() =>
+      (window as unknown as Fixture).messages.some((message) => {
+        const report = message as { type?: string; targets?: unknown[] }
+        return report.type === 'mount:tapTargets' && report.targets?.length === 0
+      }),
+    )
+    expect(await page.$(marker)).toBeNull()
+  })
+
   it('keeps a restarted hotspot flash for its whole run', async () => {
     await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), CANVAS)
     await page.evaluate(() => (window as unknown as Fixture).play('home'))
@@ -704,6 +762,43 @@ describe.skipIf(!findBrowserPath())('prototype player', { timeout: 30_000 }, () 
         .map((m) => m.interaction!.target),
     )
     expect(actions).toEqual(['detail', 'home'])
+  })
+
+  it('links to the frame under a quick release of the prototype handle', async () => {
+    await page.setRequestInterception(true)
+    page.on('request', (request) => {
+      if (request.method() === 'PATCH' && new URL(request.url()).pathname === '/api/frames/home') {
+        void request.respond({ contentType: 'application/json', body: '{}' })
+      } else {
+        void request.continue()
+      }
+    })
+    await page.evaluate((canvas) => (window as unknown as Fixture).seed(canvas), CANVAS)
+    await page.evaluate(() => (window as unknown as Fixture).mountStage(true))
+    const target = await page.waitForSelector('iframe[data-doop-frame][title="DETAIL"]')
+    await page.evaluate(() => (window as unknown as Fixture).pickElement({ frameId: 'home', selector: '#blank' }))
+    const handle = await page.waitForSelector('[data-proto-handle]')
+    const start = (await handle!.boundingBox())!
+    const end = (await target!.boundingBox())!
+    await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2)
+    await page.mouse.down()
+    const [request] = await Promise.all([
+      page.waitForRequest(
+        (request) => request.method() === 'PATCH' && new URL(request.url()).pathname === '/api/frames/home',
+      ),
+      /* Release in the same task as the last move, before React can render the hover target. */
+      handle!.evaluate(
+        (el, x, y) => {
+          const init = { bubbles: true, pointerId: 1, button: 0, clientX: x, clientY: y }
+          el.dispatchEvent(new PointerEvent('pointermove', init))
+          el.dispatchEvent(new PointerEvent('pointerup', init))
+        },
+        end.x + 20,
+        end.y + 20,
+      ),
+    ])
+    await page.mouse.up()
+    expect(JSON.parse(request.postData()!).html).toMatch(/<p[^>]*id="blank"[^>]*data-doop-action="navigate:detail"/)
   })
 
   it('draws nothing for a hidden hotspot, whatever is in focus', async () => {
