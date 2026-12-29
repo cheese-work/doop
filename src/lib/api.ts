@@ -285,13 +285,15 @@ export interface RepoManifest {
   geminiPilot?: boolean
 }
 
-/** An import queues board cards — nothing lands on the canvas until the
- *  Doop Agent finishes each one. `rejected` lists selections the server no
- *  longer finds in the repo manifest. */
+/** Committed HTML lands as frames. Sketches and design systems go to the board. */
 export interface GithubImportResult {
   cards: string[]
   rejected: string[]
-  /** who carries the cards out (absent from a server before this) */
+  frames?: string[]
+  failures?: { route: string; error: string }[]
+  /** The HTML was handled, and the remaining selection still needs an agent. */
+  needsAgent?: true
+  /** Who carries out the queued cards. */
   runner?: GithubImportRunner
   /** cards that were waiting for their own agent, now the Doop Agent's */
   handedOver?: number

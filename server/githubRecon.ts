@@ -596,6 +596,24 @@ async function placeRepoFrame(
   return frame
 }
 
+/** Reuse a landed frame on retries, including after only part of a selection lands. */
+export async function landStaticRepoScreen(
+  canvasId: string,
+  conn: GithubConnection,
+  screen: RepoScreenRef,
+  actor: Actor,
+  signal?: AbortSignal,
+): Promise<Frame> {
+  const existing = store.getCanvas(canvasId)?.frames.find((frame) => {
+    const marker = githubFrameMarker(frame.html)
+    return marker?.connectionId === conn.id && marker.kind === screen.kind && marker.sourcePath === screen.sourcePath
+  })
+  if (existing) return existing
+  const html = wrapRepoHtml(await fetchRepoFile(conn, screen.sourcePath), conn, screen)
+  signal?.throwIfAborted()
+  return placeRepoFrame(canvasId, conn, screen, html, PAGE_W, STATIC_H, actor)
+}
+
 /** One screen, source to frame. Repo HTML lands as-is; code is designed by
  *  the model, rendered, reviewed once by the model, and fixed. */
 async function sketchScreen(
@@ -608,9 +626,7 @@ async function sketchScreen(
   signal: AbortSignal,
 ): Promise<void> {
   if (screen.source === 'static') {
-    const html = wrapRepoHtml(await fetchRepoFile(conn, screen.sourcePath), conn, screen)
-    signal.throwIfAborted()
-    await placeRepoFrame(canvasId, conn, screen, html, PAGE_W, STATIC_H, actor)
+    await landStaticRepoScreen(canvasId, conn, screen, actor, signal)
     return
   }
 
@@ -830,8 +846,7 @@ async function landSketchFromAgent(
   const conn = await getConnection(canvasId, card.payload.connectionId)
   if (!conn) throw new Error(`the connection to ${card.payload.repo} was removed`)
   if (screen.source === 'static' && !document) {
-    const html = wrapRepoHtml(await fetchRepoFile(conn, screen.sourcePath), conn, screen)
-    return placeRepoFrame(canvasId, conn, screen, html, PAGE_W, STATIC_H, actor)
+    return landStaticRepoScreen(canvasId, conn, screen, actor)
   }
   if (!document) throw new Error('html is required for this screen')
   const { html, height } = extractHtml([{ type: 'text', text: document }])

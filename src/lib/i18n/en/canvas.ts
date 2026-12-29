@@ -197,9 +197,9 @@ export const canvas = {
   repoGeminiPilot:
     'Repository imports are unavailable while the Gemini cloud pilot is selected. Ask your operator to disable the pilot.',
   repoNeedsAgent:
-    'No AI is connected yet. You can choose now, but Doop will ask you to connect a plan or your own agent before anything is built.',
+    'No AI is connected yet. Connect a plan or your own agent to sketch screens or extract a design system.',
   repoLede:
-    "Doop distills the repo's design system into a style guide pinned to this canvas — every agent follows it from then on. Each component or page you pick becomes a card on the board: Doop sketches it from the source and lands it as a frame. Whole pages are optional.",
+    'Committed HTML pages import directly as frames. Other components and pages become sketch cards. You can also extract a style guide from the repository.',
   extractTitle: 'Extract the design system into a style guide',
   extractDescription:
     "Palette, type and spacing from the repo's theme — pinned to the canvas, followed by every agent.",
@@ -212,7 +212,7 @@ export const canvas = {
   showPages: { one: 'show {count} page (optional)', other: 'show {count} pages (optional)' },
   repoTruncated: 'The repository listing was cut short — very large repos show a subset.',
   repoCompose: 'Choose Compose screens',
-  repoImporting: 'Doop is importing — the style guide and sketches fill in on the canvas…',
+  repoImporting: 'Importing from GitHub…',
   repoImport: 'Import {items}',
   repoPieceSystem: 'design system',
   repoPieceComponents: { one: '{count} component', other: '{count} components' },
@@ -222,7 +222,7 @@ export const canvas = {
   errRepoImportFailed: 'repository import failed',
   repoGuideConnectTitle: 'Who should build this?',
   repoGuideConnectLede:
-    'Rebuilding screens from source code needs an AI. Pick one, and this import carries on from here.',
+    'Sketching screens from source code and extracting a design system need an AI. Choose one to continue.',
   repoGuidePlanTitle: 'Connect a plan, and Doop builds it',
   repoGuidePlanDescription: 'Your ChatGPT subscription, an API key, or Claude in the desktop app. Then import again.',
   repoGuideAgentTitle: 'Use your own agent',

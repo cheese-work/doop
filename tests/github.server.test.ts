@@ -265,6 +265,7 @@ describe('github connect by link', () => {
   let linked: Server
   let owner: Client
   let canvasId: string
+  const bulkPages = Array.from({ length: 32 }, (_, i) => `design/screen-${i}.html`)
 
   beforeAll(async () => {
     fake = createServer((req, res) => {
@@ -276,7 +277,23 @@ describe('github connect by link', () => {
       if (path === '/repos/acme/app') return ok({ default_branch: 'main' })
       if (path === '/repos/acme/app/branches/feature%2Flogin') return ok({ name: 'feature/login' })
       if (path === '/repos/acme/app/git/trees/main')
-        return ok({ tree: [{ path: 'app/src/main/AndroidManifest.xml', type: 'blob' }], truncated: false })
+        return ok({
+          tree: ['app/src/main/AndroidManifest.xml', 'design/home.html', 'design/missing.html', ...bulkPages].map(
+            (path) => ({
+              path,
+              type: 'blob',
+            }),
+          ),
+          truncated: false,
+        })
+      if (
+        path === '/repos/acme/app/contents/design/home.html' ||
+        path.startsWith('/repos/acme/app/contents/design/screen-')
+      ) {
+        res.writeHead(200, { 'Content-Type': 'text/html' })
+        res.end('<h1>Committed home</h1>')
+        return
+      }
       res.writeHead(404).end()
     })
     await new Promise<void>((resolve) => fake.listen(0, '127.0.0.1', resolve))
@@ -312,6 +329,42 @@ describe('github connect by link', () => {
   it('finds a branch with a slash in a folder link', async () => {
     const res = await connect('https://github.com/acme/app/tree/feature/login/src/app')
     expect(await res.json()).toMatchObject({ repo: 'acme/app', branch: 'feature/login' })
+  })
+
+  it('lands committed HTML without AI and leaves the design system pending', async () => {
+    const { id } = await (await connect('acme/app')).json()
+    const url = `/api/canvases/${canvasId}/github/${id}`
+    const manifest = await (await owner.post(`${url}/analyze`, {})).json()
+    expect(manifest.needsAgent).toBe(true)
+
+    const html = manifest.screens.find((screen: { sourcePath: string }) => screen.sourcePath === 'design/home.html')
+    const missing = manifest.screens.find(
+      (screen: { sourcePath: string }) => screen.sourcePath === 'design/missing.html',
+    )
+    const batch = manifest.screens.filter((screen: { sourcePath: string }) => bulkPages.includes(screen.sourcePath))
+    const imported = await owner.post(`${url}/import`, { screens: [html, ...batch, missing], design_system: true })
+    expect(imported.status).toBe(200)
+    const result = await imported.json()
+    expect(result).toMatchObject({
+      cards: [],
+      failures: [{ route: missing.route, error: expect.stringContaining('404') }],
+      needsAgent: true,
+    })
+    expect(result.runner).toBeUndefined()
+    expect(new Set(result.frames).size).toBe(33)
+    const canvas = await (await owner.get(`/api/canvases/${canvasId}`)).json()
+    expect(canvas.frames.find((frame: { id: string }) => frame.id === result.frames[0])?.html).toContain(
+      '<h1>Committed home</h1>',
+    )
+
+    const retry = () => owner.post(`${url}/import`, { screens: [html], design_system: false })
+    for (const res of await Promise.all([retry(), retry()])) {
+      expect(res.status).toBe(200)
+      expect(await res.json()).toMatchObject({ frames: [result.frames[0]], cards: [], failures: [] })
+    }
+    const designSystem = await owner.post(`${url}/import`, { screens: [], design_system: true })
+    expect(designSystem.status).toBe(403)
+    expect(await designSystem.json()).toMatchObject({ error: 'resident_limit', used: 0 })
   })
 
   it('analysis says the repo is a native app, and whether anything can build an import', async () => {
