@@ -1,7 +1,9 @@
+import { clientAssets } from './clientAssets.ts'
 import { orderedSend } from './orderedSend.ts'
 import { mountCanvasView, requestView, validView, viewCookie } from './canvasView.ts'
 import { composeBroker, wireComposeEditor, composePreviews } from './composeAgent.ts'
 import { env } from './env.ts'
+import { recordPerformance, readPerformance } from './canvasPerformance.ts'
 import { readBuildStamp, readRevision } from './revision.ts'
 import packageJson from '../package.json' with { type: 'json' }
 import { sameInstanceOrigins } from '../shared/assetOrigins.ts'
@@ -2011,6 +2013,14 @@ app.get('/api/canvases/:id/skills', async (req, res) => {
     skills: skillsForCanvas(canvas).map(({ handle, description }) => ({ handle, description })),
     addIn,
   } satisfies CanvasSkills)
+})
+app.post('/api/performance', async (req, res) => {
+  if (Buffer.byteLength(JSON.stringify(req.body ?? {})) > 4096) return res.status(413).end()
+  res.status((await recordPerformance(req.body, build.label)) ? 204 : 400).end()
+})
+app.get('/api/admin/performance', async (req, res) => {
+  if (!isAdmin(req.user)) return res.status(404).end()
+  res.json(await readPerformance())
 })
 app.use('/api/admin', adminRouter)
 app.use('/api/community', communityRouter)
@@ -5037,8 +5047,8 @@ app.get('/api/frames/:id/mount-picture', async (req, res) => {
   const { readMountPicture } = await import('./mountPicture.ts')
   const picture = await readMountPicture(frame).catch(() => null)
   res.set('Cache-Control', 'private, no-store')
-  if (!picture || picture.newerBuild)
-    return res.status(404).json({ error: 'Open this canvas as an editor to capture the current build.' })
+  if (!picture) return res.status(404).json({ error: 'Open this canvas as an editor to capture the current build.' })
+  res.set('X-Doop-Picture-Stale', picture.newerBuild ? '1' : '0')
   res.type('png').send(Buffer.from(picture.png, 'base64'))
 })
 app.post('/api/frames/:id/mount-picture', async (req, res) => {
@@ -5177,6 +5187,7 @@ app.get('/sitemap.xml', (_req, res) => {
 /* production: serve the built client */
 if (env.isProduction) {
   const dist = path.join(process.cwd(), 'dist')
+  app.use('/assets', clientAssets(dist))
   app.use(express.static(dist))
   /* a missing bundle or source map is a 404, not the app shell: HTML served
      as a .js or .map breaks module loads and source map resolution */

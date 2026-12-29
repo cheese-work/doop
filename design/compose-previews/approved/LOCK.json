@@ -1,0 +1,64 @@
+{
+  "canvas_id": "JQmO0HcJLF",
+  "index_frame_id": "cqmJ2DW5oA",
+  "index_updated_at": "2026-12-27T18:33:58.339Z",
+  "pick_comment_id": "01a2bc32-ead9-729a-b40b-37fe4f4ff2fb",
+  "ux_pass_comment_id": "01a2b8ce-fbb0-7582-ae44-1fdedb6e64f3",
+  "direction": "A",
+  "frames": [
+    {
+      "file": "a-editor-1440.html",
+      "frame_id": "ZNq39YCLdq",
+      "updated_at": "2026-12-27T18:32:16.582Z",
+      "content_sha256": "c4a12e83d2977048da3378ab8f84a6b296974f9556bb6c6650c224351edeface"
+    },
+    {
+      "file": "a-editor-390.html",
+      "frame_id": "p69ciVYzOJ",
+      "updated_at": "2026-12-27T18:32:19.558Z",
+      "content_sha256": "9de611fabcec8b794a2d069606d7c10abd1d674a16413b85260a26b0b6af0678"
+    },
+    {
+      "file": "a-visitor-1440.html",
+      "frame_id": "Nw_o9LUHCQ",
+      "updated_at": "2026-12-27T18:32:24.953Z",
+      "content_sha256": "725b60d1ee08235acbf63fc022d2bd1758878c1565296c93432b1f394814e81b"
+    },
+    {
+      "file": "a-visitor-390.html",
+      "frame_id": "GPAQor8c90",
+      "updated_at": "2026-12-27T18:32:27.103Z",
+      "content_sha256": "0dc36b0f4048083cde534e9f7dbbc6e5feaab8fe08a3db1d05c0b768505a8d90"
+    },
+    {
+      "file": "states-1440.html",
+      "frame_id": "rcUYTPjHtc",
+      "updated_at": "2026-12-27T18:33:16.531Z",
+      "content_sha256": "14a1cffca6a4e39ef5733c0d47464aff1858813430ab335edb2ac93e14758dc9"
+    },
+    {
+      "file": "states-390.html",
+      "frame_id": "H8uDw4spo9",
+      "updated_at": "2026-12-27T18:33:18.784Z",
+      "content_sha256": "aff3a82a5143790e77151f9906099442ca87b4e1e0c321c49584292e41328498"
+    },
+    {
+      "file": "a-doc.html",
+      "frame_id": "Y35ganfynd",
+      "updated_at": "2026-12-27T18:32:05.261Z",
+      "content_sha256": "d0673c14fbff27c1fb9840485d7b5c267b4ffd0288151fa6bf23c65ce448b6ba"
+    },
+    {
+      "file": "tokens.html",
+      "frame_id": "5pN1i8yvWV",
+      "updated_at": "2026-12-27T18:31:21.093Z",
+      "content_sha256": "06c297ac3854505b2973e911f20724d712556153943770e57e924e799e5b0e99"
+    },
+    {
+      "file": "motion.html",
+      "frame_id": "78Rd5jrSuJ",
+      "updated_at": "2026-12-27T18:31:23.321Z",
+      "content_sha256": "32185aed1ff5e7e06e49231c123c5c6e11a02557f4343b52d9e4a6f54c6c433f"
+    }
+  ]
+}

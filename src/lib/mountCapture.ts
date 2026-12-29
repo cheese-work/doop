@@ -49,7 +49,7 @@ export async function captureMount(frame: Frame, scale: number): Promise<MountCa
   const webKit = isConstrainedWebKit()
   const woken = onPage && !webKit ? await captureWoken(frame, scale) : null
   if (woken?.png) return { png: woken.png, atRest: false }
-  const url = getMountSnapshotUrl(frame.id)
+  const url = getMountSnapshotUrl(frame.id, true)
   const picture = url
     ? await fetch(url).then(
         (r) => (r.ok ? r.blob() : null),
