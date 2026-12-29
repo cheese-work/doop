@@ -137,15 +137,7 @@ try {
 
   async function checkDesktop() {
     browser = nativeSafari ? await safari() : await playwright()
-    if (diagnosticsDir) {
-      try {
-        await mkdir(diagnosticsDir, { recursive: true })
-        await browser.open(`http://127.0.0.1:${upstreamPort}/paint-control`)
-        await capturePaintControl(browser, diagnosticsDir, 'css-control', [34, 168, 110])
-      } catch (error) {
-        console.log(`Could not finish CSS paint control: ${error.message}`)
-      }
-    }
+    if (diagnosticsDir) await checkCssPaintControl('css-before-flows')
     await browser.open(`${base}/c/${id}`)
     const emailField = 'input[autocomplete="email"]'
     const passwordField = 'input[autocomplete="current-password"]'
@@ -176,10 +168,11 @@ try {
 
     const failures = []
     for (const { name, test } of [
+      // Measure mounted paint before the first browser download.
+      { name: 'Compose mount paints and takes a click', test: checkCompose },
       { name: 'pan and zoom', test: checkPanZoom },
       { name: 'mount click and export', test: checkMountExport },
       { name: 'Vietnamese text through Inspector', test: checkVietnamese },
-      { name: 'Compose mount paints and takes a click', test: checkCompose },
     ]) {
       try {
         await test()
@@ -190,6 +183,16 @@ try {
       }
     }
     if (failures.length) throw new AggregateError(failures, 'Safari sample flows failed')
+  }
+
+  async function checkCssPaintControl(name) {
+    try {
+      await mkdir(diagnosticsDir, { recursive: true })
+      await browser.open(`http://127.0.0.1:${upstreamPort}/paint-control`)
+      await capturePaintControl(browser, diagnosticsDir, name, [34, 168, 110])
+    } catch (error) {
+      console.log(`Could not finish CSS paint control ${name}: ${error.message}`)
+    }
   }
 
   async function openSampleCanvas() {
@@ -237,6 +240,14 @@ try {
   async function checkVietnamese() {
     await openSampleCanvas()
     await selectSampleTitle()
+    // Focus Compose persists the Inspector visibility across canvas navigation.
+    await clickVisible('[data-panels-menu]')
+    const inspect = '[data-panel-toggle="inspect"]'
+    const inspectShown = await until('Inspector panel control', () =>
+      browser.read((selector) => document.querySelector(selector)?.getAttribute('aria-checked'), inspect),
+    )
+    if (inspectShown === 'false') await clickVisible(inspect)
+    else await browser.press(nativeSafari ? '\uE00C' : 'Escape')
     const value = 'Chào bạn, tiếng Việt!'
     const input = '[data-testid="mount-prop-text"]'
     await clickVisible(input)
@@ -503,6 +514,7 @@ try {
     assert.equal(images.length, 2, 'Expected two exported frames')
     for (const image of images) await assertPng(await image.async('nodebuffer'))
     console.log('PASS: ZIP export contains two nonblank PNGs')
+    if (diagnosticsDir) await checkCssPaintControl('css-after-export')
   }
 } finally {
   try {
