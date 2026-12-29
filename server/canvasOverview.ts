@@ -98,14 +98,15 @@ const REFERENCE_NOTE =
  *  own), so it is told how to match the canvas rather than how to design on it. */
 export async function canvasOverview(
   c: Canvas,
-  { page_id, approval_status }: CanvasOverviewInput,
+  { page_id, approval_status, view = 'full', query, offset = 0 }: CanvasOverviewInput,
   surface: Surface,
   { reference = false }: { reference?: boolean } = {},
 ): Promise<CanvasOverview> {
-  if (page_id && !canvasPages(c).some((page) => page.id === page_id))
+  const pages = canvasPages(c)
+  if (page_id !== undefined && !pages.some((page) => page.id === page_id))
     return {
       ok: false,
-      error: `No page ${page_id} on this canvas. Its pages are listed by get_canvas without page_id.`,
+      error: `No page ${page_id} on this canvas. Run get_canvas with view="pages" and omit page_id to list them.`,
     }
   /* demo frames (the Doop welcome show, seeded examples) are product
      content, not user work — hidden so agents never mistake them for
@@ -116,6 +117,34 @@ export async function canvasOverview(
       (!page_id || framePageId(c, f) === page_id) &&
       (!approval_status || (f.approval?.status ?? 'draft') === approval_status),
   )
+  if (view !== 'full') {
+    const needle = view === 'layout' ? query?.toLowerCase() : undefined
+    const matching = needle ? shown.filter((frame) => frame.name.toLowerCase().includes(needle)) : shown
+    const counts = new Map<string, number>()
+    for (const frame of matching) {
+      const id = framePageId(c, frame)
+      counts.set(id, (counts.get(id) ?? 0) + 1)
+    }
+    const data = {
+      id: c.id,
+      name: c.name,
+      pages: pages
+        .filter((page) => page_id === undefined || page.id === page_id)
+        .map(({ id, name }) => ({ id, name, frameCount: counts.get(id) ?? 0 })),
+    }
+    if (view === 'pages') return { ok: true, data, shown: [] }
+
+    const end = offset + 100
+    const frames = matching.slice(offset, end).map((frame) => {
+      const { id, name, x, y, width, height } = frame
+      return { id, name, pageId: framePageId(c, frame), x, y, width, height }
+    })
+    return {
+      ok: true,
+      data: { ...data, frames, ...(end < matching.length ? { nextOffset: end } : {}) },
+      shown: [],
+    }
+  }
   const docs = store.getGuidelines(c.id)
   const refs = store.getReferences(c.id)
   const library = fontsForCanvas(c)
@@ -181,7 +210,7 @@ export async function canvasOverview(
     data: {
       id: c.id,
       name: c.name,
-      pages: canvasPages(c),
+      pages,
       frames: shown.map((f) => frameSummary(f, images.get(f.id))),
       guidelines: docs.map((d) => ({
         name: d.name,

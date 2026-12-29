@@ -455,6 +455,10 @@ export function buildMcpServer(
     return role ? ` with the access this task needs — this account can only ${role} on that canvas` : ''
   }
   const noCanvas = (id: string) => err(`no canvas with id ${id} accessible to this account${readOnlyNote(id)}`)
+  const canvasReadUnavailable = (id: string) =>
+    err(
+      `no canvas with id ${id} accessible to this account. Check the canvas ID. If the canvas is private, ask its owner to share it with the connected account.`,
+    )
   const noFrame = (id: string) => {
     /* a deleted frame is not missing: name it and say how to bring it back */
     const gone = store.getDeletedFrame(id)
@@ -599,7 +603,9 @@ export function buildMcpServer(
       inputSchema: { canvas_id: z.string() },
     },
     async ({ canvas_id }) => {
-      if (!ownerId || !viewBearer || !canvasFor(canvas_id, 'view')) return noCanvas(canvas_id)
+      if (!canvasFor(canvas_id, 'view')) return canvasReadUnavailable(canvas_id)
+      if (!ownerId || !viewBearer)
+        return err('Connect this MCP client with an account credential to open a browser view.')
       return text(await mintView(ownerId, canvas_id, viewBearer))
     },
   )
@@ -773,7 +779,7 @@ export function buildMcpServer(
       title: 'Get a canvas and its frames',
       _meta: previewMeta('Reading the canvas…', 'Canvas loaded'),
       description:
-        "Get a canvas: its name, its pages (id, name, prototype start frame) and its frames with pageId, position, size, approvalStatus and human approval attribution (not the HTML — use get_frame for that). Pass page_id to see one page's frames only; filter approval_status to ready_for_dev to find screens approved for implementation. Use this to see the current layout before adding or editing frames. A page that shows mounted app screens has a `source` list: the repository, branch and commit behind them (get_guide imported-frames). Pass your agent_name so the result can tell you when human feedback is waiting (claim it with get_feedback).",
+        'For large canvases, use view="pages" for page IDs and frame counts or view="layout" for frame IDs, names, positions and sizes. Layout returns up to 100 frames. Pass nextOffset as offset to continue with the same filters, or narrow by page_id or query. The default full view includes the design system, page sources for mounted screens and frame approval details. Pass page_id for one page or approval_status="ready_for_dev" for approved screens. Use get_frame for HTML. Pass agent_name to learn when human feedback is waiting (claim it with get_feedback).',
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       inputSchema: {
         canvas_id: z.string(),
@@ -781,18 +787,23 @@ export function buildMcpServer(
         agent_name: agentName.optional(),
       },
     },
-    async ({ canvas_id, agent_name, page_id, approval_status }) => {
+    async ({ canvas_id, agent_name, ...input }) => {
       const c = canvasFor(canvas_id, 'view')
-      if (!c) return noCanvas(canvas_id)
-      const overview = await canvasOverview(c, { page_id, approval_status }, 'mcp')
+      if (!c) return canvasReadUnavailable(canvas_id)
+      const overview = await canvasOverview(c, input, 'mcp')
       if (!overview.ok) return err(overview.error)
       arrive(canvas_id, agent_name)
-      const data = { ...overview.data, pages: await withPageSources(ownerId, c, canvasPages(c)) }
-      return withPreview(
-        withFeedbackNotice(text(data), canvas_id, agent_name ? actorFrom(agent_name) : undefined),
-        canvas_id,
-        overview.shown,
-      )
+      const actor = agent_name ? actorFrom(agent_name) : undefined
+      if (input.view === 'pages' || input.view === 'layout') {
+        return withFeedbackNotice(text(overview.data), canvas_id, actor)
+      }
+      const result = text({ ...overview.data, pages: await withPageSources(ownerId, c, canvasPages(c)) })
+      if (Buffer.byteLength(result.content[0]!.text) > 64 * 1024) {
+        return err(
+          'The full overview exceeds 64 KiB. Use view="pages" to get page IDs, pass page_id for a smaller full overview, or use view="layout" to page through frames.',
+        )
+      }
+      return withPreview(withFeedbackNotice(result, canvas_id, actor), canvas_id, overview.shown)
     },
   )
 
