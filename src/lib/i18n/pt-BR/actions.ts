@@ -152,6 +152,9 @@ export const actions: Catalog['actions'] = {
   shortcutsEmpty: 'Nenhum atalho corresponde a “{query}”',
 
   /* the find bar */
+  findScreen: 'Localizar tela',
+  findScreenPlaceholder: 'Localizar tela ou página',
+  findPageMatch: '{name} · Página',
   findLabel: 'Localizar nos frames',
   findPlaceholder: 'Localizar',
   replacePlaceholder: 'Substituir por',

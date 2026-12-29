@@ -152,6 +152,9 @@ export const actions = {
   shortcutsEmpty: 'No shortcut matches “{query}”',
 
   /* the find bar */
+  findScreen: 'Find screen',
+  findScreenPlaceholder: 'Find a screen or page',
+  findPageMatch: '{name} · Page',
   findLabel: 'Find in frames',
   findPlaceholder: 'Find',
   replacePlaceholder: 'Replace with',

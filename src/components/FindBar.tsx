@@ -1,19 +1,143 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { Frame } from '../../shared/types'
+import { ARCHIVE_PAGE_ID, canvasPages, framePageId } from '../../shared/pages'
 import { readingOrder } from '../../shared/frameOrder'
 import { useT } from '../lib/i18n'
 import { usePageCanvas } from '../lib/pages'
 import { canEditOpenCanvas, useStore } from '../lib/store'
 import { saveFrameHtml } from '../lib/layerEdits'
-import { findInHtml, replaceInHtml, type TextMatch } from '../lib/actions/findText'
+import { findInHtml, findPattern, replaceInHtml, type TextMatch } from '../lib/actions/findText'
 import { saveFramesHtml } from '../lib/actions/edits'
 import { cn } from '@/lib/utils'
 import { Button } from './ui/button'
 import { IconButton } from './ui/icon-button'
-import { ArrowDownIcon, ArrowUpIcon, ChevronRightIcon, XIcon } from './ui/icons'
+import { ArrowDownIcon, ArrowLeftIcon, ArrowUpIcon, ChevronRightIcon, XIcon } from './ui/icons'
 import { Input } from './ui/input'
 import { Pressable } from './ui/pressable'
 import { SearchField } from './ui/search-field'
+
+interface GoMatch {
+  id: string
+  name: string
+  kind: 'frame' | 'page'
+}
+
+export function useGoMatches(query: string) {
+  const canvas = useStore((s) => s.canvas)
+  return useMemo(() => {
+    const matches: GoMatch[] = []
+    if (!canvas || !query.trim()) return { matches, lit: undefined }
+    const pattern = findPattern(query.trim())
+    const pages = canvasPages(canvas).filter((page) => page.id !== ARCHIVE_PAGE_ID && pattern.test(page.name))
+    const pageIds = new Set(pages.map((page) => page.id))
+    const lit = new Set<string>()
+    for (const frame of readingOrder(canvas.frames.filter((frame) => !frame.hidden))) {
+      const pageId = framePageId(canvas, frame)
+      if (pageId === ARCHIVE_PAGE_ID) continue
+      if (pattern.test(frame.name)) {
+        matches.push({ id: frame.id, name: frame.name, kind: 'frame' })
+        lit.add(frame.id)
+      } else if (pageIds.has(pageId)) lit.add(frame.id)
+    }
+    for (const page of pages) matches.push({ id: page.id, name: page.name, kind: 'page' })
+    return { matches, lit }
+  }, [canvas, query])
+}
+
+function GoFind({
+  query,
+  onQuery,
+  onClose,
+  matches,
+}: {
+  query: string
+  onQuery: (query: string) => void
+  onClose: () => void
+  matches: GoMatch[]
+}) {
+  const t = useT()
+  const input = useRef<HTMLInputElement>(null)
+  const [picked, setPicked] = useState<GoMatch | null>(null)
+  const active = matches.find((match) => match.id === picked?.id && match.kind === picked.kind) ?? matches[0]
+  useEffect(() => input.current?.focus(), [])
+
+  function go(match: GoMatch) {
+    const s = useStore.getState()
+    setPicked(match)
+    if (match.kind === 'page') s.setActivePage(match.id)
+    else {
+      s.requestFlyTo(match.id)
+      s.select(match.id)
+      s.pickElement(null, true)
+    }
+  }
+
+  return (
+    <div
+      role="search"
+      aria-label={t('actions.findScreen')}
+      className="flex min-w-0 items-center gap-1 bg-surface shadow-ring max-md:absolute max-md:inset-x-3 max-md:top-full max-md:flex-wrap max-md:rounded-panel max-md:p-1 md:h-9 md:rounded-pill md:px-1"
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || e.nativeEvent.isComposing) return
+        e.preventDefault()
+        e.stopPropagation()
+        onClose()
+      }}
+    >
+      <IconButton size="sm" aria-label={t('common.back')} onClick={onClose}>
+        <ArrowLeftIcon size="rail" aria-hidden />
+      </IconButton>
+      <Input
+        ref={input}
+        variant="bare"
+        inputSize="auto"
+        className="w-32 min-w-[4rem] shrink md:w-36"
+        aria-label={t('actions.findScreenPlaceholder')}
+        placeholder={t('actions.findScreenPlaceholder')}
+        value={query}
+        onChange={(e) => {
+          onQuery(e.target.value)
+          setPicked(null)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing && active) {
+            e.preventDefault()
+            go(active)
+          }
+        }}
+      />
+      {matches.length > 0 && (
+        <div className="flex min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain max-md:basis-full">
+          {matches.map((match) => {
+            const label = match.kind === 'page' ? t('actions.findPageMatch', { name: match.name }) : match.name
+            return (
+              <Button
+                key={`${match.kind}:${match.id}`}
+                size="sm"
+                variant={active === match ? 'primary' : 'bare'}
+                className="flex-none"
+                aria-label={label}
+                aria-pressed={active === match}
+                onClick={() => go(match)}
+              >
+                {label}
+              </Button>
+            )
+          })}
+        </div>
+      )}
+      {!!query.trim() && matches.length === 0 && (
+        <span role="status" className="shrink-0 text-caption text-ink-soft">
+          {t('actions.findNone')}
+        </span>
+      )}
+    </div>
+  )
+}
+
+export function FindBar(props: (Parameters<typeof GoFind>[0] & { mode: 'go' }) | Parameters<typeof TextFind>[0]) {
+  return props.mode === 'go' ? <GoFind {...props} /> : <TextFind {...props} />
+}
 
 interface Hit {
   frame: Frame
@@ -27,12 +151,16 @@ interface Hit {
  * ⇧↩), each one picked and flown to; ⌥⌘F opens it with a replace line,
  * replacing one match or all of them as one undo step.
  */
-export function FindBar({
+function TextFind({
   mode,
+  query,
+  onQuery,
   step,
   onClose,
 }: {
   mode: 'find' | 'replace'
+  query: string
+  onQuery: (query: string) => void
   /** a step asked for from outside (the Edit menu's Find next/previous) */
   step: { dir: 1 | -1; at: number } | null
   onClose: () => void
@@ -40,7 +168,6 @@ export function FindBar({
   const t = useT()
   const page = usePageCanvas()
   const canEdit = useStore((s) => canEditOpenCanvas(s))
-  const [query, setQuery] = useState('')
   const [replacement, setReplacement] = useState('')
   const [matchCase, setMatchCase] = useState(false)
   const [showReplace, setShowReplace] = useState(mode === 'replace')
@@ -153,7 +280,7 @@ export function FindBar({
           className="min-w-0 flex-1"
           value={query}
           onChange={(e) => {
-            setQuery(e.target.value)
+            onQuery(e.target.value)
             setCursor(0)
           }}
           onKeyDown={onKeyDown}
