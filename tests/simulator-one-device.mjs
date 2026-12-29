@@ -1,11 +1,12 @@
 /* global AbortSignal, Buffer, MutationObserver, URL, console, document, fetch, process, window */
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { promisify } from 'node:util'
 import { chromium, devices, webkit } from 'playwright-core'
 import { mountMarkerHtml } from '../shared/mountApps.ts'
 
@@ -227,7 +228,14 @@ try {
       execFileSync('xcrun', ['simctl', 'bootstatus', simulator, '-b'], { timeout: 270_000, stdio: 'inherit' })
       await until('local Doop server after Simulator boot', () => api(base, '/healthz').catch(() => false), 120_000)
       console.log('Host Doop server ready after Simulator boot, opening Safari')
-      execFileSync('xcrun', ['simctl', 'openurl', simulator, probeUrl], { timeout: 45_000, stdio: 'inherit' })
+      // The page reports progress to this process during Safari's first navigation.
+      const openUrl = promisify(execFile)
+      try {
+        await openUrl('xcrun', ['simctl', 'openurl', simulator, probeUrl], { timeout: 180_000 })
+        console.log('Simulator accepted the Safari URL')
+      } catch (error) {
+        console.log(`Simulator openurl did not finish: ${error.message}`)
+      }
     } else {
       browser = await playwright()
       await browser.open(probeUrl)
