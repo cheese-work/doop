@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process'
 import { mkdtemp, readFile, rm, symlink } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { extname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium, webkit } from 'playwright-core'
 import JSZip from 'jszip'
@@ -15,6 +15,7 @@ const nativeSafari = !process.env.DOOP_SMOKE_BROWSER
 const email = 'safari-smoke@example.test'
 const password = 'local-safari-smoke-only'
 const fixture = await readFile(new URL('./fixtures/neutralMountPage.html', import.meta.url))
+const composeDist = resolve('tests/fixtures/safariCompose/build/dist/wasmJs/developmentExecutable')
 
 async function until(description, check, timeout = 15_000) {
   const deadline = Date.now() + timeout
@@ -36,7 +37,7 @@ async function safari() {
       signal: AbortSignal.timeout(25_000),
     })
     const { value } = await response.json()
-    if (!response.ok) throw new Error(`${path}: ${value.message}`)
+    if (!response.ok) throw new Error(`${path}: HTTP ${response.status} ${value.error ?? ''} ${value.message ?? ''}`)
     return value
   }
   await until('SafariDriver', () =>
@@ -62,6 +63,20 @@ async function safari() {
     open: (url) => session('/url', { url }),
     read: (fn, ...args) => session('/execute/sync', { script: `return (${fn})(...arguments)`, args }),
     click: async (selector) => session(`/element/${await element(selector)}/click`, {}),
+    screenshot: async () => Buffer.from(await session('/screenshot'), 'base64'),
+    press: (key) =>
+      session('/actions', {
+        actions: [
+          {
+            type: 'key',
+            id: 'keyboard',
+            actions: [
+              { type: 'keyDown', value: key },
+              { type: 'keyUp', value: key },
+            ],
+          },
+        ],
+      }),
     pointerClick: (x, y) =>
       session('/actions', {
         actions: [
@@ -77,9 +92,8 @@ async function safari() {
           },
         ],
       }),
-    async type(selector, text, replace = false) {
+    async type(selector, text) {
       const input = `/element/${await element(selector)}`
-      if (replace) await session(`${input}/clear`, {})
       await session(`${input}/value`, { text })
       if ((await session(`${input}/property/value`)) !== text) {
         await session(`${input}/clear`, {})
@@ -100,6 +114,8 @@ async function playwright() {
     open: (url) => page.goto(url),
     read: (fn, ...args) => page.evaluate(`(${fn})(...${JSON.stringify(args)})`),
     click: (selector) => page.locator(selector).click(),
+    screenshot: () => page.screenshot(),
+    press: (key) => page.keyboard.press(key),
     pointerClick: (x, y) => page.mouse.click(x, y),
     type: (selector, text) => page.locator(selector).fill(text),
     close: () => browser.close(),
@@ -125,10 +141,20 @@ async function api(base, route, data, cookie = '') {
 }
 
 const data = await mkdtemp(join(tmpdir(), 'doop-safari-'))
-const upstream = createServer((request, response) => {
-  const url = new URL(request.url, 'http://localhost')
-  if (url.pathname !== '/apps/safari-smoke/main/') return response.writeHead(404).end()
-  response.writeHead(200, { 'Content-Type': 'text/html' }).end(fixture)
+const mime = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' }
+const upstream = createServer(async (request, response) => {
+  const { pathname } = new URL(request.url, 'http://localhost')
+  if (pathname === '/apps/safari-smoke/main/') {
+    return response.writeHead(200, { 'Content-Type': 'text/html' }).end(fixture)
+  }
+  const prefix = '/apps/safari-compose/main/'
+  if (!pathname.startsWith(prefix)) return response.writeHead(404).end()
+  const asset = pathname.slice(prefix.length) || 'index.html'
+  const contentType = mime[extname(asset)]
+  if (!contentType || !/^[a-z0-9.-]+$/i.test(asset)) return response.writeHead(404).end()
+  const contents = await readFile(join(composeDist, asset)).catch(() => null)
+  if (!contents) return response.writeHead(404).end()
+  response.writeHead(200, { 'Content-Type': contentType }).end(contents)
 })
 let app
 let browser
@@ -183,6 +209,23 @@ try {
     frameIds.push((await response.json()).id)
   }
 
+  const { id: composeId } = await (await api(base, '/api/canvases', { name: 'Compose smoke' }, cookie)).json()
+  const { id: composeFrameId } = await (
+    await api(
+      base,
+      `/api/canvases/${composeId}/frames`,
+      {
+        name: 'Compose sample',
+        width: 400,
+        height: 300,
+        x: 0,
+        y: 0,
+        html: mountMarkerHtml('/api/mounts/apps/safari-compose/main/?screen=Home&sized'),
+      },
+      cookie,
+    )
+  ).json()
+
   await checkDesktop()
 
   async function checkDesktop() {
@@ -219,6 +262,7 @@ try {
       { name: 'mount click and export', test: checkMountExport },
       { name: 'pan and zoom', test: checkPanZoom },
       { name: 'Vietnamese text through Inspector', test: checkVietnamese },
+      { name: 'Compose mount paints and takes a click', test: checkCompose },
     ]) {
       try {
         await test()
@@ -235,9 +279,9 @@ try {
     const zoom = 'button[aria-label="Zoom level"]'
     const scale = () => browser.read((selector) => parseInt(document.querySelector(selector)?.textContent, 10), zoom)
     const before = await scale()
-    await browser.click('button[aria-label="Zoom in"]')
+    await clickVisible('button[aria-label="Zoom in"]')
     await until('canvas zoom increases', async () => (await scale()) > before)
-    await browser.click('button[aria-label="Zoom out"]')
+    await clickVisible('button[aria-label="Zoom out"]')
     const handle = '[data-safari-smoke-frame]'
     const x = () => browser.read((selector) => document.querySelector(selector)?.getBoundingClientRect().left, handle)
     const start = await x()
@@ -259,7 +303,20 @@ try {
 
   async function checkVietnamese() {
     const value = 'Chào bạn, tiếng Việt!'
-    await browser.type('[data-testid="mount-prop-text"]', value, true)
+    const input = '[data-testid="mount-prop-text"]'
+    await clickVisible(input)
+    assert(
+      await browser.read(
+        (input, value) => {
+          const field = document.querySelector(input)
+          field.select()
+          return document.execCommand('insertText', false, value)
+        },
+        input,
+        value,
+      ),
+      'Browser could not insert the Unicode sample',
+    )
     await until('Vietnamese text in mount', () =>
       browser.read(
         (selector, value) =>
@@ -268,6 +325,67 @@ try {
         value,
       ),
     )
+  }
+
+  async function clickVisible(selector) {
+    const point = await until(`visible target ${selector}`, () =>
+      browser.read((selector) => {
+        const target = document.querySelector(selector)
+        const rect = target?.getBoundingClientRect()
+        if (!rect?.width || !rect?.height) return false
+        const x = Math.round(rect.left + rect.width / 2)
+        const y = Math.round(rect.top + rect.height / 2)
+        return target.contains(document.elementFromPoint(x, y)) && { x, y }
+      }, selector),
+    )
+    await browser.pointerClick(point.x, point.y)
+  }
+
+  async function checkCompose() {
+    await browser.open(`${base}/c/${composeId}`)
+    await clickVisible('[data-frame-title]')
+    const iframe = `iframe[data-mount-frame="${composeFrameId}"]`
+    const point = await until(
+      'Compose layout in mounted screen',
+      () =>
+        browser.read((selector) => {
+          const frame = document.querySelector(selector)
+          if (frame?.contentDocument?.body?.dataset.composeClicks !== '0') return false
+          const rect = frame.getBoundingClientRect()
+          return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2, viewportWidth: window.innerWidth }
+        }, iframe),
+      60_000,
+    )
+
+    async function paintedColor(expected, tolerance) {
+      return until(
+        `Compose paints RGB ${expected.join(',')}`,
+        async () => {
+          const screenshot = await browser.screenshot()
+          const { width } = await sharp(screenshot).metadata()
+          const scale = width / point.viewportWidth
+          const pixel = await sharp(screenshot)
+            .extract({ left: Math.round(point.x * scale), top: Math.round(point.y * scale), width: 1, height: 1 })
+            .removeAlpha()
+            .raw()
+            .toBuffer()
+          return expected.every((channel, index) => Math.abs(channel - pixel[index]) <= tolerance)
+        },
+        20_000,
+      )
+    }
+
+    await paintedColor([233, 167, 57], 4)
+    await browser.press('h')
+    await browser.pointerClick(Math.round(point.x), Math.round(point.y))
+    await until('Compose receives pointer click', () =>
+      browser.read(
+        (selector) => document.querySelector(selector)?.contentDocument?.body?.dataset.composeClicks === '1',
+        iframe,
+      ),
+    )
+    // The Compose clickable applies a hover overlay after the pointer arrives.
+    await paintedColor([92, 211, 171], 24)
   }
 
   async function checkMountExport() {

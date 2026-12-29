@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Compose mount fixture</title>
+    <style>
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+      }
+    </style>
+    <script src="fixture.js" defer></script>
+  </head>
+  <body>
+    <script>
+      new MutationObserver((_, observer) => {
+        if (document.body.dataset.composeClicks !== '0') return
+        observer.disconnect()
+        parent.postMessage(
+          {
+            protocol: 'doop-mount/v1',
+            type: 'mount:ready',
+            preview: 'Home',
+            viewport: { width: 400, height: 300 },
+          },
+          '*',
+        )
+      }).observe(document.body, { attributes: true, attributeFilter: ['data-compose-clicks'] })
+    </script>
+  </body>
+</html>
