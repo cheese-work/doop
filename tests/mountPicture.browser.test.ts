@@ -181,8 +181,12 @@ describe.skipIf(!findBrowserPath())('durable mount picture', () => {
     },
   )
 
-  it('uses one published preview response at overview zoom and falls back when a preview is missing', async () => {
+  it('uses one published preview response and falls back without the newer AbortSignal methods', async () => {
     const page = await pages.open()
+    await page.evaluateOnNewDocument(() => {
+      Reflect.deleteProperty(AbortSignal, 'any')
+      Reflect.deleteProperty(AbortSignal, 'timeout')
+    })
     await page.setViewport({ width: 1440, height: 1000, deviceScaleFactor: 2 })
     const png = await sharp({ create: { width: 780, height: 1688, channels: 3, background: 'blue' } })
       .png()
