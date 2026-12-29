@@ -70,8 +70,8 @@ async function safari() {
             type: 'key',
             id: 'keyboard',
             actions: [
-              { type: 'keyDown', value: key },
-              { type: 'keyUp', value: key },
+              { type: 'keyDown', value: key === 'ENTER' ? '\uE007' : key },
+              { type: 'keyUp', value: key === 'ENTER' ? '\uE007' : key },
             ],
           },
         ],
@@ -142,6 +142,22 @@ async function api(base, route, data, cookie = '') {
 const data = await mkdtemp(join(tmpdir(), 'doop-safari-'))
 const upstream = createServer(async (request, response) => {
   const { pathname } = new URL(request.url, 'http://localhost')
+  const repo = '/repos/acme/site'
+  if (pathname === repo) {
+    return response.writeHead(200, { 'Content-Type': 'application/json' }).end(
+      JSON.stringify({ default_branch: 'main' }),
+    )
+  }
+  if (pathname === `${repo}/git/trees/main`) {
+    return response.writeHead(200, { 'Content-Type': 'application/json' }).end(
+      JSON.stringify({ tree: [{ path: 'home.html', type: 'blob' }], truncated: false }),
+    )
+  }
+  if (pathname === `${repo}/contents/home.html`) {
+    return response.writeHead(200, { 'Content-Type': 'text/html' }).end(
+      '<!doctype html><html><body><h1>Committed home page</h1></body></html>',
+    )
+  }
   if (pathname === '/apps/index.json') {
     return response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(
       ['main', 'design'].map((branch) => ({ app: 'safari-smoke', branch, screens: ['Home', 'Settings'] })),
@@ -169,6 +185,7 @@ try {
       NODE_ENV: 'production',
       HOST: '127.0.0.1',
       PORT: String(port),
+      GITHUB_API_URL: `http://127.0.0.1:${upstreamPort}`,
       DATABASE_URL: '',
       BETTER_AUTH_URL: base,
       BETTER_AUTH_SECRET: 'local-safari-smoke-only-not-a-production-secret',
@@ -245,6 +262,7 @@ try {
       { name: 'mounted screen navigation', test: checkScreen },
       { name: 'switch mounted branch', test: checkBranch },
       { name: 'compare two mounted builds', test: checkCompare },
+      { name: 'import committed HTML via the GitHub source', test: checkGithubImport },
     ]) {
       try {
         await test()
@@ -366,6 +384,40 @@ try {
       return overlay?.querySelector('input[type="range"]') && images.length === 2 &&
         images[0].src !== images[1].src && images.every((img) => img.naturalWidth === 400)
     }))
+  }
+
+  async function clickImportControl(text) {
+    const selector = '[data-safari-github-import-target]'
+    await until(`GitHub import control ${text}`, () => browser.read((label, marker) => {
+      document.querySelector(marker)?.removeAttribute('data-safari-github-import-target')
+      const candidate = [...document.querySelectorAll(
+        '[data-slot="modal"] button, [data-slot="modal"] [role="button"], [data-slot="modal"] label',
+      )].find((element) => element.getClientRects().length > 0 &&
+        (element.textContent.includes(label) || element.getAttribute('aria-label') === label))
+      if (!candidate) return false
+      candidate.dataset.safariGithubImportTarget = ''
+      return true
+    }, text, selector))
+    await clickVisible(selector)
+  }
+
+  async function checkGithubImport() {
+    const canvas = await (await api(base, '/api/canvases', { name: 'Fixture GitHub import' }, cookie)).json()
+    await api(base, `/api/canvases/${canvas.id}/github`, {
+      repo: 'acme/site',
+      token: 'test-github-token',
+    }, cookie)
+    await browser.open(`${base}/c/${canvas.id}?import=github`)
+    await clickImportControl('Pick screens to import')
+    await clickImportControl('/home.html')
+    await clickImportControl('Import 1 screen')
+    await until('imported committed HTML is saved on the canvas', async () => {
+      const result = await (await api(base, `/api/canvases/${canvas.id}`, undefined, cookie)).json()
+      return result.frames.length === 1 && result.frames[0].html.includes('<h1>Committed home page</h1>')
+    })
+    await until('imported frame is rendered on the canvas', () =>
+      browser.read(() => !!document.querySelector('[data-frame-title]')),
+    )
   }
 
   async function clickVisible(selector) {
