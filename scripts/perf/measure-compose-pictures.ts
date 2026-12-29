@@ -49,6 +49,8 @@ export async function measurePictures(
   page.on('request', async (r) => {
     const p = new URL(r.url()).pathname
     if (p.startsWith('/img/')) await r.respond({ status: 200, contentType: 'image/png', body: png })
+    else if (!real && p === '/api/mount-origin')
+      await r.respond({ status: 200, contentType: 'application/json', body: '{"origin":null}' })
     else if (p.endsWith('/mount-picture')) {
       if (r.method() === 'GET') requests.pictures++
       else requests.uploads++

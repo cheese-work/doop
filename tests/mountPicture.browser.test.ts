@@ -23,6 +23,7 @@ describe.skipIf(!findBrowserPath())('durable mount picture', () => {
       await page.setRequestInterception(true)
       page.on('request', async (r) => {
         const p = new URL(r.url()).pathname
+        if (p === '/api/mount-origin') return r.respond(mountOrigin)
         if (p.endsWith('/mount-picture')) {
           if (r.method() === 'POST') {
             await r.respond({ status: 200, body: '{}' })
