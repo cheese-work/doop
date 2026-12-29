@@ -1,0 +1,49 @@
+# ci-policy: class=pr-validation
+name: Safari smoke
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/safari-smoke.yml'
+      - 'tests/safari-smoke.mjs'
+      - 'tests/fixtures/neutralMountPage.html'
+      - 'src/pages/CanvasPage.tsx'
+      - 'src/components/**/*Stage*'
+      - 'src/components/**/*Frame*'
+      - 'src/components/**/*Mount*'
+      - 'src/components/**/*Export*'
+      - 'src/lib/**/*mount*'
+      - 'src/lib/**/*Mount*'
+      - 'src/lib/**/*Export*'
+      - 'src/lib/layoutZoom.ts'
+      - 'src/lib/frameCulling.ts'
+      - 'src/lib/imageEncode.ts'
+      - 'src/hooks/**/*CulledFrames*'
+      - 'src/styles.css'
+      - 'server/**/*mount*'
+      - 'shared/**/*mount*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: safari-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  safari-smoke:
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: bun run build
+      - name: Open the sample canvas in Safari
+        run: |
+          sudo /usr/bin/safaridriver --enable
+          /usr/bin/safaridriver -p 4444 &
+          safari_driver=$!
+          trap 'kill "$safari_driver" 2>/dev/null || true' EXIT
+          node tests/safari-smoke.mjs
