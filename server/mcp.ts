@@ -48,7 +48,8 @@ import * as actions from './actions.ts'
 import { warmReconEvidence } from './reconGuard.ts'
 import { warmTaskIdentity, writeContextFor } from './writePolicy.ts'
 import { deliverRepoCard, readRepoFilesFor, repoCardBrief, repoCardTask } from './githubRecon.ts'
-import { canvasRole } from './access.ts'
+import { canvasRole, isAdmin } from './access.ts'
+import { summarizePerformance } from './canvasPerformance.ts'
 import { roleAllows, type CanvasRole } from '../shared/canvasRole.ts'
 import { isAgentKeySecret, verifyAgentKey } from './agentKeys.ts'
 import { touchMcpToken } from './mcpConnections.ts'
@@ -588,6 +589,26 @@ export function buildMcpServer(
     embedsCard ? previewToolMeta(invoking, invoked) : undefined
   const withPreview = <T extends { content: unknown[] }>(result: T, canvasId: string, frames: Frame[]) =>
     embedsCard ? attachPreview(result, canvasId, frames) : result
+
+  server.registerTool(
+    'get_canvas_performance',
+    {
+      title: 'Read canvas performance by build',
+      description:
+        'Instance admins can read retained canvas performance for one Doop build label (see version in /healthz). Returns count, median and nearest-rank p95 per sample kind and metric, including gesture FPS when available.',
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      inputSchema: { build: z.string().min(1).max(80).describe('Exact Doop build label, e.g. 0.17.0-20261229-0930') },
+    },
+    async ({ build }) => {
+      if (!ownerId) return err('Canvas performance requires instance admin access')
+      const [user] = await db
+        .select({ role: authSchema.user.role })
+        .from(authSchema.user)
+        .where(eq(authSchema.user.id, ownerId))
+      if (!isAdmin(user)) return err('Canvas performance requires instance admin access')
+      return text(await summarizePerformance(build))
+    },
+  )
 
   server.registerTool(
     'open_canvas_view',

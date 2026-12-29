@@ -13,6 +13,7 @@ import {
   subscribeMountSnapshots,
   setMountSnapshot,
   mountSnapshotKey,
+  trackMountPictureFetch,
 } from '../lib/mountKeepAlive'
 import { dropParkedMountPages } from '../lib/mountPagePool'
 
@@ -44,6 +45,7 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
     const checked = new Set<string>()
     const checking = new Set<string>()
     const durable = new Set<string>()
+    const requests = new AbortController()
     let disposed = false
     let warm: string | null = null
     let held: ReadonlySet<string> = new Set()
@@ -59,7 +61,8 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
         const key = pictureKey(f.id)
         if (!mounts.has(f.id) || checked.has(key) || checking.has(key)) continue
         checking.add(key)
-        void fetch(`/api/frames/${encodeURIComponent(f.id)}/mount-picture`)
+        const done = trackMountPictureFetch(f.id)
+        void fetch(`/api/frames/${encodeURIComponent(f.id)}/mount-picture`, { signal: requests.signal })
           .then(async (response) => {
             if (!response.ok) return
             const blob = await response.blob()
@@ -85,8 +88,11 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
           .finally(() => {
             checking.delete(key)
             checked.add(key)
-            setInitialized((prev) => new Set(prev).add(f.id))
-            if (!disposed) update()
+            if (!disposed) {
+              setInitialized((prev) => new Set(prev).add(f.id))
+              update()
+            }
+            done()
           })
       }
       const needPicture = new Set(
@@ -160,6 +166,7 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
     const offDpr = onDevicePixelRatioChange(() => (dropParkedMountPages(), update()))
     return () => {
       disposed = true
+      requests.abort()
       window.clearTimeout(settle)
       unsub()
       unsubSnapshots()

@@ -105,6 +105,8 @@ import {
   mountPictureOutdated,
   resumeMountFrame,
   subscribeMountSnapshots,
+  subscribeMountPictureProgress,
+  mountPictureFetching,
   suspendMountFrame,
 } from '../lib/mountKeepAlive'
 import { MOUNT_LOADING } from '../lib/mountLoading'
@@ -432,11 +434,12 @@ const ephemeralFrames = new Set<string>()
 
 export function MountPictureProgress({ frames, readOnly }: { frames: Frame[]; readOnly: boolean }) {
   const mounts = useMemo(() => frames.filter((f) => !f.hidden && detectMountUrl(f.html)), [frames])
-  const text = useSyncExternalStore(subscribeMountSnapshots, () => {
+  const text = useSyncExternalStore(subscribeMountPictureProgress, () => {
     const pictured = mounts.filter((f) => getMountSnapshotUrl(f.id))
     const stale = pictured.filter((f) => mountPictureOutdated(f.id)).length
-    const waiting = readOnly && pictured.length < mounts.length ? ' Waiting for an editor.' : ''
-    return `${pictured.length}/${mounts.length} previews available${stale ? ` (${stale} stale)` : ''}.${waiting}`
+    const waiting = readOnly && pictured.length < mounts.length && !mounts.some((f) => mountPictureFetching(f.id))
+    const hint = waiting ? ' Waiting for an editor.' : ''
+    return `${pictured.length}/${mounts.length} previews available${stale ? ` (${stale} stale)` : ''}.${hint}`
   })
   if (!mounts.length) return null
   return (

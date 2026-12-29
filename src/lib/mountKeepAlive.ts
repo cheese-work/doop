@@ -105,6 +105,36 @@ export function subscribeMountSnapshots(listener: () => void): () => void {
   return () => snapshotListeners.delete(listener)
 }
 
+const pictureFetches = new Map<string, number>()
+const pictureFetchListeners = new Set<() => void>()
+
+export function trackMountPictureFetch(frameId: string): () => void {
+  pictureFetches.set(frameId, (pictureFetches.get(frameId) ?? 0) + 1)
+  for (const fn of pictureFetchListeners) fn()
+  let pending = true
+  return () => {
+    if (!pending) return
+    pending = false
+    const count = pictureFetches.get(frameId)!
+    if (count === 1) pictureFetches.delete(frameId)
+    else pictureFetches.set(frameId, count - 1)
+    for (const fn of pictureFetchListeners) fn()
+  }
+}
+
+export function mountPictureFetching(frameId: string): boolean {
+  return pictureFetches.has(frameId)
+}
+
+export function subscribeMountPictureProgress(listener: () => void): () => void {
+  const offSnapshots = subscribeMountSnapshots(listener)
+  pictureFetchListeners.add(listener)
+  return () => {
+    offSnapshots()
+    pictureFetchListeners.delete(listener)
+  }
+}
+
 /** Why this frame's current page and revision could not give a picture, or null. */
 export function mountMissing(frameId: string): MountMissing | null {
   const m = missing.get(frameId)

@@ -56,6 +56,7 @@ import {
 } from '../lib/mountPagePool'
 import {
   getMountSnapshotUrl,
+  trackMountPictureFetch,
   markMountMissing,
   mountMissing,
   subscribeMountSnapshots,
@@ -137,14 +138,20 @@ export function useMountServerSnapshot(frameId: string, mountUrl: string | null)
     if (staticBackdropProbe.get(staticUrl) === 'ok') return take()
     let alive = true
     const img = new Image()
+    const done = trackMountPictureFetch(frameId)
     img.onload = () => {
       staticBackdropProbe.set(staticUrl, 'ok')
       if (alive) take()
+      done()
     }
-    img.onerror = () => staticBackdropProbe.set(staticUrl, 'missing')
+    img.onerror = () => {
+      staticBackdropProbe.set(staticUrl, 'missing')
+      done()
+    }
     img.src = staticUrl
     return () => {
       alive = false
+      done()
     }
   }, [frameId, staticUrl])
 }
