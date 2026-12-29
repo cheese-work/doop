@@ -1,4 +1,6 @@
-import { createServer } from 'node:http'
+import { createServer, type ServerResponse } from 'node:http'
+import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import sharp from 'sharp'
 import { Client, startServer, type Server } from './harness.ts'
@@ -9,7 +11,17 @@ let buildId = 'one'
 let requests = 0
 let delay = false
 const sha = 'a'.repeat(40)
-const upstream = createServer((_req, res) => {
+const publishPng = await sharp({ create: { width: 12, height: 8, channels: 3, background: 'blue' } })
+  .png()
+  .toBuffer()
+let serveSnapshot: ((response: ServerResponse) => void) | undefined
+let snapshotReads = 0
+const upstream = createServer((req, res) => {
+  if (req.url === '/apps/sample/main/snapshots/Home.png') {
+    snapshotReads++
+    if (serveSnapshot) return serveSnapshot(res)
+    return void res.writeHead(404).end()
+  }
   requests++
   if (delay) return void setTimeout(() => res.end(JSON.stringify({ buildId, sha })), 1500)
   res.end(JSON.stringify({ buildId, sha }))
@@ -28,7 +40,7 @@ afterAll(async () => {
   await new Promise<void>((resolve, reject) => upstream.close((e) => (e ? reject(e) : resolve())))
 })
 
-it('stores an editor PNG, enforces frame access, rejects invalid bytes and old builds, and replaces old pictures', async () => {
+it('serves the validated publish PNG until an editor capture exists, with the same frame access and capture limits', async () => {
   const owner = await new Client(server).signUp('picture-owner@test.dev', 'Owner')
   const viewer = await new Client(server).signUp('picture-viewer@test.dev', 'Viewer')
   const canvas = await (await owner.post('/api/canvases', { name: 'Pictures' })).json()
@@ -54,7 +66,68 @@ it('stores an editor PNG, enforces frame access, rejects invalid bytes and old b
   expect(requests).toBe(before)
   const missing = await owner.get(`/api/frames/${frame.id}/screenshot.png`)
   expect(await missing.text()).toContain('signed-in editor')
-  expect((await owner.post(path, body)).status).toBe(200)
+  const { secret } = await (await owner.post('/api/agent-keys', { name: 'Picture test' })).json()
+  const agent = new McpClient({ name: 'picture-test', version: '1.0.0' })
+  await agent.connect(
+    new StreamableHTTPClientTransport(new URL('/mcp', server.base), {
+      requestInit: { headers: { Authorization: `Bearer ${secret}` } },
+    }),
+  )
+  const screenshot = () => agent.callTool({ name: 'get_frame_screenshot', arguments: { frame_id: frame.id } })
+  try {
+    const noPicture = await screenshot()
+    expect(noPicture.isError).toBe(true)
+    expect(noPicture.content).toContainEqual({
+      type: 'text',
+      text: expect.stringContaining('signed-in editor'),
+    })
+    serveSnapshot = (response) => {
+      response.writeHead(200, { 'Content-Type': 'image/png' }).end(publishPng)
+    }
+    const published = await screenshot()
+    expect(published.isError ?? false).toBe(false)
+    expect(published.content).toContainEqual({
+      type: 'image',
+      mimeType: 'image/png',
+      data: publishPng.toString('base64'),
+    })
+    expect(published.content).toContainEqual({
+      type: 'text',
+      text: expect.stringContaining(`Publish picture: build ${buildId}, commit ${sha}.`),
+    })
+    serveSnapshot = (response) => {
+      response.writeHead(200, { 'Content-Type': 'image/png' }).end(publishPng.subarray(0, 12))
+    }
+    expect((await screenshot()).isError).toBe(true)
+    serveSnapshot = (response) => {
+      response.writeHead(200, { 'Content-Type': 'image/png' }).write(Buffer.alloc(2 * 1024 * 1024))
+      response.end(Buffer.from([0]))
+    }
+    expect((await screenshot()).isError).toBe(true)
+    serveSnapshot = (response) => {
+      buildId = 'switched'
+      response.writeHead(200, { 'Content-Type': 'image/png' }).end(publishPng)
+    }
+    expect((await screenshot()).isError).toBe(true)
+    buildId = body.buildId
+    expect((await owner.get(path)).status).toBe(404)
+    expect((await owner.post(path, body)).status).toBe(200)
+    const reads = snapshotReads
+    const captured = await screenshot()
+    expect(captured.content).toContainEqual({
+      type: 'image',
+      mimeType: 'image/png',
+      data: png.toString('base64'),
+    })
+    expect(captured.content).toContainEqual({
+      type: 'text',
+      text: expect.stringContaining(`Browser capture: build ${buildId}, commit ${sha}, captured`),
+    })
+    expect(snapshotReads).toBe(reads)
+  } finally {
+    await agent.close()
+    serveSnapshot = undefined
+  }
   expect(Buffer.from(await (await owner.get(path)).arrayBuffer())).toEqual(png)
   await owner.patch(`/api/canvases/${canvas.id}`, { linkAccess: 'view' })
   expect((await viewer.get(path)).status).toBe(200)

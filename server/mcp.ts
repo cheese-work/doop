@@ -1,5 +1,5 @@
 import { mintView } from './canvasView.ts'
-import { readMountPicture } from './mountPicture.ts'
+import { mountPictureOrNextStep } from './mountPicture.ts'
 import { detectMountUrl as pictureMountUrl } from '../shared/mountApps.ts'
 import { env } from './env.ts'
 import { linkOrigin } from './links.ts'
@@ -610,7 +610,7 @@ export function buildMcpServer(
       title: 'Read or edit a live Compose screen',
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
       description:
-        'Read a real Compose screen source, editable nodes and picture from an open editor browser. Pass file_path, content and base_sha256 from the read to apply literal edits live; undo uses the returned inverse edit. Preview only: Git unchanged. Structural edits need a build. Never create an HTML copy.',
+        'Read a real Compose screen source and picture from an open editor browser. Set include_nodes for the full layout tree and editable properties. Pass file_path, content and base_sha256 from the read to apply literal edits live; undo uses the returned inverse edit. Preview only: Git unchanged. Structural edits need a build. Never create an HTML copy.',
       inputSchema: { canvas_id: z.string(), ...TOOL_SHAPES.compose_screen, agent_name: agentName },
     },
     sharedHandler('compose_screen'),
@@ -2871,11 +2871,8 @@ export function buildMcpServer(
       const f = { ...live }
       const stamp = stampRender(renderStamp(f), f)
       try {
-        const picture = pictureMountUrl(f.html) ? await readMountPicture(f).catch(() => null) : null
-        const pictureNote = picture
-          ? ` Browser capture: build ${picture.buildId}, commit ${picture.commit}, captured ${picture.capturedAt}.${picture.newerBuild ? ' A newer build exists; open the canvas as an editor to refresh.' : ''}`
-          : ''
-        const png = picture ? Buffer.from(picture.png, 'base64') : await renderFrame(f, scale ?? 1)
+        const picture = pictureMountUrl(f.html) ? await mountPictureOrNextStep(f) : null
+        const png = picture?.png ?? (await renderFrame(f, scale ?? 1))
         /* the ChatGPT card loads this exact image next — serve it from cache */
         primeImage(f, scale ?? 1, png, stamp)
         return withPreview(
@@ -2886,8 +2883,8 @@ export function buildMcpServer(
                 {
                   type: 'text' as const,
                   text: picture
-                    ? `Screenshot of “${f.name}”.${pictureNote}`
-                    : `Screenshot of “${f.name}” (${f.width}×${f.height}@${scale ?? 1}x, html ${f.html.length} bytes)${croppedNote(f, scale ?? 1)}${pictureNote}`,
+                    ? `Screenshot of “${f.name}”. ${picture.note}`
+                    : `Screenshot of “${f.name}” (${f.width}×${f.height}@${scale ?? 1}x, html ${f.html.length} bytes)${croppedNote(f, scale ?? 1)}`,
                 },
               ],
             },

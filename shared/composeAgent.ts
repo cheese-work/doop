@@ -7,6 +7,7 @@ export interface ComposeCommand {
   frameId: string
   url: string
   filePath?: string
+  includeNodes?: boolean
   content?: string
   baseSha256?: string
 }

@@ -157,7 +157,9 @@ describe('an HTML copy of a mounted screen', () => {
     const { text, isError } = await call('get_frame_screenshot', { frame_id: 'mount' })
     expect(isError).toBe(true)
     expect(text).toContain('live mount')
-    expect(text).toContain('No browser picture yet. Open /c/c as a signed-in editor and let this screen draw.')
+    expect(text).toContain(
+      'No browser picture yet. Open /c/c as a signed-in editor, select this frame, and let it draw.',
+    )
     expect(text).not.toMatch(/Kotlin|commit|push|build|publish|Next step:/i)
   })
 })

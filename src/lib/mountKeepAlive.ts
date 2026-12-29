@@ -79,7 +79,7 @@ export function mountRevOf(frameId: string): string {
 }
 
 /** What a snapshot is a picture of: the page's URL and its build revision. Equal keys mean the same page. */
-function mountSnapshotKey(frameId: string): string {
+export function mountSnapshotKey(frameId: string): string {
   const frame = useStore.getState().canvas?.frames.find((f) => f.id === frameId)
   return `${useStore.getState().mountFrames[frameId]?.url ?? ''}|${mountRevOf(frameId)}|${frame?.width ?? ''}x${frame?.height ?? ''}`
 }
@@ -174,7 +174,7 @@ export function setMountSnapshot(
  * RC-720: decode a captured picture before it is published. Culling takes the live page away as soon as the frame has a
  * picture, and an `img` draws nothing until a `src` the browser has not decoded is ready: a blank frame in between.
  */
-async function setDecodedSnapshot(frameId: string, png: Blob, key: string, dpr: number): Promise<void> {
+export async function setDecodedSnapshot(frameId: string, png: Blob, key: string, dpr: number): Promise<void> {
   if (key !== mountSnapshotKey(frameId)) return
   const url = URL.createObjectURL(png)
   const image = new Image()

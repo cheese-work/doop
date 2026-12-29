@@ -286,3 +286,28 @@ export function publishedBuildOf(
   const name = mountSlug(repo.split('/').at(-1) ?? repo)
   return apps.find((a) => a.branch === mountSlug(branch) && (a.app === name || name.startsWith(`${a.app}-`)))
 }
+
+/** The published screen picture used as a static canvas backdrop. */
+export function parseStaticMountTarget(mountUrl: string): { dir: string; key: string } | null {
+  try {
+    const u = new URL(mountUrl, 'http://localhost')
+    if (!u.pathname.startsWith('/api/mounts/')) return null
+    /* Standalone component pop-outs (?component=...) render a single isolated composable, never the full
+       screen snapshot, so they must bypass static screen backdrops completely. */
+    if (u.searchParams.get('component')) return null
+    const isHtml = u.pathname.endsWith('.html')
+    const dir = isHtml
+      ? u.pathname.slice(0, u.pathname.lastIndexOf('/') + 1)
+      : u.pathname.endsWith('/')
+        ? u.pathname
+        : `${u.pathname}/`
+    const key =
+      u.searchParams.get('screen') ||
+      u.searchParams.get('preview') ||
+      (isHtml ? u.pathname.slice(u.pathname.lastIndexOf('/') + 1, -5) : '')
+    if (!key || !/^[a-zA-Z0-9._-]+$/.test(key)) return null
+    return { dir, key }
+  } catch {
+    return null
+  }
+}
