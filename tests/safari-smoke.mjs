@@ -109,7 +109,7 @@ async function safari() {
 async function playwright() {
   const type = process.env.DOOP_SMOKE_BROWSER === 'webkit' ? webkit : chromium
   const browser = await type.launch({ executablePath: process.env.DOOP_SMOKE_EXECUTABLE })
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const page = await browser.newPage({ viewport: { width: 1024, height: 674 } })
   console.log(`${type.name()} ${browser.version()}`)
   return {
     open: (url) => page.goto(url),
@@ -162,7 +162,7 @@ let app
 let browser
 try {
   const upstreamPort = await listen(upstream)
-  const port = 4317
+  const port = Number(process.env.DOOP_SMOKE_PORT ?? 4317)
   const base = `http://localhost:${port}`
   await symlink(resolve('dist'), join(data, 'dist'), 'dir')
   app = spawn(process.execPath, [resolve('server/index.ts')], {
@@ -254,6 +254,11 @@ try {
       browser.read(() => document.querySelector('[data-frame-title]')?.textContent?.includes('Sample mount')),
     )
     console.log('PASS: email sign-in and private canvas open')
+
+    // The onboarding card can cover the canvas controls in SafariDriver's small window.
+    const dismiss = 'button[aria-label="Dismiss"]'
+    await clickVisible(dismiss)
+    await until('onboarding dismissed', () => browser.read((selector) => !document.querySelector(selector), dismiss))
 
     const failures = []
     for (const { name, test } of [
@@ -356,11 +361,20 @@ try {
         if (!target.contains(hit) && (x < 0 || x >= window.innerWidth || y < 0 || y >= window.innerHeight)) {
           target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
         }
+        function describe(element) {
+          if (!element) return null
+          return [element.tagName, element.id, element.getAttribute('data-slot'), element.getAttribute('class')]
+            .filter(Boolean)
+            .join(' ')
+            .slice(0, 180)
+        }
         return {
           x,
           y,
           hit: target.contains(hit),
-          covering: hit?.getAttribute('data-slot') ?? hit?.tagName,
+          covering: describe(hit),
+          target: describe(target),
+          stack: document.elementsFromPoint(x, y).slice(0, 5).map(describe),
           viewport: [window.innerWidth, window.innerHeight],
         }
       }, selector)
@@ -374,6 +388,9 @@ try {
   async function checkCompose() {
     await browser.open(`${base}/c/${composeId}`)
     await clickVisible('[data-frame-title]')
+    // At 1024px the open Inspector can cover the middle of the mounted screen.
+    await clickVisible('[data-panels-menu]')
+    await clickVisible('[data-panel-focus-compose]:not([data-disabled])')
     const iframe = `iframe[data-mount-frame="${composeFrameId}"]`
     const position = () =>
       browser.read((selector) => {
@@ -420,13 +437,34 @@ try {
           return expected.every((channel, index) => Math.abs(channel - pixel[index]) <= tolerance) && point
         },
         20_000,
-      ).catch((error) => {
-        throw new Error(`${error.message}: ${JSON.stringify(lastSample)}`, { cause: error })
+      ).catch(async (error) => {
+        const surface = await browser.read((selector) => {
+          const frame = document.querySelector(selector)
+          const rect = frame?.getBoundingClientRect()
+          const art = frame?.contentDocument?.querySelector('canvas')
+          const viewport = frame?.closest('[data-testid="neutral-mount-viewport"]')
+          const loading = viewport?.parentElement?.querySelector('[data-testid="mount-loading"]')
+          const layers = rect
+            ? document
+                .elementsFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+                .slice(0, 5)
+                .map(
+                  (element) => element.getAttribute('data-testid') ?? element.getAttribute('class') ?? element.tagName,
+                )
+            : []
+          return {
+            layers,
+            loading: loading?.getAttribute('aria-hidden'),
+            frame: rect?.toJSON(),
+            art: art?.getBoundingClientRect().toJSON(),
+          }
+        }, iframe)
+        throw new Error(`${error.message}: ${JSON.stringify({ ...lastSample, surface })}`, { cause: error })
       })
     }
 
-    const point = await paintedColor([233, 167, 57], 4)
     await browser.press('h')
+    const point = await paintedColor([233, 167, 57], 4)
     await browser.pointerClick(Math.round(point.x), Math.round(point.y))
     await until('Compose receives pointer click', () =>
       browser.read(

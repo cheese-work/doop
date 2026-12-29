@@ -153,7 +153,7 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Edite')
       input.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    const sent = post.mock.calls.findLast(([message]) => message.type === 'host:setProp')?.[0]
+    const sent = post.mock.calls.filter(([message]) => message.type === 'host:setProp').at(-1)?.[0]
     expect(sent).toMatchObject({ nodeId: 'title', key: 'text', value: 'Edite' })
 
     const publishTree = (revision: number, value: string) => {
@@ -169,6 +169,7 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
         nodeId: 'title',
         key: 'text',
         value: 'Edite',
+        elapsedMs: 0,
       })
     })
 
