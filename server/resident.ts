@@ -1554,7 +1554,7 @@ const TOOLS: Anthropic.Tool[] = [
   {
     name: 'compose_screen',
     description:
-      'Read real Compose source, editable nodes and picture via an open editor; pass file_path, content and base_sha256 to apply literal edits. Undo uses returned inverse edit. Preview only; structural edits need a build. Never make an HTML copy.',
+      'Read real Compose source and picture via an open editor. Set include_nodes for the full layout tree and editable properties. Pass file_path, content and base_sha256 to apply literal edits. Undo uses returned inverse edit. Preview only; structural edits need a build. Never make an HTML copy.',
     input_schema: jsonSchemaOf(SHARED_PARAMETERS.compose_screen),
   },
   {

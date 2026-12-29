@@ -15,7 +15,7 @@ export class ComposeBroker {
     return new Promise<string>((resolve, reject) => {
       timer = setTimeout(() => {
         reject(new Error('Editor timed out; apply outcome unknown. Read the screen before retrying.'))
-      }, 40000)
+      }, 55_000)
       this.pending.set(id, { frame, editor, settle: resolve })
       send(id)
     }).finally(() => {
@@ -35,6 +35,7 @@ export const composeBroker = new ComposeBroker()
 export const composeShape = {
   frame_id: z.string(),
   file_path: z.string().max(1000).optional(),
+  include_nodes: z.boolean().optional().describe('Include the full layout tree and editable node properties.'),
   content: z.string().max(1_000_000).optional(),
   base_sha256: z.string().max(100).optional(),
 }
@@ -83,7 +84,7 @@ async function applyComposeScreen(frame: Frame, input: ComposeInput, actor: Acto
     throw new Error('Read first; apply requires file_path and base_sha256.')
   const started = Date.now()
   const command = { frameId: frame.id, url, filePath, content, baseSha256 }
-  const result = receipt.parse(JSON.parse(await dispatch(frame, command)))
+  const result = receipt.parse(JSON.parse(await dispatch(frame, { ...command, includeNodes: input.include_nodes })))
   if (result.error || !result.source) throw new Error(result.error ?? 'No live source; publish a live-values build.')
   const first = composePreviews.get(frame.id)?.[0]
   if (first && (first.url !== url || first.buildId !== result.buildId)) composePreviews.delete(frame.id)
@@ -107,7 +108,15 @@ async function applyComposeScreen(frame: Frame, input: ComposeInput, actor: Acto
     logActivity(frame.canvasId, actor, message, frame.id)
   }
   const applyToPictureMs = result.png ? Date.now() - started : null
-  return { ...result, actor, previewOnly: true, applyToPictureMs }
+  const { nodes, undo, replayBaseSha256: _replayBase, ...data } = result
+  return {
+    ...data,
+    ...(input.include_nodes ? { nodes } : {}),
+    ...(content !== undefined ? { undo } : {}),
+    actor,
+    previewOnly: true,
+    applyToPictureMs,
+  }
 }
 
 // Whole-frame LRU eviction keeps the SHA chain intact for retained frames.

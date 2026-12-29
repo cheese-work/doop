@@ -110,7 +110,7 @@ describe('Compose live edit through mount transport', () => {
       undo: { content: 'Text("Old")', base_sha256: 'h01' },
     })
     expect(source.content).toBe('Text("New")')
-    if (!('undo' in result)) throw new Error('missing inverse edit')
+    if (!('undo' in result) || !result.undo) throw new Error('missing inverse edit')
     missingPicture = false
     await edit({ filePath: result.undo.file_path, content: result.undo.content, baseSha256: result.undo.base_sha256 })
     expect(source.content).toBe('Text("Old")')
