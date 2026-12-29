@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test } from 'vitest'
 import { loadConfig, watchOnce } from './bridge-watcher.mjs'
 
 const agentId = '15ceba99-10cd-4b84-ba59-145efb355138'
@@ -83,6 +83,15 @@ test('publishes the available alias and hands the exact preview thread to the co
   assert.ok(io.calls.every(([name]) => name !== 'resolve_comment'))
 })
 
+test('relays a request on the default page and keeps its exact page ID in the link', async () => {
+  const pageId = `${config.canvasId}:page1`
+  const io = fixture([event(1, {}, { pageId })])
+  await watchOnce(config, io)
+  assert.equal(io.multica.length, 1)
+  assert.match(io.multica[0][1], /https:\/\/example.test\/c\/Sample\?page=Sample%3Apage1&comment=root-1/)
+  assert.deepEqual(io.calls.at(-1), ['ack_comment_events', { ids: [1] }])
+})
+
 test('old, agent-authored, unauthorized, closed and unrelated comments cannot invoke the watcher', async () => {
   const events = [
     event(1, { at: config.startAt - 1 }),
@@ -93,11 +102,12 @@ test('old, agent-authored, unauthorized, closed and unrelated comments cannot in
     event(6, { parentId: 'other' }),
     event(7, {}, { forAgent: true }),
     event(8, { canvasId: 'other' }),
+    event(9, {}, { pageId: 'other:page1' }),
   ]
   const io = fixture(events)
   await watchOnce(config, io)
   assert.equal(io.multica.length, 0)
-  assert.deepEqual(io.calls.at(-1), ['ack_comment_events', { ids: [1, 2, 3, 4, 5, 6, 7] }])
+  assert.deepEqual(io.calls.at(-1), ['ack_comment_events', { ids: [1, 2, 3, 4, 5, 6, 7, 9] }])
 })
 
 test('a vanished agent disappears from the picker and the existing request can be retried', async () => {

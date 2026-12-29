@@ -57,7 +57,7 @@ function requestAgent(event, config) {
     comment.parentId ||
     event.parentId ||
     comment.frameId ||
-    !id.test(comment.pageId ?? '') ||
+    (comment.pageId !== `${config.canvasId}:page1` && !id.test(comment.pageId ?? '')) ||
     comment.resolvedAt ||
     comment.failedAt ||
     comment.forAgent ||

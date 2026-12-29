@@ -82,7 +82,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
       - run: bun run lint
-      - run: node --test scripts/bridge-watcher.test.mjs
       - run: bun run format:check
       - run: bun run doc-lint
       # RC-702: what every agent session loads at start stays small
