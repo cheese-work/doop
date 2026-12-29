@@ -208,6 +208,7 @@ const ROUTES = [
   '/api/mounts/apps/:id/:id/meta.json',
   '/api/notifications',
   '/api/oidc-config',
+  '/api/performance',
   '/api/product-feedback',
   '/api/service/screen-builds',
   '/api/service/screen-builds/next',
