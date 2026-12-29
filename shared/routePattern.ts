@@ -152,6 +152,7 @@ const ROUTES = [
   '/api/frames',
   '/api/frames/:id',
   '/api/frames/:id/mount-picture',
+  '/api/frames/:id/mount-shots',
   '/api/frames/:id/approval',
   '/api/frames/:id/comments',
   '/api/frames/:id/element-id',

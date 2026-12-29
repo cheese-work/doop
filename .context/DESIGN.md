@@ -5,7 +5,9 @@ Design tokens live in `src/styles.css` as CSS custom properties, mapped into Tai
 icon library `lucide` (`components.json`). Generate new shadcn components with the shadcn CLI
 rather than hand-rolling primitives; it writes into `src/components/ui` per the aliases below.
 
-Canvas mount branch choices and switch confirmation stay inline so canvas gestures remain available while the top bar is open.
+Keep mount actions inline on the frame or in canvas chrome. Inline branch choices and switch
+confirmation keep canvas gestures available while the top bar is open.
+`tests/mountBranchUiGuard.test.ts` checks both controls.
 
 ## Palette
 

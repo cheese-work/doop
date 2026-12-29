@@ -103,6 +103,8 @@ export const stage = {
   copyImageUrlFailed: 'Couldn’t copy the image URL',
   exportEllipsis: 'Export…',
   versionHistory: 'Version history…',
+  compare: 'Compare',
+  beforeAfter: 'Before / after',
   markReadyForDev: 'Mark ready for dev',
   moveToDraft: 'Move to draft',
 

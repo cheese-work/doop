@@ -102,6 +102,8 @@ export const stage: Catalog['stage'] = {
   copyImageUrlFailed: 'Não foi possível copiar a URL da imagem',
   exportEllipsis: 'Exportar…',
   versionHistory: 'Histórico de versões…',
+  compare: 'Comparar',
+  beforeAfter: 'Antes / depois',
   markReadyForDev: 'Marcar como pronto para dev',
   moveToDraft: 'Voltar para rascunho',
 

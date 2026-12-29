@@ -67,6 +67,7 @@ type FrameMenuProps = {
   /** the element a reader has picked in the frame: readers get this menu
    *  everywhere, so the element's link is offered here */
   element?: LinkTarget
+  onCompare?: () => void
 }
 
 /** The items open the dialogs, which outlive the menu, and share the approval
@@ -84,7 +85,7 @@ type FrameMenuItemsProps = FrameMenuProps & {
  *  Every frame and every Layers row keeps one mounted while closed, so it
  *  holds plain state alone: the store reads live in the items, which Radix
  *  mounts only while the menu is open. */
-export function FrameContextMenu({ frame, at, element }: FrameMenuProps) {
+export function FrameContextMenu({ frame, at, element, onCompare }: FrameMenuProps) {
   /* the frames Export… acts on: this one, or the selection it belongs to */
   const [exportFrames, setExportFrames] = useState<Frame[] | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -101,6 +102,7 @@ export function FrameContextMenu({ frame, at, element }: FrameMenuProps) {
           frame={frame}
           at={at}
           element={element}
+          onCompare={onCompare}
           onExport={setExportFrames}
           onHistory={() => setHistoryOpen(true)}
           savingApproval={savingApproval}
@@ -119,6 +121,7 @@ function FrameMenuItems({
   frame: shown,
   at,
   element,
+  onCompare,
   onExport,
   onHistory,
   savingApproval,
@@ -233,6 +236,7 @@ function FrameMenuItems({
       <ContextMenuItem onSelect={() => void copyImageUrl(frame)}>{t('stage.copyImageUrl')}</ContextMenuItem>
       <ContextMenuItem onSelect={() => onExport(groupFrames())}>{t('stage.exportEllipsis')}</ContextMenuItem>
       <ContextMenuItem onSelect={onHistory}>{t('stage.versionHistory')}</ContextMenuItem>
+      {onCompare && <ContextMenuItem onSelect={onCompare}>{t('stage.beforeAfter')}</ContextMenuItem>}
       {!readOnly && groupSize === 1 && (
         <ContextMenuItem onSelect={() => void setThumbnail(frame, !isThumbnail)}>
           {isThumbnail ? t('stage.removeThumbnail') : t('stage.setAsThumbnail')}

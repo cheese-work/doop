@@ -607,50 +607,57 @@
     {
       "idx": 87,
       "version": "7",
-      "when": 1798447723851,
-      "tag": "0087_oauth_provider",
+      "when": 1798479282275,
+      "tag": "0087_mount_shots",
       "breakpoints": true
     },
     {
       "idx": 88,
       "version": "7",
-      "when": 1798447724851,
-      "tag": "0088_cli_agent_preferences",
+      "when": 1798479283275,
+      "tag": "0088_oauth_provider",
       "breakpoints": true
     },
     {
       "idx": 89,
       "version": "7",
-      "when": 1798447725851,
-      "tag": "0089_activity_canvas_at",
+      "when": 1798479284275,
+      "tag": "0089_cli_agent_preferences",
       "breakpoints": true
     },
     {
       "idx": 90,
       "version": "7",
-      "when": 1798447726851,
-      "tag": "0090_tasks_by_canvas",
+      "when": 1798479285275,
+      "tag": "0090_activity_canvas_at",
       "breakpoints": true
     },
     {
       "idx": 91,
       "version": "7",
-      "when": 1798447727851,
-      "tag": "0091_folders_and_groups",
+      "when": 1798479286275,
+      "tag": "0091_tasks_by_canvas",
       "breakpoints": true
     },
     {
       "idx": 92,
       "version": "7",
-      "when": 1798447728851,
-      "tag": "0092_canvas_previews",
+      "when": 1798479287275,
+      "tag": "0092_folders_and_groups",
       "breakpoints": true
     },
     {
       "idx": 93,
       "version": "7",
-      "when": 1798447729851,
-      "tag": "0093_describe_skipped",
+      "when": 1798479288275,
+      "tag": "0093_canvas_previews",
+      "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1798479289275,
+      "tag": "0094_describe_skipped",
       "breakpoints": true
     }
   ]

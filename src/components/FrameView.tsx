@@ -77,6 +77,7 @@ import { gesture } from '../lib/gesture'
 import { setOpenTextEdit, setTextEditor } from '../lib/textToolTarget'
 import { resolvePointerAction } from '../lib/tools'
 import { FrameContextMenu } from './FrameContextMenu'
+import { MountCompareOverlay } from './MountCompareOverlay'
 import { FrameApprovalBadge } from './FrameApproval'
 import { ElementContextMenu, type LiveHit } from './ElementContextMenu'
 import { TextFormatToolbar } from './TextFormatToolbar'
@@ -579,6 +580,13 @@ export const FrameView = memo(function FrameView({
     return !mountUrl || width >= 160 ? 'full' : width >= 48 ? 'compact' : 'tiny'
   })
   const compactPreview = previewSize !== 'full'
+  const [compareUrl, setCompareUrl] = useState<string | null>(null)
+  if (compareUrl && (!soleSelected || hidden || compareUrl !== mountUrl)) setCompareUrl(null)
+  const comparing = Boolean(compareUrl)
+  function toggleCompare() {
+    select(frame.id)
+    setCompareUrl(comparing ? null : mountUrl)
+  }
   const frameKind = useFrameKind(frame.id, !!mountUrl)
   /* the fallback backdrop is keyed by the build revision, so a new build or a Refresh must re-render it */
   useStore((s) => s.mountFrames[frame.id]?.buildId ?? null)
@@ -3518,7 +3526,10 @@ export const FrameView = memo(function FrameView({
             className="pointer-events-none absolute inset-0"
             style={{ zIndex: lifted ? SELECTION_CHROME_Z : undefined }}
           >
-            {mountUrl && soleSelected && !stream && <MountControlBar frameId={frame.id} />}
+            {comparing && <MountCompareOverlay frameId={frame.id} onClose={() => setCompareUrl(null)} />}
+            {mountUrl && soleSelected && !stream && (
+              <MountControlBar frameId={frame.id} comparing={comparing} onCompare={toggleCompare} />
+            )}
             {mountUrl && !hidden && <SameScreenOutline frameId={frame.id} />}
             {mountUrl && !hidden && !stream && <SameScreenChip frameId={frame.id} />}
             {/* the frame's selection ring (not over an agent's stream, which has
@@ -3546,7 +3557,7 @@ export const FrameView = memo(function FrameView({
               covers the surface, where the document starts, so a rect in
               design px lands on the element it measures */}
             <div data-element-furniture="" className="pointer-events-none absolute inset-0">
-              {mountUrl && <MountOverlay frameId={frame.id} />}
+              {mountUrl && !comparing && <MountOverlay frameId={frame.id} />}
               {frameCommentHover && (
                 <div
                   data-frame-comment-hover=""
@@ -3907,7 +3918,12 @@ export const FrameView = memo(function FrameView({
         </div>
       </ContextMenuTrigger>
       {menuTarget === 'frame' ? (
-        <FrameContextMenu frame={frame} at={menuAt} element={menuElement ?? undefined} />
+        <FrameContextMenu
+          frame={frame}
+          at={menuAt}
+          element={menuElement ?? undefined}
+          onCompare={mountUrl ? toggleCompare : undefined}
+        />
       ) : (menuProbe && menuProbe.html !== frame.html) ||
         (typeof menuTarget === 'object' && menuTarget.html !== frame.html) ? (
         <ContextMenuContent>
