@@ -265,6 +265,7 @@ describe('github connect by link', () => {
   let linked: Server
   let owner: Client
   let canvasId: string
+  let homeHtml = '<h1>Committed home V1</h1>'
   const bulkPages = Array.from({ length: 32 }, (_, i) => `design/screen-${i}.html`)
 
   beforeAll(async () => {
@@ -291,7 +292,7 @@ describe('github connect by link', () => {
         path.startsWith('/repos/acme/app/contents/design/screen-')
       ) {
         res.writeHead(200, { 'Content-Type': 'text/html' })
-        res.end('<h1>Committed home</h1>')
+        res.end(homeHtml)
         return
       }
       res.writeHead(404).end()
@@ -331,7 +332,7 @@ describe('github connect by link', () => {
     expect(await res.json()).toMatchObject({ repo: 'acme/app', branch: 'feature/login' })
   })
 
-  it('lands committed HTML without AI and leaves the design system pending', async () => {
+  it('imports both versions of committed HTML without AI and reuses unchanged retries', async () => {
     const { id } = await (await connect('acme/app')).json()
     const url = `/api/canvases/${canvasId}/github/${id}`
     const manifest = await (await owner.post(`${url}/analyze`, {})).json()
@@ -354,7 +355,7 @@ describe('github connect by link', () => {
     expect(new Set(result.frames).size).toBe(33)
     const canvas = await (await owner.get(`/api/canvases/${canvasId}`)).json()
     expect(canvas.frames.find((frame: { id: string }) => frame.id === result.frames[0])?.html).toContain(
-      '<h1>Committed home</h1>',
+      '<h1>Committed home V1</h1>',
     )
 
     const retry = () => owner.post(`${url}/import`, { screens: [html], design_system: false })
@@ -365,6 +366,17 @@ describe('github connect by link', () => {
     const designSystem = await owner.post(`${url}/import`, { screens: [], design_system: true })
     expect(designSystem.status).toBe(403)
     expect(await designSystem.json()).toMatchObject({ error: 'resident_limit', used: 0 })
+
+    homeHtml = '<h1>Committed home V2</h1>'
+    const changed = await retry()
+    expect(changed.status).toBe(200)
+    const updated = await changed.json()
+    expect(updated).toMatchObject({ frames: [expect.any(String)], cards: [], failures: [] })
+    const refreshed = await (await owner.get(`/api/canvases/${canvasId}`)).json()
+    expect(refreshed.frames.find((frame: { id: string }) => frame.id === updated.frames[0])?.html).toContain(homeHtml)
+    expect(refreshed.frames.find((frame: { id: string }) => frame.id === result.frames[0])?.html).toContain(
+      '<h1>Committed home V1</h1>',
+    )
   })
 
   it('analysis says the repo is a native app, and whether anything can build an import', async () => {

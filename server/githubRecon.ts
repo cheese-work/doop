@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { env } from './env.ts'
 import { ModelAuthError, ModelConfigurationError, ModelUnavailableError, type AgentModel } from './agentModel.ts'
 import type { TurnBlock } from './openaiAgent.ts'
@@ -596,7 +597,7 @@ async function placeRepoFrame(
   return frame
 }
 
-/** Reuse a landed frame on retries, including after only part of a selection lands. */
+/** Reuse an unchanged snapshot on retry. Changed source lands beside earlier snapshots. */
 export async function landStaticRepoScreen(
   canvasId: string,
   conn: GithubConnection,
@@ -604,14 +605,20 @@ export async function landStaticRepoScreen(
   actor: Actor,
   signal?: AbortSignal,
 ): Promise<Frame> {
+  const source = await fetchRepoFile(conn, screen.sourcePath)
+  signal?.throwIfAborted()
+  const sourceHash = createHash('sha256').update(source).digest('hex')
   const existing = store.getCanvas(canvasId)?.frames.find((frame) => {
     const marker = githubFrameMarker(frame.html)
-    return marker?.connectionId === conn.id && marker.kind === screen.kind && marker.sourcePath === screen.sourcePath
+    return (
+      marker?.connectionId === conn.id &&
+      marker.kind === screen.kind &&
+      marker.sourcePath === screen.sourcePath &&
+      marker.sourceHash === sourceHash
+    )
   })
   if (existing) return existing
-  const html = wrapRepoHtml(await fetchRepoFile(conn, screen.sourcePath), conn, screen)
-  signal?.throwIfAborted()
-  return placeRepoFrame(canvasId, conn, screen, html, PAGE_W, STATIC_H, actor)
+  return placeRepoFrame(canvasId, conn, screen, wrapRepoHtml(source, conn, screen, sourceHash), PAGE_W, STATIC_H, actor)
 }
 
 /** One screen, source to frame. Repo HTML lands as-is; code is designed by
