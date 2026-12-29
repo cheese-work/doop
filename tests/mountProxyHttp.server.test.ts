@@ -34,6 +34,8 @@ function handle(req: IncomingMessage, res: ServerResponse) {
       bodyBytesSent = WASM_BR.length
       res.end(WASM_BR)
     }
+  } else if (url === '/short-lived.txt') {
+    res.writeHead(200, { 'Content-Type': 'text/css', 'Cache-Control': 'max-age=60' }).end('a{}')
   } else if (url === previewPath) {
     res.writeHead(200, { 'Content-Type': 'image/webp', 'Cache-Control': 'no-cache' })
     res.end('preview')
@@ -190,6 +192,27 @@ describe('a mount is isolated from the viewer (RC-549)', () => {
   it('keeps a ticketed hashed asset out of shared caches', async () => {
     const res = await anonymous(ticketedFile('658820f72b4617efb380.wasm'))
     expect(res.headers.get('cache-control')).toBe('private, max-age=31536000, immutable')
+  })
+
+  it('adds the page bridge to a page the frame navigates to, and to nothing else', async () => {
+    const body = (path: string) =>
+      new Promise<string>((resolve, reject) => {
+        const headers = { 'Sec-Fetch-Mode': 'navigate', 'Accept-Encoding': 'br' }
+        get(server.base + path, { headers }, (res) => {
+          let text = ''
+          res.on('data', (chunk) => (text += chunk))
+          res.on('end', () => resolve(text))
+        }).on('error', reject)
+      })
+    expect(await body(ticketed)).toMatch(
+      /^<html><script>\(function mountPageBridge.*"doop-page\/v1", false\)<\/script>mount<\/html>$/s,
+    )
+    expect(await (await anonymous(ticketed)).text()).toBe('<html>mount</html>')
+  })
+
+  it('marks every cacheable ticketed answer private', async () => {
+    const res = await anonymous(ticketedFile('short-lived.txt'))
+    expect(res.headers.get('cache-control')).toBe('private, max-age=60')
   })
 
   it('leaves signed-out and cookie requests to the mount URL as they were', async () => {
