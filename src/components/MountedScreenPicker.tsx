@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { publishedBuildOf, type MountedApp } from '../../shared/mountApps'
+import { mountBranches, otherMountBranch } from '../../shared/mountSwitch'
 import { useRepoBuild } from '../hooks/use-repo-build'
 import {
   MOUNT_SCREEN_PRESETS,
@@ -7,6 +8,8 @@ import {
   loadMountedApps,
   type MountedAppsState,
 } from '../lib/mountedScreens'
+import { mountMoveLabel, switchMountBranch } from '../lib/mountSwitch'
+import { currentPageCanvas } from '../lib/pages'
 import { useStore } from '../lib/store'
 import { RepoBuildSection } from './RepoBuildSection'
 import { Button } from './ui/button'
@@ -42,6 +45,10 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
   const [insertError, setInsertError] = useState<string | null>(null)
   /** the chosen screen names, per build (`mountUrl`) */
   const [chosen, setChosen] = useState<Record<string, string[]>>({})
+  /** an insert that waits: the page already shows another branch of that app */
+  const [offer, setOffer] = useState<{ app: MountedApp; shown: string } | null>(null)
+  /** a switch that waits for a yes: it would merge the branches on the page */
+  const [confirming, setConfirming] = useState(false)
   const canvasId = useStore((s) => s.canvas?.id)
   const { repo, error: repoError } = useRepoBuild(canvasId)
   const published =
@@ -74,9 +81,20 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
     load()
   }
 
-  async function insert(app: MountedApp) {
+  async function switchTo(app: MountedApp) {
+    setBusy(app.mountUrl)
+    await switchMountBranch(app)
+    /* the page's branch control says how it went */
+    onClose()
+  }
+
+  async function insert(app: MountedApp, alongside = false) {
     const canvasId = useStore.getState().canvas?.id
     if (!canvasId || busy) return
+    const shown = !alongside && otherMountBranch(currentPageCanvas()?.frames ?? [], app.app, app.branch)
+    setConfirming(false)
+    if (shown) return setOffer({ app, shown })
+    setOffer(null)
     const preset = MOUNT_SCREEN_PRESETS.find((p) => p.id === presetId)
     const picked = app.screens.filter((name) => chosen[app.mountUrl]?.includes(name))
     const wanted = picked.length ? picked : screen.trim() ? [screen] : []
@@ -93,7 +111,19 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Modal size="md" onClose={onClose} data-testid="mounted-screen-picker">
+    <Modal
+      size="md"
+      onClose={onClose}
+      data-testid="mounted-screen-picker"
+      onEscapeKeyDown={(event) => {
+        if (!confirming) return
+        event.preventDefault()
+        setConfirming(false)
+      }}
+      onClickCapture={(event) => {
+        if (!(event.target as Element).closest('[data-testid="mounted-switch"]')) setConfirming(false)
+      }}
+    >
       <ModalTitle>Insert Mounted Screen</ModalTitle>
       <ModalLede>Pick a published app branch to put its live screen on this page.</ModalLede>
 
@@ -211,6 +241,35 @@ export function MountedScreenPicker({ onClose }: { onClose: () => void }) {
                         })}
                       </ul>
                     </>
+                  )}
+                  {offer?.app.mountUrl === app.mountUrl && (
+                    <div data-testid="mounted-switch-offer" className="mt-2 flex items-center gap-3">
+                      <Button
+                        data-testid="mounted-switch"
+                        variant="primary"
+                        size="sm"
+                        title={
+                          confirming
+                            ? `Confirm switch to ${app.branch}`
+                            : `This page already shows ${app.app} / ${offer.shown}`
+                        }
+                        disabled={busy !== null}
+                        onClick={() => {
+                          if (confirming || mountBranches(currentPageCanvas()?.frames ?? [], app.app).size < 2) {
+                            void switchTo(app)
+                          } else setConfirming(true)
+                        }}
+                      >
+                        {confirming
+                          ? mountMoveLabel(currentPageCanvas()?.frames ?? [], app)
+                          : `Switch to ${app.branch}`}
+                      </Button>
+                      {!confirming && (
+                        <Button size="inline" disabled={busy !== null} onClick={() => void insert(app, true)}>
+                          Insert alongside
+                        </Button>
+                      )}
+                    </div>
                   )}
                 </div>
                 <Button

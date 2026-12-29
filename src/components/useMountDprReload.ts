@@ -3,6 +3,7 @@ import { onDevicePixelRatioChange } from '../lib/devicePixelRatio'
 import { withBuildId } from '../lib/mountBuild'
 import { resetMountForReload } from '../lib/neutralMountBridge'
 import { useStore } from '../lib/store'
+import { navigateMount } from '../lib/canvasPerformance'
 
 /**
  * RC-449: the Compose runtime reads devicePixelRatio once, at boot, so a live page is booted again when it changes.
@@ -20,7 +21,7 @@ export function useMountDprReload(
       const el = iframeRef.current
       if (!el) return
       resetMountForReload(frameId, {}, { keepEdits: true })
-      el.setAttribute('src', withBuildId(url, useStore.getState().mountFrames[frameId]?.buildId ?? null))
+      navigateMount(el, withBuildId(url, useStore.getState().mountFrames[frameId]?.buildId ?? null), frameId)
     })
   }, [frameId, url, enabled, iframeRef])
 }

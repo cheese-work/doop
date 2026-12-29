@@ -46,6 +46,7 @@ const sourceSchema = z.object({
   readOnly: z.boolean(),
 })
 const receipt = z.object({
+  replayBaseSha256: z.string().max(100).optional(),
   applied: z.boolean().optional(),
   captureError: z.string().max(2000).optional(),
   undo: z.object({ file_path: z.string(), content: z.string().max(1_000_000), base_sha256: z.string() }).optional(),
@@ -93,7 +94,13 @@ async function applyComposeScreen(frame: Frame, input: ComposeInput, actor: Acto
   if (!result.png && !result.applied)
     throw new Error(result.captureError ?? 'No picture; open the screen as an editor.')
   if (content !== undefined) {
-    const preview = { ...command, replay: true, buildId: result.buildId, previewId: randomUUID() }
+    const preview = {
+      ...command,
+      replay: true,
+      buildId: result.buildId,
+      previewId: randomUUID(),
+      replayBaseSha256: result.replayBaseSha256,
+    }
     retainComposePreview(preview)
     publish(frame, preview)
     const message = 'Compose preview by ' + (actor.owner ?? actor.name) + ': ' + (Date.now() - started) + ' ms'

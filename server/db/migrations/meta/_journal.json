@@ -596,6 +596,13 @@
       "when": 1798306981318,
       "tag": "0085_github_login_revision",
       "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "7",
+      "when": 1798447722851,
+      "tag": "0086_canvas_trash",
+      "breakpoints": true
     }
   ]
 }

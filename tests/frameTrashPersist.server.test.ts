@@ -137,7 +137,7 @@ describe('page delete and restore', () => {
 describe('nothing is hard-deleted', () => {
   /* the only server code allowed to remove rows, each with its reason */
   const ALLOWED: Record<string, string> = {
-    'server/db/persist.ts': 'deleteCanvas (whole-canvas delete) and the 50-version retention trim',
+    'server/db/persist.ts': 'Delete forever, account erasure, and the 50-version retention trim',
     'server/db/purge.ts': 'single-frame "Delete forever": one bounded transaction (CHE-9399)',
   }
 
@@ -148,6 +148,24 @@ describe('nothing is hard-deleted', () => {
       return entry.name.endsWith('.ts') ? [full] : []
     })
   }
+
+  it('funnels hard canvas removal through Delete forever and account erasure', () => {
+    const server = path.join(process.cwd(), 'server')
+    const callSites = sources(server).flatMap((file) =>
+      Array.from(
+        readFileSync(file, 'utf8').matchAll(/\b(actions|store|persist)\.deleteCanvas\(/g),
+        ([, layer]) => `${path.relative(server, file)}:${layer}`,
+      ),
+    )
+    expect(callSites.sort()).toEqual([
+      'accountDeletion.ts:store',
+      'actions.ts:store',
+      'index.ts:actions',
+      'store.ts:persist',
+    ])
+    const persist = readFileSync(path.join(server, 'db/persist.ts'), 'utf8')
+    expect(persist.match(/\.delete\(\s*t\.canvases\b/g)).toHaveLength(1)
+  })
 
   it('no code path deletes a frame, a page or a version row outside the allowlist', () => {
     const offenders: string[] = []

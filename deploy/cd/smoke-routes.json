@@ -329,6 +329,11 @@
       ]
     },
     {
+      "group": "/api/canvas-trash",
+      "calls": [{ "kind": "read", "method": "GET", "path": "/api/canvas-trash" }],
+      "noWrite": "This group only lists Trash. Mutation routes belong to /api/canvases."
+    },
+    {
       "group": "/api/comments",
       "calls": [
         {

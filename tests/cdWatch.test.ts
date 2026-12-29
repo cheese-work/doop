@@ -1282,7 +1282,7 @@ if (args[0] === 'api' && !args.includes('-X')) {
   const PRELOAD = `
 const now = Number(process.env.FAKE_NOW)
 Date.now = () => now
-globalThis.fetch = async () => ({ json: async () => JSON.parse(process.env.FAKE_HEALTHZ) })
+globalThis.fetch = async () => new Response(process.env.FAKE_HEALTHZ, { status: Number(process.env.FAKE_HTTP_STATUS ?? 200) })
 `
 
   function box() {
@@ -1419,6 +1419,22 @@ globalThis.fetch = async () => ({ json: async () => JSON.parse(process.env.FAKE_
     },
     CLI_TIMEOUT,
   )
+
+  it('refuses non-200 health evidence even when its body claims a healthy revision', () => {
+    const dir = box()
+    const evidenceFile = fixture(dir, { liveRunId: 777, liveAttempt: 1, slotSkip: 'current' })
+    const live = run(dir, ['live'], {
+      LIVE_EVIDENCE_OUT: evidenceFile,
+      GITHUB_RUN_ID: '777',
+      GITHUB_RUN_ATTEMPT: '1',
+      FAKE_NOW: String(SLOT + 30 * MIN),
+      FAKE_HEALTHZ: JSON.stringify({ ok: true, revision: A }),
+      FAKE_HTTP_STATUS: '503',
+    })
+    expect(live.status).toBe(1)
+    expect(live.stdout).toContain('HTTP 503')
+    expect(JSON.parse(readFileSync(evidenceFile, 'utf8'))).toMatchObject({ revision: null, ok: false })
+  })
 
   it('FP-03 positive control: the evidence of run 777.1 for the slot target delivers the quiet slot at +100 min', () => {
     const r = scenario({ liveRunId: 777, liveAttempt: 1, slotSkip: 'current' }, SLOT + 100 * MIN)

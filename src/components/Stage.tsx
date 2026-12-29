@@ -9,7 +9,7 @@ import { usePageCanvas, currentPageCanvas, usePageLoading } from '../lib/pages'
 import { sendWs } from '../lib/ws'
 import { wheelScrollUnder } from '../lib/wheelScroll'
 import { throttle } from '../lib/throttle'
-import { FrameFailed, FrameView, HiddenFrameView } from './FrameView'
+import { FrameFailed, FrameView, HiddenFrameView, MountPictureProgress } from './FrameView'
 import { ErrorBoundary } from './ui/error-boundary'
 import { detectMountUrl } from '../lib/neutralMountBridge'
 import { EMPTY_KEEP_ALIVE, reduceKeepAlive } from '../lib/mountKeepAlive'
@@ -1483,7 +1483,6 @@ export function Stage({
                 <FlowOverlay />
                 <GuideLines stage={ref} />
                 <PrototypeOverlay />
-                <ScreenNavOverlay />
                 <PrototypeAnchorPreview />
                 <SnapGuides />
                 <MeasureOverlay />
@@ -1508,6 +1507,8 @@ export function Stage({
           </div>
         </ContextMenuTrigger>
         <FollowFrame />
+        <ScreenNavOverlay />
+        {canvas && <MountPictureProgress frames={canvas.frames} readOnly={readOnly} />}
 
         {pageLoading && (
           <div
