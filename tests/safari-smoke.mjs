@@ -403,7 +403,8 @@ try {
         )
       }, zoom),
     )
-    await clickVisible(zoom)
+    // Let the driver locate the control after the fit moves the toolbar.
+    await browser.click(zoom)
     await until('100% zoom preset', () =>
       browser.read(() => {
         const preset = [...document.querySelectorAll('[role="menuitem"]')].find((item) =>

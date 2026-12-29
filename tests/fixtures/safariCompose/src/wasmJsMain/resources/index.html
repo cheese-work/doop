@@ -25,6 +25,19 @@
         if (context) composeContexts.add(context)
         return context
       }
+      // CMP-11109: Safari 27.2 can miss frames drawn by a Wasm animation callback.
+      // Keep the animation callback in JavaScript and submit any queued GL commands.
+      const scheduleFrame = window.requestAnimationFrame.bind(window)
+      window.requestAnimationFrame = (callback) =>
+        scheduleFrame((time) => {
+          try {
+            callback(time)
+          } finally {
+            for (const gl of composeContexts) {
+              if (gl.canvas.isConnected && !gl.isContextLost()) gl.flush()
+            }
+          }
+        })
       window.readComposeCenterPixel = () => {
         for (const gl of composeContexts) {
           const { drawingBufferWidth: width, drawingBufferHeight: height, canvas } = gl
