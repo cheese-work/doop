@@ -1,6 +1,6 @@
 import { and, eq, sql } from 'drizzle-orm'
 import { db } from './index.ts'
-import { assetRefs, comments, frames, frameVersions, frameWriteKeys } from './schema.ts'
+import { assetRefs, comments, frames, frameVersions, frameWriteKeys, mountShots } from './schema.ts'
 
 /**
  * "Delete forever" for one trashed frame (CHE-9399 step 3). This file holds the only code that removes a frame's
@@ -88,6 +88,7 @@ export async function purgeTrashedFrame(args: PurgeArgs): Promise<PurgeResult> {
         .delete(frameVersions)
         .where(eq(frameVersions.frameId, frameId))
         .returning({ id: frameVersions.id })
+      await tx.delete(mountShots).where(eq(mountShots.frameId, frameId))
       await tx.delete(frames).where(and(eq(frames.id, frameId), eq(frames.canvasId, canvasId)))
 
       const verdict = args.stillMayPurge()

@@ -366,6 +366,71 @@ it('get_canvas lists the pages and narrows the frames to page_id', async () => {
   }
 })
 
+it('discovers and pages through a large canvas without sending the full overview', async () => {
+  const frames = Array.from({ length: 320 }, (_, index) => ({
+    id: `large-${index}`,
+    ...(index === 0 ? {} : { pageId: index < 310 ? 'main' : 'other' }),
+    name: index < 310 ? `Screen ${index}` : `Detail ${index}`,
+    html: '<html></html>',
+    x: index,
+    y: 0,
+    width: 10,
+    height: 20,
+    createdAt: 0,
+    updatedAt: 0,
+    updatedBy: 'Agent',
+  }))
+  const canvas_id = 'mcp-large-canvas'
+  const { client, close, body } = await pagesClient({
+    id: canvas_id,
+    ownerId: 'test-owner-id',
+    name: 'Large canvas',
+    pages: [
+      { id: 'main', name: 'Main' },
+      { id: 'other', name: 'Other' },
+    ],
+    frames,
+  })
+  const read = (args = {}) => client.callTool({ name: 'get_canvas', arguments: { canvas_id, ...args } })
+  try {
+    const full = await read({ view: 'full' })
+    expect(full.isError).toBe(true)
+    expect(full.content).toEqual([expect.objectContaining({ text: expect.stringContaining('view="pages"') })])
+
+    const pages = body(await read({ view: 'pages' }))
+    expect(pages.pages).toEqual([
+      { id: 'main', name: 'Main', frameCount: 310 },
+      { id: 'other', name: 'Other', frameCount: 10 },
+    ])
+    expect(pages).not.toHaveProperty('frames')
+    expect(pages).not.toHaveProperty('webFonts')
+
+    const first = body(await read({ view: 'layout', page_id: 'main', query: 'SCREEN' }))
+    expect(first.frames).toHaveLength(100)
+    expect((first.frames as unknown[])[0]).toEqual({
+      id: 'large-0',
+      name: 'Screen 0',
+      pageId: 'main',
+      x: 0,
+      y: 0,
+      width: 10,
+      height: 20,
+    })
+    expect(first.nextOffset).toBe(100)
+
+    const last = body(await read({ view: 'layout', page_id: 'main', query: 'SCREEN', offset: 300 }))
+    expect((last.frames as { id: string }[]).map(({ id }) => id)).toEqual(frames.slice(300, 310).map(({ id }) => id))
+    expect(last).not.toHaveProperty('nextOffset')
+    expect((await read({ view: 'pages', page_id: 'unknown' })).isError).toBe(true)
+
+    const scoped = body(await read({ page_id: 'other' }))
+    expect(scoped.frames).toHaveLength(10)
+    expect(scoped).toHaveProperty('webFonts')
+  } finally {
+    await close()
+  }
+})
+
 /* A client that reads structuredContent in place of content (Claude Code did)
    saw only the preview card's frames: no pages, positions or notes (#526) */
 it.each([

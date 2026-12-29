@@ -603,6 +603,13 @@
       "when": 1798447722851,
       "tag": "0086_canvas_trash",
       "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1798479282275,
+      "tag": "0087_mount_shots",
+      "breakpoints": true
     }
   ]
 }
