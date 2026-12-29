@@ -43,7 +43,7 @@ const render = (mounted: boolean) =>
   act(() =>
     root.render(
       <TooltipProvider>
-        <MountPictureProgress frames={FRAMES} readOnly={false} />
+        <MountPictureProgress frames={FRAMES} readOnly={false} picturesPending={false} />
         {FRAMES.map((frame) => (
           <FrameView key={frame.id} frame={frame} layoutZoom={1} mounted={mounted} />
         ))}
@@ -226,7 +226,7 @@ describe('RC-898 review regressions', () => {
     )
     const stage = { current: container }
     function PictureFrame() {
-      const culled = useCulledFrames(stage)
+      const { culledFrames: culled } = useCulledFrames(stage)
       return <FrameView frame={frame} layoutZoom={1} mounted={!culled.has(frame.id)} />
     }
     await act(async () =>

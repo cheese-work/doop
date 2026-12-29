@@ -29,7 +29,8 @@ const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b
  *  when a frame crosses the margin. It lists the culled, not the mounted: a frame
  *  that just appeared has an iframe from its first render instead of one render
  *  later, which a drag started right after drawing depends on. */
-export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlySet<string> {
+export function useCulledFrames(stage: RefObject<HTMLElement | null>) {
+  const [picturesPending, setPicturesPending] = useState(true)
   const [initialized, setInitialized] = useState<ReadonlySet<string>>(() => new Set())
   const [culled, setCulled] = useState<ReadonlySet<string>>(
     () =>
@@ -107,10 +108,12 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
       const pendingPictures = new Set<string>()
       const pictures = new Set<string>()
       const needPicture = new Set<string>()
+      let hasUncheckedPictures = false
       for (const frame of mountPictureOrder(mountFrames, s.viewport, size, pivot)) {
         const { id, url } = frame
         const key = pictureKey(frame, url)
         if (!checked.has(key)) {
+          hasUncheckedPictures = true
           if (!dropOnly && checking.size < PICTURE_LOOKUPS && !checking.has(key)) {
             checking.add(key)
             void lookUp(id, url, key)
@@ -122,6 +125,7 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
         if (durable.has(key)) pictures.add(id)
         if ((!getMountSnapshotUrl(id) || mountPictureStale(id)) && !mountMissing(id)) needPicture.add(id)
       }
+      setPicturesPending(hasUncheckedPictures)
       /* of the selected mounts only the focused one is kept: a select-all must not boot every page past the cap */
       const keep = new Set(s.selectedIds.filter((id) => !mounts.has(id) || id === s.selectedId))
       for (const id of wokenMounts().keys()) keep.add(id)
@@ -205,5 +209,5 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
   const result = new Set(culled)
   for (const f of currentPageCanvas()?.frames ?? [])
     if (detectMountUrl(f.html) && !initialized.has(f.id)) result.add(f.id)
-  return result
+  return { culledFrames: result, picturesPending }
 }
