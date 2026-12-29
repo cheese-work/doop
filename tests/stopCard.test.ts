@@ -5,6 +5,8 @@ import type { AgentTurnRequest } from '../server/agentModel.ts'
 const mocks = vi.hoisted(() => ({ pickModel: vi.fn() }))
 
 vi.mock('../server/db/persist.ts', () => ({
+  refreshAssetRefs: () => {},
+  saveCanvas: () => {},
   appendPageAuthor: () => {},
   inheritedAuthors: () => [],
   saveTask: () => {},
@@ -20,10 +22,11 @@ vi.mock('../server/agentModel.ts', async (importOriginal) => ({
 }))
 
 const actions = await import('../server/actions.ts')
+const { store } = await import('../server/store.ts')
 const { DEFAULT_ROLE_ID, roleName } = await import('../shared/agents.ts')
 
 const AGENT = roleName(DEFAULT_ROLE_ID)
-const CANVAS = 'canvas-stop'
+let canvasId: string
 
 function card(id: string): AgentTask {
   return {
@@ -40,7 +43,7 @@ function card(id: string): AgentTask {
 
 function seed(tasks: AgentTask[]) {
   actions.hydrateLogs({
-    tasks: new Map([[CANVAS, tasks]]),
+    tasks: new Map([[canvasId, tasks]]),
     feedback: new Map(),
     comments: new Map(),
     activity: new Map(),
@@ -49,7 +52,7 @@ function seed(tasks: AgentTask[]) {
   })
 }
 
-const cardById = (id: string) => actions.getTasks(CANVAS).find((t) => t.id === id)!
+const cardById = (id: string) => actions.getTasks(canvasId).find((t) => t.id === id)!
 
 beforeEach(() => {
   actions.wire(
@@ -57,38 +60,43 @@ beforeEach(() => {
     () => {},
   )
   mocks.pickModel.mockReset()
+  canvasId = 'canvas-stop'
 })
 
 describe('stopping a card', () => {
   it('pauses a running card with who stopped it, and Retry starts it over', () => {
     seed([card('c1')])
-    actions.takeQueuedCardsFor(CANVAS, AGENT)
-    actions.stopCard(CANVAS, 'c1', 'Bob')
+    actions.takeQueuedCardsFor(canvasId, AGENT)
+    actions.stopCard(canvasId, 'c1', 'Bob')
     expect(cardById('c1')).toMatchObject({ failureReason: 'Stopped by Bob.' })
     expect(cardById('c1').failedAt).toBeTypeOf('number')
 
-    actions.retryCard(CANVAS, 'c1', 'Bob')
+    actions.retryCard(canvasId, 'c1', 'Bob')
     expect(cardById('c1').failedAt).toBeUndefined()
     expect(cardById('c1').agentName).toBe('')
   })
 
   it('leaves a finished card alone', () => {
     seed([card('c1')])
-    actions.completeCard(CANVAS, 'c1')
-    actions.stopCard(CANVAS, 'c1', 'Bob')
+    actions.completeCard(canvasId, 'c1')
+    actions.stopCard(canvasId, 'c1', 'Bob')
     expect(cardById('c1').failedAt).toBeUndefined()
   })
 
   it('is never handed down the pipeline by the run that was working it', () => {
     seed([{ ...card('c1'), pipeline: [DEFAULT_ROLE_ID, DEFAULT_ROLE_ID] }])
-    actions.takeQueuedCardsFor(CANVAS, AGENT)
-    actions.stopCard(CANVAS, 'c1', 'Bob')
-    actions.advanceCard(CANVAS, 'c1', { name: AGENT, kind: 'agent', color: '#000' })
+    actions.takeQueuedCardsFor(canvasId, AGENT)
+    actions.stopCard(canvasId, 'c1', 'Bob')
+    actions.advanceCard(canvasId, 'c1', { name: AGENT, kind: 'agent', color: '#000' })
     expect(cardById('c1')).toMatchObject({ stage: 0, failureReason: 'Stopped by Bob.' })
   })
 })
 
 describe('a run whose card is stopped', () => {
+  beforeEach(() => {
+    canvasId = store.createCanvas('Stop card', 'ann').id
+  })
+
   it('aborts the model turn in flight and does not complete the card', async () => {
     seed([card('c1')])
     let signal: AbortSignal | undefined
@@ -105,15 +113,15 @@ describe('a run whose card is stopped', () => {
     mocks.pickModel.mockResolvedValue({ provider: 'anthropic', label: 'Test', userId: 'ann', run })
 
     const resident = await import('../server/resident.ts')
-    resident.onFeedback(CANVAS)
+    resident.onFeedback(canvasId)
     await running
     expect(cardById('c1').agentName).toBe(AGENT)
 
-    actions.stopCard(CANVAS, 'c1', 'Bob')
+    actions.stopCard(canvasId, 'c1', 'Bob')
     await vi.waitFor(() => expect(signal?.aborted).toBe(true))
     /* the run lets go: the agent's status clears, the card stays stopped */
     await vi.waitFor(() =>
-      expect(actions.getTasks(CANVAS).some((t) => t.agentName === AGENT && !t.queuedBy && !t.endedAt)).toBe(false),
+      expect(actions.getTasks(canvasId).some((t) => t.agentName === AGENT && !t.queuedBy && !t.endedAt)).toBe(false),
     )
     expect(run).toHaveBeenCalledTimes(1)
     expect(cardById('c1')).toMatchObject({ failureReason: 'Stopped by Bob.' })
@@ -146,11 +154,11 @@ describe('a run whose card is stopped', () => {
     })
 
     const resident = await import('../server/resident.ts')
-    resident.onFeedback(CANVAS)
+    resident.onFeedback(canvasId)
     await running
-    actions.stopCard(CANVAS, 'c1', 'Bob')
+    actions.stopCard(canvasId, 'c1', 'Bob')
     await vi.waitFor(() => expect(runHarness.mock.calls[0]?.[0].signal.aborted).toBe(true))
-    actions.retryCard(CANVAS, 'c1', 'Bob')
+    actions.retryCard(canvasId, 'c1', 'Bob')
     finishTool()
 
     /* the retried card is picked up afresh instead of failed by the old run */

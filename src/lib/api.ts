@@ -18,6 +18,7 @@ import type {
   ActivityItem,
   ClientCanvas,
   CanvasMeta,
+  TrashedCanvas,
   CanvasPageInfo,
   CardScope,
   CommunityCategory,
@@ -26,6 +27,7 @@ import type {
   ElementComment,
   Frame,
   FrameVersion,
+  MountComparison,
   FrameVersionInfo,
   GithubImportRunner,
   LibraryPublishPolicy,
@@ -284,13 +286,15 @@ export interface RepoManifest {
   geminiPilot?: boolean
 }
 
-/** An import queues board cards — nothing lands on the canvas until the
- *  Doop Agent finishes each one. `rejected` lists selections the server no
- *  longer finds in the repo manifest. */
+/** Committed HTML lands as frames. Sketches and design systems go to the board. */
 export interface GithubImportResult {
   cards: string[]
   rejected: string[]
-  /** who carries the cards out (absent from a server before this) */
+  frames?: string[]
+  failures?: { route: string; error: string }[]
+  /** The HTML was handled, and the remaining selection still needs an agent. */
+  needsAgent?: true
+  /** Who carries out the queued cards. */
   runner?: GithubImportRunner
   /** cards that were waiting for their own agent, now the Doop Agent's */
   handedOver?: number
@@ -616,6 +620,9 @@ export const api = {
   listCanvases: () => req<CanvasMeta[]>('/api/canvases'),
   getCanvas: (id: string) => req<ClientCanvas>(`/api/canvases/${id}`),
   deleteCanvas: (id: string) => req(`/api/canvases/${id}`, { method: 'DELETE' }),
+  listCanvasTrash: () => req<TrashedCanvas[]>('/api/canvas-trash'),
+  restoreCanvas: (id: string) => req(`/api/canvases/${id}/restore`, { method: 'POST' }),
+  purgeCanvas: (id: string) => req(`/api/canvases/${id}/forever`, { method: 'DELETE' }),
   homeActivity: () => req<HomeActivity[]>('/api/home/activity'),
   createCanvas: (name: string, workspaceId?: string) =>
     req<ClientCanvas>('/api/canvases', { method: 'POST', body: JSON.stringify({ name, workspaceId }) }),
@@ -956,6 +963,13 @@ export const api = {
       body: JSON.stringify({ status, expectedUpdatedAt }),
     }),
   /* design history: the states earlier edits replaced, newest first (no HTML) */
+  mountComparison: (frameId: string) => req<MountComparison>(`/api/frames/${frameId}/mount-shots`),
+  keepMountShot: (frameId: string, mountUrl: string, buildId: string, png: Blob) =>
+    req(`/api/frames/${frameId}/mount-shots?${new URLSearchParams({ mountUrl, buildId })}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/png' },
+      body: png,
+    }),
   frameVersions: (frameId: string) => req<FrameVersionInfo[]>(`/api/frames/${frameId}/versions`),
   frameVersion: (frameId: string, versionId: string) =>
     req<FrameVersion>(`/api/frames/${frameId}/versions/${versionId}`),

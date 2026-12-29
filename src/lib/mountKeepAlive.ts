@@ -9,6 +9,7 @@
  */
 import { hasMountWindow, sendToMount, requestMountSnapshot, setMountPlayback } from './neutralMountBridge'
 import { useStore, canEditOpenCanvas } from './store'
+import { keepMountShot, mountShotSubject } from './mountShot'
 import { mountMetaUrl } from './mountBuild'
 import { mountBuildsRead, mountPageBuild } from './mountPagePool'
 
@@ -71,7 +72,7 @@ export function reduceKeepAlive(
 /**
  * The build revision of a mount frame: its `buildId` and how many times Refresh was pressed. Empty until either
  * moves, so the first load keeps its plain URLs. Every cached picture of the page (backdrop, snapshot, tile) is
- * keyed by it, so a new build or a Refresh can never show the old build's picture.
+ * keyed by it; the canvas alone keeps an older picture marked stale until its replacement arrives.
  */
 export function mountRevOf(frameId: string): string {
   const st = useStore.getState().mountFrames[frameId]
@@ -84,9 +85,12 @@ export function mountSnapshotKey(frameId: string): string {
   return `${useStore.getState().mountFrames[frameId]?.url ?? ''}|${mountRevOf(frameId)}|${frame?.width ?? ''}x${frame?.height ?? ''}`
 }
 
-/** `dpr` is the ratio the page was drawing at; unset for the server's picture, which is never retaken.
+/** `dpr` is the ratio the page was drawing at; unset for server pictures, retaken only when stale.
  *  `decoded` holds a captured picture's decode for as long as it is the frame's picture. */
-const snapshots = new Map<string, { key: string; url: string; dpr?: number; decoded?: HTMLImageElement }>()
+const snapshots = new Map<
+  string,
+  { key: string; url: string; dpr?: number; decoded?: HTMLImageElement; stale?: boolean; retryStopped?: string }
+>()
 /** frames whose page could not give a picture, with why, keyed like a snapshot so a new build tries again (RC-290) */
 const missing = new Map<string, { key: string; why: MountMissing }>()
 export type MountMissing = 'unpublished' | 'signin' | 'timeout' | 'nopicture'
@@ -121,15 +125,24 @@ export function forgetSignInMarks(): void {
   for (const [frameId, m] of missing) if (m.why === 'signin') missing.delete(frameId)
 }
 
-/** The object URL of the last snapshot taken of this frame's current page and revision, or null. */
-export function getMountSnapshotUrl(frameId: string): string | null {
+/** The last picture for this URL; currentOnly excludes old build, revision or size pictures from exports. */
+export function getMountSnapshotUrl(frameId: string, currentOnly = false): string | null {
   const snap = snapshots.get(frameId)
-  return snap && snap.key === mountSnapshotKey(frameId) ? snap.url : null
+  if (currentOnly && mountPictureOutdated(frameId)) return null
+  return snap && snap.key.split('|')[0] === mountSnapshotKey(frameId).split('|')[0] ? snap.url : null
+}
+
+export function mountPictureOutdated(frameId: string): boolean {
+  const snap = snapshots.get(frameId)
+  return !!snap && (snap.stale === true || snap.key !== mountSnapshotKey(frameId))
 }
 
 /** The picture was taken at a lower ratio than the screen's now, so it is blurry: still shown, and due a retake. */
 export function mountPictureStale(frameId: string): boolean {
-  const dpr = snapshots.get(frameId)?.dpr
+  const snap = snapshots.get(frameId)
+  if (snap?.retryStopped === mountSnapshotKey(frameId)) return false
+  if (mountPictureOutdated(frameId)) return true
+  const dpr = snap?.dpr
   return dpr !== undefined && dpr < window.devicePixelRatio - 0.01
 }
 
@@ -137,7 +150,7 @@ export function mountPictureStale(frameId: string): boolean {
 function keepMountPicture(frameId: string): void {
   const snap = snapshots.get(frameId)
   if (!snap) return
-  snapshots.set(frameId, { ...snap, dpr: undefined })
+  snapshots.set(frameId, { ...snap, dpr: undefined, retryStopped: mountSnapshotKey(frameId) })
   snapshotsChanged()
 }
 
@@ -148,11 +161,12 @@ export function setMountSnapshot(
   key = mountSnapshotKey(frameId),
   dpr = typeof png === 'string' ? undefined : window.devicePixelRatio,
   decoded?: HTMLImageElement,
+  stale = false,
 ): void {
   if (key !== mountSnapshotKey(frameId)) return
   const old = snapshots.get(frameId)
   if (old?.url.startsWith('blob:')) URL.revokeObjectURL(old.url)
-  snapshots.set(frameId, { key, url: typeof png === 'string' ? png : URL.createObjectURL(png), dpr, decoded })
+  snapshots.set(frameId, { key, url: typeof png === 'string' ? png : URL.createObjectURL(png), dpr, decoded, stale })
   missing.delete(frameId)
   snapshotsChanged()
 }
@@ -161,7 +175,7 @@ export function setMountSnapshot(
  * RC-720: decode a captured picture before it is published. Culling takes the live page away as soon as the frame has a
  * picture, and an `img` draws nothing until a `src` the browser has not decoded is ready: a blank frame in between.
  */
-async function setDecodedSnapshot(frameId: string, png: Blob, key: string, dpr: number): Promise<void> {
+export async function setDecodedSnapshot(frameId: string, png: Blob, key: string, dpr: number): Promise<void> {
   if (key !== mountSnapshotKey(frameId)) return
   const url = URL.createObjectURL(png)
   const image = new Image()
@@ -187,12 +201,14 @@ export function clearMountSnapshots(): void {
 export function captureMountSnapshot(frameId: string, retry = 0): void {
   const key = mountSnapshotKey(frameId)
   const dpr = window.devicePixelRatio
+  const subject = mountShotSubject(frameId)
   const page = document.querySelector<HTMLIFrameElement>(`iframe[data-mount-frame="${CSS.escape(frameId)}"]`)
   const build = page ? mountPageBuild(page) : null
   void requestMountSnapshot(frameId, 1, undefined, 'whenUncropped')
     .catch(() => null)
     .then((png): Promise<void> | void => {
       if (png) {
+        void keepMountShot(frameId, png, subject, () => key === mountSnapshotKey(frameId))
         if (build) void build.then((id) => persistBrowserPicture(frameId, png, key, id))
         return setDecodedSnapshot(frameId, png, key, dpr)
       }

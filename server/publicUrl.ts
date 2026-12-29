@@ -244,7 +244,7 @@ export async function guardPublicPageRequests(
   page: Page,
   options: {
     /** answers a request without any network; `undefined` leaves it to the rules below */
-    serve?: (url: URL) => Promise<ResponseForRequest | undefined>
+    serve?: (url: URL, method: string) => Promise<Partial<ResponseForRequest> | undefined>
     allowUrl?: (url: URL) => boolean
     fetchUrl?: typeof fetchPinnedPublicUrl
     offNetwork?: boolean
@@ -268,7 +268,7 @@ export async function guardPublicPageRequests(
       }
       try {
         const requested = new URL(raw)
-        const served = await options.serve?.(requested)
+        const served = await options.serve?.(requested, request.method())
         if (served) {
           await request.respond(served)
           return

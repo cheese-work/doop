@@ -1,12 +1,14 @@
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useReducer,
   useRef,
   useState,
   type CSSProperties,
   type ReactNode,
+  type Ref,
 } from 'react'
 import { createPortal } from 'react-dom'
 import type { ElementComment } from '../../shared/types'
@@ -121,11 +123,15 @@ const PREVIEW_READY_TIMEOUT_MS = 30_000
 const BUILD_POLL_MS = 15_000
 /** How long a new build may take to show the carried-over session before it is swapped in anyway. */
 const SESSION_CARRY_MS = 3_000
+const HOTSPOT_FLASH_MS = 950
+const TAP_TARGET_TIMEOUT_MS = 2_000
+let tapTargetRequestId = 0
 
 interface ReadyInfo {
   screen: string
   sessions: boolean
   viewportCrop: boolean
+  tapTargets: boolean
   presets: MountSessionPreset[]
 }
 
@@ -181,6 +187,8 @@ export function MountPreview({
   onLiveState,
   onScreenMessage,
   onCommentPick,
+  flashHotspotsRef,
+  children,
 }: {
   frameId: string
   frameName: string
@@ -207,6 +215,8 @@ export function MountPreview({
   onScreenMessage?: (data: ScreenMessage) => void
   /** set while a comment is being placed: the next click picks the layer under it and never reaches the screen */
   onCommentPick?: (hit: CommentAnchorHit) => void
+  flashHotspotsRef?: Ref<() => void>
+  children?: ReactNode
 }) {
   const t = useT()
   const [state, dispatch] = useReducer(previewReducer, initialPreviewState)
@@ -259,6 +269,15 @@ export function MountPreview({
     iframes.current.get(key)?.contentWindow?.postMessage({ protocol: MOUNT_PROTOCOL, ...msg }, '*')
   }, [])
 
+  const [hotspots, setHotspots] = useState<{ reqId: string; targets: MountBounds[] } | null>(null)
+  const pendingHotspots = useRef<{ reqId: string; screen: string } | null>(null)
+  const hotspotTimer = useRef<number | undefined>(undefined)
+  const clearHotspots = useCallback(() => {
+    pendingHotspots.current = null
+    window.clearTimeout(hotspotTimer.current)
+    setHotspots(null)
+  }, [])
+
   const syncCrop = useCallback(
     (key: number, crop: MountViewportCrop | null) => {
       const had = lastPostedCrop.current.has(key)
@@ -299,10 +318,12 @@ export function MountPreview({
         return
       }
       if (msg.type === 'mount:ready') {
+        if (live) clearHotspots()
         const info: ReadyInfo = {
           screen: msg.preview,
           sessions: !!msg.capabilities?.includes('session'),
           viewportCrop: !!msg.capabilities?.includes('viewportCrop'),
+          tapTargets: !!msg.capabilities?.includes('tapTargets'),
           presets: msg.sessionPresets ?? [],
         }
         if (info.viewportCrop && bootedZoomed.current.has(key)) {
@@ -345,6 +366,7 @@ export function MountPreview({
       if (msg.type === 'mount:session') {
         const carried = carrying.current?.key === key
         if (live || carried) {
+          if (live && session.current !== msg.session) clearHotspots()
           session.current = msg.session
           setLiveSession(msg.session)
         }
@@ -358,6 +380,23 @@ export function MountPreview({
       }
       if (!live) return
       switch (msg.type) {
+        case 'mount:screen': {
+          clearHotspots()
+          setReady((current) => {
+            const entry = current[key]
+            return entry ? { ...current, [key]: { ...entry, screen: msg.preview } } : current
+          })
+          break
+        }
+        case 'mount:tapTargets': {
+          const pending = pendingHotspots.current
+          if (st.liveStatus !== 'ready' || pending?.reqId !== msg.reqId || pending.screen !== msg.screen) break
+          clearHotspots()
+          if (!msg.targets.length) break
+          setHotspots({ reqId: msg.reqId, targets: msg.targets })
+          hotspotTimer.current = window.setTimeout(clearHotspots, HOTSPOT_FLASH_MS)
+          break
+        }
         case 'mount:selection': {
           const node = msg.node ?? null
           setSelected(node)
@@ -379,10 +418,11 @@ export function MountPreview({
     }
     window.addEventListener('message', onMsg)
     return () => window.removeEventListener('message', onMsg)
-  }, [post, finishCarry, syncCrop, t])
+  }, [post, finishCarry, syncCrop, clearHotspots, t])
 
   useEffect(
     () => () => {
+      window.clearTimeout(hotspotTimer.current)
       if (carrying.current) window.clearTimeout(carrying.current.timer)
       for (const cancel of cropReadyCancel.current.values()) cancel()
       cropReadyCancel.current.clear()
@@ -531,6 +571,31 @@ export function MountPreview({
     if (stagedKey !== undefined && ready[stagedKey]?.viewportCrop) syncCrop(stagedKey, slice.crop)
   }, [liveKey, stagedKey, ready, slice.crop, syncCrop])
 
+  useImperativeHandle(
+    flashHotspotsRef,
+    () => () => {
+      if (!liveReady || !info?.tapTargets || mode !== 'interact') return
+      clearHotspots()
+      const reqId = `present-tap-targets-${++tapTargetRequestId}`
+      pendingHotspots.current = { reqId, screen: info.screen }
+      hotspotTimer.current = window.setTimeout(clearHotspots, TAP_TARGET_TIMEOUT_MS)
+      post(liveKey, { type: 'host:requestTapTargets', reqId })
+    },
+    [clearHotspots, info, liveKey, liveReady, mode, post],
+  )
+  /* Invalidate the request as well as the overlay when its coordinates stop matching the viewport. */
+  useLayoutEffect(() => {
+    const scroller = boxRef.current?.parentElement
+    if (!flashHotspotsRef || !scroller) return
+    scroller.addEventListener('scroll', clearHotspots, { passive: true })
+    window.addEventListener('resize', clearHotspots)
+    return () => {
+      clearHotspots()
+      scroller.removeEventListener('scroll', clearHotspots)
+      window.removeEventListener('resize', clearHotspots)
+    }
+  }, [clearHotspots, flashHotspotsRef, liveKey, liveReady, mode, scale, layoutW, layoutH, slice, url])
+
   function designPoint(e: { clientX: number; clientY: number; currentTarget: HTMLElement }) {
     const r = e.currentTarget.getBoundingClientRect()
     return { x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale }
@@ -607,6 +672,23 @@ export function MountPreview({
         )
       })}
 
+      {flashHotspotsRef && liveReady && hotspots && (
+        <div
+          key={hotspots.reqId}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 animate-[fade-out_900ms_ease-out_forwards] motion-reduce:animate-none"
+        >
+          {hotspots.targets.map(({ x, y, width, height }, index) => (
+            <div
+              key={`${x}:${y}:${width}:${height}:${index}`}
+              data-preview-hotspot=""
+              className="absolute outline-2 -outline-offset-2 outline-[#0177d3]/90"
+              style={{ left: x * scale, top: y * scale, width: width * scale, height: height * scale }}
+            />
+          ))}
+        </div>
+      )}
+
       {/* Inspect: a shield over the screen that picks layers; Interact: nothing over it, the screen takes every tap */}
       {mode === 'inspect' && status.state === 'ready' && (
         <div
@@ -676,6 +758,7 @@ export function MountPreview({
         )
       })}
 
+      {liveReady && children}
       {controlsEl &&
         createPortal(
           <div

@@ -70,6 +70,7 @@ it('MCP uses an editor WebSocket, returns a validated image, attributes the edit
       .png()
       .toBuffer()
   ).toString('base64')
+  const nodes = Array.from({ length: 500 }, (_, index) => ({ id: index, text: 'Compose node '.repeat(12) }))
   let text = 'old'
   const files: Record<string, string> = { 'Home.kt': 'old', 'Other.kt': 'other-old' }
   let captureMode: 'png' | 'missing' | 'invalid' = 'png'
@@ -101,7 +102,7 @@ it('MCP uses an editor WebSocket, returns a validated image, attributes the edit
         payload: JSON.stringify({
           source,
           replayBaseSha256: filePath === 'Home.kt' ? 'hash-old' : 'hash-other-old',
-          nodes: [],
+          nodes,
           buildId: 'build-one',
           applied: m.command.content !== undefined,
           ...(captureMode === 'missing'
@@ -132,7 +133,15 @@ it('MCP uses an editor WebSocket, returns a validated image, attributes the edit
   expect(receipt.applyToPictureMs).toBeGreaterThanOrEqual(0)
   expect(requests).toBe(1)
   // A following read is a network barrier, rather than a sleep.
-  await client.callTool({ name: 'compose_screen', arguments: args })
+  const read = await client.callTool({ name: 'compose_screen', arguments: args })
+  const readText = (read.content as { type: string; text?: string }[]).find((b) => b.type === 'text')!.text!
+  expect(readText.length).toBeLessThan(1000)
+  expect(JSON.parse(readText)).toMatchObject({ source: { content: 'new', sha256: 'hash-new' } })
+  expect(JSON.parse(readText)).not.toHaveProperty('undo')
+  expect(JSON.parse(readText)).not.toHaveProperty('nodes')
+  const detailed = await client.callTool({ name: 'compose_screen', arguments: { ...args, include_nodes: true } })
+  const detailText = (detailed.content as { type: string; text?: string }[]).find((b) => b.type === 'text')!.text!
+  expect(JSON.parse(detailText).nodes).toHaveLength(nodes.length)
   expect(broadcasts).toHaveLength(1)
   expect(broadcasts[0]).toMatchObject({ command: { baseSha256: 'hash-old' } })
   for (const failure of ['missing', 'invalid'] as const) {

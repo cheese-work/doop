@@ -622,8 +622,9 @@
           /* `sized`: a PNG the size of the screen at the asked scale (RC-448) */
           if (params.has('sized')) {
             var drawn = document.createElement('canvas')
-            drawn.width = innerWidth * m.scale
-            drawn.height = innerHeight * m.scale
+            var density = params.has('hidpi') ? devicePixelRatio : 1
+            drawn.width = innerWidth * m.scale * density
+            drawn.height = innerHeight * m.scale * density
             var paint = drawn.getContext('2d')
             paint.fillStyle = '#181a20'
             paint.fillRect(0, 0, drawn.width, drawn.height)

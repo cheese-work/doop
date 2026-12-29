@@ -370,6 +370,11 @@ export function CanvasPage({
   /* on a phone or a portrait tablet, Design / Code opens from its button in the panel island, never by itself on a
      pick (a sheet popping up over the canvas on every tap was the surprise); closing it keeps the selection */
   const [renaming, setRenaming] = useState(false)
+  function importNotice(count: number, failed: number): string {
+    const imported = t('canvas.itemsImported', { count })
+    return failed ? t('canvas.importedWithFailures', { imported, failed }) : imported
+  }
+
   const [toast, setToast] = useState<string | null>(null)
   /* the action registry's surfaces: ⌘K, the shortcuts sheet, the find bar,
      the link dialog and a frame's version history */
@@ -1648,23 +1653,28 @@ export function CanvasPage({
             setShowImport(false)
             setGhInstallPass(null)
           }}
-          onDone={(frameIds, failedCount) => {
-            setShowImport(false)
-            select(frameIds[0] ?? null)
-            const imported = t('canvas.itemsImported', { count: frameIds.length })
-            showToast(failedCount ? t('canvas.importedWithFailures', { imported, failed: failedCount }) : imported)
+          onDone={(frameIds, failedCount, keepOpen) => {
+            if (!keepOpen) {
+              setShowImport(false)
+              setGhInstallPass(null)
+            }
+            if (frameIds[0]) select(frameIds[0])
+            showToast(importNotice(frameIds.length, failedCount))
           }}
           onImporting={(frameCount) => {
             setShowImport(false)
             showToast(t('canvas.framesImporting', { count: frameCount }))
           }}
-          onQueued={(cardCount, runner) => {
+          onQueued={(cardCount, runner, frameIds, failedCount) => {
             setShowImport(false)
             setGhInstallPass(null)
-            showToast(
+            if (frameIds[0]) select(frameIds[0])
+            const queued =
               runner.kind === 'plan'
                 ? t(runner.online ? 'canvas.cardsQueuedPlan' : 'canvas.cardsQueuedPlanOffline', { count: cardCount })
-                : t('canvas.cardsQueued', { count: cardCount }),
+                : t('canvas.cardsQueued', { count: cardCount })
+            showToast(
+              frameIds.length || failedCount ? `${importNotice(frameIds.length, failedCount)} · ${queued}` : queued,
             )
           }}
           onConnectAgent={() => {
