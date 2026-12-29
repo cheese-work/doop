@@ -130,6 +130,8 @@ export async function installationToken(installationId: string): Promise<string>
   if (cached && cached.expiresAt - Date.now() > 5 * 60_000) return cached.token
   const res = await appFetch(`/app/installations/${encodeURIComponent(installationId)}/access_tokens`, {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ permissions: { contents: 'read', metadata: 'read' } }),
   })
   if (res.status === 404) throw new Error('the GitHub App installation no longer exists — reconnect the repository')
   if (!res.ok) throw new Error(`GitHub App token error ${res.status}`)
