@@ -1005,7 +1005,7 @@ export function renderFrame(
   scale: number = 1,
   opts: RenderOptions = {},
 ): Promise<Buffer> {
-  if (detectMountUrl(frame.html)) return mountPictureOrNextStep(frame)
+  if (detectMountUrl(frame.html)) return mountPictureOrNextStep(frame).then(({ png }) => png)
   try {
     assertServerRenderable(frame)
   } catch (e) {

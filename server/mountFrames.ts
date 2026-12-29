@@ -11,6 +11,7 @@ import {
   mountUrlWithScreen,
   parseMountIndex,
   parseScreens,
+  parseStaticMountTarget,
   withBuildScreens,
   type MountedApp,
 } from '../shared/mountApps.ts'
@@ -125,7 +126,40 @@ export async function readMountFile(
 /** `<upstream>/<mount path>/<file>`: what the upstream publishes beside every built mount. */
 function mountFileUrl(upstream: string, mountUrl: string, file: string): string {
   const path = (mountUrl.split(/[?#]/, 1)[0] ?? '').slice(MOUNT_PATH_PREFIX.length).replace(/\/+$/, '')
-  return `${upstream.trim().replace(/\/+$/, '')}/${path}/${file}`
+  return `${upstream.trim().replace(/\/+$/, '')}${path ? `/${path}` : ''}/${file}`
+}
+
+/** Reads only the screen PNG beside its mount, without following redirects or buffering an unbounded body. */
+export async function readMountSnapshot(
+  options: ProbeOptions,
+  mountUrl: string,
+  maxBytes: number,
+): Promise<Buffer | null> {
+  if (!options.upstreamUrl || !isSafeMountPath(mountUrl)) return null
+  const target = parseStaticMountTarget(mountUrl)
+  if (!target) return null
+  const response = await (options.fetchImpl ?? fetch)(
+    mountFileUrl(options.upstreamUrl, target.dir, `snapshots/${target.key}.png`),
+    { headers: { Accept: 'image/png' }, redirect: 'manual', signal: AbortSignal.timeout(options.timeoutMs) },
+  )
+  const body = response.body
+  if (!body) return null
+  if (
+    response.status !== 200 ||
+    response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() !== 'image/png' ||
+    Number(response.headers.get('content-length')) > maxBytes
+  ) {
+    await body.cancel()
+    return null
+  }
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for await (const chunk of body) {
+    size += chunk.byteLength
+    if (size > maxBytes) return null
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks, size)
 }
 
 const LIST_LIMIT = 20
