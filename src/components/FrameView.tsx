@@ -3182,7 +3182,11 @@ export const FrameView = memo(function FrameView({
                     </div>
                   ) : (
                     <>
-                      <div data-testid="mount-loading" className="size-full bg-sub" />
+                      <div
+                        data-testid={missing ? undefined : 'mount-loading'}
+                        data-mount-missing={missing ?? undefined}
+                        className="size-full bg-sub"
+                      />
                       {getMountBackdropUrl(frame.id, mountUrl) && (
                         <img
                           data-testid="mount-backdrop"
