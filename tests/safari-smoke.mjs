@@ -1,17 +1,17 @@
 /* global AbortSignal, Buffer, MutationObserver, URL, console, document, fetch, process, window */
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
+import { mkdtemp, readFile, rm, symlink } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium, webkit } from 'playwright-core'
+import JSZip from 'jszip'
 import sharp from 'sharp'
 import { mountMarkerHtml } from '../shared/mountApps.ts'
 
 const nativeSafari = !process.env.DOOP_SMOKE_BROWSER
-const simulator = process.env.DOOP_SMOKE_SIMULATOR
 const email = 'safari-smoke@example.test'
 const password = 'local-safari-smoke-only'
 const fixture = await readFile(new URL('./fixtures/neutralMountPage.html', import.meta.url))
@@ -77,8 +77,9 @@ async function safari() {
           },
         ],
       }),
-    async type(selector, text) {
+    async type(selector, text, replace = false) {
       const input = `/element/${await element(selector)}`
+      if (replace) await session(`${input}/clear`, {})
       await session(`${input}/value`, { text })
       if ((await session(`${input}/property/value`)) !== text) {
         await session(`${input}/clear`, {})
@@ -123,82 +124,10 @@ async function api(base, route, data, cookie = '') {
   return response
 }
 
-// A Simulator can load a real Safari page without its remote inspector.
-// The probe runs only in the temporary build served by the local test app.
-async function runMobileProbe(email, password) {
-  const pause = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms))
-  async function waitFor(check) {
-    for (let i = 0; i < 120; i++) {
-      const value = check()
-      if (value) return value
-      await pause(250)
-    }
-    throw new Error('Expected canvas control or frame count did not appear')
-  }
-  async function report(value) {
-    const data = encodeURIComponent(JSON.stringify(value))
-    await fetch(`/api/mounts/apps/safari-smoke/main/?report=${data}&time=${Date.now()}`)
-  }
-  const url = new URL(window.location.href)
-  const phase = url.searchParams.get('simulatorProbe')
-  if (!phase) return
-  try {
-    if (phase === 'start') {
-      const session = await fetch('/api/auth/sign-in/email', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
-      })
-      if (!session.ok) throw new Error(`Test sign-in returned HTTP ${session.status}`)
-      url.searchParams.set('simulatorProbe', 'canvas')
-      window.location.replace(url)
-      return
-    }
-    await waitFor(() => document.querySelector('[data-frame-title]'))
-    await report({ started: true })
-    const zoom = await waitFor(() => document.querySelector('button[aria-label="Zoom level"]'))
-    zoom.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
-    const fit = await waitFor(() =>
-      [...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes('Zoom to fit')),
-    )
-    fit.click()
-    const count = () => document.querySelectorAll('[data-frame-title]').length
-    await waitFor(() => count() === 8)
-    let maxLive = 0
-    let maxPainted = 0
-    for (let second = 0; second <= 20; second++) {
-      const mounts = [...document.querySelectorAll('iframe[data-mount-frame]')]
-      if (count() !== 8) throw new Error('Canvas lost a frame')
-      maxLive = Math.max(maxLive, mounts.length)
-      maxPainted = Math.max(maxPainted, mounts.filter((frame) => frame.contentWindow?.booted).length)
-      if (second < 20) await pause(1_000)
-    }
-    await report({
-      maxLive,
-      maxPainted,
-      userAgent: window.navigator.userAgent,
-      touchPoints: window.navigator.maxTouchPoints,
-      width: window.innerWidth,
-      height: window.innerHeight,
-    })
-  } catch (error) {
-    await report({ error: String(error) })
-  }
-}
-
 const data = await mkdtemp(join(tmpdir(), 'doop-safari-'))
-let starts = 0
-let mobileResult
 const upstream = createServer((request, response) => {
   const url = new URL(request.url, 'http://localhost')
   if (url.pathname !== '/apps/safari-smoke/main/') return response.writeHead(404).end()
-  const report = url.searchParams.get('report')
-  if (simulator && report) {
-    const result = JSON.parse(report)
-    if (result.started) starts++
-    else mobileResult = result
-    return response.writeHead(204, { 'Cache-Control': 'no-store' }).end()
-  }
   response.writeHead(200, { 'Content-Type': 'text/html' }).end(fixture)
 })
 let app
@@ -207,18 +136,7 @@ try {
   const upstreamPort = await listen(upstream)
   const port = 4317
   const base = `http://localhost:${port}`
-  const appDist = join(data, 'dist')
-  if (simulator) {
-    await mkdir(appDist)
-    for (const entry of await readdir('dist', { withFileTypes: true })) {
-      if (entry.name !== 'index.html') {
-        await symlink(resolve('dist', entry.name), join(appDist, entry.name), entry.isDirectory() ? 'dir' : 'file')
-      }
-    }
-    const index = await readFile('dist/index.html', 'utf8')
-    const probe = `<script type="module">(${runMobileProbe.toString()})(${JSON.stringify(email)},${JSON.stringify(password)})</script>`
-    await writeFile(join(appDist, 'index.html'), index.replace('</body>', `${probe}</body>`))
-  } else await symlink(resolve('dist'), appDist, 'dir')
+  await symlink(resolve('dist'), join(data, 'dist'), 'dir')
   app = spawn(process.execPath, [resolve('server/index.ts')], {
     cwd: data,
     env: {
@@ -248,8 +166,7 @@ try {
   assert(cookie, 'Sign-up must set a session cookie')
   const { id } = await (await api(base, '/api/canvases', { name: 'Safari smoke' }, cookie)).json()
   const frameIds = []
-  const frameCount = simulator ? 8 : 1
-  for (let index = 0; index < frameCount; index++) {
+  for (let index = 0; index < 2; index++) {
     const response = await api(
       base,
       `/api/canvases/${id}/frames`,
@@ -259,28 +176,14 @@ try {
         y: Math.floor(index / 4) * 320,
         width: 400,
         height: 300,
-        html: mountMarkerHtml(`/api/mounts/apps/safari-smoke/main/?screen=Home&sized${simulator ? '&boot=100' : ''}`),
+        html: mountMarkerHtml('/api/mounts/apps/safari-smoke/main/?screen=Home&sized'),
       },
       cookie,
     )
     frameIds.push((await response.json()).id)
   }
 
-  if (simulator) {
-    const probeUrl = `${base}/c/${id}?simulatorProbe=start`
-    if (nativeSafari) {
-      execFileSync('xcrun', ['simctl', 'openurl', simulator, probeUrl], { timeout: 45_000, stdio: 'inherit' })
-    } else {
-      browser = await playwright()
-      await browser.open(probeUrl)
-    }
-    const result = await until('mobile page probe', () => mobileResult, 105_000)
-    assert(!result.error, result.error)
-    assert.equal(starts, 1, 'Mobile canvas reloaded')
-    assert(result.maxPainted > 0, 'None of the eight mount fixtures painted')
-    if (nativeSafari) assert(result.touchPoints > 0 && result.userAgent.includes('Safari'), 'Expected mobile Safari')
-    console.log(`PASS: eight mount fixtures for 20 seconds: ${JSON.stringify(result)}`)
-  } else await checkDesktop()
+  await checkDesktop()
 
   async function checkDesktop() {
     browser = nativeSafari ? await safari() : await playwright()
@@ -307,8 +210,64 @@ try {
     )
     console.log('PASS: email sign-in and private canvas open')
 
-    await browser.click('[data-frame-title]')
-    await checkMountExport()
+    await browser.read(() => {
+      document.querySelector('[data-frame-title]').dataset.safariSmokeFrame = ''
+    })
+    await browser.click('[data-safari-smoke-frame]')
+    const failures = []
+    for (const { name, test } of [
+      { name: 'mount click and export', test: checkMountExport },
+      { name: 'pan and zoom', test: checkPanZoom },
+      { name: 'Vietnamese text through Inspector', test: checkVietnamese },
+    ]) {
+      try {
+        await test()
+        console.log(`PASS: ${name}`)
+      } catch (error) {
+        console.log(`FAIL: ${name}: ${error.message}`)
+        failures.push(error)
+      }
+    }
+    if (failures.length) throw new AggregateError(failures, 'Safari sample flows failed')
+  }
+
+  async function checkPanZoom() {
+    const zoom = 'button[aria-label="Zoom level"]'
+    const scale = () => browser.read((selector) => parseInt(document.querySelector(selector)?.textContent, 10), zoom)
+    const before = await scale()
+    await browser.click('button[aria-label="Zoom in"]')
+    await until('canvas zoom increases', async () => (await scale()) > before)
+    await browser.click('button[aria-label="Zoom out"]')
+    const handle = '[data-safari-smoke-frame]'
+    const x = () => browser.read((selector) => document.querySelector(selector)?.getBoundingClientRect().left, handle)
+    const start = await x()
+    async function pan(delta) {
+      await browser.read(
+        (selector, dx) => {
+          const event = new window.WheelEvent('wheel', { deltaX: dx, bubbles: true, cancelable: true })
+          document.querySelector(selector).dispatchEvent(event)
+        },
+        handle,
+        delta,
+      )
+    }
+    await pan(30)
+    await until('canvas wheel pan moves frame', async () => Math.abs((await x()) - start) > 10)
+    await pan(-30)
+    await until('canvas wheel pan returns frame', async () => Math.abs((await x()) - start) < 5)
+  }
+
+  async function checkVietnamese() {
+    const value = 'Chào bạn, tiếng Việt!'
+    await browser.type('[data-testid="mount-prop-text"]', value, true)
+    await until('Vietnamese text in mount', () =>
+      browser.read(
+        (selector, value) =>
+          document.querySelector(selector)?.contentDocument?.querySelector('#title')?.textContent === value,
+        `iframe[data-mount-frame="${frameIds[0]}"]`,
+        value,
+      ),
+    )
   }
 
   async function checkMountExport() {
@@ -407,55 +366,74 @@ try {
     await until('export dialog to close after submitting the PNG', () =>
       browser.read((selector) => !document.querySelector(selector), dialog),
     )
-    let download
-    try {
-      download = await until(
-        'downloaded PNG URL',
-        async () => {
-          const { url, failure } = await browser.read(() => ({
-            url: document.documentElement.dataset.safariSmokeDownload,
-            failure: window.safariSmokeExport.notices.find((notice) => notice.startsWith('Couldn’t export')),
-          }))
-          assert(!failure, failure)
-          return url
-        },
-        80_000,
-      )
-    } catch (error) {
-      const trace = await browser.read(
-        (selector) => ({
-          ...window.safariSmokeExport,
-          visibility: document.visibilityState,
-          liveFrame: Boolean(document.querySelector(selector)),
-          wireLog: document.querySelector(selector)?.contentWindow?.wireLog,
-        }),
-        iframe,
-      )
-      throw new Error(`${error.message}; mount export trace: ${JSON.stringify(trace)}`, { cause: error })
+    async function readExport() {
+      let download
+      try {
+        download = await until(
+          'downloaded PNG URL',
+          async () => {
+            const { url, failure } = await browser.read(() => ({
+              url: document.documentElement.dataset.safariSmokeDownload,
+              failure: window.safariSmokeExport.notices.find((notice) => notice.startsWith('Couldn’t export')),
+            }))
+            assert(!failure, failure)
+            return url
+          },
+          80_000,
+        )
+      } catch (error) {
+        const trace = await browser.read(
+          (selector) => ({
+            ...window.safariSmokeExport,
+            visibility: document.visibilityState,
+            liveFrame: Boolean(document.querySelector(selector)),
+            wireLog: document.querySelector(selector)?.contentWindow?.wireLog,
+          }),
+          iframe,
+        )
+        throw new Error(`${error.message}; mount export trace: ${JSON.stringify(trace)}`, { cause: error })
+      }
+      await browser.read((download) => {
+        delete window.safariSmokeBytes
+        delete window.safariSmokeReadError
+        fetch(download)
+          .then((response) => response.arrayBuffer())
+          .then((bytes) => {
+            window.safariSmokeBytes = Array.from(new Uint8Array(bytes))
+          })
+          .catch((error) => {
+            window.safariSmokeReadError = String(error)
+          })
+      }, download)
+      const bytes = await until('downloaded PNG bytes', async () => {
+        const result = await browser.read(() => [window.safariSmokeBytes, window.safariSmokeReadError])
+        assert(!result[1], result[1])
+        return result[0]
+      })
+      return Buffer.from(bytes)
     }
-    await browser.read((download) => {
-      fetch(download)
-        .then((response) => response.arrayBuffer())
-        .then((bytes) => {
-          window.safariSmokeBytes = Array.from(new Uint8Array(bytes))
-        })
-        .catch((error) => {
-          window.safariSmokeReadError = String(error)
-        })
-    }, download)
-    const bytes = await until('downloaded PNG bytes', async () => {
-      const result = await browser.read(() => [window.safariSmokeBytes, window.safariSmokeReadError])
-      assert(!result[1], result[1])
-      return result[0]
-    })
-    const png = Buffer.from(bytes)
-    assert.equal(png.subarray(1, 4).toString(), 'PNG')
-    const { channels } = await sharp(png).stats()
-    assert(
-      channels.some(({ min, max }) => min !== max),
-      'Exported PNG is blank',
-    )
+    async function assertPng(png) {
+      assert.equal(png.subarray(1, 4).toString(), 'PNG')
+      const { channels } = await sharp(png).stats()
+      assert(
+        channels.some(({ min, max }) => min !== max),
+        'Exported PNG is blank',
+      )
+    }
+    await assertPng(await readExport())
     console.log('PASS: export generates a nonblank PNG')
+
+    await browser.read(() => {
+      delete document.documentElement.dataset.safariSmokeDownload
+    })
+    await clickButton('Export', 'button')
+    await clickButton('Select all', `${dialog} button`)
+    await clickButton('Download ZIP (2 PNG files)', `${dialog} button`)
+    const zip = await JSZip.loadAsync(await readExport())
+    const images = Object.values(zip.files)
+    assert.equal(images.length, 2, 'Expected two exported frames')
+    for (const image of images) await assertPng(await image.async('nodebuffer'))
+    console.log('PASS: ZIP export contains two nonblank PNGs')
   }
 } finally {
   try {

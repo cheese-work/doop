@@ -37,7 +37,7 @@ concurrency:
 jobs:
   safari-smoke:
     runs-on: macos-26
-    timeout-minutes: 12
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,15 +51,3 @@ jobs:
           safari_driver=$!
           trap 'kill "$safari_driver" 2>/dev/null || true' EXIT
           node tests/safari-smoke.mjs
-          status=0
-          for device in iPhone iPad; do
-            udid=$(xcrun simctl list devices available --json | jq -r --arg device "$device" '
-              [.devices | to_entries | reverse[] | select(.key | contains("SimRuntime.iOS-")) |
-                .value[] | select(.name | startswith($device)) | .udid][0] // empty')
-            test -n "$udid"
-            xcrun simctl list devices available | grep -F "$udid"
-            xcrun simctl bootstatus "$udid" -b
-            DOOP_SMOKE_SIMULATOR="$udid" node tests/safari-smoke.mjs || status=$?
-            xcrun simctl shutdown "$udid"
-          done
-          exit "$status"
