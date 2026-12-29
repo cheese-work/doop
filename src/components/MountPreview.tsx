@@ -180,6 +180,7 @@ export function MountPreview({
   onLiveState,
   onScreenMessage,
   onCommentPick,
+  children,
 }: {
   frameId: string
   frameName: string
@@ -206,6 +207,7 @@ export function MountPreview({
   onScreenMessage?: (data: ScreenMessage) => void
   /** set while a comment is being placed: the next click picks the layer under it and never reaches the screen */
   onCommentPick?: (hit: CommentAnchorHit) => void
+  children?: ReactNode
 }) {
   const t = useT()
   const [state, dispatch] = useReducer(previewReducer, initialPreviewState)
@@ -671,6 +673,7 @@ export function MountPreview({
         )
       })}
 
+      {liveReady && children}
       {controlsEl &&
         createPortal(
           <div

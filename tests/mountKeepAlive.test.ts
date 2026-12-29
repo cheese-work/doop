@@ -4,13 +4,15 @@ import {
   EMPTY_KEEP_ALIVE,
   MOUNT_KEEP_ALIVE_MAX,
   getMountSnapshotUrl,
+  mountPictureOutdated,
+  mountPictureStale,
+  captureMountSnapshot,
   setMountSnapshot,
   reduceKeepAlive,
   resetMountKeepAliveForTests,
   resumeMountFrame,
   suspendMountFrame,
   type KeepAliveFrame,
-  captureMountSnapshot,
 } from '../src/lib/mountKeepAlive'
 import {
   MOUNT_PROTOCOL,
@@ -202,7 +204,7 @@ describe('snapshots and pause on hide', () => {
       height: 1,
     })
 
-  it('drops a snapshot when a build or a Refresh moves, each on its own', async () => {
+  it('keeps a stale snapshot when a build or a Refresh moves, each on its own', async () => {
     for (const [patch, label] of [
       [{ buildId: 'b2' }, 'new build'],
       [{ reloadNonce: 1 }, 'Refresh'],
@@ -217,8 +219,24 @@ describe('snapshots and pause on hide', () => {
       )
       await vi.waitFor(() => expect(getMountSnapshotUrl('m'), label).toBe('blob:snap'))
       useStore.getState().patchMountFrame('m', patch)
-      expect(getMountSnapshotUrl('m'), label).toBeNull()
+      expect(getMountSnapshotUrl('m'), label).toBe('blob:snap')
+      expect(mountPictureOutdated('m')).toBe(true)
+      expect(getMountSnapshotUrl('m', true)).toBeNull()
+      setMountSnapshot('m', 'fresh')
+      expect(getMountSnapshotUrl('m', true)).toBe('fresh')
     }
+  })
+
+  it('retries a previously failed stale retake after the next build', async () => {
+    vi.useFakeTimers()
+    useStore.getState().patchMountFrame('m', { ready: true })
+    setMountSnapshot('m', 'old', undefined, undefined, undefined, true)
+    captureMountSnapshot('m', 1)
+    await vi.advanceTimersByTimeAsync(16000)
+    expect(getMountSnapshotUrl('m')).toBe('old')
+    expect(mountPictureStale('m')).toBe(false)
+    useStore.getState().patchMountFrame('m', { buildId: 'next' })
+    expect(mountPictureStale('m')).toBe(true)
   })
 
   it('ignores a capture that answers after the build or Refresh moved on', async () => {
@@ -368,7 +386,8 @@ it('drops an in-session picture when only the frame dimensions change', () => {
     setMountSnapshot('sized', 'saved.png')
     expect(getMountSnapshotUrl('sized')).toBe('saved.png')
     useStore.setState({ canvas: { ...useStore.getState().canvas!, frames: [{ ...frame, width: 500 }] } })
-    expect(getMountSnapshotUrl('sized')).toBeNull()
+    expect(getMountSnapshotUrl('sized')).toBe('saved.png')
+    expect(mountPictureOutdated('sized')).toBe(true)
   } finally {
     useStore.setState(previous)
   }

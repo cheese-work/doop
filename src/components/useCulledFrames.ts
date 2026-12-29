@@ -9,6 +9,7 @@ import {
   getMountSnapshotUrl,
   mountMissing,
   mountPictureStale,
+  mountPictureOutdated,
   subscribeMountSnapshots,
   setMountSnapshot,
   mountSnapshotKey,
@@ -26,6 +27,7 @@ const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b
  *  that just appeared has an iframe from its first render instead of one render
  *  later, which a drag started right after drawing depends on. */
 export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlySet<string> {
+  const [initialized, setInitialized] = useState<ReadonlySet<string>>(() => new Set())
   const [culled, setCulled] = useState<ReadonlySet<string>>(
     () =>
       new Set(
@@ -68,8 +70,11 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
                 image.src = url
                 await image.decode()
                 if (!disposed && key === pictureKey(f.id)) {
-                  durable.add(key)
-                  setMountSnapshot(f.id, blob)
+                  const stale = response.headers.get('X-Doop-Picture-Stale') === '1'
+                  if (!getMountSnapshotUrl(f.id) || mountPictureOutdated(f.id)) {
+                    if (!stale) durable.add(key)
+                    setMountSnapshot(f.id, blob, undefined, undefined, undefined, stale)
+                  }
                 }
               } finally {
                 URL.revokeObjectURL(url)
@@ -80,6 +85,7 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
           .finally(() => {
             checking.delete(key)
             checked.add(key)
+            setInitialized((prev) => new Set(prev).add(f.id))
             if (!disposed) update()
           })
       }
@@ -163,5 +169,8 @@ export function useCulledFrames(stage: RefObject<HTMLElement | null>): ReadonlyS
       dropParkedMountPages()
     }
   }, [stage])
-  return culled
+  const result = new Set(culled)
+  for (const f of currentPageCanvas()?.frames ?? [])
+    if (detectMountUrl(f.html) && !initialized.has(f.id)) result.add(f.id)
+  return result
 }

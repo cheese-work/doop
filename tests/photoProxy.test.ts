@@ -9,7 +9,7 @@ vi.mock('../server/storage.ts', () => ({
 }))
 
 const { env } = await import('../server/env')
-const { hostedPhoto, photoUrl, servePhoto, upstreamFor, withHostedPhotos } = await import('../server/photoProxy')
+const { renderPhoto, photoUrl, servePhoto, upstreamFor, withHostedPhotos } = await import('../server/photoProxy')
 
 /**
  * search_images' photos come from Doop's origin and are copied into the bucket the first time
@@ -93,12 +93,11 @@ describe('photos from Doop', () => {
     expect(withHostedPhotos('<p>no photos</p>')).toBe('<p>no photos</p>')
   })
 
-  it('reads a Doop photo URL in-process for exports, and ignores other addresses', async () => {
+  it('uses the public route validation and headers when rendering a photo', async () => {
     vi.stubGlobal('fetch', async () => jpegResponse())
-    expect(await hostedPhoto(new URL(`${env.BETTER_AUTH_URL}/photos/pexels/42.jpeg?w=400`))).toEqual(JPEG)
-    expect(hostedPhoto(new URL('https://example.com/photos/42.jpeg'))).toBeUndefined()
-    /* the provider is part of the path */
-    expect(hostedPhoto(new URL(`${env.BETTER_AUTH_URL}/photos/42.jpeg`))).toBeUndefined()
-    expect(hostedPhoto(new URL(`${env.BETTER_AUTH_URL}/icons/lucide/home.svg`))).toBeUndefined()
+    const url = new URL(`${env.BETTER_AUTH_URL}/photos/pexels/42.jpeg?w=400`)
+    expect(await renderPhoto(url)).toEqual(await call('42.jpeg', { w: '400' }))
+    expect(await renderPhoto(new URL('/photos/pexels/42.gif', url))).toEqual({ status: 404 })
+    expect(renderPhoto(new URL('/photos/42.jpeg', url))).toBeUndefined()
   })
 })
