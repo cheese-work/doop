@@ -383,7 +383,7 @@ export function CanvasPage({
   const storeNotice = useStore((s) => s.notice)
   const updateReady = useStore((s) => s.updateReady)
   const limitWall = useStore((s) => s.limitWall)
-  const canvasNotFound = useStore((s) => s.canvasNotFound)
+  const canvasOpenError = useStore((s) => s.canvasOpenError)
 
   /* keep the desktop shell's tab label in step with the live canvas name.
      The store's canvas briefly lags a navigation (the previous page's data
@@ -411,7 +411,7 @@ export function CanvasPage({
       forgetSignInMarks()
       useStore.getState().setCanvas(null)
       useStore.getState().setPresences([])
-      useStore.getState().setCanvasNotFound(false)
+      useStore.getState().setCanvasOpenError(null)
       select(null)
       useStore.getState().setTool('select')
       clearHistory()
@@ -986,14 +986,14 @@ export function CanvasPage({
     setShowConnect(true)
   }
 
-  /* the id in the URL isn't a canvas — a typo, a stale link, or one someone
-     just deleted. Say so plainly rather than opening a canvas shell that
-     can't load anything and never will. */
-  if (canvasNotFound) {
+  if (canvasOpenError) {
+    const denied = canvasOpenError === 'access-denied'
     return (
       <AuthScreen>
-        <AuthCard title={t('canvas.notFoundTitle')} align="center">
-          <AuthCardText>{t('canvas.notFoundBody', { id: canvasId })}</AuthCardText>
+        <AuthCard title={t(denied ? 'canvas.accessDeniedTitle' : 'canvas.notFoundTitle')} align="center">
+          <AuthCardText>
+            {denied ? t('canvas.accessDeniedBody') : t('canvas.notFoundBody', { id: canvasId })}
+          </AuthCardText>
           <Button className="self-center" onClick={() => navigate('/')}>
             {t('canvas.backToCanvases')}
           </Button>
