@@ -131,7 +131,7 @@ export function useMountServerSnapshot(frameId: string, mountUrl: string | null)
   useEffect(() => {
     if (!staticUrl || staticBackdropProbe.get(staticUrl) === 'missing') return
     const take = () => {
-      if (!getMountSnapshotUrl(frameId)) setMountSnapshot(frameId, staticUrl)
+      if (!getMountSnapshotUrl(frameId, true)) setMountSnapshot(frameId, staticUrl)
     }
     if (staticBackdropProbe.get(staticUrl) === 'ok') return take()
     let alive = true
@@ -791,6 +791,7 @@ export function NeutralMountFrame({
   hidden = false,
   register = true,
   cropEnabled = true,
+  compactStatus = false,
   onLoad,
   className,
   style,
@@ -810,6 +811,7 @@ export function NeutralMountFrame({
   register?: boolean
   /** False where the frame's on-screen box is not its design box scaled (a rotated frame): no deep-zoom crop. */
   cropEnabled?: boolean
+  compactStatus?: boolean
   onLoad?: () => void
   className?: string
   style?: CSSProperties
@@ -1278,8 +1280,8 @@ export function NeutralMountFrame({
           style={{ opacity: showBackdropCover ? 1 : 0 }}
         />
       )}
-      {previewError && <MountPreviewError url={url} why={previewError} />}
-      {register && !backdropUrl && !previewError && (
+      {previewError && !compactStatus && <MountPreviewError url={url} why={previewError} />}
+      {register && !backdropUrl && !previewError && !compactStatus && (
         <MountLoading
           ready={ready}
           running={keepLiveIframe}
