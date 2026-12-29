@@ -88,8 +88,6 @@ export const canvas: Catalog['canvas'] = {
   appUpdated: 'O doop foi atualizado',
   reload: 'Recarregar',
 
-  accessDeniedTitle: 'Acesso ao canvas negado',
-  accessDeniedBody: 'Você não tem permissão para abrir este canvas. Peça ao proprietário para compartilhá-lo com você.',
   notFoundTitle: 'Canvas não encontrado',
   notFoundBody:
     '“{id}” não corresponde a nenhum canvas que conhecemos. Ele pode ter sido excluído, ou o link pode estar errado.',

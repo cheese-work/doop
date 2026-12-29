@@ -306,7 +306,7 @@ export function PagesPanel({ canvasId }: { canvasId: string }) {
       size="icon-sm"
       className={sectionBtn}
       aria-label={t('panels.pagesAdd')}
-      disabled={busy || !canWrite}
+      disabled={busy}
       onClick={() => {
         const id = nanoid(10)
         void save((current) => [...current, { id, name: `Page ${current.length + 1}` }], id)

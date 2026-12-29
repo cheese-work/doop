@@ -43,7 +43,9 @@ export function connect(canvasId: string, guest = false) {
   stopSleepWatch?.()
   currentCanvasId = canvasId
   joinedAsGuest = guest
-  useStore.getState().setCanvasOpenError(null)
+  /* a fresh attempt for a (possibly different) id — any not-found from a
+     previous canvas must not leak into this one */
+  useStore.getState().setCanvasNotFound(false)
   open()
   /* a page something is waiting on (an export, an undo) is still being read: stay for it */
   stopSleepWatch = watchTabSleep(() => awaited.size > 0)
@@ -156,9 +158,9 @@ function open() {
       return
     }
     if (ev.code === 4403) {
+      /* the owner locked this canvas — retrying would loop forever */
       currentCanvasId = null
-      useStore.getState().setCanvasOpenError('access-denied')
-      useStore.getState().setCanvas(null)
+      location.href = '/'
       return
     }
     if (ev.code === 4404) {
@@ -166,7 +168,7 @@ function open() {
          retrying (there is nothing to reconnect to) and let CanvasPage show
          a not-found screen instead of an unresponsive, empty canvas UI. */
       currentCanvasId = null
-      useStore.getState().setCanvasOpenError('not-found')
+      useStore.getState().setCanvasNotFound(true)
       return
     }
     if (currentCanvasId) {

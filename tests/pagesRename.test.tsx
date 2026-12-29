@@ -110,23 +110,6 @@ describe('PagesPanel rename', () => {
     container.remove()
   })
 
-  it('pauses adding pages while disconnected and resumes on reconnect', async () => {
-    const add = container.querySelector<HTMLButtonElement>('button[aria-label="Add page"]')!
-    expect(add.disabled).toBe(false)
-
-    act(() => useStore.getState().setConnected(false))
-    expect(add.disabled).toBe(true)
-    add.click()
-    await settle()
-    expect(savePages).not.toHaveBeenCalled()
-
-    act(() => useStore.getState().setConnected(true))
-    expect(add.disabled).toBe(false)
-    act(() => add.click())
-    await settle()
-    expect(names()).toEqual(['Adjust', 'Purchasing', 'Page 3'])
-  })
-
   it('keeps the typed name and closes the field when focus leaves it', async () => {
     startRenaming('Adjust')
     type('Breakdown')

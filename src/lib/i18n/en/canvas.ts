@@ -87,9 +87,7 @@ export const canvas = {
   appUpdated: 'doop was updated',
   reload: 'Reload',
 
-  /* canvas open errors */
-  accessDeniedTitle: 'Canvas access denied',
-  accessDeniedBody: 'You don’t have permission to open this canvas. Ask the canvas owner to share it with you.',
+  /* canvas not found */
   notFoundTitle: 'Canvas not found',
   notFoundBody: '“{id}” doesn’t match a canvas we know about. It may have been deleted, or the link may be wrong.',
   backToCanvases: 'Back to your canvases',
