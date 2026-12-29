@@ -301,7 +301,45 @@ try {
       }),
       iframe,
     )
-    throw new Error(`${error.message}; mount export trace: ${JSON.stringify(trace)}`, { cause: error })
+    await browser.read((selector) => {
+      const mount = document.querySelector(selector)?.contentDocument
+      window.safariSmokeEncoders = []
+      for (const [scope, doc] of [
+        ['host', document],
+        ['mount', mount],
+      ]) {
+        if (!doc) continue
+        for (const willReadFrequently of [false, true]) {
+          const canvas = doc.createElement('canvas')
+          canvas.width = 32
+          canvas.height = 24
+          const sample = { scope, willReadFrequently }
+          window.safariSmokeEncoders.push(sample)
+          try {
+            const ctx = canvas.getContext('2d', { willReadFrequently })
+            ctx.fillStyle = '#ff2222'
+            ctx.fillRect(0, 0, 16, canvas.height)
+            const url = canvas.toDataURL('image/png')
+            sample.dataUrl = { prefix: url.split(',')[0], length: url.length }
+            sample.pixel = Array.from(ctx.getImageData(0, 0, 1, 1).data)
+            canvas.toBlob((blob) => {
+              sample.blobSize = blob?.size ?? 0
+            }, 'image/png')
+          } catch (error) {
+            sample.error = String(error)
+          }
+        }
+      }
+    }, iframe)
+    const encoders = await until(
+      'canvas encoder probes',
+      async () => {
+        const samples = await browser.read(() => window.safariSmokeEncoders)
+        return samples.every((sample) => sample.error || sample.blobSize !== undefined) && samples
+      },
+      5_000,
+    ).catch(() => browser.read(() => window.safariSmokeEncoders))
+    throw new Error(`${error.message}; mount export trace: ${JSON.stringify({ ...trace, encoders })}`, { cause: error })
   }
   await browser.read((download) => {
     fetch(download)
