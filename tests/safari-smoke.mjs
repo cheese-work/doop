@@ -237,11 +237,31 @@ try {
 
   // Observe the actual download anchor and retain transient notices until the
   // assertion completes. The blob URL remains valid after the anchor goes away.
-  await browser.read(() => {
-    window.safariSmokeNotices = []
+  await browser.read((selector) => {
+    const mount = document.querySelector(selector).contentWindow
+    const trace = { requests: [], replies: [], errors: [], notices: [] }
+    window.safariSmokeExport = trace
+    mount.addEventListener('message', ({ data }) => {
+      if (data?.protocol !== 'doop-mount/v1' || data.type !== 'host:captureSnapshot') return
+      trace.requests.push({ id: data.reqId, scale: data.scale, width: mount.innerWidth, height: mount.innerHeight })
+    })
+    mount.addEventListener('error', (event) => trace.errors.push(event.message))
+    window.addEventListener('message', ({ source, data }) => {
+      if (source !== mount || data?.protocol !== 'doop-mount/v1') return
+      if (data.type === 'mount:snapshot' || data.type === 'mount:snapshotError') {
+        trace.replies.push({
+          id: data.reqId,
+          type: data.type,
+          width: data.width,
+          height: data.height,
+          size: data.png?.length,
+          message: data.message,
+        })
+      }
+    })
     new MutationObserver((records) => {
       const notice = document.querySelector('[data-slot="toast"]')?.textContent?.trim()
-      if (notice && window.safariSmokeNotices.at(-1) !== notice) window.safariSmokeNotices.push(notice)
+      if (notice && trace.notices.at(-1) !== notice) trace.notices.push(notice)
       for (const { addedNodes } of records) {
         for (const node of addedNodes) {
           if (node.nodeName === 'A' && node.download && node.href.startsWith('blob:')) {
@@ -250,7 +270,7 @@ try {
         }
       }
     }).observe(document.body, { childList: true, characterData: true, subtree: true })
-  })
+  }, iframe)
   const dialog = '[role="dialog"][data-state="open"]:not([inert])'
   await clickButton('Export', 'button')
   await clickButton('Download PNG', `${dialog} button`)
@@ -261,12 +281,27 @@ try {
   try {
     download = await until(
       'downloaded PNG URL',
-      () => browser.read(() => document.documentElement.dataset.safariSmokeDownload),
+      async () => {
+        const { url, failure } = await browser.read(() => ({
+          url: document.documentElement.dataset.safariSmokeDownload,
+          failure: window.safariSmokeExport.notices.find((notice) => notice.startsWith('Couldn’t export')),
+        }))
+        assert(!failure, failure)
+        return url
+      },
       80_000,
     )
   } catch (error) {
-    const notices = await browser.read(() => window.safariSmokeNotices)
-    throw new Error(`${error.message}; canvas export notices: ${JSON.stringify(notices)}`, { cause: error })
+    const trace = await browser.read(
+      (selector) => ({
+        ...window.safariSmokeExport,
+        visibility: document.visibilityState,
+        liveFrame: Boolean(document.querySelector(selector)),
+        wireLog: document.querySelector(selector)?.contentWindow?.wireLog,
+      }),
+      iframe,
+    )
+    throw new Error(`${error.message}; mount export trace: ${JSON.stringify(trace)}`, { cause: error })
   }
   await browser.read((download) => {
     fetch(download)
