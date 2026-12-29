@@ -19,6 +19,7 @@
       import { TooltipProvider } from '/src/components/ui/tooltip.tsx'
       import { mountBuildsRead, dropParkedMountPages } from '/src/lib/mountPagePool.ts'
       import { clearMountSnapshots } from '/src/lib/mountKeepAlive.ts'
+      import { wakeMount } from '/src/lib/mountWake.ts'
       import { useStore } from '/src/lib/store.ts'
       import { usePageCanvas } from '/src/lib/pages.ts'
       import '/src/styles.css'
@@ -41,7 +42,8 @@
           dropParkedMountPages()
         },
         readBuild: () => [...mountBuildsRead.values()],
-        focus: () => useStore.setState({ selectedId: 'f', selectedIds: ['f'] }),
+        focus: (id = 'f') => useStore.setState({ selectedId: id, selectedIds: [id] }),
+        wake: wakeMount,
         pan: (x) => useStore.getState().setViewport({ x, y: 0, zoom: 1 }),
         capture: () => captureMountSnapshot('f'),
         patch: () => useStore.getState().patchMountFrame('f', { revision: 99 }),
@@ -55,7 +57,7 @@
       function Fixture() {
         const stage = React.useRef(null)
         React.useEffect(() => installGesturePerf(stage.current), [])
-        const automatic = useCulledFrames(stage)
+        const { culledFrames: automatic, picturesPending } = useCulledFrames(stage)
         const culled = new Set([...automatic, ...forcedCulled])
         lastCulled = culled
         const frames = usePageCanvas()?.frames ?? []
@@ -69,7 +71,7 @@
           React.createElement(
             'div',
             { ref: stage, style: { position: 'fixed', inset: 0 } },
-            React.createElement(MountPictureProgress, { frames, readOnly }),
+            React.createElement(MountPictureProgress, { frames, readOnly, picturesPending }),
             React.createElement(
               'div',
               {

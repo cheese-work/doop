@@ -75,14 +75,33 @@ it('serves the validated publish PNG until an editor capture exists, with the sa
   )
   const screenshot = () => agent.callTool({ name: 'get_frame_screenshot', arguments: { frame_id: frame.id } })
   try {
-    const noPicture = await screenshot()
-    expect(noPicture.isError).toBe(true)
+    const expectPublishFailure = async (failure: string) => {
+      const result = await screenshot()
+      expect(result.isError).toBe(true)
+      expect(result.content).toContainEqual({
+        type: 'text',
+        text: expect.stringContaining(`Publish picture unavailable (${failure}).`),
+      })
+      return result
+    }
+    const noPicture = await expectPublishFailure('HTTP status 404')
     expect(noPicture.content).toContainEqual({
       type: 'text',
       text: expect.stringContaining('signed-in editor'),
     })
     serveSnapshot = (response) => {
-      response.writeHead(200, { 'Content-Type': 'image/png' }).end(publishPng)
+      response.writeHead(302, { Location: 'https://example.invalid/private?token=fixture-secret' }).end()
+    }
+    const redirected = await expectPublishFailure('HTTP status 302')
+    expect(JSON.stringify(redirected.content)).not.toMatch(/example\.invalid|fixture-secret/)
+    serveSnapshot = (response) => {
+      response.writeHead(200, { 'Content-Type': 'application/octet-stream' }).end(publishPng)
+    }
+    await expectPublishFailure('content type')
+    serveSnapshot = (response) => {
+      response.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': publishPng.length })
+      response.write(publishPng.subarray(0, 8))
+      setTimeout(() => response.end(publishPng.subarray(8)), 3_200)
     }
     const published = await screenshot()
     expect(published.isError ?? false).toBe(false)
@@ -98,17 +117,17 @@ it('serves the validated publish PNG until an editor capture exists, with the sa
     serveSnapshot = (response) => {
       response.writeHead(200, { 'Content-Type': 'image/png' }).end(publishPng.subarray(0, 12))
     }
-    expect((await screenshot()).isError).toBe(true)
+    await expectPublishFailure('PNG validation')
     serveSnapshot = (response) => {
       response.writeHead(200, { 'Content-Type': 'image/png' }).write(Buffer.alloc(2 * 1024 * 1024))
       response.end(Buffer.from([0]))
     }
-    expect((await screenshot()).isError).toBe(true)
+    await expectPublishFailure('size limit')
     serveSnapshot = (response) => {
       buildId = 'switched'
       response.writeHead(200, { 'Content-Type': 'image/png' }).end(publishPng)
     }
-    expect((await screenshot()).isError).toBe(true)
+    await expectPublishFailure('build changed')
     buildId = body.buildId
     expect((await owner.get(path)).status).toBe(404)
     expect((await owner.post(path, body)).status).toBe(200)
