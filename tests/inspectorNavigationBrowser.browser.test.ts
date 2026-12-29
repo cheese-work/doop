@@ -423,10 +423,16 @@ describe.skipIf(!findBrowserPath())('RC-62 unified Inspector canvas control (bro
     /* a link picks the frame; the sheet waits for the control, so the canvas stays in view */
     expect(await page.$('[data-inspector-panel]')).toBeNull()
     await mobileToggle!.click()
+    /* The Code tab moves with the opening sheet, so click after it settles. */
+    await page.waitForFunction(() => {
+      const sheet = document.querySelector('[data-slot="sheet-content"][data-side="bottom"][data-state="open"]')
+      return !!sheet && sheet.getAnimations().every((animation) => animation.playState === 'finished')
+    })
     await page.click('[data-testid="frame-inspector-tab-code"]')
     await page.waitForSelector('[data-testid="mount-source-editor"]')
     await page.focus('[data-testid="mount-source-editor"]')
-    await page.keyboard.type('// mobile-draft\n')
+    await page.keyboard.type('// mobile-draft FAIL\n')
+    await page.waitForSelector('[data-testid="mount-source-status"][data-status="error"]')
 
     /* close sheet via header Close -> returns focus to single toggle; reopen retains Code + draft */
     await page.click('[data-inspector-panel] [aria-label="Close"]')
