@@ -49,6 +49,42 @@ async function openReadyFromEmpty(page: Page, width: number) {
 
 describe.skipIf(!findBrowserPath())('screen stacks', () => {
   const pages = pagePerTest()
+
+  it('uses a full mount picture in the fit view and the small picture in the variant grid', async () => {
+    const page = await pages.open()
+    await page.setViewport({ width: 1440, height: 1000, deviceScaleFactor: 2 })
+    const png = await sharp(Buffer.from(previewSvg)).resize(780).png().toBuffer()
+    const webp = await sharp(png).resize(390).webp().toBuffer()
+    const mount = '/api/mounts/apps/screen-nav/main/'
+    const hash = 'a'.repeat(64)
+    page.on('request', (request) => {
+      const path = new URL(request.url()).pathname
+      if (path === mount + 'meta.json')
+        void request.respond({
+          contentType: 'application/json',
+          body: JSON.stringify({ buildId: 'b1', snapshotPreviews: { Ready: hash } }),
+        })
+      if (path === mount + 'snapshots/' + hash + '.webp')
+        void request.respond({ contentType: 'image/webp', body: webp })
+      if (path === mount + 'snapshots/Ready.png') void request.respond({ contentType: 'image/png', body: png })
+    })
+    await prepareCanvasPage(page)
+    await showCanvasPage(
+      page,
+      fitFrames.map((frame) =>
+        frame.id === 'ready' ? { ...frame, html: mountMarkerHtml(mount + '?screen=Ready') + frame.html } : frame,
+      ),
+    )
+    await page.locator('[data-nav-stack="Face swap"]').click()
+    await page.locator('[data-nav-stack="Face swap"]').click()
+    const variant = '[data-nav-variant="ready"]'
+    const picture = (selector: string) =>
+      page.$eval(selector, (image) => (image instanceof HTMLImageElement ? image.naturalWidth : 0))
+    await expect.poll(() => picture(variant + ' img')).toBe(390)
+    await page.locator(variant).click()
+    await page.waitForSelector('[data-nav-fit="ready"]')
+    await expect.poll(() => picture('[data-nav-fit] img'), { timeout: 2000 }).toBe(780)
+  })
   for (const width of [1440, 390]) {
     it(`follows a branch back to the variant that opened fit at ${width}px`, async () => {
       const page = await pages.open()
