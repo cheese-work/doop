@@ -92,10 +92,11 @@ describe.skipIf(!findBrowserPath())('durable mount picture', () => {
 
   it('uses one published preview response at overview zoom and falls back when a preview is missing', async () => {
     const page = await pages.open()
-    const png = await sharp({ create: { width: 32, height: 64, channels: 3, background: 'blue' } })
+    await page.setViewport({ width: 1440, height: 1000, deviceScaleFactor: 2 })
+    const png = await sharp({ create: { width: 780, height: 1688, channels: 3, background: 'blue' } })
       .png()
       .toBuffer()
-    const webp = await sharp(png).resize(16).webp().toBuffer()
+    const webp = await sharp(png).resize(390).webp().toBuffer()
     const hash = 'a'.repeat(64)
     const host = '/api/mounts/apps/published/main/'
     const requested: string[] = []
@@ -112,7 +113,7 @@ describe.skipIf(!findBrowserPath())('durable mount picture', () => {
         })
       if (path === host + 'snapshots/' + hash + '.webp')
         return request.respond({ status: 200, contentType: 'image/webp', body: webp })
-      if (path === host + 'snapshots/Missing.png')
+      if (path === host + 'snapshots/Missing.png' || path === host + 'snapshots/Home.png')
         return request.respond({ status: 200, contentType: 'image/png', body: png })
       return request.respond({ status: 404 })
     })
@@ -120,7 +121,9 @@ describe.skipIf(!findBrowserPath())('durable mount picture', () => {
     await page.waitForFunction(() => 'mountHarness' in window)
     await page.evaluate(
       (html) => {
-        const h = (window as unknown as { mountHarness: { seedMany(f: unknown[]): void } }).mountHarness
+        const h = (window as unknown as { mountHarness: { seedMany(f: unknown[]): void; view(v: unknown): void } })
+          .mountHarness
+        h.view({ x: 0, y: 0, zoom: 0.25 })
         h.seedMany(
           html.map((marker, i) => ({
             id: 'f' + i,
@@ -142,12 +145,31 @@ describe.skipIf(!findBrowserPath())('durable mount picture', () => {
     await page.waitForFunction(() => {
       const image = (id: string) =>
         document.querySelector<HTMLImageElement>(`[data-mount-surface="${id}"] img[data-testid=mount-snapshot]`)
-      return image('f0')?.naturalWidth === 16 && image('f1')?.naturalWidth === 32
+      return image('f0')?.naturalWidth === 390 && image('f1')?.naturalWidth === 780
     })
     expect(requested.filter((path) => path.endsWith('/meta.json'))).toHaveLength(1)
     expect(requested.filter((path) => path.endsWith(hash + '.webp'))).toHaveLength(1)
     expect(requested).not.toContain(host + 'snapshots/Home.png')
     expect(requested).not.toContain('/api/frames/f0/mount-picture')
+    await page.evaluate(async () => {
+      const h = (window as unknown as { mountHarness: { cull(id: string): Promise<void>; view(v: unknown): void } })
+        .mountHarness
+      await h.cull('f0')
+      h.view({ x: 0, y: 0, zoom: 1 })
+    })
+    await expect
+      .poll(
+        () =>
+          page.$eval('[data-mount-surface="f0"]', (surface) => ({
+            live: !!surface.querySelector('iframe'),
+            pictureWidths: [...surface.querySelectorAll('img')]
+              .filter((image) => image.complete)
+              .map((image) => image.naturalWidth),
+            drawnWidth: Math.round(surface.getBoundingClientRect().width * devicePixelRatio),
+          })),
+        { timeout: 2000 },
+      )
+      .toEqual({ live: false, pictureWidths: [390, 780], drawnWidth: 780 })
   })
 
   it('uploads the first ready capture with the meta baseline from an empty store', async () => {

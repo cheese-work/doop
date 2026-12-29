@@ -617,7 +617,9 @@ export const FrameView = memo(function FrameView({
      booting page until it says ready; old pictures stay visible while the current build is captured */
   const snapshotUrl = useSyncExternalStore(subscribeMountSnapshots, () => getMountSnapshotUrl(frame.id))
   const fullSnapshotUrl = useSyncExternalStore(subscribeMountSnapshots, () => getMountSnapshotFullUrl(frame.id))
-  const fullSnapshotVisible = keepMount && frame.width * layoutZoom * window.devicePixelRatio > 390
+  const needsFullSnapshot = useStore(
+    (s) => !!fullSnapshotUrl && !hidden && frame.width * s.viewport.zoom * window.devicePixelRatio > 390,
+  )
   const outdated = useSyncExternalStore(subscribeMountSnapshots, () => mountPictureOutdated(frame.id))
   const marked = useSyncExternalStore(subscribeMountSnapshots, () => mountMissing(frame.id))
   const missing = mountUrl ? marked : null
@@ -3174,14 +3176,15 @@ export const FrameView = memo(function FrameView({
                     )}
                   />
                 )}
-                {snapshotUrl && fullSnapshotUrl && fullSnapshotVisible && (
+                {snapshotUrl && fullSnapshotUrl && needsFullSnapshot && (
                   <img
                     src={fullSnapshotUrl}
                     alt=""
                     draggable={false}
+                    loading="lazy"
                     className={cn(
                       'pointer-events-none absolute inset-0 z-[4] size-full select-none object-fill',
-                      keepMount && mountSlot && mountReady && (mountPainted || handedOverPainted) && 'invisible',
+                      livePicture && 'invisible',
                     )}
                   />
                 )}
