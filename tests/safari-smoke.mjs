@@ -1,4 +1,4 @@
-/* global AbortSignal, Buffer, HTMLAnchorElement, URL, console, document, fetch, process, window */
+/* global AbortSignal, Buffer, MutationObserver, URL, console, document, fetch, process, window */
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdtemp, readFile, rm, symlink } from 'node:fs/promises'
@@ -15,8 +15,8 @@ const email = 'safari-smoke@example.test'
 const password = 'local-safari-smoke-only'
 const fixture = await readFile(new URL('./fixtures/neutralMountPage.html', import.meta.url))
 
-async function until(description, check) {
-  const deadline = Date.now() + 15_000
+async function until(description, check, timeout = 15_000) {
+  const deadline = Date.now() + timeout
   do {
     const result = await check()
     if (result) return result
@@ -211,48 +211,69 @@ try {
   await until('mount reports clicked node', () => browser.read(() => window.safariSmokeSelected))
   console.log('PASS: mount fixture paints and responds to a click')
 
-  // Collect the actual blob created by the browser before its download hands off to the OS.
+  // Observe the real download anchor through the DOM. Its blob URL stays valid
+  // after the app removes the anchor and this works across WebDriver worlds.
   await browser.read(() => {
-    const create = URL.createObjectURL.bind(URL)
-    const click = HTMLAnchorElement.prototype.click
-    const pending = new Map()
-    URL.createObjectURL = (blob) => {
-      const url = create(blob)
-      pending.set(url, blob)
-      return url
-    }
-    HTMLAnchorElement.prototype.click = function () {
-      const blob = pending.get(this.href)
-      if (!this.download || !blob) return click.call(this)
-      blob.arrayBuffer().then((bytes) => {
-        window.safariSmokeDownload = Array.from(new Uint8Array(bytes))
+    new MutationObserver((records, observer) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node.nodeName !== 'A' || !node.download || !node.href.startsWith('blob:')) continue
+          document.documentElement.dataset.safariSmokeDownload = node.href
+          observer.disconnect()
+          return
+        }
+      }
+    }).observe(document.body, { childList: true, subtree: true })
+  })
+  async function clickButton(label, dialog = false) {
+    const { x, y } = await until(label, () =>
+      browser.read(
+        (label, dialog) => {
+          const selector = dialog ? '[role="dialog"] button' : 'button'
+          for (const button of document.querySelectorAll(selector)) {
+            const rect = button.getBoundingClientRect()
+            if (button.textContent.trim() === label && !button.disabled && rect.width && rect.height) {
+              return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) }
+            }
+          }
+          return false
+        },
+        label,
+        dialog,
+      ),
+    )
+    await browser.pointerClick(x, y)
+  }
+
+  await clickButton('Export')
+  await clickButton('PNG', true)
+  await clickButton('Download PNG', true)
+  let download
+  try {
+    download = await until(
+      'downloaded PNG URL',
+      () => browser.read(() => document.documentElement.dataset.safariSmokeDownload),
+      80_000,
+    )
+  } catch (error) {
+    const notice = await browser.read(() => document.querySelector('[data-slot="toast"]')?.textContent)
+    throw new Error(`${error.message}; canvas export notice: ${notice ?? '(none)'}`, { cause: error })
+  }
+  await browser.read((download) => {
+    fetch(download)
+      .then((response) => response.arrayBuffer())
+      .then((bytes) => {
+        window.safariSmokeBytes = Array.from(new Uint8Array(bytes))
       })
-    }
+      .catch((error) => {
+        window.safariSmokeReadError = String(error)
+      })
+  }, download)
+  const bytes = await until('downloaded PNG bytes', async () => {
+    const result = await browser.read(() => [window.safariSmokeBytes, window.safariSmokeReadError])
+    assert(!result[1], result[1])
+    return result[0]
   })
-  await browser.read(() => {
-    ;[...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Export').click()
-  })
-  await until('PNG export option', () =>
-    browser.read(() => {
-      const png = [
-        ...document.querySelectorAll('[role="dialog"] label, [role="dialog"] button, [role="dialog"] span'),
-      ].find((element) => element.textContent.trim() === 'PNG')
-      if (!png) return false
-      png.click()
-      return true
-    }),
-  )
-  await until('PNG download button', () =>
-    browser.read(() => {
-      const button = [...document.querySelectorAll('[role="dialog"] button')].find(
-        (element) => element.textContent.trim() === 'Download PNG',
-      )
-      if (!button || button.disabled) return false
-      button.click()
-      return true
-    }),
-  )
-  const bytes = await until('downloaded PNG bytes', () => browser.read(() => window.safariSmokeDownload))
   const png = Buffer.from(bytes)
   assert.equal(png.subarray(1, 4).toString(), 'PNG')
   const { channels } = await sharp(png).stats()
