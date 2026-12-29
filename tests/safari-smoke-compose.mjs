@@ -26,10 +26,14 @@ function matches(pixel, expected, tolerance) {
   return pixel && expected.every((channel, index) => Math.abs(channel - pixel[index]) <= tolerance)
 }
 
-export async function capturePaintControl(browser, directory, name, expected) {
+export async function capturePaintControl(browser, directory, name, expected, captureDisplay = false) {
   const size = await browser.read(() => ({
     width: window.innerWidth,
     height: window.innerHeight,
+    displayX: window.screenX + window.innerWidth / 2,
+    displayY: window.screenY + window.outerHeight - window.innerHeight / 2,
+    displayWidth: window.screen.width,
+    displayHeight: window.screen.height,
   }))
   let screenshot
   let pixel
@@ -45,7 +49,17 @@ export async function capturePaintControl(browser, directory, name, expected) {
     if (!screenshot) throw error
   })
   await writeFile(join(directory, `${name}.png`), screenshot)
-  console.log(`Paint control ${name}: ${JSON.stringify({ pixel, expected })}`)
+  let displayPixel
+  if (captureDisplay) {
+    const displayPath = join(directory, `${name}-display.png`)
+    try {
+      await run('/usr/sbin/screencapture', ['-x', '-m', '-t', 'png', displayPath], { timeout: 5_000 })
+      displayPixel = await pixelAt(displayPath, size.displayX, size.displayY, size.displayWidth, size.displayHeight)
+    } catch (error) {
+      console.log(`Could not capture display for ${name}: ${error.message}`)
+    }
+  }
+  console.log(`Paint control ${name}: ${JSON.stringify({ pixel, displayPixel, expected })}`)
 }
 
 export async function checkComposePaint({

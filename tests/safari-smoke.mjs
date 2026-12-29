@@ -137,7 +137,13 @@ try {
 
   async function checkDesktop() {
     browser = nativeSafari ? await safari() : await playwright()
-    if (diagnosticsDir) await checkCssPaintControl('css-before-flows')
+    if (diagnosticsDir) {
+      await checkCssPaintControl('css-before-flows')
+      await checkCanvasPaintControls('before-app')
+      await checkStandaloneCompose('before-app').catch((error) => {
+        console.log(`Could not finish standalone Compose control before the app: ${error.message}`)
+      })
+    }
     await browser.open(`${base}/c/${id}`)
     const emailField = 'input[autocomplete="email"]'
     const passwordField = 'input[autocomplete="current-password"]'
@@ -192,6 +198,42 @@ try {
       await capturePaintControl(browser, diagnosticsDir, name, [34, 168, 110])
     } catch (error) {
       console.log(`Could not finish CSS paint control ${name}: ${error.message}`)
+    }
+  }
+
+  async function checkCanvasPaintControls(stage) {
+    for (const type of ['2d', 'webgl2']) {
+      try {
+        await browser.open(`http://127.0.0.1:${upstreamPort}/paint-control`)
+        const expected = [151, 40, 193]
+        const context = await browser.read(
+          (type, expected) => {
+            const swatch = document.querySelector('div')
+            const canvas = document.createElement('canvas')
+            canvas.width = canvas.height = 96
+            swatch.append(canvas)
+            const context = canvas.getContext(type, { preserveDrawingBuffer: true })
+            if (!context) return 'unavailable'
+            if (type === '2d') {
+              context.fillStyle = `rgb(${expected.join(',')})`
+              context.fillRect(0, 0, canvas.width, canvas.height)
+            } else {
+              const [r, g, b] = expected
+              context.clearColor(r / 255, g / 255, b / 255, 1)
+              context.clear(context.COLOR_BUFFER_BIT)
+              context.flush()
+              if (context.isContextLost()) return 'lost'
+            }
+            return 'available'
+          },
+          type,
+          expected,
+        )
+        console.log(`Canvas context ${type} ${stage}: ${context}`)
+        await capturePaintControl(browser, diagnosticsDir, `${type}-${stage}`, expected, nativeSafari)
+      } catch (error) {
+        console.log(`Could not finish ${type} paint control ${stage}: ${error.message}`)
+      }
     }
   }
 
@@ -335,13 +377,19 @@ try {
   async function checkPaintControls(htmlControl) {
     await mkdir(diagnosticsDir, { recursive: true })
     if (htmlControl) await writeFile(join(diagnosticsDir, 'html-before-compose.png'), htmlControl)
+    await checkCanvasPaintControls('after-mount')
+    await checkStandaloneCompose('after-mount', true)
+  }
+
+  async function checkStandaloneCompose(stage, click = false) {
     await browser.open(`http://127.0.0.1:${upstreamPort}/apps/safari-compose/main/`)
     await until('standalone Compose ready', () => browser.read(() => document.body.dataset.composeClicks === '0'))
-    await capturePaintControl(browser, diagnosticsDir, 'compose-standalone-before', [233, 167, 57])
+    await capturePaintControl(browser, diagnosticsDir, `compose-standalone-${stage}`, [233, 167, 57], nativeSafari)
+    if (!click) return
     const center = await browser.read(() => [Math.floor(window.innerWidth / 2), Math.floor(window.innerHeight / 2)])
     await browser.pointerClick(...center)
     await until('standalone Compose clicked', () => browser.read(() => document.body.dataset.composeClicks === '1'))
-    await capturePaintControl(browser, diagnosticsDir, 'compose-standalone-after', [83, 189, 154])
+    await capturePaintControl(browser, diagnosticsDir, 'compose-standalone-clicked', [83, 189, 154], nativeSafari)
   }
 
   async function selectSampleTitle() {
