@@ -115,8 +115,8 @@ const HANDLERS: { [Name in SharedToolName]?: SharedToolHandler<Name> } = {
   },
   get_prototype: {
     access: 'view',
-    run(_input, { canvas }) {
-      return { ok: true, data: prototypeReport(canvas) }
+    run({ offset }, { canvas }) {
+      return prototypeReport(canvas, offset)
     },
   },
   set_prototype_start: {
