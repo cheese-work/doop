@@ -203,16 +203,25 @@ describe('CHE-12866 mount auto-refresh on a new build', () => {
     expect(await homePage('Speed')).toBe(booted)
   })
 
-  it('a new build lets every kept page go', async () => {
-    await mount()
+  it('releases a kept page after two seconds of idle', async () => {
     const kept = keepPage()
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(kept.release).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(kept.release).toHaveBeenCalledWith(kept.el)
+    expect(kept.el.isConnected).toBe(false)
+  })
+
+  it('a new build lets every kept page go before its idle expiry', async () => {
+    await mount()
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(MOUNT_BUILD_POLL_MS)
+      await vi.advanceTimersByTimeAsync(MOUNT_BUILD_POLL_MS - 1)
     })
+    const kept = keepPage()
     expect(kept.release).not.toHaveBeenCalled()
     buildId = 'b2'
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(MOUNT_BUILD_POLL_MS)
+      await vi.advanceTimersByTimeAsync(1)
     })
     expect(kept.release).toHaveBeenCalledWith(kept.el)
     expect(kept.el.isConnected).toBe(false)
