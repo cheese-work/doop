@@ -64,8 +64,8 @@ jobs:
           mkdir -p "$compose_project"
           cp -R "$fixture_dir"/src "$fixture_dir"/*.gradle.kts "$compose_project/"
           "$RUNNER_TEMP/gradle-9.7.0/bin/gradle" -p "$compose_project" --no-daemon \
-            -Pkotlin.compiler.execution.strategy=in-process :wasmJsBrowserDevelopmentExecutableDistribution \
-            -x kotlinWasmStoreYarnLock
+            -Dorg.gradle.jvmargs=-Xmx2g -Pkotlin.compiler.execution.strategy=in-process \
+            :wasmJsBrowserDevelopmentExecutableDistribution -x kotlinWasmStoreYarnLock
           mkdir -p "$fixture_dir/build/dist/wasmJs"
           cp -R "$compose_project/build/dist/wasmJs/developmentExecutable" "$fixture_dir/build/dist/wasmJs/"
       - name: Open the sample canvases in Safari
