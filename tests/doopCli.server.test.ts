@@ -231,6 +231,42 @@ describe('the doop CLI', () => {
     expect(data.frames.map(({ name }) => name).sort()).toEqual(names.sort())
   }, 90_000)
 
+  it('keeps complete prototype reads working for the installed CLI', async () => {
+    const created = await owner.post('/api/canvases', { name: 'Large CLI prototype' })
+    expect(created.ok).toBe(true)
+    const { id } = (await created.json()) as { id: string }
+    const interactions = 400
+    const html = `<button data-doop-on="click" data-doop-action="back">${'描'.repeat(40)}</button>`.repeat(interactions)
+    const frame = await owner.post(`/api/canvases/${id}/frames`, { name: 'Large flow', html })
+    expect(frame.ok).toBe(true)
+
+    const args = { canvas_id: id, agent_name: 'CLI regression' }
+    const mcp = await fetch(`${server.base}/mcp`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/event-stream',
+        Authorization: `Bearer ${secret}`,
+        'MCP-Protocol-Version': '2025-06-18',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'get_prototype', arguments: args },
+      }),
+    })
+    expect(mcp.ok).toBe(true)
+    const { result } = (await mcp.json()) as { result: { isError?: boolean; content: { text: string }[] } }
+    expect(result.isError).toBe(true)
+    expect(result.content[0]?.text).toContain('offset=0')
+
+    const cli = await doop(['call', 'get_prototype', `canvas_id=${id}`, '--json'], work, { DOOP_API_KEY: secret })
+    expect(cli, cli.stderr).toMatchObject({ code: 0 })
+    const answer = JSON.parse(cli.stdout) as { data: { result: { interactions: unknown[] } } }
+    expect(answer.data.result.interactions).toHaveLength(interactions)
+  })
+
   it('pushes a new file as a frame', async () => {
     mkdirSync(join(work, 'designs'))
     const file = join(work, 'designs/hero.html')

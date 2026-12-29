@@ -1,4 +1,5 @@
 import { canvasLink } from './links.ts'
+import { MAX_CANVAS_OVERVIEW_BYTES } from './canvasOverview.ts'
 import * as actions from './actions.ts'
 import { NO_OPEN_PAGE } from './store.ts'
 import { PageFinishedError } from './pageState.ts'
@@ -25,9 +26,9 @@ export function prototypeUrl(canvasId: string): string {
 }
 
 /** Each page's flow start and every interaction, flagging targets that are not on the canvas. */
-export function prototypeReport(canvas: Canvas) {
+export function prototypeReport(canvas: Canvas, offset?: number) {
   const names = new Map(canvas.frames.map((f) => [f.id, f.name]))
-  return {
+  const report = {
     prototype_url: prototypeUrl(canvas.id),
     pages: canvasPages(canvas).map((page) => {
       const start = flowStartFrame(canvas, page.id)
@@ -52,6 +53,28 @@ export function prototypeReport(canvas: Canvas) {
       ...(link.problem ? { problem: link.problem } : {}),
     })),
   }
+  if (offset === undefined) return { ok: true as const, data: report }
+
+  const { interactions, ...summary } = report
+  const batch: typeof interactions = []
+  let bytes = Buffer.byteLength(JSON.stringify({ ...summary, interactions: batch, nextOffset: interactions.length }))
+  for (const interaction of interactions.slice(offset)) {
+    bytes += Buffer.byteLength(JSON.stringify(interaction)) + 1
+    if (bytes > MAX_CANVAS_OVERVIEW_BYTES) break
+    batch.push(interaction)
+  }
+  const nextOffset = offset + batch.length
+  const data = JSON.stringify({
+    ...summary,
+    interactions: batch,
+    ...(nextOffset < interactions.length ? { nextOffset } : {}),
+  })
+  if (Buffer.byteLength(data) > MAX_CANVAS_OVERVIEW_BYTES || (!batch.length && offset < interactions.length))
+    return {
+      ok: false as const,
+      error: 'A prototype batch exceeds 64 KiB. Use get_canvas for page details or get_frame to inspect the wiring.',
+    }
+  return { ok: true as const, data }
 }
 
 export type FlowStartResult = { ok: true; pages: CanvasPageInfo[] } | { ok: false; error: string }
