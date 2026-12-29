@@ -11,6 +11,7 @@ import sharp from 'sharp'
 import { mountMarkerHtml } from '../shared/mountApps.ts'
 
 const nativeSafari = !process.env.DOOP_SMOKE_BROWSER
+const simulator = process.env.DOOP_SMOKE_SIMULATOR
 const email = 'safari-smoke@example.test'
 const password = 'local-safari-smoke-only'
 const fixture = await readFile(new URL('./fixtures/neutralMountPage.html', import.meta.url))
@@ -27,12 +28,12 @@ async function until(description, check, timeout = 15_000) {
 
 async function safari() {
   const driverAddress = 'http://localhost:4444'
-  async function command(path, body, method = body ? 'POST' : 'GET') {
+  async function command(path, body, method = body ? 'POST' : 'GET', timeout = 25_000) {
     const response = await fetch(driverAddress + path, {
       method,
       headers: { 'Content-Type': 'application/json' },
       ...(body ? { body: JSON.stringify(body) } : {}),
-      signal: AbortSignal.timeout(25_000),
+      signal: AbortSignal.timeout(timeout),
     })
     const { value } = await response.json()
     if (!response.ok) throw new Error(`${path}: ${value.message}`)
@@ -44,11 +45,16 @@ async function safari() {
       () => false,
     ),
   )
-  const { sessionId, capabilities } = await command('/session', {
-    capabilities: { alwaysMatch: { browserName: 'safari' } },
-  })
+  const platform = simulator ? { platformName: 'ios', 'safari:useSimulator': true, 'safari:deviceUDID': simulator } : {}
+  const { sessionId, capabilities } = await command(
+    '/session',
+    { capabilities: { alwaysMatch: { browserName: 'safari', ...platform } } },
+    'POST',
+    simulator ? 120_000 : 25_000,
+  )
   assert.equal(capabilities.browserName.toLowerCase(), 'safari')
-  console.log(`SafariDriver browser: ${capabilities.browserVersion}`)
+  if (simulator) assert.equal(capabilities.platformName.toLowerCase(), 'ios')
+  console.log(`SafariDriver browser: ${capabilities.browserVersion} (${capabilities.platformName})`)
   const session = (path, body, method) => command('/session/' + sessionId + path, body, method)
   const elementKey = 'element-6066-11e4-a52e-4f735466cecf'
   async function element(selector) {
@@ -163,21 +169,24 @@ try {
     .join('; ')
   assert(cookie, 'Sign-up must set a session cookie')
   const { id } = await (await api(base, '/api/canvases', { name: 'Safari smoke' }, cookie)).json()
-  const { id: frameId } = await (
-    await api(
+  const frameIds = []
+  const frameCount = simulator ? 8 : 1
+  for (let index = 0; index < frameCount; index++) {
+    const response = await api(
       base,
       `/api/canvases/${id}/frames`,
       {
-        name: 'Sample mount',
-        x: 0,
-        y: 0,
+        name: `Sample mount ${index + 1}`,
+        x: (index % 4) * 420,
+        y: Math.floor(index / 4) * 320,
         width: 400,
         height: 300,
-        html: mountMarkerHtml('/api/mounts/apps/safari-smoke/main/?screen=Home&sized'),
+        html: mountMarkerHtml(`/api/mounts/apps/safari-smoke/main/?screen=Home&sized${simulator ? '&boot=100' : ''}`),
       },
       cookie,
     )
-  ).json()
+    frameIds.push((await response.json()).id)
+  }
 
   browser = nativeSafari ? await safari() : await playwright()
   await browser.open(`${base}/c/${id}`)
@@ -203,189 +212,196 @@ try {
   )
   console.log('PASS: email sign-in and private canvas open')
 
-  await browser.click('[data-frame-title]')
-  const iframe = `iframe[data-mount-frame="${frameId}"]`
-  const point = await until('mount paint and visible pointer region', () =>
-    browser.read((selector) => {
-      const frame = document.querySelector(selector)
-      const title = frame?.contentDocument?.querySelector('#title')
-      if (!title || !frame.contentWindow.booted || title.textContent !== 'Hello mount') return false
-      const rect = frame.getBoundingClientRect()
-      const x = Math.round(rect.left + (60 * rect.width) / frame.offsetWidth)
-      const y = Math.round(rect.top + (45 * rect.height) / frame.offsetHeight)
-      return document.elementFromPoint(x, y) && { x, y }
-    }, iframe),
-  )
-  await browser.read((selector) => {
-    const source = document.querySelector(selector).contentWindow
-    window.addEventListener('message', (event) => {
-      if (
-        event.source === source &&
-        event.data?.protocol === 'doop-mount/v1' &&
-        event.data.type === 'mount:selection' &&
-        event.data.nodeId === 'title'
-      ) {
-        window.safariSmokeSelected = true
-      }
+  if (simulator) {
+    await browser.click('button[aria-label="Zoom level"]')
+    await until('Zoom to fit', () =>
+      browser.read(() => {
+        const items = [...document.querySelectorAll('[role="menuitem"]')]
+        const fit = items.find((item) => item.textContent.includes('Zoom to fit'))
+        if (!fit) return false
+        fit.dataset.safariSmokeFit = ''
+        return true
+      }),
+    )
+    await browser.click('[data-safari-smoke-fit]')
+    await until('eight mounted frames in view', () =>
+      browser.read(() => document.querySelectorAll('[data-frame-title]').length === 8),
+    )
+    await browser.read(() => {
+      window.safariSmokeDocument = true
     })
-  }, iframe)
-  await browser.pointerClick(point.x, point.y)
-  await until('mount reports clicked node', () => browser.read(() => window.safariSmokeSelected))
-  console.log('PASS: mount fixture paints and responds to a click')
-
-  // Match the export buttons by label, then let the driver click the element.
-  // The dialog animates and its footer can scroll on a short Safari window.
-  async function clickButton(label, selector) {
-    await until(label, () =>
-      browser.read(
-        (label, selector) => {
-          const button = [...document.querySelectorAll(selector)].find(
-            (candidate) => candidate.textContent.trim() === label && !candidate.disabled && candidate.offsetWidth > 0,
-          )
-          const dialog = button?.closest('[role="dialog"]')
-          if (!button || dialog?.getAnimations().some(({ playState }) => playState === 'running')) return false
-          button.dataset.safariSmokeClick = ''
-          return true
-        },
-        label,
-        selector,
-      ),
+    let maxLive = 0
+    let maxPainted = 0
+    for (let second = 0; second <= 20; second++) {
+      const sample = await browser.read(() => {
+        const mounts = [...document.querySelectorAll('iframe[data-mount-frame]')]
+        return {
+          sameDocument: window.safariSmokeDocument,
+          frames: document.querySelectorAll('[data-frame-title]').length,
+          live: mounts.length,
+          painted: mounts.filter((frame) => frame.contentWindow?.booted).length,
+        }
+      })
+      assert(sample.sameDocument && sample.frames === 8, 'Canvas reloaded or lost a frame')
+      maxLive = Math.max(maxLive, sample.live)
+      maxPainted = Math.max(maxPainted, sample.painted)
+      if (second < 20) await delay(1_000)
+    }
+    assert(maxPainted > 0, 'None of the eight mount fixtures painted')
+    console.log(
+      `PASS: eight mount fixtures for 20 seconds on iOS Simulator (max live ${maxLive}, painted ${maxPainted})`,
     )
-    await browser.click('[data-safari-smoke-click]')
-    await browser.read(() =>
-      document.querySelector('[data-safari-smoke-click]')?.removeAttribute('data-safari-smoke-click'),
-    )
+  } else {
+    await browser.click('[data-frame-title]')
+    await checkMountExport()
   }
 
-  // Observe the actual download anchor and retain transient notices until the
-  // assertion completes. The blob URL remains valid after the anchor goes away.
-  await browser.read((selector) => {
-    const mount = document.querySelector(selector).contentWindow
-    const trace = { requests: [], replies: [], errors: [], notices: [] }
-    window.safariSmokeExport = trace
-    mount.addEventListener('message', ({ data }) => {
-      if (data?.protocol !== 'doop-mount/v1' || data.type !== 'host:captureSnapshot') return
-      trace.requests.push({ id: data.reqId, scale: data.scale, width: mount.innerWidth, height: mount.innerHeight })
-    })
-    mount.addEventListener('error', (event) => trace.errors.push(event.message))
-    window.addEventListener('message', ({ source, data }) => {
-      if (source !== mount || data?.protocol !== 'doop-mount/v1') return
-      if (data.type === 'mount:snapshot' || data.type === 'mount:snapshotError') {
-        trace.replies.push({
-          id: data.reqId,
-          type: data.type,
-          width: data.width,
-          height: data.height,
-          size: data.png?.length,
-          message: data.message,
-        })
-      }
-    })
-    new MutationObserver((records) => {
-      const notice = document.querySelector('[data-slot="toast"]')?.textContent?.trim()
-      if (notice && trace.notices.at(-1) !== notice) trace.notices.push(notice)
-      for (const { addedNodes } of records) {
-        for (const node of addedNodes) {
-          if (node.nodeName === 'A' && node.download && node.href.startsWith('blob:')) {
-            document.documentElement.dataset.safariSmokeDownload = node.href
-          }
-        }
-      }
-    }).observe(document.body, { childList: true, characterData: true, subtree: true })
-  }, iframe)
-  const dialog = '[role="dialog"][data-state="open"]:not([inert])'
-  await clickButton('Export', 'button')
-  await clickButton('Download PNG', `${dialog} button`)
-  await until('export dialog to close after submitting the PNG', () =>
-    browser.read((selector) => !document.querySelector(selector), dialog),
-  )
-  let download
-  try {
-    download = await until(
-      'downloaded PNG URL',
-      async () => {
-        const { url, failure } = await browser.read(() => ({
-          url: document.documentElement.dataset.safariSmokeDownload,
-          failure: window.safariSmokeExport.notices.find((notice) => notice.startsWith('Couldn’t export')),
-        }))
-        assert(!failure, failure)
-        return url
-      },
-      80_000,
-    )
-  } catch (error) {
-    const trace = await browser.read(
-      (selector) => ({
-        ...window.safariSmokeExport,
-        visibility: document.visibilityState,
-        liveFrame: Boolean(document.querySelector(selector)),
-        wireLog: document.querySelector(selector)?.contentWindow?.wireLog,
-      }),
-      iframe,
+  async function checkMountExport() {
+    const iframe = `iframe[data-mount-frame="${frameIds[0]}"]`
+    const point = await until('mount paint and visible pointer region', () =>
+      browser.read((selector) => {
+        const frame = document.querySelector(selector)
+        const title = frame?.contentDocument?.querySelector('#title')
+        if (!title || !frame.contentWindow.booted || title.textContent !== 'Hello mount') return false
+        const rect = frame.getBoundingClientRect()
+        const x = Math.round(rect.left + (60 * rect.width) / frame.offsetWidth)
+        const y = Math.round(rect.top + (45 * rect.height) / frame.offsetHeight)
+        return document.elementFromPoint(x, y) && { x, y }
+      }, iframe),
     )
     await browser.read((selector) => {
-      const mount = document.querySelector(selector)?.contentDocument
-      window.safariSmokeEncoders = []
-      for (const [scope, doc] of [
-        ['host', document],
-        ['mount', mount],
-      ]) {
-        if (!doc) continue
-        for (const willReadFrequently of [false, true]) {
-          const canvas = doc.createElement('canvas')
-          canvas.width = 32
-          canvas.height = 24
-          const sample = { scope, willReadFrequently }
-          window.safariSmokeEncoders.push(sample)
-          try {
-            const ctx = canvas.getContext('2d', { willReadFrequently })
-            ctx.fillStyle = '#ff2222'
-            ctx.fillRect(0, 0, 16, canvas.height)
-            const url = canvas.toDataURL('image/png')
-            sample.dataUrl = { prefix: url.split(',')[0], length: url.length }
-            sample.pixel = Array.from(ctx.getImageData(0, 0, 1, 1).data)
-            canvas.toBlob((blob) => {
-              sample.blobSize = blob?.size ?? 0
-            }, 'image/png')
-          } catch (error) {
-            sample.error = String(error)
+      const source = document.querySelector(selector).contentWindow
+      window.addEventListener('message', (event) => {
+        if (
+          event.source === source &&
+          event.data?.protocol === 'doop-mount/v1' &&
+          event.data.type === 'mount:selection' &&
+          event.data.nodeId === 'title'
+        ) {
+          window.safariSmokeSelected = true
+        }
+      })
+    }, iframe)
+    await browser.pointerClick(point.x, point.y)
+    await until('mount reports clicked node', () => browser.read(() => window.safariSmokeSelected))
+    console.log('PASS: mount fixture paints and responds to a click')
+
+    // Match the export buttons by label, then let the driver click the element.
+    // The dialog animates and its footer can scroll on a short Safari window.
+    async function clickButton(label, selector) {
+      await until(label, () =>
+        browser.read(
+          (label, selector) => {
+            const button = [...document.querySelectorAll(selector)].find(
+              (candidate) => candidate.textContent.trim() === label && !candidate.disabled && candidate.offsetWidth > 0,
+            )
+            const dialog = button?.closest('[role="dialog"]')
+            if (!button || dialog?.getAnimations().some(({ playState }) => playState === 'running')) return false
+            button.dataset.safariSmokeClick = ''
+            return true
+          },
+          label,
+          selector,
+        ),
+      )
+      await browser.click('[data-safari-smoke-click]')
+      await browser.read(() =>
+        document.querySelector('[data-safari-smoke-click]')?.removeAttribute('data-safari-smoke-click'),
+      )
+    }
+
+    // Observe the actual download anchor and retain transient notices until the
+    // assertion completes. The blob URL remains valid after the anchor goes away.
+    await browser.read((selector) => {
+      const mount = document.querySelector(selector).contentWindow
+      const trace = { requests: [], replies: [], errors: [], notices: [] }
+      window.safariSmokeExport = trace
+      mount.addEventListener('message', ({ data }) => {
+        if (data?.protocol !== 'doop-mount/v1' || data.type !== 'host:captureSnapshot') return
+        trace.requests.push({ id: data.reqId, scale: data.scale, width: mount.innerWidth, height: mount.innerHeight })
+      })
+      mount.addEventListener('error', (event) => trace.errors.push(event.message))
+      window.addEventListener('message', ({ source, data }) => {
+        if (source !== mount || data?.protocol !== 'doop-mount/v1') return
+        if (data.type === 'mount:snapshot' || data.type === 'mount:snapshotError') {
+          trace.replies.push({
+            id: data.reqId,
+            type: data.type,
+            width: data.width,
+            height: data.height,
+            size: data.png?.length,
+            message: data.message,
+          })
+        }
+      })
+      new MutationObserver((records) => {
+        const notice = document.querySelector('[data-slot="toast"]')?.textContent?.trim()
+        if (notice && trace.notices.at(-1) !== notice) trace.notices.push(notice)
+        for (const { addedNodes } of records) {
+          for (const node of addedNodes) {
+            if (node.nodeName === 'A' && node.download && node.href.startsWith('blob:')) {
+              document.documentElement.dataset.safariSmokeDownload = node.href
+            }
           }
         }
-      }
+      }).observe(document.body, { childList: true, characterData: true, subtree: true })
     }, iframe)
-    const encoders = await until(
-      'canvas encoder probes',
-      async () => {
-        const samples = await browser.read(() => window.safariSmokeEncoders)
-        return samples.every((sample) => sample.error || sample.blobSize !== undefined) && samples
-      },
-      5_000,
-    ).catch(() => browser.read(() => window.safariSmokeEncoders))
-    throw new Error(`${error.message}; mount export trace: ${JSON.stringify({ ...trace, encoders })}`, { cause: error })
+    const dialog = '[role="dialog"][data-state="open"]:not([inert])'
+    await clickButton('Export', 'button')
+    await clickButton('Download PNG', `${dialog} button`)
+    await until('export dialog to close after submitting the PNG', () =>
+      browser.read((selector) => !document.querySelector(selector), dialog),
+    )
+    let download
+    try {
+      download = await until(
+        'downloaded PNG URL',
+        async () => {
+          const { url, failure } = await browser.read(() => ({
+            url: document.documentElement.dataset.safariSmokeDownload,
+            failure: window.safariSmokeExport.notices.find((notice) => notice.startsWith('Couldn’t export')),
+          }))
+          assert(!failure, failure)
+          return url
+        },
+        80_000,
+      )
+    } catch (error) {
+      const trace = await browser.read(
+        (selector) => ({
+          ...window.safariSmokeExport,
+          visibility: document.visibilityState,
+          liveFrame: Boolean(document.querySelector(selector)),
+          wireLog: document.querySelector(selector)?.contentWindow?.wireLog,
+        }),
+        iframe,
+      )
+      throw new Error(`${error.message}; mount export trace: ${JSON.stringify(trace)}`, { cause: error })
+    }
+    await browser.read((download) => {
+      fetch(download)
+        .then((response) => response.arrayBuffer())
+        .then((bytes) => {
+          window.safariSmokeBytes = Array.from(new Uint8Array(bytes))
+        })
+        .catch((error) => {
+          window.safariSmokeReadError = String(error)
+        })
+    }, download)
+    const bytes = await until('downloaded PNG bytes', async () => {
+      const result = await browser.read(() => [window.safariSmokeBytes, window.safariSmokeReadError])
+      assert(!result[1], result[1])
+      return result[0]
+    })
+    const png = Buffer.from(bytes)
+    assert.equal(png.subarray(1, 4).toString(), 'PNG')
+    const { channels } = await sharp(png).stats()
+    assert(
+      channels.some(({ min, max }) => min !== max),
+      'Exported PNG is blank',
+    )
+    console.log('PASS: export generates a nonblank PNG')
   }
-  await browser.read((download) => {
-    fetch(download)
-      .then((response) => response.arrayBuffer())
-      .then((bytes) => {
-        window.safariSmokeBytes = Array.from(new Uint8Array(bytes))
-      })
-      .catch((error) => {
-        window.safariSmokeReadError = String(error)
-      })
-  }, download)
-  const bytes = await until('downloaded PNG bytes', async () => {
-    const result = await browser.read(() => [window.safariSmokeBytes, window.safariSmokeReadError])
-    assert(!result[1], result[1])
-    return result[0]
-  })
-  const png = Buffer.from(bytes)
-  assert.equal(png.subarray(1, 4).toString(), 'PNG')
-  const { channels } = await sharp(png).stats()
-  assert(
-    channels.some(({ min, max }) => min !== max),
-    'Exported PNG is blank',
-  )
-  console.log('PASS: export generates a nonblank PNG')
 } finally {
   try {
     await browser?.close()

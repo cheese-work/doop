@@ -47,3 +47,13 @@ jobs:
           safari_driver=$!
           trap 'kill "$safari_driver" 2>/dev/null || true' EXIT
           node tests/safari-smoke.mjs
+          status=0
+          for device in iPhone iPad; do
+            udid=$(xcrun simctl list devices available --json | jq -r --arg device "$device" '
+              [.devices | to_entries | reverse[] | select(.key | contains("SimRuntime.iOS-")) |
+                .value[] | select(.name | startswith($device)) | .udid][0] // empty')
+            test -n "$udid"
+            echo "Testing $device Simulator ($udid)"
+            DOOP_SMOKE_SIMULATOR="$udid" node tests/safari-smoke.mjs || status=$?
+          done
+          exit "$status"
