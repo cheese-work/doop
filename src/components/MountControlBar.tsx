@@ -9,6 +9,7 @@ import { MOUNT_WIDTH_PRESETS, breakpointFor, presetForWidth, type MountWidthPres
 import { setMountEnv, setMountPlayback } from '../lib/neutralMountBridge'
 import { canEditOpenCanvas, useStore } from '../lib/store'
 import { cn } from '@/lib/utils'
+import { useT } from '@/lib/i18n'
 import { Button } from './ui/button'
 
 const FONT_SCALES = [1, 1.25, 1.5] as const
@@ -153,7 +154,16 @@ function slideFrames(moves: { id: string; from: number; to: number }[]) {
  *  3. playback and actions: play/pause, speed popover, Copy PNG, Reset
  * The environment and playback controls appear only when `mount:ready.capabilities` advertises them.
  */
-export function MountControlBar({ frameId }: { frameId: string }) {
+export function MountControlBar({
+  frameId,
+  comparing,
+  onCompare,
+}: {
+  frameId: string
+  comparing?: boolean
+  onCompare?: () => void
+}) {
+  const t = useT()
   const st = useStore((s) => s.mountFrames[frameId])
   const frame = useStore((s) => s.canvas?.frames.find((f) => f.id === frameId) ?? null)
   const readOnly = useStore((s) => !canEditOpenCanvas(s))
@@ -415,6 +425,17 @@ export function MountControlBar({ frameId }: { frameId: string }) {
           />
         </svg>
       </Button>
+      {onCompare && (
+        <Button
+          variant="bare"
+          size="inline"
+          className={comparing ? 'h-5 rounded-pill bg-brand px-1.5 py-0 text-micro text-white' : pill(false)}
+          aria-pressed={comparing}
+          onClick={onCompare}
+        >
+          {t('stage.compare')}
+        </Button>
+      )}
       {hasPlayback && (
         <Button
           variant="bare"

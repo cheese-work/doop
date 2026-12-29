@@ -15,7 +15,8 @@ import {
   mountRevOf,
 } from '../lib/mountKeepAlive'
 import { dropParkedMountPages } from '../lib/mountPagePool'
-import { loadMountServerSnapshot, parseStaticMountTarget, staticBackdropUrlFor } from './NeutralMountFrame'
+import { loadMountServerSnapshot, staticBackdropUrlFor } from './NeutralMountFrame'
+import { parseStaticMountTarget } from '../../shared/mountApps'
 import { mountMetaUrl } from '../lib/mountBuild'
 
 /** A camera change this soon after the last one is the same gesture still going (RC-290). */
