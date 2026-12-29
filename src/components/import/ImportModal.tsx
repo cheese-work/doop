@@ -46,11 +46,10 @@ export function ImportModal({
   /** open straight on this source's screen (Home's picker already chose) */
   initialSource?: string | null
   onClose: () => void
-  onDone: (frameIds: string[], failedCount: number) => void
+  onDone: (frameIds: string[], failedCount: number, keepOpen?: boolean) => void
   /** an integration's import runs on as a task: frames land while the canvas is open */
   onImporting: (frameCount: number) => void
-  /** a repo import queues cards on the board instead of landing frames */
-  onQueued: (cardCount: number, runner: GithubImportRunner) => void
+  onQueued: (cardCount: number, runner: GithubImportRunner, frameIds: string[], failedCount: number) => void
   /** open Connect AI over the import, for a repo import's own agent */
   onConnectAgent: () => void
 }) {
@@ -160,8 +159,7 @@ export function ImportModal({
 
   function openRepoReview(connection: GithubConnectionInfo, manifest: RepoManifest) {
     setRepoReview({ connection, manifest })
-    /* the design system is the default import; components and pages are
-       one click away, never silently pre-committed */
+    setExtractSystem(!(manifest.needsAgent && manifest.screens.some((screen) => screen.source === 'static')))
     setRepoSelected(new Set())
     setShowPages(false)
     setError(null)
@@ -190,46 +188,57 @@ export function ImportModal({
     try {
       const result = await api.importGithubScreens(canvasId, repoReview.connection.id, screens, extractSystem)
       const runner = result.runner ?? { kind: 'doop' as const }
-      if (runner.kind === 'agent') {
+      const frames = result.frames ?? []
+      const failures = result.failures ?? []
+      const failedCount = failures.length + result.rejected.length
+      const queued = result.cards.length || result.handedOver || 0
+      if (frames.length || queued || runner.kind === 'agent') {
         posthog.capture('github_screens_imported', {
           requested_count: screens.length,
-          queued_count: result.cards.length,
+          imported_count: frames.length,
+          queued_count: queued,
           rejected_count: result.rejected.length,
-          runner: 'agent',
+          runner: result.runner?.kind,
         })
-        /* cards already waiting for it keep their place: show those */
-        const waiting = result.cards.length
-          ? result.cards
-          : useStore
-              .getState()
-              .tasks.filter(
-                (task) =>
-                  task.payload?.outside &&
-                  task.payload.connectionId === repoReview.connection.id &&
-                  !task.endedAt &&
-                  !task.failedAt,
-              )
-              .map((task) => task.id)
-        setRepoGuide({ stage: 'agent', cardIds: waiting, client: runner.client })
+      }
+      if (result.needsAgent || runner.kind === 'agent') {
+        if (frames.length || failures.length) onDone(frames, failedCount, true)
+        if (result.needsAgent) {
+          setRepoGuide({ stage: 'connect' })
+        } else if (runner.kind === 'agent') {
+          /* cards already waiting for it keep their place: show those */
+          const waiting = result.cards.length
+            ? result.cards
+            : useStore
+                .getState()
+                .tasks.filter(
+                  (task) =>
+                    task.payload?.outside &&
+                    task.payload.connectionId === repoReview.connection.id &&
+                    !task.endedAt &&
+                    !task.failedAt,
+                )
+                .map((task) => task.id)
+          setRepoGuide({ stage: 'agent', cardIds: waiting, client: runner.client })
+        }
         setBusy(null)
         return
       }
-      if (!result.cards.length && result.handedOver) {
-        onQueued(result.handedOver, runner)
+      if (queued) {
+        onQueued(queued, runner, frames, failedCount)
         return
       }
-      if (!result.cards.length) {
-        setError(result.rejected.length ? t('canvas.errScreensGone') : t('canvas.errAlreadyOnBoard'))
-        setBusy(null)
+      if (frames.length) {
+        onDone(frames, failedCount)
         return
       }
-      posthog.capture('github_screens_imported', {
-        requested_count: screens.length,
-        queued_count: result.cards.length,
-        rejected_count: result.rejected.length,
-        runner: runner.kind,
-      })
-      onQueued(result.cards.length, runner)
+      const failure = failures[0]
+      setError(
+        failure
+          ? t('canvas.errNoPagesReason', { reason: failure.error })
+          : t(result.rejected.length ? 'canvas.errScreensGone' : 'canvas.errAlreadyOnBoard'),
+      )
+      setBusy(null)
     } catch (e) {
       if (isResidentLimit(e)) {
         /* nobody can build it yet: ask who should, without losing the pick */
@@ -261,11 +270,9 @@ export function ImportModal({
     .sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind])
   /* the import button names what goes: "Import design system + 3 components" */
   const repoCount = repoSelected.size
-  const pickedOnlyComponents =
-    repoCount === 1 ||
-    visibleScreens
-      .filter((s) => repoSelected.has(screenKey(s)))
-      .every((s) => s.kind === 'component' || s.kind === 'story')
+  const pickedOnlyComponents = visibleScreens
+    .filter((s) => repoSelected.has(screenKey(s)))
+    .every((s) => s.kind === 'component' || s.kind === 'story')
   const repoImportItems = [
     extractSystem ? t('canvas.repoPieceSystem') : '',
     repoCount
