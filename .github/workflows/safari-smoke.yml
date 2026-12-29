@@ -5,7 +5,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/safari-smoke.yml'
-      - 'tests/safari-smoke.mjs'
+      - 'tests/safari-*.mjs'
       - 'tests/fixtures/neutralMountPage.html'
       - 'tests/fixtures/safariCompose/**'
       - 'src/pages/CanvasPage.tsx'
@@ -23,7 +23,11 @@ on:
       - 'src/lib/layoutZoom.ts'
       - 'src/lib/frameCulling.ts'
       - 'src/lib/imageEncode.ts'
-      - 'src/hooks/**/*CulledFrames*'
+      - 'src/components/useCulledFrames.ts'
+      - 'src/lib/gesture.ts'
+      - 'src/lib/zoomAnchor.ts'
+      - 'src/lib/frameBridge.ts'
+      - 'src/lib/frameRuntime.ts'
       - 'src/styles.css'
       - 'server/**/*mount*'
       - 'shared/**/*mount*'

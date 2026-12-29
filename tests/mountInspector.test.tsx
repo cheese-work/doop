@@ -139,50 +139,63 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     expect(container.querySelector<HTMLInputElement>('[data-testid="mount-prop-padding"]')?.disabled).toBe(true)
   })
 
-  it('keeps typing when a mount acknowledgement arrives before the updated tree', () => {
-    act(() =>
-      root.render(
-        <TooltipProvider>
-          <TestInspector />
-        </TooltipProvider>,
-      ),
-    )
-    const input = container.querySelector<HTMLInputElement>('[data-testid="mount-prop-text"]')!
-    act(() => {
-      input.focus()
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Edite')
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    const sent = post.mock.calls.filter(([message]) => message.type === 'host:setProp').at(-1)?.[0]
-    expect(sent).toMatchObject({ nodeId: 'title', key: 'text', value: 'Edite' })
-
-    const publishTree = (revision: number, value: string) => {
-      const node = makeNode()
-      node.props.text!.value = value
-      applyMountMessage('f1', { type: 'mount:tree', revision, nodes: [node] })
-    }
-    act(() => {
-      publishTree(2, 'Edit')
-      applyMountMessage('f1', {
-        type: 'mount:propApplied',
-        reqId: sent.reqId,
-        nodeId: 'title',
-        key: 'text',
-        value: 'Edite',
-        elapsedMs: 0,
+  it.each([true, false])(
+    'keeps typing through an early acknowledgement and shows peer edits (local tree: %s)',
+    (echo) => {
+      act(() =>
+        root.render(
+          <TooltipProvider>
+            <TestInspector />
+          </TooltipProvider>,
+        ),
+      )
+      const input = container.querySelector<HTMLInputElement>('[data-testid="mount-prop-text"]')!
+      act(() => {
+        input.focus()
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Edite')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
       })
-    })
+      const sent = post.mock.calls.filter(([message]) => message.type === 'host:setProp').at(-1)?.[0]
+      expect(sent).toMatchObject({ nodeId: 'title', key: 'text', value: 'Edite' })
 
-    expect(useMountDrafts.getState().drafts[mountDraftKey('f1', 'title', 'text')]).toBeUndefined()
-    expect(input.value).toBe('Edite')
+      const publishTree = (revision: number, value: string) => {
+        const node = makeNode()
+        node.props.text!.value = value
+        applyMountMessage('f1', { type: 'mount:tree', revision, nodes: [node] })
+      }
+      act(() => {
+        publishTree(2, 'Edit')
+        applyMountMessage('f1', {
+          type: 'mount:propApplied',
+          reqId: sent.reqId,
+          nodeId: 'title',
+          key: 'text',
+          value: 'Edite',
+          elapsedMs: 0,
+        })
+      })
 
-    act(() => {
-      publishTree(3, 'Edite')
-      input.blur()
-      publishTree(4, 'Outside edit')
-    })
-    expect(input.value).toBe('Outside edit')
-  })
+      expect(useMountDrafts.getState().drafts[mountDraftKey('f1', 'title', 'text')]).toBeUndefined()
+      expect(input.value).toBe('Edite')
+
+      if (echo) {
+        act(() => publishTree(3, 'Edite'))
+        expect(input.value).toBe('Edite')
+      }
+
+      act(() => publishTree(4, 'Outside edit'))
+      expect(document.activeElement).toBe(input)
+      expect(input.value).toBe('Outside edit')
+
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, input.value + '!')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      expect(post.mock.calls.filter(([message]) => message.type === 'host:setProp').at(-1)?.[0]).toMatchObject({
+        value: 'Outside edit!',
+      })
+    },
+  )
 
   it('switches between Design and Code tabs, preserves unsent source draft, and shows unsaved dot on Code tab', async () => {
     await act(async () => {

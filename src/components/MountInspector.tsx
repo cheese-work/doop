@@ -327,10 +327,19 @@ function PropControl({
   onDraft: (value: string | undefined) => void
   onCommit: (value: string | number) => void
 }) {
-  const shown = draft ?? String(prop.value)
-  // An acknowledgement can clear the stored draft before the mount's tree
-  // reflects it. Keep the focused text field and its caret on the user's input.
-  const [editingText, setEditingText] = useState<string>()
+  const value = String(prop.value)
+  const shown = draft ?? value
+  // An acknowledgement can clear the draft while the tree still has an older value.
+  // Keep the typed text for that gap, then let the tree drive the focused field again.
+  const [editingText, setEditingText] = useState<{ text: string; treeAtAcknowledgement?: string }>()
+  if (editingText) {
+    const { text, treeAtAcknowledgement } = editingText
+    if (value === text || (treeAtAcknowledgement !== undefined && value !== treeAtAcknowledgement)) {
+      setEditingText(undefined)
+    } else if (draft === undefined && treeAtAcknowledgement === undefined) {
+      setEditingText({ text, treeAtAcknowledgement: value })
+    }
+  }
   /* Esc is the explicit discard: the field goes back to the mount's value */
   const discardOnEscape = (e: { key: string; stopPropagation: () => void }) => {
     if (e.key === 'Escape') {
@@ -464,10 +473,10 @@ function PropControl({
       data-testid={testid}
       className={field}
       disabled={disabled}
-      value={editingText ?? shown}
+      value={editingText?.text ?? shown}
       onChange={(e) => {
         const text = e.target.value
-        setEditingText(text)
+        setEditingText({ text })
         onDraft(text)
         onCommit(text)
       }}

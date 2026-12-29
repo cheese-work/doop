@@ -5,11 +5,11 @@ import { mkdtemp, readFile, rm, symlink } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { extname, join, resolve } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
-import { chromium, webkit } from 'playwright-core'
 import JSZip from 'jszip'
 import sharp from 'sharp'
 import { mountMarkerHtml } from '../shared/mountApps.ts'
+import { checkComposePaint } from './safari-smoke-compose.mjs'
+import { playwright, safari, until } from './safari-smoke-driver.mjs'
 
 const nativeSafari = !process.env.DOOP_SMOKE_BROWSER
 const email = 'safari-smoke@example.test'
@@ -17,111 +17,6 @@ const password = 'local-safari-smoke-only'
 const fixture = await readFile(new URL('./fixtures/neutralMountPage.html', import.meta.url))
 const composeDist = resolve('tests/fixtures/safariCompose/build/dist/wasmJs/developmentExecutable')
 const composeAssets = new Map()
-
-async function until(description, check, timeout = 15_000) {
-  const deadline = Date.now() + timeout
-  do {
-    const result = await check()
-    if (result) return result
-    await delay(100)
-  } while (Date.now() < deadline)
-  throw new Error(`Timed out waiting for ${description}`)
-}
-
-async function safari() {
-  const driverAddress = 'http://localhost:4444'
-  async function command(path, body, method = body ? 'POST' : 'GET') {
-    const response = await fetch(driverAddress + path, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-      signal: AbortSignal.timeout(25_000),
-    })
-    const { value } = await response.json()
-    if (!response.ok) throw new Error(`${path}: HTTP ${response.status} ${value.error ?? ''} ${value.message ?? ''}`)
-    return value
-  }
-  await until('SafariDriver', () =>
-    command('/status').then(
-      (value) => value.ready,
-      () => false,
-    ),
-  )
-  const { sessionId, capabilities } = await command('/session', {
-    capabilities: { alwaysMatch: { browserName: 'safari' } },
-  })
-  assert.equal(capabilities.browserName.toLowerCase(), 'safari')
-  console.log(`SafariDriver browser: ${capabilities.browserVersion} (${capabilities.platformName})`)
-  const session = (path, body, method) => command('/session/' + sessionId + path, body, method)
-  const elementKey = 'element-6066-11e4-a52e-4f735466cecf'
-  async function element(selector) {
-    return until(selector, async () => {
-      const [match] = await session('/elements', { using: 'css selector', value: selector })
-      return match?.[elementKey]
-    })
-  }
-  return {
-    open: (url) => session('/url', { url }),
-    read: (fn, ...args) => session('/execute/sync', { script: `return (${fn})(...arguments)`, args }),
-    click: async (selector) => session(`/element/${await element(selector)}/click`, {}),
-    screenshot: async () => Buffer.from(await session('/screenshot'), 'base64'),
-    press: (key) =>
-      session('/actions', {
-        actions: [
-          {
-            type: 'key',
-            id: 'keyboard',
-            actions: [
-              { type: 'keyDown', value: key },
-              { type: 'keyUp', value: key },
-            ],
-          },
-        ],
-      }),
-    pointerClick: (x, y) =>
-      session('/actions', {
-        actions: [
-          {
-            type: 'pointer',
-            id: 'mouse',
-            parameters: { pointerType: 'mouse' },
-            actions: [
-              { type: 'pointerMove', origin: 'viewport', x, y, duration: 0 },
-              { type: 'pointerDown', button: 0 },
-              { type: 'pointerUp', button: 0 },
-            ],
-          },
-        ],
-      }),
-    async type(selector, text) {
-      const input = `/element/${await element(selector)}`
-      await session(`${input}/value`, { text })
-      if ((await session(`${input}/property/value`)) !== text) {
-        await session(`${input}/clear`, {})
-        await session(`${input}/value`, { text })
-      }
-      assert((await session(`${input}/property/value`)) === text, `Safari entered a different value in ${selector}`)
-    },
-    close: () => session('', undefined, 'DELETE'),
-  }
-}
-
-async function playwright() {
-  const type = process.env.DOOP_SMOKE_BROWSER === 'webkit' ? webkit : chromium
-  const browser = await type.launch({ executablePath: process.env.DOOP_SMOKE_EXECUTABLE })
-  const page = await browser.newPage({ viewport: { width: 1024, height: 674 } })
-  console.log(`${type.name()} ${browser.version()}`)
-  return {
-    open: (url) => page.goto(url),
-    read: (fn, ...args) => page.evaluate(`(${fn})(...${JSON.stringify(args)})`),
-    click: (selector) => page.locator(selector).click(),
-    screenshot: () => page.screenshot(),
-    press: (key) => page.keyboard.press(key),
-    pointerClick: (x, y) => page.mouse.click(x, y),
-    type: (selector, text) => page.locator(selector).fill(text),
-    close: () => browser.close(),
-  }
-}
 
 async function listen(server) {
   return new Promise((resolve, reject) => {
@@ -385,182 +280,15 @@ try {
     await browser.pointerClick(point.x, point.y)
   }
 
-  async function checkCompose() {
-    await browser.open(`${base}/c/${composeId}`)
-    await clickVisible('[data-frame-title]')
-    // At 1024px the open Inspector can cover the middle of the mounted screen.
-    await clickVisible('[data-panels-menu]')
-    await clickVisible('[data-panel-focus-compose]:not([data-disabled])')
-    // Use the design size to keep browser zoom and compositor scaling out of this check.
-    const zoom = 'button[aria-label="Zoom level"]'
-    await until('focused canvas controls settled', () =>
-      browser.read((selector) => {
-        const toolbar = document.querySelector(selector)?.closest('[role="toolbar"]')
-        return (
-          toolbar &&
-          !document.querySelector('[data-panel-focus-compose]') &&
-          toolbar.getAnimations().every((animation) => animation.playState !== 'running')
-        )
-      }, zoom),
-    )
-    // Let the driver locate the control after the fit moves the toolbar.
-    await browser.click(zoom)
-    await until('100% zoom preset', () =>
-      browser.read(() => {
-        const preset = [...document.querySelectorAll('[role="menuitem"]')].find((item) =>
-          item.textContent.trim().startsWith('Zoom to 100%'),
-        )
-        if (!preset) return false
-        preset.dataset.safariSmokeZoom = ''
-        return true
-      }),
-    )
-    await clickVisible('[data-safari-smoke-zoom]')
-    await until('design-size canvas', () =>
-      browser.read((selector) => document.querySelector(selector)?.textContent.trim() === '100%', zoom),
-    )
-    const iframe = `iframe[data-mount-frame="${composeFrameId}"]`
-    const position = () =>
-      browser.read((selector) => {
-        const frame = document.querySelector(selector)
-        const clicks = frame?.contentDocument?.body?.dataset.composeClicks
-        if (clicks === undefined) return null
-        const rect = frame.getBoundingClientRect()
-        return {
-          x: rect.left + rect.width / 2,
-          y: rect.top + rect.height / 2,
-          viewportWidth: window.innerWidth,
-          viewportHeight: window.innerHeight,
-        }
-      }, iframe)
-    await until('Compose layout in mounted screen', position, 60_000).catch(async (error) => {
-      const frame = await browser.read((selector) => {
-        const doc = document.querySelector(selector)?.contentDocument
-        return doc ? { title: doc.title, canvases: doc.querySelectorAll('canvas').length, state: doc.readyState } : null
-      }, iframe)
-      throw new Error(`${error.message}: ${JSON.stringify({ frame, assets: [...composeAssets] })}`, { cause: error })
+  function checkCompose() {
+    return checkComposePaint({
+      browser,
+      canvasUrl: `${base}/c/${composeId}`,
+      composeFrameId,
+      composeAssets,
+      clickVisible,
+      displayPath: nativeSafari ? join(data, 'safari-display.png') : undefined,
     })
-
-    async function paintedColor(expected, tolerance) {
-      let lastSample
-      return until(
-        `Compose paints RGB ${expected.join(',')}`,
-        async () => {
-          const point = await position()
-          if (!point) return false
-          const screenshot = await browser.screenshot()
-          const { width, height } = await sharp(screenshot).metadata()
-          const x = Math.round((point.x * width) / point.viewportWidth)
-          const y = Math.round((point.y * height) / point.viewportHeight)
-          if (x < 0 || x >= width || y < 0 || y >= height) {
-            lastSample = { point, screenshot: [width, height] }
-            return false
-          }
-          const pixel = await sharp(screenshot)
-            .extract({ left: x, top: y, width: 1, height: 1 })
-            .removeAlpha()
-            .raw()
-            .toBuffer()
-          const matches = (sample) => expected.every((channel, index) => Math.abs(channel - sample[index]) <= tolerance)
-          if (matches(pixel)) {
-            console.log(`Compose color verified in Safari smoke screenshot: ${[...pixel].join(',')}`)
-            return point
-          }
-          const bufferPixel = await browser.read(
-            (selector) => document.querySelector(selector)?.contentWindow?.readComposeCenterPixel?.() ?? null,
-            iframe,
-          )
-          if (bufferPixel?.[3] === 255 && matches(bufferPixel)) {
-            console.log(`Compose color verified in WebGL drawing buffer: ${bufferPixel.join(',')}`)
-            return point
-          }
-          lastSample = { point, screenshot: [width, height], pixel: [...pixel], bufferPixel }
-          return false
-        },
-        20_000,
-      ).catch(async (error) => {
-        const surface = await browser.read((selector) => {
-          const frame = document.querySelector(selector)
-          const rect = frame?.getBoundingClientRect()
-          const art = frame?.contentDocument?.querySelector('canvas')
-          const viewport = frame?.closest('[data-testid="neutral-mount-viewport"]')
-          const loading = viewport?.parentElement?.querySelector('[data-testid="mount-loading"]')
-          const layers = rect
-            ? document
-                .elementsFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
-                .slice(0, 5)
-                .map(
-                  (element) => element.getAttribute('data-testid') ?? element.getAttribute('class') ?? element.tagName,
-                )
-            : []
-          return {
-            layers,
-            loading: loading?.getAttribute('aria-hidden'),
-            frame: rect?.toJSON(),
-            art: art?.getBoundingClientRect().toJSON(),
-          }
-        }, iframe)
-        throw new Error(`${error.message}: ${JSON.stringify({ ...lastSample, surface })}`, { cause: error })
-      })
-    }
-
-    await browser.press('h')
-    let paintError
-    try {
-      await paintedColor([233, 167, 57], 4)
-    } catch (error) {
-      paintError = error
-    }
-
-    try {
-      await clickVisible(iframe)
-      await until('Compose receives pointer click', () =>
-        browser.read(
-          (selector) => document.querySelector(selector)?.contentDocument?.body?.dataset.composeClicks === '1',
-          iframe,
-        ),
-      )
-      console.log('PASS: mounted Compose receives a browser click at 100% zoom')
-      if (paintError) throw paintError
-      // The Compose clickable applies a hover overlay after the pointer arrives.
-      await paintedColor([92, 211, 171], 24)
-    } catch (error) {
-      if (paintError && paintError !== error) console.log(paintError.message)
-      await diagnoseStandaloneCompose()
-      throw error
-    }
-  }
-
-  async function diagnoseStandaloneCompose() {
-    try {
-      await browser.open(`http://127.0.0.1:${upstreamPort}/apps/safari-compose/main/`)
-      const view = await until(
-        'standalone Compose layout',
-        () =>
-          browser.read(() =>
-            document.body.dataset.composeClicks === '0' ? [window.innerWidth, window.innerHeight] : false,
-          ),
-        45_000,
-      )
-      const [viewportWidth, viewportHeight] = view
-      const screenshot = await browser.screenshot()
-      const { width, height } = await sharp(screenshot).metadata()
-      const pixel = await sharp(screenshot)
-        .extract({ left: Math.floor(width / 2), top: Math.floor(height / 2), width: 1, height: 1 })
-        .removeAlpha()
-        .raw()
-        .toBuffer()
-      const drawingPixel = await browser.read(() => window.readComposeCenterPixel?.() ?? null)
-      await browser.pointerClick(Math.floor(viewportWidth / 2), Math.floor(viewportHeight / 2))
-      await until('standalone Compose receives pointer click', () =>
-        browser.read(() => document.body.dataset.composeClicks === '1'),
-      )
-      console.log(
-        `Standalone Compose received a click. Screenshot RGB ${[...pixel].join(',')}, WebGL RGBA ${drawingPixel?.join(',') ?? 'unavailable'}`,
-      )
-    } catch (error) {
-      console.log(`Standalone Compose diagnostic: ${error.message}`)
-    }
   }
 
   async function selectSampleTitle() {

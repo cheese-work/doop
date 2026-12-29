@@ -13,8 +13,7 @@
       }
     </style>
     <script>
-      // SafariDriver may omit WebGL layers from screenshots. Preserve the
-      // fixture's drawing buffer so the driver can verify actual pixels.
+      // Retain the fixture's buffer between frames for the Safari 27.2 WebGL workaround.
       const getContext = HTMLCanvasElement.prototype.getContext
       const composeContexts = new Set()
       HTMLCanvasElement.prototype.getContext = function (type, options) {
@@ -38,23 +37,6 @@
             }
           }
         })
-      window.readComposeCenterPixel = () => {
-        for (const gl of composeContexts) {
-          const { drawingBufferWidth: width, drawingBufferHeight: height, canvas } = gl
-          if (!canvas.isConnected || width < 96 || height < 96 || gl.isContextLost()) continue
-          const target = gl.READ_FRAMEBUFFER ?? gl.FRAMEBUFFER
-          const binding = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING ?? gl.FRAMEBUFFER_BINDING)
-          const pixel = new Uint8Array(4)
-          gl.bindFramebuffer(target, null)
-          try {
-            gl.readPixels(Math.floor(width / 2), Math.floor(height / 2), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
-          } finally {
-            gl.bindFramebuffer(target, binding)
-          }
-          return Array.from(pixel)
-        }
-        return null
-      }
     </script>
     <script src="fixture.js" defer></script>
   </head>
