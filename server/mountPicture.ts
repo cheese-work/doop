@@ -15,14 +15,11 @@ export async function validatePicture(png: Buffer): Promise<void> {
     throw new Error('expected a single PNG image')
   await image.raw().toBuffer()
 }
-async function identity(frame: Frame) {
+async function identity(frame: Frame, timeoutMs = env.MOUNT_UPSTREAM_TIMEOUT_MS) {
   const url = detectMountUrl(frame.html)
   if (!url) throw new Error('not a mounted screen')
-  const meta = (await readMountFile(
-    { upstreamUrl: env.MOUNT_UPSTREAM_URL, timeoutMs: env.MOUNT_UPSTREAM_TIMEOUT_MS },
-    url,
-    'meta.json',
-  )) as { buildId?: unknown; sha?: unknown } | undefined
+  const meta = (await readMountFile({ upstreamUrl: env.MOUNT_UPSTREAM_URL, timeoutMs }, url, 'meta.json')) as
+    { buildId?: unknown; sha?: unknown } | undefined
   if (!meta?.buildId || typeof meta.sha !== 'string' || !/^[0-9a-f]{40}$/.test(meta.sha))
     throw new Error('current build metadata is unavailable')
   return { url, width: frame.width, height: frame.height, buildId: String(meta.buildId), commit: meta.sha }
@@ -38,15 +35,23 @@ interface Picture {
 }
 const keyOf = (frame: Frame) => `mount-${frame.id}.json`
 const writes = new Map<string, Promise<void>>()
+const probes = new Map<string, ReturnType<typeof identity>>()
 export async function readMountPicture(frame: Frame) {
-  const current = await identity(frame)
   const bytes = await getObject(keyOf(frame))
   if (!bytes) return null
   const stored = JSON.parse(bytes.toString()) as Picture
-  if (stored.url !== current.url) return null
+  if (stored.url !== detectMountUrl(frame.html)) return null
+  const key = stored.url.split('?')[0]!
+  if (!probes.has(key))
+    probes.set(
+      key,
+      identity(frame, Math.min(500, env.MOUNT_UPSTREAM_TIMEOUT_MS)).finally(() => probes.delete(key)),
+    )
+  const current = await probes.get(key)!.catch(() => null)
   return {
     ...stored,
     newerBuild:
+      !current ||
       stored.buildId !== current.buildId ||
       stored.commit !== current.commit ||
       stored.width !== frame.width ||
@@ -63,7 +68,7 @@ export async function saveMountPicture(frame: Frame, buildId: string, png: Buffe
       const current = await identity(frame)
       if (current.buildId !== buildId) throw new Error('build changed; capture the current build')
       const old = await readMountPicture(frame)
-      if (old && !old.newerBuild) return
+      if (old && !old.newerBuild && old.buildId === buildId && old.commit === current.commit) return
       const picture: Picture = { ...current, capturedAt: new Date().toISOString(), png: png.toString('base64') }
       await putObject(keyOf(frame), Buffer.from(JSON.stringify(picture)), 'application/json')
     })

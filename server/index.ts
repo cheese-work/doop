@@ -4639,8 +4639,8 @@ app.get('/api/frames/:id/mount-picture', async (req, res) => {
   const { readMountPicture } = await import('./mountPicture.ts')
   const picture = await readMountPicture(frame).catch(() => null)
   res.set('Cache-Control', 'private, no-store')
-  if (!picture || picture.newerBuild)
-    return res.status(404).json({ error: 'Open this canvas as an editor to capture the current build.' })
+  if (!picture) return res.status(404).json({ error: 'Open this canvas as an editor to capture the current build.' })
+  res.set('X-Doop-Picture-Stale', picture.newerBuild ? '1' : '0')
   res.type('png').send(Buffer.from(picture.png, 'base64'))
 })
 app.post('/api/frames/:id/mount-picture', async (req, res) => {
