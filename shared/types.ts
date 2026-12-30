@@ -568,6 +568,8 @@ export interface AgentTask {
   stage?: number
   /** The frames or elements selected when this card was queued. */
   scope?: CardScope
+  /** Session-only receipt from the tool that edited the selected target. */
+  askRender?: { frameId: string } & ({ updatedAt: number; rendered: number } | { previewId: string; buildId: string })
   /** structured board cards the resident runner dispatches on, instead of
    *  handing the title to the chat agent. Absent on prompt cards. */
   kind?: RepoCardKind

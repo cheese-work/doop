@@ -62,6 +62,7 @@ import { PresentMode } from '../components/PresentMode'
 import { CommandPalette } from '../components/CommandPalette'
 import { MainMenu } from '../components/MainMenu'
 import { ShortcutsSheet } from '../components/ShortcutsSheet'
+import { AskBar } from '../components/AskBar'
 import { FindBar, useGoMatches } from '../components/FindBar'
 import { LinkDialog } from '../components/LinkDialog'
 import { FrameHistoryModal } from '../components/FrameHistoryModal'
@@ -1125,6 +1126,7 @@ export function CanvasPage({
             goOpen && 'md:max-w-[28%] md:flex-none',
           )}
         >
+          {editorReady && !presenting && <AskBar key={canvasId} canvasId={canvasId} hidden={goOpen} />}
           <ErrorBoundary>
             <MountBranchControl canEdit={!readOnly} />
           </ErrorBoundary>

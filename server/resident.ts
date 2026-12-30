@@ -72,7 +72,7 @@ import {
   markChecksSeen,
   noteComponentChange,
   noteComponentScreenshot,
-  noteFrameChange,
+  noteFrameChange as markFrameChange,
   noteFrameScreenshot,
   stillToCheck,
   unchecked,
@@ -337,7 +337,15 @@ export function requestedSkillsPrompt(
 /** What the run did and what it still owes. What it changed and has to look at
  *  before finishing is the CheckState (server/changeChecks.ts); with `vision`
  *  false screenshots are skipped and nothing has to be looked at. */
+function noteFrameChange(state: RunState, frameId: string) {
+  markFrameChange(state, frameId)
+  if (state.ask?.scope?.frameId !== frameId) return
+  const frame = store.getFrame(frameId)
+  if (frame) state.ask.askRender = { frameId, updatedAt: frame.updatedAt, rendered: frame.rendered ?? 0 }
+}
+
 interface RunState extends CheckState {
+  ask?: AgentTask
   sourceFrames: Set<string>
   rewriteDrafts: Map<string, string>
   blockedWebsiteAccess?: string
@@ -616,9 +624,10 @@ async function runAgent(
   /* claim this agent's open work — the UI flips to "picked up" instantly.
      Claiming happens before the try so an agent with nothing to do never
      shows up in presence. */
-  const claimed = actions.takeResidentFeedbackFor(canvasId, role.name, payer, runnerFilter)
-  const comments = actions.takeAgentCommentsFor(canvasId, role.name, payer, runnerFilter)
   const allCards = actions.takeQueuedCardsFor(canvasId, role.name, payer, runnerFilter)
+  const ask = actions.isElementAsk(allCards[0]) ? allCards[0] : undefined
+  const claimed = ask ? [] : actions.takeResidentFeedbackFor(canvasId, role.name, payer, runnerFilter)
+  const comments = ask ? [] : actions.takeAgentCommentsFor(canvasId, role.name, payer, runnerFilter)
   if (claimed.length === 0 && comments.length === 0 && allCards.length === 0) {
     /* nothing actually claimable for this payer — do not re-pick them */
     stalled.add(key)
@@ -807,6 +816,7 @@ async function runAgent(
     const requireMutation = cards.length > 0 && !role.reviewer
     const messages: Anthropic.MessageParam[] = [{ role: 'user', content: kickoff }]
     const runState = newRunState({
+      ask,
       vision: model.vision !== false,
       ...(model.userId ? { payerId: model.userId } : {}),
       ...(payer ? { requesterId: payer } : {}),
@@ -2772,6 +2782,18 @@ async function runResidentTool(
             reference: !!elsewhere,
           })
           if (!outcome.ok) return fail(outcome.error)
+          if (block.name === 'compose_screen' && typeof outcome.data !== 'string' && outcome.data.applied) {
+            const frameId = String(input.frame_id)
+            const { previewId, buildId, png } = outcome.data
+            markFrameChange(runState, frameId)
+            if (png) noteFrameScreenshot(runState, frameId, () => false)
+            if (
+              runState.ask?.scope?.frameId === frameId &&
+              typeof previewId === 'string' &&
+              typeof buildId === 'string'
+            )
+              runState.ask.askRender = { frameId, previewId, buildId }
+          }
           if (outcome.arranged) runState.arrangeWrites += 1
           runState.tokenWrites += outcome.tokenWrites ?? 0
           if (typeof outcome.data !== 'string' && typeof outcome.data.png === 'string') {

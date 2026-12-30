@@ -1912,7 +1912,8 @@ export function addQueuedCard(
   if (!clean || !store.getCanvas(canvasId)) return undefined
   const pipeline = normalizePipeline(agents, canvasRoster(canvasId))
   const target = parseCardScope(scope, (id) => store.getFrame(id)?.canvasId === canvasId)
-  if (!target && scope && typeof scope === 'object' && 'additionalTargets' in scope) return undefined
+  if (!target && scope && typeof scope === 'object' && ('additionalTargets' in scope || 'selector' in scope))
+    return undefined
   const pick = parseRunnerPick(runner)
   /* reference-image frame ids: only frames that actually live on this canvas */
   const refs = (Array.isArray(attachments) ? attachments : [])
@@ -1930,7 +1931,7 @@ export function addQueuedCard(
       JSON.stringify(t.scope ?? null) === JSON.stringify(target ?? null) &&
       runnerKey(t.runner) === runnerKey(pick),
   )
-  if (duplicate) return duplicate
+  if (duplicate && !isElementAsk(duplicate)) return duplicate
   const card: AgentTask = {
     id: nanoid(8),
     agentName: '',
@@ -2187,6 +2188,10 @@ export function handRepoCardsToDoop(canvasId: string, connectionId: string, user
  *  stage is invisible here — that is what keeps a pipeline in order. */
 /** `runner` (a `runnerKey`) narrows the claim to cards sent to one
  *  connection; unset takes them all. */
+export function isElementAsk(card?: AgentTask) {
+  return !!card?.scope?.selector && !card.scope.additionalTargets?.length
+}
+
 export function takeQueuedCardsFor(canvasId: string, agentName: string, payer?: string, runner?: string): AgentTask[] {
   const roster = canvasRoster(canvasId)
   const pending = (taskLog.get(canvasId) ?? []).filter(
@@ -2200,14 +2205,20 @@ export function takeQueuedCardsFor(canvasId: string, agentName: string, payer?: 
       (payer === undefined || (t.queuedByUserId ?? '') === payer) &&
       (runner === undefined || runnerKey(t.runner) === runner),
   )
-  for (const c of pending) {
+  // Ordinary work still batches. A selected edit needs a run and a reply of its own.
+  const oldest = pending.reduce<AgentTask | undefined>(
+    (first, c) => (!first || c.startedAt < first.startedAt ? c : first),
+    undefined,
+  )
+  const batch = oldest && isElementAsk(oldest) ? [oldest] : pending.filter((c) => !isElementAsk(c))
+  for (const c of batch) {
     edit(c).agentName = agentName
     c.color = colorFor(agentName)
     c.claimedAt = Date.now()
     stored.saveTask(canvasId, c)
     broadcast(canvasId, { type: 'task', task: c })
   }
-  return pending
+  return batch
 }
 
 /** An agent finished its stage: hand the card to the next agent in the
@@ -2274,6 +2285,10 @@ export function retryCard(canvasId: string, cardId: string, by: string): AgentTa
   if (!card.failedAt) return card
   edit(card).agentName = ''
   delete card.agentKey
+  if (isElementAsk(card)) {
+    delete card.reply
+    delete card.askRender
+  }
   delete card.claimedAt
   delete card.failedAt
   delete card.failureReason
