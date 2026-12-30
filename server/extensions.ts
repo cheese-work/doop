@@ -7,6 +7,7 @@ import type { PullStep, SlackStep, LinearStep } from '../shared/automations.ts'
 import { linearExtension } from './linear/extension.ts'
 import { slackExtension } from './slack/extension.ts'
 import { storybookExtension } from './storybook/extension.ts'
+import { figmaExtension } from './figmaImport.ts'
 
 /**
  * Server extensions: integrations that are removable as a unit. The core
@@ -130,4 +131,4 @@ export interface ServerExtension {
   ): Promise<{ summary: string; url?: string }>
 }
 
-export const extensions: ServerExtension[] = [linearExtension, slackExtension, storybookExtension]
+export const extensions: ServerExtension[] = [linearExtension, slackExtension, storybookExtension, figmaExtension]
