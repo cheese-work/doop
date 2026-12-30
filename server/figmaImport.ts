@@ -9,7 +9,7 @@ import { resolveActor } from './actions.ts'
 import { createAsset, fetchRemote, sniffMime } from './assets.ts'
 import { runImportWrite } from './canvasWrites.ts'
 import { importedPageSource } from './importer.ts'
-import { transaction } from './journal.ts'
+import { checkpoint, transaction } from './journal.ts'
 import { store } from './store.ts'
 import { db } from './db/index.ts'
 import { integrations } from './db/schema.ts'
@@ -111,7 +111,21 @@ async function figmaReader(userId: string) {
 }
 
 const shapeTypes = new Set(['VECTOR', 'BOOLEAN_OPERATION', 'ELLIPSE', 'STAR', 'REGULAR_POLYGON', 'LINE'])
-type Paint = { type: string; visible?: boolean; color?: { r: number; g: number; b: number; a?: number } }
+type Paint = {
+  type: string
+  visible?: boolean
+  opacity?: number
+  color?: { r: number; g: number; b: number; a?: number }
+}
+type Bounds = { x: number; y: number; width: number; height: number }
+const alignment = {
+  MIN: 'flex-start',
+  CENTER: 'center',
+  MAX: 'flex-end',
+  SPACE_BETWEEN: 'space-between',
+  BASELINE: 'baseline',
+} as const
+const textAlignment = { LEFT: 'left', CENTER: 'center', RIGHT: 'right', JUSTIFIED: 'justify' } as const
 type Geometry = { path: string; windingRule?: string }
 type Layer = {
   id: string
@@ -119,7 +133,10 @@ type Layer = {
   type: string
   visible?: boolean
   children?: Layer[]
-  absoluteBoundingBox?: { x: number; y: number; width: number; height: number }
+  absoluteBoundingBox?: Bounds
+  absoluteRenderBounds?: Bounds | null
+  primaryAxisAlignItems?: keyof typeof alignment
+  counterAxisAlignItems?: keyof typeof alignment
   layoutMode?: 'HORIZONTAL' | 'VERTICAL' | 'NONE' | 'GRID'
   layoutPositioning?: string
   itemSpacing?: number
@@ -128,7 +145,16 @@ type Layer = {
   paddingBottom?: number
   paddingLeft?: number
   characters?: string
-  style?: { fontFamily?: string; fontSize?: number; fontWeight?: number }
+  style?: {
+    fontFamily?: string
+    fontSize?: number
+    fontWeight?: number
+    italic?: boolean
+    textAlignHorizontal?: keyof typeof textAlignment
+  }
+  effects?: { visible?: boolean }[]
+  opacity?: number
+  rectangleCornerRadii?: number[]
   fills?: Paint[]
   strokes?: Paint[]
   fillGeometry?: Geometry[]
@@ -138,19 +164,33 @@ type Layer = {
   isMask?: boolean
 }
 
+const visiblePaints = (paints?: Paint[]) =>
+  Array.isArray(paints) ? paints.filter((paint) => paint.visible !== false) : []
 const color = (paints?: Paint[]) => {
-  const c = Array.isArray(paints) && paints.find((paint) => paint.visible !== false && paint.type === 'SOLID')?.color
-  return c ? `rgb(${c.r * 255} ${c.g * 255} ${c.b * 255} / ${Number(c.a ?? 1)})` : 'transparent'
+  const paint = visiblePaints(paints)[0]
+  const c = paint?.color
+  return c ? `rgb(${c.r * 255} ${c.g * 255} ${c.b * 255} / ${(c.a ?? 1) * (paint.opacity ?? 1)})` : 'transparent'
 }
 const px = (n = 0) => `${Number(n)}px`
 const escape = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
 const flex = (layer?: Layer) => layer?.layoutMode === 'HORIZONTAL' || layer?.layoutMode === 'VERTICAL'
 function needsImage(layer: Layer) {
   if (layer.children?.some((child) => visible(child) && child.isMask) || layer.layoutMode === 'GRID') return true
-  if (Array.isArray(layer.fills) && layer.fills.some((paint) => paint.visible !== false && paint.type !== 'SOLID'))
+  if (layer.effects?.some((effect) => effect.visible !== false)) return true
+  const fills = visiblePaints(layer.fills)
+  const strokes = visiblePaints(layer.strokes)
+  if (fills.length > 1 || strokes.length > 1 || [...fills, ...strokes].some((paint) => paint.type !== 'SOLID'))
     return true
-  if (shapeTypes.has(layer.type)) return !layer.fillGeometry?.length && !layer.strokeGeometry?.length
-  return !frames.has(layer.type) && !['TEXT', 'GROUP', 'RECTANGLE'].includes(layer.type)
+  if (shapeTypes.has(layer.type)) {
+    const box = layer.absoluteBoundingBox
+    return (
+      !box?.width ||
+      !box.height ||
+      (strokes.length > 0 && !layer.strokeGeometry?.length) ||
+      (!layer.fillGeometry?.length && !layer.strokeGeometry?.length)
+    )
+  }
+  return strokes.length > 0 || (!frames.has(layer.type) && !['TEXT', 'GROUP', 'RECTANGLE'].includes(layer.type))
 }
 
 // Flex layout and geometry-to-SVG adapted from Vyacheslav Scherbinin (gentslava), doop-design/doop#1174.
@@ -169,15 +209,25 @@ function render(layer: Layer, images: Map<string, string>, parent?: Layer): stri
     css.push(
       `display:flex;flex-direction:${layer.layoutMode === 'HORIZONTAL' ? 'row' : 'column'};gap:${px(layer.itemSpacing)};padding:${padding}`,
     )
+    css.push(
+      `justify-content:${alignment[layer.primaryAxisAlignItems ?? 'MIN']};align-items:${alignment[layer.counterAxisAlignItems ?? 'MIN']}`,
+    )
   }
-  if (layer.clipsContent) css.push('overflow:hidden')
+  if (!image && layer.clipsContent) css.push('overflow:hidden')
+  if (!image && layer.opacity !== undefined) css.push(`opacity:${Number(layer.opacity)}`)
   const font = layer.style?.fontFamily?.replace(/[^\p{L}\p{N} _-]/gu, '') || 'sans-serif'
   let content: string
-  if (image) content = `<img src="${image}" alt="${escape(layer.name)}" style="width:100%;height:100%"/>`
-  else if (layer.type === 'TEXT') {
+  if (image) {
+    // Figma's render can extend beyond the layout box (e.g. shadows and horizontal lines).
+    const bounds = layer.absoluteRenderBounds ?? { x, y, width, height }
+    const size = `width:${bounds.width ? px(bounds.width) : 'auto'};height:${bounds.height ? px(bounds.height) : 'auto'}`
+    content = `<img src="${image}" alt="${escape(layer.name)}" style="position:absolute;max-width:none;left:${px(bounds.x - x)};top:${px(bounds.y - y)};${size}"/>`
+  } else if (layer.type === 'TEXT') {
     css.push(
       `white-space:pre-wrap;color:${color(layer.fills)};font-family:${font};font-size:${px(layer.style?.fontSize ?? 16)};font-weight:${Number(layer.style?.fontWeight ?? 400)}`,
     )
+    if (layer.style?.italic) css.push('font-style:italic')
+    if (layer.style?.textAlignHorizontal) css.push(`text-align:${textAlignment[layer.style.textAlignHorizontal]}`)
     content = escape(layer.characters ?? '')
   } else if (shapeTypes.has(layer.type)) {
     const paths = (geometry: Geometry[] | undefined, paint: Paint[] | undefined) =>
@@ -189,7 +239,8 @@ function render(layer: Layer, images: Map<string, string>, parent?: Layer): stri
         .join('')
     content = `<svg width="100%" height="100%" viewBox="0 0 ${Number(width)} ${Number(height)}">${paths(layer.fillGeometry, layer.fills)}${paths(layer.strokeGeometry, layer.strokes)}</svg>`
   } else {
-    css.push(`background:${color(layer.fills)};border-radius:${px(layer.cornerRadius)}`)
+    const radii = layer.rectangleCornerRadii?.map(px).join(' ') || px(layer.cornerRadius)
+    css.push(`background:${color(layer.fills)};border-radius:${radii}`)
     content = (layer.children ?? [])
       .filter(visible)
       .map((child) => render(child, images, layer))
@@ -212,6 +263,7 @@ const imageHosts = new Set([
 
 async function importFrames(input: z.infer<typeof browserInput>, canvas: Canvas, userId: string, actor: Actor) {
   const { key, node } = figmaLink(input.url)
+  checkpoint()
   const read = await figmaReader(userId)
   const ids = [...new Set(input.frame_ids ?? (node ? [node] : []))]
   const pageId = input.pageId ?? defaultPageId(canvas)
@@ -248,7 +300,7 @@ async function importFrames(input: z.infer<typeof browserInput>, canvas: Canvas,
   for (let offset = 0; offset < raster.length; offset += 100) {
     const batch = raster.slice(offset, offset + 100)
     const result = await read<{ images: Record<string, string | null> }>(
-      `images/${key}?format=png&use_absolute_bounds=true&ids=${encodeURIComponent(batch.map(({ id }) => id).join(','))}`,
+      `images/${key}?format=png&ids=${encodeURIComponent(batch.map(({ id }) => id).join(','))}`,
     )
     for (const { id, name } of batch) {
       const image = URL.parse(result.images[id] ?? '')
@@ -265,6 +317,7 @@ async function importFrames(input: z.infer<typeof browserInput>, canvas: Canvas,
       if (sniffMime(bytes) !== 'image/png') throw new FigmaError(`Figma did not return a PNG for “${name}”.`, 422)
       const saved = await createAsset(bytes, { canvasId: canvas.id, ownerId: userId, uploadedBy: actor.name })
       images.set(id, `/a/${saved.id}.${saved.ext}`)
+      checkpoint()
     }
   }
   const imported = []
@@ -341,6 +394,8 @@ export const figmaExtension: ServerExtension = {
     server.registerTool(
       'import_figma',
       {
+        title: 'Import Figma frames',
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
         description:
           'Import editable frames from a Figma Design link. A whole-file link or a page with more than 25 frames lists the frames. Choose up to 25 frame_ids to import. Connect Figma in Integrations first.',
         inputSchema: { ...inputs, canvas_id: z.string(), agent_name: helpers.agentName },

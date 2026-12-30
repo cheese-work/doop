@@ -91,6 +91,7 @@ const MISSING = [
      key); the resident composes from the components it brought */
   'list_storybook_components',
   'import_storybook',
+  'import_figma', // the browser or connected MCP agent uses its authenticated user's Figma connection
   'sync_storybook',
 ]
 

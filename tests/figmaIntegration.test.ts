@@ -116,12 +116,16 @@ function provider(status = 200, tokenStatus = 200) {
                   name: 'Label',
                   type: 'TEXT',
                   characters: 'Editable & safe',
+                  style: { italic: true, textAlignHorizontal: 'CENTER' },
+                  opacity: 0.5,
+                  fills: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0, a: 0.5 }, opacity: 0.2 }],
                   absoluteBoundingBox: { x: 0, y: 0, width: 200, height: 24 },
                 },
                 {
                   id: '1:5',
                   name: 'Icon',
                   type: 'VECTOR',
+                  fills: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 } }],
                   fillGeometry: [{ path: 'M0 0H20V20Z' }],
                   absoluteBoundingBox: { x: 0, y: 24, width: 20, height: 20 },
                 },
@@ -189,8 +193,11 @@ describe('Figma connection and frame browser', () => {
       const example = rows?.frames.find((frame) => frame.name === 'Example screen')
       expect(example?.html).toContain('display:flex')
       expect(example?.html).toContain('Editable &amp; safe')
+      expect(example?.html).toContain('color:rgb(0 0 0 / 0.1)')
+      expect(example?.html).toContain('opacity:0.5')
+      expect(example?.html).toContain('font-style:italic;text-align:center')
       expect(example?.html).toContain('<svg')
-      expect(example?.html).toContain('M0 0H20V20Z')
+      expect(example?.html).toContain('d="M0 0H20V20Z" fill="rgb(0 0 0 / 1)"')
       const retried = await request(`/api/canvases/${canvas.id}/figma`, owner, { url: link + '?node-id=1-2' })
       expect(retried.status).toBe(200)
       expect(await retried.json()).toMatchObject({ imported: [], skipped: 1 })
@@ -222,6 +229,8 @@ describe('Figma connection and frame browser', () => {
                   id: '1:6',
                   name: 'Composite',
                   type: 'FRAME',
+                  layoutMode: 'VERTICAL',
+                  counterAxisAlignItems: 'CENTER',
                   absoluteBoundingBox: { x: 0, y: 0, width: 320, height: 480 },
                   children: [
                     {
@@ -231,13 +240,45 @@ describe('Figma connection and frame browser', () => {
                       fills: [{ type: 'IMAGE' }],
                       absoluteBoundingBox: { x: 10, y: 10, width: 32, height: 32 },
                     },
+                    {
+                      id: '1:8',
+                      name: 'Styled button',
+                      type: 'FRAME',
+                      opacity: 0.5,
+                      rectangleCornerRadii: [8, 8, 0, 0],
+                      fills: [{ type: 'SOLID', color: { r: 1, g: 0, b: 0 }, opacity: 0.1 }],
+                      strokes: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 } }],
+                      effects: [{ type: 'DROP_SHADOW', visible: true }],
+                      absoluteBoundingBox: { x: 100, y: 50, width: 120, height: 48 },
+                      children: [
+                        {
+                          id: '1:9',
+                          name: 'Button label',
+                          type: 'TEXT',
+                          characters: 'Continue',
+                          style: { italic: true, textAlignHorizontal: 'CENTER' },
+                        },
+                      ],
+                    },
+                    {
+                      id: '1:10',
+                      name: 'Divider',
+                      type: 'LINE',
+                      absoluteBoundingBox: { x: 100, y: 100, width: 120, height: 0 },
+                      absoluteRenderBounds: { x: 100, y: 99, width: 120, height: 2 },
+                      strokes: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 } }],
+                      strokeGeometry: [{ path: 'M0 -1H120V1H0Z' }],
+                    },
                   ],
                 },
               },
             },
           })
         }
-        if (url.startsWith(api + 'images/NeutralFixture?')) return Response.json({ images: { '1:7': upstreamAsset } })
+        if (url.startsWith(api + 'images/NeutralFixture?')) {
+          const ids = new URL(url).searchParams.get('ids')?.split(',') ?? []
+          return Response.json({ images: Object.fromEntries(ids.map((id) => [id, upstreamAsset])) })
+        }
         throw new Error('Unexpected provider request')
       }),
     )
@@ -249,8 +290,14 @@ describe('Figma connection and frame browser', () => {
     const response = await request(route, owner, body)
     expect(response.status).toBe(200)
     const result = (await response.json()) as { imported: { id: string }[]; fallbacks: { id: string; name: string }[] }
-    expect(result.fallbacks).toEqual([{ id: '1:7', name: 'Photo layer' }])
+    expect(result.fallbacks).toEqual([
+      { id: '1:7', name: 'Photo layer' },
+      { id: '1:8', name: 'Styled button' },
+      { id: '1:10', name: 'Divider' },
+    ])
     const html = store.getFrame(result.imported[0]!.id)?.html
+    expect(html).toContain('align-items:center')
+    expect(html).toMatch(/alt="Divider" style="[^"]*top:-1px;width:120px;height:2px/)
     const assetId = html?.match(/src="\/a\/([\w-]+)\.png"/)?.[1]
     expect(assetId).toBeTruthy()
     expect((await getAsset(assetId ?? ''))?.buf.equals(pixel)).toBe(true)
