@@ -1,6 +1,13 @@
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { buildMcpServer } from '../server/mcp.ts'
+import { store } from '../server/store.ts'
 import { randomBytes } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import express from 'express'
+import sharp from 'sharp'
+import * as publicUrl from '../server/publicUrl.ts'
+import { getAsset } from '../server/assets.ts'
 import { sql } from 'drizzle-orm'
 import type { drizzle } from 'drizzle-orm/pglite'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -15,7 +22,7 @@ vi.mock('../server/db/index.ts', async () => {
   return { db: connect(new PGlite()) }
 })
 
-const canvas = { id: 'figma-test-canvas' } as Canvas
+let canvas: Canvas
 const link = 'https://www.figma.com/design/NeutralFixture/Demo'
 const api = 'https://api.figma.com/v1/'
 const owner = 'figma-owner'
@@ -45,6 +52,7 @@ beforeAll(async () => {
   const { migrate } = await import('drizzle-orm/pglite/migrator')
   await migrate(db as unknown as ReturnType<typeof drizzle>, { migrationsFolder: 'server/db/migrations' })
 
+  canvas = store.createCanvas('Figma import fixture', owner)
   const app = express()
   app.use(express.json(), (req, _res, next) => {
     const id = req.get('X-Test-User') ?? owner
@@ -74,6 +82,7 @@ beforeAll(async () => {
 }, 30_000)
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   await db.execute(sql`DELETE FROM integrations WHERE provider = 'figma'`)
 })
@@ -91,6 +100,36 @@ function provider(status = 200, tokenStatus = 200) {
   const fetchMock = vi.fn(async (url: string) => {
     if (url === api + 'me') return Response.json({ id: 'fixture-owner' }, { status: tokenStatus })
     if (url === api + 'files/NeutralFixture') return Response.json(sample, { status, headers: { 'Retry-After': '64' } })
+    if (url === api + 'files/NeutralFixture/nodes?ids=1:2&geometry=paths')
+      return Response.json({
+        nodes: {
+          '1:2': {
+            document: {
+              id: '1:2',
+              name: 'Example screen',
+              type: 'FRAME',
+              layoutMode: 'VERTICAL',
+              absoluteBoundingBox: { x: 0, y: 0, width: 320, height: 480 },
+              children: [
+                {
+                  id: '1:4',
+                  name: 'Label',
+                  type: 'TEXT',
+                  characters: 'Editable & safe',
+                  absoluteBoundingBox: { x: 0, y: 0, width: 200, height: 24 },
+                },
+                {
+                  id: '1:5',
+                  name: 'Icon',
+                  type: 'VECTOR',
+                  fillGeometry: [{ path: 'M0 0H20V20Z' }],
+                  absoluteBoundingBox: { x: 0, y: 24, width: 20, height: 20 },
+                },
+              ],
+            },
+          },
+        },
+      })
     throw new Error('Unexpected provider request')
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -131,6 +170,94 @@ describe('Figma connection and frame browser', () => {
     expect((await list()).status).toBe(403)
     const result = await request('/api/integrations')
     expect(await result.json()).toMatchObject({ figma: { connected: true, refused: true } })
+  })
+
+  it('imports editable HTML over MCP and skips a retry from the browser', async () => {
+    provider()
+    await connect()
+    const client = new Client({ name: 'figma-test', version: '1.0.0' })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await buildMcpServer('Figma owner', owner).connect(b)
+    await client.connect(a)
+    try {
+      const result = await client.callTool({
+        name: 'import_figma',
+        arguments: { canvas_id: canvas.id, agent_name: 'Fixture agent', url: link, frame_ids: ['1:2'] },
+      })
+      expect(result.isError).toBeFalsy()
+      const rows = await store.load(canvas.id)
+      const example = rows?.frames.find((frame) => frame.name === 'Example screen')
+      expect(example?.html).toContain('display:flex')
+      expect(example?.html).toContain('Editable &amp; safe')
+      expect(example?.html).toContain('<svg')
+      expect(example?.html).toContain('M0 0H20V20Z')
+      const retried = await request(`/api/canvases/${canvas.id}/figma`, owner, { url: link + '?node-id=1-2' })
+      expect(retried.status).toBe(200)
+      expect(await retried.json()).toMatchObject({ imported: [], skipped: 1 })
+      expect(rows?.frames).toHaveLength(1)
+    } finally {
+      await client.close()
+    }
+  })
+
+  it('copies unsupported layers as named local images and refuses external asset hosts', async () => {
+    provider()
+    await connect()
+    const imageUrl = 'https://s3-alpha-sig.figma.com/demo.png'
+    let upstreamAsset = 'https://example.test/untrusted.png'
+    const pixel = await sharp({ create: { width: 1, height: 1, channels: 3, background: 'red' } })
+      .png()
+      .toBuffer()
+    const assetFetch = vi
+      .spyOn(publicUrl, 'fetchPinnedPublicUrl')
+      .mockImplementation(async () => new Response(new Uint8Array(pixel), { headers: { 'Content-Type': 'image/png' } }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.startsWith(api + 'files/NeutralFixture/nodes?ids=1:6')) {
+          return Response.json({
+            nodes: {
+              '1:6': {
+                document: {
+                  id: '1:6',
+                  name: 'Composite',
+                  type: 'FRAME',
+                  absoluteBoundingBox: { x: 0, y: 0, width: 320, height: 480 },
+                  children: [
+                    {
+                      id: '1:7',
+                      name: 'Photo layer',
+                      type: 'RECTANGLE',
+                      fills: [{ type: 'IMAGE' }],
+                      absoluteBoundingBox: { x: 10, y: 10, width: 32, height: 32 },
+                    },
+                  ],
+                },
+              },
+            },
+          })
+        }
+        if (url.startsWith(api + 'images/NeutralFixture?')) return Response.json({ images: { '1:7': upstreamAsset } })
+        throw new Error('Unexpected provider request')
+      }),
+    )
+    const body = { url: link + '?node-id=1-6' }
+    const route = `/api/canvases/${canvas.id}/figma`
+    expect((await request(route, owner, body)).status).toBe(422)
+    expect(assetFetch).not.toHaveBeenCalled()
+    upstreamAsset = imageUrl
+    const response = await request(route, owner, body)
+    expect(response.status).toBe(200)
+    const result = (await response.json()) as { imported: { id: string }[]; fallbacks: { id: string; name: string }[] }
+    expect(result.fallbacks).toEqual([{ id: '1:7', name: 'Photo layer' }])
+    const html = store.getFrame(result.imported[0]!.id)?.html
+    const assetId = html?.match(/src="\/a\/([\w-]+)\.png"/)?.[1]
+    expect(assetId).toBeTruthy()
+    expect((await getAsset(assetId ?? ''))?.buf.equals(pixel)).toBe(true)
+    const [downloadUrl, options] = assetFetch.mock.calls[0] ?? []
+    expect(String(downloadUrl)).toBe(imageUrl)
+    expect(options?.redirect).toBe('manual')
+    expect(options?.headers).not.toHaveProperty('X-Figma-Token')
   })
 
   it('preserves Retry-After on rate limiting', async () => {

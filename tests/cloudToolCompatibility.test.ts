@@ -98,7 +98,6 @@ const cloudTools = [
   'view_website',
 ]
 const exceptions: Record<string, string> = {
-  import_figma: 'Editable import follows the Figma connection and frame browser in RC-1318.',
   create_folder: 'Folder APIs are part of the upstream v0.18 sync (#346).',
   delete_folder: 'Upstream folder API in #346.',
   list_folders: 'Upstream folder API in #346.',

@@ -133,6 +133,7 @@ import { loadCanvasFonts } from '../lib/customFonts'
 import { t as translate, useT } from '../lib/i18n'
 import { NO_INSETS, type StageInsets } from '../lib/viewFit'
 import { usePanelLayout } from '../lib/panelLayout'
+import { FigmaBar } from '../integrations/figma'
 import { ImportModal } from '../components/import/ImportModal'
 
 /* The floating chrome's geometry, in px from the canvas area's edges. The
@@ -326,6 +327,7 @@ export function CanvasPage({
   /* ⌘. acts only over the canvas view, outside PresentMode */
   const hideUiActive = canHideUi({ view: 'canvas', presenting: !!presenting })
   const activePageId = useStore((s) => s.activePageId)
+  const [showFigma, setShowFigma] = useState(false)
   /* Play starts on the selected frame, or on the page's flow start */
   const playFrom = useMemo(
     () => presentStartFrame(canvas, selectedId, activePageId),
@@ -1061,10 +1063,19 @@ export function CanvasPage({
         className={cn(
           'has-[[data-mount-branch-control]]:[&>div:first-child]:max-w-[var(--mounted-title-max,27%)] max-sm:has-[[data-mount-branch-pill=open]]:[--mounted-title-max:20%] max-sm:has-[[data-mount-branch-result=with-new]]:[--mounted-title-max:15%] md:[--mounted-title-max:min(34%,330px)]',
           goOpen && 'md:[--mounted-title-max:none]',
+          showFigma && !readOnly && !guest && '[&>*:not([data-figma-import])]:hidden',
           uiHidden && 'hidden',
         )}
         style={rulerInset ? { top: rulerInset, left: rulerInset } : undefined}
       >
+        {showFigma && !readOnly && !guest && (
+          <FigmaBar
+            key={canvasId}
+            canvasId={canvasId}
+            pageId={activePageId ?? undefined}
+            close={() => setShowFigma(false)}
+          />
+        )}
         <div className={cn('flex min-w-0 items-center gap-2', goOpen && 'md:relative md:flex-1')}>
           <BarPill
             className={cn(
@@ -1103,6 +1114,11 @@ export function CanvasPage({
               <Badge tone="outline" title={t('canvas.readOnlyBadgeTitle')}>
                 {role === 'comment' ? t('canvas.canComment') : t('canvas.viewOnly')}
               </Badge>
+            )}
+            {!readOnly && !guest && !goOpen && (
+              <Button variant="bare" size="sm" onClick={() => setShowFigma(true)}>
+                Figma
+              </Button>
             )}
             {!goOpen && <CanvasIdMenu canvasId={canvasId} onCopied={showToast} />}
             {connected ? (

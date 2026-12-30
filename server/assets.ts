@@ -229,7 +229,11 @@ export async function getAsset(id: string, signal?: AbortSignal): Promise<{ meta
 /** Fetch a remote image through the SSRF guard, validating every redirect
  *  hop, with a hard size cap enforced while streaming. A caller that only
  *  reads a small file (a favicon) may pass a tighter cap than the store's. */
-export async function fetchRemote(rawUrl: string, maxBytes: number = MAX_ASSET_BYTES): Promise<Buffer> {
+export async function fetchRemote(
+  rawUrl: string,
+  maxBytes = MAX_ASSET_BYTES,
+  { followRedirects = true }: { followRedirects?: boolean } = {},
+): Promise<Buffer> {
   const { fetchPinnedPublicUrl, parsePublicHttpUrl } = await import('./publicUrl.ts')
   const tooBig = new Error(`file exceeds the ${Math.round(maxBytes / 1024 / 1024)} MB limit`)
   let url = parsePublicHttpUrl(rawUrl)
@@ -240,6 +244,7 @@ export async function fetchRemote(rawUrl: string, maxBytes: number = MAX_ASSET_B
       signal: AbortSignal.timeout(20_000),
     })
     if (res.status >= 300 && res.status < 400) {
+      if (!followRedirects) throw new Error('unexpected asset redirect')
       const loc = res.headers.get('location')
       if (!loc) throw new Error('redirect without a location')
       url = parsePublicHttpUrl(new URL(loc, url).href)

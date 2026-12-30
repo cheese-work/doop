@@ -1,3 +1,4 @@
+import { BarPill } from '../../components/TopBar'
 import { useState, type FormEvent } from 'react'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
@@ -79,5 +80,88 @@ export function FigmaCard({
         {error && <p role="alert">{error}</p>}
       </form>
     </IntegrationCard>
+  )
+}
+
+type Choice = { id: string; name: string }
+type ImportResult = { frames?: Choice[]; imported?: Choice[]; skipped?: number; fallbacks?: Choice[] }
+
+export function FigmaBar({ canvasId, pageId, close }: { canvasId: string; pageId?: string; close: () => void }) {
+  const [busy, setBusy] = useState(false)
+  const [frames, setFrames] = useState<Choice[]>([])
+  const [selected, setSelected] = useState<string[]>([])
+  const [status, setStatus] = useState('')
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const url = new FormData(event.currentTarget).get('url')
+    setBusy(true)
+    try {
+      const result = await req<ImportResult>(
+        `/api/canvases/${canvasId}/figma`,
+        json({
+          url,
+          pageId,
+          frame_ids: selected.length ? selected : undefined,
+        }),
+      )
+      const fallbacks = result.fallbacks?.map(({ name }) => name).join(', ')
+      setStatus(
+        result.frames
+          ? ''
+          : `Imported ${result.imported?.length ?? 0}. Skipped ${result.skipped ?? 0}.${fallbacks ? ` Used images for ${fallbacks}.` : ''}`,
+      )
+      setFrames((before) => result.frames ?? before.filter(({ id }) => !selected.includes(id)))
+      setSelected([])
+    } catch (error) {
+      setStatus(errorText(error, 'Could not import from Figma.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <BarPill data-figma-import className="w-full min-w-0 gap-2">
+      <form onSubmit={(event) => void submit(event)} className="flex min-w-0 flex-1 items-center gap-2">
+        <Input
+          aria-label="Figma link"
+          placeholder="Figma link"
+          className={frames.length ? 'max-sm:hidden' : undefined}
+          required
+          disabled={busy}
+          name="url"
+          onChange={() => {
+            setFrames([])
+            setSelected([])
+          }}
+        />
+        <Button type="submit" size="sm" disabled={busy || (frames.length > 0 && !selected.length)}>
+          {busy ? 'Importing…' : selected.length ? `Import ${selected.length}` : 'Import'}
+        </Button>
+      </form>
+      <div
+        aria-label="Choose up to 25 frames"
+        className="flex min-w-0 max-w-1/2 gap-1 overflow-x-auto whitespace-nowrap"
+      >
+        {frames.map(({ id, name }) => (
+          <Button
+            key={id}
+            size="sm"
+            variant={selected.includes(id) ? 'default' : 'bare'}
+            aria-pressed={selected.includes(id)}
+            disabled={busy || (selected.length >= 25 && !selected.includes(id))}
+            onClick={() =>
+              setSelected((before) => (before.includes(id) ? before.filter((item) => item !== id) : [...before, id]))
+            }
+          >
+            {name}
+          </Button>
+        ))}
+      </div>
+      <span role="status" title={status} className="min-w-0 max-w-1/4 overflow-x-auto whitespace-nowrap text-label">
+        {status}
+      </span>
+      <Button variant="bare" size="sm" onClick={close}>
+        Close
+      </Button>
+    </BarPill>
   )
 }
