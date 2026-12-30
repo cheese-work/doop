@@ -19,11 +19,13 @@ import { SearchField } from './ui/search-field'
 type GoMatch = { id: string; name: string; kind: 'frame' | 'page' }
 
 export function useGoMatches(query: string) {
-  const canvas = useStore((s) => s.canvas)
+  const text = query.trim()
+  // A drag replaces the canvas on every move. Only read it while looking for matches.
+  const canvas = useStore((s) => (text ? s.canvas : null))
   return useMemo(() => {
     const matches: GoMatch[] = []
-    if (!canvas || !query.trim()) return { matches, lit: undefined }
-    const pattern = findPattern(query.trim())
+    if (!canvas) return { matches, lit: undefined }
+    const pattern = findPattern(text)
     const pages = canvasPages(canvas).filter((page) => page.id !== ARCHIVE_PAGE_ID && pattern.test(page.name))
     const pageIds = new Set(pages.map((page) => page.id))
     const lit = new Set<string>()
@@ -36,7 +38,7 @@ export function useGoMatches(query: string) {
     }
     for (const page of pages) matches.push({ id: page.id, name: page.name, kind: 'page' })
     return { matches, lit }
-  }, [canvas, query])
+  }, [canvas, text])
 }
 
 type FindQuery = { query: string; onQuery: (query: string) => void; onClose: () => void }
