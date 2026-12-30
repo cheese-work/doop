@@ -218,6 +218,7 @@ export function Stage({
   bounds,
   docked = false,
   hideTools = false,
+  findLit,
 }: {
   onAddFrame: () => void
   /** px the top bar, floating panels and islands cover at each of the
@@ -230,6 +231,7 @@ export function Stage({
   /** the panels are docked, so the tool rail is a full-height column too */
   docked?: boolean
   hideTools?: boolean
+  findLit?: ReadonlySet<string>
 }) {
   const ref = useRef<HTMLDivElement>(null)
   /* frames far from the camera, too small to read or over the live cap hold no iframe */
@@ -586,6 +588,12 @@ export function Stage({
   const flyTo = useStore((s) => s.flyTo)
   useEffect(() => {
     if (!flyTo) return
+    if ('view' in flyTo && flyTo.restore) {
+      /* Keep this camera even if the page's HTML arrives after Back. */
+      cameraPage.current = useStore.getState().activePageId
+      setViewport(flyTo.view)
+      return
+    }
     const el = ref.current
     if (!el) return
     const from = useStore.getState().viewport
@@ -1477,6 +1485,7 @@ export function Stage({
                     layoutZoom={layoutZoom}
                     culled={culledFrames}
                     onFollowLink={followFrameLink}
+                    findLit={findLit}
                   />
                 </FrameLabelLayer.Provider>
                 <GhostFrames />
@@ -1733,6 +1742,7 @@ export function FrameStack({
   layoutZoom,
   culled,
   onFollowLink,
+  findLit,
 }: {
   frames: Frame[]
   /** mount frames of the canvas's other pages: kept alive, hidden, so coming back to their page reloads nothing */
@@ -1741,6 +1751,7 @@ export function FrameStack({
   /** frames that hold no iframe (see frameCulling) */
   culled: ReadonlySet<string>
   onFollowLink?: (source: Frame, href: string) => void
+  findLit?: ReadonlySet<string>
 }) {
   /* one creation order across every page, so a page switch never moves an iframe in the DOM */
   const mounted = useMemo(() => [...frames, ...offPage].sort(byCreation), [frames, offPage])
@@ -1781,6 +1792,7 @@ export function FrameStack({
                 mounted={!culled.has(f.id)}
                 hidden={!!f.hidden}
                 onFollowLink={onFollowLink}
+                findMatch={findLit?.has(f.id)}
               />
             )}
             {f.hidden && <HiddenFrameView frame={f} stack={rank.get(f.id)} />}
@@ -1801,6 +1813,7 @@ export function FrameStack({
               layoutZoom={layoutZoom}
               mounted={!culled.has(f.id)}
               onFollowLink={onFollowLink}
+              findMatch={findLit?.has(f.id)}
             />
           </ErrorBoundary>
         )

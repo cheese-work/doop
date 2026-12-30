@@ -212,7 +212,7 @@ export interface State {
   flyTo:
     | { frameId: string; at: number; focus?: boolean }
     | { point: { x: number; y: number }; at: number }
-    | { view: Viewport; at: number }
+    | { view: Viewport; at: number; restore?: boolean }
     | null
   /** a Focus onto the frame showing the same screen (src/lib/mountScreens.ts) left the camera somewhere else:
    *  where it was, for the Back chip */
@@ -318,6 +318,7 @@ export interface State {
   setLimitWall(v: boolean): void
   allowanceChanged(): void
   requestFlyTo(frameId: string): void
+  restoreCanvasView(pageId: string, view: Viewport): void
   /** glide and zoom to frame one frame at ~78% of the open height (Layers click, frame-header double-click) */
   requestFocusFrame(frameId: string): void
   /** glide the camera to a world point at the current zoom (a peer's cursor) */
@@ -633,6 +634,7 @@ export const useStore = create<State>((set, get) => ({
         ...(opts?.keepFollow ? {} : UNFOLLOW),
         snapGuides: [],
         selectedGuideId: null,
+        flyTo: null,
         viewport: { x: 0, y: 0, zoom: 1 },
       }
     }),
@@ -917,6 +919,10 @@ export const useStore = create<State>((set, get) => ({
     const frame = s.canvas?.frames.find((f) => f.id === frameId)
     if (frame && s.canvas) s.setActivePage(framePageId(s.canvas, frame))
     set({ flyTo: { frameId, at: Date.now() } })
+  },
+  restoreCanvasView: (pageId, view) => {
+    get().setActivePage(pageId)
+    if (get().activePageId === pageId) set({ flyTo: { view, at: Date.now(), restore: true } })
   },
   requestFocusFrame: (frameId) => {
     const s = get()

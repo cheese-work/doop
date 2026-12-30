@@ -1,6 +1,6 @@
 import { CAPTURE_PREFIX, pasteWebCapture } from '../lib/webCapture'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { canEditOpenCanvas, pickedSelectors, roleOf, useStore } from '../lib/store'
+import { canEditOpenCanvas, pickedSelectors, roleOf, useStore, type Viewport } from '../lib/store'
 import { forgetSignInMarks } from '../lib/mountKeepAlive'
 import { readPanelPrefs, writePanelPref } from '../lib/panelPrefs'
 import { followPageInUrl } from '../lib/pageUrl'
@@ -62,7 +62,7 @@ import { PresentMode } from '../components/PresentMode'
 import { CommandPalette } from '../components/CommandPalette'
 import { MainMenu } from '../components/MainMenu'
 import { ShortcutsSheet } from '../components/ShortcutsSheet'
-import { FindBar } from '../components/FindBar'
+import { FindBar, useGoMatches } from '../components/FindBar'
 import { LinkDialog } from '../components/LinkDialog'
 import { FrameHistoryModal } from '../components/FrameHistoryModal'
 import { MountBranchControl } from '../components/MountBranchControl'
@@ -89,6 +89,7 @@ import { openSupportChat, posthog } from '../lib/posthog'
 import { useIsMobile } from '../hooks/use-mobile'
 import { cn } from '@/lib/utils'
 import { Button } from '../components/ui/button'
+import { IconButton } from '../components/ui/icon-button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '../components/ui/sheet'
 import { AuthCard, AuthCardText, AuthScreen } from '../components/ui/screen'
 import {
@@ -105,6 +106,7 @@ import {
   PrototypeModeIcon,
   ShareIcon,
   ShareUpIcon,
+  SearchIcon,
   SyncIcon,
   XIcon,
 } from '../components/ui/icons'
@@ -380,8 +382,35 @@ export function CanvasPage({
      the link dialog and a frame's version history */
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
-  const [find, setFind] = useState<'find' | 'replace' | null>(null)
+  const [find, setFind] = useState<'go' | 'find' | 'replace' | null>(null)
+  const [findQuery, setFindQuery] = useState('')
   const [findStep, setFindStep] = useState<{ dir: 1 | -1; at: number } | null>(null)
+  const goView = useRef<{ pageId: string; view: Viewport } | null>(null)
+  const goTrigger = useRef<HTMLButtonElement>(null)
+  const goOpen = find === 'go' && !presenting
+
+  function startGo() {
+    const { activePageId, viewport } = useStore.getState()
+    if (!activePageId) return
+    goView.current = { pageId: activePageId, view: viewport }
+    setFind('go')
+    setFindQuery('')
+  }
+
+  function restoreGoView() {
+    const back = goView.current
+    if (back) useStore.getState().restoreCanvasView(back.pageId, back.view)
+    goView.current = null
+    setFindQuery('')
+  }
+
+  function closeFind() {
+    const returning = !!goView.current
+    restoreGoView()
+    setFind(null)
+    if (returning) requestAnimationFrame(() => goTrigger.current?.focus())
+  }
+  const findProps = { query: findQuery, onQuery: setFindQuery, onClose: closeFind }
   const [linkOpen, setLinkOpen] = useState(false)
   const [historyFrame, setHistoryFrame] = useState<Frame | null>(null)
   const placeImageRef = useRef<HTMLInputElement>(null)
@@ -715,9 +744,13 @@ export function CanvasPage({
         if (!openExternal(`${location.origin}/docs`)) window.open('/docs', '_blank', 'noopener,noreferrer')
       },
       contactSupport: () => void openSupportChat(),
-      openFind: (mode) => setFind((open) => (open === 'replace' ? open : mode)),
+      openFind: (mode) => {
+        if (goView.current) restoreGoView()
+        setFind((open) => (open === 'replace' ? open : mode))
+      },
       findStep: (dir) => {
-        setFind((open) => open ?? 'find')
+        if (goView.current) restoreGoView()
+        setFind((open) => (!open || open === 'go' ? 'find' : open))
         setFindStep({ dir, at: Date.now() })
       },
       openExport,
@@ -806,6 +839,7 @@ export function CanvasPage({
   const layersOpen = useStore((s) => s.layersOpen)
   /* ⌘. — the canvas view with nothing over it; the board and PresentMode keep their chrome */
   const uiHidden = useStore((s) => s.uiHidden) && hideUiActive
+  const { matches: goMatches, lit: goLit } = useGoMatches(goOpen && !uiHidden ? findQuery : '')
   /* the element panel takes the frame inspector's spot once a pick opens
      it; it follows the element selection until it is closed, and a person
      who closed it keeps it closed across picks (`propertiesClosed`) */
@@ -974,7 +1008,7 @@ export function CanvasPage({
      whole window; phones open their panels as sheets over everything */
   const stageInsets: StageInsets =
     isMobile || uiHidden || docked
-      ? NO_INSETS
+      ? { ...NO_INSETS, top: !uiHidden && isMobile && goOpen ? 176 : 0 }
       : { top: BAR_H + rulerInset, right: chrome.right, bottom: 0, left: chrome.left + rulerInset }
   /* docked, the stage is the gap between the bar and the columns; ⌘. gives
      it the whole window back */
@@ -1026,12 +1060,18 @@ export function CanvasPage({
         variant={docked ? 'docked' : 'canvas'}
         className={cn(
           'has-[[data-mount-branch-control]]:[&>div:first-child]:max-w-[var(--mounted-title-max,27%)] max-sm:has-[[data-mount-branch-pill=open]]:[--mounted-title-max:20%] max-sm:has-[[data-mount-branch-result=with-new]]:[--mounted-title-max:15%] md:[--mounted-title-max:min(34%,330px)]',
+          goOpen && 'md:[--mounted-title-max:none]',
           uiHidden && 'hidden',
         )}
         style={rulerInset ? { top: rulerInset, left: rulerInset } : undefined}
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <BarPill className="min-w-0 gap-1 pr-3 pl-1">
+        <div className={cn('flex min-w-0 items-center gap-2', goOpen && 'md:relative md:flex-1')}>
+          <BarPill
+            className={cn(
+              'group min-w-0 gap-1 pr-3 pl-1',
+              goOpen && 'md:max-w-full md:pr-1 md:[&>span.grid]:min-w-18 md:[&>span.grid]:max-w-36',
+            )}
+          >
             <MainMenu
               trigger={
                 <Button
@@ -1046,31 +1086,53 @@ export function CanvasPage({
               }
             />
             <CanvasName readOnly={readOnly} />
+            {goOpen ? (
+              <FindBar mode="go" {...findProps} matches={goMatches} />
+            ) : (
+              <IconButton
+                ref={goTrigger}
+                size="sm"
+                aria-label={t('actions.findScreen')}
+                onClick={startGo}
+                disabled={!activePageId || !!presenting}
+              >
+                <SearchIcon size="rail" aria-hidden />
+              </IconButton>
+            )}
             {readOnly && (
               <Badge tone="outline" title={t('canvas.readOnlyBadgeTitle')}>
                 {role === 'comment' ? t('canvas.canComment') : t('canvas.viewOnly')}
               </Badge>
             )}
-            <CanvasIdMenu canvasId={canvasId} onCopied={showToast} />
+            {!goOpen && <CanvasIdMenu canvasId={canvasId} onCopied={showToast} />}
             {connected ? (
               /* nothing to save for someone who can only look */
-              !readOnly && (
+              !readOnly &&
+              !goOpen && (
                 <span className="ml-1 whitespace-nowrap text-ink-faint max-lg:hidden">{t('canvas.autoSaved')}</span>
               )
             ) : (
-              <span className="ml-1 whitespace-nowrap text-accent-ink">{t('canvas.reconnecting')}</span>
+              <span className="ml-1 truncate text-accent-ink md:group-has-[[role=search]]:hidden">
+                {t('canvas.reconnecting')}
+              </span>
             )}
           </BarPill>
         </div>
         {/* Keep room for the presence pill's avatars when a long title and the actions fill the bar. */}
-        <div className="flex min-w-0 flex-1 items-center justify-center gap-2 sm:has-[>div:only-child]:min-w-16">
+        <div
+          className={cn(
+            'flex min-w-0 flex-1 items-center justify-center gap-2 sm:has-[>div:only-child]:min-w-16',
+            goOpen && 'md:max-w-[28%] md:flex-none',
+          )}
+        >
           <ErrorBoundary>
             <MountBranchControl canEdit={!readOnly} />
           </ErrorBoundary>
           <div
             className={cn(
-              'min-w-0 max-sm:hidden not-only:shrink-0 not-only:max-w-[26%] not-only:max-md:hidden only:min-[1180px]:absolute only:min-[1180px]:left-1/2 only:min-[1180px]:-translate-x-1/2',
-              docked ? 'only:min-[1180px]:top-1' : 'only:min-[1180px]:top-3.5',
+              'min-w-0 max-sm:hidden not-only:shrink-0 not-only:max-w-[26%] not-only:max-md:hidden',
+              !goOpen && 'only:min-[1180px]:absolute only:min-[1180px]:left-1/2 only:min-[1180px]:-translate-x-1/2',
+              !goOpen && (docked ? 'only:min-[1180px]:top-1' : 'only:min-[1180px]:top-3.5'),
             )}
           >
             <LivePresence me={meFace} others={others} onRenameSelf={() => setRenaming(true)} />
@@ -1214,11 +1276,12 @@ export function CanvasPage({
         className={cn('overflow-hidden', mobileGuest ? 'relative min-h-0 flex-1' : 'absolute inset-0')}
         style={chromeVars}
       >
-        {find && !presenting && !uiHidden && <FindBar mode={find} step={findStep} onClose={() => setFind(null)} />}
+        {find && find !== 'go' && !presenting && !uiHidden && <FindBar mode={find} {...findProps} step={findStep} />}
         <Stage
           onAddFrame={addFrame}
           insets={stageInsets}
           bounds={stageBounds}
+          findLit={goLit}
           docked={docked}
           hideTools={mobileGuest && !!loadedCanvasId && guestSheetExpanded}
         />
