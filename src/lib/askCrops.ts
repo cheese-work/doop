@@ -1,3 +1,4 @@
+import { wakeMount } from './mountWake'
 import type { AgentTask, CardTarget, Frame } from '../../shared/types'
 import { frameShows, inspectElement } from './frameBridge'
 import { clipToFrame, rasterizeFrame, type ClipRect } from './frameRaster'
@@ -106,4 +107,41 @@ export async function captureAsk({ frameId, selector }: CardTarget, render?: Rec
   } finally {
     image.close()
   }
+}
+
+// A pending Ask belongs to its submitted card even after the reply is dismissed.
+export function followAsk(canvasId: string, card: AgentTask, before: AskCrop, ready: (pair: AskPair | null) => void) {
+  if (!card.scope) return
+  const release = wakeMount(card.scope.frameId)
+  const finish = () => {
+    off()
+    clearTimeout(timer)
+    release()
+  }
+  const check = () => {
+    const state = useStore.getState()
+    if (state.canvas?.id !== canvasId) return finish()
+    const live = state.tasks.find((t) => t.id === card.id)
+    if (!live || (live.failedAt && live.failedAt === card.failedAt)) return
+    if (live.failedAt) return finish()
+    if (!live.endedAt) return
+    if (!live.askRender || !live.scope) return finish()
+    off()
+    clearTimeout(timer)
+    void captureAsk(live.scope, live.askRender)
+      .then(
+        (after) => ready({ before, after }),
+        () => ready(null),
+      )
+      .finally(release)
+  }
+  const off = useStore.subscribe(check)
+  const timer = setTimeout(
+    () => {
+      finish()
+      ready(null)
+    },
+    30 * 60 * 1000,
+  )
+  check()
 }

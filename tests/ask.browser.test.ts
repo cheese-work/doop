@@ -53,3 +53,53 @@ it.each([1440, 390])(
   },
   20000,
 )
+
+it.each(['stay', 'pan away'])(
+  'captures the matching render when users %s during Ask',
+  async (mode) => {
+    const page = await pages.open()
+    await page.setViewport({ width: 1440, height: 900 })
+    const frame = {
+      ...canvasFrame({ id: 'pay', name: 'Payment', x: 0, y: 0, width: 320, height: 440 }),
+      html: '<body><button style="background:black;width:160px">Pay</button></body>',
+    }
+    const scope = { frameId: 'pay', selector: 'body:nth-of-type(1) > button:nth-of-type(1)' }
+    const task = {
+      id: 'ask',
+      status: 'Make Pay blue',
+      scope,
+      startedAt: 1,
+      color: 'blue',
+      agentName: 'Doop',
+      queuedBy: 'Tester',
+    }
+    await openCanvasPage(page, [frame], '', {}, { '/api/canvases/c/cards': task })
+    await page.evaluate((s) => {
+      const h = window.canvasPageHarness
+      h.connect()
+      h.pick(s)
+    }, scope)
+    await page.locator('textarea[placeholder="Ask for a change"]').fill(task.status)
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[aria-label="Close request"]', { timeout: 4000 })
+    await page.evaluate((away) => {
+      const h = window.canvasPageHarness
+      h.pick(null)
+      if (away) h.setViewport(-8000, -8000, 0.05)
+    }, mode === 'pan away')
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    await page.evaluate((t) => {
+      const h = window.canvasPageHarness
+      h.patchFrame('pay', { html: h.frameHtml('pay').replace('black', 'blue'), updatedAt: 2 })
+      h.setTasks([
+        { ...t, endedAt: Date.now(), reply: 'Blue', askRender: { frameId: 'pay', updatedAt: 2, rendered: 0 } },
+      ])
+    }, task)
+    await page.waitForSelector('img[alt="After"]', { timeout: 6000 })
+    expect(await page.$eval('img[alt="After"]', (el) => el.getAttribute('src'))).not.toBe(
+      await page.$eval('img[alt="Before"]', (el) => el.getAttribute('src')),
+    )
+    if (mode === 'pan away') expect((await page.evaluate(() => window.canvasPageHarness.viewport())).zoom).toBe(0.05)
+  },
+  20000,
+)

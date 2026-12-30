@@ -1,6 +1,6 @@
 import { Textarea } from './ui/textarea'
-import { captureAsk, type AskCrop, type AskPair } from '../lib/askCrops'
-import { useState, useEffect } from 'react'
+import { captureAsk, followAsk, type AskCrop, type AskPair } from '../lib/askCrops'
+import { useState } from 'react'
 import { api } from '../lib/api'
 import { useStore } from '../lib/store'
 import { findMountNode, parseMountNodeId } from '../lib/neutralMountBridge'
@@ -14,31 +14,19 @@ export function AskBar({ canvasId, hidden }: { canvasId: string; hidden: boolean
   const frame = useStore((s) => s.canvas?.frames.find((f) => f.id === pick?.frameId))
   const nodes = useStore((s) => pick && s.mountFrames[pick.frameId]?.nodes)
   const connected = useStore((s) => s.connected)
-  const [sent, setSent] = useState<{ card: AgentTask; label: string; before?: AskCrop }>()
+  const [sent, setSent] = useState<{ card: AgentTask; label: string; before?: AskCrop; pair?: AskPair | null }>()
   const live = useStore((s) => sent && s.tasks.find((t) => t.id === sent.card.id))
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const card = live ?? sent?.card
-  const [result, setResult] = useState<{ id: string; pair: AskPair | null }>()
-  const pair = !sent?.before || !card?.askRender ? null : result?.id === card.id ? result.pair : undefined
-  useEffect(() => {
-    if (!card?.endedAt || card.failedAt || !sent?.before || !card.askRender || !card.scope || result?.id === card.id)
-      return
-    let active = true
-    const before = sent.before
-    void captureAsk(card.scope, card.askRender).then(
-      (after) => {
-        if (active) setResult({ id: card.id, pair: { before, after } })
-      },
-      () => {
-        if (active) setResult({ id: card.id, pair: null })
-      },
-    )
-    return () => {
-      active = false
-    }
-  }, [card, sent, result])
+  const pair = !sent?.before || !card?.askRender ? null : sent.pair
+  function follow(card: AgentTask, before?: AskCrop) {
+    if (!before) return
+    followAsk(canvasId, card, before, (pair) => {
+      setSent((current) => (current?.card.id === card.id ? { ...current, pair } : current))
+    })
+  }
   if (hidden || (!sent && (!pick || !frame))) return null
   const layer = pick && frame && !nodes && findLayer(buildLayerTree(frame.html), pick.selector)
   const label =
@@ -67,6 +55,7 @@ export function AskBar({ canvasId, hidden }: { canvasId: string; hidden: boolean
     setBusy(false)
     if (!result) return setError('Could not send. Try again.')
     setSent({ card: result, label, before })
+    follow(result, before)
     setText('')
   }
   async function change() {
@@ -74,8 +63,10 @@ export function AskBar({ canvasId, hidden }: { canvasId: string; hidden: boolean
     setBusy(true)
     setError('')
     try {
-      if (card.failedAt) await api.retryCard(canvasId, card.id)
-      else await api.stopCard(canvasId, card.id)
+      if (card.failedAt) {
+        await api.retryCard(canvasId, card.id)
+        follow(card, sent?.before)
+      } else await api.stopCard(canvasId, card.id)
     } catch {
       setError('Could not update request.')
     } finally {
