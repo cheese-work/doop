@@ -87,7 +87,6 @@ export function AskBar({ canvasId, hidden }: { canvasId: string; hidden: boolean
     try {
       if (card.failedAt) {
         await api.retryCard(canvasId, card.id)
-        follow(card, sent?.before)
       } else await api.stopCard(canvasId, card.id)
     } catch {
       setError('Could not update request.')

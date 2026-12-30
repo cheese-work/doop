@@ -1,3 +1,4 @@
+import { framePageId } from '../../shared/pages'
 import { wakeMount } from './mountWake'
 import type { AgentTask, CardTarget, Frame } from '../../shared/types'
 import { frameShows, inspectElement } from './frameBridge'
@@ -122,13 +123,16 @@ export function followAsk(canvasId: string, card: AgentTask, before: AskCrop, re
     const state = useStore.getState()
     if (state.canvas?.id !== canvasId) return finish()
     const live = state.tasks.find((t) => t.id === card.id)
-    if (!live || (live.failedAt && live.failedAt === card.failedAt)) return
-    if (live.failedAt) return finish()
-    if (!live.endedAt) return
-    if (!live.askRender || !live.scope) return finish()
+    // Retry can come from Activity or the bar. Keep one subscription for both.
+    if (!live || live.failedAt || !live.endedAt) return
+    const { scope, askRender } = live
+    if (!askRender || !scope) return finish()
+    // Only the active page mounts frames, even when culling is disabled.
+    const frame = state.canvas.frames.find((f) => f.id === scope.frameId)
+    if (frame && framePageId(state.canvas, frame) !== state.activePageId) return
     off()
     clearTimeout(timer)
-    void captureAsk(live.scope, live.askRender)
+    void captureAsk(scope, askRender)
       .then(
         (after) => ready({ before, after }),
         () => ready(null),

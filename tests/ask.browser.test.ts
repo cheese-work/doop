@@ -116,7 +116,7 @@ it.each([1440, 390])(
   20000,
 )
 
-it.each(['stay', 'pan away', 'close early'])(
+it.each(['stay', 'pan away', 'switch pages', 'retry from Activity', 'close early'])(
   'captures the matching render when users %s during Ask',
   async (mode) => {
     const page = await pages.open()
@@ -135,7 +135,18 @@ it.each(['stay', 'pan away', 'close early'])(
       agentName: 'Doop',
       queuedBy: 'Tester',
     }
-    await openCanvasPage(page, [frame], '', {}, { '/api/canvases/c/cards': task })
+    await openCanvasPage(
+      page,
+      [frame],
+      '',
+      {
+        pages: [
+          { id: 'shop', name: 'Shop' },
+          { id: 'billing', name: 'Billing' },
+        ],
+      },
+      { '/api/canvases/c/cards': task },
+    )
     await page.evaluate((s) => {
       const h = window.canvasPageHarness
       h.connect()
@@ -146,7 +157,7 @@ it.each(['stay', 'pan away', 'close early'])(
     await page.waitForSelector('[aria-label="Close request"]', { timeout: 4000 })
     if (mode === 'close early') await page.click('[aria-label="Close request"]')
     const saved = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/cards/ask/pictures'), {
-      timeout: 6000,
+      timeout: 10000,
     })
     await page.evaluate((away) => {
       const h = window.canvasPageHarness
@@ -154,6 +165,16 @@ it.each(['stay', 'pan away', 'close early'])(
       if (away) h.setViewport(-8000, -8000, 0.05)
     }, mode === 'pan away')
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    if (mode === 'switch pages') {
+      await page.evaluate(() => window.canvasPageHarness.setActivePage('billing'))
+      await page.waitForSelector('[data-frame-key="pay"]', { hidden: true, timeout: 3000 })
+    }
+    if (mode === 'retry from Activity') {
+      await page.evaluate((t) => window.canvasPageHarness.setTasks([{ ...t, failedAt: Date.now() }]), task)
+      await page.waitForFunction(() => document.body.innerText.includes('Retry'), { timeout: 3000 })
+      // The room broadcasts the reset even when another control initiated retry.
+      await page.evaluate((t) => window.canvasPageHarness.setTasks([t]), task)
+    }
     await page.evaluate((t) => {
       const h = window.canvasPageHarness
       h.patchFrame('pay', { html: h.frameHtml('pay').replace('black', 'blue'), updatedAt: 2 })
@@ -161,6 +182,12 @@ it.each(['stay', 'pan away', 'close early'])(
         { ...t, endedAt: Date.now(), reply: 'Blue', askRender: { frameId: 'pay', updatedAt: 2, rendered: 0 } },
       ])
     }, task)
+    if (mode === 'switch pages') {
+      // Stay away past the bridge's two-second reply deadline.
+      await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 2300)))
+      expect(await page.$('[data-frame-key="pay"]')).toBeNull()
+      await page.evaluate(() => window.canvasPageHarness.setActivePage('shop'))
+    }
     const pair = JSON.parse((await saved).postData()!)
     expect(pair.after.png).toBeTruthy()
     expect(pair.before.png).not.toBe(pair.after.png)
