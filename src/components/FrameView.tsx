@@ -466,6 +466,7 @@ export const FrameView = memo(function FrameView({
   layoutZoom,
   mounted = true,
   hidden = false,
+  findMatch,
   onFollowLink,
 }: {
   frame: Frame
@@ -476,6 +477,7 @@ export const FrameView = memo(function FrameView({
   mounted?: boolean
   /** A hidden mount frame kept alive (see mountKeepAlive): invisible, untouchable and paused, but still the same iframe. */
   hidden?: boolean
+  findMatch?: boolean
   onFollowLink?: (source: Frame, href: string) => void
 }) {
   const t = useT()
@@ -2967,8 +2969,12 @@ export const FrameView = memo(function FrameView({
           /* the Stage reads this: a press on a locked frame is a press on the canvas */
           data-frame-locked={frame.locked ? '' : undefined}
           aria-hidden={hidden || undefined}
+          data-frame-key={frame.id}
+          data-find-dimmed={findMatch === false || undefined}
           className={cn(
             'group absolute',
+            findMatch === false && 'opacity-30',
+            findMatch && 'outline-solid outline-brand [outline-width:calc(2px/var(--zoom,1))]',
             hidden && 'pointer-events-none invisible opacity-0',
             stream &&
               "before:pointer-events-none before:absolute before:-inset-[3px] before:border-2 before:border-dashed before:border-[var(--editing-color,var(--brand))] before:content-[''] before:animate-[stream-pulse_1.1s_ease-in-out_infinite]",
@@ -3023,6 +3029,7 @@ export const FrameView = memo(function FrameView({
         >
           {labelLayer &&
             !hidden &&
+            findMatch !== false &&
             soleSelected &&
             !shapeMoving &&
             !editing &&

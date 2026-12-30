@@ -42,3 +42,9 @@ describe('canvas mount UI stays inline', () => {
     expect(opensMountDialog(path, '<div role="toolbar" />')).toBe(false)
   })
 })
+
+it('keeps canvas Find controls inline', () => {
+  const find = readFileSync('src/components/FindBar.tsx', 'utf8')
+  expect(find).not.toMatch(branchFloatingUi)
+  expect(find).not.toMatch(/ui\/(modal|sheet)|<\w*(?:Modal|Dialog|Sheet)\b/)
+})
