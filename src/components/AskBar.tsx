@@ -113,7 +113,7 @@ export function AskBar({ canvasId, hidden }: { canvasId: string; hidden: boolean
               variant="bare"
               rows={1}
               className="min-w-0 flex-1 resize-none border-l border-line-soft bg-transparent px-2"
-              placeholder="Ask for a change"
+              placeholder={connected ? 'Ask for a change' : 'Offline'}
               aria-label={`Request for ${label}`}
               value={text}
               disabled={busy}
@@ -131,7 +131,7 @@ export function AskBar({ canvasId, hidden }: { canvasId: string; hidden: boolean
           </>
         )}
       </div>
-      {(card || error || !connected) && (
+      {(card || error) && (
         <section
           aria-live="polite"
           className="fixed right-4 bottom-16 max-h-[35vh] w-80 max-w-[92vw] overflow-auto rounded-panel border border-line-soft bg-surface p-3 text-body shadow-sm max-md:inset-x-4 max-md:w-auto"
