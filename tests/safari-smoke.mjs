@@ -297,6 +297,14 @@ try {
     await openSampleCanvas()
     const zoom = 'button[aria-label="Zoom level"]'
     const scale = () => browser.read((selector) => parseInt(document.querySelector(selector)?.textContent, 10), zoom)
+    // Selecting the frame opens the Inspector and slides the zoom toolbar.
+    // Wait before reading the scale and measuring pointer coordinates.
+    await until('zoom toolbar settled after frame selection', () =>
+      browser.read((selector) => {
+        const toolbar = document.querySelector(selector)?.closest('[role="toolbar"]')
+        return toolbar && toolbar.getAnimations().every((animation) => animation.playState !== 'running')
+      }, zoom),
+    )
     const before = await scale()
     await clickVisible('button[aria-label="Zoom in"]')
     await until('canvas zoom increases', async () => (await scale()) > before)
