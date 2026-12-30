@@ -281,6 +281,7 @@ function parseUnavailable(v: unknown): { code: string; message: string } | null 
 }
 
 export interface MountFrameState {
+  askPreview?: { id: string; build: string }
   url: string
   ready: boolean
   revision: number

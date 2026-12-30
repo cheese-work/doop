@@ -1,5 +1,6 @@
 import { Textarea } from './ui/textarea'
-import { useState } from 'react'
+import { captureAsk, type AskCrop, type AskPair } from '../lib/askCrops'
+import { useState, useEffect } from 'react'
 import { api } from '../lib/api'
 import { useStore } from '../lib/store'
 import { findMountNode, parseMountNodeId } from '../lib/neutralMountBridge'
@@ -13,12 +14,31 @@ export function AskBar({ canvasId, hidden }: { canvasId: string; hidden: boolean
   const frame = useStore((s) => s.canvas?.frames.find((f) => f.id === pick?.frameId))
   const nodes = useStore((s) => pick && s.mountFrames[pick.frameId]?.nodes)
   const connected = useStore((s) => s.connected)
-  const [sent, setSent] = useState<{ card: AgentTask; label: string }>()
+  const [sent, setSent] = useState<{ card: AgentTask; label: string; before?: AskCrop }>()
   const live = useStore((s) => sent && s.tasks.find((t) => t.id === sent.card.id))
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const card = live ?? sent?.card
+  const [result, setResult] = useState<{ id: string; pair: AskPair | null }>()
+  const pair = !sent?.before || !card?.askRender ? null : result?.id === card.id ? result.pair : undefined
+  useEffect(() => {
+    if (!card?.endedAt || card.failedAt || !sent?.before || !card.askRender || !card.scope || result?.id === card.id)
+      return
+    let active = true
+    const before = sent.before
+    void captureAsk(card.scope, card.askRender).then(
+      (after) => {
+        if (active) setResult({ id: card.id, pair: { before, after } })
+      },
+      () => {
+        if (active) setResult({ id: card.id, pair: null })
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [card, sent, result])
   if (hidden || (!sent && (!pick || !frame))) return null
   const layer = pick && frame && !nodes && findLayer(buildLayerTree(frame.html), pick.selector)
   const label =
@@ -35,6 +55,7 @@ export function AskBar({ canvasId, hidden }: { canvasId: string; hidden: boolean
     if (!pick || disabled) return
     setBusy(true)
     setError('')
+    const before = await captureAsk(pick).catch(() => undefined)
     const result = await sendPrompt({
       canvasId,
       text: text.trim(),
@@ -45,7 +66,7 @@ export function AskBar({ canvasId, hidden }: { canvasId: string; hidden: boolean
     })
     setBusy(false)
     if (!result) return setError('Could not send. Try again.')
-    setSent({ card: result, label })
+    setSent({ card: result, label, before })
     setText('')
   }
   async function change() {
@@ -122,6 +143,30 @@ export function AskBar({ canvasId, hidden }: { canvasId: string; hidden: boolean
                 ? 'Offline'
                 : card?.failureReason || card?.reply || (card?.endedAt ? 'Finished' : 'Working…'))}
           </p>
+          {card?.endedAt &&
+            !card.failedAt &&
+            (pair ? (
+              <>
+                <div className="grid grid-cols-2 gap-2 pt-2">
+                  {(['before', 'after'] as const).map((side) => {
+                    const name = side === 'before' ? 'Before' : 'After'
+                    return (
+                      <figure key={name}>
+                        <figcaption className="text-caption">{name}</figcaption>
+                        <img
+                          className="h-16 w-full object-contain"
+                          alt={name}
+                          src={`data:image/png;base64,${pair[side].png}`}
+                        />
+                      </figure>
+                    )
+                  })}
+                </div>
+                {pair.before.png === pair.after.png && <p>No visible change</p>}
+              </>
+            ) : (
+              <p>{pair === null ? 'Preview unavailable' : 'Waiting for preview…'}</p>
+            ))}
         </section>
       )}
     </>

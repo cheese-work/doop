@@ -33,16 +33,21 @@ it.each([1440, 390])(
     await page.waitForSelector('[aria-label="Close request"]', { timeout: 3500 })
     await page.evaluate((t) => {
       window.canvasPageHarness.pick(null)
-      window.canvasPageHarness.patchFrame('pay', {
-        html: window.canvasPageHarness.frameHtml('pay').replace('#222', 'blue'),
-        updatedAt: 2,
-      })
       window.canvasPageHarness.setTasks([
         { ...t, endedAt: 3, reply: 'Made Pay blue', askRender: { frameId: 'pay', updatedAt: 2, rendered: 0 } },
       ])
     }, task)
     await page.waitForFunction(() => document.body.innerText.includes('Made Pay blue'), { timeout: 3000 })
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+    expect(await page.$('img[alt="After"]')).toBeNull()
+    await page.evaluate(() => {
+      window.canvasPageHarness.patchFrame('pay', {
+        html: window.canvasPageHarness.frameHtml('pay').replace('#222', 'blue'),
+        updatedAt: 2,
+      })
+    })
+    await page.waitForSelector('img[alt="After"]', { timeout: 4000 })
+    expect(await page.$eval('img[alt="Before"]', (img) => (img as HTMLImageElement).naturalWidth)).toBe(240)
     await snap('reply')
     await page.click('[aria-label="Close request"]')
   },
