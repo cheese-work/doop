@@ -110,11 +110,9 @@ async function executeComposeCommand(command: ComposeCommand, checkRequest?: () 
     if (before.readOnly) throw new Error('This source is read-only; publish a build with live values.')
     if (command.replay && command.buildId !== buildId) return { source: before }
     const markPreview = () =>
-      useStore
-        .getState()
-        .patchMountFrame(frameId, {
-          askPreview: command.previewId ? { id: command.previewId, build: buildId } : undefined,
-        })
+      useStore.getState().patchMountFrame(frameId, {
+        askPreview: command.previewId ? { id: command.previewId, build: buildId } : undefined,
+      })
     if (command.replay && before.content === content) {
       markPreview()
       return { source: before }
