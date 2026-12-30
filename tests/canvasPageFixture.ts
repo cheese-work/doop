@@ -13,6 +13,7 @@ declare global {
       seed: (frames: Frame[], canvas?: Partial<Canvas>, comments?: ElementComment[]) => void
       /** the page list as the room would send it after someone's edit */
       setPages: (pages: CanvasPageInfo[]) => void
+      setActivePage: (id: string) => void
       /** each frame's id, x and width as the store holds them */
       frames: () => { id: string; x: number; width: number }[]
       selectedFrameId: () => string | null

@@ -26,6 +26,7 @@
           state.setCanvas({ id: canvasId, name: 'Canvas', frames, role: 'edit', createdAt: 0, updatedAt: 0, ...canvas })
           if (comments) state.setComments(comments)
         },
+        setActivePage: (id) => useStore.getState().setActivePage(id),
         setPages: (pages) => useStore.getState().setPages(pages, canvasId),
         /* as if the room's socket had opened: what only a connected editor sees (moving a pick to another page) */
         connect: () => useStore.setState({ connected: true }),
