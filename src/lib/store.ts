@@ -216,6 +216,7 @@ export interface State {
     | null
   /** a Focus onto the frame showing the same screen (src/lib/mountScreens.ts) left the camera somewhere else:
    *  where it was, for the Back chip */
+  askCompare?: { frameId: string; pair: import('./askCrops').AskPair; page: string; view: Viewport }
   screenBack: { view: Viewport; fromFrameId: string; toFrameId: string } | null
   /** a request for the frame holding this comment thread to open its pin —
    *  the Comments panel raises it; the FrameView that owns the root consumes it */
@@ -587,6 +588,7 @@ export const useStore = create<State>((set, get) => ({
         mountFrames: sameCanvas ? s.mountFrames : {},
         externalRendererStatus: sameCanvas ? s.externalRendererStatus : 'idle',
         externalRendererOpen: sameCanvas ? s.externalRendererOpen : false,
+        askCompare: sameCanvas ? s.askCompare : undefined,
         screenBack: sameCanvas ? s.screenBack : null,
         externalRendererMessage: sameCanvas ? s.externalRendererMessage : null,
         externalRendererFrameId: sameCanvas ? s.externalRendererFrameId : null,

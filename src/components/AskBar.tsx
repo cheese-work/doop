@@ -1,7 +1,8 @@
 import { Textarea } from './ui/textarea'
 import { captureAsk, type AskCrop, type AskPair } from '../lib/askCrops'
 import { useState, useEffect } from 'react'
-import { api } from '../lib/api'
+import { backFromAsk, picturesPath, SavedAsk } from './SavedAsk'
+import { api, req } from '../lib/api'
 import { useStore } from '../lib/store'
 import { findMountNode, parseMountNodeId } from '../lib/neutralMountBridge'
 import { buildLayerTree, findLayer, layerName } from '../lib/layers'
@@ -29,7 +30,11 @@ export function AskBar({ canvasId, hidden }: { canvasId: string; hidden: boolean
     const before = sent.before
     void captureAsk(card.scope, card.askRender).then(
       (after) => {
-        if (active) setResult({ id: card.id, pair: { before, after } })
+        const pair = { before, after }
+        void req(picturesPath(canvasId, card.id), { method: 'POST', body: JSON.stringify(pair) }).catch(() => {
+          if (active) setError('Pictures could not be saved.')
+        })
+        if (active) setResult({ id: card.id, pair })
       },
       () => {
         if (active) setResult({ id: card.id, pair: null })
@@ -38,7 +43,18 @@ export function AskBar({ canvasId, hidden }: { canvasId: string; hidden: boolean
     return () => {
       active = false
     }
-  }, [card, sent, result])
+  }, [card, sent, result, canvasId])
+  const comparing = useStore((s) => s.askCompare)
+  if (comparing)
+    return (
+      <Button
+        className="max-lg:absolute max-lg:left-2 max-lg:top-14 max-lg:h-11"
+        aria-label="Back from comparison"
+        onClick={backFromAsk}
+      >
+        ← Back · Before and after
+      </Button>
+    )
   if (hidden || (!sent && (!pick || !frame))) return null
   const layer = pick && frame && !nodes && findLayer(buildLayerTree(frame.html), pick.selector)
   const label =
@@ -84,7 +100,7 @@ export function AskBar({ canvasId, hidden }: { canvasId: string; hidden: boolean
   }
   return (
     <>
-      <div className="flex min-w-0 flex-1 items-center gap-2 rounded-pill border border-line-soft bg-surface px-2 text-body shadow-sm max-lg:absolute max-lg:inset-x-2 max-lg:top-14">
+      <div className="flex min-w-0 flex-1 items-center gap-2 rounded-card border border-line-soft bg-surface px-2 text-body shadow-sm max-lg:absolute max-lg:inset-x-2 max-lg:top-14">
         <strong className="max-w-[34%] truncate px-1" title={label}>
           {label}
         </strong>
@@ -134,9 +150,9 @@ export function AskBar({ canvasId, hidden }: { canvasId: string; hidden: boolean
       {(card || error || !connected) && (
         <section
           aria-live="polite"
-          className="fixed right-4 bottom-16 max-h-[35vh] w-80 max-w-[92vw] overflow-auto rounded-panel border border-line-soft bg-surface p-3 text-body shadow-sm max-md:inset-x-4 max-md:w-auto"
+          className="fixed right-4 bottom-16 max-h-[40vh] w-80 max-w-[92vw] overflow-auto rounded-panel border border-line-soft bg-surface p-3 text-body shadow-sm max-md:inset-x-0 max-md:bottom-0 max-md:w-full max-md:max-w-none"
         >
-          <strong>{label}</strong>
+          <strong>Agents · {label}</strong>
           <p>
             {error ||
               (!connected
@@ -146,24 +162,7 @@ export function AskBar({ canvasId, hidden }: { canvasId: string; hidden: boolean
           {card?.endedAt &&
             !card.failedAt &&
             (pair ? (
-              <>
-                <div className="grid grid-cols-2 gap-2 pt-2">
-                  {(['before', 'after'] as const).map((side) => {
-                    const name = side === 'before' ? 'Before' : 'After'
-                    return (
-                      <figure key={name}>
-                        <figcaption className="text-caption">{name}</figcaption>
-                        <img
-                          className="h-16 w-full object-contain"
-                          alt={name}
-                          src={`data:image/png;base64,${pair[side].png}`}
-                        />
-                      </figure>
-                    )
-                  })}
-                </div>
-                {pair.before.png === pair.after.png && <p>No visible change</p>}
-              </>
+              <SavedAsk key={card.id} id={card.id} current={pair} />
             ) : (
               <p>{pair === null ? 'Preview unavailable' : 'Waiting for preview…'}</p>
             ))}

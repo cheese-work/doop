@@ -1,3 +1,5 @@
+import { comparisonBounds } from './SavedAsk'
+import type { AskCrop } from '../lib/askCrops'
 import { useEffect, useRef, useState } from 'react'
 import type { MountComparison, MountShotSide } from '../../shared/types'
 import { api, errorMessage } from '../lib/api'
@@ -5,7 +7,15 @@ import { timeAgo } from '../lib/time'
 import { Input } from './ui/input'
 import { useT } from '@/lib/i18n'
 
-export function MountCompareOverlay({ frameId, onClose }: { frameId: string; onClose: () => void }) {
+export function MountCompareOverlay({
+  frameId,
+  onClose,
+  pair,
+}: {
+  frameId: string
+  onClose: () => void
+  pair?: import('../lib/askCrops').AskPair
+}) {
   const [state, setState] = useState<MountComparison>()
   const [error, setError] = useState<string>()
   const [split, setSplit] = useState(50)
@@ -14,6 +24,7 @@ export function MountCompareOverlay({ frameId, onClose }: { frameId: string; onC
 
   useEffect(() => {
     overlay.current?.focus({ preventScroll: true })
+    if (pair) return
     let alive = true
     void api.mountComparison(frameId).then(
       (next) => alive && setState(next),
@@ -22,23 +33,42 @@ export function MountCompareOverlay({ frameId, onClose }: { frameId: string; onC
     return () => {
       alive = false
     }
-  }, [frameId, t])
+  }, [frameId, t, pair])
 
-  const { before, after, reason, change } = state ?? {}
-  const side = (label: string, shot: MountShotSide, clipPath?: string) => (
-    <img
-      className="absolute inset-0 size-full bg-surface object-none object-left-top"
-      src={`data:image/png;base64,${shot.png}`}
-      alt={label}
-      style={{ clipPath }}
-    />
-  )
-  const label = (name: string, shot: MountShotSide, corner: string) => (
+  const { reason, change } = state ?? {}
+  const before = pair?.before ?? state?.before
+  const after = pair?.after ?? state?.after
+  const side = (label: string, shot: MountShotSide | AskCrop, clipPath?: string) => {
+    if (pair && 'bounds' in shot) {
+      const { left, top } = comparisonBounds(pair)
+      const { x, y, width, height } = shot.bounds
+      return (
+        <div className="absolute inset-0 bg-surface" style={{ clipPath }}>
+          <img
+            className="absolute max-w-none"
+            style={{ left: x - left, top: y - top, width, height }}
+            src={`data:image/png;base64,${shot.png}`}
+            alt={label}
+          />
+        </div>
+      )
+    }
+    return (
+      <img
+        className="absolute inset-0 size-full bg-surface object-none object-left-top"
+        src={`data:image/png;base64,${shot.png}`}
+        alt={label}
+        style={{ clipPath }}
+      />
+    )
+  }
+  const label = (name: string, shot: MountShotSide | { png: string }, corner: string) => (
     <span
       className={`absolute top-full mt-2 max-w-[calc(50%-0.25rem)] truncate rounded-tag bg-surface/95 px-2 py-1 text-caption text-ink shadow-ring ${corner}`}
-      title={shot.buildId}
+      title={'buildId' in shot ? shot.buildId : undefined}
     >
-      {name} · {timeAgo(shot.takenAt)} · {shot.buildId.slice(0, 8)}
+      {name}
+      {'buildId' in shot && ` · ${timeAgo(shot.takenAt)} · ${shot.buildId.slice(0, 8)}`}
     </span>
   )
   return (
