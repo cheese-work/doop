@@ -5,6 +5,7 @@
 [environments.preview]
 label = "Doop preview (this change)"
 start = "sh scripts/preview-env.sh start"
+stop = "sh scripts/preview-env.sh stop"
 url = "http://localhost:$MULTICA_PORT"
 ready = "http://127.0.0.1:$MULTICA_PORT/healthz"
 ttl = "8h"
