@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { Textarea } from './ui/textarea'
 import { useState } from 'react'
 import { api } from '../lib/api'
@@ -8,7 +9,17 @@ import { sendPrompt } from './PromptBar'
 import { Button } from './ui/button'
 import type { AgentTask } from '../../shared/types'
 
-export function AskBar({ canvasId, hidden }: { canvasId: string; hidden: boolean }) {
+export function AskBar({
+  canvasId,
+  hidden,
+  slot,
+  showReply,
+}: {
+  canvasId: string
+  hidden: boolean
+  slot: HTMLDivElement | 'mobile' | null
+  showReply: () => void
+}) {
   const pick = useStore((s) => (s.selectedElements.length <= 1 && s.selectedIds.length <= 1 ? s.selectedElement : null))
   const frame = useStore((s) => s.canvas?.frames.find((f) => f.id === pick?.frameId))
   const nodes = useStore((s) => pick && s.mountFrames[pick.frameId]?.nodes)
@@ -44,6 +55,7 @@ export function AskBar({ canvasId, hidden }: { canvasId: string; hidden: boolean
       ask: true,
     })
     setBusy(false)
+    showReply()
     if (!result) return setError('Could not send. Try again.')
     setSent({ card: result, label })
     setText('')
@@ -61,15 +73,33 @@ export function AskBar({ canvasId, hidden }: { canvasId: string; hidden: boolean
       setBusy(false)
     }
   }
+  const reply = (card?.endedAt || card?.failedAt || error) && (
+    <section
+      aria-live="polite"
+      className={
+        slot === 'mobile'
+          ? 'fixed inset-x-3 bottom-24 max-h-[32vh] overflow-auto rounded-panel bg-surface p-3 text-body shadow-ring'
+          : 'border-b border-line-soft p-3 text-body'
+      }
+    >
+      <strong>{label}</strong>
+      <p>
+        {error ||
+          (!connected ? 'Offline' : card?.failureReason || card?.reply || (card?.endedAt ? 'Finished' : 'Working…'))}
+      </p>
+    </section>
+  )
   return (
     <>
-      <div className="flex min-w-0 flex-1 items-center gap-2 rounded-pill border border-line-soft bg-surface px-2 text-body shadow-sm max-lg:absolute max-lg:inset-x-2 max-lg:top-14">
+      <div className="flex min-w-0 flex-1 items-center gap-2 rounded-pill border border-line-soft bg-surface px-2 text-body shadow-sm max-lg:absolute max-lg:inset-x-3 max-lg:top-27">
         <strong className="max-w-[34%] truncate px-1" title={label}>
           {label}
         </strong>
         {card ? (
           <>
-            <span className="min-w-0 flex-1 truncate">{card.status}</span>
+            <span className="min-w-0 flex-1 truncate">
+              {card.failedAt ? 'Failed' : card.endedAt ? 'Finished' : 'Working…'}
+            </span>
             {!card.endedAt && (
               <Button disabled={busy || !connected} onClick={change}>
                 {card.failedAt ? 'Retry' : 'Stop'}
@@ -110,20 +140,7 @@ export function AskBar({ canvasId, hidden }: { canvasId: string; hidden: boolean
           </>
         )}
       </div>
-      {(card || error) && (
-        <section
-          aria-live="polite"
-          className="fixed right-4 bottom-16 max-h-[35vh] w-80 max-w-[92vw] overflow-auto rounded-panel border border-line-soft bg-surface p-3 text-body shadow-sm max-md:inset-x-4 max-md:w-auto"
-        >
-          <strong>{label}</strong>
-          <p>
-            {error ||
-              (!connected
-                ? 'Offline'
-                : card?.failureReason || card?.reply || (card?.endedAt ? 'Finished' : 'Working…'))}
-          </p>
-        </section>
-      )}
+      {slot === 'mobile' ? reply : slot && createPortal(reply, slot)}
     </>
   )
 }
