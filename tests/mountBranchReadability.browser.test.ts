@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { mountMarkerHtml } from '../shared/mountApps'
 import { findBrowserPath } from '../server/screenshot'
@@ -12,7 +12,7 @@ const fixture = process.env.MOUNT_BRANCH_FIXTURE
       older: string
     })
   : {
-      name: 'tevo-studio · SA004 VPN (Android Compose)',
+      name: 'tevo-studio · SA004 VPN (Mobile Compose)',
       recent: 'android-rc-279-sa004-preview',
       older: 'agent-claude-rc-437-android-gradle',
     }
@@ -118,7 +118,12 @@ describe.skipIf(!findBrowserPath())('SA004 branch bar', () => {
     await page.click(target)
     await page.waitForFunction((branch) => window.canvasPageHarness.frameHtml('home').includes(branch), {}, recent)
     if (process.env.MOUNT_BRANCH_CAPTURE) {
-      console.info(`SA004 at ${width}px: 2 clicks, ${((openMs + performance.now() - pickStarted) / 1000).toFixed(2)}s`)
+      const seconds = ((openMs + performance.now() - pickStarted) / 1000).toFixed(2)
+      writeFileSync(
+        `${process.env.MOUNT_BRANCH_CAPTURE}-${width}.txt`,
+        `2 clicks, ${seconds}s
+`,
+      )
     }
     await page.click(trigger)
     const details = '[data-mount-branch-details]'

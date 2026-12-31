@@ -1075,7 +1075,7 @@ export function CanvasPage({
         variant={docked ? 'docked' : 'canvas'}
         className={cn(
           'sm:has-[[data-mount-branch-control]]:[&>div:first-child]:max-w-[var(--mounted-title-max,34%)] md:[--mounted-title-max:min(37%,450px)] max-sm:has-[[data-mount-branch-control]]:grid max-sm:has-[[data-mount-branch-control]]:h-auto max-sm:has-[[data-mount-branch-control]]:grid-cols-[minmax(0,1fr)_auto] max-sm:has-[[data-mount-branch-control]]:py-2 max-sm:has-[[data-mount-branch-control]]:[&>div:first-child]:col-span-2',
-          'has-[[data-mount-branch-details]]:h-auto has-[[data-mount-branch-details]]:pb-2 has-[[data-mount-branch-control]]:[&_[data-canvas-reconnecting]]:text-[0px] has-[[data-mount-branch-control]]:[&_[data-canvas-reconnecting]]:before:inline-block has-[[data-mount-branch-control]]:[&_[data-canvas-reconnecting]]:before:size-1.5 has-[[data-mount-branch-control]]:[&_[data-canvas-reconnecting]]:before:rounded-full has-[[data-mount-branch-control]]:[&_[data-canvas-reconnecting]]:before:bg-current max-sm:has-[[data-mount-branch-control]]:[&>div:first-child_span.grid>*]:max-w-[290px]',
+          'has-[[data-mount-branch-details]]:h-auto has-[[data-mount-branch-details]]:pb-2 has-[[data-mount-branch-control]]:[&_[data-canvas-reconnecting]>span]:sr-only has-[[data-mount-branch-control]]:[&_[data-canvas-reconnecting]]:before:inline-block has-[[data-mount-branch-control]]:[&_[data-canvas-reconnecting]]:before:size-1.5 has-[[data-mount-branch-control]]:[&_[data-canvas-reconnecting]]:before:rounded-full has-[[data-mount-branch-control]]:[&_[data-canvas-reconnecting]]:before:bg-current max-sm:has-[[data-mount-branch-control]]:[&>div:first-child_span.grid>*]:max-w-[290px]',
           goOpen && 'md:[--mounted-title-max:none]',
           uiHidden && 'hidden',
         )}
@@ -1132,7 +1132,7 @@ export function CanvasPage({
                 data-canvas-reconnecting
                 className="ml-1 truncate text-accent-ink md:group-has-[[role=search]]:hidden"
               >
-                {t('canvas.reconnecting')}
+                <span>{t('canvas.reconnecting')}</span>
               </span>
             )}
           </BarPill>
