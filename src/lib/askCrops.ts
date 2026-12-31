@@ -7,6 +7,8 @@ import { findMountNode, parseMountNodeId, requestMountSnapshot, type MountFrameS
 import { useStore } from './store'
 
 export type AskCrop = { bounds: ClipRect; png: string }
+// Keep the original raster local only until we know where the target moved.
+export type AskSource = { bounds: ClipRect; source: Blob; width: number; height: number }
 export type AskPair = { before: AskCrop; after: AskCrop }
 type Receipt = NonNullable<AgentTask['askRender']>
 
@@ -33,7 +35,7 @@ export async function boundedPng(encode: (scale: number) => Promise<Blob>) {
   throw new Error('Picture too large')
 }
 
-export async function captureAsk({ frameId, selector }: CardTarget, render?: Receipt): Promise<AskCrop> {
+export async function captureAsk({ frameId, selector }: CardTarget, render?: Receipt): Promise<AskSource> {
   const read = () => {
     const s = useStore.getState()
     const frame = s.canvas?.frames.find((f) => f.id === frameId)
@@ -76,30 +78,24 @@ export async function captureAsk({ frameId, selector }: CardTarget, render?: Rec
   current()
   const source = mount
     ? await requestMountSnapshot(frameId, 1, 6000, 'fullFrame')
-    : await rasterizeFrame(frame, { clip: bounds, scale: 1, type: 'png' })
+    : await rasterizeFrame(frame, { scale: 1, type: 'png' })
   current()
   if (!source) throw new Error('Picture unavailable')
+  return { bounds, source, width: frame.width, height: frame.height }
+}
+
+async function crop({ source, width, height }: AskSource, bounds: ClipRect) {
   const image = await createImageBitmap(source)
   try {
-    const sx = image.width / (mount ? frame.width : bounds.width),
-      sy = image.height / (mount ? frame.height : bounds.height)
+    const sx = image.width / width,
+      sy = image.height / height
     const png = await boundedPng(async (scale) => {
       const c = document.createElement('canvas')
       c.width = Math.max(1, Math.round(bounds.width * scale))
       c.height = Math.max(1, Math.round(bounds.height * scale))
       const ctx = c.getContext('2d')
       if (!ctx) throw new Error('Canvas unavailable')
-      ctx.drawImage(
-        image,
-        mount ? bounds.x * sx : 0,
-        mount ? bounds.y * sy : 0,
-        bounds.width * sx,
-        bounds.height * sy,
-        0,
-        0,
-        c.width,
-        c.height,
-      )
+      ctx.drawImage(image, bounds.x * sx, bounds.y * sy, bounds.width * sx, bounds.height * sy, 0, 0, c.width, c.height)
       return new Promise<Blob>((resolve, reject) =>
         c.toBlob((b) => (b ? resolve(b) : reject(new Error('Encode failed')))),
       )
@@ -110,8 +106,22 @@ export async function captureAsk({ frameId, selector }: CardTarget, render?: Rec
   }
 }
 
+async function pairAtSameBounds(before: AskSource, after: AskSource): Promise<AskPair> {
+  const a = before.bounds,
+    b = after.bounds
+  const x = Math.min(a.x, b.x),
+    y = Math.min(a.y, b.y)
+  const bounds = {
+    x,
+    y,
+    width: Math.max(a.x + a.width, b.x + b.width) - x,
+    height: Math.max(a.y + a.height, b.y + b.height) - y,
+  }
+  return { before: await crop(before, bounds), after: await crop(after, bounds) }
+}
+
 // A pending Ask belongs to its submitted card even after the reply is dismissed.
-export function followAsk(canvasId: string, card: AgentTask, before: AskCrop, ready: (pair: AskPair | null) => void) {
+export function followAsk(canvasId: string, card: AgentTask, before: AskSource, ready: (pair: AskPair | null) => void) {
   if (!card.scope) return
   const release = wakeMount(card.scope.frameId)
   const finish = () => {
@@ -133,10 +143,8 @@ export function followAsk(canvasId: string, card: AgentTask, before: AskCrop, re
     off()
     clearTimeout(timer)
     void captureAsk(scope, askRender)
-      .then(
-        (after) => ready({ before, after }),
-        () => ready(null),
-      )
+      .then((after) => pairAtSameBounds(before, after))
+      .then(ready, () => ready(null))
       .finally(release)
   }
   const off = useStore.subscribe(check)
