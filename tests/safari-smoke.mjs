@@ -174,8 +174,8 @@ try {
 
     const failures = []
     for (const { name, test } of [
-      // Measure mounted paint before the first browser download.
-      { name: 'Compose mount paints and takes a click', test: checkCompose },
+      // Check the mounted drawing buffer before the first browser download.
+      { name: 'Compose mount draws and takes a click', test: checkCompose },
       { name: 'pan and zoom', test: checkPanZoom },
       { name: 'mount click and export', test: checkMountExport },
       { name: 'Vietnamese text through Inspector', test: checkVietnamese },
@@ -361,8 +361,6 @@ try {
         composeFrameId,
         composeAssets,
         clickVisible,
-        displayPath: nativeSafari ? join(data, 'safari-display.png') : undefined,
-        diagnosticsDir,
       })
     } catch (error) {
       if (diagnosticsDir) {

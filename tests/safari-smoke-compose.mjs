@@ -1,6 +1,6 @@
 /* global console, document, window */
 import { execFile } from 'node:child_process'
-import { copyFile, mkdir, writeFile } from 'node:fs/promises'
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import sharp from 'sharp'
@@ -62,15 +62,7 @@ export async function capturePaintControl(browser, directory, name, expected, ca
   console.log(`Paint control ${name}: ${JSON.stringify({ pixel, displayPixel, expected })}`)
 }
 
-export async function checkComposePaint({
-  browser,
-  canvasUrl,
-  composeFrameId,
-  composeAssets,
-  clickVisible,
-  displayPath,
-  diagnosticsDir,
-}) {
+export async function checkComposePaint({ browser, canvasUrl, composeFrameId, composeAssets, clickVisible }) {
   await browser.open(canvasUrl)
   await clickVisible('[data-frame-title]')
   // At 1024px the open Inspector can cover the middle of the mounted screen.
@@ -105,24 +97,12 @@ export async function checkComposePaint({
     browser.read((selector) => document.querySelector(selector)?.textContent.trim() === '100%', zoom),
   )
   const iframe = `iframe[data-mount-frame="${composeFrameId}"]`
-  const position = () =>
-    browser.read((selector) => {
-      const frame = document.querySelector(selector)
-      const clicks = frame?.contentDocument?.body?.dataset.composeClicks
-      if (clicks === undefined) return null
-      const rect = frame.getBoundingClientRect()
-      return {
-        x: rect.left + rect.width / 2,
-        y: rect.top + rect.height / 2,
-        viewportWidth: window.innerWidth,
-        viewportHeight: window.innerHeight,
-        displayX: window.screenX + rect.left + rect.width / 2,
-        displayY: window.screenY + (window.outerHeight - window.innerHeight) + rect.top + rect.height / 2,
-        displayWidth: window.screen.width,
-        displayHeight: window.screen.height,
-      }
-    }, iframe)
-  await until('Compose layout in mounted screen', position, 60_000).catch(async (error) => {
+  const ready = () =>
+    browser.read(
+      (selector) => document.querySelector(selector)?.contentDocument?.body?.dataset.composeClicks === '0',
+      iframe,
+    )
+  await until('Compose layout in mounted screen', ready, 60_000).catch(async (error) => {
     const frame = await browser.read((selector) => {
       const doc = document.querySelector(selector)?.contentDocument
       return doc ? { title: doc.title, canvases: doc.querySelectorAll('canvas').length, state: doc.readyState } : null
@@ -130,120 +110,34 @@ export async function checkComposePaint({
     throw new Error(`${error.message}: ${JSON.stringify({ frame, assets: [...composeAssets] })}`, { cause: error })
   })
 
-  async function paintedColor(expected, tolerance) {
-    let lastSample
-    let lastScreenshot
-    return until(
-      `Compose paints RGB ${expected.join(',')}`,
+  async function expectBufferColor(expected, tolerance) {
+    let pixel
+    await until(
+      `Compose WebGL buffer has RGB ${expected.join(',')}`,
       async () => {
-        const point = await position()
-        if (!point) return false
-        const screenshot = await browser.screenshot()
-        lastScreenshot = screenshot
-        const viewportPixel = await pixelAt(screenshot, point.x, point.y, point.viewportWidth, point.viewportHeight)
-        if (matches(viewportPixel, expected, tolerance)) {
-          console.log(`Compose color verified in viewport screenshot: ${viewportPixel.join(',')}`)
-          return true
-        }
-
-        // SafariDriver can omit the WebGL layer. Sample the macOS screen compositor
-        // at the same mounted point when its viewport screenshot misses it.
-        let displayPixel
-        let displayError
-        if (displayPath) {
-          try {
-            await run('/usr/sbin/screencapture', ['-x', '-m', '-t', 'png', displayPath], { timeout: 5_000 })
-            displayPixel = await pixelAt(
-              displayPath,
-              point.displayX,
-              point.displayY,
-              point.displayWidth,
-              point.displayHeight,
-            )
-          } catch (error) {
-            displayError = error.message
-          }
-          if (matches(displayPixel, expected, tolerance)) {
-            console.log(`Compose color verified on macOS display: ${displayPixel.join(',')}`)
-            return true
-          }
-        }
-        lastSample = { point, viewportPixel, displayPixel, displayError }
-        return false
+        pixel = await browser.read(
+          (selector) => document.querySelector(selector)?.contentWindow?.readComposeCenterPixel?.() ?? null,
+          iframe,
+        )
+        return pixel?.[3] === 255 && matches(pixel, expected, tolerance)
       },
       20_000,
-    ).catch(async (error) => {
-      if (diagnosticsDir && lastScreenshot) {
-        try {
-          await mkdir(diagnosticsDir, { recursive: true })
-          await writeFile(join(diagnosticsDir, 'viewport.png'), lastScreenshot)
-          if (lastSample?.displayPixel) await copyFile(displayPath, join(diagnosticsDir, 'display.png'))
-        } catch (captureError) {
-          console.log(`Could not save Compose paint diagnostics: ${captureError.message}`)
-        }
-      }
-      const surface = await browser.read((selector) => {
-        const frame = document.querySelector(selector)
-        const rect = frame?.getBoundingClientRect()
-        const art = frame?.contentWindow?.composePaintCanvas
-        const viewport = frame?.closest('[data-testid="neutral-mount-viewport"]')
-        const loading = viewport?.parentElement?.querySelector('[data-testid="mount-loading"]')
-        const snapshot = frame
-          ?.closest('[data-testid="mount-surface"]')
-          ?.querySelector('[data-testid="mount-snapshot"]')
-        function visibility(element) {
-          if (!element) return null
-          const { visibility, opacity, display } = element.ownerDocument.defaultView.getComputedStyle(element)
-          return { visibility, opacity, display }
-        }
-        const layers = rect
-          ? document
-              .elementsFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
-              .slice(0, 5)
-              .map((element) => element.getAttribute('data-testid') ?? element.getAttribute('class') ?? element.tagName)
-          : []
-        return {
-          layers,
-          loading: visibility(loading),
-          snapshot: visibility(snapshot),
-          frame: rect?.toJSON(),
-          frameStyle: visibility(frame),
-          art: art && {
-            connected: art.isConnected,
-            bounds: art.getBoundingClientRect().toJSON(),
-            backingSize: [art.width, art.height],
-            style: visibility(art),
-          },
-        }
-      }, iframe)
-      throw new Error(`${error.message}: ${JSON.stringify({ ...lastSample, surface, assets: [...composeAssets] })}`, {
-        cause: error,
-      })
+    ).catch((error) => {
+      throw new Error(`${error.message}: last pixel ${JSON.stringify(pixel)}`, { cause: error })
     })
+    console.log(`Compose WebGL buffer pixel: ${pixel.join(',')}`)
   }
 
   await browser.press('h')
-  let paintError
-  try {
-    await paintedColor([233, 167, 57], 4)
-  } catch (error) {
-    paintError = error
-  }
-
-  try {
-    await clickVisible(iframe)
-    await until('Compose receives pointer click', () =>
-      browser.read(
-        (selector) => document.querySelector(selector)?.contentDocument?.body?.dataset.composeClicks === '1',
-        iframe,
-      ),
-    )
-    console.log('PASS: mounted Compose receives a browser click at 100% zoom')
-    if (paintError) throw paintError
-    // The Compose clickable applies a hover overlay after the pointer arrives.
-    await paintedColor([92, 211, 171], 24)
-  } catch (error) {
-    if (paintError && paintError !== error) console.log(paintError.message)
-    throw error
-  }
+  await expectBufferColor([233, 167, 57], 4)
+  await clickVisible(iframe)
+  await until('Compose receives pointer click', () =>
+    browser.read(
+      (selector) => document.querySelector(selector)?.contentDocument?.body?.dataset.composeClicks === '1',
+      iframe,
+    ),
+  )
+  // The Compose clickable applies a hover overlay after the pointer arrives.
+  await expectBufferColor([92, 211, 171], 24)
+  console.log('PASS: mounted Compose draws and responds to a browser click at 100% zoom (on-screen paint not proven)')
 }

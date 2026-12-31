@@ -334,7 +334,10 @@ function PropControl({
   const [editingText, setEditingText] = useState<{ text: string; treeAtAcknowledgement?: string }>()
   if (editingText) {
     const { text, treeAtAcknowledgement } = editingText
-    if (value === text || (treeAtAcknowledgement !== undefined && value !== treeAtAcknowledgement)) {
+    if (
+      (draft === undefined && value === text) ||
+      (treeAtAcknowledgement !== undefined && value !== treeAtAcknowledgement)
+    ) {
       setEditingText(undefined)
     } else if (draft === undefined && treeAtAcknowledgement === undefined) {
       setEditingText({ text, treeAtAcknowledgement: value })

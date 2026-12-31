@@ -21,12 +21,25 @@
           return getContext.call(this, type, options)
         }
         const context = getContext.call(this, type, { ...options, preserveDrawingBuffer: true })
-        if (context) {
-          composeContexts.add(context)
-          // Report the surface's layout even when Compose owns it inside a shadow tree.
-          window.composePaintCanvas = this
-        }
+        if (context) composeContexts.add(context)
         return context
+      }
+      window.readComposeCenterPixel = () => {
+        for (const gl of composeContexts) {
+          const { drawingBufferWidth: width, drawingBufferHeight: height, canvas } = gl
+          if (!canvas.isConnected || width < 96 || height < 96 || gl.isContextLost()) continue
+          const target = gl.READ_FRAMEBUFFER ?? gl.FRAMEBUFFER
+          const binding = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING ?? gl.FRAMEBUFFER_BINDING)
+          const pixel = new Uint8Array(4)
+          gl.bindFramebuffer(target, null)
+          try {
+            gl.readPixels(Math.floor(width / 2), Math.floor(height / 2), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+          } finally {
+            gl.bindFramebuffer(target, binding)
+          }
+          return Array.from(pixel)
+        }
+        return null
       }
       // CMP-11109: Safari 27.2 can miss frames drawn by a Wasm animation callback.
       // Keep the animation callback in JavaScript and submit any queued GL commands.

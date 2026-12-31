@@ -197,6 +197,43 @@ describe('CHE-12383 MountInspector tabs, line gutter/diff, control bar & inline 
     },
   )
 
+  it('does not restore a deleted character when an older tree arrives before the acknowledgements', () => {
+    act(() =>
+      root.render(
+        <TooltipProvider>
+          <TestInspector />
+        </TooltipProvider>,
+      ),
+    )
+    const input = container.querySelector<HTMLInputElement>('[data-testid="mount-prop-text"]')!
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    const type = (value: string) => {
+      act(() => {
+        setValue.call(input, value)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      return post.mock.calls.filter(([message]) => message.type === 'host:setProp').at(-1)?.[0]
+    }
+    const acknowledge = ({ reqId, value }: { reqId: string; value: string }) =>
+      applyMountMessage('f1', { type: 'mount:propApplied', reqId, nodeId: 'title', key: 'text', value, elapsedMs: 0 })
+
+    act(() => input.focus())
+    const insert = type('Hello world!')
+    const remove = type('Hello world')
+    expect(remove).toMatchObject({ value: 'Hello world' })
+
+    const olderNode = makeNode()
+    olderNode.props.text!.value = 'Hello world!'
+    act(() => applyMountMessage('f1', { type: 'mount:tree', revision: 2, nodes: [olderNode] }))
+    act(() => acknowledge(insert))
+    expect(input.value).toBe('Hello world')
+    act(() => acknowledge(remove))
+
+    expect(useMountDrafts.getState().drafts[mountDraftKey('f1', 'title', 'text')]).toBeUndefined()
+    expect(input.value).toBe('Hello world')
+    expect(type(input.value + '?')).toMatchObject({ value: 'Hello world?' })
+  })
+
   it('switches between Design and Code tabs, preserves unsent source draft, and shows unsaved dot on Code tab', async () => {
     await act(async () => {
       root.render(
