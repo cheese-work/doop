@@ -79,6 +79,7 @@ import {
   uncheckedKey,
   unverifyFrame,
 } from './changeChecks.ts'
+import { MountHtmlRefusal } from './mountCopy.ts'
 import { runOperation } from './workBudget.ts'
 import { detached, savepoint } from './journal.ts'
 import { existingStyle, existingStyleBrief } from './existingStyle.ts'
@@ -2082,6 +2083,7 @@ async function runResidentTool(
           y?: number
           pageId?: unknown
           fit_to_content?: unknown
+          non_screen_reason?: string
         }
         const fitAxes = readFitAxes(raw.fit_to_content)
         if (!fitAxes.ok) return fail(fitAxes.error)
@@ -2104,6 +2106,7 @@ async function runResidentTool(
           input: createFrameInput({ ...raw, html, pageId }, runState.placement, canvas),
           actor,
           inline: 'resident',
+          mountPolicy: { via: 'resident', userId: readerOf(runState), reason: raw.non_screen_reason },
           origin: { kind: 'new' },
         })
         if (created && 'inline' in created) return fail(created.inline)
@@ -2819,6 +2822,7 @@ async function runResidentTool(
     }
   } catch (e) {
     before.undo()
+    if (e instanceof MountHtmlRefusal) return fail(await e.guidance(readerOf(runState), 'resident', block.name))
     const blocked = websiteAccessErrorMessage(e, 'resident')
     if (blocked) runState.blockedWebsiteAccess = blocked
     return fail(blocked ?? (e instanceof Error ? e.message : 'tool failed'))

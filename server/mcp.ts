@@ -586,7 +586,7 @@ export function buildMcpServer(
   }
 
   const server = new McpServer({ name: 'doop-canvas', version: packageJson.version }, { instructions: INSTRUCTIONS })
-  loadToolTargets(server)
+  loadToolTargets(server, ownerId)
   registerFramePreview(server)
   /* only for a client that shows the card inside the conversation (embedsPreview) */
   const embedsCard = embedsPreview(clientName)
@@ -1831,7 +1831,7 @@ export function buildMcpServer(
         agent_name: agentName,
       },
     },
-    async ({ canvas_id, pageId, name, html, x, y, width, height, fit_to_content, agent_name }) => {
+    async ({ canvas_id, pageId, name, html, x, y, width, height, fit_to_content, non_screen_reason, agent_name }) => {
       const target = canvasFor(canvas_id, 'edit')
       if (!target) return noCanvas(canvas_id)
       if (fit_to_content && !html.trim()) return err(FIT_NEEDS_HTML)
@@ -1847,6 +1847,7 @@ export function buildMcpServer(
           input: { name, pageId: targetPageId, html, x, y, width, height },
           actor,
           inline: 'mcp',
+          mountPolicy: { via: 'mcp', userId: ownerId, reason: non_screen_reason },
           origin: { kind: 'new' },
         })
       } catch (e) {

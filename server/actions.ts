@@ -49,6 +49,7 @@ import { rosterFor, teamOfCanvas } from './customAgents.ts'
 import { canvasPages, defaultWritePageId, framePageId, pageFrames } from '../shared/pages.ts'
 import { conflicts, defaultSpot, freeSpot, visibleBox } from './frameLayout.ts'
 import { normalizeRotation } from '../shared/frameRotation.ts'
+import { isHostedScreen, MountHtmlRefusal } from './mountCopy.ts'
 import { detectMountUrl } from '../shared/mountApps.ts'
 import { SnapshotError, capturePage, compareFrames, sameState, signature, stateOf } from './pageSnapshots.ts'
 import {
@@ -3170,6 +3171,8 @@ const appendChunk = atomic(function appendChunk(
         changed: [] as ComponentDef[],
       }
   const html = prepared.html
+  if (actor.kind === 'agent' && isHostedScreen(before) && !detectMountUrl(html))
+    throw new MountHtmlRefusal(before, false)
   if (opts.done) dropKey(streamIssues, frameId)
   else setKey(streamIssues, frameId, carried)
   const prior = priorState(before)
@@ -3588,6 +3591,7 @@ export const createFrame = atomic(function createFrame(
     demo?: boolean
     hidden?: boolean
     locked?: boolean
+    nonScreenReason?: string
     /** why it is locked (S1); kept only when `locked` is true */
     lockReason?: string
     z?: number
@@ -3678,9 +3682,12 @@ const updateFrameWrite = atomic(function updateFrame(
   const prevHtml = before.html
   let changedComponents: ComponentDef[] = []
   if (patch.html !== undefined) {
-    const prepared = prepareWrite(before.canvasId, frameId, repairEscapedHtml(patch.html), prevHtml, actor.name, {
+    const html = repairEscapedHtml(patch.html)
+    const prepared = prepareWrite(before.canvasId, frameId, html, prevHtml, actor.name, {
       refuseUnclosed: refusesUnclosed(frameId, actor, opts.replace === true),
     })
+    if (actor.kind === 'agent' && isHostedScreen(before) && !detectMountUrl(prepared.html))
+      throw new MountHtmlRefusal(before, false)
     patch = { ...patch, html: prepared.html }
     changedComponents = prepared.changed
   }

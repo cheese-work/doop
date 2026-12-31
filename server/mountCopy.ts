@@ -1,6 +1,6 @@
 /**
- * An HTML frame that copies a mounted screen (RC-639): the write stands, and the agent is told it is not the real
- * screen and what changes the real one.
+ * Guide agent frame writes toward the mounted app's source. Existing HTML copies
+ * retain the RC-639 warning on edit.
  */
 import { frameSource } from './mountSource.ts'
 import { screenBuildsOn } from './screenBuilds.ts'
@@ -8,6 +8,8 @@ import { store } from './store.ts'
 import { detectMountUrl } from '../shared/mountApps.ts'
 import { mountRef, screenKey } from '../shared/mountSwitch.ts'
 import { framePageId } from '../shared/pages.ts'
+import { WriteRefusedError } from './writeRefusal.ts'
+import { captureFeature, type FeatureVia } from './featureEvents.ts'
 import type { Frame } from '../shared/types.ts'
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -43,7 +45,7 @@ const howItBuilds = (): string =>
       'build until the branch is built and published to the mount host again, so ask whoever publishes this app to do that.'
 
 /** What changes a mounted screen. */
-async function mountNextStep(userId: string | undefined, mount: Frame): Promise<string> {
+async function mountNextStep(userId: string | undefined, mount: Frame, newScreen = false): Promise<string> {
   /* a source that cannot be read never turns a done write into an error */
   const source = await frameSource(userId, mount).catch(() => undefined)
   const known = (value: string | number | undefined) => (value === 'unknown' ? undefined : value)
@@ -51,8 +53,9 @@ async function mountNextStep(userId: string | undefined, mount: Frame): Promise<
   const where = file ? ` (${file}:${source!.line})` : ''
   const repository = known(source?.repository) ?? 'its source repository'
   const branch = known(source?.branch)
+  const edit = newScreen ? 'write the new screen in Kotlin with a @Preview' : `change the Kotlin of that screen${where}`
   return (
-    `Next step: change the Kotlin of that screen${where} in ${repository}${branch ? ` on branch ${branch}` : ''}, ` +
+    `Next step: ${edit} in ${repository}${branch ? ` on branch ${branch}` : ''}, ` +
     `commit and push the branch. ${howItBuilds()}`
   )
 }
@@ -65,4 +68,31 @@ export async function mountCopyWarning(userId: string | undefined, frame: Frame)
     `(frame “${copied.mount.name}”, id ${copied.mount.id}). Your write was saved, but it changes nothing in the app. ` +
     (await mountNextStep(userId, copied.mount))
   )
+}
+
+export function isHostedScreen(frame: Frame): boolean {
+  const ref = mountRef(frame.html)
+  return !!ref && !ref.missing
+}
+
+export class MountHtmlRefusal extends WriteRefusedError {
+  private readonly mount: Frame
+  private readonly creating: boolean
+
+  constructor(mount: Frame, creating: boolean) {
+    super(
+      creating
+        ? 'No frame was saved. This canvas already has a mounted app screen. Use non_screen_reason only for a non-screen frame, such as a notes board or store artwork.'
+        : 'No HTML was saved. This frame holds a mounted app screen. Add non-screen artwork in a separate frame using non_screen_reason.',
+    )
+    this.mount = mount
+    this.creating = creating
+  }
+
+  async guidance(userId: string | undefined, via: FeatureVia, tool: string): Promise<string> {
+    captureFeature(userId, 'mount_html_policy', via, { outcome: 'refused', tool })
+    const nextStep = await mountNextStep(userId, this.mount, this.creating)
+    const mountStep = this.creating ? ' When the build is published, add the preview with upsert_mount_frame.' : ''
+    return `${this.message} ${nextStep}${mountStep}`
+  }
 }

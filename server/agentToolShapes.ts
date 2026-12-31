@@ -192,6 +192,15 @@ export const TOOL_SHAPES = {
     pageId: pageId(
       'Target page ID from get_canvas; defaults to the first open page (not the ledger, Finished or Archive)',
     ),
+    non_screen_reason: z
+      .string()
+      .trim()
+      .min(1)
+      .max(160)
+      .optional()
+      .describe(
+        'On a canvas with a mounted app screen, add app screens in Kotlin. Supply this reason only for a non-screen frame. Explain the purpose briefly, e.g. Store artwork.',
+      ),
     name: z.string().describe('Frame title, e.g. "Landing hero" or "Pricing card"'),
     html: z
       .string()
