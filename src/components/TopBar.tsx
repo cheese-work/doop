@@ -120,7 +120,10 @@ export function TopBarTitle({
   const fieldCls = cn(titleCls, 'max-xs:max-w-[calc(100vw-72px)]', pill && pillCls)
   return (
     <span className="grid min-w-0">
-      <span aria-hidden className={cn(fieldCls, 'invisible col-start-1 row-start-1 whitespace-pre')}>
+      <span
+        aria-hidden
+        className={cn(fieldCls, 'invisible col-start-1 row-start-1 border border-transparent pr-5 whitespace-pre')}
+      >
         {shown || shownPlaceholder}
       </span>
       <Input
@@ -148,9 +151,14 @@ export function BarDivider({ className }: { className?: string }) {
 
 /** A 36px white pill on the canvas bar: the title, the presence line, a
  *  cluster of actions. The ring draws its edge; there is no border. */
-export function BarPill({ className, ...props }: React.ComponentProps<'div'>) {
+export function BarPill({
+  className,
+  elementRef,
+  ...props
+}: React.ComponentProps<'div'> & { elementRef?: React.Ref<HTMLDivElement> }) {
   return (
     <div
+      ref={elementRef}
       data-slot="bar-pill"
       className={cn(
         'flex h-9 min-w-0 items-center gap-0.5 rounded-pill bg-surface px-1 text-label text-ink-soft shadow-ring',

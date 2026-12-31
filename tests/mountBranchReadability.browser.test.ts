@@ -1,13 +1,23 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { mountMarkerHtml } from '../shared/mountApps'
 import { findBrowserPath } from '../server/screenshot'
 import { pagePerTest } from './browser'
 import { canvasFrame, openCanvasPage } from './canvasPageFixture'
 
-const name = 'tevo-studio · SA004 VPN (Cooper Compose)'
+const fixture = process.env.MOUNT_BRANCH_FIXTURE
+  ? (JSON.parse(readFileSync(process.env.MOUNT_BRANCH_FIXTURE, 'utf8')) as {
+      name: string
+      recent: string
+      older: string
+    })
+  : {
+      name: 'tevo-studio · SA004 VPN (Android Compose)',
+      recent: 'android-rc-279-sa004-preview',
+      older: 'agent-claude-rc-437-android-gradle',
+    }
+const { name, recent, older } = fixture
 const current = 'release-1.2.1'
-const recent = 'cooper-rc-279-sa004-preview'
-const older = 'agent-claude-rc-437-cooper-gradle'
 const unbuilt = 'agent/devpool/0dfb8f54bcf5'
 const sha = '1c76afb'.padEnd(40, '0')
 const mount = (branch: string) => mountMarkerHtml(`/api/mounts/apps/sa004/${branch}/?screen=Home`)
@@ -55,19 +65,23 @@ describe.skipIf(!findBrowserPath())('SA004 branch bar', () => {
     await page.evaluate(() => {
       window.canvasPageHarness.setMountSnapshot('home', '/fixtures/checker.png')
     })
+    await page.evaluate(() => document.fonts.ready.then(() => undefined))
     const started = performance.now()
     await page.click(trigger)
     await page.waitForSelector(target, { visible: true })
     const openMs = performance.now() - started
-    if (process.env.RC1465_CAPTURE) {
-      await page.screenshot({ path: `${process.env.RC1465_CAPTURE}-${width}.png` })
+    if (process.env.MOUNT_BRANCH_CAPTURE) {
+      await page.screenshot({ path: `${process.env.MOUNT_BRANCH_CAPTURE}-${width}.png` })
     }
     const open = await page.$eval(
       choices,
       (el, name) => {
         const bar = el.closest('[data-slot="top-bar"]')!
         const field = [...bar.querySelectorAll('input')].find((input) => input.value === name)!
-        const mirror = field.previousElementSibling!
+        const text = document.createRange()
+        text.selectNodeContents(field.previousElementSibling!)
+        const style = getComputedStyle(field)
+        const contentWidth = field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
         const tabBounds = [...el.querySelectorAll('button')]
           .filter((button) => button.getClientRects().length)
           .map((button) => {
@@ -78,7 +92,7 @@ describe.skipIf(!findBrowserPath())('SA004 branch bar', () => {
             )
           })
         return {
-          titleGap: field.clientWidth - mirror.scrollWidth,
+          titleGap: contentWidth - text.getBoundingClientRect().width,
           optionsFit: el.scrollWidth <= el.clientWidth && tabBounds.every(Boolean),
           visible: el.textContent,
           first: el.querySelector('button')?.textContent,
@@ -90,7 +104,8 @@ describe.skipIf(!findBrowserPath())('SA004 branch bar', () => {
       },
       name,
     )
-    expect.soft(open.titleGap, 'canvas title fits').toBeGreaterThanOrEqual(-2)
+    // clientWidth rounds to a whole CSS pixel, while the text range is fractional.
+    expect.soft(open.titleGap, 'canvas title fits').toBeGreaterThan(-1)
     expect.soft(open.optionsFit, 'every tab is visible and clickable').toBe(true)
     expect.soft(open.first).toBe('Bản 1.2.1')
     expect.soft(open.visible).toContain('Preview SA004')
@@ -102,7 +117,7 @@ describe.skipIf(!findBrowserPath())('SA004 branch bar', () => {
     const pickStarted = performance.now()
     await page.click(target)
     await page.waitForFunction((branch) => window.canvasPageHarness.frameHtml('home').includes(branch), {}, recent)
-    if (process.env.RC1465_CAPTURE) {
+    if (process.env.MOUNT_BRANCH_CAPTURE) {
       console.info(`SA004 at ${width}px: 2 clicks, ${((openMs + performance.now() - pickStarted) / 1000).toFixed(2)}s`)
     }
     await page.click(trigger)
