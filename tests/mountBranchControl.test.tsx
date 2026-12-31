@@ -132,7 +132,9 @@ it('switches the same frames in place, offers new screens, and one undo goes bac
   expect(create).not.toHaveBeenCalled()
   expect(button('Undo')?.title).toContain('Lost on reload')
   expect(q('mount-branch-trigger')?.textContent).toBe('shop / design')
-  expect(q('mount-branch-result')?.parentElement).toBe(q('mount-branch-trigger')?.parentElement)
+  expect(q('mount-branch-result')?.closest('[data-mount-branch-pill]')).toBe(
+    q('mount-branch-trigger')?.closest('[data-mount-branch-pill]'),
+  )
   expect(button('Dismiss')).toBeNull()
   await click(button('Undo'))
   expect(urls()).toEqual(['/api/mounts/apps/shop/main/?screen=ShopHome', '/api/mounts/apps/shop/main/?screen=Cart'])
@@ -156,20 +158,21 @@ it('says "not built" and changes nothing when the chosen branch has no build beh
   await render(<MountBranchControl canEdit />)
   unpublished = true
   await choose('design')
-  expect(useStore.getState().notice?.text).toContain('design is not built')
+  expect(useStore.getState().notice?.text).toContain('This build isn’t ready')
   expect(api.updateFrame).not.toHaveBeenCalled()
 })
 
-it('shows an unpublished mounted branch as not built in the open row', async () => {
+it('shows an unpublished mounted branch only in Details', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string) => (url.endsWith('index.json') ? json(200, [INDEX[1]]) : json(404, {}))),
   )
   await render(<MountBranchControl canEdit />)
-  expect(q('mount-branch-trigger')?.title).toContain('not built')
   expect(q('mount-branch-trigger')?.textContent).toBe('shop / main')
   await click(q('mount-branch-trigger'))
-  expect(q('mount-branch-choices')?.textContent).toContain('main not built')
+  expect(q('mount-branch-choices')?.textContent).not.toContain('main')
+  await click(button('Details'))
+  expect(container.textContent).toContain('main · This branch isn’t ready.')
 })
 
 it('says how many screens could not be saved, and undo covers the ones that were', async () => {

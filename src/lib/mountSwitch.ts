@@ -31,6 +31,17 @@ export function mountSwitchPage({ canvas, activePageId }: Pick<State, 'canvas' |
   return activePageId ?? (canvas ? canvasPages(canvas)[0]!.id : null)
 }
 
+export function mountBranchLabel(branch: string, pullTitle?: string): string {
+  const release = /^release[-/](v?\d+\.\d+(?:\.\d+)?(?:[-.][a-z0-9.]+)?)$/i.exec(branch)
+  if (release) return `Bản ${release[1]}`
+  if (pullTitle?.trim()) return pullTitle.trim()
+  const issue = /(?:^|[-/])rc[-/](\d+)(?:$|[-/])/i.exec(branch)
+  if (issue) return `RC-${issue[1]}`
+  if (/^[a-z]{1,12}$/i.test(branch) && !/^[a-f\d]{7,}$/i.test(branch)) return branch
+  const words = branch.split('/').at(-1)?.replace(/[-_]+/g, ' ')
+  return words && /[a-z]{3}/i.test(words) && !/^[a-f\d]{7,}$/i.test(words) ? words : 'Preview'
+}
+
 export function mountMoveLabel(frames: { id: string; name: string; html: string }[], target: MountedApp) {
   const counts = mountBranches(frames, target.app)
   counts.delete(target.branch)
@@ -57,7 +68,7 @@ export async function switchMountBranch(target: MountedApp): Promise<void> {
   useMountSwitch.setState({ busy: true, report: null })
   try {
     if (!(await isPublished(target.mountUrl))) {
-      notice = `${target.branch} is not built: ${target.app} has no published screens there. Nothing changed.`
+      notice = `This build isn’t ready. Nothing changed.`
       return
     }
     const now = useStore.getState()
@@ -79,7 +90,7 @@ export async function switchMountBranch(target: MountedApp): Promise<void> {
       }
       if (historyEpoch() === epoch) report.undo = recordUpdates(done)
       if (done.length < plan.changes.length)
-        notice = `Switched ${done.length} of ${plan.changes.length} screens. Choose ${target.branch} again to retry the rest.`
+        notice = `Switched ${done.length} of ${plan.changes.length} screens. Choose the build again to retry the rest.`
     }
     const saving = save()
     trackSave(saving)

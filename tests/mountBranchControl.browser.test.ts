@@ -78,25 +78,8 @@ describe.skipIf(!findBrowserPath())('mounted branch navigation', () => {
     await page.keyboard.press('Escape')
     await page.waitForSelector(sheet, { hidden: true })
     await page.locator(trigger).click()
-    await page.waitForSelector(`${strip}[data-more-end]:not([data-more-start])`)
-    const next = '[data-testid="mount-branch-scroll-next"]'
-    const previous = '[data-testid="mount-branch-scroll-previous"]'
-    expect(await page.$(next)).not.toBeNull()
-    await page.waitForSelector(next, { visible: true })
-    await page.click(next)
-    await page.waitForFunction((selector) => document.querySelector(selector)!.scrollLeft > 0, {}, strip)
-    const bounds = await page.$eval(strip, (el) => {
-      const bar = el.closest('[data-slot="top-bar"]')!
-      const right = bar.lastElementChild!.getBoundingClientRect()
-      el.scrollLeft = el.scrollWidth
-      return { width: el.clientWidth, scroll: el.scrollLeft, rightGap: right.left - el.getBoundingClientRect().right }
-    })
-    expect(bounds.width).toBeGreaterThan(0)
-    expect(bounds.scroll).toBeGreaterThan(0)
-    expect(bounds.rightGap).toBeGreaterThanOrEqual(0)
-    await page.waitForSelector(`${strip}[data-more-start]:not([data-more-end])`)
-    await page.waitForSelector(previous, { visible: true })
-    await page.waitForSelector(next, { hidden: true })
+    await page.waitForSelector(strip, { visible: true })
+    expect(await page.$eval(strip, (el) => el.scrollWidth <= el.clientWidth)).toBe(true)
   })
 
   it.each([1440, 390])('keeps the full branch beside Undo with no new screens at %d px', async (width) => {

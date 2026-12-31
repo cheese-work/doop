@@ -996,8 +996,22 @@ export function CanvasPage({
     })
   }, [rulers, uiHidden, hideUiActive, layersOpen, showActivity, hasSelection])
   useEffect(() => () => syncViewMenu(NO_CANVAS), [])
+  const topBarRef = useRef<HTMLDivElement>(null)
+  const [barHeight, setBarHeight] = useState(0)
+  useEffect(() => {
+    const bar = topBarRef.current
+    if (!bar) return
+    const observer = new ResizeObserver(() => setBarHeight(bar.offsetHeight))
+    observer.observe(bar)
+    return () => observer.disconnect()
+  }, [])
+  const chromeTop = isMobile
+    ? barHeight > 56
+      ? barHeight + rulerInset
+      : 0
+    : Math.max(docked ? DOCKED_BAR_H : BAR_H, barHeight) + rulerInset
   const chromeVars = {
-    '--chrome-top': isMobile ? '0px' : `${(docked ? DOCKED_BAR_H : BAR_H) + rulerInset}px`,
+    '--chrome-top': `${chromeTop}px`,
     '--rail-left': `${chrome.toolRail + rulerInset}px`,
     /* what floats over the canvas (the zoom pill, toasts) keeps clear of a
        docked column's edge */
@@ -1057,9 +1071,11 @@ export function CanvasPage({
       {/* with rulers on, the top ruler takes the window's top edge and the
           bar's pills float below it */}
       <TopBar
+        elementRef={topBarRef}
         variant={docked ? 'docked' : 'canvas'}
         className={cn(
-          'has-[[data-mount-branch-control]]:[&>div:first-child]:max-w-[var(--mounted-title-max,27%)] max-sm:has-[[data-mount-branch-pill=open]]:[--mounted-title-max:20%] max-sm:has-[[data-mount-branch-result=with-new]]:[--mounted-title-max:15%] md:[--mounted-title-max:min(34%,330px)]',
+          'sm:has-[[data-mount-branch-control]]:[&>div:first-child]:max-w-[var(--mounted-title-max,34%)] md:[--mounted-title-max:min(37%,450px)] max-sm:has-[[data-mount-branch-control]]:grid max-sm:has-[[data-mount-branch-control]]:h-auto max-sm:has-[[data-mount-branch-control]]:grid-cols-[minmax(0,1fr)_auto] max-sm:has-[[data-mount-branch-control]]:py-2 max-sm:has-[[data-mount-branch-control]]:[&>div:first-child]:col-span-2',
+          'has-[[data-mount-branch-details]]:h-auto has-[[data-mount-branch-details]]:pb-2 has-[[data-mount-branch-control]]:[&_[data-canvas-reconnecting]]:max-w-14 max-sm:has-[[data-mount-branch-control]]:[&>div:first-child_span.grid>*]:max-w-[280px]',
           goOpen && 'md:[--mounted-title-max:none]',
           uiHidden && 'hidden',
         )}
@@ -1112,7 +1128,10 @@ export function CanvasPage({
                 <span className="ml-1 whitespace-nowrap text-ink-faint max-lg:hidden">{t('canvas.autoSaved')}</span>
               )
             ) : (
-              <span className="ml-1 truncate text-accent-ink md:group-has-[[role=search]]:hidden">
+              <span
+                data-canvas-reconnecting
+                className="ml-1 truncate text-accent-ink md:group-has-[[role=search]]:hidden"
+              >
                 {t('canvas.reconnecting')}
               </span>
             )}
@@ -1121,7 +1140,7 @@ export function CanvasPage({
         {/* Keep room for the presence pill's avatars when a long title and the actions fill the bar. */}
         <div
           className={cn(
-            'flex min-w-0 flex-1 items-center justify-center gap-2 sm:has-[>div:only-child]:min-w-16',
+            'flex min-w-0 flex-1 items-center justify-center gap-2 sm:has-[>div:only-child]:min-w-16 max-sm:has-[[data-mount-branch-control]]:justify-start',
             goOpen && 'md:max-w-[28%] md:flex-none',
           )}
         >
@@ -1287,7 +1306,7 @@ export function CanvasPage({
         />
         <div
           className={cn(
-            'pointer-events-none absolute inset-x-0 bottom-0 top-[50px] max-md:top-14',
+            'pointer-events-none absolute inset-x-0 bottom-0 top-[var(--chrome-top)] max-md:top-[max(56px,var(--chrome-top))]',
             uiHidden && 'hidden',
           )}
           /* panel offsets are measured from this layer, so moving it past

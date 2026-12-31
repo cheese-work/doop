@@ -8,6 +8,7 @@ import { fixtureUrl } from './browser'
 declare global {
   interface Window {
     canvasPageHarness: {
+      setMountSnapshot: (frameId: string, url: string) => void
       seed: (frames: Frame[], canvas?: Partial<Canvas>, comments?: ElementComment[]) => void
       /** the page list as the room would send it after someone's edit */
       setPages: (pages: CanvasPageInfo[]) => void

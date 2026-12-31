@@ -40,9 +40,10 @@ const topBarVariants = cva('z-40 flex flex-none items-center', {
 export function TopBar({
   className,
   variant,
+  elementRef,
   ...props
-}: React.ComponentProps<'div'> & VariantProps<typeof topBarVariants>) {
-  return <div data-slot="top-bar" className={cn(topBarVariants({ variant, className }))} {...props} />
+}: React.ComponentProps<'div'> & VariantProps<typeof topBarVariants> & { elementRef?: React.Ref<HTMLDivElement> }) {
+  return <div ref={elementRef} data-slot="top-bar" className={cn(topBarVariants({ variant, className }))} {...props} />
 }
 
 /** The Doop mark at the left edge: the way back to the level above. */
