@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import { pagePerTest } from './browser'
 import { canvasFrame, openCanvasPage } from './canvasPageFixture'
 const pages = pagePerTest()
-it.each([1440, 390])(
+it.each([1440, 390, 901, 1023, 1024, 1152, 1280, 1366])(
   'keeps the original Ask at %i',
   async (width) => {
     const page = await pages.open()
@@ -29,6 +29,13 @@ it.each([1440, 390])(
     await page.evaluate(() => window.canvasPageHarness.connect())
     await page.evaluate(() => document.querySelector<HTMLButtonElement>('header button[aria-label="Dismiss"]')?.click())
     await page.waitForFunction(() => window.canvasPageHarness.viewport().x !== 0)
+    // At the smallest desktop width the initial fit can put Pay behind a panel.
+    if (width === 901) {
+      await page.evaluate(() => window.canvasPageHarness.setViewport(280, 200, 0.8))
+      await page.waitForFunction(
+        () => document.querySelector('[data-frame-key="pay"]')!.getBoundingClientRect().width > 250,
+      )
+    }
     const { x, y } = await page.$eval('[data-frame-key="pay"]', (el) => {
       const r = el.getBoundingClientRect()
       return { x: r.left + r.width / 2, y: r.top + r.height * 0.41 }
@@ -37,6 +44,11 @@ it.each([1440, 390])(
     await page.mouse.click(x, y)
     const field = 'textarea[placeholder="Ask for a change"]'
     await page.waitForSelector(field, { visible: true, timeout: 4500 })
+    await page.evaluate(() => document.fonts.ready.then(() => true))
+    const fieldWidth = await page.$eval(field, (el) => el.getBoundingClientRect().width)
+    expect.soft(fieldWidth, 'Ask field at ' + width).toBeGreaterThanOrEqual(160)
+    if (process.env.ASK_PROOF)
+      (await import('node:fs')).writeFileSync(process.env.ASK_PROOF + '/width' + width, String(fieldWidth))
     await page.click(field)
     await page.type(field, task.status)
     const elapsed = Date.now() - start
@@ -58,7 +70,7 @@ it.each([1440, 390])(
           if (!ask) continue
           const a = ask.getBoundingClientRect()
           for (const control of document.querySelectorAll(
-            'button,textarea,input,[role="tab"],[contenteditable="true"]',
+            'button,textarea,input,[role="button"],[data-page-id],[role="treeitem"],[role="tab"],[contenteditable="true"]',
           )) {
             if (ask.contains(control) || control.contains(ask)) continue
             const b = control.getBoundingClientRect()
