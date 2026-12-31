@@ -6,7 +6,7 @@ import { clipToFrame, rasterizeFrame, type ClipRect } from './frameRaster'
 import { findMountNode, parseMountNodeId, requestMountSnapshot, type MountFrameState } from './neutralMountBridge'
 import { useStore } from './store'
 
-export type AskCrop = { bounds: ClipRect; png: string }
+type AskCrop = { bounds: ClipRect; png: string }
 // Keep the original raster local only until we know where the target moved.
 export type AskSource = { bounds: ClipRect; source: Blob; width: number; height: number }
 export type AskPair = { before: AskCrop; after: AskCrop }
