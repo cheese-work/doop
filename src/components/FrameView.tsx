@@ -443,10 +443,10 @@ export function MountPictureProgress({
   const mounts = useMemo(() => frames.filter((f) => !f.hidden && detectMountUrl(f.html)), [frames])
   const text = useSyncExternalStore(subscribeMountSnapshots, () => {
     const pictured = mounts.filter((f) => getMountSnapshotUrl(f.id))
-    const remaining = mounts.length - pictured.length
+    const missingPictures = pictured.length < mounts.length
     const stale = pictured.filter((f) => mountPictureOutdated(f.id)).length
-    if (!remaining && !stale) return null
-    const waiting = readOnly && !picturesPending && remaining > 0
+    if (!missingPictures && !stale) return null
+    const waiting = readOnly && !picturesPending && missingPictures
     const hint = waiting ? ' Waiting for an editor.' : ''
     return `${pictured.length}/${mounts.length} previews available${stale ? ` (${stale} stale)` : ''}.${hint}`
   })
