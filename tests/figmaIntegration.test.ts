@@ -14,6 +14,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { db } from '../server/db/index.ts'
 import { figmaExtension } from '../server/figmaImport.ts'
 import { integrationsRouter } from '../server/integrations.ts'
+import { DOOP_ATTR } from '../shared/doopAttrs.ts'
 import type { Canvas } from '../shared/types.ts'
 
 vi.mock('../server/db/index.ts', async () => {
@@ -305,6 +306,95 @@ describe('Figma connection and frame browser', () => {
     expect(String(downloadUrl)).toBe(imageUrl)
     expect(options?.redirect).toBe('manual')
     expect(options?.headers).not.toHaveProperty('X-Figma-Token')
+  })
+
+  it('renders each Figma style or reports its layer as a local PNG fallback', async () => {
+    provider()
+    await connect()
+    const cases = [
+      { name: 'Line height', properties: { style: { lineHeightPx: 28 } }, css: 'line-height:28px' },
+      { name: 'Letter spacing', properties: { style: { letterSpacing: -0.5 } }, css: 'letter-spacing:-0.5px' },
+      { name: 'Underline', properties: { style: { textDecoration: 'UNDERLINE' } } },
+      { name: 'Strikethrough', properties: { style: { textDecoration: 'STRIKETHROUGH' } } },
+      { name: 'Text case', properties: { style: { textCase: 'UPPER' } } },
+      { name: 'Vertical alignment', properties: { style: { textAlignVertical: 'BOTTOM' } } },
+      {
+        name: 'Mixed styles',
+        properties: { characterStyleOverrides: [0, 1], styleOverrideTable: { 1: { fontWeight: 700 } } },
+      },
+      {
+        name: 'Rotation',
+        properties: {
+          relativeTransform: [
+            [0, -1, 0],
+            [1, 0, 0],
+          ],
+        },
+      },
+      { name: 'Wrap layout', properties: { type: 'FRAME', layoutMode: 'HORIZONTAL', layoutWrap: 'WRAP' } },
+      { name: 'Layer blend mode', properties: { blendMode: 'MULTIPLY' } },
+      {
+        name: 'Paint blend mode',
+        properties: { fills: [{ type: 'SOLID', blendMode: 'SCREEN', color: { r: 1, g: 1, b: 1 } }] },
+      },
+      {
+        name: 'Default styles',
+        properties: {
+          style: { textCase: 'ORIGINAL', textDecoration: 'NONE', textAlignVertical: 'TOP' },
+          characterStyleOverrides: [0, 0],
+          relativeTransform: [
+            [1, 0, 12],
+            [0, 1, 16],
+          ],
+          blendMode: 'PASS_THROUGH',
+        },
+        css: 'white-space:pre-wrap',
+      },
+    ].map((entry, index) => ({ ...entry, id: `2:${index + 2}` }))
+    const frame = {
+      id: '2:1',
+      name: 'Style coverage',
+      type: 'FRAME',
+      absoluteBoundingBox: { x: 0, y: 0, width: 320, height: 480 },
+      children: cases.map(({ name, properties, id }, index) => ({
+        id,
+        name,
+        type: 'TEXT',
+        characters: 'Editable sample',
+        absoluteBoundingBox: { x: 0, y: index * 32, width: 120, height: 32 },
+        ...properties,
+      })),
+    }
+    const pixel = await sharp({ create: { width: 1, height: 1, channels: 3, background: 'red' } })
+      .png()
+      .toBuffer()
+    vi.spyOn(publicUrl, 'fetchPinnedPublicUrl').mockImplementation(async () => new Response(new Uint8Array(pixel)))
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url === api + 'files/NeutralFixture/nodes?ids=2:1&geometry=paths')
+        return Response.json({ nodes: { '2:1': { document: frame } } })
+      if (url.startsWith(api + 'images/NeutralFixture?')) {
+        const ids = new URL(url).searchParams.get('ids')?.split(',') ?? []
+        return Response.json({
+          images: Object.fromEntries(ids.map((id) => [id, 'https://s3-alpha-sig.figma.com/demo.png'])),
+        })
+      }
+      throw new Error('Unexpected provider request')
+    })
+    const response = await request(`/api/canvases/${canvas.id}/figma`, owner, { url: link + '?node-id=2-1' })
+    expect(response.status).toBe(200)
+    const result = (await response.json()) as { imported: { id: string }[]; fallbacks: { id: string; name: string }[] }
+    const html = store.getFrame(result.imported[0]!.id)?.html ?? ''
+    for (const { id, name, css } of cases) {
+      if (css) {
+        expect.soft(result.fallbacks, name).not.toContainEqual({ id, name })
+        expect
+          .soft(html, name)
+          .toMatch(new RegExp(`${DOOP_ATTR.name}="${name}" style="[^"]*${css}[^"]*">Editable sample</div>`))
+      } else {
+        expect.soft(result.fallbacks, name).toContainEqual({ id, name })
+        expect.soft(html, name).toMatch(new RegExp(`<img src="/a/[^"]+[.]png" alt="${name}"`))
+      }
+    }
   })
 
   it('preserves Retry-After on rate limiting', async () => {

@@ -115,6 +115,7 @@ type Paint = {
   type: string
   visible?: boolean
   opacity?: number
+  blendMode?: string
   color?: { r: number; g: number; b: number; a?: number }
 }
 type Bounds = { x: number; y: number; width: number; height: number }
@@ -138,6 +139,7 @@ type Layer = {
   primaryAxisAlignItems?: keyof typeof alignment
   counterAxisAlignItems?: keyof typeof alignment
   layoutMode?: 'HORIZONTAL' | 'VERTICAL' | 'NONE' | 'GRID'
+  layoutWrap?: string
   layoutPositioning?: string
   itemSpacing?: number
   paddingTop?: number
@@ -145,13 +147,22 @@ type Layer = {
   paddingBottom?: number
   paddingLeft?: number
   characters?: string
+  characterStyleOverrides?: number[]
   style?: {
     fontFamily?: string
     fontSize?: number
     fontWeight?: number
     italic?: boolean
     textAlignHorizontal?: keyof typeof textAlignment
+    textAlignVertical?: string
+    textDecoration?: string
+    textCase?: string
+    lineHeightPx?: number
+    letterSpacing?: number
   }
+  blendMode?: string
+  rotation?: number
+  relativeTransform?: [[number, number, number], [number, number, number]]
   effects?: { visible?: boolean }[]
   opacity?: number
   rectangleCornerRadii?: number[]
@@ -174,12 +185,29 @@ const color = (paints?: Paint[]) => {
 const px = (n = 0) => `${Number(n)}px`
 const escape = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
 const flex = (layer?: Layer) => layer?.layoutMode === 'HORIZONTAL' || layer?.layoutMode === 'VERTICAL'
+const customBlend = (mode = 'NORMAL') => mode !== 'NORMAL' && mode !== 'PASS_THROUGH'
+
 function needsImage(layer: Layer) {
   if (layer.children?.some((child) => visible(child) && child.isMask) || layer.layoutMode === 'GRID') return true
+  if (layer.layoutWrap === 'WRAP' || customBlend(layer.blendMode) || layer.rotation) return true
+  if (layer.relativeTransform) {
+    const [[scaleX, skewX], [skewY, scaleY]] = layer.relativeTransform
+    // Translation is already accounted for by absoluteBoundingBox.
+    if (Math.abs(skewX) > 1e-6 || Math.abs(skewY) > 1e-6 || scaleX < 0 || scaleY < 0) return true
+  }
+  if (layer.type === 'TEXT') {
+    const { textAlignVertical = 'TOP', textDecoration = 'NONE', textCase = 'ORIGINAL' } = layer.style ?? {}
+    if (textAlignVertical !== 'TOP' || textDecoration !== 'NONE' || textCase !== 'ORIGINAL') return true
+    if (layer.characterStyleOverrides?.some((id) => id !== 0)) return true
+  }
   if (layer.effects?.some((effect) => effect.visible !== false)) return true
   const fills = visiblePaints(layer.fills)
   const strokes = visiblePaints(layer.strokes)
-  if (fills.length > 1 || strokes.length > 1 || [...fills, ...strokes].some((paint) => paint.type !== 'SOLID'))
+  if (
+    fills.length > 1 ||
+    strokes.length > 1 ||
+    [...fills, ...strokes].some((paint) => paint.type !== 'SOLID' || customBlend(paint.blendMode))
+  )
     return true
   if (shapeTypes.has(layer.type)) {
     const box = layer.absoluteBoundingBox
@@ -228,6 +256,10 @@ function render(layer: Layer, images: Map<string, string>, parent?: Layer): stri
     )
     if (layer.style?.italic) css.push('font-style:italic')
     if (layer.style?.textAlignHorizontal) css.push(`text-align:${textAlignment[layer.style.textAlignHorizontal]}`)
+    const { lineHeightPx, letterSpacing } = layer.style ?? {}
+    if (lineHeightPx !== undefined && Number.isFinite(lineHeightPx) && lineHeightPx >= 0)
+      css.push(`line-height:${px(lineHeightPx)}`)
+    if (letterSpacing !== undefined && Number.isFinite(letterSpacing)) css.push(`letter-spacing:${px(letterSpacing)}`)
     content = escape(layer.characters ?? '')
   } else if (shapeTypes.has(layer.type)) {
     const paths = (geometry: Geometry[] | undefined, paint: Paint[] | undefined) =>
