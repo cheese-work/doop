@@ -15,11 +15,13 @@ export function AskBar({
   canvasId,
   hidden,
   slot,
+  rowRef,
   showReply,
 }: {
   canvasId: string
   hidden: boolean
   slot: HTMLDivElement | 'mobile' | null
+  rowRef?: (node: HTMLElement | null) => void
   showReply: () => void
 }) {
   const pick = useStore((s) => (s.selectedElements.length <= 1 && s.selectedIds.length <= 1 ? s.selectedElement : null))
@@ -107,7 +109,11 @@ export function AskBar({
   )
   return (
     <>
-      <div className="flex min-w-0 flex-1 items-center gap-2 rounded-pill border border-line-soft bg-surface px-2 text-body shadow-sm max-lg:absolute max-lg:inset-x-3 max-lg:top-27">
+      <div
+        data-ask-row
+        ref={rowRef}
+        className={`flex min-w-0 flex-1 items-center gap-2 rounded-pill border border-line-soft bg-surface px-2 text-body shadow-sm ${rowRef ? 'absolute inset-x-3 top-full mt-2 mx-auto max-w-2xl' : 'max-md:absolute max-md:inset-x-3 max-md:top-27'}`}
+      >
         <strong className="max-w-[34%] truncate px-1" title={label}>
           {label}
         </strong>

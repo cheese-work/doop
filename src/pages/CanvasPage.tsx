@@ -998,8 +998,12 @@ export function CanvasPage({
     })
   }, [rulers, uiHidden, hideUiActive, layersOpen, showActivity, hasSelection])
   useEffect(() => () => syncViewMenu(NO_CANVAS), [])
+  // Reserve a second row only while Ask or Compare is visible on a narrow desktop.
+  const [askRow, setAskRow] = useState<HTMLElement | null>(null)
+  const separateAsk = !isMobile && (viewportWidth < 1440 || pageHasMount)
+  const askHeight = separateAsk && askRow ? 52 : 0
   const chromeVars = {
-    '--chrome-top': isMobile ? '0px' : `${(docked ? DOCKED_BAR_H : BAR_H) + rulerInset}px`,
+    '--chrome-top': isMobile ? '0px' : `${(docked ? DOCKED_BAR_H : BAR_H) + rulerInset + askHeight}px`,
     '--rail-left': `${chrome.toolRail + rulerInset}px`,
     /* what floats over the canvas (the zoom pill, toasts) keeps clear of a
        docked column's edge */
@@ -1011,11 +1015,13 @@ export function CanvasPage({
   const stageInsets: StageInsets =
     isMobile || uiHidden || docked
       ? { ...NO_INSETS, top: !uiHidden && isMobile && goOpen ? 176 : 0 }
-      : { top: BAR_H + rulerInset, right: chrome.right, bottom: 0, left: chrome.left + rulerInset }
+      : { top: BAR_H + rulerInset + askHeight, right: chrome.right, bottom: 0, left: chrome.left + rulerInset }
   /* docked, the stage is the gap between the bar and the columns; ⌘. gives
      it the whole window back */
   const stageBounds: StageInsets | undefined =
-    docked && !uiHidden ? { top: DOCKED_BAR_H, right: chrome.right, bottom: 0, left: chrome.left } : undefined
+    docked && !uiHidden
+      ? { top: DOCKED_BAR_H + askHeight, right: chrome.right, bottom: 0, left: chrome.left }
+      : undefined
   const meFace = {
     name: me.name,
     image: avatarUrl(session?.user.image),
@@ -1125,6 +1131,7 @@ export function CanvasPage({
           className={cn(
             'flex min-w-0 flex-1 items-center justify-center gap-2 sm:has-[>div:only-child]:min-w-16',
             goOpen && 'md:max-w-[28%] md:flex-none',
+            !separateAsk && !isMobile && 'has-[[data-ask-row]]:min-w-[460px]',
           )}
         >
           {editorReady && !presenting && (
@@ -1132,6 +1139,7 @@ export function CanvasPage({
               key={canvasId}
               canvasId={canvasId}
               hidden={goOpen}
+              rowRef={separateAsk ? setAskRow : undefined}
               slot={isMobile ? 'mobile' : askSlot}
               showReply={() => {
                 if (!isMobile) {
@@ -1308,7 +1316,7 @@ export function CanvasPage({
           )}
           /* panel offsets are measured from this layer, so moving it past
              the rulers moves every panel with it */
-          style={rulerInset || docked ? { top: 'var(--chrome-top)', left: rulerInset } : undefined}
+          style={askHeight || rulerInset || docked ? { top: 'var(--chrome-top)', left: rulerInset } : undefined}
         >
           {/* a panel or card that fails outside its own Panel boundary takes
               the floating chrome down, not the board under it */}
