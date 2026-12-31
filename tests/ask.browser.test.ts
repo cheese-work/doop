@@ -12,7 +12,14 @@ it.each([1440, 390])(
       html: '<body style="background:white;padding:20px;font:20px sans-serif"><h2>Payment</h2><p>Order total · $264</p><button style="width:240px;height:52px;border-radius:26px;background:#222;color:white">Pay $264</button></body>',
     }
     const scope = { frameId: 'pay', selector: 'body:nth-of-type(1) > button:nth-of-type(1)' }
-    const task = { id: 'ask', status: 'Make Pay blue', scope, startedAt: 1, color: 'blue', agentName: 'Doop' }
+    const task = {
+      id: 'ask',
+      status: 'Pin it to the bottom',
+      scope,
+      startedAt: Date.now(),
+      color: 'blue',
+      agentName: 'Doop',
+    }
     const answers: Record<string, unknown> = { '/api/canvases/c/cards': task }
     const url = '/api/canvases/c/cards/ask/pictures'
     page.on('request', (r) => {
@@ -36,6 +43,38 @@ it.each([1440, 390])(
     if (process.env.ASK_PROOF)
       (await import('node:fs')).writeFileSync(process.env.ASK_PROOF + '/time' + width, String(elapsed))
     const snap = async (name: string) => {
+      const conflicts = await page.evaluate(() => {
+        const row =
+          document.querySelector('[aria-label="Back from comparison"]') ??
+          document.querySelector('[aria-label="Close request"],textarea[placeholder="Ask for a change"]')?.parentElement
+        const reply = document.querySelector('section[aria-live="polite"]')
+        const errors: string[] = []
+        for (const ask of [
+          row,
+          reply,
+          document.querySelector('[data-testid=mount-compare-overlay]'),
+          document.querySelector('[data-ask-pictures]'),
+        ]) {
+          if (!ask) continue
+          const a = ask.getBoundingClientRect()
+          for (const control of document.querySelectorAll(
+            'button,textarea,input,[role="tab"],[contenteditable="true"]',
+          )) {
+            if (ask.contains(control) || control.contains(ask)) continue
+            const b = control.getBoundingClientRect()
+            const x = Math.max(a.left, b.left),
+              y = Math.max(a.top, b.top)
+            const r = Math.min(a.right, b.right),
+              bottom = Math.min(a.bottom, b.bottom)
+            if (r <= x || bottom <= y) continue
+            const stack = document.elementsFromPoint((x + r) / 2, (y + bottom) / 2)
+            if (ask.contains(stack[0]!) && stack.includes(control)) errors.push(control.outerHTML.slice(0, 140))
+          }
+        }
+        if (innerWidth === 1440 && reply && !reply.closest('[role="tabpanel"]')) errors.push('outside Agents')
+        return errors
+      })
+      expect.soft(conflicts, name).toEqual([])
       if (process.env.ASK_PROOF) await page.screenshot({ path: `${process.env.ASK_PROOF}/${name}-${width}.png` })
     }
     await snap('draft')
@@ -43,6 +82,20 @@ it.each([1440, 390])(
     await page.keyboard.press('Enter')
     expect(JSON.parse((await request).postData()!).scope).toEqual(scope)
     await page.waitForSelector('[aria-label="Close request"]', { timeout: 3500 })
+    await snap('working')
+    const bar = await page.$eval('[aria-label="Close request"]', (el) => el.parentElement!.innerText)
+    expect.soft(bar).toMatch(/Working|Waiting/)
+    expect.soft(bar).toContain('Stop')
+    await page.evaluate(
+      (t) => window.canvasPageHarness.setTasks([{ ...t, failedAt: Date.now(), failureReason: 'Try again' }]),
+      task,
+    )
+    await page.waitForFunction(() =>
+      document.querySelector('[aria-label="Close request"]')?.parentElement?.innerText.includes('Retry'),
+    )
+    await snap('failed')
+    await page.evaluate((t) => window.canvasPageHarness.setTasks([t]), task)
+    await snap('retry')
     await page.evaluate((t) => {
       window.canvasPageHarness.pick(null)
       window.canvasPageHarness.setTasks([
@@ -50,24 +103,52 @@ it.each([1440, 390])(
           ...t,
           endedAt: Date.now(),
           queuedBy: 'Tester',
-          reply: 'Made Pay blue',
+          reply: 'Pinned Pay to the bottom',
           askRender: { frameId: 'pay', updatedAt: 2, rendered: 0 },
         },
       ])
     }, task)
-    await page.waitForFunction(() => document.body.innerText.includes('Made Pay blue'), { timeout: 3000 })
+    await page.waitForFunction(() => document.body.innerText.includes('Pinned Pay to the bottom'), { timeout: 3000 })
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
     expect(await page.$('img[alt="After"]')).toBeNull()
     await snap('waiting')
     await page.evaluate(() => {
       window.canvasPageHarness.patchFrame('pay', {
-        html: window.canvasPageHarness.frameHtml('pay').replace('#222', 'blue'),
+        html: window.canvasPageHarness
+          .frameHtml('pay')
+          .replace('width:240px', 'position:fixed;bottom:24px;width:240px'),
         updatedAt: 2,
       })
     })
     await page.waitForSelector('img[alt="After"]', { timeout: 4000 })
     expect(await page.$eval('img[alt="Before"]', (img) => (img as HTMLImageElement).naturalWidth)).toBe(240)
+    const positions = await page.evaluate(async () => {
+      const read = async (side: string) => {
+        const img = document.querySelector<HTMLImageElement>('img[alt="' + side + '"]')!
+        await img.decode()
+        const c = document.createElement('canvas')
+        c.width = img.naturalWidth
+        c.height = img.naturalHeight
+        const ctx = c.getContext('2d')!
+        ctx.drawImage(img, 0, 0)
+        return [c.height, ...[26, c.height - 26].map((y) => ctx.getImageData(40, y, 1, 1).data[0])]
+      }
+      return Promise.all(['Before', 'After'].map(read))
+    })
+    expect.soft(positions[0]![0]).toBeGreaterThan(180)
+    expect.soft(positions).toEqual([
+      [positions[0]![0], 34, 255],
+      [positions[0]![0], 255, 34],
+    ])
     await snap('reply')
+    if (width === 1440) {
+      const composer = 'textarea[aria-label="Ask the Doop Agent"]'
+      await page.click(composer)
+      await page.keyboard.type('Follow up')
+      expect(await page.$eval(composer, (el) => (el as HTMLTextAreaElement).value)).toBe('Follow up')
+      await page.$eval(composer, (el) => (el as HTMLTextAreaElement).select())
+      await page.keyboard.press('Backspace')
+    }
     await page.evaluate(() => window.canvasPageHarness.setViewport(31, 87, 0.8))
     const original = await page.evaluate(() => window.canvasPageHarness.viewport())
     await page.locator('::-p-text(Compare on canvas)').setTimeout(3000).click()
@@ -95,6 +176,13 @@ it.each([1440, 390])(
       },
       { timeout: 4000 },
     )
+    const stored = answers[url] as { before: { bounds: object; png: string }; after: { bounds: object; png: string } }
+    expect(stored.before.bounds).toEqual(stored.after.bounds)
+    expect(
+      await page.$$eval('[data-testid=mount-compare-overlay] img', (images) =>
+        images.map((i) => i.getAttribute('src')),
+      ),
+    ).toEqual([stored.after, stored.before].map((side) => 'data:image/png;base64,' + side.png))
     await snap('compare')
     await page.locator('button[aria-label="Back from comparison"]').setTimeout(3000).click()
     await page.waitForFunction(
@@ -103,11 +191,13 @@ it.each([1440, 390])(
       original,
     )
     expect(await page.$('[data-testid=mount-compare-overlay]')).toBeNull()
+    await snap('back')
     await page.click('[aria-label="Close request"]')
     if (width === 1440) {
       await page.evaluate(() => window.canvasPageHarness.patchFrame('pay', { html: '<h1>B3</h1>', updatedAt: 4 }))
       await page.locator('::-p-text(View change)').setTimeout(3000).click()
       await page.waitForSelector('img[alt="Before"]', { timeout: 3000 })
+      await snap('reopened')
       expect(await page.$eval('img[alt="After"]', (el) => el.getAttribute('src'))).toBe(
         'data:image/png;base64,' + (answers[url] as { after: { png: string } }).after.png,
       )

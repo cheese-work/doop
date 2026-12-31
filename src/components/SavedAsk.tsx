@@ -1,3 +1,4 @@
+import { AskPictures } from './AskPictures'
 import { useState } from 'react'
 import { req } from '../lib/api'
 import { useStore } from '../lib/store'
@@ -55,22 +56,13 @@ export function SavedAsk({ id, current }: { id: string; current?: AskPair }) {
     s.requestFlyTo(frameId)
   }
   return (
-    <>
-      <div className="grid grid-cols-2 gap-2 pt-2">
-        {(['before', 'after'] as const).map((side) => {
-          const name = side === 'before' ? 'Before' : 'After'
-          return (
-            <figure key={name}>
-              <figcaption className="text-caption">{name}</figcaption>
-              <img className="h-16 w-full object-contain" alt={name} src={`data:image/png;base64,${pair[side].png}`} />
-            </figure>
-          )
-        })}
+    <div data-ask-pictures className="max-md:flex max-md:items-center max-md:gap-2">
+      <div className="min-w-0 flex-1">
+        <AskPictures pair={pair} />
       </div>
-      {pair.before.png === pair.after.png && <p>No visible change</p>}
-      <Button variant="primary" className="mt-2 max-md:h-11" onClick={compare}>
+      <Button variant="primary" className="mt-2 max-md:h-11 max-md:whitespace-normal max-md:w-24" onClick={compare}>
         Compare on canvas
       </Button>
-    </>
+    </div>
   )
 }

@@ -263,6 +263,7 @@ export function CanvasPage({
   const setMountPickerOpen = useStore((s) => s.setMountPickerOpen)
   const editorReady = useStore((s) => !guest && s.canvas?.id === canvasId && canEditOpenCanvas(s))
   const isMobile = useIsMobile()
+  const [askSlot, setAskSlot] = useState<HTMLDivElement | null>(null)
   const mobileGuest = guest && isMobile
   const [guestSheetExpanded, setGuestSheetExpanded] = useState(true)
   useCanvasAppBanner(canvasId)
@@ -1126,7 +1127,20 @@ export function CanvasPage({
             goOpen && 'md:max-w-[28%] md:flex-none',
           )}
         >
-          {editorReady && !presenting && <AskBar key={canvasId} canvasId={canvasId} hidden={goOpen} />}
+          {editorReady && !presenting && (
+            <AskBar
+              key={canvasId}
+              canvasId={canvasId}
+              hidden={goOpen}
+              slot={isMobile ? 'mobile' : askSlot}
+              showReply={() => {
+                if (!isMobile) {
+                  setShowActivity(true)
+                  useStore.getState().setPanelTab('tasks')
+                }
+              }}
+            />
+          )}
           <ErrorBoundary>
             <MountBranchControl canEdit={!readOnly} />
           </ErrorBoundary>
@@ -1417,6 +1431,7 @@ export function CanvasPage({
             )}
             {!isMobile && showActivity && (
               <ActivityPanel
+                askSlot={setAskSlot}
                 canvasId={canvasId}
                 onClose={() => setAgentsPref(false)}
                 surface={panelSurface}
