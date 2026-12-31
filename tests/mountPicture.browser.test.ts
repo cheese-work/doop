@@ -87,11 +87,11 @@ describe.skipIf(!findBrowserPath())('durable mount picture', () => {
 
       durable.resolve()
       snapshot.resolve()
-      await page.waitForFunction(
-        (text) => document.querySelector('output')?.textContent === text,
-        {},
-        published ? '1/1 previews available.' : '0/1 previews available. Waiting for an editor.',
-      )
+      if (published) await page.waitForSelector('output', { hidden: true })
+      else
+        await page.waitForFunction(
+          () => document.querySelector('output')?.textContent === '0/1 previews available. Waiting for an editor.',
+        )
     } finally {
       durable.resolve()
       snapshot.resolve()
@@ -173,7 +173,7 @@ describe.skipIf(!findBrowserPath())('durable mount picture', () => {
       await page.waitForFunction(
         (selector) =>
           !!document.querySelector('[data-testid="mount-snapshot"]') &&
-          document.querySelector('output')?.textContent === '1/1 previews available.' &&
+          !document.querySelector('output') &&
           document.querySelector(selector)?.textContent !== 'Stale',
         {},
         staleBadge,

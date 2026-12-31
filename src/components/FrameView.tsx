@@ -444,11 +444,12 @@ export function MountPictureProgress({
   const text = useSyncExternalStore(subscribeMountSnapshots, () => {
     const pictured = mounts.filter((f) => getMountSnapshotUrl(f.id))
     const stale = pictured.filter((f) => mountPictureOutdated(f.id)).length
+    if (pictured.length === mounts.length && !stale) return null
     const waiting = readOnly && !picturesPending && pictured.length < mounts.length
     const hint = waiting ? ' Waiting for an editor.' : ''
     return `${pictured.length}/${mounts.length} previews available${stale ? ` (${stale} stale)` : ''}.${hint}`
   })
-  if (!mounts.length) return null
+  if (!text) return null
   return (
     <output className="pointer-events-none absolute top-[calc(var(--chrome-top,0px)+16px)] left-1/2 z-[34] w-max max-w-[80%] -translate-x-1/2 rounded-pill bg-surface px-3 py-1.5 text-center text-label text-ink shadow-pop">
       {text}
