@@ -174,6 +174,10 @@ describe('an HTML copy of a mounted screen', () => {
 
   it.each([
     ['set_frame_html', { html: PAGE }],
+    [
+      'set_frame_html',
+      { html: '<meta name="doop-missing-screen" content="/api/mounts/apps/sa004/next/?screen=Premium">' + PAGE },
+    ],
     ['append_frame_html', { html_chunk: PAGE, start: true, done: true }],
   ])('refuses to turn a mount into an HTML frame via %s', async (tool, args) => {
     const { text, isError } = await call(tool, { frame_id: 'mount', ...args })

@@ -3673,6 +3673,8 @@ const updateFrameWrite = atomic(function updateFrame(
   opts: {
     replace?: boolean
     expectedUpdatedAt?: number
+    /** Server-generated placeholder for a screen absent from a published branch. */
+    mountSwitchPlaceholder?: boolean
     /** the signed-in account id (session routes only); an unlock needs it, a display name proves nothing */
     userId?: string
   } = {},
@@ -3686,7 +3688,12 @@ const updateFrameWrite = atomic(function updateFrame(
     const prepared = prepareWrite(before.canvasId, frameId, html, prevHtml, actor.name, {
       refuseUnclosed: refusesUnclosed(frameId, actor, opts.replace === true),
     })
-    if (actor.kind === 'agent' && isHostedScreen(before) && !detectMountUrl(prepared.html))
+    if (
+      actor.kind === 'agent' &&
+      !opts.mountSwitchPlaceholder &&
+      isHostedScreen(before) &&
+      !detectMountUrl(prepared.html)
+    )
       throw new MountHtmlRefusal(before, false)
     patch = { ...patch, html: prepared.html }
     changedComponents = prepared.changed
