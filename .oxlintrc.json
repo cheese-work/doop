@@ -152,7 +152,7 @@
     },
     {
       // The Safari driver runs in Node and sends callbacks to the browser.
-      "files": ["tests/safari-smoke.mjs"],
+      "files": ["tests/safari-smoke*.mjs"],
       "globals": {
         "AbortSignal": "readonly",
         "Buffer": "readonly",
