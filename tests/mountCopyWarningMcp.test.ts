@@ -15,6 +15,7 @@ vi.mock('../server/db/persist.ts', () => ({
   saveProposal: () => {},
   saveCanvas: () => {},
   saveFrame: vi.fn(),
+  saveComponent: () => {},
   refreshAssetRefs: () => {},
   saveFrameNow: async () => {},
   saveFrameVersion: () => {},
@@ -24,6 +25,10 @@ vi.mock('../server/db/persist.ts', () => ({
 vi.mock('../server/analytics.ts', async (original) => ({
   ...(await original<typeof import('../server/analytics.ts')>()),
   capture: vi.fn(),
+}))
+vi.mock('../server/importer.ts', async (original) => ({
+  ...(await original<typeof import('../server/importer.ts')>()),
+  importPage: async () => ({ title: 'Source snapshot', width: 800, height: 600, html: '<p>Source</p>' }),
 }))
 vi.mock('../server/resident.ts', () => ({ onFeedback: () => {} }))
 vi.mock('../server/distill.ts', () => ({ onDecision: () => {} }))
@@ -116,6 +121,62 @@ it('refuses a new HTML screen on a different page without saving it', async () =
     outcome: 'refused',
     via: 'mcp',
     tool: 'create_frame',
+  })
+})
+
+it('refuses an unlabelled webpage import when the mount is on another page', async () => {
+  const canvas = store.getCanvas('c')!
+  canvas.pages!.reverse()
+  vi.mocked(saveFrame).mockClear()
+  vi.mocked(capture).mockClear()
+  const result = await call('import_webpage', { canvas_id: 'c', url: 'example.com' })
+  expect(result.isError).toBe(true)
+  expect(result.text).toContain('@Preview')
+  expect(canvas.frames.map(({ id }) => id)).toEqual(['mount', 'copy', 'other'])
+  expect(saveFrame).not.toHaveBeenCalled()
+  expect(capture).toHaveBeenCalledWith(OWNER, 'mount_html_policy', {
+    outcome: 'refused',
+    via: 'mcp',
+    tool: 'import_webpage',
+  })
+})
+
+it('defaults to refusing an agent create even if the caller omits policy metadata', async () => {
+  const { createImportedWebpageFrame } = await import('../server/webpageImport.ts')
+  const actor = actions.resolveActor({ name: 'Tester', kind: 'agent' })
+  await expect(createImportedWebpageFrame({ canvasId: 'c', url: 'example.com', actor })).rejects.toThrow(
+    'No frame was saved',
+  )
+  expect(store.getCanvas('c')!.frames).toHaveLength(3)
+})
+
+it('saves and counts a reference import with a reason on the other page', async () => {
+  const canvas = store.getCanvas('c')!
+  canvas.pages!.reverse()
+  vi.mocked(capture).mockClear()
+  const result = await call('import_webpage', {
+    canvas_id: 'c',
+    url: 'example.com',
+    non_screen_reason: '  Reference snapshot  ',
+  })
+  expect(result.isError).toBe(false)
+  const imported = canvas.frames.find((frame) => frame.name === 'Source snapshot')
+  expect(imported).toMatchObject({ pageId: 'p2', nonScreenReason: 'Reference snapshot' })
+  expect(capture).toHaveBeenCalledWith(OWNER, 'mount_html_policy', {
+    outcome: 'allowed_with_reason',
+    via: 'mcp',
+    tool: 'import_webpage',
+  })
+})
+
+it('counts a component main on a mounted canvas and leaves the component tool available', async () => {
+  vi.mocked(capture).mockClear()
+  const result = await call('create_component', { canvas_id: 'c', name: 'Checkout label', html: '<p>Checkout</p>' })
+  expect(result.isError, result.text).toBe(false)
+  expect(capture).toHaveBeenCalledWith(OWNER, 'mount_html_policy', {
+    outcome: 'allowed_component',
+    via: 'mcp',
+    tool: 'create_component',
   })
 })
 

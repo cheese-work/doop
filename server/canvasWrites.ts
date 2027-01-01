@@ -100,8 +100,8 @@ export type CreateFrameCommand = {
   actor: Actor
   /** an agent's frame: refused, nothing written, if its HTML holds inline data */
   inline?: Surface
-  /** The account and optional exception from an MCP or resident create_frame call. */
-  mountPolicy?: { via: 'mcp' | 'resident'; userId: string | undefined; reason?: string }
+  /** Attribution and a short reason for an agent write. Trusted server writers may explicitly opt out. */
+  mountPolicy?: false | { via: 'mcp' | 'resident' | 'api'; userId: string | undefined; reason?: string; tool?: string }
   /** where the content comes from (fork, D1.5, CHE-7083): a copy hands its source pages' authors to
    *  the new frame's page. Required, so every caller declares it (tests/createFrameOrigins.test.ts). */
   origin: FrameOrigin
@@ -641,8 +641,10 @@ const local = {
     if (inline) return { ok: false, inline }
     const { mountPolicy, input } = command
     const mount =
-      mountPolicy && !detectMountUrl(input.html) ? store.getCanvas(canvasId)?.frames.find(isHostedScreen) : undefined
-    const reason = mountPolicy?.reason
+      command.actor.kind === 'agent' && mountPolicy !== false && !detectMountUrl(input.html)
+        ? store.getCanvas(canvasId)?.frames.find(isHostedScreen)
+        : undefined
+    const reason = mountPolicy ? mountPolicy.reason : undefined
     if (mount && !reason) throw new MountHtmlRefusal(mount, true)
     const frame = actions.createFrame(
       canvasId,
@@ -655,7 +657,7 @@ const local = {
       afterCommit(() =>
         captureFeature(mountPolicy.userId, 'mount_html_policy', mountPolicy.via, {
           outcome: 'allowed_with_reason',
-          tool: 'create_frame',
+          tool: mountPolicy.tool ?? 'create_frame',
         }),
       )
     return frame
@@ -896,6 +898,7 @@ export type CreateImportedFrame = (
   canvasId: string,
   input: CreateFrameCommand['input'],
   actor: Actor,
+  mountPolicy?: CreateFrameCommand['mountPolicy'],
 ) => Promise<Frame | undefined>
 
 /** The rejections of imports' own writes, told apart from the imports' own failures */

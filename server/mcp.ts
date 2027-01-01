@@ -2705,7 +2705,7 @@ export function buildMcpServer(
         agent_name: agentName,
       },
     },
-    async ({ url, canvas_id, agent_name }) => {
+    async ({ url, canvas_id, agent_name, non_screen_reason }) => {
       if (!canvasFor(canvas_id, 'edit')) return noCanvas(canvas_id)
       let normalizedUrl: string
       try {
@@ -2726,6 +2726,7 @@ export function buildMcpServer(
           url: normalizedUrl,
           actor,
           includePreview: true,
+          mountPolicy: { via: 'mcp', userId: ownerId, reason: non_screen_reason, tool: 'import_webpage' },
         })
         if (!frame) return noCanvas(canvas_id)
 
@@ -2822,6 +2823,7 @@ export function buildMcpServer(
           readableCanvases: () =>
             workspaces.canvasesFor(ownerId ?? '').flatMap((meta) => store.getCanvas(meta.id) ?? []),
           userId: ownerId,
+          surface: 'mcp',
         })
         if (!outcome.ok) return err(outcome.error)
         const { data, note, frames } = outcome.result

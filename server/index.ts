@@ -4620,7 +4620,12 @@ app.post<{ id: string }>(
     /* Validate before consuming a rate-limit slot — typos shouldn't burn quota. */
     assertPublicHttpUrl(url)
     if (!takeImportSlot(req.user!.id)) return res.status(429).json({ error: 'too many imports — wait a minute' })
-    const { frame } = await createImportedWebpageFrame({ canvasId: canvas.id, url, actor: userActor(req) })
+    const { frame } = await createImportedWebpageFrame({
+      canvasId: canvas.id,
+      url,
+      actor: userActor(req),
+      mountPolicy: false,
+    })
     if (!frame) return res.status(404).json({ error: 'canvas not found' })
     res.json(frame)
   }),

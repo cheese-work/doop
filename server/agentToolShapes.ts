@@ -29,6 +29,16 @@ const messageToTheTeam = (description: string) => z.string().min(1).max(MAX_AGEN
 
 const toolInvolved = z.string().max(80).optional().describe('The Doop tool involved, if any (e.g. "edit_frame_html").')
 
+const nonScreenReason = z
+  .string()
+  .trim()
+  .min(1)
+  .max(160)
+  .optional()
+  .describe(
+    'On a canvas with a mounted app screen, add app screens in Kotlin. Supply this reason only for a non-screen frame. Explain the purpose briefly, e.g. Store artwork.',
+  )
+
 export const TOOL_SHAPES = {
   compose_screen: composeShape,
   search_inspiration: {
@@ -192,15 +202,7 @@ export const TOOL_SHAPES = {
     pageId: pageId(
       'Target page ID from get_canvas; defaults to the first open page (not the ledger, Finished or Archive)',
     ),
-    non_screen_reason: z
-      .string()
-      .trim()
-      .min(1)
-      .max(160)
-      .optional()
-      .describe(
-        'On a canvas with a mounted app screen, add app screens in Kotlin. Supply this reason only for a non-screen frame. Explain the purpose briefly, e.g. Store artwork.',
-      ),
+    non_screen_reason: nonScreenReason,
     name: z.string().describe('Frame title, e.g. "Landing hero" or "Pricing card"'),
     html: z
       .string()
@@ -279,6 +281,7 @@ export const TOOL_SHAPES = {
     url: z.string().describe('The page URL — a bare domain like "acme.io" is loaded over https'),
   },
   import_webpage: {
+    non_screen_reason: nonScreenReason,
     url: z.string().describe('The page URL — a bare domain like "acme.io" is loaded over https'),
   },
   inspect_frame: {

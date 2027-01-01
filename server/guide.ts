@@ -460,7 +460,8 @@ On a canvas with a mounted app on any page, create a new app screen in Kotlin wi
 \`@Preview\` in the app repository, then push the branch and follow the mounting steps in
 get_guide imported-frames. Doop refuses agent-created HTML frames there, including empty
 frames for streaming. For a notes board or store artwork, pass a short non_screen_reason
-to create_frame. Doop records the reason on the frame. Existing HTML frames are editable.
+to create_frame, or to import_webpage when adding a reference snapshot. Doop records the
+reason on the frame. Existing HTML frames are editable.
 
 ${FRAME_STYLES}
 - Custom fonts: when get_canvas lists \`fonts\`, the team uploaded them — prefer them. Name the
@@ -895,7 +896,8 @@ screen's code.
   mount host. When the build is available, use upsert_mount_frame to show the new screen.
 - **HTML on this canvas:** Doop refuses a new agent-created HTML frame when any page
   holds a mounted screen. For something other than an app screen, such as a notes board
-  or store artwork, supply non_screen_reason to create_frame. Existing HTML frames
+  or store artwork, supply non_screen_reason to create_frame. Reference snapshots imported
+  with import_webpage also need a reason. Existing HTML frames
   remain editable. To change a mount, use the app source or the mount tools.
 `,
 }

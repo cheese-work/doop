@@ -2496,7 +2496,7 @@ async function runResidentTool(
         return ok(blocks)
       }
       case 'import_webpage': {
-        const raw = block.input as { url?: string; as_reference?: boolean }
+        const raw = block.input as { url?: string; as_reference?: boolean; non_screen_reason?: string }
         const requestedUrl = String(raw.url || '').trim()
         if (!requestedUrl) return fail('url must be a non-empty string')
         if (typeof raw.as_reference !== 'boolean') {
@@ -2517,7 +2517,17 @@ async function runResidentTool(
           )
         }
 
-        const { frame: f } = await createImportedWebpageFrame({ canvasId, url: requestedUrl, actor })
+        const { frame: f } = await createImportedWebpageFrame({
+          canvasId,
+          url: requestedUrl,
+          actor,
+          mountPolicy: {
+            via: 'resident',
+            userId: readerOf(runState),
+            reason: raw.non_screen_reason,
+            tool: 'import_webpage',
+          },
+        })
         if (!f) return fail('canvas not found')
         runState.mutatedFrames.add(f.id)
         if (raw.as_reference) runState.sourceFrames.add(f.id)

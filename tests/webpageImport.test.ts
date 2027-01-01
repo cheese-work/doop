@@ -51,6 +51,7 @@ describe('agent webpage import', () => {
         html: imported.html,
       },
       actor,
+      undefined,
     )
     expect(result).toEqual({ imported, frame })
   })
