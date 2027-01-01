@@ -37,9 +37,13 @@ export function mountBranchLabel(branch: string, pullTitle?: string): string {
   if (pullTitle?.trim()) return pullTitle.trim()
   const issue = /(?:^|[-/])rc[-/](\d+)(?:$|[-/])/i.exec(branch)
   if (issue) return `RC-${issue[1]}`
-  if (/^[a-z]{1,12}$/i.test(branch) && !/^[a-f\d]{7,}$/i.test(branch)) return branch
-  const words = branch.split('/').at(-1)?.replace(/[-_]+/g, ' ')
-  return words && /[a-z]{3}/i.test(words) && !/^[a-f\d]{7,}$/i.test(words) ? words : 'Preview'
+  const isHash = /^[a-f\d]{7,}$/i
+  if (/^[a-z]{1,12}$/i.test(branch) && !isHash.test(branch)) return branch
+  const words = (branch.split('/').at(-1) ?? '')
+    .split(/[-_]+/)
+    .filter((word) => word && !isHash.test(word))
+    .join(' ')
+  return /[a-z]{3}/i.test(words) ? words : 'Preview'
 }
 
 export function mountMoveLabel(frames: { id: string; name: string; html: string }[], target: MountedApp) {

@@ -111,10 +111,35 @@ function AppBranch(props: {
   const mixed = branches.length > 1
   const branch = mixed ? undefined : branches[0]
   const known = repo?.choices
-  const labelOf = (name: string) => {
-    const pull = known?.pulls.find((pull) => publishedBuildOf(published, known.repo, pull.branch)?.branch === name)
-    return mountBranchLabel(name, pull?.title)
+  const pullTitles = new Map<string, string>()
+  for (const pull of known?.pulls ?? []) {
+    const build = known && publishedBuildOf(published, known.repo, pull.branch)
+    if (build && !pullTitles.has(build.branch)) pullTitles.set(build.branch, pull.title)
   }
+  const baseLabelOf = (name: string) => mountBranchLabel(name, pullTitles.get(name))
+  const branchesByLabel = new Map<string, string[]>()
+  for (const { branch: name } of published) {
+    const label = baseLabelOf(name)
+    const group = branchesByLabel.get(label)
+    if (group) group.push(name)
+    else branchesByLabel.set(label, [name])
+  }
+  const distinctLabels = new Map<string, string>()
+  const usedLabels = new Set(branchesByLabel.keys())
+  for (const [label, group] of branchesByLabel) {
+    if (group.length < 2) continue
+    let number = 0
+    for (const name of group.sort()) {
+      let distinctLabel: string
+      do {
+        number += 1
+        distinctLabel = `${label} (${number})`
+      } while (usedLabels.has(distinctLabel))
+      usedLabels.add(distinctLabel)
+      distinctLabels.set(name, distinctLabel)
+    }
+  }
+  const labelOf = (name: string) => distinctLabels.get(name) ?? baseLabelOf(name)
   const label = <strong className="font-semibold">{app}</strong>
   const term = query.trim().toLowerCase()
   const matches = (value: string) => value.toLowerCase().includes(term)
@@ -284,6 +309,7 @@ function AppBranch(props: {
             .filter((entry) => canEdit || branches.includes(entry.branch))
             .map((entry) => (
               <div key={entry.branch}>
+                {distinctLabels.has(entry.branch) && <>{labelOf(entry.branch)} · </>}
                 {entry.branch}
                 {entry.sha && <> · {entry.sha}</>}
               </div>

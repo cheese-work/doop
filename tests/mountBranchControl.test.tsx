@@ -8,8 +8,10 @@ import { TooltipProvider } from '../src/components/ui/tooltip'
 import { api } from '../src/lib/api'
 import { clearHistory, undo } from '../src/lib/history'
 import { mountedScreenFrameInput } from '../src/lib/mountedScreens'
+import { mountBranchLabel } from '../src/lib/mountSwitch'
 import { detectMountUrl } from '../src/lib/neutralMountBridge'
 import { useStore } from '../src/lib/store'
+import { mountSlug } from '../shared/mountApps'
 import type { Frame } from '../shared/types'
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -86,6 +88,38 @@ async function choose(branch: string) {
   await click(q(`mount-branch-option-${branch}`))
   await act(async () => {})
 }
+
+it.each([
+  ['agent/devpool/0dfb8f54bcf5', 'agent devpool'],
+  ['feature/fix-1c76afb', 'feature fix'],
+  ['feature-1c76afb-login', 'feature login'],
+  ['fix_1C76AFB', 'fix'],
+  ['1c76afb', 'Preview'],
+  ['release/1.2.1', 'Bản 1.2.1'],
+])('labels the published slug for %s as %s', (branch, label) => {
+  expect(mountBranchLabel(mountSlug(branch))).toBe(label)
+})
+
+it('distinguishes builds with the same issue label and identifies them in Details', async () => {
+  const branches = ['agent-claude-rc-437-android-gradle', 'agent-devpool-rc-437-login']
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((url: string) =>
+      url.endsWith('index.json')
+        ? json(200, [...INDEX.slice(0, 1), ...branches.map((branch) => ({ ...INDEX[1], branch }))])
+        : json(404, {}),
+    ),
+  )
+  await render(<MountBranchControl canEdit />)
+  await click(q('mount-branch-trigger'))
+  expect(branches.map((branch) => q(`mount-branch-option-${branch}`)?.textContent)).toEqual([
+    'RC-437 (1)',
+    'RC-437 (2)',
+  ])
+  await click(button('Details'))
+  expect(container.textContent).toContain(`RC-437 (1) · ${branches[0]}`)
+  expect(container.textContent).toContain(`RC-437 (2) · ${branches[1]}`)
+})
 
 it('shows the app and branch when closed, then a bold app name and the branch tabs', async () => {
   await render(<MountBranchControl canEdit />)
