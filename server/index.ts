@@ -4862,11 +4862,26 @@ if (env.isProduction) {
   app.get('/assets/{*splat}', (_req, res) => res.sendStatus(404))
   /* Safari reads Smart App Banners from the initial document, before React
      mounts. The native app checks the canvas link against its signed-in server. */
+  const overview = env.DOOP_FC001_OVERVIEW_FILE
+    ? await import('./fc001Overview.ts')
+        .then(({ createFc001Overview }) => createFc001Overview(env.DOOP_FC001_OVERVIEW_FILE!))
+        .catch(() => {
+          console.warn('[fc001-overview] manifest unavailable or invalid')
+        })
+    : undefined
   let canvasIndex: string | undefined
   app.get('/c/:canvasId', (req, res) => {
     canvasIndex ??= readFileSync(path.join(dist, 'index.html'), 'utf8')
     const content = canvasAppBanner(req.params.canvasId, new URL(env.BETTER_AUTH_URL).origin)
-    res.type('html').send(canvasIndex.replace('</head>', `<meta name="apple-itunes-app" content="${content}"></head>`))
+    const shell = canvasIndex.replace('</head>', `<meta name="apple-itunes-app" content="${content}"></head>`)
+    if (overview && req.params.canvasId === overview.canvasId && !req.originalUrl.includes('?')) {
+      res.set('Cache-Control', 'private, no-store')
+      return overview
+        .html(req, shell)
+        .catch(() => undefined)
+        .then((html) => res.type('html').send(html ?? shell))
+    }
+    return res.type('html').send(shell)
   })
   /* `root`: Express 5 refuses a file under a dot folder, and only the part below the root is checked */
   app.get('/{*splat}', (_req, res) => res.sendFile('index.html', { root: dist }))
