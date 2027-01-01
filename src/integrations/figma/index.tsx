@@ -16,7 +16,7 @@ export function FigmaCard({
   status: IntegrationsStatus
   setStatus: (value: IntegrationsStatus) => void
 }) {
-  const connection = status.figma as { connected: boolean; refused: boolean } | undefined
+  const connection = status.figma as { connected: boolean; refused: boolean; expired?: boolean } | undefined
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function save(event?: FormEvent<HTMLFormElement>) {
@@ -44,7 +44,7 @@ export function FigmaCard({
       tile={null}
       name="Figma"
       detail="Read Figma Design files"
-      connected={!!connection?.connected && !connection.refused}
+      connected={!!connection?.connected && !connection.refused && !connection.expired}
       footnote=""
       actions={
         connection?.connected && (
@@ -63,7 +63,12 @@ export function FigmaCard({
           , open Security and generate a personal access token with <code>file_content:read</code> and{' '}
           <code>current_user:read</code>.
         </p>
-        {connection?.refused && <p role="alert">Figma refused this token. Generate a new one and replace it here.</p>}
+        {(connection?.expired || connection?.refused) && (
+          <p role="alert">
+            {connection.expired ? 'Your stored Figma token expired.' : 'Figma refused your stored token.'} Generate a
+            new one in Figma Settings, paste it here and choose Replace token.
+          </p>
+        )}
         <Input
           type="password"
           name="token"
