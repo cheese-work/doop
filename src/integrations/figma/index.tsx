@@ -91,6 +91,21 @@ export function FigmaCard({
 type Choice = { id: string; name: string }
 type ImportResult = { frames?: Choice[]; imported?: Choice[]; skipped?: number; fallbacks?: Choice[] }
 
+type ImportStatus = { message: string; title?: string }
+const offlineStatus: ImportStatus = {
+  title: 'Offline',
+  message: 'Reconnect to the internet, then retry this import.',
+}
+
+function importFailure(error: unknown): ImportStatus {
+  if (!navigator.onLine) return offlineStatus
+  const message = errorText(error, 'Could not import from Figma.')
+  const recovery = error instanceof ApiError ? error.body.recovery : undefined
+  if (recovery === 'reconnect') return { title: 'Reconnect Figma', message }
+  if (recovery === 'access_denied') return { title: 'Access denied', message }
+  return { message }
+}
+
 export function FigmaBar({
   canvasId,
   pageId,
@@ -112,9 +127,14 @@ export function FigmaBar({
   const [busy, setBusy] = useState(false)
   const [frames, setFrames] = useState<Choice[]>([])
   const [selected, setSelected] = useState<string[]>([])
-  const [status, setStatus] = useState('')
+  const [status, setStatus] = useState<ImportStatus | null>(null)
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (busy) return
+    if (!navigator.onLine) {
+      setStatus(offlineStatus)
+      return
+    }
     setBusy(true)
     try {
       const result = await req<ImportResult>(
@@ -128,13 +148,15 @@ export function FigmaBar({
       const fallbacks = result.fallbacks?.map(({ name }) => name).join(', ')
       setStatus(
         result.frames
-          ? ''
-          : `Imported ${result.imported?.length ?? 0}. Skipped ${result.skipped ?? 0}.${fallbacks ? ` Used images for ${fallbacks}.` : ''}`,
+          ? null
+          : {
+              message: `Imported ${result.imported?.length ?? 0}. Skipped ${result.skipped ?? 0}.${fallbacks ? ` Used images for ${fallbacks}.` : ''}`,
+            },
       )
       setFrames((before) => result.frames ?? before.filter(({ id }) => !selected.includes(id)))
       setSelected([])
     } catch (error) {
-      setStatus(errorText(error, 'Could not import from Figma.'))
+      setStatus(importFailure(error))
     } finally {
       setBusy(false)
     }
@@ -148,7 +170,7 @@ export function FigmaBar({
           className="pointer-events-auto mx-3 h-auto min-h-9 max-w-[calc(100%-1.5rem)] gap-2 px-3 py-1"
         >
           <span role="status" className="min-w-0 text-label">
-            {busy ? 'Importing from Figma…' : status}
+            {busy ? 'Importing from Figma…' : (status?.title ?? status?.message)}
           </span>
           {!open && (
             <Button variant="bare" size="sm" onClick={() => onOpenChange(true)}>
@@ -176,6 +198,7 @@ export function FigmaBar({
             <a href="/integrations" target="_blank" rel="noreferrer" className="w-fit text-label underline">
               Manage Figma connection
             </a>
+            {!busy && status?.title && <p className="text-copy text-ink-soft">{status.message}</p>}
             <form onSubmit={(event) => void submit(event)} className="grid gap-3">
               <label className="grid max-w-2xl gap-1 text-copy">
                 Figma link
@@ -187,6 +210,7 @@ export function FigmaBar({
                   value={url}
                   onChange={(event) => {
                     setUrl(event.target.value)
+                    if (status?.title) setStatus(null)
                     setFrames([])
                     setSelected([])
                   }}

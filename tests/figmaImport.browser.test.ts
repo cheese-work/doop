@@ -19,6 +19,51 @@ describe.skipIf(!findBrowserPath())('Figma toolbar', { timeout: 30_000 }, () => 
     expect(new URL(page.url()).searchParams.has('import')).toBe(false)
   })
 
+  it.each([
+    { width: 390, recovery: 'offline', title: 'Offline' },
+    { width: 1440, recovery: 'reconnect', title: 'Reconnect Figma' },
+    { width: 390, recovery: 'access_denied', title: 'Access denied' },
+  ])('keeps $title docked and reopens that attempt', async ({ width, recovery, title }) => {
+    const page = await pages.open()
+    await page.setViewport({ width, height: 820 })
+    let attempts = 0
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname !== '/api/canvases/c/figma') return
+      attempts++
+      void request.respond({
+        status: 403,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Sample recovery instructions.', recovery }),
+      })
+    })
+    await prepareCanvasPage(page)
+    await showCanvasPage(
+      page,
+      [canvasFrame({ id: 'fixture', name: 'Fixture', x: 0, y: 0, width: 320, height: 480 })],
+      '?import=figma',
+    )
+    if (recovery === 'offline') {
+      await page.evaluate(() => Object.defineProperty(navigator, 'onLine', { value: false }))
+    }
+    const link = 'https://www.figma.com/design/NeutralFixture/Demo'
+    const panel = '[data-figma-import]'
+    const strip = '[data-figma-job]'
+    await page.locator(`${panel} input`).fill(link)
+    await page.locator(`${panel} button[type="submit"]`).click()
+    await page.waitForFunction(
+      (title) => document.querySelector('[data-figma-job] [role="status"]')?.textContent === title,
+      {},
+      title,
+    )
+    await page.locator(`${panel} button ::-p-text(Close)`).click()
+    await page.waitForSelector(panel, { hidden: true })
+    expect(await page.$eval(`${strip} [role="status"]`, (node) => node.textContent)).toBe(title)
+    await page.locator(`${strip} button`).click()
+    await page.waitForSelector(panel, { visible: true })
+    expect(await page.$eval(`${panel} input`, (node) => node.value)).toBe(link)
+    expect(attempts).toBe(recovery === 'offline' ? 0 : 1)
+  })
+
   for (const width of [1440, 390]) {
     it(`selects Figma frames in the canvas navigation at ${width}px`, async () => {
       const page = await pages.open()
