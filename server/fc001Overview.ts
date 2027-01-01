@@ -1,6 +1,6 @@
 import type { Request } from 'express'
 import { fromNodeHeaders } from 'better-auth/node'
-import { canvasRole, guestCanvasRole } from './access.ts'
+import { canvasRole } from './access.ts'
 import { auth } from './auth.ts'
 import { validView, viewCookie } from './canvasView.ts'
 import { landingPageOf } from './componentLibrary.ts'
@@ -19,8 +19,8 @@ async function canView(req: Request, canvasId: string): Promise<boolean> {
     query: { disableCookieCache: true },
   })
   const canvas = store.getCanvas(canvasId)
-  if (!canvas) return false
-  return session ? !!canvasRole(session.user.id, canvas) : !!guestCanvasRole(canvas)
+  if (!session || !canvas) return false
+  return !!canvasRole(session.user.id, canvas)
 }
 
 export async function createFc001Overview(file: string) {

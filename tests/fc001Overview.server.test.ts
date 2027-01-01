@@ -134,6 +134,11 @@ it('inlines only an authorized, current FC001 overview in the first document', a
   expect((await owner.delete('/api/agent-keys/' + keys[0]!.id)).ok).toBe(true)
   expect(await scoped()).toBe(baseline)
 
+  expect((await owner.patch('/api/canvases/' + canvasId, { linkAccess: 'view' })).ok).toBe(true)
+  expect((await fetch(server.base + mount + 'meta.json')).status).toBe(401)
+  expect(await (await fetch(server.base + path)).text()).toBe(baseline)
+  expect(await (await owner.get(path)).text()).toContain('id="fc001-overview"')
+
   meta.buildId = 'another-build'
   expect(await (await owner.get(path)).text()).toBe(baseline)
   meta.buildId = 'test-build'
