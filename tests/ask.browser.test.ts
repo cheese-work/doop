@@ -158,3 +158,88 @@ it('double-clicks the intended text when the Ask row opens with docked panels', 
   await page.evaluate(() => localStorage.removeItem('doop:panel-layout'))
   expect(await editing!.evaluate((el) => el.textContent)).toBe('Bravo line')
 })
+
+async function openDockedTopStrip(width: number, rulers: boolean) {
+  const page = await pages.open()
+  await page.setViewport({ width, height: 900 })
+  await prepareCanvasPage(page)
+  await page.goto(fixtureUrl('canvasPage.html'))
+  await page.evaluate((enabled) => {
+    localStorage.setItem('doop:panel-layout', 'docked')
+    localStorage.setItem('doop:rulers', enabled ? '1' : '0')
+  }, rulers)
+  await showCanvasPage(page, [
+    {
+      ...canvasFrame({ id: 'strip', name: 'Top strip', x: 0, y: 0, width: 320, height: 360 }),
+      html: '<body style="margin:0;font:18px/28px sans-serif"><p id="strip" style="margin:0">Top strip text</p></body>',
+    },
+  ])
+  await page.evaluate(() => window.canvasPageHarness.connect())
+  await page.waitForFunction(() => window.canvasPageHarness.viewport().x !== 0)
+  if (rulers) await page.waitForSelector('[data-ruler="top"]')
+  await page.$eval('.stage', (stage) => {
+    const inset = stage.querySelector('[data-ruler="top"]')?.getBoundingClientRect().height ?? 0
+    window.canvasPageHarness.setViewport(72, inset + 8, 1)
+  })
+  const iframe = (await page.waitForSelector('iframe[title="Top strip"]', { visible: true }))!
+  const doc = (await iframe.contentFrame())!
+  const strip = (await doc.waitForSelector('#strip', { visible: true }))!
+  await page.waitForFunction(() => {
+    const stage = document.querySelector('.stage')!.getBoundingClientRect()
+    const frame = document.querySelector('iframe[title="Top strip"]')!.getBoundingClientRect()
+    return Math.abs(frame.left - (stage.left + 72)) < 1
+  })
+  return { page, iframe, doc, strip }
+}
+
+it.each([1023, 1280])('keeps the top ruler draggable with Ask open at %i px', async (width) => {
+  const { page } = await openDockedTopStrip(width, true)
+  await page.evaluate(() =>
+    window.canvasPageHarness.pick({
+      frameId: 'strip',
+      selector: 'body > p',
+    }),
+  )
+  await page.waitForSelector('[data-ask-row]', { visible: true })
+  const ruler = '[data-ruler="top"]'
+  const point = await page.$eval(ruler, (el) => {
+    const rect = el.getBoundingClientRect()
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+  })
+  expect
+    .soft(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.getAttribute('data-ruler'), point))
+    .toBe('top')
+  if (process.env.ASK_PROOF) {
+    await page.screenshot({ path: `${process.env.ASK_PROOF}/docked-rulers-${width}.png` })
+  }
+  await page.mouse.move(point.x, point.y)
+  await page.mouse.down()
+  await page.mouse.move(point.x, point.y + 130, { steps: 6 })
+  await page.mouse.up()
+  await page.waitForSelector('[data-guide][data-axis="h"]', { timeout: 3000 })
+})
+
+it.each([
+  [1023, true],
+  [1023, false],
+  [1280, true],
+  [1280, false],
+] as const)('double-clicks top-strip text at %i px with rulers %s', async (width, rulers) => {
+  const { page, iframe, doc, strip } = await openDockedTopStrip(width, rulers)
+  const before = (await iframe.boundingBox())!
+  const line = (await strip.boundingBox())!
+  const x = line.x + 45
+  const y = line.y + line.height / 2
+  await page.mouse.click(x, y)
+  await page.waitForSelector('[data-ask-row]', { visible: true })
+  const after = (await iframe.boundingBox())!
+  expect.soft(after.x).toBeCloseTo(before.x)
+  expect.soft(after.y).toBeCloseTo(before.y)
+  const session = await page.createCDPSession()
+  const secondPress = { x, y, button: 'left' as const, clickCount: 2 }
+  await session.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...secondPress })
+  await session.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...secondPress })
+  await session.detach()
+  const editing = await doc.waitForSelector('[contenteditable="true"]', { visible: true, timeout: 3000 })
+  expect(await editing!.evaluate((el) => el.textContent)).toBe('Top strip text')
+})

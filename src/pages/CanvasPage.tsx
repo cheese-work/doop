@@ -865,6 +865,8 @@ export function CanvasPage({
   const rulersShown = rulers && !chromeHidden && !isMobile
   /* docked panels: the stage sits between the columns, under a solid bar */
   const docked = usePanelLayout() === 'docked' && !isMobile
+  const separateAsk = !isMobile && (viewportWidth < 1440 || pageHasMount)
+  const dockedAskRow = docked && separateAsk && editorReady && !presenting
   const panelSurface = docked ? 'docked' : 'floating'
   /* docked, the rulers sit on the stage's own edges inside the columns, so
      nothing steps in past them */
@@ -913,13 +915,18 @@ export function CanvasPage({
         ? frameInspectorWidth
         : INSPECTOR_W
 
+  // A selection can open the inspector. Budget for it before the click so
+  // fitting the columns doesn't shift the board sideways under the pointer.
+  const reserveInspector = dockedAskRow && !inspectorHidden
   const fixedChrome = chromeLayout({
     layersOpen,
-    propertiesShown,
+    propertiesShown: propertiesShown || reserveInspector,
     agentsOpen: showActivity,
     layersWidth: 0,
     agentsWidth: 0,
-    propertiesWidth: activePropertiesWidth,
+    propertiesWidth: reserveInspector
+      ? Math.max(INSPECTOR_W, elementPanelWidth, frameInspectorWidth)
+      : activePropertiesWidth,
     docked,
   })
   const panels = fitPanelWidths({
@@ -998,10 +1005,10 @@ export function CanvasPage({
     })
   }, [rulers, uiHidden, hideUiActive, layersOpen, showActivity, hasSelection])
   useEffect(() => () => syncViewMenu(NO_CANVAS), [])
-  // Reserve a second row only while Ask or Compare is visible on a narrow desktop.
   const [askRow, setAskRow] = useState<HTMLElement | null>(null)
-  const separateAsk = !isMobile && (viewportWidth < 1440 || pageHasMount)
-  const askHeight = separateAsk && askRow ? 52 : 0
+  // Leave room above the docked stage before a click can open Ask.
+  // The ruler and board start below that row and stay put when it appears.
+  const askHeight = separateAsk && (dockedAskRow || askRow) ? 52 : 0
   const chromeVars = {
     '--chrome-top': isMobile ? '0px' : `${(docked ? DOCKED_BAR_H : BAR_H) + rulerInset + askHeight}px`,
     '--rail-left': `${chrome.toolRail + rulerInset}px`,
@@ -1016,10 +1023,10 @@ export function CanvasPage({
     isMobile || uiHidden || docked
       ? { ...NO_INSETS, top: !uiHidden && isMobile && goOpen ? 176 : 0 }
       : { top: BAR_H + rulerInset + askHeight, right: chrome.right, bottom: 0, left: chrome.left + rulerInset }
-  /* Keep the docked stage anchored when Ask opens between mouse presses.
-     ⌘. gives the stage the whole window back. */
   const stageBounds: StageInsets | undefined =
-    docked && !uiHidden ? { top: DOCKED_BAR_H, right: chrome.right, bottom: 0, left: chrome.left } : undefined
+    docked && !uiHidden
+      ? { top: DOCKED_BAR_H + askHeight, right: chrome.right, bottom: 0, left: chrome.left }
+      : undefined
   const meFace = {
     name: me.name,
     image: avatarUrl(session?.user.image),
