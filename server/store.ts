@@ -2049,6 +2049,7 @@ class Store {
       demo?: boolean
       hidden?: boolean
       locked?: boolean
+      nonScreenReason?: string
       /** why it is locked (only read with `locked`) */
       lockReason?: string
       /** where it stacks (undo brings a deleted frame back to its place);
@@ -2089,6 +2090,7 @@ class Store {
       updatedBy: by,
       z: input.z ?? frontOf(frames) ?? now,
     }
+    if (input.nonScreenReason) frame.nonScreenReason = input.nonScreenReason
     if (input.demo) frame.demo = true
     if (input.hidden) frame.hidden = true
     if (input.locked) {

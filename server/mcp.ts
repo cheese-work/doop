@@ -586,7 +586,7 @@ export function buildMcpServer(
   }
 
   const server = new McpServer({ name: 'doop-canvas', version: packageJson.version }, { instructions: INSTRUCTIONS })
-  loadToolTargets(server)
+  loadToolTargets(server, ownerId)
   registerFramePreview(server)
   /* only for a client that shows the card inside the conversation (embedsPreview) */
   const embedsCard = embedsPreview(clientName)
@@ -1831,7 +1831,7 @@ export function buildMcpServer(
         agent_name: agentName,
       },
     },
-    async ({ canvas_id, pageId, name, html, x, y, width, height, fit_to_content, agent_name }) => {
+    async ({ canvas_id, pageId, name, html, x, y, width, height, fit_to_content, non_screen_reason, agent_name }) => {
       const target = canvasFor(canvas_id, 'edit')
       if (!target) return noCanvas(canvas_id)
       if (fit_to_content && !html.trim()) return err(FIT_NEEDS_HTML)
@@ -1847,6 +1847,7 @@ export function buildMcpServer(
           input: { name, pageId: targetPageId, html, x, y, width, height },
           actor,
           inline: 'mcp',
+          mountPolicy: { via: 'mcp', userId: ownerId, reason: non_screen_reason },
           origin: { kind: 'new' },
         })
       } catch (e) {
@@ -2704,7 +2705,7 @@ export function buildMcpServer(
         agent_name: agentName,
       },
     },
-    async ({ url, canvas_id, agent_name }) => {
+    async ({ url, canvas_id, agent_name, non_screen_reason }) => {
       if (!canvasFor(canvas_id, 'edit')) return noCanvas(canvas_id)
       let normalizedUrl: string
       try {
@@ -2725,6 +2726,7 @@ export function buildMcpServer(
           url: normalizedUrl,
           actor,
           includePreview: true,
+          mountPolicy: { via: 'mcp', userId: ownerId, reason: non_screen_reason, tool: 'import_webpage' },
         })
         if (!frame) return noCanvas(canvas_id)
 
@@ -2821,6 +2823,7 @@ export function buildMcpServer(
           readableCanvases: () =>
             workspaces.canvasesFor(ownerId ?? '').flatMap((meta) => store.getCanvas(meta.id) ?? []),
           userId: ownerId,
+          surface: 'mcp',
         })
         if (!outcome.ok) return err(outcome.error)
         const { data, note, frames } = outcome.result

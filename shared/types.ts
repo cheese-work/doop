@@ -38,6 +38,8 @@ export interface Frame {
   lockedBy?: string
   lockedAt?: number
   lockReason?: string
+  /** Why an agent created this HTML frame for something other than an app screen. */
+  nonScreenReason?: string
   /** Stacking order on its page (back to front; see shared/frameStack.ts).
    *  Unset on frames made before stacking existed: they stack by createdAt. */
   z?: number

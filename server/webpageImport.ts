@@ -1,5 +1,5 @@
 import type { Actor, Frame } from '../shared/types.ts'
-import { runImportWrite, type CreateImportedFrame } from './canvasWrites.ts'
+import { runImportWrite, type CreateFrameCommand, type CreateImportedFrame } from './canvasWrites.ts'
 import { importedPageSource, importPage, normalizeImportUrl, type ImportedPage } from './importer.ts'
 
 interface WebpageImportDependencies {
@@ -9,8 +9,14 @@ interface WebpageImportDependencies {
 
 const dependencies: WebpageImportDependencies = {
   importPage,
-  createFrame: (canvasId, input, actor) =>
-    runImportWrite('webpage import', canvasId, { type: 'create-frame', input, actor, origin: { kind: 'new' } }),
+  createFrame: (canvasId, input, actor, mountPolicy) =>
+    runImportWrite('webpage import', canvasId, {
+      type: 'create-frame',
+      input,
+      actor,
+      mountPolicy,
+      origin: { kind: 'new' },
+    }),
 }
 
 export interface ImportedWebpageFrame {
@@ -36,6 +42,7 @@ export async function createImportedWebpageFrame(
     url: string
     actor: Actor
     includePreview?: boolean
+    mountPolicy?: CreateFrameCommand['mountPolicy']
   },
   deps: WebpageImportDependencies = dependencies,
 ): Promise<ImportedWebpageFrame> {
@@ -49,6 +56,7 @@ export async function createImportedWebpageFrame(
       html: imported.html,
     },
     input.actor,
+    input.mountPolicy,
   )
   return { imported, frame }
 }
